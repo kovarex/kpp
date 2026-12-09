@@ -21,16 +21,19 @@ files. `kpp query --help` lists the tools:
 
 | Tool | Answers |
 |---|---|
-| `find TEXT... [--limit N]` | the declarations whose names match: exact first, then starting with it, holding it, and (only when none holds it) holding its letters in order, each at a word's start or later in the word of the one before (`boxgr` is `BoxGrows`; `roleOf` is not in `ErrorFileOffset`); after the exact ones, the program's and its libraries' names before imported C's and the built-in ones; one line each: kind, qualified name, `path:line`. `Box::` lists Box's names, `geometry::sq` looks in geometry |
+| `find TEXT... [--limit N] [--rev REV]` | the declarations whose names match: exact first, then starting with it, holding it, and (only when none holds it) holding its letters in order, each at a word's start or later in the word of the one before (`boxgr` is `BoxGrows`; `roleOf` is not in `ErrorFileOffset`); after the exact ones, the program's and its libraries' names before imported C's and the built-in ones; one line each: kind, qualified name, `path:line`. `Box::` lists Box's names, `geometry::sq` looks in geometry; `--rev`: the names a revision's files declare ("Another revision") |
 | `declaration NAME... [--line N]` | each declaration of the name as written (a signature, an alias's type, a variable's type and initializer, a template's header), its comment, and its definition's place when that is elsewhere |
-| `members NAME... [--what all\|fields\|methods\|types] [--inherited] [--filter TEXT]` | a class's, struct's or enum's members by group, each with its line, its access (in a class), its declaration and its comment's first line; its friend classes last (`friends:`); an enum's built-ins (`count`, `str()` ...) on one line; `--inherited` adds the bases' public and protected members, an overridden one once; a class whose members would take more than 4,000 characters is answered by their number of each kind, unless `--what` (`all` too) or `--filter` says which; a filter no member's name holds says so ("Templates and aliases" for a template's and an alias's) |
-| `references NAME... [--line N] [--limit N] [--access read\|write]` | every use the compiler resolved, by file and line, each with the function it is in and the line's text (a virtual function's through what it overrides and its overrides, a constructor's constructions); a variable's, data member's or parameter's each marked `read` or `write` and the writes counted, or with `--access` one kind alone ("Reads and writes"); then the places where the name appears and nothing was resolved: code the cell does not compile (`if constexpr`, `when`: "not compiled in this cell") and templates no instance uses; with `--access` those are counted, not listed, as none is known to read or write |
+| `members NAME... [--what all\|fields\|methods\|types] [--inherited] [--filter TEXT] [--rev REV]` | a class's, struct's or enum's members by group, each with its line, its access (in a class), its declaration and its comment's first line; its friend classes last (`friends:`); an enum's built-ins (`count`, `str()` ...) on one line; `--inherited` adds the bases' public and protected members, an overridden one once; a class whose members would take more than 4,000 characters is answered by their number of each kind, unless `--what` (`all` too) or `--filter` says which; a filter no member's name holds says so ("Templates and aliases" for a template's and an alias's); `--rev`: the members its file declares at a revision |
+| `references NAME... [--line N] [--limit N] [--access read\|write] [--as field]` | every use the compiler resolved, by file and line, each with the function it is in and the line's text (a virtual function's through what it overrides and its overrides, a constructor's constructions); a variable's, data member's or parameter's each marked `read` or `write` and the writes counted, or with `--access` one kind alone ("Reads and writes"); then the places where the name appears and nothing was resolved: code the cell does not compile (`if constexpr`, `when`: "not compiled in this cell") and templates no instance uses; with `--access` those are counted, not listed, as none is known to read or write; `--as field`: not a type's uses but what holds it ("What holds a type") |
 | `callers NAME... [--line N] [--limit N] [--access read\|write]` | the functions with a use, each once, with the place of its first use and the number of uses; of a variable or data member, `writes` on those that write it, or with `--access` only the functions that write it (or read it) |
-| `body NAME... [--line N] [--limit N] [--full]` | the text with line numbers and the comment above it: a function's definition (an out-of-line member's, with its in-class comment), a variable's declaration, a test, a class or enum; one of more than 60 lines as an overview ("A class's overview"), `--full` its whole text |
+| `body NAME... [--line N] [--limit N] [--full] [--rev REV] [--diff REV]` | the text with line numbers and the comment above it: a function's definition (an out-of-line member's, with its in-class comment), a variable's declaration, a test, a class or enum; one of more than 60 lines as an overview ("A class's overview"), `--full` its whole text; `--rev`: its text at a revision, `--diff`: what changed in it since one ("Another revision") |
 | `implementations NAME... [--line N]` | a class's derived classes at every depth, or a virtual function's overrides |
 | `tests NAME... [--line N] [--limit N]` | the tests that reach it and the test runner's arguments that run them ("Which tests run it") |
 | `rename NAME --to NEW [--line N]` | renames the declaration in the files themselves, or refuses and says why ("Rename") |
-| `outline FILE... [--depth N]` | a file's declarations nested as they are, each with its line, kind and declaration; `--depth N` those nested N deep or less, a namespace's contents as deep as itself (0: the file's classes and functions; 1: their members too, not their nested types'), a declaration cut so with the number in it |
+| `replace NAME [--text TEXT] [--from FILE] [--line N]` | writes the declaration's file with a new text in its place, and answers the new lines' range ("Edits by name") |
+| `insertAfter NAME [--text TEXT] [--from FILE] [--line N]` | writes the declaration's file with a new text after its last line ("Edits by name") |
+| `effects NAME... [--line N] [--limit N] [--reads] [--depth N]` | the data members and globals a function and everything it can call write, by class ("What a function can write") |
+| `outline FILE... [--depth N] [--rev REV]` | a file's declarations nested as they are, each with its line, kind and declaration; `--depth N` those nested N deep or less, a namespace's contents as deep as itself (0: the file's classes and functions; 1: their members too, not their nested types'), a declaration cut so with the number in it; `--rev`: the file's at a revision |
 | `check` | what was checked (target, configuration, with its tests), the project's folder and its git branch, and its errors and warnings, `path:line:column: severity: message` |
 
 A name is written as code writes it, and the tail of a qualified name is enough (`grow`, `Box::grow`,
@@ -72,7 +75,7 @@ under "also named".
 
 ### Several in one call
 
-Every tool but `rename` and `check` takes several names (`find` several texts, `outline` several files), each
+Every tool but `rename`, `replace`, `insertAfter` and `check` takes several names (`find` several texts, `outline` several files), each
 answered in turn as it would be alone, a blank line between. Each call of an agent's is a model turn that reads the
 conversation again, so one call that asks for all it needs (`kpp query body Ledger::add Ledger::total`) costs less
 than a call per name. A name that fails says why in its place, and the query fails (exit 1) only when all do.
@@ -100,6 +103,63 @@ later (`std::sort(v.begin(), v.end())`).
 the writes in its first line; `--access write` keeps the lines that write, `--access read` those that read, so a
 line that does both is in each. `callers` notes `writes` on the functions that write it, and `--access` keeps the
 functions with a write, or a read, among their uses. The language server's highlights show the same split.
+
+### What holds a type
+
+`references TYPE --as field` (Queries::holders) answers what holds a class, a struct or an enum instead of where its
+name is used: the data members whose types have it, each marked how (`by value`, `pointer`, `reference`, `owning
+pointer` for `T^` and `std::UniquePtr<T>`), also as a template's argument at any depth (`std::Vector<T*>`,
+`std::HashMap<ID, T^>`), through aliases, by file and line with the member's declaration; then the lambdas that
+capture it by a capture written out (`[box]`, `[&box]`, `[&this]` in a member function of the class), with the
+function each is in. What a default capture (`[&]`, `[=]`) takes is not listed, and the answer says so. The type is
+the one named: a member that holds a base or a derived class of it is not listed. A function's parameter and result
+types hold nothing (`std::Function<void(Box&)>`). It is one pass over the program's classes and lambdas for each
+query, and nothing of it is kept.
+
+### What a function can write
+
+`effects FUNCTION` (Queries::effects) gives the data members and globals written by the function and by every
+function it can call, at any depth, grouped by class (globals first), each with the first function found to write
+it and that write's place; `--reads` adds those that are only read. It walks from the function over the uses in each
+function's text ("Reads and writes" says which use is a write): a call adds the function called, a call of a virtual
+function every override in the derived classes too, a written operator its operator function, a construction the
+constructor overload resolution gives it; a lambda written in a function is part of its text. The functions visited
+are freed with the answer. What the walk cannot see is said, never left out: calls through a function pointer or a
+`std::Function` are listed as "calls it cannot follow (N)" with their places, since their target may write anything;
+the functions reached that have no body in the program (imported C, built in) are listed by name; the destructors
+that run at a scope's end are not followed, and the answer's first line says so. The answer stops at `--limit` (200)
+data members and globals and counts the rest; `--depth N` follows no more than N calls from the function (0: its own
+code) and counts the calls beyond.
+
+### Another revision
+
+`--rev REV` answers `body`, `members`, `outline` and `find` from the files of a revision (a commit, a branch, a
+tag), so another branch is read without a checkout. A file's text comes from `git show REV:PATH` and is parsed, not
+resolved; no second program is loaded. `body NAME --rev REV` looks for the name in the file that declares it now,
+by its qualified name as the file nests it, and, when it is not there (moved, removed since, another branch's), in
+the files of the revision whose text has the name (`git grep`, at most 300 files); none: the answer says where it
+looked. `members` at a revision are what the class's file declares there, with no inherited members and no
+instantiations, and `find` gives the declarations the revision's files write (none the compiler adds); each says so
+in its first line. `outline FILE --rev REV` is the file's outline there. A line (`NAME:LINE`, `--line`) is of a file
+as it is now and is refused with `--rev`, as is `--inherited`.
+
+`body NAME --diff REV` gives the declaration's text now against its text at the revision, as a diff's hunks (`@@
+-then,count +now,count @@`, three lines around each change), with the lines added and removed counted; "no
+difference" when it is the same, "new since" when the revision does not declare it. Of overloads, `--line` picks the
+one now, and the one declared alike is taken there.
+
+### Edits by name
+
+`replace NAME` writes the declaration's file with a new text in place of the lines `body NAME` shows (the comment
+above it too), and `insertAfter NAME` with a new text after the declaration's last line, so a function is changed
+without reading its file. The text is `--text`, or `--from FILE`'s content, its lines as they are to stand in the
+file (indented; for `insertAfter` an empty first line where one is to stand between), ended as the file's lines are.
+The file is written (Queries::edit, with the writer `rename` uses) only when it is still as the program was checked
+and parses with the new text; else nothing is written and the answer is why (the parse error's line and message).
+The answer is the new text's line range (`replaced member function Depot::note in src/Depot.kpp: lines 14-18 are now
+14-19`), and the next query checks the file as written. Of several declarations so named, `--line` picks one;
+a file outside the project's folder (the standard library's) is not written. With `rename`, these are the tools of
+`kpp --mcp` that are not read-only.
 
 ### Which tests run it
 
@@ -137,8 +197,8 @@ Its edits are written to the files, each file only when it is still as the progr
 ("changed since the program was checked: ask again"); the next query checks the renamed files. A class or enum
 whose file is named after it ([code-style.md](code-style.md)) keeps the file's name, and a note says to rename the
 file too. Another note names the lines the rename made longer than 130 characters, the style's limit, numbered as
-the files are written now (a line that was longer already is not one of them). `kpp --mcp`'s rename is the one tool
-that is not read-only, and its annotations say so.
+the files are written now (a line that was longer already is not one of them). `kpp --mcp`'s rename, replace and
+insertAfter are the tools that are not read-only, and their annotations say so.
 
 ### A class's overview
 
@@ -176,7 +236,8 @@ and stdout, one JSON-RPC 2.0 message a line (the protocol's versions 2024-11-05 
 answering text). `initialize` tells the agent what the tools are for and when to prefer them to grep (its
 instructions). `tools/list` gives each tool with its parameters as a JSON Schema, with kpp query's option names:
 `texts`, `names` and `paths`, lists of strings, of which one string is taken as one; rename's `name` and `to`;
-`line`, `limit`, `what`, `inherited`, `filter`, `full`, `access` and `depth`; and on every tool `project`, another
+replace's and insertAfter's `name`, `text` and `from`; `line`, `limit`, `what`, `inherited`, `filter`, `full`,
+`access`, `as`, `rev`, `diff`, `reads` and `depth`; and on every tool `project`, another
 project's folder (absolute, or from the server's), whose program that call asks: its own compile server answers,
 started when it has none, and this server's project stays as it is (with `--no-server`, or when no server answers,
 the one program this process keeps becomes that project's, and the next call's project is checked whole again).
@@ -204,6 +265,8 @@ and an edit made then, the release configuration, several names in one query, a 
 `--project` and from its folder, a file outside the project, an outline to a depth, a class of 92 members counted, a
 filter that matches none, letters at words' starts, a template with two specializations and aliases of it, a member
 another class has, a variable's writes beside a place that resolved nothing, operator functions of each kind,
+what a function writes through its calls, what holds a type, a revision's text and a diff against it (`commit TAG`
+makes the copy a git repository), edits by name,
 the requests the command line refuses), each answer as `queries.expected` has it. `run_query.py` runs it through the
 compile servers and again with `--no-server` (each query in a copy of its own), and both must answer alike
 (run_tests' `query`; Linux CI's "code queries" step). `mcp.jsonl` is a session of messages to `kpp --mcp`

@@ -1,0 +1,6 @@
+  // Counts a box received.
+  void note()
+  {
+    this.received += 1;
+    ++depotVisits;
+  }

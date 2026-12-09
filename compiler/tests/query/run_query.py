@@ -12,19 +12,22 @@ version as <version>). It runs through the compile servers and with --no-server 
 
 A line of queries.txt is the arguments after `kpp query`, or:
   edit FILE: OLD => NEW   replaces the one OLD in the copy's FILE (\\n in NEW is a line break)
+  commit TAG              the copy's files as they are now committed and tagged TAG (the copy a git repository of its own
+                          from the first one on), for the queries of a revision
   cd DIR                  the next queries run in the copy's DIR (`cd .` its folder again)
   env NAME=VALUE          the next queries run with that variable too (`env NAME=` without it again): another client's
                           environment, which a compile server's check counts
   # ...                   a comment
-A rename query writes the copy's files: with --no-server each later query's copy has the renames before it made again
-(after the session's edits, so a rename comes after the last edit), in the copy's folder.
+A query that writes the copy's files (rename, replace, insertAfter): with --no-server each later query's copy has those
+before it made again (after the session's edits and commits, so such a query comes after the last of them), in the
+copy's folder.
 The standard library's folder is written <std> in the answers, the copy's folder <project>; the copy is a git checkout
 on the branch query-tests as far as an answer tells (a .git/HEAD of its own). kpp --mcp is started beside the copy, with
 --project naming it.
     python compiler/tests/query/run_query.py [--kpp path/to/kpp] [--update]
 --update writes queries.expected and mcp.expected from this run (read the difference before committing).
 """
-import argparse, concurrent.futures, difflib, json, os, re, shlex, shutil, subprocess, sys, tempfile, threading, time
+import argparse, concurrent.futures, difflib, json, os, re, shlex, shutil, stat, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
@@ -37,9 +40,25 @@ def std_folder(kpp):
     return beside if os.path.isdir(beside) else os.path.normpath(os.path.join(folder, "..", "..", "stdlib"))
 
 
+def commit(project, tag):
+    """The copy's files committed and tagged, in a git repository of its own (made at the first commit)."""
+    def git(*arguments):
+        subprocess.run(["git", "-C", project, "-c", "user.name=kpp", "-c", "user.email=kpp@example.invalid", "-c", "commit.gpgsign=false",
+                        "-c", "core.autocrlf=false", "-c", "core.hooksPath=", *arguments], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if not os.path.isdir(os.path.join(project, ".git", "objects")):
+        shutil.rmtree(os.path.join(project, ".git"))
+        git("init", "-q", "-b", "query-tests")
+    git("add", "-A")
+    git("commit", "-q", "--allow-empty", "-m", tag)
+    git("tag", tag)
+
+
 def make_edits(project, edits):
-    """The edits (FILE, OLD, NEW) made in a copy of project/: each OLD is in its FILE once."""
+    """The edits (FILE, OLD, NEW) made in a copy of project/, each OLD in its FILE once, and the commits (None, TAG) between."""
     for path, old, new in edits:
+        if path is None:
+            commit(project, old)
+            continue
         full = os.path.join(project, path)
         with open(full, encoding="utf-8", newline="") as f:
             text = f.read()
@@ -52,7 +71,11 @@ def make_edits(project, edits):
 def copy_project(project, edits):
     """A new copy of project/ at project, with the edits made."""
     if os.path.exists(project):
-        shutil.rmtree(project)
+        def writable(function, path, _):
+            # (git's objects are read-only, which Windows does not delete)
+            os.chmod(path, stat.S_IWRITE)
+            function(path)
+        shutil.rmtree(project, onerror=writable)
     shutil.copytree(os.path.join(HERE, "project"), project)
     # (the branch an answer names: the copy's own, not that of the checkout the tests run in)
     os.makedirs(os.path.join(project, ".git"))
@@ -87,6 +110,11 @@ def run_session(kpp, lines, work, env, no_server, std):
             path, change = line[5:].split(": ", 1)
             edits.append((path,) + tuple(change.split(" => ", 1)))
             steps.append((line, None, None, None))
+        elif line.startswith("commit "):
+            if renames:
+                sys.exit("run_query: a commit after a query that writes: those are made again after the edits and commits")
+            edits.append((None, line[7:], None))
+            steps.append((line, None, None, None))
         elif line.startswith("cd "):
             directory = line[3:]
             steps.append((line, None, None, None))
@@ -103,7 +131,7 @@ def run_session(kpp, lines, work, env, no_server, std):
                 else:
                     environment.pop(name, None)
             steps.append((line, list(edits), directory, environment))
-            if line.startswith("rename "):
+            if line.startswith(("rename ", "replace ", "insertAfter ")):
                 renames.append(line)
     answers = {}
     if not no_server:
@@ -282,7 +310,7 @@ def main():
         return 1
     with open(os.path.join(HERE, "mcp.jsonl"), encoding="utf-8") as f:
         messages = sum(1 for l in f if l.strip())
-    print(f"code queries: {sum(1 for l in lines if not l.startswith(('edit ', 'cd ', 'env ')))} queries answered alike through the compile servers "
+    print(f"code queries: {sum(1 for l in lines if not l.startswith(('edit ', 'cd ', 'env ', 'commit ')))} queries answered alike through the compile servers "
           f"({served_seconds:.1f} s) and in their own processes ({alone_seconds:.1f} s), and {messages} messages to kpp --mcp, with and "
           f"without them, as queries.expected and mcp.expected have them: ALL PASSED")
     return 0

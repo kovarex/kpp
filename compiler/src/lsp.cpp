@@ -5,6 +5,8 @@
 #include "TypeTable.hpp"
 #include "project.hpp"
 #include "source.hpp"
+#include "lexer.hpp"
+#include "parser.hpp"
 #include "LineStarts.hpp"
 #include "fix.hpp"
 #include <chrono>
@@ -5808,24 +5810,50 @@ int answerQuery(CompileFunction compile, const std::string& self, const std::vec
       answer = q.rename(name, text("to"), line, error);
       return;
     }
+    if (tool == "replace" || tool == "insertAfter")
+    {
+      int64_t line = number("line", 0);
+      std::string name = withoutLine(text("name"), line);
+      answer = q.edit(tool, name, line, text("text"), text("from"), error);
+      return;
+    }
     // Each value of the tool's strings parameter answered in turn, a blank line between; one that fails says why in its
     // place, and the query fails when all do. The note on the program's errors, which each answer ends with, once at the end.
     std::vector<std::string> values;
     for (const QueryParameter& p : known->parameters)
       if (std::string(p.type) == "strings")
         values = stringsOf(args[p.name]);
-    std::string note = q.errorsNote();
+    std::string note = q.errorsNote(), rev = text("rev"), diff = text("diff");
     size_t failed = 0;
     for (size_t k = 0; k < values.size(); ++k)
     {
       int64_t line = number("line", 0);
       std::string value = tool == "find" || tool == "outline" ? values[k] : withoutLine(values[k], line), one, wrong;
-      if (tool == "find")
+      // (a line is of a file as it is now)
+      if (!rev.empty() && line && tool != "outline" && tool != "find")
+        wrong = "rev: " + values[k] + " picks by a line of the file as it is now: name it without one";
+      else if (!rev.empty() && (!diff.empty() || args["inherited"].boolean))
+        wrong = std::string("rev: not with ") + (diff.empty() ? "inherited (a revision's members are those its file declares)" : "diff (one revision)");
+      else if (tool == "find" && !rev.empty())
+        one = q.findAt(value, rev, limit, wrong);
+      else if (tool == "members" && !rev.empty())
+        one = q.membersAt(value, rev, text("what"), text("filter"), wrong);
+      else if (tool == "body" && !rev.empty())
+        one = q.bodyAt(value, rev, limit, args["full"].boolean, wrong);
+      else if (tool == "body" && !diff.empty())
+        one = q.bodyDiff(value, line, diff, wrong);
+      else if (tool == "outline" && !rev.empty())
+        one = q.outlineAt(value, rev, number("depth", -1), wrong);
+      else if (tool == "find")
         one = q.find(value, limit, wrong, values.size() > 1); // (its lines name no text: several are headed)
       else if (tool == "declaration")
         one = q.declaration(value, line, wrong);
       else if (tool == "members")
         one = q.members(value, text("what"), args["inherited"].boolean, text("filter"), wrong);
+      else if (tool == "references" && !text("as").empty() && !text("access").empty())
+        wrong = "references: as is what holds a type, access a variable's reads or writes: one of them";
+      else if (tool == "references" && !text("as").empty())
+        one = q.holders(value, line, limit, wrong);
       else if (tool == "references")
         one = q.references(value, line, limit, text("access"), wrong);
       else if (tool == "callers")
@@ -5838,6 +5866,8 @@ int answerQuery(CompileFunction compile, const std::string& self, const std::vec
         one = q.tests(value, line, limit, wrong);
       else if (tool == "outline")
         one = q.outline(value, number("depth", -1), wrong);
+      else if (tool == "effects")
+        one = q.effects(value, line, limit, args["reads"].boolean, number("depth", -1), wrong);
       if (!wrong.empty())
         one = wrong, ++failed;
       if (!note.empty() && one.size() >= note.size() && one.compare(one.size() - note.size(), note.size(), note) == 0)
@@ -5900,6 +5930,10 @@ int runQuery(int argc, char** argv, CompileFunction compile)
         std::string value = p.values ? p.values : std::string(p.type) == "integer" ? "N" : "TEXT";
         std::replace(value.begin(), value.end(), ',', '|');
         std::string name = p.name;
+        if (name == "rev" || name == "diff")
+          value = "REV";
+        else if (name == "from")
+          value = "FILE";
         line += p.positional ? " " + std::string(name == "paths" ? "FILE" : name == "texts" ? "TEXT" : "NAME") + (std::string(p.type) == "strings" ? "..." : "")
                 : p.required ? std::string(" --") + p.name + " " + value
                              : std::string(" [--") + p.name + (std::string(p.type) == "boolean" ? "]" : " " + value + "]");
@@ -5963,6 +5997,12 @@ int runQuery(int argc, char** argv, CompileFunction compile)
         if (value.empty() || *end)
           return usage(a + " needs a number, not " + value);
         put(p->name, Json(n));
+      }
+      else if (std::string(p->name) == "from")
+      {
+        // (a file from the current directory, which the server that answers is not in)
+        std::error_code ec;
+        put(p->name, fs::absolute(fs::path(value), ec).lexically_normal().string());
       }
       else
         put(p->name, value);
@@ -6224,8 +6264,11 @@ namespace
     "to reading files and grep: references and callers are the uses the compiler resolved (a text search also finds "
     "comments, strings and other declarations of the name), members lists a class's fields and methods with their "
     "comments, body gives a function's text with its line numbers (a long class's as an overview, its longer functions "
-    "folded), tests the tests that run a function and the runner's arguments for them, rename renames a declaration in "
-    "the files. Names are written as code writes them (Inserter, Inserter::update, the tail of a qualified name is enough; "
+    "folded), tests the tests that run a function and the runner's arguments for them, effects what a function and everything "
+    "it calls can write, references with as field what holds a type, rev a declaration's text at another revision (diff: "
+    "what changed since). rename renames a declaration in the files, and replace and insertAfter write a new text in a "
+    "declaration's place or after it, so a function is changed without reading its file (body's text is what replace "
+    "replaces). Names are written as code writes them (Inserter, Inserter::update, the tail of a qualified name is enough; "
     "a test as `test Name`), and a tool takes several in one call (names: a list), each answered in turn: ask for all the "
     "names you need at once. Places are path:line, from the project's folder. Every answer is of the files as they are "
     "now: the first query checks the program (as long as a check of it takes), the next ones only what changed. The "

@@ -1,0 +1,48 @@
+// Boxes kept in a depot: what holds a Box, and what its functions write.
+i32 depotVisits = 0; // how often a depot was visited
+
+class Depot
+{
+public:
+  void receive(Box* box)
+  {
+    this.last = box;
+    this.boxes.push_back(box);
+    this.note();
+  }
+
+  void note()
+  {
+    ++this.received;
+    ++depotVisits;
+  }
+
+  i32 total() const { return this.received + depotVisits; }
+
+  void each(std::Function<void(Box&)> visit)
+  {
+    for (Box* box : this.boxes)
+      visit(*box);
+  }
+
+  void growAll()
+  {
+    this.each([&this](Box& box) { box.grow(this.step); });
+    Box* first = this.last;
+    auto bump = [first, &this]()
+    {
+      first->grow();
+      this.note();
+    };
+    bump();
+  }
+
+  void paint(geometry::Shape& shape) { shape.grow(this.step); }
+
+  Box* last = nullptr;
+  std::Vector<Box*> boxes;
+  Box^ spare;
+  Box sample;
+  i32 received = 0;
+  i32 step = 1;
+};
