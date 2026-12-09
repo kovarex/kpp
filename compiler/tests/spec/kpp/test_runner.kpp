@@ -1,5 +1,5 @@
 // spec: `kpp --test file.kpp` builds the file's `test name { }` declarations with a runner in place of main and runs them all
-// test:
+// test: --jobs 0
 // exit: 0
 int square(int x) { return x * x; }
 // Outside test code, check is an ordinary name; a test must not see one bare (kpp/test_check_hidden_name_is_error).

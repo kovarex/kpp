@@ -1,6 +1,7 @@
 kpp's test runner: runs the program's tests (design.md 8.7, docs/testing.md). Its options:
   --filter TEXT         the tests whose full name (Suite.Test, or file > test) contains TEXT, * matching anything; repeatable
-  --suite NAME          the tests of that suite (case ignored); repeatable
+  --suite NAME          the tests of that suite (case ignored); repeatable. With --filter: the tests that
+                        match one of the filters and are in one of the suites; none is an error
   --skip-suite NAME     not that suite's tests; repeatable
   --with-dependencies   also the suites the selected ones depend on
   --from NAME           from that test on, in the run's order
@@ -9,10 +10,15 @@ kpp's test runner: runs the program's tests (design.md 8.7, docs/testing.md). It
   --exit-on-failure     stop after the first failed test (dependencies run first)
   --shuffle [SEED]      a random order within the dependencies' order; prints the seed
   --slow SECONDS        a line for each test that ran longer (300 by default)
-  --jobs N              N worker processes; the output in the suites' order all the same. Without it one
-                        per hardware thread, no more than the selection's suites (one suite: in this process);
-                        --jobs 0: the tests one after another in this process (a debugger's breakpoints hold)
-  --durations FILE      in worker processes: an earlier run's --report, each test on its own, the longest first
+  --test-timeout SECONDS  a test that runs longer fails by name, its worker process ended, and the run goes on
+                        (600 by default, 0: no limit; none under --jobs 0 and -i); the run says what the
+                        other workers were in then, and on Ctrl-C what every worker was in
+  --jobs N              N worker processes, each given a test at a time; the output in the suites' order all the
+                        same. Without it one per hardware thread, no more than the selection's tests (one test:
+                        in this process); --jobs 0: the tests one after another in this process (a debugger's
+                        breakpoints hold)
+  --durations FILE      the longest test first by an earlier run's --report, in place of the last run's seconds
+                        (<executable>.durations, written by each run)
   --list                the selected tests, in the run's order, without running them
   --report FILE         one JSON line per test and a summary (- for stdout)
   --coverage FILE       a kpp --coverage build: what the tests ran, to FILE (- for stdout; else the build's --coverage-file or kpp-coverage.json)

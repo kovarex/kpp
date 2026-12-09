@@ -1,5 +1,5 @@
 // spec: require ends the test when it fails, a failing release_assert (an assert in a debug build) inside a test fails that test, and the run goes on; check and require are never compiled out
-// test:
+// test: --jobs 0
 // exit: 1
 struct Guard
 {

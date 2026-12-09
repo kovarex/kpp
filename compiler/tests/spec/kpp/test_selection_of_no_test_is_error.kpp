@@ -1,0 +1,12 @@
+// spec: a --suite and a --filter that each name tests and together none are an error, nothing runs (it would run 0 tests and pass): the tests run are those that match one of the filters and are in one of the suites
+// test: --suite Parsing --filter Printing.*
+// exit: 2
+suite Parsing
+{
+  test Numbers { std::println("Parsing.Numbers"); }
+}
+
+suite Printing
+{
+  test Numbers { std::println("Printing.Numbers"); }
+}

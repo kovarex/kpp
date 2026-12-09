@@ -1,5 +1,5 @@
 // spec: runTest of an unknown name, of an ambiguous one or of the running test fails and ends the caller
-// test:
+// test: --jobs 0
 // exit: 1
 suite A
 {

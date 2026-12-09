@@ -1,0 +1,1 @@
+--test-timeout ends a worker of --jobs: --jobs 0 runs the tests in this process, without a limit

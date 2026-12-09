@@ -1,0 +1,4 @@
+// spec: --test-timeout with --jobs 0 is an error: the tests run in this process, for a debugger, where nothing can end one that hangs
+// test: --jobs 0 --test-timeout 5
+// exit: 2
+test alone { }
