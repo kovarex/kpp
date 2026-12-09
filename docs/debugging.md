@@ -27,6 +27,16 @@ kpp --debug-info --exe out.exe program.kpp
   program's names: readableGeneratedName, tests.cpp). The test runner's own functions (`__kppRunWhole`, the runner's
   main) are in a file the build writes beside the executable, `kpp-generated\NAME\tests.kpp` (the runner's text,
   `<tests>.kpp` inside the compiler), so a stack trace and the debugger show a file that exists.
+- The destructor generated for a class that declares none (the function its vtable and a thrown object name, which
+  destroys its members and bases) is named as that class's destructor, `game::Crate::~Crate()`, a function of no
+  class at the class's line, where all of its code is; a profiler and a stack show it by that name. A compile server
+  gives it the class's new line when an edit moves the class (spec
+  kpp/server_line_added_above_a_class_moves_its_generated_destructors_debug_line).
+- Function names (tests\debuginfo.ps1, debuginfo\names.kpp): an optimized build's functions, which have line tables
+  alone, are each named in full, qualified and with their parameters (`game::Crate::add(int32, int32)`,
+  `game::twice<double>(double)`), which is what a profiler reads. An unoptimized build's member functions are their
+  classes' ("Member functions" below): CodeView names one `game::Crate::add`, without its parameters, the name by which
+  the debugger finds the function a watch calls, as in a C++ program's PDB; every other function keeps its parameters.
 - Every statement starts a line: its instructions are at the statement's first line. A `for`'s condition and step, a
   `while`'s and `do`'s condition and a range-`for`'s advance are at their own lines, so stepping through a loop comes
   back to its header. A `switch`'s cases are at their own statements' lines.

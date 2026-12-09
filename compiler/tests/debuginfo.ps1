@@ -281,4 +281,45 @@ $files = @(& $pdbutil dump -files $tpdb)
 if (@($files | Where-Object { $_ -match '<tests' }).Count -gt 0) { "FAIL debug info: tests.kpp's PDB names <tests>.kpp"; exit 1 }
 $runner = [IO.Path]::GetFullPath((Join-Path $work 'kpp-generated\tests\tests.kpp'))
 if (-not (Test-Path $runner) -or @($files | Where-Object { $_.Contains($runner) }).Count -eq 0) { "FAIL debug info: tests.kpp's PDB does not name $runner"; exit 1 }
+# The names a profiler and a stack read (debuginfo\names.kpp; docs/debugging.md, "Function names"). A debug build's PDB, as
+# one module and as 64: a function of no class with its parameters (an overload pair, a template's two instances), a member
+# function as its class's (the name a watch calls it by, an overload pair one name twice), and the destructor generated for
+# a class that declares none as that class's, not `kpp.dtor.<hash>`. An optimized build's line tables (its IR, before the
+# optimizer inlines a program this small): every one of them with its qualified name and its parameters, and the generated
+# destructor at its class's line.
+$names = Join-Path $PSScriptRoot 'debuginfo\names.kpp'
+foreach ($modules in '1', '64')
+{
+  $nexe = Join-Path $work "names$modules.exe"
+  Remove-Item "$work\names$modules.*" -ErrorAction SilentlyContinue
+  & $KppExe --quiet --debug-info --no-inline --modules $modules --exe $nexe $names
+  if ($LASTEXITCODE -ne 0) { "FAIL debug info: names.kpp at $modules module(s): compile"; exit 1 }
+  $printed = & $nexe
+  if ("$printed" -ne '37') { "FAIL debug info: names.kpp at $modules module(s) printed $printed"; exit 1 }
+  $procs = @(& $pdbutil dump -symbols ([IO.Path]::ChangeExtension($nexe, '.pdb')) | ForEach-Object { if ($_ -match 'S_[GL]PROC32 \[size = \d+\] `(.*)`') { $Matches[1] } })
+  $mine = @($procs | Where-Object { $_ -match '^game::' } | Sort-Object -CaseSensitive)
+  $want = @('game::Crate::add', 'game::Crate::add', 'game::Crate::weight', 'game::Label::~Label()', 'game::Shape::area', 'game::Shape::~Shape()',
+            'game::Stack<int32>::push', 'game::scale(double)', 'game::scale(int32)', 'game::twice<double>(double)', 'game::twice<int32>(int32)') | Sort-Object -CaseSensitive
+  if (Compare-Object $want $mine -SyncWindow 0 -CaseSensitive)
+  {
+    "FAIL debug info: names.kpp at $modules module(s): the PDB's functions of game are"
+    $mine | ForEach-Object { "  $_" }
+    exit 1
+  }
+  $helpers = @($procs | Where-Object { $_ -match 'kpp\.dtor\.' })
+  if ($helpers.Count -gt 0) { "FAIL debug info: names.kpp at $modules module(s): the PDB names $($helpers[0])"; exit 1 }
+}
+$nll = Join-Path $work 'names-release.ll'
+& $KppExe --quiet --release --debug-info --no-inline --modules 1 --emit-llvm $nll --exe (Join-Path $work 'names-release.exe') $names
+if ($LASTEXITCODE -ne 0) { "FAIL debug info: names.kpp, optimized: compile"; exit 1 }
+$subprograms = @(Get-Content $nll | ForEach-Object { if ($_ -match 'distinct !DISubprogram\(name: "(game::[^"]*)".*, line: (\d+), type: ') { "$($Matches[1]) $($Matches[2])" } } | Sort-Object -CaseSensitive)
+$want = @('game::Crate::add(int32) 18', 'game::Crate::add(int32, int32) 19', 'game::Crate::weight() const 17', 'game::Label::~Label() 8', 'game::Shape::area() const 28',
+          'game::Shape::~Shape() 25', 'game::Stack<int32>::push(int32) 37', 'game::scale(double) 44', 'game::scale(int32) 43', 'game::twice<double>(double) 46',
+          'game::twice<int32>(int32) 46') | Sort-Object -CaseSensitive
+if (Compare-Object $want $subprograms -SyncWindow 0 -CaseSensitive)
+{
+  "FAIL debug info: names.kpp, optimized: the functions of game in its debug information are"
+  $subprograms | ForEach-Object { "  $_" }
+  exit 1
+}
 "ok   debug info"

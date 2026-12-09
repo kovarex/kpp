@@ -676,6 +676,9 @@ namespace codegen
     // --debug-info: the program's main and wmain (their IR names), each with its DIFile and line, where
     // the entry that calls it is in the debug information (Emitter::emitEntry).
     NameKeyMap<std::pair<std::string, size_t>> entryDebug;
+    // --debug-info: the generated destructors (`@kpp.dtor.X`) the debug information names, each with its class, whose
+    // line its text holds: a compile server gives one its class's new line (Emitter::generatedDestructorDebug).
+    NameKeyMap<const Ty*> describedDestructors;
     NameKeyMap<std::string> stubMessages; // a stubbed function -> "qualified name at file:line"
   };
 
@@ -1040,4 +1043,9 @@ namespace codegen
   // name is its linkage name too: gdb shows a C++ function without one as its name and its parameters' types, the kept
   // instance's (`twice<...> [folded](Beta *)`), and one with a linkage name it cannot demangle as that name alone.
   std::string foldedDebugText(std::string_view text, std::string_view irName, bool linkageName);
+
+  // --debug-info: a generated destructor's metadata at a line, after its definition (Emitter::generatedDestructorDebug),
+  // and the text of one at another line, as that writes it there.
+  std::string generatedDestructorMetadata(std::string_view name, size_t line, std::string_view file);
+  std::string generatedDestructorAtLine(std::string_view text, size_t line);
 }

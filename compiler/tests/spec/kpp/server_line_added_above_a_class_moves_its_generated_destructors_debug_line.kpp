@@ -1,0 +1,114 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"), with --debug-info: a line added above a class that declares no destructor moves the debug line of the destructor generated for it (its DISubprogram's and its location's, the class's line), which no function of the program holds
+// steps: incremental
+// kpp: --debug-info
+//--- step: the program
+class Label
+{
+public:
+  ~Label() { ++This::destroyed; }
+
+  static i32 destroyed = 0;
+};
+class Crate
+{
+public:
+  Label label;
+  i32 items = 0;
+};
+class Shape
+{
+public:
+  virtual i32 area() const { return 2; }
+
+  Label label;
+};
+int main()
+{
+  {
+    Crate crate;
+    crate.items = 3;
+    Shape* shape = new Shape();
+    crate.items += shape->area();
+    delete shape;
+    std::println(crate.items);
+  }
+  std::println(Label::destroyed);
+  return 0;
+}
+// expect: 5
+// expect: 2
+//--- step: a line added above the classes
+// the classes
+class Label
+{
+public:
+  ~Label() { ++This::destroyed; }
+
+  static i32 destroyed = 0;
+};
+class Crate
+{
+public:
+  Label label;
+  i32 items = 0;
+};
+class Shape
+{
+public:
+  virtual i32 area() const { return 2; }
+
+  Label label;
+};
+int main()
+{
+  {
+    Crate crate;
+    crate.items = 3;
+    Shape* shape = new Shape();
+    crate.items += shape->area();
+    delete shape;
+    std::println(crate.items);
+  }
+  std::println(Label::destroyed);
+  return 0;
+}
+// expect: 5
+// expect: 2
+//--- step: a line added between them
+// the classes
+class Label
+{
+public:
+  ~Label() { ++This::destroyed; }
+
+  static i32 destroyed = 0;
+};
+class Crate
+{
+public:
+  Label label;
+  i32 items = 0;
+};
+// a shape
+class Shape
+{
+public:
+  virtual i32 area() const { return 2; }
+
+  Label label;
+};
+int main()
+{
+  {
+    Crate crate;
+    crate.items = 3;
+    Shape* shape = new Shape();
+    crate.items += shape->area();
+    delete shape;
+    std::println(crate.items);
+  }
+  std::println(Label::destroyed);
+  return 0;
+}
+// expect: 5
+// expect: 2

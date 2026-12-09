@@ -2107,8 +2107,18 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     result.ir.append(e.moduleDecls[0].text);
     result.ir.append(ctors);
     result.ir.push_back('\n');
-    result.ir.append(e.shared.text);
     uint32_t nextDebugId = debugFirstId;
+    // (the generated destructors among the shared definitions number their metadata from 0 too)
+    size_t sharedAt = result.ir.size();
+    result.ir.append(e.shared.text);
+    if (sh.debugInfo && !sh.describedDestructors.empty())
+      for (size_t at = sharedAt; at < result.ir.size();)
+      {
+        size_t next = result.ir.find("\ndefine ", at);
+        next = next == std::string::npos ? result.ir.size() : next + 1;
+        nextDebugId += renumberDebugIds(result.ir.data() + at, next - at, nextDebugId);
+        at = next;
+      }
     if (sh.debugInfo)
     {
       // One definition after another, each numbering its metadata from 0 (Emitter::debugLines).
@@ -3672,6 +3682,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     sh.definedIn.erase(home);
     sh.declareLines.erase(helper);
     sh.emittedShared.erase(helper);
+    sh.describedDestructors.erase(helper);
     return true;
   };
   for (const std::string& helper : droppedHelpers)
@@ -4504,6 +4515,45 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         lineAgain(name, def, e.global.typeOfDeclIn(member.first, e.global.definitionArgs(def, e.global.classArgsOf(member.second))));
     }
     std::sort(which.begin(), which.end());
+  }
+  // --debug-info: a generated destructor is at its class's line, which no function holds: one of a class in a file whose
+  // lines an edit moved is given the line a build from scratch writes, in its home module's text (its object's line table
+  // patched where the build's lines are).
+  if (sh.debugInfo && !sh.describedDestructors.empty() && (!movedLines.empty() || !movedPositions.empty()))
+  {
+    std::unordered_set<const ParsedFile*> movedFiles;
+    for (const FunctionDecl* f : movedLines)
+      movedFiles.insert(f->file);
+    for (const MovedPositions& m : movedPositions)
+      movedFiles.insert(m.file);
+    for (auto& [helper, t] : sh.describedDestructors)
+    {
+      Decl* def = t->decl ? e.global.definitionOf(t->decl) : nullptr;
+      auto home = sh.definedIn.find(helper);
+      if (!def || !movedFiles.count(def->file) || home == sh.definedIn.end())
+        continue;
+      size_t line = e.generatedDestructorLine(t);
+      if (!line)
+        continue;
+      const std::string named = " " + helper + "(";
+      for (Shared::Definition& d : sh.definitions[home->second])
+      {
+        std::string_view text = d.text;
+        size_t at = text.starts_with("define ") ? 0 : text.find("\ndefine ");
+        if (!d.name.empty() || at == std::string_view::npos || text.substr(at, text.find('\n', at + 1) - at).find(named) == std::string_view::npos)
+          continue;
+        if (std::string now = generatedDestructorAtLine(text, line); now != text)
+        {
+          d = Shared::definitionOf(std::move(now));
+          if (std::find(which.begin(), which.end(), home->second) == which.end())
+          {
+            which.push_back(home->second);
+            linesOnly[home->second] = sh.patchableLines;
+          }
+        }
+        break;
+      }
+    }
   }
   // Placed again (Emitter::placeShortDefinitions): a definition placed elsewhere than before changes
   // both modules, and a module whose definitions changed changes those its definitions are placed in.
