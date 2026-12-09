@@ -1,0 +1,18 @@
+// spec: --test-timeout SECONDS: a test that never ends is failed by name once it ran that long, its worker process ended, and the run goes on: another process runs the rest (Hangs.After)
+// test: --jobs 2 --test-timeout 1
+// exit: 1
+suite Hangs
+{
+  test Forever
+  {
+    for (;;)
+      std::thisThread::sleepFor(std::Milliseconds(10));
+  }
+
+  test After { check(false, "after the timeout"); }
+}
+
+suite Other
+{
+  test Fine { }
+}

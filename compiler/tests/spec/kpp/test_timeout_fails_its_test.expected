@@ -1,0 +1,5 @@
+timed out: Hangs.Forever ran longer than 1 s (worker 1)
+failed: Hangs.Forever (timed out after 1 s)
+test_timeout_fails_its_test.kpp:12:16: check failed: false: after the timeout
+failed: Hangs.After
+3 tests, 2 failed (root failures: Hangs.Forever, Hangs.After)

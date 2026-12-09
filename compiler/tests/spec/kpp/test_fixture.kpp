@@ -1,5 +1,5 @@
 // spec: test Name : Fixture(arguments): the body is a member of a class derived from the fixture, built before the body and destroyed after it, also when the body fails
-// test:
+// test: --jobs 0
 // exit: 1
 class Counter
 {

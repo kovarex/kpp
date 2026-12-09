@@ -1,5 +1,5 @@
 // spec: an exception while building a fixture fails the test without running its body; one while destroying it fails the test too
-// test:
+// test: --jobs 0
 // exit: 1
 class Refuses
 {

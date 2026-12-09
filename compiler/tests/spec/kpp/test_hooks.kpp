@@ -1,5 +1,5 @@
 // spec: the runner calls testsSetup(the arguments it does not know) before the first test, testAfterEach() after each and testsTeardown() after the last, when the program defines them
-// test: --heavy --filter Hooks.*
+// test: --heavy --filter Hooks.* --jobs 0
 // exit: 1
 int leaked = 0;
 

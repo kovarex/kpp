@@ -230,11 +230,17 @@ wantexit() {
 @EXITS@    *) ;;
   esac
 }
+# A test build's arguments: its tests in its own process, so that what they print comes in their order.
+ownarguments() {
+  case "$1" in
+@TESTS@    *) ;;
+  esac
+}
 for exe in *.elf; do
   name=${exe%.elf}
   # (4 GB of address space each: a snippet that allocates until it fails, new_failure_throws_bad_alloc,
   # took the whole VM's memory and the VM with it in CI, run 41638108414)
-  ( ulimit -v 4194304; exec timeout 60 "./$exe" ) > "$name.out" 2> "$name.err"
+  ( ulimit -v 4194304; exec timeout 60 "./$exe" $(ownarguments "$name") ) > "$name.out" 2> "$name.err"
   code=$?
   normalise < "$name.out" > "$name.got"
   want=$(wantexit "$name")
@@ -278,6 +284,11 @@ def build_env(info):
 def wsl_path(path):
     drive, rest = os.path.splitdrive(os.path.abspath(path))
     return "/mnt/" + drive[0].lower() + rest.replace("\\", "/")
+
+def own_arguments(info):
+    """What a snippet's program is run with when no `// test:` line says: a test build (`// kpp: --tests`) runs its
+    tests in its own process, so that what they print comes in the tests' order (worker processes print at once)."""
+    return ["--jobs", "0"] if "--tests" in shlex.split(info["kpp"]) else []
 
 def run_program(exe, arguments=()):
     if TARGET == "linux" and not NATIVE:
@@ -521,7 +532,7 @@ def build_and_run(path, area, name, work):
         result["status"] = "built"
         return result
     try:
-        r = subprocess.run(run_program(exe), env=program_env(exe), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+        r = subprocess.run(run_program(exe, own_arguments(info)), env=program_env(exe), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
     except subprocess.TimeoutExpired:
         result["status"] = "FAIL"; result["note"] = "program timed out"; return finish(result)
     # (`// exit: N` without `run:`: the program's own, as a --target linux run checks it, where `run:` snippets
@@ -710,7 +721,7 @@ def run_steps(path, info, work, options, result):
             if c.returncode != 0 or reported or not os.path.exists(exe):
                 result["status"] = "FAIL"; result["note"] = f"{step}: " + (reported or first_complaint(output) or "the build failed"); return result
             try:
-                r = subprocess.run(run_program(exe), env=program_env(exe), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+                r = subprocess.run(run_program(exe, own_arguments(info)), env=program_env(exe), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
             except subprocess.TimeoutExpired:
                 result["status"] = "FAIL"; result["note"] = f"{step}: the program timed out"; return result
             # (the source by its name alone, as a test snippet's run prints it: a step's is built in the work directory)
@@ -892,7 +903,9 @@ def apply_known_freebsd(results, whole, path=KNOWN_FREEBSD, bundle=True, part=No
         exits = "".join(f"    {r['area']}.{r['name']}) echo {int(r['info']['exit'])} ;;\n"
                         for r in sorted(results, key=lambda r: (r["area"], r["name"])) if r["info"]["exit"] is not None)
         with open(os.path.join(OUT, "run.sh"), "w", encoding="utf-8", newline="\n") as f:
-            f.write(FREEBSD_RUN_SH.replace("@EXITS@", exits))
+            tests = "".join(f"    {r['area']}.{r['name']}) echo {' '.join(own_arguments(r['info']))} ;;\n"
+                            for r in sorted(results, key=lambda r: (r["area"], r["name"])) if own_arguments(r["info"]))
+            f.write(FREEBSD_RUN_SH.replace("@EXITS@", exits).replace("@TESTS@", tests))
     if part:
         mine, every, first = part
         return sorted(name for name in known if name not in seen and (name in mine or (first and name not in every)))
@@ -1070,7 +1083,7 @@ def main():
             remove_tree(os.path.join(OUT, entry))
     if TARGET == "freebsd":
         with open(os.path.join(OUT, "run.sh"), "w", encoding="utf-8", newline="\n") as f:
-            f.write(FREEBSD_RUN_SH.replace("@EXITS@", "")) # (the exit codes once the snippets are built: apply_known_freebsd)
+            f.write(FREEBSD_RUN_SH.replace("@EXITS@", "").replace("@TESTS@", "")) # (the exit codes once the snippets are built: apply_known_freebsd)
     files = [f for f in snippet_files() if args.filter in os.path.relpath(f, SNIPPETS).replace("\\", "/")]
     if only:
         files = [f for f in files if os.path.relpath(f, SNIPPETS).replace("\\", "/") in only]
