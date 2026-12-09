@@ -7,6 +7,8 @@
 param([string]$KppExe = "$PSScriptRoot\..\build\kpp.exe")
 $ErrorActionPreference = 'Stop'
 $work = Join-Path $PSScriptRoot '..\build\tests\sections'
+# A run's leftovers include the folder link.exe's incremental link keeps beside its executable.
+if (Test-Path $work) { cmd /c rd /s /q "$work" }
 New-Item -ItemType Directory -Force $work | Out-Null
 $work = (Resolve-Path $work).Path
 
@@ -49,7 +51,6 @@ $sections = @{}
 foreach ($mode in 'incremental', 'whole')
 {
   $exe = Join-Path $work "$mode.exe"
-  Remove-Item "$exe*" -ErrorAction SilentlyContinue
   $arguments = @('--quiet', '--toolchain', 'msvc', '--modules', '2')
   if ($mode -eq 'incremental') { $arguments += '--incremental-link' }
   $output = Native ($arguments + @('--exe', $exe, $source))
