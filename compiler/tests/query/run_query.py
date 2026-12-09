@@ -18,7 +18,7 @@ A line of queries.txt is the arguments after `kpp query`, or:
   env NAME=VALUE          the next queries run with that variable too (`env NAME=` without it again): another client's
                           environment, which a compile server's check counts
   # ...                   a comment
-A query that writes the copy's files (rename, replace, insertAfter): with --no-server each later query's copy has those
+A query that writes the copy's files (rename, replace, insertAfter, edit NAME): with --no-server each later query's copy has those
 before it made again (after the session's edits and commits, so such a query comes after the last of them), in the
 copy's folder.
 The standard library's folder is written <std> in the answers, the copy's folder <project>; the copy is a git checkout
@@ -30,6 +30,8 @@ on the branch query-tests as far as an answer tells (a .git/HEAD of its own). kp
 import argparse, concurrent.futures, difflib, json, os, re, shlex, shutil, stat, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# (the session's own edit of a file, `edit FILE: OLD => NEW`: not the query `edit NAME --old ...`)
+EDIT = re.compile(r"edit [^ ]+: ")
 ROOT = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
 
 
@@ -104,7 +106,7 @@ def run_session(kpp, lines, work, env, no_server, std):
     std_pattern = re.compile(re.escape(std.replace("\\", "/")) + "/", re.IGNORECASE if os.name == "nt" else 0)
     steps, edits, directory, renames, renamed, extra = [], [], ".", [], {}, {}
     for line in lines:
-        if line.startswith("edit "):
+        if EDIT.match(line):
             if renames:
                 sys.exit("run_query: an edit after a rename: the renames are made again after the edits")
             path, change = line[5:].split(": ", 1)
@@ -131,7 +133,7 @@ def run_session(kpp, lines, work, env, no_server, std):
                 else:
                     environment.pop(name, None)
             steps.append((line, list(edits), directory, environment))
-            if line.startswith(("rename ", "replace ", "insertAfter ")):
+            if line.startswith(("rename ", "replace ", "insertAfter ", "edit ")):
                 renames.append(line)
     answers = {}
     if not no_server:
@@ -310,7 +312,7 @@ def main():
         return 1
     with open(os.path.join(HERE, "mcp.jsonl"), encoding="utf-8") as f:
         messages = sum(1 for l in f if l.strip())
-    print(f"code queries: {sum(1 for l in lines if not l.startswith(('edit ', 'cd ', 'env ', 'commit ')))} queries answered alike through the compile servers "
+    print(f"code queries: {sum(1 for l in lines if not EDIT.match(l) and not l.startswith(('cd ', 'env ', 'commit ')))} queries answered alike through the compile servers "
           f"({served_seconds:.1f} s) and in their own processes ({alone_seconds:.1f} s), and {messages} messages to kpp --mcp, with and "
           f"without them, as queries.expected and mcp.expected have them: ALL PASSED")
     return 0

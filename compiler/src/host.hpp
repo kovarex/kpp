@@ -134,13 +134,14 @@ namespace host
 
   // A process run to its end: program with its arguments (no shell between; Windows quotes them as
   // CommandLineToArgvW reads them back), in directory ("": this one's). Its stdout and stderr:
-  // appended to appendTo when given (and no stdin), else this process's (its stdin too), passed through
-  // seen too (each piece as it comes; k 0 stdout, 1 stderr) when given. The exit code; -1, with why
-  // set, when it could not be started.
+  // appended to appendTo when given (and no stdin, or the file inputFrom as its stdin), else this process's
+  // (its stdin too), passed through seen too (each piece as it comes; k 0 stdout, 1 stderr) when given. The
+  // exit code; -1, with why set, when it could not be started.
   struct Run
   {
     std::filesystem::path directory;
     std::filesystem::path appendTo;
+    std::filesystem::path inputFrom;
     std::function<void(int k, const char* data, size_t size)> seen;
     PriorityGroup* group = nullptr; // (Windows: started in the group's job, which what it starts joins too)
   };

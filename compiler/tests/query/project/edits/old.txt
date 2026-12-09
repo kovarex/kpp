@@ -1,0 +1,2 @@
+    this.received += 1;
+    ++depotVisits;
