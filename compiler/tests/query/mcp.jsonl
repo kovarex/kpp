@@ -26,6 +26,12 @@
 {"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"check","arguments":{"project":7}}}
 {"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"outline","arguments":{"path":"src/Wide.kpp","depth":0}}}
 {"jsonrpc":"2.0","id":32,"method":"tools/call","params":{"name":"declaration","arguments":{"name":"Amount::operator new"}}}
+{"jsonrpc":"2.0","id":33,"method":"tools/call","params":{"name":"effects","arguments":{"name":"Depot::receive","depth":1}}}
+{"jsonrpc":"2.0","id":34,"method":"tools/call","params":{"name":"references","arguments":{"name":"Box","as":"field"}}}
+{"jsonrpc":"2.0","id":35,"method":"tools/call","params":{"name":"replace","arguments":{"name":"Depot::note","text":"  void note()\n  {\n    this.received += 2;\n  }"}}}
+{"jsonrpc":"2.0","id":36,"method":"tools/call","params":{"name":"insertAfter","arguments":{"name":"Depot::note","text":"\n  i32 twice() const { return this.total() * 2; }"}}}
+{"jsonrpc":"2.0","id":37,"method":"tools/call","params":{"name":"body","arguments":{"names":["Depot::note","Depot::twice"]}}}
+{"jsonrpc":"2.0","id":38,"method":"tools/call","params":{"name":"replace","arguments":{"name":"Depot::twice","text":"  i32 twice( {"}}}
 {"jsonrpc":"2.0","id":14,"method":"ping"}
 {"jsonrpc":"2.0","id":15,"method":"resources/list"}
 {"jsonrpc":"2.0","id":16,"method":"initialize","params":{"protocolVersion":"2099-01-01","capabilities":{}}}

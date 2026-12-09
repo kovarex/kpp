@@ -211,7 +211,11 @@ reading its files. Ask it before grep and before reading whole files (`kpp query
 | the functions that call it, or write it | `kpp query callers Inserter::moveHandTo`, `kpp query callers Inserter::handHeight --access write` |
 | a class's derived classes, a virtual function's overrides | `kpp query implementations UpdatableEntity::update` |
 | the tests that run it, and the test runner's arguments for just those | `kpp query tests Inserter::setHandPosition` |
+| the data members and containers that hold a type, and the lambdas that capture it | `kpp query references Inserter --as field` |
+| what a function can write: the fields and globals it and everything it calls change | `kpp query effects Inserter::update [--reads] [--depth 1]` |
+| its code at another revision (a branch, without a checkout), or what changed in it since | `kpp query body Inserter::update --rev master`, `--diff master` (`--rev`: also members, outline, find) |
 | rename it, in every file that names it (the files are written) | `kpp query rename Inserter::handHeight --to handLift` |
+| change a function without reading its file: new text in its place, or after it (the file is written) | `kpp query replace Inserter::update --from new.txt`, `kpp query insertAfter Inserter::update --text "..."` |
 | a file's declarations; its classes and functions alone | `kpp query outline src/Entity/Inserter.kpp [--depth 0]` |
 | the program's errors now, without a build, and which folder and branch was asked | `kpp query check` |
 | the same of another checkout (a worktree) | `kpp query --project C:\work\fix check` |
@@ -219,7 +223,7 @@ reading its files. Ask it before grep and before reading whole files (`kpp query
 A name is written as code writes it, and its tail is enough (`moveHandTo`); a test is `test Name`; an operator function
 is `Inserter::operator==`, `operator[]`, `Inserter::operator new`; `NAME:LINE` picks one of several so named. The
 answers are of the project in the current folder: in a worktree, ask from the worktree, or with `--project` (the
-tools' `project`). Each query but rename takes several names, each answered in turn: ask for all you need in one
+tools' `project`). Each query but rename, replace and insertAfter takes several names, each answered in turn: ask for all you need in one
 call (`kpp query body Inserter::update Inserter::moveHandTo`; the tools' `names` list). The first query starts the
 project's compile server, which checks the program (the game: up to a minute); the next ones check only what changed,
 so they follow your edits. grep stays the tool for text: strings, comments, file names, and code that is not kpp.

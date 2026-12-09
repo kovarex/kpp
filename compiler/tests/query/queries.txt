@@ -163,6 +163,54 @@ references Box::weight
 # Another cell: the release configuration compiles the use under `if constexpr (!config::debug)`.
 --configuration release check
 --configuration release references Box::grow --line 15
+# What a function can write (effects, Depot.kpp): its own writes and those of what it calls, the standard library's
+# among them, by class, globals first; its own code alone (depth 0, the calls beyond counted); what it only reads
+# too; a call through a std::Function, which cannot be followed, listed, the lambdas written in it followed; a virtual
+# call, every override's writes; a limit; a class, refused.
+effects Depot::receive --depth 1
+effects Depot::receive --depth 0
+effects Depot::total Depot::note --reads
+effects Depot::growAll --depth 2
+effects Depot::paint
+effects main --limit 5
+effects Depot
+# What holds a type (references --as field, Depot.kpp): a pointer, a container of pointers, an owning pointer and the
+# type itself as data members; a lambda that captures a pointer to it, one that captures `this` of it; an alias of a
+# container; a type nothing holds; what is refused (a function, as with access).
+references Box --as field
+references Depot geometry::Shape Ledger::Entry --as field
+references Wide --as field
+references Box::grow --as field
+references Box --as field --access read
+# Another revision (rev, diff): the files as they are committed and tagged `before`, then a function changed, one
+# added and one removed. A function's text there and its diff against it (changed, the same, new since); one removed
+# since, found there by its name; a class's members and a file's outline there; the names there; what is refused (a
+# line with rev, inherited, a name not there, no such revision, rev with diff).
+commit before
+edit src/Box.kpp: void grow() { this.grow(1); } => void grow() { this.grow(2); } bool isFlat() const { return this.depth == 0; }
+edit src/Box.kpp: this.height += by; => this.height += by; this.depth += by;
+edit src/Stock.kpp: usize changes() const { return this.history.size(); } => // (changes was here)
+body Box::grow --rev before
+body Box::grow:15 --diff before
+body Box::volume Box::isFlat --diff before
+body Stock::changes Stock --rev before --limit 6
+members Box --rev before
+members Box --rev before --what methods --filter grow
+members Color Box::grow --rev before
+outline src/Box.kpp --rev before --depth 0
+outline src/Box.kpp src/nowhere.kpp --rev before
+find grow --rev before --limit 3
+find Stock::ch --rev before
+body Box::grow:15 --rev before
+members Box --rev before --inherited
+body Box::isFlat --rev before
+body Box::grow --rev nowhere
+body Box::grow --rev before --diff before
+body Box::grow --diff before
+# (the files as they were, for what follows)
+edit src/Box.kpp: void grow() { this.grow(2); } bool isFlat() const { return this.depth == 0; } => void grow() { this.grow(1); }
+edit src/Box.kpp: this.height += by; this.depth += by; => this.height += by;
+edit src/Stock.kpp: // (changes was here) => usize changes() const { return this.history.size(); }
 # What the command line refuses.
 frob x
 body
@@ -186,3 +234,15 @@ rename Store::history --to countsAddedInTheirOrderUnderANameThatPushesTwoOfTheLi
 check
 body Rack
 tests Box::size
+# Edits by name, which write the file (the next queries see it): a function replaced by a text from a file, its comment
+# with it; a function inserted after another; what is refused, nothing written: a text the file would not parse with,
+# no text, a name of two declarations, a name the program has none of, the standard library's file.
+replace Depot::note --from edits/note.txt
+insertAfter Depot::total --text "  i32 twice() const { return this.total() * 2; }"
+body Depot::note Depot::twice
+replace Depot::total --text "  i32 total() const { return this.received + ; }"
+replace Depot::total
+replace Box::grow --text "  void grow() {}"
+insertAfter Depot::nothing --text "  i32 x = 0;"
+replace std::Vector::size --text "  usize size() const { return 0; }"
+check

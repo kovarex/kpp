@@ -165,24 +165,30 @@ class Stock  src/Stock.kpp:4
   class Stock
 
 > references Box::grow
-1 use of Box::grow (void grow(), src/Box.kpp:11) in 1 file
+2 uses of Box::grow (void grow(), src/Box.kpp:11) in 2 files
+src/Depot.kpp
+  34 Depot::growAll: first->grow();
 src/main.kpp
   28 main: box.grow();
-2 uses of Box::grow (void grow(i32 by), src/Box.kpp:14) in 2 files
+3 uses of Box::grow (void grow(i32 by), src/Box.kpp:14) in 3 files
 src/Box.kpp
   11 Box::grow: void grow() { this.grow(1); }
 src/BoxTests.kpp
   4 test BoxGrows: box.grow(2);
+src/Depot.kpp
+  30 Depot::growAll: this.each([&this](Box& box) { box.grow(this.step); });
 where grow appears and the compiler resolved nothing (2):
   src/main.kpp:16: b.grow();
   src/main.kpp:30 (not compiled in this cell): box.grow(2);
 
 > references Box::grow --line 14
-2 uses of Box::grow in 2 files
+3 uses of Box::grow in 3 files
 src/Box.kpp
   11 Box::grow: void grow() { this.grow(1); }
 src/BoxTests.kpp
   4 test BoxGrows: box.grow(2);
+src/Depot.kpp
+  30 Depot::growAll: this.each([&this](Box& box) { box.grow(this.step); });
 where grow appears and the compiler resolved nothing (2):
   src/main.kpp:16: b.grow();
   src/main.kpp:30 (not compiled in this cell): box.grow(2);
@@ -194,7 +200,9 @@ no declaration of Box::grow is on line 99 or holds it; its declarations:
 [exit 1]
 
 > references geometry::Shape::grow
-2 uses of geometry::Shape::grow in 2 files
+3 uses of geometry::Shape::grow in 3 files
+src/Depot.kpp
+  40 Depot::paint: void paint(geometry::Shape& shape) { shape.grow(this.step); }
 src/geometry/Square.kpp
   19 geometry::Square::grow: super::grow(by);
 src/main.kpp
@@ -261,9 +269,10 @@ references: access is for a variable, a data member or a parameter, not member f
 [exit 1]
 
 > callers Box::grow
-3 functions use Box::grow
+4 functions use Box::grow
 Box::grow  src/Box.kpp:11
 test BoxGrows  src/BoxTests.kpp:4
+Depot::growAll  src/Depot.kpp:30  (2 uses)
 main  src/main.kpp:28
 note: grow appears in 2 places where the compiler resolved nothing (references lists them)
 
@@ -273,7 +282,8 @@ note: grow appears in 2 places where the compiler resolved nothing (references l
 totalArea  src/main.kpp:7
 
 > callers geometry::Circle::grow
-2 functions use geometry::Shape::grow
+3 functions use geometry::Shape::grow
+Depot::paint  src/Depot.kpp:40
 geometry::Square::grow  src/geometry/Square.kpp:19
 main  src/main.kpp:26
 note: grow appears in 2 places where the compiler resolved nothing (references lists them)
@@ -573,7 +583,7 @@ nothing is named Nothing in the program of <project> (branch query-tests)
 [exit 1]
 
 > tests geometry::Circle::grow
-no test reaches geometry::Shape::grow; 2 functions use it, at any depth
+no test reaches geometry::Shape::grow; 3 functions use it, at any depth
 note: grow appears in 2 places where the compiler resolved nothing (references lists them)
 
 > outline src/BoxTests.kpp
@@ -1136,15 +1146,271 @@ edit src/Box.kpp: this.height * this.depth * (this.weight > 0 ? 1 : 0); } => thi
 checked every target, release, with its tests, in <project> (branch query-tests): no errors
 
 > --configuration release references Box::grow --line 15
-3 uses of Box::grow in 3 files
+4 uses of Box::grow in 4 files
 src/Box.kpp
   12 Box::grow: void grow() { this.grow(1); }
 src/BoxTests.kpp
   4 test BoxGrows: box.grow(2);
+src/Depot.kpp
+  30 Depot::growAll: this.each([&this](Box& box) { box.grow(this.step); });
 src/main.kpp
   30 main: box.grow(2);
 where grow appears and the compiler resolved nothing (1):
   src/main.kpp:16: b.grow();
+
+> effects Depot::receive --depth 1
+Depot::receive writes 7 data members and globals, itself and the 2 functions it can call through 1 call or fewer (a virtual call: every override; not followed: the destructors a scope's end runs)
+globals
+  depotVisits  written in Depot::note  src/Depot.kpp:17
+Depot
+  boxes  written in Depot::receive  src/Depot.kpp:10
+  last  written in Depot::receive  src/Depot.kpp:9
+  received  written in Depot::note  src/Depot.kpp:16
+std::Vector
+  allocated  written in std::Vector::push_back  <std>/core/Vector.kpp:276
+  items  written in std::Vector::push_back  <std>/core/Vector.kpp:276
+  length  written in std::Vector::push_back  <std>/core/Vector.kpp:293
+calls deeper than depth 1, not followed (8)
+
+> effects Depot::receive --depth 0
+Depot::receive writes 2 data members and globals, itself and the 0 functions it can call through 0 calls or fewer (a virtual call: every override; not followed: the destructors a scope's end runs)
+Depot
+  boxes  written in Depot::receive  src/Depot.kpp:10
+  last  written in Depot::receive  src/Depot.kpp:9
+calls deeper than depth 0, not followed (2)
+
+> effects Depot::total Depot::note --reads
+Depot::total writes 0 data members and globals and only reads 2, itself and the 0 functions it can call (a virtual call: every override; not followed: the destructors a scope's end runs)
+globals
+  depotVisits  read in Depot::total  src/Depot.kpp:20
+Depot
+  received  read in Depot::total  src/Depot.kpp:20
+
+Depot::note writes 2 data members and globals and only reads 0, itself and the 0 functions it can call (a virtual call: every override; not followed: the destructors a scope's end runs)
+globals
+  depotVisits  written in Depot::note  src/Depot.kpp:17
+Depot
+  received  written in Depot::note  src/Depot.kpp:16
+
+> effects Depot::growAll --depth 2
+Depot::growAll writes 7 data members and globals, itself and the 9 functions it can call through 2 calls or fewer (a virtual call: every override; not followed: the destructors a scope's end runs)
+globals
+  depotVisits  written in Depot::note  src/Depot.kpp:17
+Box
+  height  written in Box::grow  src/Box.kpp:18
+  width  written in Box::grow  src/Box.kpp:17
+Depot
+  received  written in Depot::note  src/Depot.kpp:16
+std::FunctionImpl
+  invoke  written in std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:60
+  operations  written in std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:62
+  storage  written in std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:59
+calls deeper than depth 2, not followed (1)
+calls it cannot follow (1): through a function pointer or a std::Function, whose target may write anything
+  Depot::each  src/Depot.kpp:25: visit(*box);
+
+> effects Depot::paint
+Depot::paint writes 2 data members and globals, itself and the 2 functions it can call (a virtual call: every override; not followed: the destructors a scope's end runs)
+geometry::Shape
+  grown  written in geometry::Shape::grow  src/geometry/Shape.kpp:9
+geometry::Square
+  side  written in geometry::Square::grow  src/geometry/Square.kpp:20
+
+> effects main --limit 5
+main writes 15 data members and globals, itself and the 49 functions it can call (a virtual call: every override; not followed: the destructors a scope's end runs)
+Box
+  height  written in Box::grow  src/Box.kpp:18
+  stacked  written in main  src/main.kpp:33
+  width  written in Box::grow  src/Box.kpp:17
+geometry::Circle
+  radius  written in geometry::Circle::Circle  src/geometry/Circle.kpp:8
+geometry::Shape
+  grown  written in geometry::Shape::grow  src/geometry/Shape.kpp:9
+... 10 more (limit shows more)
+functions it can call that have no body here (7): imported C, built in or declared alone
+  std::_aligned_free
+  std::_aligned_malloc
+  std::free
+  std::malloc
+  std::memcpy
+  std::memmove
+  std::strlen
+
+> effects Depot
+effects: of a function, not class Depot  src/Depot.kpp:4
+[exit 1]
+
+> references Box --as field
+4 data members hold Box (itself, a pointer, a reference or an owning pointer to it, or a container of those) in 1 file
+src/Depot.kpp
+  42 Depot::last: Box* last = nullptr  (pointer)
+  43 Depot::boxes: std::Vector<Box*> boxes  (pointer)
+  44 Depot::spare: Box^ spare  (owning pointer)
+  45 Depot::sample: Box sample  (by value)
+1 lambda captures it by a capture written out (what a default capture, [&] or [=], takes is not listed)
+src/Depot.kpp
+  32 Depot::growAll captures first  (pointer): auto bump = [first, &this]()
+
+> references Depot geometry::Shape Ledger::Entry --as field
+0 data members hold Depot (itself, a pointer, a reference or an owning pointer to it, or a container of those)
+2 lambdas capture it by a capture written out (what a default capture, [&] or [=], takes is not listed)
+src/Depot.kpp
+  30 Depot::growAll captures this  (reference): this.each([&this](Box& box) { box.grow(this.step); });
+  32 Depot::growAll captures this  (reference): auto bump = [first, &this]()
+
+0 data members hold geometry::Shape (itself, a pointer, a reference or an owning pointer to it, or a container of those)
+0 lambdas capture it by a capture written out (what a default capture, [&] or [=], takes is not listed)
+
+2 data members hold Ledger::Entry (itself, a pointer, a reference or an owning pointer to it, or a container of those) in 1 file
+src/Ledger.kpp
+  50 Ledger::Archive::pages: std::Vector<std::Vector<Entry>> pages  (by value)
+  100 Ledger::entries: std::Vector<Entry> entries  (by value)
+0 lambdas capture it by a capture written out (what a default capture, [&] or [=], takes is not listed)
+
+> references Wide --as field
+0 data members hold Wide (itself, a pointer, a reference or an owning pointer to it, or a container of those)
+0 lambdas capture it by a capture written out (what a default capture, [&] or [=], takes is not listed)
+
+> references Box::grow --as field
+references: as field is for a class, a struct or an enum, not member function Box::grow  src/Box.kpp:12
+[exit 1]
+
+> references Box --as field --access read
+references: as is what holds a type, access a variable's reads or writes: one of them
+[exit 1]
+
+commit before
+
+edit src/Box.kpp: void grow() { this.grow(1); } => void grow() { this.grow(2); } bool isFlat() const { return this.depth == 0; }
+
+edit src/Box.kpp: this.height += by; => this.height += by; this.depth += by;
+
+edit src/Stock.kpp: usize changes() const { return this.history.size(); } => // (changes was here)
+
+> body Box::grow --rev before
+member function Box::grow  src/Box.kpp:12 at before
+12   void grow() { this.grow(1); }
+member function Box::grow  src/Box.kpp:15-19 at before
+14   // Grows each side by `by`.
+15   void grow(i32 by)
+16   {
+17     this.width += by;
+18     this.height += by;
+19   }
+
+> body Box::grow:15 --diff before
+member function Box::grow  src/Box.kpp:15-19 against before (src/Box.kpp:15-19 there): 1 line added, 1 removed
+@@ -15,5 +15,5 @@
+   void grow(i32 by)
+   {
+     this.width += by;
+-    this.height += by;
++    this.height += by; this.depth += by;
+   }
+
+> body Box::volume Box::isFlat --diff before
+member function Box::volume  src/Box.kpp:11 against before (src/Box.kpp:11 there): no difference
+
+member function Box::isFlat  src/Box.kpp:12 against before: new since (Box::isFlat is not declared at before: the file that declares it now does not declare it there (src/Box.kpp), nor does any file there have the word isFlat)
+
+> body Stock::changes Stock --rev before --limit 6
+member function Stock::changes  src/Stock.kpp:16 at before
+16   usize changes() const { return this.history.size(); }
+
+class Stock  src/Stock.kpp:4-53 at before
+4 class Stock
+5 {
+6 public:
+7   void add(Color color, i32 count)
+8   {
+9     this.counts[color] += count;
+... 44 more lines (limit shows more)
+
+> members Box --rev before
+struct Box  src/Box.kpp:3 at before, as its file declares it there (no inherited members, no instantiations): 8 members
+  5 i32 width = 1  // in tiles
+  5 i32 height = 2  // in tiles
+  6 i32 depth = 3
+  7 i32 weight = 5  // in kilograms
+  9 i32 stacked = 0  // How many boxes are stacked.
+  11 i32 volume() const
+  12 void grow()
+  15 void grow(i32 by)  // Grows each side by `by`.
+
+> members Box --rev before --what methods --filter grow
+struct Box  src/Box.kpp:3 at before, as its file declares it there (no inherited members, no instantiations): 2 members with grow in the name
+  12 void grow()
+  15 void grow(i32 by)  // Grows each side by `by`.
+
+> members Color Box::grow --rev before
+enum Color  src/Color.kpp:1 at before, as its file declares it there (no inherited members, no instantiations): 4 members
+  3 Red
+  3 Green
+  3 Blue
+  5 bool isWarm() const  // red alone
+
+member function Box::grow (src/Box.kpp at before) is no class, struct or enum: it has no members
+
+> outline src/Box.kpp --rev before --depth 0
+src/Box.kpp at before: 9 declarations, 1 no deeper than 0
+3 struct Box  (8 in it)
+
+> outline src/Box.kpp src/nowhere.kpp --rev before
+src/Box.kpp at before: 9 declarations
+3 struct Box
+  5 data member i32 width = 1
+  5 data member i32 height = 2
+  6 data member i32 depth = 3
+  7 data member i32 weight = 5
+  9 data member i32 stacked = 0
+  11 member function i32 volume() const
+  12 member function void grow()
+  15 member function void grow(i32 by)
+
+src/nowhere.kpp is not at before
+
+> find grow --rev before --limit 3
+8 declarations at before named like grow, as the files there declare them (nothing resolved: no instantiations, no members the compiler adds)
+member function Box::grow  src/Box.kpp:12
+member function Box::grow  src/Box.kpp:15
+member function geometry::Shape::grow  src/geometry/Shape.kpp:9
+... 5 more (limit shows more)
+
+> find Stock::ch --rev before
+1 declaration at before named like Stock::ch, as the files there declare them (nothing resolved: no instantiations, no members the compiler adds)
+member function Stock::changes  src/Stock.kpp:16
+
+> body Box::grow:15 --rev before
+rev: Box::grow:15 picks by a line of the file as it is now: name it without one
+[exit 1]
+
+> members Box --rev before --inherited
+rev: not with inherited (a revision's members are those its file declares)
+[exit 1]
+
+> body Box::isFlat --rev before
+Box::isFlat is not declared at before: the file that declares it now does not declare it there (src/Box.kpp), nor does any file there have the word isFlat
+[exit 1]
+
+> body Box::grow --rev nowhere
+nowhere is no revision of the repository of <project> (branch query-tests) (a commit, a branch or a tag is)
+[exit 1]
+
+> body Box::grow --rev before --diff before
+rev: not with diff (one revision)
+[exit 1]
+
+> body Box::grow --diff before
+2 declarations are named Box::grow: line picks the one to compare
+  member function Box::grow  src/Box.kpp:12
+  member function Box::grow  src/Box.kpp:15
+[exit 1]
+
+edit src/Box.kpp: void grow() { this.grow(2); } bool isFlat() const { return this.depth == 0; } => void grow() { this.grow(1); }
+
+edit src/Box.kpp: this.height += by; this.depth += by; => this.height += by;
+
+edit src/Stock.kpp: // (changes was here) => usize changes() const { return this.history.size(); }
 
 > frob x
 kpp query: no tool is named frob
@@ -1155,16 +1421,19 @@ usage: kpp query [--project DIR] [--target T] [--configuration C] [--set NAME=VA
   one name or several, each answered in turn (NAME:LINE: of several declarations so named, the one on that
   line); an operator function is named as written (Box::operator==, operator[], Box::operator new,
   Box::operator bool); the tools (docs/code-queries.md):
-  find TEXT... [--limit N]
+  find TEXT... [--limit N] [--rev REV]
   declaration NAME... [--line N]
-  members NAME... [--what all|fields|methods|types] [--inherited] [--filter TEXT]
-  references NAME... [--line N] [--limit N] [--access read|write]
+  members NAME... [--what all|fields|methods|types] [--inherited] [--filter TEXT] [--rev REV]
+  references NAME... [--line N] [--limit N] [--access read|write] [--as field]
   callers NAME... [--line N] [--limit N] [--access read|write]
-  body NAME... [--line N] [--limit N] [--full]
+  body NAME... [--line N] [--limit N] [--full] [--rev REV] [--diff REV]
   implementations NAME... [--line N]
   tests NAME... [--line N] [--limit N]
   rename NAME --to TEXT [--line N]
-  outline FILE... [--depth N]
+  replace NAME [--text TEXT] [--from FILE] [--line N]
+  insertAfter NAME [--text TEXT] [--from FILE] [--line N]
+  effects NAME... [--line N] [--limit N] [--reads] [--depth N]
+  outline FILE... [--depth N] [--rev REV]
   check
 [exit 2]
 
@@ -1181,16 +1450,19 @@ usage: kpp query [--project DIR] [--target T] [--configuration C] [--set NAME=VA
   one name or several, each answered in turn (NAME:LINE: of several declarations so named, the one on that
   line); an operator function is named as written (Box::operator==, operator[], Box::operator new,
   Box::operator bool); the tools (docs/code-queries.md):
-  find TEXT... [--limit N]
+  find TEXT... [--limit N] [--rev REV]
   declaration NAME... [--line N]
-  members NAME... [--what all|fields|methods|types] [--inherited] [--filter TEXT]
-  references NAME... [--line N] [--limit N] [--access read|write]
+  members NAME... [--what all|fields|methods|types] [--inherited] [--filter TEXT] [--rev REV]
+  references NAME... [--line N] [--limit N] [--access read|write] [--as field]
   callers NAME... [--line N] [--limit N] [--access read|write]
-  body NAME... [--line N] [--limit N] [--full]
+  body NAME... [--line N] [--limit N] [--full] [--rev REV] [--diff REV]
   implementations NAME... [--line N]
   tests NAME... [--line N] [--limit N]
   rename NAME --to TEXT [--line N]
-  outline FILE... [--depth N]
+  replace NAME [--text TEXT] [--from FILE] [--line N]
+  insertAfter NAME [--text TEXT] [--from FILE] [--line N]
+  effects NAME... [--line N] [--limit N] [--reads] [--depth N]
+  outline FILE... [--depth N] [--rev REV]
   check
 [exit 2]
 
@@ -1262,3 +1534,46 @@ class Rack  src/BoxTests.kpp:9-15
 1 test reaches Box::size
 test BoxArea::Volume  src/ShapeTests.kpp:28
 the runner's arguments that run them: --filter BoxArea.Volume
+
+> replace Depot::note --from edits/note.txt
+replaced member function Depot::note in src/Depot.kpp: lines 14-18 are now 14-19
+
+> insertAfter Depot::total --text "  i32 twice() const { return this.total() * 2; }"
+inserted after member function Depot::total in src/Depot.kpp: line 22
+
+> body Depot::note Depot::twice
+member function Depot::note  src/Depot.kpp:15-19
+14   // Counts a box received.
+15   void note()
+16   {
+17     this.received += 1;
+18     ++depotVisits;
+19   }
+
+member function Depot::twice  src/Depot.kpp:22
+22   i32 twice() const { return this.total() * 2; }
+
+> replace Depot::total --text "  i32 total() const { return this.received + ; }"
+replace: src/Depot.kpp would not parse with the new text, nothing written: line 21: expected expression
+[exit 1]
+
+> replace Depot::total
+replace needs the new text: text, or from, a file that holds it (one of them)
+[exit 1]
+
+> replace Box::grow --text "  void grow() {}"
+2 declarations are named Box::grow: line picks one
+  member function Box::grow  src/Box.kpp:12
+  member function Box::grow  src/Box.kpp:15
+[exit 1]
+
+> insertAfter Depot::nothing --text "  i32 x = 0;"
+nothing is named Depot::nothing in the program of <project> (branch query-tests)
+[exit 1]
+
+> replace std::Vector::size --text "  usize size() const { return 0; }"
+replace: <std>/core/Vector.kpp is outside the project (<project> (branch query-tests)): not written
+[exit 1]
+
+> check
+checked every target, debug, with its tests, in <project> (branch query-tests): no errors
