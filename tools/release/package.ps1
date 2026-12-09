@@ -218,6 +218,8 @@ Lap 'freebsd sysroot'
 
 CopyTree "$repository\stdlib" "$kpp\stdlib"
 CopyTree "$repository\projectlib" "$kpp\projectlib"
+# kpp's documentation, which `kpp docs` prints from beside the compiler (docs/build.md, "Installing").
+CopyTree "$repository\docs" "$kpp\docs"
 # The official libraries (libraries\NAME: each one's tracked files, its tests and licence texts
 # included), which use("NAME") finds there when a project has no copy of its own (kovarex,
 # 2026-11-04: the installed kpp alone is enough). They are this release's versions.
@@ -243,7 +245,8 @@ kpp $Version$(if ($Commit) { " ($Commit)" })
 
 kpp.exe is the compiler. In a project's directory (one with build.kpp), run kpp for a menu, or
 kpp (every target, debug), kpp release, kpp TARGET CONFIGURATION, kpp TARGET --run,
-kpp --generate-visual-studio-files. kpp new makes a project. Documentation: https://github.com/kovarex/kpp/blob/master/docs/build.md
+kpp --generate-visual-studio-files. kpp new makes a project. Documentation: docs\ (kpp docs lists its
+pages, kpp docs build prints one), and https://github.com/kovarex/kpp/blob/master/docs/build.md
 
 Nothing else is needed: kpp brings its own toolchain (bin\: llvm-mingw's clang and lld with
 MinGW-w64, NOTICE-toolchain.txt), and its programs use only DLLs every Windows 10 and 11 has.
@@ -339,6 +342,12 @@ try
       $printed -notmatch "(?m)^sysroot freebsd-x86_64: $([regex]::Escape("$kpp\sysroots\freebsd-x86_64")) \(FreeBSD 14\.3-RELEASE" -or
       $printed -notmatch "(?m)^libraries: $([regex]::Escape("$kpp\libraries ($($libraries -join ', '))"))$") { throw "kpp --version printed:`n$printed" }
   Write-Output $printed
+  # Its documentation beside it: the pages listed, and a section of one.
+  $pages = (& "$kpp\kpp.exe" docs 2>&1 | ForEach-Object { "$_" }) -join "`n"
+  $section = (& "$kpp\kpp.exe" docs build installing 2>&1 | ForEach-Object { "$_" }) -join "`n"
+  if ($LASTEXITCODE -ne 0 -or $pages -notmatch '(?m)^build\s+Building kpp programs$' -or $pages -notmatch '(?m)^stdlib/vector\s' -or
+      $section -notmatch '(?m)^## Installing$') { throw "kpp docs did not print the package's documentation:`n$pages`n$section" }
+  Write-Output "smoke test: kpp docs lists the package's documentation and prints a section of it"
 }
 finally
 {

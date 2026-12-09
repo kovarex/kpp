@@ -42,7 +42,7 @@ function KppInput([string[]]$lines, [string[]]$arguments)
 
 # The sections, each started as `project.ps1 -Section NAME`, its output kept and shown in this order,
 # its exit code its failures; one that stops on an error of its own (not a Fail) is a failure too.
-$sections = 'basic', 'clibs', 'libraries', 'syslibs', 'matrix', 'sanitize', 'outside', 'runfile', 'measure', 'paths', 'readonly', 'linkinputs', 'pch', 'buildinfo', 'commands', 'usersettings', 'publish', 'registry', 'https', 'copies', 'update', 'cinclude', 'licenses', 'ports', 'longline'
+$sections = 'basic', 'clibs', 'libraries', 'syslibs', 'matrix', 'sanitize', 'serveridle', 'emitasm', 'outside', 'runfile', 'measure', 'paths', 'readonly', 'linkinputs', 'pch', 'buildinfo', 'commands', 'usersettings', 'publish', 'registry', 'https', 'copies', 'update', 'cinclude', 'licenses', 'ports', 'longline'
 function Run([string]$name) { return $Section -eq $name }
 if (-not $Section)
 {
@@ -701,6 +701,144 @@ if (Run 'sanitize')
     $asanCode = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'
     if ($asanCode -ne 1 -or ($report -join "`n") -notmatch 'AddressSanitizer: heap-use-after-free') { Fail "build\asan\app.exe freed: exit $asanCode, no heap-use-after-free report`n$($report -join "`n")" }
+    # The runtime's dynamic libraries (docs/build.md, "Sanitizers"): the ones the toolchain has as DLLs alone are beside
+    # the executable (the bundled toolchain's three; Visual Studio's clang's one where it has no static runtime), and
+    # beside the executable an after-build step links elsewhere, where it would not start without them. A build that
+    # changes nothing copies none again: the next one goes through while each is open and denies writing.
+    $toolchain = "$(& $KppExe --version | Where-Object { $_ -match '^toolchain: ' })"
+    $expected = @()
+    if ($toolchain -match '\(bundled') { $expected = 'libclang_rt.asan_dynamic-x86_64.dll', 'libc++.dll', 'libunwind.dll' }
+    elseif ($toolchain -match '^toolchain: (.+)\\bin\\clang\.exe \(')
+    {
+      $runtimes = @(Get-ChildItem "$($Matches[1])\lib\clang\*\lib\windows" -Filter 'clang_rt.asan*' -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+      if ($runtimes -contains 'clang_rt.asan_dynamic-x86_64.dll' -and $runtimes -notcontains 'clang_rt.asan-x86_64.lib') { $expected = @('clang_rt.asan_dynamic-x86_64.dll') }
+    }
+    $missing = @($expected | Where-Object { -not (Test-Path "build\asan\$_") })
+    if ($missing) { Fail "build\asan has no $($missing -join ', '), which app.exe imports (toolchain: $toolchain)" }
+    $stray = @(Get-ChildItem 'build\debug' -Filter '*.dll' | ForEach-Object { $_.Name })
+    if ($stray) { Fail "build\debug, a build without a sanitizer, has $($stray -join ', ')" }
+    Set-Content 'build.kpp' "void build(Project& project)`n{`n  Executable& app = project.executable(`"app`", {`"src`"});`n  app.linkAfterBuild(`"{exe}`", `"bin/{configuration}/app.exe`");`n  project.configuration(`"asan`", `"debug`").sanitize(`"address`");`n}"
+    $output = (Kpp @('debug', 'asan', '--no-server')) -join "`n"
+    $missing = @($expected | Where-Object { -not (Test-Path "bin\asan\$_") })
+    $stray = @(Get-ChildItem 'bin\debug' -Filter '*.dll' -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+    if ($code -ne 0 -or -not (Test-Path 'bin\asan\app.exe') -or $missing -or $stray)
+    { Fail "the executable linked into bin\asan: exit $code, missing there [$($missing -join ', ')], in bin\debug [$($stray -join ', ')]`n$output" }
+    $held = @(foreach ($name in $expected) { foreach ($directory in 'build\asan', 'bin\asan') { if (Test-Path "$directory\$name") { [IO.File]::Open((Resolve-Path "$directory\$name").Path, 'Open', 'Read', 'Read') } } })
+    try
+    {
+      Add-Content 'src\main.kpp' '// built again'
+      $output = (Kpp @('asan', '--no-server')) -join "`n"
+      if ($code -ne 0) { Fail "a second asan build, the runtime's files in place and open: exit $code (it wrote one again?)`n$output" }
+    }
+    finally { foreach ($file in $held) { $file.Dispose() } }
+  }
+  finally { Pop-Location }
+}
+
+# How long a compile server stays (docs/build.md, "How long a compile server stays"): a project's build leaves its
+# cell's server running; the next, with --server-idle 0, is that server's (the option is no part of its key), which
+# then exits, its log saying why; --no-server starts none. --server-idle's value is checked, and so is build.kpp.user's
+# serverIdleMinutes; the IDE files made with --server-idle build with it.
+if (Run 'serveridle')
+{
+  $idle = Join-Path $work 'serveridle'
+  New-Item -ItemType Directory -Force "$idle\src" | Out-Null
+  Push-Location $idle
+  try
+  {
+    Set-Content 'build.kpp' "void build(Project& project)`n{`n  project.executable(`"app`", {`"src`"});`n}"
+    Set-Content 'src\main.kpp' "int main() { std::println(`"idle`"); return 0; }"
+    $serverDirectory = Join-Path ([IO.Path]::GetTempPath()) 'kpp-server'
+    # The keys of the project's cells' servers that run (as usersettings' Cells).
+    function IdleServers()
+    {
+      $running = @{}
+      foreach ($process in @(Get-Process))
+      {
+        $path = $process.Path
+        if ($path -and (Split-Path -Leaf $path) -match '^kpp-server-([0-9a-f]{16})\.exe$') { $running[$Matches[1]] = $true }
+      }
+      $keys = @()
+      foreach ($record in @(Get-ChildItem (Join-Path $serverDirectory '*.args') -ErrorAction SilentlyContinue))
+      {
+        if (-not $running.ContainsKey($record.BaseName)) { continue }
+        try { $parts = [IO.File]::ReadAllText($record.FullName) -split "`0" } catch { continue }
+        $at = [array]::IndexOf($parts, '--exe')
+        if ($at -ge 0 -and $parts[$at + 1].StartsWith("$idle\build\", [StringComparison]::OrdinalIgnoreCase)) { $keys += $record.BaseName }
+      }
+      return $keys
+    }
+    $output = (Kpp @('debug')) -join "`n"
+    $first = @(IdleServers)
+    if ($code -ne 0 -or $first.Count -ne 1) { Fail "kpp debug: exit $code, $($first.Count) servers of its cell running, 1 expected`n$output" }
+    if ((Get-Content 'build.kpp.user' -Raw) -notmatch '(?m)^serverIdleMinutes = 60\r?$') { Fail "build.kpp.user, as kpp wrote it, has no serverIdleMinutes = 60:`n$(Get-Content 'build.kpp.user' -Raw)" }
+    Start-Sleep -Seconds 3 # (a check of the server's: an hour's idle keeps it)
+    if (@(IdleServers).Count -ne 1) { Fail 'the server of kpp debug went within 3 s, with an hour to stay' }
+    $output = (Kpp @('debug', '--server-idle', '0')) -join "`n"
+    if ($code -ne 0) { Fail "kpp debug --server-idle 0: exit $code`n$output" }
+    $deadline = (Get-Date).AddSeconds(30)
+    while (@(IdleServers).Count -ne 0 -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+    $log = @(Get-Content (Join-Path $serverDirectory "$($first[0]).log") -ErrorAction SilentlyContinue)
+    if (@(IdleServers).Count -ne 0 -or "$($log[-1])" -notmatch 'idle for 0 minutes: exiting$' -or -not ($log -match 'build 2: '))
+    { Fail "kpp debug --server-idle 0: the first build's server did not build it and exit ($(@(IdleServers).Count) running); its log's end:`n$(($log | Select-Object -Last 4) -join "`n")" }
+    $output = (Kpp @('debug', '--no-server')) -join "`n"
+    if ($code -ne 0 -or @(IdleServers).Count -ne 0) { Fail "kpp debug --no-server: exit $code, $(@(IdleServers).Count) servers running afterwards`n$output" }
+    $output = (Kpp @('debug', '--no-server', '--server-idle', 'soon')) -join "`n"
+    if ($code -eq 0 -or $output -notmatch [regex]::Escape('--server-idle soon: the minutes a compile server stays without a build, a whole number from 0 to 10080')) { Fail "--server-idle soon: exit $code`n$output" }
+    $output = (Kpp @('--no-server', '--generate-visual-studio-files', '--server-idle', '5')) -join "`n"
+    $project = Get-Content 'build\visual-studio\app.vcxproj' -Raw -ErrorAction SilentlyContinue
+    if ($code -ne 0 -or $project -notmatch '<NMakeBuildCommandLine>[^<]*app debug --msvc-diagnostics --server-idle 5</NMakeBuildCommandLine>' -or
+        $project -notmatch '<NMakeReBuildCommandLine>[^<]*app release --msvc-diagnostics --server-idle 5 --rebuild</NMakeReBuildCommandLine>')
+    { Fail "kpp --generate-visual-studio-files --server-idle 5: exit $code, its builds do not pass it on`n$output" }
+    Set-Content 'build.kpp.user' 'serverIdleMinutes = 0'
+    $output = (Kpp @('debug', '--no-server')) -join "`n"
+    if ($code -ne 1 -or $output -notmatch [regex]::Escape("$idle\build.kpp.user:1: error: serverIdleMinutes is a whole number from 1 to 10080, not ``0``")) { Fail "serverIdleMinutes = 0: exit $code`n$output" }
+    Remove-Item 'build.kpp.user'
+    Kpp @('--stop-server') | Out-Null
+  }
+  finally { Pop-Location }
+}
+
+# --emit-asm (docs/build.md, "The assembly of a build"): a cell's assembly in one file beside its build, the debug
+# build's from its modules, the release build's from its link's optimization across them; the path as the command
+# line means it, no piece left beside the executable, and none of it in a build without the option. Errors: more
+# cells than one, a build that writes no executable.
+if (Run 'emitasm')
+{
+  $asm = Join-Path $work 'emitasm'
+  New-Item -ItemType Directory -Force "$asm\src" | Out-Null
+  Push-Location $asm
+  try
+  {
+    Set-Content 'build.kpp' "void build(Project& project)`n{`n  project.executable(`"app`", {`"src`"});`n}"
+    Set-Content 'src\main.kpp' "int emitAsmMarker(int count)`n{`n  int sum = 0;`n  for (int i = 0; i < count; ++i)`n    sum += i * count;`n  return sum;`n}`n`nint main(int argc, char** argv)`n{`n  std::println(emitAsmMarker(argc));`n  return 0;`n}"
+    $output = (Kpp @('debug')) -join "`n"
+    $pieces = @(Get-ChildItem 'build\debug' | Where-Object { $_.Name -match 'emit-asm' })
+    if ($code -ne 0 -or $pieces) { Fail "kpp debug, without --emit-asm: exit $code, [$($pieces -join ', ')] beside the executable`n$output" }
+    Kpp @('--stop-server') | Out-Null
+    foreach ($configuration in 'debug', 'release')
+    {
+      $file = "out\$configuration.s"
+      $output = (Kpp @('app', $configuration, '--emit-asm', $file)) -join "`n"
+      $text = if (Test-Path $file) { Get-Content $file -Raw } else { '' }
+      $pieces = @(Get-ChildItem "build\$configuration" | Where-Object { $_.Name -match 'emit-asm' })
+      # (the debug build has the function as written; the release build's link may have put it into main)
+      $names = if ($configuration -eq 'debug') { 'emitAsmMarker', '(?m)^w?main:' } else { , '(?m)^w?main:' }
+      $lacking = @($names | Where-Object { $text -notmatch $_ })
+      if ($code -ne 0 -or $lacking -or $text -notmatch '(?m)^\s+ret' -or $text -notmatch '(?m)^# app\.exe\.emit-asm\.s' -or $pieces -or
+          -not (Test-Path "build\$configuration\app.exe") -or $output -notmatch [regex]::Escape("kpp: wrote $asm\$file, the assembly of"))
+      { Fail "kpp app $configuration --emit-asm ${file}: exit $code, $($text.Length) characters, without [$($lacking -join ', ')], left beside the executable [$($pieces -join ', ')]`n$output" }
+      $ErrorActionPreference = 'Continue'
+      $printed = "$(& "build\$configuration\app.exe")"
+      $ErrorActionPreference = 'Stop'
+      if ($printed -ne '0') { Fail "build\$configuration\app.exe, built with --emit-asm, printed '$printed', not 0" }
+    }
+    $output = (Kpp @('debug', 'release', '--emit-asm', 'out\both.s')) -join "`n"
+    if ($code -ne 2 -or $output -notmatch 'error: --emit-asm writes one program''s assembly: name one target and one configuration; this names 2 cells' -or (Test-Path 'out\both.s'))
+    { Fail "kpp debug release --emit-asm: exit $code`n$output" }
+    $output = (Kpp @('--emit-asm', 'out\none.s', 'src\main.kpp')) -join "`n"
+    if ($code -ne 2 -or $output -notmatch [regex]::Escape("--emit-asm writes the assembly of an executable's code: it goes with --exe") -or (Test-Path 'out\none.s'))
+    { Fail "kpp --emit-asm FILE src\main.kpp, a build without --exe: exit $code`n$output" }
   }
   finally { Pop-Location }
 }
@@ -924,6 +1062,39 @@ if (Run 'outside')
   $env:KPP_CLANG, $env:KPP_VSWHERE = $saved
   if (-not $output.StartsWith("$built`n") -or $output -notmatch '(?m)^stdlib: .*\(missing\)$' -or
       $output -notmatch '(?m)^toolchain: none: this kpp has no toolchain of its own' -or $output -notmatch '(?m)^libraries: .*\(none\)$') { Fail "an installation's kpp --version:`n$output" }
+  # kpp new's arguments: --help prints its usage, any other option and a second directory are errors, and none of
+  # them makes a project (`kpp new --help` made one named --help).
+  $new = Join-Path $work 'new-arguments'
+  New-Item -ItemType Directory -Force $new | Out-Null
+  Push-Location $new
+  try
+  {
+    $output = (Kpp @('new', '--help')) -join "`n"
+    if ($code -ne 0 -or -not $output.StartsWith('usage: kpp new [DIRECTORY]')) { Fail "kpp new --help: exit $code`n$output" }
+    $output = (Kpp @('new', '--frobnicate')) -join "`n"
+    if ($code -ne 2 -or $output -notmatch 'error: kpp new has no option --frobnicate') { Fail "kpp new --frobnicate: exit $code`n$output" }
+    $output = (Kpp @('new', 'one', 'two')) -join "`n"
+    if ($code -ne 2 -or $output -notmatch 'error: kpp new takes one directory, and two is a second') { Fail "kpp new one two: exit $code`n$output" }
+    $made = @(Get-ChildItem -Force | ForEach-Object { $_.Name })
+    if ($made) { Fail "kpp new --help, --frobnicate and one two wrote [$($made -join ', ')]" }
+    Kpp @('new', 'made') | Out-Null
+    if ($code -ne 0 -or -not (Test-Path 'made\build.kpp') -or -not (Test-Path 'made\src\main.kpp')) { Fail "kpp new made: exit $code, no project in made\" }
+  }
+  finally { Pop-Location }
+  # kpp docs (docs/build.md, "Installing"): the documentation beside the compiler (the repository's, for a build of kpp):
+  # its pages, one page, a heading's section with its subsections, a paragraph's that begins in bold, and the errors.
+  $output = (Kpp @('docs')) -join "`n"
+  if ($code -ne 0 -or $output -notmatch '(?m)^build\s+Building kpp programs$' -or $output -notmatch '(?m)^stdlib/vector\s+Vector') { Fail "kpp docs: exit $code`n$output" }
+  $output = (Kpp @('docs', 'stdlib/vector')) -join "`n"
+  if ($code -ne 0 -or $output -ne ((Get-Content "$PSScriptRoot\..\..\docs\stdlib\vector.md") -join "`n")) { Fail "kpp docs stdlib/vector did not print docs\stdlib\vector.md: exit $code" }
+  $output = (Kpp @('docs', 'build', 'Installing')) -join "`n"
+  if ($code -ne 0 -or -not $output.StartsWith('## Installing') -or $output -notmatch '(?m)^### The toolchain' -or $output -match '(?m)^## Versions$') { Fail "kpp docs build Installing: exit $code`n$($output.Substring(0, [Math]::Min(400, $output.Length)))" }
+  $output = (Kpp @('docs', 'build', 'compile', 'server', 'stays')) -join "`n"
+  if ($code -ne 0 -or -not $output.StartsWith('**How long a compile server stays.**') -or $output -match 'The assembly of a build\.\*\*') { Fail "kpp docs build compile server stays: exit $code`n$output" }
+  $output = (Kpp @('docs', 'nosuchpage')) -join "`n"
+  if ($code -ne 2 -or $output -notmatch "error: kpp's documentation has no page nosuchpage; its pages: build ") { Fail "kpp docs nosuchpage: exit $code`n$output" }
+  $output = (Kpp @('docs', 'build', 'nosuchsection')) -join "`n"
+  if ($code -ne 1 -or $output -notmatch 'error: no section of build is headed with nosuchsection; its headings:' -or $output -notmatch '(?m)^  ## Installing$') { Fail "kpp docs build nosuchsection: exit $code`n$output" }
 }
 
 # `kpp --run` in a project: a path ending in .kpp right after --run, with no target or configuration
@@ -1441,8 +1612,8 @@ if (Run 'usersettings')
     $output = (Kpp @('debug')) -join "`n"
     $written = Get-Content 'build.kpp.user' -Raw -ErrorAction SilentlyContinue
     if ($code -ne 0 -or $output -notmatch [regex]::Escape("kpp: wrote $settings\build.kpp.user, your settings for building this project, each at its default") -or
-        $written -notmatch '(?m)^maxConfigurationsInMemory = 2\r?$')
-    { Fail "the first build did not write build.kpp.user with maxConfigurationsInMemory = 2: exit $code`n$output`n$written" }
+        $written -notmatch '(?m)^maxConfigurationsInMemory = 2\r?$' -or $written -notmatch '(?m)^serverIdleMinutes = 60\r?$')
+    { Fail "the first build did not write build.kpp.user with maxConfigurationsInMemory = 2 and serverIdleMinutes = 60: exit $code`n$output`n$written" }
     $output = (Kpp @('release')) -join "`n"
     if ($code -ne 0) { Fail "kpp release: exit $code`n$output" }
     Start-Sleep -Seconds 3 # (a check of each server's, which keeps both configurations)

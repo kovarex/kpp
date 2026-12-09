@@ -28,6 +28,8 @@ cp "$compiler" "$kpp/kpp"
 cp "$repository/LICENSE" "$kpp/LICENSE.txt"
 cp -R "$repository/stdlib" "$kpp/stdlib"
 cp -R "$repository/projectlib" "$kpp/projectlib"
+# kpp's documentation, which `kpp docs` prints from beside the compiler.
+cp -R "$repository/docs" "$kpp/docs"
 # The toolchain, its links kept as links (cp -R follows none).
 toolchain=$(sh "$repository/tools/sysroot/llvm-macos-toolchain.sh" | tail -n 1)
 cp -R "$toolchain/bin" "$kpp/bin"

@@ -88,22 +88,27 @@ std::filesystem::path linuxSanitizerRuntime(const Options& options, const std::s
 // libclang_rt.asan_dynamic-x86_64.dll, beside its clang, which needs that toolchain's libc++.dll and
 // libunwind.dll), so the executable gets a copy of each beside it and runs from anywhere. macOS's is a
 // dylib only, LLVM's libclang_rt.asan_osx_dynamic.dylib, which the executable looks for beside itself
-// (@executable_path): a copy goes there too. MSVC's and Linux's runtimes are linked statically: nothing
-// to place.
+// (@executable_path): a copy goes there too. Linux's runtime is linked statically, and so is MSVC's where
+// its clang has the static one (clang_rt.asan-x86_64.lib, to LLVM 18); a later clang has the DLL alone
+// (clang_rt.asan_dynamic-x86_64.dll, in its resource directory), which the executable then imports: a copy
+// of it goes beside the executable too. A file that is there with its size and time is left: a build that
+// changes nothing copies nothing.
 void placeSanitizerRuntime(const Options& options)
 {
-  if (!options.sanitizeAddress || !(options.target.gnu || options.target.mac()) || options.exe.empty())
+  if (!options.sanitizeAddress || !(options.target.windows() || options.target.mac()) || options.exe.empty())
     return;
   std::error_code ec;
   std::filesystem::path clang = std::filesystem::canonical(clangPath(), ec);
   std::filesystem::path into = std::filesystem::absolute(options.exe, ec).parent_path();
-  std::filesystem::create_directories(into, ec);
   std::vector<std::filesystem::path> runtime;
   if (options.target.mac())
     runtime.push_back(macAddressSanitizerRuntime());
-  else
+  else if (options.target.gnu)
     for (const char* name : {"libclang_rt.asan_dynamic-x86_64.dll", "libc++.dll", "libunwind.dll"})
       runtime.push_back(clang.parent_path() / name);
+  else if (std::filesystem::path dynamic = sanitizerRuntime("windows", "clang_rt.asan_dynamic-x86_64.dll");
+           std::filesystem::is_regular_file(dynamic, ec) && !std::filesystem::is_regular_file(dynamic.parent_path() / "clang_rt.asan-x86_64.lib", ec))
+    runtime.push_back(dynamic);
   for (const std::filesystem::path& from : runtime)
   {
     std::string name = from.filename().string();
@@ -114,10 +119,9 @@ void placeSanitizerRuntime(const Options& options)
       codegenExit = 1;
       return;
     }
-    std::filesystem::copy_file(from, into / name, std::filesystem::copy_options::update_existing, ec);
-    if (ec)
+    if (std::string error; !placeRuntimeFile(from, into, error))
     {
-      fprintf(stderr, "error: cannot copy %s to %s: %s\n", from.string().c_str(), into.string().c_str(), ec.message().c_str());
+      fprintf(stderr, "error: %s\n", error.c_str());
       codegenExit = 1;
       return;
     }
@@ -353,4 +357,98 @@ std::vector<std::string> splitFlags(const std::string& text)
     out.push_back(current);
   return out;
 }
+}
+
+// (project.hpp's: a project's build calls them too)
+static std::vector<std::filesystem::path> emittedAssemblyPieces(const std::string& exe)
+{
+  std::filesystem::path program = std::filesystem::absolute(exe);
+  std::string prefix = program.filename().string() + ".emit-asm.s";
+  std::vector<std::filesystem::path> pieces;
+  std::error_code ec;
+  for (std::filesystem::directory_iterator i(program.parent_path(), ec), end; !ec && i != end; i.increment(ec))
+    if (i->path().filename().string().starts_with(prefix) && i->is_regular_file(ec))
+      pieces.push_back(i->path());
+  std::sort(pieces.begin(), pieces.end());
+  return pieces;
+}
+
+void clearEmittedAssembly(const std::string& exe)
+{
+  std::error_code ec;
+  for (const std::filesystem::path& piece : emittedAssemblyPieces(exe))
+    std::filesystem::remove(piece, ec);
+}
+
+bool joinEmittedAssembly(const std::string& exe, const std::string& file, std::string& error)
+{
+  std::vector<std::filesystem::path> pieces = emittedAssemblyPieces(exe);
+  std::error_code ec;
+  std::erase(pieces, std::filesystem::absolute(file, ec)); // (a file so named is no piece of itself)
+  if (std::filesystem::path directory = std::filesystem::absolute(file, ec).parent_path(); !directory.empty())
+    std::filesystem::create_directories(directory, ec);
+  FILE* out = host::openFile(file, "wb");
+  if (!out)
+  {
+    error = "cannot write it";
+    return false;
+  }
+  uintmax_t bytes = 0;
+  size_t joined = 0;
+  bool written = true;
+  std::vector<char> buffer(1 << 20);
+  for (const std::filesystem::path& piece : pieces)
+  {
+    FILE* in = host::openFile(piece, "rb");
+    if (!in)
+      continue;
+    bool first = true;
+    for (size_t n; (n = fread(buffer.data(), 1, buffer.size(), in)) > 0; bytes += n, first = false)
+    {
+      if (first) // (an empty piece has no line)
+        written = fprintf(out, "%s# %s\n", joined++ ? "\n" : "", piece.filename().string().c_str()) > 0 && written;
+      written = fwrite(buffer.data(), 1, n, out) == n && written;
+    }
+    fclose(in);
+  }
+  written = fclose(out) == 0 && written;
+  for (const std::filesystem::path& piece : pieces)
+    std::filesystem::remove(piece, ec);
+  std::filesystem::remove(exe + ".emit-asm.rsp", ec); // (its link's arguments, when the link wrote them)
+  // No piece, or none with a line: never an empty file taken for a program without code.
+  if (!bytes || !written)
+  {
+    std::filesystem::remove(file, ec);
+    error = bytes ? "not all of it could be written" : "the build left no assembly beside " + exe;
+    return false;
+  }
+  printf("kpp: wrote %s, the assembly of %s (%zu module%s, %.1f MB)\n", file.c_str(), exe.c_str(), joined, joined == 1 ? "" : "s",
+         double(bytes) / 1048576.0);
+  fflush(stdout);
+  return true;
+}
+
+const std::vector<std::string>& sanitizerRuntimeNames()
+{
+  static const std::vector<std::string> names = {"libclang_rt.asan_dynamic-x86_64.dll", "libc++.dll", "libunwind.dll",
+                                                 "clang_rt.asan_dynamic-x86_64.dll", "libclang_rt.asan_osx_dynamic.dylib"};
+  return names;
+}
+
+bool placeRuntimeFile(const std::filesystem::path& from, const std::filesystem::path& into, std::string& error)
+{
+  std::filesystem::path to = into / from.filename();
+  std::error_code ec, there, size, time;
+  if (std::filesystem::is_regular_file(to, there) && std::filesystem::file_size(to, size) == std::filesystem::file_size(from, size) && !size &&
+      std::filesystem::last_write_time(to, time) == std::filesystem::last_write_time(from, time) && !time)
+    return true;
+  std::filesystem::create_directories(into, ec);
+  std::filesystem::copy_file(from, to, std::filesystem::copy_options::overwrite_existing, ec);
+  if (ec)
+  {
+    error = "cannot copy " + from.string() + " to " + into.string() + ": " + ec.message();
+    return false;
+  }
+  std::filesystem::last_write_time(to, std::filesystem::last_write_time(from, time), ec); // (the next build's comparison)
+  return true;
 }

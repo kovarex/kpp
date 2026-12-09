@@ -33,4 +33,7 @@ struct UserSettings
   // server: protocol"). One configuration more, and the servers of the one built least recently exit (server.cpp,
   // beyondProjectLimit).
   uint32_t maxConfigurationsInMemory = 2;
+  // The minutes a compile server of the project's cells stays in memory without a build before it exits (server.cpp);
+  // a build's --server-idle says another for its server.
+  uint32_t serverIdleMinutes = 60;
 };

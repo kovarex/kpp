@@ -875,7 +875,8 @@ void runCodegen(Build& build)
     // (Not in a build the checker's errors fail already, --keep-going aside: it compiles no object, as a
     // server's build that follows its kept session compiles none; a streamed piece's object was written
     // and --verify-incremental found the two builds' outputs different.)
-    if (inProcess && outputModules != modules && !options.exe.empty() && options.emitLLVM.empty() && !options.check &&
+    // (Nor with --emit-asm, which compiles each module's text again once the build has.)
+    if (inProcess && outputModules != modules && !options.exe.empty() && options.emitLLVM.empty() && options.emitAsm.empty() && !options.check &&
         (options.keepGoing || !global.hasCheckerErrors()))
     {
       backEnd = std::make_unique<BackEndPool>(options.threads, std::max(1u, options.threads / 2)); // (half of them while codegen runs: BackEndPool)
@@ -1025,6 +1026,58 @@ void runCodegen(Build& build)
       return;
     }
   }
+  // --emit-asm FILE (docs/build.md, "The assembly of a build"): the assembly of the code this build links, beside the
+  // build. A build whose modules are compiled to objects compiles each module's text once more, to assembly, with the
+  // flags of its object. One whose code the link generates (ThinLTO, --lto full) links once more, lld writing each
+  // LTO module's assembly in place of the executable, without ThinLTO's cache (whose entries are objects). The pieces
+  // (EXE.emit-asm.s...) are then made the one file. Nothing of it runs without the option.
+  const bool emitAsm = !options.emitAsm.empty();
+  const bool asmFromLink = emitAsm && (fullLTO || (thinLTO && !cg.modules.empty()));
+  const std::string asmPiece = options.exe + ".emit-asm.s", asmCommandPath = options.exe + ".emit-asm.command";
+  if (asmFromLink && (options.target.mac() || xcodeToolchain()))
+  {
+    fprintf(stderr, "error: --emit-asm: an optimized build for %s generates its code in the link, and neither ld64.lld nor Apple's "
+                    "linker writes assembly; --no-optimize builds have it\n",
+            options.target.name.c_str());
+    codegenExit = 1;
+    return;
+  }
+  auto asmDone = [&]
+  {
+    std::string error;
+    if (joinEmittedAssembly(options.exe, options.emitAsm, error))
+      return true;
+    fprintf(stderr, "error: --emit-asm %s: %s\n", options.emitAsm.c_str(), error.c_str());
+    codegenExit = 1;
+    return false;
+  };
+  // The link that writes assembly: run once the build's own link has (its inputs are that link's), by kpp's project
+  // build under --defer-link.
+  auto asmLink = [&](const std::string& command)
+  {
+    if (options.deferLink)
+    {
+      if (!writeFile(asmCommandPath, command))
+        codegenExit = 1;
+      return;
+    }
+    if (codegenExit)
+      return;
+    if (int rc = host::shell(command); rc != 0)
+    {
+      fprintf(stderr, "error: --emit-asm %s: the link that writes the assembly failed (exit %d); its messages are above\n", options.emitAsm.c_str(), rc);
+      codegenExit = 1;
+      return;
+    }
+    asmDone();
+  };
+  if (emitAsm)
+  {
+    std::error_code ec;
+    std::filesystem::remove(asmCommandPath, ec);
+    clearEmittedAssembly(options.exe);
+  }
+  const std::string asmLinkFlag = options.target.msvc() ? "-Wl,/lldemit:asm" : "-Wl,--lto-emit-asm";
   report("toolchain: %s (%s, %s: links with %s)\n", clang.c_str(),
          bundledToolchain()        ? "bundled"
          : getenv("KPP_CLANG")     ? "KPP_CLANG"
@@ -1098,9 +1151,24 @@ void runCodegen(Build& build)
     if (xcodeToolchain())
       command = "\"" + clang + "\" " + level + targetFlags(options) + " -w " + compileFlags + " -c " + source + " -o \"" + options.exe + ".o\" && \"" +
                 platformClangPath() + "\" \"" + options.exe + ".o\" -o \"" + options.exe + "\" " + linkFlags(options, wideEntry(parsed, symbols, options.target));
+    // --emit-asm: the module compiled to assembly as the command above compiles it, or, when the link generates its
+    // code (--lto full), that link writing assembly.
+    std::string asmCommand = "\"" + clang + "\" " + level + targetFlags(options) + " -w " + compileFlags + " " + source;
+    if (asmFromLink)
+      asmCommand += " -o \"" + asmPiece + "\" -fuse-ld=lld " + ltoLinkFlags(options) + " " + asmLinkFlag + " " + linkFlags(options, wideEntry(parsed, symbols, options.target));
+    else
+      asmCommand += " -S -o \"" + asmPiece + "\"";
+    if (emitAsm && !asmFromLink && (host::shell(asmCommand) != 0 || !asmDone()))
+    {
+      fprintf(stderr, "%s: error: --emit-asm: clang wrote no assembly; its messages are above\n", llPath.c_str());
+      codegenExit = 1;
+      return;
+    }
     if (options.deferLink) // (one module: its compile goes with the link)
     {
       deferLinkCommand(options, command);
+      if (asmFromLink)
+        asmLink(asmCommand);
       report("clang:   deferred with the link\n");
       return;
     }
@@ -1112,6 +1180,8 @@ void runCodegen(Build& build)
       fprintf(stderr, "%s: error: clang failed (exit %d); its messages are above\n", llPath.c_str(), rc); // (whatever --quiet says)
       codegenExit = 1;
     }
+    if (asmFromLink)
+      asmLink(asmCommand);
     return;
   }
   if (stop)
@@ -1130,7 +1200,8 @@ void runCodegen(Build& build)
   {
     std::string objects, flags;
   };
-  auto linkLines = [&]
+  // (asmOnly: --emit-asm's link, which writes the LTO modules' assembly as output's pieces)
+  auto linkLines = [&](const std::string& output = std::string(), bool asmOnly = false)
   {
     LinkLines lines;
     auto slashes = [](std::string path) // clang reads a backslash in a response file as an escape
@@ -1151,8 +1222,11 @@ void runCodegen(Build& build)
     if (options.viaCpp)
       for (const std::string& flag : splitFlags(cppLinkFlags(options)))
         response += "\"" + slashes(flag) + "\"\n";
-    response += "-o \"" + slashes(options.exe) + "\"\n";
-    if (thinLTO)
+    response += "-o \"" + slashes(output.empty() ? options.exe : output) + "\"\n";
+    if (asmOnly)
+      response += asmLinkFlag + "\n-fuse-ld=lld\n" + (thinLTO ? "-flto=thin\n" : "-flto\n") + optLevel + "\n" +
+                  (thinLTO ? (options.target.msvc() ? "-Wl,/opt:lldltojobs=" : "-Wl,--thinlto-jobs=") + std::to_string(std::max(1u, options.threads)) + "\n" : std::string());
+    else if (thinLTO)
     {
       // lld runs the ThinLTO back ends on the compiler's threads, and keeps their results for the
       // modules that did not change (the cache next to the executable).
@@ -1415,6 +1489,35 @@ void runCodegen(Build& build)
     if (!options.keepGoing)
       return;
   }
+  // --emit-asm of a build whose modules are objects: each module's text to assembly, as its object was compiled.
+  if (emitAsm && !asmFromLink && !failures)
+  {
+    std::atomic<int> asmFailures{0};
+    parallelFor(cg.modules.size(), options.threads, [&](size_t k)
+    {
+      char number[16];
+      snprintf(number, sizeof number, ".%06zu", k);
+      std::string llPath = asmPiece + number + ".ll", text;
+      if (!textForTarget) // (its object's text was the back end's in this process: clang's is the target's)
+      {
+        text = cg.modules[k];
+        forTarget(text, options);
+      }
+      std::string command = "\"" + clang + "\" " + level + targetFlags(options) + " -w " + compileFlags + " " + options.clangFlags + " -S \"" + llPath +
+                            "\" -o \"" + asmPiece + number + "\"";
+      if (!writeFile(llPath, textForTarget ? cg.modules[k] : text) || host::shell(command) != 0)
+        ++asmFailures;
+      std::error_code ec;
+      std::filesystem::remove(llPath, ec);
+    });
+    if (asmFailures)
+    {
+      fprintf(stderr, "error: --emit-asm %s: clang wrote no assembly for %d module(s); its messages are above\n", options.emitAsm.c_str(), asmFailures.load());
+      codegenExit = 1;
+    }
+    else
+      asmDone();
+  }
   start = Clock::now();
   linkAsk.wait();
   LinkLines lines = linkLines();
@@ -1452,8 +1555,20 @@ void runCodegen(Build& build)
   // One build in 16 trims the shared cache to the most recently used 768 MB once it is past 1 GB.
   if (!objectCacheDir.empty() && (uint64_t(host::processId()) * 2654435761u + uint64_t(Clock::now().time_since_epoch().count())) % 16 == 0)
     objectcache::trim(objectCacheDir, uintmax_t(1) << 30, uintmax_t(3) << 28);
+  // --emit-asm of a build whose link generates its code: that link once more, writing assembly.
+  std::string asmLinkCommand;
+  if (asmFromLink)
+  {
+    LinkLines asmLines = linkLines(asmPiece, true);
+    std::string asmResponse = options.exe + ".emit-asm.rsp";
+    if (!writeFile(asmResponse, asmLines.objects + asmLines.flags))
+      return;
+    asmLinkCommand = "\"" + platformClangPath() + "\" @\"" + asmResponse + "\"";
+  }
   if (options.deferLink)
   {
+    if (asmFromLink)
+      asmLink(asmLinkCommand);
     deferLinkCommand(options, link);
     report("clang:   %.3f s (%s, %zu modules on %u threads, %d unchanged%s) + link deferred\n", compileTime, level, cg.modules.size(),
            options.threads, cached.load(), during.c_str());
@@ -1469,5 +1584,7 @@ void runCodegen(Build& build)
       fprintf(stderr, "error: the link failed (exit %d); the linker's output is in %s.link.txt\n", rc, options.exe.c_str());
     codegenExit = 1;
   }
+  if (asmFromLink)
+    asmLink(asmLinkCommand);
 }
 }

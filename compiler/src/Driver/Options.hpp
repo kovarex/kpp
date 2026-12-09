@@ -37,6 +37,7 @@
     bool cTypeWarnings = false;  // --c-type-warnings
     bool quiet = false;
     std::string emitLLVM; // --emit-llvm <path>
+    std::string emitAsm;  // --emit-asm <path>: the assembly of the executable's code, beside the build
     bool viaCpp = false;  // --via-cpp: each module written as C++ (cppwriter.hpp) and compiled by clang as that
     std::string implicitUses; // --implicit-uses <path> (source.hpp's setImplicitUses)
     std::string exe;      // --exe <path>
@@ -115,6 +116,10 @@
   // `kpp --version` (docs/build.md, "Versions"): the version and commit kpp was built from, the
   // compiler, the toolchain a build takes without --toolchain, and the standard library.
   int printVersion();
+
+  // `kpp docs [PAGE [SECTION]]` (docs/build.md, "Installing"): kpp's documentation, which is beside the compiler: its
+  // pages listed, one page, or the sections of it whose headings have SECTION's words.
+  int printDocs(int argc, char** argv);
 
 
   struct FileStats

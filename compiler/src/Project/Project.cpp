@@ -16,7 +16,30 @@ int runProject(int argc, char** argv, CompileFunction compile)
   kppStarted = std::chrono::steady_clock::now();
   std::error_code currentPathError; // (the project's directory as the current one: it is there, found above)
   if (argc >= 2 && strcmp(argv[1], "new") == 0)
+  {
+    // An argument that starts with - is an option, never the directory's name (`kpp new --help` made a project
+    // named --help).
+    const char* newUsage = "usage: kpp new [DIRECTORY]\n"
+                           "  writes build.kpp, src/main.kpp and a .gitignore into DIRECTORY (made when it is not there;\n"
+                           "  without one, into this directory): a project that `kpp --run` builds and runs there\n"
+                           "  --help  this text\n";
+    if (argc == 3 && strcmp(argv[2], "--help") == 0)
+    {
+      fputs(newUsage, stdout);
+      return 0;
+    }
+    for (int i = 2; i < argc; ++i)
+      if (argv[i][0] == '-' || i > 2)
+      {
+        if (argv[i][0] == '-')
+          fprintf(stderr, strcmp(argv[i], "--help") == 0 ? "error: %s takes no other arguments\n" : "error: kpp new has no option %s\n", argv[i]);
+        else
+          fprintf(stderr, "error: kpp new takes one directory, and %s is a second\n", argv[i]);
+        fputs(newUsage, stderr);
+        return 2;
+      }
     return newProject(argc >= 3 ? fs::absolute(argv[2]) : fs::current_path());
+  }
   bool options = argc >= 2 && strcmp(argv[1], "options") == 0; // kpp options [targets] [configurations]
   if (options)
     --argc, ++argv;
@@ -169,6 +192,14 @@ int runProject(int argc, char** argv, CompileFunction compile)
   }
   if (!badOption.empty())
     return optionError(badOption);
+  // --emit-asm FILE: FILE as the command line means it (the cell's build runs in the project's directory), and a
+  // build of its own process, whose modules are all compiled from their texts.
+  for (size_t i = 0; i + 1 < request.passed.size(); ++i)
+    if (request.passed[i] == "--emit-asm")
+    {
+      request.passed[i + 1] = fs::absolute(request.passed[i + 1]).lexically_normal().string();
+      request.server = false;
+    }
   fs::current_path(root, currentPathError);
   return act(root, request, compile);
 }

@@ -609,6 +609,21 @@ namespace projects
               p.configuration.c_str(), exe.string().c_str());
       code = 1;
     }
+    // --emit-asm of a build whose link generates its code: kpp left the link that writes the assembly, which follows
+    // the build's own (its inputs are that link's: the C libraries built alongside), and its pieces are made the file.
+    if (auto asked = std::find(request.passed.begin(), request.passed.end(), "--emit-asm"); code == 0 && asked != request.passed.end())
+      if (fs::path asmCommand = exe.string() + ".emit-asm.command"; fs::exists(asmCommand, ec))
+      {
+        std::string error;
+        if (int rc = host::shell(readText(asmCommand)); rc != 0)
+          error = "the link that writes the assembly failed (exit " + std::to_string(rc) + "); its messages are above";
+        if (!error.empty() || !joinEmittedAssembly(exe.string(), *(asked + 1), error))
+        {
+          fprintf(stderr, "error: %s (%s): --emit-asm %s: %s\n", p.name.c_str(), p.configuration.c_str(), (asked + 1)->c_str(), error.c_str());
+          code = 1;
+        }
+        fs::remove(asmCommand, ec);
+      }
     // Beside it, licenses.txt: the licence texts of the kpp libraries its configuration's programs use (Licenses.cpp).
     if (code == 0 && !writeLicenses(root, d, p, request))
       code = 1;
@@ -1008,6 +1023,12 @@ namespace projects
       fflush(stdout);
       if (!request.rebuild)
         return 0;
+    }
+    if (std::find(request.passed.begin(), request.passed.end(), "--emit-asm") != request.passed.end() && chosen.size() != 1)
+    {
+      fprintf(stderr, "error: --emit-asm writes one program's assembly: name one target and one configuration; this names %zu cells\n",
+              chosen.size());
+      return 2;
     }
     if (request.run && chosen.size() != 1)
     {

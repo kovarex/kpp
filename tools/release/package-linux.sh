@@ -49,6 +49,8 @@ LICENSE-fadec.txt.
 esac
 cp -r "$repository/stdlib" "$kpp/stdlib"
 cp -r "$repository/projectlib" "$kpp/projectlib"
+# kpp's documentation, which `kpp docs` prints from beside the compiler.
+cp -r "$repository/docs" "$kpp/docs"
 # ThreadSanitizer's and AddressSanitizer's runtimes for Linux on this processor (--sanitize thread|address;
 # docs/build.md, "Sanitizers"), LLVM 19.1.7's six files (12 MB) from LLVM's release (tools/sysroot/llvm-linux.sh),
 # at their place in clang's resource directory beside kpp, which kpp prefers to its clang's: a clang without
@@ -122,4 +124,7 @@ printed=$("$installed" --version)
 echo "$printed"
 echo "$printed" | grep -q "^kpp $version" && echo "$printed" | grep -q "^stdlib: $smoke/$name/stdlib\$" &&
   echo "$printed" | grep -q "^libraries: $smoke/$name/libraries ($libraries)\$" || { echo "kpp --version names another stdlib or libraries"; exit 1; }
+"$installed" docs | grep -q "^build  *Building kpp programs\$" && "$installed" docs build installing | grep -qx "## Installing" ||
+  { echo "kpp docs did not print the package's documentation"; exit 1; }
+echo "smoke test: kpp docs lists the package's documentation and prints a section of it"
 echo "package-linux: ALL PASSED ($name.tar.gz)"

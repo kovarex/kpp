@@ -120,7 +120,21 @@ namespace
 {
   const uint32_t buildRequest = 1, stopRequest = 2, queryRequest = 3;
   const uint8_t stdoutFrame = 1, stderrFrame = 2, exitFrame = 3, processFrame = 4;
-  const int64_t idleSeconds = 3600;
+  // How long a server stays without a request: an hour, a project's cell as long as its build.kpp.user says
+  // (read with the project's limit), and either as long as its last build's --server-idle asked.
+  const int64_t defaultIdleSeconds = 3600;
+  std::atomic<int64_t> settingIdleSeconds{-1}, askedIdleSeconds{-1};
+
+  int64_t idleSeconds()
+  {
+    int64_t asked = askedIdleSeconds, setting = settingIdleSeconds;
+    return asked >= 0 ? asked : setting >= 0 ? setting : defaultIdleSeconds;
+  }
+
+  std::string idleText(int64_t seconds)
+  {
+    return seconds == 3600 ? "an hour" : seconds == 60 ? "a minute" : std::to_string(seconds / 60) + " minutes";
+  }
 
   // A channel to a server or to a client: Windows' pipe HANDLE, POSIX's socket descriptor.
 #ifdef _WIN32
@@ -448,9 +462,14 @@ namespace
     std::string text = "kpp server 2\n" + kppIdentity() + "\n" + exe + "\n" + stampOf(exe) + "\n";
     for (char c : cwd) // (Windows' file names ignore case; POSIX's do not: two directories there)
       text += host::pathsIgnoreCase ? char(tolower(static_cast<unsigned char>(c))) : c;
-    for (const std::string& arg : args)
-      if (arg != "--verify-incremental" && arg != "--msvc-diagnostics" && arg != "--packages") // a check of the server's build; the client's form; a listing
+    for (size_t i = 0; i < args.size(); ++i)
+    {
+      const std::string& arg = args[i];
+      if (arg == "--server-idle") // (how long the server stays: one server whatever it is)
+        ++i;
+      else if (arg != "--verify-incremental" && arg != "--msvc-diagnostics" && arg != "--packages") // a check of the server's build; the client's form; a listing
         text += std::string(1, '\0') + arg;
+    }
     uint64_t h = 1469598103934665603ull;
     for (unsigned char c : text)
       h = (h ^ c) * 1099511628211ull;
@@ -1514,7 +1533,20 @@ namespace
     if (kind == queryRequest)
       logLine("query %zu: %s %.300s, in %s", ++queries, tool.c_str(), toolArguments.c_str(), cwd.c_str());
     else
+    {
       logLine("build %zu: %u arguments, in %s, the last %s", ++builds, argc, cwd.c_str(), args.back().c_str());
+      // --server-idle MINUTES: this build's, until the next build's (one without it: the setting's, or an hour). The
+      // build checks the value itself.
+      int64_t asked = -1;
+      for (size_t i = 1; i + 1 < args.size(); ++i)
+        if (args[i] == "--server-idle")
+        {
+          char* end = nullptr;
+          long minutes = strtol(args[i + 1].c_str(), &end, 10);
+          asked = end != args[i + 1].c_str() && !*end && minutes >= 0 && minutes <= 10080 ? int64_t(minutes) * 60 : -1;
+        }
+      askedIdleSeconds = asked;
+    }
     applyEnvironment(environment);
     if (const char* crash = getenv("KPP_SERVER_CRASH_TEST"); crash && strcmp(crash, "1") == 0)
     {
@@ -2090,6 +2122,7 @@ namespace
     if (settings.read(directory, errors))
     {
       limit = settings.maxConfigurationsInMemory;
+      settingIdleSeconds = int64_t(settings.serverIdleMinutes) * 60;
       lastError.clear();
     }
     else if (errors[0] != lastError)
@@ -2202,7 +2235,7 @@ int runServer(const char* key, const char* origin, const char* stamp, CompileFun
   setvbuf(stdout, nullptr, _IONBF, 0);
   lastActivity = nowSeconds();
   static std::mutex idleMutex; // the checks and the start of a client's service exclude each other
-  // Between builds: exits once idle for an hour, once the kpp it was started from has changed, or once as many of its
+  // Between builds: exits once idle for as long as it stays (idleSeconds), once the kpp it was started from has changed, or once as many of its
   // project's other configurations were used since its own as the project's build.kpp.user keeps (beyondProjectLimit).
   // While a build runs, its record is touched: the project's other servers see it in use.
   std::thread([origin = std::string(origin), stamp = std::string(stamp), name, key = std::string(key)]
@@ -2227,9 +2260,9 @@ int runServer(const char* key, const char* origin, const char* stamp, CompileFun
         unlink(name.c_str());
         _exit(0);
       }
-      if (nowSeconds() - lastActivity > idleSeconds)
+      if (int64_t idle = idleSeconds(); nowSeconds() - lastActivity >= idle)
       {
-        logLine("idle for an hour: exiting");
+        logLine("idle for %s: exiting", idleText(idle).c_str());
         unlink(name.c_str());
         _exit(0);
       }
@@ -2313,7 +2346,7 @@ int runServer(const char* key, const char* origin, const char* stamp, CompileFun
   setvbuf(stdout, nullptr, _IONBF, 0);
   lastActivity = nowSeconds();
   static std::mutex idleMutex; // the checks and the start of a client's service exclude each other
-  // Between builds: exits once idle for an hour, once the kpp it was started from has changed (a
+  // Between builds: exits once idle for as long as it stays (idleSeconds), once the kpp it was started from has changed (a
   // rebuild, an install), whose clients have another key: nothing would reach this server again, or
   // once as many of its project's other configurations were used since its own as the project's
   // build.kpp.user keeps (beyondProjectLimit). While a build runs, its record is touched: the
@@ -2340,9 +2373,9 @@ int runServer(const char* key, const char* origin, const char* stamp, CompileFun
         logLine("the kpp it was started from (%s) changed: exiting", origin.c_str());
         ExitProcess(0);
       }
-      if (nowSeconds() - lastActivity > idleSeconds)
+      if (int64_t idle = idleSeconds(); nowSeconds() - lastActivity >= idle)
       {
-        logLine("idle for an hour: exiting");
+        logLine("idle for %s: exiting", idleText(idle).c_str());
         ExitProcess(0);
       }
       if (limited && arrivals == seen)

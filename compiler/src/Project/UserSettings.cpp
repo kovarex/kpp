@@ -30,6 +30,10 @@ namespace
      "next build, which is then incremental: a large program's takes gigabytes. One configuration more, and the servers\n"
      "of the one built least recently exit: its next build reads the whole program again (unchanged modules keep their\n"
      "objects). A whole number from 1 to 1000.\n"},
+    {"serverIdleMinutes", &UserSettings::serverIdleMinutes, 1, 10080,
+     "The minutes a compile server of this project stays in memory after its last build before it exits. A build with\n"
+     "`--server-idle MINUTES` says another for its server, and one with `--no-server` starts none. A whole number from 1\n"
+     "to 10080 (a week).\n"},
   };
 
   std::string_view trimmed(std::string_view text)
