@@ -32,6 +32,8 @@ import argparse, concurrent.futures, difflib, json, os, re, shlex, shutil, stat,
 HERE = os.path.dirname(os.path.abspath(__file__))
 # (the session's own edit of a file, `edit FILE: OLD => NEW`: not the query `edit NAME --old ...`)
 EDIT = re.compile(r"edit [^ ]+: ")
+INSTRUCTIONS_LIMIT = 2000    # characters of kpp --mcp's instructions: a client may cut what is longer
+FIRST_SENTENCE_LIMIT = 160   # of a tool's description: when to ask it, which is what a tool search shows
 ROOT = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
 
 
@@ -194,6 +196,8 @@ def run_mcp(kpp, work, env, no_server, std):
     reader = threading.Thread(target=lambda: log.extend(process.stderr.read().decode("utf-8", "replace").splitlines()))
     reader.start()
 
+    instructions = [""]  # initialize's, for the check of tools/list's answer
+
     def shown(message, id):
         """A message's lines in the transcript (its id when it is not the request's)."""
         if not isinstance(message, dict):
@@ -208,9 +212,22 @@ def run_mcp(kpp, work, env, no_server, std):
                 lines += ["  " + l for l in project_pattern(project).sub("<project>", std_pattern.sub("<std>/", item.get("text", ""))).split("\n")]
             return lines
         if "tools" in result:
-            return [head + "tool " + json.dumps(tool) for tool in result["tools"]]
+            lines = [head + "tool " + json.dumps(tool) for tool in result["tools"]]
+            # (an agent picks a tool by the start of its description, and learns of it from the instructions)
+            for tool in result["tools"]:
+                first = tool.get("description", "").split(". ")[0]
+                if len(first) > FIRST_SENTENCE_LIMIT:
+                    lines.append(f"! {tool['name']}'s description starts with a sentence of {len(first)} characters "
+                                 f"(over {FIRST_SENTENCE_LIMIT}): say first when to ask it")
+                if not re.search(r"\b" + re.escape(tool["name"]) + r"\b", instructions[0]):
+                    lines.append(f"! the server's instructions do not name the tool {tool['name']}")
+            return lines
         if "serverInfo" in result:
             result = dict(result, serverInfo=dict(result["serverInfo"], version="<version>"))
+            instructions[0] = result.get("instructions", "")
+            if len(instructions[0]) > INSTRUCTIONS_LIMIT:
+                return [head + json.dumps(result),
+                        f"! the server's instructions are {len(instructions[0])} characters (over {INSTRUCTIONS_LIMIT})"]
         return [head + json.dumps(result)]
 
     out = []

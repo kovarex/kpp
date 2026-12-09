@@ -6399,24 +6399,26 @@ namespace
 
   // What an agent is told when it connects (initialize's instructions).
   const char* mcpInstructions =
-    "kpp's code queries: the program of this project's folder as the kpp compiler resolved it, asked by name. Prefer them "
-    "to reading files and grep: references and callers are the uses the compiler resolved (a text search also finds "
-    "comments, strings and other declarations of the name), members lists a class's fields and methods with their "
-    "comments, body gives a function's text with its line numbers (a long class's as an overview, its longer functions "
-    "folded), tests the tests that run a function and the runner's arguments for them, effects what a function and everything "
-    "it calls can write, callees what a function calls and path a chain of calls from one function to another, type the "
-    "types and chosen overloads on a line, layout a class's offsets and padding, references with as field what holds a "
-    "type, rev a declaration's text at another revision (diff: what changed since), tests with changed the tests a change "
-    "against a revision reaches, check with sinceLast the errors new and gone since your last check. rename renames a "
-    "declaration in the files, replace and insertAfter write a new text in a declaration's place or after it, and edit "
-    "changes one text inside a declaration to another, so a function is changed without reading its file (body's text "
-    "is what replace replaces and edit looks in). A long answer ends with `next: CURSOR`: the same call with that cursor "
-    "gives the rest (maxChars sets where an answer is cut). Names are written as code writes them (Inserter, Inserter::update, the tail of a qualified name is enough; "
-    "a test as `test Name`), and a tool takes several in one call (names: a list), each answered in turn: ask for all the "
-    "names you need at once. Places are path:line, from the project's folder. Every answer is of the files as they are "
-    "now: the first query checks the program (as long as a check of it takes), the next ones only what changed. The "
-    "program is the one of the folder this server was started in (or its --project): check's answer names that folder "
-    "and its branch. When you edit another checkout (a git worktree), give each call that checkout's folder as project.";
+    // The rule, then the order of a change, then what each tool stands in for: a client may show only the start.
+    "kpp's code queries: this project's program as the kpp compiler resolved it, asked by name. Ask them before a text "
+    "search and before reading a .kpp file: the answers are shorter, and a use is one the compiler resolved (a text "
+    "search also finds comments, strings and other declarations of the name). The program is the one of the folder this "
+    "server was started in (check's answer names it and its branch): when you edit another checkout (a git worktree), "
+    "give each call that checkout's folder as project.\n\n"
+    "A change, in order: outline a file you do not know (depth 0 of a long one); body the functions you will change; "
+    "edit a few lines of one, replace the whole of one or insertAfter a new one, none of which needs the file read; "
+    "check with sinceLast for the errors that made or mended; tests with changed for the tests to run.\n\n"
+    "Instead of a text search: find (a name you know a part of), references and callers (uses; access write: what "
+    "writes a variable; as field: what holds a type), implementations (derived classes, overrides), rename (in every "
+    "file). Instead of reading files: declaration (what a name is), members (a class's fields and methods), body (a "
+    "long class as an overview; rev and diff: at another revision), callees and path (what a function calls, how one "
+    "reaches another), effects (what a function and all it calls can write), type (an auto's type, a call's overload), "
+    "layout (offsets and padding).\n\n"
+    "Names are written as code writes them (Inserter, Inserter::update; the tail of a qualified name is enough; a test "
+    "as `test Name`), and a tool takes several in one call (names: a list): ask for all you need at once. Places are "
+    "path:line, from the project's folder. A long answer ends with `next: CURSOR`: the same call with that cursor gives "
+    "the rest. Every answer is of the files as they are now: the first query checks the program (as long as a check of "
+    "it takes), the next ones only what changed.";
 }
 
 int runMcpServer(int argc, char** argv, CompileFunction compile)

@@ -53,6 +53,7 @@ const std::vector<QueryTool>& queryTools()
                             "name without a :LINE of its own";
   static const std::vector<QueryTool> tools = withAnswerCut({
     {"find",
+     "To find a declaration from a part of its name, before a text search or a search of files. "
      "Declarations whose names match a text: exact names first, then names starting with it and names holding it (names holding its "
      "letters in order, each at a word's start or later in the word of the one before, only when none holds it: boxgr is BoxGrows), the program's "
      "and its libraries' before imported C's. One line each: kind, qualified name, path:line. A text with :: looks in the scopes "
@@ -63,10 +64,12 @@ const std::vector<QueryTool>& queryTools()
       {"rev", "string", "A revision (a commit, a branch, a tag): answered from the files as they are there, read through git and parsed, "
                         "nothing resolved"}}},
     {"declaration",
+     "What a name is, in a line or two: ask it before body when the signature or the type is enough. "
      "Each declaration of a name as written (a function's signature, a type alias's type, a variable's type and initializer), with its "
      "kind, qualified name, place and comment, and a function's definition's place when that is elsewhere.",
      {{"names", "strings", names, true, true, nullptr, "name"}, {"line", "integer", line}}},
     {"members",
+     "A class's fields and methods without reading its file. "
      "A class's, struct's or enum's members: its types, its data members with their initializers and its member functions, each with its "
      "line, its access (in a class), its declaration and the first line of its comment, then its friend classes. inherited: its bases' "
      "public and protected members too, base by base, an overridden one listed once. A class of more members than a few thousand "
@@ -81,7 +84,8 @@ const std::vector<QueryTool>& queryTools()
       {"rev", "string", "A revision (a commit, a branch, a tag): answered from the files as they are there, read through git and parsed, "
                         "nothing resolved"}}},
     {"references",
-     "Every use of a declaration as the compiler resolved it, not a text search: by file, each use with its line, the function it is in "
+     "Where a name is used, instead of a text search, which also finds comments, strings and other names so spelled. "
+     "Every use of a declaration as the compiler resolved it: by file, each use with its line, the function it is in "
      "(whose code body gives) and the line's text; a variable's, data member's or parameter's each marked read or write (write: it can "
      "change the value: assigned, ++, a non-const method called on it, passed by non-const reference or address). A virtual function's "
      "include the calls through what it overrides and its overrides' uses; a constructor's, the objects it builds. Places where the name "
@@ -96,6 +100,7 @@ const std::vector<QueryTool>& queryTools()
                        "written out",
        false, false, "field"}}},
     {"callers",
+     "Who calls a function or writes a variable, a line per function: ask it before references when the functions are enough. "
      "The functions that use a declaration, each once, with its number of uses and the place of its first: references by function "
      "(of a variable or data member, those that write it say so).",
      {{"names", "strings", names, true, true, nullptr, "name"},
@@ -103,6 +108,7 @@ const std::vector<QueryTool>& queryTools()
       {"limit", "integer", "At most this many functions of each (default 200)"},
       {"access", "string", "The functions that read a variable, data member or parameter, or those that write it", false, false, "read,write"}}},
     {"body",
+     "A function's or a class's code, instead of reading its file: the text that edit and replace change. "
      "A declaration's text with its line numbers, its comment above it: a function's definition, a variable's with its initializer, a "
      "class's or an enum's. A class or enum of more than 60 lines is an overview: its fields, comments and one-line functions as "
      "written, each function written over several lines as one line, its signature and `{ ... }` with its number of lines (body "
@@ -116,9 +122,11 @@ const std::vector<QueryTool>& queryTools()
                         "nothing resolved"},
       {"diff", "string", "A revision: the declaration's text now against its text there, as a diff's hunks"}}},
     {"implementations",
+     "Who derives from a class or overrides a virtual function, which a text search cannot tell. "
      "A class's derived classes at every depth, or a virtual member function's overrides in them, each with its place.",
      {{"names", "strings", names, true, true, nullptr, "name"}, {"line", "integer", line}}},
     {"tests",
+     "Which tests to run after a change, instead of all of them: changed, for everything changed since a revision. "
      "The tests that run a declaration's code as far as the compiler can tell: those whose code uses it, or calls a function that "
      "does, at any depth, each with its place and the functions between (by suite when more than limit, after those whose own code "
      "or suite uses it, with the test runner's arguments that run just them), then the test runner's arguments that run them. "
@@ -131,6 +139,7 @@ const std::vector<QueryTool>& queryTools()
                             "as they are now change against it (git's diff of the .kpp files, new files too), as one answer; a line "
                             "changed outside any function (a data member, a global) is named, and what it reaches is not looked for"}}},
     {"rename",
+     "To rename a declaration everywhere, instead of a search and replace. "
      "Renames a declaration in the program's files themselves: its declarations and every use the compiler resolved (a class's "
      "constructors and destructor with it), or refuses and says why (the new name is taken, a virtual function, the standard "
      "library's, a place where the name is written and the compiler resolved nothing). Onto the name of a member function its "
@@ -139,6 +148,7 @@ const std::vector<QueryTool>& queryTools()
      {{"name", "string", name, true, true}, {"to", "string", "The new name", false, true}, {"line", "integer", line}},
      true},
     {"replace",
+     "To rewrite a function or a declaration whole without reading its file; for a few lines of one, edit. "
      "Writes a declaration's file with new text in place of the declaration: the lines body shows (its comment above it too), so a "
      "function is changed without reading its file. The new text is given whole, indented as it is to stand. Nothing is written when "
      "the file would not parse with it (the answer is the error) or changed since the program was checked. Answers the new text's "
@@ -149,6 +159,7 @@ const std::vector<QueryTool>& queryTools()
       {"line", "integer", line}},
      true},
     {"insertAfter",
+     "To add a function or a member after another without reading the file. "
      "Writes a declaration's file with new text after the declaration's last line (a new member function after another, a function "
      "after a class), under the checks of replace. The text's lines are inserted as given: an empty first line where one is to "
      "stand between. Answers the new text's line range.",
@@ -158,6 +169,7 @@ const std::vector<QueryTool>& queryTools()
       {"line", "integer", line}},
      true},
     {"edit",
+     "To change a few lines inside a function without reading its file or sending it whole: body's text is enough to go by. "
      "Writes a declaration's file with one text inside the declaration changed to another: old must be in the lines body shows (its "
      "comment above it too) exactly once, and the new text takes its place, so a line of a function is changed without sending the "
      "function whole. Nothing is written when old is there no times or several (the answer says how many), or under the checks of "
@@ -170,6 +182,7 @@ const std::vector<QueryTool>& queryTools()
       {"line", "integer", line}},
      true},
     {"effects",
+     "Whether a function can change some state, through everything it calls, before reading what it calls. "
      "What a function can change: the data members and globals written by it and by every function it can call, at any depth, by "
      "class (Class::field), each with the first function found to write it. A call of a virtual function counts every override; "
      "calls through a function pointer or a std::Function cannot be followed and are listed apart, as are the functions reached that "
@@ -180,6 +193,7 @@ const std::vector<QueryTool>& queryTools()
       {"reads", "boolean", "Those it only reads too"},
       {"depth", "integer", "Only what is reached through this many calls or fewer: 0 the function's own code (default: all)"}}},
     {"callees",
+     "What a function calls, without reading its code. "
      "The functions a function calls, each once with the place of the first call: those its own code names, the operators and "
      "constructors it calls without a name, and the destructors it runs; a call of a virtual function lists every override. depth: "
      "what those call too, by depth. Calls through a function pointer or a std::Function cannot be followed and are listed apart.",
@@ -188,11 +202,13 @@ const std::vector<QueryTool>& queryTools()
       {"limit", "integer", "At most this many functions of each (default 200)"},
       {"depth", "integer", "What is reached through this many calls or fewer (default 1: its own code's calls)"}}},
     {"path",
+     "How one function reaches another, or that it cannot: whether update can end in save. "
      "One shortest chain of calls from a function to another, each call with its place, or that the first cannot reach the second "
      "through the calls that can be followed (a virtual call: every override; not those through a function pointer or a "
      "std::Function, which are listed).",
      {{"names", "strings", "Two functions' names as code writes them: the one the chain starts at, then the one it ends at", true, true}}},
     {"type",
+     "What an `auto` is and which overload a call picks, without reading the declarations. "
      "The types on a line of a file, as the compiler resolved them: of each `auto` local declared there and of each call made there, a "
      "call with the overload it resolved to and its place. With an expression after the place, as it is written on the line: that "
      "expression's type (and the function it calls).",
@@ -200,11 +216,13 @@ const std::vector<QueryTool>& queryTools()
                           "src/Box.kpp:12, or src/Box.kpp:12 box.volume()",
        true, true}}},
     {"layout",
+     "A class's size, offsets and padding, for work on memory and cache use. "
      "A class's or struct's size and alignment, and each part's offset and size in its order in memory: its vtable pointer, its base "
      "classes and its data members, with the bytes of padding after each. For the configuration checked. A template's instance is "
      "named with its arguments (Pair<i32, f32>), one the program's data members, globals or aliases have.",
      {{"names", "strings", names, true, true, nullptr, "name"}}},
     {"outline",
+     "What a file holds, instead of reading it: ask it first of a file you do not know, with depth 0 of a long one. "
      "A file's declarations, nested as they are: each with its line, kind and declaration. rev: the file's at a revision.",
      {{"paths", "strings", "The files' paths, one or several, each answered in turn: from the project's folder, or absolute", true, true, nullptr,
        "path"},
@@ -213,6 +231,7 @@ const std::vector<QueryTool>& queryTools()
       {"rev", "string", "A revision (a commit, a branch, a tag): answered from the files as they are there, read through git and parsed, "
                         "nothing resolved"}}},
     {"check",
+     "Whether the program compiles now, without a build: after edits, with sinceLast, only what they broke or mended. "
      "The program's errors and warnings as its files are now (path:line:column: severity: message), and what was checked: the target, "
      "the configuration, whether with its tests, the project's folder and its git branch. sinceLast: only what changed since this "
      "client's last check with sinceLast: the errors and warnings that are new, where those that are gone were, and how many are as "
