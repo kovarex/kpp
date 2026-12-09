@@ -144,6 +144,17 @@ namespace projects
           c.buildProgram.push_back("--set");
           c.buildProgram.push_back(setting + "=" + value);
         }
+        // --server-idle beside the files' option is the IDE's builds' too: their compile servers stay that long (0: each
+        // exits once its build is done). (--no-server there is this command's own: its description runs no server.)
+        std::vector<std::string> serverOptions;
+        for (size_t i = 0; i + 1 < request.passed.size(); ++i)
+          if (request.passed[i] == "--server-idle")
+            serverOptions.insert(serverOptions.end(), {request.passed[i], request.passed[i + 1]});
+        for (const std::string& option : serverOptions)
+        {
+          c.buildCommand += " " + option;
+          c.buildProgram.push_back(option);
+        }
         // (Rebuild: kpp's own --rebuild, the cell's kpp objects, incremental state and compile server gone
         // first, its C libraries' objects kept; Clean: that state gone alone, kpp's --clean)
         c.rebuildCommand = c.buildCommand + " --rebuild";

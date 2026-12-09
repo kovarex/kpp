@@ -222,6 +222,9 @@ namespace projects
     std::vector<std::string> args = {self.string(), "--quiet", "--run-build", "matrix"};
     if (request.msvc)
       args.push_back("--msvc-diagnostics");
+    for (size_t i = 0; i + 1 < request.passed.size(); ++i) // (its server stays as long as the builds' do)
+      if (request.passed[i] == "--server-idle")
+        args.insert(args.end(), {request.passed[i], request.passed[i + 1]});
     for (const fs::path& a : {defaultStdlib(self).parent_path() / "projectlib", root / "build.kpp", descriptionCache(root, cache) / "settings.kpp"})
       args.push_back(a.string());
     return args;

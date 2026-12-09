@@ -122,6 +122,19 @@ int compile(int argc, char** argv)
       options.implicitUses = argv[++i];
     else if (arg == "--emit-llvm" && i + 1 < argc)
       options.emitLLVM = argv[++i];
+    else if (arg == "--emit-asm" && i + 1 < argc)
+      options.emitAsm = argv[++i];
+    else if (arg == "--server-idle" && i + 1 < argc)
+    {
+      // (the compile server's own: it reads it from its build's arguments; a build without one has no use for it)
+      std::string minutes = argv[++i];
+      if (minutes.empty() || minutes.size() > 5 || minutes.find_first_not_of("0123456789") != std::string::npos || atoi(minutes.c_str()) > 10080)
+      {
+        fprintf(stderr, "--server-idle %s: the minutes a compile server stays without a build, a whole number from 0 to 10080 (a week)\n",
+                minutes.c_str());
+        return 2;
+      }
+    }
     else if (arg == "--via-cpp")
       options.viaCpp = true;
     else if (arg == "--exe" && i + 1 < argc)
@@ -729,6 +742,22 @@ int compile(int argc, char** argv)
     {
       fprintf(stderr, "--incremental-link is link.exe's, for --target windows\n");
       return 2;
+    }
+    // --emit-asm: beside a build that writes an executable from its modules' IR, each compiled from its text (a
+    // compile server's build after an edit keeps the unchanged modules' objects without their texts).
+    if (!options.emitAsm.empty())
+    {
+      const char* problem = options.exe.empty() || options.check ? "writes the assembly of an executable's code: it goes with --exe"
+                            : !options.emitLLVM.empty()         ? "and --emit-llvm are two builds: the program's modules, or the one module of its IR"
+                            : options.viaCpp                     ? "has no assembly of a --via-cpp build, whose modules the C++ compiler compiles"
+                            : servingBuild()                     ? "is written by a build without the compile server: leave out --server (with --run "
+                                                                   "or --test: add --no-server)"
+                                                                 : nullptr;
+      if (problem)
+      {
+        fprintf(stderr, "--emit-asm %s\n", problem);
+        return 2;
+      }
     }
     // Sanitizers (docs/build.md, "Sanitizers"): clang instruments only the functions that carry the
     // sanitizer's attribute, which forTarget writes on every definition. -fsanitize alone (--clang-flags,

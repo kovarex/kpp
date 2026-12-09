@@ -44,6 +44,8 @@ void usage(FILE* out)
           "       (docs/code-queries.md; kpp query --help)\n"
           "       kpp --mcp [--target T] [--configuration C] in a project's directory: the same tools for an agent, as a\n"
           "       Model Context Protocol server on stdin and stdout (started by the agent: .mcp.json)\n"
+          "       kpp docs [PAGE [SECTION]]: kpp's documentation, installed beside the compiler: its pages, one page, or\n"
+          "       the sections of it whose headings have SECTION's words (kpp docs build sanitizers)\n"
           "  --version     the version and commit, the compiler, the toolchain a build takes, the standard library\n"
           "  --help        this list\n"
           "  -j N          worker threads (default: hardware threads)\n"
@@ -96,6 +98,9 @@ void usage(FILE* out)
           "  --diagnostic-columns  the column too where it is known: path:line:column, path(line,column)\n"
           "                (`kpp --lsp`, docs/editors.md)\n"
           "  --emit-llvm F write LLVM IR for the program to F\n"
+          "  --emit-asm F  with --exe, or in a project's directory with one target and one configuration: the assembly\n"
+          "                of the executable's code written to F, as that build compiles it (an optimized build's from\n"
+          "                its link's optimization across modules); the build is one without the compile server\n"
           "  --via-cpp     each module written as C++ (EXE.k.cpp) and compiled as that: for a platform whose own C++\n"
           "                compiler builds the program (docs/cpp-backend.md)\n"
           "  --exe F       compile the program to the executable F (needs clang)\n"
@@ -203,6 +208,11 @@ void usage(FILE* out)
           "  --stop-server stop the compile server of the other arguments\n"
           "  --stop-all-servers  alone: stop every compile server of this user (a server also exits by\n"
           "                itself once the kpp it was started from changes, or after an idle hour)\n"
+          "  --server-idle MINUTES  the compile server of this build exits after MINUTES without a build, not after\n"
+          "                an hour (0: as soon as the build is done); in a project, build.kpp.user's serverIdleMinutes\n"
+          "                says it for every build\n"
+          "  --no-server   in a project's directory, and with --run and --test: build in a kpp process that ends\n"
+          "                with the build; no compile server is started or left running\n"
           "  --generate-visual-studio-files, --generate-vs-code-files  write project files for the build the\n"
           "                other arguments describe, debug and release, listing every source file, instead of\n"
           "                building (build\\visual-studio\\, .vscode\\; docs/build.md, \"Project files for an IDE\")\n"
@@ -216,6 +226,153 @@ void usage(FILE* out)
           "                and run them; ARGS go to the runner: --filter TEXT, --list, --report FILE\n"
           "  --no-run      with --run or --test: build only, and name the executable (one for another\n"
           "                --target, which this machine does not run, needs it)\n");
+}
+
+int printDocs(int argc, char** argv)
+{
+  namespace fs = std::filesystem;
+  // Beside the compiler in an installation, the repository's in a build of kpp (as the standard library is found).
+  fs::path docs = defaultStdlib(compilerPath()).parent_path() / "docs";
+  const char* docsUsage = "usage: kpp docs                 the pages of kpp's documentation\n"
+                          "       kpp docs PAGE            one page (kpp docs build, kpp docs stdlib/vector)\n"
+                          "       kpp docs PAGE SECTION    the sections of PAGE whose headings have SECTION's words\n"
+                          "                                (kpp docs build compile server)\n";
+  if (argc == 3 && std::string(argv[2]) == "--help")
+    return fputs(docsUsage, stdout), 0;
+  for (int i = 2; i < argc; ++i)
+    if (argv[i][0] == '-')
+    {
+      fprintf(stderr, "error: kpp docs has no option %s\n%s", argv[i], docsUsage);
+      return 2;
+    }
+  std::error_code ec;
+  // The pages: docs' .md files by their names without it, those of its directories as DIRECTORY/NAME; sorted.
+  std::vector<std::pair<std::string, fs::path>> pages;
+  for (fs::recursive_directory_iterator i(docs, ec), end; !ec && i != end; i.increment(ec))
+    if (i->is_regular_file(ec) && i->path().extension() == ".md")
+      pages.emplace_back(i->path().lexically_relative(docs).replace_extension().generic_string(), i->path());
+  std::sort(pages.begin(), pages.end());
+  if (pages.empty())
+  {
+    fprintf(stderr, "error: kpp's documentation is not at %s (an installation has it beside kpp; it is also at "
+                    "https://github.com/kovarex/kpp/tree/master/docs)\n", docs.string().c_str());
+    return 1;
+  }
+  auto linesOf = [](const fs::path& path)
+  {
+    std::vector<std::string> lines;
+    std::string text;
+    readFile(path, text);
+    for (size_t at = 0; at < text.size();)
+    {
+      size_t end = std::min(text.find('\n', at), text.size());
+      lines.push_back(text.substr(at, end - at));
+      if (!lines.back().empty() && lines.back().back() == '\r')
+        lines.back().pop_back();
+      at = end + 1;
+    }
+    return lines;
+  };
+  if (argc == 2)
+  {
+    for (const auto& [name, path] : pages)
+    {
+      std::string title;
+      for (const std::string& line : linesOf(path))
+        if (line.starts_with("# "))
+        {
+          title = line.substr(2);
+          break;
+        }
+      printf("%-28s %s\n", name.c_str(), title.c_str());
+    }
+    printf("\nkpp docs PAGE prints one, kpp docs PAGE SECTION its sections so headed (%s)\n", docs.string().c_str());
+    return 0;
+  }
+  std::string wanted = fs::path(argv[2]).replace_extension().generic_string();
+  const fs::path* page = nullptr;
+  for (const auto& [name, path] : pages)
+    if (name == wanted)
+      page = &path;
+  if (!page)
+  {
+    fprintf(stderr, "error: kpp's documentation has no page %s; its pages:", argv[2]);
+    for (const auto& [name, path] : pages)
+      fprintf(stderr, " %s", name.c_str());
+    fprintf(stderr, "\n");
+    return 2;
+  }
+  std::vector<std::string> lines = linesOf(*page);
+  if (argc == 3)
+  {
+    for (const std::string& line : lines)
+      printf("%s\n", line.c_str());
+    return 0;
+  }
+  // A section is a heading's (to the next heading of its level or above) or a paragraph's or list item's that begins
+  // with words in bold (to the next empty line, or the next item); headed: its heading in lower case, 0: none.
+  auto lower = [](std::string text)
+  {
+    for (char& c : text)
+      c = char(tolower(static_cast<unsigned char>(c)));
+    return text;
+  };
+  auto headed = [&](const std::string& line, std::string& heading)
+  {
+    size_t level = line.find_first_not_of('#');
+    if (level != std::string::npos && level > 0 && level <= 6 && line[level] == ' ')
+      return heading = lower(line.substr(level + 1)), int(level);
+    size_t bold = line.starts_with("- **") ? 4 : line.starts_with("**") ? 2 : 0;
+    if (size_t end = bold ? line.find("**", bold) : std::string::npos; end != std::string::npos)
+      return heading = lower(line.substr(bold, end - bold)), bold == 4 ? 8 : 7;
+    return 0;
+  };
+  std::vector<std::string> words;
+  for (int i = 3; i < argc; ++i)
+    words.push_back(lower(argv[i]));
+  size_t printed = 0;
+  bool fenced = false; // (a # line of a code block is no heading)
+  for (size_t i = 0; i < lines.size(); ++i)
+  {
+    if (lines[i].starts_with("```"))
+      fenced = !fenced;
+    std::string heading;
+    int level = fenced ? 0 : headed(lines[i], heading);
+    if (!level || !std::all_of(words.begin(), words.end(), [&](const std::string& w) { return heading.find(w) != std::string::npos; }))
+      continue;
+    if (printed++)
+      printf("\n");
+    size_t end = i + 1;
+    for (bool inFence = false; end < lines.size(); ++end)
+    {
+      if (lines[end].starts_with("```"))
+        inFence = !inFence;
+      std::string next;
+      int nextLevel = inFence ? 0 : headed(lines[end], next);
+      if (level <= 6 ? nextLevel && nextLevel <= level : lines[end].empty() || (nextLevel && nextLevel <= level))
+        break;
+    }
+    while (end > i + 1 && lines[end - 1].empty())
+      --end;
+    for (size_t k = i; k < end; ++k)
+      printf("%s\n", lines[k].c_str());
+    i = end - 1;
+  }
+  if (printed)
+    return 0;
+  fprintf(stderr, "error: no section of %s is headed with", wanted.c_str());
+  for (const std::string& w : words)
+    fprintf(stderr, " %s", w.c_str());
+  fprintf(stderr, "; its headings:\n");
+  fenced = false;
+  for (const std::string& line : lines)
+  {
+    if (line.starts_with("```"))
+      fenced = !fenced;
+    if (size_t level = line.find_first_not_of('#'); !fenced && level != std::string::npos && level > 0 && level <= 6 && line[level] == ' ')
+      fprintf(stderr, "  %s\n", line.c_str());
+  }
+  return 1;
 }
 
 int printVersion()

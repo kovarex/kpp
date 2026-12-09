@@ -19,9 +19,10 @@ using CompileFunction = int (*)(int argc, char** argv);
 // own, since a build in this process ends the process when it is done (buildDone).
 int runClient(int argc, char** argv, CompileFunction compile, const std::function<int()>& withoutServer = {});
 
-// The server (`--serve KEY ORIGIN STAMP`): serves builds for its key until it has been idle for an
-// hour, the kpp it was started from (ORIGIN) no longer has the size and time STAMP, or a client asks
-// it to stop (--stop-server, --stop-all-servers).
+// The server (`--serve KEY ORIGIN STAMP`): serves builds for its key until it has been idle for an hour (a project's
+// cell: its build.kpp.user's serverIdleMinutes; a build's --server-idle MINUTES holds until the next build), the kpp it
+// was started from (ORIGIN) no longer has the size and time STAMP, or a client asks it to stop (--stop-server,
+// --stop-all-servers).
 int runServer(const char* key, const char* origin, const char* stamp, CompileFunction compile);
 
 // `kpp --stop-server ARGS`: stops the server for ARGS if one runs.

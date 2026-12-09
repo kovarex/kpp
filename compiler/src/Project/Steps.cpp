@@ -402,6 +402,15 @@ namespace projects
           }
           printf("kpp: no hard link possible (%s), copied %s to %s\n", why.c_str(), from.string().c_str(), to.string().c_str());
         }
+        // The executable of a configuration with AddressSanitizer, linked elsewhere: the runtime's dynamic libraries
+        // its build placed beside it go there with it, or it does not start (each left when it is there already).
+        if (fs::equivalent(from, exe, ec) && std::find(p.sanitizers.begin(), p.sanitizers.end(), "address") != p.sanitizers.end())
+          for (const std::string& runtime : sanitizerRuntimeNames())
+            if (std::string error; fs::is_regular_file(exe.parent_path() / runtime, ec) && !placeRuntimeFile(exe.parent_path() / runtime, to.parent_path(), error))
+            {
+              fprintf(stderr, "error: %s: %s\n", name.c_str(), error.c_str());
+              return false;
+            }
       }
       else if (step.kind == "link-directory")
       {

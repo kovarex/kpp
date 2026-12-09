@@ -23,6 +23,19 @@ int compileOptionValues(const std::string& arg);
 // An option that is not kpp's, or lacks its value: the error, a hint at `kpp --help`, exit code 2.
 int optionError(const std::string& arg);
 
+// What a build and a project's build after it share (Driver/Link.cpp).
+// --emit-asm (docs/build.md, "The assembly of a build"): the pieces of assembly a build of exe left beside it
+// (EXE.emit-asm.s...: its modules', or its LTO link's) made the one file, in their names' order, and removed; false
+// with why when there is none or file cannot be written. clearEmittedAssembly removes what an earlier build left.
+bool joinEmittedAssembly(const std::string& exe, const std::string& file, std::string& error);
+void clearEmittedAssembly(const std::string& exe);
+// The sanitizer runtime files a --sanitize address build places beside its executable, by name (the ones its
+// toolchain has as dynamic libraries alone); a program copied elsewhere needs them beside it there.
+const std::vector<std::string>& sanitizerRuntimeNames();
+// from copied to into\NAME unless the file there has its size and time already: a build that changes nothing
+// copies nothing. False with why when it cannot be copied.
+bool placeRuntimeFile(const std::filesystem::path& from, const std::filesystem::path& into, std::string& error);
+
 // The arguments a check of the project whose build.kpp is in directory or above it (or is
 // buildFile) compiles with (`kpp --lsp`, docs/editors.md): one cell, an executable
 // in a configuration (by its name or its Visual Studio name: fastdebug or Fastdebug), or every

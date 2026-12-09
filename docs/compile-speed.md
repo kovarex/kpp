@@ -202,7 +202,8 @@ change the same way.
   included, are forwarded as frames.
 - **One build at a time,** on a thread of its own with the compiler's stack. The server answers once the build
   is done and frees what the build made afterwards.
-- **Lifetime:** a server exits after an hour without a request, once the kpp it was started from changes (a
+- **Lifetime:** a server exits after an hour without a request (or the time `--server-idle MINUTES` or
+  build.kpp.user's `serverIdleMinutes` says: build.md, "How long a compile server stays"), once the kpp it was started from changes (a
   rebuild, an install), on `kpp --stop-server ARGS` or `kpp --stop-all-servers`, and, a project's, once its
   configuration is one more than build.kpp.user's `maxConfigurationsInMemory` keeps (2 by default) and the one
   used least recently ([build.md](build.md), "build.kpp.user"). A build whose server cannot be reached, or ends

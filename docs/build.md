@@ -45,6 +45,8 @@ per-file compile steps and nothing like make: a build of kpp code is only the ch
 | `--no-inline` | kpp emits no trivial function into its callers (a diagnostic tool; inlining is on by default) |
 | `--keep-going`, `--stub-missing` | bring-up tools: link what was emitted despite errors, stub what is missing |
 | `--server` | build through a persistent compile server ([compile-speed.md](compile-speed.md)) |
+| `--server-idle MINUTES` | the build's compile server exits after MINUTES without a build, not after an hour ("The compile server" below) |
+| `--emit-asm F` | with `--exe`: the assembly of the executable's code, written to F ("The assembly of a build" below) |
 | `--msvc-diagnostics` | errors as `path(line): error: ...`, which Visual Studio's Error List reads |
 
 **Two switches: `config::debug` and optimization.** `config::debug` defaults to true, and optimization follows it
@@ -76,12 +78,41 @@ tests\lto.ps1 builds a program both ways for Windows and windows-gnu; tests\proj
 **The compile server.** `--server` anywhere on the line makes kpp a client. The server is keyed by kpp's version,
 commit and path, the working directory and the argument list, so every distinct argument list has its own server,
 and no kpp reaches another kpp's server. A server keeps the last build's program in memory, rebuilds only what an edit
-touched, and ends after an hour idle, or as soon as the kpp it was started from changes (a rebuild, an install; the
-installer also stops the compile servers its kpp.exe started before it replaces the files). `--stop-server` with the
+touched, and ends after an hour idle ("How long a compile server stays" below), or as soon as the kpp it was started
+from changes (a rebuild, an install; the installer also stops the compile servers its kpp.exe started before it replaces the files). `--stop-server` with the
 same arguments stops it; `--stop-all-servers` alone stops every compile server of this user. `--msvc-diagnostics` is
 left out of the key: it changes only the form a diagnostic's place is printed in, which the client gives it (the
 server marks each place), so a Visual Studio build and the command line's share one server and its kept build, each
 reading its errors in its own form.
+
+**How long a compile server stays.** A server holds its program in memory between builds (a large program's takes
+gigabytes), and exits by itself once it has had no build for an hour. `--server-idle MINUTES` on a build's command
+line says another time for that build's server, a whole number from 0 to 10080 (a week): it holds until the server's
+next build, and one without the option goes back to the hour. With 0 the server exits as soon as the build is done
+(within its check's 2 s). The option is no part of the server's key: a build with it and one without share a server.
+In a project, build.kpp.user's `serverIdleMinutes` says the time for every build of the project's cells, and the
+command line's `--server-idle` goes before it ("build.kpp.user" below). The server's log says why it went (`idle for
+5 minutes: exiting`). `--no-server` builds with no server at all, in a project's directory and with `--run` and
+`--test`: the build runs in a kpp process that ends with it, and nothing is left in memory; the next build then
+reads the whole program again. tests\project.ps1 (serveridle) builds with `--server-idle 0` and waits for the
+server's log line, and builds with `--no-server` and finds no server.
+
+**The assembly of a build.** `--emit-asm F` beside `--exe` writes the assembly of the code the executable is linked
+from into F, one file, each module's under a `# NAME` line; in a project's directory `kpp TARGET CONFIGURATION
+--emit-asm F` writes that cell's (one target and one configuration: more cells are an error), F relative to where
+the command was run. The build is the one without the option, and the assembly is made beside it:
+- a build whose modules are compiled to objects (a debug build, an optimized one of a single module) compiles each
+  module's text once more with clang's `-S` and the flags of its object;
+- a build whose code the link generates (an optimized build's ThinLTO, `--lto full`) links once more with lld writing
+  each LTO module's assembly in place of the executable (lld-link's `/lldemit:asm`, ld.lld's `--lto-emit-asm`),
+  without ThinLTO's cache, so the assembly is the link's own optimization across modules, the C libraries built
+  with `-flto` among them. An optimized build for macOS has none (neither ld64.lld nor Apple's linker writes
+  assembly): an error.
+
+It builds without the compile server (a server's build after an edit holds no text of the modules it kept), which a
+project's command does by itself; with `--server` it is an error, as it is without `--exe`, with `--emit-llvm` and
+with `--via-cpp`. A build without the option does nothing of this and writes none of its files. tests\project.ps1
+(emitasm) writes a project's debug and release assembly and finds a function of the program in each.
 
 **Long paths.** Windows' tools open no path of 260 characters or more (MAX_PATH), whatever the system's
 LongPathsEnabled says: kpp has no long-path manifest, and link.exe cannot open its output there even when given it as
@@ -135,10 +166,17 @@ not by an LLVM pass), so kpp has its own.
   are on. Both go with `address` or `thread`.
 - The sanitizer is part of each module's cache key (it goes with `--clang-flags`), and a sanitized build is clang's:
   the back end in kpp steps aside, as for `--clang-flags`.
-- Windows (MSVC): ASan is linked statically, with `/NOIMPLIB /NOEXP` (its runtime exports its interface from the
-  executable, and link.exe would write an import library beside it on every build). windows-gnu: MinGW-w64's ASan is
-  a DLL only, so kpp copies llvm-mingw's `libclang_rt.asan_dynamic-x86_64.dll`, `libc++.dll` and `libunwind.dll`
-  beside the executable.
+- Windows (MSVC): ASan is linked statically where the clang has the static runtime (`clang_rt.asan-x86_64.lib`, to
+  LLVM 18), with `/NOIMPLIB /NOEXP` (its runtime exports its interface from the executable, and link.exe would write
+  an import library beside it on every build). A later clang has the DLL alone, which the executable imports: kpp
+  copies `clang_rt.asan_dynamic-x86_64.dll` from that clang's resource directory beside the executable. windows-gnu:
+  MinGW-w64's ASan is a DLL only, so kpp copies llvm-mingw's `libclang_rt.asan_dynamic-x86_64.dll`, `libc++.dll` and
+  `libunwind.dll` beside the executable.
+- The runtime's files go where the executable goes: a project's `linkAfterBuild("{exe}", ...)` of a configuration
+  with `sanitize("address")` places them beside the linked executable too ("Steps after the build" below), or the
+  program would not start from there. A file that is there with its source's size and time is left, so a build that
+  changes nothing copies nothing. tests\project.ps1 (sanitize) checks the files beside both, and that a second build
+  writes none of them again.
 - Linux: clang links ASan's and TSan's runtimes statically, from its resource directory. Ubuntu's clang-19 has them
   (libclang-rt-19-dev); Visual Studio's and llvm-mingw's clangs have none for Linux, so kpp brings LLVM 19.1.7's
   beside itself, `lib\clang\19\lib\x86_64-unknown-linux-gnu\` for x86-64 and `aarch64-unknown-linux-gnu\` for arm64
@@ -250,8 +288,17 @@ compiler/src/Project/ and projectlib/Project.kpp; tests/project.ps1 in run_tests
     argument (`kpp --run input.txt`, a directory) goes to the project's program, and `kpp NAME --run FILE.kpp` gives
     it a .kpp file;
   - `--generate-visual-studio-files` and `--generate-vs-code-files` write one solution for all executables, whose
-    builds run `kpp NAME CONFIGURATION --msvc-diagnostics`, so an edit of build.kpp needs no new project files;
-  - `--set NAME=VALUE` gives a setting; `--no-server` builds without the compile server, and `--stop-server` stops
+    builds run `kpp NAME CONFIGURATION --msvc-diagnostics`, so an edit of build.kpp needs no new project files; with
+    `--server-idle MINUTES` beside them, the files' builds have that option too: an IDE's builds whose compile
+    servers stay that long, or with 0 exit once each build is done (`--no-server` beside them is that command's
+    own: build.kpp is described without a server);
+  - `--no-server` builds without the compile server: each cell's build runs in a kpp process that ends with it, so
+    nothing stays in memory afterwards, and the next build reads the whole program again (unchanged modules keep
+    their objects); `--server-idle MINUTES` keeps the servers, each for that long after its build ("How long a
+    compile server stays" above);
+  - `kpp TARGET CONFIGURATION --emit-asm FILE` writes the assembly of that cell's code beside its build ("The
+    assembly of a build" above);
+  - `--set NAME=VALUE` gives a setting, and `--stop-server` stops
     the project's servers, every one whose arguments name a file of the project (a build with options of its own,
     `--verbose` or another `--toolchain`, has a server of its own), and says which it stopped; `--verbose` shows
     kpp's report of each build (its phases' times), which a project's builds otherwise keep quiet; `--registry URL`
@@ -272,6 +319,8 @@ compiler/src/Project/ and projectlib/Project.kpp; tests/project.ps1 in run_tests
     whose terminals give programs a pipe, not a console (its name, `\msys-...-pty0-from-master`, says it is one).
     With input from a file or another pipe, it lists the commands, says it asked nothing, and exits with 2. `kpp new
     [DIR]` writes build.kpp, `src\main.kpp` and a `.gitignore` (`build/`, `.vscode/` and `build.kpp.user`, below).
+    `kpp new --help` prints its usage; any other argument that starts with `-`, and a second directory, is an error
+    that writes nothing.
 
   An argument that is an existing file or directory makes it a plain build of those sources.
 - **How build.kpp runs.** kpp runs `kpp --run-build matrix` on build.kpp, projectlib and a generated
@@ -338,6 +387,10 @@ followed): one outside is an error.
 
 Two builds at once (Visual Studio builds two executables together) write each file through a name of their own,
 moved into place. Tested by tests/project.ps1, section buildinfo.
+
+A `linkAfterBuild` or `linkAfterBuildIfThere` of the executable itself, in a configuration with
+`sanitize("address")`, also places AddressSanitizer's runtime files that the build put beside the executable into
+TO's directory ("Sanitizers" above), each copied only when it is missing there or differs.
 
 ### Command steps
 
@@ -406,8 +459,8 @@ the steps after the build.
 
 ### build.kpp.user
 
-How kpp builds the project for one person on one machine: its first setting is the most configurations kept in
-memory (design.md 12). `compiler/src/Project/UserSettings.cpp`.
+How kpp builds the project for one person on one machine: the most configurations kept in memory, and how long
+their compile servers stay (design.md 12). `compiler/src/Project/UserSettings.cpp`.
 - **The file.** `build.kpp.user`, beside build.kpp, is never committed. `kpp new`'s .gitignore names it, and
   `*.user` (Visual Studio's own per-user files) is in most .gitignores already (kpp's own, for its libraries'
   projects). A project's command (a build, `--run`, `--test`, `--check`, `options`, the IDE files; not
@@ -419,7 +472,7 @@ memory (design.md 12). `compiler/src/Project/UserSettings.cpp`.
 - **Its lines** are `NAME = VALUE`, `//` comments and blank lines (a byte order mark and CRLF line ends are
   read too). A setting it does not give has its default. A name kpp does not know, a setting given twice and a
   value out of range are errors, each with its line (``build.kpp.user:3: error: kpp has no setting
-  `maxConfigurations` (build.kpp.user's settings: maxConfigurationsInMemory)``), and the command builds
+  `maxConfigurations` (build.kpp.user's settings: maxConfigurationsInMemory, serverIdleMinutes)``), and the command builds
   nothing until the file is fixed: no setting is silently not what its line says.
 - **`maxConfigurationsInMemory`** (a whole number from 1 to 1000, 2 by default): the most of the project's
   configurations whose compile servers stay. A configuration built through the compile server (`kpp debug`, `kpp
@@ -443,6 +496,11 @@ memory (design.md 12). `compiler/src/Project/UserSettings.cpp`.
     they read last.
   - **Not counted:** build.kpp's description's server (one per project, small) and `kpp --test`'s, which
     builds in kpp's run cache (run.cpp): they end after an idle hour.
+- **`serverIdleMinutes`** (a whole number from 1 to 10080, 60 by default): the minutes a compile server of the
+  project's cells stays in memory after its last build before it exits ("How long a compile server stays" above).
+  The servers read it at their check, every 2 s, so an edit holds at once, also for servers that run. A build with
+  `--server-idle MINUTES` says another time for its server, until that server's next build. build.kpp's
+  description's server and `kpp --test`'s stay an hour, or as long as the command line's `--server-idle` says.
 - **Tested by** tests/project.ps1 (usersettings) and CI's Linux step "a project's configurations within
   build.kpp.user's limit": the file written with the default; two targets built in debug, release and third
   leave release's and third's servers, debug's two logging why; app built in debug again takes both of
@@ -1311,6 +1369,9 @@ language server, `kpp --lsp`: [editors.md](editors.md) has it for VS Code, Visua
 kpp --generate-visual-studio-files --generate-vs-code-files <build options> --exe OUT.exe SOURCES...
 ```
 
+Such a build goes through the compile server (`--server`); with `--no-server` among the options it starts none, and
+`--server-idle MINUTES` is passed on to it.
+
 - **Visual Studio:** `build\visual-studio\<name>.sln`, `.vcxproj` and `.vcxproj.filters`. Every source file is
   listed, in folders by source root and directory, the standard library as *Standard Library*, each used kpp library
   as *Libraries\NAME* (its roots' names below that when it has several), and build.kpp with its `solutionFile()`s in
@@ -1369,14 +1430,14 @@ lines only.
 A release is unpacked or installed anywhere, and `kpp` run in a project's root builds the project or writes its
 project files for an editor ("Project files for an IDE" above).
 - **The Windows release** is `kpp-<version>-setup.exe`, the installer, and `kpp-<version>.zip`, the same files to
-  unpack anywhere: `kpp.exe`, `LICENSE.txt`, `stdlib\`, `projectlib\`, `libraries\`, `sysroots\freebsd-x86_64`, the
+  unpack anywhere: `kpp.exe`, `LICENSE.txt`, `stdlib\`, `projectlib\`, `libraries\`, `docs\`, `sysroots\freebsd-x86_64`, the
   bundled toolchain (below), the TextMate grammar, kpp-vscode.vsix, kpp-visualstudio.vsix, kpp-file.ico and a README.
   kpp finds `stdlib\`, `projectlib\`, `bin\` and `sysroots\` next to itself. An installation needs nothing else: no
   Visual Studio, Build Tools or Windows SDK (design.md 17). `--toolchain msvc` takes an installed Visual Studio's
   clang on request ("The toolchain" below).
 - **The Linux releases** are `kpp-<version>-linux-x86_64.tar.gz` and `kpp-<version>-linux-arm64.tar.gz`
   (`tools/release/package-linux.sh`, which packages for the processor it runs on): `kpp`, `LICENSE.txt`, `stdlib/`,
-  `projectlib/`, `libraries/`, `README.txt` and Linux's ThreadSanitizer and AddressSanitizer runtimes for that
+  `projectlib/`, `libraries/`, `docs/`, `README.txt` and Linux's ThreadSanitizer and AddressSanitizer runtimes for that
   processor ("Sanitizers" above). They bring no toolchain: the system's clang 19 and lld build and link (KPP_CLANG,
   else the clang on PATH), but for the x86-64 release's debug builds, which kpp compiles itself: its kpp has LLVM's
   back end and TPDE in it (compile-speed.md, "The back end"), and the package `LICENSE-fadec.txt`, the licence of
@@ -1384,7 +1445,7 @@ project files for an editor ("Project files for an IDE" above).
   and runs there `kpp new` and `kpp --run`, a project using json, a `--sanitize thread` program reporting its data
   race, and `kpp --version`, which must name the package's stdlib and libraries.
 - **The macOS release** is `kpp-<version>-macos-arm64.tar.xz`, for Apple Silicon: `kpp`, `LICENSE.txt`, `stdlib/`,
-  `projectlib/`, `libraries/`, `README.txt`, `NOTICE-toolchain.txt` and the bundled toolchain, LLVM 19.1.7's own
+  `projectlib/`, `libraries/`, `docs/`, `README.txt`, `NOTICE-toolchain.txt` and the bundled toolchain, LLVM 19.1.7's own
   build for macOS arm64, unchanged: `bin/` (clang-19 and the link clang, lld and its links ld64.lld and ld.lld, which
   clang's Darwin and GNU drivers run, llvm-ar and the link llvm-ranlib) and `lib/clang/19/` (clang's headers, and the
   two runtimes kpp's programs link: compiler-rt's builtins, libclang_rt.osx.a, and AddressSanitizer's dylib). kpp
@@ -1454,6 +1515,13 @@ project files for an editor ("Project files for an IDE" above).
   toolchain a build takes without `--toolchain` and whether Visual Studio's is here, the back end, the sysroots, the
   standard library, the official libraries beside kpp and the allocator ("The allocator" above). `kpp --help` lists
   the options. Both work only alone; in a project's directory they print and build nothing.
+- **`kpp docs`** prints kpp's documentation, which every release has beside the compiler (`docs\`: these pages, as
+  the release's kpp is; a build of kpp reads the repository's): `kpp docs` lists the pages, each with its title;
+  `kpp docs PAGE` prints one (`kpp docs build`, `kpp docs stdlib/vector`); `kpp docs PAGE WORDS...` prints the
+  sections of it whose headings have every word, whatever its case: a heading's to the next heading of its level, or
+  a paragraph or list item that begins in bold (`kpp docs build compile server`). No such page, or no such section,
+  is an error that lists the pages or the page's headings. The packages' smoke tests run it; tests\project.ps1
+  (outside) runs it on the repository's.
 - **An unknown option:** an option that is not kpp's (`--run`, `--test`, `--set`, `--no-server`...) is an error with
   a hint at `kpp --help`, and so is one missing its value. It is never passed on or ignored. A project's command line
   passes kpp's options on to each cell's build with their values (the table `compileOptions` in main.cpp, which kpp's

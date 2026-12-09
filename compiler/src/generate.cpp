@@ -21,6 +21,7 @@ namespace
     std::vector<std::string> extensions = {".cpp", ".hpp", ".h", ".kpp"};
     std::string exe, stdDir;
     bool noStd = false;
+    bool server = true; // --no-server: the builds start no compile server
     std::string debugCommand, debugArguments, debugDirectory, beforeBuild, afterBuild;
   };
 
@@ -41,7 +42,7 @@ namespace
   const char* const valueOptions[] = {"-j", "--ext", "--repeat", "--errors", "--unresolved", "--why", "--why-at",
                                       "--emit-llvm", "--std", "--cinclude", "--clang-flags", "--sanitize", "--codegen-threads",
                                       "--lib", "--config", "--modules", "--convert", "--overrides", "--exclude",
-                                      "--convert-base", "--toolchain", "--target", "--sysroot"};
+                                      "--convert-base", "--toolchain", "--target", "--sysroot", "--server-idle"};
 
   std::string xml(const std::string& text)
   {
@@ -480,6 +481,8 @@ int generateProjectFiles(int argc, char** argv)
     else if (arg == "--release" || arg == "--debug-info" || arg == "--incremental-link" || arg == "--server" ||
              arg == "--msvc-diagnostics" || arg == "--quiet")
       ;
+    else if (arg == "--no-server") // (the IDE's builds start no compile server)
+      g.server = false;
     else if (arg == "--run" || arg == "--test" || arg == "--stop-server")
     {
       fprintf(stderr, "error: %s cannot be part of generated project files\n", arg.c_str());
@@ -548,7 +551,7 @@ int generateProjectFiles(int argc, char** argv)
     std::string command = "cd /d " + quoteArg(cwd.string());
     if (!g.beforeBuild.empty())
       command += " && " + step(g.beforeBuild, ide.exe, ide.name) + " && cd /d " + quoteArg(cwd.string());
-    command += " && " + quoteArg(kpp.string()) + " --server --msvc-diagnostics --quiet";
+    command += " && " + quoteArg(kpp.string()) + (g.server ? " --server" : "") + " --msvc-diagnostics --quiet";
     for (const std::string& arg : c.arguments)
       command += " " + arg;
     for (const std::string& arg : g.arguments)
@@ -576,7 +579,9 @@ int generateProjectFiles(int argc, char** argv)
     }
     if (g.beforeBuild.empty() && g.afterBuild.empty())
     {
-      ide.buildProgram = {kpp.string(), "--server", "--msvc-diagnostics", "--quiet"};
+      ide.buildProgram = {kpp.string(), "--msvc-diagnostics", "--quiet"};
+      if (g.server)
+        ide.buildProgram.insert(ide.buildProgram.begin() + 1, "--server");
       ide.buildProgram.insert(ide.buildProgram.end(), c.arguments.begin(), c.arguments.end());
       ide.buildProgram.insert(ide.buildProgram.end(), g.arguments.begin(), g.arguments.end());
       ide.buildProgram.push_back("--exe");
