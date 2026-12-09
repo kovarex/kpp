@@ -165,36 +165,9 @@
   fields:
     4 i32 boxes = 4
 
-> {"jsonrpc":"2.0","id":28,"method":"tools/call","params":{"name":"find","arguments":{"query":"Crate"}}}
-< isError false
-  enumerator FormatRuntime.kpp@2df634d9::std::FieldType::Character  <std>/core/FormatRuntime.kpp:187
-  member function std::FormatValue::Character  <std>/core/FormatRuntime.kpp:19
-  enumerator std::FormatValue::Tag::Character  <std>/core/FormatRuntime.kpp:19
-  enumerator std::filesystem::file_type::character  <std>/core/Filesystem.kpp:631
-  member function std::FormatValue::Characters  <std>/core/FormatRuntime.kpp:20
-  enumerator std::FormatValue::Tag::Characters  <std>/core/FormatRuntime.kpp:20
-  function std::win32::CreateFileW  <std>/core/Win32.kpp:69
-  function std::win32::CreateThread  <std>/core/Win32.kpp:26
-  function std::platform::createSymlink  <std>/platform/FilesWindows.kpp:584
-  function std::platform::createHardLink  <std>/platform/FilesWindows.kpp:571
-  function std::filesystem::create_symlink  <std>/core/Filesystem.kpp:965
-  function std::filesystem::create_symlink  <std>/core/Filesystem.kpp:967
-  function std::win32::CreateHardLinkW  <std>/core/Win32.kpp:74
-  function FormatRuntime.kpp@2df634d9::std::appendCharacter  <std>/core/FormatRuntime.kpp:338
-  function std::platform::createDirectory  <std>/platform/FilesWindows.kpp:436
-  enumerator std::filesystem::copy_options::create_symlinks  <std>/core/Filesystem.kpp:692
-  function std::win32::CreateDirectoryW  <std>/core/Win32.kpp:56
-  function std::filesystem::create_directory  <std>/core/Filesystem.kpp:1599
-  function std::filesystem::create_directory  <std>/core/Filesystem.kpp:1613
-  function std::filesystem::create_hard_link  <std>/core/Filesystem.kpp:952
-  function std::filesystem::create_hard_link  <std>/core/Filesystem.kpp:954
-  enumerator std::filesystem::copy_options::create_hard_links  <std>/core/Filesystem.kpp:693
-  function std::filesystem::is_character_file  <std>/core/Filesystem.kpp:736
-  function std::filesystem::create_directories  <std>/core/Filesystem.kpp:1623
-  function std::filesystem::create_directories  <std>/core/Filesystem.kpp:1651
-  function std::win32::CreateSymbolicLinkW  <std>/core/Win32.kpp:75
-  function std::filesystem::create_directory_symlink  <std>/core/Filesystem.kpp:975
-  function std::filesystem::create_directory_symlink  <std>/core/Filesystem.kpp:977
+> {"jsonrpc":"2.0","id":28,"method":"tools/call","params":{"name":"declaration","arguments":{"name":"Crate"}}}
+< isError true
+  nothing is named Crate in the program of <project> (branch query-tests)
 
 > {"jsonrpc":"2.0","id":29,"method":"tools/call","params":{"name":"check","arguments":{"project":"nowhere"}}}
 < isError true

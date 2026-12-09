@@ -5,6 +5,6 @@ src/main.kpp: count is a static member: write `This::count`, not `count` (design
 src/main.kpp:17:41: the braces of a function argument name their type: write `Color{1, 2, 3}`, not `{1, 2, 3}` (design.md "Explicit by default")
 src/main.kpp:25:28: glow is a member function: write `this.glow`, not `glow` (design.md 23c)
 src/main.kpp:25:33: the braces of a function argument name their type: write `Color{4, 5, 6}`, not `{4, 5, 6}` (design.md "Explicit by default")
-checked every target, debug: 1 error, 0 warnings
+checked every target, debug, in <project> (branch fix-tests): 1 error, 0 warnings
 src/main.kpp:38:102: error: 'missing' is not declared
 [exit 1]

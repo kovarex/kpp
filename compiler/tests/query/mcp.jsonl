@@ -21,7 +21,7 @@
 {"jsonrpc":"2.0","id":25,"method":"tools/call","params":{"name":"find","arguments":{"texts":["Ledger::","nothingSo"]}}}
 {"jsonrpc":"2.0","id":26,"method":"tools/call","params":{"name":"check","arguments":{"project":"other"}}}
 {"jsonrpc":"2.0","id":27,"method":"tools/call","params":{"name":"members","arguments":{"names":["Crate"],"project":"other/src"}}}
-{"jsonrpc":"2.0","id":28,"method":"tools/call","params":{"name":"find","arguments":{"query":"Crate"}}}
+{"jsonrpc":"2.0","id":28,"method":"tools/call","params":{"name":"declaration","arguments":{"name":"Crate"}}}
 {"jsonrpc":"2.0","id":29,"method":"tools/call","params":{"name":"check","arguments":{"project":"nowhere"}}}
 {"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"check","arguments":{"project":7}}}
 {"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"outline","arguments":{"path":"src/Wide.kpp","depth":0}}}
