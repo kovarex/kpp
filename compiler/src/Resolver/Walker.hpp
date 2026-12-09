@@ -694,6 +694,12 @@
     // The name of a scoped enum the scopes around declare with an enumerator spelled symbol, for "write
     // Direction::North"; empty when there is none.
     std::string scopedEnumeratorNamed(uint32_t symbol);
+    // "NAME is a helper of suite S, seen only by its tests: ..." when a suite in the scopes around declares the name
+    // (design.md 8.7): the suite named, or with UINT32_MAX any; empty when none does. An error's message only.
+    std::string suiteHelperNamed(uint32_t symbol, uint32_t suite);
+    // The camel case spelling of a snake_case or lower case name that the scope declares (`to_string`: toString,
+    // `string_view`: StringView), or empty. An error's message only.
+    std::string camelCaseNamed(Scope* in, std::string_view spelled);
     // Inside a parameter's, a data member's or a function's leading return type, where `this` is no
     // value and a name needs no `this.` (design.md 23c).
     int declaredTypes = 0;

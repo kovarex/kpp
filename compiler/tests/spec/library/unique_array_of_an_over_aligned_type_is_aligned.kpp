@@ -1,0 +1,52 @@
+// spec: std::UniqueArray of a type aligned to more than malloc's 16 bytes (`struct alignas(64) Cell`): its elements are at addresses of that alignment, made by its count constructor, makeUniqueArray, makeUniqueArrayForOverwrite and taken over from `new T[n]`, and its delete[] destroys each, the last first, and gives the aligned block back
+struct alignas(64) Cell
+{
+  i32 value = 3;
+};
+
+i32 made = 0;
+
+struct alignas(64) Tracked
+{
+  i32 id = 0;
+
+  Tracked() : id(++made) {}
+  ~Tracked() { std::println("~Tracked ", this.id); }
+};
+
+template<typename T>
+bool aligned(const T* first, usize count)
+{
+  for (usize i = 0; i < count; ++i)
+    if (usize(&first[i]) % alignof(T) != 0)
+      return false;
+  return true;
+}
+
+int main()
+{
+  std::println(alignof(Cell), " ", sizeof(Cell));
+  bool all = true;
+  // (many arrays alive at once: a block that is only 16-aligned shows among them)
+  std::Vector<std::UniqueArray<Cell>> kept;
+  for (i32 round = 0; round < 40; ++round)
+  {
+    std::UniqueArray<Cell> cells(usize(round % 5 + 1));
+    all = all && aligned(cells.get(), usize(round % 5 + 1)) && cells[round % 5].value == 3;
+    kept.push_back(std::move(cells));
+  }
+  std::println("count constructor: ", all);
+  std::UniqueArray<Cell> zeroed = std::makeUniqueArray<Cell>(3);
+  std::println("makeUniqueArray: ", aligned(zeroed.get(), 3), " ", zeroed[2].value);
+  std::UniqueArray<Cell> raw = std::makeUniqueArrayForOverwrite<Cell>(3);
+  std::println("makeUniqueArrayForOverwrite: ", aligned(raw.get(), 3));
+  {
+    std::UniqueArray<Tracked> tracked(new Tracked[3]);
+    std::println("from new: ", aligned(tracked.get(), 3), " ", tracked[2].id);
+    tracked.reset(new Tracked[2]);
+    std::println("reset: ", aligned(tracked.get(), 2), " ", tracked[1].id);
+  }
+  std::UniqueArray<Tracked> counted(2);
+  std::println("counted: ", aligned(counted.get(), 2), " ", counted[0].id);
+  return 0;
+}

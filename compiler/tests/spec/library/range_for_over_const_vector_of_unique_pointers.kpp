@@ -1,0 +1,87 @@
+// spec: a range for over a std::Vector<T^> in a const function binds `const T^&` to each element, a reference to the vector's own pointer and no conversion: also `const auto&`, a const reference parameter's vector, and a const std::Array's and std::Deque's elements
+class Worker
+{
+public:
+  Worker(i32 id) : id(id) {}
+
+  i32 id = 0;
+};
+
+class Crew
+{
+public:
+  void add(i32 id) { this.workers.push_back(std::makeUnique<Worker>(id)); }
+
+  i32 sum() const
+  {
+    i32 total = 0;
+    for (const Worker^& worker : this.workers)
+      total += worker->id;
+    return total;
+  }
+
+  bool sameObjects() const
+  {
+    usize index = 0;
+    for (const Worker^& worker : this.workers)
+      if (usize(&worker) != usize(&this.workers[index++]))
+        return false;
+    return true;
+  }
+
+  i32 sumAuto() const
+  {
+    i32 total = 0;
+    for (const auto& worker : this.workers)
+      total += worker->id;
+    return total;
+  }
+
+  const Worker* first() const
+  {
+    for (const Worker^& worker : this.workers)
+      return worker.get();
+    return nullptr;
+  }
+
+private:
+  std::Vector<Worker^> workers;
+};
+
+i32 largest(const std::Vector<Worker^>& workers)
+{
+  i32 best = 0;
+  for (const Worker^& worker : workers)
+    if (worker->id > best)
+      best = worker->id;
+  return best;
+}
+
+i32 queued(const std::Deque<Worker^>& workers)
+{
+  i32 total = 0;
+  for (const Worker^& worker : workers)
+    total += worker->id;
+  return total;
+}
+
+int main()
+{
+  Crew crew;
+  crew.add(3);
+  crew.add(4);
+  crew.add(5);
+  std::println(crew.sum(), " ", crew.sumAuto(), " ", crew.sameObjects(), " ", crew.first()->id);
+  std::Vector<Worker^> loose;
+  loose.push_back(std::makeUnique<Worker>(8));
+  loose.push_back(std::makeUnique<Worker>(2));
+  std::println(largest(loose));
+  for (const Worker^& worker : loose)
+    std::print(worker->id, " ");
+  std::println();
+  std::Deque<Worker^> line;
+  line.push_back(std::makeUnique<Worker>(6));
+  line.push_back(std::makeUnique<Worker>(7));
+  std::println(queued(line));
+  return 0;
+}

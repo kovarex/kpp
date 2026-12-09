@@ -387,6 +387,11 @@
     // the element (`for (const Label& l : wrappers)`), which the element converts to.
     bool elementOfOtherClass(const Ty* elementTy, const Ty* vt, Node* at);
 
+    // Whether a loop variable of type vt is a reference to an owner of a const T (`const T^&`) over elements that are
+    // owners of a T (`T^`, const or not), both with the default deleter: one layout, so the variable refers to the
+    // element itself, as a `const T*` reads a `T*`'s object.
+    bool elementIsOwnerRead(const Ty* elementTy, const Ty* vt);
+
     // What a loop variable of type vt refers to or copies, from the element at addr: the element,
     // or the element converted to vt's class (to its base, or through its conversion operator:
     // a Vector of reference_wrapper read as references), never the element read as that class.

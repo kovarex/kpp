@@ -1,0 +1,46 @@
+// spec: a suite's helper is seen by its tests only (design.md 8.7): naming it outside the suite says whose helper it is and where the test belongs, bare, through the suite's name, and through a class of the suite's name ("TransportBelt has no member" before)
+// kpp: --tests
+// error: suite_helper_named_outside_its_suite_is_error.kpp:30: error: runGrid is a helper of suite TransportBelt, seen only by its tests: write the test inside the suite
+// error: suite_helper_named_outside_its_suite_is_error.kpp:35: error: runGrid is a helper of suite TransportBelt, seen only by its tests: write the test inside the suite
+// error: suite_helper_named_outside_its_suite_is_error.kpp:40: error: runLoader is a helper of suite Loaders, seen only by its tests: write the test inside the suite
+// error: suite_helper_named_outside_its_suite_is_error.kpp:45: error: TransportBelt has no member 'missing'
+// no-warning: missing is a helper
+class TransportBelt
+{
+public:
+  i32 speed = 1;
+};
+
+suite TransportBelt
+{
+  i32 runGrid(i32 size) { return size * size; }
+
+  test Grid { check(runGrid(3) == 9); }
+}
+
+suite Loaders
+{
+  i32 runLoader() { return 1; }
+
+  test Loads { check(runLoader() == 1); }
+}
+
+test bare
+{
+  check(runGrid(2) == 4);
+}
+
+test throughTheClass
+{
+  check(TransportBelt::runGrid(2) == 4);
+}
+
+test throughTheSuite
+{
+  check(Loaders::runLoader() == 1);
+}
+
+test noHelper
+{
+  check(TransportBelt::missing(2) == 4);
+}

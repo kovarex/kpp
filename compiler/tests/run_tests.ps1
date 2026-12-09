@@ -122,6 +122,9 @@ Add 'lsp' (PsCheck 'tests\lsp.ps1') -seconds 9
 # Code queries (docs/code-queries.md): tests\query\queries.txt, kpp query's session on tests\query\project, through
 # the compile servers and in its own processes, each answer as tests\query\queries.expected has it (run_query.py).
 Add 'query' @('python', '-I', 'tests\query\run_query.py', '--kpp', $kpp) -seconds 20 -note 'FAIL query: python tests\query\run_query.py shows it (--update rewrites queries.expected and mcp.expected, for review in the diff)'
+# kpp fix (docs/build.md): on a copy of tests\fix\project, every fix its errors state made, the files as tests\fix\expected
+# has them, through the compile server and in its own process (run_fix.py).
+Add 'fix' @('python', '-I', 'tests\fix\run_fix.py', '--kpp', $kpp) -seconds 10 -note 'FAIL fix: python tests\fix\run_fix.py shows it (--update rewrites tests\fix\expected, for review in the diff)'
 Add 'interactive' (PsCheck 'tests\interactive.ps1') -seconds 6
 # kpp format (docs/format.md): files in the style stay as they are, tests\format\fix\ files format to
 # their .expected, and formatting the result again changes nothing.

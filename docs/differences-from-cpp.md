@@ -451,10 +451,12 @@ Container::value_type first(const Container& container) { return container[0]; }
 - **kpp:** `T^` is sugar for the library's class, one type with it. `^` is a declarator beside `*`, `&`
   and `&&` where what follows cannot start an operand; `x ^ 3` stays exclusive or. Errors, hover and
   the debugger print it back as `T^`. `const T^` is a unique pointer to a const T, as `const T*` is a pointer
-  to one.
+  to one, and a range for's `const T^&` over `T^` elements refers to the element itself, where C++'s
+  `std::unique_ptr<const T>&` binds no `std::unique_ptr<T>`.
 - **Why:** `std::Vector<Item^>` reads better, and a library class keeps every library pointer first-class.
 - **See:** [design 20][d20]; specs `language/unique_pointer_caret`,
-  `language/unique_pointer_caret_printed_in_errors`.
+  `language/unique_pointer_caret_printed_in_errors`,
+  `library/range_for_over_const_vector_of_unique_pointers`.
 
 ### `long double` is `double`, and `char` is always signed (built)
 

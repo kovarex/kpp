@@ -1,0 +1,18 @@
+// spec: a C++ library name in snake_case (or all lower case) that std does not declare, where std declares its lowerCamelCase or UpperCamelCase spelling, says which: `std::to_string` is std::toString, `std::make_unique` std::makeUnique, `std::string_view` std::StringView, `std::string` std::String, and bare `to_string` too; a name with no such spelling in std gets no suggestion
+// error: snake_case_std_name_suggests_its_camel_case_is_error.kpp:11: error: 'std::to_string' is not declared; did you mean std::toString?
+// error: snake_case_std_name_suggests_its_camel_case_is_error.kpp:12: error: 'std::make_unique' is not declared; did you mean std::makeUnique?
+// error: snake_case_std_name_suggests_its_camel_case_is_error.kpp:13: error: 'std::string_view' is not declared; did you mean std::StringView?
+// error: snake_case_std_name_suggests_its_camel_case_is_error.kpp:14: error: 'std::no_such_name' is not declared
+// error: snake_case_std_name_suggests_its_camel_case_is_error.kpp:15: error: 'std::string' is not declared; did you mean std::String?
+// error: snake_case_std_name_suggests_its_camel_case_is_error.kpp:16: error: 'to_string' is not declared; did you mean std::toString?
+// no-warning: 'std::no_such_name' is not declared; did you mean
+int main()
+{
+  std::String text = std::to_string(5);
+  auto pointer = std::make_unique<i32>(3);
+  std::string_view view = "x";
+  i32 n = std::no_such_name(1);
+  std::string other = "y";
+  std::String bare = to_string(6);
+  return i32(text.size()) + *pointer + i32(view.size()) + n + i32(other.size() + bare.size());
+}

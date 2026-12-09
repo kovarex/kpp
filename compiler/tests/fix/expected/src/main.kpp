@@ -1,0 +1,40 @@
+struct Color
+{
+  i32 r = 0;
+  i32 g = 0;
+  i32 b = 0;
+};
+
+i32 brightness(Color color) { return color.r + color.g + color.b; }
+
+class Turret
+{
+public:
+  Turret() { This::count += 1; }
+
+  static i32 made() { return This::count; }
+
+  i32 shade() const { return brightness(Color{1, 2, 3}) + This::count; }
+
+  i32 twice() const
+  {
+    i32 first = This::count;
+    return first + This::count;
+  }
+
+  i32 lit() const { return this.glow(Color{4, 5, 6}); }
+
+  i32 glow(Color color) const { return brightness(color) * this.power; }
+
+  static i32 count = 0;
+  i32 power = 2;
+};
+
+int main()
+{
+  Turret a;
+  Turret b;
+  Lamp lamp;
+  std::println(Turret::made(), " ", a.shade(), " ", b.twice(), " ", a.lit(), " ", lamp.light(), " ", missing);
+  return 0;
+}
