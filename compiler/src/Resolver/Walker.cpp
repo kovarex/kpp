@@ -16944,6 +16944,17 @@ auto GlobalScope::Impl::Walker::walkStmt(Stmt* s) -> void
           }
         }
       }
+      if (own)
+      {
+        if (result)
+          checkDanglingReturn(static_cast<ReturnStmt*>(s)->value, t, result, false);
+      }
+      else if (bool inLambda = !lambdaReturns.empty() && lambdaReturns.back().frames == returnFrames.size(); inLambda || bodyOf)
+      {
+        Type* written = inLambda ? nullptr : bodyOf->trailingReturn ? bodyOf->trailingReturn : bodyOf->returnType; // (`const auto& f()`)
+        checkDanglingReturn(static_cast<ReturnStmt*>(s)->value, t, inLambda ? lambdaReturns.back().written : written ? typeOf(written) : nullptr,
+                            !decltypeReturns.empty() && decltypeReturns.back());
+      }
       if (!decltypeReturns.empty() && decltypeReturns.back())
         t = decltypeOf(static_cast<ReturnStmt*>(s)->value, t);
       else if (t && t->isKnown() && t->kind != TyKind::Pack && !t->isReference() && isLvalueExpression(static_cast<ReturnStmt*>(s)->value))
@@ -17800,6 +17811,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
               copy(i);
           }
       }
+      size_t ownLocals = locals.mark();
       pushTemplateParams(l->templateParams);
       std::vector<const Ty*> params;
       for (Decl* p : l->params)
@@ -17840,7 +17852,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       if (l->returnType)
         result = typeOf(l->returnType);
       returnFrames.push_back(nullptr);
-      lambdaReturns.push_back({returnFrames.size(), result && !impl.containsAuto(result) ? result : nullptr});
+      lambdaReturns.push_back({returnFrames.size(), result && !impl.containsAuto(result) ? result : nullptr, result, ownLocals});
       decltypeReturns.push_back(l->returnType && l->returnType->kind == NodeKind::AutoType && static_cast<AutoType*>(l->returnType)->isDecltypeAuto);
       // Its body whole, also in a retype along a statement path (retypePath), which is the function's statements alone:
       // walking only the body's declarations gave the lambda no return type, void, until 2026-11-30 (a `for constexpr`

@@ -1017,13 +1017,15 @@ union enum class UpgradeID : u8
 - **See:** [design 7][d7], item 8; specs `language/local_read_in_its_own_initializer_is_error`,
   `language/member_read_before_its_initialization_is_error`.
 
-### Returning a reference to a local, and sizeof of an array parameter, are errors (built)
+### Returning a reference to a local or a temporary, and sizeof of an array parameter, are errors (built)
 
 - **C++:** undefined behavior (the reference dangles), and a pointer's size; compilers warn
   (-Wreturn-stack-address, -Wsizeof-array-argument).
-- **kpp:** compile errors: a reference or pointer to a local (or a parameter taken by value) returned, and
-  sizeof of a parameter declared as an array.
+- **kpp:** compile errors: a reference or pointer to a local, a parameter taken by value or a temporary (a call's
+  result by value, what a conversion makes), or to a part of one, returned, and sizeof of a parameter declared as
+  an array.
 - **See:** [design 7][d7], item 8; specs `language/reference_to_a_local_returned_is_error`,
+  `language/reference_to_a_part_of_a_local_returned_is_error`, `language/reference_to_a_temporary_returned_is_error`,
   `language/sizeof_of_an_array_parameter_is_error`.
 
 ### A constant division by zero or index outside an array is an error (built)

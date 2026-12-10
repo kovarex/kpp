@@ -1,0 +1,101 @@
+// spec: a returned reference or pointer to what outlives the call is no error beside those language/reference_to_a_temporary_returned_is_error names: a member of this or of what a pointer points at, a reference parameter's part and what std::move and std::max give back of one, an element of a reference, a static local, a global, a string literal's array, a base of the object, what a conversion operator giving a reference refers to, a variable a lambda captures by reference or by copy, a local pointer's target and a member that is a reference of a temporary
+// found beside language/reference_to_a_temporary_returned_is_error (2026-12-10)
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+struct Named
+{
+  std::String name;
+};
+
+struct Place : Named
+{
+  Point points[2];
+  Point* far = nullptr;
+};
+
+class Handle
+{
+public:
+  Handle(Place& place) : place(place) {}
+  implicit operator Place&() const { return this.place; }
+  Place* operator->() const { return &this.place; }
+
+  Place& place;
+};
+
+Place global;
+Handle makeHandle() { return Handle(global); }
+Place* pointer() { return &global; }
+Place& converted() { return makeHandle(); }
+const Place& convertedConst() { return makeHandle(); }
+Place& member() { return makeHandle().place; }
+const std::String& arrow() { return makeHandle()->name; }
+const Point& through() { return pointer()->points[1]; }
+const Named& base(const Place& place) { return place; }
+const Point& parameterPart(const Place& place) { return place.points[0]; }
+const i32& larger(const i32& a, const i32& b) { return std::max(a, b); }
+Place&& moved(Place& place) { return std::move(place); }
+const char (&text())[5] { return "text"; }
+const char* characters() { return "more"; }
+Point& branch(bool first) { return first ? global.points[0] : global.points[1]; }
+Point& assigned(Point& point) { return point = Point{5, 6}; }
+Point* element(Point* points) { return &points[1]; }
+
+Point& kept()
+{
+  static Point point(7, 8);
+  Point& same = point;
+  return same;
+}
+
+Point& target()
+{
+  Point* point = &global.points[1];
+  return *point;
+}
+
+const i32& binding(const Point& point)
+{
+  const auto& [x, y] = point;
+  return x > y ? x : y;
+}
+
+class Tree
+{
+public:
+  const Point& corner() const { return this.place.points[0]; }
+  const Point& farthest() const { return *this.place.far; }
+  Tree& self() { return this; }
+  Point* first() { return this.place.points; }
+
+  Place place;
+};
+
+i32 main()
+{
+  Place place;
+  place.points[0] = Point{1, 2};
+  global.points[1] = Point{3, 4};
+  global.name = "global";
+  Tree tree;
+  tree.place.far = &place.points[0];
+  i32 a = 1;
+  i32 b = 2;
+  auto byReference = [&]() -> const Point& { return place.points[0]; };
+  auto byCopy = [place]() -> const Point& { return place.points[0]; };
+  check(&converted() == &global && &convertedConst() == &global && &member() == &global);
+  check(arrow() == "global" && &through() == &global.points[1] && &base(place) == &place && &parameterPart(place) == &place.points[0]);
+  check(&larger(a, b) == &b && text()[1] == 'e' && characters()[0] == 'm');
+  check(&branch(true) == &global.points[0] && &assigned(place.points[1]) == &place.points[1] && element(place.points) == &place.points[1]);
+  Place taken = moved(place);
+  check(taken.points[1].x == 5 && kept().y == 8 && target().x == 3 && binding(global.points[1]) == 4);
+  check(&tree.farthest() == &place.points[0] && &tree.self() == &tree && tree.first() == &tree.corner());
+  check(byReference().x == 1 && byCopy().y == 2);
+  return 0;
+}
+
+void check(bool held) { std::println(held); }

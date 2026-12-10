@@ -541,9 +541,16 @@ values): "kpp has no macros". The C and C++ that a conversion or an import reads
      no reads), and so is a member of a scalar type that a constructor's initializers read before it is initialized
      ("the member second is read before it is initialized: members are initialized in their declaration order, second
      after first"): the bases first, then the members in their declaration order, whatever the list's order.
-   - **A reference or pointer to a local returned is an error** ("this returns a reference to the local x, which ends
-     when the function returns": a local's, a by-value parameter's, a lambda's own), and so is sizeof of a parameter
-     declared as an array ("sizeof(values) is a pointer's size").
+   - **A reference or pointer to a local or a temporary returned is an error** ("this returns a reference to the local
+     x, which ends when the function returns", "... to a temporary (Box)"), in a lambda and a template's instance too
+     (Walker::checkDanglingReturn, Resolver/ReturnedReferences.cpp). A local is also a parameter taken by value; a
+     temporary is what a call returns by value, an object made in the expression, an operator's value, a copy of a bit
+     field, the copy `?->` gives and what a conversion to the type returned makes. A part of one is judged as it is (a
+     member, an array's element, a typed union's alternative, a structured binding), as are one branch of a `?:`, an
+     assignment's result, a reference cast, the argument std::move, std::asConst, std::min, std::max, std::clamp or
+     std::addressOf gives back, and a local reference bound to one. What another function called on one returns a
+     reference to (`make().first()`) is not judged.
+   - **sizeof of a parameter declared as an array is an error** ("sizeof(values) is a pointer's size").
    - **An integer division or remainder by a constant 0, and a constant index outside a built-in array, are errors
      where they run:** "division by zero: the divisor of this integer `/` is the constant 0", "the constant index 3 is
      outside the array's 3 elements (int32[3], 0 to 2)". A constant is what the evaluator computes from literals,

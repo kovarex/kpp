@@ -9,8 +9,7 @@
 //   is the zero kpp gives it.
 // - An integer division or remainder by a constant 0, and a constant index outside a built-in array, where they run: a
 //   branch a constant decides away is not judged (`if (shards != 0) h % shards` with a constexpr 0).
-// - A reference or pointer to a local returned (`int& f() { int x; return x; }`, `return &x;`), and sizeof of an array
-//   parameter (a pointer's size): no silent wrong answers.
+// - sizeof of an array parameter (a pointer's size): no silent wrong answers.
 // - The likely slips (item 4: "make these errors, but not warnings? What is the reason to have them in the code
 //   anyway?"): a function's name as a condition, an `else` indented as an outer `if`'s, `return std::move(x)` of a
 //   local; and (on by default since 2026-11-16, when the game was free of them) an assignment as a condition, an
@@ -116,11 +115,7 @@ public:
     this->judgeReads = !this->contains(body, {NodeKind::GotoStmt, NodeKind::LabelStmt});
     for (Decl* p : params)
       if (p && p->kind == NodeKind::ParamDecl)
-      {
         this->visible.emplace_back(static_cast<ParamDecl*>(p)->name, UINT32_MAX);
-        if (const Ty* t = p->cachedType.load(std::memory_order_acquire); t && t->isKnown() && !t->isReference() && !this->w.types.isDependent(t))
-          this->ownLocals.insert(p);
-      }
     Flow flow;
     this->stmt(body, flow);
   }
@@ -242,7 +237,6 @@ private:
   VariableDecl* initializing = nullptr; // the local whose initializer is being walked: a read of it there has no value
   bool aggregateInitializing = false;   // ... a brace list, whose elements are initialized in order ([dcl.init.aggr] 7)
   Expr* elementBase = nullptr;          // the initialized local as `arr[0]`'s or `p.x`'s base there: an element read
-  std::unordered_set<const Decl*> ownLocals; // the body's own locals (not static) and parameters taken by value
   ClassDecl* constructing = nullptr;    // a constructor's class, while its initializers are walked: its members are followed
   VariableDecl* initializingMember = nullptr; // the member whose initializer is walked (null: a base's or the delegated one)
 
@@ -944,9 +938,6 @@ private:
 
   void declare(VariableDecl* v, Flow& flow)
   {
-    if (!(v->flags & (DF_Static | DF_ThreadLocal | DF_Extern)) && !v->tupleBinding && v->structuredBindings.empty())
-      if (const Ty* t = this->typeOf(v); t && !t->isReference())
-        this->ownLocals.insert(v);
     if (v->init)
     {
       this->floatContext(v->init, this->typeOf(v), flow);
@@ -1171,7 +1162,6 @@ private:
       {
         Expr* value = static_cast<ReturnStmt*>(s)->value;
         this->movedReturn(value, flow);
-        this->danglingReturn(value, flow);
         this->floatContext(value, this->result, flow);
         this->expr(value, flow);
         flow.reachable = false;
@@ -1216,36 +1206,6 @@ private:
         break; // (an empty statement, `fallthrough;`, a label the switch reads)
     }
     this->visible.resize(scope);
-  }
-
-  // A reference to a local returned (`int& f() { int x; return x; }`), or a pointer to one (`return &x;`): it ends when the
-  // function returns, and what the caller reads there is garbage.
-  void danglingReturn(Expr* value, const Flow& flow)
-  {
-    value = strip(value);
-    if (!flow.reachable || !value || !this->result || !this->result->isKnown())
-      return;
-    bool reference = this->result->isReference();
-    bool pointer = this->w.types.unqualified(this->result)->kind == TyKind::Pointer;
-    if (!reference && !pointer)
-      return;
-    Expr* named = value;
-    if (pointer)
-    {
-      if (value->kind != NodeKind::UnaryExpr || static_cast<UnaryExpr*>(value)->isKeyword || P(static_cast<UnaryExpr*>(value)->op) != P::Amp ||
-          static_cast<UnaryExpr*>(value)->call == OperatorCall::Function)
-        return;
-      named = strip(static_cast<UnaryExpr*>(value)->operand);
-    }
-    Decl* d = named && named->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(named)->resolved : nullptr;
-    if (!d || !this->ownLocals.count(d))
-      return;
-    uint32_t symbol = d->kind == NodeKind::ParamDecl ? static_cast<ParamDecl*>(d)->name
-                      : static_cast<VariableDecl*>(d)->name.empty() ? UINT32_MAX : static_cast<VariableDecl*>(d)->name.last().symbol;
-    std::string name = symbol == UINT32_MAX ? std::string("?") : std::string(this->w.symbols.name(symbol));
-    this->report(value, std::string("this returns a ") + (reference ? "reference" : "pointer") + " to the " +
-                          (d->kind == NodeKind::ParamDecl ? "parameter " : "local ") + name +
-                          ", which ends when the function returns: return it by value, or what outlives the call");
   }
 
   // sizeof of a parameter declared as an array (`int values[4]`): the parameter is a pointer, and its size a pointer's.

@@ -1,0 +1,61 @@
+// spec: a reference to a temporary or a local returned is an error in a template's instance whose arguments make it one, in a member of a class template and a generic lambda's call too: first<Maker>'s `return maker.get();` where Maker's get returns by value, not first<Holder>'s, whose get returns a reference; converted<i32>'s const i64& given an i32, not converted<i64>'s; one that no argument decides is one error, whatever instances there are
+// found beside language/reference_to_a_temporary_returned_is_error (2026-12-10): a local returned from a `T&` was judged nowhere
+// error: reference_to_a_temporary_returned_in_an_instance_is_error.kpp:24: error: this returns a reference to a temporary (int32), which ends when the function returns: return it by value, or what outlives the call (in T = Maker)
+// error: reference_to_a_temporary_returned_in_an_instance_is_error.kpp:30: error: this returns a reference to a temporary (int64), which ends when the function returns: return it by value, or what outlives the call (in T = int32)
+// error: reference_to_a_temporary_returned_in_an_instance_is_error.kpp:37: error: this returns a reference to the local value, which ends when the function returns: return it by value, or what outlives the call (in T = int32)
+// error: reference_to_a_temporary_returned_in_an_instance_is_error.kpp:44: error: this returns a reference to the local kept, which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_temporary_returned_in_an_instance_is_error.kpp:51: error: this returns a reference to a temporary (int32), which ends when the function returns: return it by value, or what outlives the call (in T = Maker)
+// error: reference_to_a_temporary_returned_in_an_instance_is_error.kpp:58: error: this returns a reference to a temporary (int32), which ends when the function returns: return it by value, or what outlives the call (in __auto_0 = Maker)
+struct Maker
+{
+  i32 get() const { return 1; }
+};
+
+struct Holder
+{
+  const i32& get() const { return this.value; }
+
+  i32 value = 2;
+};
+
+template<typename T>
+const i32& first(const T& maker)
+{
+  return maker.get();
+}
+
+template<typename T>
+const i64& converted(const T& value)
+{
+  return value;
+}
+
+template<typename T>
+T& local()
+{
+  T value = T();
+  return value;
+}
+
+template<typename T>
+const i32& always(const T&)
+{
+  i32 kept = 3;
+  return kept;
+}
+
+template<typename T>
+class Cell
+{
+public:
+  const i32& get() const { return this.content.get(); }
+
+  T content;
+};
+
+i32 main()
+{
+  auto generic = [](const auto& maker) -> const i32& { return maker.get(); };
+  return first(Maker{}) + first(Holder{}) + i32(converted(i32(1)) + converted(i64(2))) + local<i32>() + always(1) + always(true) +
+         Cell<Maker>{}.get() + Cell<Holder>{}.get() + generic(Maker{}) + generic(Holder{});
+}

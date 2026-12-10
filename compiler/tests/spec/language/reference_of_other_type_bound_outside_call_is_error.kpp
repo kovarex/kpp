@@ -2,7 +2,7 @@
 // found by thread B (2026-11-05): kpp bound the other type's bytes (`double& r` over an int wrote 8 bytes into 4: the program crashed) and `S&& r = a;` bound a itself, so a move from r emptied a
 // error: reference_of_other_type_bound_outside_call_is_error.kpp:22: error: the loop variable of type double& over elements of type int32: a non-const lvalue reference binds only an element of its type
 // error: reference_of_other_type_bound_outside_call_is_error.kpp:11: error: the reference member of type const double& given a value of type int32: a reference member binds only an object of its type
-// error: reference_of_other_type_bound_outside_call_is_error.kpp:13: error: a function returning const double& returns a value of type int32: a reference result refers only to an object of its type
+// error: reference_of_other_type_bound_outside_call_is_error.kpp:13: error: this returns a reference to a temporary (double), which ends when the function returns: return it by value, or what outlives the call
 // error: reference_of_other_type_bound_outside_call_is_error.kpp:30: error: the S&& variable given an lvalue of its type: an rvalue reference binds only a temporary or what move() gives, never the object itself
 class A
 {

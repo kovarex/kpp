@@ -166,6 +166,8 @@
     {
       size_t frames = 0;
       const Ty* declared = nullptr;
+      const Ty* written = nullptr; // as written, with its `auto` (`-> const auto&`); null where none is
+      size_t locals = 0;           // the mark of its own locals, its parameters the first (after its captures)
     };
     std::vector<LambdaReturn> lambdaReturns;
     // Set on the scratch walkers that probe a requires-expression's requirements: an explicit
@@ -373,6 +375,11 @@
     // an error naming what is bound, as C++'s [dcl.init.ref] 5 (a class whose conversion operator
     // gives an lvalue of the type is taken: conversionRank's).
     void checkTemporaryBound(uint32_t token, const std::string& what, const Ty* declared, const Ty* given);
+    // A return's value (its type t) giving the function's or lambda's result, declared as written (null: deduced; with
+    // its `auto`; isDecltype: a `decltype(auto)`), a reference or a pointer to a temporary, a local or a by-value parameter, which end when the
+    // function returns (ReturnedReferences.cpp): an error. `const Box& box() { return this.entity->makeBox(); }`.
+    void checkDanglingReturn(Expr* value, const Ty* t, const Ty* declared, bool isDecltype);
+    struct ReturnedReferences;
 
     // Whether f, a member function, lacks a const or a volatile its object (objectTy) has: no
     // candidate in C++, whose implicit object parameter `C&` such an object does not bind
@@ -1928,6 +1935,7 @@
     for (const LambdaCapture& cap : l->captures)
       if (cap.decl)
         sub.walkLocalDecl(cap.decl);
+    size_t ownLocals = sub.locals.mark();
     sub.pushTemplateParams(l->templateParams);
     std::vector<const Ty*> params;
     for (Decl* p : l->params)
@@ -1942,7 +1950,7 @@
     if (l->returnType)
       result = sub.typeOf(l->returnType);
     sub.returnFrames.push_back(nullptr);
-    sub.lambdaReturns.push_back({sub.returnFrames.size(), result && !containsAuto(result) ? result : nullptr});
+    sub.lambdaReturns.push_back({sub.returnFrames.size(), result && !containsAuto(result) ? result : nullptr, result, ownLocals});
     sub.decltypeReturns.push_back(l->returnType && l->returnType->kind == NodeKind::AutoType && static_cast<AutoType*>(l->returnType)->isDecltypeAuto);
     sub.walkStmt(l->body);
     const Ty* deduced = sub.returnFrames.back();

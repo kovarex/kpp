@@ -1,0 +1,107 @@
+// spec: a reference to a temporary returned is an error, as one to a local is (language/reference_to_a_local_returned_is_error): the result of a call by value, an object made where it is returned, a member, an array element or a typed union's alternative of one, what a conversion to the type returned makes (a String of a literal, an i64 of an i32, a base's value), a copy of a bit field, a value of an operator, a `?:` one of whose branches is a value, the copy `?->` gives, a reference cast or std::move, std::max of one, and a local reference that keeps one; an object that outlives the call is not (language/returned_reference_to_what_outlives_the_call)
+// found 2026-12-10 in the game: a getter `const BoundingBox& box() const` returned what a function returning by value gave, a reference to garbage that kpp took silently (clang warns, -Wreturn-stack-address)
+// error: reference_to_a_temporary_returned_is_error.kpp:57: error: this returns a reference to a temporary (Box), which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_temporary_returned_is_error.kpp:58: error: this returns a reference to a temporary (Box), which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_temporary_returned_is_error.kpp:59: error: this returns a reference to a temporary (Box), which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_temporary_returned_is_error.kpp:60: error: this returns a reference to a temporary (uint32), which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_temporary_returned_is_error.kpp:61: error: this returns a reference to a temporary (Box), which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_temporary_returned_is_error.kpp:62: error: this returns a reference to a temporary (std::Optional<Point>), which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_temporary_returned_is_error.kpp:69: error: this returns a reference to a temporary (Shape), which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_temporary_returned_is_error.kpp:70: error: this returns a reference to a temporary (Point), which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_temporary_returned_is_error.kpp:71: error: this returns a reference to a temporary (Point), which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_temporary_returned_is_error.kpp:72: error: this returns a reference to a temporary (Point), which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_temporary_returned_is_error.kpp:73: error: this returns a reference to a temporary (Box), which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_temporary_returned_is_error.kpp:74: error: this returns a reference to a temporary (std::String), which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_temporary_returned_is_error.kpp:75: error: this returns a reference to a temporary (int32), which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_temporary_returned_is_error.kpp:76: error: this returns a reference to a temporary (int32), which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_temporary_returned_is_error.kpp:77: error: this returns a reference to a temporary (int32), which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_temporary_returned_is_error.kpp:78: error: this returns a reference to a temporary (int64), which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_temporary_returned_is_error.kpp:79: error: this returns a reference to a temporary (int32), which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_temporary_returned_is_error.kpp:80: error: this returns a reference to a temporary (Box), which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_temporary_returned_is_error.kpp:81: error: this returns a reference to a temporary (Box), which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_temporary_returned_is_error.kpp:86: error: this returns a reference to a temporary (Box), which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_temporary_returned_is_error.kpp:92: error: this returns a reference to a temporary (Box), which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_temporary_returned_is_error.kpp:101: error: this returns a reference to a temporary (Box), which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_temporary_returned_is_error.kpp:102: error: this returns a reference to a temporary (Box), which ends when the function returns: return it by value, or what outlives the call
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+struct Box
+{
+  Point corner;
+  i32 sizes[2];
+  u32 color : 4;
+};
+
+union enum class Shape : u8
+{
+  { {Dot, Point}, {Text, std::String} }
+};
+
+class Entity
+{
+public:
+  Box getBox() const { return this.box; }
+  const Box& getBoxReference() const { return this.box; }
+
+  Box box;
+  Point* position = nullptr;
+};
+
+class View
+{
+public:
+  const Box& call() const { return this.entity->getBox(); }
+  const Point& member() const { return this.entity->getBox().corner; }
+  const i32& element() const { return this.entity->getBox().sizes[1]; }
+  const u32& bits() const { return this.entity->box.color; }
+  const Box& branch(bool own) const { return own ? this.entity->getBoxReference() : this.entity->getBox(); }
+  const Point& safe() const { return this.entity?->box.corner ?: this.fallback; }
+
+  Entity* entity = nullptr;
+  Point fallback;
+};
+
+Shape makeShape() { return Shape::Dot(Point{1, 2}); }
+const Point& alternative() { return makeShape()[Shape::Tag::Dot]; }
+const Point& made() { return Point{1, 2}; }
+const Point& braces() { return {1, 2}; }
+Point&& moved() { return Point{1, 2}; }
+Point&& movedCall(const Entity& entity) { return std::move(entity.getBox().corner); }
+const std::String& literal() { return "name"; }
+const i32& number() { return 5; }
+const i32& sum(const i32& a, const i32& b) { return a + b; }
+const i32& after(i32& a) { return a++; }
+const i64& wider(const i32& a) { return a; }
+const i32& atLeast(const i32& a) { return std::max(a, 1); }
+const Box& cast(const Entity& entity) { return static_cast<const Box&>(entity.getBox()); }
+const auto& deduced(const Entity& entity) { return entity.getBox(); }
+
+const Box& kept(const Entity& entity)
+{
+  const Box& box = entity.getBox();
+  return box;
+}
+
+const Point& keptPart(const Entity& entity)
+{
+  const Point& corner = entity.getBox().corner;
+  return corner;
+}
+
+i32 main()
+{
+  Entity entity;
+  i32 n = 1;
+  View view;
+  view.entity = &entity;
+  auto lambda = [&]() -> const Box& { return entity.getBox(); };
+  auto deducedLambda = [&]() -> const auto& { return entity.getBox(); };
+  return view.call().corner.x + view.member().x + view.element() + i32(view.bits()) + view.branch(true).corner.x + view.safe().x +
+         alternative().x + made().x + braces().x + moved().x + movedCall(entity).x + i32(literal().size()) + number() + sum(1, 2) + after(n) +
+         i32(wider(n)) + atLeast(n) + cast(entity).corner.x + deduced(entity).corner.x + kept(entity).corner.x + keptPart(entity).x +
+         lambda().corner.x + deducedLambda().corner.x;
+}

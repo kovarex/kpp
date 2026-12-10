@@ -1,0 +1,133 @@
+// spec: a reference to a part of a local, or to one through another name, returned is an error, as one to the local itself is (language/reference_to_a_local_returned_is_error): its member, its array's element, a typed union's alternative, a structured binding of a copy, a branch of `?:`, an assignment's or an increment's result, a reference cast or std::move of it, a local reference bound to it, the first element an array decays to; so is a pointer to one, `&` of a part, an element's address and a dereferenced address
+// found beside language/reference_to_a_temporary_returned_is_error (2026-12-10): only the local's name itself, and `&` of it, was judged
+// error: reference_to_a_part_of_a_local_returned_is_error.kpp:35: error: this returns a reference to the local box, which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_part_of_a_local_returned_is_error.kpp:41: error: this returns a reference to the local box, which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_part_of_a_local_returned_is_error.kpp:44: error: this returns a reference to the parameter box, which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_part_of_a_local_returned_is_error.kpp:49: error: this returns a reference to the local x, which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_part_of_a_local_returned_is_error.kpp:55: error: this returns a reference to the local n, which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_part_of_a_local_returned_is_error.kpp:61: error: this returns a reference to the local n, which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_part_of_a_local_returned_is_error.kpp:67: error: this returns a reference to the local n, which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_part_of_a_local_returned_is_error.kpp:73: error: this returns a reference to the local point, which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_part_of_a_local_returned_is_error.kpp:80: error: this returns a reference to the local box, which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_part_of_a_local_returned_is_error.kpp:86: error: this returns a reference to the local point, which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_part_of_a_local_returned_is_error.kpp:92: error: this returns a reference to the local point, which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_part_of_a_local_returned_is_error.kpp:98: error: this returns a reference to the local n, which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_part_of_a_local_returned_is_error.kpp:104: error: this returns a pointer to the local values, which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_part_of_a_local_returned_is_error.kpp:110: error: this returns a pointer to the local values, which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_part_of_a_local_returned_is_error.kpp:116: error: this returns a pointer to the local values, which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_part_of_a_local_returned_is_error.kpp:119: error: this returns a pointer to the parameter box, which ends when the function returns: return it by value, or what outlives the call
+// error: reference_to_a_part_of_a_local_returned_is_error.kpp:124: error: this returns a pointer to the local n, which ends when the function returns: return it by value, or what outlives the call
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+struct Box
+{
+  Point corner;
+  i32 sizes[2];
+};
+
+const i32& member()
+{
+  Box box;
+  return box.corner.x;
+}
+
+const i32& element(i32 i)
+{
+  Box box;
+  return box.sizes[i];
+}
+
+const i32& parameter(Box box) { return box.corner.y; }
+
+const i32& binding(const Point& point)
+{
+  auto [x, y] = point;
+  return x > 0 ? x : y;
+}
+
+const i32& branch(const i32& other, bool own)
+{
+  i32 n = 2;
+  return own ? n : other;
+}
+
+i32& assigned()
+{
+  i32 n = 2;
+  return n += 3;
+}
+
+i32& incremented()
+{
+  i32 n = 2;
+  return ++n;
+}
+
+Point&& moved()
+{
+  Point point;
+  return std::move(point);
+}
+
+const Point& renamed()
+{
+  Box box;
+  const Point& corner = box.corner;
+  return corner;
+}
+
+auto& deduced()
+{
+  Point point;
+  return point;
+}
+
+decltype(auto) parenthesized()
+{
+  Point point;
+  return (point);
+}
+
+i32& dereferenced()
+{
+  i32 n = 1;
+  return *&n;
+}
+
+i32* decayed()
+{
+  i32 values[3];
+  return values;
+}
+
+i32* elementPointer()
+{
+  i32 values[3];
+  return &values[1];
+}
+
+i32* offset()
+{
+  i32 values[3];
+  return values + 1;
+}
+
+const i32* memberPointer(Box box, bool set) { return set ? &box.corner.x : nullptr; }
+
+auto deducedPointer()
+{
+  i32 n = 1;
+  return &n;
+}
+
+i32 main()
+{
+  i32 n = 1;
+  return member() + element(0) + parameter(Box{}) + binding(Point{1, 2}) + branch(n, true) + assigned() + incremented() + moved().x +
+         renamed().x + deduced().x + parenthesized().x + dereferenced() + *decayed() + *elementPointer() + *offset() +
+         *memberPointer(Box{}, true) + *deducedPointer();
+}
