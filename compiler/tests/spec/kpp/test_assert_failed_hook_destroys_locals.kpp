@@ -1,0 +1,39 @@
+// spec: a failing assert whose hook throws unwinds through its function, destroying the function's objects on the way
+// test:
+// exit: 0
+void testAssertFailed([[maybe_unused]] const char* file, [[maybe_unused]] int line, [[maybe_unused]] int column, const char* text)
+{
+  throw std::RuntimeError(std::String(text));
+}
+
+class Noisy
+{
+public:
+  Noisy(const char* name) : name(name) {}
+  ~Noisy() { std::println("destroyed ", std::StringView(this.name)); }
+
+private:
+  const char* name = nullptr;
+};
+
+void failing(i32 x)
+{
+  Noisy outer("outer");
+  {
+    Noisy inner("inner");
+    release_assert(x == 2);
+  }
+}
+
+void failingWithMessage(i32 x)
+{
+  Noisy local("local");
+  release_assert(x == 2, "x = ", x);
+}
+
+test AssertUnwindsThroughLocals
+{
+  requireThrows<std::RuntimeError>(failing(1));
+  requireThrows<std::RuntimeError>(failingWithMessage(1));
+  std::println("went on");
+}

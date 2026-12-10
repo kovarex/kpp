@@ -2074,10 +2074,8 @@ auto codegen::Emitter::throwFromLibrary(const char* name, Node* at, const std::s
     return;
   }
   auto [line, column] = lineColumnOf(at->token);
-  emitCall("", "void @kpp_assert_failed(ptr " + cStringConstant(programPathOf(currentFile)) + ", i32 " + lineOperand(line) + ", i32 " +
-                   std::to_string(column) + ", ptr " + cStringConstant(stop) + ")", false);
+  callAssertFailed(line, column, cStringConstant(stop));
   fn += "  unreachable\n";
-  usesAssert = true;
 }
 
 auto codegen::Emitter::missingOperator(Node* at, const Ty* cls, const std::string& name) -> void
