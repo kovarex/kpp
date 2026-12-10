@@ -191,10 +191,8 @@ auto codegen::Emitter::subscriptIndex(IndexExpr* i, Node* at) -> Value
     fn += "  br i1 " + inside + ", label %" + okL + ", label %" + failL + "\n";
     startBlock(failL);
     auto [line, column] = lineColumnOf(at->token);
-    emitCall("", "void @kpp_assert_failed(ptr " + cStringConstant(programPathOf(currentFile)) + ", i32 " + lineOperand(line) + ", i32 " +
-                     std::to_string(column) + ", ptr " + cStringConstant("the enum index is outside the array") + ")", false);
+    callAssertFailed(line, column, cStringConstant("the enum index is outside the array"));
     fn += "  unreachable\n";
-    usesAssert = true;
     startBlock(okL);
   }
   return index;

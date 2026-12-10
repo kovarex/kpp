@@ -154,6 +154,9 @@
     // line was the call's operand, and moving an assert compiled its module again: AtlasBuilder.kpp's; until 2026-11-11 with
     // --debug-info alone). Elsewhere the line itself.
     std::string lineOperand(uint32_t line);
+    // The assert hook's call for a failure at `line` and `column` (`text`: a ptr operand). An invoke where objects are alive:
+    // a hook may throw (a test runner's, a converted game's), and the frame's destructors run on the way out.
+    void callAssertFailed(uint32_t line, uint32_t column, const std::string& text);
     // Control reaching the end of a function that returns a value (C++'s undefined behavior: an exhaustive switch over a
     // C++-style enum given a value no case names): the assert hook, with the line and column of the body's closing brace,
     // as a kpp enum's switch calls it on a value outside its cases (until 2026-11-10 the function gave zero, silently: D's

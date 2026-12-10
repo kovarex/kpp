@@ -833,8 +833,13 @@ auto codegen::Emitter::endReached(Stmt* body) -> void
   if (body && body->kind == NodeKind::BlockStmt && static_cast<BlockStmt*>(body)->endToken)
     token = static_cast<BlockStmt*>(body)->endToken;
   auto [line, column] = lineColumnOf(token);
+  callAssertFailed(line, column, cStringConstant("control reached the end of a function that returns a value"));
+}
+
+auto codegen::Emitter::callAssertFailed(uint32_t line, uint32_t column, const std::string& text) -> void
+{
   emitCall("", "void @kpp_assert_failed(ptr " + cStringConstant(programPathOf(currentFile)) + ", i32 " + lineOperand(line) + ", i32 " +
-                   std::to_string(column) + ", ptr " + cStringConstant("control reached the end of a function that returns a value") + ")", false);
+                   std::to_string(column) + ", ptr " + text + ")");
   usesAssert = true;
 }
 
@@ -855,9 +860,7 @@ auto codegen::Emitter::undefinedCheck(const std::string& failed, const std::stri
   fn += "  br i1 " + failed + ", label %" + bad + ", label %" + ok + "\n";
   startBlock(bad);
   auto [line, column] = lineColumnOf(at->token);
-  emitCall("", "void @kpp_assert_failed(ptr " + cStringConstant(programPathOf(currentFile)) + ", i32 " + lineOperand(line) + ", i32 " +
-                   std::to_string(column) + ", ptr " + cStringConstant(what) + ")", false);
-  usesAssert = true;
+  callAssertFailed(line, column, cStringConstant(what));
   emitBranch(ok);
   startBlock(ok);
 }

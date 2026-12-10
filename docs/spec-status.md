@@ -2819,6 +2819,7 @@ runs the command above, which builds nothing, and commits the file with it.
 | `kpp/super_without_a_base_is_error.kpp` | `super` in a class with no base names nothing: an error where it is used, as any undeclared name is (a class's built-in super is its first base's; design.md 23f) | pass |  |  |
 | `kpp/test_after.kpp` | --after NAME starts just after a test, or after the last test of a suite | pass |  |  |
 | `kpp/test_assert_failed_hook.kpp` | a program's testAssertFailed replaces what a failing assert does in a test build (the game's throws, and its tests check that) | pass |  |  |
+| `kpp/test_assert_failed_hook_destroys_locals.kpp` | a failing assert whose hook throws unwinds through its function, destroying the function's objects on the way | pass |  |  |
 | `kpp/test_before_each.kpp` | the runner calls testBeforeEach() before each test; a failure that ends it fails the test and leaves its body out, and testAfterEach still runs | pass |  |  |
 | `kpp/test_build_error.kpp` | kpp --test runs nothing when the build printed an error, whatever its exit code (a test the parser could not read would silently not run) | pass |  |  |
 | `kpp/test_build_names_main_in_errors_is_error.kpp` | in a --tests build an error in the program's main names main, not the name the build gives it to make room for the test runner's (__kpp_program_main) | pass |  |  |

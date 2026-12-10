@@ -1410,10 +1410,8 @@ auto codegen::Emitter::statement(Stmt* s) -> void
         emitCall(joined + " = ", "ptr " + useFunction(join, {}, nullptr, s) + "(ptr " + text + ")", false);
         text = joined;
       }
-      emitCall("", "void @kpp_assert_failed(ptr " + cStringConstant(programPathOf(currentFile)) + ", i32 " + lineOperand(line) + ", i32 " +
-                       std::to_string(column) + ", ptr " + text + ")", false);
+      callAssertFailed(line, column, text);
       fn += "  unreachable\n";
-      usesAssert = true;
       startBlock(okL);
       break;
     }

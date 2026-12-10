@@ -276,10 +276,8 @@ auto codegen::Emitter::alternativeLvalue(ClassDecl* c, Value base, IndexExpr* i,
     fn += "  br i1 " + same + ", label %" + okL + ", label %" + failL + "\n";
     startBlock(failL);
     auto [line, column] = lineColumnOf(at->token);
-    emitCall("", "void @kpp_assert_failed(ptr " + cStringConstant(programPathOf(currentFile)) + ", i32 " + lineOperand(line) + ", i32 " +
-                     std::to_string(column) + ", ptr " + cStringConstant("the typed union holds another alternative") + ")", false);
+    callAssertFailed(line, column, cStringConstant("the typed union holds another alternative"));
     fn += "  unreachable\n";
-    usesAssert = true;
     startBlock(okL);
   }
   std::string addr = alternativeAddress(c, base.ty, base.text, index, at);
@@ -291,10 +289,8 @@ auto codegen::Emitter::alternativeLvalue(ClassDecl* c, Value base, IndexExpr* i,
     fn += "  br i1 " + none + ", label %" + failL + ", label %" + okL + "\n";
     startBlock(failL);
     auto [line, column] = lineColumnOf(at->token);
-    emitCall("", "void @kpp_assert_failed(ptr " + cStringConstant(programPathOf(currentFile)) + ", i32 " + lineOperand(line) + ", i32 " +
-                     std::to_string(column) + ", ptr " + cStringConstant("the typed union's alternative was moved from") + ")", false);
+    callAssertFailed(line, column, cStringConstant("the typed union's alternative was moved from"));
     fn += "  unreachable\n";
-    usesAssert = true;
     startBlock(okL);
   }
   return addr;
