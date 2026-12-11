@@ -34,6 +34,12 @@ void* kppAllocatorNextBlock(size_t size)
   return 0;
 }
 
+size_t kppAllocatorTrim(size_t keepBytes)
+{
+  (void)keepBytes;
+  return 0;
+}
+
 #else
 
 #if defined(_WIN32)
@@ -44,6 +50,128 @@ void* kppAllocatorNextBlock(size_t size)
 #  define ENABLE_PRELOAD 0
 #endif
 #include "../third_party/rpmalloc/rpmalloc.c"
+
+// ---------------- Giving memory back while the process waits ----------------
+// rpmalloc keeps every span a thread freed: an ending thread's caches go to the global cache, whose limits a
+// compiler never meets, and what is freed after its thread ended waits in that thread's heap for a later
+// thread to take the heap over. kppAllocatorTrim unmaps those spans. A living thread's own caches stay: they
+// have no lock.
+
+// A master span unmapped before its subspans stays committed and is never used again.
+static int kppTrimKeeps(span_t* span)
+{
+  return (span->flags & SPAN_FLAG_MASTER) && atomic_load32(&span->remaining_spans) > (int32_t)span->span_count;
+}
+
+static size_t kppTrimUnmap(span_t* span)
+{
+  size_t bytes = (size_t)span->span_count * _memory_span_size;
+  _rpmalloc_span_unmap(span);
+  return bytes;
+}
+
+// Unmaps the spans of a cache's array but the first `keep` and those that must stay; the new count.
+static size_t kppTrimArray(span_t** spans, size_t count, size_t keep, size_t* bytes)
+{
+  size_t kept = 0;
+  for (size_t i = 0; i < count; ++i)
+    if (kept < keep || kppTrimKeeps(spans[i]))
+      spans[kept++] = spans[i];
+    else
+      *bytes += kppTrimUnmap(spans[i]);
+  return kept;
+}
+
+// A heap no thread owns, taken off the orphans' list: what was freed into it since its thread ended, and its
+// caches. As its owner for the while, since a huge block is unmapped by its heap's owner alone.
+static void kppTrimHeap(heap_t* heap, size_t* bytes)
+{
+  heap->owner_thread = get_thread_id();
+  _rpmalloc_heap_cache_adopt_deferred(heap, 0);
+  for (size_t iclass = 0; iclass < SIZE_CLASS_COUNT; ++iclass)
+  {
+    span_t* span = heap->size_class[iclass].cache;
+    if (span && !kppTrimKeeps(span))
+    {
+      heap->size_class[iclass].cache = 0;
+      *bytes += kppTrimUnmap(span);
+    }
+  }
+#if ENABLE_THREAD_CACHE
+  heap->span_cache.count = kppTrimArray(heap->span_cache.span, heap->span_cache.count, 0, bytes);
+  for (size_t iclass = 0; iclass < LARGE_CLASS_COUNT - 1; ++iclass)
+  {
+    span_large_cache_t* cache = heap->span_large_cache + iclass;
+    cache->count = kppTrimArray(cache->span, cache->count, 0, bytes);
+  }
+#endif
+}
+
+// The bytes given back. `keepBytes` of single spans stay in the global cache, for a small build to start from.
+size_t kppAllocatorTrim(size_t keepBytes)
+{
+  size_t bytes = 0;
+  if (!_rpmalloc_initialized)
+    return 0;
+  while (!atomic_cas32_acquire(&_memory_global_lock, 1, 0))
+    _rpmalloc_spin();
+  heap_t* orphans = _memory_orphan_heaps;
+  _memory_orphan_heaps = 0;
+  atomic_store32_release(&_memory_global_lock, 0);
+  for (heap_t* heap = orphans; heap; heap = heap->next_orphan)
+    kppTrimHeap(heap, &bytes);
+  while (!atomic_cas32_acquire(&_memory_global_lock, 1, 0))
+    _rpmalloc_spin();
+  while (orphans)
+  {
+    heap_t* next = orphans->next_orphan;
+    _rpmalloc_heap_orphan(orphans, 0);
+    orphans = next;
+  }
+  atomic_store32_release(&_memory_global_lock, 0);
+#if ENABLE_GLOBAL_CACHE
+  for (size_t iclass = 0; iclass < LARGE_CLASS_COUNT; ++iclass)
+  {
+    global_cache_t* cache = &_memory_span_cache[iclass];
+    // Taken out under the lock and unmapped after it: an allocating thread never waits for the unmaps.
+    span_t* taken = 0;
+    span_t* overflow = 0;
+    size_t kept = 0;
+    size_t keep = iclass ? 0 : keepBytes / _memory_span_size;
+    while (!atomic_cas32_acquire(&cache->lock, 1, 0))
+      _rpmalloc_spin();
+    for (size_t i = 0; i < cache->count; ++i)
+    {
+      span_t* span = cache->span[i];
+      if (kept < keep || kppTrimKeeps(span))
+        cache->span[kept++] = span;
+      else
+      {
+        span->next = taken;
+        taken = span;
+      }
+    }
+    cache->count = (uint32_t)kept;
+    while (cache->overflow)
+    {
+      span_t* span = cache->overflow;
+      cache->overflow = span->next;
+      span_t** list = kppTrimKeeps(span) ? &overflow : &taken;
+      span->next = *list;
+      *list = span;
+    }
+    cache->overflow = overflow;
+    atomic_store32_release(&cache->lock, 0);
+    while (taken)
+    {
+      span_t* next = taken->next;
+      bytes += kppTrimUnmap(taken);
+      taken = next;
+    }
+  }
+#endif
+  return bytes;
+}
 
 #if !defined(_WIN32)
 

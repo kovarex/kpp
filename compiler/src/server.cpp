@@ -3,6 +3,7 @@
 #include "source.hpp"
 
 #include "host.hpp"
+#include "allocator.hpp"
 #include "Project/UserSettings.hpp"
 
 // The compile server on Windows (a named pipe per key) and on POSIX hosts (a Unix domain socket per
@@ -934,6 +935,25 @@ namespace
   std::atomic<bool> busy{false};
   std::atomic<int64_t> lastActivity{0};
   std::atomic<size_t> arrivals{0}; // the clients that reached the server, counted before it takes each (runServer)
+
+  // Once the server has waited this long after a request, the allocator's free memory goes back to the system
+  // (allocator.hpp): what a build's threads freed stays mapped otherwise. After the request's own freeing, which
+  // goes on for some seconds past its answer, and outside every lock: a client that comes does not wait for it.
+  const int64_t trimAfterSeconds = 30;
+  const size_t trimKeepBytes = size_t(256) << 20;
+  std::atomic<int64_t> trimmedActivity{-1};
+
+  int64_t nowSeconds();
+
+  void trimWhenWaiting()
+  {
+    int64_t activity = lastActivity;
+    if (busy || nowSeconds() - activity < trimAfterSeconds || trimmedActivity == activity)
+      return;
+    trimmedActivity = activity;
+    size_t bytes = allocator::trim(trimKeepBytes);
+    logLine("waited %llds: %zu MB of free memory given back", (long long)trimAfterSeconds, bytes >> 20);
+  }
 
   int64_t nowSeconds()
   {
@@ -2246,6 +2266,7 @@ int runServer(const char* key, const char* origin, const char* stamp, CompileFun
       std::this_thread::sleep_for(std::chrono::seconds(2));
       // (the project's servers are looked at outside the lock, which a client that comes meanwhile waits for: one that
       // came, counted in arrivals, keeps this server, and its build makes it the one used last)
+      trimWhenWaiting();
       size_t seen = arrivals;
       std::string beyond;
       bool limited = !busy && beyondProjectLimit(key, beyond);
@@ -2360,6 +2381,7 @@ int runServer(const char* key, const char* origin, const char* stamp, CompileFun
       // (the project's servers are looked at outside the lock, which a client that comes meanwhile
       // waits for: one that came, counted in arrivals, keeps this server, and its build makes it the
       // one used last)
+      trimWhenWaiting();
       size_t seen = arrivals;
       std::string beyond;
       bool limited = !busy && beyondProjectLimit(key, beyond);
