@@ -10,6 +10,7 @@ public:
   {
     if (capacity == 0 && bytes > 0)
     {
+      bytes = fitted(bytes);
       chunks.emplace_back(new char[bytes]);
       base = chunks.back().get();
       capacity = bytes;
@@ -21,7 +22,7 @@ public:
     size_t aligned = (pos + align - 1) & ~(align - 1);
     if (aligned + size > capacity)
     {
-      size_t chunk = std::max<size_t>(size + align, std::max<size_t>(capacity, 64 << 10));
+      size_t chunk = fitted(std::max<size_t>(size + align, std::max<size_t>(capacity, DEFAULT_CHUNK)));
       chunks.emplace_back(new char[chunk]); // Not value-initialised: no 1 MB memset per chunk.
       base = chunks.back().get();
       capacity = chunk;
@@ -52,6 +53,19 @@ public:
   size_t bytesAllocated() const { return bytes; }
 
 private:
+  // The allocator gives a block over about 32 KB whole 64 KB spans, less a header: a chunk of
+  // exactly 64 KB would take two. A chunk fills the spans it takes.
+  static constexpr size_t SPAN = 64 << 10;
+  static constexpr size_t SPAN_HEADER = 128;
+  static constexpr size_t DEFAULT_CHUNK = SPAN - SPAN_HEADER;
+
+  static size_t fitted(size_t size)
+  {
+    if (size < SPAN / 2)
+      return size;
+    return (size + SPAN_HEADER + SPAN - 1) / SPAN * SPAN - SPAN_HEADER;
+  }
+
   std::vector<std::unique_ptr<char[]>> chunks;
   char* base = nullptr;
   size_t capacity = 0;

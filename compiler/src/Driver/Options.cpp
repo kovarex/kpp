@@ -451,6 +451,11 @@ int printVersion()
     printf("allocator: %s\n", allocator::name());
   else
     printf("allocator: not %s: %s\n", allocator::name(), allocatorProblem.c_str());
+  if (const char* test = getenv("KPP_ALLOCATOR_TRIM_TEST"); test && std::string(test) == "1" && allocatorProblem.empty())
+  {
+    allocatorProblem = allocator::trimCheck();
+    printf("allocator trim: %s\n", allocatorProblem.empty() ? "checked" : allocatorProblem.c_str());
+  }
   return allocatorProblem.empty() ? 0 : 1;
 }
 }
