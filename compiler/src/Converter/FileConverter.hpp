@@ -256,6 +256,45 @@
           return j;
       return UINT32_MAX;
     }
+    // The `}` that closes the braced initializer of a declaration around offset (a `#define` among its elements), the
+    // outermost one (`= {`, through the braces nested in it, `{ {a, b}, #define ... }`); UINT32_MAX when the braces around
+    // offset are no initializer's (a function's body, a lambda's, a namespace's, a class's, a call's argument).
+    uint32_t initializerBodyCloseAt(uint32_t offset) const
+    {
+      uint32_t k = 0;
+      while (k < toks.size() && toks[k].offset < offset)
+        ++k;
+      uint32_t open = UINT32_MAX;
+      for (int depth = 0; k-- > 0;)
+      {
+        if (toks[k].is(P::RBrace))
+          ++depth;
+        else if (toks[k].is(P::LBrace) && depth > 0)
+          --depth;
+        else if (toks[k].is(P::LBrace) && k > 0 && toks[k - 1].is(P::Assign))
+          open = k;
+        else if (toks[k].is(P::LBrace) && !(k > 0 && (toks[k - 1].is(P::Comma) || toks[k - 1].is(P::LBrace))))
+          break;
+      }
+      if (open == UINT32_MAX)
+        return UINT32_MAX;
+      for (uint32_t j = open, depth = 0; j < toks.size(); ++j)
+        if (toks[j].is(P::LBrace))
+          ++depth;
+        else if (toks[j].is(P::RBrace) && --depth == 0)
+          return j;
+      return UINT32_MAX;
+    }
+    // The `{` that the `}` at token close closes.
+    uint32_t openingBraceOf(uint32_t close) const
+    {
+      for (uint32_t j = close, depth = 0; j-- > 0;)
+        if (toks[j].is(P::RBrace))
+          ++depth;
+        else if (toks[j].is(P::LBrace) && depth-- == 0)
+          return j;
+      return UINT32_MAX;
+    }
     // The `enum` keyword of the enumeration whose body the `}` at token close ends (enumBodyCloseAt's).
     uint32_t enumHeadAt(uint32_t close) const
     {
