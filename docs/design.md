@@ -2019,7 +2019,8 @@ by one, again at every upstream update.
   they before `extern "C"` and the one declaration it gives C's linkage, which C++ refuses: they are that
   declaration's. Before `extern "C" { ... }` they are an error, no declaration's.
 - Only in the global namespace: `private` inside a namespace is an error ("private is for a file's top-level
-  declarations, not a namespace's"), and so is a private namespace, import or `extern "C"` declaration.
+  declarations, not a namespace's"), and so is a private namespace, import or `extern "C"` declaration, and a
+  private using-directive, which declares no name of its file (a top-level one is the program's).
 - A declaration at namespace scope is never `static`: `private` says a name of its file. At the top level the word is
   "a top-level declaration is not static: write private for a name of its file (design.md 15), or nothing for a
   global one", in a namespace "a namespace's declaration is not static: its names are global, write nothing (private
