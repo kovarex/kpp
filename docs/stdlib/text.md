@@ -69,7 +69,9 @@ These are what a converted {fmt} field becomes where printf has no specifier for
   `x` in `width` display columns, as {fmt} counts a field's width (`{:>6}`, `{:<6}`): a wide character (East Asian wide
   or fullwidth, and the emoji {fmt} counts so) two columns, any other code point one, a byte that begins no valid
   sequence one (its UTF-8 read as `codePoints` reads it): `alignRightColumns("café", 6)` is `  café`, where
-  `alignRight` counts its five bytes. A text wider than the field is not cut.
+  `alignRight` counts its five bytes. A text wider than the field is not cut. The fill is a `char`, or a `StringView`
+  of one code point of several bytes, one column, as {fmt} takes one (`{:\xe2\x80\x87>3}`, a figure space):
+  `alignRightColumns(7, 3, "\xe2\x80\x87")` is two figure spaces and `7`.
 - `codePoints(text, n)`: at most n code points of a text (a String, a StringView, a C text), as {fmt} 11's precision
   cuts a string (`{:.50s}`): `codePoints("h\xc3\xa9llo", 2)` is `h\xc3\xa9` (`hé`). Its UTF-8 is read as {fmt}
   reads it: a byte that begins no valid sequence (a continuation byte, a sequence cut short, an overlong form, a
@@ -193,7 +195,11 @@ columns are at most P: `{:.3}` of `日本語` is `日`.
   `toString(pieces...)`: the text as a String. `formatTo(out, pieces...)`: the text written through
   the output iterator out a character at a time, as std::format_to writes a format's
   (`formatTo(backInserter(log), "id ", id)`), giving the iterator past the last character; out is
-  no piece. `format(pattern, pieces...)`: each `{}` of the
+  no piece. `formatToN(out, n, pieces...)`: at most n characters of the text written so, as
+  std::format_to_n writes a format's, giving a `FormatToNResult<It>`: `out`, the iterator past the
+  last character written, and `size`, the whole text's size (more than n where it did not fit:
+  `formatToN(buffer, 3, "abcdef")` writes `abc` and its size is 6); out and n are no pieces.
+  `format(pattern, pieces...)`: each `{}` of the
   pattern replaced by the next piece, the pattern checked when compiling (a `{` without its `}`
   is an error), and so is a call whose pieces are not one per `{}` (`format("{} has {}", name)`:
   "FormatString does not take 1 piece: it throws LogicError("format: 2 {} for 1 piece")"); `{{`

@@ -968,6 +968,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   std::set<std::string> variableTemplateNames; // (FileConverter::variableTemplateNames)
   std::map<std::string, std::pair<size_t, size_t>, std::less<>> fmtFormatFunctions; // (FileConverter::fmtFormatFunctions)
   std::map<std::string, std::string, std::less<>> fmtFormatFunctionNames;
+  std::map<std::string, std::pair<size_t, size_t>, std::less<>> fmtMemberFormatFunctionNames;
+  std::set<std::string, std::less<>> fmtFormatFunctionsOverloaded, otherFunctionNames;
   std::map<std::string, uint64_t, std::less<>> fmtRuntimeParameters; // (FileConverter::fmtRuntimeParameters)
   auto collectFunctionNames = [&](auto& self, Span<Decl*> decls) -> void
   {
@@ -988,10 +990,19 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           auto [it, added] = fmtFormatFunctions.insert({qualified, {formatIndex, least}});
           if (!added && it->second != std::pair<size_t, size_t>(formatIndex, least))
             it->second.first = SIZE_MAX;
-          auto [named, first] = fmtFormatFunctionNames.insert({std::string(symbols.name(f->name.last().symbol)), qualified});
-          if (!first && named->second != qualified)
+          std::string own(symbols.name(f->name.last().symbol));
+          if (f->parent && f->parent->kind == NodeKind::ClassDecl)
+          {
+            // (a member function's calls are found by its class; its name, for the calls the walk does not see)
+            auto [named, first] = fmtMemberFormatFunctionNames.insert({own, {formatIndex, least}});
+            if (!first && named->second != std::pair<size_t, size_t>(formatIndex, least))
+              named->second.first = SIZE_MAX;
+          }
+          else if (auto [named, first] = fmtFormatFunctionNames.insert({own, qualified}); !first && named->second != qualified)
             named->second.clear();
         }
+        else if (!f->name.empty() && f->name.last().symbol != UINT32_MAX && f->name.last().special == 0)
+          otherFunctionNames.insert(global.qualifiedName(f));
         if (!f->name.empty() && f->name.last().symbol != UINT32_MAX && f->name.last().special == 0)
           if (uint64_t bits = FileConverter::fmtRuntimeParameterBits(f, symbols))
             if (auto [it, added] = fmtRuntimeParameters.insert({std::string(symbols.name(f->name.last().symbol)), bits}); !added)
@@ -1007,6 +1018,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   for (const ConvertInput& input : inputs)
     if (input.parsed)
       collectFunctionNames(collectFunctionNames, input.parsed->decls);
+  // (a format function of a qualified name that a function of another shape has: ErrorMessages' `add(std::string)`)
+  for (const auto& [qualified, shape] : fmtFormatFunctions)
+    if (otherFunctionNames.count(qualified))
+      fmtFormatFunctionsOverloaded.insert(qualified);
   // (a parameter of {fmt}'s run-time format in every function of its name: the others of the name too, member functions'
   // and those that take none)
   auto narrowFmtRuntimeParameters = [&](auto& self, Span<Decl*> decls) -> void
@@ -4045,6 +4060,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.variableTemplateNames = &variableTemplateNames;
     fc.fmtFormatFunctions = &fmtFormatFunctions;
     fc.fmtFormatFunctionNames = &fmtFormatFunctionNames;
+    fc.fmtMemberFormatFunctionNames = &fmtMemberFormatFunctionNames;
+    fc.fmtFormatFunctionsOverloaded = &fmtFormatFunctionsOverloaded;
     fc.fmtRuntimeParameters = &fmtRuntimeParameters;
     fc.classesByName = &classesByName;
     fc.fmtTextMembers = &fmtTextMembers;

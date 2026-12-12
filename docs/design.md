@@ -1861,13 +1861,16 @@ format), each conversion its argument as the piece that writes it:
 **{fmt} as pieces.** A `fmt::format` call with a literal format, `FMT_STRING(literal)`, `fmt::runtime(literal)` (whose
 fields the pieces check when compiling, where {fmt} checks them when it runs) or a macro that is its one argument
 (`N_(literal)` of `#define N_(msgid) msgid`), is `toString(pieces)`, a `fmt::print` or `fmt::println` statement
-`print(pieces)` or `println(pieces)` (its `FILE*` first where it names one), and `fmt::format_to(out, format,
-values...)` into an output iterator `std::formatTo(out, pieces...)`, the iterator kept as it is (a copy of a
-`std::BackInsertIterator<std::String>` still appends to its string). `fmt::to_string(x)` is `toString` of the piece
-that writes a `{}` field of x. A `fmt::memory_buffer` (and a `fmt::basic_memory_buffer<char, N>`) is a `std::String`,
-and `fmt::appender` the `std::BackInsertIterator<std::String>` that appends to one. The format's text between its
-fields is literals (`{{` and `}}` one brace; a format of literals and string macros is the text they join), each field
-its argument as the piece that writes it:
+`print(pieces)` or `println(pieces)` (its `FILE*` first where it names one), `fmt::format_to(out, format, values...)`
+into an output iterator `std::formatTo(out, pieces...)`, the iterator kept as it is (a copy of a
+`std::BackInsertIterator<std::String>` still appends to its string), and `fmt::format_to_n(out, n, format, values...)`
+`std::formatToN(out, n, pieces...)`, whose result's `out` and `size` are {fmt}'s. Such a call in a macro's text, a
+function-like macro's expansion or an object-like macro written out at its uses, is written so too.
+`fmt::to_string(x)` is `toString` of the piece that writes a `{}` field of x. A `fmt::memory_buffer` (and a
+`fmt::basic_memory_buffer<char, N>`) is a `std::String`, and `fmt::appender` the `std::BackInsertIterator<std::String>`
+that appends to one. The format's text between its fields is literals (`{{` and `}}` one brace; a format of literals
+and string macros is the text they join, a raw literal's beside ordinary ones written as an ordinary literal's), each
+field its argument as the piece that writes it:
 - `{}` and `{N}` read the arguments, each argument where its fields read it, every argument by one at least. Each
   argument is evaluated once, in the pieces' order; an argument read twice is written twice only where its text is a
   name, a member, a literal, a cast or a condition choosing between them; a call whose fields read the arguments out
@@ -1879,7 +1882,9 @@ its argument as the piece that writes it:
   and a float's `{:.3}` are `scientific` and `significant`, `{:+}` `withSign`, a number's `{:<4}` and `{:>4}`
   `alignLeft` and `alignRight` with the fill, any other value's `alignLeftColumns` and `alignRightColumns`, which count
   display columns as {fmt} counts a field's width (a wide character two, a number's text as many as its bytes); with no
-  alignment a number goes right and text left, as in {fmt}. `fmt::join(range, separator)` is `std::join`, each element
+  alignment a number goes right and text left, as in {fmt}. A fill is one code point, as in {fmt}: a char, or the text
+  of its bytes that `alignLeftColumns` and `alignRightColumns` take (`{:\xe2\x80\x87>3}`, a figure space, is
+  `alignRightColumns(x, 3, "\xe2\x80\x87")`). `fmt::join(range, separator)` is `std::join`, each element
   written as a `{}` field of it (`std::join(modes, ",", [](const auto& x) { return i32(x); })` of enumerations, as {fmt}
   wrote their numbers, where std::join alone writes their names), `fmt::ptr(p)` and the field of a `void*`
   `std::pointer(p)`, a text's precision `std::columns(text, n)` where the program's {fmt} is 12 or later, which counts
@@ -1890,10 +1895,15 @@ its argument as the piece that writes it:
   formatter, which the conversion writes in the formatter's place: an enumeration's number, a value of the concept of
   a formatter through a base (below) the fmtText of the number that formatter writes, any other value as it is.
 - A program's format functions (a function template whose parameters after a `fmt::format_string` one are forwarding
-  references to its own template parameters, the last a pack) take `std::Text text` in their place and are no
-  templates: `fmt::format(format, values...)` in the body is `toString(text)`, `fmt::format_to(std::back_inserter(out),
-  format, values...);` is `out << text;`. A call the pieces do not write has its format written
-  `fmt::runtime(format)`, a compile error, where the function taking a Text would print the format's braces.
+  references to its own template parameters, the last a pack; a class's member function too, called through its
+  object, a pointer or bare in a member function of the class or a derived one) take `std::Text text` in their place
+  and are no templates: `fmt::format(format, values...)` in the body is `toString(text)`,
+  `fmt::format_to(std::back_inserter(out), format, values...);` and `fmt::format_to(fmt::appender(out), ...);` are
+  `out << text;`, and `fmt::format_to(it, format, values...)` of another iterator `std::formatTo(it, text)`. A call
+  with a format and no value, of a function overloaded with one that is no template (ErrorMessages::add(std::string)),
+  stays as it is: C++ calls that one, with the literal's braces as written, and so does kpp. A call the pieces do not
+  write has its format written `fmt::runtime(format)`, a compile error, where the function taking a Text would print
+  the format's braces.
 - A program's formatters are their types' text: one that writes a member's value through its base formatter (`return
   parent::format(t.base(), ctx);`) gives each class it formats, by a specialization's name or by the concept its
   parameter is constrained by, `void appendTo(std::String &out) const { out << this->base(); }`, and goes. A field of
@@ -1906,7 +1916,10 @@ its argument as the piece that writes it:
   format, values...)`; `fmt::arg(name, value)` is `std::namedArgument(name, value)`, a fmt::runtime_format_string a
   `std::StringView`, `fmt::runtime(text)` that a parameter of one takes (in every function of the name) `std::StringView(
   text)`, and fmt::format_error `std::FormatError`. Any other `fmt::runtime(text)` stays as it is, an error: a parameter
-  of another type would take its braces as text. Each value is the one {fmt} formatted, whatever the fields' options: an
+  of another type would take its braces as text. A format that names a constant of a literal's text (`constexpr const
+  char *format_string = "unnamed.{:0>3}";`), which {fmt} read when compiling, is the run-time format too,
+  `std::formatRuntime(format_string, values...)`: the library reads the same text when the program runs, and the
+  constant stays, read. Each value is the one {fmt} formatted, whatever the fields' options: an
   enumeration's number (`u8(x)`, as the pieces write it: the run-time format refuses an enumeration), the member's value
   of a class whose formatter writes one, and a value of unknown type fmtText(x) where the program has the formatter of
   every enumeration.

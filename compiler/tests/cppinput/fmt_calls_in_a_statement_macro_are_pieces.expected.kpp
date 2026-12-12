@@ -1,0 +1,22 @@
+// cppinput: a statement macro written out at its uses writes its {fmt} calls as pieces, as a function-like macro's
+// expansion does (Blender's rna_color.cc COLRAMP_GETPATH, a block whose `path = fmt::format("{}.elements[{}]",
+// texture_path, index);` stayed as written, "'fmt' is not declared").
+
+std::Optional<std::String> path_of(i32 index)
+{
+  std::Optional<std::String> path;
+  std::String texture_path = "textures[\"wood\"]";
+
+// macro written out at its uses: GETPATH
+
+  {      if (index != -1) {        path = std::toString(texture_path, ".elements[", index, "]");      }    }    (void)0;
+  return path;
+}
+
+i32 main()
+{
+  i32 failures = 0;
+  if (path_of(3).value_or("") != "textures[\"wood\"].elements[3]") ++failures;
+  if (path_of(-1).has_value()) ++failures;
+  return failures;
+}

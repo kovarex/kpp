@@ -1,0 +1,25 @@
+// cppinput: fmt::format_to_n(out, n, format, values...) is std::formatToN(out, n, pieces...), whose result's out and size
+// are {fmt}'s: the iterator past the last character written and the whole text's size (Blender's path_templates.cc,
+// which writes a number into a buffer of its own so).
+
+private const auto FORMAT_BUFFER_SIZE = 16;
+
+private i32 format_int_to_string(char r_output_string[FORMAT_BUFFER_SIZE], const i64 integer_value, i32 digits)
+{
+  i32 output_length = std::formatToN(r_output_string, FORMAT_BUFFER_SIZE - 1, std::zeroPadded(integer_value, digits)).size;
+  r_output_string[output_length] = '\0';
+  return output_length;
+}
+
+i32 main()
+{
+  i32 failures = 0;
+  char buffer[FORMAT_BUFFER_SIZE];
+  if (format_int_to_string(buffer, 42, 5) != 5 || std::String(buffer) != "00042")
+    ++failures;
+  char small[4] = {};
+  auto result = std::formatToN(small, 3, 12, "-", 34);
+  if (result.size != 5 || result.out != small + 3 || std::String(small, 3) != "12-")
+    ++failures;
+  return failures;
+}

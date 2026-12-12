@@ -1,0 +1,18 @@
+// cppinput: a format whose literals are raw ones beside ordinary ones (Blender's gpu_profile_report.hh, `",\n"
+// R"({{"name":"{}","ph":"X","ts":{}}})"`) is one format, as {fmt} reads the text C++ joins: the pieces write a raw
+// literal's text as an ordinary literal's, escaped. Before, the call stayed as it was, "'fmt' is not declared".
+
+std::String event(const char *name, u64 start, i32 thread_id)
+{
+  return std::toString(",\n{\"name\":\"", name, "\",\"ts\":", start / u64(1000), ",\"tid\":", thread_id, "}");
+}
+
+std::String tabbed(i32 value) { return std::toString("a\\b\t", value, "\t\"q\""); }
+
+i32 main()
+{
+  i32 failures = 0;
+  if (event("draw", 12345, 2) != ",\n{\"name\":\"draw\",\"ts\":12,\"tid\":2}") ++failures;
+  if (tabbed(5) != "a\\b\t5\t\"q\"") ++failures;
+  return failures;
+}

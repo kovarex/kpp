@@ -167,6 +167,32 @@ It formatTo(It out, Text text)
   return out;
 }
 
+// formatToN's result, as std::format_to_n_result: the iterator past the last character written, and the size of the
+// whole text, which is more than were written where the text did not fit.
+template<typename It>
+struct FormatToNResult
+{
+  It out;
+  usize size = 0;
+};
+
+// The pieces of a text written through an output iterator, at most n characters of them, as std::format_to_n writes a
+// format's (Blender's `fmt::format_to_n(buffer, size, "{}", value).size`): `formatToN(buffer, 15, "id ", id)`. The
+// iterator and n are no pieces; the result's size is the whole text's.
+template<typename It>
+FormatToNResult<It> formatToN(It out, usize n, Text text)
+{
+  String written;
+  text.appendTo(written);
+  usize count = written.size() < n ? written.size() : n;
+  for (usize i = 0; i < count; ++i)
+  {
+    *out = written[i];
+    ++out;
+  }
+  return FormatToNResult<It>(out, written.size());
+}
+
 // Appends the pieces to out, and returns out for the next `<<`: out << left << " = " << right. The
 // only append on String (design.md 14: String has no +=).
 String& operator<<(String& out, Text text)

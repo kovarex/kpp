@@ -1,0 +1,18 @@
+// cppinput: a field's fill of one code point of several bytes (Blender's wm_xr_location_scouting.cc, a figure space,
+// `{:\xe2\x80\x87>3}`) is one column of the field's width, as {fmt} counts it: std::alignRightColumns(x, 3,
+// "\xe2\x80\x87"), whose fill is that text; a fill of one byte written as an escape is a char (`{:\x2a>4}`, '*';
+// `{:\\<3}`, '\\'). Before, the calls stayed as they were, "'fmt' is not declared".
+
+std::String label(i32 focal, f32 distance, i32 index, i32 width)
+{
+  return std::toString(std::alignRightColumns(focal, 3, "\xe2\x80\x87"), "mm d: ", std::alignLeftColumns(std::fixed(distance, 1), 4, "\xe2\x80\x87"), " ", std::alignRightColumns(index, width, "\xe2\x80\x87"));
+}
+
+i32 main()
+{
+  i32 failures = 0;
+  std::String space = "\xe2\x80\x87";
+  if (label(50, 2.5f, 3, 2) != space + "50mm d: 2.5" + space + " " + space + "3") ++failures;
+  if (std::toString(std::alignRight(7, 4, '*'), "|", std::alignLeft('x', 3, '\\')) != "***7|x\\\\") ++failures;
+  return failures;
+}
