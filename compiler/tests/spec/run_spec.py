@@ -78,7 +78,8 @@ snippet, came to 2.6 million files in one worktree, and the kernel kept a record
 A snippet of steps (`//--- step: TITLE` lines) is a compile server's builds after each edit: each step's
 text is the whole of the snippet's program at that point, written over one file and built through one
 server (`kpp --server --verify-incremental`, so each step's build is also compared with a build from
-scratch, and any difference fails it), the server stopped at the end. In a step, `// expect: TEXT`
+scratch, and any difference fails it, as does a server that ends without finishing a build, which the
+client then builds in its own process), the server stopped at the end. In a step, `// expect: TEXT`
 lines are what its program prints (none: nothing), `// error: TEXT` lines what its build must say
 instead (it must fail), `// log: TEXT` lines what lines of the server's log for its build must contain
 (what the build did, where the program cannot tell: its objects taken from an earlier build's). The
@@ -702,6 +703,10 @@ def run_steps(path, info, work, options, result):
                     m = re.search(r"(not incremental: .*|codegen in full: .*|rebuildLLVM declined .*)", line)
                     if m and "codegen in full: no kept session" not in line:
                         result["status"] = "FAIL"; result["note"] = f"{step}: not built from the kept program: {m.group(1)}"; return result
+            # (a server that crashed: the client built in its own process, which says nothing of what the server does)
+            crashed = next((l.strip() for l in output.splitlines() if "the compile server ended without finishing the build" in l), None)
+            if crashed:
+                result["status"] = "FAIL"; result["note"] = f"{step}: {crashed}"; return result
             if "--verify-incremental:" in output:
                 result["status"] = "FAIL"
                 result["note"] = f"{step}: " + next(l.strip() for l in output.splitlines() if "--verify-incremental:" in l)

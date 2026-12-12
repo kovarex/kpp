@@ -263,14 +263,15 @@ source positions its code holds and the class layouts it used. An incremental bu
 (`rebuildLLVM`), and it emits again only what that reaches: the functions whose bodies changed or whose record holds a
 changed body, the functions added and the walks that read a changed name, the constructors of the globals whose
 initializers read a change, what holds a position an edit moved, the layouts that changed and what used them. A
-concept has no code: one whose walk read a changed name or an edited function's name changes nothing in codegen. A
-declaration without a body whose walk read a changed name (a member function's reads its bases' members) has its
-definition emitted again, and none when it is never defined. Its default arguments are held by the callers that leave
-them out: a literal, or an enumerator whose enumeration's values up to it are literals, is compared once the walks are
-done, and when its walk decided what it decided before, of a parameter of an arithmetic, pointer or enumeration type,
-it is the constant it was. A function made on demand (an instance, a defaulted function) that no text reaches any
-more, its last call edited out, is dropped with what only it named, since a build from scratch would not make it. Then
-it assembles again only the modules whose definitions changed, and the back end compiles only those whose text is new.
+concept and a using-declaration have no code: one whose walk read a changed name or an edited function's name changes
+nothing in codegen. A declaration without a body whose walk read a changed name (a member function's reads its bases'
+members) has its definition emitted again, and none when it is never defined. Its default arguments are held by the
+callers that leave them out: a literal, or an enumerator whose enumeration's values up to it are literals, is compared
+once the walks are done, and when its walk decided what it decided before, of a parameter of an arithmetic, pointer or
+enumeration type, it is the constant it was. A function made on demand (an instance, a defaulted function) that no
+text reaches any more, its last call edited out, is dropped with what only it named, since a build from scratch would
+not make it. Then it assembles again only the modules whose definitions changed, and the back end compiles only those
+whose text is new.
 
 Within a changed module, a debug build in pieces assembles again only the pieces whose inputs changed: each piece has
 a hash of what it is assembled from (its definitions, by name alone the instances folding left out of it, its owned

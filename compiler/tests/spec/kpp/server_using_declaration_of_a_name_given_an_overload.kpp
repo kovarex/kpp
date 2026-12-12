@@ -1,0 +1,133 @@
+// spec: a compile server's build after an overload is added to a name that using-declarations bring in (at a file's top level, in a namespace, in a class) is an incremental build whose program prints what a build from scratch's prints: the code that names it is walked again and calls the new overload, and the using-declarations have no code of their own (`9 18 1`, then `6 12 1`, `6 12 2`); until 2026-12-12 the compile server crashed at a file's top-level one (the client built in its own process), and the others made codegen run in full
+// steps: incremental
+//--- step: the program
+using shapes::area;
+
+namespace outer
+{
+  using shapes::area;
+  i32 twice(i32 x) { return area(x) * 2; }
+}
+
+struct Derived : Base
+{
+  using Base::value;
+  i32 value(const char*) { return 3; }
+};
+
+i32 main()
+{
+  Derived d;
+  std::println(area(3), " ", outer::twice(3), " ", d.value(1));
+  return 0;
+}
+// expect: 9 18 1
+//--- file: shapes.kpp
+namespace shapes
+{
+  i32 area(i64 side) { return i32(side * side); }
+}
+//--- file: base.kpp
+struct Base
+{
+  i32 value(i64) { return 1; }
+};
+//--- step: an overload added to the namespace
+using shapes::area;
+
+namespace outer
+{
+  using shapes::area;
+  i32 twice(i32 x) { return area(x) * 2; }
+}
+
+struct Derived : Base
+{
+  using Base::value;
+  i32 value(const char*) { return 3; }
+};
+
+i32 main()
+{
+  Derived d;
+  std::println(area(3), " ", outer::twice(3), " ", d.value(1));
+  return 0;
+}
+// expect: 6 12 1
+//--- file: shapes.kpp
+namespace shapes
+{
+  i32 area(i64 side) { return i32(side * side); }
+  i32 area(i32 side) { return side * 2; }
+}
+//--- file: base.kpp
+struct Base
+{
+  i32 value(i64) { return 1; }
+};
+//--- step: an overload added to the base class
+using shapes::area;
+
+namespace outer
+{
+  using shapes::area;
+  i32 twice(i32 x) { return area(x) * 2; }
+}
+
+struct Derived : Base
+{
+  using Base::value;
+  i32 value(const char*) { return 3; }
+};
+
+i32 main()
+{
+  Derived d;
+  std::println(area(3), " ", outer::twice(3), " ", d.value(1));
+  return 0;
+}
+// expect: 6 12 2
+//--- file: shapes.kpp
+namespace shapes
+{
+  i32 area(i64 side) { return i32(side * side); }
+  i32 area(i32 side) { return side * 2; }
+}
+//--- file: base.kpp
+struct Base
+{
+  i32 value(i64) { return 1; }
+  i32 value(i32) { return 2; }
+};
+//--- step: both removed
+using shapes::area;
+
+namespace outer
+{
+  using shapes::area;
+  i32 twice(i32 x) { return area(x) * 2; }
+}
+
+struct Derived : Base
+{
+  using Base::value;
+  i32 value(const char*) { return 3; }
+};
+
+i32 main()
+{
+  Derived d;
+  std::println(area(3), " ", outer::twice(3), " ", d.value(1));
+  return 0;
+}
+// expect: 9 18 1
+//--- file: shapes.kpp
+namespace shapes
+{
+  i32 area(i64 side) { return i32(side * side); }
+}
+//--- file: base.kpp
+struct Base
+{
+  i32 value(i64) { return 1; }
+};
