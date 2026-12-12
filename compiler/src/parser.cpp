@@ -2669,6 +2669,9 @@ namespace
           Decl* d = static_cast<Decl*>(scratch[i]);
           if (d->kind == NodeKind::NamespaceDecl || d->kind == NodeKind::ImportDecl || (d->flags & DF_ExternC))
             out.diagnostics.push_back({d->token, "a private declaration declares a name of its file: no namespace, import or extern \"C\""});
+          else if (d->kind == NodeKind::UsingDirectiveDecl) // (until 2026-12-12 taken and lost: its names were found from no file)
+            out.diagnostics.push_back({d->token, "a using-directive is not private: it declares no name of its file (write a private "
+                                                 "using-declaration for each name, `private using sky::float3;`)"});
           d->filePrivate = true;
         }
       checkNamespaceStatic(scope, mark, start);

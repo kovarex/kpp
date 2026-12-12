@@ -1,0 +1,24 @@
+// spec: `private` before a using-directive (`private using namespace Sky;`) is an error: a using-directive declares no name of its file, and a top-level one finds its namespace's names for the whole program; the names a file keeps to itself are written as private using-declarations (kpp/private_using_declaration_names_in_its_file_only)
+// factorio: none; until 2026-12-12 taken and lost: no name was found through it, so beside a global name of the spelling (another file's `struct Vec3`) that one was used, silently
+// error: a using-directive is not private: it declares no name of its file
+namespace Sky
+{
+  struct Vec3
+  {
+    f32 x = 1;
+  };
+}
+
+struct Vec3
+{
+  f64 y = 2;
+  f64 z = 3;
+};
+
+private using namespace Sky;
+
+i32 main()
+{
+  Vec3 v;
+  return i32(sizeof(v));
+}
