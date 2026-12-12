@@ -6,16 +6,19 @@
     // A call that may throw is an invoke whose unwind edge is a landing pad: `landingpad cleanup` with
     // the catch clauses of every try around the call in this function, innermost first, and in a
     // noexcept function the empty filter. kpp's personality (main.cpp's itaniumRuntime) matches the
-    // clauses in the search, phase 1. The pad keeps the exception and the selector (the index of the
-    // clause matched in this frame, 0 for its cleanups alone) in two slots of the function, and goes
-    // on to a chain of plain blocks that destroy what the call leaves, newest first, shared as
-    // cleanupChain's pads are. The chain ends at the innermost try's dispatch or at `resume`.
+    // clauses in the search, phase 1. The pad keeps what landingpad gives, the exception and the
+    // selector (the index of the clause matched in this frame, 0 for its cleanups alone), in a slot of
+    // the function, and goes on to a chain of plain blocks that destroy what the call leaves, newest
+    // first, shared as cleanupChain's pads are. The chain ends at the innermost try's dispatch or at
+    // `resume`.
 
-    // The function's two slots, made on first use: %eh.exc, the exception (the unwinder's header),
-    // and %eh.sel, the selector.
+    // The function's slot, made on first use: %eh.lp, landingpad's { ptr, i32 }, the exception (the
+    // unwinder's header) at offset 0 and the selector at 8 (every target kpp builds for is 64-bit),
+    // stored and loaded whole: one instruction each way, where a slot for each would take two
+    // extractvalues and two stores in every pad, and two loads and two insertvalues before `resume`.
     void itaniumSlots();
 
-    // The block that goes on unwinding to the caller with the exception in the slots.
+    // The block that goes on unwinding to the caller with the exception in the slot.
     std::string itaniumResume();
 
     // The landing pad of the calls a cleanup block makes: a destructor that throws while an exception

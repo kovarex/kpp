@@ -7,7 +7,7 @@
 auto codegen::Emitter::itaniumSlots() -> void
 {
   if (cleanupPads.emplace("itanium.slots", "").second)
-    allocas += "  %eh.exc = alloca ptr\n  %eh.sel = alloca i32\n";
+    allocas += "  %eh.lp = alloca { ptr, i32 }\n";
 }
 
 auto codegen::Emitter::itaniumResume() -> std::string
@@ -16,11 +16,9 @@ auto codegen::Emitter::itaniumResume() -> std::string
   if (found != cleanupPads.end())
     return found->second;
   itaniumSlots();
-  std::string block = newLabel("eh.resume"), exc = newTemp(), sel = newTemp(), pair = newTemp(), full = newTemp();
+  std::string block = newLabel("eh.resume"), full = newTemp();
   cleanupPads["itanium.resume"] = block;
-  ehBlocks += block + ":\n  " + exc + " = load ptr, ptr %eh.exc\n  " + sel + " = load i32, ptr %eh.sel\n  " + pair +
-              " = insertvalue { ptr, i32 } poison, ptr " + exc + ", 0\n  " + full + " = insertvalue { ptr, i32 } " + pair + ", i32 " + sel +
-              ", 1\n  resume { ptr, i32 } " + full + "\n";
+  ehBlocks += block + ":\n  " + full + " = load { ptr, i32 }, ptr %eh.lp\n  resume { ptr, i32 } " + full + "\n";
   return block;
 }
 
@@ -94,11 +92,9 @@ auto codegen::Emitter::itaniumLandingPad(const std::string& head) -> std::string
     return found->second;
   markEH();
   itaniumSlots();
-  std::string block = newLabel("eh.pad"), lp = newTemp(), exc = newTemp(), sel = newTemp();
+  std::string block = newLabel("eh.pad"), lp = newTemp();
   cleanupPads[key] = block;
-  ehBlocks += block + ":\n  " + lp + " = landingpad { ptr, i32 } cleanup" + clauses + "\n  " + exc + " = extractvalue { ptr, i32 } " + lp +
-              ", 0\n  store ptr " + exc + ", ptr %eh.exc\n  " + sel + " = extractvalue { ptr, i32 } " + lp + ", 1\n  store i32 " + sel +
-              ", ptr %eh.sel\n";
+  ehBlocks += block + ":\n  " + lp + " = landingpad { ptr, i32 } cleanup" + clauses + "\n  store { ptr, i32 } " + lp + ", ptr %eh.lp\n";
   if (!emittingNoexcept())
   {
     ehBlocks += "  br label %" + head + "\n";
@@ -109,10 +105,11 @@ auto codegen::Emitter::itaniumLandingPad(const std::string& head) -> std::string
   // it the pad of a function with nothing to destroy was `landingpad; resume`, which LLVM's optimizer
   // deletes, its filter with it: inlined into a caller's try, the caller's catch took the exception
   // (a release build off Windows: language/noexcept_lambda_terminates and nine others).
-  std::string negative = newTemp(), stop = newLabel("eh.noexcept");
+  std::string sel = newTemp(), negative = newTemp(), stop = newLabel("eh.noexcept");
   if (declaredNames.claim("@abort"))
     decls += "declare void @abort()\n";
-  ehBlocks += "  " + negative + " = icmp slt i32 " + sel + ", 0\n  br i1 " + negative + ", label %" + stop + ", label %" + head + "\n" + stop +
+  ehBlocks += "  " + sel + " = extractvalue { ptr, i32 } " + lp + ", 1\n  " + negative + " = icmp slt i32 " + sel + ", 0\n  br i1 " + negative +
+              ", label %" + stop + ", label %" + head + "\n" + stop +
               ":\n  call void @abort()\n  unreachable\n";
   return block;
 }
@@ -606,8 +603,8 @@ auto codegen::Emitter::itaniumTry(TryStmt* t) -> void
   if (declaredNames.claim("@llvm.eh.typeid.for.p0"))
     decls += "declare i32 @llvm.eh.typeid.for.p0(ptr)\n";
   startBlock(dispatchL);
-  std::string sel = newTemp();
-  fn += "  " + sel + " = load i32, ptr %eh.sel\n";
+  std::string selAt = newTemp(), sel = newTemp();
+  fn += "  " + selAt + " = getelementptr inbounds i8, ptr %eh.lp, i64 8\n  " + sel + " = load i32, ptr " + selAt + "\n";
   std::string slot = "%v" + std::to_string(temp++);
   allocas += "  " + slot + " = alloca [7 x i64]\n"; // object, typeinfo, destructor, handler, adjusted object, the handler around this one, the exception's header
   std::vector<std::string> handlerLabels, enterLabels;
@@ -624,7 +621,7 @@ auto codegen::Emitter::itaniumTry(TryStmt* t) -> void
     blockTerminated = true;
     startBlock(enterLabels[i]);
     std::string exc = newTemp();
-    fn += "  " + exc + " = load ptr, ptr %eh.exc\n  call void @kpp_eh_enter(ptr " + slot + ", ptr " + exc + ", i32 " + std::to_string(i) +
+    fn += "  " + exc + " = load ptr, ptr %eh.lp\n  call void @kpp_eh_enter(ptr " + slot + ", ptr " + exc + ", i32 " + std::to_string(i) +
           ", ptr " + frame.catchTypes[i] + ")\n";
     emitBranch(handlerLabels[i]);
     if (nextL != outer)
