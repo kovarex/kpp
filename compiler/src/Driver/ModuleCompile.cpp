@@ -592,14 +592,15 @@ void runCodegen(Build& build)
   const std::string optLevel = "-O" + std::to_string(options.optLevel);
   const std::string levelText = !options.optimize ? "-O0" : fullLTO ? optLevel + " -flto" : thinLTO ? optLevel + " -flto=thin" : optLevel;
   const char* level = levelText.c_str();
-  // Every function and global in its own section (compileFlags, the back end in kpp alike), but in
-  // an --incremental-link build: its link (link.exe /INCREMENTAL, /OPT:NOREF) keeps every function,
-  // so the sections drop nothing there and cost every edit's link (the game's 650,000 section
-  // contributions in its PDB, half its .ilk: about a fifth of the link; docs/debugging.md).
-  const bool functionSections = !options.incrementalLink;
+  // Every function and global in its own section (compileFlags, the back end in kpp alike), but where the link keeps
+  // every function (linkKeepsEverySection), so that the sections drop nothing and cost every edit's link: an
+  // --incremental-link build's (link.exe /INCREMENTAL, /OPT:NOREF: the game's 650,000 section contributions in its PDB,
+  // half its .ilk, about a fifth of the link; docs/debugging.md) and an unoptimized ELF build's (no --gc-sections: the
+  // game's debug link 0.61 -> 0.54 s, about 4,400 function sections a module fewer, 2026-12-12).
+  const bool functionSections = !linkKeepsEverySection(options);
   // Every function in its own section, so that the linker drops the ones nobody calls (and
-  // the libraries they would need): a program pays only for what it uses. (Not in an
-  // --incremental-link build, whose link keeps them all: functionSections above.)
+  // the libraries they would need): a program pays only for what it uses. (Not where the link
+  // keeps them all: functionSections above.)
   // (-ffp-contract=off: no multiply-add fused, every operation rounded as written; the game's
   // /fp:strict, design.md section 2)
   // -fverify-intermediate-code: LLVM's verifier checks the module, as the back end in kpp does
