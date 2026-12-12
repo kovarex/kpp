@@ -4375,9 +4375,9 @@ Every target but Windows (section 2: two phases, the types matched in phase 1).
     call sites uleb128. Anything else aborts with a message.
   - **Exception class:** only kpp's exceptions ("KPP\0KPP\0") are caught. Another language's pass through the
     cleanups.
-  - **Linking:** `kpp_eh_offset` and `kpp_eh_terminate` are weak there, and a program without exceptions drops the
-    object (--gc-sections). Without `kpp_eh_terminate` (no throw of its own: another language's exception at a
-    noexcept frame), the personality writes a line and aborts.
+  - **Linking:** `kpp_eh_offset` and `kpp_eh_terminate` are weak there, and an optimized program without exceptions
+    drops the object (--gc-sections; an unoptimized one keeps its unused sections). Without `kpp_eh_terminate` (no
+    throw of its own: another language's exception at a noexcept frame), the personality writes a line and aborts.
 - **codegen** (`itaniumUnwindDestination`, `itaniumTry`, `finishExceptionRuntime`):
   - **Landing pads:** a call that may throw is an invoke whose landing pad has `cleanup`, the catch clauses of every
     try around it in the function (innermost first), and in a noexcept function's own body the empty filter. A lambda
