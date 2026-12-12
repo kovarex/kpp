@@ -9,7 +9,8 @@ import random, sys, subprocess, os, re
 
 r = random.Random(int(sys.argv[1]))
 NS = int(sys.argv[2]) if len(sys.argv) > 2 else 12
-CLANG = os.environ.get('KPP_DIFF_CXX') or r'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\Llvm\x64\bin\clang++.exe'
+from findcxx import findCxx
+CLANG = findCxx()
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 PRELUDE = r'''extern "C" int printf(const char* format, ...);

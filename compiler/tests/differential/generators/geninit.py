@@ -8,7 +8,8 @@
 import random, sys, os, re, subprocess
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CLANG = os.environ.get('KPP_DIFF_CXX') or r'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\Llvm\x64\bin\clang++.exe'
+from findcxx import findCxx
+CLANG = findCxx()
 r = random.Random(int(sys.argv[1]))
 NB = int(sys.argv[2]) if len(sys.argv) > 2 else 24
 
