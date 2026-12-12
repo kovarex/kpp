@@ -425,7 +425,16 @@ auto codegen::Emitter::needsConstruction(const Ty* t, Node* at, int depth) -> bo
     return global.enumWithConstructors(t) != nullptr; // a kpp enum's default constructor makes it (kovarex, 2026-11-11)
   if (!isClass(t) || !t->decl || depth > maxClassNesting)
     return false;
-  if (hasUserConstructors(classDef(t->decl, at)))
+  ClassDecl* c = classDef(t->decl, at);
+  if (hasUserConstructors(c))
+    return true;
+  // A typed union holds its first alternative, default-constructed (design.md 8.5), where its fields are only the tag and
+  // the alternatives' storage: it needs constructing where that alternative does, or is held on the heap. (Until
+  // 2026-12-12 only a union built by itself was: one that was a member, an array's element, a global or a `new` object
+  // was zeroed, its first alternative's default member initializers never run, `struct Holder { Shape shape; };` held a
+  // Circle of radius 0 where `Circle { i32 radius = 1; }`.)
+  if (c && c->isTypedUnion && !c->alternatives.empty() &&
+      (boxedAlternative(c, t, 0, at) || needsConstruction(alternativeType(c, t, 0, at), at, depth + 1)))
     return true;
   const StructInfo& info = structFor(t, at);
   if (info.polymorphic)
@@ -1427,8 +1436,8 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
     }
     else if (v->init)
       withMemberInitializer(addr, t, v, [&](Expr* value) { initializeFrom(fieldAddr, ft, value, v, scalarContext(ft, v->bracedInit)); });
-    else if (isClass(ft) && hasUserConstructors(classDef(ft->decl, at)))
-      defaultConstruct(fieldAddr, ft, at);
+    else if (isClass(ft) && (hasUserConstructors(classDef(ft->decl, at)) || classDef(ft->decl, at)->isTypedUnion))
+      defaultConstruct(fieldAddr, ft, at); // (a typed union: its first alternative, default-constructed, design.md 8.5)
     else if (isClass(ft))
       initializeMembers(fieldAddr, ft, {}, at);
     else if (ft->kind == TyKind::Array && (needsDestruction(ft, at) || needsConstruction(ft, at))) // elements with constructors or default member initializers

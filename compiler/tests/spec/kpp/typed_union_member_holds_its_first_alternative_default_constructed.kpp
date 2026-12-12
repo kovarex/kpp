@@ -1,0 +1,74 @@
+// spec: a typed union that is a data member, an array's element (a std::Array's too), a global, a `new` object or a Vector's element holds its first alternative default-constructed, as a union built by itself does (design.md 8.5): its default member initializers run (a Circle of radius 1), as std::variant's first alternative is value-initialized
+// found converting Blender (2026-12-12): its std::variant members became typed union members, and their first alternative's default member initializers were never run, the union zeroed
+struct Circle
+{
+  i32 radius = 1;
+};
+
+struct Square
+{
+  i32 side = 2;
+};
+
+union enum class Shape
+{
+  { {Round, Circle}, {Flat, Square} }
+};
+
+struct Holder
+{
+  Shape shape;
+};
+
+struct Labelled
+{
+  i32 id = 9;
+  Shape shape;
+};
+
+class Built
+{
+public:
+  Built() {}
+
+  Shape shape;
+};
+
+union enum class Text
+{
+  { {Words, std::String}, {Count, i32} }
+};
+
+struct Note
+{
+  Text text;
+};
+
+Shape globalShape;
+Holder globalHolder;
+
+i32 radiusOf(const Shape& shape) { return shape == Shape::Tag::Round ? shape[Shape::Tag::Round].radius : -1; }
+
+i32 main()
+{
+  Holder holder;
+  Holder braced{};
+  Labelled labelled;
+  Built built;
+  Shape shapes[2];
+  Holder holders[2];
+  std::Vector<Holder> vector(1);
+  Holder* made = new Holder;
+  Holder copy = holder;
+  std::Array<Shape, 2> array;
+  std::Vector<Shape> shapeVector(2);
+  Note note;
+  note.text[Text::Tag::Words] << "kept";
+  std::println(radiusOf(holder.shape), " ", radiusOf(braced.shape), " ", labelled.id, " ", radiusOf(labelled.shape), " ",
+               radiusOf(built.shape), " ", radiusOf(shapes[1]), " ", radiusOf(holders[1].shape), " ", radiusOf(vector[0].shape),
+               " ", radiusOf(made->shape), " ", radiusOf(copy.shape), " ", radiusOf(globalShape), " ",
+               radiusOf(globalHolder.shape), " ", radiusOf(array[1]), " ", radiusOf(shapeVector[1]));
+  std::println(note.text[Text::Tag::Words]);
+  delete made;
+  return 0;
+}
