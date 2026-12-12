@@ -1,0 +1,138 @@
+// spec: a compile server's build after an edit above a kept declaration reads the literals of its requires clause, a variable template's requires clause, a deduction guide's class, a constrained placeholder's concept and an alignas, of a data member or a local, where they are now, as a build from scratch does: the walk over a kept file that points its nodes at the new tokens reaches them (AstWalk.cpp), and a literal reads its value from its token. Until 2026-12-12 it did not, so they kept their old places: after a body above lost 13 tokens, `requires (sizeof(T) >= 8)` read the 1 that then stood at the 8's place and Pick<i16> took the specialization (`-1 1 1`), silently; kind's clause "cannot be evaluated", Row "no deduction guide" and an alignas(64) local "not a constant power of two"
+// found by an edit fuzzer (2026-12-12: spec snippets edited step by step through one compile server with --verify-incremental)
+//--- step: the program
+i32 above(i32 x) { return x + 1 + 1 + 1 + 1 + 1 + 1 + 1; }
+template<typename T> struct Pick { static constexpr i32 v = 0; };
+template<typename T> requires (sizeof(T) >= 8) struct Pick<T> { static constexpr i32 v = 1; };
+template<typename T> constexpr i32 kind = 0;
+template<typename T> requires (sizeof(T) >= 4) constexpr i32 kind<T> = 2;
+template<typename T, i32 N> struct Row
+{
+  Row(T) {}
+  i32 size() const { return N; }
+};
+template<typename T> Row(T) -> Row<T, 3>;
+template<typename T, usize N> concept SizeIs = sizeof(T) == N;
+i32 pick(SizeIs<8> auto) { return 8; }
+i32 pick(SizeIs<2> auto) { return 2; }
+template<typename T> struct Padded
+{
+  u8 a = 1;
+  alignas(16) T b = 2;
+};
+template<typename T> i32 aligned()
+{
+  alignas(64) T t = 7;
+  return i32(usize(&t) % 64) + i32(t);
+}
+int main()
+{
+  std::println(above(1), " ", Pick<i64>::v);
+  return 0;
+}
+// expect: 8 1
+//--- step: a body above loses 13 tokens, and main asks for Pick<i16>
+i32 above(i32 x) { return -x; }
+template<typename T> struct Pick { static constexpr i32 v = 0; };
+template<typename T> requires (sizeof(T) >= 8) struct Pick<T> { static constexpr i32 v = 1; };
+template<typename T> constexpr i32 kind = 0;
+template<typename T> requires (sizeof(T) >= 4) constexpr i32 kind<T> = 2;
+template<typename T, i32 N> struct Row
+{
+  Row(T) {}
+  i32 size() const { return N; }
+};
+template<typename T> Row(T) -> Row<T, 3>;
+template<typename T, usize N> concept SizeIs = sizeof(T) == N;
+i32 pick(SizeIs<8> auto) { return 8; }
+i32 pick(SizeIs<2> auto) { return 2; }
+template<typename T> struct Padded
+{
+  u8 a = 1;
+  alignas(16) T b = 2;
+};
+template<typename T> i32 aligned()
+{
+  alignas(64) T t = 7;
+  return i32(usize(&t) % 64) + i32(t);
+}
+int main()
+{
+  std::println(above(1), " ", Pick<i64>::v, " ", Pick<i16>::v);
+  return 0;
+}
+// expect: -1 1 0
+//--- step: main asks for kind, a Row deduced by its guide, pick, Padded and aligned, of an i64 and an i16
+i32 above(i32 x) { return -x; }
+template<typename T> struct Pick { static constexpr i32 v = 0; };
+template<typename T> requires (sizeof(T) >= 8) struct Pick<T> { static constexpr i32 v = 1; };
+template<typename T> constexpr i32 kind = 0;
+template<typename T> requires (sizeof(T) >= 4) constexpr i32 kind<T> = 2;
+template<typename T, i32 N> struct Row
+{
+  Row(T) {}
+  i32 size() const { return N; }
+};
+template<typename T> Row(T) -> Row<T, 3>;
+template<typename T, usize N> concept SizeIs = sizeof(T) == N;
+i32 pick(SizeIs<8> auto) { return 8; }
+i32 pick(SizeIs<2> auto) { return 2; }
+template<typename T> struct Padded
+{
+  u8 a = 1;
+  alignas(16) T b = 2;
+};
+template<typename T> i32 aligned()
+{
+  alignas(64) T t = 7;
+  return i32(usize(&t) % 64) + i32(t);
+}
+int main()
+{
+  std::println(above(1), " ", Pick<i64>::v, " ", Pick<i16>::v);
+  Row row(i64(1));
+  std::println(kind<i64>, " ", row.size(), " ", pick(i64(1)), " ", sizeof(Padded<i64>), " ", aligned<i64>());
+  Row small(i16(1));
+  std::println(kind<i16>, " ", small.size(), " ", pick(i16(1)), " ", sizeof(Padded<i16>), " ", aligned<i16>());
+  return 0;
+}
+// expect: -1 1 0
+// expect: 2 3 8 32 7
+// expect: 0 3 2 32 7
+//--- step: the body above gains its 13 tokens back
+i32 above(i32 x) { return x + 1 + 1 + 1 + 1 + 1 + 1 + 1; }
+template<typename T> struct Pick { static constexpr i32 v = 0; };
+template<typename T> requires (sizeof(T) >= 8) struct Pick<T> { static constexpr i32 v = 1; };
+template<typename T> constexpr i32 kind = 0;
+template<typename T> requires (sizeof(T) >= 4) constexpr i32 kind<T> = 2;
+template<typename T, i32 N> struct Row
+{
+  Row(T) {}
+  i32 size() const { return N; }
+};
+template<typename T> Row(T) -> Row<T, 3>;
+template<typename T, usize N> concept SizeIs = sizeof(T) == N;
+i32 pick(SizeIs<8> auto) { return 8; }
+i32 pick(SizeIs<2> auto) { return 2; }
+template<typename T> struct Padded
+{
+  u8 a = 1;
+  alignas(16) T b = 2;
+};
+template<typename T> i32 aligned()
+{
+  alignas(64) T t = 7;
+  return i32(usize(&t) % 64) + i32(t);
+}
+int main()
+{
+  std::println(above(1), " ", Pick<i64>::v, " ", Pick<i16>::v);
+  Row row(i64(1));
+  std::println(kind<i64>, " ", row.size(), " ", pick(i64(1)), " ", sizeof(Padded<i64>), " ", aligned<i64>());
+  Row small(i16(1));
+  std::println(kind<i16>, " ", small.size(), " ", pick(i16(1)), " ", sizeof(Padded<i16>), " ", aligned<i16>());
+  return 0;
+}
+// expect: 8 1 0
+// expect: 2 3 8 32 7
+// expect: 0 3 2 32 7

@@ -1,0 +1,44 @@
+// spec: a compile server's build after an edit above a constructor written `explicit` reports "constructors are explicit by default" as a build from scratch does: the kept file's nodes point at the new tokens, the mark of the `explicit` written (FunctionDecl::conversionMark) too. Until 2026-12-12 the mark kept its old place, where no `explicit` stood after a body above lost 13 tokens, and the build gave no error, silently
+// found by an edit fuzzer (2026-12-12), beside kpp/server_literals_of_a_kept_declaration_follow_an_edit_above
+//--- step: the program
+i32 above(i32 x) { return x + 1 + 1 + 1 + 1 + 1 + 1 + 1; }
+struct Meters
+{
+  explicit Meters(i32 v) : value(v) {}
+  i32 value = 0;
+};
+int main()
+{
+  Meters m(above(1));
+  std::println(m.value);
+  return 0;
+}
+// error: constructors are explicit by default: remove `explicit`
+//--- step: a body above loses 13 tokens
+i32 above(i32 x) { return -x; }
+struct Meters
+{
+  explicit Meters(i32 v) : value(v) {}
+  i32 value = 0;
+};
+int main()
+{
+  Meters m(above(1));
+  std::println(m.value);
+  return 0;
+}
+// error: constructors are explicit by default: remove `explicit`
+//--- step: the `explicit` taken out
+i32 above(i32 x) { return -x; }
+struct Meters
+{
+  Meters(i32 v) : value(v) {}
+  i32 value = 0;
+};
+int main()
+{
+  Meters m(above(1));
+  std::println(m.value);
+  return 0;
+}
+// expect: -1

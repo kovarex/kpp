@@ -68,6 +68,7 @@ namespace
           type(static_cast<FunctionType*>(t)->result);
           decls(static_cast<FunctionType*>(t)->params);
           expr(static_cast<FunctionType*>(t)->asCall);
+          expr(static_cast<FunctionType*>(t)->noexceptCondition);
           break;
         case NodeKind::DecltypeType: expr(static_cast<DecltypeType*>(t)->expr); break;
         case NodeKind::MemberPointerType:
@@ -75,6 +76,7 @@ namespace
           type(static_cast<MemberPointerType*>(t)->pointee);
           break;
         case NodeKind::PackType: node(static_cast<PackType*>(t)->pattern); break; // (a type, or an expression: `(I * 2)...`)
+        case NodeKind::AutoType: type(static_cast<AutoType*>(t)->constraint); break; // (`Integral auto`, `SameAs<i32> auto`)
         default: break;
       }
     }
@@ -106,6 +108,8 @@ namespace
           expr(v->init);
           expr(v->bitfield);
           exprs(v->structuredBindings);
+          expr(v->alignment);
+          expr(v->requiresClause);
           break;
         }
         case NodeKind::TemplateParamDecl:
@@ -121,6 +125,7 @@ namespace
             type(b.type);
           decls(c->members);
           expr(c->alignment);
+          expr(c->requiresClause);
           expr(c->inlineLimit);
           break;
         }
@@ -151,6 +156,16 @@ namespace
           expr(f->condition);
           expr(f->explicitCondition);
           expr(f->noexceptCondition);
+          exprs(f->objectArgs);
+          break;
+        }
+        case NodeKind::DeductionGuideDecl:
+        {
+          auto* g = static_cast<DeductionGuideDecl*>(d);
+          name(g->name);
+          decls(g->params);
+          type(g->target);
+          expr(g->requiresClause);
           break;
         }
         case NodeKind::UsingAliasDecl: type(static_cast<UsingAliasDecl*>(d)->type); break;
@@ -335,6 +350,7 @@ namespace
           type(static_cast<SizeofExpr*>(e)->type);
           expr(static_cast<SizeofExpr*>(e)->operand);
           break;
+        case NodeKind::PackElementExpr: expr(static_cast<PackElementExpr*>(e)->pattern); break; // (the walk's: design.md 32)
         case NodeKind::NameofExpr: expr(static_cast<NameofExpr*>(e)->operand); break;
         case NodeKind::NoexceptExpr: expr(static_cast<NoexceptExpr*>(e)->operand); break;
         case NodeKind::NewExpr:
@@ -359,9 +375,13 @@ namespace
           }
           stmt(c->body);
           decl(c->closure);
+          expr(c->noexceptCondition);
           break;
         }
-        case NodeKind::BraceInitExpr: exprs(static_cast<BraceInitExpr*>(e)->args); break;
+        case NodeKind::BraceInitExpr:
+          exprs(static_cast<BraceInitExpr*>(e)->args);
+          exprs(static_cast<BraceInitExpr*>(e)->indexes); // (C's `[N] = value`: null where an element has none)
+          break;
         case NodeKind::ThrowExpr: expr(static_cast<ThrowExpr*>(e)->operand); break;
         case NodeKind::FunctionalCastExpr:
           type(static_cast<FunctionalCastExpr*>(e)->type);
@@ -439,10 +459,36 @@ void markRequiredThis(Span<Decl*> decls)
       case NodeKind::FunctionDecl:
         declaredTypes.push_back(static_cast<FunctionDecl*>(n)->returnType); // (a trailing one is code: `this` is in scope there)
         break;
+      // A data member's type keeps a bare name. So do, as before the walk reached them (until 2026-12-12 it did not, and a
+      // compile server's kept file left their tokens stale), a class's, a variable template's and a deduction guide's
+      // requires clause, a variable's alignas, a deduction guide's types, a lambda's and a function type's noexcept
+      // condition and a placeholder's concept.
       case NodeKind::ClassDecl:
         for (Decl* member : static_cast<ClassDecl*>(n)->members)
           if (member->kind == NodeKind::VariableDecl)
             declaredTypes.push_back(static_cast<VariableDecl*>(member)->type);
+        declaredTypes.push_back(static_cast<ClassDecl*>(n)->requiresClause);
+        break;
+      case NodeKind::VariableDecl:
+        declaredTypes.push_back(static_cast<VariableDecl*>(n)->alignment);
+        declaredTypes.push_back(static_cast<VariableDecl*>(n)->requiresClause);
+        break;
+      case NodeKind::DeductionGuideDecl:
+      {
+        auto* g = static_cast<DeductionGuideDecl*>(n);
+        declaredTypes.insert(declaredTypes.end(), g->params.begin(), g->params.end());
+        declaredTypes.push_back(g->target);
+        declaredTypes.push_back(g->requiresClause);
+        break;
+      }
+      case NodeKind::LambdaExpr:
+        declaredTypes.push_back(static_cast<LambdaExpr*>(n)->noexceptCondition);
+        break;
+      case NodeKind::FunctionType:
+        declaredTypes.push_back(static_cast<FunctionType*>(n)->noexceptCondition);
+        break;
+      case NodeKind::AutoType:
+        declaredTypes.push_back(static_cast<AutoType*>(n)->constraint);
         break;
       default:
         break;
@@ -472,6 +518,8 @@ void remapNodeTokens(Node* n, const std::function<uint32_t(uint32_t)>& remap)
       static_cast<ErrorDecl*>(n)->endToken = remap(static_cast<ErrorDecl*>(n)->endToken - 1) + 1;
     if (n->kind == NodeKind::ImportDecl)
       static_cast<ImportDecl*>(n)->pathToken = remap(static_cast<ImportDecl*>(n)->pathToken);
+    if (n->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(n)->conversionMark != UINT32_MAX)
+      static_cast<FunctionDecl*>(n)->conversionMark = remap(static_cast<FunctionDecl*>(n)->conversionMark); // (its `explicit`)
   }
   else if (n->kind == NodeKind::AssertStmt)
   {

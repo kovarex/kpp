@@ -221,9 +221,10 @@ elsewhere it lists every root each build. Then, by what changed:
   headers the import read, the outputs as the build left them) is answered with that build's output.
 - **Function bodies:** each changed file is parsed again and its tokens compared with the kept file's, a diff
   of the two token streams mapping each kept token to its new place. Where only function bodies differ, the
-  kept file takes the new text, its nodes are pointed at the new tokens and each changed function takes its new
-  body, so the declarations the rest of the program points at stay. The changed files are walked again, nothing
-  else.
+  kept file takes the new text, its nodes are pointed at the new tokens (every node, a variable's alignas, a
+  requires clause, a deduction guide and the mark of an `explicit` too: a literal reads its value from its token)
+  and each changed function takes its new body, so the declarations the rest of the program points at stay. The
+  changed files are walked again, nothing else.
 - **Whole declarations:** a plain function (not a template, virtual, special, constexpr or a friend) added,
   removed, changed in its signature or made private to its file or global, a data member of a plain class added or
   removed, and a plain class added or removed whole (a test with a fixture is one) are taken out of the index and
