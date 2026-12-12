@@ -261,7 +261,9 @@
       {
         auto* n = static_cast<NamespaceDecl*>(d);
         std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
-        collectVariants(n->decls, prefix + name + "::", tk, text, symbols, out, templateNames);
+        // (an unnamed namespace's union is named through the namespace around it, as kpp names its classes: `::lib::
+        // Holder::ShapeVariant`, and one at the top, whose classes are their file's private ones, `::Holder::ShapeVariant`)
+        collectVariants(n->decls, name.empty() ? prefix : prefix + name + "::", tk, text, symbols, out, templateNames);
         continue;
       }
       if (d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->isDefinition && !static_cast<ClassDecl*>(d)->name.empty())

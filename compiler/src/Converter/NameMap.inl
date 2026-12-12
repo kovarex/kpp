@@ -110,6 +110,17 @@
     std::string scope;
   };
   std::string nameText(const QualifiedName& name, const SymbolTable& symbols);
+  // The ScopeNames key of the namespace named name (its nameText, empty for an unnamed one) declared in the scope of key
+  // prefix: prefix, its name and `::`. An unnamed namespace inside a named one has the named one's key: the code around
+  // it finds its names as the named one's ([namespace.unnamed] 1: its using-directive), and kpp names them through that
+  // one (`::lib::Circle`), so they are one scope. (Until 2026-12-12 it was a scope of its own, "lib::::": a class of it
+  // named in lib beside a removed using-directive's namespace that declares one of that name was written as that
+  // namespace's, without a word, and a std::variant of it was named `::lib::::Holder::ShapeVariant`, a parse error.) One
+  // at the top is "::", apart from the global namespace's "(global)".
+  inline std::string namespaceKey(const std::string& prefix, const std::string& name)
+  {
+    return name.empty() && !prefix.empty() ? prefix : prefix + name + "::";
+  }
   void collectAliasesIn(Stmt* s, const void* file, const SymbolTable& symbols, std::vector<AliasDeclaration>& out);
   void collectAliases(Span<Decl*> decls, const void* file, bool namespaceScope, const std::string& prefix, const SymbolTable& symbols,
                       std::vector<AliasDeclaration>& out)
@@ -122,7 +133,7 @@
         {
           auto* n = static_cast<NamespaceDecl*>(d);
           std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
-          collectAliases(n->decls, file, true, prefix + name + "::", symbols, out);
+          collectAliases(n->decls, file, true, namespaceKey(prefix, name), symbols, out);
           break;
         }
         case NodeKind::ClassDecl:
@@ -252,8 +263,8 @@
             start = end + 2;
           }
           if (namespaces)
-            namespaces->insert(prefix + name + "::");
-          collectScopeNames(n->decls, prefix + name + "::", symbols, out, namespaces, types);
+            namespaces->insert(namespaceKey(prefix, name));
+          collectScopeNames(n->decls, namespaceKey(prefix, name), symbols, out, namespaces, types);
           break;
         }
         case NodeKind::ClassDecl:
@@ -315,7 +326,7 @@
       {
         auto* n = static_cast<NamespaceDecl*>(d);
         std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
-        collectNamespaceDirectives(n->decls, prefix + name + "::", symbols, out);
+        collectNamespaceDirectives(n->decls, namespaceKey(prefix, name), symbols, out);
       }
       else if (d->kind == NodeKind::UsingDirectiveDecl && !prefix.empty())
         out[prefix].insert(nameText(static_cast<UsingDirectiveDecl*>(d)->name, symbols));
@@ -339,7 +350,7 @@
       {
         auto* n = static_cast<NamespaceDecl*>(d);
         std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
-        collectStdNamesFound(n->decls, prefix + name + "::", symbols, out, n->isInline ? visible : visible + name + "::");
+        collectStdNamesFound(n->decls, namespaceKey(prefix, name), symbols, out, n->isInline ? visible : namespaceKey(visible, name));
       }
       else if (d->kind == NodeKind::UsingDirectiveDecl)
       {
@@ -422,7 +433,7 @@
       {
         auto* n = static_cast<NamespaceDecl*>(d);
         std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
-        collectClassBases(n->decls, prefix + name + "::", symbols, out);
+        collectClassBases(n->decls, namespaceKey(prefix, name), symbols, out);
       }
       else if (d->kind == NodeKind::ClassDecl)
       {
