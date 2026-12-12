@@ -4222,9 +4222,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       return out;
     }
   // The layouts only the dropped definitions used, which no definition uses now (a local `Boxed
-  // extra(2.5)` taken out: Boxed<double>), nor another layout, a closure or a global holds: a build from
-  // scratch never lays them out, nor counts them. (One needed for a use no definition notes is laid out
-  // again by that use.)
+  // extra(2.5)` taken out: Boxed<double>), nor a layout that stays, a closure or a global holds: a build from
+  // scratch never lays them out, nor counts them. A layout that goes holds nothing: `Pair<i8, u16>`, which no function
+  // constructs now, takes its base `PairBase<i8, u16>` with it, and that one its elements (until 2026-12-12 any layout's
+  // fields held, those of the layouts that went too, and the bases stayed laid out and defined in the debug information:
+  // kpp/server_bases_of_a_class_instance_no_longer_used_go_with_it). (One needed for a use no definition notes is laid
+  // out again by that use.)
   if (!droppedUses.empty())
   {
     std::unordered_set<const Ty*> unusedLayouts;
@@ -4241,18 +4244,21 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       for (size_t i = 0; i < std::min(dropped[k].keptDefinitions, sh.definitions[k].size()); ++i)
         for (const Ty* t : sh.definitions[k][i].layouts)
           unusedLayouts.erase(layoutKey(t));
-    // (a field's class, also one held in an array: `RowCell cells[2]`)
+    // (a field's class, also one held in an array: `RowCell cells[2]`; a layout that stays holds its fields' classes, and
+    // one it keeps so holds its own, kept below)
+    std::vector<const Ty*> keptHere;
     auto held = [&](const Ty* f)
     {
       while (f && f->kind == TyKind::Array)
         f = f->inner;
-      if (f)
-        unusedLayouts.erase(layoutKey(f));
+      if (const Ty* t = f ? layoutKey(f) : nullptr; t && unusedLayouts.erase(t))
+        keptHere.push_back(t);
     };
     if (!unusedLayouts.empty())
       for (auto& [key, info] : sh.structs)
-        for (const Ty* f : info.fieldTypes)
-          held(f);
+        if (!unusedLayouts.count(key))
+          for (const Ty* f : info.fieldTypes)
+            held(f);
     if (!unusedLayouts.empty())
       for (auto& [t, info] : sh.closures)
         for (const Ty* f : info.fieldTypes)
@@ -4268,6 +4274,14 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       for (auto& [name, member] : sh.instanceGlobalMembers)
         if (VariableDecl* def = e.variableDefinition(member.first, member.second))
           held(e.global.typeOfDeclIn(member.first, e.global.definitionArgs(def, e.global.classArgsOf(member.second))));
+    while (!keptHere.empty() && !unusedLayouts.empty())
+    {
+      const Ty* t = keptHere.back();
+      keptHere.pop_back();
+      if (auto it = sh.structs.find(t); it != sh.structs.end())
+        for (const Ty* f : it->second.fieldTypes)
+          held(f);
+    }
     if (!unusedLayouts.empty())
     {
       std::unordered_set<const StructInfo*> gone;

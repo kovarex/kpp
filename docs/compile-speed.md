@@ -317,7 +317,9 @@ offset a constant it evaluates takes (a class template instance's layout asks fo
 earlier build or computed first by a walk, gives it the types its computation measured, which it lays out the same.
 A class that a global holds (its type, or its array's elements: `constexpr Entry entries[]`, constant data laid out by
 the function that first named it) stays laid out when that function is emitted again, which names the global that is
-there, and a class used as `const Entry` is the class `Entry` used.
+there, and a class used as `const Entry` is the class `Entry` used. A class that only what an edit took out laid out
+goes, and its bases' and members' classes stay only while a layout that stays holds them: `Pair<i8, u16>`, which no
+function constructs any more, takes its base `PairBase<i8, u16>` and that one's elements with it.
 
 ## Release builds
 

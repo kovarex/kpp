@@ -1,0 +1,214 @@
+// spec: a compile server's build after an edit that stops using a class template's instance is what a build from scratch gives with --debug-info, also where the front end keeps the instance (its constructors are member templates, which no check of the class's members asks for, as Unreal Engine's TTuple's are): the layouts only the dropped functions used go, and a layout that goes holds nothing, so `Pair<i8, u16>` takes its base `PairBase<i8, u16>` with it, and that one its elements. Until 2026-12-12 any layout's fields held, those of the layouts that went too: the server's build dropped Pair's layout alone and kept its bases' layouts and their debug definitions, --verify-incremental "what it wrote differs" (found by an edit of Unreal Engine's BlankProgram that used `TArray<TTuple<int8, uint16>>` in tchar_main and took it out again)
+// kpp: --debug-info
+//--- step: the program
+template<class T, u32 Index>
+struct Element
+{
+  template<class U>
+  Element(U value) : value(value) {}
+
+  T value;
+};
+template<class A, class B>
+struct PairBase : Element<A, 0>, Element<B, 1>
+{
+  template<class X, class Y>
+  PairBase(X a, Y b) : Element<A, 0>(a), Element<B, 1>(b) {}
+};
+template<class A, class B>
+struct Pair : PairBase<A, B>
+{
+  template<class X, class Y>
+  Pair(X a, Y b) : PairBase<A, B>(a, b) {}
+};
+template<class A, class B>
+Pair<A, B> makePair(A a, B b)
+{
+  return Pair<A, B>(a, b);
+}
+template<class T>
+class Holder
+{
+public:
+  ~Holder() { delete this.data; }
+
+  void add(T&& item)
+  {
+    delete this.data;
+    this.data = new T(std::move(item));
+    ++this.count;
+  }
+
+  i32 num() const { return this.count; }
+
+private:
+  T* data = nullptr;
+  i32 count = 0;
+};
+int main()
+{
+  std::println(3);
+  return 0;
+}
+// expect: 3
+//--- step: a pair kept in a holder
+template<class T, u32 Index>
+struct Element
+{
+  template<class U>
+  Element(U value) : value(value) {}
+
+  T value;
+};
+template<class A, class B>
+struct PairBase : Element<A, 0>, Element<B, 1>
+{
+  template<class X, class Y>
+  PairBase(X a, Y b) : Element<A, 0>(a), Element<B, 1>(b) {}
+};
+template<class A, class B>
+struct Pair : PairBase<A, B>
+{
+  template<class X, class Y>
+  Pair(X a, Y b) : PairBase<A, B>(a, b) {}
+};
+template<class A, class B>
+Pair<A, B> makePair(A a, B b)
+{
+  return Pair<A, B>(a, b);
+}
+template<class T>
+class Holder
+{
+public:
+  ~Holder() { delete this.data; }
+
+  void add(T&& item)
+  {
+    delete this.data;
+    this.data = new T(std::move(item));
+    ++this.count;
+  }
+
+  i32 num() const { return this.count; }
+
+private:
+  T* data = nullptr;
+  i32 count = 0;
+};
+int main()
+{
+  Holder<Pair<i8, u16>> pairs;
+  pairs.add(makePair(i8(1), u16(2)));
+  if (pairs.num() == 3)
+    return 1;
+  std::println(pairs.num());
+  return 0;
+}
+// expect: 1
+//--- step: the pair used no more
+template<class T, u32 Index>
+struct Element
+{
+  template<class U>
+  Element(U value) : value(value) {}
+
+  T value;
+};
+template<class A, class B>
+struct PairBase : Element<A, 0>, Element<B, 1>
+{
+  template<class X, class Y>
+  PairBase(X a, Y b) : Element<A, 0>(a), Element<B, 1>(b) {}
+};
+template<class A, class B>
+struct Pair : PairBase<A, B>
+{
+  template<class X, class Y>
+  Pair(X a, Y b) : PairBase<A, B>(a, b) {}
+};
+template<class A, class B>
+Pair<A, B> makePair(A a, B b)
+{
+  return Pair<A, B>(a, b);
+}
+template<class T>
+class Holder
+{
+public:
+  ~Holder() { delete this.data; }
+
+  void add(T&& item)
+  {
+    delete this.data;
+    this.data = new T(std::move(item));
+    ++this.count;
+  }
+
+  i32 num() const { return this.count; }
+
+private:
+  T* data = nullptr;
+  i32 count = 0;
+};
+int main()
+{
+  std::println(3);
+  return 0;
+}
+// expect: 3
+//--- step: used again
+template<class T, u32 Index>
+struct Element
+{
+  template<class U>
+  Element(U value) : value(value) {}
+
+  T value;
+};
+template<class A, class B>
+struct PairBase : Element<A, 0>, Element<B, 1>
+{
+  template<class X, class Y>
+  PairBase(X a, Y b) : Element<A, 0>(a), Element<B, 1>(b) {}
+};
+template<class A, class B>
+struct Pair : PairBase<A, B>
+{
+  template<class X, class Y>
+  Pair(X a, Y b) : PairBase<A, B>(a, b) {}
+};
+template<class A, class B>
+Pair<A, B> makePair(A a, B b)
+{
+  return Pair<A, B>(a, b);
+}
+template<class T>
+class Holder
+{
+public:
+  ~Holder() { delete this.data; }
+
+  void add(T&& item)
+  {
+    delete this.data;
+    this.data = new T(std::move(item));
+    ++this.count;
+  }
+
+  i32 num() const { return this.count; }
+
+private:
+  T* data = nullptr;
+  i32 count = 0;
+};
+int main()
+{
+  Holder<Pair<i8, u16>> pairs;
+  pairs.add(makePair(i8(1), u16(2)));
+  if (pairs.num() == 3)
+    return 1;
+  std::println(pairs.num());
+  return 0;
+}
+// expect: 1
