@@ -1,0 +1,90 @@
+// spec: a compile server's edit of the body of a function that a concept names (the standard library's std::ranges::SizedRange names `size`, a program's Weighable names `measure`) is an incremental build whose program prints what a build from scratch's prints: a concept has no code, so codegen emits the function and its callers again, not the whole program (`1 30`, then `2 30`, `2 50`); until 2026-12-12 the concept counted as a global to make again, which it could not, and codegen ran in full
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  std::println(size(), " ", weigh(Box{}));
+  return 0;
+}
+
+struct Box
+{
+  i32 kilos = 3;
+};
+
+template<typename T>
+concept Weighable = requires (T t) { measure(t); };
+
+template<Weighable T>
+i32 weigh(T t) { return measure(t) * 10; }
+// expect: 1 30
+//--- file: size.kpp
+i32 size() { return 1; }
+//--- file: measure.kpp
+i32 measure(Box box) { return box.kilos + 0; }
+//--- step: size's body edited
+i32 main()
+{
+  std::println(size(), " ", weigh(Box{}));
+  return 0;
+}
+
+struct Box
+{
+  i32 kilos = 3;
+};
+
+template<typename T>
+concept Weighable = requires (T t) { measure(t); };
+
+template<Weighable T>
+i32 weigh(T t) { return measure(t) * 10; }
+// expect: 2 30
+//--- file: size.kpp
+i32 size() { return 2; }
+//--- file: measure.kpp
+i32 measure(Box box) { return box.kilos + 0; }
+//--- step: measure's body edited
+i32 main()
+{
+  std::println(size(), " ", weigh(Box{}));
+  return 0;
+}
+
+struct Box
+{
+  i32 kilos = 3;
+};
+
+template<typename T>
+concept Weighable = requires (T t) { measure(t); };
+
+template<Weighable T>
+i32 weigh(T t) { return measure(t) * 10; }
+// expect: 2 50
+//--- file: size.kpp
+i32 size() { return 2; }
+//--- file: measure.kpp
+i32 measure(Box box) { return box.kilos + 2; }
+//--- step: back to the first
+i32 main()
+{
+  std::println(size(), " ", weigh(Box{}));
+  return 0;
+}
+
+struct Box
+{
+  i32 kilos = 3;
+};
+
+template<typename T>
+concept Weighable = requires (T t) { measure(t); };
+
+template<Weighable T>
+i32 weigh(T t) { return measure(t) * 10; }
+// expect: 1 30
+//--- file: size.kpp
+i32 size() { return 1; }
+//--- file: measure.kpp
+i32 measure(Box box) { return box.kilos + 0; }
