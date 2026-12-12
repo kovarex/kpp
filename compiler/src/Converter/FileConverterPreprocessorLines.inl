@@ -948,6 +948,13 @@
         }
         else if (word == "include")
         {
+          // (a computed include, `#include FT_FREETYPE_H`, is the header its macro names there, as the configuration
+          // expanded it: an import of freetype/freetype.h where the macro is FreeType's)
+          if (auto computed = decided.computedIncludes.find(offset); computed != decided.computedIncludes.end())
+          {
+            rest = " " + computed->second;
+            counts.add("computed includes read as the header their macro names");
+          }
           // C headers become imports; C++ and project headers go (every project symbol is visible).
           static const std::set<std::string> cHeaders = {"windows.h", "stdio.h", "stdlib.h", "string.h", "math.h", "ctype.h", "errno.h",
                                                          "stdarg.h", "stdint.h", "stddef.h", "time.h", "io.h", "fcntl.h", "direct.h",

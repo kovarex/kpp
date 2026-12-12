@@ -15,6 +15,32 @@
   // `#if (OPENSSL_VERSION_NUMBER >= 0x0090700fL) && /* 0.9.7 or later */ \`, its next line the rest of the
   // condition, which a cut at the comment left `... &&`. (A `'` inside a number is C++14's and C23's digit
   // separator, 1'000'000, no character constant.)
+  // A computed include's header (C's 6.10.2p4: `#include FT_FREETYPE_H`, FreeType's headers by the macros ft2build.h
+  // defines, Blender's `#include BLI_SYSTEM_PID_H`): the body of the object-like macro the directive names, as the table
+  // has it there, `<freetype/freetype.h>`, through a macro that names another such macro in turn; empty where the
+  // directive is no macro's name or its body is no header's name in <> or "". `looked`: the macros it read.
+  std::string computedInclude(const std::string& rest, const MacroTable& table, std::vector<std::string>& looked)
+  {
+    std::string spelled = rest;
+    for (int depth = 0; depth < 16; ++depth)
+    {
+      size_t b = spelled.find_first_not_of(" \t\r\n"), e = spelled.find_last_not_of(" \t\r\n");
+      if (b == std::string::npos)
+        return std::string();
+      spelled = spelled.substr(b, e + 1 - b);
+      if (spelled.size() >= 2 && ((spelled[0] == '<' && spelled.back() == '>') || (spelled[0] == '"' && spelled.back() == '"')))
+        return depth > 0 && spelled.find_first_of("<>\"", 1) == spelled.size() - 1 ? spelled : std::string();
+      if (isdigit((unsigned char)spelled[0]) || !std::all_of(spelled.begin(), spelled.end(), [](char ch) { return isIdentChar(ch); }))
+        return std::string();
+      looked.push_back(spelled);
+      auto it = table.find(spelled);
+      if (it == table.end() || isFunctionMacroEntry(it->second))
+        return std::string();
+      spelled = it->second;
+    }
+    return std::string();
+  }
+
   std::string directiveWithoutComments(const std::string& text)
   {
     std::string out;
@@ -181,6 +207,7 @@
     std::vector<std::set<std::string>> noteNames;        // and those symbols, a set per note
     std::vector<std::pair<uint32_t, std::string>> unread; // the #if lines the evaluator did not read to their end (IfEval::unread)
     std::vector<std::pair<uint32_t, std::string>> systemErrors; // C: the #include lines of system headers the converter does not know so (SystemHeaders)
+    std::map<uint32_t, std::string> computedIncludes;    // its taken `#include MACRO` lines, by offset: the header as C names it there (computedInclude)
     MacroTable defined;                                  // the macros it leaves defined beyond the build's (its includes' too)
     std::set<std::string> undefined;                     // the build's or its includes' macros it #undefs
     std::set<std::string> systemDefined;                 // C: those of `defined` whose value a system header gave (SystemHeaders)
@@ -1920,6 +1947,16 @@
       }
       else if (word == "include" && included)
       {
+        // (a computed include, `#include FT_FREETYPE_H`: the header its macro's body names here, as C expands it, which
+        // this file includes and its conversion imports as any header so named: Preprocessed::computedIncludes)
+        std::vector<std::string> looked;
+        if (std::string computed = computedInclude(rest, table, looked); !computed.empty())
+        {
+          out.computedIncludes.emplace(uint32_t(start), computed);
+          rest = " " + computed;
+        }
+        for (const std::string& name : looked)
+          addRead(name, false, {});
         size_t open = rest.find_first_of("<\"");
         size_t close = open == std::string::npos ? open : rest.find_first_of(">\"", open + 1);
         if (close != std::string::npos)

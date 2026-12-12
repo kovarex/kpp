@@ -385,7 +385,8 @@ re2, a vendor's SDK) gets a thin C interface or a port.
   converter writes no import into a converted file: each library's C headers are imported once, in its
   `c-imports.kpp`, in the include order of its files, not sorted (dbghelp.h and psapi.h need windows.h before them).
   stdlib.h, string.h and stdio.h, which C++'s standard headers bring in, are imported only where a file uses a name of
-  theirs without including them, the names in a comment. Hand-written files keep their own imports.
+  theirs without including them, the names in a comment. An #include of a macro (FreeType's `#include FT_FREETYPE_H`)
+  is one of the header the macro's body names where the line stands. Hand-written files keep their own imports.
 - **Flexible array members.** `T items[];` as a struct's last data member, after another data member, has C's
   meaning: `sizeof` ends where the array starts (rounded up to the alignment), offsetof gives its start, and the
   elements are past the struct, indexed through a pointer or a reference. The member before it may be a base's

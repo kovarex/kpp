@@ -438,16 +438,25 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         --lineStart;
       if (lineStart > 0 && t[lineStart - 1] != '\n')
         continue;
+      // (the header's name with its < > or " ", a computed include's as its macro names it there: `#include
+      // BLI_SYSTEM_PID_H`, Preprocessed::computedIncludes)
+      std::string_view spelled;
       size_t open = t.find_first_of("<\"\n", at + 7);
-      if (open == std::string_view::npos || t[open] == '\n')
+      if (open != std::string_view::npos && t[open] != '\n')
+      {
+        size_t close = t.find(t[open] == '<' ? '>' : '"', open + 1);
+        if (close == std::string_view::npos || t.substr(open, close - open).find('\n') != std::string_view::npos)
+          continue;
+        spelled = t.substr(open, close + 1 - open);
+      }
+      else if (decided && decided->computedIncludes.count(uint32_t(lineStart)))
+        spelled = decided->computedIncludes.at(uint32_t(lineStart));
+      else
         continue;
-      size_t close = t.find(t[open] == '<' ? '>' : '"', open + 1);
-      if (close == std::string_view::npos || t.substr(open, close - open).find('\n') != std::string_view::npos)
-        continue;
-      std::filesystem::path name(std::string(t.substr(open + 1, close - open - 1)));
+      std::filesystem::path name(std::string(spelled.substr(1, spelled.size() - 2)));
       // (C: the library's include directories before the roots, as SourceConfiguration's resolve finds the file; a C
       // library's `#include <header>` never beside the file, and under the roots that are directories only)
-      bool cAngled = inputs[k].c && t[open] == '<';
+      bool cAngled = inputs[k].c && spelled[0] == '<';
       std::vector<std::filesystem::path> candidates = {inputs[k].path.parent_path() / name};
       if (inputs[k].c)
         for (const auto& directory : cIncludes)
@@ -468,7 +477,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           {
             // (a header's `#include "NAME"` of itself, which C finds beside it and its guard makes nothing, SDL3's
             // SDL_x11toolkit.h's: the converted file, as another one beside it is; `<NAME>` looks elsewhere)
-            if (&c == &candidates[0] && t[open] == '"')
+            if (&c == &candidates[0] && spelled[0] == '"')
             {
               siblingIncludes[k].insert(name.string());
               converted = true;
