@@ -1,0 +1,32 @@
+// A default argument that a member function's definition outside its class gives, where the class's declaration gives
+// none ([dcl.fct.default] 6: it adds to the declaration's), is the declaration's where the body moves into the class
+// (Blender's BLI_string_ref.hh declares `StringRef substr(int64_t start, int64_t size) const;` in StringRefBase and
+// defines it below the class as `StringRefBase::substr(const int64_t start, const int64_t max_size = INT64_MAX)`). It
+// went with the definition's head, and every call of one argument was refused (46 in Blender's conversion).
+
+struct Text {
+  const char *data;
+  i64 size;
+
+  Text part(i64 start, i64 count = INT64_MAX) const
+  {
+    const i64 rest = this->size - start;
+    return Text{this->data + start, count < rest ? count : rest};
+  }
+  i64 find(char c, i64 from = 0) const
+  {
+    for (i64 i = from; i < this->size; i++) {
+      if (this->data[i] == c) {
+        return i;
+      }
+    }
+    return -1;
+  }
+};
+
+i32 main()
+{
+  const Text text{"hello world", 11};
+  const Text world = text.part(6);
+  return world.size == 5 && text.find('o') == 4 && text.find('o', 5) == 7 && text.part(0, 4).size == 4 ? 0 : 1;
+}
