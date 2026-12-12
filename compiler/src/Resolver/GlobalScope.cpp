@@ -4041,7 +4041,10 @@ void GlobalScope::unindexFunction(FunctionDecl* f)
   else if (f->name.parts.size() == 1)
   {
     uint32_t symbol = impl->functionSymbol(f->name);
-    Scope* scope = containerScope(f->parent, impl->root);
+    // (a file's private function: its file's private scope, which stays when it holds nothing more, as the global one
+    // seen through it)
+    Scope* scope =
+      f->filePrivate && f->file && f->file->privateScope && !f->parent ? f->file->privateScope : containerScope(f->parent, impl->root);
     Scope::Shard& shard = scope->shardFor(symbol);
     std::lock_guard lock(shard.mutex);
     if (auto it = shard.map.find(symbol); it != shard.map.end())
@@ -4255,8 +4258,28 @@ bool GlobalScope::indexFunctions(const std::vector<FunctionDecl*>& added)
 {
   ++impl->indexVersion;
   impl->forgetKeptAnswers(); // (an answer may hold an entry this changes)
+  std::vector<Scope*> privateOnes; // (the files' private scopes they went into, sorted below as finishIndex sorts them)
   for (FunctionDecl* f : added)
-    impl->indexDecl(f, containerScope(f->parent, impl->root));
+  {
+    Scope* scope = containerScope(f->parent, impl->root);
+    // A file's private function (design.md 15) is in its file's private scope, which the file's first private name makes,
+    // as indexFile makes it (the file's view of the global scope: what read the name is walked again from it).
+    if (f->filePrivate && f->file && !f->parent)
+    {
+      ParsedFile& file = *f->file;
+      if (!file.privateScope)
+      {
+        file.privateScope = new Scope(ScopeKind::Namespace, &impl->root, nullptr, 8);
+        file.privateScope->privateTo = &file;
+        impl->privateScopes.push_back({&file, file.privateScope});
+        std::sort(impl->privateScopes.begin(), impl->privateScopes.end(),
+                  [](const auto& a, const auto& b) { return a.first->index < b.first->index; });
+      }
+      scope = file.privateScope;
+      privateOnes.push_back(scope);
+    }
+    impl->indexDecl(f, scope);
+  }
   std::vector<FunctionDecl*> attached;
   impl->attachOutOfLine(attached);
   for (FunctionDecl* f : added)
@@ -4270,6 +4293,8 @@ bool GlobalScope::indexFunctions(const std::vector<FunctionDecl*>& added)
   }
   std::unordered_set<Scope*> seen;
   impl->sortEntries(&impl->root, seen); // in declaration order, as finishIndex leaves them
+  for (Scope* own : privateOnes)
+    impl->sortEntries(own, seen);
   impl->cFunctions.clear();
   impl->forgetMergedOverloads();
   return whole;

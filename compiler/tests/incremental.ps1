@@ -188,10 +188,11 @@ $steps = @(
   @{ name = 'new file'; expect = '7 44 1 103 12 11 7 6 16 1 5 8 15 1 17 23 89 344 15 12 7'; edit = { Set-Content (Join-Path $src 'extra.kpp') 'int scale(double) { return 1; }' } },
   @{ name = 'file removed'; expect = '7 44 44 103 12 11 7 6 16 44 5 8 15 44 17 23 89 344 15 12 7'; edit = { Remove-Item (Join-Path $src 'extra.kpp') } },
   # A name private to its file (design.md 15): the file's own overload, which no other file sees,
-  # made global (every file's calls of scale(double) take it) and private again.
+  # made global (every file's calls of scale(double) take it) and private again, each built from the kept
+  # program (it goes in or out of its file's private scope; the instances that read scale checked again).
   @{ name = 'a file with a private overload added (its own file''s alone)'; expect = '7 44 44 103 12 11 7 6 16 44 5 8 15 44 17 23 89 344 15 12 7'; edit = { Set-Content (Join-Path $src 'privates.kpp') "private int scale(double) { return 9; }`nint privateUser() { return scale(1.5); }" } },
-  @{ name = 'the private overload made global'; expect = '7 44 9 103 12 11 7 6 16 9 5 8 15 9 17 23 89 344 15 12 7'; full = 'a change outside function bodies'; edit = { Edit 'privates.kpp' 'private int scale(double)' 'int scale(double)' } },
-  @{ name = 'made private again'; expect = '7 44 44 103 12 11 7 6 16 44 5 8 15 44 17 23 89 344 15 12 7'; full = 'a change outside function bodies'; edit = { Edit 'privates.kpp' 'int scale(double)' 'private int scale(double)' } },
+  @{ name = 'the private overload made global'; expect = '7 44 9 103 12 11 7 6 16 9 5 8 15 9 17 23 89 344 15 12 7'; edit = { Edit 'privates.kpp' 'private int scale(double)' 'int scale(double)' } },
+  @{ name = 'made private again'; expect = '7 44 44 103 12 11 7 6 16 44 5 8 15 44 17 23 89 344 15 12 7'; edit = { Edit 'privates.kpp' 'int scale(double)' 'private int scale(double)' } },
   @{ name = 'the file of private names removed'; expect = '7 44 44 103 12 11 7 6 16 44 5 8 15 44 17 23 89 344 15 12 7'; edit = { Remove-Item (Join-Path $src 'privates.kpp') } },
   @{ name = 'a file naming a scoped library''s names added'; expect = '7 44 44 103 12 11 7 6 16 44 5 8 15 44 17 23 89 344 15 12 7'; edit = { Set-Content (Join-Path $src 'libuser.kpp') "int libUser() { ilib::LibBox b; return b.get() + ilib::libValue(); }" } },
   @{ name = 'a scoped library''s function body edited'; expect = '7 44 44 103 12 11 7 6 16 44 5 8 15 44 17 23 89 344 15 12 7'; edit = { Edit '..\lib\ilib.kpp' 'int libValue() { return 1; }' 'int libValue() { return 4; }' } },
@@ -300,13 +301,13 @@ $keptAcross = @($ours | Where-Object { $_ -match 'codegen: the session kept acro
 if ($keptAcross.Count -lt 2) { "FAIL incremental: codegen kept its session across errors $($keptAcross.Count) times, expected at least 2 (the server's log)"; $failed++ }
 else { "ok   incremental codegen kept its session across errors ($($keptAcross.Count))" }
 $whole = $ours | Where-Object { $_ -match 'with whole functions' -and $_ -notmatch '\(0 with whole functions\)' }
-# Instances checked again because they read a change: the overload added and removed (viaScale<double>
-# and viaLambda's generic lambda read scale) and the edit of Panel::base (scaled<int>, the checker's instance),
-# through each of two servers; not readTwice<Meter> for the edit of Gauge::reading (lookups in a
-# class are recorded with the class).
+# Instances checked again because they read a change: the overload added and removed and the private overload
+# made global and private again (viaScale<double> and viaLambda's generic lambda read scale) and the edit of
+# Panel::base (scaled<int>, the checker's instance), through each of two servers; not readTwice<Meter> for the
+# edit of Gauge::reading (lookups in a class are recorded with the class).
 $instances = @($ours | Where-Object { $_ -match 'instance\(s\) that read a change checked again' })
-if ($instances.Count -ne 8) { "FAIL incremental: $($instances.Count) builds checked instances that read a change again, 8 expected (the overload steps, Panel::base and EdgeBase::m)"; $failed++ }
-else { "ok   incremental instances checked again only where they read the change (8)" }
+if ($instances.Count -ne 12) { "FAIL incremental: $($instances.Count) builds checked instances that read a change again, 12 expected (the overload steps, the private overload's, Panel::base and EdgeBase::m)"; $failed++ }
+else { "ok   incremental instances checked again only where they read the change (12)" }
 # The layout edit (a data member added to Shape) built from the kept program through each server.
 $layouts = @($ours | Where-Object { $_ -match 'class layout\(s\) changed' })
 # (and the member added to Plain, which a trait in main.kpp reads by position, and the members added

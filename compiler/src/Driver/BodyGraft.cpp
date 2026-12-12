@@ -741,11 +741,21 @@ bool plainDataMember(const DeclaredMember& d)
 }
 
 // A declaration's first token with the attributes written before it (`[[nodiscard]] int f()`, a test's registration
-// `[[maybe_unused]] [[__kpp_startup]] void ...`: parseTest), which its node's token is after.
+// `[[maybe_unused]] [[__kpp_startup]] void ...`: parseTest) and the `private` of a file's top-level one (`private i32
+// helper()`, `[[noreturn]] private void fail()`: design.md 15), which its node's token is after.
 uint32_t withAttributes(const std::vector<Token>& tokens, uint32_t start)
 {
-  while (start >= 4 && start <= tokens.size() && tokens[start - 1].is(P::RBracket) && tokens[start - 2].is(P::RBracket))
+  for (bool more = true; more && start <= tokens.size();)
   {
+    more = false;
+    if (start >= 1 && tokens[start - 1].is(Kw::private_))
+    {
+      --start;
+      more = true;
+      continue;
+    }
+    if (start < 4 || !tokens[start - 1].is(P::RBracket) || !tokens[start - 2].is(P::RBracket))
+      break;
     uint32_t k = start - 2, depth = 2;
     while (k > 0 && depth > 0)
     {
@@ -758,6 +768,7 @@ uint32_t withAttributes(const std::vector<Token>& tokens, uint32_t start)
     if (depth != 0 || k + 1 >= tokens.size() || !tokens[k].is(P::LBracket) || !tokens[k + 1].is(P::LBracket))
       break;
     start = k;
+    more = true;
   }
   return start;
 }
@@ -1089,10 +1100,11 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
   // kept one. (Until 2026-12-07 the new function at a place was one, the last there: an enumeration's other generated
   // members, and a <=> beside its ==, counted as added, so that any function or data member added or taken out in a file
   // that declares an enum class, or a defaulted <=>, built the program from scratch, "an enumeration changed": found on
-  // OpenTTD's vehicle_base.kpp, whose enum class VehState is beside Vehicle.)
+  // OpenTTD's vehicle_base.kpp, whose enum class VehState is beside Vehicle.) A function made private to its file, or global,
+  // is not the same: its name moves between the program's index and its file's private scope, so it is taken out and added.
   auto sameDeclaration = [](const FunctionDecl* a, const FunctionDecl* b)
   {
-    if (a->builtin != b->builtin || a->name.parts.size() != b->name.parts.size())
+    if (a->builtin != b->builtin || a->filePrivate != b->filePrivate || a->name.parts.size() != b->name.parts.size())
       return false;
     if (a->name.empty())
       return true;
@@ -1274,14 +1286,8 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
       if ((!d->container || d->container->kind == NodeKind::NamespaceDecl) && !d->f->name.empty() &&
           kept.global->namedByElaborated(d->f->name.last().symbol))
         return why = "an added or removed function of a namespace has an elaborated type specifier's name, which decides whether it declares a class", false;
-  // A private one's name is in its file's private scope, which only a whole index makes (a name
-  // made private or global is one of these: removed as the one, added as the other).
-  for (const DeclaredFunction* d : added)
-    if (d->f->filePrivate)
-      return why = "an added function is private to its file", false;
-  for (const DeclaredFunction* d : removed)
-    if (d->f->filePrivate)
-      return why = "a removed function is private to its file", false;
+  // (A private one's name is in its file's private scope, which indexFunctions makes with the file's first private name and
+  // unindexFunction takes it out of; a name made private or global is removed as the one and added as the other.)
   // A scoped library's top-level function is in the library's namespace, whose declaration only a
   // whole index makes (design.md 16).
   if (out.parsed->libraryScope != UINT32_MAX)

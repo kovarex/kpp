@@ -1,0 +1,125 @@
+// spec: a compile server's builds after edits that add a file's private function beside a call to it (the file's first private name), add a private overload that the call then takes, add one in another file that a call there takes over the global function of its name, take a private function out, make a global function private, and take every private function of a file out are incremental builds whose programs are a build from scratch's (`1 10`, `7 10`, `8 10`, `8 100`, `7 100`, `7 100`, then `1 100`): a private function is indexed in its file's private scope (made with the file's first private name) and taken out of it, and what read its name is walked again. Until 2026-12-12 each was a build from scratch ("a change outside whole functions and data members": the `private` written before the declaration was no part of it, and a private function added or taken out needed the whole index)
+// steps: incremental
+//--- step: the first build
+int main()
+{
+  std::println(total(), " ", shape());
+  return 0;
+}
+// expect: 1 10
+//--- file: total.kpp
+i32 total()
+{
+  i32 sum = 1;
+  return sum;
+}
+//--- file: shape.kpp
+i32 scale(i64 x) { return i32(x) * 10; }
+i32 shape() { return scale(1); }
+//--- step: a private function added beside a call to it, the file's first private name
+int main()
+{
+  std::println(total(), " ", shape());
+  return 0;
+}
+// expect: 7 10
+//--- file: total.kpp
+private i32 pick(i64 x) { return i32(x) + 1; }
+i32 total()
+{
+  i32 sum = 1;
+  return sum + pick(5);
+}
+//--- file: shape.kpp
+i32 scale(i64 x) { return i32(x) * 10; }
+i32 shape() { return scale(1); }
+//--- step: a private overload that the call then takes
+int main()
+{
+  std::println(total(), " ", shape());
+  return 0;
+}
+// expect: 8 10
+//--- file: total.kpp
+private i32 pick(i64 x) { return i32(x) + 1; }
+private i32 pick(i32 x) { return x + 2; }
+i32 total()
+{
+  i32 sum = 1;
+  return sum + pick(5);
+}
+//--- file: shape.kpp
+i32 scale(i64 x) { return i32(x) * 10; }
+i32 shape() { return scale(1); }
+//--- step: a private function in another file that a call there takes over the global function of its name
+int main()
+{
+  std::println(total(), " ", shape());
+  return 0;
+}
+// expect: 8 100
+//--- file: total.kpp
+private i32 pick(i64 x) { return i32(x) + 1; }
+private i32 pick(i32 x) { return x + 2; }
+i32 total()
+{
+  i32 sum = 1;
+  return sum + pick(5);
+}
+//--- file: shape.kpp
+i32 scale(i64 x) { return i32(x) * 10; }
+private i32 scale(i32 x) { return x * 100; }
+i32 shape() { return scale(1); }
+//--- step: a private function taken out
+int main()
+{
+  std::println(total(), " ", shape());
+  return 0;
+}
+// expect: 7 100
+//--- file: total.kpp
+private i32 pick(i64 x) { return i32(x) + 1; }
+i32 total()
+{
+  i32 sum = 1;
+  return sum + pick(5);
+}
+//--- file: shape.kpp
+i32 scale(i64 x) { return i32(x) * 10; }
+private i32 scale(i32 x) { return x * 100; }
+i32 shape() { return scale(1); }
+//--- step: a global function made private
+int main()
+{
+  std::println(total(), " ", shape());
+  return 0;
+}
+// expect: 7 100
+//--- file: total.kpp
+private i32 pick(i64 x) { return i32(x) + 1; }
+i32 total()
+{
+  i32 sum = 1;
+  return sum + pick(5);
+}
+//--- file: shape.kpp
+private i32 scale(i64 x) { return i32(x) * 10; }
+private i32 scale(i32 x) { return x * 100; }
+i32 shape() { return scale(1); }
+//--- step: every private function of a file taken out
+int main()
+{
+  std::println(total(), " ", shape());
+  return 0;
+}
+// expect: 1 100
+//--- file: total.kpp
+i32 total()
+{
+  i32 sum = 1;
+  return sum;
+}
+//--- file: shape.kpp
+private i32 scale(i64 x) { return i32(x) * 10; }
+private i32 scale(i32 x) { return x * 100; }
+i32 shape() { return scale(1); }

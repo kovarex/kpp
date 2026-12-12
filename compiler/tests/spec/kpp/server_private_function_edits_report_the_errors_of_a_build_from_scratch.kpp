@@ -1,0 +1,77 @@
+// spec: a compile server's incremental builds after edits of a file's private functions answer as a build from scratch: a global function made private while another file calls it is the error `'scale' is private to` its file, and made global again builds (`20 1`); a private function of a global one's signature is the one a call in its file takes (`2000 1`), and taken out the global one is again (`20 1`); two private functions of one signature in a file are `the function helper is defined twice`. Each is incremental: the name's entries move between the program's index and the file's private scope, and what read it is walked again
+// steps: incremental
+//--- step: the first build
+int main()
+{
+  std::println(total(), " ", shape());
+  return 0;
+}
+// expect: 20 1
+//--- file: total.kpp
+i32 total() { return scale(2); }
+//--- file: shape.kpp
+i32 scale(i64 x) { return i32(x) * 10; }
+i32 shape() { return 1; }
+//--- step: a global function made private, which another file calls: an error
+int main()
+{
+  std::println(total(), " ", shape());
+  return 0;
+}
+// error: 'scale' is private to
+//--- file: total.kpp
+i32 total() { return scale(2); }
+//--- file: shape.kpp
+private i32 scale(i64 x) { return i32(x) * 10; }
+i32 shape() { return 1; }
+//--- step: made global again
+int main()
+{
+  std::println(total(), " ", shape());
+  return 0;
+}
+// expect: 20 1
+//--- file: total.kpp
+i32 total() { return scale(2); }
+//--- file: shape.kpp
+i32 scale(i64 x) { return i32(x) * 10; }
+i32 shape() { return 1; }
+//--- step: a private function of the global one's signature in the other file, which the call there takes
+int main()
+{
+  std::println(total(), " ", shape());
+  return 0;
+}
+// expect: 2000 1
+//--- file: total.kpp
+private i32 scale(i64 x) { return i32(x) * 1000; }
+i32 total() { return scale(2); }
+//--- file: shape.kpp
+i32 scale(i64 x) { return i32(x) * 10; }
+i32 shape() { return 1; }
+//--- step: taken out: the call takes the global one
+int main()
+{
+  std::println(total(), " ", shape());
+  return 0;
+}
+// expect: 20 1
+//--- file: total.kpp
+i32 total() { return scale(2); }
+//--- file: shape.kpp
+i32 scale(i64 x) { return i32(x) * 10; }
+i32 shape() { return 1; }
+//--- step: two private functions of one signature in a file: an error
+int main()
+{
+  std::println(total(), " ", shape());
+  return 0;
+}
+// error: the function helper is defined twice (first at line 3)
+//--- file: total.kpp
+i32 total() { return scale(2); }
+//--- file: shape.kpp
+i32 scale(i64 x) { return i32(x) * 10; }
+i32 shape() { return helper(1); }
+private i32 helper(i32 x) { return x; }
+private i32 helper(i32 y) { return y + 1; }
