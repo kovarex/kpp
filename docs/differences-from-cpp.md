@@ -1144,6 +1144,18 @@ static_assert(twice(4) == 8);
   what happened to be made first would make an answer depend on which thread asked first.
 - **See:** [compile-time evaluation][dconst].
 
+### A class template's name with its namespace is its instance in its own code (built)
+
+- **C++:** in a class template's code its name alone is the injected class name, the instance whose code it is;
+  written with a namespace (`::Wrapper::Variant`) it names the template, which needs its arguments there.
+- **kpp:** in the template's own code (its members, its nested classes, their lambdas) the name written with its
+  namespace is the instance too. Elsewhere a class template's name without its arguments before `::` is an error,
+  as in C++, but in a class derived from one of its classes, where the name alone is that class.
+- **Why:** kpp's converter writes the alternatives of a `std::visit` it lowers with their full names
+  (`::Wrapper::Variant::First`), also in a class template; the instance is the only class that name can mean there.
+- **See:** specs `templates/class_template_name_alone_before_colons_in_its_own_code`,
+  `templates/class_template_named_without_arguments_before_colons_is_error`.
+
 ### `std::isInstanceOf<T, Template>` asks whether T is an instance of a class template (built)
 
 - **C++:** no trait (std::is_specialization_of is a proposal); code asks by overloads or partial

@@ -1,0 +1,51 @@
+// spec: a class template's name or an alias template's, written without its arguments before `::`, is an error outside the class template's own code ([temp.names] 1: alone, a template's name names no class but as its injected class name, in its code and in a class derived from one of its instances): `Traits::range`, `Traits::Value`, `Traits::twice(3)`, `Picked::range` of an alias template, `Outer::Inner::depth`
+// found: Blender's conversion (2026-12-12): paint_vertex.cc names a function template's parameter Traits (`Traits::range`), which the converter wrote as the alias template blender::color::Traits; until then kpp looked the rest up in the primary template's scope, and `Traits::range` there was the primary's member where a specialization's was meant, silently (an alias template's: codegen's "an unresolved name")
+// error: class_template_named_without_arguments_before_colons_is_error.kpp:45: error: Traits is a class template: its member is named through an instance, Traits<...>::range (its name alone is the class only in its own code)
+// error: class_template_named_without_arguments_before_colons_is_error.kpp:46: error: Traits is a class template: its member is named through an instance, Traits<...>::Value (its name alone is the class only in its own code)
+// error: class_template_named_without_arguments_before_colons_is_error.kpp:47: error: Traits is a class template: its member is named through an instance, Traits<...>::twice (its name alone is the class only in its own code)
+// error: class_template_named_without_arguments_before_colons_is_error.kpp:48: error: Picked is an alias template: its member is named through an instance, Picked<...>::range
+// error: class_template_named_without_arguments_before_colons_is_error.kpp:49: error: Outer is a class template: its member is named through an instance, Outer<...>::Inner (its name alone is the class only in its own code)
+template<typename T>
+struct Traits
+{
+  static constexpr i32 range = 7;
+  using Value = i32;
+  static i32 twice(i32 x) { return 2 * x; }
+};
+
+template<>
+struct Traits<f32>
+{
+  static constexpr i32 range = 9;
+  using Value = i64;
+  static i32 twice(i32 x) { return 3 * x; }
+};
+
+template<typename T>
+using Picked = Traits<T>;
+
+template<typename T>
+struct Outer
+{
+  struct Inner
+  {
+    static constexpr i32 depth = 1;
+  };
+};
+
+template<typename Color>
+i32 rangeOf()
+{
+  return Traits<Color>::range;
+}
+
+i32 main()
+{
+  i32 sum = rangeOf<f32>();
+  sum += Traits::range;
+  Traits::Value value = 1;
+  sum += value + Traits::twice(3);
+  sum += Picked::range;
+  sum += Outer::Inner::depth;
+  return sum;
+}

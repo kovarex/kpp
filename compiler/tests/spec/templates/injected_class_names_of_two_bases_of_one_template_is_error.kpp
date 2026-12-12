@@ -1,0 +1,43 @@
+// spec: a class template's name alone in a class with two bases that are classes of the template, a specialization among them, is ambiguous ([temp.local] 4: each base's injected class name is its own class): `Box::make()`, `Box copy;`; written with arguments it is the template, in the base list's implicit uses too (`Box<i8>::make()`, `struct Mixed : Box<i8>, Box<f32>`)
+// error: injected_class_names_of_two_bases_of_one_template_is_error.kpp:33: error: Box is ambiguous: two bases are classes of the template Box, each one named Box in the class (write the arguments, Box<...>)
+// error: injected_class_names_of_two_bases_of_one_template_is_error.kpp:34: error: Box is ambiguous: two bases are classes of the template Box, each one named Box in the class (write the arguments, Box<...>)
+template<typename T>
+struct Box
+{
+  static i32 make() { return 10; }
+};
+
+template<typename T>
+struct Box<T*>
+{
+  static i32 make() { return 20; }
+};
+
+template<>
+struct Box<f32>
+{
+  static i32 make() { return 30; }
+};
+
+struct Mixed : Box<i8>, Box<f32>
+{
+  static i32 read() { return Box<i16>::make() + Box<f32>::make() + Box<i8*>::make(); }
+};
+
+struct Two : Box<f32>, Box<i16*>
+{
+  static i32 read() { return Box<i8>::make(); }
+
+  static i32 bare()
+  {
+    i32 made = Box::make();
+    Box copy;
+    (void)copy;
+    return made;
+  }
+};
+
+i32 main()
+{
+  return Mixed::read() + Two::read() + Two::bare();
+}

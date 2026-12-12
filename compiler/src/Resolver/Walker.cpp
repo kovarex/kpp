@@ -586,6 +586,32 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
     if (q.decl && q.decl->kind == NodeKind::UsingNameDecl && !q.ambiguousWith)
       if (Decl* named = impl.throughUsing(q.decl, 0); named && named != q.decl && Impl::namesScope(named))
         q.decl = named;
+    if (q.found != Found::No && q.injectedAlso && !name.parts[name.parts.size() - 2].hasTemplateArgs)
+    {
+      reportInjectedAmbiguity(q, name.parts[name.parts.size() - 2].symbol, token);
+      return;
+    }
+    // A qualifier that is a class template's or an alias template's name without its arguments, outside the class
+    // template's own code, where it names no class (lookupWritten): `Traits::range`. In its code, and in a class derived
+    // from one of its instances, a class template's injected class name is the instance.
+    bool classTemplate = q.decl && q.decl->kind == NodeKind::ClassDecl && !(q.decl->flags & DF_Specialization) && !(q.foundIn && q.foundIn->owner == q.decl) &&
+                         !q.injectedOf && !Impl::inCodeOf(scope, q.scope);
+    bool aliasTemplate = q.decl && q.decl->kind == NodeKind::UsingAliasDecl;
+    if (q.found != Found::No && (classTemplate || aliasTemplate) && !q.ambiguousWith && !q.decl->templateParams.empty() &&
+        !name.parts[name.parts.size() - 2].hasTemplateArgs)
+    {
+      if (replayingRequirements)
+        return; // (`requires { Traits::range; }` is a requirement not met)
+      std::string spelled(symbols.name(name.parts[name.parts.size() - 2].symbol));
+      std::string message = spelled + (classTemplate ? " is a class template" : " is an alias template") + ": its member is named through an instance, " +
+                            spelled + "<...>::" + std::string(symbols.name(name.parts[name.parts.size() - 1].symbol)) +
+                            (classTemplate ? " (its name alone is the class only in its own code)" : "");
+      if (activeSubst)
+        reportInInstance(token, message);
+      else
+        impl.reportCheckerError(file, token, message);
+      return;
+    }
     if (q.found == Found::No && !name.global && !(inGenericTemplate() && !activeSubst))
     {
       // (A template's own walk leaves it to its instances: an enum's generated checkValid names std::toString, which a
@@ -3154,6 +3180,11 @@ auto GlobalScope::Impl::Walker::runFunctionInstance(Impl::InstanceRecord* inst, 
 
 auto GlobalScope::Impl::Walker::reportAmbiguity(const Lookup& l, const QualifiedName& name, uint32_t token) -> void
 {
+  if (l.injectedAlso && !name.empty() && !name.last().hasTemplateArgs)
+  {
+    reportInjectedAmbiguity(l, name.last().symbol, token); // (`Box copy;`, `Box{}`)
+    return;
+  }
   if (l.ambiguousIn && !name.empty())
   {
     reportBaseAmbiguity(l, name.last().symbol, token);
@@ -3181,6 +3212,21 @@ auto GlobalScope::Impl::Walker::reportAmbiguity(const Lookup& l, const Qualified
                                            impl.locationOf(l.ambiguousWith->file, l.ambiguousWith->token) +
                                            (name.parts.size() == 1 ? " (a using-directive puts both at one level)"
                                                                    : " (the namespace's using-directives reach both)"));
+}
+
+// A class template's name alone in a class with two bases of that template's classes, one a specialization (`struct Two :
+// Box<f32>, Box<i16*>`): each base's injected class name is its own class, so the name is ambiguous ([temp.local] 4).
+auto GlobalScope::Impl::Walker::reportInjectedAmbiguity(const Lookup& l, uint32_t symbol, uint32_t token) -> void
+{
+  if (!l.injectedAlso || !file || probing || inGenericTemplate() || replayingRequirements)
+    return;
+  std::string spelled(impl.symbols.name(symbol));
+  std::string message = spelled + " is ambiguous: two bases are classes of the template " + spelled + ", each one named " + spelled +
+                        " in the class (write the arguments, " + spelled + "<...>)";
+  if (activeSubst)
+    reportInInstance(token, message);
+  else
+    impl.reportCheckerError(file, token, message);
 }
 
 auto GlobalScope::Impl::Walker::reportBaseAmbiguity(const Lookup& l, uint32_t symbol, uint32_t token) -> void

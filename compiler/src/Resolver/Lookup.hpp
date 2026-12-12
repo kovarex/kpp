@@ -459,4 +459,6 @@
 
   Lookup lookupWritten(const QualifiedName& name, Scope* context, const LocalStack* locals, int depth, const Subst* subst = nullptr,
                        const std::vector<Decl*>* elementPacks = nullptr, uint32_t elementIndex = 0);
+  // Whether context is the code of the class whose scope cls is: its members', its nested classes', their lambdas'.
+  static bool inCodeOf(Scope* context, const Scope* cls);
 

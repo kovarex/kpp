@@ -594,16 +594,19 @@ auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, in
         return true;
       }
     // A specialization's own name, before any base's ([temp.local] 1): the template it specializes, as found where the
-    // specialization is declared (with arguments, that template's instance; bare, in its own code, the specialization,
-    // which typeOfTypeDecl gives). Until 2026-12-02 its scope had no name of its own, and a base's of the same name was
+    // specialization is declared (with arguments, that template's instance; bare, the specialization, which injectedOf
+    // tells typeOfTypeDecl and lookupWritten: in its own code, and in a class derived from it, where the lookup comes here
+    // through the class's bases). Until 2026-12-02 its scope had no name of its own, and a base's of the same name was
     // found first: `Box<i8>::id()` in `template<> struct Box<i32> : A::Box<i32>` called A::Box<i8>'s, silently, and
     // Unreal's `TVector<FRealSingle, 3>` in Chaos's `template<> class TVector<FRealSingle, 3> : public
-    // UE::Math::TVector<FRealSingle>` was UE::Math::TVector's ("takes 1 template argument, 2 given").
-    if (s->owner && s->owner->kind == NodeKind::ClassDecl && (s->owner->flags & DF_Specialization) && !s->baseTypes.empty())
+    // UE::Math::TVector<FRealSingle>` was UE::Math::TVector's ("takes 1 template argument, 2 given"). Until 2026-12-12 a
+    // specialization without bases had none either, and in a class derived from it `Traits::range` was the primary's.
+    if (s->owner && s->owner->kind == NodeKind::ClassDecl && (s->owner->flags & DF_Specialization))
       if (const QualifiedName& cn = static_cast<ClassDecl*>(s->owner)->name; !cn.empty() && cn.last().symbol == symbol)
         if (Lookup home; lookupAt(lexicalScopeOf(s->owner), symbol, home, depth + 1, false) && home.decl && home.decl->kind == NodeKind::ClassDecl)
         {
           out = home;
+          out.injectedOf = s;
           return true;
         }
     if (!s->usingEnums.empty())
@@ -646,6 +649,16 @@ auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, in
         // written, which hides the bases' ([class.copy.assign] 1): never ambiguous)
         if (out.ambiguousWith || r.found == Found::Dependent || out.found == Found::Dependent || symbol == opSymbols[size_t(P::Assign)])
           continue;
+        // (the injected class names of two classes of one template, a specialization's among them: the template, written
+        // with arguments; bare, two classes, which lookupWritten and the type's walk report)
+        if (r.decl == out.decl && r.decl && r.decl->kind == NodeKind::ClassDecl && r.injectedOf != out.injectedOf)
+        {
+          if (!out.injectedAlso)
+            out.injectedAlso = r.injectedOf ? r.injectedOf : r.foundIn;
+          continue;
+        }
+        if (r.injectedAlso && !out.injectedAlso)
+          out.injectedAlso = r.injectedAlso;
         if (r.foundIn == out.foundIn && r.decl == out.decl && !isInstanceMember(r.decl))
           continue;
         out.ambiguousWith = r.decl;
@@ -2424,6 +2437,16 @@ auto GlobalScope::Impl::reportSpecializationsOfNothing() -> void
     }
 }
 
+auto GlobalScope::Impl::inCodeOf(Scope* context, const Scope* cls) -> bool
+{
+  if (!cls)
+    return false;
+  for (Scope* s = context; s; s = s->parent)
+    if (s == cls)
+      return true;
+  return false;
+}
+
 auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context, const LocalStack* locals, int depth, const Subst* subst,
                                       const std::vector<Decl*>* elementPacks, uint32_t elementIndex) -> Lookup
 {
@@ -2570,6 +2593,32 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
           step.foundIn = s;
           break;
         }
+    // A specialization's injected class name, bare, found through a class derived from it (`Traits::range` in `struct D :
+    // Traits<f32>`, or Traits<i16*> of a partial specialization Traits<T*>): that specialization, as in its own code. Two
+    // bases' of one template: two classes, nothing found (Walker::reportUndeclared says so).
+    if (!part.hasTemplateArgs && step.injectedAlso)
+      return {};
+    if (!part.hasTemplateArgs && step.injectedOf && step.decl && step.decl->kind == NodeKind::ClassDecl && step.injectedOf->owner &&
+        step.injectedOf->owner->ownScope)
+    {
+      step.decl = step.injectedOf->owner;
+      step.scope = step.injectedOf->owner->ownScope;
+      step.overloads = nullptr;
+      step.found = Found::Member;
+      step.foundIn = step.injectedOf;
+    }
+    // A class template's or an alias template's name without its arguments, outside the class template's own code: no
+    // class, so nothing past it is found ([temp.names] 1; Walker::reportUndeclared says so). The class template's injected
+    // class name, found in its class or in a class derived from one of its instances, is the instance there, as `This` is;
+    // in its own code the name written with its namespace is too (`::Wrapper::Variant::First`, which the converter writes
+    // for a std::visit's alternatives, where C++ wants the arguments). Until 2026-12-12 the rest was looked up in the
+    // primary's scope: `Traits::range` was the primary's member where a specialization's was meant, silently (Blender's
+    // conversion wrote one for a template parameter of the name), and so in a class derived from a specialization.
+    if (!part.hasTemplateArgs && step.decl && !step.decl->templateParams.empty() &&
+        ((step.decl->kind == NodeKind::ClassDecl && !(step.decl->flags & DF_Specialization) &&
+          !(step.foundIn && step.foundIn->owner == step.decl) && !inCodeOf(context, step.scope)) ||
+         step.decl->kind == NodeKind::UsingAliasDecl))
+      return {};
     const Ty* stepTy = nullptr; // the class step names, when its arguments are known
     const Ty* memberAliasTy = nullptr; // the type a member alias of currentTy stands for, under currentTy's arguments
     if (part.hasTemplateArgs && step.decl && step.decl->kind == NodeKind::ClassDecl)
