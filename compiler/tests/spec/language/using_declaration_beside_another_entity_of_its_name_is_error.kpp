@@ -1,0 +1,44 @@
+// spec: a top-level using-declaration gives its scope the name of what it names, which reaches the whole program as a top-level declaration does: beside a class, an alias or a variable of that name that is another entity it is an error ("top-level names are global, rename one of them"), as in C++ in one translation unit; until 2026-12-12 none was, and a class of the name silently stood for the using-declaration's type in every file (a variable of the name for the using-declaration's variable, or the other way round). A using-declaration and an alias or another using-declaration of one type are one name, a using-declaration of functions and functions of the name one overload set, and a using-declaration of a member of its own namespace (gflags' DEFINE_string: `namespace fLS { extern clstring& FLAGS_x; using fLS::FLAGS_x; clstring& FLAGS_x = ...; }`) that member declared again
+// found converting Blender: GPU_shader_shared_utils.hh's `using blender::float4;` and intern/sky's sky_math.h `struct float4`, headers no C++ file includes together, so that the overlay's ThemeColors members were sky's float4 and `return this->theme.colors.wire;` of a `const float4 &` function a reference to a temporary blender::float4
+// error: using_declaration_beside_another_entity_of_its_name_is_error.kpp:19: error: 'float4' is declared here and at
+// error: using_declaration_beside_another_entity_of_its_name_is_error.kpp:25: error: 'LIMIT' is declared here and at
+namespace Gpu
+{
+  struct Vec4
+  {
+    f32 x = 0;
+    f32 y = 0;
+    f32 z = 0;
+    f32 w = 0;
+  };
+  using float4 = Vec4;
+  i32 count(i32 a) { return a; }
+  const i32 LIMIT = 4;
+}
+using Gpu::float4;
+struct float4
+{
+  f32 x = 1;
+  f32 y = 2;
+};
+using Gpu::LIMIT;
+const i32 LIMIT = 8;
+using Gpu::Vec4;
+using Vec4 = Gpu::Vec4;
+using Gpu::count;
+i32 count(f64 a) { return i32(a) * 2; }
+namespace Flags
+{
+  extern i32 verbose;
+  using Flags::verbose;
+  i32 verbose = 3;
+}
+using Flags::verbose;
+
+i32 main()
+{
+  float4 f;
+  Vec4 v;
+  std::println(sizeof(f), " ", LIMIT, " ", count(1), " ", count(2.0), " ", v.x, " ", verbose);
+  return 0;
+}

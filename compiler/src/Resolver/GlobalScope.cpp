@@ -1331,6 +1331,14 @@ namespace
       // (an unscoped enum's enumerator is a name of the scope around its enum, `COPY` beside a
       // constant COPY: two entities)
       case NodeKind::FunctionDecl: case NodeKind::VariableDecl: case NodeKind::UsingAliasDecl: case NodeKind::EnumeratorDecl: return true;
+      // A using-declaration (`using blender::float4;`) gives the scope the name of what it names (design.md, the standard
+      // library in std: it reaches the whole program, and a clash is the usual error), not `using enum`, a pack's or an
+      // operator's.
+      case NodeKind::UsingNameDecl:
+      {
+        auto* u = static_cast<const UsingNameDecl*>(d);
+        return !u->isEnum && !u->isPack && !u->name.empty() && u->name.last().special == 0;
+      }
       default: return false;
     }
   }
@@ -1448,9 +1456,15 @@ std::vector<std::string> GlobalScope::topLevelClashes()
   };
   // Two declarations of one name that are one entity, or one overload set: functions, two names of
   // one type, or one constant written alike in two files (`const auto M_1_2_PI = 0.159154943091895335769;`
-  // from a macro of the game's and one of Lua's; in C++ each file had its own, of the same value).
-  auto together = [&](const Decl* a, const Decl* b)
+  // from a macro of the game's and one of Lua's; in C++ each file had its own, of the same value). A
+  // using-declaration is what it names: `using Gpu::Vec4;` beside `using Vec4 = Gpu::Vec4;` is one name, and
+  // `using Gpu::count;` beside a function count one overload set; one that names nothing is an error of its own.
+  auto together = [&](const Decl* a0, const Decl* b0)
   {
+    const Decl* a = impl->throughUsing(const_cast<Decl*>(a0), 0);
+    const Decl* b = impl->throughUsing(const_cast<Decl*>(b0), 0);
+    if (a == b || a->kind == NodeKind::UsingNameDecl || b->kind == NodeKind::UsingNameDecl)
+      return true;
     if (a->kind == NodeKind::FunctionDecl && b->kind == NodeKind::FunctionDecl)
       return true;
     if (const Ty* ta = typeNamed(a); ta && ta == typeNamed(b))
@@ -1522,10 +1536,20 @@ std::vector<std::string> GlobalScope::topLevelClashes()
         for (const Entry& e : entries)
           if (!library && e.decl->file && e.decl->file->isLibrary && claimsTopLevelName(e.decl))
             library = e.decl;
+        // A using-declaration of a declaration of the name in this same scope declares it again, no other entity
+        // (gflags' DEFINE_string: `namespace fLS { extern clstring& FLAGS_x; using fLS::FLAGS_x; clstring& FLAGS_x =
+        // ...; }`; a converted `using FILE;` of C's FILE), and one that names nothing is an error of its own.
+        auto again = [&](const Decl* d)
+        {
+          if (d->kind != NodeKind::UsingNameDecl)
+            return false;
+          const Decl* target = impl->throughUsing(const_cast<Decl*>(d), 0);
+          return target == d || std::any_of(entries.begin(), entries.end(), [&](const Entry& o) { return o.decl == target; });
+        };
         // The program's own declarations of the name, in source order (the order of indexing varies).
         std::vector<const Decl*> program;
         for (const Entry& e : entries)
-          if (e.decl->file && !e.decl->file->isLibrary && !e.decl->file->isImported && claimsTopLevelName(e.decl))
+          if (e.decl->file && !e.decl->file->isLibrary && !e.decl->file->isImported && claimsTopLevelName(e.decl) && !again(e.decl))
             program.push_back(e.decl);
         // (an unscoped library's first: the program's is the one in the error, design.md 16)
         std::sort(program.begin(), program.end(), [](const Decl* a, const Decl* b)
