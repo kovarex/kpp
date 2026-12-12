@@ -2195,6 +2195,15 @@ auto codegen::Emitter::msvcBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Va
     fn += "  fence syncscope(\"singlethread\") seq_cst\n";
     return Value{"", types.voidType(), false};
   }
+  if (name == "__faststorefence")
+  {
+    // x64's full fence (MSVC's winnt.h: `#define MemoryBarrier __faststorefence`, and FastFence of it, as MinGW-w64's
+    // winnt.h has): no load or store crosses it, in this thread or as other threads see them, as clang gives it.
+    if (!c->args.empty())
+      unsupported(c, name + " with " + std::to_string(c->args.size()) + " arguments");
+    fn += "  fence seq_cst\n";
+    return Value{"", types.voidType(), false};
+  }
   if (name == "__debugbreak")
   {
     // A breakpoint where the call is (int3 on x86-64, brk on arm64), as MSVC and clang-cl emit it: llvm.debugtrap.

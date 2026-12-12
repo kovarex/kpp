@@ -788,13 +788,28 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
     if (d && d->kind == NodeKind::VariableDecl)
     {
       Decl* target = d; // (through the macros of macros it names, as `#define setjmp _setjmp` with `#define _setjmp ...`)
+      NameExpr* named = nullptr; // (target as the last constant names it)
       for (int depth = 0; depth < 8 && target && target->kind == NodeKind::VariableDecl; ++depth)
       {
         auto* v = static_cast<VariableDecl*>(target);
-        target = v->file && v->file->isImported && v->init && v->init->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(v->init)->resolved : nullptr;
+        named = v->file && v->file->isImported && v->init && v->init->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(v->init) : nullptr;
+        target = named ? named->resolved : nullptr;
       }
       if (target && target->kind == NodeKind::FunctionDecl && cReturnsTwice(static_cast<FunctionDecl*>(target)))
         d = target;
+      // A header's macro of an intrinsic (winnt.h's `#define MemoryBarrier _mm_mfence`, MSVC's of __faststorefence,
+      // `#define YieldProcessor _mm_pause`): the intrinsic's own IR, as C's preprocessor makes the call one of the
+      // intrinsic, which is no function a library defines. Through the constant's pointer the program needed one of its
+      // name: OpenSSL's Windows link failed on _mm_mfence (threads_win.c's CRYPTO_THREAD_run_once).
+      else if (target && target->kind == NodeKind::FunctionDecl && target->file && target->file->isImported)
+      {
+        if (std::optional<Value> v = sseBuiltin(named, c))
+          return *v;
+        if (std::optional<Value> v = msvcBuiltin(named, c))
+          return *v;
+        if (std::optional<Value> v = gccBuiltin(named, c))
+          return *v;
+      }
     }
     if (d && d->kind == NodeKind::FunctionDecl)
       if (int which = global.intrinsicOf(static_cast<FunctionDecl*>(d)))

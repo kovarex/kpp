@@ -1,0 +1,22 @@
+// spec: a C header's macro of an intrinsic is a call of the intrinsic, as C's preprocessor makes it, not of a function of the intrinsic's name, which no library defines: winnt.h's fences and spin-loop hint on x64, which the import makes constants of the intrinsics (`const auto MemoryBarrier = _mm_mfence;`): MemoryBarrier (MSVC's of __faststorefence, MinGW-w64's of _mm_mfence), FastFence, LoadFence, MemoryFence, StoreFence and YieldProcessor (__faststorefence, _mm_lfence, _mm_mfence, _mm_sfence and _mm_pause in both), each its instruction, and ReadMxCsr and WriteMxCsr (_mm_getcsr and _mm_setcsr) (`2 true`). Until 2026-12-12 such a call went through the constant's pointer to the intrinsic, and the link failed on its name
+// factorio: none; OpenSSL's Windows build (threads_win.c's CRYPTO_THREAD_run_once and thread_win.c's ossl_crypto_mem_barrier call MemoryBarrier: "undefined symbol: _mm_mfence")
+// target: windows (winnt.h's macros for x64)
+extern "C" import "windows.h";
+
+volatile i32 shared = 0;
+
+i32 main()
+{
+  shared = 1;
+  MemoryBarrier();
+  shared = shared + 1;
+  FastFence();
+  LoadFence();
+  MemoryFence();
+  StoreFence();
+  YieldProcessor();
+  u32 csr = ReadMxCsr();
+  WriteMxCsr(csr);
+  std::println(shared, " ", ReadMxCsr() == csr);
+  return 0;
+}

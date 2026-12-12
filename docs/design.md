@@ -406,18 +406,21 @@ re2, a vendor's SDK) gets a thin C interface or a port.
 - **MSVC's intrinsics that are instructions.** `_BitScanForward/Reverse(64)`, `__cpuid(ex)`, `_byteswap_*`, the
   rotations (`_rotl` ... `_rotr64`, `_rotl8/16`), `__popcnt(16/64)`, the 128-bit products (`_umul128`, `_mul128`,
   `__umulh`, `__mulh`), x86's segment reads (`__readgsbyte` ... `__readgsqword`, `__readfs*`: winnt.h's NtCurrentTeb),
-  the interlocked operations with `_InterlockedCompareExchange128`, `__rdtsc`, `_xgetbv` and the SSE operations are
-  emitted as their instructions, never as CRT calls; clang's implicit ones (`__popcnt`, `_rotl8`, `__rdtsc`) are
-  declared by the import of intrin.h, and so are those MinGW-w64's headers lack or make macros
-  (`_InterlockedCompareExchange128`, `_xgetbv`). An operation whose instruction is in an extension beyond the target's
-  baseline (x86-64's SSE2): SSSE3's `_mm_shuffle_epi8`, SSE4.1's rounding, `_mm_packus_epi32` and ptest
+  the interlocked operations with `_InterlockedCompareExchange128`, `__rdtsc`, `_xgetbv`, `__faststorefence` (a full
+  fence) and the SSE operations are emitted as their instructions, never as CRT calls; clang's implicit ones
+  (`__popcnt`, `_rotl8`, `__rdtsc`) are declared by the import of intrin.h, and so are those MinGW-w64's headers lack or
+  make macros (`_InterlockedCompareExchange128`, `_xgetbv`). An operation whose instruction is in an extension beyond
+  the target's baseline (x86-64's SSE2): SSSE3's `_mm_shuffle_epi8`, SSE4.1's rounding, `_mm_packus_epi32` and ptest
   (`_mm_testz_si128` and the macros clang writes with them), AES-NI's, SHA's, WAITPKG's `_tpause`, CMPXCHG16B's
   `_InterlockedCompareExchange128` and XSAVE's `_xgetbv`, compiles the function that uses it for that extension (its
   definition's target features), as MSVC compiles an intrinsic in any function and clang one under
   `__attribute__((target(...)))`; such a function is then not always inlined, since LLVM would inline it into a caller
   compiled for the baseline. Calling it on a processor without the extension is the program's to prevent, as in C++ (a
-  cpuid test). Operations LLVM writes with the baseline's instructions (SSE3's lane moves, SSE4.1's widening, blends
-  and inserts, SSSE3's abs) need none. The C++ back end writes the same features as a `target` attribute.
+  cpuid test). Operations LLVM writes with the baseline's instructions (SSE3's lane moves, SSE4.1's widening, blends and
+  inserts, SSSE3's abs) need none. The C++ back end writes the same features as a `target` attribute. A header's macro
+  of an intrinsic (winnt.h's `#define MemoryBarrier _mm_mfence`, MSVC's of `__faststorefence`, `#define YieldProcessor
+  _mm_pause`), the import's constant of it, is called as the intrinsic, its instruction, as C's preprocessor makes the
+  call one of the intrinsic: no library defines a function of the intrinsic's name for the constant to point to.
 
 ### 6. Language changes from the proposal
 
