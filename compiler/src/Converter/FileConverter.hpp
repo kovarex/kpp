@@ -732,6 +732,14 @@
       auto scopes = fileAliasScopes.find(name);
       if (scopes == fileAliasScopes.end() || !scopeNames)
         return false;
+      // (a function's own type or a template's type parameter; a local or a parameter too, but not before `::`, where only a
+      // namespace or a type is found ([basic.lookup.qual] 1): Blender's MOD_nodes.cc names its `namespace bake = bke::bake;`
+      // as `bake::SimulationNodeCache` beside a local `NodesModifierBake &bake`)
+      for (const auto* locals : {&localNames, &localTypeNames})
+        if (auto l = locals->find(name); l != locals->end() && (locals == &localTypeNames || !beforeColons))
+          for (auto [declared, end] : l->second)
+            if (declared <= offset && offset < end)
+              return true;
       const std::string own = name + "::";
       const ScopeRange* innermost = nullptr;
       for (const ScopeRange& r : scopeRanges)
@@ -755,8 +763,21 @@
       uint32_t body = 0;
       uint32_t nameOffset = UINT32_MAX;
     };
+    // A template's parameters, each from its own name to the template's end: names closer than a using-directive's
+    // and a file's renamed alias (paint_vertex.cc's `template<typename Color, typename Traits> Color vpaint_blend(...)`,
+    // whose Traits, its own name included, became the blender::color::Traits that the file's `using namespace
+    // blender::color;` finds). A type parameter is a type, a value parameter a variable (localNames).
+    void collectTemplateParams(Span<Decl*> decls)
+    {
+      for (Decl* d : decls)
+        if (!d->templateParams.empty() && d->endToken > 0 && d->endToken <= toks.size())
+          for (Decl* p : d->templateParams)
+            if (auto* tp = static_cast<TemplateParamDecl*>(p); tp->name != UINT32_MAX && p->token < toks.size())
+              (tp->isType ? localTypeNames : localNames)[std::string(symbols.name(tp->name))].push_back({toks[p->token].offset, endOffset(d->endToken - 1)});
+    }
     void collectLocals(Span<Decl*> decls, const std::string& prefix = "")
     {
+      collectTemplateParams(decls);
       for (Decl* d : decls)
         if (d->kind == NodeKind::NamespaceDecl)
         {

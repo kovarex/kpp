@@ -1,0 +1,49 @@
+// A template's parameter is closer than the names a using-directive finds: a source file's directive goes, and the
+// converter writes those names qualified, but `Traits` in a function template of parameter Traits is the parameter, its
+// own name included. It was written lib::color::Traits, the class template the directive finds (Blender's
+// paint_vertex.cc: `template<typename Color, typename Traits> Color vpaint_blend(...)` beside `using namespace
+// blender::color;`). A file's alias renamed for its file is hidden by such a parameter too, and by a function's
+// parameter (both were renamed with the alias, consistently).
+namespace lib {
+namespace color {
+template<typename T> struct Traits {
+  static constexpr i32 range = 255;
+  using ValueType = u8;
+};
+}  // namespace color
+}  // namespace lib
+
+namespace lib {
+namespace paint {
+using ScaleOftemplate_parameter_hides_a_removed_using_directives_name = i32;
+
+struct FloatTraits {
+  static constexpr i32 range = 1;
+  using ValueType = f32;
+};
+
+template<typename Color, typename Traits>
+Color blend(const Color color, const Traits::ValueType alpha)
+{
+  using Value = Traits::ValueType;
+  const Value value = alpha;
+  return color + i32(value) + Traits::range;
+}
+
+template<typename Scale> i32 scaled(Scale scale) { return i32(scale * 2); }
+
+i32 counted(i32 Scale)
+{
+  const i32 Traits = Scale - 2;
+  return Traits;
+}
+
+i32 run()
+{
+  const ScaleOftemplate_parameter_hides_a_removed_using_directives_name base = 1;
+  return blend<i32, FloatTraits>(base, 2.0f) + scaled<f32>(1.5f) + counted(2);
+}
+}  // namespace paint
+}  // namespace lib
+
+i32 main() { return lib::paint::run() == 7 ? 0 : 1; }
