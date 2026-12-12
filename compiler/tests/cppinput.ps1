@@ -33,20 +33,23 @@
 # file (a part of an error message; `#` starts a comment line). A case's NAME.cinclude names directories below its own
 # files (one to a line) that the run's C imports search (--cinclude), as the game's build.kpp gives cInclude: a C
 # library's interface headers (c-headers.txt), kept as C, which its converted files import.
-# run_tests.cmd runs it.
-param([string]$KppExe = "$PSScriptRoot\..\build\kpp.exe")
+# run_tests.cmd runs it. -Jobs: how many cases at once.
+param([string]$KppExe = "$PSScriptRoot\..\build\kpp.exe", [int]$Jobs = 8)
 $ErrorActionPreference = 'Stop'
 $work = Join-Path $PSScriptRoot '..\build\tests\cppinput'
 if (Test-Path $work) { cmd /c rd /s /q "$work" }
 New-Item -ItemType Directory -Force $work | Out-Null
 $work = (Resolve-Path $work).Path
 $KppExe = (Resolve-Path $KppExe).Path
-$failed = @()
 $cases = @(Get-ChildItem "$PSScriptRoot\cppinput" | Where-Object {
     ($_.PSIsContainer -and $_.Name -notmatch '\.(expected|overrides|uses|files|roots)$') -or (-not $_.PSIsContainer -and ($_.Extension -eq '.cpp' -or $_.Extension -eq '.c')) } |
   Sort-Object Name)
-foreach ($case in $cases)
+# One case: its failure's text, nothing when it passed. The cases run side by side, -Jobs at once, each in a runspace
+# and directories of its own, and their failures are reported in the cases' order.
+$runCase =
 {
+  param($case, $root, $work, $KppExe)
+  $ErrorActionPreference = 'Stop'
   $library = $case.PSIsContainer
   $name = if ($library) { $case.Name } else { $case.BaseName }
   # (a directory with a .cpp file is C++, one without one C)
@@ -57,17 +60,17 @@ foreach ($case in $cases)
   if ($library) { Copy-Item "$($case.FullName)\*" $in -Recurse }
   else { Copy-Item $case.FullName $in }
   $out = Join-Path $work "$name\out"
-  $others = Join-Path $PSScriptRoot "cppinput\$name.files"
+  $others = Join-Path $root "cppinput\$name.files"
   $extensions = '.cpp'
   if (Test-Path $others) { Copy-Item -Recurse "$others\*" $in; $extensions = '.cpp,.h' }
   $options = @()
-  $optionsFile = Join-Path $PSScriptRoot "cppinput\$name.options"
+  $optionsFile = Join-Path $root "cppinput\$name.options"
   if (Test-Path $optionsFile) { $options = @((Get-Content -Raw $optionsFile).Trim() -split '\s+') }
   $options = @($options | ForEach-Object {
-    $file = Join-Path "$PSScriptRoot\cppinput" $_
+    $file = Join-Path "$root\cppinput" $_
     if ($_ -notmatch '^-' -and (Test-Path -LiteralPath $file)) { $file } else { $_ }
   })
-  $errors = Join-Path $PSScriptRoot "cppinput\$name.errors"
+  $errors = Join-Path $root "cppinput\$name.errors"
   if (Test-Path $errors)
   {
     # (through cmd: PowerShell's own redirection of a native command's stderr wraps long lines; an option's backslashes at its
@@ -80,17 +83,17 @@ foreach ($case in $cases)
     $ErrorActionPreference = 'Stop'
     $lines = @([IO.File]::ReadAllText("$work\$name\log.txt") -split "`r?`n")
     $missing = @(Get-Content $errors | Where-Object { $_ -ne '' } | Where-Object { $want = $_; -not @($lines | Where-Object { $_.EndsWith($want, [StringComparison]::Ordinal) }).Count })
-    if ($code -ne 1 -or $missing.Count) { $failed += "${name}: the conversion returned $code (1 expected), no line it wrote ends with: $($missing -join ' | ') (it wrote: $($lines -join ' | '))" }
-    continue
+    if ($code -ne 1 -or $missing.Count) { return "${name}: the conversion returned $code (1 expected), no line it wrote ends with: $($missing -join ' | ') (it wrote: $($lines -join ' | '))" }
+    return
   }
   if ($cxxLibrary) { $extensions = '.cpp,.hpp,.h' }
-  $overrides = Join-Path $PSScriptRoot "cppinput\$name.overrides"
+  $overrides = Join-Path $root "cppinput\$name.overrides"
   $overridesOption = @()
   if (Test-Path $overrides) { $overridesOption = @('--overrides', $overrides) }
   # (the scoped libraries it uses: converted with each one's names, built with each one's files)
   $usesOption = @()
   $rootsOption = @()
-  $uses = Join-Path $PSScriptRoot "cppinput\$name.uses"
+  $uses = Join-Path $root "cppinput\$name.uses"
   if (Test-Path $uses)
   {
     foreach ($used in @(Get-ChildItem $uses -Directory | Sort-Object Name))
@@ -102,7 +105,7 @@ foreach ($case in $cases)
   # (the files given after the directory, NAME.sources, written at their paths below the directory's parent)
   $baseOption = @()
   $sourceFiles = @()
-  $sources = Join-Path $PSScriptRoot "cppinput\$name.sources"
+  $sources = Join-Path $root "cppinput\$name.sources"
   if (Test-Path $sources)
   {
     $baseOption = @('--convert-base', (Join-Path $work $name))
@@ -112,26 +115,26 @@ foreach ($case in $cases)
   # stderr line an error record, which Out-String writes with the command's place and wrapped at the console's width,
   # so NAME.expected-errors.txt's lines were not found in it)
   $ErrorActionPreference = 'Continue'
-  if ($c -and (Test-Path (Join-Path $PSScriptRoot "cppinput\$name.platforms")))
+  if ($c -and (Test-Path (Join-Path $root "cppinput\$name.platforms")))
   {
     # (each platform's conversion, then the merges, each step only after the one before it succeeded)
-    $linux = @('--convert-platform', 'linux', '--convert-predefines', (Join-Path $PSScriptRoot '..\..\tools\ports\linux-predefines.txt'), '--convert-game-defines')
+    $linux = @('--convert-platform', 'linux', '--convert-predefines', (Join-Path $root '..\..\tools\ports\linux-predefines.txt'), '--convert-game-defines')
     $log = & $KppExe --no-std --quiet --c-sources --convert-marks @overridesOption @usesOption --convert "$out-windows" --ext .c,.h @options $in 2>&1 | ForEach-Object { "$_" } | Out-String
     if ($LASTEXITCODE -eq 0) { $log += & $KppExe --no-std --quiet --c-sources --convert-marks @linux @overridesOption @usesOption --convert "$out-linux" --ext .c,.h @options $in 2>&1 | ForEach-Object { "$_" } | Out-String }
     # (Linux arm64's too, made one with Linux x86-64's by config::arch: the Linux side of the platforms' merge)
     $linuxOut = "$out-linux"
-    if ($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $PSScriptRoot "cppinput\$name.arm64")))
+    if ($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $root "cppinput\$name.arm64")))
     {
-      $arm64 = @('--convert-platform', 'linux', '--convert-predefines', (Join-Path $PSScriptRoot '..\..\tools\ports\linux-arm64-predefines.txt'), '--convert-game-defines')
+      $arm64 = @('--convert-platform', 'linux', '--convert-predefines', (Join-Path $root '..\..\tools\ports\linux-arm64-predefines.txt'), '--convert-game-defines')
       $log += & $KppExe --no-std --quiet --c-sources --convert-marks @arm64 @overridesOption @usesOption --convert "$out-linux-arm64" --ext .c,.h @options $in 2>&1 | ForEach-Object { "$_" } | Out-String
       if ($LASTEXITCODE -eq 0) { $log += & $KppExe --convert-merge-platform "$out-linux" "$out-linux-arm64" "$out-linux-both" 'config::arch == Arch::X86_64' 'config::arch == Arch::Arm64' 2>&1 | ForEach-Object { "$_" } | Out-String }
       $linuxOut = "$out-linux-both"
     }
     # (FreeBSD's too, made one with Linux's by config::platform: the second side of Windows' merge, Linux,FreeBSD)
     $posixNames = 'Linux'
-    if ($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $PSScriptRoot "cppinput\$name.freebsd")))
+    if ($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $root "cppinput\$name.freebsd")))
     {
-      $freebsd = @('--convert-platform', 'freebsd', '--convert-predefines', (Join-Path $PSScriptRoot '..\..\tools\ports\freebsd-predefines.txt'), '--convert-game-defines')
+      $freebsd = @('--convert-platform', 'freebsd', '--convert-predefines', (Join-Path $root '..\..\tools\ports\freebsd-predefines.txt'), '--convert-game-defines')
       $log += & $KppExe --no-std --quiet --c-sources --convert-marks @freebsd @overridesOption @usesOption --convert "$out-freebsd" --ext .c,.h @options $in 2>&1 | ForEach-Object { "$_" } | Out-String
       if ($LASTEXITCODE -eq 0) { $log += & $KppExe --convert-merge-platform $linuxOut "$out-freebsd" "$out-posix" Linux FreeBSD 2>&1 | ForEach-Object { "$_" } | Out-String }
       $linuxOut = "$out-posix"
@@ -144,39 +147,39 @@ foreach ($case in $cases)
   elseif ($c) { $log = & $KppExe --no-std --quiet --c-sources @overridesOption @usesOption --convert $out --ext .c,.h @options $in 2>&1 | ForEach-Object { "$_" } | Out-String }
   else { $log = & $KppExe --no-std --quiet @overridesOption @usesOption @baseOption --convert $out --ext $extensions @options $in @sourceFiles 2>&1 | ForEach-Object { "$_" } | Out-String }
   $ErrorActionPreference = 'Stop'
-  $expectedErrors = Join-Path $PSScriptRoot "cppinput\$name.expected-errors.txt"
+  $expectedErrors = Join-Path $root "cppinput\$name.expected-errors.txt"
   if (Test-Path $expectedErrors)
   {
-    if ($LASTEXITCODE -eq 0) { $failed += "${name}: the conversion succeeded, where $name.expected-errors.txt expects it to fail"; continue }
+    if ($LASTEXITCODE -eq 0) { return "${name}: the conversion succeeded, where $name.expected-errors.txt expects it to fail" }
     $missing = @(Get-Content $expectedErrors | Where-Object { $_ -and -not $_.StartsWith('#') -and -not $log.Contains($_) })
-    if ($missing.Count) { $failed += "${name}: the conversion's errors lack: $($missing -join ' | ') (it wrote: $($log.Trim()))" }
-    continue
+    if ($missing.Count) { return "${name}: the conversion's errors lack: $($missing -join ' | ') (it wrote: $($log.Trim()))" }
+    return
   }
-  if ($LASTEXITCODE -ne 0 -or $log -match 'error:') { $failed += "${name}: the conversion failed (exit $LASTEXITCODE): $($log.Trim())"; continue }
+  if ($LASTEXITCODE -ne 0 -or $log -match 'error:') { return "${name}: the conversion failed (exit $LASTEXITCODE): $($log.Trim())" }
   if ($library)
   {
     $converted = Join-Path $out 'in'
-    $expected = Join-Path $PSScriptRoot "cppinput\$name.expected"
-    if (-not (Test-Path $expected)) { $failed += "${name}: no cppinput\$name.expected\ (the conversion wrote $converted)"; continue }
+    $expected = Join-Path $root "cppinput\$name.expected"
+    if (-not (Test-Path $expected)) { return "${name}: no cppinput\$name.expected\ (the conversion wrote $converted)" }
     $wrote = @(Get-ChildItem $converted -Recurse -File -Filter *.kpp | ForEach-Object { $_.FullName.Substring($converted.Length + 1) } | Sort-Object)
     $want = @(Get-ChildItem $expected -Recurse -File | ForEach-Object { $_.FullName.Substring($expected.Length + 1) } | Sort-Object)
-    if (($wrote -join ', ') -ne ($want -join ', ')) { $failed += "${name}: the conversion wrote $($wrote -join ', '), where $name.expected\ has $($want -join ', ')"; continue }
+    if (($wrote -join ', ') -ne ($want -join ', ')) { return "${name}: the conversion wrote $($wrote -join ', '), where $name.expected\ has $($want -join ', ')" }
     $differs = @($want | Where-Object { ((Get-Content -Raw (Join-Path $converted $_)) -replace "`r`n", "`n") -ne ((Get-Content -Raw (Join-Path $expected $_)) -replace "`r`n", "`n") })
-    if ($differs.Count) { $failed += "${name}: the conversion differs from $name.expected\ in $($differs -join ', ') (written to $converted)"; continue }
+    if ($differs.Count) { return "${name}: the conversion differs from $name.expected\ in $($differs -join ', ') (written to $converted)" }
     $got = @($want | ForEach-Object { Get-Content -Raw (Join-Path $converted $_) }) -join "`n"
   }
   else
   {
     $converted = Join-Path $out "in\$name.kpp"
-    if (-not (Test-Path $converted)) { $failed += "${name}: no $name.kpp written"; continue }
-    $expected = Join-Path $PSScriptRoot "cppinput\$name.expected.kpp"
+    if (-not (Test-Path $converted)) { return "${name}: no $name.kpp written" }
+    $expected = Join-Path $root "cppinput\$name.expected.kpp"
     $got = (Get-Content -Raw $converted) -replace "`r`n", "`n"
-    if (-not (Test-Path $expected)) { $failed += "${name}: no cppinput\$name.expected.kpp (the conversion wrote $converted)"; continue }
-    if ($got -ne ((Get-Content -Raw $expected) -replace "`r`n", "`n")) { $failed += "${name}: the conversion differs from $name.expected.kpp (written to $converted)"; continue }
+    if (-not (Test-Path $expected)) { return "${name}: no cppinput\$name.expected.kpp (the conversion wrote $converted)" }
+    if ($got -ne ((Get-Content -Raw $expected) -replace "`r`n", "`n")) { return "${name}: the conversion differs from $name.expected.kpp (written to $converted)" }
   }
   # (the directories below the case's files that the program's C imports search, NAME.cinclude)
   $cincludeOption = @()
-  $cinclude = Join-Path $PSScriptRoot "cppinput\$name.cinclude"
+  $cinclude = Join-Path $root "cppinput\$name.cinclude"
   if (Test-Path $cinclude)
   {
     foreach ($directory in @(Get-Content $cinclude | Where-Object { $_ -and -not $_.StartsWith('#') }))
@@ -196,7 +199,24 @@ foreach ($case in $cases)
     $run = & $KppExe --this-pointer --quiet --no-server @rootsOption @cincludeOption $mode $program 2>&1 | Out-String
   }
   $ErrorActionPreference = 'Stop'
-  if ($LASTEXITCODE -ne 0) { $failed += "${name}: the converted program returned $LASTEXITCODE`: $($run.Trim())" }
+  if ($LASTEXITCODE -ne 0) { return "${name}: the converted program returned $LASTEXITCODE`: $($run.Trim())" }
 }
+$pool = [RunspaceFactory]::CreateRunspacePool(1, $Jobs)
+$pool.Open()
+$runs = @(foreach ($case in $cases)
+{
+  $shell = [PowerShell]::Create()
+  $shell.RunspacePool = $pool
+  [void]$shell.AddScript($runCase.ToString()).AddArgument($case).AddArgument($PSScriptRoot).AddArgument($work).AddArgument($KppExe)
+  [pscustomobject]@{ Name = $case.Name; Shell = $shell; Handle = $shell.BeginInvoke() }
+})
+$failed = @(foreach ($r in $runs)
+{
+  # (a case's output is only its failure; one that stopped on an error fails with that error)
+  try { @($r.Shell.EndInvoke($r.Handle)) | ForEach-Object { "$_" } }
+  catch { $e = $_.Exception; if ($e.InnerException) { $e = $e.InnerException }; "$($r.Name): $($e.Message)" }
+  $r.Shell.Dispose()
+})
+$pool.Close()
 if ($failed.Count) { $failed | ForEach-Object { "FAIL cppinput: $_" }; "cppinput: FAILED ($($failed.Count) of $($cases.Count))"; exit 1 }
 "cppinput: ALL PASSED ($($cases.Count) cases)"
