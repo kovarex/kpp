@@ -926,7 +926,9 @@ namespace codegen
   // The tail for a target: DWARF instead of CodeView off Windows. The producer (CodeView's S_COMPILE3,
   // DWARF's DW_AT_producer) is kpp with its release version, without the commit and "+dirty": the
   // objects of one version are the same (docs/build.md, "Versions"). An unoptimized build's has
-  // variables and types (Shared::fullDebugInfo): FullDebug.
+  // variables and types (Shared::fullDebugInfo): FullDebug. Line tables alone in DWARF name every function,
+  // as CodeView's do (debugInfoForProfiling: LLVM leaves out the entry of one that inlines nothing, which a
+  // debugger then names by its symbol, the kept instance's where its code is folded: design.md 37).
   inline std::string debugModuleTailFor(const Target& target, bool full, DebugLists lists = {})
   {
     std::string tail = debugModuleTail;
@@ -948,6 +950,9 @@ namespace codegen
     {
       const std::string codeView = "!3 = !{i32 2, !\"CodeView\", i32 1}";
       tail.replace(tail.find(codeView), codeView.size(), "!3 = !{i32 7, !\"Dwarf Version\", i32 5}");
+      const std::string lineTables = "emissionKind: LineTablesOnly";
+      if (size_t at = tail.find(lineTables); at != std::string::npos)
+        tail.insert(at + lineTables.size(), ", debugInfoForProfiling: true");
     }
     return tail;
   }

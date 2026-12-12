@@ -62,7 +62,9 @@ kpp --debug-info --exe out.exe program.kpp
 - Variables and types, in an unoptimized build ("Variables and types" below): every parameter and local, `this` too,
   by its kpp name and visible in its block, with its type; every class with its members, bases and vtable pointer as
   kpp lays it out, named as kpp's IR names it, in the debugger's spelling ("Names" below). An optimized build with
-  `--debug-info` (build.kpp's fastdebug) keeps the line tables alone (`emissionKind: LineTablesOnly`).
+  `--debug-info` (build.kpp's fastdebug) keeps the line tables alone (`emissionKind: LineTablesOnly`), with an entry
+  for every function, as a PDB has: DWARF's ask for it (`debugInfoForProfiling`), since LLVM otherwise leaves out a
+  function that inlines nothing, which a debugger then names by its symbol (folded code: the kept instance's).
 - Not covered: the startup functions of global initializers (no lines); a function's static locals (globals of the
   program, not described yet).
 
