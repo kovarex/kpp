@@ -1,0 +1,78 @@
+// spec: a compile server's build after an edit in a file keeps the references its `auto&&`, `auto&` and `const auto&` functions return, as a build from scratch deduces them: until 2026-12-12 its walk of the file again shaped each deduction by the signature the walk before had cached (`std::String&` for `auto&&`, no `auto` left in it) and decayed it, and the callers emitted again called the functions as ones returning a value, SILENT: `std::String c = u.member();` an empty String, `slots.at(1) = 5;` a write lost, `longer(x, y)` a copy that was not y
+// found by an edit fuzzer: spec snippets edited step by step through one compile server, each build checked by --verify-incremental (language/auto_forwarding_reference_value_categories: a literal edited in main)
+// steps: incremental
+//--- step: the program
+struct Unit
+{
+  std::String state = "patrolling";
+  auto&& member() { return this.state; }
+};
+struct Slots
+{
+  i32 values[3] = {1, 2, 3};
+  auto& at(i32 i) { return this.values[i]; }
+};
+const auto& longer(const std::String& a, const std::String& b) { return a.size() >= b.size() ? a : b; }
+int main()
+{
+  Unit u;
+  std::String c = u.member();
+  Slots slots;
+  slots.at(1) = 5;
+  std::String x = "short";
+  std::String y = "longest";
+  const std::String& l = longer(x, y);
+  std::println("[", c, "] ", slots.values[1], " ", l, " ", &l == &y, " ", 2);
+  return 0;
+}
+// expect: [patrolling] 5 longest true 2
+//--- step: a literal edited in main
+struct Unit
+{
+  std::String state = "patrolling";
+  auto&& member() { return this.state; }
+};
+struct Slots
+{
+  i32 values[3] = {1, 2, 3};
+  auto& at(i32 i) { return this.values[i]; }
+};
+const auto& longer(const std::String& a, const std::String& b) { return a.size() >= b.size() ? a : b; }
+int main()
+{
+  Unit u;
+  std::String c = u.member();
+  Slots slots;
+  slots.at(1) = 5;
+  std::String x = "short";
+  std::String y = "longest";
+  const std::String& l = longer(x, y);
+  std::println("[", c, "] ", slots.values[1], " ", l, " ", &l == &y, " ", 4);
+  return 0;
+}
+// expect: [patrolling] 5 longest true 4
+//--- step: and as it was
+struct Unit
+{
+  std::String state = "patrolling";
+  auto&& member() { return this.state; }
+};
+struct Slots
+{
+  i32 values[3] = {1, 2, 3};
+  auto& at(i32 i) { return this.values[i]; }
+};
+const auto& longer(const std::String& a, const std::String& b) { return a.size() >= b.size() ? a : b; }
+int main()
+{
+  Unit u;
+  std::String c = u.member();
+  Slots slots;
+  slots.at(1) = 5;
+  std::String x = "short";
+  std::String y = "longest";
+  const std::String& l = longer(x, y);
+  std::println("[", c, "] ", slots.values[1], " ", l, " ", &l == &y, " ", 2);
+  return 0;
+}
+// expect: [patrolling] 5 longest true 2

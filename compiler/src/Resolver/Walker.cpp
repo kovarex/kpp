@@ -15680,10 +15680,16 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
         // file was walked first.
         if (deduced && deduced->isKnown() && !types.isDependent(deduced) && !inGenericTemplate())
         {
-          // Cache the deduced signature for callers in other files.
+          // Cache the deduced signature for callers in other files, shaped as the result is written (`auto&&`, `const auto&`):
+          // the declared type as computed (the auto one), never declaredTypeOf's, which is the deduced one once a walk of the
+          // body cached it. Until 2026-12-12 a compile server's walk of a file again took `std::String&` for `auto&&` there, no
+          // `auto` in it, and decayed the deduction: the callers emitted again called the function as one returning a value,
+          // SILENT (a copy of what an `auto&&` member returned was an empty String, a write through an `auto&` result lost).
           const Ty* fnTy = impl.declaredTypeOf(f, nullptr, 0);
+          const Ty* written = impl.computeDeclaredType(f, nullptr, 0);
+          const Ty* pattern = written && written->kind == TyKind::Function ? written->inner : fnTy->inner;
           std::vector<const Ty*> params(fnTy->args.begin(), fnTy->args.end());
-          f->cachedType.store(types.functionLike(fnTy, impl.deducedShape(fnTy->inner, deduced), Span<const Ty*>{params.data(), uint32_t(params.size())}), std::memory_order_release);
+          f->cachedType.store(types.functionLike(fnTy, impl.deducedShape(pattern, deduced), Span<const Ty*>{params.data(), uint32_t(params.size())}), std::memory_order_release);
         }
       }
       scope = saved;
