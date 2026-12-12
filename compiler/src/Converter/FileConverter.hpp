@@ -315,6 +315,13 @@
         {
           auto* n = static_cast<NamespaceDecl*>(d);
           std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
+          // (`namespace blender::compositor {` is blender's block too, whose names its code sees: the outer ones first,
+          // with the same bounds. Until 2026-12-12 only the innermost: COM_result.hh's variant alternative `Object *`
+          // of blender::Object was written `::Object *`, and a name of blender that a removed using-directive's
+          // namespace declares in another file was written as that one's, without a word: declaredCloser.)
+          if (!n->nested.empty())
+            for (size_t colon = name.find("::"); colon != std::string::npos; colon = name.find("::", colon + 2))
+              scopeRanges.push_back({begin, end, prefix + name.substr(0, colon) + "::", false, true});
           scopeRanges.push_back({begin, end, prefix + name + "::", false, true});
           collectScopeRanges(n->decls, prefix + name + "::");
         }
@@ -700,14 +707,27 @@
     {
       return declaredCloser(name, offset) || (scopeNames && directiveFinding(name, offset));
     }
+    // Whether the program declares `name` as a namespace or a type in the scope of the ScopeNames key, as a name before
+    // `::` finds ([basic.lookup.qual] 1); true where that is not known.
+    bool typeNamedIn(const std::string& key, const std::string& name) const
+    {
+      if (!scopeTypeNames)
+        return true;
+      auto it = scopeTypeNames->find(key);
+      return it != scopeTypeNames->end() && it->second.count(name);
+    }
     // Whether an unqualified `name` of one of this file's renamed aliases (fileAliasRenames), written at offset, finds
     // another declaration first: the innermost class or namespace around it that declares the name is none that the
     // file declares the alias in (fileAliasScopes). There the name is that declaration's, and stays: Unreal's
     // PluginManager.cpp declares `using FDiscoveredPluginMap = TMap<...>;` in its namespace DiscoveredPluginMapUtils,
     // and its member functions of FPluginManager name FPluginManager's own FDiscoveredPluginMap. A class's own name in
     // it is not such a declaration: it is the class that the alias of its name names (lz4.h's `typedef struct
-    // LZ4_stream_t_internal LZ4_stream_t_internal;` before the struct's definition, which names itself in it).
-    bool fileAliasHiddenAt(const std::string& name, uint32_t offset) const
+    // LZ4_stream_t_internal LZ4_stream_t_internal;` before the struct's definition, which names itself in it). Nor is a
+    // namespace's declaration that this file's translation unit does not see (unitDeclares), nor, before `::`
+    // (beforeColons), one that is no namespace or type ([basic.lookup.qual] 1): Blender's object_bake_simulation.cc
+    // names its `namespace bake = bke::bake;` of namespace blender in `namespace ed::object::bake_simulation {`, a block
+    // of blender::ed::object too, where object_bake_api.cc declares a function bake.
+    bool fileAliasHiddenAt(const std::string& name, uint32_t offset, bool beforeColons = false) const
     {
       auto scopes = fileAliasScopes.find(name);
       if (scopes == fileAliasScopes.end() || !scopeNames)
@@ -721,7 +741,8 @@
                         (r.key.size() >= own.size() + 2 && r.key.compare(r.key.size() - own.size() - 2, 2, "::") == 0));
         if (!ownName && r.begin <= offset && offset < r.end && (!innermost || r.key.size() > innermost->key.size()))
           if (auto it = scopeNames->find(r.key); it != scopeNames->end() && it->second.count(name))
-            innermost = &r;
+            if (scopes->second.count(r.key) || (unitDeclares(r.key, name) && (!beforeColons || typeNamedIn(r.key, name))))
+              innermost = &r;
       }
       return innermost && !scopes->second.count(innermost->key);
     }
@@ -2608,6 +2629,7 @@
     const CarriedDefaults* carriedDefaults = nullptr;
     const CarriedTemplateDefaults* carriedTemplateDefaults = nullptr;
     const ScopeNames* scopeNames = nullptr;
+    const ScopeNames* scopeTypeNames = nullptr; // each scope's names of namespaces and types (collectScopeNames' types)
     // The files that declare each name of a namespace's scope, by the namespace's ScopeNames key and the name, the files
     // each file includes, and this file's index among them (convertToKpp): what its translation unit declares
     // (unitDeclares, which keeps the files it reaches in unitFiles once asked).

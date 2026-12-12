@@ -6,9 +6,29 @@
 // blender::bke::greasepencil;` finds bke's Layer (anim.h's lib::Layer here, and its lib::Track, a class kpp's program
 // took without a word). Such a name stays bare only where the file's translation unit declares it, the file and the
 // headers it includes: brush.h's lib::Brush, beside paint_brush.h's lib::paint::Brush. A function's own class of the
-// name is closer than either (processor.cc's local `struct Type`, beside metadata's Type).
+// name is closer than either (processor.cc's local `struct Type`, beside metadata's Type). A nested namespace
+// definition's block, `namespace lib::ui {`, is lib's too, as C++ has it: the converter took it for lib::ui's only, and
+// wrote the Brush there as the directive's, lib::paint::Brush, another file's (its program returned 1 without a word).
 #include "paint.h"
 #include "brush.h"
+
+namespace lib::ui {
+namespace pencil {
+using namespace lib::paint;
+
+int Strokes()
+{
+  Layer layer;
+  return layer.strokes;
+}
+
+int Size()
+{
+  Brush brush;
+  return brush.size;
+}
+}  // namespace pencil
+}  // namespace lib::ui
 
 namespace lib {
 namespace tools {
@@ -45,5 +65,8 @@ int Local()
 
 int main()
 {
-  return lib::tools::Strokes() == 3 && lib::tools::Frames() == 5 && lib::tools::Size() == 9 && lib::tools::Local() == 8 ? 0 : 1;
+  bool pencil = lib::ui::pencil::Strokes() == 3 && lib::ui::pencil::Size() == 9;
+  bool tools = lib::tools::Strokes() == 3 && lib::tools::Frames() == 5 && lib::tools::Size() == 9;
+  bool local = lib::tools::Local() == 8;
+  return pencil && tools && local ? 0 : 1;
 }
