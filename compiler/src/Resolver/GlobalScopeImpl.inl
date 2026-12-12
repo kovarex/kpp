@@ -275,12 +275,13 @@
     for (const auto& [f, units] : constRanPlain)
       if (!units.empty())
         count(f);
-    if (!constRanIn.empty())
-    {
-      counting.insert(counting.end(), emittedFunctions.begin(), emittedFunctions.end());
-      counting.insert(counting.end(), emittedLambdas.begin(), emittedLambdas.end());
-      counting.insert(counting.end(), usedDefaults.begin(), usedDefaults.end());
-    }
+    // Those of the walks whose code counts: an emitted function's, an emitted lambda's, a used default argument's (each
+    // looked up in its set by its address: a copy of the sets took 0.11 s of the game's debug build, on one thread at the end
+    // of code generation).
+    for (const auto& [in, ran] : constRanIn)
+      if (emittedFunctions.count(static_cast<const FunctionDecl*>(in)) || emittedLambdas.count(static_cast<const LambdaExpr*>(in)) ||
+          usedDefaults.count(static_cast<const ParamDecl*>(in)))
+        counting.push_back(in);
     while (!counting.empty())
     {
       const void* in = counting.back();
