@@ -549,7 +549,8 @@ values): "kpp has no macros". The C and C++ that a conversion or an import reads
      member, an array's element, a typed union's alternative, a structured binding), as are one branch of a `?:`, an
      assignment's result, a reference cast, the argument std::move, std::asConst, std::min, std::max, std::clamp or
      std::addressOf gives back, and a local reference bound to one. What another function called on one returns a
-     reference to (`make().first()`) is not judged.
+     reference to (`make().first()`) is not judged. The variable a block's `extern` declaration names is the
+     namespace's, no local.
    - **sizeof of a parameter declared as an array is an error** ("sizeof(values) is a pointer's size").
    - **An integer division or remainder by a constant 0, and a constant index outside a built-in array, are errors
      where they run:** "division by zero: the divisor of this integer `/` is the constant 0", "the constant index 3 is

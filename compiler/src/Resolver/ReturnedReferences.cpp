@@ -181,7 +181,8 @@ private:
   }
 
   // Whether d is an automatic variable or a parameter of the function or lambda whose body is walked: not of one around
-  // it, whose variable a lambda's body names through its capture.
+  // it, whose variable a lambda's body names through its capture, nor the namespace's variable a block's `extern`
+  // declaration names (an item of another's token: `extern RoadTypeInfo _roadtypes[ROADTYPE_END];`, which outlives the call).
   bool ownLocal(const Decl* d) const
   {
     const std::vector<LocalStack::Item>& items = this->w.locals.items;
@@ -190,7 +191,7 @@ private:
       first = std::max(first, this->w.locals.classFrames.back().floor);
     for (size_t i = items.size(); i-- > first;)
       if (items[i].decl == d)
-        return true;
+        return items[i].token == UINT32_MAX;
     return false;
   }
 

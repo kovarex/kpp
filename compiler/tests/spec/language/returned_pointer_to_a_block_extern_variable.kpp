@@ -1,0 +1,29 @@
+// spec: a block's `extern` declaration names the namespace's variable ([basic.link] 7), which outlives the call: a returned pointer or reference to it, or to a part of it, is no error, as one to a global named in the function is (language/returned_reference_to_what_outlives_the_call)
+// found checking OpenTTD's converted code with kpp of 2026-12-12: rail.h's GetRailTypeInfo and road.h's GetRoadTypeInfo, `extern RoadTypeInfo _roadtypes[ROADTYPE_END]; return &_roadtypes[roadtype];`, were "this returns a pointer to the local _roadtypes", the block's extern taken for a local of the function
+struct RoadTypeInfo
+{
+  i32 speed = 0;
+};
+
+RoadTypeInfo roadTypes[3];
+i32 count = 5;
+
+const RoadTypeInfo* roadTypeInfo(i32 type)
+{
+  extern RoadTypeInfo roadTypes[3];
+  return &roadTypes[type];
+}
+
+i32& counter()
+{
+  extern i32 count;
+  return count;
+}
+
+i32 main()
+{
+  roadTypes[1].speed = 20;
+  counter() += 2;
+  std::println(roadTypeInfo(1)->speed, " ", count);
+  return 0;
+}
