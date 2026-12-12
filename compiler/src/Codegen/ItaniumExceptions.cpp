@@ -1027,18 +1027,9 @@ auto codegen::Emitter::emitEntry(const std::string& mainName) -> bool
     body += text;
   else
   {
-    Shared::Definition definition = Shared::definitionOf(text);
+    // (a compile server's build that emits main again drops the old one first: rebuildModules)
     auto lock = sharedLock();
-    std::vector<Shared::Definition>& definitions = sh.definitions[definedIn[mainName]];
-    // (a compile server's build writes it again for main's new line: in the old one's place)
-    const std::string head = "define i32 @" + entry + "(";
-    for (Shared::Definition& old : definitions)
-      if (old.text.starts_with(head))
-      {
-        old = std::move(definition);
-        return true;
-      }
-    definitions.push_back(std::move(definition));
+    sh.definitions[definedIn[mainName]].push_back(Shared::definitionOf(text));
   }
   return true;
 }

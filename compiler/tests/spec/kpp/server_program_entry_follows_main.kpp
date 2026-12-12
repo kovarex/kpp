@@ -1,0 +1,47 @@
+// spec: a compile server's build writes the program's entry (the C `main` that calls kpp's) again whenever main is emitted again, as a build from scratch writes it: after main's parameters change it passes argc and argv as main takes them now, and after a build from scratch whose main had an error, the fix of main links an entry; until 2026-12-12 the server wrote it again only with --debug-info, so main edited to take `(int argc, char** argv)` kept an entry that calls `main()` (main read its arguments from whatever registers held them), and main's fix after that failed build linked none ("undefined symbol: main")
+// found by an edit fuzzer: spec snippets edited step by step through one compile server, each build checked by --verify-incremental (library/optional_converting_constructor: a type deleted, then a function, then both restored)
+//--- step: the program
+using Count = i32;
+Count helper() { return 1; }
+int main()
+{
+  std::println(helper(), " none");
+  return 0;
+}
+// expect: 1 none
+//--- step: main takes its arguments
+using Count = i32;
+Count helper() { return 1; }
+int main(int argc, char** argv)
+{
+  std::println(helper(), " ", argc, " ", argv[0] != nullptr);
+  return 0;
+}
+// expect: 1 1 true
+//--- step: and none again
+using Count = i32;
+Count helper() { return 1; }
+int main()
+{
+  std::println(helper(), " none");
+  return 0;
+}
+// expect: 1 none
+//--- step: an alias edited (a build from scratch) while main names a function declared nowhere
+using Count = i64;
+Count helper() { return 1; }
+int main()
+{
+  std::println(helper(), " ", missing());
+  return 0;
+}
+// error: 'missing' is not declared
+//--- step: main fixed
+using Count = i64;
+Count helper() { return 1; }
+int main()
+{
+  std::println(helper(), " none");
+  return 0;
+}
+// expect: 1 none

@@ -4033,11 +4033,63 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     collectNextLevel(emitters, level);
   }
   gatherProgramFunctions(sh, emitters);
-  // The program's entry names main's line in its debug information (emitEntry): written again with main.
-  if (sh.debugInfo)
-    for (const char* name : {"@kpp.main", "@kpp.wmain"})
-      if (owners.count(name))
-        e.emitEntry(name);
+  // The program's entry (emitEntry), written again with main: it calls main with argc and argv or without, as main takes them,
+  // and names main's line in its debug information; a session made by a build whose main failed has none. The one a full
+  // build writes: main's, or on Windows wmain's when the program has no main. The old one is a dropped text of its module, the
+  // new one a text emitted now, sorted in among the kept ones as from scratch, and its module assembled again when it changed.
+  // Until 2026-12-12 the new one took the old one's place, out of order when its name changed (Windows: main's parameters choose
+  // main or wmain), and --verify-incremental said "what it wrote differs".
+  if (owners.count("@kpp.main") || owners.count("@kpp.wmain"))
+  {
+    auto isEntry = [](const Shared::Definition& d)
+    { return d.owner.empty() && (d.text.starts_with("define i32 @main(") || d.text.starts_with("define i32 @wmain(")); };
+    auto literalsOf = [](const std::string& text, auto&& each)
+    {
+      irNamesIn(text, [&](size_t at, size_t length)
+      {
+        std::string_view name = std::string_view(text).substr(at, length);
+        if (name.starts_with("@.str.") || name.starts_with("@.wstr.") || name.starts_with("@.data."))
+          each(name);
+      });
+    };
+    NameKeySet entryLiterals; // (the old one's)
+    for (unsigned k = 0; k < sh.moduleCount; ++k)
+    {
+      std::vector<Shared::Definition>& defs = sh.definitions[k];
+      Dropped& was = dropped[k];
+      for (size_t i = 0; i < was.keptDefinitions && i < defs.size();)
+      {
+        if (!isEntry(defs[i]))
+        {
+          ++i;
+          continue;
+        }
+        literalsOf(defs[i].text, [&](std::string_view name) { entryLiterals.insert(std::string(name)); });
+        was.definitions.insert(std::upper_bound(was.definitions.begin(), was.definitions.end(), defs[i].text), defs[i].text);
+        defs.erase(defs.begin() + ptrdiff_t(i));
+        --was.keptDefinitions;
+      }
+    }
+    if (!e.emitEntry("@kpp.main") && sh.target.windows())
+      e.emitEntry("@kpp.wmain");
+    // (a literal the old one named and the new one does not, a message of the code that makes main's arguments UTF-8 on Windows:
+    // in the shared declarations, as a full build's entry is shared code, it stays there, defined in its home module, where a
+    // build from scratch has none)
+    for (unsigned k = 0; k < sh.moduleCount && !entryLiterals.empty(); ++k)
+      for (size_t i = dropped[k].keptDefinitions; i < sh.definitions[k].size(); ++i)
+        if (isEntry(sh.definitions[k][i]))
+          literalsOf(sh.definitions[k][i].text, [&](std::string_view name)
+          {
+            if (auto it = entryLiterals.find(name); it != entryLiterals.end())
+              entryLiterals.erase(it);
+          });
+    if (!entryLiterals.empty())
+    {
+      out.declined = "the program's entry no longer names " + *std::min_element(entryLiterals.begin(), entryLiterals.end()) +
+                     ", a literal of the shared declarations";
+      return out;
+    }
+  }
   // The functions made on demand that the dropped texts named: one that the texts emitted now do not name may be named by no
   // text any more (the edit took out its last call), and a build from scratch does not make such a function. Whether some
   // text still reaches it is asked of every text (unreachedOnDemand: a pass over the program's definitions, so only when a
