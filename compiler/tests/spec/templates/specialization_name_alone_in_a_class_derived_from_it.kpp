@@ -1,0 +1,97 @@
+// spec: a specialization's name alone in a class derived from it is that specialization's injected class name ([temp.local] 1): an explicit specialization's, one with bases of its own, an instance of a partial specialization (its members under the instance's arguments), and through another derived class; as a qualifier (`Box::make()`, `Box::Value`), a type (`Box copy;`) and a member call's qualifier (`this.Box::id()`); written with arguments it is the template (`Box<i8>::make()`); clang's output for the same program in C++
+// found: Blender's conversion (2026-12-12), beside class_template_named_without_arguments_before_colons_is_error: until then the primary template's member was found here, silently (`Box::range` was 7 where the specialization's is 9; a type, "no constructor or deduction guide of Box deduces its arguments from ()")
+template<typename T>
+struct Box
+{
+  using Value = i8;
+  static constexpr i32 size = sizeof(T);
+  static constexpr i32 range = 7;
+
+  i32 id() const { return 1; }
+  static i32 make() { return 10; }
+};
+
+template<typename T>
+struct Box<T*>
+{
+  using Value = T;
+  static constexpr i32 size = 100 + sizeof(T);
+  static constexpr i32 range = 3;
+
+  i32 id() const { return 2; }
+  static i32 make() { return 20; }
+};
+
+template<>
+struct Box<f32>
+{
+  using Value = i64;
+  static constexpr i32 size = 50;
+  static constexpr i32 range = 9;
+
+  i32 id() const { return 3; }
+  static i32 make() { return 30 + Box<i8>::make(); }
+};
+
+struct Tag
+{
+};
+
+template<>
+struct Box<f64> : Tag
+{
+  using Value = i16;
+  static constexpr i32 size = 60;
+  static constexpr i32 range = 11;
+
+  i32 id() const { return 4; }
+  static i32 make() { return 40; }
+};
+
+struct OfInstance : Box<i64>
+{
+  static i32 read() { return Box::size * 1000 + Box::range; }
+};
+
+struct OfPartial : Box<i16*>
+{
+  static i32 read() { return Box::size * 1000 + Box::range; }
+
+  i32 use() const
+  {
+    Box::Value v = 5;
+    Box copy;
+    return this.Box::id() * 100 + copy.id() * 10 + i32(sizeof(v)) + Box::make() * 1000;
+  }
+};
+
+struct OfExplicit : Box<f32>
+{
+  static i32 read() { return Box::size * 1000 + Box::range; }
+
+  i32 use() const
+  {
+    Box::Value v = 5;
+    Box copy;
+    return this.Box::id() * 100 + copy.id() * 10 + i32(sizeof(v)) + Box::make() * 1000;
+  }
+};
+
+struct OfExplicitWithBases : Box<f64>
+{
+  static i32 read() { return Box::size * 1000 + Box::range + Box<i8*>::make(); }
+};
+
+struct Through : OfExplicit
+{
+  static i32 read() { return Box::size * 1000 + Box::range; }
+};
+
+i32 main()
+{
+  std::println(OfInstance::read(), " ", OfPartial::read(), " ", OfExplicit::read(), " ", OfExplicitWithBases::read(), " ", Through::read());
+  OfPartial partial;
+  OfExplicit exact;
+  std::println(partial.use(), " ", exact.use(), " ", Box<f32>::make());
+  return 0;
+}

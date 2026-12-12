@@ -584,6 +584,7 @@
 
     // A member two bases of a class have ([class.member.lookup] 6): an error where it is used.
     void reportBaseAmbiguity(const Lookup& l, uint32_t symbol, uint32_t token);
+    void reportInjectedAmbiguity(const Lookup& l, uint32_t symbol, uint32_t token);
 
     void resolveTypeName(NamedType* t);
 

@@ -2262,6 +2262,18 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
       bool emptyPack = lastPart.hasTemplateArgs && params.size() == enclosing + 1 && static_cast<TemplateParamDecl*>(params[enclosing])->isPack;
       if (args.size() == enclosing && params.size() > enclosing && !emptyPack)
       {
+        // A specialization's injected class name in a class derived from it (`Traits` in `struct D : Traits<f32>`, the lookup's
+        // injectedOf): that class, an explicit specialization's, or the instance of a partial specialization the base names.
+        // (Two bases' classes of the template, injectedAlso: no class, beside the walk's error that the name is ambiguous.)
+        if (!lastPart.hasTemplateArgs && l.injectedAlso)
+          return types.unknown();
+        if (!lastPart.hasTemplateArgs && l.injectedOf && l.injectedOf->owner && l.injectedOf->owner->kind == NodeKind::ClassDecl && depth < 32)
+        {
+          if (effectiveParams(l.injectedOf->owner).empty())
+            return selfType(l.injectedOf->owner);
+          if (const Ty* base = baseInstanceAround(l.injectedOf, ctx.scope, own, lastPart.symbol, depth))
+            return base;
+        }
         // In a specialization of the template its name, unwritten arguments, is that specialization's
         // (`Spec self;` in a member of `Spec<T*>`, where lookup finds the primary: a specialization's
         // own scope holds no name of its own, as `Spec<int>` there means the template).

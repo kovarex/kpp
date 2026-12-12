@@ -1,0 +1,55 @@
+// spec: a class template's name alone before `::` is its injected class name in its own code, the instance whose code it is ([temp.local] 1): in a member function, an out-of-line one, a static member's initializer, a nested class's member, a lambda in a member, and in a class derived from one of its instances; `This::` too; each the instance's member, a specialization's where one is picked (class_template_named_without_arguments_before_colons_is_error: elsewhere it is an error); in its own code written with its namespace too, `::Traits::range`, which C++ refuses (docs/differences-from-cpp.md, the converter's lowered std::visit writes it)
+template<typename T>
+struct Traits
+{
+  static constexpr i32 range = 7;
+  static constexpr i32 doubled = Traits::range * 2;
+
+  static i32 own() { return Traits::range; }
+  static i32 qualified() { return ::Traits::range + 2; }
+  static i32 outOfLine();
+  static i32 viaThis() { return This::range; }
+
+  static i32 viaLambda()
+  {
+    auto read = [] { return Traits::range; };
+    return read();
+  }
+
+  struct Nested
+  {
+    static i32 read() { return Traits::range; }
+  };
+};
+
+template<typename T>
+i32 Traits<T>::outOfLine()
+{
+  return Traits::range + 1;
+}
+
+template<>
+struct Traits<f32>
+{
+  static constexpr i32 range = 9;
+
+  static i32 own() { return Traits::range; }
+};
+
+struct Derived : Traits<i8>
+{
+  static i32 read() { return Traits::range + Traits::doubled; }
+};
+
+struct DerivedFromSpecialization : Traits<f32>
+{
+  static i32 read() { return Traits::range; }
+};
+
+i32 main()
+{
+  std::println(Traits<i32>::own(), " ", Traits<i32>::outOfLine(), " ", Traits<i32>::viaThis(), " ", Traits<i32>::viaLambda());
+  std::println(Traits<i32>::Nested::read(), " ", Traits<i32>::doubled, " ", Traits<f32>::own());
+  std::println(Derived::read(), " ", DerivedFromSpecialization::read(), " ", Traits<i32>::qualified());
+  return 0;
+}

@@ -463,6 +463,10 @@ namespace resolver_detail
     Decl* ambiguousWith = nullptr; // another entity the name equally names (through a using-directive): an error
     Scope* ambiguousIn = nullptr;  // set with ambiguousWith when two bases of a class have the name: the other base's scope
     Decl* absent = nullptr;        // not found: the name is a false `when` declaration's in foundIn (design.md 19)
+    Scope* injectedOf = nullptr;   // a specialization's scope, whose own name (its injected class name) found decl, the template it
+                                   // specializes: in its code, or in a class derived from it (bare, the name is that specialization)
+    Scope* injectedAlso = nullptr; // another base's class of that template, whose injected class name the lookup found too: with
+                                   // arguments the name is the template, bare it is ambiguous ([temp.local] 4)
   };
 
 #include "InlineVector.hpp"
