@@ -585,6 +585,11 @@
     // A member two bases of a class have ([class.member.lookup] 6): an error where it is used.
     void reportBaseAmbiguity(const Lookup& l, uint32_t symbol, uint32_t token);
     void reportInjectedAmbiguity(const Lookup& l, uint32_t symbol, uint32_t token);
+    // A member of a class template's scope that two bases reach as two of its instances (Lookup::twiceIn): an error.
+    bool reportTwoInstances(const Lookup& l, const QualifiedName* name, uint32_t symbol, uint32_t token, const Ty* self);
+    bool reportTwiceReached(const Lookup& l, const QualifiedName& name, uint32_t token);
+    const Ty* twiceInType(const Lookup& l, const QualifiedName* name, uint32_t token);
+    const Ty* classAroundCode();
 
     void resolveTypeName(NamedType* t);
 

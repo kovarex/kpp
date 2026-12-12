@@ -92,6 +92,8 @@
   // Whether a member is one of each object (a non-static data member or member function): reached
   // through two base subobjects, it is two members.
   static bool isInstanceMember(const Decl* d);
+  // A class scope that several classes share: a class template's, or one nested in it (each instance's members are its own).
+  static bool sharedByInstances(const Scope* s);
 
   // Looks a symbol up in one scope: its own entries, using-enums, bases, then (withTemplateParams) a class template's
   // parameters, which a member of a base hides ([temp.local] 9).

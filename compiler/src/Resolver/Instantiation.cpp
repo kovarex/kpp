@@ -303,7 +303,15 @@ auto GlobalScope::Impl::lookupInBaseInstances(const Ty* t, Scope* cls, uint32_t 
       if (out.ambiguousWith || l.found == Found::Dependent || out.found == Found::Dependent || symbol == opSymbols[size_t(P::Assign)])
         continue;
       if (l.foundIn == out.foundIn && l.decl == out.decl && !isInstanceMember(l.decl))
+      {
+        if (sharedByInstances(l.foundIn)) // (two instances of a class template, maybe: Walker::reportTwoInstances asks)
+        {
+          out.twiceIn = cls;
+          out.twiceOf = l.foundIn;
+          out.twiceQualifier = false;
+        }
         continue;
+      }
       out.ambiguousWith = l.decl;
       out.ambiguousIn = l.foundIn;
     }

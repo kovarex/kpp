@@ -3185,6 +3185,8 @@ auto GlobalScope::Impl::Walker::reportAmbiguity(const Lookup& l, const Qualified
     reportInjectedAmbiguity(l, name.last().symbol, token); // (`Box copy;`, `Box{}`)
     return;
   }
+  if (reportTwiceReached(l, name, token))
+    return;
   if (l.ambiguousIn && !name.empty())
   {
     reportBaseAmbiguity(l, name.last().symbol, token);
@@ -3227,6 +3229,104 @@ auto GlobalScope::Impl::Walker::reportInjectedAmbiguity(const Lookup& l, uint32_
     reportInInstance(token, message);
   else
     impl.reportCheckerError(file, token, message);
+}
+
+// A name whose lookup reached its declaration through two bases (Lookup::twiceIn): ambiguous where the bases are two instances
+// of the template whose scope it is in (reportTwoInstances). The template's injected class name with arguments, `Box<i16>`,
+// is the template ([temp.local] 4).
+auto GlobalScope::Impl::Walker::reportTwiceReached(const Lookup& l, const QualifiedName& name, uint32_t token) -> bool
+{
+  if (!l.twiceIn || l.ambiguousIn || name.empty())
+    return false;
+  if (!l.twiceQualifier && name.last().hasTemplateArgs && l.decl && l.decl->kind == NodeKind::ClassDecl && l.foundIn && l.foundIn->owner == l.decl)
+    return false;
+  uint32_t symbol = l.twiceQualifier && name.parts.size() >= 2 ? name.parts[name.parts.size() - 2].symbol : name.last().symbol;
+  return reportTwoInstances(l, &name, symbol, token, nullptr);
+}
+
+// The class around the code, as this walk's instance has it: none in a generic template's walk.
+auto GlobalScope::Impl::Walker::classAroundCode() -> const Ty*
+{
+  for (Scope* s = scope; s; s = s->parent)
+    if (s->kind == ScopeKind::Class && s->owner && s->owner->kind == NodeKind::ClassDecl)
+    {
+      const Ty* self = impl.selfType(s->owner);
+      if (self && activeSubst)
+        self = impl.substitute(self, *activeSubst);
+      return self && self->kind == TyKind::Class && !types.isDependent(self) ? self : nullptr;
+    }
+  return nullptr;
+}
+
+// The class whose two bases reach the lookup's declaration (Lookup::twiceIn) as this code sees it: the class the qualifier
+// names (`This::make()`, `Two::make()`, `Tpl<i8>::make()`), or a class around the code, or a base of one.
+auto GlobalScope::Impl::Walker::twiceInType(const Lookup& l, const QualifiedName* name, uint32_t token) -> const Ty*
+{
+  Scope* cls = l.twiceIn;
+  if (name && name->parts.size() > 1 && !l.twiceQualifier)
+  {
+    QualifiedName qualifier = *name;
+    qualifier.parts.count -= 1;
+    NamedType written{};
+    written.kind = NodeKind::NamedType;
+    written.token = token;
+    written.name = qualifier;
+    const Ty* q = typeOf(&written);
+    q = q ? types.unqualified(types.stripRef(q)) : nullptr;
+    if (!q || q->kind != TyKind::Class || !q->isKnown() || types.isDependent(q))
+      return nullptr;
+    Scope* qs = impl.classScopeOf(q);
+    return !qs ? nullptr : qs == cls ? q : impl.instantiationOfBase(q, qs, cls, 0);
+  }
+  for (Scope* s = scope; s; s = s->parent)
+  {
+    if (s->kind != ScopeKind::Class || !s->owner || s->owner->kind != NodeKind::ClassDecl)
+      continue;
+    const Ty* self = impl.selfType(s->owner);
+    if (self && activeSubst)
+      self = impl.substitute(self, *activeSubst);
+    if (!self || self->kind != TyKind::Class || types.isDependent(self))
+      return nullptr;
+    if (s == cls)
+      return self;
+    if (const Ty* base = impl.instantiationOfBase(self, s, cls, 0))
+      return base;
+  }
+  return nullptr;
+}
+
+// A declaration of a class template's scope, which its instances share, that two bases of a class reach (Lookup::twiceIn):
+// two instances of the template (`This::make()` in `struct Two : Box<i8>, Box<i16>`) have two members of the name, so it is
+// ambiguous ([class.member.lookup] 6), and their injected class names two classes ([temp.local] 4: `Box::make()`); one
+// instance reached through two bases (a diamond) is one class. The lookup, which searches the one scope, found one: until
+// 2026-12-12 it was the first base's, silently.
+auto GlobalScope::Impl::Walker::reportTwoInstances(const Lookup& l, const QualifiedName* name, uint32_t symbol, uint32_t token, const Ty* self) -> bool
+{
+  if (!l.twiceIn || !l.twiceOf || !l.twiceOf->owner || !file || probing || inGenericTemplate() || replayingRequirements || symbol == UINT32_MAX)
+    return false;
+  if (!self)
+    self = twiceInType(l, name, token);
+  if (!self || self->kind != TyKind::Class || types.isDependent(self) || impl.classScopeOf(self) != l.twiceIn)
+    return false;
+  std::vector<const Ty*> instances;
+  impl.instantiationsOfBase(self, l.twiceIn, l.twiceOf->owner, 0, instances);
+  if (instances.size() < 2)
+    return false;
+  std::string spelled(impl.symbols.name(symbol));
+  auto named = [&](const Ty* t)
+  {
+    std::string written = kppSpelling(t);
+    return written.empty() ? types.toString(t, &impl.symbols) : written;
+  };
+  std::string message = l.twiceQualifier ? spelled + " is ambiguous: two bases are classes of the template " + spelled + ", each one named " + spelled +
+                                               " in the class (write the arguments, " + spelled + "<...>)"
+                                         : "the member " + spelled + " is ambiguous: both bases " + named(instances[0]) + " and " + named(instances[1]) +
+                                               " have one";
+  if (activeSubst)
+    reportInInstance(token, message);
+  else
+    impl.reportCheckerError(file, token, message);
+  return true;
 }
 
 auto GlobalScope::Impl::Walker::reportBaseAmbiguity(const Lookup& l, uint32_t symbol, uint32_t token) -> void
@@ -5103,7 +5203,20 @@ auto GlobalScope::Impl::Walker::withUsingOverloads(const Lookup& l, const Ty* t,
   }
   if (merged->empty())
     return nullptr; // (nothing the using-declarations name: the lookup's own answer)
-  if (found.conflicting())
+  // One instance a using-declaration names (`using Box<i16>::make;` in a class whose bases are Box<i8> and Box<i16>) where
+  // the qualifier's first instance of that template, which code generation takes without one, is another: its entries keep
+  // it too (CallExpr::calleeClass; until 2026-12-12 Box<i8>'s make was called, silently).
+  bool notFirst = false;
+  if (t && cls)
+    for (const Ty* named : found.classes)
+      if (Scope* ns = named && named->kind == TyKind::Class ? impl.classScopeOf(named) : nullptr; ns && ns != cls && impl.instantiationOfBase(t, cls, ns, 0) != named)
+        notFirst = true;
+  if (notFirst && !found.conflicting())
+  {
+    if (instances)
+      *instances = std::move(found);
+  }
+  else if (found.conflicting())
   {
     // Two instances of one class template, its parameters bound to two types: each entry with its own (pickOverload's
     // entrySubsts), and in baseArgs no type for them, so that a use that does not take these finds no function of the
@@ -5272,6 +5385,9 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
   {
     found = impl.lookupMember(cls, symbol, l, 0); // (a member, never the class template's parameter of the name)
     reportBaseAmbiguity(l, symbol, token);
+    if (found && l.twiceIn && !l.ambiguousIn && !types.isDependent(t)) // (`two.make()`: two instances' members)
+      if (const Ty* self = l.twiceIn == cls ? types.unqualified(t) : impl.instantiationOfBase(types.unqualified(t), cls, l.twiceIn, 0))
+        reportTwoInstances(l, nullptr, symbol, token, self);
     // A class template's bases are linked to its scope once, without its arguments, so a base
     // the arguments choose (`struct X : BoolConstant<B>`, `Conditional<c, Value<T>, T>`) is
     // missing there or is some other class: an instantiation's members come from its own bases.
@@ -11145,6 +11261,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
     checkQualifierTies(n->name, n->token); // `S<const int, int*>::v()`
     Lookup l = lookupHere(n->name);
     Impl::preferValue(l); // (`stat("/", &s)`: the function, not the struct's aggregate initialisation)
+    reportTwiceReached(l, n->name, n->token); // (`This::make()`, `make()`, `Box::make()` with two instances of Box as bases)
     if (!whenLookup(l, n))
     {
       record(n, types.unknown());
@@ -11304,7 +11421,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
     std::shared_ptr<std::vector<Entry>> usingMerged;
     if (n->name.parts.size() == 1 && l.found == Found::Member && l.foundIn && l.foundIn->kind == ScopeKind::Class)
     {
-      const Ty* self = thisType && thisType->kind == TyKind::Pointer ? types.unqualified(thisType->inner) : nullptr;
+      const Ty* self = thisType && thisType->kind == TyKind::Pointer ? types.unqualified(thisType->inner) : classAroundCode(); // (a static member function's)
       if ((usingMerged = withUsingOverloads(l, self, self ? impl.classScopeOf(self) : nullptr, usingArgs, &callInstances)))
       {
         l.decl = usingMerged->front().decl;
