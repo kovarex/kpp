@@ -12,6 +12,10 @@
 
 
   std::string linkFlags(const Options& options, bool wideEntry);
+  // Whether the link keeps every section of kpp's objects, so that a section of a function's own drops nothing there
+  // (ModuleCompile's functionSections): an --incremental-link build's (link.exe's /OPT:NOREF) and an unoptimized ELF
+  // build's (no --gc-sections: linkFlags).
+  bool linkKeepsEverySection(const Options& options);
   void placeSanitizerRuntime(const Options& options);
   // AddressSanitizer's runtime for macOS arm64, LLVM 19.1.7's libclang_rt.asan_osx_dynamic.dylib, which kpp
   // brings at its place in clang's resource directory beside kpp (lib\clang\19\lib\darwin: a release's own;

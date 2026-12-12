@@ -128,6 +128,11 @@ void placeSanitizerRuntime(const Options& options)
   }
 }
 
+bool linkKeepsEverySection(const Options& options)
+{
+  return options.incrementalLink || (!options.optimize && !options.target.windows() && !options.target.mac());
+}
+
 std::string linkFlags(const Options& options, bool wideEntry)
 {
   if ((options.target.gnu || !options.target.windows()) && !xcodeToolchain()) // (--toolchain xcode: Apple's linker)
@@ -197,7 +202,7 @@ std::string linkFlags(const Options& options, bool wideEntry)
   // (2026-12-12; the executable 6 MB larger, of 172).
   if (!options.target.windows())
   {
-    std::string flags = targetFlags(options).substr(1) + " -fuse-ld=lld" + std::string(options.optimize ? " -Wl,--gc-sections" : "") +
+    std::string flags = targetFlags(options).substr(1) + " -fuse-ld=lld" + std::string(linkKeepsEverySection(options) ? "" : " -Wl,--gc-sections") +
                         " -lm -pthread";
     // FreeBSD links statically: kpp.net's programs then need none of the host's shared libraries,
     // and keep running when NearlyFreeSpeech.NET upgrades its realm (design.md, "Targets and
