@@ -1,0 +1,91 @@
+// spec: a compile server's build after an edit that stops reading a union's anonymous struct (no function reads `data.masks` now, the union in a file the edits leave alone), and the next edit's build, are what a build from scratch gives with --debug-info, each built from the program the server kept. Until 2026-12-12 the next build crashed the server: the first build's class debug definitions, made after its check of what its emission added to the shared declarations, laid the struct out again (its layout had gone with the function that read it), and its type line was left for the next build, which counted the shared declarations before and after its emission: that line, taken as one the declarations held, made the count smaller, and the server read the first of no new declaration (found by kpp measure's edit rows on the game: MapPosition's operator+ edited and undone; the client then built the program itself, which a step did not count as a failure)
+// kpp: --debug-info
+// steps: incremental
+//--- step: the struct read through the union
+struct Mask
+{
+  i32 radius = 0;
+};
+
+i32 radiusOf(const EffectData& data)
+{
+  return data.masks.next ? data.masks.next->radius : -1;
+}
+
+int main()
+{
+  Mask mask(7);
+  EffectData data;
+  data.masks.next = &mask;
+  std::println(radiusOf(data));
+  return 0;
+}
+// expect: 7
+//--- file: effect.kpp
+union EffectData
+{
+  i64 raw = 0;
+
+  struct
+  {
+    Mask* next;
+  } masks;
+};
+//--- step: no function reads the struct
+struct Mask
+{
+  i32 radius = 0;
+};
+
+i32 radiusOf(const EffectData& data)
+{
+  return i32(data.raw);
+}
+
+int main()
+{
+  EffectData data;
+  data.raw = 5;
+  std::println(radiusOf(data));
+  return 0;
+}
+// expect: 5
+//--- file: effect.kpp
+union EffectData
+{
+  i64 raw = 0;
+
+  struct
+  {
+    Mask* next;
+  } masks;
+};
+//--- step: another edit
+struct Mask
+{
+  i32 radius = 0;
+};
+
+i32 radiusOf(const EffectData& data)
+{
+  return i32(data.raw);
+}
+
+int main()
+{
+  EffectData data;
+  data.raw = 6;
+  std::println(radiusOf(data));
+  return 0;
+}
+// expect: 6
+//--- file: effect.kpp
+union EffectData
+{
+  i64 raw = 0;
+
+  struct
+  {
+    Mask* next;
+  } masks;
+};

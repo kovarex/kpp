@@ -6,6 +6,7 @@
 #include "host.hpp"
 #include <condition_variable>
 #include <deque>
+#include <iterator>
 #include <mutex>
 #ifdef _WIN32
 // SEH wrapper: catches stack overflow that C++ try/catch can't.
@@ -3853,7 +3854,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     erase_if(sh.lambdaInstances, [&](const std::string& name) { return !sh.definedIn.count(name); });
   }
   sh.functions -= std::min<size_t>(sh.functions, droppedFunctions);
-  size_t sharedBefore = sh.decls.entries.size() + sh.shared.entries.size(), sharedEntriesBefore = sh.shared.entries.size();
+  // What the shared declarations hold before this build's emission: the shared entries a build keeps, and in the declarations
+  // a type line that a step after the last build's check laid out again (homeDebugClasses, for a class's debug definition, as
+  // a union's anonymous member), which the steps below take as they take this build's (held as it is, or a new type line).
+  std::vector<std::string> declsBefore = sh.decls.entries;
+  std::sort(declsBefore.begin(), declsBefore.end());
+  const size_t sharedEntriesBefore = sh.shared.entries.size();
   // (the exception runtime is written once, after a build from scratch emitted every function
   // (finishExceptionRuntime): a first throw, or on Windows a first noexcept function whose catchpad
   // names kpp.eh.filter.noexcept, needs it written again, which a rebuild does not do)
@@ -4480,12 +4486,19 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     }
     sh.shared.entries = std::move(left);
   }
-  if (sh.decls.entries.size() + sh.shared.entries.size() != sharedBefore)
+  // A first use this build added to the shared declarations, which their text lacks: the entries that were not there before
+  // its emission. (Until 2026-12-12 their count against the count before: a type line held over from the last build and taken
+  // above made it smaller, and the first of no first use crashed the server.)
+  std::vector<std::string> entriesNow = sh.decls.entries;
+  std::sort(entriesNow.begin(), entriesNow.end());
+  std::vector<std::string> firstUses;
+  std::set_difference(entriesNow.begin(), entriesNow.end(), declsBefore.begin(), declsBefore.end(), std::back_inserter(firstUses));
+  if (sh.shared.entries.size() > sharedEntriesBefore)
+    firstUses.insert(firstUses.end(), sh.shared.entries.begin() + ptrdiff_t(sharedEntriesBefore), sh.shared.entries.end());
+  if (!firstUses.empty())
   {
-    std::vector<std::string> added = sh.decls.entries;
-    added.insert(added.end(), sh.shared.entries.begin(), sh.shared.entries.end());
-    std::sort(added.begin(), added.end());
-    out.declined = std::to_string(added.size()) + " first use(s) added to the shared declarations, the first: " + cut(added.front());
+    std::sort(firstUses.begin(), firstUses.end());
+    out.declined = std::to_string(firstUses.size()) + " first use(s) added to the shared declarations, the first: " + cut(firstUses.front());
     return out;
   }
   // (the classes whose member functions with code changed: defined again, unless prepareModuleTexts did above; and the homes
