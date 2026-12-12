@@ -590,6 +590,14 @@ uint32_t memberEnd(const VariableDecl* v, const std::vector<Token>& tokens)
   return e;
 }
 
+// A concept (`concept Sized = requires (T& t) { size(t); };`): a constant with no type, which codegen never emits. What it
+// says is the resolver's, its constraint checks', so its walk reading an edited or changed name gives codegen nothing to emit
+// again.
+bool isConcept(const Decl* d)
+{
+  return d->kind == NodeKind::VariableDecl && !static_cast<const VariableDecl*>(d)->type && !d->templateParams.empty();
+}
+
 bool plainDataMember(const DeclaredMember& d)
 {
   VariableDecl* v = d.v;
@@ -1739,12 +1747,13 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
         continue;
       if (f && f->body)
         kept.changedBodies.push_back(f);
-      else if (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef))
+      else if (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef) && !isConcept(d))
         kept.changedGlobals.push_back(d); // (its constructor emitted again)
       else if (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::VariableDecl || d->kind == NodeKind::UsingAliasDecl ||
                d->kind == NodeKind::StaticAssertDecl || d->kind == NodeKind::EmptyDecl)
-        continue; // No code holds what it read: a class's own checks (Walker.cpp, walkDecl), a typedef, an alias, a static_assert.
-                  // Its file's walk reports their errors again; a declared type it changed is followed (invalidateReaders).
+        continue; // No code holds what it read: a class's own checks (Walker.cpp, walkDecl), a typedef, a concept, an alias, a
+                  // static_assert. Its file's walk reports their errors again; a declared type it changed is followed
+                  // (invalidateReaders), and a decision that a concept's constraint check made is compared (decisionsStand).
       // A declaration without a body has no code of its own: what its walk read is read again as its file is walked, its
       // definition emitted again (emittedAgain). (Until 2026-12-07 codegen in full: a member function's walk reads its
       // bases' member lists, the overrides' checks, so a data member added to a base, OpenTTD's Vehicle, made 70 such
@@ -1984,14 +1993,15 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
         if (!emittedAgain(const_cast<FunctionDecl*>(static_cast<const FunctionDecl*>(d)))) // (a declaration without a body)
           inFull(initializerOf(d) + " read an edited function");
       }
-      else if (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef))
+      else if (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef) && !isConcept(d))
         kept.changedGlobals.push_back(d); // (its constructor emitted again)
       else if (d->kind == NodeKind::UsingAliasDecl || d->kind == NodeKind::UsingNameDecl || d->kind == NodeKind::StaticAssertDecl ||
                d->kind == NodeKind::UsingDirectiveDecl || d->kind == NodeKind::DeductionGuideDecl || d->kind == NodeKind::EmptyDecl ||
                d->kind == NodeKind::ClassDecl || d->kind == NodeKind::VariableDecl)
       {
-        // No code holds what it read: an alias or a typedef, a using-declaration (an inherited constructor's code is its
-        // callers'), a static_assert (checked again by its walk), a class's own checks (its errors). A type it gives that ran
+        // No code holds what it read: an alias or a typedef, a concept (stdlib's ranges::SizedRange names `size`, so until
+        // 2026-12-12 an edit of a function so named was codegen in full), a using-declaration (an inherited constructor's code
+        // is its callers'), a static_assert (checked again by its walk), a class's own checks (its errors). A type it gives that ran
         // the edited body is a build from scratch already ("a declared type ran a changed body"). Until 2026-11-10 codegen in
         // full: a constructor's name is its class's, which `using super = Base;` names (20 of the game's classes for
         // FloatingGuiWindow's), 3 of 83 one-token edits of the game.
