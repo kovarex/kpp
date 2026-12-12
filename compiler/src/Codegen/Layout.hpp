@@ -258,9 +258,11 @@
     // that the call is direct and may be inlined; else the slot loaded from the object's vtable (loadSlot).
     std::string virtualCallee(const std::string& addr, const Ty* classTy, int slot, Node* at);
 
-    // The address of field index of the struct structName in the object at addr. Where it is less aligned than the field's
-    // type (noteFieldAlignment), its loads and stores say so (alignedAccess).
+    // The address of field index of the struct structName in the object at addr: addr itself for a number, an enumerator or
+    // a pointer first in it (atObjectAddress). Where it is less aligned than the field's type (noteFieldAlignment), its loads
+    // and stores say so (alignedAccess).
     std::string gep(const std::string& structName, const std::string& addr, uint32_t index);
+    static bool atObjectAddress(const Ty* fieldTy);
     // The alignment of field index's address in an object of the struct structName at object, recorded (underAligned)
     // where it is less than the field's type's: a packed layout's field (`<{ ... }>`, alignment 1 or its own written
     // one), or any field of an object that is itself less aligned than its class. noteUnionMember: a member of a union
