@@ -2676,7 +2676,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   std::vector<std::unique_ptr<Emitter>>& emitters = session.emitters;
   Emitter& e = *emitters[0];
   for (auto& em : emitters)
-    em->lineStarts.clear(); // the edited files' lines moved
+    em->forgetLines(); // the edited files' lines moved
+  sh.lineStarts.clear();
   // Work on each emitter's own answers, the emitters on threads (one pass over the game's 32 on one thread was 0.23 s of an
   // edit of ElectricNetworkValues::computeUsage, whose old local struct's member functions are released).
   auto onEachEmitter = [&](const auto& fn)

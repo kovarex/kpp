@@ -904,7 +904,7 @@ auto codegen::Emitter::lineColumnOf(uint32_t token) -> std::pair<uint32_t, uint3
   const std::vector<Token>& toks = *currentFile->tokens;
   const Token& t = toks[std::min<size_t>(token, toks.size() - 1)];
   // (the file's line starts, once: each position counted its lines from the file's start)
-  const LineStarts& starts = lineStarts.try_emplace(currentFile, currentFile->text).first->second;
+  const LineStarts& starts = linesOf(currentFile);
   uint32_t line = uint32_t(starts.line(t.offset)), column = uint32_t(starts.column(t.offset));
   // A position the code holds: an edit that moves it emits the function again (Shared::Definition::positions).
   if (moduleCount > 1)

@@ -143,7 +143,7 @@ auto codegen::Emitter::coverStatementTokens(Stmt* s) -> std::pair<uint32_t, uint
 auto codegen::Emitter::coverPlace(uint32_t first, uint32_t last) -> std::string
 {
   const std::vector<Token>& toks = *currentFile->tokens;
-  const LineStarts& starts = lineStarts.try_emplace(currentFile, currentFile->text).first->second;
+  const LineStarts& starts = linesOf(currentFile);
   const Token& a = toks[std::min<size_t>(first, toks.size() - 1)];
   const Token& b = toks[std::min<size_t>(last, toks.size() - 1)];
   size_t lastChar = b.offset + (b.length > 0 ? b.length - 1 : 0);

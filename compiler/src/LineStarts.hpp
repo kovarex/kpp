@@ -5,6 +5,7 @@
 // (index, kpp --lsp's positions); a column in bytes.
 #include <algorithm>
 #include <cstddef>
+#include <cstring>
 #include <string_view>
 #include <vector>
 
@@ -14,9 +15,11 @@ public:
   explicit LineStarts(std::string_view text)
   {
     this->starts.push_back(0);
-    for (size_t i = 0; i < text.size(); ++i)
-      if (text[i] == '\n')
-        this->starts.push_back(i + 1);
+    if (text.empty())
+      return;
+    const char* end = text.data() + text.size();
+    for (const char* at = text.data(); (at = static_cast<const char*>(std::memchr(at, '\n', size_t(end - at))));)
+      this->starts.push_back(size_t(++at - text.data()));
   }
 
   // The index, from 0, of the line offset is on.

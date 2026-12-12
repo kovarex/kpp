@@ -453,6 +453,11 @@ namespace codegen
     // another emitter that needs one waits for it to be defined instead of evaluating it again.
     std::mutex claimsMutex;
     std::condition_variable claimsChanged;
+    // Each file's line starts, made by the first emitter that asks (Emitter::linesOf) for every emitter: each emitter's own
+    // scanned each file it emitted code from once more (the game's debug code comes from 4,086 files, 46.6 MB and 1.14 M
+    // lines), and kept them, on every thread.
+    std::mutex lineStartsMutex;
+    std::unordered_map<const ParsedFile*, std::unique_ptr<LineStarts>> lineStarts;
     std::set<std::pair<Decl*, const Ty*>> evaluating;
     std::atomic<size_t> failuresRemembered{0}; // failed layouts, closures and globals, whose uses fail with them (no session kept)
     bool dyncastEmitted = false;                        // the @kpp.dyncast helper is in `decls`

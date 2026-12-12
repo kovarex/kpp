@@ -3,7 +3,18 @@
 // (codegen.cpp split, stage 2, 2026-11-05, moved without a change).
     // --- diagnostics ---
 
-    std::unordered_map<const ParsedFile*, LineStarts> lineStarts; // per file: where its lines start
+    // Per file, where its lines start (linesOf): Shared's, which this emitter asked for, and the last one asked (a function's
+    // positions are in its own file).
+    std::unordered_map<const ParsedFile*, const LineStarts*> lineStarts;
+    const ParsedFile* lastLinesFile = nullptr;
+    const LineStarts* lastLines = nullptr;
+    const LineStarts& linesOf(const ParsedFile* file);
+    void forgetLines() // (an edit moved the edited files' lines)
+    {
+      lineStarts.clear();
+      lastLinesFile = nullptr;
+      lastLines = nullptr;
+    }
 
     // shown: false for a failure that follows from an error the checker reported (fail): the
     // checker's error is the build's, and the function fails as it would with this one.

@@ -54,7 +54,7 @@ auto codegen::Emitter::instantiationNotes() -> std::string
     }
     if (step->file)
     {
-      size_t line = lineStarts.try_emplace(step->file, step->file->text).first->second.line(step->offset);
+      size_t line = linesOf(step->file).line(step->offset);
       notes += "\n" + sourceLocation(step->file->path, line) + ": note: in instantiation of " + what + " requested here";
     }
     else
@@ -76,7 +76,7 @@ auto codegen::Emitter::locationOf(Node* at, ParsedFile* file, bool column) -> st
   size_t token = std::min<size_t>(at->token, toks.size() - 1);
   if (at->kind == NodeKind::MemberExpr && token + 1 < toks.size() && toks[token + 1].getKind() == TokenKind::Identifier)
     ++token;
-  const LineStarts& starts = lineStarts.try_emplace(file, file->text).first->second;
+  const LineStarts& starts = linesOf(file);
   return sourceLocation(file->path, starts.line(toks[token].offset), starts.column(toks[token].offset));
 }
 
@@ -100,7 +100,25 @@ auto codegen::Emitter::lineOf(Node* at, ParsedFile* file) -> size_t
     return 0;
   const std::vector<Token>& toks = *file->tokens;
   const Token& t = toks[std::min<size_t>(at->token, toks.size() - 1)];
-  return lineStarts.try_emplace(file, file->text).first->second.line(t.offset);
+  return linesOf(file).line(t.offset);
+}
+
+auto codegen::Emitter::linesOf(const ParsedFile* file) -> const LineStarts&
+{
+  if (file == lastLinesFile)
+    return *lastLines;
+  const LineStarts*& mine = lineStarts[file];
+  if (!mine)
+  {
+    std::lock_guard lock(sh.lineStartsMutex);
+    std::unique_ptr<LineStarts>& made = sh.lineStarts[file];
+    if (!made)
+      made = std::make_unique<LineStarts>(file->text);
+    mine = made.get();
+  }
+  lastLinesFile = file;
+  lastLines = mine;
+  return *mine;
 }
 
 auto codegen::Emitter::fail(Node* at, const std::string& message, bool shown) -> void
