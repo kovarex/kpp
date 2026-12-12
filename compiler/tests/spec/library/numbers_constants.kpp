@@ -1,0 +1,21 @@
+// spec: std::Numbers has std::numbers' constants (docs/stdlib/limits.md "Numbers"): e, log2e, log10e, pi, inv_pi, inv_sqrtpi, ln2, ln10, sqrt2, sqrt3, inv_sqrt3, egamma and phi, each an f64 usable in a constant expression, and each one's `_v<T>` in a floating-point T
+// found converting Blender (2026-12-12): std::Numbers had pi_v and e_v alone, and Blender's std::numbers::pi, sqrt2, sqrt3 and inv_sqrt3 were 43 errors
+static_assert(std::Numbers::pi > 3.14159 && std::Numbers::pi < 3.1416);
+static_assert(std::Numbers::sqrt2 * std::Numbers::sqrt2 > 1.9999999 && std::Numbers::sqrt2 * std::Numbers::sqrt2 < 2.0000001);
+
+f64 circleArea(f64 radius) { return std::Numbers::pi * radius * radius; }
+
+i32 main()
+{
+  std::println(std::fixed(std::Numbers::e, 6), " ", std::fixed(std::Numbers::log2e, 6), " ",
+               std::fixed(std::Numbers::log10e, 6), " ", std::fixed(std::Numbers::pi, 6), " ",
+               std::fixed(std::Numbers::inv_pi, 6), " ", std::fixed(std::Numbers::inv_sqrtpi, 6));
+  std::println(std::fixed(std::Numbers::ln2, 6), " ", std::fixed(std::Numbers::ln10, 6), " ",
+               std::fixed(std::Numbers::sqrt2, 6), " ", std::fixed(std::Numbers::sqrt3, 6), " ",
+               std::fixed(std::Numbers::inv_sqrt3, 6), " ", std::fixed(std::Numbers::egamma, 6), " ",
+               std::fixed(std::Numbers::phi, 6));
+  f32 half = std::Numbers::pi_v<f32> / 2;
+  std::println(std::fixed(half, 4), " ", std::fixed(std::Numbers::sqrt3_v<f32>, 4), " ", std::fixed(circleArea(2), 4), " ",
+               std::Numbers::pi == std::Numbers::pi_v<f64>);
+  return 0;
+}

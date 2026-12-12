@@ -33,7 +33,8 @@ Files:
 - [Thread](thread.md): threads, Thread::Id, thisThread, mutexes, locks and condition variables
   (std::thread, std::mutex, std::unique_lock, std::condition_variable).
 - [Atomic](atomic.md): values that threads share without locks; AtomicRef<T>; Atomic<SharedPtr<T>>.
-- [Limits](limits.md): the properties of the arithmetic types (std::numeric_limits), and Endian (std::endian).
+- [Limits](limits.md): the properties of the arithmetic types (std::numeric_limits), Endian (std::endian) and the
+  mathematical constants, Numbers (std::numbers).
 - [Time](time.md): Duration, TimePoint, SteadyClock, SystemClock (std::chrono).
 - [The system's version](osversion.md): osAtLeast(MacOS(10, 15)), for `__builtin_available`.
 - [Views](views.md): Subrange, iotaView, transformView, reverseView, takeView, filterView (std::views,
