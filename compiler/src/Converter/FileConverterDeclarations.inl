@@ -160,6 +160,18 @@
       return definedFunctions->count(global.qualifiedName(d)) != 0;
     }
 
+    // The name a C++ source file's using-declaration at the global namespace's scope declares, which the file keeps to
+    // itself (convertDecls): none for std's (the token pass removes them), an operator's or an enumeration's.
+    std::string privateUsingName(const UsingNameDecl* u) const
+    {
+      const QualifiedName& name = u->name;
+      size_t first = !name.parts.empty() && name.parts[0].symbol == UINT32_MAX ? 1 : 0; // (after a leading `::`)
+      if (u->isEnum || u->isPack || name.parts.size() < first + 2 || name.parts[first].symbol == UINT32_MAX ||
+          symbols.name(name.parts[first].symbol) == "std" || name.last().special != 0 || name.last().symbol == UINT32_MAX)
+        return {};
+      return std::string(symbols.name(name.last().symbol));
+    }
+
     void convertDecls(Span<Decl*> decls, bool namespaceScope, const std::string& prefix = "")
     {
       if (!in.c)
@@ -306,6 +318,24 @@
           else
             writePrivate(d);
         }
+        // A source file's using-declaration there (`using libmv::Marker;`) holds in its translation unit only, as its
+        // own names do; kpp's top-level one is the program's, and clashed with another file's of the name: private too
+        // (Blender's libmv: intern/autotrack.cc's `using mv::Marker;` beside intern/reconstruction.cc's `using
+        // libmv::Marker;`, freestyle's `using blender::float3;` beside intern/sky's `struct float3`, frame_accessor.cc's
+        // `using mv::Region;` in an anonymous namespace beside X11's Region). Not std's, which the token pass removes,
+        // nor an operator's or an enumeration's, which stay the program's.
+        if (!in.c && namespaceScope && !isHeader() && (prefix.empty() || prefix == "::") && d->kind == NodeKind::UsingNameDecl &&
+            !(d->flags & DF_ExternC))
+          if (std::string name = privateUsingName(static_cast<UsingNameDecl*>(d)); !name.empty())
+          {
+            if (headerSharedNames.count(name))
+              writeShared(d);
+            else
+            {
+              writePrivate(d);
+              counts.add("C++ using-declarations of a source file written private");
+            }
+          }
         bool sharedStatic = in.c && namespaceScope && cSharedStatics && cSharedStatics->count(cDeclName(d)); // (vorbisenc.c's _map_nominal)
         if (namespaceScope && (d->flags & DF_Static) && (d->kind == NodeKind::VariableDecl || d->kind == NodeKind::FunctionDecl) &&
             ((isHeader() && !cGivenHeader) || sharedStatic))
