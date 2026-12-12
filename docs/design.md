@@ -3150,21 +3150,19 @@ has no standard error, and the C runtime's abort ends it by `__fastfail`, which 
   one and its dialog. The C runtime's own assert does the same in a GUI program (_set_error_mode's default shows a
   message box).
 
-### 37. A debug build compiles identical instances once
+### 37. Identical instances are compiled once
 
 A template's instances over types laid out alike often have the same machine code (`std::Vector<Meters>::push_back`
 and `std::Vector<Seconds>::push_back`, a `std::UniquePtr`'s destructor for every class); a debug build of several
-modules compiles each such set once.
+modules, and a release build, compile each such set once.
 
 - **What folds:** an instance's own definition (not a function the program writes) whose code is another's once the
   names it uses are known: its body and its lines alike, the struct types it names by their layouts, the instances it
   calls by what they fold to (one that calls itself through others keeps its own code). Its debug information's lines
   and scopes are part of what must be the same, its names and types are not.
 - **What never folds:** an instance whose address any text takes (a call through it aside: a vtable's entry, a
-  function pointer, its own address), since C++ gives each function an address of its own; an optimized build, whose
-  instances are each optimized on their own (Windows' link folds identical code there, `/OPT:ICF`); a release build
-  not optimized, whose short definitions are placed in modules of their own; a build of one module; a coverage build;
-  `--via-cpp`.
+  function pointer, its own address), since C++ gives each function an address of its own; an optimized debug build,
+  whose instances are each optimized on their own; a build of one module; a coverage build; `--via-cpp`.
 - **How:** of each set of instances that are the same, the first by its name's hash (then its name) is kept: the
   others are left out of their modules, which declare them where they call them, and the kept one's module defines
   each as an alias of it (`@other = alias i8, ptr @kept`), so the objects have every name and the link does nothing
@@ -3174,6 +3172,10 @@ modules compiles each such set once.
   instance left out is no part of its piece: an edit of its code alone assembles again the kept one's piece), and a
   build is what one from scratch gives (`--verify-incremental`; `KPP_CHECK_FOLD=1` in the server's environment folds
   each build from scratch too and reports a difference).
+- **In a release build** ThinLTO optimizes the code a set shares once. Its definitions are placed after the fold
+  (compile-speed.md, "Release builds"): an instance left out is placed nowhere, a call of it counts as a call of the
+  kept one, and the aliases are defined where the kept one is placed. A module that calls an instance left out imports
+  the kept one's code under that name, as it imports any short function, so inlining sees through the alias.
 - **In the debugger** the code a set shares is named as none of its instances: the template's name with its arguments
   elided and the mark `[folded]` (`std::invokeMember<...> [folded]`, `Box<...>::get [folded]`), a function of no
   class whose type has no parameters, so that a stack stopped in it names no other instance. Its parameters and locals

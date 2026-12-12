@@ -1,4 +1,4 @@
-// spec: in a debug build's information the code that folded instances share (kpp/folded_instances_keep_their_own_addresses) is named as none of them, the template's name with its arguments elided and `[folded]`, a function of no class with no parameters, so that a stack stopped in it names no other instance (`twice<...> [folded]`, `Box<...>::get [folded]`, 0 parameters, for each caller); an instance whose code is its own keeps its name. A release build folds nothing
+// spec: in a build's information the code that folded instances share (kpp/folded_instances_keep_their_own_addresses) is named as none of them, the template's name with its arguments elided and `[folded]`, a function of no class with no parameters, so that a stack stopped in it names no other instance (`twice<...> [folded]`, `Box<...>::get [folded]`, 0 parameters, for each caller); an instance whose code is its own keeps its name. A release build's names are the same
 // kovarex's finding: a crash's stack in Visual Studio named other instances, `std::invokeMember<void() MapGenerationHelper::*, ...>` under WorkerThread::loop
 // kpp: --debug-info --lib -ldbghelp
 // target: windows (dbghelp.h and the PDB)
@@ -75,11 +75,6 @@ struct Box
 
 int main()
 {
-  if constexpr (!config::debug)
-  {
-    std::println("a release build folds nothing");
-    return 0;
-  }
   i32 sum = twice(Meters{3}) + twice(Seconds{4});
   Box<Meters> meters{Meters{5}};
   Box<Seconds> seconds{Seconds{6}};

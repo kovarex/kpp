@@ -391,8 +391,9 @@
     // descriptors, thunks: linkonce_odr, one object whichever copy the link keeps; declarations),
     // and with the names only its module has (a static local and its guard, a private function)
     // when every definition naming them moves with it to the same place. Placed again from the
-    // definitions as they are before every assembly: a server's build places as a build from
-    // scratch does.
+    // definitions as they are before every assembly, once folded: a server's build places as a build
+    // from scratch does, an instance that folding left out nowhere, and a call of it as a call of the
+    // one kept, whose module defines it (an alias, moduleText).
     static constexpr size_t shortLines = 300;
     void placeShortDefinitions(unsigned threads);
 

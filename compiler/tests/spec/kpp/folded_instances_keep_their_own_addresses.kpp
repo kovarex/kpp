@@ -1,4 +1,4 @@
-// spec: a debug build of several modules compiles once the instances whose code is the same (a template's, over types laid out alike), the others aliases of it in its module (kovarex, 2026-12-07: "Fold identical instances of the same template in debug builds?", "Yes, fold them"); an instance whose address the program takes keeps its own code, so that two functions' addresses differ as in C++, one that takes its own address too
+// spec: a debug build of several modules compiles once the instances whose code is the same (a template's, over types laid out alike), the others aliases of it in its module (kovarex, 2026-12-07: "Fold identical instances of the same template in debug builds?", "Yes, fold them"), and so does a release build; an instance whose address the program takes keeps its own code, so that two functions' addresses differ as in C++, one that takes its own address too
 struct Meters
 {
   i32 value = 0;

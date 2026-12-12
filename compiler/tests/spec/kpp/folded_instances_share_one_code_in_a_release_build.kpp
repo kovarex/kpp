@@ -1,0 +1,39 @@
+// spec: a release build compiles once the instances whose code is the same, as a debug build does (kpp/folded_instances_keep_their_own_addresses), and folds them before it places its short definitions where their callers are (docs/compile-speed.md, "Release builds"): an instance left out is placed nowhere, a call of it is a call of the one kept, and its alias is defined where the kept one is placed. The two instances below, called from this file and from another, run one code: the places their calls return to in it are the same
+// kpp: --release
+// target: linux (glibc's backtrace)
+extern "C" import "execinfo.h";
+
+struct Meters
+{
+  i32 value = 0;
+};
+
+struct Seconds
+{
+  i32 value = 0;
+};
+
+i32 total = 0;
+
+// The place in its caller's code that the call returns to.
+[[noinline]] const void* returnPlace()
+{
+  void* frames[2] = {};
+  return backtrace(frames, 2) == 2 ? frames[1] : nullptr;
+}
+
+template<typename T>
+[[noinline]] const void* codeOf(T x)
+{
+  const void* at = returnPlace();
+  total += x.value; // (after the call, which so is no tail call)
+  return at;
+}
+
+i32 main()
+{
+  const void* meters = codeOf(Meters{1});
+  const void* seconds = codeOf(Seconds{2});
+  std::println(meters != nullptr, " ", meters == seconds, " ", meters == metersElsewhere(), " ", seconds == secondsElsewhere(), " ", total);
+  return 0;
+}

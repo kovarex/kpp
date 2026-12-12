@@ -1560,6 +1560,9 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
   unsigned importable = sh.importableModules;
   if (!importable)
     return;
+  // The instances folding left out (Shared::folded, folded before they are placed) are in no module: none is placed or
+  // calls, and a call of one is a call of the one kept, whose module defines it as an alias of that one (moduleText).
+  auto leftOut = [&](const Shared::Definition& d) { return !sh.folded.empty() && sh.folded.count(d.name) != 0; };
   // f(k) for every module, on the threads (what each module's part writes is its own; the parts
   // are joined in module order after).
   auto forModules = [&](auto&& f)
@@ -1606,6 +1609,9 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
       definedName[k][i] = definedBy(std::string_view(defs[i].text).substr(0, defs[i].text.find('\n')));
     if (k < importable)
       return;
+    std::vector<char> gone(defs.size(), 0); // (left out by folding)
+    for (size_t i = 0; i < defs.size(); ++i)
+      gone[i] = leftOut(defs[i]);
     // A local name moves with every definition that names it, and the local names its line
     // names with it: the definitions and local names joined that way move together or stay
     // together. A group stays when one of its definitions is long, or a line that stays (one
@@ -1633,6 +1639,8 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
     std::vector<char> stays(nodes, 0);
     for (size_t i = 0; i < defs.size(); ++i)
     {
+      if (gone[i])
+        continue;
       if (auto own = localNode.find(definedName[k][i]); own != localNode.end())
         join(uint32_t(i), own->second);
       for (auto [at, length] : defs[i].names)
@@ -1675,7 +1683,7 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
       return lines;
     };
     for (size_t i = 0; i < defs.size(); ++i)
-      if (definedName[k][i].empty() || codeLines(defs[i].text) > shortLines)
+      if (!gone[i] && (definedName[k][i].empty() || codeLines(defs[i].text) > shortLines))
         stays[find(uint32_t(i))] = 1;
     // What each definition names from the module's declarations, and what those name in turn:
     // copied with it, or (a local name of its group) moved with it. A local name of another
@@ -1684,7 +1692,7 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
     for (size_t i = 0; i < defs.size(); ++i)
     {
       uint32_t group = find(uint32_t(i));
-      if (stays[group])
+      if (gone[i] || stays[group])
         continue;
       std::vector<std::string_view> work;
       NameViewKeySet seen;
@@ -1713,7 +1721,7 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
     for (size_t i = 0; i < defs.size(); ++i)
     {
       uint32_t group = find(uint32_t(i));
-      if (stays[group])
+      if (gone[i] || stays[group])
         continue;
       auto [it, added] = unitOfGroup.emplace(group, uint32_t(unitsIn[k].size()));
       if (added)
@@ -1735,6 +1743,14 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
     for (auto [name, local] : unitNamesIn[k])
       unitOf.emplace(name, first + local);
   }
+  // (an instance left out is called as the one kept)
+  for (const auto& [kept, aliases] : sh.foldedInto)
+    if (auto it = unitOf.find(std::string_view(kept).substr(1)); it != unitOf.end())
+    {
+      uint32_t unit = it->second;
+      for (const std::string& alias : aliases)
+        unitOf.emplace(std::string_view(alias).substr(1), unit);
+    }
   // The modules each unit's definitions are called from: those of the definitions that stay
   // (or the module's declarations' thunks) naming one directly, and those a unit naming one is
   // called from. A bit per module.
@@ -1748,6 +1764,8 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
     const std::vector<Shared::Definition>& defs = sh.definitions[k];
     for (size_t i = 0; i < defs.size(); ++i)
     {
+      if (leftOut(defs[i]))
+        continue;
       auto self = unitOf.find(definedName[k][i]);
       for (auto [at, length] : defs[i].names)
         if (auto it = unitOf.find(std::string_view(defs[i].text).substr(at + 1, length - 1)); it != unitOf.end())

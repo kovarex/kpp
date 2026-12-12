@@ -356,4 +356,5 @@ keeps a module's result while the module and every module it imports from are un
 called from one module, into that module; from several, into one of the first half of the modules, which are kept
 for them. Long functions keep their module. An edit of a long function, or of a short one called from one module,
 optimizes that module again; an edit of a short function called from many modules optimizes most of them again.
-`--lto full` (a final build) optimizes the program as one module.
+The instances whose code is the same are folded before they are placed (design.md 37), so ThinLTO optimizes each
+set's code once. `--lto full` (a final build) optimizes the program as one module.
