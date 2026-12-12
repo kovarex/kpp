@@ -1617,8 +1617,8 @@
         if (reached || destructor || declared.count(name) || wordBefore(start) == "goto")
           continue;
         bool beforeColons = a + 1 < s.size() && s[a] == ':' && s[a + 1] == ':';
-        if (const DirectiveRange* via = directiveFinding(name, offset, beforeColons);
-            via && (via->removed || (libraryTypes && libraryTypes->count(name)) || globalNamed(name)) && !declaredCloser(name, offset, via->at))
+        if (const DirectiveRange* via = directiveFinding(name, offset, beforeColons, true);
+            via && (via->removed || (libraryTypes && libraryTypes->count(name)) || globalNamed(name)) && !declaredCloser(name, offset, via->at, true))
         {
           out.append(s, written, start - written);
           out += via->key;
@@ -1799,7 +1799,7 @@
       if (token != UINT32_MAX && (declaredNameAt(token) || memberAccessAt(token) || offsetofMemberAt(token)))
         return false;
       // (nor a call of a function of the program C++ finds by an argument: argumentFoundFunction)
-      if (shadowedAt(name, offset) || programFunctionFoundAt(name, offset) || (token != UINT32_MAX && argumentFoundFunction(name, token)))
+      if (shadowedAt(name, offset, true) || programFunctionFoundAt(name, offset) || (token != UINT32_MAX && argumentFoundFunction(name, token)))
         return false;
       return declaration || !scopeNames || !globalNamed(name);
     }
@@ -4267,7 +4267,7 @@
         if (scopedLibraryNames && !scopedLibraryNames->empty() && t.getKind() == TokenKind::Identifier &&
             !(i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || (toks[i - 1].is(P::ColonColon) && !globalQualifier))))
           if (auto library = scopedLibraryNames->find(std::string(spelling(i)));
-              library != scopedLibraryNames->end() && !shadowedAt(library->first, t.offset)) // (a local `compress`, BitmapUtil's)
+              library != scopedLibraryNames->end() && !shadowedAt(library->first, t.offset, true)) // (a local `compress`, BitmapUtil's)
           {
             if (globalQualifier)
               replace(toks[i - 1].offset, t.offset + t.length - toks[i - 1].offset, library->second + "::" + library->first);
@@ -4931,9 +4931,9 @@
           // translation unit). Not a destructor's name after its class (`FMesh::~FMesh()`, `p->~FMesh()`),
           // nor offsetof's member; a class's name after its class-key where it is a use (`struct Brush *`).
           std::string name(spelling(i));
-          if (const DirectiveRange* via = directiveFinding(name, t.offset, i + 1 < toks.size() && toks[i + 1].is(P::ColonColon));
+          if (const DirectiveRange* via = directiveFinding(name, t.offset, i + 1 < toks.size() && toks[i + 1].is(P::ColonColon), true);
               via && (via->removed || (libraryTypes && libraryTypes->count(name)) || globalNamed(name)) &&
-              !declaredCloser(name, t.offset, via->at) && (!declaredNameAt(i) || elaboratedTypeUseAt(i)))
+              !declaredCloser(name, t.offset, via->at, true) && (!declaredNameAt(i) || elaboratedTypeUseAt(i)))
           {
             insert(t.offset, via->key);
             counts.add(via->removed ? "names of a removed using-directive qualified" : "names clashing with a global one qualified by their namespace");
@@ -4985,7 +4985,7 @@
           // took the argument through its conversion silently; cppinput call_found_by_its_argument_stays_the_programs).
           static const std::set<std::string_view> cMath = {"abs", "fabs", "floor", "ceil", "round", "trunc", "sqrt", "pow", "fmod", "exp", "log",
                                                            "sin", "cos", "atan2", "lround", "nextafter"};
-          if (!in.c && cMath.count(spelling(i)) && !shadowedAt(std::string(spelling(i)), t.offset) &&
+          if (!in.c && cMath.count(spelling(i)) && !shadowedAt(std::string(spelling(i)), t.offset, true) &&
               !programFunctionFoundAt(std::string(spelling(i)), t.offset))
           {
             if (argumentFoundFunction(std::string(spelling(i)), i))
@@ -5000,7 +5000,7 @@
         }
         if (t.getKind() == TokenKind::Identifier && i + 2 < toks.size() &&
             !(i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon) || toks[i - 1].getKind() == TokenKind::Identifier)) &&
-            !shadowedAt(std::string(spelling(i)), t.offset))
+            !shadowedAt(std::string(spelling(i)), t.offset, true))
         {
           // What C++ finds by its argument and kpp's std would too only for a class: `begin(cells)` of an array,
           // `get<Component>(chunk)` with its template arguments, `make_error_code(errc)` (design.md 16). With an argument:
