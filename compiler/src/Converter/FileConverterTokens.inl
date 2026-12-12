@@ -3158,7 +3158,18 @@
       }
       if (brace >= toks.size())
         return;
-      replace(toks[k].offset, toks[k].length, "class");
+      // What was inserted before the keyword goes into its rewrite, which would drop it (each insertion left empty, not
+      // erased: widenedFormats holds edits by their index): writePrivate's `private ` of a struct of an anonymous
+      // namespace, until 2026-12-12 lost, so that the class was global (Blender's libmv frame_accessor.cc's
+      // LibmvFrameAccessor, whose base a private using-declaration names).
+      std::string inserted;
+      for (Edit& e : edits)
+        if (e.offset == toks[k].offset && e.length == 0 && !e.before && !e.firstOf)
+        {
+          inserted += e.text;
+          e.text.clear();
+        }
+      replace(toks[k].offset, toks[k].length, inserted + "class");
       if (!(brace + 2 < toks.size() && toks[brace + 1].is(Kw::public_) && toks[brace + 2].is(P::Colon)))
       {
         size_t lineStart = text.rfind('\n', toks[k].offset);
