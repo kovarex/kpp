@@ -15,7 +15,9 @@ struct QueryParameter
   bool positional = false;
   bool required = false;
   const char* values = nullptr; // a string's allowed values, comma-separated (null: any)
-  const char* alias = nullptr;  // (strings) a request's name for it of one value alone: name, query, path
+  // a request's other names for it, comma-separated: of one value alone (name, query, path), and those agents guess before
+  // they read the schema (file, files; names for find's texts)
+  const char* alias = nullptr;
 };
 
 struct QueryTool
@@ -28,7 +30,8 @@ struct QueryTool
 
 // The tools, each that writes no file with the two parameters that cut a long answer: maxChars, after which the answer
 // ends with `next: CURSOR`, and cursor, with which the same query goes on from there. A cursor is a line of the answer,
-// which is in one order however often it is asked: nothing is kept between the two queries.
+// which is in one order however often it is asked, with a mark of that line's text, by which it is found again where an
+// edit in between moved it: nothing is kept between the two queries.
 std::vector<QueryTool> withAnswerCut(std::vector<QueryTool> tools)
 {
   for (QueryTool& t : tools)
@@ -59,7 +62,8 @@ const std::vector<QueryTool>& queryTools()
      "and its libraries' before imported C's. Under their files, each with its line, kind and qualified name. A text with :: looks in the scopes "
      "so named (Box::ar), and Box:: lists Box's names. rev: the declarations the files of a revision write, another branch's without a "
      "checkout.",
-     {{"texts", "strings", "The texts names match, one or several, each answered in turn", true, true, nullptr, "query"},
+     {{"texts", "strings", "The texts names match, one or several, each answered in turn", true, true, nullptr,
+       "query,text,name,names"},
       {"limit", "integer", "At most this many lines of each (default 50)"},
       {"rev", "string", "A revision (a commit, a branch, a tag): answered from the files as they are there, read through git and parsed, "
                         "nothing resolved"}}},
@@ -233,7 +237,7 @@ const std::vector<QueryTool>& queryTools()
      "What a file holds, instead of reading it: ask it first of a file you do not know, with depth 0 of a long one. "
      "A file's declarations, nested as they are: each with its line and declaration (its kind where the text does not show it). rev: the file's at a revision.",
      {{"paths", "strings", "The files' paths, one or several, each answered in turn: from the project's folder, or absolute", true, true, nullptr,
-       "path"},
+       "path,file,files"},
       {"depth", "integer", "Only the declarations nested this deep or less, a namespace's as its own: 0 a file's classes and functions, 1 "
                            "their members too, not their nested types' (default: all); a declaration cut so says how many are in it"},
       {"rev", "string", "A revision (a commit, a branch, a tag): answered from the files as they are there, read through git and parsed, "

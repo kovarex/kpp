@@ -222,12 +222,13 @@ reading its files. Ask it before grep and before reading whole files (`kpp query
 | change a function without reading its file: new text in its place, after it, or one text in it (the file is written) | `kpp query replace Inserter::update --from new.txt`, `kpp query insertAfter Inserter::update --text "..."`, `kpp query edit Inserter::update --old "..." --new "..."` |
 | a file's declarations; its classes and functions alone | `kpp query outline src/Entity/Inserter.kpp [--depth 0]` |
 | the program's errors now, without a build, and which folder and branch was asked; those new and gone since the last | `kpp query check [--since-last]` |
-| the same of another checkout (a worktree) | `kpp query --project C:\work\fix check` |
+| the same of another checkout (a worktree, by its folder or its name) | `kpp query --project C:\work\fix check` |
 
 A name is written as code writes it, and its tail is enough (`moveHandTo`); a test is `test Name`; an operator function
 is `Inserter::operator==`, `operator[]`, `Inserter::operator new`; `NAME:LINE` picks one of several so named. The
-answers are of the project in the current folder: in a worktree, ask from the worktree, or with `--project` (the
-tools' `project`). Each query but rename, replace, insertAfter, edit, path and type takes several names, each answered
+answers are of the project in the current folder, and the tools' of the folder their server started in (a worktree
+session's worktree): leave the tools' `project` out for it, and give `--project` (`project`) only for another
+checkout. Each query but rename, replace, insertAfter, edit, path and type takes several names, each answered
 in turn: ask for all you need in one call (`kpp query body Inserter::update Inserter::moveHandTo`; the tools' `names`
 list). The first query starts the project's compile server, which checks the program (the game: up to a minute); the
 next ones check only what changed, so they follow your edits. A long answer ends with `next: CURSOR`: the same query

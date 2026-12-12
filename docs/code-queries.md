@@ -64,7 +64,8 @@ use in code an error leaves unresolved is not in it (`check` lists the errors).
 ### Which project
 
 The program asked is the one of the project's folder: the current directory's, or `--project DIR`'s (build.kpp found
-upward from it). A checkout's worktree is another folder with a program of its own, so a session that edits a worktree
+upward from it; DIR may also be a git worktree's name, of the repository the current directory is in: its entry's name
+in the repository, its folder's name as `git worktree add` gives it). A checkout's worktree is another folder with a program of its own, so a session that edits a worktree
 asks with that worktree's folder: `check`'s answer names the folder and its git branch (`checked debug with tests in
 game-fix (branch fix)`), and so does the answer for a name the program has none of.
 `outline` of a file that is not under the folder answers "outside this project (FOLDER)". Each project's queries are
@@ -261,8 +262,10 @@ lists of the last 16 clients.
 
 `--max-chars N` (kpp --mcp's `maxChars`) cuts an answer at the end of the line where it would pass N characters, and
 it then ends with `next: CURSOR (M more lines; the same query with cursor CURSOR gives them)`; `--cursor CURSOR`
-(`cursor`) gives the same query's answer from there. A cursor is a line of the answer, so nothing is kept between the
-two queries, and a cursor past the answer's end (the program changed since) is refused. `kpp --mcp` cuts at 20,000
+(`cursor`) gives the same query's answer from there. A cursor is `LINE@MARK`: a line of the answer and a mark of that
+line's text and the two before it (their leading line numbers left out), so nothing is kept between the two queries.
+Where an edit in between moved those lines, the cursor resumes where they are now (the nearest, when the same lines
+repeat); where they are gone, it is refused. A cursor of a line alone (`LINE`) resumes at that line. `kpp --mcp` cuts at 20,000
 characters unless a call gives `maxChars`.
 
 ### Rename
@@ -326,11 +329,16 @@ answering text). `initialize` tells the agent when to ask the tools (before a te
 the order of a change (outline, body, edit, check with sinceLast, tests with changed) and what each tool stands in
 for (its instructions, at most 2000 characters, naming every tool). `tools/list` gives each tool, its description
 starting with a sentence of when to ask it, with its parameters as a JSON Schema, with kpp query's option names:
-`texts`, `names` and `paths`, lists of strings, of which one string is taken as one; rename's `name` and `to`;
+`texts`, `names` and `paths`, lists of strings, of which one string is taken as one, and one string that is a JSON list
+of strings (`"[\"Box\"]"`) as that list; rename's `name` and `to`;
 replace's and insertAfter's `name`, `text` and `from`; `line`, `limit`, `what`, `inherited`, `filter`, `full`,
 `access`, `as`, `rev`, `diff`, `reads`, `functions`, `depth` and `changed`; edit's `name`, `old`, `new`, `oldFrom` and `newFrom`;
-type's `place`; check's `sinceLast` and `client`; `maxChars` and `cursor` on every tool that writes no file; and on every tool `project`, another
-project's folder (absolute, or from the server's), whose program that call asks: its own compile server answers,
+type's `place`; check's `sinceLast` and `client`; `maxChars` and `cursor` on every tool that writes no file. A parameter
+is also taken by the names agents guess before they read the schema: `name` for `names`, `path`, `file` and `files` for
+outline's `paths`, `query`, `text`, `name` and `names` for find's `texts` (kpp query's `--file` too). On every tool,
+`project` is left out for the server's own project, the folder it was started in, which `check`'s answer names (a worktree
+session's server is its worktree's); it is given only for another project: its folder (absolute, or from the server's)
+or a git worktree's name, whose program that call asks: its own compile server answers,
 started when it has none, and this server's project stays as it is (with `--no-server`, or when no server answers,
 the one program this process keeps becomes that project's, and the next call's project is checked whole again).
 Each `tools/call` is a query of the cell,

@@ -110,11 +110,13 @@ outline Square.kpp
 members Square
 cd .
 # The project asked: check's answer names its folder and its branch, and so does a name the program has none of; a
-# file outside it; another project's program (other/, a build.kpp of its own) by --project and from its folder.
+# file outside it; another project's program (other/, a build.kpp of its own) by --project, by its name as a git
+# worktree, and from its folder.
 --project other check
 --project other find Crate
 --project other/src members Crate
 --project nowhere check
+--project other-tree members Crate
 cd other
 find Box
 outline ../src/Box.kpp ../nowhere.kpp src/Crate.kpp
@@ -284,10 +286,18 @@ members Box --cursor 4
 members Box --max-chars 120 --cursor 2
 members Box --cursor 400
 members Box --cursor x
-# What the command line refuses.
+# A cursor after an edit that moved its lines (a field added above them): it resumes where they are now; one whose lines
+# are gone is refused.
+edit src/Box.kpp: i32 depth = 3; => i32 spare = 0; i32 depth = 3;
+members Box --max-chars 120 --cursor 6@1944ee17
+members Box --cursor 6@00000000
+edit src/Box.kpp: i32 spare = 0; i32 depth = 3; => i32 depth = 3;
+# What the command line refuses (a parameter it has not: that tool's line of the usage alone); a parameter by another of
+# its names.
 frob x
 body
 members Box --frob
+outline --file src/Color.kpp --depth 0
 # Rename, which writes the files (the next queries see them): what it refuses (a name that is overloaded, one the
 # compiler did not resolve where it is written, a name taken, a virtual function, the standard library's, no name); a
 # fixture's base class, whose name the parser copies into the fixture; a member used in three files; a class whose file

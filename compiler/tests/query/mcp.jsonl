@@ -25,7 +25,10 @@
 {"jsonrpc":"2.0","id":28,"method":"tools/call","params":{"name":"declaration","arguments":{"name":"Crate"}}}
 {"jsonrpc":"2.0","id":29,"method":"tools/call","params":{"name":"check","arguments":{"project":"nowhere"}}}
 {"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"check","arguments":{"project":7}}}
+{"jsonrpc":"2.0","id":52,"method":"tools/call","params":{"name":"members","arguments":{"names":["Crate"],"project":"other-tree"}}}
 {"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"outline","arguments":{"path":"src/Wide.kpp","depth":0}}}
+{"jsonrpc":"2.0","id":53,"method":"tools/call","params":{"name":"outline","arguments":{"files":"[\"src/Wide.kpp\"]","depth":0}}}
+{"jsonrpc":"2.0","id":54,"method":"tools/call","params":{"name":"find","arguments":{"names":["Ledger::"],"limit":3}}}
 {"jsonrpc":"2.0","id":32,"method":"tools/call","params":{"name":"declaration","arguments":{"name":"Amount::operator new"}}}
 {"jsonrpc":"2.0","id":33,"method":"tools/call","params":{"name":"effects","arguments":{"name":"Depot::receive","depth":1}}}
 {"jsonrpc":"2.0","id":34,"method":"tools/call","params":{"name":"references","arguments":{"name":"Box","as":"field"}}}

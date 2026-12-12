@@ -85,6 +85,10 @@ def copy_project(project, edits):
     os.makedirs(os.path.join(project, ".git"))
     with open(os.path.join(project, ".git", "HEAD"), "w", encoding="utf-8", newline="\n") as f:
         f.write("ref: refs/heads/query-tests\n")
+    # (other/ as a git worktree of it named other-tree, as `git worktree add` records one, for a project named so)
+    os.makedirs(os.path.join(project, ".git", "worktrees", "other-tree"))
+    with open(os.path.join(project, ".git", "worktrees", "other-tree", "gitdir"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(os.path.join(project, "other", ".git").replace("\\", "/") + "\n")
     make_edits(project, edits)
 
 
