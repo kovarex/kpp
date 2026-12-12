@@ -6522,9 +6522,7 @@ namespace
   // Each tool's parameter beside its own: the project asked, when it is not the one this server was started for. Agents
   // passed their own folder on nearly every call; it says first when to leave it out.
   const char* mcpProjectParameter =
-    "Leave it out for this server's project, the folder it was started in (a worktree session's own worktree), which "
-    "check's answer names. Only for another checkout: its folder (absolute, or from this server's folder; or one below it), "
-    "or a git worktree's name; that project's own compile server answers.";
+    "Leave it out for this server's own folder. Only for another checkout: its folder or a git worktree's name";
 
   // A tool as tools/list gives it: its parameters as a JSON Schema object.
   Json mcpToolOf(const QueryTool& tool)
@@ -6569,27 +6567,25 @@ namespace
   const char* mcpInstructions =
     // The rule, then the order of a change, then what each tool stands in for: a client may show only the start.
     "kpp's code queries: this project's program as the kpp compiler resolved it, asked by name. Ask them before a text "
-    "search and before reading a .kpp file: the answers are shorter, and a use is one the compiler resolved (a text "
-    "search also finds comments, strings and other declarations of the name). The program is the one of the folder this "
+    "search and before reading a .kpp file: the answers are shorter, and a use is one the compiler resolved. The program "
+    "is the one of the folder this "
     "server was started in, a worktree session's own worktree (check's answer names it and its branch): leave project "
     "out for it, and give project (a folder, or a worktree's name) only to ask about another checkout.\n\n"
-    "A change, in order: outline a file you do not know (depth 0 of a long one); body the functions you will change; "
-    "edit a few lines of one, replace the whole of one or insertAfter a new one, none of which needs the file read; "
+    "A change, in order: outline a file you do not know; body the functions you will change; "
+    "edit a few lines of one, replace the whole of one or insertAfter a new one; "
     "check with sinceLast for the errors that made or mended; tests with changed for the tests to run.\n\n"
     "Instead of a text search: find (a name you know a part of), references and callers (uses; access write: what "
     "writes a variable; as field: what holds a type), implementations (derived classes, overrides), rename (in every "
     "file). Instead of reading files: declaration (what a name is), members (a class's fields and methods), body (a "
     "long class as an overview; match or lines: only the lines of a long one you need; rev and diff: at another "
-    "revision), callees and path (what a function calls, how one "
+    "revision, instead of git show or diff), callees and path (what a function calls, how one "
     "reaches another), effects (what a function and all it calls can write), type (an auto's type, a call's overload), "
     "layout (offsets and padding).\n\n"
     "Names are written as code writes them (Inserter, Inserter::update; the tail of a qualified name is enough; a test "
     "as `test Name`), and a tool takes several in one call (names: a list): ask for all you need at once. Places are "
     "path:line, from the project's folder; a list gives each file once, its lines under it. A place is also a name: the "
-    "declaration holding that line (body src/Box.kpp:120 after an error there; the file's name alone when one file has "
-    "it). A long answer ends with `next: CURSOR`: the same call with that cursor gives "
-    "the rest. Every answer is of the files as they are now: the first query checks the program (as long as a check of "
-    "it takes), the next ones only what changed.";
+    "declaration holding that line (body src/Box.kpp:120). A long answer ends with `next: CURSOR`: the same call with "
+    "that cursor gives the rest. Answers follow the files as they are now; the first query checks the whole program.";
 }
 
 int runMcpServer(int argc, char** argv, CompileFunction compile)

@@ -339,7 +339,9 @@ and stdout, one JSON-RPC 2.0 message a line (the protocol's versions 2024-11-05 
 answering text). `initialize` tells the agent when to ask the tools (before a text search and before reading a file),
 the order of a change (outline, body, edit, check with sinceLast, tests with changed) and what each tool stands in
 for (its instructions, at most 2000 characters, naming every tool). `tools/list` gives each tool, its description
-starting with a sentence of when to ask it, with its parameters as a JSON Schema, with kpp query's option names:
+starting with a sentence of when to ask it, then only what a call needs (every session holds the whole list, and the
+agent sees each answer's form in the answer; the rules behind the answers are this page's), with its parameters as a
+JSON Schema, each in a phrase with its default, with kpp query's option names:
 `texts`, `names` and `paths`, lists of strings, of which one string is taken as one, and one string that is a JSON list
 of strings (`"[\"Box\"]"`) as that list; rename's `name` and `to`;
 replace's and insertAfter's `name`, `text` and `from`; `line`, `limit`, `what`, `inherited`, `filter`, `full`,

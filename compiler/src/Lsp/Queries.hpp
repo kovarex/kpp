@@ -37,145 +37,98 @@ std::vector<QueryTool> withAnswerCut(std::vector<QueryTool> tools)
   for (QueryTool& t : tools)
     if (!t.writes)
     {
-      t.parameters.push_back({"maxChars", "integer", "At most about this many characters of the answer, cut at a line's end; the answer then ends with "
-                                                     "`next: CURSOR` (default: all of it; kpp --mcp: 20000)"});
-      t.parameters.push_back({"cursor", "string", "The CURSOR a cut answer ended with: the same query, with it, gives what follows"});
+      t.parameters.push_back({"maxChars", "integer", "Cut the answer at about this many characters (default 20000); it then ends with `next: CURSOR`"});
+      t.parameters.push_back({"cursor", "string", "The CURSOR a cut answer ended with: gives what follows"});
     }
   return tools;
 }
 
 const std::vector<QueryTool>& queryTools()
 {
-  static const char* name = "A declaration's name as code writes it: Inserter, Inserter::update, shapes::Box::area (the tail of a qualified name "
-                            "is enough); NAME:LINE, of several declarations so named, the one whose name is on that line, else whose text holds it; "
-                            "a place, FILE.kpp:LINE (a path, or its end when one file's is that): the innermost declaration holding the line";
-  static const char* names = "Declarations' names as code writes them, one or several, each answered in turn: Inserter, Inserter::update, "
-                             "shapes::Box::area (the tail of a qualified name is enough), an operator function's too (Box::operator==, "
-                             "operator[], Box::operator new, Box::operator bool); NAME:LINE, of several declarations so named, the "
-                             "one whose name is on that line, else whose text holds it (a use's line: the function it is in); a place, "
-                             "FILE.kpp:LINE (a path, or its end when one file's is that: Box.kpp:12), the innermost declaration holding "
-                             "the line (members, layout: its class)";
-  static const char* line = "Of several declarations so named, the one whose name is on this line (as find or declaration gives it), for each "
-                            "name without a :LINE of its own";
+  // The MCP schema says what a call needs; docs/code-queries.md has the rest, and the agent sees the answer's form.
+  static const char* name = "A name as code writes it (Box::area; its tail is enough); NAME:LINE picks one of several so named; a place, "
+                            "FILE.kpp:LINE, is the declaration holding that line";
+  static const char* names = "Names as code writes them, each answered in turn (Box::area, Box::operator==; a name's tail is enough); "
+                             "NAME:LINE picks one of several so named; a place, FILE.kpp:LINE, is the declaration holding that line";
+  static const char* line = "Picks, of several declarations so named, the one on this line";
+  static const char* rev = "A revision (commit, branch, tag): its files, parsed, nothing resolved";
   static const std::vector<QueryTool> tools = withAnswerCut({
     {"find",
      "To find a declaration from a part of its name, before a text search or a search of files. "
-     "Declarations whose names match a text: exact names first, then names starting with it and names holding it (names holding its "
-     "letters in order, each at a word's start or later in the word of the one before, only when none holds it: boxgr is BoxGrows), the program's "
-     "and its libraries' before imported C's. Under their files, each with its line, kind and qualified name. A text with :: looks in the scopes "
-     "so named (Box::ar), and Box:: lists Box's names. rev: the declarations the files of a revision write, another branch's without a "
-     "checkout.",
-     {{"texts", "strings", "The texts names match, one or several, each answered in turn", true, true, nullptr,
-       "query,text,name,names"},
+     "Best matches first; a word's initials match too (boxgr: BoxGrows). Box::ar looks in Box, Box:: lists Box's names.",
+     {{"texts", "strings", "Texts the names match, each answered in turn", true, true, nullptr, "query,text,name,names"},
       {"limit", "integer", "At most this many lines of each (default 50)"},
-      {"rev", "string", "A revision (a commit, a branch, a tag): answered from the files as they are there, read through git and parsed, "
-                        "nothing resolved"}}},
+      {"rev", "string", rev}}},
     {"declaration",
      "What a name is, in a line or two: ask it before body when the signature or the type is enough. "
-     "Each declaration of a name as written (a function's signature, a type alias's type, a variable's type and initializer), with its "
-     "kind, qualified name, place and comment (several under their files), and a function's definition's place when that is elsewhere.",
+     "Each declaration as written, with its place and comment.",
      {{"names", "strings", names, true, true, nullptr, "name"}, {"line", "integer", line}}},
     {"members",
      "A class's fields and methods without reading its file. "
-     "A class's, struct's or enum's members: its types, its data members with their initializers and its member functions, each with its "
-     "line, its access (in a class), its declaration and the first line of its comment, then its friend classes. inherited: its bases' "
-     "public and protected members too, base by base, an overridden one listed once. A class of more members than a few thousand "
-     "characters list is answered by their number of each kind, unless what or filter says which. A template's are its primary "
-     "template's, with its specializations' places (Atomic<SharedPtr<T>>, as written, gives one's); an alias's are its target's, "
-     "which the answer names first. rev: the members its file declares at a revision, no inherited ones.",
+     "A large class is answered by counts unless what or filter says which.",
      {{"names", "strings", names, true, true, nullptr, "name"},
-      {"what", "string", "fields, methods or types alone, or all however many (default: all, counted when they are many)", false, false,
+      {"what", "string", "Only fields, methods or types, or all however many (default: all, counted when many)", false, false,
        "all,fields,methods,types"},
       {"inherited", "boolean", "The bases' members too"},
       {"filter", "string", "Only the members whose names hold this text (any case)"},
-      {"rev", "string", "A revision (a commit, a branch, a tag): answered from the files as they are there, read through git and parsed, "
-                        "nothing resolved"}}},
+      {"rev", "string", rev}}},
     {"references",
      "Where a name is used, instead of a text search, which also finds comments, strings and other names so spelled. "
-     "Every use of a declaration as the compiler resolved it: by file, each use with its line, the function it is in "
-     "(whose code body gives) and the line's text; a variable's, data member's or parameter's each marked read or write (write: it can "
-     "change the value: assigned, ++, a non-const method called on it, passed by non-const reference or address). A virtual function's "
-     "include the calls through what it overrides and its overrides' uses; a constructor's, the objects it builds. Places where the name "
-     "appears and the compiler resolved nothing (code this cell does not compile: an `if constexpr` branch, a `when`; a template no "
-     "instance uses) are listed after them, apart (with access: counted).",
+     "Every use the compiler resolved, by file and the function it is in; a variable's marked read or write. Places it could "
+     "not resolve (code this configuration does not compile) are listed apart.",
      {{"names", "strings", names, true, true, nullptr, "name"},
       {"line", "integer", line},
       {"limit", "integer", "At most this many uses of each (default 200)"},
-      {"access", "string", "A variable's, data member's or parameter's reads alone, or writes alone", false, false, "read,write"},
-      {"as", "string", "field: not its uses but what holds it, of a class, struct or enum: the data members whose types have it (itself, "
-                       "T*, T&, T^, or a container of those: std::Vector<T*>), each marked how, and the lambdas that capture it by a capture "
-                       "written out",
-       false, false, "field"}}},
+      {"access", "string", "Only reads, or only writes", false, false, "read,write"},
+      {"as", "string", "field: instead of a type's uses, the data members and lambda captures that hold it", false, false, "field"}}},
     {"callers",
-     "Who calls a function or writes a variable, a line per function: ask it before references when the functions are enough. "
-     "The functions that use a declaration, each once under its file, with its number of uses and the line of its first: references by function "
-     "(of a variable or data member, those that write it say so).",
+     "Who calls a function or writes a variable, a line per function: ask it before references when the functions are enough.",
      {{"names", "strings", names, true, true, nullptr, "name"},
       {"line", "integer", line},
       {"limit", "integer", "At most this many functions of each (default 200)"},
-      {"access", "string", "The functions that read a variable, data member or parameter, or those that write it", false, false, "read,write"}}},
+      {"access", "string", "Only the functions that read it, or only those that write it", false, false, "read,write"}}},
     {"body",
      "A function's or a class's code, instead of reading its file: the text that edit and replace change. "
-     "A declaration's text, its first line and every tenth with its number, its comment above it: a function's definition, a "
-     "variable's with its initializer, a class's or an enum's. A class or enum of more than 60 lines is an overview: its fields, "
-     "comments and one-line functions as written, each function written over several lines as one line, its signature and "
-     "`{ ... }` with its number of lines (body CLASS::FUNCTION gives it), a nested class of more than 30 lines so too; full: its "
-     "whole text. match, lines: only those lines of its whole text, each with its number, `...` for each gap. rev: its text at a "
-     "revision (found there by its name, in another file too); diff: what changed in it since a revision.",
+     "A class over 60 lines is an overview, its functions folded (body CLASS::FUNCTION gives one). rev: its text at a "
+     "revision; diff: what changed in it since one.",
      {{"names", "strings", names, true, true, nullptr, "name"},
       {"line", "integer", line},
       {"limit", "integer", "At most this many lines of each (default 400)"},
-      {"full", "boolean", "A class's or an enum's whole text, its functions' bodies too"},
-      {"match", "string", "A regular expression (ECMAScript's): only the lines it matches a part of, with context lines around "
-                          "each"},
-      {"context", "integer", "With match: this many lines before and after each line matched (default 2)"},
-      {"lines", "string", "Only the file's lines in this range, as FIRST-LAST or one LINE (with match: of those, the lines "
-                          "matched)"},
-      {"rev", "string", "A revision (a commit, a branch, a tag): answered from the files as they are there, read through git and parsed, "
-                        "nothing resolved"},
-      {"diff", "string", "A revision: the declaration's text now against its text there, as a diff's hunks"}}},
+      {"full", "boolean", "A class's whole text, nothing folded"},
+      {"match", "string", "A regular expression (ECMAScript): only the lines it matches, with context lines around each"},
+      {"context", "integer", "With match: lines before and after each match (default 2)"},
+      {"lines", "string", "Only the file's lines FIRST-LAST, or one LINE"},
+      {"rev", "string", rev},
+      {"diff", "string", "A revision: what changed in it since then, as diff hunks"}}},
     {"implementations",
      "Who derives from a class or overrides a virtual function, which a text search cannot tell. "
-     "A class's derived classes at every depth, or a virtual member function's overrides in them, each with its place.",
+     "Derived classes at every depth, or the overrides.",
      {{"names", "strings", names, true, true, nullptr, "name"}, {"line", "integer", line}}},
     {"tests",
      "Which tests to run after a change, instead of all of them: changed, for everything changed since a revision. "
-     "The tests that run a declaration's code as far as the compiler can tell: those whose code uses it, or calls a function that "
-     "does, at any depth, each with its place and the functions between (by suite when more than limit, after those whose own code "
-     "or suite uses it, with the test runner's arguments that run just them), then the test runner's arguments that run them. "
-     "Those that reach it only through a call of a virtual function, which runs it only for some objects, are counted apart; of "
-     "them, and of tests too many to list, those whose code or suite names its class are listed as the likeliest.",
+     "The tests that reach a declaration's code, and the test runner's arguments that run them.",
      {{"names", "strings", names, true, false, nullptr, "name"},
       {"line", "integer", line},
       {"limit", "integer", "At most this many tests of each listed, else their suites (default 50)"},
-      {"changed", "string", "A revision (a commit, a branch, a tag), instead of names: the tests that run any function whose code the files "
-                            "as they are now change against it (git's diff of the .kpp files, new files too), as one answer; a line "
-                            "changed outside any function (a data member, a global) is named, and what it reaches is not looked for"}}},
+      {"changed", "string", "A revision, instead of names: the tests that reach any function changed since it"}}},
     {"rename",
      "To rename a declaration everywhere, instead of a search and replace. "
-     "Renames a declaration in the program's files themselves: its declarations and every use the compiler resolved (a class's "
-     "constructors and destructor with it), or refuses and says why (the new name is taken, a virtual function, the standard "
-     "library's, a place where the name is written and the compiler resolved nothing). Onto the name of a member function its "
-     "class already has, of the same signature, it merges into that one: every use calls it, and its own declarations are removed. "
-     "Answers the places changed, by file, and the lines it made longer than 130 characters, the style's limit.",
+     "Every use the compiler resolved, in the files themselves, or a refusal saying why. Onto a method of the same signature its "
+     "class already has, it merges into that one.",
      {{"name", "string", name, true, true}, {"to", "string", "The new name", false, true}, {"line", "integer", line}},
      true},
     {"replace",
      "To rewrite a function or a declaration whole without reading its file; for a few lines of one, edit. "
-     "Writes a declaration's file with new text in place of the declaration: the lines body shows (its comment above it too), so a "
-     "function is changed without reading its file. The new text is given whole, indented as it is to stand. Nothing is written when "
-     "the file would not parse with it (the answer is the error) or changed since the program was checked. Answers the new text's "
-     "line range. An empty text removes the declaration.",
+     "The new text takes the place of the lines body shows (its comment too). Nothing is written when the file would not parse "
+     "with it or changed since the program was checked.",
      {{"name", "string", name, true, true},
-      {"text", "string", "The new text: the declaration whole, its lines as they are to stand in the file (empty: the declaration is removed)"},
+      {"text", "string", "The declaration whole, its lines as they are to stand in the file (empty: the declaration is removed)"},
       {"from", "string", "A file that holds the new text, instead of text"},
       {"line", "integer", line}},
      true},
     {"insertAfter",
      "To add a function or a member after another without reading the file. "
-     "Writes a declaration's file with new text after the declaration's last line (a new member function after another, a function "
-     "after a class), under the checks of replace. The text's lines are inserted as given: an empty first line where one is to "
-     "stand between. Answers the new text's line range.",
+     "The text goes after the declaration's last line, as given: start it with an empty line where one is to stand between.",
      {{"name", "string", name, true, true},
       {"text", "string", "The new text, its lines as they are to stand in the file"},
       {"from", "string", "A file that holds the new text, instead of text"},
@@ -183,12 +136,8 @@ const std::vector<QueryTool>& queryTools()
      true},
     {"edit",
      "To change a few lines inside a function without reading its file or sending it whole: body's text is enough to go by. "
-     "Writes a declaration's file with one text inside the declaration changed to another: old must be in the lines body shows (its "
-     "comment above it too) exactly once, and the new text takes its place, so a line of a function is changed without sending the "
-     "function whole. Of several declarations so named, the one old is in. Where old is not there as written, its lines' leading "
-     "whitespace is set aside, and the new text moved as far as the file's lines are. Nothing is written when old is there no times "
-     "(the answer shows the line most like old's missing one) or several (the answer says how many), or under the checks of replace. "
-     "Answers the changed lines.",
+     "old must occur once in the lines body shows (its leading whitespace may differ); new takes its place. Of several "
+     "declarations so named, the one old is in.",
      {{"name", "string", name, true, true},
       {"old", "string", "The text to change, as it is in the file: enough of it to be there once"},
       {"new", "string", "The text in its place (none: old is removed)"},
@@ -198,65 +147,43 @@ const std::vector<QueryTool>& queryTools()
      true},
     {"effects",
      "Whether a function can change some state, through everything it calls, before reading what it calls. "
-     "What a function can change: the data members and globals written by it and by every function it can call, at any depth, a "
-     "line per class (Class: field, field (3)), each with the number of functions that write it when more than one; functions: each "
-     "on a line of its own with the first function found to write it and its place. A call of a virtual function counts every "
-     "override; calls through a function pointer or a std::Function cannot be followed and are listed apart, as are the functions "
-     "reached that have no body here.",
+     "The data members and globals it and its callees write, a line per class.",
      {{"names", "strings", names, true, true, nullptr, "name"},
       {"line", "integer", line},
       {"limit", "integer", "At most this many data members and globals of each (default 200)"},
       {"reads", "boolean", "Those it only reads too"},
-      {"functions", "boolean", "Each data member and global on a line of its own, with the first function found to write it and the place"},
+      {"functions", "boolean", "Each on a line of its own, with the first function found to write it"},
       {"depth", "integer", "Only what is reached through this many calls or fewer: 0 the function's own code (default: all)"}}},
     {"callees",
      "What a function calls, without reading its code. "
-     "The functions a function calls, each once with the place of the first call: those its own code names, the operators and "
-     "constructors it calls without a name, and the destructors it runs; a call of a virtual function lists every override. depth: "
-     "what those call too, by depth. Calls through a function pointer or a std::Function cannot be followed and are listed apart.",
+     "Each callee once with its first call's place (operators, constructors and destructors too).",
      {{"names", "strings", names, true, true, nullptr, "name"},
       {"line", "integer", line},
       {"limit", "integer", "At most this many functions of each (default 200)"},
       {"depth", "integer", "What is reached through this many calls or fewer (default 1: its own code's calls)"}}},
     {"path",
      "How one function reaches another, or that it cannot: whether update can end in save. "
-     "One shortest chain of calls from a function to another, each function with its place and the line it makes the next call at, or that the first cannot reach the second "
-     "through the calls that can be followed (a virtual call: every override; not those through a function pointer or a "
-     "std::Function, which are listed).",
-     {{"names", "strings", "Two functions' names as code writes them: the one the chain starts at, then the one it ends at", true, true}}},
+     "One shortest chain of calls, each with its place.",
+     {{"names", "strings", "Two functions: the one the chain starts at, then the one it ends at", true, true}}},
     {"type",
      "What an `auto` is and which overload a call picks, without reading the declarations. "
-     "The types on a line of a file, as the compiler resolved them: of each `auto` local declared there and of each call made there, a "
-     "call with the overload it resolved to and its place. With an expression after the place, as it is written on the line: that "
-     "expression's type (and the function it calls).",
-     {{"place", "string", "FILE:LINE (the file from the project's folder, or absolute), then the expression on that line when one is meant: "
-                          "src/Box.kpp:12, or src/Box.kpp:12 box.volume()",
-       true, true}}},
+     "The types of a line's `auto` locals and calls, or of one expression on it.",
+     {{"place", "string", "FILE:LINE, then an expression on that line when one is meant: src/Box.kpp:12 box.volume()", true, true}}},
     {"layout",
      "A class's size, offsets and padding, for work on memory and cache use. "
-     "A class's or struct's size and alignment, and each part's offset and size in its order in memory: its vtable pointer, its base "
-     "classes and its data members, with the bytes of padding after each. For the configuration checked. A template's instance is "
-     "named with its arguments (Pair<i32, f32>), one the program's data members, globals or aliases have.",
+     "A template's instance is named with its arguments (Pair<i32, f32>).",
      {{"names", "strings", names, true, true, nullptr, "name"}}},
     {"outline",
-     "What a file holds, instead of reading it: ask it first of a file you do not know, with depth 0 of a long one. "
-     "A file's declarations, nested as they are: each with its line and declaration (its kind where the text does not show it). rev: the file's at a revision.",
-     {{"paths", "strings", "The files' paths, one or several, each answered in turn: from the project's folder, or absolute", true, true, nullptr,
-       "path,file,files"},
-      {"depth", "integer", "Only the declarations nested this deep or less, a namespace's as its own: 0 a file's classes and functions, 1 "
-                           "their members too, not their nested types' (default: all); a declaration cut so says how many are in it"},
-      {"rev", "string", "A revision (a commit, a branch, a tag): answered from the files as they are there, read through git and parsed, "
-                        "nothing resolved"}}},
+     "What a file holds, instead of reading it: ask it first of a file you do not know, with depth 0 of a long one.",
+     {{"paths", "strings", "Files, each answered in turn: from the project's folder, or absolute", true, true, nullptr, "path,file,files"},
+      {"depth", "integer", "Only declarations nested this deep or less: 0 a file's classes and functions, 1 their members too "
+                           "(default: all)"},
+      {"rev", "string", rev}}},
     {"check",
      "Whether the program compiles now, without a build: after edits, with sinceLast, only what they broke or mended. "
-     "The program's errors and warnings as its files are now (path:line:column: severity: message; several of one message: the message "
-     "once, then their places by file, at most 5 a file, the project's first), and what was checked: the configuration, whether with "
-     "tests, the project's folder's name and its git branch. sinceLast: only what changed since this "
-     "client's last check with sinceLast: the errors and warnings that are new, where those that are gone were, and how many are as "
-     "before (one that only moved to another line is as before); the client's first answers as check does.",
+     "The errors and warnings, and what was checked: configuration, folder and branch.",
      {{"sinceLast", "boolean", "Only what is new and what is gone since this client's last check with sinceLast"},
-      {"client", "string", "With sinceLast: who asks, when several share one way of asking (default: kpp query's runs are one client, "
-                           "each kpp --mcp server its own)"}}},
+      {"client", "string", "With sinceLast: who asks (default: this server)"}}},
   });
   return tools;
 }
