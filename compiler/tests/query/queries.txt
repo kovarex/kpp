@@ -74,6 +74,18 @@ body Ledger
 body Ledger --full --limit 8
 body Ledger::Archive --limit 6
 body Ledger::Entry::weighted Ledger::change
+# Part of a declaration's whole text, folded or not: the lines a regular expression matches with context lines around
+# them, `...` for each gap; a range of the file's lines, alone or with match; none matched, none in the range; wrong
+# ones (and at a revision, below).
+body Ledger --match "total|stored" --context 1
+body Ledger --match "\+=" --context 0 --limit 2
+body Ledger --lines 28-33
+body Ledger::add:80 --lines 81-200 --match amount --context 0
+body Ledger::change --match nothingSoNamed
+body Ledger::change --lines 1-5
+body Ledger --lines 33-28
+body Ledger --match "(unclosed"
+body Ledger --context 3
 implementations geometry::Shape
 implementations Shape::grow
 implementations Box::grow
@@ -250,6 +262,8 @@ members Box --rev before --inherited
 body Box::isFlat --rev before
 body Box::grow --rev nowhere
 body Box::grow --rev before --diff before
+body Box::grow --match grow --diff before
+body Stock::changes --rev before --match size
 body Box::grow --diff before
 # The tests of what changed against a revision (tests --changed): the functions whose code changed, the lines changed
 # outside any function, and the tests that run those functions; what is refused (no such revision, names with it, neither).

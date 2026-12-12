@@ -16,6 +16,7 @@
 {"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"tests","arguments":{"name":"totalArea"}}}
 {"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"rename","arguments":{"name":"Box::width","to":"depth"}}}
 {"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"body","arguments":{"names":["Box::volume","test BoxGrows"]}}}
+{"jsonrpc":"2.0","id":220,"method":"tools/call","params":{"name":"body","arguments":{"names":["Ledger"],"match":"total","context":0,"lines":"20-40"}}}
 {"jsonrpc":"2.0","id":23,"method":"tools/call","params":{"name":"references","arguments":{"names":"Stock::boxes","access":"write"}}}
 {"jsonrpc":"2.0","id":24,"method":"tools/call","params":{"name":"callers","arguments":{"names":[]}}}
 {"jsonrpc":"2.0","id":25,"method":"tools/call","params":{"name":"find","arguments":{"texts":["Ledger::","nothingSo"]}}}

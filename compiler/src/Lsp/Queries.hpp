@@ -109,15 +109,21 @@ const std::vector<QueryTool>& queryTools()
       {"access", "string", "The functions that read a variable, data member or parameter, or those that write it", false, false, "read,write"}}},
     {"body",
      "A function's or a class's code, instead of reading its file: the text that edit and replace change. "
-     "A declaration's text with its line numbers, its comment above it: a function's definition, a variable's with its initializer, a "
-     "class's or an enum's. A class or enum of more than 60 lines is an overview: its fields, comments and one-line functions as "
-     "written, each function written over several lines as one line, its signature and `{ ... }` with its number of lines (body "
-     "CLASS::FUNCTION gives it), a nested class of more than 30 lines so too; full: its whole text. rev: its text at a revision (found "
-     "there by its name, in another file too); diff: what changed in it since a revision.",
+     "A declaration's text, its first line and every tenth with its number, its comment above it: a function's definition, a "
+     "variable's with its initializer, a class's or an enum's. A class or enum of more than 60 lines is an overview: its fields, "
+     "comments and one-line functions as written, each function written over several lines as one line, its signature and "
+     "`{ ... }` with its number of lines (body CLASS::FUNCTION gives it), a nested class of more than 30 lines so too; full: its "
+     "whole text. match, lines: only those lines of its whole text, each with its number, `...` for each gap. rev: its text at a "
+     "revision (found there by its name, in another file too); diff: what changed in it since a revision.",
      {{"names", "strings", names, true, true, nullptr, "name"},
       {"line", "integer", line},
       {"limit", "integer", "At most this many lines of each (default 400)"},
       {"full", "boolean", "A class's or an enum's whole text, its functions' bodies too"},
+      {"match", "string", "A regular expression (ECMAScript's): only the lines it matches a part of, with context lines around "
+                          "each"},
+      {"context", "integer", "With match: this many lines before and after each line matched (default 2)"},
+      {"lines", "string", "Only the file's lines in this range, as FIRST-LAST or one LINE (with match: of those, the lines "
+                          "matched)"},
       {"rev", "string", "A revision (a commit, a branch, a tag): answered from the files as they are there, read through git and parsed, "
                         "nothing resolved"},
       {"diff", "string", "A revision: the declaration's text now against its text there, as a diff's hunks"}}},
@@ -246,11 +252,22 @@ const std::vector<QueryTool>& queryTools()
   return tools;
 }
 
+// The part of a declaration's text body shows (its match, context and lines): all of it when none is given.
+struct BodyCut
+{
+  bool matching = false;
+  std::regex match;
+  size_t context = 2;
+  size_t first = 0, last = SIZE_MAX; // the file's lines
+  bool any() const { return this->matching || this->first != 0 || this->last != SIZE_MAX; }
+};
+
 struct Queries
 {
   Server& server;
   const KeptProgram& program;
   fs::path folder; // places are written from it
+  BodyCut cut;     // body's
 
   GlobalScope& global() const { return *this->program.global; }
 
@@ -2591,17 +2608,22 @@ struct Queries
 
   // A declaration's lines from `from` (its comment's first) with their numbers, at most limit; a class or enum of more
   // than OVERVIEW_LINES lines as an overview unless full, its longer functions and nested types each one line
-  // `{ ... }  N lines`.
+  // `{ ... }  N lines`; with a cut, those of its whole text the cut keeps.
   std::string numberedLines(const Decl* shownDecl, size_t from, size_t firstLine, size_t lastLine, size_t limit, bool full)
   {
     const ParsedFile* f = shownDecl->file;
+    if (this->cut.any())
+      return this->cutLines(f, from, lastLine, limit);
     std::string out;
     std::vector<Fold> folds;
     if (!full && (shownDecl->kind == NodeKind::ClassDecl || shownDecl->kind == NodeKind::EnumDecl) && lastLine - firstLine + 1 > OVERVIEW_LINES)
       this->foldMembers(shownDecl, folds);
     std::sort(folds.begin(), folds.end(), [](const Fold& a, const Fold& b) { return a.first < b.first; });
-    std::vector<std::string> lines; // (each with its number: a fold's, first-last)
+    // (numbers are a tenth of the tokens: only the first line, every tenth, each fold's first-last and the line after it
+    // have one, enough to count to any line)
+    std::vector<std::string> lines;
     size_t next = 0;
+    bool afterFold = false;
     for (size_t at = from; at <= lastLine;)
     {
       while (next < folds.size() && folds[next].first < at)
@@ -2610,9 +2632,11 @@ struct Queries
       {
         lines.push_back(std::to_string(at) + "-" + std::to_string(folds[next].last) + " " + folds[next].shown);
         at = folds[next].last + 1;
+        afterFold = true;
         continue;
       }
-      lines.push_back(std::to_string(at) + " " + this->rawLine(f, at));
+      lines.push_back((at == from || at % 10 == 0 || afterFold ? std::to_string(at) + " " : std::string()) + this->rawLine(f, at));
+      afterFold = false;
       ++at;
     }
     for (size_t i = 0; i < lines.size() && i < limit; ++i)
@@ -2622,6 +2646,47 @@ struct Queries
     if (!folds.empty())
       out += "\nnote: an overview (more than " + std::to_string(OVERVIEW_LINES) + " lines): body " + this->qualified(const_cast<Decl*>(shownDecl)) +
              "::NAME shows a member folded above (NAME:LINE, a line of it, picks one of several so named); full shows the whole text";
+    return out;
+  }
+
+  // The lines from to last the cut keeps, with their numbers, at most limit; `...` for each gap between them.
+  std::string cutLines(const ParsedFile* f, size_t from, size_t lastLine, size_t limit)
+  {
+    size_t first = std::max(from, this->cut.first), last = std::min(lastLine, this->cut.last);
+    if (first > last)
+      return "\nnone of its lines is in " + lineRange(this->cut.first, this->cut.last) + ": it is on line" + (lastLine == from ? " " : "s ") +
+             lineRange(from, lastLine);
+    std::vector<bool> kept(last - first + 1, !this->cut.matching);
+    size_t matched = 0;
+    if (this->cut.matching)
+      for (size_t at = first; at <= last; ++at)
+        if (std::string text = this->rawLine(f, at); std::regex_search(text, this->cut.match))
+        {
+          ++matched;
+          size_t around = this->cut.context;
+          for (size_t k = at - std::min(around, at - first); k <= std::min(last, at + around); ++k)
+            kept[k - first] = true;
+        }
+    if (this->cut.matching && !matched)
+      return last == first ? std::string("\nits line does not match") : "\nnone of its " + std::to_string(last - first + 1) + " lines matches";
+    std::string out;
+    size_t shown = 0, more = 0;
+    for (size_t at = first; at <= last; ++at)
+    {
+      if (!kept[at - first])
+        continue;
+      if (shown == limit)
+      {
+        ++more;
+        continue;
+      }
+      if (shown && !kept[at - first - 1])
+        out += "\n...";
+      out += "\n" + std::to_string(at) + " " + this->rawLine(f, at);
+      ++shown;
+    }
+    if (more)
+      out += "\n... " + std::to_string(more) + " more lines (limit shows more)";
     return out;
   }
 
@@ -3080,6 +3145,7 @@ struct Queries
     {
       const RevisionDecl& r = found.decls[k];
       Queries at{this->server, r.file->program, this->folder};
+      at.cut = this->cut;
       size_t firstLine = 0, lastLine = 0;
       at.linesOf(r.decl, firstLine, lastLine);
       out += (k ? "\n" : "") + at.title(r.decl) + "  " + r.file->path + ":" + lineRange(firstLine, lastLine) + " at " + rev;

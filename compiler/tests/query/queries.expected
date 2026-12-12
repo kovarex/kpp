@@ -322,10 +322,10 @@ src/Stock.kpp
 > body geometry::Square::grow
 function geometry::Square::grow  src/geometry/Square.kpp:17-21
 17   void Square::grow(i32 by)
-18   {
-19     super::grow(by);
+  {
+    super::grow(by);
 20     this.side += 2 * by;
-21   }
+  }
 
 > body Box::grow --line 11
 function Box::grow  src/Box.kpp:11
@@ -334,7 +334,7 @@ function Box::grow  src/Box.kpp:11
 > body Box::stacked
 field Box::stacked  src/Box.kpp:8
 7   /** How many boxes are stacked. */
-8   i32 stacked = 0;
+  i32 stacked = 0;
 
 > body Color::Green
 enumerator Color::Green  src/Color.kpp:3
@@ -343,25 +343,25 @@ enumerator Color::Green  src/Color.kpp:3
 > body BoxGrows
 test BoxGrows  src/BoxTests.kpp:1-6
 1 test BoxGrows
-2 {
-3   Box box;
-4   box.grow(2);
-5   check(box.width == 3);
-6 }
+{
+  Box box;
+  box.grow(2);
+  check(box.width == 3);
+}
 
 > body Stacking::StartsWithBoxes
 test Stacking::StartsWithBoxes  src/BoxTests.kpp:19-22
 19   test StartsWithBoxes : Shelf(3)
 20   {
-21     require(this.boxes == 3);
-22   }
+    require(this.boxes == 3);
+  }
 
 > body main --limit 4
 function main  src/main.kpp:19-35
 19 i32 main()
 20 {
-21   geometry::Square square(2);
-22   geometry::Circle circle(1);
+  geometry::Square square(2);
+  geometry::Circle circle(1);
 ... 13 more lines (limit shows more)
 
 > body Box::volume test BoxGrows Box::nothing
@@ -370,11 +370,11 @@ function Box::volume  src/Box.kpp:10
 
 test BoxGrows  src/BoxTests.kpp:1-6
 1 test BoxGrows
-2 {
-3   Box box;
-4   box.grow(2);
-5   check(box.width == 3);
-6 }
+{
+  Box box;
+  box.grow(2);
+  check(box.width == 3);
+}
 
 nothing is named Box::nothing in the program of <project> (branch query-tests)
 
@@ -400,10 +400,10 @@ no declaration of Ledger::add is on line 9 or holds it; its declarations:
 > body Ledger::add:82
 function Ledger::add  src/Ledger.kpp:80-84
 80   void add(i32 amount, i32 shelf)
-81   {
-82     this.entries.push_back(Entry(amount, shelf));
-83     this.balance += amount;
-84   }
+  {
+    this.entries.push_back(Entry(amount, shelf));
+    this.balance += amount;
+  }
 
 > callers Box::nothing Shelf::nothing
 nothing is named Box::nothing in the program of <project> (branch query-tests)
@@ -462,76 +462,145 @@ src/geometry/Circle.kpp: 5 declarations
 > body Ledger
 class Ledger  src/Ledger.kpp:2-104
 1 // A shop's ledger: a class of more than 60 lines, whose body is an overview (its longer functions folded).
-2 class Ledger
-3 {
-4 public:
-5   // An entry: small enough to stay whole in the overview, its longer function folded.
-6   struct Entry
-7   {
-8     i32 amount = 0;
-9     i32 shelf = 0;
+class Ledger
+{
+public:
+  // An entry: small enough to stay whole in the overview, its longer function folded.
+  struct Entry
+  {
+    i32 amount = 0;
+    i32 shelf = 0;
 10 
-11     bool isLarge() const { return this.amount > 100; }
-12 
+    bool isLarge() const { return this.amount > 100; }
+
 13-18     i32 weighted(i32 factor) const { ... }  6 lines
 19   };
 20 
-21   // The entries closed, by page, and what they add up to: long enough to be folded whole.
+  // The entries closed, by page, and what they add up to: long enough to be folded whole.
 22-67   class Archive { ... }  46 lines
 68 
 69-75   Ledger(i32 opening) : ... { ... }  7 lines
 76 
-77   i32 change() const { return this.balance - this.opened; }
-78   void add(i32 amount) { this.add(amount, 0); }
-79 
+  i32 change() const { return this.balance - this.opened; }
+  void add(i32 amount) { this.add(amount, 0); }
+
 80-84   void add(i32 amount, i32 shelf) { ... }  5 lines
 85 
-86   // Moves every entry to the archive.
+  // Moves every entry to the archive.
 87-92   void close() { ... }  6 lines
 93 
 94-97   i32 limit = 100 ...  4 lines
 98   i32 balance = 0;
-99   i32 opened = 0;
+  i32 opened = 0;
 100   std::Vector<Entry> entries;
-101   Archive archive;
-102 
-103   friend class Stock; // (the stock reads the entries)
-104 };
+  Archive archive;
+
+  friend class Stock; // (the stock reads the entries)
+};
 note: an overview (more than 60 lines): body Ledger::NAME shows a member folded above (NAME:LINE, a line of it, picks one of several so named); full shows the whole text
 
 > body Ledger --full --limit 8
 class Ledger  src/Ledger.kpp:2-104
 1 // A shop's ledger: a class of more than 60 lines, whose body is an overview (its longer functions folded).
-2 class Ledger
-3 {
-4 public:
-5   // An entry: small enough to stay whole in the overview, its longer function folded.
-6   struct Entry
-7   {
-8     i32 amount = 0;
+class Ledger
+{
+public:
+  // An entry: small enough to stay whole in the overview, its longer function folded.
+  struct Entry
+  {
+    i32 amount = 0;
 ... 96 more lines (limit shows more)
 
 > body Ledger::Archive --limit 6
 class Ledger::Archive  src/Ledger.kpp:22-67
 21   // The entries closed, by page, and what they add up to: long enough to be folded whole.
-22   class Archive
-23   {
-24   public:
-25     void store(const Entry& entry)
-26     {
+  class Archive
+  {
+  public:
+    void store(const Entry& entry)
+    {
 ... 41 more lines (limit shows more)
 
 > body Ledger::Entry::weighted Ledger::change
 function Ledger::Entry::weighted  src/Ledger.kpp:13-18
 13     i32 weighted(i32 factor) const
-14     {
-15       if (this.amount < 0)
-16         return 0;
-17       return this.amount * factor;
-18     }
+    {
+      if (this.amount < 0)
+        return 0;
+      return this.amount * factor;
+    }
 
 function Ledger::change  src/Ledger.kpp:77
 77   i32 change() const { return this.balance - this.opened; }
+
+> body Ledger --match "total|stored" --context 1
+class Ledger  src/Ledger.kpp:2-104
+29       this.pages.back().push_back(entry);
+30       this.stored += 1;
+31       this.total += entry.amount;
+32       if (entry.amount > this.largest)
+...
+44     bool empty() const { return this.pages.empty(); }
+45     i32 average() const { return this.stored > 0 ? this.total / this.stored : 0; }
+46 
+...
+50     std::Vector<std::Vector<Entry>> pages;
+51     // The entries stored.
+52     i32 stored = 0;
+53     // What their amounts add up to.
+54     i32 total = 0;
+55     // The largest amount stored.
+56     i32 largest = 0;
+57     // The day of the first entry stored.
+58     i32 firstDay = 0;
+59     // The day of the last entry stored.
+60     i32 lastDay = 0;
+61     // The entries stored from the shop's first shelf.
+62     i32 firstShelf = 0;
+63     // The entries stored from its last.
+64     i32 lastShelf = 0;
+65     // The most entries one shelf stored.
+66     i32 fullestShelf = 0;
+
+> body Ledger --match "\+=" --context 0 --limit 2
+class Ledger  src/Ledger.kpp:2-104
+30       this.stored += 1;
+31       this.total += entry.amount;
+... 2 more lines (limit shows more)
+
+> body Ledger --lines 28-33
+class Ledger  src/Ledger.kpp:2-104
+28         this.pages.emplace_back();
+29       this.pages.back().push_back(entry);
+30       this.stored += 1;
+31       this.total += entry.amount;
+32       if (entry.amount > this.largest)
+33         this.largest = entry.amount;
+
+> body Ledger::add:80 --lines 81-200 --match amount --context 0
+member function Ledger::add  src/Ledger.kpp:80-84
+82     this.entries.push_back(Entry(amount, shelf));
+83     this.balance += amount;
+
+> body Ledger::change --match nothingSoNamed
+member function Ledger::change  src/Ledger.kpp:77
+its line does not match
+
+> body Ledger::change --lines 1-5
+member function Ledger::change  src/Ledger.kpp:77
+none of its lines is in 1-5: it is on line 77
+
+> body Ledger --lines 33-28
+body: lines is a range of a file's lines, FIRST-LAST (820-860) or one LINE, not `33-28`
+[exit 1]
+
+> body Ledger --match "(unclosed"
+body: match is no regular expression (ECMAScript's): `(unclosed`
+[exit 1]
+
+> body Ledger --context 3
+body: context is the lines around each line match finds: give match too
+[exit 1]
 
 > implementations geometry::Shape
 2 classes derive from geometry::Shape, at every depth:
@@ -1500,11 +1569,11 @@ function Box::grow  src/Box.kpp:12 at before
 12   void grow() { this.grow(1); }
 function Box::grow  src/Box.kpp:15-19 at before
 14   // Grows each side by `by`.
-15   void grow(i32 by)
-16   {
-17     this.width += by;
-18     this.height += by;
-19   }
+  void grow(i32 by)
+  {
+    this.width += by;
+    this.height += by;
+  }
 
 > body Box::grow:15 --diff before
 function Box::grow  src/Box.kpp:15-19 against before (src/Box.kpp:15-19 there): 1 line added, 1 removed
@@ -1527,11 +1596,11 @@ function Stock::changes  src/Stock.kpp:16 at before
 
 class Stock  src/Stock.kpp:4-53 at before
 4 class Stock
-5 {
-6 public:
-7   void add(Color color, i32 count)
-8   {
-9     this.counts[color] += count;
+{
+public:
+  void add(Color color, i32 count)
+  {
+    this.counts[color] += count;
 ... 44 more lines (limit shows more)
 
 > members Box --rev before
@@ -1607,6 +1676,14 @@ nowhere is no revision of the repository of <project> (branch query-tests) (a co
 > body Box::grow --rev before --diff before
 rev: not with diff (one revision)
 [exit 1]
+
+> body Box::grow --match grow --diff before
+body: match and lines are of a declaration's text, diff of its changes: not both
+[exit 1]
+
+> body Stock::changes --rev before --match size
+member function Stock::changes  src/Stock.kpp:16 at before
+16   usize changes() const { return this.history.size(); }
 
 > body Box::grow --diff before
 2 declarations are named Box::grow: line picks the one to compare
@@ -1708,7 +1785,7 @@ usage: kpp query [--project DIR] [--target T] [--configuration C] [--set NAME=VA
   members NAME... [--what all|fields|methods|types] [--inherited] [--filter TEXT] [--rev REV] [--max-chars N] [--cursor TEXT]
   references NAME... [--line N] [--limit N] [--access read|write] [--as field] [--max-chars N] [--cursor TEXT]
   callers NAME... [--line N] [--limit N] [--access read|write] [--max-chars N] [--cursor TEXT]
-  body NAME... [--line N] [--limit N] [--full] [--rev REV] [--diff REV] [--max-chars N] [--cursor TEXT]
+  body NAME... [--line N] [--limit N] [--full] [--match TEXT] [--context N] [--lines TEXT] [--rev REV] [--diff REV] [--max-chars N] [--cursor TEXT]
   implementations NAME... [--line N] [--max-chars N] [--cursor TEXT]
   tests NAME... [--line N] [--limit N] [--changed TEXT] [--max-chars N] [--cursor TEXT]
   rename NAME --to TEXT [--line N]
@@ -1742,7 +1819,7 @@ usage: kpp query [--project DIR] [--target T] [--configuration C] [--set NAME=VA
   members NAME... [--what all|fields|methods|types] [--inherited] [--filter TEXT] [--rev REV] [--max-chars N] [--cursor TEXT]
   references NAME... [--line N] [--limit N] [--access read|write] [--as field] [--max-chars N] [--cursor TEXT]
   callers NAME... [--line N] [--limit N] [--access read|write] [--max-chars N] [--cursor TEXT]
-  body NAME... [--line N] [--limit N] [--full] [--rev REV] [--diff REV] [--max-chars N] [--cursor TEXT]
+  body NAME... [--line N] [--limit N] [--full] [--match TEXT] [--context N] [--lines TEXT] [--rev REV] [--diff REV] [--max-chars N] [--cursor TEXT]
   implementations NAME... [--line N] [--max-chars N] [--cursor TEXT]
   tests NAME... [--line N] [--limit N] [--changed TEXT] [--max-chars N] [--cursor TEXT]
   rename NAME --to TEXT [--line N]
@@ -1814,13 +1891,13 @@ checked debug with tests in <project> (branch query-tests): no errors
 > body Rack
 class Rack  src/BoxTests.kpp:9-15
 8 // A shelf of boxes, which the stacking tests start from.
-9 class Rack
+class Rack
 10 {
-11 public:
-12   Rack(i32 boxes) : boxes(boxes) {}
-13 
-14   i32 boxes = 0;
-15 };
+public:
+  Rack(i32 boxes) : boxes(boxes) {}
+
+  i32 boxes = 0;
+};
 
 > tests Box::size
 1 test reaches Box::size
@@ -1836,11 +1913,11 @@ inserted after function Depot::total in src/Depot.kpp: line 22
 > body Depot::note Depot::twice
 function Depot::note  src/Depot.kpp:15-19
 14   // Counts a box received.
-15   void note()
-16   {
-17     this.received += 1;
-18     ++depotVisits;
-19   }
+  void note()
+  {
+    this.received += 1;
+    ++depotVisits;
+  }
 
 function Depot::twice  src/Depot.kpp:22
 22   i32 twice() const { return this.total() * 2; }
@@ -1895,10 +1972,10 @@ edited function Depot::note in src/Depot.kpp: lines 17-18 are now 17
 > body Depot::note Depot::twice
 function Depot::note  src/Depot.kpp:15-18
 14   // Counts a box received.
-15   void note()
-16   {
-17     this.received += 3;
-18   }
+  void note()
+  {
+    this.received += 3;
+  }
 
 function Depot::twice  src/Depot.kpp:21
 21   i32 twice() const { return this.total() * 3; }

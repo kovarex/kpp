@@ -26,7 +26,7 @@ files. `kpp query --help` lists the tools:
 | `members NAME... [--what all\|fields\|methods\|types] [--inherited] [--filter TEXT] [--rev REV]` | a class's, struct's or enum's members by group, each with its line, its access (in a class), its declaration and its comment's first line; its friend classes last (`friends:`); an enum's built-ins (`count`, `str()` ...) on one line; `--inherited` adds the bases' public and protected members, an overridden one once; a class whose members would take more than 4,000 characters is answered by their number of each kind, unless `--what` (`all` too) or `--filter` says which; a filter no member's name holds says so ("Templates and aliases" for a template's and an alias's); `--rev`: the members its file declares at a revision |
 | `references NAME... [--line N] [--limit N] [--access read\|write] [--as field]` | every use the compiler resolved, by file and line, each with the function it is in and the line's text (a virtual function's through what it overrides and its overrides, a constructor's constructions); a variable's, data member's or parameter's each marked `read` or `write` and the writes counted, or with `--access` one kind alone ("Reads and writes"); then the places where the name appears and nothing was resolved: code the cell does not compile (`if constexpr`, `when`: "not compiled in this cell") and templates no instance uses; with `--access` those are counted, not listed, as none is known to read or write; `--as field`: not a type's uses but what holds it ("What holds a type") |
 | `callers NAME... [--line N] [--limit N] [--access read\|write]` | the functions with a use, each once, under its file with the line of its first use and the number of uses; of a variable or data member, `writes` on those that write it, or with `--access` only the functions that write it (or read it) |
-| `body NAME... [--line N] [--limit N] [--full] [--rev REV] [--diff REV]` | the text with line numbers and the comment above it: a function's definition (an out-of-line member's, with its in-class comment), a variable's declaration, a test, a class or enum; one of more than 60 lines as an overview ("A class's overview"), `--full` its whole text; `--rev`: its text at a revision, `--diff`: what changed in it since one ("Another revision") |
+| `body NAME... [--line N] [--limit N] [--full] [--match REGEX [--context N]] [--lines FIRST-LAST] [--rev REV] [--diff REV]` | the text and the comment above it, its first line and every tenth numbered: a function's definition (an out-of-line member's, with its in-class comment), a variable's declaration, a test, a class or enum; one of more than 60 lines as an overview ("A class's overview"), `--full` its whole text; `--match` and `--lines`: only some lines of its whole text ("Part of a declaration"); `--rev`: its text at a revision, `--diff`: what changed in it since one ("Another revision") |
 | `implementations NAME... [--line N]` | a class's derived classes at every depth, or a virtual function's overrides |
 | `tests NAME... [--line N] [--limit N]`, `tests --changed REV [--limit N]` | the tests that reach it and the test runner's arguments that run them ("Which tests run it"); `--changed`: those that reach the functions the files change against a revision ("The tests of a change") |
 | `rename NAME --to NEW [--line N]` | renames the declaration in the files themselves, or refuses and says why ("Rename") |
@@ -278,14 +278,27 @@ insertAfter are the tools that are not read-only, and their annotations say so.
 
 ### A class's overview
 
-`body` of a class or enum of more than 60 lines (Queries::body and foldMembers) gives its text with its line
-numbers, comments, data members and one-line functions as written, and each function written over several lines as
+`body` of a class or enum of more than 60 lines (Queries::body and foldMembers) gives its text with its
+comments, data members and one-line functions as written, and each function written over several lines as
 one line: `N-M`, its signature's last line as written, `{ ... }` (`: ... { ... }` for a constructor's initializers)
 and its number of lines. A nested class or enum is shown so too, or as one line `N-M class Archive { ... }` when
 that still leaves more than 30 lines; a data member of more than 3 lines (a table's initializer) is its first line
 and `...`. A note ends it: `body CLASS::NAME` gives a member folded so, with the comment above it, and `--full` the
 whole text. `body` stops at 400 lines unless `--limit` asks for more, and says how many are left. `members` stays
 the index without the code: each member on a line, by kind.
+
+`body` numbers a declaration's first line, every tenth line (`830 `), each fold (`N-M `) and the line after one:
+enough to count to any line, at a tenth of the tokens a number on every line takes. An edit goes by text, not by
+line.
+
+### Part of a declaration
+
+`body --match REGEX` (an ECMAScript regular expression, Queries::cutLines) gives only the lines of the declaration's
+whole text, its comment's included and none folded, that the expression matches a part of, with `--context N` lines
+before and after each (2 unless given), each line with its number and `...` for each gap between them. `--lines
+FIRST-LAST` (or one line) gives the file's lines in that range that the declaration is written on, all of them, or
+with `--match` those it matches. A declaration with none says so in its place: `none of its 12 lines matches`, `none
+of its lines is in 1-5: it is on lines 77-84`. Neither goes with `--diff`; with `--rev` they cut the text there.
 
 ## Answered by the compile server
 
@@ -340,7 +353,7 @@ Claude Code starts it from a project's `.mcp.json`, which `claude mcp add --scop
 compiler/tests/query: `queries.txt` is a session of `kpp query` command lines on `project/` (every tool, names of
 each kind, a test, a fixture's test, overloads, code the debug configuration does not compile, a template no
 instance uses, an edit that adds an error and one that fixes it, another directory, another client's environment
-and an edit made then, the release configuration, several names in one query, a class's overview, a friend class, another project by
+and an edit made then, the release configuration, several names in one query, a class's overview, part of a declaration (match, lines), a friend class, another project by
 `--project` and from its folder, a file outside the project, an outline to a depth, a class of 92 members counted, a
 filter that matches none, letters at words' starts, a template with two specializations and aliases of it, a member
 another class has, a variable's writes beside a place that resolved nothing, operator functions of each kind,

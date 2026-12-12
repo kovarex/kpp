@@ -207,6 +207,7 @@ reading its files. Ask it before grep and before reading whole files (`kpp query
 | the names that match a word | `kpp query find hand` |
 | a class's members (a large class: their numbers, then `--what` or `--filter`) | `kpp query members Inserter [--what fields\|methods\|types] [--inherited] [--filter hand]` |
 | a function's code; a class's: an overview, its longer functions folded (`--full`: all) | `kpp query body Inserter::moveHandTo`, `kpp query body Inserter` |
+| only the lines of a long function that match a regular expression, with lines around them; a range of lines | `kpp query body Map::update --match "wagons?" [--context 2]`, `--lines 820-860` |
 | where it is used; where a variable is written | `kpp query references Inserter::handHeight [--access write]` |
 | the functions that call it, or write it | `kpp query callers Inserter::moveHandTo`, `kpp query callers Inserter::handHeight --access write` |
 | a class's derived classes, a virtual function's overrides | `kpp query implementations UpdatableEntity::update` |

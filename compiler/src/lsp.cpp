@@ -5953,6 +5953,41 @@ int answerWholeQuery(CompileFunction compile, const std::string& self, const std
       if (std::string(p.type) == "strings")
         values = stringsOf(args[p.name]);
     std::string note = q.errorsNote(), rev = text("rev"), diff = text("diff");
+    if (tool == "body" && (args.has("match") || args.has("lines") || args.has("context")))
+    {
+      std::string lines = text("lines");
+      if (!diff.empty())
+        error = "body: match and lines are of a declaration's text, diff of its changes: not both";
+      else if (args.has("context") && !args.has("match"))
+        error = "body: context is the lines around each line match finds: give match too";
+      else if (number("context", 0) < 0)
+        error = "body: context is a number of lines, not " + std::to_string(number("context", 0));
+      else if (args.has("lines"))
+      {
+        size_t dash = lines.find('-');
+        std::string a = lines.substr(0, dash), b = dash == std::string::npos ? a : lines.substr(dash + 1);
+        auto isLine = [](const std::string& s) { return !s.empty() && s.size() < 10 && s.find_first_not_of("0123456789") == std::string::npos; };
+        if (!isLine(a) || !isLine(b) || std::stoul(a) == 0 || std::stoul(a) > std::stoul(b))
+          error = "body: lines is a range of a file's lines, FIRST-LAST (820-860) or one LINE, not `" + lines + "`";
+        else
+          q.cut.first = std::stoul(a), q.cut.last = std::stoul(b);
+      }
+      if (error.empty() && args.has("match"))
+      {
+        try
+        {
+          q.cut.match = std::regex(text("match"), std::regex::ECMAScript | std::regex::optimize);
+          q.cut.matching = true;
+          q.cut.context = size_t(number("context", 2));
+        }
+        catch (const std::regex_error&)
+        {
+          error = "body: match is no regular expression (ECMAScript's): `" + text("match") + "`";
+        }
+      }
+      if (!error.empty())
+        return;
+    }
     size_t failed = 0;
     for (size_t k = 0; k < values.size(); ++k)
     {
@@ -6411,7 +6446,8 @@ namespace
     "Instead of a text search: find (a name you know a part of), references and callers (uses; access write: what "
     "writes a variable; as field: what holds a type), implementations (derived classes, overrides), rename (in every "
     "file). Instead of reading files: declaration (what a name is), members (a class's fields and methods), body (a "
-    "long class as an overview; rev and diff: at another revision), callees and path (what a function calls, how one "
+    "long class as an overview; match or lines: only the lines of a long one you need; rev and diff: at another "
+    "revision), callees and path (what a function calls, how one "
     "reaches another), effects (what a function and all it calls can write), type (an auto's type, a call's overload), "
     "layout (offsets and padding).\n\n"
     "Names are written as code writes them (Inserter, Inserter::update; the tail of a qualified name is enough; a test "
