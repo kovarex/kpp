@@ -230,6 +230,15 @@ each build. Then, by what changed:
   arguments.
 - **A body the compile-time evaluator ran** (any function's: kpp's evaluator runs any function): what ran it is
   walked again, and the cached answers that ran it are dropped.
+- **A constant's initializer:** a variable's initializer at a namespace's or a class's level (a namespace's
+  `constexpr`, a const global, a class's static member) takes the new one as a body does, the copies of the old one
+  that the evaluator read are dropped, and what read the constant is walked and emitted again: what named it, what
+  the evaluator read it for (through a pointer or a reference to it, another constant made of it), and the code
+  that holds its value folded. One whose type the initializer gives (`auto`, `decltype`, an array of no bound), a
+  template's, a `thread_local`, one whose initializer declares something (a lambda) and one of several declared
+  together are built from scratch, and so is an edit of a constant that a class's layout read (an alignment, a
+  bit-field's width), that an enumeration's values read, or that a declared type read (an array bound, a template's
+  argument): the server keeps those as they were made.
 
 Anything else is built from scratch in the server, and the log says why: another kind of declaration changed (a
 template's, an enumeration's, a virtual function's), a file was added or removed, a C header or a `config::`
@@ -259,15 +268,17 @@ record, so a build in its own process pays nothing for it.
 
 Codegen's session is kept with the program: each definition it emitted, with the names its text uses, the bodies it
 holds besides its own (the trivial callees inlined into it, the bodies the evaluator ran for its constants), the
-source positions its code holds and the class layouts it used. An incremental build hands it what changed
-(`rebuildLLVM`), and it emits again only what that reaches: the functions whose bodies changed or whose record holds a
-changed body, the functions added and the walks that read a changed name, the constructors of the globals whose
-initializers read a change, what holds a position an edit moved, the layouts that changed and what used them. A
-concept and a using-declaration have no code: one whose walk read a changed name or an edited function's name changes
-nothing in codegen. A declaration without a body whose walk read a changed name (a member function's reads its bases'
-members) has its definition emitted again, and none when it is never defined. Its default arguments are held by the
-callers that leave them out: a literal, or an enumerator whose enumeration's values up to it are literals, is compared
-once the walks are done, and when its walk decided what it decided before, of a parameter of an arithmetic, pointer or
+constants whose values it folded, the source positions its code holds and the class layouts it used. An incremental
+build hands it what changed (`rebuildLLVM`), and it emits again only what that reaches: the functions whose bodies
+changed or whose record holds a changed body or constant, the functions added and the walks that read a changed name,
+the constructors of the globals whose initializers read a change, what holds a position an edit moved, the layouts
+that changed and what used them. A constant it defined as data (its address taken, a const global) whose value changed
+has its definition made again in the shared declarations, and the modules are assembled again with it. A concept and a
+using-declaration have no code: one whose walk read a changed name or an edited function's name changes nothing in
+codegen. A declaration without a body whose walk read a changed name (a member function's reads its bases' members)
+has its definition emitted again, and none when it is never defined. Its default arguments are held by the callers
+that leave them out: a literal, or an enumerator whose enumeration's values up to it are literals, is compared once
+the walks are done, and when its walk decided what it decided before, of a parameter of an arithmetic, pointer or
 enumeration type, it is the constant it was. A function made on demand (an instance, a defaulted function) that no
 text reaches any more, its last call edited out, is dropped with what only it named, since a build from scratch would
 not make it. Then it assembles again only the modules whose definitions changed, and the back end compiles only those
@@ -302,7 +313,8 @@ leaves what changed to the next one.
 
 Codegen runs again in full on the kept program when it cannot follow a change by itself, and the log says why: a
 lambda or a local type was renumbered (one added or removed above another in its file: its name is its number in the
-file), a constant global (no constructor to emit again) read an edited function, an enumeration with a value computed
+file), a constant global (no constructor to emit again) of a template, or whose new definition names what the old one
+did not (a new string literal), read an edited function or constant, an enumeration with a value computed
 by code (`Front = start()`) read an edited function (the code that uses its values holds them as numbers; one whose
 values are all written as numbers has its own functions emitted again), a declaration whose walk read a changed name
 has a default argument that is no literal or enumerator deciding what it decided before (its callers hold its value),

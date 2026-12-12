@@ -547,17 +547,20 @@ public:
   // instance or a scope's relations read one (a resolve from scratch could make them otherwise).
   // walks: the declarations whose walks read them (their functions' code changes with them).
   // bodies: function definitions whose bodies changed, for the units the compile-time evaluator ran
-  // them in (a constexpr function's): such walks are found as the names' readers are; it is false
-  // when one ran outside any unit, or a declared type ran one (an array bound, a constant template
-  // argument: what it typed may be a layout). classes: the classes whose member lists changed, for
-  // what read them by position (USE_ClassMembers). why: the reason it is false. instances: the function
-  // and member instances that read them, to be checked again (recheckInstancesOf); without it such
-  // an instance makes it false. typedByWalk: the declarations among the reading walks whose type the
-  // walk gives (decltype, a deduced auto), to be compared after the walk (forgetTypesFromWalks);
-  // without it such a declaration makes it false. retyped: the functions whose declared types it
-  // forgot, each with the type it had (codegen named the function, and its callers' calls, by it).
+  // them in (a constexpr function's), and constants whose initializers changed, for the units it read
+  // them in: such walks are found as the names' readers are; it is false when one ran outside any unit,
+  // an enumeration's values or a class's layout read one, or a declared type ran one (an array bound, a
+  // constant template argument: what it typed may be a layout; a constant read by a declared type whose
+  // change is followed, a function's or an alias's, is followed as a changed name is). classes: the
+  // classes whose member lists changed, for what read them by position (USE_ClassMembers). why: the
+  // reason it is false. instances: the function and member instances that read them, to be checked
+  // again (recheckInstancesOf); without it such an instance makes it false. typedByWalk: the
+  // declarations among the reading walks whose type the walk gives (decltype, a deduced auto), to be
+  // compared after the walk (forgetTypesFromWalks); without it such a declaration makes it false.
+  // retyped: the functions whose declared types it forgot, each with the type it had (codegen named the
+  // function, and its callers' calls, by it).
   bool invalidateReaders(const std::vector<ChangedName>& changed, const std::vector<const Decl*>& decls, std::vector<const ParsedFile*>& files,
-                         std::vector<const Decl*>* walks = nullptr, const std::vector<const FunctionDecl*>& bodies = {}, std::string* why = nullptr,
+                         std::vector<const Decl*>* walks = nullptr, const std::vector<const Decl*>& bodies = {}, std::string* why = nullptr,
                          std::vector<const void*>* instances = nullptr, std::vector<const Decl*>* typedByWalk = nullptr,
                          const std::vector<const Decl*>& classes = {}, std::vector<std::pair<const Decl*, const Ty*>>* retyped = nullptr);
   // Their declared types as they are, then forgotten (with what computing them read): after their
@@ -618,6 +621,20 @@ public:
   // (the evaluator runs a function from such a copy; an `auto` return typed before its file's walk
   // makes one): a body edit of one has its copy made anew (recheckInstancesOf), as a template's.
   std::vector<FunctionDecl*> withBodyCopies(const std::vector<FunctionDecl*>& functions);
+  // Constants whose initializers a compile server's graft replaced (BodyGraft): the copies of their old initializers that
+  // constant evaluation reads (instance records of the variables, Walker's constInitializerOf) taken out of the table with
+  // their errors and statistics, so that the next reader makes one of the new initializer. False when one is unfinished.
+  bool takeOutInitializerCopies(const std::vector<const Decl*>& variables, std::string& why);
+  // While a class is laid out on this thread (codegen's buildStruct, the evaluator's classByteLayout): the constants the
+  // evaluator reads are noted as a layout's (an alignment's, a bit-field's width), and an edit of one of them is a build from
+  // scratch (invalidateReaders): a server keeps the layouts it made.
+  struct LayoutReads
+  {
+    LayoutReads();
+    ~LayoutReads();
+    LayoutReads(const LayoutReads&) = delete;
+    LayoutReads& operator=(const LayoutReads&) = delete;
+  };
   bool recheckInstancesOf(const std::vector<FunctionDecl*>& sources, const std::vector<const void*>& readers, std::string& why,
                           size_t* dropped = nullptr, std::vector<const Decl*>* instancesOf = nullptr);
   // The instance statistics as the resolve counts them: every instance walk's but codegen's.

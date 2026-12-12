@@ -3463,6 +3463,47 @@ std::vector<FunctionDecl*> GlobalScope::withBodyCopies(const std::vector<Functio
   return out;
 }
 
+bool GlobalScope::takeOutInitializerCopies(const std::vector<const Decl*>& variables, std::string& why)
+{
+  std::unordered_set<const Decl*> of(variables.begin(), variables.end());
+  std::unordered_set<const void*> drop;
+  for (Impl::InstanceShard& shard : impl->instanceShards)
+  {
+    std::lock_guard lock(shard.mutex);
+    for (auto& [key, record] : shard.map)
+      if (record->of && of.count(record->of))
+      {
+        if (record->state.load() != 2)
+          return why = "the copy of an edited initializer is unfinished: " + impl->accessName(const_cast<Decl*>(record->of)), false;
+        drop.insert(record.get());
+      }
+  }
+  if (drop.empty())
+    return true;
+  std::unordered_set<const void*> units;
+  for (Impl::InstanceShard& shard : impl->instanceShards)
+  {
+    std::lock_guard lock(shard.mutex);
+    for (auto it = shard.map.begin(); it != shard.map.end();)
+      if (drop.count(it->second.get()))
+      {
+        units.insert(&it->second->deps);
+        impl->droppedInstances.push_back(std::move(it->second));
+        it = shard.map.erase(it);
+        Impl::instanceGeneration.fetch_add(1, std::memory_order_acq_rel); // (no thread's claimInstance answers with it now)
+      }
+      else
+        ++it;
+  }
+  {
+    std::lock_guard lock(impl->instanceStatsMutex);
+    auto& list = impl->instanceContributions;
+    list.erase(std::remove_if(list.begin(), list.end(), [&](const Impl::InstanceContribution& c) { return drop.count(c.owner) != 0; }), list.end());
+  }
+  impl->forgetErrorsOf(units);
+  return true;
+}
+
 bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, const std::vector<const void*>& readers, std::string& why, size_t* dropped,
                                      std::vector<const Decl*>* instancesOf)
 {
@@ -4255,7 +4296,7 @@ std::vector<const Decl*> GlobalScope::walksReading(const std::vector<ChangedName
 }
 
 bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, const std::vector<const Decl*>& decls, std::vector<const ParsedFile*>& files,
-                                    std::vector<const Decl*>* walks, const std::vector<const FunctionDecl*>& bodies, std::string* why,
+                                    std::vector<const Decl*>* walks, const std::vector<const Decl*>& bodies, std::string* why,
                                     std::vector<const void*>* instances, std::vector<const Decl*>* typedByWalk,
                                     const std::vector<const Decl*>& classes, std::vector<std::pair<const Decl*, const Ty*>>* retyped)
 {
@@ -4267,7 +4308,7 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
   }
   NameReaders names = nameReaders(changed, relations, true);
   std::unordered_set<const void*> types(decls.begin(), decls.end()); // declarations whose declared types are no more what was read
-  std::unordered_set<const void*> ran(bodies.begin(), bodies.end());  // changed bodies the evaluator may have run
+  std::unordered_set<const void*> ran(bodies.begin(), bodies.end());  // changed bodies the evaluator may have run, constants it may have read
   auto fail = [&](const char* reason)
   {
     if (why)
@@ -4277,9 +4318,16 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
   if (!ran.empty())
   {
     std::lock_guard lock(impl->ranOutsideMutex);
-    for (const FunctionDecl* f : bodies)
+    for (const Decl* f : bodies)
+    {
       if (impl->ranOutside.count(f))
-        return fail("the evaluator ran a changed body outside any recorded unit");
+        return fail(f->kind == NodeKind::VariableDecl ? "the evaluator read a changed constant outside any recorded unit"
+                                                      : "the evaluator ran a changed body outside any recorded unit");
+      if (impl->readByEnumerations.count(f))
+        return fail("an enumeration's values read a changed constant (they are kept as they were computed)");
+      if (impl->readByLayouts.count(f))
+        return fail("a class's layout read a changed constant (an alignment, a bit-field's width: layouts are kept as they were made)");
+    }
   }
   auto reads = [&](Dependencies& d)
   {
@@ -4317,7 +4365,14 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
             if (kind == USE_DeclaredType)
               reads = reads || types.count(what);
             else if (kind == USE_RanBody && ran.count(what))
-              failed[c] = "a declared type ran a changed body (an array bound, a constant template argument)";
+            {
+              // A changed constant's value read: followed where a changed name's would be (a function's declared type), as
+              // its readers may not have named it (`*pointer` of a pointer to it).
+              if (static_cast<const Decl*>(what)->kind == NodeKind::VariableDecl && typeChangeFollowed(owner))
+                reads = true;
+              else
+                failed[c] = "a declared type ran a changed body or read a changed constant (an array bound, a constant template argument)";
+            }
             else if (kind == USE_ClassMembers && lists.count(what))
               failed[c] = "a declared type read a changed class's member list";
           if (reads)
@@ -4346,7 +4401,7 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
       if (!types.insert(owner).second)
         continue;
       if (!typeChangeFollowed(owner))
-        return fail("the declared type of a data member, a global or a class read a changed function (a layout may change)");
+        return fail("the declared type of a data member, a global or a class read a changed function or constant (a layout may change)");
       if (retyped && owner->kind == NodeKind::FunctionDecl)
         retyped->push_back({owner, owner->cachedType.load(std::memory_order_acquire)});
       const_cast<Decl*>(owner)->cachedType.store(nullptr, std::memory_order_release);
@@ -4695,7 +4750,7 @@ bool GlobalScope::decisionsStand(const Decisions& before, std::string& why)
   {
     std::lock_guard lock(impl->ranOutsideMutex);
     for (auto& [what, walk] : ran)
-      if (impl->ranOutside.count(static_cast<const FunctionDecl*>(what)) && (!found || at(walk) < at(found)))
+      if (impl->ranOutside.count(static_cast<const Decl*>(what)) && (!found || at(walk) < at(found)))
       {
         found = walk;
         read = true;

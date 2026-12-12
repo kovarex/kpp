@@ -126,6 +126,7 @@ auto codegen::Emitter::declaredAlignment(const Ty* t, Node* at) -> uint64_t
 
 auto codegen::Emitter::alignmentValue(Expr* alignment, Decl* owner, const TemplateArgs& args, const std::string& what, Node* at) -> uint64_t
 {
+  GlobalScope::LayoutReads layoutReads; // (a constant it reads: its edit is a build from scratch, the alignment kept where it went)
   // `alignas(T)` naming a type (a template's type parameter, a class, an alias): its alignment, as
   // C++'s alignas(alignof(T)) ([dcl.align] 3). The parser cannot tell such a name from a constant's
   // (`alignas(N)`), so the declaration it resolves to does.
@@ -573,6 +574,7 @@ auto codegen::Emitter::basesOf(ClassDecl* c, const TemplateArgs& args, Node* at,
 
 auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, std::string& typeLine) -> void
 {
+  GlobalScope::LayoutReads layoutReads; // (a constant its bit-fields' widths or alignments read: its edit is a build from scratch)
   if (isLambda(key))
   {
     // A closure as a class, the base of one (the overload-set idiom's `struct Overload : Ts...` given

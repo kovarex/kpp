@@ -1,0 +1,174 @@
+// spec: a compile server's edit of a constant that a class's layout read (its alignas, a bit-field's width) or an enumeration's values read is a build from scratch, whose program prints what a build from scratch's prints: the server keeps the layouts codegen and the evaluator made and the values of enumerations, which an incremental build would not make again (`8 4 6`, then `16 4 6`, `16 8 6`, `16 8 8`); until 2026-12-12 such an edit was a build from scratch as any edit outside function bodies was
+//--- step: the program
+struct alignas(layout::ALIGN) Aligned
+{
+  i32 x = 0;
+};
+
+struct Packed
+{
+  u32 low : layout::WIDTH;
+  u32 high : 3;
+};
+
+enum class Level
+{
+  Low = layout::BASE,
+  High
+};
+
+constexpr i32 HIGH = i32(Level::High);
+i32 readHigh() { return HIGH; }
+
+i32 main()
+{
+  std::println(alignof(Aligned), " ", sizeof(Packed), " ", readHigh());
+  return 0;
+}
+// expect: 8 4 6
+//--- file: constants.kpp
+namespace layout
+{
+  constexpr i32 ALIGN = 8;
+  constexpr i32 WIDTH = 4;
+  constexpr i32 BASE = 5;
+}
+//--- step: the class's alignment edited
+struct alignas(layout::ALIGN) Aligned
+{
+  i32 x = 0;
+};
+
+struct Packed
+{
+  u32 low : layout::WIDTH;
+  u32 high : 3;
+};
+
+enum class Level
+{
+  Low = layout::BASE,
+  High
+};
+
+constexpr i32 HIGH = i32(Level::High);
+i32 readHigh() { return HIGH; }
+
+i32 main()
+{
+  std::println(alignof(Aligned), " ", sizeof(Packed), " ", readHigh());
+  return 0;
+}
+// expect: 16 4 6
+// log: not incremental: a class's layout read a changed constant (an alignment, a bit-field's width: layouts are kept as they were made)
+//--- file: constants.kpp
+namespace layout
+{
+  constexpr i32 ALIGN = 16;
+  constexpr i32 WIDTH = 4;
+  constexpr i32 BASE = 5;
+}
+//--- step: the bit-field's width edited
+struct alignas(layout::ALIGN) Aligned
+{
+  i32 x = 0;
+};
+
+struct Packed
+{
+  u32 low : layout::WIDTH;
+  u32 high : 3;
+};
+
+enum class Level
+{
+  Low = layout::BASE,
+  High
+};
+
+constexpr i32 HIGH = i32(Level::High);
+i32 readHigh() { return HIGH; }
+
+i32 main()
+{
+  std::println(alignof(Aligned), " ", sizeof(Packed), " ", readHigh());
+  return 0;
+}
+// expect: 16 8 6
+// log: not incremental: a class's layout read a changed constant (an alignment, a bit-field's width: layouts are kept as they were made)
+//--- file: constants.kpp
+namespace layout
+{
+  constexpr i32 ALIGN = 16;
+  constexpr i32 WIDTH = 30;
+  constexpr i32 BASE = 5;
+}
+//--- step: the enumeration's first value edited
+struct alignas(layout::ALIGN) Aligned
+{
+  i32 x = 0;
+};
+
+struct Packed
+{
+  u32 low : layout::WIDTH;
+  u32 high : 3;
+};
+
+enum class Level
+{
+  Low = layout::BASE,
+  High
+};
+
+constexpr i32 HIGH = i32(Level::High);
+i32 readHigh() { return HIGH; }
+
+i32 main()
+{
+  std::println(alignof(Aligned), " ", sizeof(Packed), " ", readHigh());
+  return 0;
+}
+// expect: 16 8 8
+// log: not incremental: an enumeration's values read a changed constant (they are kept as they were computed)
+//--- file: constants.kpp
+namespace layout
+{
+  constexpr i32 ALIGN = 16;
+  constexpr i32 WIDTH = 30;
+  constexpr i32 BASE = 7;
+}
+//--- step: back to the first
+struct alignas(layout::ALIGN) Aligned
+{
+  i32 x = 0;
+};
+
+struct Packed
+{
+  u32 low : layout::WIDTH;
+  u32 high : 3;
+};
+
+enum class Level
+{
+  Low = layout::BASE,
+  High
+};
+
+constexpr i32 HIGH = i32(Level::High);
+i32 readHigh() { return HIGH; }
+
+i32 main()
+{
+  std::println(alignof(Aligned), " ", sizeof(Packed), " ", readHigh());
+  return 0;
+}
+// expect: 8 4 6
+//--- file: constants.kpp
+namespace layout
+{
+  constexpr i32 ALIGN = 8;
+  constexpr i32 WIDTH = 4;
+  constexpr i32 BASE = 5;
+}

@@ -235,6 +235,7 @@ auto GlobalScope::Impl::closureByteLayout(const Ty* t, int depth) -> std::option
 
 auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional<ByteLayout>
 {
+  LayoutReads layoutReads; // (a constant its bit-fields' widths or alignments read: its edit is a build from scratch)
   const Ty* key = layoutClassKey(t);
   if (!key || key->kind != TyKind::Class)
     return std::nullopt;

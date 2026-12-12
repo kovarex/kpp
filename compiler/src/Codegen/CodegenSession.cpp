@@ -2410,17 +2410,18 @@ static bool sameButLines(const std::vector<std::string>& before, const std::vect
   return sameButLines(before, after.begin(), after.end());
 }
 
-// A constant global whose initializer read an edited function (no constructor to emit again). One
-// codegen never defined: its value reached the code only through folds, each of which ran its
-// initializer, the edited function too, and recorded what it ran (the interpreter's `ran` hook,
-// Shared::Definition::inlined): those functions are emitted again, and the global has nothing of its
-// own. One it defined is constant data in the shared declarations, every module's: its value made
-// again with the new bodies (globalForOnce, what it appends then taken back), the same definition as
-// the kept one changes nothing. Another value, a definition with more beside it, or none (it fails, or
-// wants a constructor now), and a template's member (one global per instance), are codegen in full, as
-// before 2026-11-10 every one was (Util/Vector.kpp's constructor read by CargoPod::processionSpawnOffset,
-// stdlib Vector's by UtilityConstants::colorFilters).
-static bool keptConstantGlobal(Shared& sh, Emitter& e, const Decl* g)
+// A constant global whose initializer read an edited function or constant, or was edited (no constructor to emit again). One
+// codegen never defined: its value reached the code only through folds, each of which ran its initializer, the edited function
+// too, and recorded what it ran and read (the interpreter's `ran` and `read` hooks, Shared::Definition::inlined): those
+// functions are emitted again, and the global has nothing of its own. One it defined is constant data in the shared
+// declarations, which its home module defines: its value made again with the new bodies and initializers (globalForOnce, what
+// it appends then taken back), the same definition as the kept one changes nothing, and one that differs in its value alone
+// (naming the globals and types the kept one names) goes to madeAgain, by the kept line, to take its place (the modules
+// assembled again with it, as a build from scratch defines it). A definition with more beside it, or none (it fails, or wants a
+// constructor now), and a template's member (one global per instance), are codegen in full, as before 2026-11-10 every one was
+// (Util/Vector.kpp's constructor read by CargoPod::processionSpawnOffset, stdlib Vector's by UtilityConstants::colorFilters),
+// and until 2026-12-12 one whose value changed.
+static bool keptConstantGlobal(Shared& sh, Emitter& e, const Decl* g, std::map<std::string, std::string>& madeAgain)
 {
   if (g->kind != NodeKind::VariableDecl)
     return false;
@@ -2456,16 +2457,44 @@ static bool keptConstantGlobal(Shared& sh, Emitter& e, const Decl* g)
   size_t entriesBefore = sh.decls.entries.size(), errorsBefore = e.errors.size(), inlinedBefore = e.inlinedNow.size();
   size_t hiddenBefore = e.hiddenErrors;
   bool same = false;
+  std::string another; // (its definition now, where its value alone changed)
   sh.globals.erase(named);
-  std::vector<const FunctionDecl*> ran; // (what the new evaluation runs: its record anew, Shared::constantGlobals)
-  Restore<std::vector<const FunctionDecl*>*> ranRestore(e.globalRan);
+  std::vector<const Decl*> ran; // (what the new evaluation runs and reads: its record anew, Shared::constantGlobals)
+  Restore<std::vector<const Decl*>*> ranRestore(e.globalRan);
   e.globalRan = &ran;
+  auto namesIn = [](std::string_view line)
+  {
+    std::vector<std::string_view> names;
+    irNamesIn(line, [&](size_t at, size_t length) { names.push_back(line.substr(at, length)); });
+    Emitter::typeNamesIn(line, [&](std::string_view type) { names.push_back(type); });
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+    return names;
+  };
   try
   {
     std::string again = e.globalForOnce(v, v, nullptr);
-    std::vector<std::string>& added = sh.decls.entries;
-    same = again == name && added.size() == entriesBefore + 2 && e.errors.size() == errorsBefore && e.hiddenErrors == hiddenBefore &&
-           ((added[entriesBefore] == comdat && added[entriesBefore + 1] == kept) || (added[entriesBefore] == kept && added[entriesBefore + 1] == comdat));
+    // (its comdat line and its definition, in two entries or one: a reference's are one)
+    std::vector<std::string_view> lines;
+    for (size_t i = entriesBefore; i < sh.decls.entries.size(); ++i)
+      for (std::string_view rest = sh.decls.entries[i]; !rest.empty();)
+      {
+        size_t end = rest.find('\n');
+        end = end == std::string_view::npos ? rest.size() : end + 1;
+        lines.push_back(rest.substr(0, end));
+        rest.remove_prefix(end);
+      }
+    if (again == name && lines.size() == 2 && e.errors.size() == errorsBefore && e.hiddenErrors == hiddenBefore)
+    {
+      size_t definition = lines[0] == comdat ? 1 : lines[1] == comdat ? 0 : SIZE_MAX;
+      if (definition != SIZE_MAX)
+      {
+        std::string_view now = lines[definition];
+        same = now == kept;
+        if (!same && now.starts_with(name + " = linkonce_odr ") && now.ends_with('\n') && namesIn(now) == namesIn(kept))
+          another = now;
+      }
+    }
   }
   catch (Emitter::Unsupported&)
   {
@@ -2476,6 +2505,11 @@ static bool keptConstantGlobal(Shared& sh, Emitter& e, const Decl* g)
   if (e.inlinedNow.size() > inlinedBefore)
     e.inlinedNow.resize(inlinedBefore);
   sh.globals[v] = name;
+  if (!same && !another.empty())
+  {
+    madeAgain[std::string(kept)] = std::move(another);
+    return true;
+  }
   return same;
 }
 
@@ -2730,19 +2764,21 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       }
     sh.erroring.clear();
   }
-  // The globals whose initializers read an edited function: their constructors (with their lambdas
-  // and static InitializerList arrays) go and are emitted again, as their first use emitted them. One
-  // with no constructor (a constant: folded, or in the shared declarations) stays when its value is the
-  // one it had (keptConstantGlobal), else codegen is in full.
+  // The globals whose initializers read an edited function or were edited: their constructors (with their lambdas and static
+  // InitializerList arrays) go and are emitted again, as their first use emitted them. One with no constructor (a constant:
+  // folded, or in the shared declarations) stays when its value is the one it had, or takes its new value's line in the shared
+  // declarations (keptConstantGlobal, constantLines: below, with the layouts), else codegen is in full.
+  std::map<std::string, std::string> constantLines;
   std::vector<Shared::GlobalInit> globalsAgain;
   for (const Decl* g : changedGlobals)
   {
     auto it = sh.globalInitsOf.find(g);
-    if (it == sh.globalInitsOf.end() && keptConstantGlobal(sh, e, g))
+    if (it == sh.globalInitsOf.end() && keptConstantGlobal(sh, e, g, constantLines))
       continue;
     if (it == sh.globalInitsOf.end())
     {
-      out.declined = "the global " + e.global.qualifiedName(const_cast<Decl*>(g)) + " read an edited function, and it has no constructor to emit again";
+      out.declined = "the global " + e.global.qualifiedName(const_cast<Decl*>(g)) +
+                     " read an edited function or has an edited initializer, and it has no constructor to emit again";
       return out;
     }
     for (const std::string& fnName : it->second)
@@ -2808,9 +2844,16 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   }
   // The functions whose emission inlined a changed or removed body, or ran it in a constant fold
   // (Shared::Definition::inlined), hold it: emitted again too, each as it was emitted (an instance
-  // in the module that asked for it).
-  std::unordered_set<const FunctionDecl*> edited(changedBodies.begin(), changedBodies.end());
+  // in the module that asked for it). So do those whose folds read a changed constant's value: one
+  // whose initializer was edited or read an edited function (the evaluator's read hook; no walk
+  // of theirs need have named it: `*pointer` of a pointer to it, or another constant made of it).
+  // A global built by a constructor is no constant a fold reads: its constructor is emitted again
+  // (globalsAgain, above), which the definitions it wrote are, not edited ones.
+  std::unordered_set<const Decl*> edited(changedBodies.begin(), changedBodies.end());
   edited.insert(removed.begin(), removed.end());
+  for (const Decl* g : changedGlobals)
+    if (g->kind == NodeKind::VariableDecl && !sh.globalInitsOf.count(g))
+      edited.insert(g);
   // The constant globals whose evaluation ran a changed or removed body: their data made again, kept
   // when it is the same (keptConstantGlobal), else codegen in full. No walk records that a global's
   // initializer read a constructor, so the readers above miss them: until 2026-11-10 a constant `const V
@@ -2819,15 +2862,15 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   {
     std::vector<std::string> ranEdited;
     for (const auto& [name, c] : sh.constantGlobals)
-      if (std::any_of(c.ran.begin(), c.ran.end(), [&](const FunctionDecl* f) { return edited.count(f) != 0; }))
+      if (std::any_of(c.ran.begin(), c.ran.end(), [&](const Decl* f) { return edited.count(f) != 0; }))
         ranEdited.push_back(name);
     std::sort(ranEdited.begin(), ranEdited.end());
     for (const std::string& name : ranEdited)
     {
       const Shared::ConstantGlobal c = sh.constantGlobals.at(name);
-      if (c.classTy || !keptConstantGlobal(sh, e, c.v))
+      if (c.classTy || !keptConstantGlobal(sh, e, c.v, constantLines))
       {
-        out.declined = "the constant global " + name + " ran an edited function, and its value is not the one kept";
+        out.declined = "the constant global " + name + " ran an edited function or read an edited constant, and its value is not the one kept";
         return out;
       }
     }
@@ -3265,7 +3308,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         // constructor with the globals emitted again, its lambdas' closures the types they were).
         if ((!d.layouts.empty() || !d.inlined.empty()) && (d.closure || d.owner == d.name) && !owners.holdsOwnerOf(d) &&
             ((!droppedLayouts.empty() && usesDropped(d)) ||
-             std::any_of(d.inlined.begin(), d.inlined.end(), [&](const FunctionDecl* body) { return edited.count(body) != 0 || rechecked.count(body) != 0; })))
+             std::any_of(d.inlined.begin(), d.inlined.end(), [&](const Decl* body) { return edited.count(body) != 0 || rechecked.count(body) != 0; })))
         {
           if (d.closure && sh.ownCallOperators.count(d.closure))
           {
@@ -3285,7 +3328,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         continue;
       bool local = madeOfLocals(d);
       bool forOld = local && ((oldWriters && d.asked.hasLambda) || goneIn(d)) && forOldClosure(*d.emitted);
-      bool inlinesEdited = std::any_of(d.inlined.begin(), d.inlined.end(), [&](const FunctionDecl* body) { return edited.count(body) != 0 || rechecked.count(body) != 0; });
+      bool inlinesEdited = std::any_of(d.inlined.begin(), d.inlined.end(), [&](const Decl* body) { return edited.count(body) != 0 || rechecked.count(body) != 0; });
       bool layoutDropped = !droppedLayouts.empty() && usesDropped(d);
       if (forOld || inlinesEdited || instanceOfEdited(d) || layoutDropped || (local && d.asked.hasLambda && forMovedClosure(*d.emitted)) ||
           positionsMovedIn.holdsOwnerOf(d))
@@ -3383,7 +3426,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       bool kept = false;                  // named where it cannot be emitted again: emitted again itself, as before
     };
     std::vector<MadeTrivial> madeTrivial;
-    std::unordered_set<const FunctionDecl*> inlinedBefore;
+    std::unordered_set<const Decl*> inlinedBefore;
     bool inlinedKnown = false;
     auto wasInlined = [&](const FunctionDecl* f)
     {
@@ -4050,7 +4093,38 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // which got one (each names its declaration, `declaration: !T` and its key, in its class, `scope: !T`): their classes are
   // defined again below (homeDebugClasses, which marks the home of a definition that changed unassembled), as a build from
   // scratch defines them.
-  bool methodsChanged = false;
+  bool classesNamedAgain = false;
+  // And a class's definition holds its static constants' values (Emitter::staticConstant): the class of a changed global (a
+  // static constant whose initializer was edited, or that read a name or a constant that changed), and a class whose static
+  // constant's value read a changed constant (Shared::debugConstantReaders), are defined again below too, where this program's
+  // debug information defines them.
+  if (sh.fullDebugInfo && !changedGlobals.empty())
+  {
+    auto nameAgain = [&](const Ty* ct)
+    {
+      uint64_t key = 14695981039346656037ull; // (Emitter::debugType's)
+      for (unsigned char c : e.irString(ct))
+        key = (key ^ c) * 1099511628211ull;
+      Shared::DebugTypeShard& shard = sh.debugTypeShard(key);
+      if (auto it = shard.types.find(key); it != shard.types.end() && it->second.type)
+      {
+        it->second.generation = sh.debugGeneration; // (named now: homeDebugClasses defines it again)
+        shard.classesNamed.push_back(key);
+        classesNamedAgain = true;
+      }
+    };
+    for (const Decl* g : changedGlobals)
+    {
+      if (g->kind != NodeKind::VariableDecl)
+        continue;
+      Decl* owner = (g->flags & DF_Static) ? e.global.owningClass(const_cast<Decl*>(g)) : nullptr;
+      if (owner && owner->kind == NodeKind::ClassDecl && owner->templateParams.empty() && !e.global.isTemplateContext(owner))
+        nameAgain(e.types.classType(owner, {}));
+      if (auto it = sh.debugConstantReaders.find(g); it != sh.debugConstantReaders.end())
+        for (const Ty* ct : it->second)
+          nameAgain(ct);
+    }
+  }
   if (sh.fullDebugInfo && sh.target.windows())
   {
     struct Change
@@ -4095,7 +4169,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       {
         it->second.generation = sh.debugGeneration; // (named now: homeDebugClasses defines those again)
         classShard.classesNamed.push_back(change.classKey);
-        methodsChanged = true;
+        classesNamedAgain = true;
       }
     }
   }
@@ -4104,8 +4178,20 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   auto cut = [](const std::string& text) { return text.substr(0, std::min(text.find('\n'), size_t(240))); };
   // The dropped layouts not laid out again by a function emitted again: laid out now (a type line
   // names them). Each new type line replaces the old one in the shared declarations' text, where it
-  // sorts the same (its name), and the modules are assembled again with them.
+  // sorts the same (its name), and the modules are assembled again with them. So does a constant's
+  // definition whose value changed (constantLines), which its home module has as a build from scratch's.
   bool layoutsReplaced = false;
+  for (const auto& [old, now] : constantLines)
+  {
+    size_t at = sh.decls.text.starts_with(old) ? 0 : sh.decls.text.find("\n" + old);
+    if (at == std::string::npos)
+    {
+      out.declined = "a constant's definition whose value changed, which the shared declarations do not have (" + cut(old) + ")";
+      return out;
+    }
+    sh.decls.text.replace(at + (at ? 1 : 0), old.size(), now);
+    layoutsReplaced = true;
+  }
   if (!droppedKeys.empty())
   {
     for (const Ty* key : droppedKeys)
@@ -4138,12 +4224,15 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       layoutsReplaced = true;
     }
     sh.decls.entries = std::move(remaining);
-    if (layoutsReplaced)
-    {
-      sh.typeLines.clear();
-      sh.typeIndex.clear();
-      e.prepareModuleTexts();
-    }
+  }
+  if (layoutsReplaced)
+  {
+    sh.typeLines.clear();
+    sh.typeIndex.clear();
+    e.prepareModuleTexts();
+  }
+  if (!droppedKeys.empty())
+  {
     // The kept tables made again: a module's entry of the old text takes the new one (keptTables, above). One whose class
     // could not be laid out again, or that has no such table now, is no text a build from scratch has: codegen in full.
     for (const KeptTables& t : keptTables)
@@ -4408,7 +4497,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   for (uint64_t key : sh.debugClassesUndefined)
     if (const Shared::DebugTypeText* entry = sh.findDebugType(key); entry && entry->generation == sh.debugGeneration)
       undefinedNamed = true;
-  if ((methodsChanged && !layoutsReplaced && newTypes.empty()) || ((!debugClassesDropped.empty() || undefinedNamed) && newTypes.empty()))
+  if ((classesNamedAgain && !layoutsReplaced && newTypes.empty()) || ((!debugClassesDropped.empty() || undefinedNamed) && newTypes.empty()))
     e.homeDebugClasses();
   // A class whose definition went and that no emission of this build named again: its home loses the definition.
   for (uint64_t key : debugClassesDropped)
