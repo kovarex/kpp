@@ -232,6 +232,14 @@
       const Ty* cls = canonicalClass(t, v);
       TemplateArgs classArgs = global.classArgsOf(cls);
       Expr* init = global.instanceInitializer(v, classArgs);
+      // The function being emitted holds the initializer's code, as it holds an inlined callee's body: once what the
+      // initializer's walk decided changes (a call it makes bound to an overload added since, a function it calls taken out or
+      // made private), the server gives the member as a changed global, and rebuildLLVM emits the function again
+      // (Shared::Definition::inlined). Until 2026-12-12 nothing did: `Holder h;` in main went on calling pick(i64) for
+      // `int v = pick(1);` once pick(int) was added, SILENT, where a build from scratch calls pick(int), and a constructor made
+      // by the compiler called a function made private by its old name, which nothing defined then
+      // (kpp/server_default_member_initializer_calls_what_it_names_after_an_edit).
+      noteInlined(v);
       // `this` in the initializer is the object at addr, read through a slot as a function's own is. The
       // slot is made and filled where the initializer names this (thisPointer): most name none
       // (`T* p = nullptr;`), and each had an alloca and a store of its own, 75,773 slots the game's code only

@@ -1,0 +1,187 @@
+// spec: a compile server builds the program after an edit that changes what a default member initializer's call is bound to
+// (an overload added that the call takes, the function it calls made private to its file, an overload taken out) with the
+// code that holds the initializer emitted again: a constructor written or made by the compiler, an implicit one inlined
+// where an object is made, a struct built member by member, and m.initializer, each step what a build from scratch gives
+// (until 2026-12-12 the functions holding such an initializer were not emitted again, SILENT: `Holder h;` went on calling
+// pick(i64) for `int v = pick(1);` once pick(int) was added, `65` where a build from scratch prints `33`; and with a function
+// made private, the constructors called it by the name it had, which nothing defined then: clang's "use of undefined value")
+// found by the compile server's edit fuzzer (2026-12-12)
+// steps: incremental
+//--- step: the program
+int pick(i64 x) { return int(x) + 64; }
+class Holder
+{
+public:
+  int v = pick(1);
+};
+class Defaulted
+{
+public:
+  Defaulted() = default;
+
+  int v = pick(2);
+};
+class Written
+{
+public:
+  Written(int w) : w(w) {}
+
+  int v = pick(3);
+  int w = 0;
+};
+struct Plain
+{
+  int a = 0;
+  int v = pick(4);
+};
+int initialOf()
+{
+  int sum = 0;
+  for constexpr (auto m : members(Holder))
+    sum += m.initializer;
+  return sum;
+}
+int main()
+{
+  Holder h;
+  Defaulted d;
+  Written w(7);
+  Plain p(5);
+  std::println(h.v, " ", d.v, " ", w.v, " ", p.v, " ", initialOf(), " ", w.w + p.a);
+  return 0;
+}
+// expect: 65 66 67 68 65 12
+//--- step: an overload of pick added, which the initializers' calls take
+int pick(i64 x) { return int(x) + 64; }
+int pick(int x) { return x + 32; }
+class Holder
+{
+public:
+  int v = pick(1);
+};
+class Defaulted
+{
+public:
+  Defaulted() = default;
+
+  int v = pick(2);
+};
+class Written
+{
+public:
+  Written(int w) : w(w) {}
+
+  int v = pick(3);
+  int w = 0;
+};
+struct Plain
+{
+  int a = 0;
+  int v = pick(4);
+};
+int initialOf()
+{
+  int sum = 0;
+  for constexpr (auto m : members(Holder))
+    sum += m.initializer;
+  return sum;
+}
+int main()
+{
+  Holder h;
+  Defaulted d;
+  Written w(7);
+  Plain p(5);
+  std::println(h.v, " ", d.v, " ", w.v, " ", p.v, " ", initialOf(), " ", w.w + p.a);
+  return 0;
+}
+// expect: 33 34 35 36 33 12
+//--- step: that overload made private to its file
+int pick(i64 x) { return int(x) + 64; }
+private int pick(int x) { return x + 32; }
+class Holder
+{
+public:
+  int v = pick(1);
+};
+class Defaulted
+{
+public:
+  Defaulted() = default;
+
+  int v = pick(2);
+};
+class Written
+{
+public:
+  Written(int w) : w(w) {}
+
+  int v = pick(3);
+  int w = 0;
+};
+struct Plain
+{
+  int a = 0;
+  int v = pick(4);
+};
+int initialOf()
+{
+  int sum = 0;
+  for constexpr (auto m : members(Holder))
+    sum += m.initializer;
+  return sum;
+}
+int main()
+{
+  Holder h;
+  Defaulted d;
+  Written w(7);
+  Plain p(5);
+  std::println(h.v, " ", d.v, " ", w.v, " ", p.v, " ", initialOf(), " ", w.w + p.a);
+  return 0;
+}
+// expect: 33 34 35 36 33 12
+//--- step: that overload taken out
+int pick(i64 x) { return int(x) + 64; }
+class Holder
+{
+public:
+  int v = pick(1);
+};
+class Defaulted
+{
+public:
+  Defaulted() = default;
+
+  int v = pick(2);
+};
+class Written
+{
+public:
+  Written(int w) : w(w) {}
+
+  int v = pick(3);
+  int w = 0;
+};
+struct Plain
+{
+  int a = 0;
+  int v = pick(4);
+};
+int initialOf()
+{
+  int sum = 0;
+  for constexpr (auto m : members(Holder))
+    sum += m.initializer;
+  return sum;
+}
+int main()
+{
+  Holder h;
+  Defaulted d;
+  Written w(7);
+  Plain p(5);
+  std::println(h.v, " ", d.v, " ", w.v, " ", p.v, " ", initialOf(), " ", w.w + p.a);
+  return 0;
+}
+// expect: 65 66 67 68 65 12
