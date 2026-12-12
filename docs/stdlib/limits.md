@@ -41,3 +41,19 @@ constant expressions; `has_denorm`, `has_denorm_loss`, `round_style`, `traps` an
 `Endian` (std::endian) is an enumeration of the byte orders of scalar types: `Endian::little`,
 `Endian::big` and `Endian::native`, the order of the target. Every target kpp builds for is
 little-endian, so `native` equals `little`; it is a constant, usable in `static_assert`.
+
+## Numbers
+
+`Numbers` (std::numbers) holds the mathematical constants, each as a `static constexpr f64` (the f64 nearest to it)
+and as a variable template of the same name with `_v`, the constant in a floating-point type T: `Numbers::pi`,
+`Numbers::pi_v<f32>`. All are usable in constant expressions.
+
+| constant | value |
+|---|---|
+| `e` | e, 2.71828... |
+| `log2e`, `log10e` | log2(e), log10(e) |
+| `pi`, `inv_pi`, `inv_sqrtpi` | pi, 1/pi, 1/sqrt(pi) |
+| `ln2`, `ln10` | ln(2), ln(10) |
+| `sqrt2`, `sqrt3`, `inv_sqrt3` | sqrt(2), sqrt(3), 1/sqrt(3) |
+| `egamma` | the Euler-Mascheroni constant, 0.57721... |
+| `phi` | the golden ratio, (1 + sqrt(5))/2 |

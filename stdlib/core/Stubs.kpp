@@ -68,9 +68,34 @@ struct WStringConvert
   }
 };
 
-// Namespace-like stubs for rarely-used sub-namespaces.
+// The mathematical constants (std::numbers; docs/stdlib/limits.md "Numbers"): each one's `_v<T>` in a floating-point T,
+// and the f64 of each.
 struct Numbers
 {
-  template<typename T> static constexpr T pi_v = T(3.14159265358979323846);
-  template<typename T> static constexpr T e_v = T(2.71828182845904523536);
+  template<typename T> static constexpr T e_v = T(2.718281828459045235360287471352662);
+  template<typename T> static constexpr T log2e_v = T(1.442695040888963407359924681001892);
+  template<typename T> static constexpr T log10e_v = T(0.434294481903251827651128918916605);
+  template<typename T> static constexpr T pi_v = T(3.141592653589793238462643383279502);
+  template<typename T> static constexpr T inv_pi_v = T(0.318309886183790671537767526745028);
+  template<typename T> static constexpr T inv_sqrtpi_v = T(0.564189583547756286948079451560772);
+  template<typename T> static constexpr T ln2_v = T(0.693147180559945309417232121458176);
+  template<typename T> static constexpr T ln10_v = T(2.302585092994045684017760364784149);
+  template<typename T> static constexpr T sqrt2_v = T(1.414213562373095048801688724209698);
+  template<typename T> static constexpr T sqrt3_v = T(1.732050807568877293527446341505872);
+  template<typename T> static constexpr T inv_sqrt3_v = T(0.577350269189625764509148780501957);
+  template<typename T> static constexpr T egamma_v = T(0.577215664901532860606512090082402);
+  template<typename T> static constexpr T phi_v = T(1.618033988749894848204586834365638);
+  static constexpr f64 e = 2.718281828459045235360287471352662;
+  static constexpr f64 log2e = 1.442695040888963407359924681001892;
+  static constexpr f64 log10e = 0.434294481903251827651128918916605;
+  static constexpr f64 pi = 3.141592653589793238462643383279502;
+  static constexpr f64 inv_pi = 0.318309886183790671537767526745028;
+  static constexpr f64 inv_sqrtpi = 0.564189583547756286948079451560772;
+  static constexpr f64 ln2 = 0.693147180559945309417232121458176;
+  static constexpr f64 ln10 = 2.302585092994045684017760364784149;
+  static constexpr f64 sqrt2 = 1.414213562373095048801688724209698;
+  static constexpr f64 sqrt3 = 1.732050807568877293527446341505872;
+  static constexpr f64 inv_sqrt3 = 0.577350269189625764509148780501957;
+  static constexpr f64 egamma = 0.577215664901532860606512090082402;
+  static constexpr f64 phi = 1.618033988749894848204586834365638;
 };
