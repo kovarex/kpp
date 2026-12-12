@@ -2461,9 +2461,13 @@ static bool keptConstantGlobal(Shared& sh, Emitter& e, const Decl* g, std::map<s
   bool same = false;
   std::string another; // (its definition now, where its value alone changed)
   sh.globals.erase(named);
-  std::vector<const Decl*> ran; // (what the new evaluation runs and reads: its record anew, Shared::constantGlobals)
+  // What the new evaluation runs and reads, and the layouts it measures: its record anew (Shared::constantGlobals).
+  std::vector<const Decl*> ran;
+  std::vector<const Ty*> measured;
   Restore<std::vector<const Decl*>*> ranRestore(e.globalRan);
+  Restore<std::vector<const Ty*>*> measuredRestore(e.globalLayouts);
   e.globalRan = &ran;
+  e.globalLayouts = &measured;
   auto namesIn = [](std::string_view line)
   {
     std::vector<std::string_view> names;
@@ -2512,6 +2516,8 @@ static bool keptConstantGlobal(Shared& sh, Emitter& e, const Decl* g, std::map<s
     madeAgain[std::string(kept)] = std::move(another);
     return true;
   }
+  if (same)
+    madeAgain.erase(std::string(kept)); // (checked again with the layouts made again: the value it had after all)
   return same;
 }
 
@@ -3404,6 +3410,18 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
           out.declined = "a changed layout that " + d.name + " used, with no record of its emission";
           return out;
         }
+    // The constant globals whose evaluation measured one of them (a size, an alignment, a member's offset:
+    // Shared::ConstantGlobal::layouts), with the dropped layouts each measured, by their keys: found while the layouts are there.
+    std::map<std::string, std::vector<const Ty*>> measuredDropped;
+    {
+      std::unordered_map<const StructInfo*, const Ty*> keyOf;
+      for (const Ty* key : droppedKeys)
+        keyOf.emplace(&sh.structs[key], key);
+      for (const auto& [name, c] : sh.constantGlobals)
+        for (const Ty* t : c.layouts)
+          if (auto it = keyOf.find(layoutFor(t)); it != keyOf.end())
+            measuredDropped[name].push_back(it->second);
+    }
     // The layouts go, with every answer computed from them (each emitter's and the published ones).
     for (auto it = sh.structsByType.begin(); it != sh.structsByType.end();)
       it = droppedLayouts.count(it->second) ? sh.structsByType.erase(it) : std::next(it);
@@ -3417,6 +3435,29 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     sh.finalLayouts.clear();
     sh.finalSizes.clear();
     sh.finalDestruction.clear();
+    // Those globals' data made again with the new layouts (each laid out first, its type line one of this build's, as below):
+    // kept when it is the same, the definition whose value alone changed taking the kept one's place (constantLines), else
+    // codegen in full. Until 2026-12-12 they kept the layouts they had measured before: `constexpr usize holderSize =
+    // sizeof(Holder);` the size Holder had before a data member was added, silently
+    // (kpp/server_constant_global_of_a_class_size_follows_its_layout).
+    for (const auto& [name, keys] : measuredDropped)
+    {
+      for (const Ty* key : keys)
+        if (!sh.structs.count(key))
+          try
+          {
+            e.structFor(key, key->decl);
+          }
+          catch (Emitter::Unsupported&)
+          {
+          }
+      const Shared::ConstantGlobal c = sh.constantGlobals.at(name);
+      if (c.classTy || !keptConstantGlobal(sh, e, c.v, constantLines))
+      {
+        out.declined = "the constant global " + name + " measured a changed layout, and its value is not the one kept";
+        return out;
+      }
+    }
   }
   // An edited function that a build from scratch inlines into every caller now (trivialDefinition, trivialConstructor) and that
   // no kept code inlined before (the definitions' records name what each inlined): the kept code that calls it is emitted again,
@@ -3884,6 +3925,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // Level by level as the build emitted them: the functions of depth d with the first uses those of
   // depth d - 1 asked for, after all of those (a closure's call operator goes to the function that
   // uses it first, as the build decided it level by level).
+  std::set<std::pair<StaticAssertDecl*, std::string>> assertsChecked;
   for (unsigned depth = 0;; ++depth)
   {
     if (auto it = holding.find(depth); it != holding.end())
@@ -3896,9 +3938,26 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     // function to emit again went unemitted, their globals undefined at the link)
     if (level.empty() && (depth > 0 || (operators.empty() && ownOperators.empty() && globalsAgain.empty())))
     {
-      if (holding.empty())
+      if (!holding.empty())
+      {
+        depth = holding.begin()->first - 1; // nothing asked for in between
+        continue;
+      }
+      // Everything is emitted again: the static_asserts on a class's size or alignment, which the checker leaves to the layouts,
+      // checked as a build from scratch checks them once everything is emitted (generateLLVM), every one: a layout may have
+      // changed, and a walk done again may have met a new one. Until 2026-12-12 no rebuild checked them, and a body edit or a
+      // data member added that made one fail built, silently (kpp/server_static_assert_on_a_class_size_is_checked_again). A
+      // layout one builds can ask for functions, which go on; a failed one is an error of no function's (codegen in full).
+      bool checked = false;
+      for (const GlobalScope::LayoutStaticAssert& a : e.global.layoutStaticAsserts())
+        if (assertsChecked.insert({a.decl, a.instance}).second)
+        {
+          e.checkLayoutAssert(a);
+          checked = true;
+        }
+      if (!checked)
         break;
-      depth = holding.begin()->first - 1; // nothing asked for in between
+      collectNextLevel(emitters, level);
       continue;
     }
     out.emittedAgain += level.size();
@@ -4380,6 +4439,14 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       for (auto& [name, member] : sh.instanceGlobalMembers)
         if (VariableDecl* def = e.variableDefinition(member.first, member.second))
           held(e.global.typeOfDeclIn(member.first, e.global.definitionArgs(def, e.global.classArgsOf(member.second))));
+    // (a class whose layout a constant global's evaluation measured, its size or a member's offset (Shared::ConstantGlobal::
+    // layouts): a build from scratch lays it out to evaluate the global, which a function emitted again does not do again, the
+    // global defined; until 2026-12-12 it went with the function that had evaluated it, and the next edit of its layout left the
+    // global's value as it was)
+    if (!unusedLayouts.empty())
+      for (const auto& [name, c] : sh.constantGlobals)
+        for (const Ty* t : c.layouts)
+          held(t);
     while (!keptHere.empty() && !unusedLayouts.empty())
     {
       const Ty* t = keptHere.back();

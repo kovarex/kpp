@@ -1,0 +1,119 @@
+// spec: a compile server's build checks every static_assert on a class's size or alignment, which the checker leaves to the code generator's layouts, as a build from scratch does: one at namespace scope, one in a function and one in a function template's instance fail after a data member is added to the class they measure (`24 == 16`), and one in a function's body fails after an edit of that body alone (`16 == 9`), each the error of a build from scratch; until 2026-12-12 the server's rebuild checked none, and both edits built, silently
+//--- step: the program
+static_assert(sizeof(Holder) == 16);
+template<typename T> i32 sizeChecked()
+{
+  static_assert(sizeof(T) == 16);
+  return 2;
+}
+i32 checked()
+{
+  static_assert(alignof(Holder) == 8 && sizeof(Holder) == 16);
+  return 1;
+}
+int main()
+{
+  std::println(checked(), " ", sizeChecked<Holder>(), " ", sizeof(Holder));
+  return 0;
+}
+struct Holder
+{
+  u8 a = 1;
+  u64 b = 2;
+};
+// expect: 1 2 16
+//--- step: a data member added
+static_assert(sizeof(Holder) == 16);
+template<typename T> i32 sizeChecked()
+{
+  static_assert(sizeof(T) == 16);
+  return 2;
+}
+i32 checked()
+{
+  static_assert(alignof(Holder) == 8 && sizeof(Holder) == 16);
+  return 1;
+}
+int main()
+{
+  std::println(checked(), " ", sizeChecked<Holder>(), " ", sizeof(Holder));
+  return 0;
+}
+struct Holder
+{
+  u8 a = 1;
+  u64 b = 2;
+  u64 c = 3;
+};
+// error: static assertion failed: sizeof(Holder) == 16 (24 == 16)
+// error: static assertion failed: alignof(Holder) == 8 && sizeof(Holder) == 16
+// error: static assertion failed: sizeof(T) == 16 (24 == 16) (in T = Holder, asked for at
+//--- step: taken out again
+static_assert(sizeof(Holder) == 16);
+template<typename T> i32 sizeChecked()
+{
+  static_assert(sizeof(T) == 16);
+  return 2;
+}
+i32 checked()
+{
+  static_assert(alignof(Holder) == 8 && sizeof(Holder) == 16);
+  return 1;
+}
+int main()
+{
+  std::println(checked(), " ", sizeChecked<Holder>(), " ", sizeof(Holder));
+  return 0;
+}
+struct Holder
+{
+  u8 a = 1;
+  u64 b = 2;
+};
+// expect: 1 2 16
+//--- step: the assert in a body edited to fail
+static_assert(sizeof(Holder) == 16);
+template<typename T> i32 sizeChecked()
+{
+  static_assert(sizeof(T) == 16);
+  return 2;
+}
+i32 checked()
+{
+  static_assert(alignof(Holder) == 8 && sizeof(Holder) == 9);
+  return 1;
+}
+int main()
+{
+  std::println(checked(), " ", sizeChecked<Holder>(), " ", sizeof(Holder));
+  return 0;
+}
+struct Holder
+{
+  u8 a = 1;
+  u64 b = 2;
+};
+// error: static assertion failed: alignof(Holder) == 8 && sizeof(Holder) == 9
+//--- step: the edit taken back
+static_assert(sizeof(Holder) == 16);
+template<typename T> i32 sizeChecked()
+{
+  static_assert(sizeof(T) == 16);
+  return 2;
+}
+i32 checked()
+{
+  static_assert(alignof(Holder) == 8 && sizeof(Holder) == 16);
+  return 1;
+}
+int main()
+{
+  std::println(checked(), " ", sizeChecked<Holder>(), " ", sizeof(Holder));
+  return 0;
+}
+struct Holder
+{
+  u8 a = 1;
+  u64 b = 2;
+};
+// expect: 1 2 16

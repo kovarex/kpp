@@ -139,11 +139,15 @@ auto codegen::Emitter::foldHooks(Node* at, bool& layoutFailed) -> ConstHooks
   ConstHooks hooks;
   hooks.mode = requiredConstant ? ConstMode::Required : ConstMode::Fold;
   hooks.underlying = [this](const Ty* e) { return e->decl ? enumUnderlying(e) : nullptr; };
+  // (a global's initializer being evaluated: the types it measures kept with the global, Shared::ConstantGlobal::layouts; not
+  // the layouts the code emitted meanwhile uses, a lambda's call operator a constant makes, whose own record has them)
   hooks.layout = [this, at, &layoutFailed](const Ty* t, bool alignment) -> std::optional<int64_t>
   {
     try
     {
       t = types.stripRef(t);
+      if (globalLayouts)
+        globalLayouts->push_back(t);
       return int64_t(alignment ? alignOf(t, at) : sizeOf(t, at));
     }
     catch (Unsupported&)
@@ -156,6 +160,8 @@ auto codegen::Emitter::foldHooks(Node* at, bool& layoutFailed) -> ConstHooks
   {
     try
     {
+      if (globalLayouts)
+        globalLayouts->push_back(types.stripRef(t));
       std::optional<uint64_t> o = memberOffset(t, m, at);
       return o ? std::optional<int64_t>(int64_t(*o)) : std::nullopt;
     }

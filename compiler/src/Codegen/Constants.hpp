@@ -227,8 +227,10 @@
         globalRan->push_back(written);
     }
     // While a global's initializer is evaluated (globalFor): the bodies it runs and the constants it
-    // reads (Shared::ConstantGlobal::ran).
+    // reads (Shared::ConstantGlobal::ran), and the types whose layouts it measures (the evaluator's
+    // layout and offset hooks, foldHooks: Shared::ConstantGlobal::layouts).
     std::vector<const Decl*>* globalRan = nullptr;
+    std::vector<const Ty*>* globalLayouts = nullptr;
 
     // A changed layout (rebuildLLVM): every answer this emitter remembers from layouts goes.
     void forgetLayoutAnswers();

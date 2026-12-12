@@ -1,0 +1,154 @@
+// spec: a compile server's build after data members are added to a class and a polymorphic class, and taken out again, is an incremental build whose constants of their layouts are a build from scratch's (`16 8 8 17 32 32 16 32 24`, then `24 8 16 25 48 48 24 48 32`, then the first line again): a constant global of a size, an alignment or a member's offset (constant data the code generator defined), a class's static constant of a size and one made of it, a variable template's value, and a class holding the changed one are evaluated again with the new layouts; until 2026-12-12 the server kept what the code generator's evaluations had measured before the edit, silently (`16` where a build from scratch printed `24`)
+// steps: incremental
+//--- step: the program
+struct Holder
+{
+  u8 a = 1;
+  u64 b = 2;
+};
+class Poly
+{
+public:
+  virtual i32 get() const { return this.p; }
+
+  i32 p = 1;
+};
+struct Outer
+{
+  Holder held;
+  u8 tag = 3;
+};
+struct Sizes
+{
+  static constexpr usize holder = sizeof(Holder);
+  static constexpr usize twice = This::holder * 2;
+  static constexpr usize poly = sizeof(Poly);
+};
+template<typename T> constexpr usize sizeOfT = sizeof(T);
+constexpr usize holderSize = sizeof(Holder);
+const usize holderAlign = alignof(Holder);
+constexpr usize offsetOfB = offsetof(Holder, b);
+constexpr usize viaTemplate = sizeOfT<Holder>;
+constexpr usize polyTwice = Sizes::poly * 2;
+constexpr usize outerSize = sizeof(Outer);
+usize folded()
+{
+  constexpr usize x = Sizes::holder + 1;
+  return x;
+}
+usize twice() { return Sizes::twice; }
+usize viaLocals()
+{
+  usize a = sizeOfT<Holder>;
+  usize b = sizeOfT<Poly>;
+  return a + b;
+}
+int main()
+{
+  std::println(holderSize, " ", holderAlign, " ", offsetOfB, " ", folded(), " ", twice(), " ", viaLocals(), " ", viaTemplate, " ",
+               polyTwice, " ", outerSize);
+  return 0;
+}
+// expect: 16 8 8 17 32 32 16 32 24
+//--- step: a data member added to Holder before b, and one to Poly
+struct Holder
+{
+  u8 a = 1;
+  u64 before = 3;
+  u64 b = 2;
+};
+class Poly
+{
+public:
+  virtual i32 get() const { return this.p; }
+
+  i32 p = 1;
+  i64 q = 2;
+};
+struct Outer
+{
+  Holder held;
+  u8 tag = 3;
+};
+struct Sizes
+{
+  static constexpr usize holder = sizeof(Holder);
+  static constexpr usize twice = This::holder * 2;
+  static constexpr usize poly = sizeof(Poly);
+};
+template<typename T> constexpr usize sizeOfT = sizeof(T);
+constexpr usize holderSize = sizeof(Holder);
+const usize holderAlign = alignof(Holder);
+constexpr usize offsetOfB = offsetof(Holder, b);
+constexpr usize viaTemplate = sizeOfT<Holder>;
+constexpr usize polyTwice = Sizes::poly * 2;
+constexpr usize outerSize = sizeof(Outer);
+usize folded()
+{
+  constexpr usize x = Sizes::holder + 1;
+  return x;
+}
+usize twice() { return Sizes::twice; }
+usize viaLocals()
+{
+  usize a = sizeOfT<Holder>;
+  usize b = sizeOfT<Poly>;
+  return a + b;
+}
+int main()
+{
+  std::println(holderSize, " ", holderAlign, " ", offsetOfB, " ", folded(), " ", twice(), " ", viaLocals(), " ", viaTemplate, " ",
+               polyTwice, " ", outerSize);
+  return 0;
+}
+// expect: 24 8 16 25 48 48 24 48 32
+//--- step: both taken out again
+struct Holder
+{
+  u8 a = 1;
+  u64 b = 2;
+};
+class Poly
+{
+public:
+  virtual i32 get() const { return this.p; }
+
+  i32 p = 1;
+};
+struct Outer
+{
+  Holder held;
+  u8 tag = 3;
+};
+struct Sizes
+{
+  static constexpr usize holder = sizeof(Holder);
+  static constexpr usize twice = This::holder * 2;
+  static constexpr usize poly = sizeof(Poly);
+};
+template<typename T> constexpr usize sizeOfT = sizeof(T);
+constexpr usize holderSize = sizeof(Holder);
+const usize holderAlign = alignof(Holder);
+constexpr usize offsetOfB = offsetof(Holder, b);
+constexpr usize viaTemplate = sizeOfT<Holder>;
+constexpr usize polyTwice = Sizes::poly * 2;
+constexpr usize outerSize = sizeof(Outer);
+usize folded()
+{
+  constexpr usize x = Sizes::holder + 1;
+  return x;
+}
+usize twice() { return Sizes::twice; }
+usize viaLocals()
+{
+  usize a = sizeOfT<Holder>;
+  usize b = sizeOfT<Poly>;
+  return a + b;
+}
+int main()
+{
+  std::println(holderSize, " ", holderAlign, " ", offsetOfB, " ", folded(), " ", twice(), " ", viaLocals(), " ", viaTemplate, " ",
+               polyTwice, " ", outerSize);
+  return 0;
+}
+// expect: 16 8 8 17 32 32 16 32 24

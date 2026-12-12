@@ -4511,12 +4511,14 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
         return fail("a scope's relations read a changed function's name or ran a changed body");
   }
   // The cached answers that ran a changed body are computed again by whoever asks next (every
-  // unit that read one recorded its bodies, and is found above or below).
+  // unit that read one recorded its bodies, and is found above or below). So is every one that measured a layout with the code
+  // generator's hooks (USE_MeasuredLayout: a class's, or one holding it, whose members changed), which recorded no member list.
   if (!ran.empty() || !lists.empty() || !decls.empty())
   {
     impl->forgetCachedAnswers([&](const CollectedUse& u)
                               { return (u.first == USE_RanBody && ran.count(u.second)) || (u.first == USE_ClassMembers && lists.count(u.second)) ||
-                                       (u.first == USE_DeclaredType && types.count(u.second)); });
+                                       (u.first == USE_DeclaredType && types.count(u.second)) ||
+                                       (u.first == USE_MeasuredLayout && !lists.empty()); });
   }
   std::unordered_set<const ParsedFile*> found;
   std::vector<std::vector<const Decl*>> reading(std::size(impl->declDependencies));

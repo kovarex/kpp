@@ -398,14 +398,16 @@ namespace codegen
     NameKeyMap<GlobalInit> globalInits;
     std::unordered_map<const Decl*, std::vector<std::string>> globalInitsOf;
     // A global defined with no constructor (constant data, globalForOnce), by its IR name: the declaration
-    // its use named, its class (a template's instance, else null) and the bodies its evaluation ran (as
-    // written: noteInlined's) and the constants it read. A server's build checks it again when one of
-    // them changed (rebuildModules: keptConstantGlobal), as no walk records that it read a constructor.
+    // its use named, its class (a template's instance, else null), the bodies its evaluation ran (as
+    // written: noteInlined's) and the constants it read, and the types whose layouts it measured (sizeof,
+    // alignof, a member's offset: the evaluator's hooks, foldHooks). A server's build checks it again when one
+    // of them changed (rebuildModules: keptConstantGlobal), as no walk records that it read a constructor or a layout.
     struct ConstantGlobal
     {
       VariableDecl* v = nullptr;
       const Ty* classTy = nullptr;
       std::vector<const Decl*> ran;
+      std::vector<const Ty*> layouts;
     };
     NameKeyMap<ConstantGlobal> constantGlobals;
     NameKeyMap<std::string> threadLocalInits; // a thread_local global built per thread -> the function building it

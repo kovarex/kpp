@@ -278,7 +278,11 @@ build hands it what changed (`rebuildLLVM`), and it emits again only what that r
 changed or whose record holds a changed body or constant, the functions added and the walks that read a changed name,
 the constructors of the globals whose initializers read a change, what holds a position an edit moved, the layouts
 that changed and what used them. A constant it defined as data (its address taken, a const global) whose value changed
-has its definition made again in the shared declarations, and the modules are assembled again with it. A concept and a
+has its definition made again in the shared declarations, and the modules are assembled again with it; such a constant
+keeps the types whose layouts its evaluation measured (a size, an alignment, a member's offset), and is evaluated again
+when one of those layouts changed, as when a body it ran was edited. Once everything is emitted, every static_assert on
+a class's size or alignment, which the checker leaves to codegen's layouts, is checked again, as a build from scratch
+checks them: a layout may have changed, and a walk done again may have met a new one. A concept and a
 using-declaration have no code: one whose walk read a changed name or an edited function's name changes nothing in
 codegen. A declaration without a body whose walk read a changed name (a member function's reads its bases' members)
 has its definition emitted again, and none when it is never defined. Its default arguments are held by the callers
@@ -326,8 +330,9 @@ has a default argument that is no literal or enumerator deciding what it decided
 a function's declared type read a name the edit changed and a name codegen gave it or an instance of it is another now
 (a class added nearer than the typedef its parameter's type names: its callers' calls name it by that name), a
 module's object is missing or was written by another build, the last build generated no code and changed what
-codegen does not follow, or the rebuild declines a change it cannot follow alone (a polymorphic class instance that
-no text uses any more, a `--coverage` build).
+codegen does not follow, a static_assert on a class's size or alignment fails (an error of no function's), or the
+rebuild declines a change it cannot follow alone (a polymorphic class instance that no text uses any more, a
+`--coverage` build).
 
 Either way it lays out what a build from scratch lays out. Codegen lays out each type whose size, alignment or member
 offset a constant it evaluates takes (a class template instance's layout asks for its vtable's functions, and
@@ -335,9 +340,11 @@ offset a constant it evaluates takes (a class template instance's layout asks fo
 earlier build or computed first by a walk, gives it the types its computation measured, which it lays out the same.
 A class that a global holds (its type, or its array's elements: `constexpr Entry entries[]`, constant data laid out by
 the function that first named it) stays laid out when that function is emitted again, which names the global that is
-there, and a class used as `const Entry` is the class `Entry` used. A class that only what an edit took out laid out
-goes, and its bases' and members' classes stay only while a layout that stays holds them: `Pair<i8, u16>`, which no
-function constructs any more, takes its base `PairBase<i8, u16>` and that one's elements with it.
+there, and so does a class whose layout a constant global's evaluation measured (`constexpr usize size = sizeof(Outer)`:
+`Outer`, and the classes it holds); a class used as `const Entry` is the class `Entry` used. An answer the evaluator
+computed with codegen's layouts is forgotten when a class's data members change. A class that only what an edit took
+out laid out goes, and its bases' and members' classes stay only while a layout that stays holds them: `Pair<i8, u16>`,
+which no function constructs any more, takes its base `PairBase<i8, u16>` and that one's elements with it.
 
 ## Release builds
 
