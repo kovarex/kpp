@@ -3,7 +3,8 @@
 # programs/factorio/c-libraries/NAME/system-macros-PLATFORM.txt, which kpp's converter reads (SystemHeaders,
 # compiler/src/Converter/PreprocessorConfiguration.inl; tools/ports/README.md, "The recipe"): for
 # each system header the library's files include or ask about (__has_include), the macros an #include of it defines, as
-# clang's -dM of the header alone with the library's flags prints them, for the names the library's #if lines test, its
+# clang's -dM of the header alone with the library's flags prints them (with MinGW-w64's headers, Windows' SDK headers
+# after the <windows.h> or <winsock2.h> they need first: lead), for the names the library's #if lines test, its
 # #define lines use, its code calls and the arguments of its code's uses of its function-like macros have (C expands a
 # system macro there before a macro stringizes or pastes it, and so does the converter), and the names those macros'
 # bodies use, and its object-like macros of type words and qualifiers that the code names (X11's `#define Bool int`,
@@ -483,13 +484,18 @@ def included(spelled, cache={}):
     # The text that reads a header for its declarations: an #include of it alone, or after <sys/types.h> where kpp's C
     # import does not read it alone but does after that, as FreeBSD's headers expect (style(9): <sys/types.h> or
     # <sys/param.h> first; its sys/ktls.h and crypto/cryptodev.h name uint8_t) and the library's files have it, which
-    # include sys/types.h before them. kpp's C import reads the program's headers in one file, in the order the code
-    # imports them.
+    # include sys/types.h before them; on Windows after <windows.h>, which the SDK's headers expect first (wincrypt.h
+    # names its LONG, tlhelp32.h its HANDLE), or after <winsock2.h>, which includes it, as Winsock's expect (mstcpip.h
+    # names u_long). kpp's C import reads the program's headers in one file, in the order the code imports them.
     if spelled not in cache:
         alone = "#include %s\n" % spelled
-        after = "#include <sys/types.h>\n" + alone
-        cache[spelled] = after if not cl and spelled != "<sys/types.h>" and isinstance(printed(alone, "import"), str) and \
-            isinstance(printed(after, "import"), dict) else alone
+        cache[spelled] = alone
+        if not cl and isinstance(printed(alone, "import"), str):
+            for first in ["<windows.h>", "<winsock2.h>"] if args.platform == "windows" else ["<sys/types.h>"]:
+                after = "#include %s\n" % first + alone
+                if spelled != first and isinstance(printed(after, "import"), dict):
+                    cache[spelled] = after
+                    break
     return cache[spelled]
 
 
@@ -497,6 +503,37 @@ def import_functions(spelled):
     # the functions kpp's C import declares after an #include of the header, by name (none where it does not read it)
     functions = printed(included(spelled), "import")
     return set(functions) if isinstance(functions, dict) else set()
+
+
+def lead(spelled):
+    # The text before an #include of the header that its section is made after: on Windows with MinGW-w64's headers in
+    # their own mode (no clang-cl), the header kpp's C import reads it after (included), <windows.h> or <winsock2.h>,
+    # which the SDK's headers expect first and whose macros their #if lines test: wincrypt.h's CALG_SHA_256 is `#if
+    # NTDDI_VERSION > NTDDI_WINXPSP2`, which windows.h's sdkddkver.h defines from _WIN32_WINNT, and wincrypt.h alone
+    # leaves undefined (OpenSSL's e_capi.c includes windows.h, then wincrypt.h). Elsewhere nothing: the headers that
+    # FreeBSD's import reads after <sys/types.h> are read alone here, as they were (their sections as before).
+    if cl or args.platform != "windows":
+        return ""
+    return included(spelled)[:-len("#include %s\n" % spelled)]
+
+
+def kept_after(found, first, view, declared):
+    # kept_of of a header's -dM after `first` (its lead): with none, the names it defines otherwise than the build's
+    # flags (the predefines of the view); after a header, those it defines otherwise than that header alone (whose own
+    # section the converter has where the library included it first), with the names their bodies use that the build
+    # defines otherwise than its flags
+    predefines = predefined if view == "release" else unoptimizedPredefined
+    if not first:
+        return kept_of(found, predefines, declared)
+    kept = kept_of(found, macros(first, view), declared)
+    todo = sorted(kept)
+    while todo:
+        body = define.match(found[todo.pop()]).group(3) or ""
+        for u in identifier.findall(re.sub(r'"(\\.|[^"\\])*"', " ", body)):
+            if u in found and u not in kept and found[u] != predefines.get(u):
+                kept[u] = found[u]
+                todo.append(u)
+    return kept
 
 
 type_words = {"const", "volatile", "void", "char", "short", "int", "long", "float", "double", "signed", "unsigned"}
@@ -596,6 +633,7 @@ def depends(spelled, section, ignored):
             if definition is None and name not in predefined:
                 continue
             first = prelude(name, definition)
+            first = first + lead(spelled) if first is not None else None
             before = macros(first) if first is not None else None
             after = macros(first + "#include %s\n" % spelled) if first is not None else None
             if not isinstance(before, dict) or not isinstance(after, dict):
@@ -619,7 +657,7 @@ def as_imported(spelled, section, found, otherwise, context=""):
     # import: each must be the import's and the build's alike (`found`, the build's -dM after the header). One that the
     # import has otherwise, or that the build does not define, is an error (importDifferences); kpp's own names and those
     # optimization changes (`otherwise`), which the converter does not write out, are left as the build has them.
-    imported = macros("#include %s\n" % spelled, "import")
+    imported = macros(lead(spelled) + "#include %s\n" % spelled, "import")
     if not isinstance(imported, dict):
         importDifferences.append("kpp's C import does not read %s%s: %s" % (spelled, context, imported or "not found"))
         return section
@@ -662,7 +700,8 @@ def as_imported(spelled, section, found, otherwise, context=""):
 sections, missing, failing, dependencies, optimization, functions = {}, [], {}, {}, {}, {}
 for quote, header in sorted(headers, key=lambda h: h[1]):
     spelled = ("<%s>" if quote == "<" else '"%s"') % header
-    found = macros("#include %s\n" % spelled)
+    first = lead(spelled)
+    found = macros(first + "#include %s\n" % spelled)
     if found is None:
         missing.append(spelled)
         continue
@@ -670,8 +709,9 @@ for quote, header in sorted(headers, key=lambda h: h[1]):
         failing[spelled] = found
         continue
     # (the names a debug build's -O0 gives otherwise: left undefined, as the conversion is one for every configuration)
-    section, unoptimized = kept_of(found, declared=import_functions(spelled)), macros("#include %s\n" % spelled, "debug")
-    unoptimized = kept_of(unoptimized, unoptimizedPredefined, import_functions(spelled)) if isinstance(unoptimized, dict) else {}
+    declared = import_functions(spelled)
+    section, unoptimized = kept_after(found, first, "release", declared), macros(first + "#include %s\n" % spelled, "debug")
+    unoptimized = kept_after(unoptimized, first, "debug", declared) if isinstance(unoptimized, dict) else {}
     optimization[spelled] = sorted(n for n in set(section) | set(unoptimized) if section.get(n) != unoptimized.get(n))
     written = as_imported(spelled, {n: line for n, line in section.items() if n not in optimization[spelled]}, found, optimization[spelled])
     sections[spelled] = [written[n] for n in sorted(written)]
@@ -711,8 +751,8 @@ def as_built(name):
 spelled_of = {s[1:-1]: s for s in sections}  # (the converter knows a system header by its name)
 base_sections = {}
 for spelled in sections:
-    found = macros("#include %s\n" % spelled)
-    base_sections[spelled] = {n: line for n, line in kept_of(found, declared=import_functions(spelled)).items()
+    found = macros(lead(spelled) + "#include %s\n" % spelled)
+    base_sections[spelled] = {n: line for n, line in kept_after(found, lead(spelled), "release", import_functions(spelled)).items()
                               if n not in optimization[spelled]}
 context_sections, context_written, context_functions = {}, {}, {}
 
@@ -722,7 +762,7 @@ def section_in(spelled, context):
     if not context:
         return base_sections[spelled], optimization[spelled]
     if (spelled, context) not in context_sections:
-        first = "".join("#define %s\n" % v if v is not None else "#undef %s\n" % n for n, v in context)
+        first = "".join("#define %s\n" % v if v is not None else "#undef %s\n" % n for n, v in context) + lead(spelled)
         before, after = macros(first), macros(first + "#include %s\n" % spelled)
         unoptimizedBefore, unoptimized = macros(first, "debug"), macros(first + "#include %s\n" % spelled, "debug")
         if not all(isinstance(x, dict) for x in (before, after, unoptimizedBefore, unoptimized)):
@@ -741,14 +781,17 @@ differences = {}  # (header, context, name) -> (the build's value, the section's
 other_texts = {}  # (header, context) -> {name: the build's texts of it there that are the section's constant: `same` lines}
 
 
-def same(spelled, context, built, line, cache={}):
+def same(spelled, context, built, line, table, cache={}):
     # Two definitions of a name that differ in their text alone, which the converter may take for one another: the same
     # tokens (C's NULL, `((void*)0)` in clang's stddef.h and `((void *)0)` in FreeBSD's sys/_null.h, which defines it
     # where no header has), or object-like macros whose bodies are integer constants of the same value and type (a
     # FreeBSD build's CHAR_BIT after its <limits.h> is clang's limits.h's `__CHAR_BIT__`, which <sys/param.h> alone
     # has as sys/limits.h's `__CHAR_BIT`: clang's limits.h includes FreeBSD's, then defines its own), as clang compiles
-    # the two after the header in the context. The converter takes the same tokens for one another, and the constants
-    # where the file says so (other_texts: SystemHeaders::same).
+    # the two after the header in the context, the build's text with the build's macros there (table) of the names it
+    # uses that the header alone leaves undefined, and of those their bodies use (MinGW-w64's SIZE_MAX is `_UI64_MAX`
+    # after its <stdint.h> where its <limits.h> came first, which defines both, each header SIZE_MAX only where the
+    # other has not, and <stdint.h> alone has no _UI64_MAX). The converter takes the same tokens for one another, and
+    # the constants where the file says so (other_texts: SystemHeaders::same).
     if built is None:
         return False
     a, b = define.match(built), define.match(line)
@@ -758,13 +801,19 @@ def same(spelled, context, built, line, cache={}):
         return True
     if a.group(2) or not a.group(3) or not b.group(3):
         return False
-    if (spelled, context, built, line) not in cache:
-        first = "".join("#define %s\n" % v if v is not None else "#undef %s\n" % n for n, v in context)
-        cache[(spelled, context, built, line)] = run(first + included(spelled) + "_Static_assert((%s) == (%s) && _Generic((%s), "
-                                                     "__typeof__(%s): 1, default: 0), \"the same\");\n"
-                                                     % (a.group(3), b.group(3), a.group(3), b.group(3)),
-                                                     ["-fsyntax-only"]).returncode == 0
-    return cache[(spelled, context, built, line)]
+    builds, todo = {}, identifier.findall(a.group(3))
+    while todo:
+        n = todo.pop()
+        if n in builds or n not in table:
+            continue
+        builds[n] = "#ifndef %s\n#define %s\n#endif\n" % (n, table[n])
+        todo += identifier.findall(define.match("#define " + table[n]).group(3) or "")
+    first = "".join("#define %s\n" % v if v is not None else "#undef %s\n" % n for n, v in context)
+    text = first + included(spelled) + "".join(builds[n] for n in sorted(builds)) + "_Static_assert((%s) == (%s) && " \
+        "_Generic((%s), __typeof__(%s): 1, default: 0), \"the same\");\n" % (a.group(3), b.group(3), a.group(3), b.group(3))
+    if text not in cache:
+        cache[text] = run(text, ["-fsyntax-only"]).returncode == 0
+    return cache[text]
 
 
 def check(spelled, context, table, source):
@@ -773,10 +822,40 @@ def check(spelled, context, table, source):
         built = "#define " + table[name] if name in table else None
         if built == line or (spelled, context, name) in differences:
             continue
-        if not same(spelled, context, built, line):
+        if not same(spelled, context, built, line, table):
             differences[(spelled, context, name)] = (built, line, source)
         elif token.findall(define.match(built).group(3) or "") != token.findall(define.match(line).group(3) or ""):
             other_texts.setdefault((spelled, context), {}).setdefault(name, set()).add(define.match(built).group(3))
+
+
+push_pop = re.compile(r'^[ \t]*#[ \t]*pragma[ \t]+(push|pop)_macro[ \t]*\([ \t]*"([A-Za-z_][A-Za-z0-9_]*)"[ \t]*\)', re.M)
+directive_text = re.compile(r"^[ \t]*#[ \t]*(define|undef)[ \t]+([A-Za-z_][A-Za-z0-9_]*)", re.M)
+
+
+def saved_names(path, cache={}):
+    # The names whose every #define and #undef in a file stands between its `#pragma push_macro("NAME")` and the next
+    # `#pragma pop_macro("NAME")`, which restores the name's macro as it was before: lines that clang's -E -dD does not
+    # print, so that it shows the #undef or #define between them alone (MinGW-w64's stdlib.h, winnt.h and intrin.h save
+    # _rotr, #undef it, declare its function and restore it, clang's ia32intrin.h's macro). The build's values take no
+    # such #define or #undef of the file's.
+    if path not in cache:
+        names = set()
+        if not path.startswith("<") and os.path.isfile(path):
+            with open(path, encoding="latin-1") as f:
+                text = f.read()
+            events = sorted([(m.start(), m.group(1), m.group(2)) for m in push_pop.finditer(text)] +
+                            [(m.start(), m.group(1), m.group(2)) for m in directive_text.finditer(text)])
+            depth, saved, unsaved = {}, set(), set()
+            for _, kind, name in events:
+                if kind == "push":
+                    depth[name] = depth.get(name, 0) + 1
+                elif kind == "pop":
+                    depth[name] = max(depth.get(name, 0) - 1, 0)
+                else:
+                    (saved if depth.get(name) else unsaved).add(name)
+            names = saved - unsaved
+        cache[path] = names
+    return cache[path]
 
 
 contexts, plain = {}, set()  # (plain: the headers some #include of the library's reads where it has made no `depends` macro otherwise)
@@ -822,6 +901,8 @@ for source in files:
         d = directive_line.match(line)
         if d:
             name, text = d.group(2), (d.group(2) + d.group(3)).rstrip()
+            if stack and name in saved_names(stack[-1][0]):
+                continue  # (its #pragma pop_macro restores the name: saved_names)
             if d.group(1) == "define":
                 table[name] = text
             else:
@@ -1009,6 +1090,18 @@ with open(out, "w", newline="\n") as f:
             % (args.name, args.platform, " --arm64" if args.arm64 else ""))
     f.write("// names the library's #if lines test, its #define lines use and its code calls, and its macros of type words,\n")
     f.write("// calls and members' paths that the code names. kpp's converter reads it (SystemHeaders).\n")
+    led = [s[1:-1] for s in sorted(sections, key=lambda s: s[1:-1]) if lead(s)]
+    if led:
+        # (the headers whose sections are made after another, which kpp's C import reads first: lead)
+        words = ("// (MinGW-w64's %s each after the <windows.h> or <winsock2.h> that kpp's C import reads it after, as the "
+                 "build includes it: their sections the names they define otherwise)" % ", ".join(led)).split()
+        line = ""
+        for word in words:
+            if line and len(line) + 1 + len(word) > 116:
+                f.write(line + "\n")
+                line = "//"
+            line = (line + " " + word) if line else word
+        f.write(line + "\n")
     for spelled in sorted(sections, key=lambda s: s[1:-1]):
         f.write("#include %s\n" % spelled)
         if dependencies[spelled]:
