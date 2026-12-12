@@ -2437,7 +2437,7 @@
     // `info.path = "nintendo_joycons_combined";`). The cast is to the
     // target's type without the target's own const (`T* const p = v;`: a cast to T*, a cast's value has no const).
     // A pointer to an unnamed struct (`struct { ... } *slots;`) has no name the cast could write, the parser's
-    // (`__anon53_...`) none the program has, and a pointer to a function declared without a typedef has no spelling of
+    // (`__anon2c9a07e4_3`) none the program has, and a pointer to a function declared without a typedef has no spelling of
     // cSpelling's (SDL3's tray keeps `dlsym(libappindicator, "app_indicator_new")` in its `static AppIndicator
     // *(*app_indicator_new)(...)`): assigned, the expression or the declaration's name it is the type of, gives it,
     // `(decltype(item->slots))`, `(decltype(app_indicator_new))`, once the edits inside it are known (cDecltypeCasts);
@@ -5120,7 +5120,7 @@
     }
     // An enumeration's type as a cast writes it (cIntegerToEnumeration): an unnamed one's is its first enumerator's
     // type, `decltype(KIND_X)`, qualified as a use of it is (cStructEnumeratorQualifier: `decltype(holder::KIND_X)`), as
-    // the parser's name of it (`__anon16_...`) is none the program has.
+    // the parser's name of it (`__anon2c9a07e4_3`) is none the program has.
     std::string cEnumerationSpelling(Type* target, const EnumDecl* to, uint32_t at) const
     {
       std::string spelled = cSpelling(target);

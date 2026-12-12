@@ -1469,18 +1469,13 @@ namespace
       }
     }
 
-    // A per-file number for synthetic names: a hash of the text, computed once.
-    uint64_t fileTag()
-    {
-      if (!tag)
-      {
-        uint64_t h = 1469598103934665603ull;
-        for (unsigned char ch : out.text)
-          h = (h ^ ch) * 1099511628211ull;
-        tag = h % 1000000007ull + 1;
-      }
-      return tag;
-    }
+    // The name of an anonymous class or enumeration that a declaration names (`struct { ... } x;`, an anonymous union's
+    // hidden object): the prefix and its number with its tag (numberInFile), unique in the program and the same wherever it
+    // is in its file and whatever else its file says, as its name in the code is: a compile server keeps the code of what an
+    // edit elsewhere in the file leaves as it was. (Until 2026-12-12 its token and a hash of its file's whole text: any edit
+    // of the file named it anew in a build from scratch, where the server's build kept the old name, and
+    // --verify-incremental found their code different.)
+    std::string anonymousName(const char* prefix, const Decl* d) const { return prefix + numberInFile(d); }
 
     bool atBuiltinTypeIdent() const
     {
@@ -6886,14 +6881,14 @@ namespace
       if (at(P::Semi) && c->name.empty() && (scope == Scope::Local || scope == Scope::Namespace) && isKpp())
       {
         NamePart part;
-        part.symbol = symbols.intern("__anon" + std::to_string(start) + "_" + std::to_string(fileTag()));
+        part.symbol = symbols.intern(anonymousName("__anon", c));
         c->name.parts = makeSpanOf(std::vector<NamePart>{part});
         NamedType* selfType = node<NamedType>(start);
         selfType->name = c->name;
         VariableDecl* object = decl<VariableDecl>(start);
         object->type = selfType;
         NamePart objectPart;
-        objectPart.symbol = symbols.intern("__anonobject" + std::to_string(start) + "_" + std::to_string(fileTag()));
+        objectPart.symbol = symbols.intern(anonymousName("__anonobject", c));
         object->name.parts = makeSpanOf(std::vector<NamePart>{objectPart});
         object->flags |= flags;
         pushDecl(object);
@@ -6941,7 +6936,7 @@ namespace
         {
           // `struct { ... } x;`: the class needs a name for x's type to refer to.
           NamePart part;
-          part.symbol = symbols.intern("__anon" + std::to_string(start) + "_" + std::to_string(fileTag()));
+          part.symbol = symbols.intern(anonymousName("__anon", c));
           c->name.parts = makeSpanOf(std::vector<NamePart>{part});
           synthetic = true;
         }
@@ -7234,7 +7229,7 @@ namespace
         {
           // `enum { ... } x;`: the enum needs a name for x's type to refer to (as for classes).
           NamePart part;
-          part.symbol = symbols.intern("__anon" + std::to_string(start) + "_" + std::to_string(fileTag()));
+          part.symbol = symbols.intern(anonymousName("__anon", e));
           e->name.parts = makeSpanOf(std::vector<NamePart>{part});
           synthetic = true;
         }
@@ -10494,7 +10489,6 @@ namespace
     bool inRequires = false;    // Inside a requires-clause names are always template-ids.
     std::vector<std::pair<uint32_t, Token>> splits; // '>>' tokens split in place, for undo on backtrack.
     std::vector<NamePart> partScratch; // Reused by parseQualifiedName (which may recurse).
-    uint64_t tag = 0;
     std::vector<uint32_t> templateTypeNames; // type parameters of the templates being parsed: known type names
     // kpp's own sources: the names the blocks being parsed declare, in order, each a type (a local `using`, typedef, class
     // or enumeration, a type parameter of a lambda or a for constexpr) or not (a variable, a structured binding, a

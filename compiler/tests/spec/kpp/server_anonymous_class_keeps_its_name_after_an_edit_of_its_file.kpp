@@ -1,0 +1,126 @@
+// spec: a compile server's build after an edit of a function's body in a file that declares anonymous classes (a local struct, a local anonymous union, a struct member's, a global's, an enumeration's), the edit taken back, and an edit of the body that declares the local struct, is an incremental build whose program and code are a build from scratch's (`1 5 7 9 2 1`, `2 5 7 9 2 1`, `1 5 7 9 2 1`, then `1 6 7 9 2 1`): an anonymous class's name is its number in its file with its tag (in its function with the function's, for one declared in a body), which an edit elsewhere in the file does not change; until 2026-12-12 it was its token and a hash of its file's whole text, so a build from scratch named it anew where the server kept the old name (--verify-incremental: "what it wrote differs")
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  std::println(first(), " ", sum(), " ", Holder{}.inner.b, " ", alone.x, " ", low(), " ", i32(colour));
+  return 0;
+}
+// expect: 1 5 7 9 2 1
+//--- file: shapes.kpp
+i32 first() { return 1; }
+
+i32 sum()
+{
+  struct { i32 a = 2; i32 b = 3; } pair;
+  return pair.a + pair.b;
+}
+
+i32 low()
+{
+  union { u32 whole; u8 bytes[4]; };
+  whole = 258;
+  return bytes[0];
+}
+
+struct Holder
+{
+  struct { i32 a = 6; i32 b = 7; } inner;
+};
+
+struct { i32 x = 9; } alone;
+
+enum { Red, Green } colour = Green;
+//--- step: the other function's body edited
+i32 main()
+{
+  std::println(first(), " ", sum(), " ", Holder{}.inner.b, " ", alone.x, " ", low(), " ", i32(colour));
+  return 0;
+}
+// expect: 2 5 7 9 2 1
+//--- file: shapes.kpp
+i32 first() { return 1 + 1; }
+
+i32 sum()
+{
+  struct { i32 a = 2; i32 b = 3; } pair;
+  return pair.a + pair.b;
+}
+
+i32 low()
+{
+  union { u32 whole; u8 bytes[4]; };
+  whole = 258;
+  return bytes[0];
+}
+
+struct Holder
+{
+  struct { i32 a = 6; i32 b = 7; } inner;
+};
+
+struct { i32 x = 9; } alone;
+
+enum { Red, Green } colour = Green;
+//--- step: the edit taken back
+i32 main()
+{
+  std::println(first(), " ", sum(), " ", Holder{}.inner.b, " ", alone.x, " ", low(), " ", i32(colour));
+  return 0;
+}
+// expect: 1 5 7 9 2 1
+//--- file: shapes.kpp
+i32 first() { return 1; }
+
+i32 sum()
+{
+  struct { i32 a = 2; i32 b = 3; } pair;
+  return pair.a + pair.b;
+}
+
+i32 low()
+{
+  union { u32 whole; u8 bytes[4]; };
+  whole = 258;
+  return bytes[0];
+}
+
+struct Holder
+{
+  struct { i32 a = 6; i32 b = 7; } inner;
+};
+
+struct { i32 x = 9; } alone;
+
+enum { Red, Green } colour = Green;
+//--- step: the body that declares the local struct edited
+i32 main()
+{
+  std::println(first(), " ", sum(), " ", Holder{}.inner.b, " ", alone.x, " ", low(), " ", i32(colour));
+  return 0;
+}
+// expect: 1 6 7 9 2 1
+//--- file: shapes.kpp
+i32 first() { return 1; }
+
+i32 sum()
+{
+  struct { i32 a = 2; i32 b = 3; } pair;
+  return pair.a * pair.b;
+}
+
+i32 low()
+{
+  union { u32 whole; u8 bytes[4]; };
+  whole = 258;
+  return bytes[0];
+}
+
+struct Holder
+{
+  struct { i32 a = 6; i32 b = 7; } inner;
+};
+
+struct { i32 x = 9; } alone;
+
+enum { Red, Green } colour = Green;

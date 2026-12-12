@@ -1,0 +1,44 @@
+// spec: a compile server's build after an edit of a data member's anonymous struct (`struct { i32 a = 6; } inner;`: a member added to it, then that member's default changed) is an incremental build whose program and code are a build from scratch's (`6 4 16 2`, `6 7 16 2`, then `6 8 16 2`): the data member's type names its struct by the struct's number in its file, which the edit does not change, so the edited declaration names the kept struct; until 2026-12-12 the name held a hash of the file's whole text, which the edit changed, and the server's build said "'__anon3_946634648' is not declared" where a build from scratch had no error
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  Box box;
+  std::println(box.inner.a, " ", sizeof(box.inner), " ", sizeof(Box), " ", box.wide.v);
+  return 0;
+}
+// expect: 6 4 16 2
+//--- file: box.kpp
+struct Box
+{
+  struct { i32 a = 6; } inner;
+  struct { i64 v = 2; } wide;
+};
+//--- step: a member added to the first one's struct
+i32 main()
+{
+  Box box;
+  std::println(box.inner.a, " ", box.inner.b, " ", sizeof(Box), " ", box.wide.v);
+  return 0;
+}
+// expect: 6 7 16 2
+//--- file: box.kpp
+struct Box
+{
+  struct { i32 a = 6; i32 b = 7; } inner;
+  struct { i64 v = 2; } wide;
+};
+//--- step: that member's default changed
+i32 main()
+{
+  Box box;
+  std::println(box.inner.a, " ", box.inner.b, " ", sizeof(Box), " ", box.wide.v);
+  return 0;
+}
+// expect: 6 8 16 2
+//--- file: box.kpp
+struct Box
+{
+  struct { i32 a = 6; i32 b = 8; } inner;
+  struct { i64 v = 2; } wide;
+};

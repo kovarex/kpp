@@ -360,7 +360,7 @@ void collectFunctions(Span<Decl*> decls, Decl* container, bool inTemplate, std::
 }
 
 bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& map, const std::unordered_set<Node*>& skip,
-                   const std::unordered_set<const Decl*>& staleSources, const ParsedFile& fresh)
+                   const std::unordered_set<const Decl*>& staleSources, const ParsedFile& fresh, std::string& why)
 {
   // Names in the code carry numbers, not places: a lambda's closure its number in its file
   // (`f::__lambda_6c1f0e2a_1`), a local class or enumeration, an anonymous one and a class
@@ -370,15 +370,27 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
   // local class, or above a template's static local, `try` or braced initializer, generated
   // the program in full, 6 s on the game). What the new parse numbers otherwise (a lambda or a
   // local type added or removed above it in its file) takes the new number here, and codegen runs
-  // in full (its session keeps the types' names).
+  // in full (its session keeps the types' names). An anonymous class's or enumeration's name is its number
+  // (`struct { ... } x;`, `__anon6c1f0e2a_3`), which the code naming it looks up: renumbered, it is a build from scratch.
   std::unordered_map<uint32_t, ClassDecl*> freshClosures; // new token -> the new parse's closure there
-  // (new token, which of the numbered declarations there) -> the new parse's number: the classes of
+  // (new token, which of the numbered declarations there) -> the new parse's number and name: the classes of
   // a `union enum` are three at one token.
-  std::unordered_map<uint64_t, uint32_t> freshNumbers;
+  struct FreshNumber
+  {
+    uint32_t number;
+    uint32_t name;
+  };
+  std::unordered_map<uint64_t, FreshNumber> freshNumbers;
   auto numberKey = [](uint32_t token, uint32_t occurrence) { return uint64_t(token) << 32 | occurrence; };
   auto isNumberedType = [](Node* n)
   {
     return (n->kind == NodeKind::ClassDecl || n->kind == NodeKind::EnumDecl) && numberOf(static_cast<Decl*>(n)) != UINT32_MAX;
+  };
+  auto nameOf = [](const Node* n)
+  {
+    const QualifiedName& name =
+      n->kind == NodeKind::ClassDecl ? static_cast<const ClassDecl*>(n)->name : static_cast<const EnumDecl*>(n)->name;
+    return name.empty() ? UINT32_MAX : name.last().symbol;
   };
   {
     std::unordered_map<uint32_t, uint32_t> occurrences;
@@ -387,7 +399,7 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
       if (n->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(n)->lambda)
         freshClosures[n->token] = static_cast<ClassDecl*>(n);
       else if (isNumberedType(n))
-        freshNumbers[numberKey(n->token, occurrences[n->token]++)] = numberOf(static_cast<Decl*>(n));
+        freshNumbers[numberKey(n->token, occurrences[n->token]++)] = {numberOf(static_cast<Decl*>(n)), nameOf(n)};
     });
   }
   // A kept closure takes the name the new parse gives the lambda at its new place: true when that
@@ -404,6 +416,7 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
   };
   // A kept class or enumeration takes the number the new parse gives it at its new place: true when
   // that number is another.
+  bool renamed = false; // (an anonymous one renumbered)
   auto renumber = [&](Node* n, std::unordered_map<uint32_t, uint32_t>& occurrences)
   {
     auto* d = static_cast<Decl*>(n);
@@ -411,9 +424,10 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
     if (place == UINT32_MAX)
       return false;
     auto it = freshNumbers.find(numberKey(place, occurrences[place]++));
-    if (it == freshNumbers.end() || it->second == numberOf(d))
+    if (it == freshNumbers.end() || it->second.number == numberOf(d))
       return false;
-    setNumber(d, it->second);
+    renamed = renamed || it->second.name != nameOf(n);
+    setNumber(d, it->second.number);
     return true;
   };
   bool renumbered = false;
@@ -442,6 +456,8 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
     std::unordered_map<uint32_t, uint32_t> occurrences;
     forEachNode(copy, [&](Node* n) { followNumbers(n, occurrences); });
   });
+  if (renamed)
+    return why = "an anonymous class or enumeration was renumbered (its name is its number in the file)", false;
   if (renumbered)
     kept.positionalCodegenInFull = true;
   // The kept tokens an edit moved (below the edit, or on a reformatted line): their lines and columns, which code holds where
@@ -549,7 +565,9 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
       e.declared->token = e.type->token;
       e.declared->endToken = e.type->token + 1;
     }
-  return !lost;
+  if (lost)
+    return why = "a kept node's token has no place in the new version", false;
+  return true;
 }
 
 bool graftBodies(Build& kept, ChangedFile& c, std::string& why)
@@ -575,8 +593,8 @@ bool graftBodies(Build& kept, ChangedFile& c, std::string& why)
     forEachNode(c.oldBodies[k].f->body, [&](Node* n) { replaced.insert(n); });
     stale.insert(c.oldBodies[k].f);
   }
-  if (!remapKeptFile(kept, file, map, replaced, stale, *c.parsed))
-    return why = "a kept node's token has no place in the new version", false;
+  if (!remapKeptFile(kept, file, map, replaced, stale, *c.parsed, why))
+    return false;
   for (auto& [b, where] : c.parsed->castCandidates)
     if (where && (where->kind == NodeKind::FunctionDecl || where->kind == NodeKind::VariableDecl))
       for (size_t k : c.changed)
@@ -1206,6 +1224,22 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
   for (Decl* c : oldContainers)
     if (c->token < out.map.size() && out.map[c->token] != UINT32_MAX)
       keptContainerAt[out.map[c->token]] = c;
+  // A kept class whose head is at a new class's is that class only when its `}` is at the new one's too (as a class of a
+  // namespace is kept above). A class in a class has its members paired one by one: a data member's anonymous struct added
+  // above another (`struct { i64 w; } extra;` above `struct { i32 a; } inner;`) can take the kept struct's head while the
+  // kept struct's members stay paired with their own, in the other struct (until 2026-12-12 the kept struct took the added
+  // one's members beside its own, and the server's build said that a struct was not declared).
+  for (Decl* c : newContainers)
+    if (auto it = keptContainerAt.find(c->token); c->kind == NodeKind::ClassDecl && it != keptContainerAt.end() &&
+                                                  it->second->kind == NodeKind::ClassDecl && !wholeClasses.count(c) &&
+                                                  !wholeClasses.count(it->second))
+    {
+      ClassSpan was = spanOf(static_cast<ClassDecl*>(it->second), oldTokens);
+      ClassSpan now = spanOf(static_cast<ClassDecl*>(c), out.tokens);
+      if ((was.close == UINT32_MAX) != (now.close == UINT32_MAX) ||
+          (was.close != UINT32_MAX && (was.close >= out.map.size() || out.map[was.close] != now.close)))
+        return why = "a kept class's head and its end are two new classes' places", false;
+    }
   for (const DeclaredFunction* d : added)
   {
     Decl* keptContainer = nullptr;
@@ -1359,8 +1393,8 @@ bool graftFunctions(Build& kept, FunctionChange& c, std::string& why)
     global.unindexClass(cls);
     forEachNode(cls, [&](Node* n) { dropped.insert(n); });
   }
-  if (!remapKeptFile(kept, file, c.map, dropped, {}, *c.parsed))
-    return why = "a kept node's token has no place in the new version", false;
+  if (!remapKeptFile(kept, file, c.map, dropped, {}, *c.parsed, why))
+    return false;
   // The added functions: the kept file's, members of the kept declarations.
   std::unordered_map<Decl*, std::vector<Decl*>> into;
   std::vector<FunctionDecl*> added;

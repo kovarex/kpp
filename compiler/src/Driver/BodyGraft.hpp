@@ -71,9 +71,10 @@
   // Points every node of a kept file at its new tokens: its declarations' nodes, and the copies
   // instances made of them (they index the file's tokens too); skip: nodes dropped with the old
   // version, staleSources: the declarations whose instances are copied anew (their old copies
-  // are dropped). False when a node's token has no place in the new version.
+  // are dropped). False, with why, when a node's token has no place in the new version or an
+  // anonymous class's name is another number there.
   bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& map, const std::unordered_set<Node*>& skip,
-                     const std::unordered_set<const Decl*>& staleSources, const ParsedFile& fresh);
+                     const std::unordered_set<const Decl*>& staleSources, const ParsedFile& fresh, std::string& why);
 
 
   // Moves the new bodies into the kept declarations. The file takes its new tokens and text: every

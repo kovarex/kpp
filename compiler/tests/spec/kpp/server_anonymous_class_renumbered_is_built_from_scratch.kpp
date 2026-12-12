@@ -1,0 +1,68 @@
+// spec: a compile server's build after an edit that gives a kept anonymous struct another number in its file is a build from scratch, the log says why, and the program is a build from scratch's (`7 8 8`, `7 24 8 1`, then `1 6 7 24 5`): its name is its number, which the code naming it looks up. A data member's anonymous struct added above another (the kept struct's head where the added one's is, its members where they were) was a server build that said "'__anon...' is not declared" until 2026-12-12 (on master since the class's name held a hash of its file's text, the kept struct then given the added one's members beside its own); a data member added whose lambda declares a local class (numbered in its file, not in a function) renumbers the anonymous struct of a later class, whose name the kept program had (`--verify-incremental`: "what it wrote differs")
+//--- step: the program
+i32 main()
+{
+  Box box;
+  std::println(box.inner.b, " ", sizeof(Box), " ", sizeof(box.inner));
+  return 0;
+}
+// expect: 7 8 8
+//--- file: box.kpp
+struct Maker
+{
+  i32 base = 1;
+};
+
+struct Box
+{
+  struct { i32 a = 6; i32 b = 7; } inner;
+};
+//--- step: a data member's anonymous struct added above the other
+i32 main()
+{
+  Box box;
+  std::println(box.inner.b, " ", sizeof(Box), " ", sizeof(box.inner), " ", box.extra.w);
+  return 0;
+}
+// expect: 7 24 8 1
+// log: a kept class's head and its end are two new classes' places
+//--- file: box.kpp
+struct Maker
+{
+  i32 base = 1;
+};
+
+struct Box
+{
+  struct { i64 w = 1; i64 v = 2; } extra;
+  struct { i32 a = 6; i32 b = 7; } inner;
+};
+//--- step: a data member whose lambda declares a class added above them
+i32 main()
+{
+  Maker maker;
+  Box box;
+  std::println(maker.base, " ", box.inner.a, " ", box.inner.b, " ", sizeof(Box), " ", maker.make());
+  return 0;
+}
+// expect: 1 6 7 24 5
+// log: an anonymous class or enumeration was renumbered
+//--- file: box.kpp
+struct Maker
+{
+  i32 base = 1;
+  std::Function<i32()> make = []
+  {
+    struct Local
+    {
+      i32 v = 5;
+    };
+    return Local{}.v;
+  };
+};
+
+struct Box
+{
+  struct { i64 w = 1; i64 v = 2; } extra;
+  struct { i32 a = 6; i32 b = 7; } inner;
+};
