@@ -10,7 +10,8 @@
 
   // A function's body in a file's tokens: its `{` and the matching `}`; eligible when what depends
   // on it outside it can be found: not when a return type is deduced from it (callers elsewhere are
-  // typed by it).
+  // typed by it). Or a variable's initializer (v, f null): its first token and its last, eligible when the variable's type
+  // is not deduced from it (initializerEligible).
   struct Body
   {
     FunctionDecl* f;
@@ -18,6 +19,7 @@
     bool eligible;
     bool templated; // a template's or a class template's: its instances are checked again (step 4)
     bool constant;  // constexpr or consteval: what the evaluator computed by running it is found (step 4)
+    VariableDecl* v = nullptr;
   };
 
   // A config:: constant declared in source (config.cpp): its declaration and its file.

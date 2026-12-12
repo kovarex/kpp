@@ -73,6 +73,10 @@ struct ConstHooks
   // and an incremental build emits it again after an edit of it; an instance's errors count as an
   // emitted function's do, as C++ instantiates a function a constant evaluation calls.
   std::function<void(const FunctionDecl*)> ran;
+  // Each constant's initializer the evaluation reads (a namespace's or a class's constant, by its definition: GlobalScope's
+  // constValueOfDecl): the code generator's text then depends on it as on a body it ran, and an incremental build emits it
+  // again after an edit of the initializer.
+  std::function<void(const VariableDecl*)> read;
 };
 
 // The operator of a unary or binary expression (its op and isKeyword), `and`, `not` and `bitor`

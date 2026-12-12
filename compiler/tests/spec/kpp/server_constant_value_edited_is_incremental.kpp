@@ -1,0 +1,146 @@
+// spec: a compile server's edit of a constant's value (a namespace's constexpr, a class's static constexpr member) is an incremental build whose program prints what a build from scratch's prints: the functions that read it, directly or through another constant, with its value folded into their code, an `if constexpr` on it, a template's instance made with it as the argument and a static_assert on it are each checked and made again with the new value, a const global made of it that codegen defined as data takes its new value's definition, and nothing else is made again (`5 6 12 3 30 small`, then `7 8 16 3 30 big`, `7 8 16 4 40 big`); until 2026-12-12 an edit of a constant's initializer was a build from scratch
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  std::println(readMax(), " ", readNext(), " ", readDoubled(), " ", readSteps(), " ", times<Tuning::STEPS>(), " ", label());
+  return 0;
+}
+
+template<i32 N> i32 times() { return N * 10; }
+
+i32 readMax() { return limits::MAX; }
+i32 readNext() { return NEXT; }
+i32 readDoubled() { return DOUBLED; }
+i32 readSteps() { return Tuning::STEPS; }
+
+std::StringView label()
+{
+  if constexpr (limits::MAX > 6)
+    return "big";
+  return "small";
+}
+
+static_assert(Tuning::STEPS < 10);
+// expect: 5 6 12 3 30 small
+//--- file: constants.kpp
+namespace limits
+{
+  constexpr i32 MAX = 5;
+}
+
+constexpr i32 NEXT = limits::MAX + 1;
+const i32 DOUBLED = NEXT * 2;
+
+struct Tuning
+{
+  static constexpr i32 STEPS = 3;
+};
+//--- step: the namespace's constant edited
+i32 main()
+{
+  std::println(readMax(), " ", readNext(), " ", readDoubled(), " ", readSteps(), " ", times<Tuning::STEPS>(), " ", label());
+  return 0;
+}
+
+template<i32 N> i32 times() { return N * 10; }
+
+i32 readMax() { return limits::MAX; }
+i32 readNext() { return NEXT; }
+i32 readDoubled() { return DOUBLED; }
+i32 readSteps() { return Tuning::STEPS; }
+
+std::StringView label()
+{
+  if constexpr (limits::MAX > 6)
+    return "big";
+  return "small";
+}
+
+static_assert(Tuning::STEPS < 10);
+// expect: 7 8 16 3 30 big
+//--- file: constants.kpp
+namespace limits
+{
+  constexpr i32 MAX = 7;
+}
+
+constexpr i32 NEXT = limits::MAX + 1;
+const i32 DOUBLED = NEXT * 2;
+
+struct Tuning
+{
+  static constexpr i32 STEPS = 3;
+};
+//--- step: the static member edited
+i32 main()
+{
+  std::println(readMax(), " ", readNext(), " ", readDoubled(), " ", readSteps(), " ", times<Tuning::STEPS>(), " ", label());
+  return 0;
+}
+
+template<i32 N> i32 times() { return N * 10; }
+
+i32 readMax() { return limits::MAX; }
+i32 readNext() { return NEXT; }
+i32 readDoubled() { return DOUBLED; }
+i32 readSteps() { return Tuning::STEPS; }
+
+std::StringView label()
+{
+  if constexpr (limits::MAX > 6)
+    return "big";
+  return "small";
+}
+
+static_assert(Tuning::STEPS < 10);
+// expect: 7 8 16 4 40 big
+//--- file: constants.kpp
+namespace limits
+{
+  constexpr i32 MAX = 7;
+}
+
+constexpr i32 NEXT = limits::MAX + 1;
+const i32 DOUBLED = NEXT * 2;
+
+struct Tuning
+{
+  static constexpr i32 STEPS = 4;
+};
+//--- step: back to the first
+i32 main()
+{
+  std::println(readMax(), " ", readNext(), " ", readDoubled(), " ", readSteps(), " ", times<Tuning::STEPS>(), " ", label());
+  return 0;
+}
+
+template<i32 N> i32 times() { return N * 10; }
+
+i32 readMax() { return limits::MAX; }
+i32 readNext() { return NEXT; }
+i32 readDoubled() { return DOUBLED; }
+i32 readSteps() { return Tuning::STEPS; }
+
+std::StringView label()
+{
+  if constexpr (limits::MAX > 6)
+    return "big";
+  return "small";
+}
+
+static_assert(Tuning::STEPS < 10);
+// expect: 5 6 12 3 30 small
+//--- file: constants.kpp
+namespace limits
+{
+  constexpr i32 MAX = 5;
+}
+
+constexpr i32 NEXT = limits::MAX + 1;
+const i32 DOUBLED = NEXT * 2;
+
+struct Tuning
+{
+  static constexpr i32 STEPS = 3;
+};

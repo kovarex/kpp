@@ -496,7 +496,7 @@ auto codegen::Emitter::laidOutClass(const Ty* ct) -> const StructInfo*
   return info && info->complete && !info->failed ? info : nullptr;
 }
 
-auto codegen::Emitter::staticConstant(VariableDecl* v, const Ty* t, const TemplateArgs& args) -> std::string
+auto codegen::Emitter::staticConstant(VariableDecl* v, const Ty* t, const TemplateArgs& args, std::vector<const Decl*>& read) -> std::string
 {
   // (`static constexpr int X = 8;`, and `static const int X = 8;`, which C++ makes a constant expression too)
   if (!((v->flags & DF_Constexpr) || (t->isConst && v->init)) || !(t->kind == TyKind::Int || t->kind == TyKind::Char || t->kind == TyKind::Enum))
@@ -506,15 +506,19 @@ auto codegen::Emitter::staticConstant(VariableDecl* v, const Ty* t, const Templa
   if (!init)
     return {};
   // No layouts, and no function run: a value that needs neither is the same in every build of the
-  // class (an incremental build's too, which re-emits a class only when its own text changes).
+  // class (an incremental build's too, which re-emits a class only when its own text changes, or a
+  // constant its value read: Shared::debugConstantReaders).
   bool ran = false;
+  std::vector<const Decl*> constants;
   ConstHooks hooks;
   hooks.ran = [&](const FunctionDecl*) { ran = true; };
+  hooks.read = [&](const VariableDecl* c) { constants.push_back(c); };
   std::optional<ConstValue> value = global.evaluate(init, def->file, def, args, hooks);
   GlobalScope::clearConstantReason();
   uint64_t bits = sizeOf(t, nullptr) * 8;
   if (ran || !value || value->kind != ConstValue::Kind::Int || bits == 0 || bits > 64)
     return {};
+  read.insert(read.end(), constants.begin(), constants.end());
   int64_t n = value->i;
   if (bits < 64)
     n = int64_t(uint64_t(n) << (64 - bits)) >> (64 - bits); // as the width's signed value, which LLVM reads
@@ -763,6 +767,7 @@ auto codegen::Emitter::debugComposite(const Ty* ct, const StructInfo& info, uint
   }
   // Its static data members (CodeView's LF_STMEMBER): their storage is a global of the program,
   // named Class::member (debugGlobal), where the debugger reads their values.
+  std::vector<const Decl*> constantsRead; // (by their values: Shared::debugConstantReaders)
   for (Decl* m : c->members)
   {
     if (m->kind != NodeKind::VariableDecl || !(m->flags & DF_Static) || (m->flags & (DF_Typedef | DF_Friend)) || m->builtin)
@@ -773,8 +778,14 @@ auto codegen::Emitter::debugComposite(const Ty* ct, const StructInfo& info, uint
       continue;
     uint32_t id = next++;
     nodes += debugId(id) + " = !DIDerivedType(tag: DW_TAG_member, name: " + metadataString(sym(v->name.last().symbol)) + ", scope: " + debugId(self) +
-             ", baseType: " + debugType(st) + flagsOf({"DIFlagStaticMember", access(m->access)}) + staticConstant(v, st, args) + ")\n";
+             ", baseType: " + debugType(st) + flagsOf({"DIFlagStaticMember", access(m->access)}) + staticConstant(v, st, args, constantsRead) + ")\n";
     element(id);
+  }
+  if (!constantsRead.empty())
+  {
+    std::lock_guard lock(sh.debugConstantReadersMutex);
+    for (const Decl* constant : constantsRead)
+      sh.debugConstantReaders[constant].insert(ct);
   }
   // Its member functions that a watch can call. One that has code (debugMethodWithCode): the node its
   // definition made for its `declaration:`. A virtual one whatever defines it (debugMethod): the debugger

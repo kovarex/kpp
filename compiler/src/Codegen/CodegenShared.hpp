@@ -244,9 +244,10 @@ namespace codegen
       std::vector<std::pair<uint32_t, uint32_t>> types; // the `%struct...`/`%closure...` it names
       bool counted = false; // one of the build's functions (result.functions): not a catch filter, nor a global's constructor
       // The definitions (as written: an instance's template's) of the trivial callees whose bodies
-      // this function's emission holds, its lambdas' included (Emitter::noteInlined): an edit of one
-      // of those bodies changes this text, and rebuildLLVM emits it again as `emitted` says.
-      std::vector<const FunctionDecl*> inlined;
+      // this function's emission holds, its lambdas' included (Emitter::noteInlined), and the constants
+      // whose values its folds read: an edit of one of those bodies or initializers changes this
+      // text, and rebuildLLVM emits it again as `emitted` says.
+      std::vector<const Decl*> inlined;
       // The source positions its code holds (Emitter::lineColumnOf: an assert's line and column, a check's, a switch's or a
       // typed union's stop, a test call's, a caller location's), its lambdas' and its inlined callees' included, each by its
       // file and line, sorted: an edit that moves one emits it again (rebuildLLVM's movedPositions), in every build. A
@@ -398,13 +399,13 @@ namespace codegen
     std::unordered_map<const Decl*, std::vector<std::string>> globalInitsOf;
     // A global defined with no constructor (constant data, globalForOnce), by its IR name: the declaration
     // its use named, its class (a template's instance, else null) and the bodies its evaluation ran (as
-    // written: noteInlined's). A server's build checks it again when one of them changed
-    // (rebuildModules: keptConstantGlobal), as no walk records that it read a constructor.
+    // written: noteInlined's) and the constants it read. A server's build checks it again when one of
+    // them changed (rebuildModules: keptConstantGlobal), as no walk records that it read a constructor.
     struct ConstantGlobal
     {
       VariableDecl* v = nullptr;
       const Ty* classTy = nullptr;
-      std::vector<const FunctionDecl*> ran;
+      std::vector<const Decl*> ran;
     };
     NameKeyMap<ConstantGlobal> constantGlobals;
     NameKeyMap<std::string> threadLocalInits; // a thread_local global built per thread -> the function building it
@@ -658,6 +659,10 @@ namespace codegen
     // The classes that have a definition (homeDebugClasses alone changes one), kept with the entries
     // across a compile server's builds.
     std::unordered_set<uint64_t> debugClassesDefined;
+    // The classes whose definitions hold a static constant's value read from another constant
+    // (Emitter::staticConstant), by that constant: an edit of it defines them again (rebuildModules).
+    std::mutex debugConstantReadersMutex;
+    std::unordered_map<const Decl*, std::unordered_set<const Ty*>> debugConstantReaders;
     // The classes whose definition a compile server's build dropped with their layout (rebuildModules' dropDebugClass) and
     // that no build has defined again since. A build that names one again defines it (homeDebugClasses): laid out again, it
     // has the type line the shared declarations kept, so no new type line calls prepareModuleTexts for it.

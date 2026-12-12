@@ -1486,8 +1486,8 @@ auto codegen::Emitter::emitGlobalConstructor(VariableDecl* v, const std::string&
   {
     ~InlinedRestore() { now = std::move(saved); }
 
-    std::vector<const FunctionDecl*>& now;
-    std::vector<const FunctionDecl*> saved;
+    std::vector<const Decl*>& now;
+    std::vector<const Decl*> saved;
   } inlinedRestore{inlinedNow, std::move(inlinedNow)};
   inlinedNow.clear();
   // The positions its code holds are its own (Shared::Definition::positions: an edit that moves one emits it again).

@@ -70,6 +70,32 @@ auto GlobalScope::Impl::ranBody(const FunctionDecl* def) -> void
   }
 }
 
+// (this thread's classes being laid out: GlobalScope::LayoutReads)
+static thread_local int layoutsUnderWay = 0;
+
+GlobalScope::LayoutReads::LayoutReads() { ++layoutsUnderWay; }
+GlobalScope::LayoutReads::~LayoutReads() { --layoutsUnderWay; }
+
+auto GlobalScope::Impl::readInitializer(const VariableDecl* def) -> void
+{
+  if (const ConstHooks* h = constHooks(); h && h->read)
+    h->read(def);
+  recordUse(USE_RanBody, static_cast<const Decl*>(def)); // (and into a cached answer's collection)
+  if (!recordingDependencies)
+    return;
+  bool outside = !recordingInto && !constHooks();
+  if (outside || enumeratorValues || layoutsUnderWay)
+  {
+    std::lock_guard lock(ranOutsideMutex);
+    if (outside)
+      ranOutside.insert(def);
+    if (enumeratorValues)
+      readByEnumerations.insert(def);
+    if (layoutsUnderWay)
+      readByLayouts.insert(def);
+  }
+}
+
 auto GlobalScope::Impl::ranInChecker(const FunctionDecl* copy) -> void
 {
   // For the walk that asked, the innermost on this thread; outside any walk (a class instance's static_assert, checked after
@@ -138,18 +164,27 @@ auto GlobalScope::Impl::forgetCachedAnswers(const std::function<bool(const Colle
 
 auto GlobalScope::Impl::replayUses(const std::vector<CollectedUse>& uses) -> void
 {
+  // (a run's use is a function's body or a constant's initializer, by its declaration)
+  auto ran = [&](const void* what)
+  {
+    auto* d = static_cast<const Decl*>(what);
+    if (d->kind == NodeKind::VariableDecl)
+      readInitializer(static_cast<const VariableDecl*>(d));
+    else
+      ranBody(static_cast<const FunctionDecl*>(d));
+  };
   if (!recordingDependencies)
   {
     for (const auto& [kind, what] : uses)
       if (kind == USE_RanBody)
-        ranBody(static_cast<const FunctionDecl*>(what)); // (the bodies alone: recordUse)
+        ran(what); // (the bodies alone: recordUse)
       else if (kind == USE_MeasuredLayout)
         measuredLayout(static_cast<const Ty*>(what)); // (and the layouts: collectMeasured)
     return;
   }
   for (const auto& [kind, what] : uses)
     if (kind == USE_RanBody)
-      ranBody(static_cast<const FunctionDecl*>(what));
+      ran(what);
     else if (kind == USE_ReportedError)
       reportCheckerError(*static_cast<const CheckerError*>(what));
     else if (kind == USE_MeasuredLayout)

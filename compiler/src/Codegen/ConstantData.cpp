@@ -874,10 +874,10 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
     return mine;
   }
   std::string name;
-  // The bodies its initializer's evaluation runs, before the lock and under it, those of a global it
-  // reads too (added to the one evaluated around it on the way out): a constant's record
-  // (Shared::constantGlobals, globalForOnce).
-  std::vector<const FunctionDecl*> ran;
+  // The bodies its initializer's evaluation runs and the constants it reads, before the lock and under
+  // it, those of a global it reads too (added to the one evaluated around it on the way out): a
+  // constant's record (Shared::constantGlobals, globalForOnce).
+  std::vector<const Decl*> ran;
   struct RanScope
   {
     ~RanScope()
@@ -887,9 +887,9 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
         around->insert(around->end(), ran.begin(), ran.end());
     }
 
-    std::vector<const FunctionDecl*>*& slot;
-    std::vector<const FunctionDecl*>* around;
-    std::vector<const FunctionDecl*>& ran;
+    std::vector<const Decl*>*& slot;
+    std::vector<const Decl*>* around;
+    std::vector<const Decl*>& ran;
   } ranScope{globalRan, globalRan, ran};
   globalRan = &ran;
   // Not yet defined (and not under the lock already): its initializer evaluated first, the lock
@@ -1244,7 +1244,7 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
   // those bodies (Shared::constantGlobals).
   if (!constructed && globalRan)
   {
-    std::vector<const FunctionDecl*> bodies = *globalRan;
+    std::vector<const Decl*> bodies = *globalRan;
     std::sort(bodies.begin(), bodies.end());
     bodies.erase(std::unique(bodies.begin(), bodies.end()), bodies.end());
     sh.constantGlobals[name] = Shared::ConstantGlobal{v, classTy, std::move(bodies)};

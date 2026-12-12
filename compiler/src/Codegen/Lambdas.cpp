@@ -1231,7 +1231,7 @@ auto codegen::Emitter::emitCallOperatorOnDemand(const Ty* t, const Ty* callTy, c
     Emitter& e;
     unsigned module;
     std::string owner;
-    std::vector<const FunctionDecl*> inlined;
+    std::vector<const Decl*> inlined;
     std::vector<std::pair<const ParsedFile*, uint32_t>> positions;
     OnDemand onDemand;
   } restore{*this, currentModule, owner, std::move(inlinedNow), std::move(positionsNow), onDemandNow};
@@ -1394,7 +1394,7 @@ auto codegen::Emitter::emitOwnCallOperator(const Ty* t, const std::vector<std::p
 
     Emitter& e;
     std::string owner;
-    std::vector<const FunctionDecl*> inlined;
+    std::vector<const Decl*> inlined;
     std::vector<std::pair<const ParsedFile*, uint32_t>> positions;
     std::vector<const Ty*> layouts;
     OnDemand onDemand;

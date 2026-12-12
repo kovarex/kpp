@@ -204,7 +204,7 @@
     std::string owner;
     Instantiation emittingNow{}; // how that function is emitted (what rebuildLLVM emits again)
     std::string emittingName;    // its IR name (the owner while it is emitted)
-    std::vector<const FunctionDecl*> inlinedNow; // the bodies its emission inlined so far
+    std::vector<const Decl*> inlinedNow; // the bodies its emission inlined so far, and the constants' initializers it read
     std::vector<std::pair<const ParsedFile*, uint32_t>> positionsNow; // the positions its code holds so far (lineColumnOf)
     std::vector<const Ty*> layoutsNow;           // the class layouts its emission used so far (noteLayout)
     struct OnDemand
@@ -216,16 +216,19 @@
     } onDemandNow;
     // A call emitted as the callee's body (inlinedBody; any other inlining of a body calls this
     // too): `written` is the definition the body is written in, an instance's template's. The
-    // function being emitted then depends on that body (Shared::Definition::inlined).
-    void noteInlined(const FunctionDecl* written)
+    // function being emitted then depends on that body (Shared::Definition::inlined). Or a
+    // constant whose initializer a fold read (the evaluator's read hook: its definition), on which
+    // the function depends as on a body it inlined.
+    void noteInlined(const Decl* written)
     {
       if (moduleCount > 1)
         inlinedNow.push_back(written);
       if (globalRan)
         globalRan->push_back(written);
     }
-    // While a global's initializer is evaluated (globalFor): the bodies it runs (Shared::ConstantGlobal::ran).
-    std::vector<const FunctionDecl*>* globalRan = nullptr;
+    // While a global's initializer is evaluated (globalFor): the bodies it runs and the constants it
+    // reads (Shared::ConstantGlobal::ran).
+    std::vector<const Decl*>* globalRan = nullptr;
 
     // A changed layout (rebuildLLVM): every answer this emitter remembers from layouts goes.
     void forgetLayoutAnswers();

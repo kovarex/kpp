@@ -1071,10 +1071,16 @@
   std::atomic<bool> fieldNamesChanged{true};
   size_t fieldErrorsReported = 0;
   bool fieldChecksWereOn = false;
-  // The bodies the checker's evaluator ran outside any unit while recording (nothing records that
-  // it did): an edit of one is built from scratch.
+  // The bodies the checker's evaluator ran, and the constants' initializers it read, outside any unit while recording
+  // (nothing records that it did): an edit of one is built from scratch.
   std::mutex ranOutsideMutex;
-  std::unordered_set<const FunctionDecl*> ranOutside;
+  std::unordered_set<const Decl*> ranOutside;
+  // The constants whose initializers an enumeration's values read (readInitializer while enumeratorValues is set): those
+  // values are kept for the GlobalScope's life (keptEnumerators, enumValueRange), so an edit of one is built from scratch.
+  std::unordered_set<const Decl*> readByEnumerations; // (under ranOutsideMutex)
+  // The constants whose initializers a class's layout read (readInitializer under GlobalScope::LayoutReads): the layouts are
+  // kept, codegen's and the evaluator's, so an edit of one is built from scratch.
+  std::unordered_set<const Decl*> readByLayouts; // (under ranOutsideMutex)
   std::unordered_set<const void*> membersReadOutside; // (under membersOutsideMutex) see membersOutsideSink
 
   // ---- generic lambdas: where each was written, so that its body can be typed for every call ----
