@@ -667,16 +667,25 @@ namespace projects
         fprintf(stderr, "%s: error: the library %s: %s has no build.kpp\n", user.c_str(), use.name.c_str(), directory.string().c_str());
         return false;
       }
-      for (const std::string& minimum : literalMinimums(readText(directory / "build.kpp")))
-        if (!kppNewEnough(minimum, (directory / "build.kpp").string(), "the library " + use.name))
-          return false;
-      Request serverless = request; // no compile server left running in a library for its description
-      serverless.server = false;
-      Description d;
       // Its description kept in the using project's build (an installed kpp's libraries, under
-      // C:\Program Files\kpp, are read-only; one name is one directory, as checked above).
-      if (!describe(directory, serverless, d, project / "build" / "kpp" / "uses" / use.name))
-        return false;
+      // C:\Program Files\kpp, are read-only; one name is one directory, as checked above), made once in a
+      // resolution, its minimum kpp checked once (Registry::descriptions).
+      fs::path cache = project / "build" / "kpp" / "uses" / use.name;
+      auto [described, fresh] = registry.descriptions.try_emplace(directory.string() + "\n" + cache.string());
+      if (fresh)
+      {
+        bool newEnough = true;
+        for (const std::string& minimum : literalMinimums(readText(directory / "build.kpp")))
+          newEnough = newEnough && kppNewEnough(minimum, (directory / "build.kpp").string(), "the library " + use.name);
+        Request serverless = request; // no compile server left running in a library for its description
+        serverless.server = false;
+        if (!newEnough || !describe(directory, serverless, described->second, cache))
+        {
+          registry.descriptions.erase(described); // (described again in a later pass, which says so again)
+          return false;
+        }
+      }
+      const Description& d = described->second;
       const KppLibrary* library = nullptr;
       for (const KppLibrary& l : d.libraries)
         if (l.name == use.name)
