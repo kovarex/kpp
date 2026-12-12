@@ -1911,6 +1911,11 @@ field its argument as the piece that writes it:
   such a class whose options are more than its text writes (a presentation type, `0`, a sign, `#`, a precision, a
   width with no alignment) is the member's value, as {fmt}'s base formatter wrote it: `{:x}` of a TileIndex is
   `hex(tile.base())`.
+- A program's `format_as` of a class (`std::string_view format_as(StringRef str)`), which {fmt} finds by the namespace
+  of the value's class, is that class's text too: `void appendTo(std::String &out) const { out << format_as(*this); }`,
+  its value a text or a number but a floating one. A class of its namespace that a public constructor of that class
+  takes, not explicit, gets `out << format_as(StringRef(*this))`, as {fmt}'s call converts it, unless it has a
+  format_as of its own.
 - A format chosen at run time is the library's run-time format, which reads {fmt}'s grammar when the program runs
   (docs/stdlib/text.md, "Run-time formats"): `fmt::format(fmt::runtime(text), values...)` is `std::formatRuntime(text,
   values...)` and `fmt::format_to(out, format, values...)` of a fmt::runtime_format_string `std::formatRuntimeTo(out,

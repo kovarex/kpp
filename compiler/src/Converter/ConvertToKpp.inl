@@ -3715,6 +3715,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // an appendTo of its own, gets none, and printing one stays the error it was ("has no appendTo"). A formatter goes where
   // it gave a class its appendTo, the enumerations' one always (fmtKindOf writes an enumeration's field as its number).
   std::map<const Decl*, std::string> fmtTextMembers;
+  std::map<const Decl*, std::string> fmtFormatAsMembers; // (the format_as functions' classes: below)
   std::set<const Decl*> fmtFormatters;
   const Decl* fmtEnumerationsFormatter = nullptr; // (becomes fmtText, which a field of a value of unknown type calls)
   // The concepts of the formatters that go (`template <ConvertibleThroughBase T, typename Char>`) and the member function
@@ -3725,6 +3726,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     std::vector<const ClassDecl*> classes;
     std::vector<FileConverter::FmtFormatter> formatters;
     std::map<uint32_t, const VariableDecl*> concepts; // by name; null where two share it
+    std::vector<const FunctionDecl*> formatAs;        // (the program's format_as functions: below)
     std::function<void(Span<Decl*>)> collect = [&](Span<Decl*> decls)
     {
       for (Decl* d : decls)
@@ -3741,6 +3743,11 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             collect(c->members);
           }
         }
+        else if (auto* fn = static_cast<FunctionDecl*>(d);
+                 d->kind == NodeKind::FunctionDecl && !d->isTemplate && fn->returnType && fn->params.size() == 1 &&
+                 fn->name.parts.size() == 1 && fn->name.last().special == 0 && fn->name.last().symbol != UINT32_MAX &&
+                 symbols.name(fn->name.last().symbol) == "format_as" && (!d->parent || d->parent->kind == NodeKind::NamespaceDecl))
+          formatAs.push_back(fn);
         else if (auto* v = static_cast<VariableDecl*>(d); d->kind == NodeKind::VariableDecl && d->isTemplate && !v->type && v->init &&
                                                           v->name.parts.size() == 1 && v->name.last().symbol != UINT32_MAX)
         {
@@ -3902,6 +3909,119 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         fmtFormatters.insert(f.specialization);
       if (written && f.conceptName != UINT32_MAX)
         fmtTextConcepts.emplace_back(std::string(symbols.name(f.conceptName)), f.member);
+    }
+    // {fmt}'s format_as of a program's class (Blender's `std::string_view format_as(StringRef str)`), which {fmt} finds
+    // by the namespace of the value's class, is that class's text too: `void appendTo(std::String &out) const { out <<
+    // format_as(*this); }`, after the class's last public member. A class of the function's namespace that a public
+    // constructor of that class takes, not explicit, gets `out << format_as(StringRef(*this))`, as {fmt}'s call converts
+    // it (Blender's StringRefNull, "implicitly also"), unless it has a format_as of its own, which C++ prefers. The value
+    // is a text, or a number but a floating one (whose {} the library writes as its shortest text, not always {fmt}'s),
+    // which kpp's text writes as {fmt} does; a class with an appendTo of its own or a formatter's gets none, and
+    // printing it stays the error it was ("has no appendTo"), as one of a value of any other type does.
+    {
+      std::set<const ClassDecl*> programClasses(classes.begin(), classes.end());
+      auto classOf = [&](const Type* t) -> const ClassDecl*
+      {
+        if (t && t->kind == NodeKind::LRefType)
+        {
+          t = static_cast<const LRefType*>(t)->referenced; // (a reference to const: {fmt}'s value is const)
+          if (!t || t->kind != NodeKind::ConstType)
+            return nullptr;
+        }
+        for (int depth = 0; t && depth < 8; ++depth)
+        {
+          while (t && t->kind == NodeKind::ConstType)
+            t = static_cast<const ConstType*>(t)->inner;
+          if (!t || t->kind != NodeKind::NamedType)
+            return nullptr;
+          auto* n = static_cast<const NamedType*>(t);
+          Decl* d = n->resolved;
+          if (!d || n->name.empty() || n->name.last().hasTemplateArgs)
+            return nullptr;
+          if (d->kind == NodeKind::UsingAliasDecl && d->templateParams.empty())
+            t = static_cast<UsingAliasDecl*>(d)->type;
+          else if (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
+            t = static_cast<VariableDecl*>(d)->type;
+          else
+          {
+            Decl* def = d->kind == NodeKind::ClassDecl && !d->isTemplate ? global.definitionOf(d) : nullptr;
+            return def && def->kind == NodeKind::ClassDecl && programClasses.count(static_cast<ClassDecl*>(def))
+                     ? static_cast<ClassDecl*>(def)
+                     : nullptr;
+          }
+        }
+        return nullptr;
+      };
+      auto namespaceOf = [&](const Decl* d)
+      {
+        Decl* p = d->parent;
+        while (p && p->kind != NodeKind::NamespaceDecl)
+          p = p->parent;
+        return p ? global.qualifiedName(p) : std::string();
+      };
+      auto floating = [](const Type* t)
+      {
+        while (t && t->kind == NodeKind::ConstType)
+          t = static_cast<const ConstType*>(t)->inner;
+        return t && t->kind == NodeKind::BuiltinType &&
+               (static_cast<const BuiltinType*>(t)->keyword == Kw::float_ || static_cast<const BuiltinType*>(t)->keyword == Kw::double_);
+      };
+      auto isPublic = [](const ClassDecl* c, const Decl* m)
+      { return m->access == Access::Public || (m->access == Access::Default && c->keyword != Kw::class_); };
+      auto hasMember = [&](const ClassDecl* c, std::string_view name)
+      {
+        return std::any_of(c->members.begin(), c->members.end(), [&](Decl* m)
+        {
+          auto* fn = static_cast<FunctionDecl*>(m);
+          return m->kind == NodeKind::FunctionDecl && fn->name.parts.size() == 1 && fn->name.last().special == 0 &&
+                 fn->name.last().symbol != UINT32_MAX && symbols.name(fn->name.last().symbol) == name;
+        });
+      };
+      // (the class's text after its last public function or data member, which the insertion follows)
+      auto give = [&](const ClassDecl* c, const std::string& value)
+      {
+        if (hasMember(c, "appendTo") || std::any_of(c->members.begin(), c->members.end(), [&](Decl* m)
+                                                    { return fmtTextMembers.count(m) != 0 || fmtFormatAsMembers.count(m) != 0; }))
+          return;
+        const Decl* after = nullptr;
+        for (Decl* m : c->members)
+          if ((m->kind == NodeKind::FunctionDecl || m->kind == NodeKind::VariableDecl) && !(m->flags & DF_Friend) &&
+              isPublic(c, m) && m->endToken > m->token)
+            after = m;
+        if (after)
+          fmtFormatAsMembers.emplace(after, "void appendTo(std::String &out) const { out << format_as(" + value + "); }");
+      };
+      std::vector<std::pair<const FunctionDecl*, const ClassDecl*>> shapes; // (the format_as functions written so)
+      std::set<const ClassDecl*> own;
+      for (const FunctionDecl* f : formatAs)
+      {
+        auto* p = static_cast<const ParamDecl*>(f->params[0]);
+        const ClassDecl* c = f->params[0]->kind == NodeKind::ParamDecl ? classOf(p->type) : nullptr;
+        if (!c || floating(f->returnType) ||
+            !(FileConverter::fmtTextType(f->returnType, symbols) || FileConverter::fmtNumberType(f->returnType, symbols)) ||
+            namespaceOf(f) != namespaceOf(c) || !own.insert(c).second)
+          continue;
+        shapes.emplace_back(f, c);
+        give(c, "*this");
+      }
+      // (a class two format_as functions take so has none: C++'s call of either is ambiguous)
+      std::map<const ClassDecl*, std::set<const ClassDecl*>> converted;
+      for (auto [f, c] : shapes)
+        for (Decl* m : c->members)
+        {
+          auto* ctor = static_cast<FunctionDecl*>(m);
+          if (m->kind != NodeKind::FunctionDecl || ctor->returnType || ctor->name.parts.size() != 1 || ctor->name.last().special != 0 ||
+              (m->flags & DF_Explicit) || !isPublic(c, m) || ctor->params.empty() || ctor->params[0]->kind != NodeKind::ParamDecl ||
+              std::any_of(ctor->params.begin() + 1, ctor->params.end(),
+                          [](Decl* q) { return q->kind != NodeKind::ParamDecl || !static_cast<ParamDecl*>(q)->defaultValue; }))
+            continue;
+          const ClassDecl* from = classOf(static_cast<ParamDecl*>(ctor->params[0])->type);
+          if (from && from != c && !own.count(from) && namespaceOf(from) == namespaceOf(f) && !c->name.empty())
+            converted[from].insert(c);
+        }
+      for (const auto& [from, to] : converted)
+        if (to.size() == 1)
+          give(from, std::string(symbols.name((*to.begin())->name.last().symbol)) + "(*this)");
     }
   }
   // The files left out below, for the classes defined only there (FileConverter::leftOutFiles).
@@ -4065,6 +4185,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.fmtRuntimeParameters = &fmtRuntimeParameters;
     fc.classesByName = &classesByName;
     fc.fmtTextMembers = &fmtTextMembers;
+    fc.fmtFormatAsMembers = &fmtFormatAsMembers;
     fc.fmtFormatters = &fmtFormatters;
     fc.fmtEnumerationsFormatter = fmtEnumerationsFormatter;
     fc.fmtTextConcepts = &fmtTextConcepts;

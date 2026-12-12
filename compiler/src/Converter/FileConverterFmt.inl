@@ -3009,6 +3009,9 @@
     // formatters it writes so, which go.
     const std::map<const Decl*, std::string>* fmtTextMembers = nullptr;
     const std::set<const Decl*>* fmtFormatters = nullptr;
+    // The members after which that pass writes the appendTo of a class the program's format_as gives a text, with its line
+    // (`out << format_as(*this)`): only where to write it, where fmtTextMembers' functions are a formatter's value too.
+    const std::map<const Decl*, std::string>* fmtFormatAsMembers = nullptr;
     // The program's formatter of every enumeration (`requires std::is_enum_v<E>`, OpenTTD's core/format.hpp), which
     // becomes fmtText (FileConverterDeclarations), or null.
     const Decl* fmtEnumerationsFormatter = nullptr;

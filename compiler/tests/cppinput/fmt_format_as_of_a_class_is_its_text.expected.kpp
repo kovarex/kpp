@@ -1,0 +1,82 @@
+// cppinput: a class's {fmt} text that the program's format_as gives (Blender's `std::StringView format_as(StringRef
+// str)`, which {fmt} finds by the argument's namespace) is the class's appendTo, `out << format_as(*this)`, and so is
+// the text of a class that a constructor of that class takes, public and not explicit, as {fmt}'s call converts it
+// (StringRefNull's: `out << format_as(StringRef(*this))`), but where the class has a format_as of its own, which C++
+// prefers. Before, a field of such a class wrote the class as it is, "has no appendTo". A run-time format's value of
+// such a class is its text too, and the member after which its appendTo is written, StringRef's operator[] here, is
+// no member whose value the field writes (as a formatter's base() is).
+
+namespace blender {
+class StringRefBase {
+ protected:
+  const char *data_;
+  i32 size_;
+
+  StringRefBase(const char *data, i32 size) : data_(data), size_(size) {}
+
+ public:
+  const char *data() const { return this->data_; }
+  i32 size() const { return this->size_; }
+  implicit operator std::StringView() const { return std::StringView(this->data_, usize(this->size_)); }
+};
+
+class StringRefNull : public StringRefBase {
+ public:
+  implicit StringRefNull(const char *str) : StringRefBase(str, i32(std::StringView(str).size())) {}
+  void appendTo(std::String &out) const { out << format_as(StringRef(*this)); }
+};
+
+class Name {
+ public:
+  std::String text;
+
+  Name(const char *str) : text(str) {}
+  void appendTo(std::String &out) const { out << format_as(*this); }
+};
+
+class StringRef : public StringRefBase {
+ public:
+  implicit StringRef(StringRefNull other) : StringRefBase(other.data(), other.size()) {}
+  implicit StringRef(const char *str) : StringRefBase(str, i32(std::StringView(str).size())) {}
+  implicit StringRef(const Name &name) : StringRefBase(name.text.data(), i32(name.text.size())) {}
+  char operator[](i32 index) const { return this->data_[index]; }
+  void appendTo(std::String &out) const { out << format_as(*this); }
+};
+
+/* Support using the `fmt` library with StringRef and implicitly also StringRefNull. */
+inline std::StringView format_as(StringRef str) { return str; }
+inline std::String format_as(const Name &name) { return "name:" + name.text; }
+
+namespace nodes {
+class Key {
+ public:
+  i32 id;
+
+  implicit Key(i32 id) : id(id) {}
+  void appendTo(std::String &out) const { out << format_as(*this); }
+};
+
+inline i32 format_as(const Key key) { return key.id * 10; }
+}  // namespace nodes
+}  // namespace blender
+
+i32 main()
+{
+  i32 failures = 0;
+  blender::StringRef ref = "mesh";
+  blender::StringRefNull null_terminated = "curve";
+  blender::Name name("cube");
+  blender::nodes::Key key(4);
+  if (std::toString("[", ref, "]") != "[mesh]")
+    ++failures;
+  if (std::toString("[", std::alignRightColumns(null_terminated, 7), "|", std::alignLeftColumns(ref, 6), "]") != "[  curve|mesh  ]")
+    ++failures;
+  if (std::toString(name, " ", key) != "name:cube 40")
+    ++failures;
+  if (std::toString(null_terminated) != "curve")
+    ++failures;
+  std::String pattern = "<{:>6}|{}>";
+  if (std::formatRuntime(pattern, ref, ref[1]) != "<  mesh|e>")
+    ++failures;
+  return failures;
+}
