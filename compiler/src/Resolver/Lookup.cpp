@@ -549,6 +549,14 @@ auto GlobalScope::Impl::ensureUsingEnums(Scope* cls, int depth) -> void
   ++lookupCuts;
 }
 
+auto GlobalScope::Impl::sharedByInstances(const Scope* s) -> bool
+{
+  for (; s && s->kind == ScopeKind::Class; s = s->parent)
+    if (!s->templateParams.empty())
+      return true;
+  return false;
+}
+
 auto GlobalScope::Impl::isInstanceMember(const Decl* d) -> bool
 {
   if (!d || (d->flags & DF_Static))
@@ -660,7 +668,17 @@ auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, in
         if (r.injectedAlso && !out.injectedAlso)
           out.injectedAlso = r.injectedAlso;
         if (r.foundIn == out.foundIn && r.decl == out.decl && !isInstanceMember(r.decl))
+        {
+          // (in a scope that the instances of a class template share, two bases may reach two of its instances, Box<i8>
+          // and Box<i16>, whose members are two: the walker, which knows the bases' arguments, asks, twiceIn)
+          if (sharedByInstances(r.foundIn))
+          {
+            out.twiceIn = s;
+            out.twiceOf = r.foundIn;
+            out.twiceQualifier = false;
+          }
           continue;
+        }
         out.ambiguousWith = r.decl;
         out.ambiguousIn = r.foundIn;
       }
@@ -2461,6 +2479,8 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
   own.elementIndex = elementIndex;
   Scope* current = name.global ? &root : nullptr;
   const Ty* currentTy = nullptr; // the class current is the scope of, when its arguments are known
+  Scope* qualifierTwiceIn = nullptr; // (a qualifier's injected class name that two bases reach: Lookup::twiceQualifier)
+  Scope* qualifierTwiceOf = nullptr;
   if (name.typeQualifier)
   {
     // `decltype(this->inventories)::mapped_type`: the name inside the class the type names.
@@ -2574,7 +2594,23 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       return out; // `T::type`: dependent on a template parameter.
     }
     if (last)
+    {
+      if (qualifierTwiceIn && !step.twiceIn)
+      {
+        step.twiceIn = qualifierTwiceIn;
+        step.twiceOf = qualifierTwiceOf;
+        step.twiceQualifier = true;
+      }
       return step;
+    }
+    // A class template's injected class name, bare, that two bases have (`Box::make()` in `struct Two : Box<i8>, Box<i16>`):
+    // two classes when the bases are two instances, which the walker asks of the result (twiceQualifier).
+    if (!part.hasTemplateArgs && step.twiceIn && step.decl && step.decl->kind == NodeKind::ClassDecl && step.foundIn &&
+        step.foundIn->owner == step.decl)
+    {
+      qualifierTwiceIn = step.twiceIn;
+      qualifierTwiceOf = step.twiceOf;
+    }
     // A specialization's own name, bare, as a qualifier in its code (`Box::id()` in `template<> struct Box<i32>`): the
     // specialization ([temp.local] 1), where the lookup found the template it specializes, as typeOfTypeDecl takes the bare
     // name as a type. Until 2026-12-02 the rest of the name was looked up in the primary's scope: `Box::id()` there called

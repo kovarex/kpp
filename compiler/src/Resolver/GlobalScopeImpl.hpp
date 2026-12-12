@@ -467,6 +467,10 @@ namespace resolver_detail
                                    // specializes: in its code, or in a class derived from it (bare, the name is that specialization)
     Scope* injectedAlso = nullptr; // another base's class of that template, whose injected class name the lookup found too: with
                                    // arguments the name is the template, bare it is ambiguous ([temp.local] 4)
+    Scope* twiceIn = nullptr;      // a class two of whose bases reach the declaration in twiceOf, a scope that the instances of a
+    Scope* twiceOf = nullptr;      // class template share: two of its instances (Box<i8>, Box<i16>) have two members of the name,
+                                   // ambiguous ([class.member.lookup] 6), which the walker, knowing the bases' arguments, reports
+    bool twiceQualifier = false;   // twiceOf is the qualifier's class, whose injected class name two bases have (`Box::make()`)
   };
 
 #include "InlineVector.hpp"

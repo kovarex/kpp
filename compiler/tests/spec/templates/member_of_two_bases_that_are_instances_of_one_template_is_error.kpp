@@ -1,12 +1,18 @@
-// spec: a static member, a type or the class template's own name that two bases have which are two instances of one class template (`This::make()`, `This::Value`, `Box::make()` in `struct Two : Box<i8>, Box<i16>`) is ambiguous ([class.member.lookup] 6, [temp.local] 4: two classes' members); one instance reached through two bases is one class (Diamond)
-// pending: the member lookup takes the two bases' scope, the template's, for one class, and the first base's instance answers: Box<i8>'s, silently (a data member is reported ambiguous already)
-// error: member_of_two_bases_that_are_instances_of_one_template_is_error.kpp:26: error: the member make is ambiguous: both bases Box<i8> and Box<i16> have one
-// error: member_of_two_bases_that_are_instances_of_one_template_is_error.kpp:27: error: the member Value is ambiguous: both bases Box<i8> and Box<i16> have one
-// error: member_of_two_bases_that_are_instances_of_one_template_is_error.kpp:28: error: Box is ambiguous: two bases are classes of the template Box, each one named Box in the class (write the arguments, Box<...>)
+// spec: a static member, a type, an enumerator or the class template's own name that two bases have which are two instances of one class template (`This::make()`, `make()`, `This::Value`, `This::Size`, `Box::make()`, `Two::make()`, `two.make()` in or of `struct Two : Box<i8>, Box<i16>`, through a class template's bases, and in an instance of a class template whose bases its arguments make two) is ambiguous ([class.member.lookup] 6, [temp.local] 4: two classes' members); one instance reached through two bases is one class (SameTwice), and the instance named with its arguments is that one
+// error: member_of_two_bases_that_are_instances_of_one_template_is_error.kpp:36: error: the member make is ambiguous: both bases Box<i8> and Box<i16> have one
+// error: member_of_two_bases_that_are_instances_of_one_template_is_error.kpp:37: error: the member make is ambiguous: both bases Box<i8> and Box<i16> have one
+// error: member_of_two_bases_that_are_instances_of_one_template_is_error.kpp:38: error: the member Value is ambiguous: both bases Box<i8> and Box<i16> have one
+// error: member_of_two_bases_that_are_instances_of_one_template_is_error.kpp:39: error: the member Size is ambiguous: both bases Box<i8> and Box<i16> have one
+// error: member_of_two_bases_that_are_instances_of_one_template_is_error.kpp:40: error: Box is ambiguous: two bases are classes of the template Box, each one named Box in the class (write the arguments, Box<...>)
+// error: member_of_two_bases_that_are_instances_of_one_template_is_error.kpp:46: error: the member make is ambiguous: both bases Box<i8> and Box<i16> have one
+// error: member_of_two_bases_that_are_instances_of_one_template_is_error.kpp:52: error: the member make is ambiguous: both bases Box<i8> and Box<i16> have one (in A = int8, B = int16)
+// error: member_of_two_bases_that_are_instances_of_one_template_is_error.kpp:62: error: the member make is ambiguous: both bases Box<i8> and Box<i16> have one
+// error: member_of_two_bases_that_are_instances_of_one_template_is_error.kpp:63: error: the member make is ambiguous: both bases Box<i8> and Box<i16> have one
 template<typename T>
 struct Box
 {
   using Value = T;
+  enum { Size = sizeof(T) };
   static i32 make() { return i32(sizeof(T)); }
 };
 
@@ -18,22 +24,47 @@ struct Right : Box<i8>
 {
 };
 
+template<typename T>
+struct Mid : Box<T>
+{
+};
+
 struct Two : Box<i8>, Box<i16>
 {
   static i32 read()
   {
     i32 made = This::make();
+    made += make();
     This::Value value = 1;
+    made += This::Size;
     return made + value + Box::make() + Box<i16>::make();
   }
 };
 
-struct Diamond : Left, Right
+struct ThroughMid : Mid<i8>, Mid<i16>
 {
-  static i32 read() { return This::make() + Box::make(); }
+  static i32 read() { return This::make(); }
 };
+
+template<typename A, typename B>
+struct Pair : Box<A>, Box<B>
+{
+  static i32 read() { return This::make(); }
+};
+
+struct SameTwice : Left, Right
+{
+  static i32 read() { return This::make() + Box::make() + make(); }
+};
+
+i32 outside(Two& two)
+{
+  i32 made = Two::make();
+  return made + two.make();
+}
 
 i32 main()
 {
-  return Two::read() + Diamond::read();
+  Two two;
+  return Two::read() + ThroughMid::read() + Pair<i8, i16>::read() + SameTwice::read() + outside(two);
 }

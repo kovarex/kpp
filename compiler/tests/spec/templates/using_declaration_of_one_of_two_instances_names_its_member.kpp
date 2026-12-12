@@ -1,0 +1,20 @@
+// spec: a class's using-declaration of a member of one of its bases, where two bases are instances of one class template (`using Box<i16>::make;` in `struct Chosen : Box<i8>, Box<i16>`), names that instance's member: `This::make()`, `Chosen::make()` and `c.make()` call Box<i16>'s (clang's output for the same program in C++)
+template<typename T>
+struct Box
+{
+  static i32 make() { return i32(sizeof(T)); }
+};
+
+struct Chosen : Box<i8>, Box<i16>
+{
+  using Box<i16>::make;
+
+  static i32 viaThis() { return This::make(); }
+};
+
+i32 main()
+{
+  Chosen c;
+  std::println(Chosen::viaThis(), " ", Chosen::make(), " ", c.make());
+  return 0;
+}
