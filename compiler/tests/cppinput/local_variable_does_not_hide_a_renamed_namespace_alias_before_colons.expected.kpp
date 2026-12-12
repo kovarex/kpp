@@ -1,0 +1,33 @@
+// A local variable never hides a namespace before `::`, where only namespaces and types are found ([basic.lookup.qual] 1):
+// a file's namespace alias renamed after its file, because another file declares one of its name, is renamed there too,
+// beside a local of its name, and the local keeps its own (Blender's MOD_nodes.cc: `bake::SimulationNodeCache *cache`
+// after `NodesModifierBake &bake = ...`, with `namespace bake = bke::bake;`).
+namespace lib {
+namespace store {
+namespace cache {
+struct Entry {
+  i32 size = 4;
+};
+}  // namespace cache
+}  // namespace store
+
+namespace bakeOflocal_variable_does_not_hide_a_renamed_namespace_alias_before_colons = store::cache;
+
+struct Bake {
+  i32 frames = 3;
+};
+
+i32 run()
+{
+  i32 total = 0;
+  for (i32 i = 0; i < 2; i++) {
+    Bake bake;
+    bakeOflocal_variable_does_not_hide_a_renamed_namespace_alias_before_colons::Entry entry;
+    total += bake.frames + entry.size;
+  }
+  bakeOflocal_variable_does_not_hide_a_renamed_namespace_alias_before_colons::Entry last;
+  return total + last.size;
+}
+}  // namespace lib
+
+i32 main() { return lib::run() == 18 ? 0 : 1; }
