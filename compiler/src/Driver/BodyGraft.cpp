@@ -1428,7 +1428,9 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   };
   auto initializerOf = [&](const Decl* d)
   {
+    // (a using-declaration at a file's top level has no parent: until 2026-12-12 the server crashed naming it)
     std::string what = d->kind == NodeKind::StaticAssertDecl ? std::string("a static_assert")
+                       : d->kind == NodeKind::UsingNameDecl && !d->parent ? std::string("a using-declaration")
                        : d->kind == NodeKind::UsingNameDecl ? "a using-declaration in " + kept.global->qualifiedName(d->parent)
                        : d->kind == NodeKind::VariableDecl  ? "the initializer of " + kept.global->qualifiedName(const_cast<Decl*>(d))
                                                             : "the walk of " + kept.global->qualifiedName(const_cast<Decl*>(d));
@@ -1750,10 +1752,11 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
       else if (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef) && !isConcept(d))
         kept.changedGlobals.push_back(d); // (its constructor emitted again)
       else if (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::VariableDecl || d->kind == NodeKind::UsingAliasDecl ||
-               d->kind == NodeKind::StaticAssertDecl || d->kind == NodeKind::EmptyDecl)
+               d->kind == NodeKind::UsingNameDecl || d->kind == NodeKind::StaticAssertDecl || d->kind == NodeKind::EmptyDecl)
         continue; // No code holds what it read: a class's own checks (Walker.cpp, walkDecl), a typedef, a concept, an alias, a
-                  // static_assert. Its file's walk reports their errors again; a declared type it changed is followed
-                  // (invalidateReaders), and a decision that a concept's constraint check made is compared (decisionsStand).
+                  // using-declaration (the code naming what it brings in reads the name itself), a static_assert. Its file's walk
+                  // reports their errors again; a declared type it changed is followed (invalidateReaders), and a decision that a
+                  // concept's constraint check made is compared (decisionsStand).
       // A declaration without a body has no code of its own: what its walk read is read again as its file is walked, its
       // definition emitted again (emittedAgain). (Until 2026-12-07 codegen in full: a member function's walk reads its
       // bases' member lists, the overrides' checks, so a data member added to a base, OpenTTD's Vehicle, made 70 such
