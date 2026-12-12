@@ -1,0 +1,24 @@
+// spec: a C function that the standard library defines in std, which an import of its header leaves out for the library's (getenv on Windows, FilesWindows.kpp's, which reads the wide environment into UTF-8: interop/getenv_is_utf8), is found by its C name too, as `using std::getenv;` would have it: `getenv(name)` and `::getenv(name)` call the library's; elsewhere getenv is C's, which std declares too (PlatformPosix.kpp)
+// found: OpenSSL 3.5.10 (2026-12-12): crypto/getenv.c's `return getenv(name);` was "'getenv' is not declared; did you mean std::getenv?" on Windows, where the import of stdlib.h left C's getenv out and the code outside std found nothing (1 error in a build of its conversion)
+extern "C" import "stdlib.h";
+extern "C" import "stdio.h";
+
+// (on Windows the stdlib's getenv reads the wide environment, which _wputenv_s sets, as interop/getenv_is_utf8 does)
+if constexpr (config::platform == Platform::Windows)
+{
+  void setVariable() { _wputenv_s(L"KPP_SPEC_C_NAME", L"value"); }
+}
+else
+{
+  void setVariable() { setenv("KPP_SPEC_C_NAME", "value", 1); }
+}
+
+int main()
+{
+  setVariable();
+  const char* bare = getenv("KPP_SPEC_C_NAME");
+  const char* global = ::getenv("KPP_SPEC_C_NAME");
+  const char* library = std::getenv("KPP_SPEC_C_NAME");
+  printf("%s %s %s %d\n", bare, global, library, (int)(bare == library && global == library));
+  return 0;
+}

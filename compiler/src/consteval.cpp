@@ -397,16 +397,20 @@ std::optional<ConstValue> ConstArith::literal(TokenKind kind, std::string_view s
     const Ty* type = types.floatType(single ? 32 : 64);
     return ConstValue::floating(single ? double(float(v)) : v, type);
   }
-  // The suffix: u, l, ll, z in any case and order, or MSVC's i8 ... i64 and ui8 ... ui64.
+  // The suffix: u, l, ll, z in any case and order, or MSVC's i8 ... i64 and ui8 ... ui64, the i in either case too, as
+  // MSVC and clang-cl read it (OpenSSL's `#define U64(C) C##UI64` on Windows: "codegen does not support this literal").
   size_t end = digits.size();
   bool msvc64 = false;
   for (const char* s : {"i64", "i32", "i16", "i8"})
-    if (end > strlen(s) && digits.compare(end - strlen(s), strlen(s), s) == 0)
+  {
+    size_t n = strlen(s);
+    if (end > n && (digits[end - n] | 32) == 'i' && digits.compare(end - n + 1, n - 1, s + 1) == 0)
     {
       msvc64 = s[1] == '6';
-      end -= strlen(s);
+      end -= n;
       break;
     }
+  }
   size_t numberEnd = end;
   while (numberEnd > 0 && strchr("uUlLzZ", digits[numberEnd - 1]))
     --numberEnd;

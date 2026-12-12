@@ -1,0 +1,12 @@
+1i64: long long
+1I64: long long
+1ui64: unsigned long long
+1UI64: unsigned long long
+1Ui64: unsigned long long
+1uI64: unsigned long long
+1I32: int
+1UI32: unsigned
+0x428a2f98d728ae22UI64: 4794697086780616226
+116444736000000000UI64: 116444736000000000
+0xFFFFFFFFFFFFFFFFUI64 >> 60: 15
+-1I64: -1

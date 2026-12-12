@@ -1,0 +1,25 @@
+// spec: MSVC's integer suffixes i8, i16, i32 and i64, and ui8 ... ui64, are read with the i and the u in either case, as MSVC and clang-cl read them (`I64`, `UI64`, `Ui64`): a 64-bit one is long long or unsigned long long, as LL and ULL are, of the literal's value
+// found: OpenSSL 3.5.10 (2026-12-12): its MSVC branches on Windows write 64-bit constants through `#define U64(C) C##UI64` (sha512.c's K512 table, modes.h's U64, bn_srp.c's bn_pack4) and crypto/time.c's `116444736000000000UI64`: "codegen does not support this literal yet" (27 errors in a build of its conversion)
+const char* kind(int) { return "int"; }
+const char* kind(unsigned) { return "unsigned"; }
+const char* kind(long) { return "long"; }
+const char* kind(unsigned long) { return "unsigned long"; }
+const char* kind(long long) { return "long long"; }
+const char* kind(unsigned long long) { return "unsigned long long"; }
+
+int main()
+{
+  std::println("1i64: ", std::StringView(kind(1i64)));
+  std::println("1I64: ", std::StringView(kind(1I64)));
+  std::println("1ui64: ", std::StringView(kind(1ui64)));
+  std::println("1UI64: ", std::StringView(kind(1UI64)));
+  std::println("1Ui64: ", std::StringView(kind(1Ui64)));
+  std::println("1uI64: ", std::StringView(kind(1uI64)));
+  std::println("1I32: ", std::StringView(kind(1I32)));
+  std::println("1UI32: ", std::StringView(kind(1UI32)));
+  std::println("0x428a2f98d728ae22UI64: ", 0x428a2f98d728ae22UI64);
+  std::println("116444736000000000UI64: ", 116444736000000000UI64);
+  std::println("0xFFFFFFFFFFFFFFFFUI64 >> 60: ", 0xFFFFFFFFFFFFFFFFUI64 >> 60);
+  std::println("-1I64: ", -1I64);
+  return 0;
+}

@@ -142,7 +142,11 @@
   // typedef the library does not write), stays, and an ambiguity left is the program's error. The
   // library's own `extern "C"` declarations of C functions (`extern "C" double sqrt(double)`) are the
   // same functions, no clash, and leave nothing out; nor does a library function that may not exist (a
-  // `when`, or private to its file). The names left out, sorted, in names.
+  // `when`, or private to its file). One that the library defines in std, of std's names (getenv on
+  // Windows, FilesWindows.kpp, which reads the wide environment into UTF-8), is no name of the code
+  // outside std: the import declares it at global scope in place of C's, as `using std::getenv;` would,
+  // and a C call of it, `getenv(name)` or `::getenv(name)`, is the library's too (OpenSSL's
+  // crypto/getenv.c was "'getenv' is not declared" on Windows). The names left out, sorted, in names.
   size_t leaveOutLibraryFunctions(std::vector<std::unique_ptr<ParsedFile>>& parsed, ParsedFile& imported, const SymbolTable& symbols,
                                   std::vector<std::string>& names);
 

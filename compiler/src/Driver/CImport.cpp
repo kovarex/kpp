@@ -1963,13 +1963,15 @@ size_t leaveOutLibraryFunctions(std::vector<std::unique_ptr<ParsedFile>>& parsed
           if (f->name.parts.size() == 1 && !f->name.global && !f->name.last().special && !f->name.last().hasTemplateArgs)
             library[f->name.last().symbol].push_back(f);
         }
-  auto declaredByLibrary = [&](const FunctionDecl* c)
+  // The library's function of the C declaration's name and parameter types, clib's (at global scope) before std's, or null.
+  auto declaredByLibrary = [&](const FunctionDecl* c) -> const FunctionDecl*
   {
     if (c->name.parts.size() != 1 || c->name.last().special)
-      return false;
+      return nullptr;
     auto it = library.find(c->name.last().symbol);
     if (it == library.end())
-      return false;
+      return nullptr;
+    const FunctionDecl* found = nullptr;
     for (const FunctionDecl* f : it->second)
     {
       if (f->params.size() != c->params.size() || (f->flags & DF_Variadic) != (c->flags & DF_Variadic))
@@ -1978,21 +1980,44 @@ size_t leaveOutLibraryFunctions(std::vector<std::unique_ptr<ParsedFile>>& parsed
       for (size_t i = 0; i < f->params.size() && same; ++i)
         same = f->params[i]->kind == NodeKind::ParamDecl && c->params[i]->kind == NodeKind::ParamDecl &&
                sameWrittenType(static_cast<const ParamDecl*>(f->params[i])->type, static_cast<const ParamDecl*>(c->params[i])->type);
-      if (same)
-        return true;
+      if (same && (!found || f->file->libraryScope == UINT32_MAX))
+        found = f;
     }
-    return false;
+    return found;
   };
   size_t kept = 0, leftOut = 0;
   std::set<std::string> leftOutNames;
+  std::set<uint32_t> declaredThere;
   for (Decl* d : imported.decls)
-    if (d->kind == NodeKind::FunctionDecl && declaredByLibrary(static_cast<const FunctionDecl*>(d)))
+  {
+    const FunctionDecl* f = d->kind == NodeKind::FunctionDecl ? declaredByLibrary(static_cast<const FunctionDecl*>(d)) : nullptr;
+    if (!f)
     {
-      ++leftOut;
-      leftOutNames.insert(std::string(symbols.name(static_cast<const FunctionDecl*>(d)->name.last().symbol)));
-    }
-    else
       imported.decls.data[kept++] = d;
+      continue;
+    }
+    ++leftOut;
+    uint32_t symbol = static_cast<const FunctionDecl*>(d)->name.last().symbol;
+    leftOutNames.insert(std::string(symbols.name(symbol)));
+    // The library's function in std (Windows' getenv, FilesWindows.kpp) is no name of the code outside std, where C's
+    // was: the import declares it there, once, as `using std::getenv;` would, and a C call of it is the library's too.
+    if (f->file->libraryScope != UINT32_MAX && declaredThere.insert(symbol).second)
+    {
+      auto* u = imported.arena.make<UsingNameDecl>();
+      u->kind = NodeKind::UsingNameDecl;
+      u->token = d->token;
+      u->endToken = d->endToken;
+      u->file = &imported;
+      u->parent = d->parent;
+      u->access = d->access;
+      NamePart parts[2];
+      parts[0].symbol = f->file->libraryScope;
+      parts[1].symbol = symbol;
+      u->name.parts.data = imported.arena.array(parts, 2);
+      u->name.parts.count = 2;
+      imported.decls.data[kept++] = u;
+    }
+  }
   imported.decls.count = uint32_t(kept);
   names.assign(leftOutNames.begin(), leftOutNames.end());
   return leftOut;
