@@ -538,6 +538,9 @@
            {"__LITTLE_ENDIAN__", "1"}, {"__ORDER_LITTLE_ENDIAN__", "1234"}, {"__ORDER_BIG_ENDIAN__", "4321"},
            {"__BYTE_ORDER__", "__ORDER_LITTLE_ENDIAN__"}, {"__CHAR_BIT__", "8"}, {"__SIZEOF_POINTER__", "8"}, {"__SIZEOF_LONG__", "4"},
            {"__SIZEOF_LONG_LONG__", "8"}, {"__SIZEOF_INT__", "4"}, {"__SIZEOF_SIZE_T__", "8"}, {"_MSC_VER", "1951"},
+           // clang's limits.h defines INT_MAX, UINT_MAX and LONG_MAX by them after the C runtime's, as a library's
+           // system-macros-windows.txt has them (OpenSSL's `#if LONG_MAX > SIZE_MAX` and `#if UINT_MAX < UINT32_MAX`)
+           {"__INT_MAX__", "2147483647"}, {"__LONG_MAX__", "2147483647L"},
            // (trio's triodef.h knows C89 by _MSC_EXTENSIONS: clang-cl does not define __STDC__)
            // (handleapi.h's and winbase.h's: minizip's iowin32.c defines them if they are not)
            {"INVALID_HANDLE_VALUE", "((HANDLE)(LONG_PTR)-1)"}, {"INVALID_SET_FILE_POINTER", "((DWORD)-1)"},
