@@ -1,0 +1,2 @@
+const void* metersElsewhere() { return codeOf(Meters{3}); }
+const void* secondsElsewhere() { return codeOf(Seconds{4}); }

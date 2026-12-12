@@ -487,12 +487,14 @@ namespace codegen
     uint64_t exceptionMessageMark = 0;                   // the byte of Exception's message (a String) that says heap or small
     std::vector<std::vector<Definition>> definitions;    // per module, sorted by text at the end (as SharedText sorts)
     // Folding (kovarex, 2026-12-07: "Fold identical instances of the same template in debug builds?", "Yes, fold them"): a debug
-    // build of several modules compiles once each set of instances whose code and lines are the same (the same template's,
-    // whose types have the same layouts and whose callees are folded alike), the one its key's order keeps; the others are
-    // left out of their modules (moduleText), which declare them where their texts name them, and the kept one's text defines
-    // each as an alias of it (`@other = alias i8, ptr @kept`): its object has every name, and the link nothing more to do. One
-    // whose address a text takes is never left out, as C++ gives each function an address of its own. In the debugger an
-    // instance left out shows as the one kept: its name and types, the same lines.
+    // build of several modules, and a release build, compile once each set of instances whose code and lines are the same (the
+    // same template's, whose types have the same layouts and whose callees are folded alike), the one its key's order keeps;
+    // the others are left out of their modules (moduleText), which declare them where their texts name them, and the kept
+    // one's text defines each as an alias of it (`@other = alias i8, ptr @kept`): its object has every name, and the link
+    // nothing more to do. One whose address a text takes is never left out, as C++ gives each function an address of its own.
+    // In the debugger an instance left out shows as the one kept: its name and types, the same lines. A release build's
+    // ThinLTO optimizes the code once, and inlines it where an alias is called as where the one kept is (it imports an alias as
+    // a copy of what it aliases); its definitions are placed once folded (Emitter::placeShortDefinitions).
     bool foldInstances = false;
     NameKeySet folded;                               // the instances left out, by IR name
     NameKeyMap<std::vector<std::string>> foldedInto; // each instance kept, by IR name: those left out that are its aliases

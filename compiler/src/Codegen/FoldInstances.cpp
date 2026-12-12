@@ -1,7 +1,7 @@
-// A debug build's folding (Shared::foldInstances): the instances whose code is the same compiled once, the others left
-// out of their modules and defined as aliases of the one kept, in its text (Emitter::moduleText). What a fold finds is kept
-// for the next (Shared::FoldState): a compile server's build after an edit keys again only the definitions made since and the
-// candidates that call them, and folds again the sets of instances they leave and join.
+// Folding (Shared::foldInstances), a debug build's and a release build's: the instances whose code is the same compiled
+// once, the others left out of their modules and defined as aliases of the one kept, in its text (Emitter::moduleText).
+// What a fold finds is kept for the next (Shared::FoldState): a compile server's build after an edit keys again only the
+// definitions made since and the candidates that call them, and folds again the sets of instances they leave and join.
 #include "Emitter.hpp"
 
 #include <thread>
@@ -768,14 +768,14 @@ std::vector<char> fold(Shared& sh, unsigned threads, bool fromScratch, FoldDone&
         at = end - 1;
       }
     };
+    // (a release build's placed declarations are lines of the modules' own, copied or moved there by the placement that
+    // follows the fold: Emitter::placeShortDefinitions)
     std::vector<std::string_view> texts{sh.decls.text, sh.shared.text};
     for (unsigned k = 0; k < sh.moduleDecls.size(); ++k)
       texts.push_back(sh.moduleDecls[k].text);
     for (const std::vector<Shared::OwnedEntry>& entries : sh.ownedEntries)
       for (const Shared::OwnedEntry& o : entries)
         texts.push_back(o.text);
-    for (const std::string& placed : sh.placedDecls)
-      texts.push_back(placed);
     for (const auto& [name, text] : sh.sharedStatics)
       texts.push_back(text);
     std::atomic<size_t> next{0}, nextText{0};

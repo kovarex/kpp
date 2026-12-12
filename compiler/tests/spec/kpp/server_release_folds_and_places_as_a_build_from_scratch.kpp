@@ -1,0 +1,82 @@
+// spec: a compile server's release build folds and places as a build from scratch does (kpp/folded_instances_share_one_code_in_a_release_build): two instances called from two files fold, the kept one placed where both files' modules import it with the other as its alias; an edit that gives one of them code of its own places each as its callers ask, the alias gone, and the edit undone folds them again, each module whose definitions, aliases or placed definitions changed assembled again
+// kpp: --release
+//--- step: the program
+struct Meters
+{
+  i32 value = 0;
+};
+struct Seconds
+{
+  i32 value = 0;
+};
+template<typename T>
+[[noinline]] i32 scaled(T x)
+{
+  return x.value * 3;
+}
+
+i32 main()
+{
+  std::println(scaled(Meters{1}), " ", scaled(Seconds{2}), " ", fromThere());
+  return 0;
+}
+// expect: 3 6 21
+//--- file: there.kpp
+i32 fromThere()
+{
+  return scaled(Meters{3}) + scaled(Seconds{4});
+}
+//--- step: one instance's code its own
+struct Meters
+{
+  i32 value = 0;
+};
+struct Seconds
+{
+  i32 value = 0;
+};
+template<typename T>
+[[noinline]] i32 scaled(T x)
+{
+  if constexpr (std::isSame<T, Seconds>)
+    return x.value * 5;
+  return x.value * 3;
+}
+
+i32 main()
+{
+  std::println(scaled(Meters{1}), " ", scaled(Seconds{2}), " ", fromThere());
+  return 0;
+}
+// expect: 3 10 29
+//--- file: there.kpp
+i32 fromThere()
+{
+  return scaled(Meters{3}) + scaled(Seconds{4});
+}
+//--- step: undone
+struct Meters
+{
+  i32 value = 0;
+};
+struct Seconds
+{
+  i32 value = 0;
+};
+template<typename T>
+[[noinline]] i32 scaled(T x)
+{
+  return x.value * 3;
+}
+
+i32 main()
+{
+  std::println(scaled(Meters{1}), " ", scaled(Seconds{2}), " ", fromThere());
+  return 0;
+}
+// expect: 3 6 21
+//--- file: there.kpp
+i32 fromThere()
+{
+  return scaled(Meters{3}) + scaled(Seconds{4});
+}
