@@ -1796,6 +1796,11 @@ Decl* GlobalScope::definitionOf(Decl* d, const TemplateArgs& classArgs)
   return definitionOf(d);
 }
 
+Decl* GlobalScope::throughUsing(Decl* d)
+{
+  return impl->throughUsing(d, 0);
+}
+
 Decl* GlobalScope::definitionOf(Decl* d)
 {
   if (!d)

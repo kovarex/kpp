@@ -1643,7 +1643,15 @@
       collectLocals(in.parsed->decls);
       collectDirectiveRanges();
       collectStdDirectiveRanges();
-      forEachNode(in.parsed->decls, [&](Node* n) { if (n->kind == NodeKind::NameExpr) nameExprTokens.insert(n->token); });
+      forEachNode(in.parsed->decls, [&](Node* n)
+      {
+        if (n->kind == NodeKind::NameExpr)
+          nameExprTokens.insert(n->token);
+        else if (auto* call = static_cast<const CallExpr*>(n); n->kind == NodeKind::CallExpr && call->callee &&
+                 call->callee->kind == NodeKind::NameExpr && static_cast<const NameExpr*>(call->callee)->name.parts.size() == 1 &&
+                 !static_cast<const NameExpr*>(call->callee)->name.global)
+          bareCallAt.emplace(call->callee->token, call);
+      });
       seedHeaderMacros();
       collectIteratorClassParameters();
       convertPreprocessor();
@@ -2550,6 +2558,12 @@
     // `Scalar * PerpCW(V)` and `DistanceSquared` in `Valid && DistanceSquared(A, B) < K`, which declaredNameAt's tokens
     // alone take for `T* f(...)` and `T&& f(...)`.
     std::unordered_set<uint32_t> nameExprTokens;
+    // The bare calls (`f(x)`, the callee a name of one part) by their callee's token, for the program's functions C++
+    // finds by their arguments (argumentFoundFunction).
+    std::unordered_map<uint32_t, const CallExpr*> bareCallAt;
+    // The functions the converted C++ files declare at a namespace's scope, by their qualified name (namespaceFunctions),
+    // their declarations: argumentFoundFunction's parameters.
+    const std::map<std::string, std::vector<const FunctionDecl*>>* namespaceFunctionDecls = nullptr;
     const std::set<std::string>* libraryTypes = nullptr; // the library's global classes and aliases (libraryTypeNames)
     const ProgramNames* programNames = nullptr; // what the program's types name (convertToKpp)
     std::set<std::string>* opaqueKept = nullptr; // classes declared and defined nowhere, kept as declarations (once in the program)
@@ -2770,6 +2784,285 @@
           break;
       }
       return namespaceFunctions->count(name) != 0;
+    }
+    // Whether the bare call of name at token i may call a function of the program that C++ finds by an argument
+    // ([basic.lookup.argdep]) and can call with it: one of the name that the namespace of an argument's class or
+    // enumeration declares (or of a base's), or a friend of the name such a class declares, whose parameter at the
+    // argument's place takes that class (by value or reference, or a pointer to it where the argument is one; or a base of
+    // it), or is a template parameter. An argument's class is what the declarations say: of a variable, parameter, member
+    // or function result it is, of an `auto` local's initializer, of an array's element or a class template's indexed
+    // instance's type arguments, or what a cast or an operator of it gives, and through a using-declaration the class it
+    // names. Such a call is the program's in C++ even beside the library's function of the name, which would take the
+    // argument only through a conversion; written std:: it took the library's, silently, where the class converts to its
+    // parameter (a class with `operator double()` and `exp(Angle)` beside it, `using std::swap; swap(a, b);` of a class
+    // whose namespace declares its swap; Blender's sky, whose `exp(-result)` of a sky::float4 calls `sky::exp(float4)`).
+    // Bare, kpp finds it by the argument too. One that no such function can take stays the library's: std::swap of two
+    // pointers to a class whose namespace declares a swap of another (oneTBB's concurrent_queue), or of two containers of
+    // a class whose friend swaps the class (nlohmann::json's array_t).
+    bool argumentFoundFunction(const std::string& name, uint32_t i) const
+    {
+      if (in.c || !namespaceFunctionDecls)
+        return false;
+      auto call = bareCallAt.find(i);
+      if (call == bareCallAt.end())
+        return false;
+      const Span<Expr*>& args = call->second->args;
+      auto canonical = [&](Decl* d) -> Decl*
+      {
+        if (!d)
+          return nullptr;
+        d = global.throughUsing(d);
+        if (Decl* def = global.definitionOf(d))
+          d = def;
+        return d;
+      };
+      // A value's class or enumeration (or a template parameter of a function's own), and its pointers (an array's
+      // one).
+      struct Shape
+      {
+        Decl* type = nullptr;
+        int pointers = 0;
+      };
+      // The shapes a type gives: itself, or as an element (indexed) the element's, a class template instance's type
+      // arguments' (`std::vector<sky::float4>`).
+      std::function<void(Type*, bool, int, std::vector<Shape>&)> typeShapes = [&](Type* t, bool element, int depth, std::vector<Shape>& out)
+      {
+        int pointers = 0;
+        Decl* d = nullptr;
+        NamedType* named = nullptr;
+        for (; t && depth < 16 && !named; ++depth)
+          switch (t->kind)
+          {
+            case NodeKind::ConstType: t = static_cast<ConstType*>(t)->inner; break;
+            case NodeKind::LRefType: t = static_cast<LRefType*>(t)->referenced; break;
+            case NodeKind::RRefType: t = static_cast<RRefType*>(t)->referenced; break;
+            case NodeKind::PointerType: ++pointers, t = static_cast<PointerType*>(t)->pointee; break;
+            case NodeKind::ArrayType: ++pointers, t = static_cast<ArrayType*>(t)->element; break;
+            case NodeKind::NamedType:
+            {
+              d = global.throughUsing(static_cast<NamedType*>(t)->resolved); // (a type `using sky::float4;` names)
+              if (d && d->kind == NodeKind::UsingAliasDecl)
+                t = static_cast<UsingAliasDecl*>(d)->type;
+              else if (d && d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
+                t = static_cast<VariableDecl*>(d)->type;
+              else
+                named = static_cast<NamedType*>(t);
+              break;
+            }
+            default: return;
+          }
+        if (!named)
+          return;
+        if (element && pointers == 0)
+        {
+          for (const NamePart& part : named->name.parts)
+            for (Node* argument : part.templateArgs)
+              if (argument && (argument->kind == NodeKind::NamedType || argument->kind == NodeKind::ConstType || argument->kind == NodeKind::PointerType))
+                typeShapes(static_cast<Type*>(argument), false, depth + 1, out);
+          return;
+        }
+        if (element)
+          --pointers;
+        if ((d = canonical(d)) && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl))
+          out.push_back({d, pointers});
+      };
+      std::function<void(const Expr*, bool, int, std::vector<Shape>&)> exprShapes;
+      auto declShapes = [&](Decl* d, bool element, int depth, std::vector<Shape>& out)
+      {
+        if (!d)
+          return;
+        if (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef))
+        {
+          // (`const auto extinction = a + b;`: its initializer's)
+          auto* v = static_cast<VariableDecl*>(d);
+          Type* t = v->type;
+          while (t && (t->kind == NodeKind::ConstType || t->kind == NodeKind::LRefType || t->kind == NodeKind::RRefType))
+            t = t->kind == NodeKind::ConstType ? static_cast<ConstType*>(t)->inner
+              : t->kind == NodeKind::LRefType  ? static_cast<LRefType*>(t)->referenced
+                                               : static_cast<RRefType*>(t)->referenced;
+          if (t && t->kind == NodeKind::AutoType)
+            exprShapes(v->init, element, depth + 1, out);
+          else
+            typeShapes(v->type, element, 0, out);
+        }
+        else if (d->kind == NodeKind::ParamDecl)
+          typeShapes(static_cast<ParamDecl*>(d)->type, element, 0, out);
+      };
+      exprShapes = [&](const Expr* e, bool element, int depth, std::vector<Shape>& out)
+      {
+        if (!e || depth > 16)
+          return;
+        size_t first = out.size();
+        switch (e->kind)
+        {
+          case NodeKind::ParenExpr: exprShapes(static_cast<const ParenExpr*>(e)->inner, element, depth + 1, out); return;
+          case NodeKind::NameExpr: declShapes(static_cast<const NameExpr*>(e)->resolved, element, depth, out); return;
+          case NodeKind::MemberExpr: declShapes(static_cast<const MemberExpr*>(e)->resolved, element, depth, out); return;
+          case NodeKind::IndexExpr: exprShapes(static_cast<const IndexExpr*>(e)->base, true, depth + 1, out); return;
+          case NodeKind::CallExpr:
+          {
+            const Expr* callee = static_cast<const CallExpr*>(e)->callee;
+            Decl* f = callee->kind == NodeKind::NameExpr     ? static_cast<const NameExpr*>(callee)->resolved
+                    : callee->kind == NodeKind::MemberExpr ? static_cast<const MemberExpr*>(callee)->resolved
+                                                             : nullptr;
+            if (f && f->kind == NodeKind::FunctionDecl)
+              typeShapes(static_cast<FunctionDecl*>(f)->returnType, element, 0, out);
+            return;
+          }
+          case NodeKind::UnaryExpr:
+          {
+            auto* unary = static_cast<const UnaryExpr*>(e);
+            if (unary->isKeyword || P(unary->op) == P::Bang)
+              return;
+            exprShapes(unary->operand, element, depth + 1, out);
+            if (!unary->postfix && (P(unary->op) == P::Star || P(unary->op) == P::Amp))
+              for (size_t k = first; k < out.size(); ++k)
+                out[k].pointers += P(unary->op) == P::Star ? -1 : 1;
+            return;
+          }
+          case NodeKind::BinaryExpr:
+          {
+            auto* binary = static_cast<const BinaryExpr*>(e);
+            if (binary->isKeyword)
+              return;
+            switch (P(binary->op))
+            {
+              case P::EqEq: case P::NotEq: case P::Less: case P::Greater: case P::LessEq: case P::GreaterEq: case P::Spaceship:
+              case P::AndAnd: case P::OrOr:
+                return;
+              case P::Comma: exprShapes(binary->rhs, element, depth + 1, out); return;
+              case P::Assign: case P::PlusAssign: case P::MinusAssign: case P::StarAssign: case P::SlashAssign: case P::PercentAssign:
+              case P::AmpAssign: case P::PipeAssign: case P::CaretAssign: case P::ShlAssign: case P::ShrAssign:
+                exprShapes(binary->lhs, element, depth + 1, out);
+                return;
+              default:
+                exprShapes(binary->lhs, element, depth + 1, out);
+                exprShapes(binary->rhs, element, depth + 1, out);
+                return;
+            }
+          }
+          case NodeKind::ConditionalExpr:
+          {
+            auto* conditional = static_cast<const ConditionalExpr*>(e);
+            exprShapes(conditional->then, element, depth + 1, out);
+            exprShapes(conditional->else_, element, depth + 1, out);
+            return;
+          }
+          case NodeKind::CastExpr: typeShapes(static_cast<const CastExpr*>(e)->type, element, 0, out); return;
+          case NodeKind::NamedCastExpr: typeShapes(static_cast<const NamedCastExpr*>(e)->type, element, 0, out); return;
+          case NodeKind::FunctionalCastExpr: typeShapes(static_cast<const FunctionalCastExpr*>(e)->type, element, 0, out); return;
+          default: return;
+        }
+      };
+      // Whether class c is p or derives from it.
+      std::function<bool(Decl*, Decl*, int)> isOrDerives = [&](Decl* c, Decl* p, int depth) -> bool
+      {
+        if (!c || depth > 8)
+          return false;
+        if (c == p)
+          return true;
+        if (c->kind != NodeKind::ClassDecl)
+          return false;
+        for (const ClassDecl::Base& b : static_cast<ClassDecl*>(c)->bases)
+          if (b.type && b.type->kind == NodeKind::NamedType && isOrDerives(canonical(static_cast<NamedType*>(b.type)->resolved), p, depth + 1))
+            return true;
+        return false;
+      };
+      // Whether f can take the call's arguments, the one at index k of shape s as its class.
+      auto takes = [&](const FunctionDecl* f, size_t k, const Shape& s)
+      {
+        size_t required = 0;
+        bool pack = false;
+        for (Decl* p : f->params)
+          if (p && p->kind == NodeKind::ParamDecl)
+          {
+            pack = pack || static_cast<ParamDecl*>(p)->isPack;
+            required += !static_cast<ParamDecl*>(p)->defaultValue && !static_cast<ParamDecl*>(p)->isPack;
+          }
+        if (args.size() < required || (args.size() > f->params.size() && !pack) || (k >= f->params.size() && !pack))
+          return false;
+        if (k >= f->params.size())
+          return true; // (a pack's)
+        const Decl* p = f->params[k];
+        if (!p || p->kind != NodeKind::ParamDecl)
+          return false;
+        if (static_cast<const ParamDecl*>(p)->isPack)
+          return true;
+        std::vector<Shape> taken;
+        typeShapes(static_cast<const ParamDecl*>(p)->type, false, 0, taken);
+        for (const Shape& t : taken)
+          if (t.pointers == s.pointers && isOrDerives(s.type, t.type, 0))
+            return true;
+        // (a template parameter: `template<class T> void swap(T&, T&)`, any class)
+        Type* t = static_cast<const ParamDecl*>(p)->type;
+        int pointers = 0;
+        while (t && (t->kind == NodeKind::ConstType || t->kind == NodeKind::LRefType || t->kind == NodeKind::RRefType || t->kind == NodeKind::PointerType))
+        {
+          pointers += t->kind == NodeKind::PointerType;
+          t = t->kind == NodeKind::ConstType   ? static_cast<ConstType*>(t)->inner
+            : t->kind == NodeKind::LRefType    ? static_cast<LRefType*>(t)->referenced
+            : t->kind == NodeKind::RRefType    ? static_cast<RRefType*>(t)->referenced
+                                               : static_cast<PointerType*>(t)->pointee;
+        }
+        Decl* r = t && t->kind == NodeKind::NamedType ? static_cast<NamedType*>(t)->resolved : nullptr;
+        return r && r->kind == NodeKind::TemplateParamDecl && pointers <= s.pointers;
+      };
+      // The namespace a declaration is in, as namespaceFunctionDecls spells it (an anonymous namespace's names are its
+      // namespace's), and the one around an inline namespace too.
+      auto namespacesOf = [&](const Decl* d, std::vector<std::string>& out)
+      {
+        std::vector<const NamespaceDecl*> chain;
+        for (const Decl* p = d->parent; p; p = p->parent)
+          if (p->kind == NodeKind::NamespaceDecl)
+            chain.push_back(static_cast<const NamespaceDecl*>(p));
+        std::string prefix;
+        for (size_t k = chain.size(); k-- > 0;)
+        {
+          const NamespaceDecl* n = chain[k];
+          std::string part = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
+          if (part.empty())
+            continue;
+          if (k == 0 && n->isInline)
+            out.push_back(prefix);
+          prefix += part + "::";
+        }
+        out.push_back(prefix);
+      };
+      // Whether a function of the name that associated class or enumeration a (the argument's class, or a base of it)
+      // brings can take the argument at index k.
+      std::function<bool(Decl*, size_t, const Shape&, int)> brings = [&](Decl* a, size_t k, const Shape& s, int depth) -> bool
+      {
+        if (!a || depth > 8)
+          return false;
+        std::vector<std::string> spaces;
+        namespacesOf(a, spaces);
+        for (const std::string& space : spaces)
+          if (auto fs = namespaceFunctionDecls->find(space + name); fs != namespaceFunctionDecls->end())
+            for (const FunctionDecl* f : fs->second)
+              if (takes(f, k, s))
+                return true;
+        if (a->kind != NodeKind::ClassDecl)
+          return false;
+        auto* c = static_cast<ClassDecl*>(a);
+        for (Decl* m : c->members)
+          if (m && m->kind == NodeKind::FunctionDecl && (m->flags & DF_Friend) && !static_cast<FunctionDecl*>(m)->name.empty() &&
+              static_cast<FunctionDecl*>(m)->name.last().symbol != UINT32_MAX && symbols.name(static_cast<FunctionDecl*>(m)->name.last().symbol) == name &&
+              takes(static_cast<FunctionDecl*>(m), k, s))
+            return true;
+        for (const ClassDecl::Base& b : c->bases)
+          if (b.type && b.type->kind == NodeKind::NamedType && brings(canonical(static_cast<NamedType*>(b.type)->resolved), k, s, depth + 1))
+            return true;
+        return false;
+      };
+      for (size_t k = 0; k < args.size(); ++k)
+      {
+        std::vector<Shape> shapes;
+        exprShapes(args[k], false, 0, shapes);
+        for (const Shape& s : shapes)
+          if (s.pointers >= 0 && brings(s.type, k, s, 0))
+            return true;
+      }
+      return false;
     }
     // The names the converted files declare variable templates by (parenthesizeVariableTemplatesBeforeOperators).
     const std::set<std::string>* variableTemplateNames = nullptr;

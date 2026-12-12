@@ -648,6 +648,9 @@ public:
   // The same for a member of a class template instantiation (classArgs: the class's arguments):
   // the explicit specialisation written for it (`template<> R Button<RecipeID>::f()`), if any.
   Decl* definitionOf(Decl* d, const TemplateArgs& classArgs);
+  // What a using-declaration names (`using sky::float4;`: the struct), through a using-declaration it names in turn; d itself
+  // when it is none, or names nothing found.
+  Decl* throughUsing(Decl* d);
   // A count that changes whenever a compile server's edit indexes or unindexes declarations (unindexFunction, indexFunctions,
   // unindexMember, indexMembers): what definitionOf answers for a function stands while it is the same, a body's edit
   // keeping it (codegen keeps its answers for the instances it emitted between builds, Shared::Definition::Asked).
