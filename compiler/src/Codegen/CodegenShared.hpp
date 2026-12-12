@@ -47,12 +47,14 @@ namespace codegen
   // A key has several slots in a table where a covariant override's result does not start with the
   // class its callers so far expect: the override takes a slot of its own, the last of its key, and
   // the earlier ones keep their callers, each with the result they expect (design.md section 9).
+  // The key and the path are interned (one copy for the process, never freed): every class derived
+  // from another holds all of its slots, so they would be copied for each.
   struct VtableSlot
   {
-    std::string key;                  // name(param types) [const], "~" for the destructor
+    const std::string* key = nullptr; // name(param types) [const], "~" for the destructor; equal keys are one pointer
     FunctionDecl* function = nullptr; // null: pure virtual, or (key "~") the owner's implicit destructor
     const Ty* owner = nullptr;
-    std::vector<uint32_t> ownerPath;
+    const std::vector<uint32_t>* ownerPath = nullptr;
     bool overridesTest = false; // over a test function, whose call notes its site (Emitter::forgetTestCall)
     const Ty* result = nullptr;       // the class whose pointer or reference this slot's callers expect back: the function's that made the slot, whichever overrides it
   };
@@ -64,6 +66,9 @@ namespace codegen
     std::string name;                 // @"vtable.C" for the primary, @"vtable.C.1" and on for the others
     std::string vptrValue;            // what the pointer holds: the address of the first function's slot
   };
+  // The one copy of a slot's key, of its owner's path; safe from any thread.
+  const std::string* internSlotKey(const std::string& key);
+  const std::vector<uint32_t>* internSlotPath(const std::vector<uint32_t>& path);
 
   // A bit field's place in its class's layout: its bits of a storage unit.
   struct BitfieldInfo
