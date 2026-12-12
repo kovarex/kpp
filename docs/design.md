@@ -2028,11 +2028,12 @@ by one, again at every upstream update.
   declaration-scope `if constexpr` or `extern "C"` block. A class's static members and a function's static locals are
   C++'s.
 - A file's private names are a scope of their own. A lookup made for the file (from its functions, its global
-  classes' members, its namespaces' functions, and `::name`) finds them before the global scope, so they hide a global
-  or standard-library name of the same spelling there. A global template whose body calls its file's private helper
-  calls that helper wherever it is instantiated. A member defined out of line in another file than its class's is
-  that file's function: its body and a static member's out-of-line initializer see the private names of the file they
-  are written in, not the class's file's.
+  classes' bases and members, its namespaces' functions, and `::name`) finds them before the global scope, so they
+  hide a global or standard-library name of the same spelling there. A global class whose base is private to its file
+  (a private class, or what a private using-declaration names) has that base's members wherever it is used. A global
+  template whose body calls its file's private helper calls that helper wherever it is instantiated. A member defined
+  out of line in another file than its class's is that file's function: its body and a static member's out-of-line
+  initializer see the private names of the file they are written in, not the class's file's.
 - Two private declarations of one name in one file are the usual clash ("top-level names are global"); two files'
   never meet. Naming another file's private name is "'helper' is private to PATH".
 - A private function is a candidate of its file's calls (`helper(x)`, `::helper(x)`) beside the global functions of

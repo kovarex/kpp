@@ -1,0 +1,46 @@
+// spec: a global class's bases are looked up in its file, as its members' names are (design.md 15): a base private to the file, a private class or what a private using-declaration names, gives the class its members, whose names hide a global name of their spelling in the class's code and are found through the class from another file
+// factorio: none (Blender's libmv: frame_accessor.cc's LibmvFrameAccessor derives from `FrameAccessor`, which the anonymous namespace's `using mv::FrameAccessor;` names, written private); until 2026-12-12 a global class's private base was found only where a lookup made for its file asked for the class's bases first: otherwise the class had no base, and `Key` in its members was a global Key, silently
+namespace Frames
+{
+  class Source
+  {
+  public:
+    using Key = i16;
+
+    virtual Key get(i32 x) { return Key(x); }
+  };
+}
+
+private using Frames::Source;
+
+private class Cache
+{
+public:
+  using Key = i32;
+
+  virtual Key at(i32 x) { return x; }
+};
+
+class CachedSource : public Source
+{
+public:
+  virtual Key get(i32 x) override { return Key(x + 1); }
+};
+
+class SizedCache : public Cache
+{
+public:
+  virtual Key at(i32 x) override
+  {
+    Key doubled = x * 2;
+    return doubled;
+  }
+};
+
+i32 main()
+{
+  CachedSource source;
+  SizedCache cache;
+  std::println(sizeof(CachedSource::Key), " ", sizeof(SizedCache::Key), " ", source.get(1), " ", cache.at(3), " ", otherSizes());
+  return 0;
+}

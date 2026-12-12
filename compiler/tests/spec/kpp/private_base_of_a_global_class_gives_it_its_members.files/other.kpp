@@ -1,0 +1,3 @@
+using Key = f64;
+
+i32 otherSizes() { return i32(sizeof(CachedSource::Key) + sizeof(SizedCache::Key)); }

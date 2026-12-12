@@ -330,6 +330,10 @@ auto GlobalScope::Impl::ensureBases(Scope* cls, int depth) -> void
     RecordInto into(&cls->relationDeps);
     noteRelations(cls);
     cls->baseResolver = std::this_thread::get_id();
+    // (written in the class's file, whose private names they see, as its members do (design.md 15): whichever lookup
+    // asks first, from whatever file; until 2026-12-12 a global class's private base was found only when a lookup made
+    // for its file asked first, and `Key` in its members was then a global Key, silently)
+    FileOfLookups ofFile(cls->owner ? cls->owner->file : nullptr);
     std::vector<Scope*> bases;
     std::vector<uint8_t> dependent;
     LocalStack params;
