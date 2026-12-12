@@ -1060,6 +1060,7 @@ auto codegen::Emitter::inlinedBody(FunctionDecl* f, const TemplateArgs& args, co
   if (s.hasThis && thisArg.empty())
     return std::nullopt;
   Value result{"", types.voidType(), false};
+  std::vector<std::string> bound;
   inlineCall(def, written, args, classTy, s, thisArg, callArgs, at, [&]
   {
     auto* statement = static_cast<BlockStmt*>(def->body)->stmts[0];
@@ -1078,7 +1079,16 @@ auto codegen::Emitter::inlinedBody(FunctionDecl* f, const TemplateArgs& args, co
       else
         result = {convert(rvalue(e), ret, e, false, ConversionContext::Copy).text, ret, false}; // (a return copy-initializes its result)
     }
-  });
+  }, &bound);
+  // An address the call was given, returned (`return this;`, a reference parameter): named anew, as the callee's own
+  // load of it named it, so that the result is not, by its name, the object the caller made (code generation tells
+  // objects apart by their addresses' names: a temporary's is its own).
+  if ((ret->isReference() || types.unqualified(ret)->kind == TyKind::Pointer) && std::find(bound.begin(), bound.end(), result.text) != bound.end())
+  {
+    std::string fresh = newTemp();
+    fn += "  " + fresh + " = getelementptr i8, ptr " + result.text + ", i64 0\n";
+    result.text = fresh;
+  }
   return result;
 }
 
