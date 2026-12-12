@@ -90,8 +90,9 @@
     // The build generated no code (parse errors, a clash; reportResolve): codegen's kept session has
     // not seen what it changed, which the next build that generates code emits too (incrementalBuild).
     bool codegenBehind = false;
-    // The program's files' stamps (as listed) and their texts' hashes, by the files' order: a compile
-    // server's next build does not read a file whose stamp is the same again (compile).
+    // The program's files' stamps (as listed; none for a file written just before the listing, whose stamp a later write
+    // could leave as it is: stampSettled) and their texts' hashes, by the files' order: a compile server's next build
+    // does not read a file whose stamp is the same again (compile).
     std::vector<FileStamp> stamps;
     std::vector<uint64_t> textHashes;
     // A compile server's build: the files whose texts are the kept build's, copied as they were (their stamps the same), which

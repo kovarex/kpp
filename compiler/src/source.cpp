@@ -14,9 +14,18 @@
 #include <cstring>
 #include <functional>
 #include "host.hpp"
+#include <chrono>
 #ifdef _WIN32
 #include <windows.h>
 #endif
+
+int64_t fileClockNow() { return int64_t(std::filesystem::file_time_type::clock::now().time_since_epoch().count()); }
+
+bool stampSettled(const FileStamp& stamp, int64_t listedAt)
+{
+  using Ticks = std::filesystem::file_time_type::duration;
+  return stamp.time < listedAt - int64_t(std::chrono::duration_cast<Ticks>(std::chrono::seconds(3)).count());
+}
 
 // A project's or a library's own build directory: `build` beside its build.kpp, where kpp writes the
 // description (build\kpp, an older kpp's settings.kpp among it), objects and executables. kovarex's

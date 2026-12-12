@@ -19,6 +19,16 @@ struct FileStamp
   bool operator==(const FileStamp&) const = default;
 };
 
+// The file clock now (std::filesystem::file_time_type's, as a stamp's time counts it).
+int64_t fileClockNow();
+// Whether a stamp a listing gave, the file clock at listedAt before it, stands for the text read after the listing: a
+// write time is a tick of the file system's clock (Windows' 15.6 ms, a Linux jiffy, FAT's 2 s, HFS+'s second), so a file
+// written again in the tick of its last write keeps its stamp when its size stays, and a write after the read can leave
+// the stamp as it was only when the file's write time is that recent. Settled: older than listedAt by more than such a
+// tick and a network drive's clock a little behind the machine's (3 s). A stamp that is not settled is kept by no build:
+// the next one reads the file and compares its text (git's racily clean index entries).
+bool stampSettled(const FileStamp& stamp, int64_t listedAt);
+
 // Recursively collects files with the given extensions under root (sorted), and with stamps each
 // one's stamp (the listing's: no file opened). A project's or library's build directory under root
 // (isBuildDirectory) is left out: it holds what kpp wrote, never sources.

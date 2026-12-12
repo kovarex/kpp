@@ -407,6 +407,7 @@ int compile(int argc, char** argv)
 
   // Phase 0: find and read all files. Reading is I/O bound, so it is timed separately.
   auto startCollect = Clock::now();
+  const int64_t listedAt = fileClockNow(); // (before the listing: what a stamp of it is settled by, stampSettled)
   std::vector<std::filesystem::path> paths;
   std::vector<FileStamp> stamps; // (paths[i]'s)
   std::vector<int> pathLibrary;  // (paths[i]'s: the index of its options.libraryRoots entry, -1 for the program's)
@@ -533,7 +534,9 @@ int compile(int argc, char** argv)
   };
   // A compile server's file whose stamp is the kept build's, and for which no editor's unsaved text
   // stands (an overlay, kpp --lsp), is the kept build's text: not read again (the listing gave its
-  // stamp). An overlaid file's stamp is none, so that it is read once the overlay is gone.
+  // stamp). An overlaid file's stamp is none, so that it is read once the overlay is gone, and so is
+  // the stamp of a file written just before the listing (stampSettled): a write after the read, in the
+  // same tick of the file system's clock and of the same size, would leave it as it is.
   // (--verify-incremental's build from scratch reads every file.)
   const Build* last = servingBuild() && !replayDisabled() && options.convertDir.empty() && keptBuild ? keptBuild.get() : nullptr;
   std::vector<uint64_t> hashes(paths.size());
@@ -557,6 +560,8 @@ int compile(int argc, char** argv)
       if (servingBuild()) // (for the replay's fingerprint below)
         hashes[i] = hashOf(files[i].text);
     }
+    if (!stampSettled(stamps[i], listedAt))
+      stamps[i] = FileStamp{};
     totalBytes += files[i].text.size();
   });
   build->stamps = stamps;

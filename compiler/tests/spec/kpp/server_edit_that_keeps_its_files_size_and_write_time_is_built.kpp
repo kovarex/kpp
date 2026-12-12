@@ -1,0 +1,40 @@
+// spec: a compile server's build after an edit of a file that keeps the file's size and write time (`// stamps: kept`: the stamp the last build listed, as a write in the same tick of the file system's clock as the file's last write leaves it: Windows' 15.6 ms, a Linux jiffy, FAT's 2 s) is a build of the edit, each built from the program the server kept (`11`, `22`, `333`, then `444`): the server takes a file's text from its last build by the file's stamp only when the file was written more than 3 seconds before that build listed it, so a file written just before a build is read again by the next one and its text compared. Until 2026-12-12 the stamp alone said the file was the last build's: the build took its old text and, nothing else changed, sent the last build's output again ("no input changed"), silently (kpp's MCP test on Windows CI, once: an `edit` of a function, a check, and an `edit` of the same length back within one tick)
+// steps: incremental
+//--- step: the first build
+int main()
+{
+  std::println(value());
+  return 0;
+}
+// expect: 11
+//--- file: value.kpp
+i32 value() { return 11; }
+//--- step: an edit of the same size written in the tick of the last write
+int main()
+{
+  std::println(value());
+  return 0;
+}
+// expect: 22
+// stamps: kept
+//--- file: value.kpp
+i32 value() { return 22; }
+//--- step: an edit that changes the size
+int main()
+{
+  std::println(value());
+  return 0;
+}
+// expect: 333
+//--- file: value.kpp
+i32 value() { return 333; }
+//--- step: again an edit of the same size in the tick of the last write
+int main()
+{
+  std::println(value());
+  return 0;
+}
+// expect: 444
+// stamps: kept
+//--- file: value.kpp
+i32 value() { return 444; }

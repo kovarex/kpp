@@ -211,9 +211,11 @@ change the same way.
 
 ### What an edit builds again
 
-Each build reads only the files whose stamp (write time and size) is not the last build's. On Windows the server
-keeps each source directory's listing up to date from its change notifications; elsewhere it lists every root
-each build. Then, by what changed:
+Each build reads only the files whose stamp (write time and size) is not the last build's. A write time is a tick
+of the file system's clock, so a file written again in the tick of its last write keeps its stamp when its size
+stays: a file written less than 3 seconds before a build listed it is read again by the next build, and its text
+compared. On Windows the server keeps each source directory's listing up to date from its change notifications;
+elsewhere it lists every root each build. Then, by what changed:
 
 - **Nothing:** a request whose inputs are all the last build's (every file's text, the environment, the C
   headers the import read, the outputs as the build left them) is answered with that build's output.

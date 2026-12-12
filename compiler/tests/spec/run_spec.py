@@ -87,10 +87,13 @@ header above the first step applies to all (`kpp:`, `pending:`). Windows
 only (the server is). A step's `//--- file: NAME` lines start further files of its program, written into
 a directory beside it (given as a source); each step has all of them, and its expectations come before
 its first file, written into the program's file as empty lines (a step that edits only another file
-leaves that one unchanged). `// steps: incremental` in the header: every step after the first must be
-built from the program the server kept, front end and codegen alike; a line of the server's log saying
-otherwise ("not incremental: ...", "codegen in full: ...", "rebuildLLVM declined ...") fails the step,
-however right its program (a silent build from scratch is right and slow).
+leaves that one unchanged). `// stamps: kept` in a step: each of those files it writes takes back the
+write time it had (the step before wrote it, and the step keeps its size), so its stamp is the one the
+last build listed, as a write in the same tick of the file system's clock as the last one leaves it.
+`// steps: incremental` in the header: every step after the first must be built from the program the
+server kept, front end and codegen alike; a line of the server's log saying otherwise ("not
+incremental: ...", "codegen in full: ...", "rebuildLLVM declined ...") fails the step, however right its
+program (a silent build from scratch is right and slow).
 
 --out DIR and --snippets DIR replace build\\spec and compiler\\tests\\spec (tests\\specfiles.ps1 runs the
 runner itself on a snippet that passes and one that fails).
@@ -684,6 +687,7 @@ def run_steps(path, info, work, options, result):
     # alike: a server's log line saying otherwise ("not incremental: ...", "codegen in full: ...", "rebuildLLVM declined ...")
     # fails the step, whatever the program printed (a silent fallback to a build from scratch is right and slow).
     incremental = info.get("steps", "").split()[:1] == ["incremental"]
+    last_written = set() # (the `//--- file:` files the step before wrote)
     try:
         for i in range(1, len(parts), 2):
             title, body = parts[i].strip(), parts[i + 1]
@@ -693,8 +697,14 @@ def run_steps(path, info, work, options, result):
             expect = re.findall(r"^//\s*expect:[ \t]?(.*)$", body, flags=re.M)
             errors = [e.strip() for e in re.findall(r"^//\s*error:(.*)$", body, flags=re.M)]
             logged = [e.strip() for e in re.findall(r"^//\s*log:(.*)$", body, flags=re.M)]
+            # `// stamps: kept`: the step's files keep the stamps the last build listed (below)
+            stamps_kept = re.search(r"^//\s*stamps:\s*kept\s*$", body, flags=re.M) is not None
+            if stamps_kept and not has_files:
+                result["status"] = "FAIL"; result["note"] = f"{step}: `// stamps: kept` is for a step's `//--- file:` files"; return result
             if has_files:
-                # (its expectations written as empty lines: a step that edits only a file leaves this one as it was)
+                # (its expectations written as empty lines: a step that edits only a file leaves this one as it was; the
+                # `// stamps: kept` line no part of it, so that the file is as the step before wrote it)
+                body = re.sub(r"^//\s*stamps:.*\n?", "", body, flags=re.M)
                 body = re.sub(r"^//\s*(expect|error|log):.*$", "", body, flags=re.M)
             with open(source, "w", encoding="utf-8", newline="\n") as f:
                 f.write(body.lstrip("\n"))
@@ -705,12 +715,25 @@ def run_steps(path, info, work, options, result):
                 for name in os.listdir(companions):
                     if name not in files:
                         os.remove(os.path.join(companions, name))
+                written = set()
                 for name, content in files.items():
                     target = os.path.join(companions, name)
                     content = content.lstrip("\n")
                     if not os.path.exists(target) or open(target, encoding="utf-8", newline="").read() != content:
+                        # `// stamps: kept`: the file takes back the write time it had (its size the same), so its stamp is
+                        # the one the last build listed, as a write in the tick of the file system's clock that the step
+                        # before wrote it in leaves it (the step before wrote it just before that build listed it)
+                        before = os.stat(target) if stamps_kept and os.path.exists(target) else None
+                        if stamps_kept and (before is None or name not in last_written or len(content.encode("utf-8")) != before.st_size):
+                            result["status"] = "FAIL"
+                            result["note"] = f"{step}: `// stamps: kept` edits {name}, which the step before did not write, or changes its size"
+                            return result
                         with open(target, "w", encoding="utf-8", newline="\n") as f:
                             f.write(content)
+                        if before:
+                            os.utime(target, ns=(before.st_atime_ns, before.st_mtime_ns))
+                        written.add(name)
+                last_written = written
             started = time.time()
             try:
                 c = subprocess.run([KPP, "--server", "--verify-incremental", *arguments], env=build_env(info), capture_output=True, text=True, encoding="utf-8",
