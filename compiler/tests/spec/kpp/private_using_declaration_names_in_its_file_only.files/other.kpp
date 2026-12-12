@@ -1,0 +1,17 @@
+// The program's names beside private_using_declaration_names_in_its_file_only.kpp's private using-declarations.
+namespace Tracks
+{
+  struct Marker
+  {
+    i32 frame = 2;
+  };
+}
+
+using Tracks::Marker;
+
+i32 limit = 9;
+
+i32 clamp(i32 x, i32 high) { return x < high ? x : high; }
+i32 otherMarker() { return Marker().frame; }
+i32 otherLimit() { return limit; }
+i32 otherClamp() { return clamp(20, 15); }

@@ -2008,8 +2008,10 @@ libraries reuse such names across files freely, so the converter maps them to `p
 by one, again at every upstream update.
 
 - `private` goes before the whole declaration (`private template<typename T> struct Box {...};`) and applies to every
-  name it declares: a function, a variable or constant, a class, an enum, an alias, a template. A member defined out
-  of line (`i32 Packer::add(i32)`) is its class's. Attributes may stand before it as well as after it, as C++ writes
+  name it declares: a function, a variable or constant, a class, an enum, an alias, a template. A private
+  using-declaration (`private using Tracking::Marker;`) declares its name in its file as what it names; the functions
+  it names are the file's candidates beside the global functions of their name, as its private functions are. A
+  member defined out of line (`i32 Packer::add(i32)`) is its class's. Attributes may stand before it as well as after it, as C++ writes
   them before `static` (`[[noreturn]] private void fail(i32 code)`), and are the declaration's either way. So may
   they before `extern "C"` and the one declaration it gives C's linkage, which C++ refuses: they are that
   declaration's. Before `extern "C" { ... }` they are an error, no declaration's.
