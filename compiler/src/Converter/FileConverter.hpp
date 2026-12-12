@@ -585,11 +585,11 @@
       return it != scopeNames->end() && it->second.count(name);
     }
     // The namespace (its ScopeNames key) through whose using-directive an unqualified `name`
-    // written at offset finds a declaration, and the directive, or none.
-    const DirectiveRange* directiveFinding(const std::string& name, uint32_t offset, bool beforeColons = false) const
+    // written at offset finds a declaration, and the directive, or none (unit: namespaceFinds').
+    const DirectiveRange* directiveFinding(const std::string& name, uint32_t offset, bool beforeColons = false, bool unit = false) const
     {
       for (const DirectiveRange& r : directiveRanges)
-        if (r.begin <= offset && offset < r.end && namespaceFinds(r.key, name, beforeColons))
+        if (r.begin <= offset && offset < r.end && namespaceFinds(r.key, name, beforeColons, unit))
           return &r;
       return nullptr;
     }
@@ -599,8 +599,10 @@
     // UE::Math;`). Written qualified by the first namespace, `UE::Geometry::TVector`, it is found as C++ finds it
     // ([namespace.qual] 2). A name before `::` (beforeColons) is a namespace's or a type's only ([basic.lookup.qual] 1:
     // Unreal's `LowLevelTasks::FScheduler::Get()` after `using namespace LowLevelTasks;` is the namespace's, not its
-    // log category LowLevelTasks::LowLevelTasks).
-    bool namespaceFinds(const std::string& key, const std::string& name, bool beforeColons = false) const
+    // log category LowLevelTasks::LowLevelTasks). With unit, what C++ finds: a declaration this file's translation unit
+    // does not see is none (unitDeclares); written qualified, the name would be another file's, which kpp sees, where C++
+    // found a global one.
+    bool namespaceFinds(const std::string& key, const std::string& name, bool beforeColons = false, bool unit = false) const
     {
       std::vector<std::string> pending{key};
       std::set<std::string> seen{key};
@@ -610,7 +612,8 @@
         pending.pop_back();
         if (auto it = scopeNames->find(scope); it != scopeNames->end() && it->second.count(name) &&
                                                (!beforeColons || scopeNames->count(scope + name + "::") ||
-                                                (programNames && programNames->typeNames.count(name))))
+                                                (programNames && programNames->typeNames.count(name))) &&
+                                               (!unit || unitDeclares(scope, name)))
           return true;
         if (namespaceDirectives)
           if (auto nominated = namespaceDirectives->find(scope); nominated != namespaceDirectives->end())
@@ -651,13 +654,18 @@
     // global one: a local or parameter of the function around it declared before, or a member of
     // a namespace or class around it (an out-of-line member's class, `void
     // DeferredTestReporter::f()` with that class UnitTest's through a directive, among them). With
-    // `at`, the level a directive's names are found at, before a global one there: a namespace
-    // around that level is no closer (metadata's float3 in blender::gpu::shader, not blender's), and
-    // that level's own name only where this file's translation unit declares it, as C++ finds the
-    // directive's beside it (ambiguous where one translation unit has both): animrig's
-    // evaluation_internal.hh declares a `blender::Layer` that the grease pencil UI's files never
-    // include, whose `using namespace blender::bke::greasepencil;` finds bke's Layer.
-    bool declaredCloser(const std::string& name, uint32_t offset, const std::string& at = std::string()) const
+    // unit, as C++ finds it, before the name it would write qualified: a namespace's declaration only
+    // where this file's translation unit declares it (unitDeclares), as kpp sees every file's and C++
+    // its translation unit's. Blender's path_templates.cc declares a Token in an unnamed namespace of
+    // namespace blender, and gpu_shader_preprocessor.cc, which never includes it, finds lexit's Token
+    // through `using namespace lexit;` in blender::gpu; animrig's evaluation_internal.hh declares a
+    // `blender::Layer` that the grease pencil UI's files never include, whose `using namespace
+    // blender::bke::greasepencil;` finds bke's Layer (where one translation unit has both, C++ finds
+    // the directive's beside it as ambiguous). Without unit, as kpp finds it, before a name it would
+    // write `::`: every file's. With `at`, the level a directive's names are found at, before a global
+    // one there: a namespace around that level is no closer (metadata's float3 in blender::gpu::shader,
+    // not blender's).
+    bool declaredCloser(const std::string& name, uint32_t offset, const std::string& at = std::string(), bool unit = false) const
     {
       for (const auto* locals : {&localNames, &localTypeNames})
         if (auto l = locals->find(name); l != locals->end())
@@ -670,7 +678,7 @@
         if (r.begin <= offset && offset < r.end && r.key.compare(0, at.size(), at) == 0)
         {
           auto it = scopeNames->find(r.key);
-          if (it != scopeNames->end() && it->second.count(name) && (at.empty() || r.key != at || unitDeclares(at, name)))
+          if (it != scopeNames->end() && it->second.count(name) && (!unit || unitDeclares(r.key, name)))
             return true;
           // (Not the class's own name, which its qualified declarator name is written with: the
           // class it names is the directive's namespace's either way. A longer name is not it:
@@ -702,10 +710,10 @@
     // global (library) one: a namespace's or class's member, a member of a namespace a
     // using-directive names (as ambiguous: the library's needs `::` as well), or a local or
     // parameter of the function around it declared before (`Layer::const_iterator next = std::next(current);`, whose
-    // initializer sees the variable being declared).
-    bool shadowedAt(const std::string& name, uint32_t offset) const
+    // initializer sees the variable being declared). unit: declaredCloser's.
+    bool shadowedAt(const std::string& name, uint32_t offset, bool unit = false) const
     {
-      return declaredCloser(name, offset) || (scopeNames && directiveFinding(name, offset));
+      return declaredCloser(name, offset, std::string(), unit) || (scopeNames && directiveFinding(name, offset, false, unit));
     }
     // Whether the program declares `name` as a namespace or a type in the scope of the ScopeNames key, as a name before
     // `::` finds ([basic.lookup.qual] 1); true where that is not known.
@@ -2876,7 +2884,9 @@
     const std::set<std::string>* namespaceFunctions = nullptr;
     // Whether a bare call of name at offset finds a function the program declares in a namespace around it, as C++'s
     // unqualified lookup would: one of the namespaces (or classes) the enclosing function's qualified name passes, the
-    // global namespace last; outside a function, the global one alone.
+    // global namespace last; outside a function, the global one alone. A namespace's function counts only where this
+    // file's translation unit declares it (unitDeclares): another file's `lib::gpu::abs` is none that `abs(-3)` in
+    // lib::gpu calls in C++, where kpp, which sees it, would call it bare.
     bool programFunctionFoundAt(const std::string& name, uint32_t offset) const
     {
       if (!namespaceFunctions || namespaceFunctions->empty())
@@ -2886,7 +2896,7 @@
         scope = *function;
       for (size_t end = scope.rfind("::"); end != std::string::npos; end = end ? scope.rfind("::", end - 1) : std::string::npos)
       {
-        if (namespaceFunctions->count(scope.substr(0, end + 2) + name))
+        if (namespaceFunctions->count(scope.substr(0, end + 2) + name) && unitDeclares(scope.substr(0, end + 2), name))
           return true;
         if (end == 0)
           break;
