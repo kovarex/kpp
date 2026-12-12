@@ -1,0 +1,89 @@
+// spec: a compile server's build of an instance whose template argument is a function (`pair<&Obj::a, &Obj::b>`, `applied<&twice>`) calls the function as it is after an edit of its signature, as a build from scratch does: the instance is named by its argument's spelling, which the edited function keeps, so the server generates the program in full (said so in its log); until 2026-12-12 the instance kept calling the function as it had been: b's result made an i64 was read as the i32 it had been (`705032706` printed for `5000000002`), and b's parameter made an i64 left a call of `Obj::b(int32)`, which no module defined (clang rejected the module)
+// found by an edit fuzzer: spec snippets edited step by step through one compile server, each build checked by --verify-incremental (templates/member_function_pointer_auto_template_arguments_compared, `i32 b(i32 x)` edited to `i32 b(i64 x)`)
+//--- step: the program
+class Obj
+{
+public:
+  virtual ~Obj() {}
+  i32 a(i32 x) { return x; }
+  i32 b(i32 x) { return x + 1; }
+};
+i32 twice(i32 x) { return 2 * x; }
+template<auto first, auto second> i64 pair()
+{
+  Obj o;
+  return i64((o.*first)(1)) + i64((o.*second)(1));
+}
+template<auto f> i64 applied() { return i64(f(3)); }
+int main()
+{
+  std::println(pair<&Obj::a, &Obj::b>(), " ", applied<&twice>());
+  return 0;
+}
+// expect: 3 6
+//--- step: the results made i64
+class Obj
+{
+public:
+  virtual ~Obj() {}
+  i32 a(i32 x) { return x; }
+  i64 b(i32 x) { return i64(x) + 5000000000; }
+};
+i64 twice(i32 x) { return i64(x) * 2000000000; }
+template<auto first, auto second> i64 pair()
+{
+  Obj o;
+  return i64((o.*first)(1)) + i64((o.*second)(1));
+}
+template<auto f> i64 applied() { return i64(f(3)); }
+int main()
+{
+  std::println(pair<&Obj::a, &Obj::b>(), " ", applied<&twice>());
+  return 0;
+}
+// expect: 5000000002 6000000000
+// log: is a template argument's value that an instance's code names
+//--- step: b's parameter made i64
+class Obj
+{
+public:
+  virtual ~Obj() {}
+  i32 a(i32 x) { return x; }
+  i64 b(i64 x) { return x + 5000000000; }
+};
+i64 twice(i32 x) { return i64(x) * 2000000000; }
+template<auto first, auto second> i64 pair()
+{
+  Obj o;
+  return i64((o.*first)(1)) + i64((o.*second)(1));
+}
+template<auto f> i64 applied() { return i64(f(3)); }
+int main()
+{
+  std::println(pair<&Obj::a, &Obj::b>(), " ", applied<&twice>());
+  return 0;
+}
+// expect: 5000000002 6000000000
+// log: is a template argument's value that an instance's code names
+//--- step: the program again
+class Obj
+{
+public:
+  virtual ~Obj() {}
+  i32 a(i32 x) { return x; }
+  i32 b(i32 x) { return x + 1; }
+};
+i32 twice(i32 x) { return 2 * x; }
+template<auto first, auto second> i64 pair()
+{
+  Obj o;
+  return i64((o.*first)(1)) + i64((o.*second)(1));
+}
+template<auto f> i64 applied() { return i64(f(3)); }
+int main()
+{
+  std::println(pair<&Obj::a, &Obj::b>(), " ", applied<&twice>());
+  return 0;
+}
+// expect: 3 6
+// log: is a template argument's value that an instance's code names

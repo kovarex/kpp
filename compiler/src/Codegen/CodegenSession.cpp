@@ -2710,6 +2710,16 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // A registration the parser wrote (ATTR_Startup: a test's, added, removed or renamed) changes module 0's list of the
   // startup functions (ctorsText): an added one's emission puts it in, a removed one goes here.
   bool startupsChanged = false;
+  // A function taken out that an instance's code names through a template argument's value (Shared::functionArguments): the
+  // instance asked for with the function added again has the same name, and the one kept (or emitted again from its record)
+  // names the old function, with its old signature. Until 2026-12-12 a member function given as `&Obj::b` whose result became
+  // an i64 was called as the i32 it had been (the program printed 705032706 for 5000000002).
+  for (FunctionDecl* f : removed)
+    if (sh.functionArguments.count(f))
+    {
+      out.declined = "the function " + e.global.qualifiedName(f) + ", taken out, is a template argument's value that an instance's code names";
+      return out;
+    }
   for (FunctionDecl* f : removed)
     if (e.isProgramFunction(f))
     {

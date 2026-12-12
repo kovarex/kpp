@@ -685,6 +685,11 @@ namespace codegen
     // --debug-info: the program's main and wmain (their IR names), each with its DIFile and line, where
     // the entry that calls it is in the debug information (Emitter::emitEntry).
     NameKeyMap<std::pair<std::string, size_t>> entryDebug;
+    // The functions an instance's code names through a template argument's value (`template<auto m>` given `&Obj::b`, a
+    // function pointer's or a member function pointer's parameter read in its body: Emitter::rvalueOf), under the shared lock.
+    // An instance is named by its arguments' spelling (`pair<&Obj::a, &Obj::b>`), which the function taken out and added again
+    // keeps, its signature edited: a rebuild that takes one out generates the program in full (rebuildModules).
+    std::unordered_set<const Decl*> functionArguments;
     // --debug-info: the generated destructors (`@kpp.dtor.X`) the debug information names, each with its class, whose
     // line its text holds: a compile server gives one its class's new line (Emitter::generatedDestructorDebug).
     NameKeyMap<const Ty*> describedDestructors;

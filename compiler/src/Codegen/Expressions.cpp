@@ -526,6 +526,10 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
                 types.unqualified(types.stripRef(bound->inner))->kind == TyKind::MemberPointer)
             {
               // `template<int (A::*M)()>` given &A::f: what `&A::f` is here, a thunk for a virtual one.
+              {
+                auto lock = sharedLock();
+                sh.functionArguments.insert(bound->decl);
+              }
               NameExpr name{};
               name.kind = NodeKind::NameExpr;
               name.token = e->token;
@@ -542,6 +546,10 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
             {
               auto* f = static_cast<FunctionDecl*>(bound->decl);
               refuseCAddress(f, e);
+              {
+                auto lock = sharedLock();
+                sh.functionArguments.insert(f);
+              }
               // A static member function of a class template: the instance's the argument holds (TypeTable::functionValue),
               // the class that declares it.
               TemplateArgs fargs;
