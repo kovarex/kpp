@@ -315,6 +315,12 @@
         {
           auto* n = static_cast<NamespaceDecl*>(d);
           std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
+          // (An unnamed namespace inside a named one is that one's scope, as ScopeNames has it: collectScopeNames.)
+          if (name.empty() && !prefix.empty())
+          {
+            collectScopeRanges(n->decls, prefix);
+            continue;
+          }
           // (`namespace blender::compositor {` is blender's block too, whose names its code sees: the outer ones first,
           // with the same bounds. Until 2026-12-12 only the innermost: COM_result.hh's variant alternative `Object *`
           // of blender::Object was written `::Object *`, and a name of blender that a removed using-directive's

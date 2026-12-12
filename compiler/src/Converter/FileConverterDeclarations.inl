@@ -1951,7 +1951,7 @@
               if (auto it = scopeNames->find(r.key); it != scopeNames->end() && it->second.count(id))
                 scope = r.key;
         if (collides || !scope.empty())
-          out += "::" + scope;
+          out += scope == "::" ? scope : "::" + scope; // ("::", an unnamed namespace's at the top: the global one's)
         out += id;
         i = e;
       }
