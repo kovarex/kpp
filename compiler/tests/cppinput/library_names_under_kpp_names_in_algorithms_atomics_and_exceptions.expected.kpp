@@ -1,0 +1,26 @@
+// The library's std::AtomicRef, std::setUnion, std::setSymmetricDifference, std::findFirstOf, std::partialSort,
+// std::partialSortCopy, std::gcd and std::currentException are written under kpp's names (std::AtomicRef,
+// std::setUnion, ...). They lost their `std::`, a name kpp does not declare (Blender's clog.cc and Cycles' node.h
+// `std::AtomicRef<int>(ref_count).fetch_add(1)`, GHOST's `std::findFirstOf`, oneTBB's `std::currentException()`:
+// about 50 errors of kpp's check of Blender's conversion).
+
+i32 main()
+{
+  i32 counter = 1;
+  std::AtomicRef<i32>(counter).fetch_add(2);
+  const std::Vector<i32> a{1, 2, 3, 5};
+  const std::Vector<i32> b{2, 3, 4};
+  std::Vector<i32> either;
+  std::Vector<i32> one;
+  std::setUnion(a.begin(), a.end(), b.begin(), b.end(), std::backInserter(either));
+  std::setSymmetricDifference(a.begin(), a.end(), b.begin(), b.end(), std::backInserter(one));
+  const auto first = std::findFirstOf(a.begin(), a.end(), b.begin(), b.end());
+  std::Vector<i32> order{5, 1, 4, 2, 3};
+  std::partialSort(order.begin(), order.begin() + 2, order.end());
+  std::Vector<i32> smallest(2);
+  std::partialSortCopy(a.begin(), a.end(), smallest.begin(), smallest.end());
+  const std::ExceptionPtr none = std::currentException();
+  const bool sets = either.size() == 5 && one.size() == 3 && *first == 2;
+  const bool sorted = order[0] == 1 && order[1] == 2 && smallest[1] == 2;
+  return counter == 3 && sets && sorted && std::gcd(12, 18) == 6 && none == nullptr ? 0 : 1;
+}
