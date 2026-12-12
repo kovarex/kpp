@@ -785,6 +785,39 @@ void InstanceCopier::fix(Decl*& d) const
       d = it->second;
 }
 
+// A closure a copy keeps (keepClosures) is the copied nodes' own, and fixReferences makes the copy's function (or class) its
+// parent, the declaration it is written in, which code generation reads as the function whose nodes it types again for the
+// lambda (a `for constexpr`, a pack expansion in its body) and the function that writes its call operator. A copy made of
+// those nodes before this one did the same, so the parent is that copy's declaration, which fix does not know: the parent
+// is the original of it, the declaration copied now at its place (its kind and token), and fix makes it this copy's. Until
+// 2026-12-12 it stayed the copy before: a function emitted again with the body it had (by a compile server's next build, for
+// its moved lines or a callee inlined in it that changed) typed the earlier copy's nodes for each alternative of a `u[]` in a
+// lambda (an initializer's, a condition's), and the lambda's code took one alternative's types for every case, silently:
+// `int id = i[].id;` of an i holding its second alternative asserted that it held the first (seed 23 of the edit fuzzer).
+void InstanceCopier::rehomeKeptClosure(Decl* closure)
+{
+  Decl* p = closure->parent;
+  if (!p || decls.count(p) || (p->kind != NodeKind::FunctionDecl && p->kind != NodeKind::ClassDecl))
+    return;
+  auto key = [](const Decl* d) { return (uint64_t(d->kind) << 32) | d->token; };
+  if (!copiedAtMade)
+  {
+    copiedAtMade = true;
+    for (const auto& copied : decls)
+    {
+      Decl* original = copied.first;
+      if (original->kind != NodeKind::FunctionDecl && original->kind != NodeKind::ClassDecl)
+        continue;
+      auto [it, added] = copiedAt.emplace(key(original), original);
+      if (!added && it->second != original)
+        it->second = nullptr; // (two at one place: neither is told)
+    }
+  }
+  auto it = copiedAt.find(key(p));
+  if (it != copiedAt.end() && it->second && it->second->file == p->file)
+    closure->parent = it->second;
+}
+
 LambdaExpr* InstanceCopier::lambdaInstance(const LambdaExpr* l)
 {
   for (const LambdaCapture& cap : l->captures)
@@ -1037,6 +1070,8 @@ void InstanceCopier::fixReferences(Node* root)
           push(cap.decl);
         }
         push(l->body);
+        if (keepClosures && l->closure)
+          rehomeKeptClosure(l->closure);
         push(l->closure);
         if (l->ownFunction)
           fix(l->ownFunction->parent); // (its parameters and body are the lambda's, pushed above)

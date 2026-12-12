@@ -75,6 +75,7 @@ private:
   Span<Decl*> declList(Span<Decl*> s);
   void fix(Decl*& d) const;
   void fixReferences(Node* n);
+  void rehomeKeptClosure(Decl* closure);
 public:
   // The copy's lambdas keep the closures (and generic lambdas their template parameters) of the
   // nodes copied: a private copy of an instantiation made for re-typing it in place, or the copy
@@ -104,6 +105,10 @@ private:
   int elementBodyDepth = 0; // copying a `for constexpr` body
   Arena& arena;
   std::unordered_map<Decl*, Decl*> decls; // declaration inside the copied part -> its copy
+  // The functions and classes copied, by their kind and token, for rehomeKeptClosure (made when it is first needed; null
+  // where two share a key).
+  std::unordered_map<uint64_t, Decl*> copiedAt;
+  bool copiedAtMade = false;
   std::unordered_map<const ParenExpr*, ParenExpr*> holders; // ParenExpr::holds -> its copy, for the copied HeldExprs
   const Decl* root = nullptr;             // the function being copied
   size_t nodes = 0;

@@ -1,0 +1,129 @@
+// spec: a compile server's build that emits a function again with the body it had (its lines moved, a callee inlined in it
+// edited) types each `u[]` in its lambdas (a variable's initializer, an if's condition, a statement in a lambda's body:
+// design.md 8.5) for each alternative, as a build from scratch does: the function's private copy, which code generation types
+// again per alternative, is made anew, and the lambdas' closures it keeps name it as the function they are written in; until
+// 2026-12-12 they named the copy of the build before, which was typed instead, and the lambdas took one alternative's types
+// for every case: wrong code with no error, `int id = i[].id;` of an i holding an ItemID stopping the program ("the typed union
+// holds another alternative") where a build from scratch's runs
+// found by an edit fuzzer: spec snippets edited step by step through one compile server, each build checked by
+// --verify-incremental (language/typed_union_every_alternative: a comment line added above main)
+// steps: incremental
+//--- step: the program
+struct EntityID
+{
+  int id = 1;
+  void bump() { this.id += 10; }
+  bool valid() const { return this.id > 0; }
+};
+
+struct ItemID
+{
+  i16 id = 2;
+  void bump() { this.id += 100; }
+  bool valid() const { return this.id > 1; }
+};
+
+union enum class UpgradeID : u8
+{
+  { {Entity, EntityID}, {Item, ItemID} }
+};
+
+int bonus() { return 1; }
+
+int main()
+{
+  UpgradeID e = EntityID();
+  UpgradeID i = ItemID();
+  e[].id += bonus();
+  int id = i[].id;
+  if (i[].valid())
+    std::println("valid");
+  auto bump = [](UpgradeID& u) { u[].bump(); };
+  bump(e);
+  bump(i);
+  int now = i[].id;
+  std::println(id, " ", now, " ", e[].id);
+  return 0;
+}
+// expect: valid
+// expect: 2 102 12
+//--- step: a line added above main
+struct EntityID
+{
+  int id = 1;
+  void bump() { this.id += 10; }
+  bool valid() const { return this.id > 0; }
+};
+
+struct ItemID
+{
+  i16 id = 2;
+  void bump() { this.id += 100; }
+  bool valid() const { return this.id > 1; }
+};
+
+union enum class UpgradeID : u8
+{
+  { {Entity, EntityID}, {Item, ItemID} }
+};
+
+int bonus() { return 1; }
+
+// a line above main: its lines moved
+int main()
+{
+  UpgradeID e = EntityID();
+  UpgradeID i = ItemID();
+  e[].id += bonus();
+  int id = i[].id;
+  if (i[].valid())
+    std::println("valid");
+  auto bump = [](UpgradeID& u) { u[].bump(); };
+  bump(e);
+  bump(i);
+  int now = i[].id;
+  std::println(id, " ", now, " ", e[].id);
+  return 0;
+}
+// expect: valid
+// expect: 2 102 12
+//--- step: bonus, which main inlines, returns 5
+struct EntityID
+{
+  int id = 1;
+  void bump() { this.id += 10; }
+  bool valid() const { return this.id > 0; }
+};
+
+struct ItemID
+{
+  i16 id = 2;
+  void bump() { this.id += 100; }
+  bool valid() const { return this.id > 1; }
+};
+
+union enum class UpgradeID : u8
+{
+  { {Entity, EntityID}, {Item, ItemID} }
+};
+
+int bonus() { return 5; }
+
+// a line above main: its lines moved
+int main()
+{
+  UpgradeID e = EntityID();
+  UpgradeID i = ItemID();
+  e[].id += bonus();
+  int id = i[].id;
+  if (i[].valid())
+    std::println("valid");
+  auto bump = [](UpgradeID& u) { u[].bump(); };
+  bump(e);
+  bump(i);
+  int now = i[].id;
+  std::println(id, " ", now, " ", e[].id);
+  return 0;
+}
+// expect: valid
+// expect: 2 102 16
