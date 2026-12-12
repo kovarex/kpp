@@ -689,6 +689,16 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
           if (auto c = evalConst(e))
             return {t->kind == TyKind::Bool ? (*c ? "true" : "false") : std::to_string(*c), types.unqualified(t)};
       }
+      // A parameter of a call inlined here, taken by value: the value the call passed (inlineCall), of the type the
+      // load would have.
+      if (d)
+        if (auto local = locals.find(d); local != locals.end() && !local->second.inlineValue.empty() && !local->second.isRef)
+        {
+          const Ty* t = e->ty && e->ty->isKnown() ? e->ty : local->second.ty;
+          const Ty* read = types.unqualified(types.stripRef(t));
+          if (llType(read, e) == local->second.inlineType)
+            return {local->second.inlineValue, read};
+        }
       std::string addr = lvalue(e);
       const Ty* type = e->ty;
       if ((!type || !type->isKnown()) && d)

@@ -3121,6 +3121,8 @@ auto codegen::Emitter::addressOfDecl(Decl* d, Node* e) -> std::string
   auto it = locals.find(d);
   if (it != locals.end())
   {
+    if (!it->second.inlineValue.empty())
+      return inlineParameterAddress(it->second);
     if (it->second.isRef)
     {
       std::string r = newTemp();

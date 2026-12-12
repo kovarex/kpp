@@ -964,6 +964,8 @@ auto codegen::Emitter::thisPointer(Node* at) -> std::string
   auto it = locals.find(nullptr);
   if (it == locals.end())
     unsupported(at, "a member used outside a method");
+  if (!it->second.inlineValue.empty())
+    return it->second.inlineValue; // (a call inlined here: the object it was called on, inlineCall)
   if (Local& self = it->second; !self.pendingThis.empty())
   {
     // A default member initializer's object (withMemberInitializer): its slot is made here, where the
@@ -984,6 +986,15 @@ auto codegen::Emitter::thisPointer(Node* at) -> std::string
   std::string r = newTemp();
   fn += "  " + r + " = load ptr, ptr " + it->second.addr + "\n";
   return r;
+}
+
+auto codegen::Emitter::inlineParameterAddress(const Local& local) -> std::string
+{
+  if (local.isRef)
+    return local.inlineValue;
+  std::string slot = inlineSlot(local.inlineKey, local.inlineType);
+  fn += "  store " + local.inlineType + " " + local.inlineValue + ", ptr " + slot + "\n";
+  return slot;
 }
 
 auto codegen::Emitter::operatorName(P op) -> std::string
@@ -1107,6 +1118,8 @@ auto codegen::Emitter::lvalue(Expr* e) -> std::string
       auto it = locals.find(d);
       if (it != locals.end())
       {
+        if (!it->second.inlineValue.empty())
+          return inlineParameterAddress(it->second);
         if (it->second.isRef)
         {
           std::string r = newTemp();

@@ -266,4 +266,7 @@
     bool isThreadLocalVariable(VariableDecl* v);
     // A local's address: a thread_local static local's in the current thread (threadLocalAddress).
     std::string localAddress(const Local& local) { return local.threadLocal ? threadLocalAddress(local.addr) : local.addr; }
+    // The address of a parameter of a call inlined here (Local::inlineValue): a reference's is its value; one taken by
+    // value has its slot (inlineSlot), filled with the value here, at each such use.
+    std::string inlineParameterAddress(const Local& local);
 

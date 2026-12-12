@@ -67,6 +67,11 @@
       // constructor inlined into its caller, 0 in a function's own code).
       std::string pendingThis;
       size_t pendingInlining = 0;
+      // A parameter, or `this`, of a call inlined here (inlineCall): the value its argument passed, the address for
+      // `this` and a reference, read as it is, with no slot (addr stays empty). Where the parameter's own address is
+      // asked for (a reference to a parameter taken by value returned), inlineParameterAddress fills the slot
+      // inlineSlot(inlineKey, inlineType) with it then: the parameter is only read (trivialExpression).
+      std::string inlineValue, inlineKey, inlineType;
     };
     // An argument of the call a check tests (design.md 8.7): its address, or a scalar's value and
     // LLVM type. No type: it has no value to show.

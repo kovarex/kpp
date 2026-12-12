@@ -150,13 +150,14 @@
 
     // Runs emit as the body of a call of def, the typed definition of a trivial callee whose
     // signature is s: the arguments as the call passes them, in order, bound to the definition's
-    // parameters as its own prologue binds them (in inlineSlots), `this` likewise, and emit run
-    // under the callee's arguments, class and file (an error in it is the callee's line). The
-    // bindings and the state are restored however emit ends. written: the definition the body is
-    // written in (an instance's template's), which the function being emitted depends on from here.
+    // parameters by their values (Local::inlineValue, no slot: a parameter is only read), `this`
+    // likewise, and emit run under the callee's arguments, class and file (an error in it is the
+    // callee's line). The bindings and the state are restored however emit ends. written: the
+    // definition the body is written in (an instance's template's), which the function being
+    // emitted depends on from here. bound, if given, gets the values bound.
     template<typename F>
     void inlineCall(FunctionDecl* def, const FunctionDecl* written, const TemplateArgs& args, const Ty* classTy, const Signature& s,
-                    const std::string& thisArg, Span<Expr*> callArgs, Node* at, F&& emit)
+                    const std::string& thisArg, Span<Expr*> callArgs, Node* at, F&& emit, std::vector<std::string>* bound = nullptr)
     {
       // A callee whose result is returned in memory is never inlined (inlinedBody and
       // trivialDefinition refuse one before here): its named return variable (design.md 23) is
@@ -201,20 +202,34 @@
         restore.saved.push_back({d, it == locals.end() ? std::nullopt : std::optional<Local>(it->second)});
         locals[d] = local;
       };
+      // Each bound to its value: a read takes it as it is, where a slot would take a store, and a load at each read. A
+      // volatile parameter keeps its slot, whose every read is a load.
       size_t depth = inlining.size();
-      if (s.hasThis)
+      auto byValue = [&](const std::string& value, const std::string& key, const std::string& type, const Ty* pt, bool isRef)
       {
-        std::string slot = inlineSlot(std::to_string(depth) + ".this", "ptr");
-        fn += "  store ptr " + thisArg + ", ptr " + slot + "\n";
-        bind(nullptr, Local{slot, nullptr, false});
-      }
+        Local local{"", pt, isRef};
+        local.inlineValue = value;
+        local.inlineKey = key;
+        local.inlineType = type;
+        if (bound)
+          bound->push_back(value);
+        return local;
+      };
+      if (s.hasThis)
+        bind(nullptr, byValue(thisArg, std::to_string(depth) + ".this", "ptr", nullptr, false));
       for (size_t i = 0; i < callArgs.size(); ++i)
       {
         const Ty* pt = s.paramTys[first + i];
         bool isRef = pt->isReference();
         std::string type = isRef ? std::string("ptr") : llType(pt, at);
         size_t space = texts[i].find(' ');
-        std::string slot = inlineSlot(std::to_string(depth) + "." + std::to_string(i), type);
+        std::string key = std::to_string(depth) + "." + std::to_string(i);
+        if (isRef || !types.stripRef(pt)->isVolatile)
+        {
+          bind(def->params[i], byValue(texts[i].substr(space + 1), key, type, pt, isRef));
+          continue;
+        }
+        std::string slot = inlineSlot(key, type);
         fn += "  store " + type + " " + texts[i].substr(space + 1) + ", ptr " + slot + "\n";
         bind(def->params[i], Local{slot, pt, isRef});
       }
