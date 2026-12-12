@@ -3836,7 +3836,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         level.push_back(std::move(item));
       holding.erase(it);
     }
-    if (level.empty() && (depth > 0 || (operators.empty() && ownOperators.empty())))
+    // (depth 0 runs for the globals' constructors and the closures' operators alone: until 2026-12-12 constructors with no
+    // function to emit again went unemitted, their globals undefined at the link)
+    if (level.empty() && (depth > 0 || (operators.empty() && ownOperators.empty() && globalsAgain.empty())))
     {
       if (holding.empty())
         break;
@@ -4491,12 +4493,15 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // 2026-11-10 it kept the line of the build before (--verify-incremental: the module's text not a build from
   // scratch's). So does a static member of a class template's instance, its type the instance's (until 2026-12-07
   // it kept its line: a line added above `Table<T>`, kpp/server_lambda_in_a_constant_follows_a_layout_an_inlined_body_
-  // and_a_moved_line with --debug-info).
-  if (sh.fullDebugInfo && sh.homeGlobals && !movedLines.empty())
+  // and_a_moved_line with --debug-info). The files are those of the functions whose lines moved and those whose positions
+  // moved (until 2026-12-12 only the first: a global below a moved line in a file whose functions stayed kept its line).
+  if (sh.fullDebugInfo && sh.homeGlobals && (!movedLines.empty() || !movedPositions.empty()))
   {
     std::unordered_set<const ParsedFile*> movedFiles;
     for (const FunctionDecl* f : movedLines)
       movedFiles.insert(f->file);
+    for (const MovedPositions& m : movedPositions)
+      movedFiles.insert(m.file);
     auto lineAgain = [&](const std::string& name, VariableDecl* def, const Ty* t)
     {
       auto home = sh.homedGlobals.find(name);
