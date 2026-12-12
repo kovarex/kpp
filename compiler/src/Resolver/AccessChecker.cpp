@@ -1307,6 +1307,9 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
     // under the context it is used in, which has the instantiation's arguments.
     if (v->parent && v->parent->kind == NodeKind::FunctionDecl && v->name.parts.size() == 1)
       return constInitialize(constDeducedType(v, convertType(v->type, ctx, depth + 1)), def->init, ctx, depth + 1);
+    // A namespace's or a class's constant: what is computed of it depends on its initializer, as on a body run (a compile
+    // server's edit of the initializer finds who read it).
+    readInitializer(def);
     LocalStack params;
     for (Decl* p : classParams)
       params.push(static_cast<TemplateParamDecl*>(p)->name, p);

@@ -21,6 +21,11 @@
   // asked (its hooks' ran: an incremental build emits that text again after an edit of the body).
   // A cached answer's bodies are replayed through here for each asker it answers.
   void ranBody(const FunctionDecl* def);
+  // The evaluator reads the initializer of a namespace's or a class's constant (def: its definition, constValueOfDecl): what
+  // the current unit computes depends on that initializer now, as on a body it runs (USE_RanBody, keyed by the variable), and so
+  // does the code generator's text (its hooks' read), so that a compile server's edit of the initializer (BodyGraft) finds them.
+  // Replayed as ranBody is.
+  void readInitializer(const VariableDecl* def);
 
   // The evaluator took t's layout (its size, its alignment, a member's offset: constSizeOf, constAlignOf, constFieldOffset):
   // into a cached answer's collection (USE_MeasuredLayout), and replayed through here for each asker it answers, so that the
@@ -38,7 +43,8 @@
   // one had them replayed, and is found by its own record).
   void forgetCachedAnswers(const std::function<bool(const CollectedUse&)>& changed);
 
-  // A cached answer's collected reads replayed (replayCollected), its body runs through ranBody.
+  // A cached answer's collected reads replayed (replayCollected), its body runs through ranBody, its constants' initializers
+  // read through readInitializer.
   void replayUses(const std::vector<CollectedUse>& uses);
 
   ConstArith constArith();

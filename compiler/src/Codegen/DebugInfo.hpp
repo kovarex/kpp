@@ -161,8 +161,8 @@
     // A static constexpr data member's value as its member node's extraData (`, extraData: i8 16`;
     // CodeView's S_CONSTANT Class::NAME, which a watch and a natvis rule read: `flags & FILTER_WHITELIST`),
     // for an integer, character or enumeration whose initializer the evaluator folds without running
-    // a function; empty otherwise.
-    std::string staticConstant(VariableDecl* v, const Ty* t, const TemplateArgs& args);
+    // a function; empty otherwise. The constants whose initializers the value read are added to read.
+    std::string staticConstant(VariableDecl* v, const Ty* t, const TemplateArgs& args, std::vector<const Decl*>& read);
 
     // --debug-info with variables, once the emission is done (prepareModuleTexts; a build of one
     // module before it assembles its text): every class a definition or a type named (each one

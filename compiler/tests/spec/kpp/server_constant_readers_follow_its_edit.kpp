@@ -1,0 +1,269 @@
+// spec: a compile server's edit of a constant's value is an incremental build whose program prints what a build from scratch's prints, whichever way code reads it: through a pointer or a reference to it, as a part of a constant struct or array (one of no bound too), a default argument (of a function, of a constructor), a requires clause choosing between two overloads, a template's instance, a lambda, a variable's or a static local's initial value, a data member's default, a floating constant made of it, a using-declaration of it, a pair, a const global a function computes at startup, a shift's width, a case label, a noexcept specifier, a template argument and a global's constructor (`5 5 6 5 5 5 5 2 10 6 5 5 5 2.5 5 7 10 31 1 false 5 max 5`, then `7 7 8 7 7 7 7 1 14 8 7 7 7 3.5 7 9 14 127 0 true 7 max 7`)
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  Config config;
+  std::println(*POINTER, " ", REFERENCE, " ", CORNER.x + CORNER.y, " ", TABLE[2], " ", LIST[2], " ", withDefault(), " ",
+               Wide().n, " ", pick(3), " ", scaled(2), " ", [] { return limits::MAX + 1; }(), " ", counter, " ", cached(), " ",
+               config.count, " ", RATE, " ", readUsing(), " ", PAIR.first + PAIR.second, " ", RUN, " ", mask(), " ", classify(5),
+               " ", noexcept(maybe()), " ", Fixed<limits::MAX>().get(), " ", LABEL);
+  return 0;
+}
+
+const i32* const POINTER = &limits::MAX;
+constexpr const i32& REFERENCE = limits::MAX;
+
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+const Point CORNER = Point(limits::MAX, 1);
+const i32 TABLE[3] = { 1, 2, limits::MAX };
+constexpr i32 LIST[] = { 1, 2, limits::MAX };
+
+i32 withDefault(i32 n = limits::MAX) { return n; }
+
+struct Wide
+{
+  Wide(i32 n = limits::MAX) : n(n) {}
+
+  i32 n = 0;
+};
+
+template<typename T> requires (limits::MAX > 6) i32 pick(T) { return 1; }
+template<typename T> requires (limits::MAX <= 6) i32 pick(T) { return 2; }
+
+template<typename T> T scaled(T x) { return x * limits::MAX; }
+
+i32 counter = limits::MAX;
+
+i32 cached()
+{
+  static i32 cache = limits::MAX;
+  return cache;
+}
+
+struct Config
+{
+  i32 count = limits::MAX;
+};
+
+constexpr f64 RATE = limits::MAX * 0.5;
+
+using limits::MAX;
+i32 readUsing() { return MAX; }
+
+constexpr std::Pair<i32, i32> PAIR = { limits::MAX, 2 };
+
+i32 twiceAtRun() { return limits::MAX * 2; }
+const i32 RUN = twiceAtRun();
+
+u32 mask() { return (1u << limits::MAX) - 1; }
+
+i32 classify(i32 n)
+{
+  switch (n)
+  {
+    case limits::MAX:
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+void maybe() noexcept(limits::MAX > 6) {}
+
+template<i32 N>
+struct Fixed
+{
+  i32 get() const { return N; }
+};
+
+std::String LABEL = std::toString("max ", limits::MAX);
+// expect: 5 5 6 5 5 5 5 2 10 6 5 5 5 2.5 5 7 10 31 1 false 5 max 5
+//--- file: constants.kpp
+namespace limits
+{
+  constexpr i32 MAX = 5;
+}
+//--- step: the constant edited
+i32 main()
+{
+  Config config;
+  std::println(*POINTER, " ", REFERENCE, " ", CORNER.x + CORNER.y, " ", TABLE[2], " ", LIST[2], " ", withDefault(), " ",
+               Wide().n, " ", pick(3), " ", scaled(2), " ", [] { return limits::MAX + 1; }(), " ", counter, " ", cached(), " ",
+               config.count, " ", RATE, " ", readUsing(), " ", PAIR.first + PAIR.second, " ", RUN, " ", mask(), " ", classify(5),
+               " ", noexcept(maybe()), " ", Fixed<limits::MAX>().get(), " ", LABEL);
+  return 0;
+}
+
+const i32* const POINTER = &limits::MAX;
+constexpr const i32& REFERENCE = limits::MAX;
+
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+const Point CORNER = Point(limits::MAX, 1);
+const i32 TABLE[3] = { 1, 2, limits::MAX };
+constexpr i32 LIST[] = { 1, 2, limits::MAX };
+
+i32 withDefault(i32 n = limits::MAX) { return n; }
+
+struct Wide
+{
+  Wide(i32 n = limits::MAX) : n(n) {}
+
+  i32 n = 0;
+};
+
+template<typename T> requires (limits::MAX > 6) i32 pick(T) { return 1; }
+template<typename T> requires (limits::MAX <= 6) i32 pick(T) { return 2; }
+
+template<typename T> T scaled(T x) { return x * limits::MAX; }
+
+i32 counter = limits::MAX;
+
+i32 cached()
+{
+  static i32 cache = limits::MAX;
+  return cache;
+}
+
+struct Config
+{
+  i32 count = limits::MAX;
+};
+
+constexpr f64 RATE = limits::MAX * 0.5;
+
+using limits::MAX;
+i32 readUsing() { return MAX; }
+
+constexpr std::Pair<i32, i32> PAIR = { limits::MAX, 2 };
+
+i32 twiceAtRun() { return limits::MAX * 2; }
+const i32 RUN = twiceAtRun();
+
+u32 mask() { return (1u << limits::MAX) - 1; }
+
+i32 classify(i32 n)
+{
+  switch (n)
+  {
+    case limits::MAX:
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+void maybe() noexcept(limits::MAX > 6) {}
+
+template<i32 N>
+struct Fixed
+{
+  i32 get() const { return N; }
+};
+
+std::String LABEL = std::toString("max ", limits::MAX);
+// expect: 7 7 8 7 7 7 7 1 14 8 7 7 7 3.5 7 9 14 127 0 true 7 max 7
+//--- file: constants.kpp
+namespace limits
+{
+  constexpr i32 MAX = 7;
+}
+//--- step: back to the first
+i32 main()
+{
+  Config config;
+  std::println(*POINTER, " ", REFERENCE, " ", CORNER.x + CORNER.y, " ", TABLE[2], " ", LIST[2], " ", withDefault(), " ",
+               Wide().n, " ", pick(3), " ", scaled(2), " ", [] { return limits::MAX + 1; }(), " ", counter, " ", cached(), " ",
+               config.count, " ", RATE, " ", readUsing(), " ", PAIR.first + PAIR.second, " ", RUN, " ", mask(), " ", classify(5),
+               " ", noexcept(maybe()), " ", Fixed<limits::MAX>().get(), " ", LABEL);
+  return 0;
+}
+
+const i32* const POINTER = &limits::MAX;
+constexpr const i32& REFERENCE = limits::MAX;
+
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+const Point CORNER = Point(limits::MAX, 1);
+const i32 TABLE[3] = { 1, 2, limits::MAX };
+constexpr i32 LIST[] = { 1, 2, limits::MAX };
+
+i32 withDefault(i32 n = limits::MAX) { return n; }
+
+struct Wide
+{
+  Wide(i32 n = limits::MAX) : n(n) {}
+
+  i32 n = 0;
+};
+
+template<typename T> requires (limits::MAX > 6) i32 pick(T) { return 1; }
+template<typename T> requires (limits::MAX <= 6) i32 pick(T) { return 2; }
+
+template<typename T> T scaled(T x) { return x * limits::MAX; }
+
+i32 counter = limits::MAX;
+
+i32 cached()
+{
+  static i32 cache = limits::MAX;
+  return cache;
+}
+
+struct Config
+{
+  i32 count = limits::MAX;
+};
+
+constexpr f64 RATE = limits::MAX * 0.5;
+
+using limits::MAX;
+i32 readUsing() { return MAX; }
+
+constexpr std::Pair<i32, i32> PAIR = { limits::MAX, 2 };
+
+i32 twiceAtRun() { return limits::MAX * 2; }
+const i32 RUN = twiceAtRun();
+
+u32 mask() { return (1u << limits::MAX) - 1; }
+
+i32 classify(i32 n)
+{
+  switch (n)
+  {
+    case limits::MAX:
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+void maybe() noexcept(limits::MAX > 6) {}
+
+template<i32 N>
+struct Fixed
+{
+  i32 get() const { return N; }
+};
+
+std::String LABEL = std::toString("max ", limits::MAX);
+// expect: 5 5 6 5 5 5 5 2 10 6 5 5 5 2.5 5 7 10 31 1 false 5 max 5
+//--- file: constants.kpp
+namespace limits
+{
+  constexpr i32 MAX = 5;
+}

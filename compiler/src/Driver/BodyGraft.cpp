@@ -42,12 +42,73 @@ bool sameDropped(const ParsedFile& a, const std::vector<Token>& ta, std::string_
   return true;
 }
 
+// The nodes of a variable's initializer: of `T x(args)` (the parser's cast that shares the declaration's type: parseInitializer)
+// the cast and its arguments, not the type, which is the declaration's.
+void forEachInitializerNode(VariableDecl* v, const std::function<void(Node*)>& each)
+{
+  if (v->init && v->init->kind == NodeKind::FunctionalCastExpr && static_cast<FunctionalCastExpr*>(v->init)->type == v->type)
+  {
+    each(v->init);
+    for (Expr* a : static_cast<FunctionalCastExpr*>(v->init)->args)
+      forEachNode(a, each);
+    return;
+  }
+  forEachNode(v->init, each);
+}
+
+// Where the initializer of a namespace's or a class's static variable starts in its file's tokens, for collectBodies to pair
+// it as a body (from there to the `;`): after its `=`, or its `{` or `(`. UINT32_MAX for none to pair: a declaration of several
+// variables (their declarations share its first token: prevSameStart), an out-of-line definition (`const i32 Gui::LIMIT = 21;`), a
+// structured binding, a variable the compiler generates.
+uint32_t initializerStart(const VariableDecl* v, const std::vector<Token>& tokens, bool prevSameStart)
+{
+  if (!v->init || prevSameStart || v->builtin || v->tupleBinding || v->name.parts.size() != 1 || !v->structuredBindings.empty() ||
+      v->endToken >= tokens.size() || !tokens[v->endToken].is(P::Semi))
+    return UINT32_MAX;
+  if (v->bracedInit || (v->init->kind == NodeKind::FunctionalCastExpr && static_cast<const FunctionalCastExpr*>(v->init)->type == v->type))
+  {
+    uint32_t open = v->init->token;
+    return open > v->token && open < v->endToken && tokens[open].is(v->bracedInit ? P::LBrace : P::LParen) ? open : UINT32_MAX;
+  }
+  int depth = 0;
+  for (uint32_t k = v->token; k < v->endToken; ++k)
+    if (tokens[k].is(P::LParen) || tokens[k].is(P::LBracket) || tokens[k].is(P::LBrace))
+      ++depth;
+    else if (tokens[k].is(P::RParen) || tokens[k].is(P::RBracket) || tokens[k].is(P::RBrace))
+      --depth;
+    else if (depth == 0 && tokens[k].is(P::Assign))
+      return k + 1 < v->endToken ? k + 1 : UINT32_MAX;
+  return UINT32_MAX;
+}
+
+// Whether an edit of a variable's initializer (from open) is followed (BodyGraft: the constant's readers found, step 4):
+// not when its type is deduced from the initializer (`auto`, `decltype`, an array of no bound), it is a template's (its
+// instances copy it), a thread_local's (built for each thread), or the initializer declares something (a lambda's closure, a
+// requires-expression's parameters: declarations of the file, numbered in it).
+bool initializerEligible(VariableDecl* v, uint32_t open, const std::vector<Token>& tokens, bool templated)
+{
+  if (templated || (v->flags & (DF_ThreadLocal | DF_Typedef)) || v->bitfield)
+    return false;
+  for (uint32_t k = v->token; k < open; ++k)
+    if (tokens[k].is(Kw::auto_) || tokens[k].is(Kw::decltype_) || (tokens[k].is(P::LBracket) && k + 1 < open && tokens[k + 1].is(P::RBracket)))
+      return false;
+  bool declares = false;
+  forEachInitializerNode(v, [&](Node* n)
+  {
+    declares = declares || (n->kind > NodeKind::PackType && n->kind <= NodeKind::ImportDecl) || n->kind == NodeKind::LambdaExpr;
+  });
+  return !declares;
+}
+
 bool collectBodies(Span<Decl*> decls, const std::vector<Token>& tokens, bool inTemplate, std::vector<Body>& out)
 {
+  const Decl* prev = nullptr;
   for (Decl* d : decls)
   {
     if (!d)
       continue;
+    bool prevSameStart = prev && prev->token == d->token;
+    prev = d;
     bool templated = inTemplate || d->isTemplate || !d->templateParams.empty();
     switch (d->kind)
     {
@@ -89,6 +150,22 @@ bool collectBodies(Span<Decl*> decls, const std::vector<Token>& tokens, bool inT
         out.push_back({f, open, close, eligible, templated, bool(f->flags & (DF_Constexpr | DF_Consteval))});
         break;
       }
+      case NodeKind::VariableDecl:
+      {
+        // A namespace's variable or a class's static one (a data member's initializer is its class's layout's default, compared
+        // with the rest of the file).
+        auto* v = static_cast<VariableDecl*>(d);
+        bool container = !v->parent || v->parent->kind == NodeKind::NamespaceDecl ||
+                         (v->parent->kind == NodeKind::ClassDecl && (v->flags & DF_Static));
+        uint32_t open = container ? initializerStart(v, tokens, prevSameStart) : UINT32_MAX;
+        if (open == UINT32_MAX)
+          break;
+        uint32_t close = v->endToken - 1;
+        Body b{nullptr, open, close, initializerEligible(v, open, tokens, templated), templated, false};
+        b.v = v;
+        out.push_back(b);
+        break;
+      }
       default:
         break;
     }
@@ -104,8 +181,8 @@ bool errorsInBodies(const ParsedFile& parsed, const std::vector<Body>& bodies)
     if (after == bodies.begin())
       return false;
     const Body& b = *std::prev(after);
-    if (d.token > b.close || b.f->endToken != b.close + 1)
-      return false;
+    if (!b.f || d.token > b.close || b.f->endToken != b.close + 1)
+      return false; // (one in an initializer: its variable may be no variable of the new text)
   }
   return true;
 }
@@ -160,11 +237,17 @@ bool bodiesOnly(Build& kept, size_t i, std::string text, ChangedFile& out, std::
       break;
     const Body& ob = out.oldBodies[k];
     const Body& nb = out.newBodies[k];
+    if (!ob.v != !nb.v)
+      return why = "a change outside function bodies", false; // (a function's body where a variable's initializer was)
     bool same = ob.close - ob.open == nb.close - nb.open;
     for (uint32_t x = 0; same && x <= ob.close - ob.open; ++x)
       same = sameToken(oldTokens[ob.open + x], oldText, out.tokens[nb.open + x], out.text);
     if (!same)
     {
+      if ((!ob.eligible || !nb.eligible) && ob.v)
+        return why = "a changed initializer of a variable typed by it (auto, decltype, an array of no bound), a template's, a thread_local's, or "
+                     "one declaring something (a lambda)",
+               false;
       if (!ob.eligible || !nb.eligible)
         return why = "a changed body with a deduced return type", false;
       // (A class or enumeration declared in it gets its scope when it is grafted, graftBodies; until
@@ -477,19 +560,49 @@ bool graftBodies(Build& kept, ChangedFile& c, std::string& why)
   if (!tokenMap(kept.lexed[i].tokens, kept.files[i].text, c.tokens, c.text, map))
     return why = "the two versions differ too much to pair their tokens", false;
   std::unordered_set<Node*> replaced; // the old bodies' nodes: dropped, not pointed anywhere
-  std::unordered_set<const Decl*> stale; // templates whose instances are copied anew
+  // Templates whose instances are copied anew, and variables whose initializers' copies the evaluator read go
+  // (GlobalScope::takeOutInitializerCopies): those copies are not mapped to the new tokens.
+  std::unordered_set<const Decl*> stale;
   for (size_t k : c.changed)
   {
+    if (VariableDecl* v = c.oldBodies[k].v)
+    {
+      forEachInitializerNode(v, [&](Node* n) { replaced.insert(n); });
+      stale.insert(v);
+      v->endToken = 0; // (its last token was the old initializer's: the new declaration's end is set with the graft, below)
+      continue;
+    }
     forEachNode(c.oldBodies[k].f->body, [&](Node* n) { replaced.insert(n); });
     stale.insert(c.oldBodies[k].f);
   }
   if (!remapKeptFile(kept, file, map, replaced, stale, *c.parsed))
     return why = "a kept node's token has no place in the new version", false;
   for (auto& [b, where] : c.parsed->castCandidates)
-    if (where && where->kind == NodeKind::FunctionDecl)
+    if (where && (where->kind == NodeKind::FunctionDecl || where->kind == NodeKind::VariableDecl))
       for (size_t k : c.changed)
-        if (where == c.newBodies[k].f)
-          return why = "a new body has a cast to rewrite", false;
+        if (where == c.newBodies[k].f || where == c.newBodies[k].v)
+          return why = "a new body or initializer has a cast to rewrite", false;
+  // The new initializers, their nodes now the kept file's (a literal's spelling and a decltype's walk read its tokens). The
+  // variables' readers are found by their names and by what the evaluator read (BodyGraft's incremental build).
+  for (size_t k : c.changed)
+  {
+    VariableDecl* keptV = c.oldBodies[k].v;
+    if (!keptV)
+      continue;
+    VariableDecl* newV = c.newBodies[k].v;
+    keptV->init = newV->init;
+    keptV->bracedInit = newV->bracedInit;
+    keptV->endToken = newV->endToken;
+    if (keptV->init->kind == NodeKind::FunctionalCastExpr && static_cast<FunctionalCastExpr*>(keptV->init)->type == newV->type)
+      static_cast<FunctionalCastExpr*>(keptV->init)->type = keptV->type; // (`T x(args)`: the cast shares the declaration's type)
+    forEachInitializerNode(keptV, [&](Node* n)
+    {
+      if (n->kind == NodeKind::LiteralExpr)
+        static_cast<LiteralExpr*>(n)->file = &file;
+      else if (n->kind == NodeKind::DecltypeType)
+        static_cast<DecltypeType*>(n)->file = &file;
+    });
+  }
   // The new bodies, their declarations (locals, lambdas' closures) now the kept file's and their
   // parent the kept function where it was the new parse's. A class or enumeration the new body
   // declares gets its scope (GlobalScope::indexGraftedBody), and the old body's are types no code
@@ -500,6 +613,8 @@ bool graftBodies(Build& kept, ChangedFile& c, std::string& why)
   {
     FunctionDecl* keptF = c.oldBodies[k].f;
     FunctionDecl* newF = c.newBodies[k].f;
+    if (!keptF)
+      continue; // (an initializer, above)
     auto localType = [](Node* n)
     {
       return (n->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n)->lambda) || n->kind == NodeKind::EnumDecl;
@@ -588,6 +703,14 @@ uint32_t memberEnd(const VariableDecl* v, const std::vector<Token>& tokens)
   if (e < tokens.size() && tokens[e].is(P::Semi))
     ++e;
   return e;
+}
+
+// A concept (`concept Sized = requires (T& t) { size(t); };`): a constant with no type, which codegen never emits. What it
+// says is the resolver's, its constraint checks', so its walk reading an edited or changed name gives codegen nothing to emit
+// again.
+bool isConcept(const Decl* d)
+{
+  return d->kind == NodeKind::VariableDecl && !static_cast<const VariableDecl*>(d)->type && !d->templateParams.empty();
 }
 
 bool plainDataMember(const DeclaredMember& d)
@@ -1420,7 +1543,9 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   };
   auto initializerOf = [&](const Decl* d)
   {
+    // (a using-declaration at a file's top level has no parent: until 2026-12-12 the server crashed naming it)
     std::string what = d->kind == NodeKind::StaticAssertDecl ? std::string("a static_assert")
+                       : d->kind == NodeKind::UsingNameDecl && !d->parent ? std::string("a using-declaration")
                        : d->kind == NodeKind::UsingNameDecl ? "a using-declaration in " + kept.global->qualifiedName(d->parent)
                        : d->kind == NodeKind::VariableDecl  ? "the initializer of " + kept.global->qualifiedName(const_cast<Decl*>(d))
                                                             : "the walk of " + kept.global->qualifiedName(const_cast<Decl*>(d));
@@ -1432,8 +1557,12 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   // template's record makes anew (recheckInstancesOf), and a walk that ran it (a constant, a
   // static_assert in another file) kept the old body's answer (K, 2026-11-07: a stdlib Vector::insert
   // edit kept a constant's error). A plain function's copies are found below (withBodyCopies).
-  std::vector<const FunctionDecl*> constantBodies;
+  // And the constants whose initializers changed: what the evaluator read of them is found as a run of a body is.
+  std::vector<const Decl*> constantBodies;
   std::vector<FunctionDecl*> plainBodies; // changed bodies of the others: for withBodyCopies
+  // Variables whose initializers changed (a namespace's, a class's static one: collectBodies): each emitted again, its
+  // readers found by its name and by what the evaluator read, its type compared after the walks.
+  std::vector<const Decl*> changedInitializers;
   for (size_t n = 0; n < changed.size(); ++n)
   {
     if (!graftBodies(kept, changed[n], why))
@@ -1443,6 +1572,11 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     }
     for (size_t k : changed[n].changed)
     {
+      if (VariableDecl* v = changed[n].oldBodies[k].v)
+      {
+        changedInitializers.push_back(v);
+        continue;
+      }
       kept.changedBodies.push_back(changed[n].oldBodies[k].f);
       kept.replacedBodies.push_back(changed[n].oldBodies[k].f);
       if (changed[n].oldBodies[k].templated)
@@ -1479,6 +1613,25 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   // the type it had: compared after the walks.
   std::vector<std::pair<const Decl*, const Ty*>> retyped;
   size_t entriesBefore = global.entryCount(), scopesBefore = global.scopeCount();
+  // A changed initializer: its variable's name is what readers named, its value what the evaluator read (through a pointer
+  // to it, not named: a run of its initializer, Impl::readInitializer). The copies of the old initializer it read go; its type,
+  // which the initializer does not give (initializerEligible), is compared after the walks all the same (a class template's
+  // arguments deduced from it).
+  if (!changedInitializers.empty())
+  {
+    if (!global.takeOutInitializerCopies(changedInitializers, why))
+    {
+      logBuildNote("not incremental: " + why);
+      return false;
+    }
+    for (const Decl* v : changedInitializers)
+    {
+      names.push_back(global.changedNameOf(static_cast<const VariableDecl*>(v)));
+      constantBodies.push_back(v);
+      typedByWalk.push_back(v);
+      kept.changedGlobals.push_back(v); // (its constructor or its data emitted again, and what read its value: rebuildLLVM)
+    }
+  }
   // What the walks and declared types of the declarations taken out asked for, by file: with what the file's old walks asked
   // for, the instances to take out when nothing asks for them now (the instance a removed fixture test's function asked for,
   // __kppRunFixture<its class>, which until 2026-11-27 stayed in the server's index, counted in its report).
@@ -1739,12 +1892,14 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
         continue;
       if (f && f->body)
         kept.changedBodies.push_back(f);
-      else if (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef))
+      else if (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef) && !isConcept(d))
         kept.changedGlobals.push_back(d); // (its constructor emitted again)
       else if (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::VariableDecl || d->kind == NodeKind::UsingAliasDecl ||
-               d->kind == NodeKind::StaticAssertDecl || d->kind == NodeKind::EmptyDecl)
-        continue; // No code holds what it read: a class's own checks (Walker.cpp, walkDecl), a typedef, an alias, a static_assert.
-                  // Its file's walk reports their errors again; a declared type it changed is followed (invalidateReaders).
+               d->kind == NodeKind::UsingNameDecl || d->kind == NodeKind::StaticAssertDecl || d->kind == NodeKind::EmptyDecl)
+        continue; // No code holds what it read: a class's own checks (Walker.cpp, walkDecl), a typedef, a concept, an alias, a
+                  // using-declaration (the code naming what it brings in reads the name itself), a static_assert. Its file's walk
+                  // reports their errors again; a declared type it changed is followed (invalidateReaders), and a decision that a
+                  // concept's constraint check made is compared (decisionsStand).
       // A declaration without a body has no code of its own: what its walk read is read again as its file is walked, its
       // definition emitted again (emittedAgain). (Until 2026-12-07 codegen in full: a member function's walk reads its
       // bases' member lists, the overrides' checks, so a data member added to a base, OpenTTD's Vehicle, made 70 such
@@ -1984,14 +2139,15 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
         if (!emittedAgain(const_cast<FunctionDecl*>(static_cast<const FunctionDecl*>(d)))) // (a declaration without a body)
           inFull(initializerOf(d) + " read an edited function");
       }
-      else if (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef))
+      else if (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef) && !isConcept(d))
         kept.changedGlobals.push_back(d); // (its constructor emitted again)
       else if (d->kind == NodeKind::UsingAliasDecl || d->kind == NodeKind::UsingNameDecl || d->kind == NodeKind::StaticAssertDecl ||
                d->kind == NodeKind::UsingDirectiveDecl || d->kind == NodeKind::DeductionGuideDecl || d->kind == NodeKind::EmptyDecl ||
                d->kind == NodeKind::ClassDecl || d->kind == NodeKind::VariableDecl)
       {
-        // No code holds what it read: an alias or a typedef, a using-declaration (an inherited constructor's code is its
-        // callers'), a static_assert (checked again by its walk), a class's own checks (its errors). A type it gives that ran
+        // No code holds what it read: an alias or a typedef, a concept (stdlib's ranges::SizedRange names `size`, so until
+        // 2026-12-12 an edit of a function so named was codegen in full), a using-declaration (an inherited constructor's code
+        // is its callers'), a static_assert (checked again by its walk), a class's own checks (its errors). A type it gives that ran
         // the edited body is a build from scratch already ("a declared type ran a changed body"). Until 2026-11-10 codegen in
         // full: a constructor's name is its class's, which `using super = Base;` names (20 of the game's classes for
         // FloatingGuiWindow's), 3 of 83 one-token edits of the game.
