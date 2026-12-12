@@ -1,0 +1,36 @@
+// spec: a compile server's build after an edit that moves a global's initializer, which holds a caller location, where no function is emitted again, emits the global's constructor again and the program prints what a build from scratch's prints (`225 4`, then `325 4`), and with --debug-info that global's and the next one's DIGlobalVariable lines are a build from scratch's: until 2026-12-12 the server's codegen stopped before the constructors when no function was to be emitted again, and the build failed to link (`undefined symbol: kpp.init.PLACE`), and a global's debug line followed a moved line only where a function of its file moved too
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  std::println(PLACE, " ", COUNT);
+  return 0;
+}
+// expect: 225 4
+//--- file: place.kpp
+i32 placeOf(std::CallerLocation here = caller) { return i32(here.line()) * 100 + i32(here.column()); }
+i32 PLACE = [] { return placeOf(); }();
+i32 COUNT = 4;
+//--- step: a comment line added above the global
+i32 main()
+{
+  std::println(PLACE, " ", COUNT);
+  return 0;
+}
+// expect: 325 4
+//--- file: place.kpp
+i32 placeOf(std::CallerLocation here = caller) { return i32(here.line()) * 100 + i32(here.column()); }
+// a comment
+i32 PLACE = [] { return placeOf(); }();
+i32 COUNT = 4;
+//--- step: the comment removed
+i32 main()
+{
+  std::println(PLACE, " ", COUNT);
+  return 0;
+}
+// expect: 225 4
+//--- file: place.kpp
+i32 placeOf(std::CallerLocation here = caller) { return i32(here.line()) * 100 + i32(here.column()); }
+i32 PLACE = [] { return placeOf(); }();
+i32 COUNT = 4;
