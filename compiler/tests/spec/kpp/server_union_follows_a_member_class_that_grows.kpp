@@ -1,0 +1,85 @@
+// spec: a compile server's build after data members are added to a class that a union holds by value (`union Holder { i64 raw = 0; Inner inner; }`, the union in a file the edits leave alone), and after they are taken out again, is what a build from scratch gives, each built from the program the server kept: the union's storage follows its largest member, 24 bytes and then 8 again, as its member's layout changes. Until 2026-12-12 the server kept the union's layout, whose fields are its storage alone, when its member's changed (a struct's follows its fields'): 8 bytes where the class grew to 24, and a build from scratch gives 24, so its objects were written past (makeHolder's result into an array of two on the stack), silently
+// steps: incremental
+//--- step: the union as large as its i64
+struct Inner
+{
+  i32 a = 0;
+};
+
+Holder makeHolder()
+{
+  Holder h;
+  h.inner.a = 3;
+  return h;
+}
+
+int main()
+{
+  Holder holders[2];
+  holders[1] = makeHolder();
+  std::println(sizeof(Holder), " ", holders[1].inner.a);
+  return 0;
+}
+// expect: 8 3
+//--- file: holder.kpp
+union Holder
+{
+  i64 raw = 0;
+  Inner inner;
+};
+//--- step: its member's class grows to 24 bytes
+struct Inner
+{
+  i32 a = 0;
+  i64 b = 0;
+  i64 c = 0;
+};
+
+Holder makeHolder()
+{
+  Holder h;
+  h.inner.a = 3;
+  return h;
+}
+
+int main()
+{
+  Holder holders[2];
+  holders[1] = makeHolder();
+  std::println(sizeof(Holder), " ", holders[1].inner.a);
+  return 0;
+}
+// expect: 24 3
+//--- file: holder.kpp
+union Holder
+{
+  i64 raw = 0;
+  Inner inner;
+};
+//--- step: taken out again
+struct Inner
+{
+  i32 a = 0;
+};
+
+Holder makeHolder()
+{
+  Holder h;
+  h.inner.a = 3;
+  return h;
+}
+
+int main()
+{
+  Holder holders[2];
+  holders[1] = makeHolder();
+  std::println(sizeof(Holder), " ", holders[1].inner.a);
+  return 0;
+}
+// expect: 8 3
+//--- file: holder.kpp
+union Holder
+{
+  i64 raw = 0;
+  Inner inner;
+};

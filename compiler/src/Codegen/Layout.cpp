@@ -691,6 +691,7 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
         continue;
       info.fieldIndex[m] = 0;
       info.fieldDecls.push_back(m);
+      info.memberTypes.push_back(ft);
       if (!ft || !ft->isKnown() || types.isDependent(ft))
         layoutError("the member " + memberName(m) + " has an unknown type", !reportedInDeclaration(m));
       if (const Ty* draft = draftHeld(ft))

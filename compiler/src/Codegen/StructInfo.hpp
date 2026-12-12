@@ -32,6 +32,9 @@ struct StructInfo
   std::string descriptorText;               // its definition, emitted into every module that uses it
   const Ty* primaryBase = nullptr;          // the polymorphic base at offset 0
   bool isUnion = false;                     // all members at offset 0, storage sized for the largest
+  // A union's members' types, in declaration order: its fieldTypes are its storage alone, and its layout holds its members'
+  // classes as a struct's holds its fields' (laid out with it, and laid out again when one of theirs changes).
+  std::vector<const Ty*> memberTypes;
   std::vector<std::pair<Decl*, uint32_t>> anonymous; // anonymous struct/union members -> field index
   // Bit-field member -> its place inside its storage field: this layout's own, never looked up by
   // the member alone (an instance's members are its template's declarations, and Bits<3> and

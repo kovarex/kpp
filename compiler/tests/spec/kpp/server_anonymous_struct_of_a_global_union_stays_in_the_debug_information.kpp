@@ -1,0 +1,96 @@
+// spec: a compile server's build after an edit that stops reading a union's anonymous struct (`effect.masks`, of a global `EffectData effect;`, the union in a file the edits leave alone) is what a build from scratch gives with --debug-info, each built from the program the server kept: the union, which the global holds, holds its members' classes as a struct holds its fields', so the struct's layout and its debug definition stay, as a build from scratch lays the struct out with the union. Until 2026-12-12 a union held none (its layout's fields are its storage alone): the struct's layout went with the function that last read it, its debug definition with it, and the union's definition, which no build named again, named a struct that the debug information no longer defined (--verify-incremental: "what it wrote differs")
+// kpp: --debug-info
+// steps: incremental
+//--- step: the struct read through the global
+struct Mask
+{
+  i32 radius = 0;
+};
+
+EffectData effect;
+Mask firstMask{7};
+
+i32 radius()
+{
+  return effect.masks.next ? effect.masks.next->radius : -1;
+}
+
+int main()
+{
+  effect.masks.next = &firstMask;
+  std::println(radius());
+  return 0;
+}
+// expect: 7
+//--- file: effect.kpp
+union EffectData
+{
+  i64 raw = 0;
+
+  struct
+  {
+    Mask* next;
+  } masks;
+};
+//--- step: no function reads the struct
+struct Mask
+{
+  i32 radius = 0;
+};
+
+EffectData effect;
+Mask firstMask{7};
+
+i32 radius()
+{
+  return i32(effect.raw);
+}
+
+int main()
+{
+  effect.raw = 4;
+  std::println(radius());
+  return 0;
+}
+// expect: 4
+//--- file: effect.kpp
+union EffectData
+{
+  i64 raw = 0;
+
+  struct
+  {
+    Mask* next;
+  } masks;
+};
+//--- step: read again
+struct Mask
+{
+  i32 radius = 0;
+};
+
+EffectData effect;
+Mask firstMask{7};
+
+i32 radius()
+{
+  return effect.masks.next ? effect.masks.next->radius : -1;
+}
+
+int main()
+{
+  effect.masks.next = &firstMask;
+  std::println(radius());
+  return 0;
+}
+// expect: 7
+//--- file: effect.kpp
+union EffectData
+{
+  i64 raw = 0;
+
+  struct
+  {
+    Mask* next;
+  } masks;
+};

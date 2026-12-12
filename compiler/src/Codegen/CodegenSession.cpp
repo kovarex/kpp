@@ -1043,7 +1043,7 @@ static std::vector<std::string> unreachedOnDemand(Shared& sh, unsigned threads, 
   if (!layouts.empty())
   {
     // An asked layout's own uses: the functions its vtables name; and what holds it, a class laid out (one asked about
-    // itself only when it is reached) or a closure.
+    // itself only when it is reached: by a field, or as a union's member) or a closure.
     for (const auto& [key, info] : layouts)
       scan(found[0], layoutNumber[info], info->vtableText);
     auto held = [&](uint32_t holder, const Ty* field)
@@ -1056,8 +1056,9 @@ static std::vector<std::string> unreachedOnDemand(Shared& sh, unsigned threads, 
     for (const auto& [key, info] : sh.structs)
     {
       auto self = layoutNumber.find(&info);
-      for (const Ty* field : info.fieldTypes)
-        held(self == layoutNumber.end() ? none : self->second, field);
+      for (const std::vector<const Ty*>* fields : {&info.fieldTypes, &info.memberTypes})
+        for (const Ty* field : *fields)
+          held(self == layoutNumber.end() ? none : self->second, field);
     }
     for (const auto& [type, closure] : sh.closures)
       for (const Ty* field : closure.fieldTypes)
@@ -3006,18 +3007,23 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     for (auto& [key, info] : sh.structs)
       if (key->decl && changedClasses.count(key->decl))
         droppedLayouts.insert(&info);
+    // (and the layouts that hold one: a class with such a field, a union with such a member, whose storage is its largest
+    // member's size: until 2026-12-12 a union kept its old storage, 8 bytes where its member's class grew to 24 and a build
+    // from scratch gives 24, and its objects were written past)
+    auto holdsDropped = [&](const std::vector<const Ty*>& fields)
+    {
+      return std::any_of(fields.begin(), fields.end(),
+                         [&](const Ty* ft) { return ft && !ft->isReference() && droppedLayouts.count(layoutFor(ft)); });
+    };
     for (bool grew = true; grew;)
     {
       grew = false;
       for (auto& [key, info] : sh.structs)
-        if (!droppedLayouts.count(&info))
-          for (const Ty* ft : info.fieldTypes)
-            if (ft && !ft->isReference() && droppedLayouts.count(layoutFor(ft)))
-            {
-              droppedLayouts.insert(&info);
-              grew = true;
-              break;
-            }
+        if (!droppedLayouts.count(&info) && (holdsDropped(info.fieldTypes) || holdsDropped(info.memberTypes)))
+        {
+          droppedLayouts.insert(&info);
+          grew = true;
+        }
     }
     for (auto& [key, info] : sh.structs)
       if (droppedLayouts.count(&info))
@@ -3855,8 +3861,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   }
   sh.functions -= std::min<size_t>(sh.functions, droppedFunctions);
   // What the shared declarations hold before this build's emission: the shared entries a build keeps, and in the declarations
-  // a type line that a step after the last build's check laid out again (homeDebugClasses, for a class's debug definition, as
-  // a union's anonymous member), which the steps below take as they take this build's (held as it is, or a new type line).
+  // a type line that a step after the last build's check laid out again (homeDebugClasses, for a class's debug definition:
+  // until 2026-12-12 a union's anonymous struct, whose layout went with the last function that read it while the union
+  // stayed), which the steps below take as they take this build's (held as it is, or a new type line).
   std::vector<std::string> declsBefore = sh.decls.entries;
   std::sort(declsBefore.begin(), declsBefore.end());
   const size_t sharedEntriesBefore = sh.shared.entries.size();
@@ -4341,8 +4348,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       for (size_t i = 0; i < std::min(dropped[k].keptDefinitions, sh.definitions[k].size()); ++i)
         for (const Ty* t : sh.definitions[k][i].layouts)
           unusedLayouts.erase(layoutKey(t));
-    // (a field's class, also one held in an array: `RowCell cells[2]`; a layout that stays holds its fields' classes, and
-    // one it keeps so holds its own, kept below)
+    // (a field's class, also one held in an array: `RowCell cells[2]`; a layout that stays holds its fields' classes, a
+    // union its members' (until 2026-12-12 none: its fields are its storage, and an anonymous struct of a union that only a
+    // dropped function used went, its debug definition with it), and one it keeps so holds its own, kept below)
     std::vector<const Ty*> keptHere;
     auto held = [&](const Ty* f)
     {
@@ -4354,8 +4362,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     if (!unusedLayouts.empty())
       for (auto& [key, info] : sh.structs)
         if (!unusedLayouts.count(key))
-          for (const Ty* f : info.fieldTypes)
-            held(f);
+          for (const std::vector<const Ty*>* fields : {&info.fieldTypes, &info.memberTypes})
+            for (const Ty* f : *fields)
+              held(f);
     if (!unusedLayouts.empty())
       for (auto& [t, info] : sh.closures)
         for (const Ty* f : info.fieldTypes)
@@ -4376,8 +4385,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       const Ty* t = keptHere.back();
       keptHere.pop_back();
       if (auto it = sh.structs.find(t); it != sh.structs.end())
-        for (const Ty* f : it->second.fieldTypes)
-          held(f);
+        for (const std::vector<const Ty*>* fields : {&it->second.fieldTypes, &it->second.memberTypes})
+          for (const Ty* f : *fields)
+            held(f);
     }
     if (!unusedLayouts.empty())
     {
