@@ -136,6 +136,26 @@
     return UINT32_MAX;
   }
 
+  // The `=` of the default argument that a parameter's own text gives (toks: the tokens of its file), and the `,` or `)`
+  // that ends the parameter; UINT32_MAX for both when its text gives none. (ParamDecl::defaultValue is not that: the
+  // front end gives a parameter the default of another declaration of its function, as a member function's declaration
+  // in its class has the default that only its definition outside the class writes.)
+  std::pair<uint32_t, uint32_t> writtenDefaultIn(const std::vector<Token>& toks, const Decl* param)
+  {
+    uint32_t end = parameterEndIn(toks, param->token);
+    if (end == UINT32_MAX)
+      return {UINT32_MAX, UINT32_MAX};
+    int depth = 0;
+    for (uint32_t k = param->token; k < end; ++k)
+      if (toks[k].is(P::LParen) || toks[k].is(P::LBracket) || toks[k].is(P::LBrace))
+        ++depth;
+      else if (toks[k].is(P::RParen) || toks[k].is(P::RBracket) || toks[k].is(P::RBrace))
+        --depth;
+      else if (toks[k].is(P::Assign) && depth == 0)
+        return {k, end};
+    return {UINT32_MAX, UINT32_MAX};
+  }
+
   bool isIdentChar(char c) { return isalnum((unsigned char)c) || c == '_'; }
 
   // Whether the `'` at i separates a number's digits (`0b1111'0000`, C++14) rather than starting a

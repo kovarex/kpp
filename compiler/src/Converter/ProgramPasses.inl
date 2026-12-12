@@ -1302,6 +1302,32 @@ static std::string resolveInlineBodies(std::string text, Counts& counts)
     text.replace(at, close + 9 - at, written);
     at += written.size();
   }
+  // The default arguments the moved definitions give (markInlineDefaults: `/*kpp:dv:ID:I*/TEXT/*kpp:dv*/`), written at
+  // their declarations' parameters (markInlineBody: `/*kpp:dp:ID:I*/`); a definition that stays keeps its own.
+  std::map<std::string, std::string> givenDefaults;
+  for (size_t at = text.find("/*kpp:dv:"); at != std::string::npos; at = text.find("/*kpp:dv:", at + 1))
+  {
+    size_t keyEnd = text.find("*/", at), close = keyEnd == std::string::npos ? keyEnd : text.find("/*kpp:dv*/", keyEnd);
+    if (close == std::string::npos)
+      break;
+    std::string key = text.substr(at + 9, keyEnd - at - 9);
+    std::string value = text.substr(keyEnd + 2, close - keyEnd - 2);
+    size_t first = value.find_first_not_of(" \t\r\n"), last = value.find_last_not_of(" \t\r\n");
+    if (moved.count(key.substr(0, key.find(':'))) && first != std::string::npos && value.find("/*kpp:") == std::string::npos)
+      givenDefaults[key] = value.substr(first, last + 1 - first);
+  }
+  for (size_t at = text.find("/*kpp:dp:"); at != std::string::npos; at = text.find("/*kpp:dp:", at))
+  {
+    size_t end = text.find("*/", at);
+    if (end == std::string::npos)
+      break;
+    auto given = givenDefaults.find(text.substr(at + 9, end - at - 9));
+    std::string written = given != givenDefaults.end() ? " = " + given->second : std::string();
+    if (given != givenDefaults.end())
+      counts.add("default arguments that definitions outside their classes give written at the declarations, the bodies moved");
+    text.replace(at, end + 2 - at, written);
+    at += written.size();
+  }
   // The moved definitions go (with the line they stood on and one blank line before them); the
   // others keep their text, the marks gone.
   for (const std::string& id : moved)
@@ -1327,7 +1353,7 @@ static std::string resolveInlineBodies(std::string text, Counts& counts)
     text.erase(at, end - at);
     counts.add("member function bodies moved into their classes");
   }
-  for (const char* mark : {"/*kpp:def:", "/*kpp:body:", "/*}kpp:def:"})
+  for (const char* mark : {"/*kpp:def:", "/*kpp:body:", "/*}kpp:def:", "/*kpp:dv:", "/*kpp:dv*/"})
     for (size_t at = text.find(mark); at != std::string::npos; at = text.find(mark, at))
       text.erase(at, text.find("*/", at) + 2 - at);
   return text;

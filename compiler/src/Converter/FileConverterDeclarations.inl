@@ -863,6 +863,15 @@
             else if (place.insertBefore != UINT32_MAX)
               insert(endOffset(place.insertBefore - 1), open + " " + name + "*//*kpp:p*/"); // (after the type's last token)
           }
+          // (and the default arguments the definition gives, which a definition outside the class adds to the class's
+          // declaration's, [dcl.fct.default] 6: marked `/*kpp:dp:ID:I*/` at the parameter's end, where resolveInlineBodies
+          // writes the definition's, which markInlineDefaults marked, when the body moves. Until 2026-12-12 they went with
+          // the definition's head: Blender's `StringRefBase::substr(const int64_t start, const int64_t max_size =
+          // INT64_MAX)`, declared in the class without the default, and 46 calls of one argument refused.)
+          for (size_t i = 0; def && def->file && def->file->tokens && i < f->params.size() && i < def->params.size(); ++i)
+            if (writtenDefaultIn(toks, f->params[i]).first == UINT32_MAX && writtenDefaultIn(*def->file->tokens, def->params[i]).first != UINT32_MAX)
+              if (uint32_t end = parameterEndIn(toks, f->params[i]->token); end != UINT32_MAX)
+                insert(toks[end].offset, "/*kpp:dp:" + std::to_string(it->second) + ":" + std::to_string(i) + "*/");
         }
         return;
       }
@@ -910,6 +919,20 @@
       insertBefore(declStart(f), "/*kpp:def:" + id + "{*/");
       insert(endOffset(start - 1), "/*kpp:body:" + id + "*/");
       insert(endOffset(f->endToken - 1), "/*}kpp:def:" + id + "*/");
+      markInlineDefaults(f, id);
+    }
+
+    // The default arguments of a definition whose body moves into its class (markInlineBody), each as the token pass
+    // writes it after its `=`: `/*kpp:dv:ID:I*/TEXT/*kpp:dv*/` (no brace: resolveInlineBodies moves no definition whose
+    // declarator holds one), which resolveInlineBodies writes at the declaration's parameter I when the body moves.
+    void markInlineDefaults(FunctionDecl* f, const std::string& id)
+    {
+      for (size_t i = 0; i < f->params.size(); ++i)
+        if (auto [assign, end] = writtenDefaultIn(toks, f->params[i]); assign != UINT32_MAX && assign + 1 < end)
+        {
+          insert(endOffset(assign), "/*kpp:dv:" + id + ":" + std::to_string(i) + "*/");
+          insert(toks[end].offset, "/*kpp:dv*/");
+        }
     }
 
     // Whether an explicit instantiation of the class has an effect in kpp, where the whole program is compiled
