@@ -1495,17 +1495,33 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   using Clock = std::chrono::steady_clock;
   keptChanged = false;
   std::string why;
-  if (!kept.keepable || files.size() + 1 < kept.files.size() || !headersSame)
+  if (!kept.keepable)
     return false;
+  // (each a build from scratch that the log says the cause of, as the reasons below; until 2026-12-12 these said nothing)
+  if (!headersSame)
+  {
+    logBuildNote("not incremental: a C header the program imports changed");
+    return false;
+  }
   size_t sources = 0; // the kept files without the C import, which the request's files have not yet
   for (const auto& p : kept.parsed)
     sources += !p->isImported;
-  if (files.size() != sources)
+  // A file is its place in the sorted list of the program's files (ParsedFile::index), which what the kept program holds of
+  // it is keyed by: a file added or taken out moves the ones after it.
+  if (files.size() != sources || files.size() + 1 < kept.files.size())
+  {
+    logBuildNote("not incremental: a source file was added or taken out (" + std::to_string(files.size()) + " files, " +
+                 std::to_string(sources) + " before)");
     return false;
+  }
   auto textKept = [&](size_t i) { return i < textsKept.size() && textsKept[i]; };
   for (size_t i = 0; i < files.size(); ++i)
     if (!textKept(i) && files[i].path != kept.files[i].path)
+    {
+      logBuildNote("not incremental: a source file was added and another taken out (" + files[i].path.string() + " where " +
+                   kept.files[i].path.string() + " was)");
       return false;
+    }
   auto start = Clock::now();
   // (Deques: each one's parse points at its own tokens and text, ParsedFile::tokens and ::text, so a file's must stay where
   // it is while the next ones are added. In vectors each growth moved them, and the parses of every file but the last read

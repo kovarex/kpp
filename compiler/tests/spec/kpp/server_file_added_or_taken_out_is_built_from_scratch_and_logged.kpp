@@ -1,0 +1,44 @@
+// spec: a compile server's build after a source file was added, after a file was renamed (one taken out, another added) and after a file was taken out is a build from scratch whose log says why (`not incremental: a source file was added or taken out`, `... was added and another taken out`), each the program a build from scratch makes (`3`, `3`, then `1`): a file is its place in the sorted list of the program's files, which what the server keeps is keyed by. Until 2026-12-12 the log said nothing of these
+//--- step: the first build
+int main()
+{
+  std::println(total());
+  return 0;
+}
+// expect: 1
+//--- file: one.kpp
+i32 total() { return 1; }
+//--- step: a file added
+int main()
+{
+  std::println(total());
+  return 0;
+}
+// expect: 3
+// log: not incremental: a source file was added or taken out
+//--- file: one.kpp
+i32 total() { return 1 + extra(); }
+//--- file: two.kpp
+i32 extra() { return 2; }
+//--- step: the file renamed: one taken out, another added
+int main()
+{
+  std::println(total());
+  return 0;
+}
+// expect: 3
+// log: not incremental: a source file was added and another taken out
+//--- file: one.kpp
+i32 total() { return 1 + extra(); }
+//--- file: three.kpp
+i32 extra() { return 2; }
+//--- step: a file taken out
+int main()
+{
+  std::println(total());
+  return 0;
+}
+// expect: 1
+// log: not incremental: a source file was added or taken out
+//--- file: one.kpp
+i32 total() { return 1; }
