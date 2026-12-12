@@ -3184,6 +3184,52 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         return true;
     return false;
   };
+  // An instance made of a class an edit took out, or of a member of one (what droppedClasses holds that is no instance, nor a
+  // replaced body's local type, which goneDecl finds: a class removed, or one moved past the code around it and so taken out
+  // and put in again as a new declaration, BodyGraft's removedClasses): a build from scratch has none, and the instance of its
+  // name is the new class's, made by its first use (what named the class is walked again and emitted again). So it goes as one
+  // made for an old closure does: its definition dropped and its name released, never emitted again from how it was emitted,
+  // whose types are the old class's and whose nodes have no places in the new text (graftFunctions remaps the kept ones), and
+  // an edit that takes out no class asks nothing more of the definitions (goneClasses empty). Until 2026-12-12
+  // `std::Optional<SetupData>(p)`'s constructor, once the struct moved below main, was emitted again for the old constructor of
+  // SetupData it had inlined (a removed function, so an edited one), which read its member initializer's literal at a token of
+  // the new text, SILENT: the 9 of `k = 9` for the 2 of `p.size * 2`
+  // (kpp/server_instance_of_a_struct_moved_below_its_use_is_made_for_the_new_one).
+  std::unordered_set<const Decl*> goneClasses;
+  for (const Ty* t : droppedClasses)
+    if (t && t->decl && t->args.empty() && !goneDecl(t->decl))
+      goneClasses.insert(t->decl);
+  auto inGoneClass = [&](const Decl* d)
+  {
+    for (; d; d = d->parent)
+      if (goneClasses.count(d))
+        return true;
+    return false;
+  };
+  std::unordered_map<const Ty*, bool> goneClassIn;
+  std::function<bool(const Ty*)> madeOfGoneClass = [&](const Ty* t)
+  {
+    if (!t)
+      return false;
+    if (auto known = goneClassIn.find(t); known != goneClassIn.end())
+      return known->second;
+    goneClassIn[t] = false;
+    bool found = inGoneClass(t->decl) || madeOfGoneClass(t->inner);
+    for (const Ty* a : t->args)
+      found = found || madeOfGoneClass(a);
+    return goneClassIn[t] = found;
+  };
+  auto forGoneClass = [&](const Instantiation& inst)
+  {
+    if (goneClasses.empty())
+      return false;
+    if (inGoneClass(inst.f) || madeOfGoneClass(inst.classTy))
+      return true;
+    for (const auto& pair : inst.args.pairs)
+      if (madeOfGoneClass(pair.second))
+        return true;
+    return false;
+  };
   // An instance made for the closure of a lambda whose writer is emitted again for its moved lines alone (the same closure,
   // sameClosures): it owns the instances of the lambda's generic call operator it asked for (`f::__lambda_..._0::operator()<int32>`,
   // asked for by `applyAll<closure>`'s calls), whose lines are the writer's: emitted again with them, as their owner's emission
@@ -3351,7 +3397,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (owners.holdsOwnerOf(d))
         continue;
       bool local = madeOfLocals(d);
-      bool forOld = local && ((oldWriters && d.asked.hasLambda) || goneIn(d)) && forOldClosure(*d.emitted);
+      bool forOld = (local && ((oldWriters && d.asked.hasLambda) || goneIn(d)) && forOldClosure(*d.emitted)) || forGoneClass(*d.emitted);
       bool inlinesEdited = std::any_of(d.inlined.begin(), d.inlined.end(), [&](const Decl* body) { return edited.count(body) != 0 || rechecked.count(body) != 0; });
       bool layoutDropped = !droppedLayouts.empty() && usesDropped(d);
       if (forOld || inlinesEdited || instanceOfEdited(d) || layoutDropped || (local && d.asked.hasLambda && forMovedClosure(*d.emitted)) ||
@@ -3528,6 +3574,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         out.declined = "the instance with an error " + name + " is of a template removed (or declared in a replaced body)";
         return out;
       }
+      if (forGoneClass(inst))
+      {
+        releaseName(name); // (made for the new class by its first use)
+        continue;
+      }
       if (forOldClosure(inst) || !owners.insert(name).second)
         continue;
       if (!(inst.f->flags & DF_Virtual) && trivialNow(inst.f, inst.args, inst.classTy))
@@ -3660,8 +3711,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         droppedNames.insert(defs[i].name);
         droppedUses.insert(droppedUses.end(), defs[i].layouts.begin(), defs[i].layouts.end());
         droppedFunctions += defs[i].counted;
-        if (defs[i].emitted && forOldClosure(*defs[i].emitted))
-          releaseName(defs[i].name); // (an instance for the old lambda's closure)
+        if (defs[i].emitted && (forOldClosure(*defs[i].emitted) || forGoneClass(*defs[i].emitted)))
+          releaseName(defs[i].name); // (an instance for the old lambda's closure, or of a class taken out)
         if (defs[i].closure && !removedNames.count(defs[i].owner))
         {
           // (not the old lambda's of a writer emitted again: the new lambda's operator is emitted by its first use)

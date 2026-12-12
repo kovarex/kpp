@@ -1,0 +1,87 @@
+// spec: a compile server builds the program after an edit that moves a struct past the code around it, which it takes out and
+// puts in again as a new declaration, with every instance made of the struct made anew for the new one, as a build from scratch
+// makes it: none is emitted again from how it was emitted for the old struct, whose nodes have no places in the new text
+// (until 2026-12-12 `std::Optional<SetupData>(p)`'s constructor was, for the old constructor of SetupData it had inlined, a
+// removed function, and read that constructor's literal at a token of the new text, SILENT: the 9 of `k = 9`, and the program
+// printed `27 9 27` where a build from scratch printed `6 9 6`; at another token, the error "codegen does not support this
+// literal yet")
+// found by the compile server's edit fuzzer (2026-12-12)
+// steps: incremental
+//--- step: the program
+struct Parameters { int size = 3; };
+struct SetupData
+{
+  int size = 0;
+  SetupData() = default;
+  SetupData(const Parameters& p) : size(p.size * 2) {}
+};
+int main()
+{
+  Parameters p;
+  auto setup = std::Optional<SetupData>(p);
+  int k = 0;
+  k = 9;
+  std::println(setup->size, " ", k, " ", useIt());
+  return 0;
+}
+SetupData makeSetup(const Parameters& p) { return SetupData(p); }
+// expect: 6 9 6
+//--- file: use.kpp
+int useIt()
+{
+  Parameters p;
+  auto made = std::Optional<decltype(makeSetup(p))>(p);
+  return made->size;
+}
+//--- step: the struct moved below the functions that use it
+struct Parameters { int size = 3; };
+int main()
+{
+  Parameters p;
+  auto setup = std::Optional<SetupData>(p);
+  int k = 0;
+  k = 9;
+  std::println(setup->size, " ", k, " ", useIt());
+  return 0;
+}
+SetupData makeSetup(const Parameters& p) { return SetupData(p); }
+struct SetupData
+{
+  int size = 0;
+  SetupData() = default;
+  SetupData(const Parameters& p) : size(p.size * 2) {}
+};
+// expect: 6 9 6
+//--- file: use.kpp
+int useIt()
+{
+  Parameters p;
+  auto made = std::Optional<decltype(makeSetup(p))>(p);
+  return made->size;
+}
+//--- step: moved back above them
+struct Parameters { int size = 3; };
+struct SetupData
+{
+  int size = 0;
+  SetupData() = default;
+  SetupData(const Parameters& p) : size(p.size * 2) {}
+};
+int main()
+{
+  Parameters p;
+  auto setup = std::Optional<SetupData>(p);
+  int k = 0;
+  k = 9;
+  std::println(setup->size, " ", k, " ", useIt());
+  return 0;
+}
+SetupData makeSetup(const Parameters& p) { return SetupData(p); }
+// expect: 6 9 6
+//--- file: use.kpp
+int useIt()
+{
+  Parameters p;
+  auto made = std::Optional<decltype(makeSetup(p))>(p);
+  return made->size;
+}
