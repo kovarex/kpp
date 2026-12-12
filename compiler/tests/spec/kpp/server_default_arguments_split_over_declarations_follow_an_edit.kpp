@@ -1,0 +1,76 @@
+// spec: a compile server's build gives a function whose default arguments are split over its declarations ([dcl.fct.default] 4) the ones a build from scratch gives, after a declaration of it is edited, moved or added: each declaration holds them all, the others' taken in, which only a whole index merges (a build from scratch, said so in the server's log); until 2026-12-12 the kept declaration read the edited one's old default from its old token's place (`int a = 4` edited to `int a = 40 + 2`: the program printed 40), and an edited or moved declaration had its own defaults alone ("the call of g gives no argument, and g takes at least 1 argument")
+// found by an edit fuzzer: spec snippets edited step by step through one compile server, each build checked by --verify-incremental (language/default_arguments_split_over_declarations, a declaration and its definition swapped)
+//--- step: the program
+void g(int a, int b = 5);
+void g(int a = 4, int b) { std::println(a, " ", b); }
+struct S { void m(int a, int b = 2); };
+void S::m(int a = 1, int b) { std::println(a, " ", b); }
+int main()
+{
+  g();
+  S s;
+  s.m();
+  return 0;
+}
+// expect: 4 5
+// expect: 1 2
+//--- step: the definition's default edited
+void g(int a, int b = 5);
+void g(int a = 40 + 2, int b) { std::println(a, " ", b); }
+struct S { void m(int a, int b = 2); };
+void S::m(int a = 1, int b) { std::println(a, " ", b); }
+int main()
+{
+  g();
+  S s;
+  s.m();
+  return 0;
+}
+// expect: 42 5
+// expect: 1 2
+// log: a function's default arguments are split over its declarations, one of which changed
+//--- step: the declaration's default edited, and the member's definition's
+void g(int a, int b = 7 * 3);
+void g(int a = 40 + 2, int b) { std::println(a, " ", b); }
+struct S { void m(int a, int b = 2); };
+void S::m(int a = 10 + 1, int b) { std::println(a, " ", b); }
+int main()
+{
+  g();
+  S s;
+  s.m();
+  return 0;
+}
+// expect: 42 21
+// expect: 11 2
+// log: a function's default arguments are split over its declarations, one of which changed
+//--- step: the declaration and the definition swapped
+void g(int a = 40 + 2, int b) { std::println(a, " ", b); }
+void g(int a, int b = 7 * 3);
+struct S { void m(int a, int b = 2); };
+void S::m(int a = 10 + 1, int b) { std::println(a, " ", b); }
+int main()
+{
+  g();
+  S s;
+  s.m();
+  return 0;
+}
+// expect: 42 21
+// expect: 11 2
+// log: a function's default arguments are split over its declarations, one of which changed
+//--- step: the program again
+void g(int a, int b = 5);
+void g(int a = 4, int b) { std::println(a, " ", b); }
+struct S { void m(int a, int b = 2); };
+void S::m(int a = 1, int b) { std::println(a, " ", b); }
+int main()
+{
+  g();
+  S s;
+  s.m();
+  return 0;
+}
+// expect: 4 5
+// expect: 1 2
+// log: a function's default arguments are split over its declarations, one of which changed

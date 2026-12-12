@@ -1231,6 +1231,20 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
         if (kept.global->functionSymbolOf(def) == kept.global->functionSymbolOf(d->f) &&
             std::none_of(removed.begin(), removed.end(), [&](const DeclaredFunction* r) { return r->f == def; }))
           return why = "a declaration removed whose definition stays", false;
+  // `void g(int a, int b = 5); void g(int a = 4, int b) { ... }`: each declaration of a function whose default arguments are
+  // split over its declarations holds them all, the others' taken in (ParamDecl::inheritedDefault), which a whole index merges
+  // (GlobalScope::mergeDefaultArguments). One of them removed or added, edited or moved, is built whole: until 2026-12-12 a kept
+  // declaration went on reading a removed one's default, at its old token's place in the new text (`a = 4` edited to
+  // `a = 40 + 2`: the program took 40), and an added one had its own defaults alone ("g takes at least 1 argument").
+  std::unordered_set<uint32_t> splitNames; // (in this file, as the merge reads the declarations of one file)
+  for (const ParsedFile* parsed : {&old, static_cast<const ParsedFile*>(out.parsed.get())})
+    for (const FunctionDecl* f : parsed->splitDefaults)
+      if (!f->name.empty())
+        splitNames.insert(f->name.last().symbol);
+  for (const auto* list : {&removed, &added})
+    for (const DeclaredFunction* d : *list)
+      if (!d->f->name.empty() && splitNames.count(d->f->name.last().symbol))
+        return why = "a function's default arguments are split over its declarations, one of which changed", false;
   // Each added function's kept declaration to go into: the new one's, by its first token's place.
   std::unordered_map<uint32_t, Decl*> keptContainerAt; // new token -> kept container there
   for (Decl* c : oldContainers)
