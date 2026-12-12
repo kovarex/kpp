@@ -9,6 +9,7 @@ import random, sys, subprocess, os, re
 
 r = random.Random(int(sys.argv[1]))
 NS = int(sys.argv[2]) if len(sys.argv) > 2 else 12
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))) # python -I leaves the script's folder out
 from findcxx import findCxx
 CLANG = findCxx()
 HERE = os.path.dirname(os.path.abspath(__file__))

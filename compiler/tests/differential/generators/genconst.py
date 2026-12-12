@@ -14,6 +14,7 @@ def notNumberName(name): return name + '_' if name in NUMBER_NAMES else name
 
 r = random.Random(int(sys.argv[1]))
 NF = int(sys.argv[2]) if len(sys.argv) > 2 else 8
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))) # python -I leaves the script's folder out
 from findcxx import findCxx
 CLANG = findCxx()
 HERE = os.path.dirname(os.path.abspath(__file__))

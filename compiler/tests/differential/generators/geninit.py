@@ -8,6 +8,7 @@
 import random, sys, os, re, subprocess
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))) # python -I leaves the script's folder out
 from findcxx import findCxx
 CLANG = findCxx()
 r = random.Random(int(sys.argv[1]))
