@@ -1,0 +1,29 @@
+// spec: a `private` using-declaration (`private using Tracking::Marker;`) declares its name in its file only, as what it names (design.md 15): a class, a variable, functions, which are candidates of the file's calls beside the global functions of their name, as the file's private functions are; there it hides another file's using-declaration of the name and a global variable of it
+// factorio: none (Blender's libmv: intern/autotrack.cc's `using mv::Marker;` and intern/reconstruction.cc's `using libmv::Marker;`, each its C++ translation unit's, which the converter writes private); until 2026-12-12 a call of a function a private using-declaration names was "the call of clamp takes this file's private int32(int32) and the global int32(int32) better", the one function against itself
+namespace Tracking
+{
+  struct Marker
+  {
+    i32 frame = 1;
+  };
+
+  i32 limit = 4;
+
+  constexpr i32 clamp(i32 x) { return x < 4 ? x : 4; }
+}
+
+private using Tracking::Marker;
+private using Tracking::limit;
+private using Tracking::clamp;
+
+template<typename T> constexpr T clampedOf(T x) { return clamp(x); }
+
+constexpr i32 CLAMPED = clampedOf(12);
+
+i32 main()
+{
+  Marker m;
+  std::println(m.frame, " ", limit, " ", clamp(9), " ", ::clamp(2), " ", clamp(9, 7), " ", CLAMPED, " ", clampedOf(1));
+  std::println(otherMarker(), " ", otherLimit(), " ", otherClamp());
+  return 0;
+}

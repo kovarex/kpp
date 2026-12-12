@@ -11362,8 +11362,11 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       }
       // A call the file's private function takes and a global one takes better: C++ calls the global one only where the
       // file includes its declaration, which kpp, seeing every file's global names, cannot tell, so neither is called
-      // (kpp/private_function_taking_a_call_a_global_function_takes_better_is_error).
-      if (privateOnly && f && !ambiguous && !f->filePrivate)
+      // (kpp/private_function_taking_a_call_a_global_function_takes_better_is_error). A function a private
+      // using-declaration names (`private using Tracking::clamp;`) is the file's candidate as a private function is, though
+      // no private function itself (kpp/private_using_declaration_names_in_its_file_only).
+      if (privateOnly && f && !ambiguous && !f->filePrivate &&
+          std::none_of(privateOnly->begin(), privateOnly->end(), [&](const Entry& e) { return e.decl == f; }))
       {
         bool privateTied = false;
         FunctionDecl* own = pickOverload(d, privateOnly, argTypes, classSubst, nullptr, privateTied, &n->name.last(), c->args, nullptr);
