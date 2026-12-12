@@ -1266,6 +1266,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // function, as C++ looks it up, not the library's of that name (OpenTTD's `template <typename T> constexpr T abs(const
   // T a)`, which `abs(money)` calls).
   std::set<std::string> namespaceFunctions;
+  std::map<std::string, std::vector<const FunctionDecl*>> namespaceFunctionDecls; // (their declarations)
   auto collectNamespaceFunctions = [&](auto& self, Span<Decl*> decls, const std::string& prefix) -> void
   {
     for (Decl* d : decls)
@@ -1277,7 +1278,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       }
       else if (auto* f = static_cast<FunctionDecl*>(d); d->kind == NodeKind::FunctionDecl && !f->name.empty() &&
                                                           f->name.last().symbol != UINT32_MAX && f->name.last().special == 0)
+      {
         namespaceFunctions.insert(prefix + nameText(f->name, symbols));
+        namespaceFunctionDecls[prefix + nameText(f->name, symbols)].push_back(f);
+      }
   };
   for (const ConvertInput& input : inputs)
     if (input.parsed && !input.c)
@@ -4177,6 +4181,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.cMacroDeclarations = &cMacroDeclarations;
     fc.definedFunctions = &definedFunctions;
     fc.namespaceFunctions = &namespaceFunctions;
+    fc.namespaceFunctionDecls = &namespaceFunctionDecls;
     fc.variableTemplateNames = &variableTemplateNames;
     fc.fmtFormatFunctions = &fmtFormatFunctions;
     fc.fmtFormatFunctionNames = &fmtFormatFunctionNames;

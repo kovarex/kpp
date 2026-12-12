@@ -1798,7 +1798,8 @@
       // until 2026-12-08, where no global of the program was named data)
       if (token != UINT32_MAX && (declaredNameAt(token) || memberAccessAt(token) || offsetofMemberAt(token)))
         return false;
-      if (shadowedAt(name, offset) || programFunctionFoundAt(name, offset))
+      // (nor a call of a function of the program C++ finds by an argument: argumentFoundFunction)
+      if (shadowedAt(name, offset) || programFunctionFoundAt(name, offset) || (token != UINT32_MAX && argumentFoundFunction(name, token)))
         return false;
       return declaration || !scopeNames || !globalNamed(name);
     }
@@ -4885,7 +4886,21 @@
               used != stdUsingNames.end() && i < used->second.end && !declaredNameAt(i))
           {
             // (A declaration of the name is its own, as atomic_queue's `friend void swap(AtomicQueueB& a, AtomicQueueB& b)`
-            // after the member swap whose body says `using std::swap;`.)
+            // after the member swap whose body says `using std::swap;`. So is a call C++ makes of the program's function
+            // of the name, which it finds by an argument: `using std::swap; swap(a, b);` of a class whose namespace
+            // declares its swap, until 2026-12-12 std::swap, silently: argumentFoundFunction.)
+            if (argumentFoundFunction(std::string(spelling(i)), i))
+            {
+              // (Not beside a member function of the name, which the using-declaration hides in C++ and which kpp's bare
+              // call would be, `this->swap(a, b)`: an error.)
+              auto* callee = static_cast<const NameExpr*>(bareCallAt.at(i)->callee);
+              if (callee->resolved && callee->resolved->parent && callee->resolved->parent->kind == NodeKind::ClassDecl &&
+                  callee->resolved->kind == NodeKind::FunctionDecl)
+                error(t.offset, "'" + std::string(spelling(i)) + "' here is, as C++ finds it by an argument, a function of the program beside "
+                                "a member function of its name, which kpp's call would be: write the function's namespace before it");
+              counts.add("calls of the program's function found by an argument beside a std using-declaration left bare");
+              continue;
+            }
             replace(t.offset, t.length, used->second.kppName);
             counts.add("std names of using-declarations renamed");
             continue;
@@ -4964,12 +4979,19 @@
           // (sqrt of a float is the double function, not std::sqrt's float overload): bare (cMathArguments). Not where the
           // program declares a function of the name in a namespace around the call, which C++ calls (OpenTTD's
           // `template <typename T> constexpr T abs(const T a)`, of its OverflowSafeInt money: until 2026-12-02 written
-          // std::abs, which takes none; cppinput bare_call_of_a_program_function_named_as_cmath).
+          // std::abs, which takes none; cppinput bare_call_of_a_program_function_named_as_cmath), nor where C++ finds the
+          // program's function of the name by an argument (argumentFoundFunction: until 2026-12-12 written std::, which
+          // took the argument through its conversion silently; cppinput call_found_by_its_argument_stays_the_programs).
           static const std::set<std::string_view> cMath = {"abs", "fabs", "floor", "ceil", "round", "trunc", "sqrt", "pow", "fmod", "exp", "log",
                                                            "sin", "cos", "atan2", "lround", "nextafter"};
           if (!in.c && cMath.count(spelling(i)) && !shadowedAt(std::string(spelling(i)), t.offset) &&
               !programFunctionFoundAt(std::string(spelling(i)), t.offset))
           {
+            if (argumentFoundFunction(std::string(spelling(i)), i))
+            {
+              counts.add("bare <cmath> calls of the program's function found by an argument left bare");
+              continue;
+            }
             insert(t.offset, "std::");
             counts.add("bare <cmath> calls written std::");
             continue;
