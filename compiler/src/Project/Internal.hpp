@@ -277,6 +277,11 @@ namespace projects
     bool finish();
 
     bool restart = false;
+    // The used libraries' descriptions, by their directory and their cache, each made once in a resolution
+    // (resolveUses): every cell of a project uses the same libraries, and describing them for each cell again
+    // read and hashed projectlib, read the description and listed and stamped the library's files 700 times in
+    // every build of the game (its 50 cells, 14 libraries), 0.25 to 0.35 s before kpp started (2026-12-12).
+    std::map<std::string, Description> descriptions;
 
   private:
     struct Picked
