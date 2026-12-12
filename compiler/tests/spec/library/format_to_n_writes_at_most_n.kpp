@@ -1,0 +1,16 @@
+// spec: formatToN(out, n, pieces...) writes at most n characters of the pieces' text through an output iterator, as std::format_to_n writes a format's, and gives a FormatToNResult: out, the iterator past the last character written, and size, the whole text's size, more than n where the text did not fit; into a char array (Blender's `fmt::format_to_n(r_output_string, FORMAT_BUFFER_SIZE - 1, "{}", integer_value).size`), a String's backInserter, and n of 0
+// factorio: none
+i32 main()
+{
+  char buffer[8] = {};
+  std::FormatToNResult<char*> fits = std::formatToN(buffer, 7, "n=", -42);
+  std::println(fits.size, " ", fits.out - buffer, " ", buffer);
+  char cut[8] = {};
+  std::FormatToNResult<char*> over = std::formatToN(cut, 3, "abc", 123, true);
+  std::println(over.size, " ", over.out - cut, " ", cut);
+  std::String log = "log:";
+  auto into = std::formatToN(std::backInserter(log), 4, std::fixed(2.5, 3), "!");
+  std::println(into.size, " ", log);
+  char none[4] = {};
+  std::println(std::formatToN(none, 0, "text").size, " [", none, "]");
+}

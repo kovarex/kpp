@@ -145,8 +145,9 @@ template<typename T>
 SignedText<T> withSign(T value) { return SignedText<T>{value}; }
 
 // A piece's text aligned in `width` characters (bytes, as printf counts them; display columns, as {fmt} counts a field's
-// width, where columns is set): `fill` before it (right) or after it (left); a longer text is not cut. A negative width
-// is that many characters aligned left, as printf's `*` width taken from an argument (`%*c`).
+// width, where columns is set): `fill` before it (right) or after it (left), or fillText where it is not empty (one code
+// point of several bytes, which {fmt} takes as a fill: one column); a longer text is not cut. A negative width is that
+// many characters aligned left, as printf's `*` width taken from an argument (`%*c`).
 template<typename T>
 struct AlignedText
 {
@@ -155,6 +156,7 @@ struct AlignedText
   char fill;
   bool left;
   bool columns = false;
+  StringView fillText;
 
   void appendTo(String& out) const
   {
@@ -165,11 +167,19 @@ struct AlignedText
     i64 count = i64(this.width < 0 ? -this.width : this.width) - size;
     if (!left)
       for (i64 i = 0; i < count; ++i)
-        out.append(this.fill);
+        this.appendFill(out);
     out.append(text);
     if (left)
       for (i64 i = 0; i < count; ++i)
-        out.append(this.fill);
+        this.appendFill(out);
+  }
+
+  void appendFill(String& out) const
+  {
+    if (this.fillText.empty())
+      out.append(this.fill);
+    else
+      out.append(this.fillText);
   }
 };
 
@@ -183,6 +193,19 @@ template<typename T>
 AlignedText<T> alignRightColumns(T value, i32 width, char fill = ' ') { return AlignedText<T>{value, width, fill, false, true}; }
 template<typename T>
 AlignedText<T> alignLeftColumns(T value, i32 width, char fill = ' ') { return AlignedText<T>{value, width, fill, true, true}; }
+
+// The same with a fill of one code point of several bytes (`{:\xe2\x80\x87>3}`, a figure space), which is one column.
+template<typename T>
+AlignedText<T> alignRightColumns(T value, i32 width, StringView fill)
+{
+  return AlignedText<T>{value, width, ' ', false, true, fill};
+}
+
+template<typename T>
+AlignedText<T> alignLeftColumns(T value, i32 width, StringView fill)
+{
+  return AlignedText<T>{value, width, ' ', true, true, fill};
+}
 
 // A piece's text zero-padded to `width` characters after its sign, as C's '0' flag: zeroPadded(-5, 4)
 // is "-005". An infinity or a NaN is padded with spaces before it, as the flag does (C17 7.21.6.1).

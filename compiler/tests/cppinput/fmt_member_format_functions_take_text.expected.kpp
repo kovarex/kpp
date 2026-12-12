@@ -1,0 +1,78 @@
+// cppinput: a class's own {fmt} format functions take a Text, as a namespace's do (Blender's ErrorMessages::add, the obj
+// exporter's FormatHandler::write_impl and the ply exporter's FileBuffer::write_fstring): their calls through `.`, `->`
+// and bare in a member function, a derived class's too, are the pieces, a format behind fmt::runtime of a literal too;
+// a call of no value is the overload that takes a string, as C++ prefers a function that is no template, its literal
+// kept with its braces. A body's `fmt::format_to(fmt::appender(buf), format, values...)` is `buf << text` and
+// `fmt::format_to(it, format, values...)` of another iterator `std::formatTo(it, text)`.
+
+class ErrorMessages
+{
+ public:
+  std::Vector<std::String> messages;
+
+  void add(std::String message) { this->messages.push_back(std::move(message)); }
+  void add(std::Text text) { this->add(std::toString(text)); }
+};
+
+class FileBuffer
+{
+ public:
+  std::String text;
+
+  void write_fstring(std::Text text)
+  {
+    std::String buf;
+    buf << text;
+    this->text << std::toString(buf);
+  }
+
+  void write_header(const std::String &name, i32 count) { this->write_fstring("element ", name, " ", count, "\n"); }
+};
+
+class AsciiBuffer : public FileBuffer
+{
+ public:
+  void write_vertex(f32 x, f32 y) { this->write_fstring(std::fixed(x, 3), " ", std::fixed(y, 3), "\n"); }
+};
+
+private std::String with_indices(const std::Vector<i32> &indices, std::Text text)
+{
+  std::String buffer;
+  std::BackInsertIterator<std::String> dst(buffer);
+  std::formatTo(dst, text);
+  std::formatTo(dst, " at indices: ");
+  for (usize i = 0; i < indices.size(); i++) {
+    if (i != 0) {
+      std::formatTo(dst, ", ");
+    }
+    std::formatTo(dst, indices[i]);
+  }
+  return std::toString(buffer);
+}
+
+i32 main()
+{
+  i32 failures = 0;
+  ErrorMessages errors;
+  errors.add("Edge ", 3, " has equal vertex indices ", 4);
+  errors.add("Edge ", 5, " is a duplicate of ", 2);
+  errors.add("Faces {{0}} start at 0");
+  std::String owned = "owned {}";
+  errors.add(owned);
+  ErrorMessages *pointer = &errors;
+  pointer->add(7, " faces");
+  if (errors.messages.size() != 5 || errors.messages[0] != "Edge 3 has equal vertex indices 4" ||
+      errors.messages[1] != "Edge 5 is a duplicate of 2" || errors.messages[2] != "Faces {{0}} start at 0" ||
+      errors.messages[3] != "owned {}" || errors.messages[4] != "7 faces")
+    ++failures;
+  AsciiBuffer buffer;
+  buffer.write_header("vertex", 2);
+  buffer.write_vertex(1.5f, -2.0f);
+  buffer.write_fstring("end {}\n");
+  if (buffer.text != "element vertex 2\n1.500 -2.000\nend {}\n")
+    ++failures;
+  std::Vector<i32> bad = {1, 2};
+  if (with_indices(bad, 2, " bad") != "2 bad at indices: 1, 2")
+    ++failures;
+  return failures;
+}

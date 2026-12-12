@@ -15,7 +15,8 @@
       size_t arg = 0;                                      // the value's argument: the next one for `{}`, N for `{N}`
       size_t widthArg = SIZE_MAX, precisionArg = SIZE_MAX; // a width or precision an argument gives (`{:{}}`)
       int width = -1, precision = -1;
-      char fill = ' ', align = 0, sign = 0, type = 0;
+      std::string fill = " "; // one code point: its UTF-8 bytes, its literal's escapes decoded (`{:\xe2\x80\x87>3}`)
+      char align = 0, sign = 0, type = 0;
       bool alternate = false, zero = false;
       std::string chrono; // a time's fields, strftime's (`{:%Y-%m-%d}`): the spec from its % to the field's }
     };
@@ -50,6 +51,43 @@
           automatic = true;
         }
         arguments = std::max(arguments, out + 1);
+        return true;
+      };
+      // one byte of the text at p, an ordinary literal's escape decoded (rawLiteral: the bytes as they are), and where the
+      // next one starts; false for an escape the rewrite does not read (\u, \U)
+      auto byteAt = [&](size_t p, size_t& after, unsigned char& byte) -> bool
+      {
+        if (p >= raw.size())
+          return false;
+        if (rawLiteral || raw[p] != '\\')
+        {
+          byte = (unsigned char)raw[p];
+          after = p + 1;
+          return true;
+        }
+        if (p + 1 >= raw.size())
+          return false;
+        static const std::string escapes = "ntrabfv\\'\"?";
+        static const char values[] = "\n\t\r\a\b\f\v\\'\"?";
+        char e = raw[p + 1];
+        if (size_t k = escapes.find(e); k != std::string::npos)
+        {
+          byte = (unsigned char)values[k];
+          after = p + 2;
+          return true;
+        }
+        unsigned value = 0;
+        size_t q = p + 2, digits = 0;
+        if (e == 'x')
+          for (; q < raw.size() && isxdigit((unsigned char)raw[q]) && value <= 0xff; ++q, ++digits)
+            value = value * 16 + unsigned(isdigit((unsigned char)raw[q]) ? raw[q] - '0' : (tolower((unsigned char)raw[q]) - 'a' + 10));
+        else
+          for (q = p + 1; q < raw.size() && q < p + 4 && raw[q] >= '0' && raw[q] <= '7'; ++q, ++digits)
+            value = value * 8 + unsigned(raw[q] - '0');
+        if (digits == 0 || value > 0xff)
+          return false;
+        byte = (unsigned char)value;
+        after = q;
         return true;
       };
       auto number = [&](size_t& p)
@@ -122,11 +160,32 @@
         {
           ++p;
           auto isAlign = [](char a) { return a == '<' || a == '>' || a == '^'; };
-          if (p + 1 < raw.size() && isAlign(raw[p + 1]) && raw[p] != '{' && raw[p] != '}' && raw[p] != '\\' && (unsigned char)raw[p] < 0x80)
+          // (the fill before an alignment: one code point, as {fmt} reads it, its bytes as they are or escapes)
+          std::string fill;
+          size_t afterFill = p;
+          unsigned char lead = 0;
+          if (byteAt(p, afterFill, lead) && lead != '{' && lead != '}')
           {
-            f.fill = raw[p];
-            f.align = raw[p + 1];
-            p += 2;
+            int length = lead < 0x80 ? 1 : (lead & 0xe0) == 0xc0 ? 2 : (lead & 0xf0) == 0xe0 ? 3 : (lead & 0xf8) == 0xf0 ? 4 : 0;
+            fill = std::string(1, char(lead));
+            for (int n = 1; n < length; ++n)
+            {
+              unsigned char continuation = 0;
+              if (!byteAt(afterFill, afterFill, continuation) || (continuation & 0xc0) != 0x80)
+              {
+                length = 0;
+                break;
+              }
+              fill += char(continuation);
+            }
+            if (length == 0 || afterFill >= raw.size() || !isAlign(raw[afterFill]))
+              fill.clear();
+          }
+          if (!fill.empty())
+          {
+            f.fill = fill;
+            f.align = raw[afterFill];
+            p = afterFill + 1;
           }
           else if (p < raw.size() && isAlign(raw[p]))
             f.align = raw[p++];
@@ -972,15 +1031,39 @@
             return false;
           }
         }
+        // (a fill of one byte a char, of several (a code point's UTF-8, XR scouting's figure space `{:\xe2\x80\x87>3}`) the
+        // text of escapes that alignRightColumns takes; escapes for any byte but a printable one)
         std::string fill;
-        if (f.fill != ' ')
-          fill = std::string(", '") + (f.fill == '\'' ? "\\'" : std::string(1, f.fill)) + "'";
+        if (f.fill != " ")
+        {
+          auto escaped = [](unsigned char b, char quote)
+          {
+            if (b >= 0x20 && b < 0x7f)
+              return std::string(b == (unsigned char)quote || b == '\\' ? "\\" : "") + char(b);
+            char octal[8];
+            snprintf(octal, sizeof octal, "\\%03o", unsigned(b));
+            return std::string(octal);
+          };
+          if (f.fill.size() == 1)
+            fill = ", '" + escaped((unsigned char)f.fill[0], '\'') + "'";
+          else
+          {
+            fill = ", \"";
+            for (unsigned char b : f.fill)
+            {
+              char hex[8];
+              snprintf(hex, sizeof hex, "\\x%02x", unsigned(b));
+              fill += hex;
+            }
+            fill += "\"";
+          }
+        }
         // (fmt counts a field's width in display columns, a wide character two: alignRightColumns, where printf's
         // alignRight counts bytes; a number's, a bool's, a char's, an enumeration's number's, a pointer's and a time's
         // text are as many columns as bytes)
         bool ascii = kind == FmtKind::Signed || kind == FmtKind::Unsigned || kind == FmtKind::Floating || kind == FmtKind::Bool ||
                      kind == FmtKind::Char || kind == FmtKind::Enumeration || kind == FmtKind::Pointer || kind == FmtKind::Time;
-        std::string columns = ascii ? "" : "Columns";
+        std::string columns = ascii && f.fill.size() == 1 ? "" : "Columns";
         if (zeros)
           value = "std::zeroPadded(" + value + ", " + width + ")";
         else if (f.align == '<' || (!f.align && !number))
@@ -1131,14 +1214,41 @@
           out += c;
       return out;
     }
+    // A raw literal's text as an ordinary literal's (escaped), for a format whose literals mix the two
+    // (gpu_profile_report.hh's `",\n" R"({{"name":"{}",...}})"`); an octal escape, which takes at most three digits,
+    // for any other control character.
+    static std::string fmtRawAsEscaped(const std::string& text)
+    {
+      std::string out;
+      for (char c : text)
+        if (c == '\\' || c == '"')
+          out += std::string("\\") + c;
+        else if (c == '\n')
+          out += "\\n";
+        else if (c == '\t')
+          out += "\\t";
+        else if (c == '\r')
+          out += "\\r";
+        else if ((unsigned char)c < 0x20 || c == 0x7f)
+        {
+          char octal[8];
+          snprintf(octal, sizeof octal, "\\%03o", (unsigned)(unsigned char)c);
+          out += octal;
+        }
+        else
+          out += c;
+      return out;
+    }
     // The literals of a format's text (a macro's expansion): its raw text, and whether it is raw literals of one
-    // delimiter; false for anything else (a name, a call: chosen at run time).
+    // delimiter (rawLiterals, their count); raw literals beside ordinary ones, or of several delimiters, are written as
+    // ordinary ones (fmtRawAsEscaped). False for anything else (a name, a call: chosen at run time).
     static bool fmtLiteralText(const std::string& f, std::string& raw, std::string& rawDelimiter, int& rawLiterals)
     {
       raw.clear();
       rawDelimiter.clear();
       rawLiterals = 0;
-      bool any = false;
+      // each literal's text, and the delimiter of a raw one
+      std::vector<std::pair<std::string, std::optional<std::string>>> literals;
       for (size_t q = 0; q < f.size();)
       {
         if (isspace((unsigned char)f[q]))
@@ -1149,29 +1259,39 @@
         if (f[q] == 'R' && q + 1 < f.size() && f[q + 1] == '"')
         {
           size_t o = f.find('(', q + 2);
-          std::string delimiter = o == std::string::npos ? std::string() : f.substr(q + 2, o - q - 2);
-          size_t close = o == std::string::npos ? o : f.find(")" + delimiter + "\"", o);
-          if (close == std::string::npos || (rawLiterals == 0 && any) || (rawLiterals > 0 && delimiter != rawDelimiter))
+          if (o == std::string::npos)
             return false;
-          rawDelimiter = delimiter;
-          raw += f.substr(o + 1, close - o - 1);
+          std::string delimiter = f.substr(q + 2, o - q - 2);
+          size_t close = f.find(")" + delimiter + "\"", o);
+          if (close == std::string::npos)
+            return false;
+          literals.push_back({f.substr(o + 1, close - o - 1), delimiter});
           q = close + delimiter.size() + 2;
-          ++rawLiterals;
-          any = true;
           continue;
         }
-        if (f[q] != '"' || rawLiterals > 0)
+        if (f[q] != '"')
           return false;
         size_t e = q + 1;
         while (e < f.size() && f[e] != '"')
           e += f[e] == '\\' ? 2 : 1;
         if (e >= f.size())
           return false;
-        raw += f.substr(q + 1, e - q - 1);
+        literals.push_back({f.substr(q + 1, e - q - 1), std::nullopt});
         q = e + 1;
-        any = true;
       }
-      return any;
+      if (literals.empty())
+        return false;
+      bool oneRaw = true;
+      for (const auto& [text, delimiter] : literals)
+        oneRaw = oneRaw && delimiter && delimiter == literals[0].second;
+      for (const auto& [text, delimiter] : literals)
+        raw += oneRaw || !delimiter ? text : fmtRawAsEscaped(text);
+      if (oneRaw)
+      {
+        rawDelimiter = *literals[0].second;
+        rawLiterals = (int)literals.size();
+      }
+      return true;
     }
     // FMT_STRING(x)'s x, where the text is that call; the text itself otherwise.
     static std::string withoutFmtString(const std::string& text)
@@ -1285,8 +1405,8 @@
         size_t open = start ? i + 5 + word.size() : own ? i + ownName.size() : 0;
         while ((start || own) && open < t.size() && t[open] == ' ')
           ++open;
-        if ((!start && !own) || (start && word != "format" && word != "print" && word != "println" && word != "format_to") || open >= t.size() ||
-            t[open] != '(')
+        if ((!start && !own) || (start && word != "format" && word != "print" && word != "println" && word != "format_to" && word != "format_to_n") ||
+            open >= t.size() || t[open] != '(')
         {
           out += c;
           ++i;
@@ -1358,13 +1478,15 @@
       }
       return out;
     }
-    // One call's rewrite in an expansion's text ("" when it stays): word is format, print or format_to, texts its arguments.
+    // One call's rewrite in an expansion's text ("" when it stays): word is format, print, format_to or format_to_n, texts its
+    // arguments.
     // ownName: a program's format function's (fmtFormatFunctions), whose format is at ownFormatIndex and whose name stays.
     std::string rewriteFmtCallText(const std::string& word, const std::vector<std::string>& texts, const std::string& before, const std::string& t,
                                    size_t close, const std::string& ownName = std::string(), size_t ownFormatIndex = 0)
     {
-      // (print's stream, before its format: `fmt::print(stderr, "...")`; format_to's iterator)
+      // (print's stream, before its format: `fmt::print(stderr, "...")`; format_to's iterator; format_to_n's and its size)
       size_t formatIndex = !ownName.empty()                                                                                      ? ownFormatIndex
+                           : word == "format_to_n"                                                                               ? 2
                            : word == "format_to"                                                                                 ? 1
                            : (word == "print" || word == "println") && texts.size() >= 2 &&
                                      fmtKindOfLiteral(withoutFmtString(texts[0])) != FmtKind::Text
@@ -1457,6 +1579,7 @@
       std::string rewritten = !ownName.empty()        ? ownName + "("
                               : word == "format"     ? "std::toString("
                               : word == "format_to"  ? "std::formatTo("
+                              : word == "format_to_n" ? "std::formatToN("
                               : word == "println"    ? "std::println("
                                                      : "std::print(";
       for (size_t a = 0; a < formatIndex; ++a)
@@ -1467,6 +1590,7 @@
       counts.add(!ownName.empty()        ? "calls of the program's {fmt} format functions in macro expansions written with pieces"
                  : word == "format"    ? "fmt::format calls in macro expansions written toString(pieces)"
                  : word == "format_to" ? "fmt::format_to calls in macro expansions written formatTo(iterator, pieces)"
+                 : word == "format_to_n" ? "fmt::format_to_n calls in macro expansions written formatToN(iterator, n, pieces)"
                  : word == "println"   ? "fmt::println statements in macro expansions written println(pieces)"
                                        : "fmt::print statements in macro expansions written print(pieces)");
       countFmtFields(fieldCounts);
@@ -1601,8 +1725,8 @@
                            const std::vector<std::pair<uint32_t, uint32_t>>& ranges)
     {
       Expr* format = call->args[formatIndex];
-      bool wrapped = isFmtRuntimeCall(format);
-      if (!wrapped && !isFmtRuntimeFormatString(fmtTypeOf(format, owner), symbols))
+      bool wrapped = isFmtRuntimeCall(format), constant = !wrapped && isFmtConstantFormat(format);
+      if (!wrapped && !constant && !isFmtRuntimeFormatString(fmtTypeOf(format, owner), symbols))
         return false;
       replace(toks[calleeFirst].offset, endOffset(open - 1) - toks[calleeFirst].offset, word == "format" ? "std::formatRuntime" : "std::formatRuntimeTo");
       if (wrapped)
@@ -1620,9 +1744,31 @@
       for (size_t v = formatIndex + 1; v < call->args.size(); ++v)
         if (!isFmtCall(call->args[v], "arg", 2))
           fmtRuntimeValue(call->args[v], owner, ranges[v].first, ranges[v].second);
-      counts.add(word == "format" ? "fmt::format calls with a format chosen at run time written std::formatRuntime"
-                                  : "fmt::format_to calls with a format chosen at run time written std::formatRuntimeTo");
+      if (constant)
+        counts.add(word == "format" ? "fmt::format calls whose format is a constant's name written std::formatRuntime"
+                                    : "fmt::format_to calls whose format is a constant's name written std::formatRuntimeTo");
+      else
+        counts.add(word == "format" ? "fmt::format calls with a format chosen at run time written std::formatRuntime"
+                                    : "fmt::format_to calls with a format chosen at run time written std::formatRuntimeTo");
       return true;
+    }
+    // A format that names a constant of a literal's text (Blender's armature.cc: `constexpr const char *format_string =
+    // "unnamed.{:0>3}";` and `fmt::format(format_string, unique_index)`), which {fmt} reads when compiling, as a literal:
+    // the run-time format reads the same text when it runs, and the constant stays, read (pieces in its place would
+    // leave it unread).
+    static bool isFmtConstantFormat(Expr* e)
+    {
+      while (e && e->kind == NodeKind::ParenExpr)
+        e = static_cast<ParenExpr*>(e)->inner;
+      if (!e || e->kind != NodeKind::NameExpr)
+        return false;
+      Decl* d = static_cast<NameExpr*>(e)->resolved;
+      if (!d || d->kind != NodeKind::VariableDecl || !(d->flags & DF_Constexpr))
+        return false;
+      Expr* init = static_cast<VariableDecl*>(d)->init;
+      while (init && init->kind == NodeKind::ParenExpr)
+        init = static_cast<ParenExpr*>(init)->inner;
+      return init && init->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(init)->literalKind == TokenKind::String;
     }
     // `fmt::arg(name, value)`, a run-time format's named value, is `std::namedArgument(name, value)`, its value as {fmt}
     // wrote it (fmtRuntimeValue); `fmt::runtime(text)` that a parameter of the program's of {fmt}'s run-time format takes
@@ -1653,7 +1799,11 @@
     // (fmtBreakFormat): its format would be printed as text.
     bool rewriteFmtCall(CallExpr* call, Decl* owner)
     {
-      if (in.c || call->args.empty() || call->callee->kind != NodeKind::NameExpr)
+      if (in.c || call->args.empty())
+        return false;
+      if (call->callee->kind == NodeKind::MemberExpr)
+        return rewriteFmtMemberCall(call, owner);
+      if (call->callee->kind != NodeKind::NameExpr)
         return false;
       auto* callee = static_cast<NameExpr*>(call->callee);
       const QualifiedName& name = callee->name;
@@ -1667,37 +1817,112 @@
         if (calleeFirst >= passedFirst && calleeFirst <= passedLast)
           return false;
       const std::pair<size_t, size_t>* own = nullptr;
+      std::string ownName;
       if (fmtFormatFunctions && fmtFormatFunctionNames && !name.last().hasTemplateArgs)
+      {
         if (auto byName = fmtFormatFunctionNames->find(symbols.name(name.last().symbol)); byName != fmtFormatFunctionNames->end())
         {
           // (a call of that name the walk saw: fmtOwnCallsByTokens leaves it)
           fmtOwnCallsWalked.insert(open);
           if (!callee->resolved || callee->resolved->kind == NodeKind::FunctionDecl)
-            if (auto found = fmtFormatFunctions->find(callee->resolved ? global.qualifiedName(callee->resolved) : byName->second);
-                found != fmtFormatFunctions->end() && found->second.first != SIZE_MAX)
-              own = &found->second;
+            ownName = callee->resolved ? global.qualifiedName(callee->resolved) : byName->second;
         }
+        // (a member format function's: the one the walk resolved, or in a member function's body one of its class's
+        // that the name names bare)
+        else if (callee->resolved && callee->resolved->kind == NodeKind::FunctionDecl && callee->resolved->parent &&
+                 callee->resolved->parent->kind == NodeKind::ClassDecl)
+          ownName = global.qualifiedName(callee->resolved);
+        else if (!callee->resolved && name.parts.size() == 1 && !name.global && owner && owner->kind == NodeKind::ClassDecl)
+          ownName = fmtMemberFormatFunction(static_cast<ClassDecl*>(owner), name.parts[0].symbol);
+        if (fmtMemberFormatFunctionNames && fmtMemberFormatFunctionNames->count(symbols.name(name.last().symbol)))
+          fmtOwnCallsWalked.insert(open);
+        if (auto found = ownName.empty() ? fmtFormatFunctions->end() : fmtFormatFunctions->find(ownName);
+            found != fmtFormatFunctions->end() && found->second.first != SIZE_MAX)
+          own = &found->second;
+      }
+      return rewriteFmtCallOf(call, owner, calleeFirst, open, own, ownName);
+    }
+    // A call of a member function, `errors.add(...)`, `this->write_impl(...)`: of a format function of the class of its
+    // object (owner's for `this`), its bases' too (fmtMemberFormatFunction), rewritten as rewriteFmtCall rewrites a call
+    // of the program's format function.
+    bool rewriteFmtMemberCall(CallExpr* call, Decl* owner)
+    {
+      auto* m = static_cast<MemberExpr*>(call->callee);
+      if (!fmtFormatFunctions || m->member.parts.size() != 1 || m->member.global || m->member.parts[0].symbol == UINT32_MAX ||
+          m->member.parts[0].special || m->member.parts[0].hasTemplateArgs || (m->op != P::Dot && m->op != P::Arrow))
+        return false;
+      Expr* base = m->base;
+      while (base && base->kind == NodeKind::ParenExpr)
+        base = static_cast<ParenExpr*>(base)->inner;
+      if (!base)
+        return false;
+      ClassDecl* c = nullptr;
+      if (base->kind == NodeKind::ThisExpr)
+        c = owner && owner->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(owner) : nullptr;
+      else
+      {
+        Type* type = fmtPlain(fmtTypeOf(base, owner));
+        if (m->op == P::Arrow)
+          type = type && type->kind == NodeKind::PointerType ? static_cast<PointerType*>(type)->pointee : nullptr;
+        c = fmtClassOf(type);
+      }
+      // (a call of a member format function's name the walk saw: fmtOwnCallsByTokens leaves it)
+      if (fmtMemberFormatFunctionNames && fmtMemberFormatFunctionNames->count(symbols.name(m->member.parts[0].symbol)))
+        fmtOwnCallsWalked.insert(call->token);
+      std::string ownName = fmtMemberFormatFunction(c, m->member.parts[0].symbol);
+      auto found = ownName.empty() ? fmtFormatFunctions->end() : fmtFormatFunctions->find(ownName);
+      if (found == fmtFormatFunctions->end() || found->second.first == SIZE_MAX)
+        return false;
+      // (an object written without a parenthesis, `errors.add(`, `this->write_impl(`: the rewrite finds the call's `(` as
+      // the first after the callee's first token)
+      uint32_t calleeFirst = firstTokenOf(call->callee), open = calleeFirst;
+      while (open < toks.size() && !toks[open].is(P::LParen))
+        ++open;
+      if (open != call->token)
+      {
+        // (one of the format function's: its format made an error, fmtBreakFormat; another overload's stays)
+        std::vector<std::pair<uint32_t, uint32_t>> ranges = argumentRanges(call->token + 1);
+        size_t formatIndex = found->second.first;
+        if (ranges.size() > formatIndex && call->args.size() >= formatIndex + 1 + found->second.second &&
+            !(call->args.size() == formatIndex + 1 && fmtFormatFunctionsOverloaded && fmtFormatFunctionsOverloaded->count(ownName)))
+          fmtBreakFormat(call->token, ranges[formatIndex].first, ranges[formatIndex].second);
+        return false;
+      }
+      for (const auto& [passedFirst, passedLast] : fmtPassedOn)
+        if (calleeFirst >= passedFirst && calleeFirst <= passedLast)
+          return false;
+      return rewriteFmtCallOf(call, owner, calleeFirst, open, &found->second, ownName);
+    }
+    // rewriteFmtCall's rewrite of a call whose callee's first token is calleeFirst and whose `(` is open: of fmt's (a
+    // NameExpr callee `fmt::...`) or of the program's format function own, by its qualified name ownName.
+    bool rewriteFmtCallOf(CallExpr* call, Decl* owner, uint32_t calleeFirst, uint32_t open, const std::pair<size_t, size_t>* own,
+                          const std::string& ownName)
+    {
+      auto* callee = call->callee->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(call->callee) : nullptr;
       std::string_view word;
       size_t formatIndex = 0;
-      if (!callee->resolved && name.parts.size() == 2 && !name.global && name.parts[0].symbol != UINT32_MAX && symbols.name(name.parts[0].symbol) == "fmt")
+      if (callee && !callee->resolved && callee->name.parts.size() == 2 && !callee->name.global && callee->name.parts[0].symbol != UINT32_MAX &&
+          callee->name.parts[1].symbol != UINT32_MAX && symbols.name(callee->name.parts[0].symbol) == "fmt")
       {
-        word = symbols.name(name.parts[1].symbol);
+        word = symbols.name(callee->name.parts[1].symbol);
         if (word == "to_string")
           return rewriteFmtToString(call, owner, calleeFirst, open);
         if (word == "arg" || word == "runtime")
           return rewriteFmtRuntimeName(call, word, owner, calleeFirst, open);
-        if (word != "format" && word != "print" && word != "println" && word != "format_to")
+        if (word != "format" && word != "print" && word != "println" && word != "format_to" && word != "format_to_n")
           return false;
-        // (format_to's output iterator, before its format)
-        if (word == "format_to" && call->args.size() < 2)
+        // (format_to's output iterator, before its format; format_to_n's and its size)
+        formatIndex = word == "format_to_n" ? 2 : word == "format_to" ? 1 : 0;
+        if (call->args.size() < formatIndex + 1)
           return false;
-        formatIndex = word == "format_to" ? 1 : 0;
       }
       else if (own)
       {
-        // (fewer values than the function takes: another overload's call, IConsolePrint's of a string)
+        // (fewer values than the function takes: another overload's call, IConsolePrint's of a string; and no value where
+        // another function of the name is no format function: that one's, ErrorMessages' `add(std::string message)`)
         formatIndex = own->first;
-        if (call->args.size() < formatIndex + 1 + own->second)
+        if (call->args.size() < formatIndex + 1 + own->second ||
+            (call->args.size() == formatIndex + 1 && fmtFormatFunctionsOverloaded && fmtFormatFunctionsOverloaded->count(ownName)))
           return false;
         word = "own";
       }
@@ -1971,10 +2196,12 @@
       std::string callee = word == "own"         ? std::string()
                            : word == "format"    ? "std::toString"
                            : word == "format_to" ? "std::formatTo"
+                           : word == "format_to_n" ? "std::formatToN"
                            : word == "println"   ? "std::println"
                                                  : "std::print";
       std::string written = word == "format"      ? "fmt::format calls written toString(pieces)"
                             : word == "format_to" ? "fmt::format_to calls written formatTo(iterator, pieces)"
+                            : word == "format_to_n" ? "fmt::format_to_n calls written formatToN(iterator, n, pieces)"
                             : word == "print"     ? "fmt::print statements written print(pieces)"
                             : word == "println"   ? "fmt::println statements written println(pieces)"
                                                   : "calls of the program's {fmt} format functions written with pieces";
@@ -2035,23 +2262,25 @@
       countFmtFields(fieldCounts);
       return true;
     }
-    // The program's own format functions (OpenTTD's IConsolePrint, SlErrorCorruptFmt and format_append): function
-    // templates that take {fmt}'s format_string and pass their arguments on to fmt (`template <typename A, typename ...
-    // Args> void IConsolePrint(ExtendedTextColour colour_code, fmt::format_string<A, Args...> format, A&& first_arg,
-    // Args&&... other_args)`). Each takes a Text in their place and is no template (design.md 14), its body's
-    // `fmt::format(format, std::forward<A>(first_arg), ...)` toString(text) and its `fmt::format_to(std::back_inserter(out),
-    // ...);` `out << text;`, and its calls of a literal format are the pieces (rewriteFmtCall). The shape: a
-    // `fmt::format_string` parameter, then only forwarding references to the function's own template parameters, the last
-    // a pack. formatIndex: that parameter's index; least: how many values a call passes at least, the parameters before
-    // the pack (IConsolePrint's first_arg, which leaves a call of no value to its overload of a string).
+    // The program's own format functions (OpenTTD's IConsolePrint, SlErrorCorruptFmt and format_append; Blender's
+    // member functions ErrorMessages::add, FormatHandler::write_impl and FileBuffer::write_fstring): function templates
+    // that take {fmt}'s format_string and pass their arguments on to fmt (`template <typename A, typename ... Args> void
+    // IConsolePrint(ExtendedTextColour colour_code, fmt::format_string<A, Args...> format, A&& first_arg, Args&&...
+    // other_args)`). Each takes a Text in their place and is no template (design.md 14), its body's `fmt::format(format,
+    // std::forward<A>(first_arg), ...)` toString(text), its `fmt::format_to(std::back_inserter(out), ...);` and
+    // `fmt::format_to(fmt::appender(out), ...);` `out << text;` and any other `fmt::format_to(it, ...)` std::formatTo(it,
+    // text), and its calls of a literal format are the pieces (rewriteFmtCall). The shape: a `fmt::format_string`
+    // parameter, then only forwarding references to the function's own template parameters, the last a pack; a
+    // namespace's function or a class's, declared by its own name. formatIndex: that parameter's index; least: how many
+    // values a call passes at least, the parameters before the pack (IConsolePrint's first_arg, which leaves a call of
+    // no value to its overload of a string).
     static bool fmtFormatFunctionShape(const Decl* d, const SymbolTable& symbols, size_t& formatIndex, size_t& least)
     {
       if (!d || d->kind != NodeKind::FunctionDecl || !d->isTemplate || d->templateParams.empty())
         return false;
       auto* f = static_cast<const FunctionDecl*>(d);
-      // (a namespace's function, named by its own name: a member's calls go through `.` and `->`, which no rewrite reads)
       if (f->name.parts.size() != 1 || f->name.global || f->name.last().symbol == UINT32_MAX || f->name.last().special != 0 ||
-          f->params.empty() || (f->parent && f->parent->kind != NodeKind::NamespaceDecl))
+          f->params.empty() || (f->parent && f->parent->kind != NodeKind::NamespaceDecl && f->parent->kind != NodeKind::ClassDecl))
         return false;
       size_t at = SIZE_MAX;
       for (size_t i = 0; i < f->params.size() && at == SIZE_MAX; ++i)
@@ -2100,10 +2329,33 @@
       return true;
     }
     // The program's format functions by qualified name (convertToKpp, by fmtFormatFunctionShape): the format's index and
-    // the least number of values a call passes; SIZE_MAX as the index where two declarations of one name differ. And by
-    // their own names, the qualified one (empty where two share it), which a call must name.
+    // the least number of values a call passes; SIZE_MAX as the index where two declarations of one name differ. And a
+    // namespace's by their own names, the qualified one (empty where two share it), which a call must name (a member
+    // function's calls are found by their class: fmtMemberFormatFunction). And those whose qualified name another
+    // function has, which is no format function (ErrorMessages' `void add(std::string message)`): a call of no value is
+    // that one's, as C++ prefers a function that is no template where the conversions are alike.
     const std::map<std::string, std::pair<size_t, size_t>, std::less<>>* fmtFormatFunctions = nullptr;
     const std::map<std::string, std::string, std::less<>>* fmtFormatFunctionNames = nullptr;
+    const std::set<std::string, std::less<>>* fmtFormatFunctionsOverloaded = nullptr;
+    // A class's format functions by their own names: the format's index and the least number of values (SIZE_MAX as the
+    // index where two differ), for the calls the walk does not see (fmtOwnCallsByTokens).
+    const std::map<std::string, std::pair<size_t, size_t>, std::less<>>* fmtMemberFormatFunctionNames = nullptr;
+    // The qualified name of a class's member format function named symbol (fmtFormatFunctions), its bases' too; empty
+    // where there is none.
+    std::string fmtMemberFormatFunction(ClassDecl* c, uint32_t symbol, int depth = 0)
+    {
+      if (!c || depth > 8 || !fmtFormatFunctions)
+        return std::string();
+      for (Decl* m : c->members)
+        if (m->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(m)->name.parts.size() == 1 &&
+            static_cast<FunctionDecl*>(m)->name.parts[0].symbol == symbol)
+          if (std::string qualified = global.qualifiedName(m); fmtFormatFunctions->count(qualified))
+            return qualified;
+      for (const ClassDecl::Base& base : c->bases)
+        if (std::string qualified = fmtMemberFormatFunction(fmtClassOf(base.type), symbol, depth + 1); !qualified.empty())
+          return qualified;
+      return std::string();
+    }
     // Whether a type is {fmt}'s run-time format, `fmt::runtime_format_string<>`, const or a reference too.
     static bool isFmtRuntimeFormatString(Type* type, const SymbolTable& symbols)
     {
@@ -2175,13 +2427,18 @@
     // names them or a template parameter leaves the function as it is, with a todo: no silent fallback.
     void convertFmtFormatFunction(FunctionDecl* f, size_t formatIndex)
     {
-      // (one whose calls the rewrite does not find: of a name two of them share, or of declarations that differ)
+      // (one whose calls the rewrite does not find: a namespace's of a name two of them share, or of declarations that
+      // differ; a member function's calls are found by its class)
       std::string qualified = global.qualifiedName(f);
-      bool known = false;
+      bool member = f->parent && f->parent->kind == NodeKind::ClassDecl, known = false;
       if (fmtFormatFunctions && fmtFormatFunctionNames)
         if (auto found = fmtFormatFunctions->find(qualified); found != fmtFormatFunctions->end() && found->second.first == formatIndex)
-          if (auto named = fmtFormatFunctionNames->find(symbols.name(f->name.last().symbol)); named != fmtFormatFunctionNames->end())
+        {
+          if (member)
+            known = true;
+          else if (auto named = fmtFormatFunctionNames->find(symbols.name(f->name.last().symbol)); named != fmtFormatFunctionNames->end())
             known = named->second == qualified;
+        }
       if (!known)
       {
         todo(toks[f->token].offset, "a {fmt} format function of a name another one has, or of declarations that differ");
@@ -2227,8 +2484,11 @@
             continue;
           std::vector<std::pair<uint32_t, uint32_t>> ranges = argumentRanges(k + 4);
           size_t skip = word == "format_to" ? 1 : 0;
-          bool pack = false, passes = ranges.size() == skip + 1 + values.size() &&
-                                      fmtPassedParameter(ranges[skip].first, ranges[skip].second, pack) == formatName && !pack;
+          // (a call of another format, `fmt::format_to(dst, " at indices: ")`, is fmt's own: rewriteFmtCall's)
+          bool pack = false;
+          if (ranges.size() <= skip || fmtPassedParameter(ranges[skip].first, ranges[skip].second, pack) != formatName)
+            continue;
+          bool passes = ranges.size() == skip + 1 + values.size() && !pack;
           for (size_t v = 0; passes && v < values.size(); ++v)
             passes = fmtPassedParameter(ranges[skip + 1 + v].first, ranges[skip + 1 + v].second, pack) == values[v] && pack == (v + 1 == values.size());
           if (!passes)
@@ -2240,17 +2500,23 @@
           std::string written = "std::toString(text)";
           if (skip)
           {
-            // (a statement, into a String: format_to's iterator is no value of kpp's)
+            // (a statement into a String, `std::back_inserter(out)` or `fmt::appender(out)`: `out << text`; any other
+            // iterator's, std::formatTo(it, text), the iterator's text as it is written)
             uint32_t a = ranges[0].first;
             bool statement = (toks[k - 1].is(P::Semi) || toks[k - 1].is(P::LBrace) || toks[k - 1].is(P::RBrace)) && last + 1 < toks.size() &&
                              toks[last + 1].is(P::Semi);
-            if (!statement || ranges[0].second != a + 6 || spelling(a) != "std" || !toks[a + 1].is(P::ColonColon) || spelling(a + 2) != "back_inserter" ||
-                !toks[a + 3].is(P::LParen) || toks[a + 4].getKind() != TokenKind::Identifier || !toks[a + 5].is(P::RParen))
+            bool inserter = ranges[0].second == a + 6 && toks[a + 1].is(P::ColonColon) && toks[a + 3].is(P::LParen) &&
+                            toks[a + 4].getKind() == TokenKind::Identifier && toks[a + 5].is(P::RParen) &&
+                            ((spelling(a) == "std" && spelling(a + 2) == "back_inserter") || (spelling(a) == "fmt" && spelling(a + 2) == "appender"));
+            if (statement && inserter)
+              written = std::string(spelling(a + 4)) + " << text";
+            else
             {
-              todo(toks[k].offset, "a {fmt} format function's fmt::format_to into another than std::back_inserter(a string), or not a statement");
-              return;
+              passedOn.push_back({k, ranges[0].first - 1, "std::formatTo("});
+              passedOn.push_back({ranges[0].second, last, ", text)"});
+              k = last;
+              continue;
             }
-            written = std::string(spelling(a + 4)) + " << text";
           }
           passedOn.push_back({k, last, written});
           k = last;
@@ -2320,6 +2586,7 @@
     // known (written as it is). One the pieces do not write is made an error (fmtBreakFormat).
     void fmtOwnCallsByTokens()
     {
+      fmtMemberCallsByTokens();
       if (in.c || !fmtFormatFunctions || !fmtFormatFunctionNames || fmtFormatFunctionNames->empty())
         return;
       for (uint32_t k = 0; k + 1 < toks.size(); ++k)
@@ -2367,6 +2634,39 @@
         };
         if (!fmtRewriteInPlace("own", k, first, literal, wrapped, ranges, formatIndex, kindOf))
           fmtBreakFormat(k + 1, first, end);
+      }
+    }
+    // The calls of a name of a class's format function (fmtMemberFormatFunctionNames) that the walk did not see, whose
+    // class the converter cannot tell: one whose format, where the function takes it, is a literal with a field or a
+    // brace (`FMT_STRING("...")` and `fmt::runtime("...")` too) is made an error (fmtBreakFormat), as its literal would
+    // be printed with its fields as text; one of no brace writes the same text either way.
+    void fmtMemberCallsByTokens()
+    {
+      if (in.c || !fmtMemberFormatFunctionNames || fmtMemberFormatFunctionNames->empty())
+        return;
+      for (uint32_t k = 0; k + 1 < toks.size(); ++k)
+      {
+        if (toks[k].getKind() != TokenKind::Identifier || !toks[k + 1].is(P::LParen) || fmtOwnCallsWalked.count(k + 1))
+          continue;
+        auto found = fmtMemberFormatFunctionNames->find(spelling(k));
+        if (found == fmtMemberFormatFunctionNames->end())
+          continue;
+        std::vector<std::pair<uint32_t, uint32_t>> ranges = argumentRanges(k + 2);
+        for (size_t i = 0; i < ranges.size(); ++i)
+        {
+          if (found->second.first != SIZE_MAX && i != found->second.first)
+            continue;
+          uint32_t first = ranges[i].first, end = ranges[i].second;
+          bool wrapped = end >= first + 4 && toks[first + 1].is(P::LParen) && toks[end - 1].is(P::RParen) && spelling(first) == "FMT_STRING";
+          bool runtime = end >= first + 6 && spelling(first) == "fmt" && toks[first + 1].is(P::ColonColon) && spelling(first + 2) == "runtime" &&
+                         toks[first + 3].is(P::LParen) && toks[end - 1].is(P::RParen);
+          uint32_t literal = wrapped ? first + 2 : runtime ? first + 4 : first;
+          bool braces = false;
+          for (uint32_t t = literal; t < end && toks[t].getKind() == TokenKind::String; ++t)
+            braces = braces || spelling(t).find_first_of("{}") != std::string_view::npos;
+          if (literal < end && toks[literal].getKind() == TokenKind::String && braces)
+            fmtBreakFormat(k + 1, first, end);
+        }
       }
     }
     // {fmt}'s formatter of a program's types (OpenTTD's core/format.hpp) is their text in kpp, an appendTo (design.md 14),

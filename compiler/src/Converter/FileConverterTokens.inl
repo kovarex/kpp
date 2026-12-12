@@ -4587,6 +4587,14 @@
                                   : readsMember || callsMacro ? cppWrittenOutObject(*body, t.offset, {name})
                                                               : *body;
             written = withFileAndLine(written, t.offset);
+            // (in C++ the {fmt} calls in its text, rewritten as a function-like macro's expansion has them: Blender's
+            // rna_color.cc COLRAMP_GETPATH, a block whose `path = fmt::format("{}.elements[{}]", texture_path, index);`
+            // stayed as written, "'fmt' is not declared")
+            if (!in.c)
+            {
+              noteFmtMacroArguments({}, {});
+              written = rewriteFmtText(written);
+            }
             if (in.c)
               written = qualifyScopedNames(written);
             else if (!readsMember && !callsMacro && !afterMember && !afterQualifier)

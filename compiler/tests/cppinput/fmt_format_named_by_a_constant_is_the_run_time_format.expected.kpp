@@ -1,0 +1,25 @@
+// cppinput: a format that names a constant of a literal's text (Blender's armature.cc: `constexpr const char
+// *format_string = "unnamed.{:0>3}";` and `fmt::format(format_string, unique_index)`), which {fmt} reads when compiling,
+// is the library's run-time format, std::formatRuntime(format_string, values...), which reads the same text when it
+// runs; the constant stays, read, and an enumeration is its number, as format_as gave it to {fmt}. Before, the call
+// stayed as it was, "'fmt' is not declared".
+
+enum class Side { Left, Right };
+
+i32 format_as(Side side) { return i32(side); }
+
+constexpr std::StringView bone_format = "{}.{}";
+
+std::String unique_name(i32 unique_index)
+{
+  constexpr const char *format_string = "unnamed.{:0>3}";
+  return std::formatRuntime(format_string, unique_index);
+}
+
+i32 main()
+{
+  i32 failures = 0;
+  if (unique_name(7) != "unnamed.007") ++failures;
+  if (std::formatRuntime(bone_format, "arm", i32(Side::Right)) != "arm.1") ++failures;
+  return failures;
+}
