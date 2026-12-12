@@ -410,6 +410,35 @@ namespace codegen
       std::vector<const Ty*> layouts;
     };
     NameKeyMap<ConstantGlobal> constantGlobals;
+    // The variable templates' values the code took (ConstHooks::variable: a fold, an object's data), by the definition each
+    // was taken from and its arguments (the key: it, then each parameter and its argument), with the value taken. An edit can
+    // change one with no walk of the code holding it reading anything it read (code that names `isSmall<Holder>` is walked
+    // for its type, which is the same), so a server's build looks each one up again where the resolver keeps it
+    // (rebuildModules): what holds one that changed is emitted again (the definitions note the variable template as an
+    // initializer they read, Shared::Definition::inlined), and an object of one made again (variableObjects).
+    struct VariableValue
+    {
+      VariableDecl* source = nullptr;
+      std::vector<std::pair<Decl*, const Ty*>> args;
+      ConstValue value;
+    };
+    std::map<std::vector<const void*>, VariableValue> variableValues;
+    // A variable template's object for some arguments (Emitter::variableTemplateObject: `@"isSmall<Holder>"`, defined in the
+    // shared declarations by its first use), by its IR name: the variable template as it was named, the value's key in
+    // variableValues (empty: its fold took none), the type its definition gives it and the one its value is converted to, and
+    // which of the definitions it is (a scalar constant's, a class object's, a global's). A server's build makes its
+    // definition again with the value asked again, and puts it in the kept one's place where it changed (rebuildModules,
+    // constantLines).
+    struct VariableObject
+    {
+      VariableDecl* v = nullptr;
+      std::vector<const void*> key;
+      const Ty* type = nullptr;
+      const Ty* valueType = nullptr;
+      enum class Kind : uint8_t { Scalar, Object, Global } kind = Kind::Scalar;
+    };
+    std::map<std::string, VariableObject> variableObjects;
+    std::mutex variableValuesMutex; // (both: emitters take them on every thread)
     NameKeyMap<std::string> threadLocalInits; // a thread_local global built per thread -> the function building it
     std::vector<NameKeySet> vtablesIn; // per module: the vtables it already has
     // Per module: each of those vtables and descriptors -> the functions whose emission asked the module for it, by the hashes of

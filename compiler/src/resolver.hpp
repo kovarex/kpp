@@ -474,6 +474,7 @@ public:
   DependencyStats dependencyStats();
   // Whether the resolve records them (before resolveAll; a compile server's builds do).
   static void recordDependencies(bool on);
+  static bool recordsDependencies();
 
   // The compile server's body edit (docs/compile-speed.md, "What an edit builds again"): a file whose function bodies
   // alone changed is walked again in the kept program. resolveDone: what is instantiated from now
@@ -864,6 +865,13 @@ public:
   std::optional<ConstValue> evaluateEnumerator(Decl* enumerator, const Ty* enumType, const ConstHooks& hooks);
   std::optional<ConstValue> evaluateInitializer(const Ty* t, Expr* init, ParsedFile* file, Decl* context, const TemplateArgs& args,
                                                 const ConstHooks& hooks);
+  // The value of variable template definition source (the primary or the specialisation that arguments picked) for the
+  // arguments of its parameters (and of the classes' around a member template), as the evaluator takes it where code names
+  // it (ConstHooks::variable gave both): kept, or computed again with what it reads now.
+  std::optional<ConstValue> variableTemplateValueFor(VariableDecl* source, const std::vector<std::pair<Decl*, const Ty*>>& args,
+                                                     const ConstHooks& hooks);
+  // That value as the resolver keeps it, computing nothing (none: not kept, as after an edit of what computing it read).
+  std::optional<ConstValue> keptVariableTemplateValue(VariableDecl* source, const std::vector<std::pair<Decl*, const Ty*>>& args);
   // Re-types the body of f for one instantiation (expression types and resolved callees are
   // rewritten in place). objectType: the instantiated class for members, or null. packElement:
   // args bind a parameter pack to one of its elements (to emit a pattern of its expansion), and

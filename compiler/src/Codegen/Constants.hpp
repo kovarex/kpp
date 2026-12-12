@@ -231,6 +231,9 @@
     // layout and offset hooks, foldHooks: Shared::ConstantGlobal::layouts).
     std::vector<const Decl*>* globalRan = nullptr;
     std::vector<const Ty*>* globalLayouts = nullptr;
+    // While variableTemplateObject folds an object's value: the key of the variable template's value the fold took last
+    // (ConstHooks::variable, Shared::variableValues), the object's own (one it reads inside is taken before it).
+    std::vector<const void*>* variableKeyTaken = nullptr;
 
     // A changed layout (rebuildLLVM): every answer this emitter remembers from layouts goes.
     void forgetLayoutAnswers();

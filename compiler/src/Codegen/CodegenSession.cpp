@@ -2413,6 +2413,22 @@ static bool sameButLines(const std::vector<std::string>& before, const std::vect
   return sameButLines(before, after.begin(), after.end());
 }
 
+// Whether two values the evaluator gave are the same value (a part, an element, what an address names, each alike).
+static bool sameConstValue(const ConstValue& a, const ConstValue& b)
+{
+  if (a.kind != b.kind || a.type != b.type || a.i != b.i || std::memcmp(&a.f, &b.f, sizeof a.f) != 0 || !a.parts != !b.parts || !a.target != !b.target)
+    return false;
+  if (a.parts && a.parts != b.parts)
+  {
+    if (a.parts->size() != b.parts->size())
+      return false;
+    for (size_t i = 0; i < a.parts->size(); ++i)
+      if (!sameConstValue((*a.parts)[i], (*b.parts)[i]))
+        return false;
+  }
+  return !a.target || a.target == b.target || *a.target == *b.target;
+}
+
 // A constant global whose initializer read an edited function or constant, or was edited (no constructor to emit again). One
 // codegen never defined: its value reached the code only through folds, each of which ran its initializer, the edited function
 // too, and recorded what it ran and read (the interpreter's `ran` and `read` hooks, Shared::Definition::inlined): those
@@ -2788,18 +2804,42 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // InitializerList arrays) go and are emitted again, as their first use emitted them. One with no constructor (a constant:
   // folded, or in the shared declarations) stays when its value is the one it had, or takes its new value's line in the shared
   // declarations (keptConstantGlobal, constantLines: below, with the layouts), else codegen is in full.
+  // The variable templates' values the code took (Shared::variableValues), each looked up where the resolver keeps it, before
+  // this build's code generator asks any: one that is not kept now (the resolver forgot it, as an edit of a name its computation
+  // looked up, of a class's member list or a layout it read, or of a body it ran forgets it) or is another (computed again by a
+  // walk) is held by code no walk found reading what changed, as a walk of code naming `isSmall<Holder>` takes its type alone.
+  // That code is emitted again (edited, below), as code that read an edited constant's initializer is (its definition noted the
+  // variable template with the bodies it inlined, a constant global's record with what it ran), taking the value anew, and an
+  // object of one is made again below (variableObjects). Until 2026-12-12 they kept the value they had: `@"isSmall<Holder>"`
+  // and a fold of `fromList<Holder, i32, i32&>` the one Holder had before a data member was taken out, silently
+  // (kpp/server_variable_template_value_follows_an_edit).
+  std::map<std::vector<const void*>, Shared::VariableValue> valuesChanged;
+  for (auto it = sh.variableValues.begin(); it != sh.variableValues.end();)
+  {
+    std::optional<ConstValue> kept = e.global.keptVariableTemplateValue(it->second.source, it->second.args);
+    if (kept && sameConstValue(*kept, it->second.value))
+    {
+      ++it;
+      continue;
+    }
+    valuesChanged.insert(*it);
+    it = sh.variableValues.erase(it); // (taken again where the code holding it is emitted again)
+  }
   std::map<std::string, std::string> constantLines;
   std::vector<Shared::GlobalInit> globalsAgain;
+  // (a constant's made again with the layouts the code is emitted with: here, or where an edit changed class layouts once the
+  // changed ones are dropped below, as the constant globals that ran an edited function are, remakeRanEdited)
+  std::vector<const Decl*> changedConstants;
   for (const Decl* g : changedGlobals)
   {
-    auto it = sh.globalInitsOf.find(g);
-    if (it == sh.globalInitsOf.end() && keptConstantGlobal(sh, e, g, constantLines))
+    // (a variable template's values, which the code took from the resolver: each looked up again below, valuesChanged)
+    if (g->kind == NodeKind::VariableDecl && !g->templateParams.empty())
       continue;
+    auto it = sh.globalInitsOf.find(g);
     if (it == sh.globalInitsOf.end())
     {
-      out.declined = "the global " + e.global.qualifiedName(const_cast<Decl*>(g)) +
-                     " read an edited function or has an edited initializer, and it has no constructor to emit again";
-      return out;
+      changedConstants.push_back(g);
+      continue;
     }
     for (const std::string& fnName : it->second)
       if (owners.insert(fnName).second)
@@ -2808,6 +2848,19 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         sameClosures.insert(fnName); // (its initializer is the one it had)
       }
   }
+  auto remakeChangedConstants = [&]
+  {
+    for (const Decl* g : changedConstants)
+      if (!keptConstantGlobal(sh, e, g, constantLines))
+      {
+        out.declined = "the global " + e.global.qualifiedName(const_cast<Decl*>(g)) +
+                       " read an edited function or has an edited initializer, and it has no constructor to emit again";
+        return false;
+      }
+    return true;
+  };
+  if (changedLayouts.empty() && !remakeChangedConstants())
+    return out;
   // Code holding a source position an edit moved (Shared::Definition::positions: an assert's line and column, a check's, a test
   // call's, a caller location's, in its own body or an inlined callee's or a default argument's) is emitted again with the body it
   // had, in every build: its text is then a build from scratch's, and where only its lines changed its object is patched, not
@@ -2874,27 +2927,40 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   for (const Decl* g : changedGlobals)
     if (g->kind == NodeKind::VariableDecl && !sh.globalInitsOf.count(g))
       edited.insert(g);
+  for (const auto& [key, taken] : valuesChanged)
+    edited.insert(taken.source);
   // The constant globals whose evaluation ran a changed or removed body: their data made again, kept
   // when it is the same (keptConstantGlobal), else codegen in full. No walk records that a global's
   // initializer read a constructor, so the readers above miss them: until 2026-11-10 a constant `const V
   // scale = V(1.5, 2)` kept the value of the constructor before its edit, silently (`3 5` where a build
   // from scratch printed `4 6`, kpp/server_constant_global_reads_an_edited_constructor).
+  // Made again here, or where an edit changed class layouts below, once the changed ones are dropped: made here, the evaluation
+  // would measure the old ones, and the resolver keep what it computed from them (a variable template's value, a static
+  // member's) for the evaluations made after the drop, which then take it. Until 2026-12-12 `constexpr usize measured =
+  // usize(helper()) + sz<Holder>;` kept the size Holder had before a data member was added in the build that edited helper,
+  // which made it again here, and so did the code's `sz<Holder>` (kpp/server_variable_template_value_follows_an_edit).
+  std::vector<std::string> ranEdited;
+  for (const auto& [name, c] : sh.constantGlobals)
+    if (std::any_of(c.ran.begin(), c.ran.end(), [&](const Decl* f) { return edited.count(f) != 0; }))
+      ranEdited.push_back(name);
+  std::sort(ranEdited.begin(), ranEdited.end());
+  auto remakeRanEdited = [&](const std::set<std::string>& madeAgainAlready)
   {
-    std::vector<std::string> ranEdited;
-    for (const auto& [name, c] : sh.constantGlobals)
-      if (std::any_of(c.ran.begin(), c.ran.end(), [&](const Decl* f) { return edited.count(f) != 0; }))
-        ranEdited.push_back(name);
-    std::sort(ranEdited.begin(), ranEdited.end());
     for (const std::string& name : ranEdited)
     {
+      if (madeAgainAlready.count(name))
+        continue;
       const Shared::ConstantGlobal c = sh.constantGlobals.at(name);
       if (c.classTy || !keptConstantGlobal(sh, e, c.v, constantLines))
       {
         out.declined = "the constant global " + name + " ran an edited function or read an edited constant, and its value is not the one kept";
-        return out;
+        return false;
       }
     }
-  }
+    return true;
+  };
+  if (changedLayouts.empty() && !remakeRanEdited({}))
+    return out;
   // An instance whose template's body (the definition it is emitted from, as written: an
   // out-of-line one, an explicit specialisation) changed is emitted again too, from the copy the
   // resolver checked again.
@@ -3457,6 +3523,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
           polymorphicDropped.push_back({e.types.unqualified(d.emitted->classTy), d.name});
       }
   }
+  std::set<std::string> madeForLayouts; // (the constant globals made again with the new layouts)
   if (!droppedLayouts.empty())
   {
     // A function that used a dropped layout without a record of how it was emitted cannot be emitted
@@ -3515,8 +3582,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         out.declined = "the constant global " + name + " measured a changed layout, and its value is not the one kept";
         return out;
       }
+      madeForLayouts.insert(name);
     }
   }
+  if (!changedLayouts.empty() && (!remakeChangedConstants() || !remakeRanEdited(madeForLayouts)))
+    return out;
   // An edited function that a build from scratch inlines into every caller now (trivialDefinition, trivialConstructor) and that
   // no kept code inlined before (the definitions' records name what each inlined): the kept code that calls it is emitted again,
   // to inline it (a constructor's callers name its class, not it, so its walk's readers are not they), and an instance of an
@@ -4363,6 +4433,76 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // An error, or a first use that added to the shared declarations (in every module): from scratch.
   // What it was goes to the server's log (the first one, cut).
   auto cut = [](const std::string& text) { return text.substr(0, std::min(text.find('\n'), size_t(240))); };
+  // The variable templates' objects (Shared::variableObjects) whose values the resolver forgot or changed (valuesChanged, above),
+  // each made again with its value computed again, now with the code generator's hooks (a layout dropped above is laid out
+  // again as the value measures it, its type line taking the old one's place below): one whose definition is another now takes
+  // the kept one's place, as a constant's whose value changed (constantLines), and one that cannot be made again, or names
+  // other globals or types now, is codegen in full. (One whose own type's layout changed names it: declined above.)
+  if (!sh.variableObjects.empty())
+  {
+    std::string_view text = sh.decls.text;
+    auto namesIn = [](std::string_view line)
+    {
+      std::vector<std::string_view> names;
+      irNamesIn(line, [&](size_t at, size_t length) { names.push_back(line.substr(at, length)); });
+      Emitter::typeNamesIn(line, [&](std::string_view type) { names.push_back(type); });
+      std::sort(names.begin(), names.end());
+      names.erase(std::unique(names.begin(), names.end()), names.end());
+      return names;
+    };
+    for (const auto& [name, o] : sh.variableObjects)
+    {
+      auto taken = valuesChanged.find(o.key);
+      if (!o.key.empty() && taken == valuesChanged.end())
+        continue;
+      std::string_view kept;
+      std::string head = name + " = linkonce_odr ";
+      for (size_t at = text.find(head); at != std::string_view::npos && kept.empty(); at = text.find(head, at + 1))
+        if (at == 0 || text[at - 1] == '\n')
+          kept = text.substr(at, text.find('\n', at) - at + 1);
+      if (kept.empty())
+        continue; // (one this build made: its definition is a first use, below)
+      if (o.key.empty())
+      {
+        out.declined = "the variable template's object " + name + ", whose value is not kept";
+        return out;
+      }
+      VariableDecl* source = taken->second.source;
+      std::vector<std::pair<Decl*, const Ty*>> args = taken->second.args;
+      size_t errorsBefore = e.errors.size(), hiddenBefore = e.hiddenErrors, inlinedBefore = e.inlinedNow.size();
+      bool layoutFailed = false;
+      std::string line;
+      try
+      {
+        ConstHooks hooks = e.foldHooks(o.v, layoutFailed);
+        std::optional<ConstValue> now = e.global.variableTemplateValueFor(source, args, hooks);
+        if (!layoutFailed)
+          line = e.variableObjectLine(name, o, now, o.v);
+      }
+      catch (Emitter::Unsupported&)
+      {
+        line.clear();
+      }
+      bool failed = e.errors.size() != errorsBefore || e.hiddenErrors != hiddenBefore;
+      e.errors.resize(std::min(e.errors.size(), errorsBefore));
+      e.hiddenErrors = hiddenBefore;
+      if (e.inlinedNow.size() > inlinedBefore)
+        e.inlinedNow.resize(inlinedBefore);
+      if (line.empty() || failed)
+      {
+        out.declined = "the variable template's object " + name + ", which cannot be made again";
+        return out;
+      }
+      if (line == kept)
+        continue;
+      if (namesIn(line) != namesIn(kept))
+      {
+        out.declined = "the variable template's object " + name + ", whose definition names other globals or types now";
+        return out;
+      }
+      constantLines[std::string(kept)] = line;
+    }
+  }
   // The dropped layouts not laid out again by a function emitted again: laid out now (a type line
   // names them). Each new type line replaces the old one in the shared declarations' text, where it
   // sorts the same (its name), and the modules are assembled again with them. So does a constant's

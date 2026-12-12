@@ -2663,12 +2663,24 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
     key.push_back(p.param);
     key.push_back(p.type);
   }
+  // (the code generator's hook told each value it takes: ConstHooks::variable)
+  auto told = [&](const ConstValue& value)
+  {
+    if (const ConstHooks* h = constHooks(); h && h->variable && keep)
+    {
+      std::vector<std::pair<Decl*, const Ty*>> args;
+      for (const Subst::Pair& p : sourceSubst.pairs)
+        args.push_back({p.param, p.type});
+      h->variable(source, args, value);
+    }
+  };
   if (keep)
     if (const MemberConstant* hit = variableTemplateValues.find(key))
     {
       replayUses(hit->uses);
       if (!cachedNestingFits(hit->needed))
         return std::nullopt;
+      told(hit->value);
       return hit->value;
     }
   for (const ValueInProgress& p : valuesInProgress)
@@ -2723,6 +2735,8 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
     value = constAsDeclared(constInitValue(source->init, vctx, 1, declared), declared);
   if (value && keep && !evaluation.tripped() && !evaluation.cutFromOutside())
     variableTemplateValues.keep(std::move(key), *value, collected.uses, evaluation.needed());
+  if (value)
+    told(*value);
   return value;
 }
 

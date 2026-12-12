@@ -183,6 +183,23 @@ auto codegen::Emitter::foldHooks(Node* at, bool& layoutFailed) -> ConstHooks
   // So is a constant's initializer it read: the folded value changes with an edit of it, which no walk of the code holding the
   // value need have named (`*pointer` of a pointer to it, another constant made of it).
   hooks.read = [this](const VariableDecl* v) { noteInlined(v); };
+  // And so is a variable template's value it takes, which an edit of what computing it read can change with no walk of the
+  // code reading any of that (a compile server's build looks it up again: Shared::variableValues). Only a server's.
+  if (GlobalScope::recordsDependencies())
+    hooks.variable = [this](VariableDecl* source, const std::vector<std::pair<Decl*, const Ty*>>& args, const ConstValue& value)
+    {
+      noteInlined(source);
+      std::vector<const void*> key{source};
+      for (const auto& [param, type] : args)
+      {
+        key.push_back(param);
+        key.push_back(type);
+      }
+      if (variableKeyTaken)
+        *variableKeyTaken = key;
+      std::lock_guard lock(sh.variableValuesMutex);
+      sh.variableValues[std::move(key)] = Shared::VariableValue{source, args, value};
+    };
   return hooks;
 }
 

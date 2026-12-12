@@ -1,0 +1,337 @@
+// spec: a compile server's build after an edit that changes a variable template's value for the arguments code names it
+// with (data members taken out of the classes it measures or builds from braces, an overload added that its requires
+// expression's call takes, each put back, one with a body edit in the same build) is incremental, and its program prints
+// what a build from scratch prints: the values folded into code, the templates' objects (a size, a requires expression's,
+// a non-constant variable's, a class object of a size and an alignment), a template's instance that folded one, and the
+// constant globals made of one (`measured` also runs a function edited beside the layout, `callableGlobal` reads the
+// requires expression); until 2026-12-12 the server kept the values the code had taken, silently (`16` where a build from
+// scratch printed `4`, `false` for `true`)
+// found by the compile server's edit fuzzer (2026-12-12)
+// steps: incremental
+//--- step: the program
+int main()
+{
+  usize folded = sz<Holder>;
+  bool listFolded = fromList<ValueThenRef, i32, i32&>;
+  bool callableFolded = callable<Box>;
+  const Pair& p = sizes<Holder>;
+  std::println(sz<Holder>);
+  std::println(fromList<ValueThenRef, i32, i32&>);
+  std::println(callable<Box>, " ", callableGlobal);
+  std::println(sizeOfIt<Holder>);
+  std::println(folded, " ", listFolded, " ", callableFolded, " ", show<Holder>(), " ", total, " ", measured, " ", p.first, " ", p.second);
+  return 0;
+}
+// expect: 16
+// expect: true
+// expect: false false
+// expect: 16
+// expect: 16 true false 116 17 17 16 8
+//--- file: classes.kpp
+struct Holder
+{
+  i32 a = 0;
+  i64 b = 0;
+};
+struct ValueThenRef
+{
+  i32 n = 0;
+  i32& r;
+};
+struct Box
+{
+  i32 n = 0;
+};
+struct Pair
+{
+  usize first = 0;
+  usize second = 0;
+};
+//--- file: templates.kpp
+template<typename T>
+constexpr usize sz = sizeof(T);
+template<typename T>
+usize sizeOfIt = sizeof(T);
+template<typename U>
+void takesU(U&& u) { (void)u; }
+template<typename T, typename... Args>
+constexpr bool fromList = requires { takesU<T>({std::declval<Args>()...}); };
+template<typename T>
+constexpr bool callable = requires(T t) { probe(t); };
+template<typename T>
+constexpr Pair sizes{sizeof(T), alignof(T)};
+template<typename T>
+usize show()
+{
+  usize k = sz<T>;
+  return k + 100;
+}
+constexpr usize part = sz<Holder>;
+constexpr usize total = part + 1;
+constexpr usize measured = usize(helper()) + sz<Holder>;
+constexpr bool callableGlobal = callable<Box>;
+//--- file: probe.kpp
+void probe(i64 x) { (void)x; }
+//--- file: helper.kpp
+i64 helper() { return 1; }
+//--- step: a data member taken out of Holder and of ValueThenRef
+int main()
+{
+  usize folded = sz<Holder>;
+  bool listFolded = fromList<ValueThenRef, i32, i32&>;
+  bool callableFolded = callable<Box>;
+  const Pair& p = sizes<Holder>;
+  std::println(sz<Holder>);
+  std::println(fromList<ValueThenRef, i32, i32&>);
+  std::println(callable<Box>, " ", callableGlobal);
+  std::println(sizeOfIt<Holder>);
+  std::println(folded, " ", listFolded, " ", callableFolded, " ", show<Holder>(), " ", total, " ", measured, " ", p.first, " ", p.second);
+  return 0;
+}
+// expect: 4
+// expect: false
+// expect: false false
+// expect: 4
+// expect: 4 false false 104 5 5 4 4
+//--- file: classes.kpp
+struct Holder
+{
+  i32 a = 0;
+};
+struct ValueThenRef
+{
+  i32& r;
+};
+struct Box
+{
+  i32 n = 0;
+};
+struct Pair
+{
+  usize first = 0;
+  usize second = 0;
+};
+//--- file: templates.kpp
+template<typename T>
+constexpr usize sz = sizeof(T);
+template<typename T>
+usize sizeOfIt = sizeof(T);
+template<typename U>
+void takesU(U&& u) { (void)u; }
+template<typename T, typename... Args>
+constexpr bool fromList = requires { takesU<T>({std::declval<Args>()...}); };
+template<typename T>
+constexpr bool callable = requires(T t) { probe(t); };
+template<typename T>
+constexpr Pair sizes{sizeof(T), alignof(T)};
+template<typename T>
+usize show()
+{
+  usize k = sz<T>;
+  return k + 100;
+}
+constexpr usize part = sz<Holder>;
+constexpr usize total = part + 1;
+constexpr usize measured = usize(helper()) + sz<Holder>;
+constexpr bool callableGlobal = callable<Box>;
+//--- file: probe.kpp
+void probe(i64 x) { (void)x; }
+//--- file: helper.kpp
+i64 helper() { return 1; }
+//--- step: an overload of probe added that callable's call takes
+int main()
+{
+  usize folded = sz<Holder>;
+  bool listFolded = fromList<ValueThenRef, i32, i32&>;
+  bool callableFolded = callable<Box>;
+  const Pair& p = sizes<Holder>;
+  std::println(sz<Holder>);
+  std::println(fromList<ValueThenRef, i32, i32&>);
+  std::println(callable<Box>, " ", callableGlobal);
+  std::println(sizeOfIt<Holder>);
+  std::println(folded, " ", listFolded, " ", callableFolded, " ", show<Holder>(), " ", total, " ", measured, " ", p.first, " ", p.second);
+  return 0;
+}
+// expect: 4
+// expect: false
+// expect: true true
+// expect: 4
+// expect: 4 false true 104 5 5 4 4
+//--- file: classes.kpp
+struct Holder
+{
+  i32 a = 0;
+};
+struct ValueThenRef
+{
+  i32& r;
+};
+struct Box
+{
+  i32 n = 0;
+};
+struct Pair
+{
+  usize first = 0;
+  usize second = 0;
+};
+//--- file: templates.kpp
+template<typename T>
+constexpr usize sz = sizeof(T);
+template<typename T>
+usize sizeOfIt = sizeof(T);
+template<typename U>
+void takesU(U&& u) { (void)u; }
+template<typename T, typename... Args>
+constexpr bool fromList = requires { takesU<T>({std::declval<Args>()...}); };
+template<typename T>
+constexpr bool callable = requires(T t) { probe(t); };
+template<typename T>
+constexpr Pair sizes{sizeof(T), alignof(T)};
+template<typename T>
+usize show()
+{
+  usize k = sz<T>;
+  return k + 100;
+}
+constexpr usize part = sz<Holder>;
+constexpr usize total = part + 1;
+constexpr usize measured = usize(helper()) + sz<Holder>;
+constexpr bool callableGlobal = callable<Box>;
+//--- file: probe.kpp
+void probe(i64 x) { (void)x; }
+void probe(Box b) { (void)b; }
+//--- file: helper.kpp
+i64 helper() { return 1; }
+//--- step: Holder's data member put back, and helper edited in the same build
+int main()
+{
+  usize folded = sz<Holder>;
+  bool listFolded = fromList<ValueThenRef, i32, i32&>;
+  bool callableFolded = callable<Box>;
+  const Pair& p = sizes<Holder>;
+  std::println(sz<Holder>);
+  std::println(fromList<ValueThenRef, i32, i32&>);
+  std::println(callable<Box>, " ", callableGlobal);
+  std::println(sizeOfIt<Holder>);
+  std::println(folded, " ", listFolded, " ", callableFolded, " ", show<Holder>(), " ", total, " ", measured, " ", p.first, " ", p.second);
+  return 0;
+}
+// expect: 16
+// expect: false
+// expect: true true
+// expect: 16
+// expect: 16 false true 116 17 18 16 8
+//--- file: classes.kpp
+struct Holder
+{
+  i32 a = 0;
+  i64 b = 0;
+};
+struct ValueThenRef
+{
+  i32& r;
+};
+struct Box
+{
+  i32 n = 0;
+};
+struct Pair
+{
+  usize first = 0;
+  usize second = 0;
+};
+//--- file: templates.kpp
+template<typename T>
+constexpr usize sz = sizeof(T);
+template<typename T>
+usize sizeOfIt = sizeof(T);
+template<typename U>
+void takesU(U&& u) { (void)u; }
+template<typename T, typename... Args>
+constexpr bool fromList = requires { takesU<T>({std::declval<Args>()...}); };
+template<typename T>
+constexpr bool callable = requires(T t) { probe(t); };
+template<typename T>
+constexpr Pair sizes{sizeof(T), alignof(T)};
+template<typename T>
+usize show()
+{
+  usize k = sz<T>;
+  return k + 100;
+}
+constexpr usize part = sz<Holder>;
+constexpr usize total = part + 1;
+constexpr usize measured = usize(helper()) + sz<Holder>;
+constexpr bool callableGlobal = callable<Box>;
+//--- file: probe.kpp
+void probe(i64 x) { (void)x; }
+void probe(Box b) { (void)b; }
+//--- file: helper.kpp
+i64 helper() { return 2; }
+//--- step: the overload taken out again, and ValueThenRef's data member put back
+int main()
+{
+  usize folded = sz<Holder>;
+  bool listFolded = fromList<ValueThenRef, i32, i32&>;
+  bool callableFolded = callable<Box>;
+  const Pair& p = sizes<Holder>;
+  std::println(sz<Holder>);
+  std::println(fromList<ValueThenRef, i32, i32&>);
+  std::println(callable<Box>, " ", callableGlobal);
+  std::println(sizeOfIt<Holder>);
+  std::println(folded, " ", listFolded, " ", callableFolded, " ", show<Holder>(), " ", total, " ", measured, " ", p.first, " ", p.second);
+  return 0;
+}
+// expect: 16
+// expect: true
+// expect: false false
+// expect: 16
+// expect: 16 true false 116 17 18 16 8
+//--- file: classes.kpp
+struct Holder
+{
+  i32 a = 0;
+  i64 b = 0;
+};
+struct ValueThenRef
+{
+  i32 n = 0;
+  i32& r;
+};
+struct Box
+{
+  i32 n = 0;
+};
+struct Pair
+{
+  usize first = 0;
+  usize second = 0;
+};
+//--- file: templates.kpp
+template<typename T>
+constexpr usize sz = sizeof(T);
+template<typename T>
+usize sizeOfIt = sizeof(T);
+template<typename U>
+void takesU(U&& u) { (void)u; }
+template<typename T, typename... Args>
+constexpr bool fromList = requires { takesU<T>({std::declval<Args>()...}); };
+template<typename T>
+constexpr bool callable = requires(T t) { probe(t); };
+template<typename T>
+constexpr Pair sizes{sizeof(T), alignof(T)};
+template<typename T>
+usize show()
+{
+  usize k = sz<T>;
+  return k + 100;
+}
+constexpr usize part = sz<Holder>;
+constexpr usize total = part + 1;
+constexpr usize measured = usize(helper()) + sz<Holder>;
+constexpr bool callableGlobal = callable<Box>;
+//--- file: probe.kpp
+void probe(i64 x) { (void)x; }
+//--- file: helper.kpp
+i64 helper() { return 2; }

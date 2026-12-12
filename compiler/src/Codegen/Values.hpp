@@ -170,6 +170,11 @@
     bool isConstValue(VariableDecl* v);
     std::string variableTemplateObject(NameExpr* n, VariableDecl* v, Node* at);
     std::optional<Value> variableTemplateConstant(Expr* e, const Ty* t);
+    // A variable template's value as the scalar constant of type vt it is (null: of the type the evaluator gave the value).
+    std::optional<Value> scalarConstantOf(std::optional<ConstValue> c, const Ty* vt);
+    // The definition of a variable template's object (variableTemplateObject's line after its comdat's) holding value: empty
+    // when the value is none it can hold.
+    std::string variableObjectLine(const std::string& name, const Shared::VariableObject& o, const std::optional<ConstValue>& value, Node* at);
 
     std::string lvalue(Expr* e);
     std::string prefixTarget; // The address the last built-in `++`/`--` wrote: lvalue's for a prefix one.

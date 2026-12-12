@@ -1025,8 +1025,13 @@ auto codegen::Emitter::variableTemplateConstant(Expr* e, const Ty* t) -> std::op
   // the type the use has; while that is still the template's (`T`), of the type the evaluator gave
   // the value, the declared one for these arguments.
   auto usable = [this](const Ty* x) { return x && x->isKnown() && !types.isDependent(x) ? types.unqualified(types.stripRef(x)) : nullptr; };
-  const Ty* vt = usable(e->ty) ? usable(e->ty) : usable(t);
-  std::optional<ConstValue> c = foldAs(foldConst(e), vt);
+  return scalarConstantOf(foldConst(e), usable(e->ty) ? usable(e->ty) : usable(t));
+}
+
+auto codegen::Emitter::scalarConstantOf(std::optional<ConstValue> value, const Ty* vt) -> std::optional<Value>
+{
+  auto usable = [this](const Ty* x) { return x && x->isKnown() && !types.isDependent(x) ? types.unqualified(types.stripRef(x)) : nullptr; };
+  std::optional<ConstValue> c = foldAs(std::move(value), vt);
   if (!c || !c->isScalar())
     return std::nullopt;
   const Ty* ct = vt ? vt : usable(c->type);
@@ -1048,6 +1053,20 @@ auto codegen::Emitter::variableTemplateObject(NameExpr* n, VariableDecl* v, Node
   // object, "Wrapper::val<2>", holding the value of whichever module named it first: `*&Wrapper<2>::val<2>` read 3 for 4.
   const Ty* holder = staticMemberClass(v, n, at, nullptr);
   std::string name = "@\"" + (holder ? irString(holder) + "::" + sym(v->name.last().symbol) : withSpecialisationArgs(qualifiedName(v), v)) + "<" + spelled + ">\"";
+  // Its definition goes to the shared declarations once, with the value its first use folds, which an edit can change with no
+  // walk of the code naming it reading what changed (`@"isSmall<Holder>"` of a data member added to Holder): a compile
+  // server's build makes it again (rebuildModules), from this record, by the key of the value the fold took (the hooks'
+  // variable, the object's own the last: one it reads is taken inside it).
+  std::vector<const void*> key;
+  Restore keyRestore(variableKeyTaken);
+  variableKeyTaken = &key;
+  auto record = [&](Shared::VariableObject::Kind kind, const Ty* type, const Ty* valueType)
+  {
+    if (!GlobalScope::recordsDependencies())
+      return;
+    std::lock_guard lock(sh.variableValuesMutex);
+    sh.variableObjects[name] = Shared::VariableObject{v, key, type, valueType, kind};
+  };
   if (!isConstValue(v))
   {
     // `template<class T> T value = T(3);`: one object for each arguments, whichever module names it
@@ -1062,6 +1081,8 @@ auto codegen::Emitter::variableTemplateObject(NameExpr* n, VariableDecl* v, Node
     {
       decls += "$" + name.substr(1) + " = comdat any\n";
       decls += name + " = linkonce_odr global " + llType(t, at) + " " + (value ? value->text : zeroImage(t, at)) + ", comdat\n";
+      if (value)
+        record(Shared::VariableObject::Kind::Global, t, value->ty);
     }
     return name;
   }
@@ -1078,6 +1099,7 @@ auto codegen::Emitter::variableTemplateObject(NameExpr* n, VariableDecl* v, Node
     {
       decls += "$" + name.substr(1) + " = comdat any\n";
       decls += name + " = linkonce_odr constant " + llType(t, at) + " " + *text + ", comdat" + alignSuffix(t, variableAlignment(v, v, at), at) + "\n";
+      record(Shared::VariableObject::Kind::Object, t, t);
     }
     return name;
   }
@@ -1086,8 +1108,27 @@ auto codegen::Emitter::variableTemplateObject(NameExpr* n, VariableDecl* v, Node
   {
     decls += "$" + name.substr(1) + " = comdat any\n";
     decls += name + " = linkonce_odr constant " + llType(value.ty, at) + " " + value.text + ", comdat\n";
+    record(Shared::VariableObject::Kind::Scalar, value.ty, value.ty);
   }
   return name;
+}
+
+auto codegen::Emitter::variableObjectLine(const std::string& name, const Shared::VariableObject& o, const std::optional<ConstValue>& value, Node* at)
+  -> std::string
+{
+  if (o.kind == Shared::VariableObject::Kind::Object)
+  {
+    std::optional<std::string> text = value && value->isObject() ? constantText(*value, o.type, at) : std::nullopt;
+    if (!text)
+      return {};
+    return name + " = linkonce_odr constant " + llType(o.type, at) + " " + *text + ", comdat" + alignSuffix(o.type, variableAlignment(o.v, o.v, at), at) + "\n";
+  }
+  std::optional<Value> c = scalarConstantOf(value, o.valueType);
+  if (!c)
+    return {};
+  if (o.kind == Shared::VariableObject::Kind::Global)
+    return name + " = linkonce_odr global " + llType(o.type, at) + " " + c->text + ", comdat\n";
+  return name + " = linkonce_odr constant " + llType(c->ty, at) + " " + c->text + ", comdat\n";
 }
 
 auto codegen::Emitter::lvalue(Expr* e) -> std::string

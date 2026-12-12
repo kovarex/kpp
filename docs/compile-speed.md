@@ -259,8 +259,8 @@ body, a global's initializer), a declaration's declared type, an instance's chec
 scope's bases and usings. Each records the names it looked up, found or not (a lookup in a class's scope with
 its class, any other by its symbol alone), and the declarations, scopes and instances it used; a cached answer
 keeps the reads that made it and gives them to each later asker. An edit's changed names and declarations are
-followed through the record to the units that read them, which are walked or checked again; an instance only
-codegen made is dropped and made anew. A declaration's declared type and the compile-time evaluator take what a
+followed through the record to the units that read them, which are walked or checked again, and to the cached
+answers that read them, which are dropped; an instance only codegen made is dropped and made anew. A declaration's declared type and the compile-time evaluator take what a
 walk found for a name (the function a call in an array bound calls, the one a body run at compile time calls)
 without a lookup of their own, so the record holds no name of theirs for it: the walks and checks done again are
 compared with what they found before, and one that finds another declaration where such a reader took its old
@@ -323,8 +323,8 @@ leaves what changed to the next one.
 
 Codegen runs again in full on the kept program when it cannot follow a change by itself, and the log says why: a
 lambda or a local type was renumbered (one added or removed above another in its file: its name is its number in the
-file), a constant global (no constructor to emit again) of a template, or whose new definition names what the old one
-did not (a new string literal), read an edited function or constant, an enumeration with a value computed
+file), a constant global (no constructor to emit again) of a class template, or whose new definition names what the
+old one did not (a new string literal), read an edited function or constant, an enumeration with a value computed
 by code (`Front = start()`) read an edited function (the code that uses its values holds them as numbers; one whose
 values are all written as numbers has its own functions emitted again), a declaration whose walk read a changed name
 has a default argument that is no literal or enumerator deciding what it decided before (its callers hold its value),
@@ -343,7 +343,11 @@ A class that a global holds (its type, or its array's elements: `constexpr Entry
 the function that first named it) stays laid out when that function is emitted again, which names the global that is
 there, and so does a class whose layout a constant global's evaluation measured (`constexpr usize size = sizeof(Outer)`:
 `Outer`, and the classes it holds); a class used as `const Entry` is the class `Entry` used. An answer the evaluator
-computed with codegen's layouts is forgotten when a class's data members change. A class that only what an edit took
+computed with codegen's layouts is forgotten when a class's data members change, and a constant global that read an
+edited function or constant is evaluated again once the changed layouts are dropped. Each value of a variable template
+that code holds (folded, or in its object: `isSmall<Holder>`, whose walk takes only its type) is looked up again where
+the evaluator keeps it before codegen asks for anything: one it forgot, or that is another now, has the code holding it
+emitted again and its object made again. A class that only what an edit took
 out laid out goes, and its bases' and members' classes stay only while a layout that stays holds them: `Pair<i8, u16>`,
 which no function constructs any more, takes its base `PairBase<i8, u16>` and that one's elements with it.
 

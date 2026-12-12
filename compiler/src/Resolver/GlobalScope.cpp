@@ -2271,6 +2271,38 @@ std::optional<ConstValue> GlobalScope::evaluateInitializer(const Ty* t, Expr* e,
   return t ? impl->constInitialize(t, e, ctx, 0) : impl->constValue(e, ctx, 0);
 }
 
+std::optional<ConstValue> GlobalScope::variableTemplateValueFor(VariableDecl* source, const std::vector<std::pair<Decl*, const Ty*>>& args,
+                                                                const ConstHooks& hooks)
+{
+  struct Lent
+  {
+    explicit Lent(const ConstHooks& h) { Impl::constHooks() = &h; }
+    ~Lent() { Impl::constHooks() = saved; }
+
+    const ConstHooks* saved = Impl::constHooks();
+  };
+  Subst s;
+  for (const auto& [param, type] : args)
+    s.pairs.push_back({param, type});
+  ParsedFile* file = source->file;
+  Impl::TokenScope tokenScope(file ? file->tokens : nullptr, file ? file->text : std::string_view());
+  Lent lent(hooks);
+  return impl->variableInstanceValue(source, std::move(s));
+}
+
+std::optional<ConstValue> GlobalScope::keptVariableTemplateValue(VariableDecl* source, const std::vector<std::pair<Decl*, const Ty*>>& args)
+{
+  std::vector<const void*> key{source}; // (variableInstanceValue's)
+  for (const auto& [param, type] : args)
+  {
+    key.push_back(param);
+    key.push_back(type);
+  }
+  if (const Impl::MemberConstant* kept = impl->variableTemplateValues.find(key))
+    return kept->value;
+  return std::nullopt;
+}
+
 std::string GlobalScope::constantReason()
 {
   return Impl::constWhy();
@@ -2979,6 +3011,8 @@ size_t GlobalScope::typeCountWithoutUnknown() const { return impl->types.sizeWit
 
 void GlobalScope::recordDependencies(bool on) { recordingDependencies = on; }
 
+bool GlobalScope::recordsDependencies() { return recordingDependencies; }
+
 bool GlobalScope::unusedFieldsStand() const
 {
   return !impl->fieldNamesChanged && impl->fieldErrorsReported == 0 && impl->fieldChecksWereOn == unusedFieldChecksOn();
@@ -3261,14 +3295,19 @@ namespace
   {
     bool reads(const DependencyList& l) const
     {
-      if (symbols.empty() && members.empty() && anyClass.empty())
+      if (!any())
         return false; // (no name changed: a body edit's; a list of millions is not walked for nothing)
       for (RecordedName n : l.names)
-        if (uint32_t symbol = recordedSymbol(n); (mask >> maskBit(symbol)) & 1)
-          if (!isMemberName(n) ? symbols.count(symbol) != 0 : members.count(n) || anyClass.count(symbol))
-            return true;
+        if (readsName(n))
+          return true;
       return false;
     }
+    bool readsName(RecordedName n) const
+    {
+      uint32_t symbol = recordedSymbol(n);
+      return ((mask >> maskBit(symbol)) & 1) && (!isMemberName(n) ? symbols.count(symbol) != 0 : members.count(n) || anyClass.count(symbol));
+    }
+    bool any() const { return !symbols.empty() || !members.empty() || !anyClass.empty(); }
     // The sets filled: the mask of their symbols, which every name a set holds has.
     void masked()
     {
@@ -4512,11 +4551,16 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
   }
   // The cached answers that ran a changed body are computed again by whoever asks next (every
   // unit that read one recorded its bodies, and is found above or below). So is every one that measured a layout with the code
-  // generator's hooks (USE_MeasuredLayout: a class's, or one holding it, whose members changed), which recorded no member list.
-  if (!ran.empty() || !lists.empty() || !decls.empty())
+  // generator's hooks (USE_MeasuredLayout: a class's, or one holding it, whose members changed), which recorded no member list,
+  // and every one that looked up a changed name (a use of kind 0, the name: its readers had it replayed, and are found as
+  // the name's): until 2026-12-12 those stayed, and a reader walked again took the answer it had read, `template<typename T>
+  // constexpr bool callable = requires(T t) { probe(t); };` false for Box after `void probe(Box)` was added, silently (a
+  // build from scratch: true; kpp/server_variable_template_value_follows_an_edit).
+  if (!ran.empty() || !lists.empty() || !decls.empty() || names.any())
   {
     impl->forgetCachedAnswers([&](const CollectedUse& u)
-                              { return (u.first == USE_RanBody && ran.count(u.second)) || (u.first == USE_ClassMembers && lists.count(u.second)) ||
+                              { return (u.first == 0 && names.readsName(RecordedName(reinterpret_cast<uintptr_t>(u.second)))) ||
+                                       (u.first == USE_RanBody && ran.count(u.second)) || (u.first == USE_ClassMembers && lists.count(u.second)) ||
                                        (u.first == USE_DeclaredType && types.count(u.second)) ||
                                        (u.first == USE_MeasuredLayout && !lists.empty()); });
   }
