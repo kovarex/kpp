@@ -145,7 +145,7 @@ link command are written, or its link wrote a Mach-O executable; macos-known-fai
 that do not build yet, as freebsd-known-failures.txt does (`build area/name  why`), for both targets.
 Nothing runs (macOS programs run on CI's macOS runners, design.md Q5). Skipped as for FreeBSD.
 """
-import argparse, hashlib, os, platform, re, shlex, shutil, subprocess, sys, concurrent.futures, time
+import argparse, hashlib, os, platform, re, shlex, shutil, subprocess, sys, concurrent.futures, threading, time
 
 # Streaming's barrier check in codegen (KPP_CHECK_BARRIER, docs/compile-speed.md, "Codegen"), on for every
 # snippet built here, spec.cmd's or not, until program pieces rely on it. With it codegen also checks
@@ -177,7 +177,32 @@ OUT = os.path.join(COMPILER, "build", "spec")
 SNIPPETS = HERE
 DOC = os.path.join(ROOT, "docs", "spec-status.md")
 # The clang kpp itself uses (main.cpp's clangPath), for the snippets' own C sources.
-CLANG = os.environ.get("KPP_CLANG", r"C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\Llvm\x64\bin\clang.exe" if HOST_WINDOWS else "clang")
+# KPP_CLANG, else on Windows an installed Visual Studio's (any edition, asked of vswhere; VS 2022's first).
+def find_clang():
+    if os.environ.get("KPP_CLANG"):
+        return os.environ["KPP_CLANG"]
+    if not HOST_WINDOWS:
+        return "clang"
+    vswhere = os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+                           "Microsoft Visual Studio", "Installer", "vswhere.exe")
+    try:
+        out = subprocess.run([vswhere, "-all", "-products", "*", "-find", r"VC\Tools\Llvm\x64\bin\clang.exe"],
+                             capture_output=True, text=True).stdout.split("\n")
+    except OSError:
+        out = []
+    found = sorted((line.strip() for line in out if line.strip()), key=lambda p: "\\2022\\" not in p)
+    if not found:
+        sys.exit("spec: no clang (Visual Studio 2022's \"C++ Clang tools\" component, or KPP_CLANG)")
+    return found[0]
+
+# Asked once, by the first snippet with a C source: --doc builds nothing and needs no clang.
+CLANG_FOUND = []
+CLANG_LOCK = threading.Lock()
+def clang():
+    with CLANG_LOCK:
+        if not CLANG_FOUND:
+            CLANG_FOUND.append(find_clang())
+        return CLANG_FOUND[0]
 # --target: the target the snippets are built for (None: this machine's, Windows), the clang flags
 # for their C sources, and how a program runs (under WSL for linux).
 TARGET = None
@@ -438,7 +463,7 @@ def build_and_run(path, area, name, work):
     c_source = os.path.splitext(path)[0] + ".c"
     if os.path.exists(c_source):
         obj = os.path.join(work, "program.c.obj")
-        cc = subprocess.run([CLANG, *C_TARGET_FLAGS, "-c", "-O1", "-o", obj, c_source], capture_output=True, text=True, encoding="utf-8", errors="replace")
+        cc = subprocess.run([clang(), *C_TARGET_FLAGS, "-c", "-O1", "-o", obj, c_source], capture_output=True, text=True, encoding="utf-8", errors="replace")
         if cc.returncode != 0:
             result["status"] = "FAIL"; result["note"] = f"its C source did not compile: {first_complaint(cc.stderr)}"; return finish(result)
         libs = ["--lib", obj]
