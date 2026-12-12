@@ -1,0 +1,61 @@
+// A nested namespace definition, `namespace lib::render {`, is a block of namespace lib too, whose names its code sees,
+// as C++ has it; the converter's scopes of it left lib's names out. A std::Variant's alternative of lib::Object, which
+// the union's alternative named Object hides there, was written `::Object *`, a global Object (Blender's
+// COM_result.hh, blender::Object, whose `::Object` a global using-declaration elsewhere named).
+
+namespace lib {
+struct Object {
+  i32 id = 7;
+};
+}  // namespace lib
+
+namespace lib::render {
+struct Result {
+  union enum ValueVariant
+  {
+    { {Monostate, std::Monostate}, {Int, i32}, {Object, ::lib::Object *} }
+    template<typename Other> requires (std::isSame<Other, ValueVariant>)
+    bool operator==(const Other& other) const
+    {
+      for constexpr (auto a : alternatives(ValueVariant))
+        if (*this == a.tag)
+          return other == a.tag && (*this)[a] == other[a];
+      return false;
+    }
+    template<typename T>
+    T& get() { for constexpr (auto a : alternatives(ValueVariant)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+    template<typename T>
+    const T& get() const { for constexpr (auto a : alternatives(ValueVariant)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+    template<typename T>
+    bool holds() const { for constexpr (auto a : alternatives(ValueVariant)) if constexpr (std::isSame<a.type, T>) return *this == a.tag; return false; }
+    template<typename T>
+    T* getIf() { for constexpr (auto a : alternatives(ValueVariant)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+    template<typename T>
+    const T* getIf() const { for constexpr (auto a : alternatives(ValueVariant)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+    template<typename T, typename... Args>
+    T& emplace(Args&&... args) { for constexpr (auto a : alternatives(ValueVariant)) if constexpr (std::isSame<a.type, T>) { this->~ValueVariant(); new (this) ValueVariant(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }
+    usize index() const { return usize(this->tag()); }
+    static constexpr i32 size = 3;
+    template<i32 I>
+    std::VariantAlternative<I, ValueVariant>& get() & { for constexpr (auto a : alternatives(ValueVariant)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+    template<i32 I>
+    const std::VariantAlternative<I, ValueVariant>& get() const& { for constexpr (auto a : alternatives(ValueVariant)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+    template<i32 I>
+    std::VariantAlternative<I, ValueVariant>&& get() && { for constexpr (auto a : alternatives(ValueVariant)) if constexpr (i32(a.tag) == I) return std::move((*this)[a]); }
+  };
+  ValueVariant value;
+};
+
+i32 Id(const Result &result)
+{
+  return ((result.value) == ::lib::render::Result::ValueVariant::Object) ? (result.value)[::lib::render::Result::ValueVariant::Object]->id : 0;
+}
+}  // namespace lib::render
+
+i32 main()
+{
+  lib::Object object;
+  lib::render::Result result;
+  result.value = &object;
+  return lib::render::Id(result) == 7 ? 0 : 1;
+}

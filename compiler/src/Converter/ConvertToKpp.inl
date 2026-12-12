@@ -3355,6 +3355,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         scan(in.parsed->decls);
   }
   ScopeNames scopeNames;
+  ScopeNames scopeTypeNames; // (each scope's names of namespaces and types, what a name before `::` finds)
   std::set<std::string> opaqueKept;
   // The classes the program names, by the resolver's reading of each type (a template's argument too), and the
   // last names of the types it did not resolve (a template's dependent code), which keep a class of the name.
@@ -3433,9 +3434,9 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   for (const ConvertInput& in : inputs)
     if (in.parsed && !in.parsed->isImported)
     {
-      ScopeNames own;
+      ScopeNames own, ownTypes;
       std::set<std::string> namespaces;
-      collectScopeNames(in.parsed->decls, "", symbols, own, &namespaces);
+      collectScopeNames(in.parsed->decls, "", symbols, own, &namespaces, &ownTypes);
       for (auto& [key, names] : own)
       {
         if (namespaces.count(key))
@@ -3443,11 +3444,14 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             namespaceNameFiles[key + name].push_back(uint32_t(&in - inputs.data()));
         scopeNames[key].insert(names.begin(), names.end());
       }
+      for (auto& [key, names] : ownTypes)
+        scopeTypeNames[key].insert(names.begin(), names.end());
       collectClassBases(in.parsed->decls, "", symbols, classBases);
       if (in.tokens)
         collectVariants(in.parsed->decls, "", *in.tokens, in.text, symbols, variants);
     }
   addInheritedNames(scopeNames, classBases);
+  addInheritedNames(scopeTypeNames, classBases);
   // (A source file's directives are its own, as C++'s translation unit has them: no other file finds a name through
   // them, and the file converter removes them, FileConverter::collectDirectiveRanges. A header's are every file's.)
   std::map<std::string, std::set<std::string>> writtenDirectives;
@@ -4265,6 +4269,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     if (auto kept = keptCLibraries.find(in.path.parent_path().filename().string()); kept != keptCLibraries.end())
       fc.keptCLibraries = &kept->second;
     fc.scopeNames = &scopeNames;
+    fc.scopeTypeNames = &scopeTypeNames;
     fc.namespaceNameFiles = &namespaceNameFiles;
     fc.includedInputs = &includedInputs;
     fc.inputIndex = size_t(&in - inputs.data());

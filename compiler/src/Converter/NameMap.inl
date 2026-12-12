@@ -208,14 +208,19 @@
   // global scope). The global namespace's names are under "(global)" ("::" is an unnamed
   // namespace's): its classes, aliases and variables, which a name a using-directive finds is
   // ambiguous with, not its functions (one overload set with the directive's). With namespaces, the keys of the
-  // namespaces among them, as against the classes'.
+  // namespaces among them, as against the classes'; with types, each scope's names of namespaces and types (classes,
+  // enumerations, aliases, typedefs), what a name before `::` finds ([basic.lookup.qual] 1).
   void collectScopeNames(Span<Decl*> decls, const std::string& prefix, const SymbolTable& symbols, ScopeNames& out,
-                         std::set<std::string>* namespaces = nullptr)
+                         std::set<std::string>* namespaces = nullptr, ScopeNames* types = nullptr)
   {
-    auto declare = [&](std::string_view name)
+    auto declare = [&](std::string_view name, bool type = false)
     {
-      if (!name.empty())
-        out[prefix.empty() ? "(global)" : prefix].insert(std::string(name));
+      if (name.empty())
+        return;
+      const std::string key = prefix.empty() ? "(global)" : prefix;
+      out[key].insert(std::string(name));
+      if (type && types)
+        (*types)[key].insert(std::string(name));
     };
     for (Decl* d : decls)
     {
@@ -234,7 +239,11 @@
             size_t end = name.find("::", start);
             std::string part = name.substr(start, end == std::string::npos ? std::string::npos : end - start);
             if (!scope.empty() && !part.empty())
+            {
               out[scope].insert(part);
+              if (types)
+                (*types)[scope].insert(part);
+            }
             if (end == std::string::npos)
               break;
             scope += part + "::";
@@ -244,7 +253,7 @@
           }
           if (namespaces)
             namespaces->insert(prefix + name + "::");
-          collectScopeNames(n->decls, prefix + name + "::", symbols, out, namespaces);
+          collectScopeNames(n->decls, prefix + name + "::", symbols, out, namespaces, types);
           break;
         }
         case NodeKind::ClassDecl:
@@ -253,12 +262,14 @@
           if (c->name.empty() || c->name.last().symbol == UINT32_MAX)
             break;
           std::string_view own = symbols.name(c->name.last().symbol);
-          declare(own);
+          declare(own, true);
           if (c->isDefinition)
           {
             std::string inner = prefix + nameText(c->name, symbols) + "::";
             out[inner].insert(std::string(own)); // the injected class name
-            collectScopeNames(c->members, inner, symbols, out, namespaces);
+            if (types)
+              (*types)[inner].insert(std::string(own));
+            collectScopeNames(c->members, inner, symbols, out, namespaces, types);
           }
           break;
         }
@@ -266,20 +277,20 @@
         {
           auto* e = static_cast<EnumDecl*>(d);
           if (!e->name.empty() && e->name.last().symbol != UINT32_MAX)
-            declare(symbols.name(e->name.last().symbol));
+            declare(symbols.name(e->name.last().symbol), true);
           if (!e->isClass)
             for (Decl* v : e->enumerators)
               declare(symbols.name(static_cast<EnumeratorDecl*>(v)->name));
           break;
         }
         case NodeKind::UsingAliasDecl:
-          declare(symbols.name(static_cast<UsingAliasDecl*>(d)->name));
+          declare(symbols.name(static_cast<UsingAliasDecl*>(d)->name), true);
           break;
         case NodeKind::VariableDecl:
         {
           auto* v = static_cast<VariableDecl*>(d);
           if (v->name.parts.size() == 1 && v->name.last().symbol != UINT32_MAX)
-            declare(symbols.name(v->name.last().symbol));
+            declare(symbols.name(v->name.last().symbol), (v->flags & DF_Typedef) != 0);
           break;
         }
         case NodeKind::FunctionDecl:
