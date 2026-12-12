@@ -1,0 +1,6 @@
+// c_system_limit_of_a_clang_predefine's system headers on windows: clang's limits.h after the C runtime's, as
+// system-macros.py writes it (with MinGW-w64's headers as with MSVC's), cut to what the file asks.
+#include <limits.h>
+#define INT_MAX __INT_MAX__
+#define LONG_MAX __LONG_MAX__
+#define UINT_MAX (__INT_MAX__ *2U +1U)
