@@ -651,9 +651,11 @@ std::vector<char> fold(Shared& sh, unsigned threads, bool fromScratch, FoldDone&
         caller.cone = uint32_t(cone.size());
         cone.push_back(c);
       }
-  // Their keys, callees before their callers (Tarjan's components come out in that order): a candidate's shape, each name it
-  // uses (a callee's key, another's own text), each type it names (its layout). A function in a cycle longer than itself keeps
-  // its own key, and so its own code.
+  // Their keys, callees before their callers: a candidate's shape, each name it uses (a callee's key, another's own text), each
+  // type it names (its layout). A function in a cycle longer than itself keeps its own key, and so its own code. Tarjan's
+  // components come out callees first: each one's level is one more than its callees' highest (a cycle's is 0: its keys name
+  // no callee), and the keys of a level are taken on every thread (the game: 175,112 candidates in 27 levels, 74,707 in the
+  // first).
   {
     auto keyOf = [&](FoldShape& s, bool cycle)
     {
@@ -690,8 +692,9 @@ std::vector<char> fold(Shared& sh, unsigned threads, bool fromScratch, FoldDone&
       s.next = h.done();
     };
     const uint32_t m = uint32_t(cone.size());
-    std::vector<uint32_t> order(m, NoSlot), low(m), stack;
-    std::vector<char> onStack(m, 0);
+    std::vector<uint32_t> order(m, NoSlot), low(m), stack, level(m, 0);
+    std::vector<char> onStack(m, 0), inCycle(m, 0);
+    std::vector<std::vector<uint32_t>> levels; // each level's candidates (their places in the cone)
     uint32_t counter = 0;
     std::vector<std::pair<uint32_t, uint32_t>> work; // (candidate in the cone, next callee)
     for (uint32_t root = 0; root < m; ++root)
@@ -734,16 +737,36 @@ std::vector<char> fold(Shared& sh, unsigned threads, bool fromScratch, FoldDone&
             --first;
           while (stack[first] != done);
           bool cycle = stack.size() - first > 1;
+          uint32_t at = 0;
+          if (!cycle)
+            for (uint32_t c : st.nodes[cone[done]]->callees)
+              if (uint32_t w = st.nodes[c]->cone; w != NoSlot && w != done)
+                at = std::max(at, level[w] + 1);
+          if (levels.size() <= at)
+            levels.resize(at + 1);
           for (size_t i = first; i < stack.size(); ++i)
+          {
             onStack[stack[i]] = 0;
-          for (size_t i = first; i < stack.size(); ++i)
-            keyOf(*st.nodes[cone[stack[i]]], cycle);
+            inCycle[stack[i]] = cycle;
+            level[stack[i]] = at;
+            levels[at].push_back(stack[i]);
+          }
           stack.resize(first);
         }
         work.pop_back();
         if (!work.empty())
           low[work.back().first] = std::min(low[work.back().first], low[done]);
       }
+    }
+    for (const std::vector<uint32_t>& those : levels)
+    {
+      std::atomic<size_t> nextKey{0};
+      onThreads(std::min<unsigned>(threads, unsigned(those.size() / 1024 + 1)), [&](unsigned)
+      {
+        for (size_t i; (i = nextKey.fetch_add(256)) < those.size();)
+          for (size_t j = i; j < std::min(those.size(), i + 256); ++j)
+            keyOf(*st.nodes[cone[those[j]]], inCycle[those[j]] != 0);
+      });
     }
   }
   // The candidates whose addresses a text takes (every text, each fold): a definition's use other than a call, any use in the
