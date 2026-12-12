@@ -3427,10 +3427,22 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       collectBraceableClasses(in.parsed->decls, global, symbols, braceableClasses);
   Variants variants;
   std::map<std::string, ClassBases> classBases;
+  // The files that declare each name of a namespace's scope, by the namespace's ScopeNames key and the name
+  // ("blender::Layer": animrig's evaluation_internal.hh): what a translation unit declares (FileConverter::unitDeclares).
+  std::unordered_map<std::string, std::vector<uint32_t>> namespaceNameFiles;
   for (const ConvertInput& in : inputs)
     if (in.parsed && !in.parsed->isImported)
     {
-      collectScopeNames(in.parsed->decls, "", symbols, scopeNames);
+      ScopeNames own;
+      std::set<std::string> namespaces;
+      collectScopeNames(in.parsed->decls, "", symbols, own, &namespaces);
+      for (auto& [key, names] : own)
+      {
+        if (namespaces.count(key))
+          for (const std::string& name : names)
+            namespaceNameFiles[key + name].push_back(uint32_t(&in - inputs.data()));
+        scopeNames[key].insert(names.begin(), names.end());
+      }
       collectClassBases(in.parsed->decls, "", symbols, classBases);
       if (in.tokens)
         collectVariants(in.parsed->decls, "", *in.tokens, in.text, symbols, variants);
@@ -4253,6 +4265,9 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     if (auto kept = keptCLibraries.find(in.path.parent_path().filename().string()); kept != keptCLibraries.end())
       fc.keptCLibraries = &kept->second;
     fc.scopeNames = &scopeNames;
+    fc.namespaceNameFiles = &namespaceNameFiles;
+    fc.includedInputs = &includedInputs;
+    fc.inputIndex = size_t(&in - inputs.data());
     fc.namespaceDirectives = &namespaceDirectives;
     NamespaceDirectives withOwnDirectives;
     if (auto own = sourceDirectives.find(&in); own != sourceDirectives.end() && !own->second.empty())

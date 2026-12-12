@@ -207,8 +207,10 @@
   // ScopeNames from a scope's declarations; prefix is the scope's qualified name and `::` ("" at
   // global scope). The global namespace's names are under "(global)" ("::" is an unnamed
   // namespace's): its classes, aliases and variables, which a name a using-directive finds is
-  // ambiguous with, not its functions (one overload set with the directive's).
-  void collectScopeNames(Span<Decl*> decls, const std::string& prefix, const SymbolTable& symbols, ScopeNames& out)
+  // ambiguous with, not its functions (one overload set with the directive's). With namespaces, the keys of the
+  // namespaces among them, as against the classes'.
+  void collectScopeNames(Span<Decl*> decls, const std::string& prefix, const SymbolTable& symbols, ScopeNames& out,
+                         std::set<std::string>* namespaces = nullptr)
   {
     auto declare = [&](std::string_view name)
     {
@@ -236,9 +238,13 @@
             if (end == std::string::npos)
               break;
             scope += part + "::";
+            if (namespaces)
+              namespaces->insert(scope);
             start = end + 2;
           }
-          collectScopeNames(n->decls, prefix + name + "::", symbols, out);
+          if (namespaces)
+            namespaces->insert(prefix + name + "::");
+          collectScopeNames(n->decls, prefix + name + "::", symbols, out, namespaces);
           break;
         }
         case NodeKind::ClassDecl:
@@ -252,7 +258,7 @@
           {
             std::string inner = prefix + nameText(c->name, symbols) + "::";
             out[inner].insert(std::string(own)); // the injected class name
-            collectScopeNames(c->members, inner, symbols, out);
+            collectScopeNames(c->members, inner, symbols, out, namespaces);
           }
           break;
         }
