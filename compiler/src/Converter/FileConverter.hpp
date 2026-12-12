@@ -613,25 +613,57 @@
       }
       return false;
     }
+    // Whether this file's translation unit, the file and the headers it includes, directly or not, declares `name` in
+    // the scope of the namespace of the ScopeNames key `space`; true where that is not known.
+    bool unitDeclares(const std::string& space, const std::string& name) const
+    {
+      if (!namespaceNameFiles || !includedInputs || inputIndex >= includedInputs->size())
+        return true;
+      auto files = namespaceNameFiles->find(space + name);
+      if (files == namespaceNameFiles->end())
+        return true;
+      if (unitFiles.empty())
+      {
+        unitFiles.assign(includedInputs->size(), 0);
+        std::vector<size_t> reached{inputIndex};
+        unitFiles[inputIndex] = 1;
+        for (size_t at = 0; at < reached.size(); ++at)
+          for (size_t header : (*includedInputs)[reached[at]])
+            if (!unitFiles[header])
+            {
+              unitFiles[header] = 1;
+              reached.push_back(header);
+            }
+      }
+      for (uint32_t file : files->second)
+        if (unitFiles[file])
+          return true;
+      return false;
+    }
     // Whether an unqualified `name` written at offset finds a declaration of the program before a
     // global one: a local or parameter of the function around it declared before, or a member of
     // a namespace or class around it (an out-of-line member's class, `void
     // DeferredTestReporter::f()` with that class UnitTest's through a directive, among them). With
     // `at`, the level a directive's names are found at, before a global one there: a namespace
-    // around that level is no closer (metadata's float3 in blender::gpu::shader, not blender's).
+    // around that level is no closer (metadata's float3 in blender::gpu::shader, not blender's), and
+    // that level's own name only where this file's translation unit declares it, as C++ finds the
+    // directive's beside it (ambiguous where one translation unit has both): animrig's
+    // evaluation_internal.hh declares a `blender::Layer` that the grease pencil UI's files never
+    // include, whose `using namespace blender::bke::greasepencil;` finds bke's Layer.
     bool declaredCloser(const std::string& name, uint32_t offset, const std::string& at = std::string()) const
     {
-      if (auto l = localNames.find(name); l != localNames.end())
-        for (auto [declared, end] : l->second)
-          if (declared <= offset && offset < end)
-            return true;
+      for (const auto* locals : {&localNames, &localTypeNames})
+        if (auto l = locals->find(name); l != locals->end())
+          for (auto [declared, end] : l->second)
+            if (declared <= offset && offset < end)
+              return true;
       if (!scopeNames)
         return false;
       for (const ScopeRange& r : scopeRanges)
         if (r.begin <= offset && offset < r.end && r.key.compare(0, at.size(), at) == 0)
         {
           auto it = scopeNames->find(r.key);
-          if (it != scopeNames->end() && it->second.count(name))
+          if (it != scopeNames->end() && it->second.count(name) && (at.empty() || r.key != at || unitDeclares(at, name)))
             return true;
           // (Not the class's own name, which its qualified declarator name is written with: the
           // class it names is the directive's namespace's either way. A longer name is not it:
@@ -800,9 +832,32 @@
       switch (s->kind)
       {
         case NodeKind::BlockStmt:
+        {
+          // (a local class, enumeration or alias to its block's end: processor.cc's `struct Type { size_t size; size_t
+          // alignment; };`, whose function's `Type type_info{16, 16};` is the local class, beside the `Type` that the
+          // file's `using namespace metadata;` finds)
+          uint32_t blockEnd = end;
+          if (s->token < toks.size() && toks[s->token].is(P::LBrace))
+            if (uint32_t close = closingBrace(s->token); close != 0)
+              blockEnd = std::min(end, endOffset(close));
           for (Stmt* inner : static_cast<BlockStmt*>(s)->stmts)
+          {
+            if (inner && inner->kind == NodeKind::DeclStmt)
+              for (Decl* d : static_cast<DeclStmt*>(inner)->decls)
+              {
+                const QualifiedName* type = d->kind == NodeKind::ClassDecl  ? &static_cast<ClassDecl*>(d)->name
+                                            : d->kind == NodeKind::EnumDecl ? &static_cast<EnumDecl*>(d)->name
+                                                                            : nullptr;
+                uint32_t symbol = type && type->parts.size() == 1 ? type->parts[0].symbol
+                                  : d->kind == NodeKind::UsingAliasDecl ? static_cast<UsingAliasDecl*>(d)->name
+                                                                        : UINT32_MAX;
+                if (symbol != UINT32_MAX && d->token < toks.size())
+                  localTypeNames[std::string(symbols.name(symbol))].push_back({toks[d->token].offset, blockEnd});
+              }
             collectLocalsIn(inner, end);
+          }
           break;
+        }
         case NodeKind::DeclStmt:
           for (Decl* d : static_cast<DeclStmt*>(s)->decls)
             collectLocal(d, end);
@@ -2553,6 +2608,13 @@
     const CarriedDefaults* carriedDefaults = nullptr;
     const CarriedTemplateDefaults* carriedTemplateDefaults = nullptr;
     const ScopeNames* scopeNames = nullptr;
+    // The files that declare each name of a namespace's scope, by the namespace's ScopeNames key and the name, the files
+    // each file includes, and this file's index among them (convertToKpp): what its translation unit declares
+    // (unitDeclares, which keeps the files it reaches in unitFiles once asked).
+    const std::unordered_map<std::string, std::vector<uint32_t>>* namespaceNameFiles = nullptr;
+    const std::vector<std::vector<size_t>>* includedInputs = nullptr;
+    size_t inputIndex = SIZE_MAX;
+    mutable std::vector<char> unitFiles;
     const NamespaceDirectives* namespaceDirectives = nullptr;
     // The tokens the parser read as names used in an expression (NameExpr), never a declaration's name: `PerpCW` in
     // `Scalar * PerpCW(V)` and `DistanceSquared` in `Valid && DistanceSquared(A, B) < K`, which declaredNameAt's tokens
@@ -2584,6 +2646,9 @@
     // The locals and parameters of the file's functions by name: where each declaration starts and
     // where its function ends (the block it is in ends there or sooner: a `::` too many is harmless).
     std::map<std::string, std::vector<std::pair<uint32_t, uint32_t>>> localNames;
+    // The local classes, enumerations and aliases of the file's functions by name: where each is declared and where
+    // its block ends (collectLocalsIn).
+    std::map<std::string, std::vector<std::pair<uint32_t, uint32_t>>> localTypeNames;
     std::vector<FunctionRange> functionRanges;
     std::vector<UnderscoreLocal> underscoreLocals;
     std::set<uint32_t> namedUnderscores;
