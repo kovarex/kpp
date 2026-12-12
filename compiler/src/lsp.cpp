@@ -5877,7 +5877,7 @@ int answerWholeQuery(CompileFunction compile, const std::string& self, const std
     Queries q{server, none, folder};
     if (everyDiagnostic || !args["sinceLast"].boolean)
     {
-      answer = q.check(everyDiagnostic ? SIZE_MAX : 200);
+      answer = q.check(everyDiagnostic ? SIZE_MAX : 200, nullptr, nullptr, everyDiagnostic);
       return 0;
     }
     auto& clients = queryState->lastChecks;
@@ -6000,7 +6000,7 @@ int answerWholeQuery(CompileFunction compile, const std::string& self, const std
       else if (tool == "layout")
         one = q.layout(value, wrong);
       else if (tool == "effects")
-        one = q.effects(value, line, limit, args["reads"].boolean, number("depth", -1), wrong);
+        one = q.effects(value, line, limit, args["reads"].boolean, number("depth", -1), wrong, args["functions"].boolean);
       if (!wrong.empty())
         one = wrong, ++failed;
       if (!note.empty() && one.size() >= note.size() && one.compare(one.size() - note.size(), note.size(), note) == 0)
@@ -6416,7 +6416,7 @@ namespace
     "layout (offsets and padding).\n\n"
     "Names are written as code writes them (Inserter, Inserter::update; the tail of a qualified name is enough; a test "
     "as `test Name`), and a tool takes several in one call (names: a list): ask for all you need at once. Places are "
-    "path:line, from the project's folder. A long answer ends with `next: CURSOR`: the same call with that cursor gives "
+    "path:line, from the project's folder; a list gives each file once, its lines under it. A long answer ends with `next: CURSOR`: the same call with that cursor gives "
     "the rest. Every answer is of the files as they are now: the first query checks the program (as long as a check of "
     "it takes), the next ones only what changed.";
 }

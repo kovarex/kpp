@@ -212,7 +212,7 @@ reading its files. Ask it before grep and before reading whole files (`kpp query
 | a class's derived classes, a virtual function's overrides | `kpp query implementations UpdatableEntity::update` |
 | the tests that run it, and the test runner's arguments for just those; those a change reaches | `kpp query tests Inserter::setHandPosition`, `kpp query tests --changed master` |
 | the data members and containers that hold a type, and the lambdas that capture it | `kpp query references Inserter --as field` |
-| what a function can write: the fields and globals it and everything it calls change | `kpp query effects Inserter::update [--reads] [--depth 1]` |
+| what a function can write: the fields and globals it and everything it calls change, by class; which function writes each | `kpp query effects Inserter::update [--reads] [--depth 1] [--functions]` |
 | what a function calls; how one function reaches another | `kpp query callees Inserter::update [--depth 2]`, `kpp query path Inserter::update Inserter::moveHandTo` |
 | the types and chosen overloads on a line, or an expression's type | `kpp query type src/Entity/Inserter.kpp:120 [hand.position()]` |
 | a class's size, offsets and padding | `kpp query layout Inserter` |

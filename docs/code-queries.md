@@ -21,11 +21,11 @@ files. `kpp query --help` lists the tools:
 
 | Tool | Answers |
 |---|---|
-| `find TEXT... [--limit N] [--rev REV]` | the declarations whose names match: exact first, then starting with it, holding it, and (only when none holds it) holding its letters in order, each at a word's start or later in the word of the one before (`boxgr` is `BoxGrows`; `roleOf` is not in `ErrorFileOffset`); after the exact ones, the program's and its libraries' names before imported C's and the built-in ones; one line each: kind, qualified name, `path:line`. `Box::` lists Box's names, `geometry::sq` looks in geometry; `--rev`: the names a revision's files declare ("Another revision") |
-| `declaration NAME... [--line N]` | each declaration of the name as written (a signature, an alias's type, a variable's type and initializer, a template's header), its comment, and its definition's place when that is elsewhere |
+| `find TEXT... [--limit N] [--rev REV]` | the declarations whose names match: exact first, then starting with it, holding it, and (only when none holds it) holding its letters in order, each at a word's start or later in the word of the one before (`boxgr` is `BoxGrows`; `roleOf` is not in `ErrorFileOffset`); after the exact ones, the program's and its libraries' names before imported C's and the built-in ones; each under its file: its line, kind and qualified name (`function`, `field` for a member function and a data member), a single one as `kind name  path:line`. `Box::` lists Box's names, `geometry::sq` looks in geometry; `--rev`: the names a revision's files declare ("Another revision") |
+| `declaration NAME... [--line N]` | each declaration of the name (several under their files) as written (a signature, an alias's type, a variable's type and initializer, a template's header), its comment, and its definition's place when that is elsewhere |
 | `members NAME... [--what all\|fields\|methods\|types] [--inherited] [--filter TEXT] [--rev REV]` | a class's, struct's or enum's members by group, each with its line, its access (in a class), its declaration and its comment's first line; its friend classes last (`friends:`); an enum's built-ins (`count`, `str()` ...) on one line; `--inherited` adds the bases' public and protected members, an overridden one once; a class whose members would take more than 4,000 characters is answered by their number of each kind, unless `--what` (`all` too) or `--filter` says which; a filter no member's name holds says so ("Templates and aliases" for a template's and an alias's); `--rev`: the members its file declares at a revision |
 | `references NAME... [--line N] [--limit N] [--access read\|write] [--as field]` | every use the compiler resolved, by file and line, each with the function it is in and the line's text (a virtual function's through what it overrides and its overrides, a constructor's constructions); a variable's, data member's or parameter's each marked `read` or `write` and the writes counted, or with `--access` one kind alone ("Reads and writes"); then the places where the name appears and nothing was resolved: code the cell does not compile (`if constexpr`, `when`: "not compiled in this cell") and templates no instance uses; with `--access` those are counted, not listed, as none is known to read or write; `--as field`: not a type's uses but what holds it ("What holds a type") |
-| `callers NAME... [--line N] [--limit N] [--access read\|write]` | the functions with a use, each once, with the place of its first use and the number of uses; of a variable or data member, `writes` on those that write it, or with `--access` only the functions that write it (or read it) |
+| `callers NAME... [--line N] [--limit N] [--access read\|write]` | the functions with a use, each once, under its file with the line of its first use and the number of uses; of a variable or data member, `writes` on those that write it, or with `--access` only the functions that write it (or read it) |
 | `body NAME... [--line N] [--limit N] [--full] [--rev REV] [--diff REV]` | the text with line numbers and the comment above it: a function's definition (an out-of-line member's, with its in-class comment), a variable's declaration, a test, a class or enum; one of more than 60 lines as an overview ("A class's overview"), `--full` its whole text; `--rev`: its text at a revision, `--diff`: what changed in it since one ("Another revision") |
 | `implementations NAME... [--line N]` | a class's derived classes at every depth, or a virtual function's overrides |
 | `tests NAME... [--line N] [--limit N]`, `tests --changed REV [--limit N]` | the tests that reach it and the test runner's arguments that run them ("Which tests run it"); `--changed`: those that reach the functions the files change against a revision ("The tests of a change") |
@@ -33,13 +33,13 @@ files. `kpp query --help` lists the tools:
 | `replace NAME [--text TEXT] [--from FILE] [--line N]` | writes the declaration's file with a new text in its place, and answers the new lines' range ("Edits by name") |
 | `insertAfter NAME [--text TEXT] [--from FILE] [--line N]` | writes the declaration's file with a new text after its last line ("Edits by name") |
 | `edit NAME [--old TEXT] [--new TEXT] [--old-from FILE] [--new-from FILE] [--line N]` | writes the declaration's file with the one place its lines hold `--old` changed to `--new` ("Edits by name") |
-| `effects NAME... [--line N] [--limit N] [--reads] [--depth N]` | the data members and globals a function and everything it can call write, by class ("What a function can write") |
+| `effects NAME... [--line N] [--limit N] [--reads] [--depth N] [--functions]` | the data members and globals a function and everything it can call write, a line per class with each one's number of writing functions; `--functions`: each with the first function found to write it ("What a function can write") |
 | `callees NAME... [--line N] [--limit N] [--depth N]` | the functions a function calls, each once with its first call's place, by depth ("Calls") |
 | `path FROM TO` | one shortest chain of calls from a function to another, or that there is none ("Calls") |
 | `type FILE:LINE [EXPRESSION]` | the types of the `auto` locals declared on the line and of the calls made there, each call with the overload it resolved to; with an expression, its type ("Types and layouts") |
 | `layout NAME...` | a class's or struct's size and alignment and each part's offset, size and padding ("Types and layouts") |
-| `outline FILE... [--depth N] [--rev REV]` | a file's declarations nested as they are, each with its line, kind and declaration; `--depth N` those nested N deep or less, a namespace's contents as deep as itself (0: the file's classes and functions; 1: their members too, not their nested types'), a declaration cut so with the number in it; `--rev`: the file's at a revision |
-| `check [--since-last] [--client NAME]` | what was checked (target, configuration, with its tests), the project's folder and its git branch, and its errors and warnings, `path:line:column: severity: message`; `--since-last`: only what changed since this client's last such check ("What a check changed") |
+| `outline FILE... [--depth N] [--rev REV]` | a file's declarations nested as they are, each with its line and declaration (its kind too where the text does not show it: none for a function, a variable, an enumerator or an alias); `--depth N` those nested N deep or less, a namespace's contents as deep as itself (0: the file's classes and functions; 1: their members too, not their nested types'), a declaration cut so with the number in it; `--rev`: the file's at a revision |
+| `check [--since-last] [--client NAME]` | what was checked (the target when one, the configuration, with tests), the project's folder by its name and its git branch, and its errors and warnings: one of a message `path:line:column: severity: message`, several of one message that message once with their count and their places by file, at most 5 a file, the project's files first; `--since-last`: only what changed since this client's last such check ("What a check changed") |
 
 Every tool that writes no file takes `--max-chars N` and `--cursor CURSOR` ("Long answers").
 
@@ -65,8 +65,8 @@ use in code an error leaves unresolved is not in it (`check` lists the errors).
 
 The program asked is the one of the project's folder: the current directory's, or `--project DIR`'s (build.kpp found
 upward from it). A checkout's worktree is another folder with a program of its own, so a session that edits a worktree
-asks with that worktree's folder: `check`'s answer names the folder and its git branch (`checked every target, debug,
-with its tests, in C:/work/game-fix (branch fix)`), and so does the answer for a name the program has none of.
+asks with that worktree's folder: `check`'s answer names the folder and its git branch (`checked debug with tests in
+game-fix (branch fix)`), and so does the answer for a name the program has none of.
 `outline` of a file that is not under the folder answers "outside this project (FOLDER)". Each project's queries are
 answered by its own compile server.
 
@@ -126,8 +126,10 @@ query, and nothing of it is kept.
 ### What a function can write
 
 `effects FUNCTION` (Queries::effects) gives the data members and globals written by the function and by every
-function it can call, at any depth, grouped by class (globals first), each with the first function found to write
-it and that write's place; `--reads` adds those that are only read. It walks from the function over the uses in each
+function it can call, at any depth, a line per class (globals first): its members written, each with the number of
+functions that write it when more than one (`Depot: boxes (2), last`); `--functions` lists each on a line of its own
+with the first function found to write it and that write's place. `--reads` adds those that are only read (after
+`reads` on the class's line). It walks from the function over the uses in each
 function's text ("Reads and writes" says which use is a write): a call adds the function called, a call of a virtual
 function every override in the derived classes too, a written operator its operator function, a construction the
 constructor overload resolution gives it; a lambda written in a function is part of its text. The functions visited
@@ -222,8 +224,9 @@ follows N calls from it (default 1, its own code's), each function under the dep
 function and place of that call; the calls beyond the depth are counted, and those through a function pointer or a
 `std::Function` are listed apart. `--limit` (200) cuts each list.
 
-`path FROM TO` gives one shortest chain of calls from the first function to the second, each call with its place, by
-the same walk: a virtual call reaches every override. When there is none, the answer says so and how many functions
+`path FROM TO` gives one shortest chain of calls from the first function to the second, by the same walk: each function
+under its file with its line and the line it makes the next call at (`calls at 907`; with the file when that is
+another), in order, a file heading each run of them; a virtual call reaches every override. When there is none, the answer says so and how many functions
 the walk reached; a chain through a call it cannot follow is not looked for.
 
 ### Types and layouts
@@ -242,8 +245,14 @@ global or an alias of the program has: the answer for any other lists those.
 
 ### What a check changed
 
+`check` lists one error of a message as `path:line:column: severity: message`. Several places of one message (one
+mistake that breaks many) are the message once with their count, then their places under their files, at most 5 of a
+file (the rest counted); the message's last `(in FUNCTION)`, which names each place's function, goes with each place,
+and a note under the error it follows. The project's own files come before the standard library's, and the messages
+with a place in the project first. At most 200 places are listed.
+
 `check --since-last` answers what changed since the same client's last `--since-last` check: the errors and
-warnings that are new, the places of those that are gone, and how many are as before (one that only moved to
+warnings that are new (grouped as `check` groups them), the lines of those that are gone by file, and how many are as before (one that only moved to
 another line is as before). The client's first such check answers as `check` does. Each `kpp --mcp` server is a
 client of its own; `kpp query`'s runs share one unless `--client NAME` names another. The compile server keeps the
 lists of the last 16 clients.
@@ -306,7 +315,7 @@ for (its instructions, at most 2000 characters, naming every tool). `tools/list`
 starting with a sentence of when to ask it, with its parameters as a JSON Schema, with kpp query's option names:
 `texts`, `names` and `paths`, lists of strings, of which one string is taken as one; rename's `name` and `to`;
 replace's and insertAfter's `name`, `text` and `from`; `line`, `limit`, `what`, `inherited`, `filter`, `full`,
-`access`, `as`, `rev`, `diff`, `reads`, `depth` and `changed`; edit's `name`, `old`, `new`, `oldFrom` and `newFrom`;
+`access`, `as`, `rev`, `diff`, `reads`, `functions`, `depth` and `changed`; edit's `name`, `old`, `new`, `oldFrom` and `newFrom`;
 type's `place`; check's `sinceLast` and `client`; `maxChars` and `cursor` on every tool that writes no file; and on every tool `project`, another
 project's folder (absolute, or from the server's), whose program that call asks: its own compile server answers,
 started when it has none, and this server's project stays as it is (with `--no-server`, or when no server answers,

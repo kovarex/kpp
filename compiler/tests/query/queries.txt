@@ -146,6 +146,10 @@ members Amount --what methods
 edit src/Box.kpp: i32 depth = 3; => i32 depth = 3;\n  i32 weight = nope; // in kilograms
 check
 members Box --what fields
+# Several errors of one message: the message once, then its places by file, at most 5 of a file.
+edit src/Box.kpp: i32 weight = nope; => i32 weight = nope + nope + nope + nope + nope + nope + nope;
+check
+edit src/Box.kpp: i32 weight = nope + nope + nope + nope + nope + nope + nope; => i32 weight = nope;
 edit src/Box.kpp: i32 weight = nope; => i32 weight = 5;
 check
 references Box::weight
@@ -169,6 +173,7 @@ references Box::weight
 # call, every override's writes; a limit (not of main: what the standard library's allocator calls differs by
 # platform); a class, refused.
 effects Depot::receive --depth 1
+effects Depot::receive --depth 1 --functions
 effects Depot::receive --depth 0
 effects Depot::total Depot::note --reads
 effects Depot::growAll --depth 2
