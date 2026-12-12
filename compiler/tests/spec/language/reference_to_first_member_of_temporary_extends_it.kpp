@@ -1,0 +1,76 @@
+// spec: a reference bound to the first member of a temporary, a number, an enumerator or a pointer (at the temporary's own address), keeps the whole temporary alive to the end of the reference's scope, as one bound to any member does ([class.temporary] 6): `const i32& r = make(1).x;` reads the live object, `S1 | 1 ~1`; that member read by value, given to a `const i32&` parameter or read by an inlined member function leaves the temporary to die with its statement, `S2 ~2 | 2`, `S3 t3 ~3 | 6`, `S5 ~5 | 5`, and so does a conversion's result bound to a reference, `S4 ~4 | 4`
+// code generation reads and writes such a member through its object's address, with no getelementptr of its own, so the member's address is the temporary's
+class S
+{
+public:
+  i32 x;
+  i32 y;
+  S(i32 v) : x(v), y(v + 1) { std::print("S", this.x, " "); }
+  ~S() { std::print("~", this.x, " "); }
+  implicit operator i32() const { return this.x; }
+  const i32& first() const { return this.x; }
+};
+enum class Mode : u8 { Idle, Busy };
+class E
+{
+public:
+  Mode mode = Mode::Idle;
+  i32 n = 0;
+  E(Mode m) : mode(m) { std::print("E", u8(this.mode), " "); }
+  ~E() { std::print("~E", u8(this.mode), " "); }
+};
+class P
+{
+public:
+  i32* p = nullptr;
+  P(i32* q) : p(q) { std::print("P "); }
+  ~P() { std::print("~P "); }
+};
+S make(i32 v) { return S(v); }
+E makeE(Mode m) { return E(m); }
+P makeP(i32* q) { return P(q); }
+i32 twice(const i32& v)
+{
+  std::print("t", v, " ");
+  return v * 2;
+}
+int main()
+{
+  {
+    const i32& r = make(1).x;
+    std::print("| ", r, " ");
+  }
+  std::println("| first");
+  {
+    i32 v = make(2).x;
+    std::print("| ", v, " ");
+  }
+  std::println("| second");
+  {
+    i32 v = twice(make(3).x);
+    std::print("| ", v, " ");
+  }
+  std::println("| third");
+  {
+    const i32& r = make(4);
+    std::print("| ", r, " ");
+  }
+  std::println("| fourth");
+  {
+    i32 v = make(5).first();
+    std::print("| ", v, " ");
+  }
+  std::println("| fifth");
+  {
+    const Mode& m = makeE(Mode::Busy).mode;
+    std::print("| ", m, " ");
+  }
+  std::println("| sixth");
+  {
+    i32 k = 7;
+    i32* const& q = makeP(&k).p;
+    std::print("| ", *q, " ");
+  }
+  std::println("| seventh");
+  return 0;
+}

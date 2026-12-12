@@ -1,0 +1,7 @@
+S1 | 1 ~1 | first
+S2 ~2 | 2 | second
+S3 t3 ~3 | 6 | third
+S4 ~4 | 4 | fourth
+S5 ~5 | 5 | fifth
+E1 | Busy ~E1 | sixth
+P | 7 ~P | seventh

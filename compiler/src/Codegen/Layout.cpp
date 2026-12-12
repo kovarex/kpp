@@ -1937,10 +1937,25 @@ auto codegen::Emitter::loadSlot(const std::string& addr, int slot) -> std::strin
 
 auto codegen::Emitter::gep(const std::string& structName, const std::string& addr, uint32_t index) -> std::string
 {
+  // A number, an enumerator or a pointer first in its object is at the object's address: read and written through it,
+  // with no getelementptr. (A class or an array keeps its own: code generation tells a subobject from its object by
+  // their addresses' names, a temporary's above all.)
+  if (index == 0)
+    if (auto layout = layoutByName.find(structName); layout != layoutByName.end() && !layout->second->isUnion &&
+                                                      !layout->second->fieldTypes.empty() && atObjectAddress(layout->second->fieldTypes[0]))
+    {
+      noteFieldAlignment(structName, 0, addr, addr);
+      return addr;
+    }
   std::string r = newTemp();
   fn += "  " + r + " = getelementptr inbounds " + structName + ", ptr " + addr + ", i32 0, i32 " + std::to_string(index) + "\n";
   noteFieldAlignment(structName, index, addr, r);
   return r;
+}
+
+auto codegen::Emitter::atObjectAddress(const Ty* fieldTy) -> bool
+{
+  return fieldTy && (fieldTy->isArithmetic() || fieldTy->kind == TyKind::Enum || fieldTy->kind == TyKind::Pointer);
 }
 
 auto codegen::Emitter::noteFieldAlignment(const std::string& structName, uint32_t index, const std::string& object, const std::string& field) -> void
