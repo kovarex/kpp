@@ -388,6 +388,60 @@ member function Ledger::add  src/Ledger.kpp:80-84
 83     this.balance += amount;
 84   }
 
+> body src/Ledger.kpp:82 Ledger.kpp:30
+member function Ledger::add  src/Ledger.kpp:80-84
+80   void add(i32 amount, i32 shelf)
+81   {
+82     this.entries.push_back(Entry(amount, shelf));
+83     this.balance += amount;
+84   }
+
+member function Ledger::Archive::store  src/Ledger.kpp:25-34
+25     void store(const Entry& entry)
+26     {
+27       if (this.pages.empty() || this.pages.back().size() >= This::PAGE)
+28         this.pages.emplace_back();
+29       this.pages.back().push_back(entry);
+30       this.stored += 1;
+31       this.total += entry.amount;
+32       if (entry.amount > this.largest)
+33         this.largest = entry.amount;
+34     }
+
+> declaration Ledger.kpp:86 geometry/Circle.kpp:3 Depot.kpp:46
+member function Ledger::close  src/Ledger.kpp:87
+  void close()
+  // Moves every entry to the archive.
+
+class geometry::Circle  src/geometry/Circle.kpp:3
+  class Circle final : public Shape, public Labelled
+
+data member Depot::received  src/Depot.kpp:46
+  i32 received = 0
+
+> callers Depot.kpp:16
+2 functions use Depot::note
+Depot::receive  src/Depot.kpp:11
+Depot::growAll  src/Depot.kpp:35
+
+> members Depot.kpp:16 --what fields
+class Depot  src/Depot.kpp:4
+fields:
+  42 public Box* last = nullptr
+  43 public std::Vector<Box*> boxes
+  44 public Box^ spare
+  45 public Box sample
+  46 public i32 received = 0
+  47 public i32 step = 1
+
+> declaration Depot.kpp:3 Depot.kpp:500 Nowhere.kpp:3
+src/Depot.kpp:3 is in no declaration; outline src/Depot.kpp lists the file's
+
+src/Depot.kpp:500 is in no declaration (the file has 49 lines)
+
+Nowhere.kpp is not a file of the program (there is no such file)
+[exit 1]
+
 > callers Box::nothing Shelf::nothing
 nothing is named Box::nothing in the program of <project> (branch query-tests)
 
@@ -645,13 +699,8 @@ fields:
   4 i32 boxes = 4
 
 > --project nowhere check
-kpp query: --project nowhere: there is no such folder, nor a worktree so named
+kpp query: --project nowhere: there is no such folder
 [exit 2]
-
-> --project other-tree members Crate
-struct Crate  src/Crate.kpp:2
-fields:
-  4 i32 boxes = 4
 
 cd other
 
@@ -1637,7 +1686,7 @@ fields:
 methods:
   11 i32 volume() const
   12 void grow()
-next: 10@bea6a33e (1 more line; the same query with cursor 10@bea6a33e gives them)
+next: 10 (1 more line; the same query with cursor 10 gives them)
 
 > members Box --max-chars 300 --cursor 4
   6 i32 depth = 3
@@ -1662,7 +1711,7 @@ methods:
   5 i32 height = 2  // in tiles
   6 i32 depth = 3
   7 i32 weight = 5  // in kilograms
-next: 6@1944ee17 (5 more lines; the same query with cursor 6@1944ee17 gives them)
+next: 6 (5 more lines; the same query with cursor 6 gives them)
 
 > members Box --cursor 400
 members: the cursor 400 is no place in the answer, which has 11 lines now (a cursor is the one a cut answer of this same query ended with; the program may have changed since)
@@ -1672,21 +1721,6 @@ members: the cursor 400 is no place in the answer, which has 11 lines now (a cur
 members: the cursor x is no place in the answer, which has 11 lines now (a cursor is the one a cut answer of this same query ended with; the program may have changed since)
 [exit 1]
 
-edit src/Box.kpp: i32 depth = 3; => i32 spare = 0; i32 depth = 3;
-
-> members Box --max-chars 120 --cursor 6@1944ee17
-  9 i32 stacked = 0  // How many boxes are stacked.
-methods:
-  11 i32 volume() const
-  12 void grow()
-next: 11@bea6a33e (1 more line; the same query with cursor 11@bea6a33e gives them)
-
-> members Box --cursor 6@00000000
-members: the cursor 6@00000000 resumes at lines that are no longer in the answer (they changed since the answer it ended): ask again without it
-[exit 1]
-
-edit src/Box.kpp: i32 spare = 0; i32 depth = 3; => i32 depth = 3;
-
 > frob x
 kpp query: no tool is named frob
 usage: kpp query [--project DIR] [--target T] [--configuration C] [--set NAME=VALUE] [--no-server] TOOL [WORDS]
@@ -1694,8 +1728,8 @@ usage: kpp query [--project DIR] [--target T] [--configuration C] [--set NAME=VA
   in a project's folder (build.kpp) or below it, or of the project at or above DIR (--project: another
   checkout's, a worktree's), answered by the cell's compile server (--no-server: by this process); NAME... is
   one name or several, each answered in turn (NAME:LINE: of several declarations so named, the one on that
-  line); an operator function is named as written (Box::operator==, operator[], Box::operator new,
-  Box::operator bool); the tools (docs/code-queries.md):
+  line; FILE.kpp:LINE: the declaration holding that line); an operator function is named as written
+  (Box::operator==, operator[], Box::operator new, Box::operator bool); the tools (docs/code-queries.md):
   find TEXT... [--limit N] [--rev REV] [--max-chars N] [--cursor TEXT]
   declaration NAME... [--line N] [--max-chars N] [--cursor TEXT]
   members NAME... [--what all|fields|methods|types] [--inherited] [--filter TEXT] [--rev REV] [--max-chars N] [--cursor TEXT]
@@ -1722,13 +1756,34 @@ body needs its names
 [exit 2]
 
 > members Box --frob
-kpp query: members has no parameter frob; it takes:
+kpp query: members has no parameter frob
+usage: kpp query [--project DIR] [--target T] [--configuration C] [--set NAME=VALUE] [--no-server] TOOL [WORDS]
+                 [--PARAMETER VALUE]...
+  in a project's folder (build.kpp) or below it, or of the project at or above DIR (--project: another
+  checkout's, a worktree's), answered by the cell's compile server (--no-server: by this process); NAME... is
+  one name or several, each answered in turn (NAME:LINE: of several declarations so named, the one on that
+  line; FILE.kpp:LINE: the declaration holding that line); an operator function is named as written
+  (Box::operator==, operator[], Box::operator new, Box::operator bool); the tools (docs/code-queries.md):
+  find TEXT... [--limit N] [--rev REV] [--max-chars N] [--cursor TEXT]
+  declaration NAME... [--line N] [--max-chars N] [--cursor TEXT]
   members NAME... [--what all|fields|methods|types] [--inherited] [--filter TEXT] [--rev REV] [--max-chars N] [--cursor TEXT]
+  references NAME... [--line N] [--limit N] [--access read|write] [--as field] [--max-chars N] [--cursor TEXT]
+  callers NAME... [--line N] [--limit N] [--access read|write] [--max-chars N] [--cursor TEXT]
+  body NAME... [--line N] [--limit N] [--full] [--rev REV] [--diff REV] [--max-chars N] [--cursor TEXT]
+  implementations NAME... [--line N] [--max-chars N] [--cursor TEXT]
+  tests NAME... [--line N] [--limit N] [--changed TEXT] [--max-chars N] [--cursor TEXT]
+  rename NAME --to TEXT [--line N]
+  replace NAME [--text TEXT] [--from FILE] [--line N]
+  insertAfter NAME [--text TEXT] [--from FILE] [--line N]
+  edit NAME [--old TEXT] [--new TEXT] [--old-from FILE] [--new-from FILE] [--line N]
+  effects NAME... [--line N] [--limit N] [--reads] [--depth N] [--max-chars N] [--cursor TEXT]
+  callees NAME... [--line N] [--limit N] [--depth N] [--max-chars N] [--cursor TEXT]
+  path NAME... [--max-chars N] [--cursor TEXT]
+  type FILE:LINE [EXPRESSION] [--max-chars N] [--cursor TEXT]
+  layout NAME... [--max-chars N] [--cursor TEXT]
+  outline FILE... [--depth N] [--rev REV] [--max-chars N] [--cursor TEXT]
+  check [--since-last] [--client TEXT] [--max-chars N] [--cursor TEXT]
 [exit 2]
-
-> outline --file src/Color.kpp --depth 0
-src/Color.kpp: 5 declarations, 1 no deeper than 0
-1 enum class Color : u8  (4 in it)
 
 > rename Box::grow --to enlarge
 2 declarations are named Box::grow: --line picks one
@@ -1847,7 +1902,7 @@ edit: the old text occurs 5 times in member function Depot::note (src/Depot.kpp,
 [exit 1]
 
 > edit Depot::note --old "nothing" --new "x"
-edit: the old text does not occur in member function Depot::note (src/Depot.kpp, lines 14-19, as body shows them): nothing written
+edit: the old text does not occur in member function Depot::note (src/Depot.kpp, lines 14-19, as body shows them): nothing written; old's line `nothing` is in none of them
 [exit 1]
 
 > edit Depot::twice --old "* 2;" --new "* ;"
@@ -1877,3 +1932,64 @@ member function Depot::twice  src/Depot.kpp:21
 
 > check --since-last --client first
 checked every target, debug, with its tests, in <project> (branch query-tests): no errors
+
+> edit Ledger::add --old "this.balance += amount;" --new "this.balance += amount * 1;"
+edited member function Ledger::add in src/Ledger.kpp: line 83 is changed
+
+> edit Depot::receive --old-from edits/loose-old.txt --new-from edits/loose-new.txt
+edited member function Depot::receive in src/Depot.kpp: lines 9-10 are now 9-11; old matched with its lines' leading whitespace aside, and the new text moved 4 columns right as the file has it
+
+> edit Depot::receive --old "this.boxes.push(box);" --new "x"
+edit: the old text does not occur in member function Depot::receive (src/Depot.kpp, lines 7-13, as body shows them): nothing written; old's line `this.boxes.push(box);` is in none of them, the nearest: 11 `this.boxes.push_back(box);`
+[exit 1]
+
+> edit Depot.kpp:40 --old "this.step" --new "2 * this.step"
+edited member function Depot::growAll in src/Depot.kpp: line 32 is changed
+
+> replace Depot::growAll --text ""
+removed member function Depot::growAll from src/Depot.kpp: lines 30-41
+
+> body Depot Ledger::add:80
+class Depot  src/Depot.kpp:4-38
+4 class Depot
+5 {
+6 public:
+7   void receive(Box* box)
+8   {
+9     this.last = box;
+10     if (box)
+11       this.boxes.push_back(box);
+12     this.note();
+13   }
+14 
+15   // Counts a box received.
+16   void note()
+17   {
+18     this.received += 3;
+19   }
+20 
+21   i32 total() const { return this.received + depotVisits; }
+22   i32 twice() const { return this.total() * 3; }
+23 
+24   void each(std::Function<void(Box&)> visit)
+25   {
+26     for (Box* box : this.boxes)
+27       visit(*box);
+28   }
+29 
+30   void paint(geometry::Shape& shape) { shape.grow(this.step); }
+31 
+32   Box* last = nullptr;
+33   std::Vector<Box*> boxes;
+34   Box^ spare;
+35   Box sample;
+36   i32 received = 0;
+37   i32 step = 1;
+38 };
+
+member function Ledger::add  src/Ledger.kpp:80-84
+80   void add(i32 amount, i32 shelf)
+81   {
+82     this.entries.push_back(Entry(amount, shelf));
+83     this.balance += amount * 1;
+84   }

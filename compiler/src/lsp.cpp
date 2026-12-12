@@ -5776,9 +5776,12 @@ namespace
     return out;
   }
 
-  // NAME:LINE as a name and, of several declarations so named, the line of the one meant; any other name as it is.
+  // NAME:LINE as a name and, of several declarations so named, the line of the one meant; any other name, a place
+  // (FILE.kpp:LINE) too, as it is.
   std::string withoutLine(const std::string& written, int64_t& line)
   {
+    if (Queries::isPlace(written))
+      return written;
     size_t colon = written.rfind(':');
     if (colon == std::string::npos || colon == 0 || colon + 1 >= written.size() || written[colon - 1] == ':' || written.size() - colon > 10)
       return written;
@@ -6008,7 +6011,8 @@ int answerWholeQuery(CompileFunction compile, const std::string& self, const std
     {
       int64_t line = number("line", 0);
       std::string name = withoutLine(text("name"), line);
-      answer = q.edit(tool, name, line, text("text"), text("from"), error);
+      // (text given empty: the declaration removed)
+      answer = q.edit(tool, name, line, text("text"), text("from"), error, std::string(), std::string(), args.has("text") && text("text").empty());
       return;
     }
     if (tool == "edit")
@@ -6092,7 +6096,7 @@ int answerWholeQuery(CompileFunction compile, const std::string& self, const std
       int64_t line = number("line", 0);
       std::string value = tool == "find" || tool == "outline" ? values[k] : withoutLine(values[k], line), one, wrong;
       // (a line is of a file as it is now)
-      if (!rev.empty() && line && tool != "outline" && tool != "find")
+      if (!rev.empty() && (line || Queries::isPlace(value)) && tool != "outline" && tool != "find")
         wrong = "rev: " + values[k] + " picks by a line of the file as it is now: name it without one";
       else if (!rev.empty() && (!diff.empty() || args["inherited"].boolean))
         wrong = std::string("rev: not with ") + (diff.empty() ? "inherited (a revision's members are those its file declares)" : "diff (one revision)");
@@ -6207,8 +6211,8 @@ int runQuery(int argc, char** argv, CompileFunction compile)
                     "  in a project's folder (build.kpp) or below it, or of the project at or above DIR (--project: another\n"
                     "  checkout's, a worktree's), answered by the cell's compile server (--no-server: by this process); NAME... is\n"
                     "  one name or several, each answered in turn (NAME:LINE: of several declarations so named, the one on that\n"
-                    "  line); an operator function is named as written (Box::operator==, operator[], Box::operator new,\n"
-                    "  Box::operator bool); the tools (docs/code-queries.md):\n");
+                    "  line; FILE.kpp:LINE: the declaration holding that line); an operator function is named as written\n"
+                    "  (Box::operator==, operator[], Box::operator new, Box::operator bool); the tools (docs/code-queries.md):\n");
     for (const QueryTool& t : queryTools())
       fprintf(stderr, "%s\n", toolUsage(t).c_str());
     return 2;
@@ -6302,6 +6306,14 @@ int runQuery(int argc, char** argv, CompileFunction compile)
         positional = &q;
     if (!positional)
       return usage(std::string(tool->name) + " takes no more words: " + a);
+    // (a place's file from the current directory when it is there, else the end of a path, as the server finds it)
+    if (Queries::isPlace(a))
+    {
+      std::error_code ec;
+      size_t colon = a.rfind(':');
+      if (fs::path file(a.substr(0, colon)); file.is_relative() && fs::is_regular_file(file, ec))
+        a = fs::absolute(file, ec).lexically_normal().string() + a.substr(colon);
+    }
     if (std::string(positional->type) == "strings")
     {
       // Each word a value, of which a name may have several words (continuesName's); a file from the current directory,
@@ -6573,7 +6585,9 @@ namespace
     "layout (offsets and padding).\n\n"
     "Names are written as code writes them (Inserter, Inserter::update; the tail of a qualified name is enough; a test "
     "as `test Name`), and a tool takes several in one call (names: a list): ask for all you need at once. Places are "
-    "path:line, from the project's folder; a list gives each file once, its lines under it. A long answer ends with `next: CURSOR`: the same call with that cursor gives "
+    "path:line, from the project's folder; a list gives each file once, its lines under it. A place is also a name: the "
+    "declaration holding that line (body src/Box.kpp:120 after an error there; the file's name alone when one file has "
+    "it). A long answer ends with `next: CURSOR`: the same call with that cursor gives "
     "the rest. Every answer is of the files as they are now: the first query checks the program (as long as a check of "
     "it takes), the next ones only what changed.";
 }

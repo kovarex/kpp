@@ -64,6 +64,14 @@ references Ledger::add:80 Stock::boxes --access write
 declaration Ledger::add:78 Ledger::add:9
 # (a line inside a declaration: the one whose text holds it, as a use's line from references gives it)
 body Ledger::add:82
+# A place as a name, FILE.kpp:LINE: the innermost declaration holding the line (a member function's; a nested class's
+# member's; a comment's line, the declaration below it; the end of a path when one file's is that); members: the class
+# it is in; a line no declaration holds, one past the file's end, a file the program has none of.
+body src/Ledger.kpp:82 Ledger.kpp:30
+declaration Ledger.kpp:86 geometry/Circle.kpp:3 Depot.kpp:46
+callers Depot.kpp:16
+members Depot.kpp:16 --what fields
+declaration Depot.kpp:3 Depot.kpp:500 Nowhere.kpp:3
 callers Box::nothing Shelf::nothing
 find Ledger:: Archive::
 outline src/Color.kpp src/geometry/Circle.kpp
@@ -340,3 +348,12 @@ edit Depot::twice --old "* 2" --new "* 3"
 edit Depot::note --old-from edits/old.txt --new-from edits/new.txt
 body Depot::note Depot::twice
 check --since-last --client first
+# Of two declarations so named, the one old is in; old indented otherwise than the file (its lines' leading whitespace
+# aside, the new text moved as far); old not there: the line most like its missing one; a place as edit's name;
+# replace with an empty text removes the declaration, and an empty line beside it.
+edit Ledger::add --old "this.balance += amount;" --new "this.balance += amount * 1;"
+edit Depot::receive --old-from edits/loose-old.txt --new-from edits/loose-new.txt
+edit Depot::receive --old "this.boxes.push(box);" --new "x"
+edit Depot.kpp:40 --old "this.step" --new "2 * this.step"
+replace Depot::growAll --text ""
+body Depot Ledger::add:80

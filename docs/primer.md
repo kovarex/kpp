@@ -225,10 +225,12 @@ reading its files. Ask it before grep and before reading whole files (`kpp query
 | the same of another checkout (a worktree, by its folder or its name) | `kpp query --project C:\work\fix check` |
 
 A name is written as code writes it, and its tail is enough (`moveHandTo`); a test is `test Name`; an operator function
-is `Inserter::operator==`, `operator[]`, `Inserter::operator new`; `NAME:LINE` picks one of several so named. The
-answers are of the project in the current folder, and the tools' of the folder their server started in (a worktree
-session's worktree): leave the tools' `project` out for it, and give `--project` (`project`) only for another
-checkout. Each query but rename, replace, insertAfter, edit, path and type takes several names, each answered
+is `Inserter::operator==`, `operator[]`, `Inserter::operator new`; `NAME:LINE` picks one of several so named; a place,
+`src/Entity/Inserter.kpp:120` or `Inserter.kpp:120`, names the declaration holding that line (`kpp query body
+Inserter.kpp:120` after an error there). The answers are of the project in the current folder, and the tools' of the
+folder their server started in (a worktree session's worktree): leave the tools' `project` out for it, and give
+`--project` (`project`) only for another checkout. Each query but rename, replace, insertAfter, edit, path and type
+takes several names, each answered
 in turn: ask for all you need in one call (`kpp query body Inserter::update Inserter::moveHandTo`; the tools' `names`
 list). The first query starts the project's compile server, which checks the program (the game: up to a minute); the
 next ones check only what changed, so they follow your edits. A long answer ends with `next: CURSOR`: the same query

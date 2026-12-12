@@ -47,11 +47,14 @@ std::vector<QueryTool> withAnswerCut(std::vector<QueryTool> tools)
 const std::vector<QueryTool>& queryTools()
 {
   static const char* name = "A declaration's name as code writes it: Inserter, Inserter::update, shapes::Box::area (the tail of a qualified name "
-                            "is enough); NAME:LINE, of several declarations so named, the one whose name is on that line, else whose text holds it";
+                            "is enough); NAME:LINE, of several declarations so named, the one whose name is on that line, else whose text holds it; "
+                            "a place, FILE.kpp:LINE (a path, or its end when one file's is that): the innermost declaration holding the line";
   static const char* names = "Declarations' names as code writes them, one or several, each answered in turn: Inserter, Inserter::update, "
                              "shapes::Box::area (the tail of a qualified name is enough), an operator function's too (Box::operator==, "
                              "operator[], Box::operator new, Box::operator bool); NAME:LINE, of several declarations so named, the "
-                             "one whose name is on that line, else whose text holds it (a use's line: the function it is in)";
+                             "one whose name is on that line, else whose text holds it (a use's line: the function it is in); a place, "
+                             "FILE.kpp:LINE (a path, or its end when one file's is that: Box.kpp:12), the innermost declaration holding "
+                             "the line (members, layout: its class)";
   static const char* line = "Of several declarations so named, the one whose name is on this line (as find or declaration gives it), for each "
                             "name without a :LINE of its own";
   static const std::vector<QueryTool> tools = withAnswerCut({
@@ -162,9 +165,9 @@ const std::vector<QueryTool>& queryTools()
      "Writes a declaration's file with new text in place of the declaration: the lines body shows (its comment above it too), so a "
      "function is changed without reading its file. The new text is given whole, indented as it is to stand. Nothing is written when "
      "the file would not parse with it (the answer is the error) or changed since the program was checked. Answers the new text's "
-     "line range.",
+     "line range. An empty text removes the declaration.",
      {{"name", "string", name, true, true},
-      {"text", "string", "The new text: the declaration whole, its lines as they are to stand in the file"},
+      {"text", "string", "The new text: the declaration whole, its lines as they are to stand in the file (empty: the declaration is removed)"},
       {"from", "string", "A file that holds the new text, instead of text"},
       {"line", "integer", line}},
      true},
@@ -182,8 +185,10 @@ const std::vector<QueryTool>& queryTools()
      "To change a few lines inside a function without reading its file or sending it whole: body's text is enough to go by. "
      "Writes a declaration's file with one text inside the declaration changed to another: old must be in the lines body shows (its "
      "comment above it too) exactly once, and the new text takes its place, so a line of a function is changed without sending the "
-     "function whole. Nothing is written when old is there no times or several (the answer says how many), or under the checks of "
-     "replace. Answers the changed lines.",
+     "function whole. Of several declarations so named, the one old is in. Where old is not there as written, its lines' leading "
+     "whitespace is set aside, and the new text moved as far as the file's lines are. Nothing is written when old is there no times "
+     "(the answer shows the line most like old's missing one) or several (the answer says how many), or under the checks of replace. "
+     "Answers the changed lines.",
      {{"name", "string", name, true, true},
       {"old", "string", "The text to change, as it is in the file: enough of it to be there once"},
       {"new", "string", "The text in its place (none: old is removed)"},
@@ -661,6 +666,96 @@ struct Queries
     return out;
   }
 
+  // Whether a written name is a place, FILE.kpp:LINE: no declaration's name ends in `.kpp`, so it is never NAME:LINE.
+  static bool isPlace(const std::string& name)
+  {
+    size_t colon = name.rfind(':');
+    if (colon == std::string::npos || colon < 4 || colon + 1 >= name.size() || name.find_first_not_of("0123456789", colon + 1) != std::string::npos)
+      return false;
+    return lower(name.substr(colon - 4, 4)) == ".kpp";
+  }
+
+  // A file of the program by its path, else the one file whose path ends with it (OrbitalLogistics.kpp,
+  // Space/OrbitalLogistics.kpp).
+  const ParsedFile* fileEndingIn(const std::string& path, std::string& error)
+  {
+    if (const ParsedFile* f = this->fileNamed(path, error))
+      return f;
+    std::string tail = "/" + fs::path(path).generic_string();
+    std::vector<const ParsedFile*> ending;
+    for (const ParsedFile* f : this->program.files)
+      if (f->tokens && !f->path.empty() && f->path[0] != '<')
+        if (std::string shown = "/" + this->pathOf(f); shown.size() >= tail.size() && shown.compare(shown.size() - tail.size(), tail.size(), tail) == 0)
+          ending.push_back(f);
+    if (ending.size() == 1)
+    {
+      error.clear();
+      return ending[0];
+    }
+    if (ending.size() > 1)
+    {
+      error = std::to_string(ending.size()) + " files of the program end in " + path + ": a longer path picks one";
+      for (size_t k = 0; k < ending.size() && k < 5; ++k)
+        error += "\n  " + this->pathOf(ending[k]);
+    }
+    return nullptr;
+  }
+
+  // The declaration a place means: the innermost one whose lines, its comment's too, hold the line (a member function's,
+  // not its class's); a namespace only as a suite.
+  std::vector<Decl*> declarationAt(const std::string& place, std::string& error)
+  {
+    size_t colon = place.rfind(':');
+    const ParsedFile* f = this->fileEndingIn(place.substr(0, colon), error);
+    if (!f)
+      return {};
+    size_t line = size_t(std::stoull(place.substr(colon + 1)));
+    Decl* innermost = nullptr;
+    std::function<void(Span<Decl*>, const Decl*)> walk = [&](Span<Decl*> decls, const Decl* owner)
+    {
+      for (Decl* d : decls)
+      {
+        if (d->file != f || d->builtin || !hasTokens(d) || writtenByParser(d, owner) || isImplicitSuper(d))
+          continue;
+        size_t first = 0, last = 0;
+        this->linesOf(d, first, last);
+        if (line < this->commentStart(f, first) || line > last)
+          continue;
+        if (d->kind != NodeKind::NamespaceDecl || this->title(d).compare(0, 6, "suite ") == 0)
+          innermost = d;
+        walk(childrenOf(d), d);
+        if (d->kind == NodeKind::EnumDecl)
+          walk(static_cast<EnumDecl*>(d)->members, d);
+        return;
+      }
+    };
+    walk(f->decls, nullptr);
+    if (!innermost)
+    {
+      size_t lines = this->server.startsOf(f).size();
+      error = this->pathOf(f) + ":" + std::to_string(line) + " is in no declaration" +
+              (line > lines ? " (the file has " + std::to_string(lines) + " lines)" : "; outline " + this->pathOf(f) + " lists the file's");
+      return {};
+    }
+    return {this->server.canonical(this->global(), innermost)};
+  }
+
+  // lookup's, a place in a member meaning the class or enum it is in.
+  std::vector<Decl*> typesLookedUp(const std::string& name, std::string& error)
+  {
+    std::vector<Decl*> found = this->lookup(name, error);
+    if (isPlace(name))
+      for (Decl*& d : found)
+      {
+        Decl* type = d;
+        while (type && type->kind != NodeKind::ClassDecl && type->kind != NodeKind::EnumDecl)
+          type = type->parent;
+        if (Decl* owner = type ? type : this->global().owningClass(d))
+          d = this->server.canonical(this->global(), owner);
+      }
+    return found;
+  }
+
   // The declarations a written name means (lookup's), one per declaration with its others (canonical), in the
   // source's order: the program's names whose last part is the name's and whose scopes end with the rest. An
   // unqualified name that names a type means the type, not its constructors. An enum's member functions too (the
@@ -668,6 +763,8 @@ struct Queries
   // error says so, with the names most like it.
   std::vector<Decl*> lookup(const std::string& name, std::string& error)
   {
+    if (isPlace(name))
+      return this->declarationAt(name, error);
     std::vector<std::string> parts = nameParts(withoutWord(name));
     if (parts.empty())
     {
@@ -1229,7 +1326,7 @@ struct Queries
   };
   Decl* typeNamed(const std::string& name, std::string& error, TypeNote& note)
   {
-    std::vector<Decl*> found = this->lookup(name, error);
+    std::vector<Decl*> found = this->typesLookedUp(name, error);
     // (the program's own before a library's of its name)
     std::stable_sort(found.begin(), found.end(), [](const Decl* a, const Decl* b) { return (a->file && a->file->isLibrary) < (b->file && b->file->isLibrary); });
     std::string arguments = argumentsWritten(withoutWord(name));
@@ -4673,7 +4770,7 @@ struct Queries
   {
     GlobalScope& global = this->global();
     TypeTable& types = global.types();
-    std::vector<Decl*> found = this->lookup(name, error);
+    std::vector<Decl*> found = this->typesLookedUp(name, error);
     if (found.empty())
       return nullptr;
     std::stable_sort(found.begin(), found.end(), [](const Decl* a, const Decl* b) { return (a->file && a->file->isLibrary) < (b->file && b->file->isLibrary); });
@@ -4838,6 +4935,156 @@ struct Queries
     return written;
   }
 
+  // Where a text holds old between offsets a and b: each place's first offset and one past its end. Loose: with the
+  // leading whitespace of old's lines aside, a place whose first line has only whitespace before it starting at that
+  // line's start (wholeLines), and indent the columns the file's first line of it is indented more than old's.
+  struct TextMatch
+  {
+    size_t from = 0, to = 0;
+    int64_t indent = 0;
+    bool wholeLines = false;
+  };
+  static std::vector<TextMatch> textMatches(std::string_view text, size_t a, size_t b, const std::string& old, bool loose)
+  {
+    std::vector<TextMatch> out;
+    if (old.empty())
+      return out;
+    if (!loose)
+    {
+      for (size_t k = text.find(old, a); k != std::string::npos && k + old.size() <= b; k = text.find(old, k + 1))
+        out.push_back({k, k + old.size()});
+      return out;
+    }
+    std::vector<std::string> lines;
+    std::vector<size_t> indents;
+    for (size_t at = 0;;)
+    {
+      size_t end = old.find('\n', at);
+      std::string l = old.substr(at, end == std::string::npos ? std::string::npos : end - at);
+      if (!l.empty() && l.back() == '\r')
+        l.pop_back();
+      size_t lead = std::min(l.find_first_not_of(" \t"), l.size());
+      indents.push_back(lead);
+      lines.push_back(l.substr(lead));
+      if (end == std::string::npos)
+        break;
+      at = end + 1;
+    }
+    for (size_t k = text.find(lines[0], a); k != std::string::npos && k + lines[0].size() <= b; k = text.find(lines[0], k + 1))
+    {
+      size_t lineStart = k;
+      while (lineStart > a && (text[lineStart - 1] == ' ' || text[lineStart - 1] == '\t'))
+        --lineStart;
+      TextMatch match;
+      match.wholeLines = lineStart == a || text[lineStart - 1] == '\n';
+      match.from = match.wholeLines ? lineStart : k;
+      bool indented = match.wholeLines && !lines[0].empty();
+      if (indented)
+        match.indent = int64_t(k - lineStart) - int64_t(indents[0]);
+      size_t at = k + lines[0].size();
+      bool held = true;
+      for (size_t i = 1; held && i < lines.size(); ++i)
+      {
+        if (at < b && text[at] == '\r')
+          ++at;
+        if (at >= b || text[at] != '\n')
+        {
+          held = false;
+          break;
+        }
+        size_t start = ++at;
+        // (an empty last line is old's line break: the next line's indentation is not old's)
+        if (i + 1 < lines.size() || !lines[i].empty())
+          while (at < b && (text[at] == ' ' || text[at] == '\t'))
+            ++at;
+        held = at + lines[i].size() <= b && text.compare(at, lines[i].size(), lines[i]) == 0;
+        if (held && !indented && !lines[i].empty())
+        {
+          match.indent = int64_t(at - start) - int64_t(indents[i]);
+          indented = true;
+        }
+        at += lines[i].size();
+      }
+      match.to = at;
+      if (held && (out.empty() || out.back().to != at))
+        out.push_back(match);
+    }
+    return out;
+  }
+
+  // A text with its lines moved by columns (spaces added, or leading whitespace removed), its first line only when
+  // first; empty lines as they are.
+  static std::string reindented(const std::string& text, int64_t columns, bool first)
+  {
+    if (!columns)
+      return text;
+    std::string out;
+    for (size_t at = 0, n = 0;; ++n)
+    {
+      size_t end = text.find('\n', at);
+      std::string l = text.substr(at, end == std::string::npos ? std::string::npos : end - at);
+      if ((n || first) && l.find_first_not_of(" \t\r") != std::string::npos)
+      {
+        if (columns > 0)
+          l.insert(0, size_t(columns), ' ');
+        else
+          l.erase(0, std::min(l.find_first_not_of(" \t"), size_t(-columns)));
+      }
+      out += l;
+      if (end == std::string::npos)
+        break;
+      out += '\n';
+      at = end + 1;
+    }
+    return out;
+  }
+
+  // Why old is not in a declaration's lines: the first of old's lines no line there holds, with the line most like it.
+  std::string nearestLine(const ParsedFile* f, size_t first, size_t last, const std::string& old)
+  {
+    auto trimmed = [](std::string s)
+    {
+      size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
+      return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
+    };
+    auto cut = [](const std::string& s) { return s.size() > 120 ? s.substr(0, 117) + "..." : s; };
+    // (edit distance, of at most 300 characters each)
+    auto distance = [](std::string_view x, std::string_view y)
+    {
+      x = x.substr(0, 300), y = y.substr(0, 300);
+      std::vector<size_t> row(y.size() + 1), next(y.size() + 1);
+      for (size_t j = 0; j <= y.size(); ++j)
+        row[j] = j;
+      for (size_t i = 1; i <= x.size(); ++i)
+      {
+        next[0] = i;
+        for (size_t j = 1; j <= y.size(); ++j)
+          next[j] = std::min({row[j] + 1, next[j - 1] + 1, row[j - 1] + (x[i - 1] != y[j - 1])});
+        std::swap(row, next);
+      }
+      return row[y.size()];
+    };
+    std::vector<std::string> here;
+    for (size_t l = first; l <= last; ++l)
+      here.push_back(trimmed(this->rawLine(f, l)));
+    for (size_t at = 0; at <= old.size();)
+    {
+      size_t end = old.find('\n', at);
+      std::string wanted = trimmed(old.substr(at, end == std::string::npos ? std::string::npos : end - at));
+      at = end == std::string::npos ? old.size() + 1 : end + 1;
+      if (wanted.empty() || std::any_of(here.begin(), here.end(), [&](const std::string& h) { return h.find(wanted) != std::string::npos; }))
+        continue;
+      size_t best = 0, bestDistance = SIZE_MAX;
+      for (size_t k = 0; k < here.size(); ++k)
+        if (size_t dist = distance(wanted, here[k]); dist < bestDistance)
+          best = k, bestDistance = dist;
+      // (a line that differs in more than half its characters is no hint)
+      return "; old's line `" + cut(wanted) + "` is in none of them" +
+             (bestDistance * 2 <= wanted.size() ? ", the nearest: " + std::to_string(first + best) + " `" + cut(here[best]) + "`" : std::string());
+    }
+    return "; each of old's lines is there, but not one after another as old has them";
+  }
+
   // The one writer of the edits by name: a file's changed text written when it parses as well as it did (a file's own
   // errors, if any, are not the new text's), else nothing written and error says why.
   bool writeChecked(const std::string& tool, const std::string& shownPath, const fs::path& path, const std::string& current, const std::string& changed,
@@ -4866,13 +5113,17 @@ struct Queries
 
   // Writes a declaration's file with new text in place of the declaration (replace: the lines body shows, its comment
   // too) or after its last line (insertAfter), when the file still parses with it; else nothing is written. The answer
-  // is the new text's lines.
-  // edit: the one place old is at in those lines gets the new text instead (text; empty: old is removed).
+  // is the new text's lines. remove (replace with an empty text): the lines go, with an empty line beside them where
+  // two would be left.
+  // edit: the one place old is at in those lines gets the new text instead (text; empty: old is removed). Of several
+  // declarations so named, the one old is in. Where old is not, it is looked for with its lines' leading whitespace
+  // aside (as copied from an answer that indents otherwise), and the new text moved as far as the file's lines are.
   std::string edit(const std::string& tool, const std::string& name, int64_t line, std::string text, const std::string& from, std::string& error,
-                   std::string old = std::string(), const std::string& oldFrom = std::string())
+                   std::string old = std::string(), const std::string& oldFrom = std::string(), bool remove = false)
   {
     bool replace = tool == "replace", inside = tool == "edit";
-    if (inside ? !text.empty() && !from.empty() : text.empty() == from.empty())
+    remove = replace && remove && text.empty() && from.empty();
+    if (inside ? !text.empty() && !from.empty() : text.empty() == from.empty() && !remove)
     {
       error = inside ? "edit: the new text is new, or newFrom, a file that holds it (one of them)"
                      : tool + " needs the new text: text, or from, a file that holds it (one of them)";
@@ -4904,6 +5155,40 @@ struct Queries
       if (hasTokens(shown) && shown->kind != NodeKind::NamespaceDecl && std::find(now.begin(), now.end(), shown) == now.end())
         now.push_back(shown);
     }
+    // (a text with a file's line endings; one from a file without the line break that ends the file)
+    auto asInFile = [](const std::string& s, bool fromFile, const std::string& ending)
+    {
+      std::string out;
+      for (size_t k = 0; k < s.size(); ++k)
+        if (s[k] == '\n')
+          out += ending;
+        else if (s[k] != '\r' || k + 1 >= s.size() || s[k + 1] != '\n')
+          out += s[k];
+      if (fromFile && out.size() >= ending.size() && out.compare(out.size() - ending.size(), ending.size(), ending) == 0)
+        out.erase(out.size() - ending.size());
+      return out;
+    };
+    auto endingOf = [](const ParsedFile* f) { return std::string(f->text.find("\r\n") != std::string::npos ? "\r\n" : "\n"); };
+    // (where old is in a declaration's lines, as body shows them)
+    auto occurrences = [&](Decl* x, bool loose)
+    {
+      size_t first = 0, last = 0;
+      this->linesOf(x, first, last);
+      const LineStarts& lineStarts = this->server.startsOf(x->file);
+      auto offset = [&](size_t l) { return l - 1 < lineStarts.size() ? size_t(lineStarts[l - 1]) : x->file->text.size(); };
+      return textMatches(x->file->text, offset(this->commentStart(x->file, first)), offset(last + 1), asInFile(old, !oldFrom.empty(), endingOf(x->file)), loose);
+    };
+    // (of several so named, the one old is in: exactly, else loosely)
+    if (inside && now.size() > 1)
+    {
+      std::vector<Decl*> holding;
+      for (int loose = 0; loose < 2 && holding.empty(); ++loose)
+        for (Decl* x : now)
+          if (!occurrences(x, loose).empty())
+            holding.push_back(x);
+      if (holding.size() == 1)
+        now = holding;
+    }
     if (now.size() != 1)
     {
       error = now.empty() ? tool + ": " + name + " has no text of its own" : std::to_string(now.size()) + " declarations are named " + name + ": line picks one";
@@ -4933,42 +5218,62 @@ struct Queries
     const LineStarts& starts = this->server.startsOf(f);
     auto offsetOfLine = [&](size_t l) { return l - 1 < starts.size() ? size_t(starts[l - 1]) : current.size(); };
     // (the text's lines, each ended as the file's are)
-    std::string ending = current.find("\r\n") != std::string::npos ? "\r\n" : "\n", lines;
+    std::string ending = endingOf(f), lines;
     if (inside)
     {
-      // (both texts with the file's line endings; a text from a file without the line break that ends the file)
-      auto asInFile = [&](std::string s, bool fromFile)
-      {
-        std::string out;
-        for (size_t k = 0; k < s.size(); ++k)
-          if (s[k] == '\n')
-            out += ending;
-          else if (s[k] != '\r' || k + 1 >= s.size() || s[k + 1] != '\n')
-            out += s[k];
-        if (fromFile && out.size() >= ending.size() && out.compare(out.size() - ending.size(), ending.size(), ending) == 0)
-          out.erase(out.size() - ending.size());
-        return out;
-      };
-      old = asInFile(old, !oldFrom.empty());
-      text = asInFile(text, !from.empty());
+      text = asInFile(text, !from.empty(), ending);
       size_t first = this->commentStart(f, firstLine);
-      size_t a = offsetOfLine(first), b = offsetOfLine(lastLine + 1), times = 0, at = std::string::npos;
-      for (size_t k = current.find(old, a); !old.empty() && k != std::string::npos && k + old.size() <= b; k = current.find(old, k + 1))
-        at = times++ ? at : k;
-      if (times != 1)
+      bool loose = false;
+      std::vector<TextMatch> at = occurrences(d, false);
+      if (at.empty())
+        at = occurrences(d, loose = true);
+      if (at.size() != 1)
       {
-        error = "edit: the old text " + (times ? "occurs " + std::to_string(times) + " times" : std::string("does not occur")) + " in " + this->title(d) + " (" +
-                shownPath + ", lines " + lineRange(first, lastLine) + ", as body shows them): nothing written" +
-                (times ? "; give more of the text around the one meant" : "");
+        error = "edit: the old text " + (at.size() ? "occurs " + std::to_string(at.size()) + " times" : std::string("does not occur")) +
+                (loose && at.size() ? " (its lines' leading whitespace aside)" : "") + " in " + this->title(d) + " (" + shownPath + ", lines " +
+                lineRange(first, lastLine) + ", as body shows them): nothing written" +
+                (at.size() ? "; give more of the text around the one meant" : this->nearestLine(f, first, lastLine, asInFile(old, !oldFrom.empty(), ending)));
         return std::string();
       }
-      std::string changed = current.substr(0, at) + text + current.substr(at + old.size());
+      const TextMatch& match = at[0];
+      if (loose)
+        text = reindented(text, match.indent, match.wholeLines);
+      std::string changed = current.substr(0, match.from) + text + current.substr(match.to);
       if (!this->writeChecked(tool, shownPath, path, current, changed, error))
         return std::string();
-      size_t from1 = starts.line(uint32_t(at)), to1 = starts.line(uint32_t(at + old.size() - 1));
+      size_t from1 = starts.line(uint32_t(match.from)), to1 = starts.line(uint32_t(match.to - 1));
       size_t now = from1 + size_t(std::count(text.begin(), text.end(), '\n'));
       return "edited " + this->title(d) + " in " + shownPath + ": " + (from1 == to1 ? "line " : "lines ") + lineRange(from1, to1) +
-             (now == to1 ? (from1 == to1 ? " is changed" : " are changed") : (from1 == to1 ? " is now " : " are now ") + lineRange(from1, now));
+             (now == to1 ? (from1 == to1 ? " is changed" : " are changed") : (from1 == to1 ? " is now " : " are now ") + lineRange(from1, now)) +
+             (!loose ? std::string()
+              : match.indent ? "; old matched with its lines' leading whitespace aside, and the new text moved " + std::to_string(std::abs(match.indent)) +
+                                   (match.indent > 0 ? " columns right as the file has it" : " columns left as the file has it")
+                             : std::string("; old matched with its lines' leading whitespace aside"));
+    }
+    if (remove)
+    {
+      // (an empty line of the two around it goes too: never two empty lines, none after `{` or before `}`)
+      auto blank = [&](size_t l) { return l >= 1 && l <= starts.size() && this->rawLine(f, l).find_first_not_of(" \t") == std::string::npos; };
+      auto trimmedLine = [&](size_t l)
+      {
+        std::string s = l >= 1 && l <= starts.size() ? this->rawLine(f, l) : std::string();
+        size_t a = s.find_first_not_of(" \t"), b = s.find_last_not_of(" \t");
+        return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
+      };
+      size_t first = start, last = lastLine;
+      std::string before = trimmedLine(start - 1), after = trimmedLine(lastLine + 1);
+      if (blank(lastLine + 1) && (start == 1 || blank(start - 1) || (!before.empty() && before.back() == '{')))
+        ++last;
+      else if (blank(start - 1) && (lastLine >= starts.size() || (!after.empty() && after[0] == '}')))
+        --first;
+      std::string changed = current.substr(0, offsetOfLine(first)) + current.substr(offsetOfLine(last + 1));
+      if (!this->writeChecked(tool, shownPath, path, current, changed, error))
+        return std::string();
+      std::string stays;
+      for (Decl* x : found)
+        if (x != d && hasTokens(x) && this->global().definitionOf(x) == d)
+          stays = "; its declaration at " + this->place(x) + " stays";
+      return "removed " + this->title(d) + " from " + shownPath + ": " + (first == last ? "line " : "lines ") + lineRange(first, last) + stays;
     }
     size_t count = 0;
     for (size_t at = 0; at <= text.size();)

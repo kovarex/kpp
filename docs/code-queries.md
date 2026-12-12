@@ -47,7 +47,12 @@ A name is written as code writes it, and the tail of a qualified name is enough 
 `geometry::Shape::grow`); a class's member that only a base declares is found there, as C++ finds it. `--line N`, or
 `NAME:LINE` for one name of several, picks one of several declarations so named (overloads): the one whose name is
 on that line, as `find` and `declaration` give it (`Box::grow:14`), else the one whose text holds it, so a use's
-line from `references` names the function it is in. An operator function is named as it is written, with or without
+line from `references` names the function it is in. A place, `FILE.kpp:LINE`, is a name too, in every tool that
+takes names: the innermost declaration whose lines (its comment's too) hold the line, so an error's or a search hit's
+place names the function it is in (`body src/Box.kpp:18`); for `members` and `layout`, the class it is in. Its file is
+a path from the project's folder (or from the current directory, on the command line), else the end of one when only
+one file's path ends so (`Box.kpp:18`, `geometry/Circle.kpp:3`). No declaration's name ends in `.kpp`, so a place is
+never `NAME:LINE`. An operator function is named as it is written, with or without
 spaces: `Box::operator==`, `operator[]`, `operator()`, `Box::operator new`, `Box::operator bool` (a conversion's type
 as its declaration writes it); `members` lists them among the methods. Tests, fixtures' tests, generators and suites are named as
 written (`test BoxGrows`, `test Stacking::StartsWithBoxes`, `suite Stacking`), never by the functions the parser
@@ -168,14 +173,20 @@ file (indented; for `insertAfter` an empty first line where one is to stand betw
 The file is written (Queries::edit, with the writer `rename` uses) only when it is still as the program was checked
 and parses with the new text; else nothing is written and the answer is why (the parse error's line and message).
 The answer is the new text's line range (`replaced member function Depot::note in src/Depot.kpp: lines 14-18 are now
-14-19`), and the next query checks the file as written. Of several declarations so named, `--line` picks one;
-a file outside the project's folder (the standard library's) is not written.
+14-19`), and the next query checks the file as written. An empty `--text` removes the declaration, its comment too,
+and one of the empty lines around it where two would be left, or one after `{` or before `}` (`removed member function
+Depot::twice from src/Depot.kpp: lines 20-21`). Of several declarations so named, `--line` picks one; a file outside
+the project's folder (the standard library's) is not written.
 
 `edit NAME --old TEXT --new TEXT` changes one place in those lines instead of sending the declaration whole: `--old`
-must be in them exactly once, as the file has it (else nothing is written, and the answer says how many times it is
-there), and `--new` takes its place (none: the old text is removed); `--old-from` and `--new-from` read them from
-files, for texts of several lines. It writes under `replace`'s checks and answers the lines changed (`edited member
-function Depot::twice in src/Depot.kpp: line 19 is changed`). The compile server is told of each file a query
+must be in them exactly once, as the file has it, and `--new` takes its place (none: the old text is removed);
+`--old-from` and `--new-from` read them from files, for texts of several lines. Of several declarations so named, the
+one `--old` is in is changed. Where `--old` is not there as written, it is looked for with its lines' leading
+whitespace aside, as a text copied from an answer indented otherwise is: found once so, the new text's lines are moved
+as far as the file's first line of it is from `--old`'s, and the answer says so. Else nothing is written, and the
+answer says how many times it is there, or, when none, the first of its lines no line there holds and the line most
+like it. It writes under `replace`'s checks and answers the lines changed (`edited member function Depot::twice in
+src/Depot.kpp: line 19 is changed`). The compile server is told of each file a query
 writes, so the next query checks it, however soon after it comes. With `rename`, these are the tools of `kpp --mcp`
 that are not read-only.
 
