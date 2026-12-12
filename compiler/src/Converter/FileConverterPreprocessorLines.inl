@@ -738,19 +738,26 @@
           // Among an enumeration's enumerators, where no declaration stands (Blender's DNA_space_enums.h defines
           // `SPACE_TYPE_NUM (SPACE_PROJECT + 1)` after eSpace_Type's last one): after the enumeration, whose enumerators its
           // value may name. Until 2026-12-07 it was written in the braces, which kpp's parse refused, losing the enumeration.
-          if (uint32_t close = braceDepthAt(offset) > 0 ? enumBodyCloseAt(offset) : UINT32_MAX; close != UINT32_MAX)
+          // So among the elements of a declaration's initializer (Blender's uvedit_unwrap_ops.cc defines
+          // `PACK_ROTATE_METHOD_AXIS_ALIGNED_OFFSET 3` among pack_rotate_method_items' items, where the ones it counts
+          // start): after the declaration. Until 2026-12-12 it was written there, and the parse error ended the file's
+          // check (949 errors of kpp's check of Blender's conversion).
+          uint32_t enumClose = braceDepthAt(offset) > 0 ? enumBodyCloseAt(offset) : UINT32_MAX;
+          uint32_t initializerClose = enumClose == UINT32_MAX && braceDepthAt(offset) > 0 ? initializerBodyCloseAt(offset) : UINT32_MAX;
+          if (uint32_t close = enumClose != UINT32_MAX ? enumClose : initializerClose; close != UINT32_MAX)
           {
             uint32_t end = close;
             while (end + 1 < toks.size() && !toks[end].is(P::Semi) && !(end > close && (toks[end].is(P::LBrace) || toks[end].is(P::RBrace))))
               ++end;
-            uint32_t head = enumHeadAt(close);
-            size_t enumLine = text.rfind('\n', toks[head != UINT32_MAX ? head : close].offset);
-            enumLine = enumLine == std::string_view::npos ? 0 : enumLine + 1;
-            std::string enumIndent;
-            for (size_t k = enumLine; k < text.size() && (text[k] == ' ' || text[k] == '\t'); ++k)
-              enumIndent += text[k];
-            insert(endOffset(toks[end].is(P::Semi) ? end : close), "\n" + enumIndent + written + trailing);
-            counts.add("macro constants among an enumeration's enumerators written after it");
+            uint32_t head = enumClose != UINT32_MAX ? enumHeadAt(close) : openingBraceOf(close);
+            size_t headLine = text.rfind('\n', toks[head != UINT32_MAX ? head : close].offset);
+            headLine = headLine == std::string_view::npos ? 0 : headLine + 1;
+            std::string headIndent;
+            for (size_t k = headLine; k < text.size() && (text[k] == ' ' || text[k] == '\t'); ++k)
+              headIndent += text[k];
+            insert(endOffset(toks[end].is(P::Semi) ? end : close), "\n" + headIndent + written + trailing);
+            counts.add(enumClose != UINT32_MAX ? "macro constants among an enumeration's enumerators written after it"
+                                               : "macro constants among an initializer's elements written after its declaration");
             return std::string();
           }
           return indent + written + trailing;

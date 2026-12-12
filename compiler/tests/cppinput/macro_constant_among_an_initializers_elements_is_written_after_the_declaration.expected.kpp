@@ -1,0 +1,35 @@
+// cppinput: a macro constant defined among the elements of a declaration's initializer (Blender's uvedit_unwrap_ops.cc
+// defines `PACK_ROTATE_METHOD_AXIS_ALIGNED_OFFSET 3` among pack_rotate_method_items' items, where the ones it counts
+// start) is written after the declaration, as one among an enumeration's enumerators is after the enumeration. Until
+// 2026-12-12 it was written where the #define stood, in the braces, which kpp's parse refused, and the check of the
+// rest of the file was lost (949 errors of kpp's check of Blender's conversion).
+namespace blender {
+struct EnumPropertyItem {
+  i32 value;
+  const char *identifier;
+};
+
+const EnumPropertyItem rotate_method_items[] = {
+    {0, "ANY"},
+    {1, "CARDINAL"},
+
+    {2, "AXIS_ALIGNED"},
+    {3, "AXIS_ALIGNED_X"},
+    {0, nullptr},
+};
+const auto ROTATE_METHOD_AXIS_ALIGNED_OFFSET = 2;
+
+const EnumPropertyItem *aligned_items() { return rotate_method_items + ROTATE_METHOD_AXIS_ALIGNED_OFFSET; }
+
+i32 local_total()
+{
+  const i32 values[] = {
+      1,
+      2,
+  };
+  const auto LOCAL_STEP = 10;
+  return values[0] + values[1] + LOCAL_STEP;
+}
+}  // namespace blender
+
+i32 main() { return blender::aligned_items()->value == 2 && blender::local_total() == 13 ? 0 : 1; }
