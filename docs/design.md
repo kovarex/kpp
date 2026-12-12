@@ -2093,14 +2093,18 @@ by one, again at every upstream update.
   C), macros defined twice, and every header's macro (each library's interface: its home is the library's scope,
   section 16).
 - C++: a source file's `static` functions, variables and operators at the global namespace's scope and its anonymous
-  namespaces at that scope, unwrapped, their declarations each `private`. Not in a named namespace (private is no kpp
-  there) nor in a header (other files include it; a header's `static` goes). A function the file defines at that
+  namespaces at that scope, unwrapped, their declarations each `private`, and its using-declarations there (`using
+  libmv::Marker;`, which C++ keeps to its translation unit), but std's, which go, and an operator's or an
+  enumeration's, which stay the program's. Not in a named namespace (private is no kpp there) nor in a header (other
+  files include it; a header's `static` goes). A function the file defines at that
   scope beside a private one of the same name, which C++ overloads with it in one scope, is private too where no other
   file spells the name, so the file's calls see both; one another file names (a header declares it) stays global, and
   the file's calls see it beside the private one.
-- A source file's own name, a `static` or an anonymous namespace's, that a header only it includes names stays
-  global, its `static` gone, where no other file spells it: C++ compiles the header's text in the file, and in kpp the
-  header is a file of its own, from which a private name is hidden. Not for the file's own header (Foo.h beside
+- A source file's own name, a `static`, an anonymous namespace's or a using-declaration's, that a header only it
+  includes names stays global, its `static` gone, where no other file spells it: C++ compiles the header's text in the
+  file, and in kpp the header is a file of its own, from which a private name is hidden. (A header that declares a
+  using-declaration's name in the namespace the using-declaration names does not name it: it declares what the
+  using-declaration names.) Not for the file's own header (Foo.h beside
   Foo.cpp: one file in kpp, which sees its private names), nor for a name another file spells, which stays private,
   its use in the header an error: global, it would meet that file's name, or overload it, where C++ keeps the two
   apart.

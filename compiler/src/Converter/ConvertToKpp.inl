@@ -1337,14 +1337,15 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           privateOverloads[files[0]].insert(name);
     }
   }
-  // C++: a source file's own names, its `static` functions and variables at the global namespace's scope and what its
-  // anonymous namespaces there declare, that a header only it includes names (FileConverter::headerSharedNames). C++
-  // compiles the header's text in the file; in kpp the header is a file of its own, from which the file's private
-  // names are hidden (design.md 15). So they stay global, as the header's own statics do, where no other input spells
-  // them: no other file's lookup can find them then, or overload them with its own. (OpenTTD's table/settings.h, the
-  // settings table that settings_table.cpp alone includes, declares and names its callbacks, `static void
-  // TownFoundingChanged(int32_t new_value);`; table/newgrf_debug_data.h calls newgrf_debug_gui.cpp's
-  // GetInspectWindowNumber.) A name another input spells stays private, and the header's use of it an error.
+  // C++: a source file's own names, its `static` functions and variables at the global namespace's scope, its
+  // using-declarations there and what its anonymous namespaces there declare, that a header only it includes names
+  // (FileConverter::headerSharedNames). C++ compiles the header's text in the file; in kpp the header is a file of its
+  // own, from which the file's private names are hidden (design.md 15). So they stay global, as the header's own
+  // statics do, where no other input spells them: no other file's lookup can find them then, or overload them with its
+  // own. (OpenTTD's table/settings.h, the settings table that settings_table.cpp alone includes, declares and names its
+  // callbacks, `static void TownFoundingChanged(int32_t new_value);`; table/newgrf_debug_data.h calls
+  // newgrf_debug_gui.cpp's GetInspectWindowNumber.) A name another input spells stays private, and the header's use of
+  // it an error.
   std::map<const ConvertInput*, std::set<std::string>> headerSharedNames;
   {
     auto isSource = [&](size_t k)
@@ -1366,6 +1367,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             isSource(k) && inputs[k].parsed && !inputs[k].parsed->isImported && withoutExtension(h) != withoutExtension(k))
           ownHeaders[k].insert(h);
     std::map<std::string, std::vector<size_t>, std::less<>> owners; // a name -> the source files that keep one of it
+    std::set<std::string, std::less<>> usingNames;                    // (those of using-declarations)
     for (const auto& [k, headers] : ownHeaders)
     {
       std::set<std::string> own;
@@ -1383,6 +1385,16 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           if (name.parts.size() == 1)
             add(name.last().symbol);
         }
+        auto addUsing = [&](Decl* u)
+        {
+          const QualifiedName& name = static_cast<UsingNameDecl*>(u)->name;
+          if (static_cast<UsingNameDecl*>(u)->isEnum || name.parts.empty() || name.last().special != 0 || name.last().symbol == UINT32_MAX)
+            return;
+          add(name.last().symbol); // (a using-declaration's name: the file's, convertDecls)
+          usingNames.insert(std::string(symbols.name(name.last().symbol)));
+        };
+        if (d->kind == NodeKind::UsingNameDecl)
+          addUsing(d);
         auto* n = static_cast<NamespaceDecl*>(d);
         if (d->kind != NodeKind::NamespaceDecl || n->name != UINT32_MAX || !n->nested.empty() || n->isInline)
           continue;
@@ -1397,6 +1409,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             add(static_cast<EnumDecl*>(inner)->name.last().symbol);
           else if (inner->kind == NodeKind::UsingAliasDecl)
             add(static_cast<UsingAliasDecl*>(inner)->name);
+          else if (inner->kind == NodeKind::UsingNameDecl)
+            addUsing(inner);
       }
       for (const std::string& name : own)
         owners[name].push_back(k);
@@ -1410,6 +1424,40 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             if (t.getKind() == TokenKind::Identifier)
               if (auto o = owners.find(inputs[k].text.substr(t.offset, t.length)); o != owners.end())
                 spelledBy[o->first].insert(k);
+      // (A header that declares a using-declaration's name in a named namespace, the one it names, does not name the
+      // file's: the header of `namespace tracking { struct Marker ... }` beside `using tracking::Marker;`. Another file
+      // that does still spells it.)
+      auto namespaceDeclares = [&](size_t k, std::string_view name)
+      {
+        auto last = [](const QualifiedName& q) { return q.parts.empty() ? UINT32_MAX : q.last().symbol; };
+        auto in = [&](auto& self, Span<Decl*> decls, bool named) -> bool
+        {
+          for (Decl* d : decls)
+          {
+            uint32_t symbol = UINT32_MAX;
+            switch (d->kind)
+            {
+              case NodeKind::NamespaceDecl:
+              {
+                auto* n = static_cast<NamespaceDecl*>(d);
+                if (self(self, n->decls, named || n->name != UINT32_MAX || !n->nested.empty()))
+                  return true;
+                continue;
+              }
+              case NodeKind::FunctionDecl: symbol = last(static_cast<FunctionDecl*>(d)->name); break;
+              case NodeKind::VariableDecl: symbol = last(static_cast<VariableDecl*>(d)->name); break;
+              case NodeKind::ClassDecl: symbol = last(static_cast<ClassDecl*>(d)->name); break;
+              case NodeKind::EnumDecl: symbol = last(static_cast<EnumDecl*>(d)->name); break;
+              case NodeKind::UsingAliasDecl: symbol = static_cast<UsingAliasDecl*>(d)->name; break;
+              default: continue;
+            }
+            if (named && symbol != UINT32_MAX && symbols.name(symbol) == name)
+              return true;
+          }
+          return false;
+        };
+        return inputs[k].parsed && in(in, inputs[k].parsed->decls, false);
+      };
       for (const auto& [name, files] : owners)
       {
         if (files.size() != 1)
@@ -1418,7 +1466,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         bool inHeader = false, elsewhere = false;
         for (size_t k : spelledBy[name])
           if (headers.count(k))
-            inHeader = true;
+            inHeader = inHeader || !(usingNames.count(name) && namespaceDeclares(k, name));
           else if (k != files[0])
             elsewhere = true;
         if (inHeader && !elsewhere)
