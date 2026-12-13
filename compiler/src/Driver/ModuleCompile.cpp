@@ -867,6 +867,15 @@ void runCodegen(Build& build)
   // (PieceStream). The other modules are compiled once codegen ends, on the same threads.
   std::unique_ptr<BackEndPool> backEnd;
   std::vector<char> handedOver(outputModules);
+  // What each program piece handed over found, its hash file's text and its object, for a build that fails: it leaves the
+  // objects as it found them (below, at `stop`).
+  struct Found
+  {
+    std::string hash;
+    bool object = false;
+    std::filesystem::file_time_type time;
+  };
+  std::vector<Found> streamedFound(outputModules);
   if (!rebuilt)
   {
     build.retiredCodegen = std::move(build.codegen);
@@ -883,6 +892,14 @@ void runCodegen(Build& build)
       backEnd = std::make_unique<BackEndPool>(options.threads, std::max(1u, options.threads / 2)); // (half of them while codegen runs: BackEndPool)
       stream.piece = [&](unsigned k, std::string&& text)
       {
+        if (!handedOver[k])
+        {
+          Found& found = streamedFound[k];
+          found.hash = readWholeFile(options.exe + "." + std::to_string(k) + ".hash");
+          std::error_code ec;
+          found.time = std::filesystem::last_write_time(objects[k], ec);
+          found.object = !ec;
+        }
         handedOver[k] = 1;
         size_t weight = text.size(); // (the largest first: BackEndPool)
         backEnd->push([&, k, text = std::move(text)]() mutable
@@ -1090,6 +1107,46 @@ void runCodegen(Build& build)
   // --keep-going: the errors stay reported (and the exit code), but what was emitted is compiled and
   // linked; the functions errors left out are listed next to the executable for the link's report.
   bool stop = codegenExit && !options.keepGoing;
+  // A build that fails leaves the objects as it found them: a program piece compiled at the barrier (or taken from the
+  // versions or the shared cache) has its object kept with the build's earlier ones, where the next build of its text
+  // takes it, and the object and hash file it replaced put back. A compile server's build that keeps its session across
+  // the errors compiles nothing, and so a build from scratch is the same. (Until 2026-12-13 one from scratch left the
+  // pieces it had compiled when codegen failed, and on Windows, where kpp's own back end compiles them at the barrier,
+  // --verify-incremental said "what it wrote differs" of a server's first edit that typed an error into an instance:
+  // the edited file's program piece of its own made a new text of the piece that had held its functions. Spec
+  // kpp/server_instance_error_notes_after_an_edit_above_their_requesters.)
+  if (stop && backEnd)
+  {
+    backEnd.reset(); // (what it had not started dropped, the rest ended)
+    for (size_t k = 0; k < outputModules; ++k)
+    {
+      if (!handedOver[k])
+        continue;
+      const Found& found = streamedFound[k];
+      const std::string hashPath = options.exe + "." + std::to_string(k) + ".hash";
+      const std::string now = readWholeFile(hashPath);
+      if (now == found.hash)
+        continue; // (not started, its object kept, or one of its text taken where it had none)
+      std::error_code ec;
+      std::filesystem::remove(hashPath, ec);
+      if (!now.empty() && std::filesystem::exists(objects[k], ec))
+      {
+        std::filesystem::create_directories(versionsDir, ec);
+        std::filesystem::rename(objects[k], versionsDir / objectversions::name(k, now, versionsStamp), ec);
+      }
+      std::filesystem::remove(objects[k], ec);
+      if (found.hash.empty())
+        continue;
+      std::filesystem::path replaced = versionsDir / objectversions::name(k, found.hash, versionsStamp);
+      if (found.object && std::filesystem::exists(replaced, ec))
+      {
+        std::filesystem::rename(replaced, objects[k], ec);
+        if (!ec)
+          std::filesystem::last_write_time(objects[k], found.time, ec);
+      }
+      writeFile(hashPath, found.hash);
+    }
+  }
   if (options.keepGoing && !cg.failedFunctions.empty() && !options.exe.empty())
   {
     std::string list;

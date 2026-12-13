@@ -1,0 +1,66 @@
+// spec: a compile server's build after the first edit of a file, an error typed into a template's instance that the
+// instance's check finds once codegen has emitted every level, fails as a build from scratch does, and both leave the
+// program's objects as they were. Where kpp's own back end compiles the program pieces while codegen emits the instances (a
+// debug build for Windows or Linux), a build that fails puts back what they replaced, their new objects kept with the build's
+// earlier ones; the server's build keeps its session across the error and compiles nothing. (The edited file's program piece
+// of its own makes a new text of the piece that held its functions.) Until 2026-12-13 a build from scratch left the pieces it
+// had compiled by then: --verify-incremental said "what it wrote differs" on Windows
+//--- step: the program
+template<typename T>
+T twice(T v)
+{
+  return v + v;
+}
+
+template<typename T>
+T quadruple(T v)
+{
+  return twice(v) + twice(v);
+}
+
+int main()
+{
+  std::println(quadruple(21));
+  return 0;
+}
+// expect: 84
+//--- step: an error typed into twice
+template<typename T>
+T twice(T v)
+{
+  T* doubled = nullptr;
+  T total = doubled;
+  return total + v;
+}
+
+template<typename T>
+T quadruple(T v)
+{
+  return twice(v) + twice(v);
+}
+
+int main()
+{
+  std::println(quadruple(21));
+  return 0;
+}
+// error: :5: error: a pointer (int32*) does not convert to int32 without a cast (in twice<int32>(int32), requested by quadruple<int32>(int32))
+//--- step: the error taken out, three times now
+template<typename T>
+T twice(T v)
+{
+  return v + v + v;
+}
+
+template<typename T>
+T quadruple(T v)
+{
+  return twice(v) + twice(v);
+}
+
+int main()
+{
+  std::println(quadruple(21));
+  return 0;
+}
+// expect: 126

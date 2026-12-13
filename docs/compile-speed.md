@@ -116,7 +116,10 @@ definitions, their lambdas' call operators, catch filters and static locals), an
 The program pieces are whole once level 0 ends (its barrier). Where kpp's own back end compiles the objects
 (below), codegen hands them over there, and they are compiled while codegen emits the instances: on half of the
 build's threads until codegen ends, on all of them after (BackEndPool). The end assembles each program piece
-again and links the object compiled at the barrier only when the two texts are the same.
+again and links the object compiled at the barrier only when the two texts are the same. A build that fails (an error
+codegen or an instance's check finds) leaves the objects as it found them: an object compiled at the barrier goes to
+`EXE.versions` (below), where the next build of its text takes it, and the object and hash file it replaced come back,
+as a compile server's build that keeps its session across the errors compiles nothing.
 `KPP_CHECK_BARRIER=1` assembles every program piece at the barrier too and compares it with the end's (on in
 run_tests and in the specification's runs).
 
