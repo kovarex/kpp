@@ -79,3 +79,15 @@ target_include_directories(kpp_tpde_llvm SYSTEM PRIVATE "${KPP_LLVM_DIR}/include
 target_compile_definitions(kpp_tpde_llvm PRIVATE TPDE_LLVM_X64)
 target_compile_options(kpp_tpde_llvm PRIVATE -w)
 target_link_libraries(kpp_tpde_llvm PUBLIC kpp_tpde)
+
+# tpde-kir (README.md): tpde-llvm over kir, kpp's own reading of its module texts (src/Kir), with the same encoders.
+add_library(kpp_tpde_kir STATIC
+  "${kpp_tpde}/tpde-kir/src/KirAdaptor.cpp"
+  "${kpp_tpde}/tpde-kir/src/KirCompiler.cpp"
+  "${kpp_tpde}/tpde-kir/src/x64/KirCompilerX64.cpp"
+  "${kpp_tpde_generated}/encode_template_x64.hpp")
+target_include_directories(kpp_tpde_kir PUBLIC "${kpp_tpde}/tpde-kir/include")
+target_include_directories(kpp_tpde_kir PRIVATE "${kpp_tpde}/tpde-kir/src" "${kpp_tpde_generated}" "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_include_directories(kpp_tpde_kir SYSTEM PRIVATE "${KPP_LLVM_DIR}/include")
+target_compile_options(kpp_tpde_kir PRIVATE -w -fno-rtti)
+target_link_libraries(kpp_tpde_kir PUBLIC kpp_tpde)

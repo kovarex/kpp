@@ -129,8 +129,9 @@ run_tests and in the specification's runs).
 A debug build for Windows (windows or windows-gnu, `--debug-info` too) or Linux compiles its modules with LLVM's back
 end inside kpp: each module from its text in memory to its object on kpp's threads, with the -O0 pipeline and target
 options clang's cc1 uses, so that its objects are clang's (on Windows all but what names the compiler in CodeView). No
-IR file is written and no clang started. LLVM's verifier checks every module, and a module LLVM rejects fails the
-build with LLVM's message and the module's name. kpp has LLVM in it when it is built with `KPP_LLVM_DIR`: on Windows
+IR file is written and no clang started. Every module is checked before code is made of it, by LLVM's verifier, or by
+kir's check where TPDE compiles it from kir (below), and a module the check rejects fails the build with the check's
+message and the module's name. kpp has LLVM in it when it is built with `KPP_LLVM_DIR`: on Windows
 the official clang+llvm release that compiler/llvm.ps1 unpacks, as kpp's Windows release is; on Linux the
 distribution's LLVM 19 (Ubuntu's `llvm-19-dev`, /usr/lib/llvm-19), as kpp's Linux x86-64 release is (the arm64 one has
 none). Every other build (another target, a release build, `--clang-flags`, a kpp built without LLVM) runs clang on
@@ -141,10 +142,21 @@ In a Linux x86-64 kpp built with LLVM, TPDE (compiler/third_party/tpde) compiles
 x86-64, in one pass over each module, and LLVM only the functions TPDE does not take (vector types, LLVM's x86
 intrinsics, inline assembly but an empty one, `nop`, `pause` and `int3`, and a call of a function that returns twice,
 as setjmp, whose second return reads values TPDE may have given another value's stack slot), a module's functions and
-global variables in one section, as its link keeps every section (docs/debugging.md, "The edit's link"). kpp merges
-the two objects of a module (src/elfmerge.cpp) and writes the DWARF of TPDE's functions itself (src/tpdedwarf.cpp:
-lines, lexical blocks, parameters and locals, types, global variables), which gdb reads as it reads LLVM's. The
-build's report counts the functions each compiled (`TPDE N functions, LLVM M`). `KPP_BACKEND=llvm` leaves every
+global variables in one section, as its link keeps every section (docs/debugging.md, "The edit's link"). TPDE
+compiles from kir (src/Kir): kpp's own reading of the module's text into a module shaped as LLVM's, its types, values
+and instructions as LLVM 19 has them and its constants folded as LLVM folds them, which tpde-kir (tpde-llvm over kir,
+compiler/third_party/tpde/README.md) compiles to the object tpde-llvm makes of LLVM's module, byte for byte. kir's
+check (src/Kir/KirVerify.cpp) first checks what LLVM's verifier checks of the functions' blocks and values and kir's
+reader does not: each value's definition dominates its uses, a phi takes one value for each branch to its block, only
+invokes' unwind edges reach a landing pad, a switch names each value once. LLVM reads the text only for the functions
+it compiles, and then only the part of it they need (src/Kir/KirSlice.cpp: those functions, and the declarations,
+types and debug nodes they name). kpp merges the two objects of a module (src/elfmerge.cpp) and writes the DWARF of
+TPDE's functions itself (src/Kir/KirDwarf.cpp: lines, lexical blocks, parameters and locals, types, global
+variables), which gdb reads as it reads LLVM's. The build's report counts the functions each compiled (`TPDE N
+functions, LLVM M`). A text kir's reader does not read (it reads what kpp writes) is compiled from LLVM's module, which
+a warning says. `KPP_KIR=off` has TPDE compile every module from LLVM's module of its whole text (the DWARF then
+src/tpdedwarf.cpp's), and `KPP_KIR=check` each module both ways, failing it where the two objects differ (written
+beside the module as `.kir.o` and `.llvm.o`) or kir's reader does not read the text. `KPP_BACKEND=llvm` leaves every
 function to LLVM, to compare; `KPP_BACKEND=tpde` asks for TPDE, an error in a kpp without it. CI's linux_build builds
 such a kpp, and linux_spec and linux_backends run the specification with it ([build.md](build.md), "Continuous
 integration").

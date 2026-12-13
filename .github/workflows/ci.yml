@@ -855,8 +855,9 @@ jobs:
           python3 compiler/tests/spec/run_spec.py --jobs "$(nproc)" ${{ matrix.flags }}
 
   # The back ends of linux_build's kpp that linux_spec's debug build does not take (TPDE without --debug-info): the spec
-  # with --debug-info (the DWARF kpp writes for TPDE's functions) and with KPP_BACKEND=clang (clang on each module's
-  # text, as a kpp built without LLVM compiles), each in 2 parts (run_spec.py --shard): four jobs at once.
+  # with --debug-info (the DWARF kpp writes for TPDE's functions) and KPP_KIR=check (TPDE's object of each module from
+  # kir compared with its object from LLVM's module, which LLVM's verifier checks too), and with KPP_BACKEND=clang (clang
+  # on each module's text, as a kpp built without LLVM compiles), each in 2 parts (run_spec.py --shard): four jobs at once.
   linux_backends:
     needs: linux_build
     runs-on: ubuntu-24.04
@@ -880,7 +881,7 @@ jobs:
       - name: spec, ${{ matrix.config }}, part ${{ matrix.shard }}/2
         run: |
           chmod +x compiler/build/kpp
-          ${{ matrix.config == 'clang' && 'export KPP_BACKEND=clang' || 'true' }}
+          ${{ matrix.config == 'clang' && 'export KPP_BACKEND=clang' || 'export KPP_KIR=check' }}
           python3 compiler/tests/spec/run_spec.py --jobs "$(nproc)" --shard ${{ matrix.shard }}/2 ${{ matrix.config == 'debug-info' && '--debug-info' || '' }}
 
   linux_host:

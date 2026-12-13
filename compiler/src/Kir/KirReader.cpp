@@ -4,7 +4,7 @@
 // kpp writes, not every IR text: anything else is an error, and the caller reads that module with LLVM.
 //
 // What it checks of the IR, as LLVM's parser does: every name is defined, once; every operand has the type its
-// instruction says; each block ends in one terminator. (LLVM's verifier checks more: dominance, landing pads' places.)
+// instruction says; each block ends in one terminator. (kir's verify checks more, as LLVM's verifier does: KirVerify.cpp.)
 #include "Kir.hpp"
 #include "KirNames.hpp"
 
@@ -729,6 +729,7 @@ namespace kir
       void readAttributeGroup()
       {
         // attributes #N = { ... }
+        const char* at = p;
         needWord("attributes");
         need('#', "'#'");
         uint64_t number = readUnsigned();
@@ -757,6 +758,7 @@ namespace kir
         p++;
         groups[number] = set;
         groupDefined[number] = true;
+        module.attributeLines.push_back(std::string_view(at, size_t(p - at)));
       }
 
       AttributeList makeList(const AttributeSets& sets)
@@ -999,6 +1001,7 @@ namespace kir
           defineGlobal(name, alias, at);
           deferredGlobals.push_back({alias, p, true});
           skipLine();
+          alias->line = lineFrom(at);
           return;
         }
         if (kind != "global" && kind != "constant")
@@ -1018,6 +1021,16 @@ namespace kir
           !(linkage.hasLinkage && (linkage.linkage == GlobalValue::ExternalLinkage || linkage.linkage == GlobalValue::ExternalWeakLinkage));
         deferredGlobals.push_back({variable, p, hasInitializer});
         skipLine();
+        variable->line = lineFrom(at);
+      }
+
+      // The line that starts at `at`, after it has been read (p after its end).
+      std::string_view lineFrom(const char* at)
+      {
+        const char* lineEnd = p;
+        while (lineEnd > at && (lineEnd[-1] == '\n' || lineEnd[-1] == '\r'))
+          lineEnd--;
+        return std::string_view(at, size_t(lineEnd - at));
       }
 
       void skipLine()
@@ -1042,7 +1055,12 @@ namespace kir
         }
         auto* variable = static_cast<GlobalVariable*>(deferred.value);
         if (deferred.initializer)
+        {
+          skip();
+          const char* from = p;
           variable->initializer = readConstant(variable->valueType);
+          variable->initializerText = std::string_view(from, size_t(p - from));
+        }
         std::vector<uint32_t> attachments;
         while (eat(','))
         {
@@ -1101,9 +1119,8 @@ namespace kir
 
       // Functions' headers (define and declare).
 
-      void readFunctionHeader(bool isDefine)
+      void readFunctionHeader(const char* lineStart, bool isDefine)
       {
-        const char* at = p;
         Linkage linkage = readLinkage();
         CallingConv::ID convention = readCallingConvention();
         AttributeSets sets;
@@ -1143,6 +1160,7 @@ namespace kir
           } while (eat(','));
           need(')', "')' after a function's parameters");
         }
+        const char* afterParameters = p;
         auto* type = static_cast<FunctionType*>(types.functionType(resultType, parameterTypes, varArg));
         auto* function = arena.make<Function>(ptrTy, type, name.text);
         function->parent = &module;
@@ -1206,13 +1224,16 @@ namespace kir
         function->index = uint32_t(module.functions.size());
         module.functions.push_back(function);
         defineGlobal(name, function, nameAt);
+        function->afterParameters = uint32_t(afterParameters - lineStart);
         if (!isDefine)
         {
           endOfLine();
+          function->line = std::string_view(lineStart, size_t(p - lineStart));
           return;
         }
         function->defined = true;
-        function->header = std::string_view(at, size_t(p - at));
+        skip();
+        function->line = std::string_view(lineStart, size_t(p - lineStart));
         // Its body: `{` to the `}` that begins a line.
         need('{', "'{' before a function's body");
         const char* bodyStart = p - 1;
@@ -1221,7 +1242,7 @@ namespace kir
         {
           const char* newline = static_cast<const char*>(memchr(close, '\n', size_t(end - close)));
           if (!newline)
-            fail(at, "end of file in a function's body");
+            fail(lineStart, "end of file in a function's body");
           close = newline + 1;
           if (*close == '}')
             break;
@@ -1305,7 +1326,10 @@ namespace kir
         if (!entry->opaque || entry->count)
           fail(at, "redefinition of type '%" + std::string(name.text) + "'");
         if (eatWord("opaque"))
+        {
+          module.typeLines.push_back(std::string_view(at, size_t(p - at)));
           return;
+        }
         bool packed = false;
         if (eat('<'))
         {
@@ -1319,6 +1343,7 @@ namespace kir
           need('>', "'>' after a packed struct");
         types.setBody(entry, elements, packed);
         definedTypes.push_back(entry);
+        module.typeLines.push_back(std::string_view(at, size_t(p - at)));
       }
 
       void readDeclarations()
@@ -1337,11 +1362,12 @@ namespace kir
             case 'a': readAttributeGroup(); break;
             default:
             {
+              const char* lineStart = p;
               std::string_view word = takeWord();
               if (word == "define")
-                readFunctionHeader(true);
+                readFunctionHeader(lineStart, true);
               else if (word == "declare")
-                readFunctionHeader(false);
+                readFunctionHeader(lineStart, false);
               else if (word == "target")
               {
                 std::string_view what = takeWord();
@@ -1757,6 +1783,25 @@ namespace kir
           if (type != ptrTy)
             fail(at, "a global's address where a value of type " + type->text() + " is expected");
           return global(name, at);
+        }
+        // `u0x...`, `s0x...`: an integer in hexadecimal, as LLVM's lexer reads it (the digits' APSInt, unsigned or signed,
+        // then extended or truncated to the type's width)
+        if ((c == 'u' || c == 's') && p[1] == '0' && p[2] == 'x' && isHexDigit(p[3]))
+        {
+          if (type->id != Type::IntegerTyID)
+            fail(at, "an integer constant where a value of type " + type->text() + " is expected");
+          const char* digits = p + 3;
+          const char* to = digits;
+          while (isHexDigit(*to))
+            to++;
+          p = to;
+          if (isNameChar(*p))
+            fail(at, "a malformed number");
+          llvm::APInt value(unsigned(to - digits) * 4, llvm::StringRef(digits, size_t(to - digits)), 16);
+          unsigned active = value.getActiveBits();
+          if (active > 0 && active < value.getBitWidth())
+            value = value.trunc(active);
+          return module.constantInt(type, c == 'u' ? value.zextOrTrunc(type->bits) : value.sextOrTrunc(type->bits));
         }
         if (isDigit(c) || ((c == '-' || c == '+') && isDigit(p[1])))
         {
@@ -2223,10 +2268,21 @@ namespace kir
           }
           comma = false;
           std::string_view kind = readMetadataName();
+          // (a streaming store's hint, which TPDE does not take, written in place: `!nontemporal !{i32 1}`)
+          skip();
+          if (kind == "nontemporal" && p[0] == '!' && p[1] == '{')
+          {
+            const char* close = static_cast<const char*>(memchr(p, '}', size_t(end - p)));
+            if (!close)
+              fail(p, "end of file in a metadata tuple");
+            p = close + 1;
+            continue;
+          }
           uint32_t node = readMetadataReference();
           if (kind == "dbg")
             instruction->debugLocation = node;
-          else if (kind != "srcloc" && kind != "nonnull" && kind != "range" && kind != "heapallocsite" && kind != "annotation")
+          else if (kind != "srcloc" && kind != "nonnull" && kind != "range" && kind != "heapallocsite" && kind != "annotation" &&
+                   kind != "nontemporal")
             fail(p, "an instruction's attachment kir does not read: !" + std::string(kind));
         }
       }
@@ -2304,6 +2360,7 @@ namespace kir
         if (word.empty())
           fail(keywordAt, "expected an instruction");
         Instruction* instruction = readInstruction(word, keywordAt);
+        instruction->at = uint32_t(at - currentFunction->body.data());
         if (hasResult)
         {
           if (instruction->type->isVoidTy())

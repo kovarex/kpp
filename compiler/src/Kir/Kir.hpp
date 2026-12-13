@@ -862,6 +862,9 @@ namespace kir
     UnnamedAddr unnamedAddr = UnnamedAddr::None;
     bool dsoLocal = false;
     uint32_t index = 0; // its place in the module's list of its kind
+    // Its line in the module's text (KirSlice.cpp): a variable's or an alias's whole line, a function's `define` (up to
+    // its body's `{`) or `declare` line.
+    std::string_view line;
 
     llvm::StringRef getName() const { return llvm::StringRef(name.data(), name.size()); }
     Type* getValueType() const { return valueType; }
@@ -959,6 +962,7 @@ namespace kir
     // The global's !dbg attachments (DIGlobalVariableExpression numbers): a global may have several.
     uint32_t* debugExpressions = nullptr;
     unsigned debugExpressionCount = 0;
+    std::string_view initializerText; // its initializer as written (in line)
 
     bool hasInitializer() const { return initializer != nullptr; }
     Constant* getInitializer() const { return initializer; }
@@ -1049,7 +1053,7 @@ namespace kir
     Intrinsic::ID intrinsic = Intrinsic::not_intrinsic;
     bool defined = false;           // a define (its body maybe not read yet: body)
     std::string_view body;          // the text of its body, `{` to `}`, read when asked (Module::readBody)
-    std::string_view header;        // the text of its `define` line
+    uint32_t afterParameters = 0;   // where its line goes on after its parameters' `)`
     // What its body has, found while reading it.
     bool hasVectors = false;
     bool callsReturnsTwice = false;
@@ -1203,6 +1207,7 @@ namespace kir
     uint32_t operandCount = 0;
     uint32_t debugLocation = 0; // its !dbg DILocation's number, 0 for none
     uint32_t number = 0;        // TPDE's value number (val_idx_for_inst in tpde-llvm)
+    uint32_t at = 0;            // where its text starts in its function's body (Function::body)
 
     unsigned getOpcode() const { return subclassData; }
     const char* getOpcodeName() const { return opcodeName(getOpcode()); }
@@ -1838,6 +1843,9 @@ namespace kir
     std::vector<Node> metadata;
     // Named metadata: `!llvm.dbg.cu = !{!3}` and the like: the numbers each lists.
     std::vector<std::pair<std::string_view, std::vector<uint32_t>>> namedMetadata;
+    // The lines of its named types' definitions and of its attribute groups, in the order of the text (KirSlice.cpp).
+    std::vector<std::string_view> typeLines;
+    std::vector<std::string_view> attributeLines;
 
     const DataLayout& getDataLayout() const { return layout; }
     llvm::StringRef getTargetTriple() const { return llvm::StringRef(triple.data(), triple.size()); }
@@ -1898,4 +1906,15 @@ namespace kir
   // Reads a module text that kpp's code generation wrote. On text it does not take (a construct kpp never writes, or
   // a mistake), it returns null with `error` set: the caller reads that module with LLVM.
   std::unique_ptr<Module> readModule(std::string_view text, std::string& error);
+
+  // The text LLVM's back end reads to compile `functions` of `module` (as read) as it compiles them from the module's whole
+  // text after keepOnly (backend.cpp), so that its object of them is the same (KirSlice.cpp); false with `why` set where
+  // the module has what the slice cannot leave out (a debug node naming a global value), or a node it does not define.
+  bool sliceFor(const Module& module, const std::vector<const Function*>& functions, std::string& slice, std::string& why);
+
+  // Checks the module's functions where LLVM's verifier checks more than the reader (KirVerify.cpp): each value's
+  // definition dominates its uses, phis match their blocks' predecessors, landing pads, switches' cases. False with
+  // `error` naming the first function that fails, and why. It numbers each instruction by its place in its block
+  // (Instruction::number), which TPDE's adaptor numbers again.
+  bool verify(Module& module, std::string& error);
 }

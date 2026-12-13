@@ -16,8 +16,12 @@ bool compileModule(std::string_view, const BackendOptions&, std::string&, std::s
 
 #include "irreader.hpp"
 #ifdef KPP_WITH_TPDE
+#include "Kir/Kir.hpp"
+#include "Kir/KirDwarf.hpp"
+#include "Kir/KirNames.hpp"
 #include "elfmerge.hpp"
 #include "tpdedwarf.hpp"
+#include "tpde-kir/KirCompiler.hpp"
 #include "tpde-llvm/LLVMCompiler.hpp"
 #include <unordered_set>
 #endif
@@ -422,6 +426,106 @@ namespace
     return true;
   }
 
+  // A module text as LLVM's back end takes it: LLVM's module of it (readModule), verified, and the target machine of
+  // its triple.
+  struct LLVMModule
+  {
+    llvm::LLVMContext context;
+    Diagnostics diagnostics{nullptr, {}};
+    std::unique_ptr<llvm::Module> module;
+    llvm::Triple triple;
+    std::unique_ptr<llvm::TargetMachine> machine;
+  };
+
+  bool readWithLLVM(std::string_view ir, const BackendOptions& options, LLVMModule& read, std::string& error)
+  {
+    read.diagnostics.options = &options;
+    read.context.setDiagnosticHandlerCallBack(&Diagnostics::handle, &read.diagnostics);
+    std::string sourceName = std::filesystem::path(options.path).filename().string(); // (the `.file` symbol clang writes)
+    read.module = readModule(ir, sourceName, read.context, error);
+    if (!read.module)
+      return false;
+    // The IR checked before the back end sees it: an IR bug of kpp's is the verifier's message here,
+    // never a crash in the back end or an object built from broken IR.
+    {
+      std::string text;
+      llvm::raw_string_ostream out(text);
+      if (llvm::verifyModule(*read.module, &out))
+      {
+        error = "LLVM's verifier: " + out.str();
+        return false;
+      }
+    }
+    // The target is the module's own (kpp's target triple and data layout); LLVM's must agree with it,
+    // never replace it: a data layout of kpp's that is not LLVM's for the triple is kpp's error.
+    std::string triple = read.module->getTargetTriple();
+    if (triple.empty())
+    {
+      error = "the module names no target triple";
+      return false;
+    }
+    std::string lookupError;
+    const llvm::Target* target = llvm::TargetRegistry::lookupTarget(triple, lookupError);
+    if (!target)
+    {
+      error = lookupError;
+      return false;
+    }
+    // As clang -O0 -c -ffunction-sections -fdata-sections -ffp-contract=off sets them for its back end
+    // (the driver's own compile line; `clang -###` shows the cc1 flags): sections per function and per
+    // global (not in an --incremental-link build, whose compile line has neither), address-significance
+    // tables, strict floating-point contraction, position-independent code, the generic x86-64 CPU; and
+    // per target what Visual Studio's clang (windows) and llvm-mingw's (windows-gnu, the same LLVM
+    // 19.1.7) set apart.
+    read.triple = llvm::Triple(triple);
+    const llvm::Triple& parsed = read.triple;
+    llvm::TargetOptions targetOptions;
+    targetOptions.FunctionSections = options.functionSections;
+    targetOptions.DataSections = options.functionSections;
+    targetOptions.EmitAddrsig = true;
+    targetOptions.AllowFPOpFusion = llvm::FPOpFusion::Strict;
+    // -mrelax-all, clang's own default at -O0 until LLVM 19: every jump is assembled in its long form at
+    // once, so the assembler's layout relaxes nothing. 2.5% of this back end's time over the game's 256
+    // modules, more over larger ones (a section is laid out again while any jump in it grows), for
+    // objects 0.5% larger (2026-11-23). The clang compile line of an unoptimized module has the flag too
+    // (ModuleCompile.cpp), so the two still make the same object.
+    targetOptions.MCOptions.MCRelaxAll = true;
+    if (parsed.isWindowsGNUEnvironment())
+    {
+      // llvm-mingw's: -fno-use-init-array (MinGW-w64's runtime runs the .ctors section, which LLVM
+      // writes in reverse so that it runs in llvm.global_ctors' order), -exception-model=seh, and no
+      // -mincremental-linker-compatible (lld links it, not link.exe /INCREMENTAL).
+      targetOptions.UseInitArray = false;
+      targetOptions.ExceptionModel = llvm::ExceptionHandling::WinEH;
+    }
+    else if (parsed.isOSWindows())
+    {
+      // Visual Studio's: objects link.exe /INCREMENTAL can patch, and constructors run in the order
+      // llvm.global_ctors lists them (.CRT$XCU). LLVM's default (UseInitArray false: the legacy .ctors
+      // section) emitted the list reversed, so the globals were built at startup in the opposite order
+      // (found comparing the game's objects with clang's).
+      targetOptions.MCOptions.MCIncrementalLinkerCompatible = true;
+      targetOptions.UseInitArray = true;
+    }
+    else
+      targetOptions.UseInitArray = true; // (Linux's .init_array, clang's -fuse-init-array there)
+    const char* cpu = parsed.getArch() == llvm::Triple::x86_64 ? "x86-64" : parsed.isAArch64() ? "generic" : "";
+    read.machine.reset(
+      target->createTargetMachine(triple, cpu, "", targetOptions, llvm::Reloc::PIC_, std::nullopt, llvm::CodeGenOptLevel::None));
+    if (!read.machine)
+    {
+      error = "no target machine for " + triple;
+      return false;
+    }
+    std::string layout = read.machine->createDataLayout().getStringRepresentation();
+    if (read.module->getDataLayoutStr() != layout)
+    {
+      error = "kpp's data layout \"" + read.module->getDataLayoutStr() + "\" is not LLVM's for " + triple + ": \"" + layout + "\"";
+      return false;
+    }
+    return true;
+  }
+
 #ifdef KPP_WITH_TPDE
   // KPP_BACKEND=tpde: TPDE (third_party/tpde), a back end of one pass over the IR, compiles the module's functions and
   // LLVM the few TPDE does not take; the two objects are merged into one (elfmerge.cpp).
@@ -658,7 +762,305 @@ namespace
     }
     return true;
   }
+
+  // TPDE from kir (src/Kir, KPP_KIR): kpp's own reading of the module text, which tpde-kir (third_party/tpde/README.md), a
+  // copy of tpde-llvm over kir, compiles to the object tpde-llvm makes of LLVM's module, byte for byte. The steps are
+  // those above, over kir's module: LLVM reads the text only where it compiles some of the module's functions.
+
+  // beyondTpde, of kir's function.
+  bool beyondTpde(const kir::Function& function)
+  {
+    for (unsigned i = 0; i < function.argCount; ++i)
+      if (function.args[i].getType()->isVectorTy())
+        return true;
+    if (function.getReturnType()->isVectorTy())
+      return true;
+    for (const kir::BasicBlock& block : function)
+      for (const kir::Instruction& instruction : block)
+      {
+        if (instruction.getType()->isVectorTy())
+          return true;
+        for (const kir::Value* operand : instruction.operands())
+          if (operand->getType()->isVectorTy())
+            return true;
+        const auto* call = llvm::dyn_cast<kir::CallBase>(&instruction);
+        if (!call)
+          continue;
+        if (call->hasFnAttr(kir::Attribute::ReturnsTwice))
+          return true;
+        if (const auto* inlineAsm = llvm::dyn_cast<kir::InlineAsm>(call->getCalledOperand()))
+        {
+          llvm::StringRef text = inlineAsm->getAsmString();
+          if (!call->getType()->isVoidTy() || call->arg_size() != 0 || !(text.empty() || text == "nop" || text == "pause" || text == "int3"))
+            return true;
+        }
+        else if (const kir::Function* callee = call->getCalledFunction(); callee && callee->getName().starts_with("llvm.x86."))
+          return true;
+      }
+    return false;
+  }
+
+  // `constant` made `to` where it is `from`, and so each of its operands.
+  void replaceIn(kir::Constant*& constant, kir::GlobalValue* from, kir::GlobalValue* to)
+  {
+    if (constant == from)
+    {
+      constant = to;
+      return;
+    }
+    if (auto* withOperands = llvm::dyn_cast<kir::ConstantWithOperands>(constant))
+      for (unsigned i = 0; i < withOperands->operandCount; ++i)
+        replaceIn(withOperands->operandList[i], from, to);
+  }
+
+  // Global `from` replaced by `to` in each operand that names it, as LLVM's replaceAllUsesWith replaces it.
+  void replaceGlobal(kir::Module& module, kir::GlobalValue* from, kir::GlobalValue* to)
+  {
+    auto value = [&](kir::Value*& operand)
+    {
+      if (operand == from)
+        operand = to;
+      else if (auto* withOperands = llvm::dyn_cast<kir::ConstantWithOperands>(operand))
+      {
+        kir::Constant* constant = withOperands;
+        replaceIn(constant, from, to);
+      }
+    };
+    for (kir::GlobalVariable* global : module.globalVariables)
+      if (global->initializer)
+        replaceIn(global->initializer, from, to);
+    for (kir::GlobalAlias* alias : module.aliases)
+      replaceIn(alias->aliasee, from, to);
+    for (kir::Function* function : module.functions)
+    {
+      if (function->personality)
+        replaceIn(function->personality, from, to);
+      for (kir::BasicBlock& block : *function)
+        for (kir::Instruction& instruction : block)
+        {
+          for (unsigned i = 0; i < instruction.operandCount; ++i)
+            value(instruction.operandList[i]);
+          if (auto* call = llvm::dyn_cast<kir::CallBase>(&instruction))
+            value(call->callee);
+        }
+    }
+  }
+
+  // prepareForTpde, of kir's module.
+  bool prepareForTpde(kir::Module& module, std::string& error)
+  {
+    std::vector<kir::GlobalValue*> labelled; // (in LLVM's order of a module's values: functions, variables, aliases)
+    auto collect = [&](const auto& values)
+    {
+      for (kir::GlobalValue* value : values)
+        if (value->getName().starts_with("\1"))
+          labelled.push_back(value);
+    };
+    collect(module.functions);
+    collect(module.globalVariables);
+    collect(module.aliases);
+    for (kir::GlobalValue* value : labelled)
+    {
+      std::string_view name = value->name.substr(1);
+      kir::GlobalValue* existing = module.getNamedValue(name);
+      if (!existing)
+      {
+        value->name = name;
+        bool made = false;
+        module.names->globals.insert(name, NameHash::hash(name.data(), name.size()), made) = value;
+        continue;
+      }
+      if (!value->isDeclaration() || !existing->isDeclaration() || value->getValueID() != existing->getValueID())
+      {
+        error = "the module has both \"\\1" + std::string(name) + "\" and \"" + std::string(name) + "\", which TPDE cannot tell apart";
+        return false;
+      }
+      replaceGlobal(module, value, existing);
+      auto erase = [&](auto& values)
+      {
+        auto at = std::find(values.begin(), values.end(), value);
+        for (auto later = values.erase(at); later != values.end(); ++later)
+          (*later)->index -= 1;
+      };
+      if (value->getValueID() == kir::Value::FunctionVal)
+        erase(module.functions);
+      else if (value->getValueID() == kir::Value::GlobalVariableVal)
+        erase(module.globalVariables);
+      else
+        erase(module.aliases);
+    }
+    for (kir::GlobalVariable* global : module.globalVariables)
+      if (!global->getAlign() && !global->isDeclaration() && !global->hasAppendingLinkage())
+        global->setAlignment(module.layout.getPreferredAlign(global));
+    auto internal = [](const auto& values)
+    {
+      for (kir::GlobalValue* value : values)
+        if (value->hasPrivateLinkage())
+          value->setLinkage(kir::GlobalValue::InternalLinkage);
+    };
+    internal(module.functions);
+    internal(module.globalVariables);
+    internal(module.aliases);
+    return true;
+  }
+
+  // compileWithTpde, of kir's module of text ir: where TPDE leaves functions to LLVM, LLVM compiles them from its own
+  // reading of the part of the text they need (kir::sliceFor; readWithLLVM, which verifies it), the module where TPDE
+  // fails on it from the whole text. Where LLVM's reader or verifier rejects a slice (a mistake of the slice's, unless
+  // the whole text is rejected too), the whole text is LLVM's, which a warning says (strict: an error).
+  bool compileFromKir(kir::Module& module, std::string_view ir, const BackendOptions& options, bool strict, std::string& object,
+                      std::string& error)
+  {
+    llvm::Triple triple(module.getTargetTriple());
+    if (triple.getArch() != llvm::Triple::x86_64 || !triple.isOSBinFormatELF())
+    {
+      error = "TPDE compiles no " + triple.str() + " from kir";
+      return false;
+    }
+    // (what LLVM's verifier checks and kir's reader does not: an IR bug of kpp's fails the module, as it does where LLVM
+    // reads it, and is never compiled)
+    if (!kir::verify(module, error))
+    {
+      error = "kir's check of the IR: " + error;
+      return false;
+    }
+    // (the functions LLVM compiles that are known before TPDE tries, and their slice, of the module as read)
+    std::vector<kir::Function*> llvmHalf;
+    size_t functions = 0;
+    for (kir::Function* function : module.functions)
+      if (!function->isDeclaration())
+      {
+        ++functions;
+        if (beyondTpde(*function))
+          llvmHalf.push_back(function);
+      }
+    std::string slice, unsliced;
+    if (!llvmHalf.empty() && !kir::sliceFor(module, std::vector<const kir::Function*>(llvmHalf.begin(), llvmHalf.end()), slice, unsliced))
+      slice.clear();
+    const size_t sliced = llvmHalf.size();
+    if (!prepareForTpde(module, error))
+      return false;
+    std::vector<std::string_view> localNames;
+    auto local = [&](const auto& values)
+    {
+      for (const kir::GlobalValue* value : values)
+        if (value->hasLocalLinkage())
+          localNames.push_back(value->name);
+    };
+    local(module.functions);
+    local(module.globalVariables);
+    local(module.aliases);
+    thread_local std::unique_ptr<tpde_kir::KirCompiler> compiler;
+    if (!compiler)
+      compiler = tpde_kir::KirCompiler::create();
+    // (LLVM's functions are declarations in TPDE's object: available_externally, which TPDE compiles none of)
+    std::vector<uint8_t> tpdeObject;
+    size_t declared = 0;
+    for (unsigned round = 0;; ++round)
+    {
+      for (; declared < llvmHalf.size(); ++declared)
+        llvmHalf[declared]->setLinkage(kir::GlobalValue::AvailableExternallyLinkage);
+      std::unique_ptr<tpde_kir::DebugWriter> debug = kirDebugWriter(module); // (TPDE writes no DWARF of its own)
+      compiler->debug_writer = debug.get();
+      compiler->function_sections = options.functionSections;
+      bool compiled = compiler->compile_to_elf(module, tpdeObject);
+      compiler->debug_writer = nullptr;
+      if (compiled)
+        break;
+      size_t before = llvmHalf.size();
+      for (const std::string& name : compiler->failed_functions)
+        if (kir::Function* failed = module.getFunction(name); failed && !failed->isDeclarationForLinker())
+          llvmHalf.push_back(failed);
+      if (llvmHalf.size() == before || round == 2)
+      {
+        fprintf(stderr, "%s: warning: TPDE failed on module %u as a whole; LLVM compiled it\n", options.path.c_str(), options.module);
+        if (options.counts)
+        {
+          options.counts->wholeModules += 1;
+          options.counts->llvmFunctions += functions;
+        }
+        LLVMModule read;
+        if (!readWithLLVM(ir, options, read, error) || !prepareForTpde(*read.module, error))
+          return false;
+        return emitWithLLVM(*read.module, *read.machine, read.triple, read.diagnostics, object, error);
+      }
+      if (options.counts)
+        options.counts->again += 1;
+    }
+    if (options.counts)
+    {
+      options.counts->tpdeFunctions += functions - llvmHalf.size();
+      options.counts->llvmFunctions += llvmHalf.size();
+    }
+    if (llvmHalf.empty())
+    {
+      object.assign(reinterpret_cast<const char*>(tpdeObject.data()), tpdeObject.size());
+      return true;
+    }
+    // (a function TPDE failed on is not in the slice)
+    std::unique_ptr<LLVMModule> read = std::make_unique<LLVMModule>();
+    if (!slice.empty() && llvmHalf.size() == sliced && !readWithLLVM(slice, options, *read, error))
+    {
+      std::string sliceError = error;
+      read = std::make_unique<LLVMModule>();
+      if (!readWithLLVM(ir, options, *read, error))
+        return false;
+      if (strict)
+      {
+        error = "LLVM's reading of the slice of the module's text kir made failed, of the whole text not: " + sliceError;
+        return false;
+      }
+      fprintf(stderr, "%s: warning: LLVM's reading of the slice of module %u that kir made failed (%s); LLVM read the whole text\n",
+              options.path.c_str(), options.module, sliceError.c_str());
+    }
+    else if (!read->module && !readWithLLVM(ir, options, *read, error))
+      return false;
+    if (!prepareForTpde(*read->module, error))
+      return false;
+    std::unordered_set<const llvm::Function*> half;
+    for (const kir::Function* function : llvmHalf)
+    {
+      const llvm::Function* same = read->module->getFunction(function->getName());
+      if (!same || same->isDeclaration())
+      {
+        error = "LLVM's module of the text defines no function " + function->getName().str() + ", which kir's does";
+        return false;
+      }
+      half.insert(same);
+    }
+    keepOnly(*read->module, half);
+    std::string llvmObject;
+    if (!emitWithLLVM(*read->module, *read->machine, read->triple, read->diagnostics, llvmObject, error))
+      return false;
+    std::unordered_set<std::string_view> names(localNames.begin(), localNames.end());
+    if (!mergeElfObjects(std::string_view(reinterpret_cast<const char*>(tpdeObject.data()), tpdeObject.size()), llvmObject, names, object, error))
+    {
+      error = "TPDE's and LLVM's objects of the module do not merge: " + error;
+      return false;
+    }
+    return true;
+  }
 #endif
+
+  // Module's object from LLVM's module of its text ir: with KPP_BACKEND=tpde, TPDE's and LLVM's (compileWithTpde),
+  // otherwise LLVM's.
+  bool compileFromLLVM(std::string_view ir, const BackendOptions& options, std::string& object, std::string& error)
+  {
+    LLVMModule read;
+    if (!readWithLLVM(ir, options, read, error))
+      return false;
+#ifdef KPP_WITH_TPDE
+    if (options.tpde)
+    {
+      auto withLLVM = [&](llvm::Module& half, std::string& halfObject, std::string& halfError)
+      {
+        return emitWithLLVM(half, *read.machine, read.triple, read.diagnostics, halfObject, halfError);
+      };
+      return compileWithTpde(*read.module, read.triple, options, withLLVM, object, error);
+    }
+#endif
+    return emitWithLLVM(*read.module, *read.machine, read.triple, read.diagnostics, object, error);
+  }
 }
 
 bool compileModule(std::string_view ir, const BackendOptions& options, std::string& object, std::string& error)
@@ -670,101 +1072,63 @@ bool compileModule(std::string_view ir, const BackendOptions& options, std::stri
   {
     ~Done() { compiling = nullptr; }
   } done;
-  llvm::LLVMContext context;
-  Diagnostics diagnostics{&options, {}};
-  context.setDiagnosticHandlerCallBack(&Diagnostics::handle, &diagnostics);
-  std::string sourceName = std::filesystem::path(options.path).filename().string(); // (the `.file` symbol clang writes)
-  std::unique_ptr<llvm::Module> module = readModule(ir, sourceName, context, error);
-  if (!module)
-    return false;
-  // The IR checked before the back end sees it: an IR bug of kpp's is the verifier's message here,
-  // never a crash in the back end or an object built from broken IR.
-  {
-    std::string text;
-    llvm::raw_string_ostream out(text);
-    if (llvm::verifyModule(*module, &out))
-    {
-      error = "LLVM's verifier: " + out.str();
-      return false;
-    }
-  }
-  // The target is the module's own (kpp's target triple and data layout); LLVM's must agree with it,
-  // never replace it: a data layout of kpp's that is not LLVM's for the triple is kpp's error.
-  std::string triple = module->getTargetTriple();
-  if (triple.empty())
-  {
-    error = "the module names no target triple";
-    return false;
-  }
-  std::string lookupError;
-  const llvm::Target* target = llvm::TargetRegistry::lookupTarget(triple, lookupError);
-  if (!target)
-  {
-    error = lookupError;
-    return false;
-  }
-  // As clang -O0 -c -ffunction-sections -fdata-sections -ffp-contract=off sets them for its back end
-  // (the driver's own compile line; `clang -###` shows the cc1 flags): sections per function and per
-  // global (not in an --incremental-link build, whose compile line has neither), address-significance
-  // tables, strict floating-point contraction, position-independent code, the generic x86-64 CPU; and
-  // per target what Visual Studio's clang (windows) and llvm-mingw's (windows-gnu, the same LLVM
-  // 19.1.7) set apart.
-  llvm::Triple parsed(triple);
-  llvm::TargetOptions targetOptions;
-  targetOptions.FunctionSections = options.functionSections;
-  targetOptions.DataSections = options.functionSections;
-  targetOptions.EmitAddrsig = true;
-  targetOptions.AllowFPOpFusion = llvm::FPOpFusion::Strict;
-  // -mrelax-all, clang's own default at -O0 until LLVM 19: every jump is assembled in its long form at
-  // once, so the assembler's layout relaxes nothing. 2.5% of this back end's time over the game's 256
-  // modules, more over larger ones (a section is laid out again while any jump in it grows), for
-  // objects 0.5% larger (2026-11-23). The clang compile line of an unoptimized module has the flag too
-  // (ModuleCompile.cpp), so the two still make the same object.
-  targetOptions.MCOptions.MCRelaxAll = true;
-  if (parsed.isWindowsGNUEnvironment())
-  {
-    // llvm-mingw's: -fno-use-init-array (MinGW-w64's runtime runs the .ctors section, which LLVM
-    // writes in reverse so that it runs in llvm.global_ctors' order), -exception-model=seh, and no
-    // -mincremental-linker-compatible (lld links it, not link.exe /INCREMENTAL).
-    targetOptions.UseInitArray = false;
-    targetOptions.ExceptionModel = llvm::ExceptionHandling::WinEH;
-  }
-  else if (parsed.isOSWindows())
-  {
-    // Visual Studio's: objects link.exe /INCREMENTAL can patch, and constructors run in the order
-    // llvm.global_ctors lists them (.CRT$XCU). LLVM's default (UseInitArray false: the legacy .ctors
-    // section) emitted the list reversed, so the globals were built at startup in the opposite order
-    // (found comparing the game's objects with clang's).
-    targetOptions.MCOptions.MCIncrementalLinkerCompatible = true;
-    targetOptions.UseInitArray = true;
-  }
-  else
-    targetOptions.UseInitArray = true; // (Linux's .init_array, clang's -fuse-init-array there)
-  const char* cpu = parsed.getArch() == llvm::Triple::x86_64 ? "x86-64" : parsed.isAArch64() ? "generic" : "";
-  std::unique_ptr<llvm::TargetMachine> machine(
-    target->createTargetMachine(triple, cpu, "", targetOptions, llvm::Reloc::PIC_, std::nullopt, llvm::CodeGenOptLevel::None));
-  if (!machine)
-  {
-    error = "no target machine for " + triple;
-    return false;
-  }
-  std::string layout = machine->createDataLayout().getStringRepresentation();
-  if (module->getDataLayoutStr() != layout)
-  {
-    error = "kpp's data layout \"" + module->getDataLayoutStr() + "\" is not LLVM's for " + triple + ": \"" + layout + "\"";
-    return false;
-  }
 #ifdef KPP_WITH_TPDE
+  // KPP_KIR, for KPP_BACKEND=tpde: not set, TPDE compiles from kir's module of the text (compileFromKir); "off", from LLVM's
+  // (compileFromLLVM); "check", from both, the module failing where the two objects differ (written beside the module's
+  // path then, as .kir.o and .llvm.o) or where kir's reader does not read the text. A text kir's reader does not read
+  // (KirReader.cpp: what kpp's code generation writes) is LLVM's to compile, which a warning says.
   if (options.tpde)
   {
-    auto withLLVM = [&](llvm::Module& half, std::string& halfObject, std::string& halfError)
+    const char* choice = std::getenv("KPP_KIR");
+    std::string_view kir = choice ? choice : "";
+    if (!kir.empty() && kir != "off" && kir != "check")
     {
-      return emitWithLLVM(half, *machine, parsed, diagnostics, halfObject, halfError);
-    };
-    return compileWithTpde(*module, parsed, options, withLLVM, object, error);
+      error = "KPP_KIR is \"" + std::string(kir) + "\": it is \"off\" (TPDE compiles from LLVM's module), \"check\" (from kir's " +
+              "and LLVM's, compared) or not set (from kir's)";
+      return false;
+    }
+    if (kir != "off")
+    {
+      std::string unread;
+      std::unique_ptr<kir::Module> module = kir::readModule(ir, unread);
+      if (module && kir.empty())
+        return compileFromKir(*module, ir, options, false, object, error);
+      if (module)
+      {
+        std::string kirObject;
+        if (!compileFromKir(*module, ir, options, true, kirObject, error))
+          return false;
+        module.reset();
+        BackendOptions alone = options; // (counted once)
+        alone.counts = nullptr;
+        if (!compileFromLLVM(ir, alone, object, error))
+          return false;
+        if (object == kirObject)
+          return true;
+        size_t at = 0;
+        while (at < object.size() && at < kirObject.size() && object[at] == kirObject[at])
+          at++;
+        std::ofstream(options.path + ".kir.o", std::ios::binary).write(kirObject.data(), std::streamsize(kirObject.size()));
+        std::ofstream(options.path + ".llvm.o", std::ios::binary).write(object.data(), std::streamsize(object.size()));
+        error = "KPP_KIR=check: TPDE's object of the module from kir (" + std::to_string(kirObject.size()) + " bytes) is not its " +
+                "object from LLVM's module (" + std::to_string(object.size()) + " bytes), from byte " + std::to_string(at) + " on: " +
+                options.path + ".kir.o, " + options.path + ".llvm.o";
+        return false;
+      }
+      if (!compileFromLLVM(ir, options, object, error))
+        return false;
+      if (kir == "check")
+      {
+        error = "KPP_KIR=check: kir's reader does not read the module, which LLVM's does: " + unread;
+        return false;
+      }
+      fprintf(stderr, "%s: warning: kir's reader does not read module %u (%s); TPDE compiled it from LLVM's module\n",
+              options.path.c_str(), options.module, unread.c_str());
+      return true;
+    }
   }
 #endif
-  return emitWithLLVM(*module, *machine, parsed, diagnostics, object, error);
+  return compileFromLLVM(ir, options, object, error);
 }
 
 #endif

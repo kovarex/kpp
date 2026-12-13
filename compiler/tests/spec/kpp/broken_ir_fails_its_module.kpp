@@ -1,0 +1,9 @@
+// spec: an IR bug of kpp's code generation fails the build with a message that names its module and the bug, never an object compiled from it or a crash of the back end: the module TPDE compiles from kir is checked as LLVM's verifier checks LLVM's (KPP_TEST_BROKEN_MODULE gives module 0 a function whose two instructions each use the other, neither defined first)
+// target: linux (TPDE compiles linux x86-64's debug builds from kir; tests\backend.ps1 and tests\verifier.ps1 check LLVM's and clang's verifier on the other targets)
+// env: KPP_TEST_BROKEN_MODULE=0
+// error: rejected module 0
+// error: does not dominate
+i32 main()
+{
+  return 0;
+}

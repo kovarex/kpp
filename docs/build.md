@@ -18,9 +18,10 @@ modules' objects from there instead of compiling them (each module keeps its las
 than the build's own objects take; CI's linux_host "an edit taken back takes its earlier objects"). A debug build for
 Windows (windows or windows-gnu) or Linux compiles its modules with LLVM's back end inside kpp, when kpp was built
 with it; every other build runs the bundled clang per module on its `.N.ll` file
-([compile-speed.md](compile-speed.md), "The back end"). Either way LLVM's verifier checks every module first (clang
-with `-fverify-intermediate-code`, which a release clang leaves off; tests\verifier.ps1). There are no headers, no
-per-file compile steps and nothing like make: a build of kpp code is only the choice of kpp's arguments.
+([compile-speed.md](compile-speed.md), "The back end"). Either way every module is checked first: by LLVM's verifier
+(clang with `-fverify-intermediate-code`, which a release clang leaves off; tests\verifier.ps1), or by kir's check of
+the same rules where TPDE compiles it from kpp's own reading of its text. There are no headers, no per-file compile
+steps and nothing like make: a build of kpp code is only the choice of kpp's arguments.
 
 **Options.** A build is controlled by the command line alone:
 
@@ -1774,8 +1775,9 @@ game's source.
   Linux, and a hello world for glibc 2.31, linked against Debian 11's sysroot, run and checked to need no newer glibc)
   and packages kpp's Linux x86-64 release ("Installing" above). Their tools are .github/actions/linux-tools.
 - **linux_backends:** after linux_build, with its kpp, the spec with `--debug-info` (the DWARF kpp writes for TPDE's
-  functions) and with `KPP_BACKEND=clang` (clang on each module's text, as a kpp built without LLVM compiles), each in
-  2 shards: four jobs at once.
+  functions) and `KPP_KIR=check` (TPDE's object of each module from kir compared with its object from LLVM's module),
+  and with `KPP_BACKEND=clang` (clang on each module's text, as a kpp built without LLVM compiles), each in 2 shards:
+  four jobs at once.
 - **linux_arm64, linux_arm64_spec:** kpp on a Linux arm64 host (ubuntu-24.04-arm). linux_arm64 builds kpp natively
   (clang 19, lld, Ninja) and hands it on as the artifact `kpp-linux-arm64-compiler`; it builds and runs hello world
   and the C library project, and a hello world for glibc 2.31, linked against Debian 11's arm64 sysroot

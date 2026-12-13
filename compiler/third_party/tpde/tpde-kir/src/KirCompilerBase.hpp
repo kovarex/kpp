@@ -5431,7 +5431,18 @@ bool KirCompilerBase<Adaptor, Derived, Config>::compile_intrin(
 
     // TODO: generate better code for constant amounts.
     bool shift_left = intrin_id == kir::Intrinsic::fshl;
-    if (inst->getOperand(0) == inst->getOperand(1)) {
+    // kpp: one value as LLVM's uniquing makes it: kir makes an integer
+    // constant per mention.
+    auto same = [](const kir::Value *a, const kir::Value *b) {
+      if (a == b) {
+        return true;
+      }
+      const auto *x = llvm::dyn_cast<kir::ConstantInt>(a);
+      const auto *y = llvm::dyn_cast<kir::ConstantInt>(b);
+      return x && y && x->getType() == y->getType() &&
+             x->getValue() == y->getValue();
+    };
+    if (same(inst->getOperand(0), inst->getOperand(1))) {
       // Better code for rotate.
       using EncodeFnTy = bool (Derived::*)(
           GenericValuePart &&, GenericValuePart &&, ValuePart &);
