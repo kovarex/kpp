@@ -9884,7 +9884,8 @@ auto GlobalScope::Impl::Walker::checkOverrideNoexcept(FunctionDecl* f) -> void
     return;
   if (!self || !self->isKnown() || types.isDependent(self) || impl.isNoexcept(f, activeSubst) != std::optional<bool>(false))
     return;
-  if (FunctionDecl* base = impl.overriddenNoexcept(self, f, impl.overrideKey(f, self), 0))
+  std::string key;
+  if (FunctionDecl* base = impl.overriddenNoexcept(self, f, self, key, 0))
     impl.reportCheckerError(file, f->token, "this function overrides the noexcept function at " + impl.locationOf(base->file, base->token) + " and is not noexcept itself");
 }
 

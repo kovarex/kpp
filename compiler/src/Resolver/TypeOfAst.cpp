@@ -1277,12 +1277,20 @@ auto GlobalScope::Impl::fieldTypes(const Ty* t, ClassDecl* def, std::vector<cons
   return true;
 }
 
-auto GlobalScope::Impl::overrideKey(FunctionDecl* f, const Ty* cls) -> std::string
+auto GlobalScope::Impl::overrideName(FunctionDecl* f) -> std::string
 {
   if (f->flags & DF_Destructor)
     return "~";
   const NamePart& n = f->name.last();
-  std::string k = n.special == 2 ? "operator#" + std::to_string(n.opToken) : n.special == 3 ? "conversion" : debugName(n.symbol);
+  return n.special == 2 ? "operator#" + std::to_string(n.opToken) : n.special == 3 ? "conversion" : debugName(n.symbol);
+}
+
+auto GlobalScope::Impl::overrideKey(FunctionDecl* f, const Ty* cls) -> std::string
+{
+  std::string k = overrideName(f);
+  if (f->flags & DF_Destructor)
+    return k;
+  const NamePart& n = f->name.last();
   Subst s = substFor(cls);
   const Ty* ft = declaredTypeOf(f, s.pairs.empty() ? nullptr : &s, 0);
   k += "(";
@@ -1347,17 +1355,46 @@ auto GlobalScope::Impl::declaresPure(const Ty* t, int depth) -> std::optional<bo
   return false;
 }
 
-auto GlobalScope::Impl::abstractClass(const Ty* t, std::unordered_set<std::string> overridden, int depth) -> std::optional<bool>
+auto GlobalScope::Impl::pureNames(const Ty* t, std::unordered_set<std::string>& names, int depth) -> bool
+{
+  if (!t->isKnown() || types.isDependent(t) || depth > maxNestedLevels)
+    return false;
+  if (t->kind != TyKind::Class)
+    return true;
+  ClassDecl* def = classDefinition(t);
+  if (!def)
+    return false;
+  for (Decl* m : membersRead(def))
+    if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Pure) && !(m->flags & (DF_Static | DF_Constructor)) &&
+        m->templateParams.empty())
+      names.insert(overrideName(static_cast<FunctionDecl*>(m)));
+  std::vector<const Ty*> bases;
+  if (!directBases(t, def, bases))
+    return false;
+  for (const Ty* b : bases)
+    if (!pureNames(b, names, depth + 1))
+      return false;
+  return true;
+}
+
+auto GlobalScope::Impl::abstractClass(const Ty* t, std::unordered_set<std::string> overridden, int depth,
+                                      const std::unordered_set<std::string>* names) -> std::optional<bool>
 {
   if (!t->isKnown() || types.isDependent(t) || depth > maxNestedLevels)
     return std::nullopt;
-  // A class without a pure virtual function in it or its bases is not abstract: the keys of all their member functions
-  // (overrideKey, each one's declared type) are made only for one with. Each local of a class type asks it
-  // (Walker::checkAbstractObject), and the keys were 1.8% of the CPU time of the game's debug build. The classes are read
-  // in the order below, so an unknown one gives the same nullopt.
+  // A class without a pure virtual function in it or its bases is not abstract: the keys of their member functions
+  // (overrideKey, each one's declared type) are made only for one with, and then only of the functions named as a pure
+  // one (pureNames), as only those can override one. Each local of a class type asks it (Walker::checkAbstractObject),
+  // and the keys were 1.8% of the CPU time of the game's debug build. The classes are read in the order below, so an
+  // unknown one gives the same nullopt; where pureNames meets one, every key is made, as before.
+  std::unordered_set<std::string> namesHere;
   if (depth == 0)
+  {
     if (std::optional<bool> pure = declaresPure(t); !pure || !*pure)
       return pure;
+    if (pureNames(t, namesHere))
+      names = &namesHere;
+  }
   if (t->kind != TyKind::Class)
     return false;
   ClassDecl* def = classDefinition(t);
@@ -1370,7 +1407,7 @@ auto GlobalScope::Impl::abstractClass(const Ty* t, std::unordered_set<std::strin
       auto* f = static_cast<FunctionDecl*>(m);
       if (f->flags & DF_Pure)
         pure.push_back(f);
-      else
+      else if (!names || names->count(overrideName(f)))
         overridden.insert(overrideKey(f, t));
     }
   for (FunctionDecl* f : pure)
@@ -1382,7 +1419,7 @@ auto GlobalScope::Impl::abstractClass(const Ty* t, std::unordered_set<std::strin
     return std::nullopt;
   for (const Ty* b : bases)
   {
-    std::optional<bool> a = abstractClass(b, overridden, depth + 1);
+    std::optional<bool> a = abstractClass(b, overridden, depth + 1, names);
     if (!a || *a)
       return a;
   }

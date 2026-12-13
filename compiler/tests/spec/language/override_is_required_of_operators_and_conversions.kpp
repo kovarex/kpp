@@ -1,0 +1,41 @@
+// spec: required `override` (language/override_is_required) of an operator and of a conversion function: one that overrides a virtual one of a base says so, an error at its declaration, in a class and per instance of a class template; another operator, a function of the same name and other parameters, and one whose name only starts with a base function's override nothing and need nothing
+// error: override_is_required_of_operators_and_conversions.kpp:20: error: this operator overrides a virtual function: write `bool operator==(const Shape& other) const override`, not `bool operator==(const Shape& other) const`
+// error: override_is_required_of_operators_and_conversions.kpp:22: error: this operator overrides a virtual function: write `implicit operator bool() const override`, not `implicit operator bool() const`
+// error: override_is_required_of_operators_and_conversions.kpp:32: error: this operator overrides a virtual function in Holder<Shape>: write `i32 operator[](i32 index) const override`, not `i32 operator[](i32 index) const`
+// no-warning: override_is_required_of_operators_and_conversions.kpp:21:
+// no-warning: override_is_required_of_operators_and_conversions.kpp:23:
+// no-warning: override_is_required_of_operators_and_conversions.kpp:24:
+class Shape
+{
+public:
+  virtual bool operator==(const Shape& other) const { return &this == &other; }
+  virtual i32 operator[](i32 index) const { return index; }
+  virtual implicit operator bool() const { return true; }
+  virtual i32 size(i32 scale) const { return scale; }
+};
+
+class Box : public Shape
+{
+public:
+  bool operator==(const Shape& other) const { return &this == &other; }
+  bool operator<(const Shape& other) const { return &this < &other; }
+  implicit operator bool() const { return false; }
+  i32 size(i64 scale) const { return i32(scale); }
+  i32 sized(i32 scale) const { return scale; }
+};
+
+template<typename T>
+class Holder : public T
+{
+public:
+  bool operator==(const Shape& other) const override { return &this == &other; }
+  i32 operator[](i32 index) const { return index + 2; }
+};
+
+i32 main()
+{
+  Box box;
+  Holder<Shape> holder;
+  std::println(box == box, " ", box < box, " ", bool(box), " ", box.size(i64(3)), " ", box.sized(4), " ", holder[1]);
+  return 0;
+}

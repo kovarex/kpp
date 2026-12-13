@@ -21,10 +21,12 @@ auto GlobalScope::Impl::overridesVirtual(const Ty* t, const std::string& key, in
     }
     if (key == "~" && hasVirtualDestructor(b))
       return true; // (a base's destructor, virtual by kpp's rule too: design.md 23b)
-    // A virtual function of the base itself, or (not marked: an override of its own) of a base of it.
+    // A virtual function of the base itself, or (not marked: an override of its own) of a base of it. Only one of the
+    // key's name can have the key: the others' keys are not made (each a declared type under the base's arguments).
     for (Decl* m : membersRead(bd))
       if (m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Virtual | DF_Override | DF_Pure)) && !(m->flags & (DF_Static | DF_Constructor)) &&
-          m->templateParams.empty() && overrideKey(static_cast<FunctionDecl*>(m), b) == key)
+          m->templateParams.empty() && keyNamed(key, overrideName(static_cast<FunctionDecl*>(m))) &&
+          overrideKey(static_cast<FunctionDecl*>(m), b) == key)
         return true;
     std::optional<bool> deeper = overridesVirtual(b, key, depth + 1);
     if (deeper && *deeper)
@@ -1178,7 +1180,8 @@ auto GlobalScope::Impl::namedFunctionType(Decl* d, const Ty* t, const Subst* sub
   return (f->flags & DF_Noexcept) && isNoexcept(f, subst) == std::optional<bool>(true) ? types.withNoexcept(t, true) : t;
 }
 
-auto GlobalScope::Impl::overriddenNoexcept(const Ty* t, FunctionDecl* f, const std::string& key, int depth) -> FunctionDecl*
+auto GlobalScope::Impl::overriddenNoexcept(const Ty* t, FunctionDecl* f, const Ty* self, std::string& key, int depth)
+  -> FunctionDecl*
 {
   if (!t || !t->isKnown() || types.isDependent(t) || t->kind != TyKind::Class || depth > maxNestedLevels)
     return nullptr;
@@ -1197,13 +1200,17 @@ auto GlobalScope::Impl::overriddenNoexcept(const Ty* t, FunctionDecl* f, const s
       if (m->kind != NodeKind::FunctionDecl || !(m->flags & (DF_Virtual | DF_Override | DF_Pure)) || (m->flags & (DF_Static | DF_Constructor | DF_Destructor)) || !m->templateParams.empty())
         continue;
       auto* g = static_cast<FunctionDecl*>(m);
-      if (g->name.empty() || g->name.last().symbol != name.symbol || g->name.last().special != name.special || overrideKey(g, b) != key)
+      if (g->name.empty() || g->name.last().symbol != name.symbol || g->name.last().special != name.special)
+        continue;
+      if (key.empty())
+        key = overrideKey(f, self);
+      if (overrideKey(g, b) != key)
         continue;
       Subst s = substFor(b);
       if (isNoexcept(g, s.pairs.empty() ? nullptr : &s) == std::optional<bool>(true))
         return g;
     }
-    if (FunctionDecl* deeper = overriddenNoexcept(b, f, key, depth + 1))
+    if (FunctionDecl* deeper = overriddenNoexcept(b, f, self, key, depth + 1))
       return deeper;
   }
   return nullptr;
