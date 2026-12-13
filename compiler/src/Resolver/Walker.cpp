@@ -16984,7 +16984,9 @@ auto GlobalScope::Impl::Walker::walkStmt(Stmt* s) -> void
       // ZoomSpecification::getZoom after an edit through the compile server).)
       bool open = (activeSubst || retypingElements) && !returnFrames.empty() && !returnFrames.back() && returnFrames.size() != declaredReturnFrames;
       bool checked = !generic && !retypingElements && !probing;
-      bool listed = !generic && (open || checked || f->elementBodies.empty()) && forConstexprElements(f, elements);
+      // (Codegen's retype of one element lists none unless the return type is open: the walk it retypes made the loop's
+      // copies of its body, and codegen lists the elements itself.)
+      bool listed = !generic && (open || checked || (f->elementBodies.empty() && !retypingElements)) && forConstexprElements(f, elements);
       if (!listed && checked && symbols.name(v->name).starts_with("__kpp_alternative") && file && !file->isImported)
         if (Expr* subject = reflectionSubject(f->list))
           if (const Ty* t = walkExpr(subject); t && t->isKnown() && !types.isDependent(t) && !typedUnionOf(types.unqualified(types.stripRef(t))))

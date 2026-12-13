@@ -262,7 +262,10 @@ auto codegen::Emitter::forEachConstexprElement(ForConstexprStmt* f, const std::f
   f->body = sharedBody;
   if (wholeRetypes != wholeBefore)
     path.clear(); // (a lambda's expansion in the body retyped the whole function: all of it back, as forEachPackElement)
-  if (!elements.empty())
+  // Typed back for the arguments around the loop only after a walk of the whole function, or inside an expansion's pattern,
+  // whose element these arguments do not bind (as forEachPackElement): nothing after the loop reads its body's nodes again,
+  // and each element's walk typed the rest of the path as before the loop.
+  if (!elements.empty() && (path.empty() || elementInEffect))
     retypeForElement(original, false, &path);
 }
 
