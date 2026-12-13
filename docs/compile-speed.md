@@ -109,7 +109,8 @@ in a release build (`--modules N`). Each definition has one home, decided by the
   the others that name it.
 
 So an edit compiles again the modules its definitions are in, and a module's text is the same whichever thread
-or caller reached its definitions first.
+or caller reached its definitions first. A module defines the string literals and constant tables its texts name
+and no other: a call emitted as its callee's body leaves out an argument the body does not read (`take("dropped")`).
 
 A debug build writes each module as two pieces: its program piece, what the program's own functions hold (their
 definitions, their lambdas' call operators, catch filters and static locals), and its instance piece, the rest.

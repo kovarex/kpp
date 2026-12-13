@@ -361,13 +361,24 @@ static void dropSharedLiterals(Shared& sh, std::vector<std::string>& entries)
 // function's parameter names (`@.params.`, a `methods(T)` descriptor's parameterNames) are one too: until 2026-12-13 a table
 // asked for by an instance that an edit took out stayed in its module, with the strings it names, where a build from scratch
 // defines it in the module of the instance that asks for it now
-// (spec kpp/server_parameter_names_of_an_instance_taken_out_go_with_it).
-static void dropUnusedLiterals(Shared& sh, std::vector<std::unique_ptr<Emitter>>& emitters, unsigned k, std::vector<std::string>& entries)
+// (spec kpp/server_parameter_names_of_an_instance_taken_out_go_with_it). A build from scratch whose modules are written with
+// all of their own declarations (a release build's: moduleText) drops them too, where an inlined call left out its argument's
+// (`take("dropped")` emitted as the body of `i32 take(const char*) { return 1; }`): until 2026-12-13 it kept them, and the
+// server's build that assembled the module again after an edit did not (spec kpp/server_literal_of_an_argument_inlined_away_
+// is_in_no_module). Gives the keys of the literals dropped in the emitters' constantCache, which forgetConstants takes out.
+static std::vector<std::string> dropUnusedLiterals(Shared& sh, unsigned k, std::vector<std::string>& entries)
 {
   auto literal = [](const std::string& e)
   { return e.starts_with("$.str.") || e.starts_with("$.wstr.") || e.starts_with("$.data.") || e.starts_with("$.params."); };
-  NameViewKeySet named;
-  auto scan = [&](std::string_view text) { irNamesIn(text, [&](size_t at, size_t length) { named.insert(text.substr(at, length)); }); };
+  NameViewKeySet named; // (the literals' names alone, `@.str.X`: the only ones asked for)
+  auto scan = [&](std::string_view text)
+  {
+    irNamesIn(text, [&](size_t at, size_t length)
+    {
+      if (length > 2 && text[at + 1] == '.')
+        named.insert(text.substr(at, length));
+    });
+  };
   for (const Shared::Definition& d : sh.definitions[k])
     scan(d.text); // (its whole text: Definition::names leaves out what the module defines, its literals)
   for (const Shared::OwnedEntry& o : sh.ownedEntries[k])
@@ -381,9 +392,13 @@ static void dropUnusedLiterals(Shared& sh, std::vector<std::unique_ptr<Emitter>>
     more = false;
     for (const std::string& e : entries)
       if (literal(e) && named.count("@" + e.substr(1, e.find(" = comdat") - 1)))
-        irNamesIn(e, [&](size_t at, size_t length) { more |= named.insert(std::string_view(e).substr(at, length)).second; });
+        irNamesIn(e, [&](size_t at, size_t length)
+        {
+          if (length > 2 && e[at + 1] == '.')
+            more |= named.insert(std::string_view(e).substr(at, length)).second;
+        });
   }
-  std::vector<std::string> dropped;
+  std::vector<std::string> dropped, keys;
   std::erase_if(entries, [&](const std::string& e)
   {
     std::string name = "@" + e.substr(1, e.find(" = comdat") - 1);
@@ -404,10 +419,17 @@ static void dropUnusedLiterals(Shared& sh, std::vector<std::unique_ptr<Emitter>>
         contents = it->second;
     }
     size_t dot = name.find('.', 2); // (`@.str.`, `@.wstr.`, `@.data.`, `@.params.`: the prefix constantName was given)
-    std::string key = std::to_string(k) + "|" + name.substr(0, dot + 1) + "|" + contents;
+    keys.push_back(std::to_string(k) + "|" + name.substr(0, dot + 1) + "|" + contents);
+  }
+  return keys;
+}
+
+// The literals dropUnusedLiterals dropped, out of every emitter's constantCache (a later use defines them again).
+static void forgetConstants(std::vector<std::unique_ptr<Emitter>>& emitters, const std::vector<std::string>& keys)
+{
+  for (const std::string& key : keys)
     for (auto& em : emitters)
       em->constantCache.erase(key);
-  }
 }
 
 // A module's own vtables and descriptors (an entry of its declarations each: Emitter::useVtable, useDescriptor) that it is
@@ -2056,6 +2078,11 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   // on the threads 12 ms.
   std::atomic<unsigned> nextFinished{0};
   std::atomic<bool> finishOutOfMemory{false};
+  // A module written with all of its own declarations (not a debug build's pieces, which carry what their texts reach): the
+  // literals none of its texts names dropped, as a compile server's build drops them (dropUnusedLiterals), their keys in the
+  // emitters' constant caches taken out once the threads are done (a cache has no lock: the thread emitting with it uses it).
+  bool literalsReached = sh.moduleCount > 1 && !sh.splitPieces;
+  std::vector<std::vector<std::string>> literalsDropped(literalsReached ? sh.moduleCount : 0);
   auto finishModules = [&](unsigned)
   {
     try
@@ -2076,6 +2103,8 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
         std::sort(sh.definitions[k].begin(), sh.definitions[k].end(),
                   [](const Shared::Definition& a, const Shared::Definition& b) { return a.text < b.text; });
         dropSharedLiterals(sh, sh.moduleDecls[k].entries);
+        if (literalsReached)
+          literalsDropped[k] = dropUnusedLiterals(sh, k, sh.moduleDecls[k].entries);
         if (keepTexts)
           sh.keptModuleEntries[k] = sh.moduleDecls[k].entries;
         appendOwnedEntries(sh, k, sh.moduleDecls[k].entries);
@@ -2090,6 +2119,8 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   onThreads(std::max(1u, std::min(unsigned(emitters.size()), sh.moduleCount)), finishModules);
   if (finishOutOfMemory)
     throw std::bad_alloc();
+  for (const std::vector<std::string>& keys : literalsDropped)
+    forgetConstants(emitters, keys);
   // With the barrier check (Shared::checkBarrier: the specification's runs): every function this build made on demand is reached
   // by its texts. A compile server's build drops one that an edit left unreached (unreachedOnDemand), so one that a build from
   // scratch makes and no text names (a use that left no name) would go from the server's builds, or stay out of them: kpp's error.
@@ -5331,7 +5362,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     std::vector<std::string>& kept = sh.keptModuleEntries[k];
     kept.insert(kept.end(), sh.moduleDecls[k].entries.begin(), sh.moduleDecls[k].entries.end());
     dropSharedLiterals(sh, kept);
-    dropUnusedLiterals(sh, emitters, k, kept);
+    forgetConstants(emitters, dropUnusedLiterals(sh, k, kept));
     dropUnusedTables(sh, k, kept);
     std::vector<std::string> entries = kept;
     appendOwnedEntries(sh, k, entries);

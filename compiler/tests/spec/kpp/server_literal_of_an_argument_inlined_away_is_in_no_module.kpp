@@ -1,0 +1,40 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"), in a release build: a call of a trivial function that does not read its parameter is emitted as the function's body (`take("dropped")` as `return 1;`), so no text names the argument's string literal, and a module carries only the literals its texts name, in a build from scratch as in the server's build that assembles the module again after an edit beside the call. Until 2026-12-13 a build from scratch kept that literal in its module, and the server's build dropped it (--verify-incremental: "what it wrote differs")
+// found by the edit fuzzer with --release (2026-12-13, seed 97, templates/alias_template_as_a_template_template_argument in three files: `b.append("abc")` with `int append(const F& text) { return 1; }`; seed 73 too)
+// steps: incremental
+// kpp: --release
+//--- step: the program
+i32 take(const char*)
+{
+  return 1;
+}
+
+int main()
+{
+  std::println(take("dropped"), " kept");
+  return 0;
+}
+// expect: 1 kept
+//--- step: the other string edited
+i32 take(const char*)
+{
+  return 1;
+}
+
+int main()
+{
+  std::println(take("dropped"), " kept again");
+  return 0;
+}
+// expect: 1 kept again
+//--- step: the edit undone
+i32 take(const char*)
+{
+  return 1;
+}
+
+int main()
+{
+  std::println(take("dropped"), " kept");
+  return 0;
+}
+// expect: 1 kept
