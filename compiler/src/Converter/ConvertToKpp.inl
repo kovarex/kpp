@@ -3499,7 +3499,14 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   NamespaceDirectives namespaceDirectives = resolveNamespaceDirectives(writtenDirectives, scopeNames);
   // What a header's `using namespace std;` or `using std::NAME;` outside functions and classes brings in, in the header
   // and in every file that includes it, directly or not, as C++'s translation units have it (FileConverter::stdFoundBare;
-  // a source file's are its own: FileConverter::collectStdDirectiveRanges, stdUsingNames).
+  // a source file's are its own: FileConverter::collectStdDirectiveRanges, stdUsingNames). And in the files an includer
+  // includes after it, and the files those include, which C++'s translation unit reads after the header, where every
+  // translation unit that reads such a file reads the header before it: Eigen's module header Eigen/Core includes
+  // util/Meta.h, whose namespace internal has `using std::true_type;`, before Core/CoreEvaluators.h, which names
+  // `internal::true_type` and includes nothing of its own (until 2026-12-13 those names were not std's there, 39 "not
+  // declared" of Eigen's conversion). Not Blender's mathutils.hh, which some of Freestyle's files read after a header's
+  // `using namespace std;` and the other files that include it without one: there its BASE_MATH_MEMBERS's member `data`
+  // was written `std::data`, and its 121 uses "no member".
   std::map<const ConvertInput*, std::vector<StdNamesFound>> headerStdNames;
   {
     std::vector<std::vector<size_t>> includersOf(inputs.size());
@@ -3507,16 +3514,26 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       for (size_t header : includedInputs[k])
         if (header != k)
           includersOf[header].push_back(k);
+    struct StdReach
+    {
+      size_t header;
+      std::vector<StdNamesFound> found;
+      std::vector<size_t> files; // (the header and its includers)
+      std::vector<size_t> later; // (the files read after it, kept where no translation unit reads one before it: below)
+    };
+    std::vector<StdReach> reaches;
     for (size_t h = 0; h < inputs.size(); ++h)
     {
       std::string ext = inputs[h].path.extension().string();
       if (!inputs[h].parsed || inputs[h].parsed->isImported || inputs[h].c || ext == ".cpp" || ext == ".cc" || ext == ".cxx")
         continue;
-      std::vector<StdNamesFound> found;
-      collectStdNamesFound(inputs[h].parsed->decls, "", symbols, found);
-      if (found.empty())
+      StdReach reach;
+      reach.header = h;
+      collectStdNamesFound(inputs[h].parsed->decls, "", symbols, reach.found);
+      if (reach.found.empty())
         continue;
-      std::vector<size_t> files = {h};
+      std::vector<size_t>& files = reach.files;
+      files.push_back(h);
       std::vector<bool> listed(inputs.size(), false);
       listed[h] = true;
       for (size_t at = 0; at < files.size(); ++at)
@@ -3526,12 +3543,75 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             listed[k] = true;
             files.push_back(k);
           }
+      const std::vector<bool> chain = listed; // (the header and its includers)
+      for (size_t at = 1; at < files.size(); ++at)
+      {
+        bool after = false;
+        for (size_t later : includedInputs[files[at]])
+          if (!after)
+            after = chain[later];
+          else if (!listed[later])
+          {
+            size_t from = reach.later.size();
+            listed[later] = true;
+            reach.later.push_back(later);
+            for (; from < reach.later.size(); ++from)
+              for (size_t inc : includedInputs[reach.later[from]])
+                if (!listed[inc])
+                {
+                  listed[inc] = true;
+                  reach.later.push_back(inc);
+                }
+          }
+      }
+      reaches.push_back(std::move(reach));
+    }
+    // (each translation unit's files in the order it first reads them, depth first in the includes' order: a file read
+    // after the header by one of them and before it, or without it, by another loses the header's names)
+    std::vector<std::vector<size_t>> laterOf(inputs.size()); // (a file: the reaches it is read after)
+    for (size_t r = 0; r < reaches.size(); ++r)
+      for (size_t k : reaches[r].later)
+        laterOf[k].push_back(r);
+    std::set<std::pair<size_t, size_t>> readBefore; // (reach, file)
+    if (std::any_of(reaches.begin(), reaches.end(), [](const StdReach& r) { return !r.later.empty(); }))
+    {
+      std::vector<int> position(inputs.size(), -1);
+      std::vector<size_t> order;
+      std::function<void(size_t)> read = [&](size_t k)
+      {
+        position[k] = int(order.size());
+        order.push_back(k);
+        for (size_t inc : includedInputs[k])
+          if (position[inc] < 0)
+            read(inc);
+      };
+      for (size_t unit = 0; unit < inputs.size(); ++unit)
+      {
+        std::string ext = inputs[unit].path.extension().string();
+        if (inputs[unit].c || !(ext == ".cpp" || ext == ".cc" || ext == ".cxx"))
+          continue;
+        order.clear();
+        read(unit);
+        for (size_t k : order)
+          for (size_t r : laterOf[k])
+            if (int header = position[reaches[r].header]; header < 0 || header > position[k])
+              readBefore.insert({r, k});
+        for (size_t k : order)
+          position[k] = -1;
+      }
+    }
+    for (size_t r = 0; r < reaches.size(); ++r)
+    {
+      std::vector<size_t> files = reaches[r].files;
+      for (size_t k : reaches[r].later)
+        if (!readBefore.count({r, k}))
+          files.push_back(k);
       for (size_t k : files)
       {
         std::vector<StdNamesFound>& reached = headerStdNames[&inputs[k]];
-        for (const StdNamesFound& f : found)
+        for (const StdNamesFound& f : reaches[r].found)
         {
-          auto same = std::find_if(reached.begin(), reached.end(), [&](const StdNamesFound& r) { return r.key == f.key; });
+          auto same = std::find_if(reached.begin(), reached.end(), [&](const StdNamesFound& known) { return known.key == f.key; });
           if (same == reached.end())
             reached.push_back(f);
           else
