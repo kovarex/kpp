@@ -246,12 +246,15 @@ std::set<std::string> typedefNames(const std::string& text)
   return names;
 }
 
-std::set<std::string> valueNames(const std::string& text, std::set<std::string>* functions)
+std::set<std::string> valueNames(const std::string& text, std::set<std::string>* functions, std::set<std::string>* variables)
 {
   // The names the preprocessed headers declare as functions (an identifier followed by `(` outside
   // any brace, parenthesis or typedef, after a type: `extern int __res_ninit (res_state) ...;`) or
   // as enumerators (each item of an enum's braces: `_SC_PAGESIZE,`), which an object-like macro may
-  // stand for (macroConstants).
+  // stand for (macroConstants). And in *variables those it declares as variables outside any brace or typedef: a name
+  // after a type or a comma and before `;`, `,`, `=` or `[` (`extern int timezone, daylight;`; not a tag's, `struct
+  // tm;`), or a pointer's in parentheses before a function's or an array's (libepoxy's `extern void
+  // (*epoxy_glBindBuffer)(GLenum, GLuint);`).
   static const std::set<std::string> keywords = {"__attribute__", "__attribute", "__asm__", "__asm", "asm", "__declspec", "sizeof",
                                                  "typeof", "__typeof__", "__typeof", "_Alignas", "alignas", "_Alignof", "alignof",
                                                  "__alignof__", "__extension__", "_Static_assert", "static_assert", "__builtin_offsetof",
@@ -268,6 +271,7 @@ std::set<std::string> valueNames(const std::string& text, std::set<std::string>*
   // itself (clang's bmiintrin.h: `static __inline__ unsigned long long __attribute__((__always_inline__, __nodebug__))
   // __tzcnt_u64(...)`, which `#define _tzcnt_u64 __tzcnt_u64` names: until 2026-11-27 not a function, so no alias)
   size_t attributeClose = std::string::npos;
+  std::string lastWord; // (the name before the current one: a tag's keyword, `struct tm;`)
   for (size_t i = 0; i < text.size();)
   {
     char c = text[i];
@@ -328,6 +332,23 @@ std::set<std::string> valueNames(const std::string& text, std::set<std::string>*
         if (functions)
           functions->insert(word);
       }
+      else if (variables && depth == 0 && !inTypedef && !keywords.count(word))
+      {
+        // (a declarator after the first of its declaration's too, `extern int timezone, daylight;`: outside braces and
+        // parentheses a comma separates declarators)
+        bool plain = parens == 0 && (after == ';' || after == ',' || after == '=' || after == '[') &&
+                     (identChar(before) || before == '*' || before == ',') && lastWord != "struct" && lastWord != "union" && lastWord != "enum";
+        bool pointer = false;
+        if (parens == 1 && before == '*' && after == ')')
+        {
+          size_t k = next + 1;
+          while (k < text.size() && (text[k] == ' ' || text[k] == '\t' || text[k] == '\r' || text[k] == '\n'))
+            ++k;
+          pointer = k < text.size() && (text[k] == '(' || text[k] == '[');
+        }
+        if (plain || pointer)
+          variables->insert(word);
+      }
       if ((word == "__attribute__" || word == "__attribute" || word == "__declspec") && after == '(')
       {
         int open = 0;
@@ -341,6 +362,7 @@ std::set<std::string> valueNames(const std::string& text, std::set<std::string>*
           }
       }
       before = word.back();
+      lastWord = word;
       i = j;
       continue;
     }
@@ -686,7 +708,8 @@ static CIntegerKind commonKind(CIntegerKind a, CIntegerKind b)
 }
 
 std::string macroConstants(const std::string& defines, const std::map<std::string, std::string>& expansions, const std::set<std::string>& typedefs,
-                           const std::set<std::string>& values, const std::set<std::string>& tags, const std::set<std::string>& renamedFunctions)
+                           const std::set<std::string>& values, const std::set<std::string>& tags, const std::set<std::string>& renamedFunctions,
+                           const std::set<std::string>& variables)
 {
   std::string out = "\n// Object-like macros, as constants.\n";
   // Names of object-like macros with a body: a body may refer to them (INFINITY uses _HUGE_ENUF).
@@ -1252,6 +1275,17 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
     {
       out += "const auto " + name + " = " + body + ";\n";
       valueAliases.insert(name);
+      continue;
+    }
+    // A macro of a variable's name (libepoxy's `#define glBindBuffer epoxy_glBindBuffer`, a function pointer that the
+    // library sets when it is first called through): a reference to the variable, which a use reads or writes where C's
+    // does, never its value where the program starts. Not a name the headers declare themselves, nor one of an
+    // implementation's internal variable (macOS's and FreeBSD's `#define stdin __stdinp`): the standard library spells
+    // those names itself (CMac.kpp's stdin), and a reference beside it would be a second entity of the name.
+    if (identifier(body) && body != name && variables.count(body) && body.rfind("__", 0) != 0 && !variables.count(name) &&
+        !values.count(name) && !typedefs.count(name))
+    {
+      out += "auto& " + name + " = " + body + ";\n";
       continue;
     }
     if (!ok || call || (quotes != 0 && quotes != 2) || !namesKnown || listOfValues(body))
@@ -2303,8 +2337,9 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
   // the version of what the cache holds (macroConstants' rules, vaListForSysV: 12 for AAPCS64's va_list; 25 for a cast to
   // a function pointer type written out, `(void (*)(int))1`; 26 for C's type of an integer literal, `0x80000000` an
   // unsigned int; 27 for glibc's assert as a conditional, withGlibcAssertsAsConditionals; 28 for a static initializer in
-  // braces, FreeBSD's PTHREAD_ONCE_INIT, macroConstants' bracedInitializers), then what it is made from
-  for (unsigned char c : "kpp import 28\n" + wrapper + includeArgs + "\n" + toolchain)
+  // braces, FreeBSD's PTHREAD_ONCE_INIT, macroConstants' bracedInitializers; 30 for a macro of a variable's name, a
+  // reference), then what it is made from
+  for (unsigned char c : "kpp import 30\n" + wrapper + includeArgs + "\n" + toolchain)
     hash = (hash ^ c) * 1099511628211ull;
   std::filesystem::path cacheDir = std::filesystem::temp_directory_path(ec) / "kpp-imports";
   std::filesystem::create_directories(cacheDir, ec);
@@ -2377,9 +2412,9 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
     std::set<std::string> renamedFunctions;
     std::string macroTypes = renameNamesBeforeTheirMacros(text, definesText, options.target.mac() ? "_" : "", renamedFunctions);
     text += macroTypes;
-    std::set<std::string> functions, typedefs = typedefNames(text);
-    std::set<std::string> values = valueNames(text, &functions);
-    text += macroConstants(definesText, expansions, typedefs, values, tagNames(text), renamedFunctions);
+    std::set<std::string> functions, variables, typedefs = typedefNames(text);
+    std::set<std::string> values = valueNames(text, &functions, &variables);
+    text += macroConstants(definesText, expansions, typedefs, values, tagNames(text), renamedFunctions, variables);
     if (options.target.windows())
       text += windowsSetjmpMacros(definesText, functions, typedefs);
     std::string packProblem = applyPragmaPack(text);

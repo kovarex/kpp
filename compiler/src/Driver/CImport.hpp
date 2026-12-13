@@ -38,8 +38,10 @@
 
 
   // The names the preprocessed headers declare as functions or enumerators, which an object-like
-  // macro may alias (`#define res_ninit __res_ninit`); the functions alone also in *functions.
-  std::set<std::string> valueNames(const std::string& text, std::set<std::string>* functions = nullptr);
+  // macro may alias (`#define res_ninit __res_ninit`); the functions alone also in *functions, and the variables, which
+  // a macro may name too (libepoxy's `#define glBindBuffer epoxy_glBindBuffer`), in *variables.
+  std::set<std::string> valueNames(const std::string& text, std::set<std::string>* functions = nullptr,
+                                   std::set<std::string>* variables = nullptr);
 
 
   // The names the headers declare and then make a macro of another declared name of the same kind,
@@ -57,10 +59,11 @@
   // body looks like a constant: numbers, string literals, operators, parentheses and names (other
   // macros', type words, and the typedefs of the headers: `(u_long)0x00000000`). A body that calls
   // function-like macros is taken as clang expanded it (expansions). A name of renamedFunctions is a
-  // constant of its macro's function, an internal one (`__setusermatherr`) too.
+  // constant of its macro's function, an internal one (`__setusermatherr`) too. A macro of a variable's name (one that
+  // valueNames finds) is a reference to the variable.
   std::string macroConstants(const std::string& defines, const std::map<std::string, std::string>& expansions, const std::set<std::string>& typedefs,
                              const std::set<std::string>& values, const std::set<std::string>& tags,
-                             const std::set<std::string>& renamedFunctions);
+                             const std::set<std::string>& renamedFunctions, const std::set<std::string>& variables);
   // The tags of the structs and unions that the preprocessed headers define (`struct v4l2_buffer {`), whose size an
   // object-like macro may take (`sizeof(struct v4l2_buffer)`); a tag that they only declare (`struct v4l2_buffer;`) is none.
   std::set<std::string> tagNames(const std::string& text);

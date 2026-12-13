@@ -1,0 +1,8 @@
+// spec: an imported header's object-like macro whose body names an implementation's internal variable (a reserved name, `__` first) is no reference to it: macOS's and FreeBSD's `#define stdin __stdinp`, whose names the standard library has itself (stdin, stdout, stderr), where a reference would be a second stdin beside the library's
+// error: c_macro_of_an_internal_variable_is_error.kpp:7: error: 'SPEC_HIDDEN' is not declared
+extern "C" import "c_macro_alias_of_a_variable.h";
+
+int main()
+{
+  return SPEC_HIDDEN;
+}

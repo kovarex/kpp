@@ -1,0 +1,14 @@
+// spec: an imported header's object-like macro whose body is the name of a variable the headers declare is a reference to that variable: a use reads or writes it where C's does, not the value it had where the program started. specTwice is a function pointer that its first call replaces (`102 1`, then `4 2`; a copy of its value where the program started would call the stub again, `104 2`), SPEC_CALLS an int that the program writes through the macro (`7 7`)
+// factorio: none; the game calls glad's pointers by their own names (glad_glActiveTexture). Blender's OpenGL backend: libepoxy's `#define glBindBuffer epoxy_glBindBuffer` of its function pointers (`extern void (*epoxy_glBindBuffer)(GLenum, GLuint);`), which the first call through each sets: 565 "'glBindBuffer' is not declared" (glGetIntegerv, glEnable, ...)
+extern "C" import "c_macro_alias_of_a_variable.h";
+
+int main()
+{
+  int first = specTwice(1);
+  std::println(first, " ", SPEC_CALLS);
+  int second = specTwice(2);
+  std::println(second, " ", SPEC_CALLS);
+  SPEC_CALLS = 7;
+  std::println(specCalls, " ", SPEC_CALLS, " ", SPEC_SECOND);
+  return 0;
+}

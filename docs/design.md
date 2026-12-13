@@ -295,7 +295,10 @@ re2, a vendor's SDK) gets a thin C interface or a port.
   one that casts an integer to a function pointer type it writes out (`#define SIG_IGN (void (*)(int))1`) a constant
   of that type; stddef.h's NULL is none (kpp writes nullptr), and a header's macro of NULL (`#define
   WINHTTP_NO_REFERER NULL`) is a null pointer constant, `const auto NAME = nullptr;`, which converts to every pointer
-  type.
+  type. A macro of a variable's name (libepoxy's `#define glBindBuffer epoxy_glBindBuffer`, a pointer to the function
+  that the library sets at the first call through it) is a reference to the variable, `auto& glBindBuffer =
+  epoxy_glBindBuffer;`, which a use reads and writes as C's does; one of an implementation's internal variable (macOS's
+  and FreeBSD's `#define stdin __stdinp`) is none, as the standard library has those names itself.
 - **C constructs the import takes:** unions (one block of storage, every member at offset 0), anonymous struct and
   union members, `typedef struct { ... } Name;`, `(void)` parameter lists, MSVC's `__intN`, calling conventions and
   `__declspec`. MS C's anonymous member of a named struct type (`MONITORINFO;` inside MONITORINFOEXW) is, as a
