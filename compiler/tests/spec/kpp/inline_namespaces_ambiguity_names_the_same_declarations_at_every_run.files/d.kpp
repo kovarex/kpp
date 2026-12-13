@@ -1,0 +1,10 @@
+namespace brushes
+{
+  inline namespace omicron
+  {
+    struct LocalData
+    {
+      i32 factors = 0;
+    };
+  }
+}

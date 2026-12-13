@@ -77,6 +77,14 @@ auto GlobalScope::Impl::sortEntries(Scope* scope, std::unordered_set<Scope*>& se
   std::stable_sort(scope->usingDirectives.begin(), scope->usingDirectives.end(), declaredBefore);
   std::stable_sort(scope->usingEnums.begin(), scope->usingEnums.end(), declaredBefore);
   std::stable_sort(scope->outOfLineMembers.begin(), scope->outOfLineMembers.end(), declaredBefore);
+  // A namespace's inline namespaces in the order of their names, which no two share (one reopened in several files is one
+  // scope, owned by whichever of its declarations the index reached first): the order a lookup merges what they declare
+  // in (withInlineNamespaces), the overload set's and the declaration an ambiguity names. Until 2026-12-13 they were in
+  // the order the index's threads reached them, and the error named another declaration from one run to the next
+  // (Blender's sculpt brushes, each file's `LocalData` in an inline namespace of its own: 87 errors;
+  // kpp/inline_namespaces_ambiguity_names_the_same_declarations_at_every_run).
+  std::sort(scope->inlineScopes.begin(), scope->inlineScopes.end(),
+            [&](const Scope* a, const Scope* b) { return symbols.name(a->name) < symbols.name(b->name); });
 }
 
 auto GlobalScope::Impl::pick(const std::vector<Entry>& entries) -> Entry

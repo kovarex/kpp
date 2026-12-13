@@ -1,0 +1,10 @@
+namespace brushes
+{
+  inline namespace theta
+  {
+    struct LocalData
+    {
+      i32 factors = 0;
+    };
+  }
+}
