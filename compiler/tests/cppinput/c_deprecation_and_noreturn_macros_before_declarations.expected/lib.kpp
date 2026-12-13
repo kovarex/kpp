@@ -3,6 +3,7 @@
    e_os2.h's `#define ossl_noreturn _Noreturn` before OPENSSL_die. */
 // macro written out at its uses: LIB_H
 
+// macro written out at its uses: LIB_DEPRECATEDIN_3
 // macro written out at its uses: lib_noreturn
 
 struct rsa_st

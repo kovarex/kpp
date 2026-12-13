@@ -1,0 +1,10 @@
+// The module's configuration: its macros are the later headers' too, which include nothing (as Eigen's
+// util/ConfigureVectorization.h and util/Macros.h are the other headers' that Eigen/Core includes after them).
+
+// macro written out at its uses: ALIGN16
+const auto MAX_STATIC_ALIGN = 32;
+// macro written out at its uses: ALIGN_MAX
+// macro written out at its uses: RETHROW
+// macro written out at its uses: SKIP_ODD
+// macro written out at its uses: STOP_AT_TEN
+// macro written out at its uses: DONE

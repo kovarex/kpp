@@ -1,0 +1,46 @@
+// A header of the module that includes none of its configuration: the module's header includes it after config.h.
+
+struct Packet
+{
+  alignas(16) f32 lanes[4];
+};
+
+inline bool alignedOnTheStack()
+{
+  alignas(MAX_STATIC_ALIGN) u8 bytes[64] = {0};
+  return reinterpret_cast<u64>(bytes) % MAX_STATIC_ALIGN == 0;
+}
+
+inline i32 sumOfEvenBelowTen(i32 n)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < n; ++i)
+  {
+    if (i % 2 != 0)
+      continue;
+    if (i >= 10)
+      break;
+    sum += i;
+  }
+  return sum;
+}
+
+inline void passOn(i32 code)
+{
+  try
+  {
+    if (code != 0)
+      throw code;
+  }
+  catch (i32)
+  {
+    throw;
+  }
+}
+
+inline void clear(i32& value)
+{
+  if (value == 0)
+    return;
+  value = 0;
+}

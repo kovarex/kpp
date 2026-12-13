@@ -227,6 +227,18 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
           std::string body = line.substr(nameEnd);
           size_t a = body.find_first_not_of(" \t"), b = body.find_last_not_of(" \t");
           body = a == std::string::npos ? std::string() : body.substr(a, b - a + 1);
+          // A call of a function-like macro the file defines before it whose text is text C++ splices in: that text
+          // (splicedCallText: Eigen's `#define EIGEN_ALIGN16 EIGEN_ALIGN_TO_BOUNDARY(16)`, `alignas(16)`), written out at
+          // its uses as a spliced macro's own, in the file, its includers and the shared headers that get it
+          // (readCommonMacros: Eigen's GenericPacketMath.h, which Eigen/Core includes after ConfigureVectorization.h).
+          if (std::optional<std::string> spliced = splicedCallText(body,
+                                                                   [&](const std::string& name) -> FunctionMacroText
+                                                                   {
+                                                                     auto m = macros.find(name);
+                                                                     return m == macros.end() ? FunctionMacroText{}
+                                                                                              : FunctionMacroText{&m->second.first, &m->second.second};
+                                                                   }))
+            body = *spliced;
           // Another name for one of them (luaconf.h's `#define LUALIB_API LUA_API`): its text.
           if (objects && objects->count(body))
             body = objects->at(body);

@@ -281,11 +281,14 @@
     // (and C++'s constexpr and the like: fast_float's `#define FASTFLOAT_CONSTEXPR14 constexpr`, until 2026-12-07 left with
     // a TODO, its name standing before the function; and an access specifier and a try block's head: json.hpp's `#define
     // JSON_PRIVATE_UNLESS_TESTED private`, `public` in its tests' build, used as a label in its class, and `#define JSON_TRY
-    // try`, until 2026-12-08 constants `= private;` and `= try;` that kpp refuses)
+    // try`, until 2026-12-08 constants `= private;` and `= try;` that kpp refuses; and a statement's words: Eigen's Macros.h,
+    // `#define EIGEN_THROW throw`, a rethrow at each use, until 2026-12-13 the constant `= throw;`, "expected an expression"
+    // and its 7 uses "not declared")
     static const std::set<std::string> words = {"void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "bool",
                                                 "const", "volatile", "extern", "static", "inline", "__forceinline", "__inline", "register",
                                                 "__vectorcall", "__cdecl", "__stdcall", "__fastcall", "__thiscall",
-                                                "constexpr", "consteval", "constinit", "thread_local", "public", "protected", "private", "try"};
+                                                "constexpr", "consteval", "constinit", "thread_local", "public", "protected", "private", "try",
+                                                "throw", "return", "break", "continue", "goto"};
     bool keyword = false;
     size_t identifiers = 0;
     std::string last;
@@ -308,7 +311,9 @@
           ++e;
         std::string w = body.substr(i, e - i);
         i = e;
-        if (w == "__declspec" || w == "__attribute__")
+        // (and C++'s alignas, a declaration's alignment as __declspec(align(16)) is: Eigen's `#define EIGEN_ALIGN_TO_BOUNDARY(n)
+        // alignas(n)`, whose EIGEN_ALIGN16 was until 2026-12-13 the constant `= alignas(16);`, splicedCallText)
+        if (w == "__declspec" || w == "__attribute__" || w == "alignas")
         {
           size_t open = body.find_first_not_of(" \t", i);
           if (open == std::string::npos || body[open] != '(')
@@ -718,6 +723,47 @@
         out += body[i++];
     }
     return out;
+  }
+
+  // The text of an object-like macro whose whole text is one call of a function-like macro (functions: those its definition
+  // sees, by name) whose text, the call's arguments put in, is text C++ splices in (isSplicedMacroBody), directly or
+  // through such a call in turn: that text, which the conversion writes out at the macro's uses as a spliced macro's own.
+  // Eigen's ConfigureVectorization.h, `#define EIGEN_ALIGN16 EIGEN_ALIGN_TO_BOUNDARY(16)` with `#define
+  // EIGEN_ALIGN_TO_BOUNDARY(n) alignas(n)`: until 2026-12-13 the constant `const auto EIGEN_ALIGN16 = alignas(16);`, and the
+  // name standing before each aligned array of Eigen's headers (34, about 50 errors of kpp's check). None for any other text.
+  std::optional<std::string> splicedCallText(const std::string& body, const FunctionMacroLookup& functions, int depth = 0)
+  {
+    size_t a = body.find_first_not_of(" \t"), b = body.find_last_not_of(" \t");
+    if (a == std::string::npos || !(isalpha((unsigned char)body[a]) || body[a] == '_') || body[b] != ')')
+      return std::nullopt;
+    size_t e = a;
+    while (e < body.size() && isIdentChar(body[e]))
+      ++e;
+    size_t open = body.find_first_not_of(" \t", e);
+    if (open == std::string::npos || body[open] != '(')
+      return std::nullopt;
+    size_t close = open + 1;
+    for (int nesting = 1; close < body.size(); ++close)
+      if (body[close] == '"' || (body[close] == '\'' && !isDigitSeparator(body, close)))
+      {
+        char quote = body[close];
+        for (++close; close < body.size() && body[close] != quote; ++close)
+          if (body[close] == '\\')
+            ++close;
+      }
+      else if (body[close] == '(')
+        ++nesting;
+      else if (body[close] == ')' && --nesting == 0)
+        break;
+    if (close != b)
+      return std::nullopt;
+    FunctionMacroText macro = functions(body.substr(a, e - a));
+    if (!macro.params || !macro.body)
+      return std::nullopt;
+    std::string text = functionMacroWithArguments(*macro.params, *macro.body, macroArgumentsOf(body.substr(open + 1, close - open - 1)));
+    if (isSplicedMacroBody(text))
+      return text;
+    return depth < 8 ? splicedCallText(text, functions, depth + 1) : std::nullopt;
   }
 
   bool namesMacroOfNoConstant(const std::string& body, const std::string& self, const std::map<std::string, std::string>& objects,
