@@ -62,7 +62,8 @@ function Get-SpecSummary([System.Diagnostics.Process]$run, [string]$log, [string
 $rtLog = Join-Path $out 'run_tests.log'
 $specLog = Join-Path $out 'spec.log'
 $fullArg = if ($Full) { ' --full' } else { '' }
-$spec = Start-Logged 'tests\spec.cmd' $specLog
+# (16 snippets at once, not the spec's 8: run_tests ends first and leaves the machine to it)
+$spec = Start-Logged 'tests\spec.cmd --jobs 16' $specLog
 $rt = Start-Logged "tests\run_tests.cmd$fullArg" $rtLog
 # The snippets this change adds or edits (against origin/master, committed or not), built for FreeBSD
 # too (run_spec.py --target freebsd --only: built, not run): a snippet that builds for Windows alone

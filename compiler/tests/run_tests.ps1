@@ -67,7 +67,7 @@ Add 'final calls' (PsCheck 'tests\finalcalls.ps1') -seconds 1
 Add 'trivial casts' (PsCheck 'tests\trivialcasts.ps1') -seconds 1
 # C++ the converter reads beside Factorio's (tests\cppinput.ps1): each tests\cppinput\*.cpp converts with no
 # parse error to its .expected.kpp, which builds and runs, or is refused with the errors its .errors lists.
-Add 'cppinput' (PsCheck 'tests\cppinput.ps1') -seconds 3
+Add 'cppinput' (PsCheck 'tests\cppinput.ps1') -seconds 30
 Add 'lto' (PsCheck 'tests\lto.ps1') -seconds 8
 Add 'sections' (PsCheck 'tests\sections.ps1') -seconds 2
 Add 'debug info' (PsCheck 'tests\debuginfo.ps1') -seconds 8
