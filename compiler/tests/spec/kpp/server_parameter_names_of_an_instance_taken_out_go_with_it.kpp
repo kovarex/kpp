@@ -1,0 +1,67 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"), in a release build: a function template reads the parameter names of each method of its argument (`methods(T)`'s parameterNames, a constant table of the names' strings); an edit makes main call it for another class instance, whose method has the same parameter names, in an instance that is in another module, and the edit is undone. The table, a constant of the module that asks for it, goes from the module whose instance went, as a string literal does. Until 2026-12-13 the server's build kept it there, with the string it names (--verify-incremental: "what it wrote differs")
+// found by the edit fuzzer with --release (2026-12-13, seed 73, kpp/reflection_methods_parameter_names in three files)
+// steps: incremental
+// kpp: --release --modules 8
+//--- step: the program
+template<typename T>
+class Box
+{
+public:
+  void put([[maybe_unused]] T newValue) {}
+};
+
+template<typename T>
+void list()
+{
+  for constexpr (auto f : methods(T))
+    std::println(f.name, " ", f.parameterNames[0]);
+}
+
+int main()
+{
+  list<Box<i32>>();
+  return 0;
+}
+// expect: put newValue
+//--- step: another class instance
+template<typename T>
+class Box
+{
+public:
+  void put([[maybe_unused]] T newValue) {}
+};
+
+template<typename T>
+void list()
+{
+  for constexpr (auto f : methods(T))
+    std::println(f.name, " ", f.parameterNames[0]);
+}
+
+int main()
+{
+  list<Box<i64>>();
+  return 0;
+}
+// expect: put newValue
+//--- step: the first one again
+template<typename T>
+class Box
+{
+public:
+  void put([[maybe_unused]] T newValue) {}
+};
+
+template<typename T>
+void list()
+{
+  for constexpr (auto f : methods(T))
+    std::println(f.name, " ", f.parameterNames[0]);
+}
+
+int main()
+{
+  list<Box<i32>>();
+  return 0;
+}
+// expect: put newValue

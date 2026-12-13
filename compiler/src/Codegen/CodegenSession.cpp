@@ -346,7 +346,7 @@ static std::string declareUndefined(const std::string& text, const NameKeyMap<st
 static void dropSharedLiterals(Shared& sh, std::vector<std::string>& entries)
 {
   std::erase_if(entries, [&](const std::string& e) {
-    if (!e.starts_with("$.str.") && !e.starts_with("$.wstr.") && !e.starts_with("$.data."))
+    if (!e.starts_with("$.str.") && !e.starts_with("$.wstr.") && !e.starts_with("$.data.") && !e.starts_with("$.params."))
       return false;
     std::string name = "@" + e.substr(1, e.find(" = comdat") - 1);
     return sh.literalShard(name).shared.count(name) != 0;
@@ -357,10 +357,15 @@ static void dropSharedLiterals(Shared& sh, std::vector<std::string>& entries)
 // body edited or removed since (its literal changed, its function gone), which a build from scratch does not have (until
 // 2026-11-22 a release build's server kept them: --verify-incremental, "what it wrote differs", after a test was renamed).
 // The module's record of each literal dropped goes with it (Shared::LiteralShard::modules, each emitter's constantCache), so
-// that a later use defines it again (until 2026-11-23 a literal changed and changed back named an undefined literal).
+// that a later use defines it again (until 2026-11-23 a literal changed and changed back named an undefined literal). A
+// function's parameter names (`@.params.`, a `methods(T)` descriptor's parameterNames) are one too: until 2026-12-13 a table
+// asked for by an instance that an edit took out stayed in its module, with the strings it names, where a build from scratch
+// defines it in the module of the instance that asks for it now
+// (spec kpp/server_parameter_names_of_an_instance_taken_out_go_with_it).
 static void dropUnusedLiterals(Shared& sh, std::vector<std::unique_ptr<Emitter>>& emitters, unsigned k, std::vector<std::string>& entries)
 {
-  auto literal = [](const std::string& e) { return e.starts_with("$.str.") || e.starts_with("$.wstr.") || e.starts_with("$.data."); };
+  auto literal = [](const std::string& e)
+  { return e.starts_with("$.str.") || e.starts_with("$.wstr.") || e.starts_with("$.data.") || e.starts_with("$.params."); };
   NameViewKeySet named;
   auto scan = [&](std::string_view text) { irNamesIn(text, [&](size_t at, size_t length) { named.insert(text.substr(at, length)); }); };
   for (const Shared::Definition& d : sh.definitions[k])
@@ -398,7 +403,7 @@ static void dropUnusedLiterals(Shared& sh, std::vector<std::unique_ptr<Emitter>>
       if (auto it = shard.contents.find(name); it != shard.contents.end())
         contents = it->second;
     }
-    size_t dot = name.find('.', 2); // (`@.str.`, `@.wstr.`, `@.data.`: the prefix constantName was given)
+    size_t dot = name.find('.', 2); // (`@.str.`, `@.wstr.`, `@.data.`, `@.params.`: the prefix constantName was given)
     std::string key = std::to_string(k) + "|" + name.substr(0, dot + 1) + "|" + contents;
     for (auto& em : emitters)
       em->constantCache.erase(key);
@@ -4453,7 +4458,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       irNamesIn(text, [&](size_t at, size_t length)
       {
         std::string_view name = std::string_view(text).substr(at, length);
-        if (name.starts_with("@.str.") || name.starts_with("@.wstr.") || name.starts_with("@.data."))
+        if (name.starts_with("@.str.") || name.starts_with("@.wstr.") || name.starts_with("@.data.") ||
+            name.starts_with("@.params."))
           each(name);
       });
     };
