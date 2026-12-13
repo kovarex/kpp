@@ -5162,6 +5162,13 @@ GlobalScope::InstantiationStats GlobalScope::rewalkCounts() const
   return out;
 }
 
+bool GlobalScope::hasClassInstance(const Ty* classTy) const
+{
+  Impl::InstShard& shard = impl->instShards[(reinterpret_cast<uintptr_t>(classTy) >> 4) % Impl::instShardCount];
+  std::lock_guard lock(shard.mutex);
+  return shard.classes.count(classTy) != 0;
+}
+
 void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances, const ParsedFile* file, InstantiationStats& dropped,
                                       std::vector<const Decl*>& templates, std::vector<const Ty*>& droppedClasses)
 {

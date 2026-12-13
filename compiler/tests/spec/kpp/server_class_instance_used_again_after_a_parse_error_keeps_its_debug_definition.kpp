@@ -1,0 +1,118 @@
+// spec: a compile server's builds after a build that stopped at a parse error are what a build from scratch gives, with --debug-info: the parse error takes main's use of `Box<i32>` out, so the resolver takes out the instance, which only main asked for, and its member functions; that build generates no code, and once the error is fixed main asks for the instance again, which is the one codegen kept: its layout, its name and its debug definition, which the kept `doubled()` names through its local `copy`, stay as they were. Once main uses it no more, after the error again, it goes
+// found by the edit fuzzer with --debug-info (2026-12-13, seed 103, templates/lambda_in_an_instance_of_a_template_with_an_unnamed_parameter): the build after the parse error took the class instance for one the resolver had taken out for good, so its layout went (laid out again by main) and its debug definition with it, which no emission named again, while the kept member function's closure named it: its home module lacked the definition a build from scratch has (--verify-incremental: "what it wrote differs")
+// steps: incremental
+// kpp: --debug-info
+//--- step: the program
+template <typename T>
+struct Box
+{
+  T value = 0;
+
+  T doubled() const
+  {
+    Box<T> copy = this;
+    return copy.value * 2;
+  }
+};
+
+int main()
+{
+  std::println(Box<i32>{5}.doubled());
+  return 0;
+}
+// expect: 10
+//--- step: a parse error in main, which takes the use of the instance out
+template <typename T>
+struct Box
+{
+  T value = 0;
+
+  T doubled() const
+  {
+    Box<T> copy = this;
+    return copy.value * 2;
+  }
+};
+
+int main()
+{
+  std::println(Box<i32>{5}.doubled()) +;
+  return 0;
+}
+// error: expected expression (at ';')
+//--- step: the error fixed
+template <typename T>
+struct Box
+{
+  T value = 0;
+
+  T doubled() const
+  {
+    Box<T> copy = this;
+    return copy.value * 2;
+  }
+};
+
+int main()
+{
+  std::println(Box<i32>{5}.doubled());
+  return 0;
+}
+// expect: 10
+//--- step: the parse error again
+template <typename T>
+struct Box
+{
+  T value = 0;
+
+  T doubled() const
+  {
+    Box<T> copy = this;
+    return copy.value * 2;
+  }
+};
+
+int main()
+{
+  std::println(Box<i32>{5}.doubled()) +;
+  return 0;
+}
+// error: expected expression (at ';')
+//--- step: main uses the instance no more
+template <typename T>
+struct Box
+{
+  T value = 0;
+
+  T doubled() const
+  {
+    Box<T> copy = this;
+    return copy.value * 2;
+  }
+};
+
+int main()
+{
+  std::println(7);
+  return 0;
+}
+// expect: 7
+//--- step: back
+template <typename T>
+struct Box
+{
+  T value = 0;
+
+  T doubled() const
+  {
+    Box<T> copy = this;
+    return copy.value * 2;
+  }
+};
+
+int main()
+{
+  std::println(Box<i32>{5}.doubled());
+  return 0;
+}
+// expect: 10

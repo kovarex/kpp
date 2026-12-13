@@ -358,7 +358,9 @@ the caller failing before the call): when the edit took a naming away, it is ask
 demand, and one that no text reaches is no error of the program (codegen in full, which counts the errors of what it
 emits only). A build that generates no code leaves what changed to the next one, and one that stops at the checker's
 errors after codegen assembled its modules compiles none of them: the next build assembles them again and compiles
-them, the program piece of its own that the stopped build gave an edited file too.
+them, the program piece of its own that the stopped build gave an edited file too. A class instance that a build
+generating no code took out (a parse error took its only use out) and that a build since made again (the error fixed)
+is the one codegen kept: it stays as it was, its layout and debug definition with it.
 
 ### When codegen runs in full
 

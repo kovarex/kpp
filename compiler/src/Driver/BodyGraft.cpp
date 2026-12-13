@@ -2422,7 +2422,16 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     for (const Decl* d : carriedGlobals)
       if (std::find(kept.changedGlobals.begin(), kept.changedGlobals.end(), d) == kept.changedGlobals.end())
         kept.changedGlobals.push_back(d);
-    kept.droppedClasses.insert(kept.droppedClasses.end(), carriedDropped.begin(), carriedDropped.end());
+    // (not a class instance that this build made again: a build that stopped before codegen, at a parse error in main, took out
+    // the instance only main had asked for, `Box<i32>`, and its member functions with it, of which codegen kept the definitions;
+    // the error fixed, main asks for it again, and the instance made again is the one codegen kept, its layout, name and debug
+    // definition as they were. Until 2026-12-13 codegen took it for gone: its layout went and was laid out again by main, but its
+    // debug definition, which the kept member functions name and no emission named again, went from its home module, where a
+    // build from scratch defines it (--verify-incremental: "what it wrote differs" with --debug-info;
+    // kpp/server_class_instance_used_again_after_a_parse_error_keeps_its_debug_definition))
+    for (const Ty* t : carriedDropped)
+      if (!global.hasClassInstance(t))
+        kept.droppedClasses.push_back(t);
   }
   std::sort(kept.changedBodies.begin(), kept.changedBodies.end());
   kept.changedBodies.erase(std::unique(kept.changedBodies.begin(), kept.changedBodies.end()), kept.changedBodies.end());

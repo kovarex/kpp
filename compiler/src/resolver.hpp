@@ -505,6 +505,8 @@ public:
                            std::vector<const Decl*>& templates, std::vector<const Ty*>& droppedClasses);
   // What the instances a rewalk made (beginRewalk to endRewalk) added to the report's counts.
   InstantiationStats rewalkCounts() const;
+  // Whether the class instance classTy is made now: asked for by a walk, a check or codegen, and taken out by no drop since.
+  bool hasClassInstance(const Ty* classTy) const;
 
   // A changed function's name as lookups recorded it: its symbol, and for a member the class scope
   // (lookups in a class are recorded with the class; anyClass: a member whose class is unknown, read
