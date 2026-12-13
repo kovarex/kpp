@@ -1,0 +1,23 @@
+// spec: in its file, a `private` function in a namespace is a candidate of the file's calls beside the namespace's global functions of its name (design.md 15), as C++ overloads a source file's static function in a namespace with those its headers declare there: bare in a block of the namespace, qualified (`text::width(5)`), found through an argument's namespace from outside it, and in a constant expression; a call only a global one takes calls that one, a call the private one takes best calls it
+// factorio: none; Blender's static functions in its namespaces beside its headers' functions of their name
+namespace text
+{
+  struct Span
+  {
+    i32 length = 0;
+  };
+
+  private i32 width(const Span& s) { return s.length * 10; }
+
+  i32 measure(i32 n) { return width(n) + width(Span(n)); }
+}
+
+constexpr i32 PRIVATE_WIDTH = text::width(text::Span(4));
+constexpr i32 GLOBAL_WIDTH = text::width(7);
+
+i32 main()
+{
+  std::println(text::measure(2), " ", text::width(5), " ", text::width(text::Span(3)), " ", width(text::Span(6)), " ", PRIVATE_WIDTH, " ",
+               GLOBAL_WIDTH, " ", fromOther());
+  return 0;
+}

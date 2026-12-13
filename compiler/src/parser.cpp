@@ -2805,7 +2805,8 @@ namespace
     }
 
     // A declaration at namespace scope is not static (kovarex, 2026-12-05: "We have private for file only stuff"): a
-    // file's own names are private (design.md 15), a suite's are its own (8.7), a namespace's and C's are the program's.
+    // file's own names are private (design.md 15), at its top level and in a namespace's block, a suite's are its own
+    // (8.7), C's are the program's.
     // kpp took C++'s `static` there as a global name, silently (OpenTTD's static operators, converted with it, were
     // candidates for every file's operators). The declarations parsed from `start` (scratch from `mark`); the error is
     // at the word, the first `static` of the declaration's tokens outside its parentheses, brackets and braces (its
@@ -2839,8 +2840,12 @@ namespace
                                           : inSuite && currentParent == suiteParent
                                             ? "a suite's declaration is not static: its names are its own already, seen by its tests "
                                               "(design.md 8.7), write nothing"
-                                          : currentParent ? "a namespace's declaration is not static: its names are global, write nothing "
-                                                            "(private is for a file's top-level declarations)"
+                                          : currentParent && currentParent->kind == NodeKind::NamespaceDecl &&
+                                              static_cast<NamespaceDecl*>(currentParent)->name == UINT32_MAX
+                                            ? "an unnamed namespace's declaration is not static: its names are the namespace's around it, write "
+                                              "nothing (or private outside the unnamed namespace for a name of its file, design.md 15)"
+                                          : currentParent ? "a namespace's declaration is not static: write private for a name of its file "
+                                                            "(design.md 15), or nothing for a global one"
                                                           : "a top-level declaration is not static: write private for a name of its file "
                                                             "(design.md 15), or nothing for a global one"});
     }
@@ -2879,9 +2884,13 @@ namespace
       }
       if (scope == Scope::Namespace && at(Kw::private_) && !at(P::Colon, 1))
       {
-        if (currentParent || isC())
-          out.diagnostics.push_back({pos, "private is for a file's top-level declarations, not a namespace's"});
-        filePrivate = !currentParent && !isC();
+        // (in a named namespace's block too: a name of the namespace its file alone sees; a suite's names are its own
+        // already, an unnamed namespace's its parent's)
+        bool namedNamespace = currentParent && currentParent->kind == NodeKind::NamespaceDecl &&
+                              static_cast<NamespaceDecl*>(currentParent)->name != UINT32_MAX && !(inSuite && currentParent == suiteParent);
+        if ((currentParent && !namedNamespace) || isC())
+          out.diagnostics.push_back({pos, "private is for the declarations of a file's top level and of its named namespaces' blocks"});
+        filePrivate = (!currentParent || namedNamespace) && !isC();
         advance();
       }
       // `config TYPE NAME = DEFAULT;` (design.md, "config:: defaults in source") is read before parsing
@@ -2910,6 +2919,12 @@ namespace
           else if (d->kind == NodeKind::UsingDirectiveDecl) // (until 2026-12-12 taken and lost: its names were found from no file)
             out.diagnostics.push_back({d->token, "a using-directive is not private: it declares no name of its file (write a private "
                                                  "using-declaration for each name, `private using sky::float3;`)"});
+          // (an operator's candidates are the operands' namespaces' and the file's top-level private ones: one private in a
+          // namespace would be no candidate, or another's that is no candidate in C++)
+          else if (currentParent && d->kind == NodeKind::FunctionDecl && !static_cast<FunctionDecl*>(d)->name.empty() &&
+                   static_cast<FunctionDecl*>(d)->name.last().special == 2)
+            out.diagnostics.push_back({d->token, "a private operator is a file's top-level declaration, not a namespace's: write it at the "
+                                                 "top level, or without private"});
           d->filePrivate = true;
         }
       checkNamespaceStatic(scope, mark, start);

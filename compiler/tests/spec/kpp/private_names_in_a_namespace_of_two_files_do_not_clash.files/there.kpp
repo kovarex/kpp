@@ -1,0 +1,16 @@
+// The same private names in namespace geometry as private_names_in_a_namespace_of_two_files_do_not_clash.kpp, other entities.
+namespace geometry
+{
+  private i32 helper() { return 100; }
+  private const i32 SCALE = 3;
+  private i32 counter = 50;
+  private struct Node { i32 a, b, c, d; };
+
+  i32 shared() { return 1000; }
+
+  i32 fromThere()
+  {
+    counter += 10;
+    return helper() * SCALE + counter + i32(sizeof(Node)) + shared();
+  }
+}

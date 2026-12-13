@@ -100,23 +100,83 @@ auto GlobalScope::Impl::pick(const std::vector<Entry>& entries) -> Entry
   return *best;
 }
 
-auto GlobalScope::Impl::privateScopeFor(Scope* context, const LocalStack* locals) -> Scope*
+auto GlobalScope::Impl::privateFileFor(Scope* context, const LocalStack* locals) -> const ParsedFile*
 {
   if (locals && locals->writtenIn)
-    return locals->writtenIn->privateScope;
+    return locals->writtenIn;
   const ParsedFile* file = nullptr;
   for (Scope* s = context; !file && s; s = s->parent)
     if (s->privateTo)
       file = s->privateTo;
     else if (s->owner && s->owner->kind != NodeKind::NamespaceDecl)
       file = s->owner->file;
-  if (!file)
-    file = lookupFile;
+  return file ? file : lookupFile;
+}
+
+auto GlobalScope::Impl::privateScopeFor(Scope* context, const LocalStack* locals) -> Scope*
+{
+  const ParsedFile* file = privateFileFor(context, locals);
   return file ? file->privateScope : nullptr;
 }
 
-auto GlobalScope::Impl::filePrivateTo(uint32_t symbol, const ParsedFile* from) -> const ParsedFile*
+auto GlobalScope::Impl::filePrivateScopeIn(const ParsedFile* file, Scope* s) -> Scope*
 {
+  if (!file || !s)
+    return nullptr;
+  if (file->privateScope && file->privateScope->parent == s)
+    return file->privateScope;
+  for (auto& [ns, own] : file->namespacePrivateScopes)
+    if (ns == s)
+      return own;
+  return nullptr;
+}
+
+auto GlobalScope::Impl::namespacePrivateScopeMade(ParsedFile& file, Scope* s) -> Scope*
+{
+  if (Scope* own = filePrivateScopeIn(&file, s))
+    return own;
+  Scope* own = new Scope(ScopeKind::Namespace, s, nullptr, 8); // (no owner, as the file's top-level private scope)
+  own->privateTo = &file;
+  file.namespacePrivateScopes.push_back({s, own});
+  anyNamespacePrivate.store(true, std::memory_order_relaxed);
+  {
+    std::lock_guard lock(deferredMutex);
+    namespacePrivateScopes.push_back({&file, own});
+  }
+  linkInlinePrivate(file, own);
+  return own;
+}
+
+auto GlobalScope::Impl::linkInlinePrivate(ParsedFile& file, Scope* own) -> void
+{
+  // A named inline namespace's names are the enclosing namespace's too (Scope::inlineScopes), and so are a file's private
+  // ones there for that file: its private scope is an inline scope of the file's private scope in the enclosing
+  // namespace (made for it, empty or not). Blender keeps a source file's statics in `inline namespace clay_cc { ... }`
+  // inside blender::ed::sculpt_paint::brushes, whose do_clay_brush, outside it, calls them. (Not one in the global
+  // namespace's or a scoped library's inline namespace: the file's top-level private scope is indexFile's.)
+  Scope* s = own->parent;
+  Scope* around = s ? s->parent : nullptr;
+  if (!around || around == &root || around->library || around->kind != ScopeKind::Namespace || around->privateTo)
+    return;
+  {
+    std::lock_guard lock(around->shards[0].mutex); // (the indexer's lock of inlineScopes)
+    if (std::find(around->inlineScopes.begin(), around->inlineScopes.end(), s) == around->inlineScopes.end())
+      return;
+  }
+  Scope* aroundOwn = namespacePrivateScopeMade(file, around);
+  if (std::find(aroundOwn->inlineScopes.begin(), aroundOwn->inlineScopes.end(), own) == aroundOwn->inlineScopes.end())
+    aroundOwn->inlineScopes.push_back(own);
+}
+
+auto GlobalScope::Impl::filePrivateTo(uint32_t symbol, const ParsedFile* from, Scope* s) -> const ParsedFile*
+{
+  if (s && s != &root && !s->library)
+  {
+    for (auto& [file, own] : namespacePrivateScopes)
+      if (file != from && own->parent == s && own->find(symbol))
+        return file;
+    return nullptr;
+  }
   for (auto& [file, own] : privateScopes)
     if (file != from && own->find(symbol))
       return file;
@@ -125,9 +185,19 @@ auto GlobalScope::Impl::filePrivateTo(uint32_t symbol, const ParsedFile* from) -
 
 auto GlobalScope::Impl::lexicalScopeOf(Decl* d) -> Scope*
 {
+  // A declaration in a namespace's block of a file with private names in that namespace is in the file's view of the
+  // namespace, as a top-level one is in its view of the global scope: those names first (design.md 15).
   for (Decl* p = d ? d->parent : nullptr; p; p = p->parent)
     if (p->ownScope)
-      return p == p->file->libraryNamespace && p->file->privateScope ? p->file->privateScope : p->ownScope;
+    {
+      if (p == p->file->libraryNamespace && p->file->privateScope)
+        return p->file->privateScope;
+      if (p->kind == NodeKind::NamespaceDecl && !p->file->namespacePrivateScopes.empty())
+        for (auto& [ns, own] : p->file->namespacePrivateScopes)
+          if (ns == p->ownScope)
+            return own;
+      return p->ownScope;
+    }
   // A top-level declaration of a file with private names is in the file's view of the global
   // scope: those names first (design.md 15), whichever file's walk asks. (A scoped library's file
   // sees its private names before the library's, design.md 16: the namespace above.) One with no
@@ -1154,6 +1224,8 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
     }
     return scopes;
   };
+  const ParsedFile* privateFile = nullptr; // (the file whose private names the search sees: privateFileFor, once)
+  bool privateFileKnown = false;
   for (Scope* s = context, *passed = nullptr; s; passed = s, s = s->parent)
   {
     // Past a local class's scope: the locals of the function it is declared in (down to the
@@ -1165,15 +1237,20 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
         return out;
     }
     // The file's private names (design.md 15) hide the global ones of the same spelling (in a
-    // scoped library's file, the library's: design.md 16).
-    if (s == &root || s->library)
-      if (Scope* own = privateScopeFor(context, locals); own && own->parent == s)
+    // scoped library's file, the library's: design.md 16), and those it declares in a namespace the
+    // namespace's.
+    if (s == &root || s->library || (s->kind == ScopeKind::Namespace && !s->privateTo && anyNamespacePrivate.load(std::memory_order_relaxed)))
+    {
+      if (!privateFileKnown)
+        privateFile = privateFileFor(context, locals), privateFileKnown = true;
+      if (Scope* own = filePrivateScopeIn(privateFile, s); own && own != passed)
       {
         if (lookupInScope(own, symbol, out, depth, false) && found(out))
           return out;
         if (out.absent)
           return absentStop(out);
       }
+    }
     if (!usingsTried && s->kind == ScopeKind::Namespace)
     {
       usingsTried = true;
@@ -1207,8 +1284,25 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
     bool viaFound = false;
     for (auto& [at, u] : nominated)
     {
+      if (at != s)
+        continue;
+      // (the file's private names in the nominated namespace first, as its own there: a function's `using namespace
+      // blender::ed::greasepencil;` sees its file's private GREASE_PENCIL_OT_select_all there, design.md 15)
       Lookup one;
-      if (at != s || !lookupInScope(u, symbol, one, depth + 1, false) || !found(one))
+      bool hit = false;
+      if (u != &root && !u->library && anyNamespacePrivate.load(std::memory_order_relaxed))
+      {
+        if (!privateFileKnown)
+          privateFile = privateFileFor(context, locals), privateFileKnown = true;
+        if (Scope* mine = filePrivateScopeIn(privateFile, u))
+          hit = lookupInScope(mine, symbol, one, depth + 1, false) && found(one);
+      }
+      if (!hit)
+      {
+        one = Lookup{};
+        hit = lookupInScope(u, symbol, one, depth + 1, false) && found(one);
+      }
+      if (!hit)
         continue;
       via = viaFound ? sameNameTogether(via, one, depth) : one;
       viaFound = true;
@@ -2462,8 +2556,8 @@ auto GlobalScope::Impl::lookupQualified(const QualifiedName& name, Scope* contex
 
 auto GlobalScope::Impl::lookupInScopeOrPrivate(Scope* s, Scope* context, uint32_t symbol, Lookup& out, int depth, const LocalStack* locals) -> bool
 {
-  if (s == &root || s->library)
-    if (Scope* own = privateScopeFor(context, locals); own && own->parent == s && lookupInScope(own, symbol, out, depth, false))
+  if (s == &root || s->library || (s->kind == ScopeKind::Namespace && !s->privateTo && anyNamespacePrivate.load(std::memory_order_relaxed)))
+    if (Scope* own = filePrivateScopeIn(privateFileFor(context, locals), s); own && lookupInScope(own, symbol, out, depth, false))
       return true;
   return lookupMember(s, symbol, out, depth); // (`X::name`: a member of X, never X's template parameter of that name)
 }

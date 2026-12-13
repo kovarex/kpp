@@ -112,10 +112,15 @@ auto GlobalScope::Impl::declareElaborated(ParsedFile& file, ParsedFile::Elaborat
   {
     if (d->kind == NodeKind::FunctionDecl)
       return; // (in a function: its block's, which the walk declares)
-    if (!from && d->ownScope && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::NamespaceDecl))
+    if (!from && d->ownScope && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl))
       from = d->ownScope;
     if (d->kind == NodeKind::NamespaceDecl)
+    {
       around = static_cast<NamespaceDecl*>(d);
+      if (!from && d->ownScope) // (the file's view of it, its private names there first: lexicalScopeOf)
+        if (d == d->file->libraryNamespace || !(from = filePrivateScopeIn(d->file, d->ownScope)))
+          from = d->ownScope;
+    }
   }
   Scope* target = around ? around->ownScope : top;
   if (!from)
@@ -257,7 +262,10 @@ auto GlobalScope::Impl::indexDecl(Decl* d, Scope* scope) -> void
           in.push_back(target);
       }
       ns->ownScope = target;
-      indexDecls(ns->decls, target);
+      // A file's private names in a named namespace (design.md 15) are a scope of the file's own whose parent is the
+      // namespace's: the file's view of the namespace, as its top-level private names are its view of the global scope.
+      for (Decl* m : ns->decls)
+        indexDecl(m, m->filePrivate && target != scope && ns->file ? namespacePrivateScopeMade(*ns->file, target) : target);
       break;
     }
     case NodeKind::ClassDecl:

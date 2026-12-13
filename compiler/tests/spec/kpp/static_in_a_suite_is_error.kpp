@@ -1,4 +1,4 @@
-// spec: a suite's declaration is not `static` either: a suite's names are its own already, seen by its tests (design.md 8.7), and `private` is for a file's top-level declarations only; kpp took C++'s `static` there as nothing, silently; one in an if constexpr block of the suite is said once
+// spec: a suite's declaration is not `static` either: a suite's names are its own already, seen by its tests (design.md 8.7), and `private` is for the declarations of a file's top level and of its named namespaces' blocks, not a suite's; kpp took C++'s `static` there as nothing, silently; one in an if constexpr block of the suite is said once
 // factorio: 42 in the game's test suites (2026-12-06: TestLuaEquals 7, TestHeatBuffer 4, TestUndoRedoTiles 3, ...)
 // kpp: --tests
 // error: static_in_a_suite_is_error.kpp:11: error: a suite's declaration is not static: its names are its own already, seen by its tests (design.md 8.7), write nothing

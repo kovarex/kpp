@@ -2025,7 +2025,8 @@ field its argument as the piece that writes it:
 ### 15. File-local names: `private` at file scope
 
 A top-level declaration marked `private` (`private const i32 COPY = 1;`, `private void helper() {...}`, a private type
-or variable) is visible only in the file that declares it:
+or variable), or one in a named namespace's block (`namespace geometry { private i32 helper(); }`), is visible only in
+the file that declares it:
 - inside its file it hides a global name of the same spelling, but for the file's calls a private function is a
   candidate beside the global functions of its name (below); two files' `private` names never clash; naming it from
   another file is a compile error ("helper is private to zlib/inflate.kpp");
@@ -2043,37 +2044,48 @@ by one, again at every upstream update.
   them before `static` (`[[noreturn]] private void fail(i32 code)`), and are the declaration's either way. So may
   they before `extern "C"` and the one declaration it gives C's linkage, which C++ refuses: they are that
   declaration's. Before `extern "C" { ... }` they are an error, no declaration's.
-- Only in the global namespace: `private` inside a namespace is an error ("private is for a file's top-level
-  declarations, not a namespace's"), and so is a private namespace, import or `extern "C"` declaration, and a
-  private using-directive, which declares no name of its file (a top-level one is the program's).
+- In a named namespace's block, a private declaration declares a name of that namespace its file alone sees:
+  `geometry::helper` anywhere in the file, `helper` in the file's blocks of the namespace and of the namespaces in it,
+  and where the file's using-directive nominates the namespace (`using namespace geometry;`). One in a named inline
+  namespace is the enclosing namespace's too, as the inline namespace's other names are. Everything said here of the
+  file's top-level private names holds for them, in their namespace, but an operator: a private operator is a top-level
+  declaration ("a private operator is a file's top-level declaration, not a namespace's"). `private` in an unnamed
+  namespace or a test suite is an error ("private is for the declarations of a file's top level and of its named
+  namespaces' blocks"), and so is a private namespace, import or `extern "C"` declaration, and a private
+  using-directive, which declares no name of its file (a top-level one is the program's).
 - A declaration at namespace scope is never `static`: `private` says a name of its file. At the top level the word is
   "a top-level declaration is not static: write private for a name of its file (design.md 15), or nothing for a
-  global one", in a namespace "a namespace's declaration is not static: its names are global, write nothing (private
-  is for a file's top-level declarations)", in a test suite "a suite's declaration is not static: its names are its
+  global one", in a namespace "a namespace's declaration is not static: write private for a name of its file
+  (design.md 15), or nothing for a global one", in an unnamed namespace "an unnamed namespace's declaration is not
+  static: its names are the namespace's around it, write nothing (or private outside the unnamed namespace for a name
+  of its file, design.md 15)", in a test suite "a suite's declaration is not static: its names are its
   own already, seen by its tests (design.md 8.7), write nothing", and with C linkage "a declaration of C linkage is
   not static: C's names are the program's (write nothing, or private outside extern "C" for a name of its file)", each
   at the word, also after a template header, attributes or a `when`'s condition, and once for a declaration in a
   declaration-scope `if constexpr` or `extern "C"` block. A class's static members and a function's static locals are
   C++'s.
-- A file's private names are a scope of their own. A lookup made for the file (from its functions, its global
-  classes' bases and members, its namespaces' functions, and `::name`) finds them before the global scope, so they
-  hide a global or standard-library name of the same spelling there. A global class whose base is private to its file
-  (a private class, or what a private using-declaration names) has that base's members wherever it is used. A global
-  template whose body calls its file's private helper calls that helper wherever it is instantiated. A member defined
-  out of line in another file than its class's is that file's function: its body and a static member's out-of-line
-  initializer see the private names of the file they are written in, not the class's file's.
-- Two private declarations of one name in one file are the usual clash ("top-level names are global"); two files'
-  never meet. Naming another file's private name is "'helper' is private to PATH".
-- A private function is a candidate of its file's calls (`helper(x)`, `::helper(x)`) beside the global functions of
-  its name, less a global one of its parameters, which it hides: the whole function overloading decides, not the name
-  alone, as C++ overloads a source file's static function with the functions its headers declare. The private
-  function is called where it takes the call best, a global one where the private one does not take it, and a call
-  the private one takes and a global one takes better is an error ("the call of kind with (const Derived&) takes this
-  file's private int32(const Base&) ..., and the global int32(const Derived&) ... better: rename the private
+- A file's private names are a scope of their own, and those it declares in a namespace one for each namespace. A lookup
+  made for the file (from its functions, its global classes' bases and members, its namespaces' functions, and `::name`)
+  finds them before the global scope, so they hide a global or standard-library name of the same spelling there, and
+  those of a namespace before the namespace's names (also `geometry::name`). A global class whose base is private to its
+  file (a private class, or what a private using-declaration names) has that base's members wherever it is used. A
+  global template whose body calls its file's private helper calls that helper wherever it is instantiated. A member
+  defined out of line in another file than its class's is that file's function: its body and a static member's
+  out-of-line initializer see the private names of the file they are written in, not the class's file's.
+- Two private declarations of one name in one file (in one namespace) are the usual clash ("top-level names are
+  global"); two files' never meet. Naming another file's private name is "'helper' is private to PATH"
+  ("'geometry::helper' is private to PATH").
+- A private function is a candidate of its file's calls (`helper(x)`, `::helper(x)`; in a namespace also
+  `geometry::helper(x)` and a call that finds it through an argument's namespace) beside the global functions of its
+  name (the namespace's), less a global one of its parameters, which it hides: the whole function overloading decides,
+  not the name alone, as C++ overloads a source file's static function with the functions its headers declare. The
+  private function is called where it takes the call best, a global one where the private one does not take it, and a
+  call the private one takes and a global one takes better is an error ("the call of kind with (const Derived&) takes
+  this file's private int32(const Base&) ..., and the global int32(const Derived&) ... better: rename the private
   function, or convert the arguments to its parameters"): C++ calls that global function only where the source file
   includes its declaration, which kpp, seeing every file's global names, cannot tell, so neither is called silently. A
-  private and a global function that take a call equally well are ambiguous, as any two. Elsewhere the private
-  function still hides the global ones (`&helper`, its name as a value).
+  private and a global function that take a call equally well are ambiguous, as any two. Elsewhere the private function
+  still hides the global ones (`&helper`, its name as a value).
 - A private operator function (`private bool operator==(const Item&, i32)`) is a candidate for its file's operators
   only, wherever in the file they are written (a top-level function, a namespace's, a member defined there out of its
   class's file, a global's initializer, a constant expression), beside the global ones, as C++ overloads a source
@@ -2092,9 +2104,10 @@ by one, again at every upstream update.
     global scope with the file's private names out of sight; an operand of a type private to the file brings them
     back, and what is found is then the file's own. A private operator template is an error unless an operand is of a
     type private to its file: what an instance takes without it is known for its instances alone.
-- In the IR a private entity's symbols and types carry its file (`inflate.kpp@<its file's tag>::helper`), so two files'
-  private functions, globals, classes, vtables and template instances of one name stay apart. The tag is the one that
-  names the file's lambdas, a hash of its path under its root, unique in the program, the same in every checkout.
+- In the IR a private entity's symbols and types carry its file (`inflate.kpp@<its file's tag>::helper`,
+  `area.kpp@<its file's tag>::geometry::helper`), so two files' private functions, globals, classes, vtables and
+  template instances of one name stay apart. The tag is the one that names the file's lambdas, a hash of its path under
+  its root, unique in the program, the same in every checkout.
 - The compile server rebuilds in full when a function made private or global is added or removed (the private scope
   comes from a whole index); body edits in a file with private names stay incremental.
 

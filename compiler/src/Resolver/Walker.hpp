@@ -1034,9 +1034,10 @@
     // friend functions their classes define (Impl::hiddenFriendLookup), whose classes' template
     // arguments go into friendArgs.
     // instances: where the friends of two instances of one class template are among them, theirs (InstanceArgs), l's set
-    // made for them.
+    // made for them. privateOnly: where it holds none, the file's private functions that a namespace's were added beside
+    // (design.md 15), for the error of a call a global one takes better (reportPrivateTakenOver).
     void addArgumentDependentCandidates(Lookup& l, uint32_t symbol, const std::vector<const Ty*>& argTypes, Subst& friendArgs, uint32_t token,
-                                        InstanceArgs* instances = nullptr);
+                                        InstanceArgs* instances = nullptr, const std::vector<Entry>** privateOnly = nullptr);
 
     // An error of the code being walked: in an instance, said with the instance; in a template's
     // own walk, left to its instances.

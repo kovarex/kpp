@@ -1,0 +1,7 @@
+// The global function of namespace text beside private_function_in_a_namespace_beside_the_namespaces_functions.kpp's private one.
+namespace text
+{
+  i32 width(i32 n) { return n + 1000; }
+}
+
+i32 fromOther() { return text::width(1); }

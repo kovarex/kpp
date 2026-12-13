@@ -2742,8 +2742,8 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
       l.overloads = nullptr;
     // (the file's private functions beside the global ones of their name, as the walk has them: privateBesideGlobals)
     const std::vector<Entry>* privateOnly = nullptr;
-    if (callee->name.parts.size() == 1)
-      if (Lookup both = privateBesideGlobals(l, callee->name.parts[0].symbol, depth + 1); both.overloads != l.overloads)
+    if (l.foundIn && l.foundIn->privateTo) // (a qualified call's too: `N::helper(x)`)
+      if (Lookup both = privateBesideGlobals(l, callee->name.last().symbol, depth + 1); both.overloads != l.overloads)
       {
         privateOnly = l.overloads;
         l = both;
@@ -3663,10 +3663,11 @@ auto GlobalScope::Impl::constFreeFunction(uint32_t symbol, const std::vector<con
   // The private operators of the file the code is written in (design.md 15), as the walk has them: that of the
   // private scope, class or enum around scope (not the file a walk on this thread reads, which may call this
   // function from another file).
+  // (its top-level ones: a file's private names in a namespace, around code in its blocks, are no operators, design.md 15)
   Scope* own = nullptr;
   for (Scope* s = scope; s && !own; s = s->parent)
     if (s->privateTo)
-      own = s;
+      own = s->privateTo->privateScope ? s->privateTo->privateScope : &root;
     else if (s->owner && s->owner->kind != NodeKind::NamespaceDecl && s->owner->file)
       own = s->owner->file->privateScope ? s->owner->file->privateScope : &root; // (&root: a file without private names)
   if (own == &root)

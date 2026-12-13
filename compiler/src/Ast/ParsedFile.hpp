@@ -73,6 +73,9 @@ struct ParsedFile
   // files and its libraries', not the standard library's (converted when the meaning becomes the default).
   bool thisReference = true;
   Scope* privateScope = nullptr; // Its `private` top-level names (design.md 15), set by the resolver's index.
+  // Its `private` names in a namespace (design.md 15), by the namespace's scope: each a scope around them whose parent is
+  // the namespace's, set by the resolver's index.
+  std::vector<std::pair<Scope*, Scope*>> namespacePrivateScopes;
   // The library it is a file of (design.md 16; set by the driver): its name, empty for the program's
   // files and the standard library's; for a scoped library also the name's symbol, and the namespace
   // of that name its top-level declarations are in (the resolver's index makes it, their parent).

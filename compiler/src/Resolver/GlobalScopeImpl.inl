@@ -25,6 +25,8 @@
   Scope root{ScopeKind::Namespace, nullptr, nullptr, 256};
   std::mutex deferredMutex;
   std::vector<std::pair<const ParsedFile*, Scope*>> privateScopes; // each file's private names (design.md 15), as indexFile made them
+  // Each file's private names in a namespace (design.md 15), as the index made them (namespacePrivateScopeMade).
+  std::vector<std::pair<const ParsedFile*, Scope*>> namespacePrivateScopes;
   Scope* stdScope = nullptr;          // the standard library's names, std (design.md 16); null without a standard library (--no-std)
   // Where the compiler finds what it names in the standard library: std, or the global scope without one.
   Scope* stdlibScope() { return stdScope ? stdScope : &root; }

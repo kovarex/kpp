@@ -22,10 +22,25 @@
   // namespace's scope is every file's). The file an out-of-line member function is written in, where
   // locals walk its body (LocalStack::writtenIn).
   Scope* privateScopeFor(Scope* context, const LocalStack* locals = nullptr);
+  // That file (privateScopeFor's).
+  const ParsedFile* privateFileFor(Scope* context, const LocalStack* locals = nullptr);
 
-  // Another file than from's that declares symbol private (design.md 15), the first in file order,
-  // for the error of naming it (null: none).
-  const ParsedFile* filePrivateTo(uint32_t symbol, const ParsedFile* from);
+  // file's private names (design.md 15) that stand before the namespace s: its top-level ones where s is the global
+  // scope (or the scoped library's namespace its top level is in), else those it declares in s's blocks (null: none).
+  static Scope* filePrivateScopeIn(const ParsedFile* file, Scope* s);
+  // The scope of file's private names in the namespace s, made with the first of them (by the index, one file a thread).
+  Scope* namespacePrivateScopeMade(ParsedFile& file, Scope* s);
+  // own (file's private names in a namespace) made an inline scope of file's private names in the namespace around,
+  // where own's namespace is a named inline one of it (made again by finishIndex, for a namespace another file's block
+  // made inline after).
+  void linkInlinePrivate(ParsedFile& file, Scope* own);
+  // Whether any file declares a private name in a namespace: the lookups consult a file's private names at a namespace
+  // other than the global one only then (set by the index).
+  std::atomic<bool> anyNamespacePrivate{false};
+
+  // Another file than from's that declares symbol private (design.md 15), at the top level, or in the namespace s where
+  // s is given, the first in file order, for the error of naming it (null: none).
+  const ParsedFile* filePrivateTo(uint32_t symbol, const ParsedFile* from, Scope* s = nullptr);
 
   Scope* lexicalScopeOf(Decl* d);
 
@@ -454,8 +469,8 @@
   Lookup lookupQualified(const QualifiedName& name, Scope* context, const LocalStack* locals, int depth, const Subst* subst = nullptr,
                          const std::vector<Decl*>* elementPacks = nullptr, uint32_t elementIndex = 0);
 
-  // A lookup in s, and in the global scope (`::helper`) first in the private names of the file the
-  // lookup from context is made for (design.md 15), which hide the global ones there.
+  // A lookup in s, and in the global scope (`::helper`) or a namespace (`N::helper`) first in the private names the file
+  // the lookup from context is made for declares there (design.md 15), which hide the others there.
   bool lookupInScopeOrPrivate(Scope* s, Scope* context, uint32_t symbol, Lookup& out, int depth, const LocalStack* locals = nullptr);
 
   // A class specialization at the top level whose template nothing there declares: an error (one in std is std::X).

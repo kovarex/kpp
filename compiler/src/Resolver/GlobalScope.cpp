@@ -240,14 +240,27 @@ void GlobalScope::finishIndex()
   // 16, UINT8_MAX>;`, whose NewGRFClass<AirportSpec, AirportClassID> newgrf_airport.cpp's `template <> void
   // AirportClass::InsertDefaults()` specializes, failed its static_assert of std::isBaseOf<NewGRFSpecBase<Tindex>, Tspec>).
   std::sort(impl->privateScopes.begin(), impl->privateScopes.end(), [](const auto& a, const auto& b) { return a.first->index < b.first->index; });
+  // (an inline namespace's private names, whose namespace another file's block made inline after the index made them:
+  // linked now; then a file's in the order its index made them)
+  for (size_t i = 0; i < impl->namespacePrivateScopes.size(); ++i)
+  {
+    auto [file, own] = impl->namespacePrivateScopes[i];
+    impl->linkInlinePrivate(const_cast<ParsedFile&>(*file), own);
+  }
+  std::stable_sort(impl->namespacePrivateScopes.begin(), impl->namespacePrivateScopes.end(),
+                   [](const auto& a, const auto& b) { return a.first->index < b.first->index; });
   {
     std::unordered_set<Scope*> ordered;
     impl->sortEntries(&impl->root, ordered, true);
     for (auto& [file, own] : impl->privateScopes)
       impl->sortEntries(own, ordered, true);
+    for (auto& [file, own] : impl->namespacePrivateScopes)
+      impl->sortEntries(own, ordered, true);
   }
   impl->collectTemplateParamNames(&impl->root);
   for (auto& [file, own] : impl->privateScopes)
+    impl->collectTemplateParamNames(own);
+  for (auto& [file, own] : impl->namespacePrivateScopes)
     impl->collectTemplateParamNames(own);
   for (auto& [f, context] : impl->deferredFunctions)
     for (Decl* p : f->templateParams)
@@ -329,11 +342,15 @@ void GlobalScope::finishIndex()
             [](const NamespaceDecl* a, const NamespaceDecl* b) { return std::make_pair(a->file->index, a->token) < std::make_pair(b->file->index, b->token); });
   for (auto& [file, own] : impl->privateScopes)
     impl->sortEntries(own, seen);
+  for (auto& [file, own] : impl->namespacePrivateScopes)
+    impl->sortEntries(own, seen);
   impl->collectTemplateParamNames(&impl->root);
   // A file's private names are in its own scope, which no entry of the global scope reaches: their templates' parameters
   // too (until 2026-11-30 `private template<i32 N>` kept N a constrained type parameter, so `times<5>(2)` had no candidate,
   // "a call that did not resolve": Unreal's UnrealNames.cpp, CompareDifferentIdsAlphabetically<ESearchCase::IgnoreCase>).
   for (auto& [file, own] : impl->privateScopes)
+    impl->collectTemplateParamNames(own);
+  for (auto& [file, own] : impl->namespacePrivateScopes)
     impl->collectTemplateParamNames(own);
   // An out-of-line static data member of a class template (`template <typename E, E First> i32 Range<E, First>::count =
   // ...;`), which no scope's entry is: its constant parameters of a named type, as a member function's (outOfLineMembers);
@@ -1593,6 +1610,8 @@ std::vector<std::string> GlobalScope::topLevelClashes()
   // Each file's private names (design.md 15), among themselves: they hide the global ones and never
   // meet another file's.
   for (auto& [file, own] : impl->privateScopes)
+    namespaces.push_back(own);
+  for (auto& [file, own] : impl->namespacePrivateScopes)
     namespaces.push_back(own);
   for (Scope* scope : namespaces)
     for (uint32_t i = 0; i < scope->shardCount; ++i)
@@ -4497,6 +4516,10 @@ void GlobalScope::unindexFunction(FunctionDecl* f)
     // seen through it)
     Scope* scope =
       f->filePrivate && f->file && f->file->privateScope && !f->parent ? f->file->privateScope : containerScope(f->parent, impl->root);
+    // (one private in a namespace: its file's private scope there, design.md 15)
+    if (f->filePrivate && f->file && f->parent && f->parent->kind == NodeKind::NamespaceDecl && f->parent != f->file->libraryNamespace)
+      if (Scope* own = Impl::filePrivateScopeIn(f->file, scope))
+        scope = own;
     Scope::Shard& shard = scope->shardFor(symbol);
     std::lock_guard lock(shard.mutex);
     if (auto it = shard.map.find(symbol); it != shard.map.end())
@@ -4845,6 +4868,15 @@ bool GlobalScope::indexFunctions(const std::vector<FunctionDecl*>& added)
                   [](const auto& a, const auto& b) { return a.first->index < b.first->index; });
       }
       scope = file.privateScope;
+      privateOnes.push_back(scope);
+    }
+    else if (f->filePrivate && f->file && f->parent && f->parent->kind == NodeKind::NamespaceDecl && f->parent != f->file->libraryNamespace &&
+             scope != &impl->root)
+    {
+      // (one in a namespace: its file's private scope there, which its file's first private name there makes)
+      scope = impl->namespacePrivateScopeMade(*f->file, scope);
+      std::stable_sort(impl->namespacePrivateScopes.begin(), impl->namespacePrivateScopes.end(),
+                       [](const auto& a, const auto& b) { return a.first->index < b.first->index; });
       privateOnes.push_back(scope);
     }
     impl->indexDecl(f, scope);

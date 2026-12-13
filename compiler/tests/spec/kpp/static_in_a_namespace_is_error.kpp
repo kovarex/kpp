@@ -1,6 +1,6 @@
-// spec: a namespace's declaration is not `static` either: a namespace's names are the program's, as every top-level name is not its file's own (design.md 15), and `private` is for a file's top-level declarations only; kpp took C++'s `static` there as a global name, silently
+// spec: a namespace's declaration is not `static` either: a namespace's names are the program's, and one of its file's own is `private` there, as at the file's top level (design.md 15); kpp took C++'s `static` there as a global name, silently
 // factorio: 461 in the game's kpp source's named namespaces (2026-12-05: re2's 319, imgui's 38, src's 99)
-// error: static_in_a_namespace_is_error.kpp:6: error: a namespace's declaration is not static: its names are global, write nothing (private is for a file's top-level declarations)
+// error: static_in_a_namespace_is_error.kpp:6: error: a namespace's declaration is not static: write private for a name of its file (design.md 15), or nothing for a global one
 namespace counting
 {
   static int counter = 5;

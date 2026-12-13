@@ -17,14 +17,14 @@ struct Diagnostic
 
 // What tells apart the entities two files declare private under one name (design.md 15), put
 // before a qualified name (a symbol's, a type's in the IR): "<file name>@<its file's tag>::" for a
-// private top-level declaration and what is declared in it, else nothing. The tag is the one that
+// private declaration (at the top level or in a namespace) and what is declared in it, else nothing. The tag is the one that
 // names the file's lambdas (ParsedFile::lambdaTag: a hash of its name under its root, unique in the
 // program), so the names are the same wherever the sources are (in the IR, the PDB, the modules'
 // hashes); a file without one (the converter's parses) takes the hash of its path.
 inline std::string filePrivatePrefix(const Decl* d)
 {
   const Decl* top = d;
-  while (top && top->parent && !(top->file && top->parent == (const Decl*)top->file->libraryNamespace))
+  while (top && !top->filePrivate && top->parent && !(top->file && top->parent == (const Decl*)top->file->libraryNamespace))
     top = top->parent;
   if (!top || !top->filePrivate || !top->file)
     return std::string();

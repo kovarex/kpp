@@ -88,12 +88,13 @@ const int limit = 2;   // error: top-level names are global
 ### `private` makes a name local to its file (built)
 
 - **C++:** file-level `static` and anonymous namespaces.
-- **kpp:** `private` before a top-level declaration. A declaration at namespace scope is never `static`: the word is
-  an error that says to write `private` for a name of its file, or nothing for a global one (in a namespace, or with C
-  linkage, nothing). An anonymous namespace makes no name local: two files' names in one are a clash. A top-level
+- **kpp:** `private` before a top-level declaration, or one in a named namespace's block (a name of the namespace its
+  file alone sees). A declaration at namespace scope is never `static`: the word is an error that says to write
+  `private` for a name of its file, or nothing for a global one (with C linkage, nothing). An anonymous namespace makes
+  no name local, and `private` is an error in one: two files' names in one are a clash. A top-level
   using-declaration is the program's, as C++'s in a header is; `private using` keeps one to its file, as C++ keeps a
-  source file's, and a using-directive cannot be private. `private` works in the global namespace only; inside a
-  namespace it is an error. A private function overloads the global functions
+  source file's, and a using-directive cannot be private. An operator is private at the top level only; in a namespace
+  it is an error. A private function overloads the global functions
   of its name in its file's calls, as a static one does those its headers declare, but a call it takes that a global
   one takes better is an error, where C++ calls the global one if the file includes it: kpp sees every file's global
   names, so it cannot tell. A library template's instance made in a file does not see that file's private operators
@@ -109,7 +110,8 @@ const int limit = 2;   // error: top-level names are global
   `kpp/private_function_taking_a_call_a_global_function_takes_better_is_error`,
   `kpp/private_operator_of_a_global_class_in_an_instance_made_in_its_file_is_error`,
   `kpp/private_operator_beside_a_structs_implicit_equality_is_error`,
-  `kpp/private_operator_hiding_a_global_one_is_error`.
+  `kpp/private_operator_hiding_a_global_one_is_error`, `kpp/private_names_in_a_namespace_of_two_files_do_not_clash`,
+  `kpp/private_operator_in_a_namespace_is_error`.
 
 ```cpp
 private int helper() { return 1; }   // another file may have its own helper

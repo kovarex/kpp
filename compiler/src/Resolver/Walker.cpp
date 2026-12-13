@@ -735,7 +735,12 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
     for (size_t i = 0; i < name.parts.size(); ++i)
       spelledName += (i ? "::" : name.global ? "::" : "") + std::string(name.parts[i].symbol == UINT32_MAX ? "?" : symbols.name(name.parts[i].symbol));
     std::string message = "'" + spelledName + "' is not declared";
-    if (uint32_t last = name.parts[name.parts.size() - 1].symbol; !enumeration && last != UINT32_MAX)
+    // (another file's private name in the namespace, design.md 15)
+    if (const ParsedFile* owner = !enumeration && q.scope && name.parts[name.parts.size() - 1].symbol != UINT32_MAX
+                                    ? impl.filePrivateTo(name.parts[name.parts.size() - 1].symbol, file, q.scope)
+                                    : nullptr)
+      message = "'" + spelledName + "' is private to " + owner->path;
+    else if (uint32_t last = name.parts[name.parts.size() - 1].symbol; !enumeration && last != UINT32_MAX)
       if (std::string camel = camelCaseNamed(q.scope ? q.scope : q.decl->ownScope, symbols.name(last)); !camel.empty())
         message += "; did you mean " + spelledName.substr(0, spelledName.size() - symbols.name(last).size()) + camel + "?";
     if (activeSubst)
@@ -760,6 +765,18 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
       spelled.starts_with("_MM_") || spelled.starts_with("__sync_") || spelled.starts_with("__atomic_") || gccOverflow(spelled) ||
       gccCpuid(spelled))
     return;
+  // Another file's private name (design.md 15): in a namespace around the code, the innermost first, else at the top level.
+  // (Not in a namespace for `::name`, which names the global namespace's: deg_builder_stack.cc's `stream << ::left;`, in
+  // namespace blender::deg, was "'left' is private to mathutils_noise.kpp", whose `left` is blender's.)
+  auto privateToAnotherFile = [&](uint32_t symbol) -> const ParsedFile*
+  {
+    if (impl.anyNamespacePrivate.load(std::memory_order_relaxed) && !name.global)
+      for (Scope* s = scope; s; s = s->parent)
+        if (s->kind == ScopeKind::Namespace && !s->privateTo && s != &impl.root && !s->library)
+          if (const ParsedFile* owner = impl.filePrivateTo(symbol, file, s))
+            return owner;
+    return impl.filePrivateTo(symbol, file);
+  };
   std::string message = "'" + std::string(spelled) + "' is not declared";
   if (name.parts[0].symbol == impl.symThisType)
     message = "`This` names the class the code is in, and this code is in none";
@@ -769,7 +786,7 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
     std::string condition = conditionText(again.absent);
     message = "'" + std::string(spelled) + "' exists only when " + condition + " holds: use it inside `if constexpr (" + condition + ")` or a `when` on it";
   }
-  else if (const ParsedFile* owner = impl.filePrivateTo(name.parts[0].symbol, file))
+  else if (const ParsedFile* owner = privateToAnotherFile(name.parts[0].symbol))
     message = "'" + std::string(spelled) + "' is private to " + owner->path;
   else if (std::string member = memberThroughBaseInstances(name.parts[0].symbol); !member.empty())
     message = member;
@@ -7492,7 +7509,7 @@ auto GlobalScope::Impl::Walker::listInitializationRefused(const Ty* t, Span<Expr
 }
 
 auto GlobalScope::Impl::Walker::addArgumentDependentCandidates(Lookup& l, uint32_t symbol, const std::vector<const Ty*>& argTypes, Subst& friendArgs, uint32_t token,
-                                                              InstanceArgs* instances) -> void
+                                                              InstanceArgs* instances, const std::vector<Entry>** privateOnly) -> void
 {
   std::vector<Scope*> namespaces;
   std::vector<const NamespaceDecl*> unnamed;
@@ -7502,15 +7519,25 @@ auto GlobalScope::Impl::Walker::addArgumentDependentCandidates(Lookup& l, uint32
   {
     if (ns == l.foundIn || (l.foundIn && l.foundIn->privateTo && l.foundIn->parent == ns))
       continue; // (ordinary lookup got that far: a file's `private` names stand before the global ones)
-    // In the global namespace, as ordinary lookup has it: this file's `private` functions first (design.md 15).
+    // In the global namespace, or a namespace the file declares private names in, as ordinary lookup has it: this file's
+    // `private` functions first (design.md 15), beside the namespace's own of the name (privateBesideGlobals; until
+    // 2026-12-13 those were none where the file had a private function of the name), and a call one of them takes and a
+    // global one takes better the walk's error (privateOnly, Walker::reportPrivateTakenOver).
     Scope* in = ns;
-    if (ns == &impl.root)
-      if (Scope* own = impl.privateScopeFor(scope, &locals); own && own->parent == ns && own->find(symbol))
+    if (ns == &impl.root || impl.anyNamespacePrivate.load(std::memory_order_relaxed))
+      if (Scope* own = Impl::filePrivateScopeIn(impl.privateFileFor(scope, &locals), ns); own && own->find(symbol))
         in = own;
     Lookup found;
     if (!impl.lookupInScope(in, symbol, found, 0, false) || !found.decl || found.decl->kind != NodeKind::FunctionDecl || found.foundIn != in ||
         !impl.keepArgumentDependent(found, unnamed)) // (not an unnamed namespace's function, unless an argument's class is of it)
       continue;
+    if (in != ns)
+      if (Lookup both = impl.privateBesideGlobals(found, symbol, 0); both.overloads != found.overloads)
+      {
+        if (privateOnly && !*privateOnly)
+          *privateOnly = found.overloads;
+        found = both;
+      }
     l = l.found == Found::No ? found : impl.mergeOverloads(l, found);
   }
   std::string conflict;
@@ -12433,9 +12460,10 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
     // static function with the functions its headers declare: until 2026-12-01 they hid them, so OpenTTD's widget.cpp
     // `ScaleGUITrad(r.left)`, its static ScaleGUITrad(const RectPadding&) beside zoom_func.h's ScaleGUITrad(int), was
     // "no overload of ScaleGUITrad takes (uint8)" (kpp/private_function_beside_the_global_functions_of_its_name).
+    // A qualified call's too (`N::helper(x)`, `::helper(x)`: until 2026-12-13 the private functions alone).
     const std::vector<Entry>* privateOnly = nullptr;
-    if (n->name.parts.size() == 1 && l.found == Found::Global && l.foundIn && l.foundIn->privateTo)
-      if (Lookup both = impl.privateBesideGlobals(l, n->name.parts[0].symbol, 0); both.overloads != l.overloads)
+    if (l.found == Found::Global && l.foundIn && l.foundIn->privateTo)
+      if (Lookup both = impl.privateBesideGlobals(l, n->name.last().symbol, 0); both.overloads != l.overloads)
       {
         privateOnly = l.overloads;
         l = both;
@@ -12446,7 +12474,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
     // unless ordinary lookup found something else than namespace functions (a member, a local).
     if (n->name.parts.size() == 1 && !c->args.empty() && (l.found == Found::No || (l.found == Found::Global && l.decl && l.decl->kind == NodeKind::FunctionDecl)) &&
         !(l.found == Found::No && impl.builtinByName(n->name.parts[0].symbol)) && !parenthesisedName && !c->parenthesisedCallee)
-      addArgumentDependentCandidates(l, n->name.parts[0].symbol, argTypesOf(c->args), friendArgs, n->token, &callInstances);
+      addArgumentDependentCandidates(l, n->name.parts[0].symbol, argTypesOf(c->args), friendArgs, n->token, &callInstances, &privateOnly);
     n->resolved = l.decl;
     switch (l.found)
     {
