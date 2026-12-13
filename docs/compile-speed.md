@@ -224,7 +224,9 @@ elsewhere it lists every root each build. Then, by what changed:
   kept file takes the new text, its nodes are pointed at the new tokens (every node, a variable's alignas, a
   requires clause, a deduction guide and the mark of an `explicit` too: a literal reads its value from its token)
   and each changed function takes its new body, so the declarations the rest of the program points at stay. The
-  changed files are walked again, nothing else.
+  errors and warnings found in the file move with its tokens, so those of a unit not done again (an instance kept
+  with its warning) say their lines now; one in a replaced body is found again by its unit, done again, or the build
+  is one from scratch. The changed files are walked again, nothing else.
 - **Whole declarations:** a plain function (not a template, virtual, special, constexpr or a friend) added,
   removed, changed in its signature or made private to its file or global, a data member of a plain class added or
   removed, and a plain class added or removed whole (a test with a fixture is one) are taken out of the index and

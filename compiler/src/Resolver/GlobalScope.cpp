@@ -3495,6 +3495,94 @@ bool GlobalScope::instanceStatsPlaceLost(const ResolveStats& total)
   return false;
 }
 
+void GlobalScope::moveCheckerPlaces(const ParsedFile* file, const std::function<void(uint32_t& token)>& visit)
+{
+  std::lock_guard lock(impl->checkerErrorsMutex);
+  // (a key's token is in its hash: taken out, moved and put back; two places the edit made one keep both their units)
+  using Reported = std::unordered_map<CheckerError, std::vector<const void*>, CheckerError::Hash>;
+  auto moveKeys = [&](Reported& set)
+  {
+    std::vector<Reported::node_type> taken;
+    for (auto it = set.begin(); it != set.end();)
+      if (it->first.file == file)
+        taken.push_back(set.extract(it++));
+      else
+        ++it;
+    for (Reported::node_type& node : taken)
+    {
+      visit(node.key().token);
+      auto placed = set.insert(std::move(node));
+      if (!placed.inserted)
+        for (const void* unit : placed.node.mapped())
+          if (std::find(placed.position->second.begin(), placed.position->second.end(), unit) == placed.position->second.end())
+            placed.position->second.push_back(unit);
+    }
+  };
+  moveKeys(impl->checkerErrorSet);
+  moveKeys(impl->checkerWarningSet);
+  // What a collected USE_ReportedError points at moves in its node, so that the pointer stays (one whose place is another's
+  // now is kept apart: its pointers stay too).
+  {
+    std::vector<decltype(impl->reportedErrors)::node_type> taken;
+    for (auto it = impl->reportedErrors.begin(); it != impl->reportedErrors.end();)
+      if (it->file == file)
+        taken.push_back(impl->reportedErrors.extract(it++));
+      else
+        ++it;
+    for (auto& node : taken)
+    {
+      visit(node.value().token);
+      auto placed = impl->reportedErrors.insert(std::move(node));
+      if (!placed.inserted)
+        impl->reportedErrorsMerged.push_back(std::move(placed.node));
+    }
+  }
+  auto moveEach = [&](auto& byOwner)
+  {
+    for (auto& [owner, errors] : byOwner)
+      for (CheckerError& e : errors)
+        if (e.file == file)
+          visit(e.token);
+  };
+  moveEach(impl->instanceAssertErrors);
+  moveEach(impl->instanceNameErrors);
+  moveEach(impl->instanceLambdaErrors);
+  moveEach(impl->instanceDefaultErrors);
+  moveEach(impl->instanceWarnings);
+  std::vector<uint32_t> alternatives;
+  for (auto it = impl->everyAlternativeErrors.lower_bound({file, 0}); it != impl->everyAlternativeErrors.end() && it->first == file;)
+  {
+    alternatives.push_back(it->second);
+    it = impl->everyAlternativeErrors.erase(it);
+  }
+  for (uint32_t token : alternatives)
+  {
+    visit(token);
+    impl->everyAlternativeErrors.insert({file, token});
+  }
+}
+
+bool GlobalScope::checkerPlaceLost()
+{
+  // (what a unit reports: the ones the code generator may print, and their pointers, reportedErrors, are not: a lost one there
+  // is reported only by a unit done again, whose report lands in these)
+  std::lock_guard lock(impl->checkerErrorsMutex);
+  for (const auto* set : {&impl->checkerErrorSet, &impl->checkerWarningSet})
+    for (const auto& [e, units] : *set)
+      if (e.token == lostStatsPlace)
+        return true;
+  auto lost = [](const auto& byOwner)
+  {
+    for (const auto& [owner, errors] : byOwner)
+      for (const CheckerError& e : errors)
+        if (e.token == lostStatsPlace)
+          return true;
+    return false;
+  };
+  return lost(impl->instanceAssertErrors) || lost(impl->instanceNameErrors) || lost(impl->instanceLambdaErrors) ||
+         lost(impl->instanceDefaultErrors) || lost(impl->instanceWarnings);
+}
+
 ResolveStats GlobalScope::instanceStatsAtResolveEnd()
 {
   std::lock_guard lock(impl->instanceStatsMutex);

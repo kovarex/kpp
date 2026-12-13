@@ -557,6 +557,16 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
     if (!staleSources.count(source))
       forEachNode(copy, remap);
   });
+  // The checker's errors and warnings in the file move with its tokens: one a unit not walked or checked again reported (an
+  // instance kept with its warning) says where it is now; one in a replaced body is marked lost, and its unit, done again,
+  // reports it anew (one left after the rewalk makes the build one from scratch, GlobalScope::checkerPlaceLost). Until
+  // 2026-12-13 they kept their tokens of the file before the edit: after a data member added above a template, its kept
+  // instance's warning said an earlier line in a build that succeeded.
+  kept.global->moveCheckerPlaces(&file, [&](uint32_t& token)
+  {
+    if (token < map.size())
+      token = map[token] != UINT32_MAX ? map[token] : GlobalScope::lostStatsPlace;
+  });
   // A class an elaborated type specifier of the file declared (`class Cache* getCache();`, declareElaborated) is no node of its
   // declarations: it is at its specifier's place, which moved with them.
   for (ParsedFile::ElaboratedName& e : file.elaboratedNames)
@@ -2096,6 +2106,12 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   {
     same = false;
     why = "an instance's statistic names a place in a replaced body";
+  }
+  // An error's or a warning's place in a replaced body that no unit done again reported anew (remapKeptFile).
+  if (same && global.checkerPlaceLost())
+  {
+    same = false;
+    why = "a kept error or warning is at a place in a replaced body";
   }
   if (!same)
   {

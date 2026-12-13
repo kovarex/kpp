@@ -1,0 +1,210 @@
+// spec: a compile server's build after an edit that moves the lines of a template's body (a data member added to a struct
+// above it, a function above it edited) says the lines its kept instances' warning and error are at now, as a build from
+// scratch does; until 2026-12-13 they kept the token the build before had found them at, a token of the file before the
+// edit: a program that built warned of the `[[nodiscard]]` result discarded at line 10 as well as at its line, 12, and the
+// end of a function that can reach it was said to be at line 24 for line 26
+// found by the compile server's edit fuzzer (2026-12-13)
+//--- step: the program
+struct Cell
+{
+  i32 value = 3;
+};
+
+[[nodiscard]] i32 doubled(i32 x) { return x * 2; }
+
+template<typename T>
+i32 twice(T t)
+{
+  doubled(t.value);
+  return t.value * 2;
+}
+
+template<typename T>
+bool positive(const T& t)
+{
+  if (t.value > 0)
+    return true;
+  return false;
+}
+
+int main()
+{
+  Cell c;
+  std::println(twice(c), " ", positive(c));
+  return 0;
+}
+// expect: 6 true
+//--- step: a data member added above the templates
+struct Cell
+{
+  i32 value = 3;
+  i32 extra = 5;
+};
+
+[[nodiscard]] i32 doubled(i32 x) { return x * 2; }
+
+template<typename T>
+i32 twice(T t)
+{
+  doubled(t.value);
+  return t.value * 2;
+}
+
+template<typename T>
+bool positive(const T& t)
+{
+  if (t.value > 0)
+    return true;
+  return false;
+}
+
+int main()
+{
+  Cell c;
+  std::println(twice(c), " ", positive(c));
+  return 0;
+}
+// expect: 6 true
+// log: incremental: 1 file(s) changed (1 with whole functions)
+//--- step: the body of a function above them edited
+struct Cell
+{
+  i32 value = 3;
+  i32 extra = 5;
+};
+
+[[nodiscard]] i32 doubled(i32 x)
+{
+  i32 y = x * 2;
+  return y;
+}
+
+template<typename T>
+i32 twice(T t)
+{
+  doubled(t.value);
+  return t.value * 2;
+}
+
+template<typename T>
+bool positive(const T& t)
+{
+  if (t.value > 0)
+    return true;
+  return false;
+}
+
+int main()
+{
+  Cell c;
+  std::println(twice(c), " ", positive(c));
+  return 0;
+}
+// expect: 6 true
+// log: incremental: 1 file(s) changed (0 with whole functions)
+//--- step: a template's body that can reach its end
+struct Cell
+{
+  i32 value = 3;
+  i32 extra = 5;
+};
+
+[[nodiscard]] i32 doubled(i32 x)
+{
+  i32 y = x * 2;
+  return y;
+}
+
+template<typename T>
+i32 twice(T t)
+{
+  doubled(t.value);
+  return t.value * 2;
+}
+
+template<typename T>
+bool positive(const T& t)
+{
+  if (t.value > 0)
+    return true;
+}
+
+int main()
+{
+  Cell c;
+  std::println(twice(c), " ", positive(c));
+  return 0;
+}
+// error: server_instance_warning_and_error_say_their_lines_after_an_edit_above.kpp:25: error: control can reach the end of positive
+//--- step: another data member added above it
+struct Cell
+{
+  i32 value = 3;
+  i32 extra = 5;
+  i32 more = 7;
+};
+
+[[nodiscard]] i32 doubled(i32 x)
+{
+  i32 y = x * 2;
+  return y;
+}
+
+template<typename T>
+i32 twice(T t)
+{
+  doubled(t.value);
+  return t.value * 2;
+}
+
+template<typename T>
+bool positive(const T& t)
+{
+  if (t.value > 0)
+    return true;
+}
+
+int main()
+{
+  Cell c;
+  std::println(twice(c), " ", positive(c));
+  return 0;
+}
+// error: server_instance_warning_and_error_say_their_lines_after_an_edit_above.kpp:26: error: control can reach the end of positive
+// log: incremental: 1 file(s) changed (1 with whole functions)
+//--- step: the body fixed
+struct Cell
+{
+  i32 value = 3;
+  i32 extra = 5;
+  i32 more = 7;
+};
+
+[[nodiscard]] i32 doubled(i32 x)
+{
+  i32 y = x * 2;
+  return y;
+}
+
+template<typename T>
+i32 twice(T t)
+{
+  doubled(t.value);
+  return t.value * 2;
+}
+
+template<typename T>
+bool positive(const T& t)
+{
+  if (t.value > 0)
+    return true;
+  return false;
+}
+
+int main()
+{
+  Cell c;
+  std::println(twice(c), " ", positive(c));
+  return 0;
+}
+// expect: 6 true

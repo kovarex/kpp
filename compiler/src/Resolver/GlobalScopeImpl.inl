@@ -197,6 +197,8 @@
   // forgotten with their units as errors are (forgetErrorsOf), rendered by checkerWarnings.
   std::unordered_map<CheckerError, std::vector<const void*>, CheckerError::Hash> checkerWarningSet;
   std::unordered_set<CheckerError, CheckerError::Hash> reportedErrors; // what a collected USE_ReportedError points at (never erased)
+  // Those a compile server's edit moved to the place of another (GlobalScope::moveCheckerPlaces): their pointers stay.
+  std::vector<std::unordered_set<CheckerError, CheckerError::Hash>::node_type> reportedErrorsMerged;
   struct LayoutAssert                                              // a static_assert on a class's size or alignment
   {
     StaticAssertDecl* decl = nullptr;

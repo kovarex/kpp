@@ -1064,6 +1064,12 @@ public:
   // some walk not checked again named it (instanceStatsPlaceLost; the build is then one from scratch).
   static constexpr uint32_t lostStatsPlace = UINT32_MAX - 1;
   bool instanceStatsPlaceLost(const ResolveStats& total);
+  // The places of the checker's errors and warnings in a file (each one's token), to move with its tokens: those of units no
+  // walk or check of the build reports again (an instance kept with its error) say where they are now. One in a body the edit
+  // replaced is lostStatsPlace: its unit is walked or checked again, and reports it anew, so none is left after that unless a
+  // unit not done again reported it (checkerPlaceLost; the build is then one from scratch).
+  void moveCheckerPlaces(const ParsedFile* file, const std::function<void(uint32_t& token)>& visit);
+  bool checkerPlaceLost();
   // The instances' own copies of a file's nodes (bodies, initializers, generic lambdas' operators),
   // with the declaration each was copied from: they index the file's tokens too.
   void forEachInstanceCopy(const ParsedFile& file, const std::function<void(Node* copy, const Decl* source)>& visit);
