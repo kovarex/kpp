@@ -178,6 +178,9 @@
   // isAbstract: a pure virtual function of the class or a base that no class from the base down
   // to t overrides. `overridden` holds the keys the classes below (more derived) declare.
   std::optional<bool> abstractClass(const Ty* t, std::unordered_set<std::string> overridden, int depth = 0);
+  // Whether the class or a base declares a pure virtual function, which abstractClass looks for first: without one no
+  // class is abstract, and none of its member functions' keys need be made.
+  std::optional<bool> declaresPure(const Ty* t, int depth = 0);
 
   // The copy and move constructors and assignment operators a class declares (none of them is a
   // template), and whether it declares a destructor: what decides its implicit ones.
