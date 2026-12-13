@@ -2116,8 +2116,10 @@ by one, again at every upstream update.
   its use in the header an error: global, it would meet that file's name, or overload it, where C++ keeps the two
   apart.
 - A source file's own declaration of a function that the program defines nowhere with its parameters, and that the
-  file never names again, goes: C++ sees it in that translation unit only, where nothing calls it, and in kpp every
-  file would see it beside the program's function of its name. One the file names stays.
+  file never names after it, goes: C++ sees it in that translation unit only, after it, where nothing calls it, and in
+  kpp every file would see it beside the program's function of its name, the file's code before it too (Blender's
+  makesrna declares each function its generated file calls again after the calls, with other parameters). One the file
+  names after it stays.
 - A namespace's name that C++ looks up where it is written (the first name of a qualified name, a using-directive's or
   a namespace alias's namespace) is written as the translation unit finds it, the whole namespace from the global one
   (`lib::anim::key`, `::lib::anim` where a namespace around the code declares `lib`), where a namespace around the code
