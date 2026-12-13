@@ -479,6 +479,7 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
       allocas += "  " + slot + " = alloca ptr\n";
       fn += "  store ptr " + range.text + ", ptr " + slot + "\n";
       locals[&var] = {slot, rangeRef, true};
+      referenceByValue(locals[&var], range.text);
       NameExpr& name = rangeNames.emplace_back();
       name.kind = NodeKind::NameExpr;
       name.token = f->range->token;
@@ -588,6 +589,7 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
     allocas += "  " + slot + " = alloca ptr\n";
     fn += "  store ptr " + target + ", ptr " + slot + "\n";
     locals[v] = {slot, vt, true, scopes.size()};
+    referenceByValue(locals[v], target); // (each iteration's: the body follows it)
     if (!v->name.empty())
       debugVariable(sym(v->name.last().symbol), v, slot, vt); // the loop variable, each iteration's
   }

@@ -1,0 +1,196 @@
+// spec: a reference a function declares is the object it was bound to wherever the function reads it, writes it or takes its address: a local written in a loop, one bound to a temporary (a list's, a converting constructor's, a number's, a member of a call's result) that lives as long as it, one declared in each iteration of a loop, in a condition, again after a goto back past its declaration, a loop variable by reference (over a Vector, an array, a map's pairs bound by name) and a lambda capturing it in each iteration, a caught exception by reference after another exception caught in its handler, a lambda capturing one by reference (through a copy of the closure too) and by copy, a structured binding of one, an rvalue reference moved from, and a reference to a pointer pointed elsewhere
+// factorio: code generation read a reference variable's address from its stack slot at each use, about 52,000 loads in the game's debug code (2026-12-13); a reference is never bound again, so the function now reads the address it was bound to, and keeps the slot only for the debugger
+// (a value the compiler cannot know)
+i32 opaque(i32 n) { return std::getenv("KPP_SPEC_NEVER_SET") ? 0 : n; }
+struct Pair
+{
+  i32 a = 0;
+  i32 b = 0;
+};
+struct Box
+{
+  Pair inner;
+};
+Box wrap(i32 n) { return Box{Pair(n, n + 1)}; }
+class Counted
+{
+public:
+  implicit Counted(i32 start) : value(start) { This::alive += 1; }
+  ~Counted() { This::alive -= 1; }
+
+  static i32 alive = 0;
+  i32 value = 0;
+};
+i32 sumInto(const std::Vector<i32>& values)
+{
+  i32 total = 0;
+  i32& sum = total;
+  for (i32 v : values)
+  {
+    sum += v;
+    if (sum > opaque(5))
+      sum -= 5;
+  }
+  return &sum == &total ? total : -1;
+}
+i32 temporaries()
+{
+  const Pair& listed = {6, 1};
+  const std::String& text = "text";
+  const i32& number = opaque(5);
+  const Pair& member = wrap(opaque(7)).inner;
+  const Counted& counted = opaque(3);
+  i32 sum = listed.a + listed.b + i32(text.size()) + number + member.a + member.b + counted.value;
+  return sum * 10 + Counted::alive;
+}
+i32 eachIteration(std::Vector<Pair>& pairs)
+{
+  i32 result = 0;
+  for (usize i = 0; i < pairs.size(); ++i)
+  {
+    Pair& p = pairs[i];
+    if (p.a == opaque(2))
+      continue;
+    p.b = p.a * 2;
+    result += p.b;
+  }
+  return result;
+}
+i32 inCondition(Pair& p)
+{
+  if (Pair& q = p; q.a > opaque(0))
+    q.a += 1;
+  else
+    q.b += 1;
+  return p.a * 10 + p.b;
+}
+i32 retried(Pair& p)
+{
+  i32 tries = 0;
+again:
+  i32& count = p.a;
+  count += 1;
+  if (++tries < opaque(3))
+    goto again;
+  return count;
+}
+i32 loops()
+{
+  std::Vector<i32> values = {1, 2, 3};
+  for (i32& v : values)
+    v *= 10;
+  i32 array[3] = {4, 5, 6};
+  for (auto& v : array)
+    v += values[0];
+  std::HashMap<i32, std::String> names;
+  names[1] = "one";
+  names[2] = "two";
+  for (auto& [key, name] : names)
+    name << key;
+  i32 lengths = 0;
+  for (const auto& [key, name] : names)
+    lengths += key * i32(name.size());
+  std::Vector<Pair> pairs = {Pair(1, 0), Pair(2, 0)};
+  for (Pair& p : pairs)
+  {
+    auto bump = [&p]() { p.b += p.a; };
+    bump();
+    bump();
+  }
+  return values[2] + array[0] + array[2] + lengths * 100 + pairs[0].b * 1000 + pairs[1].b * 10000;
+}
+void mayThrow(i32 n)
+{
+  if (n == opaque(2))
+    throw std::RuntimeError("two");
+}
+i32 handled()
+{
+  i32 result = 0;
+  try
+  {
+    mayThrow(2);
+  }
+  catch (std::RuntimeError& error)
+  {
+    result += i32(error.message.size());
+    try
+    {
+      mayThrow(opaque(2));
+    }
+    catch (const std::RuntimeError& inner)
+    {
+      result += &inner == &error ? 1000 : 100;
+    }
+    error.message << "!";
+    result += i32(error.message.size()) * 10;
+  }
+  return result;
+}
+i32 captures(Pair& p)
+{
+  i32& a = p.a;
+  auto byCopy = [a]() { return a + 1; };
+  auto byReference = [&a]()
+  {
+    a *= 2;
+    return a;
+  };
+  byReference();
+  auto copy = byReference;
+  copy();
+  return byCopy() * 1000 + p.a;
+}
+i32 bound(Pair& p)
+{
+  Pair& q = p;
+  auto& [first, second] = q;
+  first += 5;
+  second = first * 2;
+  return p.a + p.b;
+}
+std::String moved(std::String& text)
+{
+  std::String&& r = std::move(text);
+  std::String taken = std::move(r);
+  taken << (&r == &text ? "!" : "?");
+  return taken;
+}
+i32 elsewhere = 99;
+i32 pointed()
+{
+  i32 local = 5;
+  i32* pointer = &local;
+  i32*& target = pointer;
+  target = &elsewhere;
+  *target += 1;
+  return *pointer * 10 + local;
+}
+int main()
+{
+  std::println(sumInto({1, 2, 3, 4}));
+  i32 made = temporaries();
+  std::println(made, " ", Counted::alive);
+  std::Vector<Pair> pairs = {Pair(1, 0), Pair(2, 0), Pair(3, 0)};
+  i32 doubled = eachIteration(pairs);
+  std::println(doubled, " ", pairs[0].b, " ", pairs[1].b, " ", pairs[2].b);
+  Pair c(1, 1);
+  Pair d(0, 1);
+  std::println(inCondition(c), " ", inCondition(d));
+  Pair r(0, 0);
+  i32 counted = retried(r);
+  std::println(counted, " ", r.a);
+  std::println(loops());
+  std::println(handled());
+  Pair p(3, 0);
+  i32 captured = captures(p);
+  std::println(captured, " ", p.a);
+  Pair s(1, 2);
+  i32 sum = bound(s);
+  std::println(sum, " ", s.a, " ", s.b);
+  std::String text = "hi";
+  std::println(moved(text));
+  i32 through = pointed();
+  std::println(through, " ", elsewhere);
+  return 0;
+}

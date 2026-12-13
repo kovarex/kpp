@@ -783,6 +783,7 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
         if (needsDestruction(target, v))
           scopes.back().push_back({tmp, target});
         fn += "  store ptr " + tmp + ", ptr " + slot + "\n";
+        referenceByValue(locals[v], tmp);
         return;
       }
       // `const Sorted& r = path;`, `const String& s = "text";`: a value of another type that is
@@ -808,6 +809,7 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
           if (needsDestruction(target, v))
             scopes.back().push_back({tmp, target});
           fn += "  store ptr " + tmp + ", ptr " + slot + "\n";
+          referenceByValue(locals[v], tmp);
           return;
         }
       }
@@ -877,6 +879,9 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
                                    v->bracedInit || (v->init && v->init->kind == NodeKind::FunctionalCastExpr && init != v->init));
     extendTemporaryBase();
     fn += "  store ptr " + addr + ", ptr " + slot + "\n";
+    // Each use reads it as this address, as a reference parameter's: a reference is never bound again, and its use
+    // comes after its declaration, on every path (a goto past it is an error). The slot stays for the debugger.
+    referenceByValue(locals[v], addr);
     return;
   }
   // A constexpr local of a scalar type is its constant, the value a constant evaluation of its
@@ -1685,6 +1690,7 @@ auto codegen::Emitter::iteratorLoop(RangeForStmt* f, Value begin, Value end) -> 
     allocas += "  " + slot + " = alloca ptr\n";
     fn += "  store ptr " + addr + ", ptr " + slot + "\n";
     locals[v] = {slot, vt, true};
+    referenceByValue(locals[v], addr); // (each iteration's: the body follows it)
     if (!v->name.empty())
       debugVariable(sym(v->name.last().symbol), v, slot, vt); // the loop variable, each iteration's
   }
