@@ -1,0 +1,32 @@
+// cppinput: a macro's argument passed on to another macro is put in with the macros in it expanded (C11 6.10.3.1),
+// __FILE__ and __LINE__ among them, so a macro that then stringizes it has their values in its text (Blender's
+// BLI_assert of an expression that holds another BLI_assert, through BM_ELEM_CD_GET_VOID_P); __func__ is no macro and
+// stays. The conversion expanded __LINE__ there alone, and the stringized text kept the word __FILE__.
+private const char *printed = "";
+
+private void print_pos(const char *file, i32 line, const char *function, const char *text)
+{
+	(void)file;
+	(void)line;
+	(void)function;
+	printed = text;
+}
+
+private i32 differ(const char *a, const char *b)
+{
+	i32 n = 0;
+	while (a[n] != 0 && a[n] == b[n])
+		++n;
+	return a[n] != b[n];
+}
+
+i32 main()
+{
+	i32 base = 1;
+	i32 offset = 2;
+	(void)((!(((void)((!((offset) != -1)) ? ((print_pos( "argument_passed_on_and_stringized_holds_its_file_name.cpp", 34, "main", "(offset) != -1")), 0) : 0), (base) + (offset)) == 4)) ? ((print_pos( "argument_passed_on_and_stringized_holds_its_file_name.cpp", 34, "main", "((void)((!((offset) != -1)) ? ((print_pos( \"argument_passed_on_and_stringized_holds_its_file_name.cpp\", 34, __func__, \"(offset) != -1\")), 0) : 0), (base) + (offset)) == 4")), 0) : 0);
+	i32 failures = differ(printed, "((void)((!((offset) != -1)) ? ((print_pos( \"" "argument_passed_on_and_stringized_holds_its_file_name.cpp" "\", 34, __func__, \"(offset) != -1\")), 0) : 0), (base) + (offset)) == 4");
+	(void)((!(((base) * 2) == 3)) ? ((print_pos( "argument_passed_on_and_stringized_holds_its_file_name.cpp", 36, "main", "((base) * 2) == 3")), 0) : 0);
+	failures += differ(printed, "((base) * 2) == 3");
+	return failures;
+}

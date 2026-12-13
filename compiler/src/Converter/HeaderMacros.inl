@@ -243,9 +243,22 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
             if (definedNames)
               (*definedNames)[line.substr(p, nameEnd - p)] = body;
           }
+          // One whose text names the place of its use (namesPlaceOfUse: Blender's `#define AT __FILE__ ":"
+          // STRINGIFY(__LINE__)`, glog's `#define LOG_OCCURRENCES LOG_EVERY_N_VARNAME(occurrences_, __LINE__)`), in its
+          // own words or a macro's that it names or calls, is written out at its uses, which give it their file and
+          // line: its text, never literals made where it is defined.
+          bool placeOfUse = namesPlaceOfUse(body, [&](const std::string& name) -> const std::string*
+                                            {
+                                              if (auto m = macros.find(name); m != macros.end())
+                                                return &m->second.second;
+                                              if (objects)
+                                                if (auto o = objects->find(name); o != objects->end())
+                                                  return &o->second;
+                                              return nullptr;
+                                            });
           // Made of string macros and literals (lua.h's `#define LUA_RELEASE LUA_VERSION "."
           // LUA_VERSION_RELEASE`, luaconf.h's `#define LUA_QS LUA_QL("%s")`): their literals.
-          if (!isStringLiterals(body) && objects)
+          if (!isStringLiterals(body) && objects && !placeOfUse)
             if (std::string literals = stringMacroText(body, *objects, macros, systemStrings); !literals.empty())
               body = literals;
           if (!isStringLiterals(body) && !isQualifiedName(body) && (isSplicedMacroBody(body) || isStreamInsertionBody(body)) &&
@@ -253,12 +266,13 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
             body = splicedMacroText(body, *objects);
           // One that calls a function (callsFunction) is written out too, one that reads a member or an element
           // (readsMemberOrElement), and one that names a value that may vary (namesVaryingValue).
-          if (functionMacroNames && objects && !isStringLiterals(body) && callsFunction(body, *functionMacroNames))
+          if (objects && !isStringLiterals(body) && (placeOfUse || (functionMacroNames && callsFunction(body, *functionMacroNames))))
             body = splicedMacroText(body, *objects);
           else if (objects && !isStringLiterals(body) && (readsMemberOrElement(body) || (varyingNames && namesVaryingValue(body, *varyingNames))))
             body = splicedMacroText(body, *objects);
           // (An alias of a function-like macro, lobject.h's `#define setobj2s setobj`, is that macro, above.)
-          if (isStringLiterals(body) || isQualifiedName(body) || isSplicedMacroBody(body) || isStreamInsertionBody(body) || isFallthroughAttribute(body) ||
+          if (placeOfUse || isStringLiterals(body) || isQualifiedName(body) || isSplicedMacroBody(body) || isStreamInsertionBody(body) ||
+              isFallthroughAttribute(body) ||
               (writtenOut && (writtenOut->count("*") || writtenOut->count(line.substr(p, nameEnd - p)))) ||
               (isAliasMacro(line.substr(p, nameEnd - p), body) && !macros.count(body)) ||
               (functionMacroNames && callsFunction(body, *functionMacroNames)) || readsMemberOrElement(body) ||

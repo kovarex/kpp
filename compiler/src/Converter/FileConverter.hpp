@@ -1505,46 +1505,73 @@
     // line, and a use written in an argument has its own (each is a use of localMacroUses, macroUseEnds'). A use
     // written out before the conversion (written-out-macros.txt) has its line's number written already
     // (SourceEdits.inl's cUseWrittenOut).
-    std::string withFileAndLine(std::string s, uint32_t offset)
+    std::string withFileAndLine(const std::string& s, uint32_t offset)
     {
-      for (const char* macro : {"__FILE__", "__FILE_NAME__"})
-        for (size_t p = s.find(macro); p != std::string::npos; p = s.find(macro, p))
-        {
-          size_t length = strlen(macro);
-          if ((p > 0 && isIdentChar(s[p - 1])) || (p + length < s.size() && isIdentChar(s[p + length])))
-          {
-            p += length;
-            continue;
-          }
-          std::string literal = "\"" + sourcePlace(offset).first + "\"";
-          s.replace(p, length, literal);
-          p += literal.size();
-        }
-      for (size_t p = s.find("__LINE__"); p != std::string::npos; p = s.find("__LINE__", p))
+      // (whole words outside literals and comments: a stringized argument keeps its text, as C's `#` expands nothing in
+      // it, `#define TEXT(x) #x` and `TEXT(__LINE__)` are "__LINE__", and so does a longer name, glued by `##` in one
+      // step, `count___LINE__`; until 2026-12-13 the words were replaced in literals and names too, `"" "11"`,
+      // `count_11`)
+      std::string out;
+      out.reserve(s.size());
+      for (size_t i = 0; i < s.size();)
       {
-        auto use = in.c ? macroUseEnds.find(offset) : macroUseEnds.end();
-        std::string line = std::to_string(sourcePlace(use != macroUseEnds.end() ? use->second - 1 : offset).second);
-        s.replace(p, 8, line);
-        p += line.size();
-      }
-      // __FUNCTION__ and __func__: the name of the function around the use, as the compiler of the platform converted
-      // for gives it (functionNameText). Outside a function they stay, and the compiler reports them.
-      for (const char* macro : {"__FUNCTION__", "__func__"})
-        for (size_t p = s.find(macro); p != std::string::npos; p = s.find(macro, p))
+        char c = s[i];
+        if (c == '"' || (c == '\'' && !isDigitSeparator(s, i)))
         {
-          size_t length = strlen(macro);
-          bool word = (p == 0 || !isIdentChar(s[p - 1])) && (p + length >= s.size() || !isIdentChar(s[p + length]));
-          std::optional<std::string> name = word ? functionNameText(macro, offset) : std::nullopt;
-          if (!name)
-          {
-            p += length;
-            continue;
-          }
-          std::string literal = "\"" + *name + "\"";
-          s.replace(p, length, literal);
-          p += literal.size();
+          size_t e = i + 1;
+          for (; e < s.size() && s[e] != c; ++e)
+            if (s[e] == '\\')
+              ++e;
+          e = std::min(e + 1, s.size());
+          out.append(s, i, e - i);
+          i = e;
+          continue;
         }
-      return s;
+        if (c == '/' && i + 1 < s.size() && (s[i + 1] == '*' || s[i + 1] == '/')) // (a comment, as it stands)
+        {
+          size_t e = s[i + 1] == '*' ? s.find("*/", i + 2) : s.find('\n', i + 2);
+          e = e == std::string::npos ? s.size() : s[i + 1] == '*' ? e + 2 : e;
+          out.append(s, i, e - i);
+          i = e;
+          continue;
+        }
+        if (!isIdentChar(c))
+        {
+          out += c;
+          ++i;
+          continue;
+        }
+        size_t e = i;
+        while (e < s.size() && isIdentChar(s[e]))
+          ++e;
+        std::string word = s.substr(i, e - i);
+        // (a raw string's prefix, `R"x(...)x"`: the literal to its own end)
+        if (e < s.size() && s[e] == '"' && (word == "R" || word == "u8R" || word == "uR" || word == "UR" || word == "LR"))
+          if (size_t open = s.find('(', e); open != std::string::npos)
+            if (size_t close = s.find(")" + s.substr(e + 1, open - e - 1) + "\"", open); close != std::string::npos)
+            {
+              size_t literalEnd = close + 1 + (open - e - 1) + 1;
+              out.append(s, i, literalEnd - i);
+              i = literalEnd;
+              continue;
+            }
+        if (word == "__FILE__" || word == "__FILE_NAME__")
+          out += "\"" + sourcePlace(offset).first + "\"";
+        else if (word == "__LINE__")
+        {
+          auto use = in.c ? macroUseEnds.find(offset) : macroUseEnds.end();
+          out += std::to_string(sourcePlace(use != macroUseEnds.end() ? use->second - 1 : offset).second);
+        }
+        // __FUNCTION__ and __func__: the name of the function around the use, as the compiler of the platform converted
+        // for gives it (functionNameText). Outside a function they stay, and the compiler reports them.
+        else if (std::optional<std::string> name =
+                   word == "__FUNCTION__" || word == "__func__" ? functionNameText(word, offset) : std::nullopt)
+          out += "\"" + *name + "\"";
+        else
+          out += word;
+        i = e;
+      }
+      return out;
     }
     // The text of __func__ or __FUNCTION__ (macro) at offset, in a function: C++'s __func__ is the function's own
     // name, unqualified (C++ 9.5.1 [dcl.fct.def.general] leaves it to the implementation; Clang, GCC and MSVC give

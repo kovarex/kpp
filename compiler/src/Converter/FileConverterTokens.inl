@@ -415,9 +415,12 @@
     // the macros in it expanded and the result rescanned. This file's object-like macros (cOwnObjectAt, also those the
     // conversion writes as constants: `#define VERSION 3`), the headers' it writes out (objectMacros), a C library's
     // system headers' and its build's (systemObjectMacros: SDL3's `SDL_assert_release(viewport != NULL)` reports
-    // "viewport != ((void*)0)", clang's NULL) and __LINE__; its function-like ones (localMacroAt), their own arguments
-    // put in so (substitutedSpelling). A macro's name inside its own expansion stays (hidden), as C leaves it; a name the
-    // conversion knows no macro of stays as written.
+    // "viewport != ((void*)0)", clang's NULL), __FILE__, __FILE_NAME__ and __LINE__ (withFileAndLine's values: a macro
+    // that stringizes what another passed on to it has them in its text, BLI_assert's of an expression that holds
+    // another BLI_assert `_BLI_assert_print_pos( \"bmesh_interp.cc\", 1157, __func__, ...)`, where __func__, no macro,
+    // stays); its function-like ones (localMacroAt), their own arguments put in so (substitutedSpelling). A macro's
+    // name inside its own expansion stays (hidden), as C leaves it; a name the conversion knows no macro of stays as
+    // written.
     std::string preExpandedSpelling(const std::string& text, uint32_t useOffset, std::vector<std::string>* hiddenNames = nullptr, int depth = 0)
     {
       std::vector<std::string> none;
@@ -466,7 +469,7 @@
           out += name;
           continue;
         }
-        if (name == "__LINE__")
+        if (name == "__LINE__" || name == "__FILE__" || name == "__FILE_NAME__")
         {
           out += withFileAndLine(name, useOffset);
           continue;

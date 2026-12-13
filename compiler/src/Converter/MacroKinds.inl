@@ -518,6 +518,79 @@
     return false;
   }
 
+  // The words C's preprocessor and the compilers make the place of their use: its file, its line, a count of the uses
+  // before it, the name of the function around it.
+  bool isPlaceOfUseWord(const std::string& name)
+  {
+    static const std::set<std::string> words = {"__FILE__",     "__LINE__",     "__FILE_NAME__", "__BASE_FILE__",       "__COUNTER__",
+                                                "__func__",     "__FUNCTION__", "__FUNCSIG__",   "__PRETTY_FUNCTION__", "__builtin_FILE",
+                                                "__builtin_LINE", "__builtin_FUNCTION"};
+    return words.count(name) != 0;
+  }
+
+  // Whether an object-like macro's text names the place of its use (isPlaceOfUseWord), in its own words or in the text
+  // of a macro that it names or calls (macroText: a macro's text by its name, or null), to a depth of 8. Such a macro
+  // is written out at its uses, which give the words their file, line and function there, as C's preprocessor expands
+  // the macro at each: a constant has its definition's (until 2026-12-13 `#define LINE_TEXT STRINGIFY(__LINE__)` was
+  // the constant `"" "" "5"`, the line of the #define where C has each use's, and Blender's `#define AT __FILE__ ":"
+  // STRINGIFY(__LINE__)` a TODO line, whose uses named nothing declared). A name after `.` or `->` is a member's, a literal's
+  // text none.
+  bool namesPlaceOfUse(const std::string& body, const std::function<const std::string*(const std::string&)>& macroText = nullptr,
+                       int depth = 0)
+  {
+    std::string previous; // the last token before i outside literals and comments
+    for (size_t i = 0; i < body.size();)
+    {
+      char c = body[i];
+      if (c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
+      {
+        for (++i; i < body.size() && body[i] != c; ++i)
+          if (body[i] == '\\')
+            ++i;
+        ++i;
+        previous = "\"";
+      }
+      else if (body.compare(i, 2, "/*") == 0)
+      {
+        size_t e = body.find("*/", i + 2);
+        i = e == std::string::npos ? body.size() : e + 2;
+      }
+      else if (body.compare(i, 2, "//") == 0)
+        break;
+      else if (isdigit((unsigned char)c))
+      {
+        while (i < body.size() && (isIdentChar(body[i]) || body[i] == '.' || body[i] == '\''))
+          ++i; // (a number, `1.5f`, `0x1'0000`)
+        previous = "0";
+      }
+      else if (isIdentChar(c))
+      {
+        size_t e = i;
+        while (e < body.size() && isIdentChar(body[e]))
+          ++e;
+        std::string name = body.substr(i, e - i);
+        if (previous != "." && previous != "->")
+        {
+          if (isPlaceOfUseWord(name))
+            return true;
+          if (const std::string* text = macroText && depth < 8 ? macroText(name) : nullptr;
+              text && *text != body && namesPlaceOfUse(*text, macroText, depth + 1))
+            return true;
+        }
+        previous = std::move(name);
+        i = e;
+      }
+      else if (c == ' ' || c == '\t')
+        ++i;
+      else
+      {
+        previous = c == '-' && i + 1 < body.size() && body[i + 1] == '>' ? "->" : std::string(1, c);
+        i += previous.size();
+      }
+    }
+    return false;
+  }
+
   // A function-like macro's parameters and text, as the place that reads a macro's text sees it: what a FunctionMacroLookup
   // finds by the macro's name (both null where it finds none).
   struct FunctionMacroText
@@ -653,18 +726,19 @@
   bool callsMacroOfNoConstant(const std::string& body, const FunctionMacroLookup& functions, const std::map<std::string, std::string>& objects,
                               const std::set<std::string>* functionMacroNames, const std::set<std::string>* varyingNames, int depth = 0);
 
-  // Whether the text of an object-like macro that the conversion writes out at its uses (objects: those macros' texts, by
-  // name) is a value that can be no constant: it reads a member or an element, calls a function, names a value that may
-  // vary or starts an insertion into a stream, or names another of objects whose text is such a value, or calls a
-  // function-like macro (functions, where given) whose text is, in turn. A string's text, a qualified name and spliced
-  // text (a type, storage words: SIMD_T in Bullet's `#define SIMD_T_SIZE sizeof(SIMD_T)`, a constant) are none.
+  // Whether the text of an object-like macro that the conversion writes out at its uses (objects: those macros' texts,
+  // by name) is a value that can be no constant: it reads a member or an element, calls a function, names a value that
+  // may vary or the place of its use (namesPlaceOfUse) or starts an insertion into a stream, or names another of
+  // objects whose text is such a value, or calls a function-like macro (functions, where given) whose text is, in turn.
+  // A string's text, a qualified name and spliced text (a type, storage words: SIMD_T in Bullet's `#define SIMD_T_SIZE
+  // sizeof(SIMD_T)`, a constant) are none.
   bool textCanBeNoConstant(const std::string& text, const std::map<std::string, std::string>& objects,
                            const std::set<std::string>* functionMacroNames, const std::set<std::string>* varyingNames, int depth = 0,
                            const FunctionMacroLookup* functions = nullptr)
   {
     if (isStringLiterals(text) || isQualifiedName(text))
       return false;
-    if (readsMemberOrElement(text) || isStreamInsertionBody(text) ||
+    if (readsMemberOrElement(text) || isStreamInsertionBody(text) || namesPlaceOfUse(text) ||
         (functionMacroNames && callsFunction(text, *functionMacroNames)) || (varyingNames && namesVaryingValue(text, *varyingNames)))
       return true;
     return depth < 8 && (namesMacroOfNoConstant(text, std::string(), objects, functionMacroNames, varyingNames, depth + 1, functions) ||
