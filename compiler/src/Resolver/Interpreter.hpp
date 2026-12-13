@@ -26,6 +26,11 @@
   // does the code generator's text (its hooks' read), so that a compile server's edit of the initializer (BodyGraft) finds them.
   // Replayed as ranBody is.
   void readInitializer(const VariableDecl* def);
+  // A body a class's layout ran (ranBody under GlobalScope::LayoutReads; under ranOutsideMutex): noted in readByLayouts, an
+  // instance's copy by the function it copies, found beside it (its parent's declarations, at its place), which is the body an
+  // edit changes: the copy is made anew, and one kept does not move with its function's lines (remapKeptFile). One not found
+  // beside its function is noted by its file (layoutCopiesUnplaced).
+  void ranByLayout(const FunctionDecl* def);
 
   // The evaluator took t's layout (its size, its alignment, a member's offset: constSizeOf, constAlignOf, constFieldOffset):
   // into a cached answer's collection (USE_MeasuredLayout), and replayed through here for each asker it answers, so that the

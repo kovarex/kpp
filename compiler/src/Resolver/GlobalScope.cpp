@@ -4678,7 +4678,12 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
       if (impl->readByEnumerations.count(f))
         return fail("an enumeration's values read a changed constant (they are kept as they were computed)");
       if (impl->readByLayouts.count(f))
-        return fail("a class's layout read a changed constant (an alignment, a bit-field's width: layouts are kept as they were made)");
+        return fail(f->kind == NodeKind::VariableDecl
+                      ? "a class's layout read a changed constant (an alignment, a bit-field's width: layouts are kept as they were made)"
+                      : "a class's layout ran a changed body (a member's type, an alignment: layouts are kept as they were made)");
+      // (an instance's copy the layout ran, noted by its file where its function was not found beside it)
+      if (f->kind == NodeKind::FunctionDecl && impl->layoutCopiesUnplaced.count(f->file))
+        return fail("a class's layout ran a copy of a function of a changed body's file (layouts are kept as they were made)");
     }
   }
   auto reads = [&](Dependencies& d)

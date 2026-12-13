@@ -1,0 +1,543 @@
+// spec: a compile server's build after an edit of a function that a class's layout ran (a class template's member type `Bytes<outer()>` whose outer calls inner, inner edited: a member function, a function template's instances, a member defined out of its class, an enumeration's member function) is what a build from scratch gives: the layouts are kept as they were made, so an edit of a body one ran is a build from scratch, as one of a constant one read is. Until 2026-12-13 a layout made for a `sizeof` that code folds noted none of the bodies it ran (the code generator's hooks note them with the code folding it): after inner's `return 4;` became `return 8;` the server kept Box<i32, i8>'s layout, `sizeof(Holder)` 20 where a build from scratch printed 24, silently (found by the edit fuzzer)
+//--- step: the program
+template<usize N>
+struct Bytes
+{
+  u8 pad[N];
+};
+template<class... Ts>
+struct Box
+{
+  static constexpr usize inner()
+  {
+    return 4;
+  }
+
+  static constexpr usize outer()
+  {
+    return This::inner();
+  }
+
+  Bytes<outer()> bytes;
+  u8 tag = 1;
+};
+template<class T>
+constexpr usize innerOf()
+{
+  return 4;
+}
+template<class T>
+constexpr usize outerOf()
+{
+  return innerOf<T>();
+}
+template<class T>
+struct Pad
+{
+  Bytes<outerOf<T>()> bytes;
+  u8 tag = 2;
+};
+template<class... Ts>
+struct Slot
+{
+  static constexpr usize inner();
+
+  static constexpr usize outer()
+  {
+    return This::inner();
+  }
+
+  Bytes<outer()> bytes;
+  u8 tag = 3;
+};
+template<class... Ts>
+constexpr usize Slot<Ts...>::inner()
+{
+  return 4;
+}
+template<class T>
+struct Tagged
+{
+  enum class Kind : u8
+  {
+    { Small, Large }
+
+    static constexpr usize inner()
+    {
+      return 4;
+    }
+  };
+
+  static constexpr usize outer()
+  {
+    return Kind::inner();
+  }
+
+  Bytes<outer()> bytes;
+  u8 tag = 4;
+};
+struct Holder
+{
+  Box<i32, i8> box;
+  Pad<i32> pad;
+  Slot<i64> slot;
+  Tagged<u8> tagged;
+};
+int main()
+{
+  std::println(sizeof(Box<i32, i8>), " ", sizeof(Pad<i32>), " ", sizeof(Slot<i64>), " ", sizeof(Tagged<u8>), " ", sizeof(Holder));
+  return 0;
+}
+// expect: 5 5 5 5 20
+//--- step: Box's inner, which outer calls, gives 8: Box<i32, i8>'s `Bytes<outer()>` is 8 bytes, Holder 4 more
+template<usize N>
+struct Bytes
+{
+  u8 pad[N];
+};
+template<class... Ts>
+struct Box
+{
+  static constexpr usize inner()
+  {
+    return 8;
+  }
+
+  static constexpr usize outer()
+  {
+    return This::inner();
+  }
+
+  Bytes<outer()> bytes;
+  u8 tag = 1;
+};
+template<class T>
+constexpr usize innerOf()
+{
+  return 4;
+}
+template<class T>
+constexpr usize outerOf()
+{
+  return innerOf<T>();
+}
+template<class T>
+struct Pad
+{
+  Bytes<outerOf<T>()> bytes;
+  u8 tag = 2;
+};
+template<class... Ts>
+struct Slot
+{
+  static constexpr usize inner();
+
+  static constexpr usize outer()
+  {
+    return This::inner();
+  }
+
+  Bytes<outer()> bytes;
+  u8 tag = 3;
+};
+template<class... Ts>
+constexpr usize Slot<Ts...>::inner()
+{
+  return 4;
+}
+template<class T>
+struct Tagged
+{
+  enum class Kind : u8
+  {
+    { Small, Large }
+
+    static constexpr usize inner()
+    {
+      return 4;
+    }
+  };
+
+  static constexpr usize outer()
+  {
+    return Kind::inner();
+  }
+
+  Bytes<outer()> bytes;
+  u8 tag = 4;
+};
+struct Holder
+{
+  Box<i32, i8> box;
+  Pad<i32> pad;
+  Slot<i64> slot;
+  Tagged<u8> tagged;
+};
+int main()
+{
+  std::println(sizeof(Box<i32, i8>), " ", sizeof(Pad<i32>), " ", sizeof(Slot<i64>), " ", sizeof(Tagged<u8>), " ", sizeof(Holder));
+  return 0;
+}
+// expect: 9 5 5 5 24
+//--- step: innerOf, a function template, gives 8: its instances run by Pad<i32>'s member type are copies of it
+template<usize N>
+struct Bytes
+{
+  u8 pad[N];
+};
+template<class... Ts>
+struct Box
+{
+  static constexpr usize inner()
+  {
+    return 8;
+  }
+
+  static constexpr usize outer()
+  {
+    return This::inner();
+  }
+
+  Bytes<outer()> bytes;
+  u8 tag = 1;
+};
+template<class T>
+constexpr usize innerOf()
+{
+  return 8;
+}
+template<class T>
+constexpr usize outerOf()
+{
+  return innerOf<T>();
+}
+template<class T>
+struct Pad
+{
+  Bytes<outerOf<T>()> bytes;
+  u8 tag = 2;
+};
+template<class... Ts>
+struct Slot
+{
+  static constexpr usize inner();
+
+  static constexpr usize outer()
+  {
+    return This::inner();
+  }
+
+  Bytes<outer()> bytes;
+  u8 tag = 3;
+};
+template<class... Ts>
+constexpr usize Slot<Ts...>::inner()
+{
+  return 4;
+}
+template<class T>
+struct Tagged
+{
+  enum class Kind : u8
+  {
+    { Small, Large }
+
+    static constexpr usize inner()
+    {
+      return 4;
+    }
+  };
+
+  static constexpr usize outer()
+  {
+    return Kind::inner();
+  }
+
+  Bytes<outer()> bytes;
+  u8 tag = 4;
+};
+struct Holder
+{
+  Box<i32, i8> box;
+  Pad<i32> pad;
+  Slot<i64> slot;
+  Tagged<u8> tagged;
+};
+int main()
+{
+  std::println(sizeof(Box<i32, i8>), " ", sizeof(Pad<i32>), " ", sizeof(Slot<i64>), " ", sizeof(Tagged<u8>), " ", sizeof(Holder));
+  return 0;
+}
+// expect: 9 9 5 5 28
+//--- step: Slot's inner, defined out of its class, gives 8, and lines added above move it
+// lines added above
+// the functions
+template<usize N>
+struct Bytes
+{
+  u8 pad[N];
+};
+template<class... Ts>
+struct Box
+{
+  static constexpr usize inner()
+  {
+    return 8;
+  }
+
+  static constexpr usize outer()
+  {
+    return This::inner();
+  }
+
+  Bytes<outer()> bytes;
+  u8 tag = 1;
+};
+template<class T>
+constexpr usize innerOf()
+{
+  return 8;
+}
+template<class T>
+constexpr usize outerOf()
+{
+  return innerOf<T>();
+}
+template<class T>
+struct Pad
+{
+  Bytes<outerOf<T>()> bytes;
+  u8 tag = 2;
+};
+template<class... Ts>
+struct Slot
+{
+  static constexpr usize inner();
+
+  static constexpr usize outer()
+  {
+    return This::inner();
+  }
+
+  Bytes<outer()> bytes;
+  u8 tag = 3;
+};
+template<class... Ts>
+constexpr usize Slot<Ts...>::inner()
+{
+  return 8;
+}
+template<class T>
+struct Tagged
+{
+  enum class Kind : u8
+  {
+    { Small, Large }
+
+    static constexpr usize inner()
+    {
+      return 4;
+    }
+  };
+
+  static constexpr usize outer()
+  {
+    return Kind::inner();
+  }
+
+  Bytes<outer()> bytes;
+  u8 tag = 4;
+};
+struct Holder
+{
+  Box<i32, i8> box;
+  Pad<i32> pad;
+  Slot<i64> slot;
+  Tagged<u8> tagged;
+};
+int main()
+{
+  std::println(sizeof(Box<i32, i8>), " ", sizeof(Pad<i32>), " ", sizeof(Slot<i64>), " ", sizeof(Tagged<u8>), " ", sizeof(Holder));
+  return 0;
+}
+// expect: 9 9 9 5 32
+//--- step: the inner of Tagged's enumeration gives 8
+template<usize N>
+struct Bytes
+{
+  u8 pad[N];
+};
+template<class... Ts>
+struct Box
+{
+  static constexpr usize inner()
+  {
+    return 8;
+  }
+
+  static constexpr usize outer()
+  {
+    return This::inner();
+  }
+
+  Bytes<outer()> bytes;
+  u8 tag = 1;
+};
+template<class T>
+constexpr usize innerOf()
+{
+  return 8;
+}
+template<class T>
+constexpr usize outerOf()
+{
+  return innerOf<T>();
+}
+template<class T>
+struct Pad
+{
+  Bytes<outerOf<T>()> bytes;
+  u8 tag = 2;
+};
+template<class... Ts>
+struct Slot
+{
+  static constexpr usize inner();
+
+  static constexpr usize outer()
+  {
+    return This::inner();
+  }
+
+  Bytes<outer()> bytes;
+  u8 tag = 3;
+};
+template<class... Ts>
+constexpr usize Slot<Ts...>::inner()
+{
+  return 8;
+}
+template<class T>
+struct Tagged
+{
+  enum class Kind : u8
+  {
+    { Small, Large }
+
+    static constexpr usize inner()
+    {
+      return 8;
+    }
+  };
+
+  static constexpr usize outer()
+  {
+    return Kind::inner();
+  }
+
+  Bytes<outer()> bytes;
+  u8 tag = 4;
+};
+struct Holder
+{
+  Box<i32, i8> box;
+  Pad<i32> pad;
+  Slot<i64> slot;
+  Tagged<u8> tagged;
+};
+int main()
+{
+  std::println(sizeof(Box<i32, i8>), " ", sizeof(Pad<i32>), " ", sizeof(Slot<i64>), " ", sizeof(Tagged<u8>), " ", sizeof(Holder));
+  return 0;
+}
+// expect: 9 9 9 9 36
+//--- step: back to the program
+template<usize N>
+struct Bytes
+{
+  u8 pad[N];
+};
+template<class... Ts>
+struct Box
+{
+  static constexpr usize inner()
+  {
+    return 4;
+  }
+
+  static constexpr usize outer()
+  {
+    return This::inner();
+  }
+
+  Bytes<outer()> bytes;
+  u8 tag = 1;
+};
+template<class T>
+constexpr usize innerOf()
+{
+  return 4;
+}
+template<class T>
+constexpr usize outerOf()
+{
+  return innerOf<T>();
+}
+template<class T>
+struct Pad
+{
+  Bytes<outerOf<T>()> bytes;
+  u8 tag = 2;
+};
+template<class... Ts>
+struct Slot
+{
+  static constexpr usize inner();
+
+  static constexpr usize outer()
+  {
+    return This::inner();
+  }
+
+  Bytes<outer()> bytes;
+  u8 tag = 3;
+};
+template<class... Ts>
+constexpr usize Slot<Ts...>::inner()
+{
+  return 4;
+}
+template<class T>
+struct Tagged
+{
+  enum class Kind : u8
+  {
+    { Small, Large }
+
+    static constexpr usize inner()
+    {
+      return 4;
+    }
+  };
+
+  static constexpr usize outer()
+  {
+    return Kind::inner();
+  }
+
+  Bytes<outer()> bytes;
+  u8 tag = 4;
+};
+struct Holder
+{
+  Box<i32, i8> box;
+  Pad<i32> pad;
+  Slot<i64> slot;
+  Tagged<u8> tagged;
+};
+int main()
+{
+  std::println(sizeof(Box<i32, i8>), " ", sizeof(Pad<i32>), " ", sizeof(Slot<i64>), " ", sizeof(Tagged<u8>), " ", sizeof(Holder));
+  return 0;
+}
+// expect: 5 5 5 5 20

@@ -242,7 +242,8 @@ elsewhere it lists every root each build. Then, by what changed:
 - **A template's body:** its instances are copied from the new body and checked again, each with its own
   arguments.
 - **A body the compile-time evaluator ran** (any function's: kpp's evaluator runs any function): what ran it is
-  walked again, and the cached answers that ran it are dropped.
+  walked again, and the cached answers that ran it are dropped. One that a class's layout ran (a member's type,
+  `Bytes<capacity()>`, an alignment) is built from scratch: the server keeps the layouts as they were made.
 - **A constant's initializer:** a variable's initializer at a namespace's or a class's level (a namespace's
   `constexpr`, a const global, a class's static member) takes the new one as a body does, the copies of the old one
   that the evaluator read are dropped, and what read the constant is walked and emitted again: what named it, what

@@ -56,6 +56,9 @@ auto GlobalScope::Impl::constHooks() -> const ConstHooks*&
   return hooks;
 }
 
+// (this thread's classes being laid out: GlobalScope::LayoutReads)
+static thread_local int layoutsUnderWay = 0;
+
 auto GlobalScope::Impl::ranBody(const FunctionDecl* def) -> void
 {
   if (const ConstHooks* h = constHooks(); h && h->ran)
@@ -63,15 +66,46 @@ auto GlobalScope::Impl::ranBody(const FunctionDecl* def) -> void
   else if (def->instanceMark) // (an instance's copy, run for the checker)
     ranInChecker(def);
   recordUse(USE_RanBody, def); // (and into a cached answer's collection)
-  if (!recordingInto && recordingDependencies && !constHooks())
+  if (!recordingDependencies)
+    return;
+  // A body a class's layout runs (its member's type `Bytes<outer()>`, an alignment) is noted with the constants layouts read
+  // (readByLayouts): the layouts are kept as they were made, so an edit of it is built from scratch. Until 2026-12-13 a layout
+  // made for a `sizeof` the code generator folds noted none (the run had its hooks, which note it with the code folding it, and no
+  // unit): after an edit of the `inner` that Box's `outer` calls, a compile server kept Box<i32, i8>'s layout, `sizeof(Holder)` 20
+  // where a build from scratch printed 24, silently (kpp/server_class_layout_that_ran_an_edited_function_is_made_again).
+  bool outside = !recordingInto && !constHooks();
+  if (outside || layoutsUnderWay)
   {
     std::lock_guard lock(ranOutsideMutex);
-    ranOutside.insert(def);
+    if (outside)
+      ranOutside.insert(def);
+    if (layoutsUnderWay)
+      ranByLayout(def);
   }
 }
 
-// (this thread's classes being laid out: GlobalScope::LayoutReads)
-static thread_local int layoutsUnderWay = 0;
+auto GlobalScope::Impl::ranByLayout(const FunctionDecl* def) -> void
+{
+  if (!(def->attributes & ATTR_InstanceCopy))
+  {
+    readByLayouts.insert(def);
+    return;
+  }
+  if (!layoutCopies.insert(def).second)
+    return;
+  Span<Decl*> siblings = !def->parent                                  ? (def->file ? def->file->decls : Span<Decl*>())
+                         : def->parent->kind == NodeKind::ClassDecl     ? static_cast<const ClassDecl*>(def->parent)->members
+                         : def->parent->kind == NodeKind::EnumDecl      ? static_cast<const EnumDecl*>(def->parent)->members
+                         : def->parent->kind == NodeKind::NamespaceDecl ? static_cast<const NamespaceDecl*>(def->parent)->decls
+                                                                        : Span<Decl*>();
+  for (const Decl* s : siblings)
+    if (s && s->kind == NodeKind::FunctionDecl && s->token == def->token && s->file == def->file && !(s->attributes & ATTR_InstanceCopy))
+    {
+      readByLayouts.insert(s);
+      return;
+    }
+  layoutCopiesUnplaced.insert(def->file);
+}
 
 GlobalScope::LayoutReads::LayoutReads() { ++layoutsUnderWay; }
 GlobalScope::LayoutReads::~LayoutReads() { --layoutsUnderWay; }
