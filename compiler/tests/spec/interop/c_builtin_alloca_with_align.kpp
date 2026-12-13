@@ -1,0 +1,31 @@
+// spec: GCC's __builtin_alloca_with_align(size, alignment) is stack memory for the rest of the function, as __builtin_alloca's, aligned to its second argument, in bits: a constant power of two from 8 to 2^30, as clang takes it (`true true true`, `29700`; another alignment is an error: interop/c_builtin_alloca_with_align_of_an_alignment_clang_refuses_is_an_error)
+// blender: Eigen's Memory.h, EIGEN_ALIGNED_ALLOCA under GCC and clang (`__builtin_alloca_with_align(SIZE, CHAR_BIT * EIGEN_DEFAULT_ALIGN_BYTES)`), which its matrix products' stack blocks take (20 "'__builtin_alloca_with_align' is not declared")
+extern "C" import "limits.h";
+
+const i32 ALIGN_BYTES = 32;
+
+// Three blocks of one call, aligned to 16, 64 and ALIGN_BYTES bytes, which hold what is written to them while the
+// function runs.
+i32 fill(i32 count)
+{
+  i32* a = static_cast<i32*>(__builtin_alloca_with_align(usize(count) * sizeof(i32), 128));
+  i32* b = static_cast<i32*>(__builtin_alloca_with_align(usize(count) * sizeof(i32), 512));
+  i32* c = static_cast<i32*>(__builtin_alloca_with_align(usize(count) * sizeof(i32), CHAR_BIT * ALIGN_BYTES));
+  for (i32 i = 0; i < count; ++i)
+  {
+    a[i] = i;
+    b[i] = i * 2;
+    c[i] = i * 3;
+  }
+  std::println((unsigned long long)a % 16 == 0, " ", (unsigned long long)b % 64 == 0, " ", (unsigned long long)c % ALIGN_BYTES == 0);
+  i32 total = 0;
+  for (i32 i = 0; i < count; ++i)
+    total += a[i] + b[i] + c[i];
+  return total;
+}
+
+int main()
+{
+  std::println(fill(100));
+  return 0;
+}

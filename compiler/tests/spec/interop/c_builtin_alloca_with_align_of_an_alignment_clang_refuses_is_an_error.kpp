@@ -1,0 +1,40 @@
+// spec: an alignment of __builtin_alloca_with_align that clang refuses is an error, as clang's: one that is no constant, one that is no power of two, one below a byte (8 bits) and one beyond 2^30 bits (GCC takes up to 2^31)
+// error: c_builtin_alloca_with_align_of_an_alignment_clang_refuses_is_an_error.kpp:11: error: __builtin_alloca_with_align's alignment is no constant: clang takes a constant power of two from 8 bits to 2^30 (GCC to 2^31)
+// error: c_builtin_alloca_with_align_of_an_alignment_clang_refuses_is_an_error.kpp:18: error: __builtin_alloca_with_align's alignment is 12 bits: clang takes a constant power of two from 8 bits to 2^30 (GCC to 2^31)
+// error: c_builtin_alloca_with_align_of_an_alignment_clang_refuses_is_an_error.kpp:25: error: __builtin_alloca_with_align's alignment is 4 bits: clang takes a constant power of two from 8 bits to 2^30 (GCC to 2^31)
+// error: c_builtin_alloca_with_align_of_an_alignment_clang_refuses_is_an_error.kpp:32: error: __builtin_alloca_with_align's alignment is 2147483648 bits: clang takes a constant power of two from 8 bits to 2^30 (GCC to 2^31)
+extern "C" import "stdlib.h";
+
+// (an alignment the caller gives)
+i32 given(i32 count, usize bits)
+{
+  u8* bytes = (u8*)__builtin_alloca_with_align(usize(count), bits);
+  bytes[0] = 1;
+  return bytes[0];
+}
+
+i32 twelve(i32 count)
+{
+  u8* bytes = (u8*)__builtin_alloca_with_align(usize(count), 12);
+  bytes[0] = 2;
+  return bytes[0];
+}
+
+i32 halfByte(i32 count)
+{
+  u8* bytes = (u8*)__builtin_alloca_with_align(usize(count), 4);
+  bytes[0] = 3;
+  return bytes[0];
+}
+
+i32 beyond(i32 count)
+{
+  u8* bytes = (u8*)__builtin_alloca_with_align(usize(count), usize(1) << 31);
+  bytes[0] = 4;
+  return bytes[0];
+}
+
+i32 main()
+{
+  return given(3, 64) + twelve(3) + halfByte(3) + beyond(3);
+}
