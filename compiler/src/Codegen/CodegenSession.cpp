@@ -2947,6 +2947,23 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     traitSourcesChanged.insert(traitSourcesChanged.end(), it->second.sources.begin(), it->second.sources.end());
     it = sh.traitValues.erase(it); // (taken again where the code holding it is emitted again)
   }
+  // So are the names qualifiednameof wrote (Shared::namesWritten): one written otherwise now, an instance in it given another
+  // alias or none (GlobalScope::aliasNameOf, made again after such an edit), is held by code that is emitted again, noted by
+  // those instances (edited, below). Until 2026-12-13 it kept the name it had: after `constexpr u32 MAXIMUM = 7;` became 9,
+  // `qualifiednameof(Limited<7>)` wrote `Label`, which `using Label = Limited<MAXIMUM>;` names no more, where a build from
+  // scratch wrote `Limited<7>`, silently (kpp/server_alias_of_an_edited_constant_names_its_new_instance).
+  std::vector<const Decl*> nameSourcesChanged;
+  for (auto it = sh.namesWritten.begin(); it != sh.namesWritten.end();)
+  {
+    std::string why;
+    if (e.types.sourceName(it->first, e.symbols, why, [&](const Ty* t) { return e.global.aliasNameOf(t); }) == it->second.text && why.empty())
+    {
+      ++it;
+      continue;
+    }
+    nameSourcesChanged.insert(nameSourcesChanged.end(), it->second.sources.begin(), it->second.sources.end());
+    it = sh.namesWritten.erase(it); // (written again where the code holding it is emitted again)
+  }
   std::map<std::string, std::string> constantLines;
   std::vector<Shared::GlobalInit> globalsAgain;
   // (a constant's made again with the layouts the code is emitted with: here, or where an edit changed class layouts once the
@@ -3052,6 +3069,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   for (const auto& [key, taken] : valuesChanged)
     edited.insert(taken.source);
   edited.insert(traitSourcesChanged.begin(), traitSourcesChanged.end());
+  edited.insert(nameSourcesChanged.begin(), nameSourcesChanged.end());
   // The constant globals whose evaluation ran a changed or removed body: their data made again, kept
   // when it is the same (keptConstantGlobal), else codegen in full. No walk records that a global's
   // initializer read a constructor, so the readers above miss them: until 2026-11-10 a constant `const V

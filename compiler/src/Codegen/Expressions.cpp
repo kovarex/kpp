@@ -4,6 +4,24 @@
 // change.
 #include "Emitter.hpp"
 
+// The declarations of the class and enumeration instances in t whose aliases TypeTable::sourceName looks up, each once: t's
+// own and its arguments', through pointers, references and arrays (qualifiednameof's name, Shared::namesWritten).
+static void instancesNamed(const Ty* t, std::vector<const Decl*>& out)
+{
+  while (t && (t->kind == TyKind::Pointer || t->isReference() || t->kind == TyKind::Array))
+    t = t->inner;
+  if (!t || (t->kind != TyKind::Class && t->kind != TyKind::Enum) || t->args.empty())
+    return;
+  if (t->decl && std::find(out.begin(), out.end(), t->decl) == out.end())
+    out.push_back(t->decl);
+  for (const Ty* a : t->args)
+    if (a && a->kind == TyKind::Pack)
+      for (const Ty* element : a->args)
+        instancesNamed(element, out);
+    else if (a && a->kind != TyKind::Value)
+      instancesNamed(a, out);
+}
+
 auto codegen::Emitter::arrowOperand(Value p, Node* at) -> Value
 {
   for (int depth = 0; depth < maxArrowChain && isClass(p.ty); ++depth)
@@ -902,6 +920,19 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         std::string text = types.sourceName(named, symbols, why, [&](const Ty* t) { return global.aliasNameOf(t); });
         if (!why.empty())
           fail(e, "qualifiednameof(" + types.toString(named, &symbols) + "): " + why + " has no name to write outside where it is declared");
+        // (named again by a compile server's next build, Shared::namesWritten: an edit can give an instance in it another alias)
+        if (why.empty() && GlobalScope::recordsDependencies())
+        {
+          std::vector<const Decl*> sources;
+          instancesNamed(named, sources);
+          if (!sources.empty())
+          {
+            for (const Decl* d : sources)
+              noteInlined(d);
+            std::lock_guard lock(sh.variableValuesMutex);
+            sh.namesWritten[named] = Shared::NameWritten{std::move(sources), text};
+          }
+        }
         return {cStringConstant(text), e->ty};
       }
       const Ty* infoTy = e->ty ? types.stripRef(e->ty) : nullptr;

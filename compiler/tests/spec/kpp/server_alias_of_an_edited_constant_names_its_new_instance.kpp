@@ -1,0 +1,139 @@
+// spec: a compile server follows an alias that an edit of a constant makes name another instance (`using Label = Limited<LABEL_SIZE>;`, LABEL_SIZE 7 made 9), as a build from scratch does (design.md 8.3): qualifiednameof writes the alias for the instance it names now and the template and its arguments for the one it named, in functions of another file and inside another instance's arguments (`std::Pair<Limited<7>, i32>`), and an error names the two instances so; the builds stay incremental. Until 2026-12-13 a compile server kept the instance each alias named when it first looked: after the edit `qualifiednameof(Limited<7>)` was still `Label`, silently, and the error said `a Label does not convert to Limited<9>` where a build from scratch says `a Limited<7> does not convert to Label`
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  std::println(oldName(), " ", newName(), " ", pairName(), " ", capped("a label longer than both"));
+  return 0;
+}
+// expect: Label Limited<9> std::Pair<Label, i32> a label
+//--- file: limits.kpp
+constexpr u32 LABEL_SIZE = 7;
+//--- file: names.kpp
+std::StringView oldName() { return qualifiednameof(Limited<7>); }
+std::StringView newName() { return qualifiednameof(Limited<9>); }
+std::StringView pairName() { return qualifiednameof(std::Pair<Limited<7>, i32>); }
+//--- file: limited.kpp
+template<u32 MAXIMUM>
+class Limited
+{
+public:
+  Limited(std::StringView value) : value(value)
+  {
+    if (this.value.size() > MAXIMUM)
+      this.value.resize(MAXIMUM);
+  }
+
+  std::String value;
+};
+
+using Label = Limited<LABEL_SIZE>;
+
+std::String capped(std::StringView text)
+{
+  Label label(text);
+  return label.value;
+}
+//--- step: the constant edited: the alias names another instance
+i32 main()
+{
+  std::println(oldName(), " ", newName(), " ", pairName(), " ", capped("a label longer than both"));
+  return 0;
+}
+// expect: Limited<7> Label std::Pair<Limited<7>, i32> a label l
+//--- file: limits.kpp
+constexpr u32 LABEL_SIZE = 9;
+//--- file: names.kpp
+std::StringView oldName() { return qualifiednameof(Limited<7>); }
+std::StringView newName() { return qualifiednameof(Limited<9>); }
+std::StringView pairName() { return qualifiednameof(std::Pair<Limited<7>, i32>); }
+//--- file: limited.kpp
+template<u32 MAXIMUM>
+class Limited
+{
+public:
+  Limited(std::StringView value) : value(value)
+  {
+    if (this.value.size() > MAXIMUM)
+      this.value.resize(MAXIMUM);
+  }
+
+  std::String value;
+};
+
+using Label = Limited<LABEL_SIZE>;
+
+std::String capped(std::StringView text)
+{
+  Label label(text);
+  return label.value;
+}
+//--- step: an error naming both instances
+i32 main()
+{
+  std::println(oldName(), " ", newName(), " ", pairName(), " ", capped("a label longer than both"));
+  Label label = Limited<7>("x");
+  return 0;
+}
+// error: a Limited<7> does not convert to Label: Limited<7> does not derive from Label
+//--- file: limits.kpp
+constexpr u32 LABEL_SIZE = 9;
+//--- file: names.kpp
+std::StringView oldName() { return qualifiednameof(Limited<7>); }
+std::StringView newName() { return qualifiednameof(Limited<9>); }
+std::StringView pairName() { return qualifiednameof(std::Pair<Limited<7>, i32>); }
+//--- file: limited.kpp
+template<u32 MAXIMUM>
+class Limited
+{
+public:
+  Limited(std::StringView value) : value(value)
+  {
+    if (this.value.size() > MAXIMUM)
+      this.value.resize(MAXIMUM);
+  }
+
+  std::String value;
+};
+
+using Label = Limited<LABEL_SIZE>;
+
+std::String capped(std::StringView text)
+{
+  Label label(text);
+  return label.value;
+}
+//--- step: back to the first
+i32 main()
+{
+  std::println(oldName(), " ", newName(), " ", pairName(), " ", capped("a label longer than both"));
+  return 0;
+}
+// expect: Label Limited<9> std::Pair<Label, i32> a label
+//--- file: limits.kpp
+constexpr u32 LABEL_SIZE = 7;
+//--- file: names.kpp
+std::StringView oldName() { return qualifiednameof(Limited<7>); }
+std::StringView newName() { return qualifiednameof(Limited<9>); }
+std::StringView pairName() { return qualifiednameof(std::Pair<Limited<7>, i32>); }
+//--- file: limited.kpp
+template<u32 MAXIMUM>
+class Limited
+{
+public:
+  Limited(std::StringView value) : value(value)
+  {
+    if (this.value.size() > MAXIMUM)
+      this.value.resize(MAXIMUM);
+  }
+
+  std::String value;
+};
+
+using Label = Limited<LABEL_SIZE>;
+
+std::String capped(std::StringView text)
+{
+  Label label(text);
+  return label.value;
+}

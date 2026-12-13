@@ -4275,7 +4275,12 @@ std::string GlobalScope::withAliasNames(const std::string& message)
 
 void GlobalScope::makeAliasNames()
 {
-  if (!impl->aliasNamesMade || impl->aliasNamesVersion != impl->indexVersion)
+  // (again once an edit indexed declarations anew, or forgot an alias's declared type: a constant's edit makes `using Label =
+  // Limited<MAXIMUM>;` name another instance. Until 2026-12-13 only the first: the table kept the instance the alias had named,
+  // so that a compile server's qualifiednameof wrote its alias for the old instance, which it names no more, and for the new
+  // instance the template's spelling, as the messages printed it, where a build from scratch writes the alias for the new one)
+  const uint64_t typesForgotten = impl->aliasTypesForgotten.load(std::memory_order_relaxed);
+  if (!impl->aliasNamesMade || impl->aliasNamesVersion != impl->indexVersion || impl->aliasNamesTypes != typesForgotten)
   {
     impl->messageAliasesMade = false;
     // Every namespace's and class's entries, from the global scope down (classes that are no template's), with each alias
@@ -4344,6 +4349,7 @@ void GlobalScope::makeAliasNames()
       impl->aliasNames[aliased] = closest.second.size() == 1 ? *closest.second.begin() : std::string();
     impl->aliasNamesMade = true;
     impl->aliasNamesVersion = impl->indexVersion;
+    impl->aliasNamesTypes = typesForgotten;
   }
 }
 
@@ -4790,6 +4796,8 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
         return fail("the declared type of a data member, a global or a class read a changed function or constant (a layout may change)");
       if (retyped && owner->kind == NodeKind::FunctionDecl)
         retyped->push_back({owner, owner->cachedType.load(std::memory_order_acquire)});
+      if (owner->kind == NodeKind::UsingAliasDecl)
+        impl->aliasTypesForgotten.fetch_add(1, std::memory_order_relaxed); // (aliasNameOf's table is made again)
       const_cast<Decl*>(owner)->cachedType.store(nullptr, std::memory_order_release);
       {
         std::lock_guard l(deps->mutex);

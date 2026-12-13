@@ -398,9 +398,13 @@ the evaluator keeps it before codegen asks for anything: one it forgot, or that 
 emitted again and its object made again. Each value of a built-in trait that code holds
 (`isNothrowDefaultConstructible<After>` folded, an `if constexpr` on one, a constant global made of one) is looked up
 again the same way: one forgotten or changed has the code holding it emitted again, and a constant global made of it made
-again. A class that only what an edit took
-out laid out goes, and its bases' and members' classes stay only while a layout that stays holds them: `Pair<i8, u16>`,
-which no function constructs any more, takes its base `PairBase<i8, u16>` and that one's elements with it.
+again. So is each name qualifiednameof wrote of a type that holds a template's instance, written again with the aliases
+as they are now: an edit that makes an alias name another instance (a constant its argument reads: `using Label =
+Limited<LABEL_SIZE>;`) has the table of aliases made again, and the code holding a name written otherwise now is emitted
+again (the old instance's `Limited<7>`, the new one's `Label`); the messages name the instances by the new table. A
+class that only what an edit took out laid out goes, and its bases' and members' classes stay only while a layout that
+stays holds them: `Pair<i8, u16>`, which no function constructs any more, takes its base `PairBase<i8, u16>` and that
+one's elements with it.
 
 ## Release builds
 

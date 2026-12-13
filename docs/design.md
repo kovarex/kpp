@@ -713,7 +713,9 @@ template<typename T> void addValues(const T& object, Values& result)
   template and its arguments stay. An alias counts when it is a `using X = ...;` at namespace or class scope that code
   outside may name: not an alias template, not one in a function or a class template, not private or protected, not
   private to its file. An alias of a type that is no template's instance changes nothing (`using Number = i32;` leaves
-  `i32`). The table (GlobalScope::aliasNameOf) is made at the first qualifiednameof codegen writes. **Error messages
+  `i32`). The table (GlobalScope::aliasNameOf) is made at the first qualifiednameof codegen writes, and made again when an
+  edit can change it: declarations added or taken out, an alias's type forgotten (a compile server's edit of a constant
+  that its arguments read makes it name another instance). **Error messages
   name instances the same way:** the build's errors and warnings have each aliased instance's printed name replaced by
   its alias, but where another class's instance prints alike or the name is part of a longer one
   (GlobalScope::withAliasNames).

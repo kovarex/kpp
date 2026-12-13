@@ -1022,10 +1022,13 @@
   // GlobalScope::indexVersion: one more for each edit's indexing or unindexing of declarations.
   uint64_t indexVersion = 0;
   // GlobalScope::aliasNameOf: each template instance one alias names, by its type, with the alias as qualifiednameof writes
-  // it; an instance two or more name has an empty one. Made at the first ask, again after the index changed.
+  // it; an instance two or more name has an empty one. Made at the first ask, again after the index changed or an edit forgot
+  // an alias's declared type (aliasTypesForgotten, one more each time: invalidateReaders), which may name another instance now.
   std::mutex aliasNamesMutex;
   bool aliasNamesMade = false;
   uint64_t aliasNamesVersion = 0;
+  uint64_t aliasNamesTypes = 0; // (aliasTypesForgotten as it was made)
+  std::atomic<uint64_t> aliasTypesForgotten{0};
   std::unordered_map<const Ty*, std::string> aliasNames;
   // GlobalScope::withAliasNames: each aliased instance's name as a message prints it (`ID<EntityPrototype>`) with its alias,
   // longest first, for the aliasNames it was made from (made again with them); none where two types print alike.

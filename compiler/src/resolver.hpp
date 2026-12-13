@@ -690,7 +690,8 @@ public:
   // qualifiednameof's alias of a template's instance (design.md 8.3): of the `using X = Instance;` that name t (without const)
   // at namespace or class scope, the one closest to the global scope, X as written from anywhere (`EntityID`, `Game::ItemID`,
   // `Surface::Index`); empty when there is none or two are closest. An alias template, one in a function, in a class
-  // template, private or protected or private to its file does not count. Made at the first ask, again after the index changed.
+  // template, private or protected or private to its file does not count. Made at the first ask, again after the index changed
+  // or an edit forgot an alias's declared type (it may name another instance now: a constant's edit).
   std::string aliasNameOf(const Ty* t);
   // A message with each template instance's name replaced by its alias as aliasNameOf chooses it (`EntityID` for
   // `ID<EntityPrototype>`, `std::Vector<EntityID>`; kovarex, 2026-11-21: "use this in error messages as well, this would make
@@ -1075,7 +1076,8 @@ private:
   struct Impl;
   const Ty* inTypeContextOf(Node* t, Decl* param, bool asArgument, Decl* context, const TemplateArgs& args, bool inClass = true,
                             const TemplateArgs* earlier = nullptr);
-  // aliasNameOf's table, made again after the index changed (under Impl::aliasNamesMutex).
+  // aliasNameOf's table, made again after the index changed or an alias's declared type was forgotten (under
+  // Impl::aliasNamesMutex).
   void makeAliasNames();
   // Types `nodes` (f itself, or an instantiation's copy of f's nodes) for one instantiation of f;
   // returns what the body's returns deduced (an `auto` function's return type), or null.

@@ -441,6 +441,18 @@ namespace codegen
       bool value = false;
     };
     std::map<std::pair<std::string, std::vector<const Ty*>>, TraitValue> traitValues;
+    // The names qualifiednameof wrote (`Label` for Limited<7>, the instance's one alias: GlobalScope::aliasNameOf), by the type
+    // named, with the text and the declarations of the instances in it whose aliases it looked up (sources). An edit can give one
+    // of those another alias, or none, with no walk of the code holding the name reading anything (a constant's edit makes `using
+    // Label = Limited<MAXIMUM>;` name another instance), so a server's build names each one again (rebuildModules): what holds
+    // one written otherwise now is emitted again (the definitions note its sources as initializers they read,
+    // Shared::Definition::inlined). A type with no instance in it (`Entity*`) is none: no alias names it.
+    struct NameWritten
+    {
+      std::vector<const Decl*> sources;
+      std::string text;
+    };
+    std::unordered_map<const Ty*, NameWritten> namesWritten;
     // A variable template's object for some arguments (Emitter::variableTemplateObject: `@"isSmall<Holder>"`, defined in the
     // shared declarations by its first use), by its IR name: the variable template as it was named, the value's key in
     // variableValues (empty: its fold took none), the type its definition gives it and the one its value is converted to, and
@@ -456,7 +468,7 @@ namespace codegen
       enum class Kind : uint8_t { Scalar, Object, Global } kind = Kind::Scalar;
     };
     std::map<std::string, VariableObject> variableObjects;
-    std::mutex variableValuesMutex; // (the three: emitters take them on every thread)
+    std::mutex variableValuesMutex; // (the four: emitters take them on every thread)
     NameKeyMap<std::string> threadLocalInits; // a thread_local global built per thread -> the function building it
     std::vector<NameKeySet> vtablesIn; // per module: the vtables it already has
     // Per module: each of those vtables and descriptors -> the functions whose emission asked the module for it, by the hashes of
