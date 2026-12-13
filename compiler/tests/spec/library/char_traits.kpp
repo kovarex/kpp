@@ -1,0 +1,78 @@
+// spec: the library's CharTraits<C> (std::char_traits) gives C++'s operations on char, wchar_t, char8_t, char16_t and char32_t: length, compare, find, move (its ranges may overlap), copy, assign and eq, lt (a char as its unsigned char), and int_type with eof(), not_eof, to_int_type (a char's is its unsigned char's value, never eof()), to_char_type and eq_int_type; length is a constant, so a constexpr object built from a literal measures it, and a class deriving from CharTraits<char> (nlohmann json's char_traits<unsigned char>) names its members; clang and g++ print the same
+// found by the Blender thread (2026-12-13): BLI_string_ref.hh's constexpr StringRef and StringRefNull measure a literal by std::char_traits<char>::length: "'char_traits' is not declared", and 282 "the constexpr variable X is no constant" of the constants built from literals (node_idname, REMOTE_LIBRARY_TOP_META_FILE_NAME)
+struct Ref
+{
+  const char* data = nullptr;
+  i64 size = 0;
+
+  implicit constexpr Ref(const char* text) : data(text), size(i64(std::CharTraits<char>::length(text))) {}
+};
+
+constexpr Ref META_FILE_NAME = "_asset-library-meta.json";
+static_assert(META_FILE_NAME.size == 24);
+
+// nlohmann json's char_traits<unsigned char>: CharTraits<char>'s members, its own int_type and eof().
+struct ByteTraits : std::CharTraits<char>
+{
+  using char_type = u8;
+  using int_type = u64;
+
+  static int_type to_int_type(char_type c) noexcept { return static_cast<int_type>(c); }
+  static constexpr int_type eof() noexcept { return static_cast<int_type>(std::CharTraits<char>::eof()); }
+};
+
+i32 sign(i32 c) { return c < 0 ? -1 : c > 0 ? 1 : 0; }
+
+// A move to the right within one array, in a constant evaluation.
+constexpr char shiftedThird()
+{
+  char text[7] = {'a', 'b', 'c', 'd', 'e', 'f', 0};
+  std::CharTraits<char>::move(text + 1, text, 5);
+  return text[2];
+}
+
+i32 main()
+{
+  using Traits = std::CharTraits<char>;
+  constexpr usize length = Traits::length("hello");
+  constexpr char third = shiftedThird();
+  std::println(META_FILE_NAME.size, " ", length, " ", Traits::length(""), " ", third);
+
+  const char* hello = "hello";
+  std::println(Traits::find(hello, 5, 'l') - hello, " ", Traits::find(hello, 2, 'l') == nullptr, " ",
+               Traits::find(hello, 0, 'h') == nullptr);
+  std::println(Traits::lt('a', '\xe9'), " ", Traits::lt('\xe9', 'a'), " ", Traits::eq('x', 'x'), " ",
+               sign(Traits::compare("abc", "ab\xe9", 3)), " ", sign(Traits::compare("ab\xe9", "abc", 3)), " ",
+               sign(Traits::compare("abc", "abd", 2)));
+
+  char buffer[8] = {'a', 'b', 'c', 'd', 'e', 'f', 0, 0};
+  Traits::move(buffer + 1, buffer, 5);
+  std::println((const char*)buffer);
+  Traits::move(buffer, buffer + 2, 4);
+  std::println((const char*)buffer);
+  Traits::copy(buffer, "xyz", 3);
+  Traits::assign(buffer + 3, 2, '-');
+  char c = 'q';
+  Traits::assign(c, 'r');
+  std::println((const char*)buffer, " ", c);
+
+  std::println(Traits::eof(), " ", Traits::to_int_type('\xff'), " ", Traits::to_int_type('A'), " ",
+               Traits::eq_int_type(Traits::to_int_type('\xff'), Traits::eof()), " ",
+               Traits::to_char_type(Traits::to_int_type('\xff')) == '\xff', " ", Traits::not_eof(Traits::eof()), " ",
+               Traits::not_eof(65));
+  std::println(std::isSame<Traits::char_type, char>, " ", std::isSame<Traits::int_type, i32>, " ",
+               std::isSame<Traits::comparison_category, std::strong_ordering>);
+
+  std::println(std::CharTraits<char16_t>::eof(), " ", std::CharTraits<char32_t>::eof(), " ",
+               std::CharTraits<char8_t>::eof(), " ", std::CharTraits<char16_t>::length(u"wide"), " ",
+               std::CharTraits<char32_t>::length(U"wider"), " ", std::CharTraits<char16_t>::to_int_type(u'\xffff'));
+  using Wide = std::CharTraits<wchar_t>;
+  const wchar_t* text = L"text";
+  std::println(Wide::length(text), " ", sizeof(Wide::int_type) == sizeof(wchar_t), " ",
+               Wide::eq_int_type(Wide::eof(), Wide::to_int_type(L'w')), " ", Wide::not_eof(Wide::eof()) == 0, " ",
+               Wide::find(text, 4, L'x') - text, " ", Wide::find(text, 4, L'q') == nullptr);
+
+  std::println(ByteTraits::eof(), " ", ByteTraits::to_int_type(u8(200)), " ", ByteTraits::length("four"), " ",
+               ByteTraits::lt('a', '\x80'));
+  return 0;
+}

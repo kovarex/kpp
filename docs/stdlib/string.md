@@ -200,3 +200,33 @@ Members: StringView's of the same names and forms, a unit where StringView takes
 `<=>` and what they give. Comparisons go unit by unit, as WString's, a proper prefix before the longer view.
 A view is no text piece (it has no `appendTo`, as WString has none). `hashOf(view)` is the hash of a WString of
 the same units, as std::hash's of a wstring_view and a wstring are equal.
+
+## CharTraits
+
+`CharTraits<C>` (std::char_traits): the operations on a character type that C++'s strings and streams are
+written over, for code that names them; String, WString and the views take none (core/CharTraits.kpp). C is
+`char`, `wchar_t`, `char8_t`, `char16_t` or `char32_t`; another type is an error. Its members are static, and
+each can be called in a constant expression:
+
+- `char_type`: C. `int_type`: a type that holds every value of C and `eof()`: `i32` (C's int) for char,
+  wint_t for wchar_t (`u16` on Windows, `u32` on Linux, `i32` on macOS, iOS and FreeBSD), `u32` for char8_t
+  and char32_t, `u16` for char16_t. `comparison_category`: `strong_ordering`.
+- `assign(c, d)` sets the character c to d. `eq(a, b)` is `a == b`, `lt(a, b)` is `a < b` of a char's
+  unsigned char values ('a' before '\xe9') and of the other types' values.
+- `compare(a, b, n)`: the first n characters at a and b, in order: negative when, at the first that differ,
+  a's comes first by lt, positive when b's does, 0 when none differ.
+- `length(s)`: the number of characters before the first `C()` at s.
+- `find(s, n, c)`: a pointer to the first of the n characters at s that equals c, or null.
+- `move(to, from, n)` writes the n characters at from to to, as if through a copy of them (the two may
+  overlap), `copy(to, from, n)` the same of characters that do not overlap them, and `assign(s, n, c)` c to
+  each of the n characters at s; each returns its first argument.
+- `to_int_type(c)`: c as an int_type: a char's unsigned char value (`to_int_type('\xff')` is 255), and a
+  char16_t's `0xffff` as `0xfffd`'s (U+FFFD), so that no char, char8_t or char16_t gives `eof()`.
+  `to_char_type(i)`: i as a C, which gives back the character of `to_int_type(c)`. `eq_int_type(i, j)`:
+  `i == j`.
+- `eof()`: the int_type that marks the end of input: -1 for char, WEOF for wchar_t (`0xffff` on Windows,
+  `0xffffffff` on Linux, -1 on the others), int_type's greatest value for char8_t, char16_t and char32_t.
+  `not_eof(i)`: i, or 0 when i is `eof()`.
+
+*Differences from C++*: `off_type`, `pos_type` and `state_type`, the types of C++'s streams, are not
+provided.

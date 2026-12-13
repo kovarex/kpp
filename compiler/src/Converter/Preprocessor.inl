@@ -2649,6 +2649,7 @@
   // global: `::name`, as inside a namespace with its own `malloc`, `std::malloc` meant the C one.
   const std::map<std::string, std::string> stdNames = {
     {"string", "std::String"}, {"string_view", "std::StringView"}, {"wstring", "std::WString"}, {"wstring_view", "std::WStringView"},
+    {"char_traits", "std::CharTraits"},
     {"vector", "std::Vector"}, {"pair", "std::Pair"},
     {"optional", "std::Optional"}, {"map", "std::Map"}, {"set", "std::Set"}, {"unordered_map", "std::HashMap"}, {"unordered_set", "std::HashSet"},
     {"deque", "std::Deque"}, {"list", "std::List"}, {"array", "std::Array"}, {"span", "std::Span"}, {"dynamic_extent", "std::dynamicExtent"}, {"unique_ptr", "std::UniquePtr"}, {"default_delete", "std::DefaultDelete"}, {"queue", "std::Queue"},
