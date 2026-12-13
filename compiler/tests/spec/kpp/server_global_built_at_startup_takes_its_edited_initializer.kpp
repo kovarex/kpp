@@ -1,0 +1,140 @@
+// spec: a compile server's build after an edit of the initializer of a global built at startup (a variable, a class's
+// static member, a class object: the function they call reads a global that is not constant) is incremental and emits its
+// startup function again from the new initializer, as it does, under its instance's arguments, a class template's static
+// member's after an edit of the function its initializer calls; its program prints what a build from scratch prints. Until
+// 2026-12-13 the startup function was emitted again from the initializer it had been emitted from, silently (`3` for `13`
+// once `i32 g = pick();` became `i32 g = pick() + 10;`), and a class template's static member's could not be (codegen in full)
+// found by the compile server's edit fuzzer (kpp/server_constant_global_that_stops_being_a_constant, 2026-12-13)
+// steps: incremental
+//--- step: the program
+i32 counter = 0;
+
+i32 pick() { return 3 + counter; }
+
+struct Gui
+{
+  static i32 scale = pick();
+};
+
+struct Box
+{
+  Box(i32 x) : v(x) {}
+
+  i32 v = 0;
+};
+
+template<typename T>
+struct Counted
+{
+  static i32 instances = pick() + i32(sizeof(T));
+};
+
+i32 g = pick();
+const Box box = Box(pick());
+
+int main()
+{
+  counter = 5;
+  std::println(g, " ", Gui::scale, " ", box.v, " ", Counted<i32>::instances, " ", Counted<i64>::instances, " ", pick());
+  return 0;
+}
+// expect: 3 3 3 7 11 8
+//--- step: the initializers edited
+i32 counter = 0;
+
+i32 pick() { return 3 + counter; }
+
+struct Gui
+{
+  static i32 scale = pick() * 2;
+};
+
+struct Box
+{
+  Box(i32 x) : v(x) {}
+
+  i32 v = 0;
+};
+
+template<typename T>
+struct Counted
+{
+  static i32 instances = pick() + i32(sizeof(T));
+};
+
+i32 g = pick() + 10;
+const Box box = Box(pick() + 100);
+
+int main()
+{
+  counter = 5;
+  std::println(g, " ", Gui::scale, " ", box.v, " ", Counted<i32>::instances, " ", Counted<i64>::instances, " ", pick());
+  return 0;
+}
+// expect: 13 6 103 7 11 8
+//--- step: the function they call edited
+i32 counter = 0;
+
+i32 pick() { return 4 + counter; }
+
+struct Gui
+{
+  static i32 scale = pick() * 2;
+};
+
+struct Box
+{
+  Box(i32 x) : v(x) {}
+
+  i32 v = 0;
+};
+
+template<typename T>
+struct Counted
+{
+  static i32 instances = pick() + i32(sizeof(T));
+};
+
+i32 g = pick() + 10;
+const Box box = Box(pick() + 100);
+
+int main()
+{
+  counter = 5;
+  std::println(g, " ", Gui::scale, " ", box.v, " ", Counted<i32>::instances, " ", Counted<i64>::instances, " ", pick());
+  return 0;
+}
+// expect: 14 8 104 8 12 9
+//--- step: the initializers as they were
+i32 counter = 0;
+
+i32 pick() { return 4 + counter; }
+
+struct Gui
+{
+  static i32 scale = pick();
+};
+
+struct Box
+{
+  Box(i32 x) : v(x) {}
+
+  i32 v = 0;
+};
+
+template<typename T>
+struct Counted
+{
+  static i32 instances = pick() + i32(sizeof(T));
+};
+
+i32 g = pick();
+const Box box = Box(pick());
+
+int main()
+{
+  counter = 5;
+  std::println(g, " ", Gui::scale, " ", box.v, " ", Counted<i32>::instances, " ", Counted<i64>::instances, " ", pick());
+  return 0;
+}
+// expect: 4 4 4 8 12 9

@@ -1526,7 +1526,7 @@ auto codegen::Emitter::emitGlobalConstructor(VariableDecl* v, const std::string&
   std::string guard = name.substr(0, name.size() - 1) + ".tlsguard\"";
   {
     std::lock_guard lock(sh.definitionsMutex);
-    if (sh.globalInits.emplace(fnName, Shared::GlobalInit{v, name, t, init, at, perThread, definition, startupAt, build}).second)
+    if (sh.globalInits.emplace(fnName, Shared::GlobalInit{v, name, t, init, at, perThread, definition, startupAt, build, currentClassTy}).second)
     {
       sh.globalInitsOf[v].push_back(fnName);
       if (def != v)

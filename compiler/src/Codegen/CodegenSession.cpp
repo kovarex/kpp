@@ -2437,9 +2437,14 @@ static bool sameConstValue(const ConstValue& a, const ConstValue& b)
 // it appends then taken back), the same definition as the kept one changes nothing, and one that differs in its value alone
 // (naming the globals and types the kept one names) goes to madeAgain, by the kept line, to take its place (the modules
 // assembled again with it, as a build from scratch defines it). A definition with more beside it, or none (it fails, or wants a
-// constructor now), and a template's member (one global per instance), are codegen in full, as before 2026-11-10 every one was
-// (Util/Vector.kpp's constructor read by CargoPod::processionSpawnOffset, stdlib Vector's by UtilityConstants::colorFilters),
-// and until 2026-12-12 one whose value changed.
+// constructor now: a startup or exit function it had not, Shared::globalInits, no line of the shared declarations), and a
+// template's member (one global per instance), are codegen in full, as before 2026-11-10 every one was (Util/Vector.kpp's
+// constructor read by CargoPod::processionSpawnOffset, stdlib Vector's by UtilityConstants::colorFilters), and until 2026-12-12
+// one whose value changed. Until 2026-12-13 one that wanted a constructor now took `@"ch" = linkonce_odr global i32
+// zeroinitializer` as its new value's line, and its constructor stayed with the definitions: emitted a second time where the
+// rebuild emitted it again for the edited function it calls (clang: `invalid redefinition of function 'kpp.init.ch'`), and kept
+// beside the constant data after a build with an error had made a constexpr global no constant and the next build fixed it,
+// storing into the data at startup (the program crashed: kpp/server_constant_global_that_stops_being_a_constant).
 static bool keptConstantGlobal(Shared& sh, Emitter& e, const Decl* g, std::map<std::string, std::string>& madeAgain)
 {
   if (g->kind != NodeKind::VariableDecl)
@@ -2474,7 +2479,7 @@ static bool keptConstantGlobal(Shared& sh, Emitter& e, const Decl* g, std::map<s
     return false;
   auto lock = e.sharedLock();
   size_t entriesBefore = sh.decls.entries.size(), errorsBefore = e.errors.size(), inlinedBefore = e.inlinedNow.size();
-  size_t hiddenBefore = e.hiddenErrors;
+  size_t hiddenBefore = e.hiddenErrors, startupsBefore = sh.globalInits.size();
   bool same = false;
   std::string another; // (its definition now, where its value alone changed)
   sh.globals.erase(named);
@@ -2507,7 +2512,7 @@ static bool keptConstantGlobal(Shared& sh, Emitter& e, const Decl* g, std::map<s
         lines.push_back(rest.substr(0, end));
         rest.remove_prefix(end);
       }
-    if (again == name && lines.size() == 2 && e.errors.size() == errorsBefore && e.hiddenErrors == hiddenBefore)
+    if (again == name && lines.size() == 2 && e.errors.size() == errorsBefore && e.hiddenErrors == hiddenBefore && sh.globalInits.size() == startupsBefore)
     {
       size_t definition = lines[0] == comdat ? 1 : lines[1] == comdat ? 0 : SIZE_MAX;
       if (definition != SIZE_MAX)
@@ -2544,6 +2549,48 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
                                     const std::vector<const Decl*>& changedLayouts, const std::vector<const Decl*>& instancesOf,
                                     const std::vector<const Decl*>& changedGlobals, const std::vector<const Ty*>& droppedClasses, bool& rebuilt,
                                     bool assembleModules, const std::vector<std::string>& unreached, std::vector<std::string>& unreachedNow);
+
+// Whether a global built at startup, whose constructor a rebuild emits again (Shared::globalInits), is constant data now in a
+// build from scratch: its initializer evaluated as globalFor evaluates it before the shared lock (preEvaluateGlobal), what that
+// noted taken back, and taken as globalForOnce takes it, a fold to a number, a bool or a floating value of the global's scalar
+// type, an object of numbers alone (pureData: its text made from the value), a null or a string literal for a pointer. An
+// object naming other globals, functions or strings is not asked for (its text is made under the shared lock, claiming what it
+// names), nor is a thread_local, an object built first for its vtable pointers, a member of a class template's instance, or
+// constant data's destruction alone (GlobalBuild::ExitOnly).
+static bool constantNow(Emitter& e, const Shared::GlobalInit& g)
+{
+  if (g.perThread || g.build == Shared::GlobalBuild::ExitOnly || g.startupAt || !g.t || g.t->isReference())
+    return false;
+  VariableDecl* v = g.v;
+  if (e.global.isTemplateContext(v))
+    return false;
+  if (Decl* owner = e.global.owningClass(v); owner && (!owner->templateParams.empty() || e.global.isTemplateContext(owner)))
+    return false;
+  Emitter::PreEvaluated pre;
+  size_t errorsBefore = e.errors.size(), inlinedBefore = e.inlinedNow.size(), hiddenBefore = e.hiddenErrors;
+  try
+  {
+    e.preEvaluateGlobal(v, g.at, nullptr, pre);
+  }
+  catch (Emitter::Unsupported&)
+  {
+    pre = Emitter::PreEvaluated{};
+  }
+  e.errors.resize(std::min(e.errors.size(), errorsBefore));
+  e.hiddenErrors = hiddenBefore;
+  if (e.inlinedNow.size() > inlinedBefore)
+    e.inlinedNow.resize(inlinedBefore);
+  const Ty* st = e.types.stripRef(g.t);
+  if (pre.folded && pre.scalar &&
+      (((st->kind == TyKind::Int || st->kind == TyKind::Char || st->kind == TyKind::Enum) && !pre.scalar->isFloat()) || st->kind == TyKind::Float ||
+       st->kind == TyKind::Bool))
+    return true;
+  if (pre.evaluated && pre.data && pre.text)
+    return true;
+  const Expr* value = pre.value;
+  return value && st->kind == TyKind::Pointer && value->kind == NodeKind::LiteralExpr &&
+         (static_cast<const LiteralExpr*>(value)->keyword == Kw::nullptr_ || static_cast<const LiteralExpr*>(value)->literalKind == TokenKind::String);
+}
 
 CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDecl*>& changedBodies, const std::vector<FunctionDecl*>& movedLines,
                           const std::vector<MovedPositions>& movedPositions, const std::vector<FunctionDecl*>& replaced,
@@ -4105,10 +4152,37 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       for (const Shared::GlobalInit& g : globalsAgain)
       {
         Emitter& em = *emitters[0];
+        // One that is constant data now (an edit made what its initializer calls read no global built at startup, a build fixed
+        // the function a constexpr global's initializer calls after one with an error in it): its readers fold it in a build from
+        // scratch. Codegen in full: until 2026-12-13 its constructor was emitted again, the program the same, its code not a
+        // build from scratch's (kpp/server_constant_global_that_stops_being_a_constant).
+        if (constantNow(em, g))
+        {
+          out.declined = "the global " + g.name + " is built at startup, and its initializer is a constant now";
+          return out;
+        }
+        // Its initializer and type as a build from scratch takes them (globalForOnce), under its class's arguments: an edit of an
+        // initializer alone puts the new one in the kept declaration (BodyGraft), and the record holds the one it was emitted
+        // with. Until 2026-12-13 that one was emitted again: `i32 g = pick() + 10;` kept building `pick()`, silently
+        // (kpp/server_global_built_at_startup_takes_its_edited_initializer).
+        TemplateArgs classArgs;
+        VariableDecl* def = g.definition ? g.definition : em.variableDefinition(g.v, g.classTy);
+        if (g.classTy)
+          classArgs = em.global.definitionArgs(def, em.global.classArgsOf(g.classTy));
+        Expr* init = g.classTy ? em.global.instanceInitializer(def, classArgs) : def->init;
+        const Ty* declared = g.classTy ? em.global.typeOfDeclIn(g.v, classArgs) : em.global.typeOfDecl(g.v);
+        if (declared != g.t)
+        {
+          out.declined = "the global " + g.name + " is built at startup, and its type is another now";
+          return out;
+        }
+        Emitter::ArgsScope argsScope(em, g.classTy ? &classArgs : nullptr);
+        Restore<const Ty*> classRestore(em.currentClassTy);
+        em.currentClassTy = g.classTy;
         try
         {
           em.startupAt = g.startupAt;
-          em.emitGlobalConstructor(g.v, g.name, g.t, g.init, g.at, g.perThread, g.definition, g.build);
+          em.emitGlobalConstructor(g.v, g.name, g.t, init, g.at, g.perThread, g.definition, g.build);
           em.startupAt.reset();
         }
         catch (Emitter::Unsupported&)

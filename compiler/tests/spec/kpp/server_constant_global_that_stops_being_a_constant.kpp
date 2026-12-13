@@ -1,0 +1,144 @@
+// spec: a compile server's build after an edit that makes a constant global one built at startup (the function its
+// initializer calls reads a global that is not constant now), one built at startup a constant again, or a constexpr global no
+// constant (an error in the function its initializer calls) and then a constant again, is generated in full, and its program
+// prints what a build from scratch prints; until 2026-12-13 the first defined the global's startup function twice (clang:
+// `invalid redefinition of function 'kpp.init.ch'`), and the build that fixed the error kept the startup function the build
+// with the error had made, which wrote into the constant data at startup (the program crashed)
+// found by the compile server's edit fuzzer (2026-12-12)
+//--- step: the program
+i32 counter = 0;
+
+i32 compound()
+{
+  i32 x = 1;
+  x += 2;
+  return x;
+}
+
+constexpr i32 triple()
+{
+  i32 x = 1;
+  x += 2;
+  return x * 3;
+}
+
+const i32 ch = compound();
+constexpr i32 tri = triple();
+
+int main()
+{
+  counter = 5;
+  std::println(compound(), " ", ch, " ", tri);
+  return 0;
+}
+// expect: 3 3 9
+//--- step: the function the constant's initializer calls reads a global built at startup
+i32 counter = 0;
+
+i32 compound()
+{
+  i32 x = 1;
+  x += 2;
+  return x + counter;
+}
+
+constexpr i32 triple()
+{
+  i32 x = 1;
+  x += 2;
+  return x * 3;
+}
+
+const i32 ch = compound();
+constexpr i32 tri = triple();
+
+int main()
+{
+  counter = 5;
+  std::println(compound(), " ", ch, " ", tri);
+  return 0;
+}
+// expect: 8 3 9
+// log: rebuildLLVM declined (the global ch read an edited function or has an edited initializer, and it has no constructor to emit again)
+//--- step: and reads it no more
+i32 counter = 0;
+
+i32 compound()
+{
+  i32 x = 1;
+  x += 2;
+  return x;
+}
+
+constexpr i32 triple()
+{
+  i32 x = 1;
+  x += 2;
+  return x * 3;
+}
+
+const i32 ch = compound();
+constexpr i32 tri = triple();
+
+int main()
+{
+  counter = 5;
+  std::println(compound(), " ", ch, " ", tri);
+  return 0;
+}
+// expect: 3 3 9
+// log: rebuildLLVM declined (the global @"ch" is built at startup, and its initializer is a constant now)
+//--- step: an error in the function the constexpr global's initializer calls
+i32 counter = 0;
+
+i32 compound()
+{
+  i32 x = 1;
+  x += 2;
+  return x;
+}
+
+constexpr i32 triple()
+{
+  x += 2;
+  return x * 3;
+}
+
+const i32 ch = compound();
+constexpr i32 tri = triple();
+
+int main()
+{
+  counter = 5;
+  std::println(compound(), " ", ch, " ", tri);
+  return 0;
+}
+// error: 'x' is not declared
+// error: the constexpr variable tri is no constant
+//--- step: the error fixed
+i32 counter = 0;
+
+i32 compound()
+{
+  i32 x = 1;
+  x += 2;
+  return x;
+}
+
+constexpr i32 triple()
+{
+  i32 x = 1;
+  x += 2;
+  return x * 3;
+}
+
+const i32 ch = compound();
+constexpr i32 tri = triple();
+
+int main()
+{
+  counter = 5;
+  std::println(compound(), " ", ch, " ", tri);
+  return 0;
+}
+// expect: 3 3 9

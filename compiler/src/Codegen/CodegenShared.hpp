@@ -225,6 +225,7 @@ namespace codegen
       VariableDecl* definition;
       std::optional<Startup> startupAt;
       GlobalBuild build;
+      const Ty* classTy = nullptr; // (a class template's static member: the instance it is one of)
     };
     // Folding's keys (foldInstances): 128 bits of a hash.
     struct FoldKey

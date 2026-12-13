@@ -277,8 +277,9 @@ holds besides its own (the trivial callees inlined into it, the bodies the evalu
 constants whose values it folded, the source positions its code holds and the class layouts it used. An incremental
 build hands it what changed (`rebuildLLVM`), and it emits again only what that reaches: the functions whose bodies
 changed or whose record holds a changed body or constant, the functions added and the walks that read a changed name,
-the constructors of the globals whose initializers read a change, what holds a position an edit moved, the layouts
-that changed and what used them. A constant it defined as data (its address taken, a const global) whose value changed
+the constructors of the globals whose initializers read a change or were edited (each from its initializer as it is
+now, a class template's static member's under its instance's arguments), what holds a position an edit moved, the
+layouts that changed and what used them. A constant it defined as data (its address taken, a const global) whose value changed
 has its definition made again in the shared declarations, and the modules are assembled again with it; such a constant
 keeps the types whose layouts its evaluation measured (a size, an alignment, a member's offset), and is evaluated again
 when one of those layouts changed, as when a body it ran was edited. Once everything is emitted, every static_assert on
@@ -324,7 +325,9 @@ leaves what changed to the next one.
 Codegen runs again in full on the kept program when it cannot follow a change by itself, and the log says why: a
 lambda or a local type was renumbered (one added or removed above another in its file: its name is its number in the
 file), a constant global (no constructor to emit again) of a class template, or whose new definition names what the
-old one did not (a new string literal), read an edited function or constant, an enumeration with a value computed
+old one did not (a new string literal) or is built at startup now (the function its initializer calls reads a global
+that is), read an edited function or constant, a global built at startup whose initializer is a constant now (its
+readers fold it), an enumeration with a value computed
 by code (`Front = start()`) read an edited function (the code that uses its values holds them as numbers; one whose
 values are all written as numbers has its own functions emitted again), a declaration whose walk read a changed name
 has a default argument that is no literal or enumerator deciding what it decided before (its callers hold its value),
