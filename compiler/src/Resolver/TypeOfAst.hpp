@@ -74,6 +74,19 @@
   // the arguments of an alias template included: `VoidT<T::force_memcpy_save>` is void for any T
   // but well-formed only for a T with that member (the detection idiom's substitution failure).
   bool wellFormedArgument(Node* n, const TypeContext& ctx, int depth = 0);
+  // Whether a qualified name written as a type (`typename T::type`, or without `typename`, which kpp needs nowhere: `T::type`,
+  // `T::big`) names something under ctx's substitution: with `typename` a type that forms; without, a type that forms or a
+  // member that is no type (a constant, `EnableIf<T::big>`); one the substitution leaves dependent too (nothing tells yet).
+  // A member its class does not have, or one of a type that is no class (`T::type` with T = double), names nothing: C++'s
+  // substitution failure ([temp.deduct] 8).
+  bool qualifiedNameForms(NamedType* n, const TypeContext& ctx, int depth);
+  // Whether qualified name n's qualifier names one of params by its spelling (`T::type`, `Outer<T>::Inner`, `Table<N>::type`):
+  // a name whose meaning the arguments decide.
+  static bool qualifierNamesParam(const NamedType* n, Span<Decl*> params);
+  // The qualified names type n writes in a template argument list (inArguments: n is in one), with or without `typename`:
+  // `VoidT<T::type>*` holds T::type, `typename AlwaysVoid<T::type>::type` and `EnableIf<T::big>::type` too, `T::type*` none
+  // (the type itself names it, and namesMissingMember sees it).
+  static void qualifiedNamesInArguments(Node* n, std::vector<NamedType*>& out, bool inArguments = false, int depth = 0);
 
   // The specialisation of a variable template a use with these arguments (one per parameter of
   // the primary) takes its value from, as C++ chooses it: the matching partial and full

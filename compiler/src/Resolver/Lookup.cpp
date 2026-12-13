@@ -1925,8 +1925,9 @@ auto GlobalScope::Impl::appendDefaultPatterns(Decl* primary, std::vector<const T
 // The decltype types a template argument writes (a type, or an expression's: none), through every
 // type and template argument list it holds: `void_t<decltype(static_cast<T*>(nullptr)->size())>`;
 // with qualified, the qualified names of types too (`void_t<typename T::type>`), which an alias
-// template's arguments may hold and its type drop.
-static void decltypesIn(Node* n, std::vector<Type*>& out, int depth = 0, bool qualified = false)
+// template's arguments may hold and its type drop, and into unmarked those written without `typename`
+// (`void_t<T::type>`: kpp needs it nowhere), a type's or a constant's (`EnableIf<T::big>`).
+static void decltypesIn(Node* n, std::vector<Type*>& out, int depth = 0, bool qualified = false, std::vector<NamedType*>* unmarked = nullptr)
 {
   if (!n || depth > 32)
     return;
@@ -1936,24 +1937,29 @@ static void decltypesIn(Node* n, std::vector<Type*>& out, int depth = 0, bool qu
     case NodeKind::NamedType:
     {
       auto* named = static_cast<NamedType*>(n);
-      if (qualified && named->typename_ && (named->name.parts.size() > 1 || named->name.typeQualifier)) // (`typename T::type`: a value written there, `IsSame<T, int>::value`, is no type)
-        out.push_back(named);
+      if (qualified && (named->name.parts.size() > 1 || named->name.typeQualifier))
+      {
+        if (named->typename_)
+          out.push_back(named);
+        else if (unmarked)
+          unmarked->push_back(named);
+      }
       for (const NamePart& part : named->name.parts)
         for (Node* a : part.templateArgs)
-          decltypesIn(a, out, depth + 1, qualified);
+          decltypesIn(a, out, depth + 1, qualified, unmarked);
       return;
     }
-    case NodeKind::PointerType: decltypesIn(static_cast<PointerType*>(n)->pointee, out, depth + 1, qualified); return;
-    case NodeKind::LRefType: decltypesIn(static_cast<LRefType*>(n)->referenced, out, depth + 1, qualified); return;
-    case NodeKind::RRefType: decltypesIn(static_cast<RRefType*>(n)->referenced, out, depth + 1, qualified); return;
-    case NodeKind::ConstType: decltypesIn(static_cast<ConstType*>(n)->inner, out, depth + 1, qualified); return;
-    case NodeKind::ArrayType: decltypesIn(static_cast<ArrayType*>(n)->element, out, depth + 1, qualified); return;
-    case NodeKind::FunctionType: decltypesIn(static_cast<FunctionType*>(n)->result, out, depth + 1, qualified); return;
+    case NodeKind::PointerType: decltypesIn(static_cast<PointerType*>(n)->pointee, out, depth + 1, qualified, unmarked); return;
+    case NodeKind::LRefType: decltypesIn(static_cast<LRefType*>(n)->referenced, out, depth + 1, qualified, unmarked); return;
+    case NodeKind::RRefType: decltypesIn(static_cast<RRefType*>(n)->referenced, out, depth + 1, qualified, unmarked); return;
+    case NodeKind::ConstType: decltypesIn(static_cast<ConstType*>(n)->inner, out, depth + 1, qualified, unmarked); return;
+    case NodeKind::ArrayType: decltypesIn(static_cast<ArrayType*>(n)->element, out, depth + 1, qualified, unmarked); return;
+    case NodeKind::FunctionType: decltypesIn(static_cast<FunctionType*>(n)->result, out, depth + 1, qualified, unmarked); return;
     case NodeKind::MemberPointerType:
-      decltypesIn(static_cast<MemberPointerType*>(n)->classType, out, depth + 1, qualified);
-      decltypesIn(static_cast<MemberPointerType*>(n)->pointee, out, depth + 1, qualified);
+      decltypesIn(static_cast<MemberPointerType*>(n)->classType, out, depth + 1, qualified, unmarked);
+      decltypesIn(static_cast<MemberPointerType*>(n)->pointee, out, depth + 1, qualified, unmarked);
       return;
-    case NodeKind::PackType: decltypesIn(static_cast<PackType*>(n)->pattern, out, depth + 1, qualified); return;
+    case NodeKind::PackType: decltypesIn(static_cast<PackType*>(n)->pattern, out, depth + 1, qualified, unmarked); return;
     default: return;
   }
 }
@@ -2135,16 +2141,21 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
   // made its second pattern void, the alias dropping its argument, so that it matched every T: D,
   // 2026-11-06, HasSize<B>::value was true for a B without size(); so did `void_t<typename T::type>`
   // until 2026-11-10 (HasType<int> true). Only for arguments all known (an instance's, not another
-  // specialization's patterns in partial ordering).
+  // specialization's patterns in partial ordering). A qualified name written without `typename`, as kpp
+  // writes it and the converter writes C++'s (`VoidT<T::type>`, Eigen's `Filter<T, AlwaysVoid<T::Special>::type>`),
+  // whose qualifier names the specialization's parameters must name something too, a type or a constant
+  // (`EnableIf<T::big>`): until 2026-12-13 only one with `typename` was looked at, so such a specialization matched
+  // every T, silently (Filter<double>::type was the specialization's).
   bool concrete = true;
   for (const Subst::Pair& q : s.pairs)
     concrete = concrete && q.type && q.type->isKnown() && !types.isDependent(q.type);
   if (concrete)
   {
     std::vector<Type*> forming;
+    std::vector<NamedType*> unmarked;
     for (Node* a : part.templateArgs)
-      decltypesIn(a, forming, 0, true);
-    if (!forming.empty())
+      decltypesIn(a, forming, 0, true, &unmarked);
+    if (!forming.empty() || !unmarked.empty())
     {
       LocalStack own;
       for (Decl* p : c->templateParams)
@@ -2152,6 +2163,9 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
       TypeContext sctx{lexicalScopeOf(c), &own, &s, c->file ? c->file->tokens : nullptr, c->file ? c->file->text : std::string_view()};
       for (Type* d : forming)
         if (const Ty* t = convertType(d, sctx, depth + 1); !t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t) || namesMissingMember(t))
+          return false;
+      for (NamedType* n : unmarked)
+        if (qualifierNamesParam(n, c->templateParams) && !qualifiedNameForms(n, sctx, depth + 1))
           return false;
     }
   }

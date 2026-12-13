@@ -3934,6 +3934,27 @@ static bool signatureNamesTrait(const FunctionDecl* f, IsTrait isTrait)
   return found;
 }
 
+auto GlobalScope::Impl::writtenNameNotFormed(FunctionDecl* f, const Subst& s) -> NamedType*
+{
+  std::vector<NamedType*> names;
+  qualifiedNamesInArguments(f->returnType, names);
+  qualifiedNamesInArguments(f->trailingReturn, names);
+  for (Decl* p : f->params)
+    if (p && p->kind == NodeKind::ParamDecl)
+      qualifiedNamesInArguments(static_cast<ParamDecl*>(p)->type, names);
+  std::erase_if(names, [&](const NamedType* n) { return !qualifierNamesParam(n, f->templateParams); });
+  if (names.empty())
+    return nullptr;
+  LocalStack own;
+  for (Decl* p : f->templateParams)
+    own.push(static_cast<TemplateParamDecl*>(p)->name, p);
+  TypeContext ctx{lexicalScopeOf(f), &own, &s, f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view()};
+  for (NamedType* n : names)
+    if (!qualifiedNameForms(n, ctx, 1))
+      return n;
+  return nullptr;
+}
+
 // Whether t names a member of a class (`typename X<...>::type`), anywhere in it.
 auto GlobalScope::Impl::namesDependentMember(const Ty* t, int depth) -> bool
 {
@@ -4117,6 +4138,13 @@ auto GlobalScope::Impl::candidateRejection(FunctionDecl* f, const std::vector<co
       if (mentionsUnknown(typed) || namesMissingMember(typed))
         return "with " + with + ", its type does not form";
     }
+  if (NamedType* n = writtenNameNotFormed(f, deduced))
+  {
+    std::string name;
+    for (const NamePart& part : n->name.parts)
+      name += (name.empty() ? "" : "::") + std::string(part.symbol == UINT32_MAX ? "?" : symbols.name(part.symbol)) + (part.hasTemplateArgs ? "<...>" : "");
+    return "with " + with + ", " + name + " in its type names nothing";
+  }
   return {};
 }
 
@@ -4605,6 +4633,11 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
       if (typed && typed->kind == TyKind::Function && (!typed->inner || mentionsUnknown(typed) || namesMissingMember(typed)))
         ok = false; // (a member the class does not have types as no type at all, or as that member of the class)
     }
+    // A qualified name that type writes in a template argument list must name something too, though the type drops it
+    // (`VoidT<T::Special>*`, `typename AlwaysVoid<typename T::Special>::type*`, CWG 1558): until 2026-12-13 such a template
+    // was a candidate for a double, as the type was void whatever T was, and called where C++ calls another overload.
+    if (ok && argsConcrete && !f->templateParams.empty() && writtenNameNotFormed(f, deduced))
+      ok = false;
     c.emptyText = textAt != SIZE_MAX && argTypes.size() <= textAt;
     if (ok)
       viable.push_back(std::move(c));

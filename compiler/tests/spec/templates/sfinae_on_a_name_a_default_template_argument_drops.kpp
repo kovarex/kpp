@@ -1,0 +1,61 @@
+// spec: a qualified name a function template's default template argument writes in a template argument list, with or without `typename`, must name something under the call's arguments, also where the default drops it ([temp.deduct] 8, CWG 1558): `class = AlwaysVoid<T::Special>::type` and `class = EnableIf<T::big>::type` take the template out of the overloads for a double, so the other overload is called, also through an earlier default (`class A = T::Alloc, class = AlwaysVoid<A::Special>::type`) and from inside another template (clang's and g++'s output for the same program)
+// found converting Blender's Eigen (2026-12-13): the template stayed a candidate for every T, silently, as the default was void whatever T was (the double's call took the template)
+template<bool B>
+struct EnableIf
+{
+};
+template<>
+struct EnableIf<true>
+{
+  using type = void;
+};
+template<class T>
+struct AlwaysVoid
+{
+  using type = void;
+};
+template<class T>
+using VoidT = void;
+
+struct WithSpecial
+{
+  using Special = i32;
+  static constexpr bool big = true;
+};
+struct Small
+{
+  static constexpr bool big = false;
+};
+struct Holder
+{
+  using Alloc = WithSpecial;
+};
+struct Plain
+{
+  using Alloc = Small;
+};
+
+template<class T, class = AlwaysVoid<T::Special>::type>
+i32 viaWrapper(T) { return 1; }
+i32 viaWrapper(...) { return 2; }
+template<class T, class = EnableIf<T::big>::type>
+i32 viaValue(T) { return 1; }
+i32 viaValue(...) { return 2; }
+template<class T, VoidT<T::Special>* = nullptr>
+i32 viaParameterType(T) { return 1; }
+i32 viaParameterType(...) { return 2; }
+template<class T, class A = T::Alloc, class = AlwaysVoid<A::Special>::type>
+i32 viaEarlier(T) { return 1; }
+i32 viaEarlier(...) { return 2; }
+template<class T>
+i32 generic(T t) { return viaWrapper(t) * 10 + viaValue(t); }
+
+i32 main()
+{
+  std::println(viaWrapper(WithSpecial{}), " ", viaWrapper(2.5));
+  std::println(viaValue(WithSpecial{}), " ", viaValue(Small{}), " ", viaValue(2.5));
+  std::println(viaParameterType(WithSpecial{}), " ", viaParameterType(2.5));
+  std::println(viaEarlier(Holder{}), " ", viaEarlier(Plain{}), " ", viaEarlier(2.5));
+  std::println(generic(WithSpecial{}), " ", generic(2.5));
+  return 0;
+}

@@ -202,6 +202,11 @@
   bool namesMissingMember(const Ty* t, int depth = 0);
   // Whether t names a member of a class (`typename X<...>::type`), anywhere in it.
   bool namesDependentMember(const Ty* t, int depth = 0);
+  // The first qualified name that function template f's result and parameter types write in a template argument list,
+  // with a qualifier that names one of f's template parameters (`VoidT<T::type>*`, `typename AlwaysVoid<typename
+  // T::type>::type`), that names nothing under the deduced arguments s (qualifiedNameForms), though the type it is written
+  // in drops it ([temp.deduct] 8, CWG 1558): f is then no candidate. Null when each names something.
+  NamedType* writtenNameNotFormed(FunctionDecl* f, const Subst& s);
   bool convertsByOperator(const Ty* a, const Ty* param, int depth, int baseDepth = 0, bool allowExplicit = false, bool rvalues = false);
 
 

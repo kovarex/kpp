@@ -4947,6 +4947,7 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s) -> bo
   for (Decl* p : f->templateParams)
     own.push(static_cast<TemplateParamDecl*>(p)->name, p);
   std::vector<Decl*> defaulted; // (the parameters this call gives their defaults)
+  std::vector<NamedType*> inDefaults; // (the qualified names those defaults write in template argument lists)
   for (Decl* d : f->templateParams)
   {
     auto* p = static_cast<TemplateParamDecl*>(d);
@@ -4960,17 +4961,34 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s) -> bo
       return false;
     s.pairs.push_back({d, t});
     defaulted.push_back(d);
+    qualifiedNamesInArguments(p->defaultArg, inDefaults);
   }
   // A constant parameter's type under the arguments, a defaulted one's too, must form ([temp.deduct] 7, 8):
   // `EnableIfT<(sizeof(T) > 2), int> = 0` (or `typename EnableIf<...>::type = 0`) names no type for a char, so
   // the template is no candidate. Until 2026-11-10 that type was never typed under the arguments, so two
   // enable_if overloads were both candidates ("ambiguous"). Only for type arguments all known (a constant's value
   // has its parameter's type, unknown exactly when it does not form).
-  bool concrete = true;
+  bool concrete = true, givenConcrete = true; // (givenConcrete: the type arguments not made from a default here)
   for (const Subst::Pair& q : s.pairs)
     if (q.param && q.param->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(q.param)->isType)
-      concrete = concrete && q.type && q.type->isKnown() && !types.isDependent(q.type) && !mentionsUnknown(q.type);
+    {
+      bool known = q.type && q.type->isKnown() && !types.isDependent(q.type) && !mentionsUnknown(q.type);
+      concrete = concrete && known;
+      givenConcrete = givenConcrete && (known || std::find(defaulted.begin(), defaulted.end(), q.param) != defaulted.end());
+    }
+  // A qualified name a default writes in a template argument list must name something, though the type drops it
+  // (`class = AlwaysVoid<T::Special>::type`, or `class = EnableIf<T::big>::type` for a double, whose value is then no
+  // type the arguments give; [temp.deduct] 8, CWG 1558), with or without `typename`: until 2026-12-13 such a default was
+  // void whatever T was, so the template was a candidate, and called where C++ calls another overload.
+  if (givenConcrete && !inDefaults.empty())
+  {
+    TypeContext ctx{lexicalScopeOf(f), &own, &s, f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view()};
+    for (NamedType* n : inDefaults)
+      if (qualifierNamesParam(n, f->templateParams) && !qualifiedNameForms(n, ctx, 1))
+        return false;
+  }
   if (concrete)
+  {
     for (size_t i = 0; i < f->templateParams.size(); ++i)
     {
       Decl* d = f->templateParams[i];
@@ -4992,6 +5010,12 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s) -> bo
       const Ty* t = convertType(p->valueType, ctx, 0);
       if (!t || !t->isKnown() || mentionsUnknown(t) || namesMissingMember(t))
         return false;
+      // (and so must one the type writes in a template argument list, `VoidT<T::Special>* = nullptr`, as a default's above)
+      std::vector<NamedType*> inType;
+      qualifiedNamesInArguments(p->valueType, inType);
+      for (NamedType* n : inType)
+        if (qualifierNamesParam(n, f->templateParams) && !qualifiedNameForms(n, ctx, 1))
+          return false;
       // (a default made before its parameter's type was known, `std::EnableIf<...>* = nullptr`: its value of the type the
       // arguments give, which names the instance; until 2026-11-22 of the parameter's generic type, unknown, and the
       // call's instance was "the function template f without its argument". A default made here always takes it: the
@@ -5003,6 +5027,7 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s) -> bo
             types.stripRef(t)->kind != TyKind::Float && !types.isDependent(t))
           q.type = types.valueType(t, q.type->value);
     }
+  }
   // C++: a trailing pack nothing deduces is empty (`assignIf<Index + 1, Tail...>(widget)` with
   // Tail empty names `assignIf<Index + 1>`, whose `template<size_t Index, class Head, class...
   // Tail>` has an empty Tail). One a parameter takes is the call's to deduce.
