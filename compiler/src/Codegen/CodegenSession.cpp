@@ -4791,25 +4791,30 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // defined again below (homeDebugClasses, which marks the home of a definition that changed unassembled), as a build from
   // scratch defines them.
   bool classesNamedAgain = false;
+  auto debugClassKey = [&](const Ty* ct)
+  {
+    uint64_t key = 14695981039346656037ull; // (Emitter::debugType's)
+    for (unsigned char c : e.irString(ct))
+      key = (key ^ c) * 1099511628211ull;
+    return key;
+  };
+  auto nameAgain = [&](const Ty* ct)
+  {
+    uint64_t key = debugClassKey(ct);
+    Shared::DebugTypeShard& shard = sh.debugTypeShard(key);
+    if (auto it = shard.types.find(key); it != shard.types.end() && it->second.type)
+    {
+      it->second.generation = sh.debugGeneration; // (named now: homeDebugClasses defines it again)
+      shard.classesNamed.push_back(key);
+      classesNamedAgain = true;
+    }
+  };
   // And a class's definition holds its static constants' values (Emitter::staticConstant): the class of a changed global (a
   // static constant whose initializer was edited, or that read a name or a constant that changed), and a class whose static
   // constant's value read a changed constant (Shared::debugConstantReaders), are defined again below too, where this program's
   // debug information defines them.
   if (sh.fullDebugInfo && !changedGlobals.empty())
   {
-    auto nameAgain = [&](const Ty* ct)
-    {
-      uint64_t key = 14695981039346656037ull; // (Emitter::debugType's)
-      for (unsigned char c : e.irString(ct))
-        key = (key ^ c) * 1099511628211ull;
-      Shared::DebugTypeShard& shard = sh.debugTypeShard(key);
-      if (auto it = shard.types.find(key); it != shard.types.end() && it->second.type)
-      {
-        it->second.generation = sh.debugGeneration; // (named now: homeDebugClasses defines it again)
-        shard.classesNamed.push_back(key);
-        classesNamedAgain = true;
-      }
-    };
     for (const Decl* g : changedGlobals)
     {
       if (g->kind != NodeKind::VariableDecl)
@@ -4970,6 +4975,15 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         catch (Emitter::Unsupported&)
         {
         }
+    // --debug-info: a class laid out again whose debug definition the build keeps is defined again with its new layout (its
+    // size, members and offsets), as a build from scratch defines it: named now, homeDebugClasses defines it again (from
+    // prepareModuleTexts below, or after the build's other changes). Until 2026-12-13 one that no function emitted again
+    // named (`Root`, which only a pointer parameter of a function the edit left as it was names) kept the old layout's
+    // definition (--verify-incremental: "what it wrote differs"; kpp/server_class_given_a_data_member_has_its_new_debug_definition).
+    if (sh.fullDebugInfo)
+      for (const Ty* key : droppedKeys)
+        if (const Ty* ct = e.types.unqualified(key); sh.structs.count(key) && sh.debugClassesDefined.count(debugClassKey(ct)))
+          nameAgain(ct);
     std::vector<std::string> remaining;
     for (std::string& entry : sh.decls.entries)
     {

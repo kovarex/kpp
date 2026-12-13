@@ -1,0 +1,50 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives with --debug-info too, and incremental (docs/compile-speed.md, "The compile server"): a data member added to a class in a file of its own, which only a pointer parameter names (`bool isRoot(const Root* p)`, in another file, whose emission does not lay the class out and whose lines the edit does not move, so it is not emitted again), changes the class's debug definition, its size and its members, as its layout changed; the server's build defines the class again with the layout it lays out again, as a build from scratch does, and so when the member goes again
+// found by the edit fuzzer (2026-12-13, seed 103, language.overloaded_call_on_template_arguments_in_a_constant in three files, --debug-info): the server kept the old definition, an empty Root of one byte, where a build from scratch has the four bytes of its new member (--verify-incremental: "what it wrote differs"), so a debugger showed the class as it had been
+// kpp: --debug-info
+// steps: incremental
+//--- step: the program
+bool isRoot(const Root* p) { return p != nullptr; }
+int main()
+{
+  std::println(isRoot((Child*)nullptr), " ", isRoot(new Child()));
+  return 0;
+}
+// expect: false true
+//--- file: root.kpp
+struct Root
+{
+};
+struct Child : Root
+{
+};
+//--- step: a data member added to Root
+bool isRoot(const Root* p) { return p != nullptr; }
+int main()
+{
+  std::println(isRoot((Child*)nullptr), " ", isRoot(new Child()));
+  return 0;
+}
+// expect: false true
+//--- file: root.kpp
+struct Root
+{
+  i32 tag = 5;
+};
+struct Child : Root
+{
+};
+//--- step: the member taken out
+bool isRoot(const Root* p) { return p != nullptr; }
+int main()
+{
+  std::println(isRoot((Child*)nullptr), " ", isRoot(new Child()));
+  return 0;
+}
+// expect: false true
+//--- file: root.kpp
+struct Root
+{
+};
+struct Child : Root
+{
+};
