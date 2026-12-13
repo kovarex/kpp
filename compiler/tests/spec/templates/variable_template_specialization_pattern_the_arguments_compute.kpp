@@ -1,0 +1,54 @@
+// spec: a variable template's partial specialization whose pattern only the deduced arguments compute matches as a class template's does ([temp.spec.partial.match] 2): `bySize<T, EnableIf<(sizeof(T) > 4)>::type>` takes an i64, `byMember<T, EnableIf<T::big>::type>` a class whose constant `big` is true (a member without `typename` may be a constant), and a pattern whose member names nothing (`AlwaysVoid<T::Special>::type`, `VoidT<T::Special>` for a double) takes the primary (clang's and g++'s output for the same program)
+// found converting Blender's Eigen (2026-12-13): the first two matched no arguments, silently (the primary's 0 was taken), as the substitution could not compute the pattern's value, and `T::big` was typed as a type only
+template<bool B>
+struct EnableIf
+{
+};
+template<>
+struct EnableIf<true>
+{
+  using type = void;
+};
+template<class T>
+struct AlwaysVoid
+{
+  using type = void;
+};
+template<class T>
+using VoidT = void;
+
+struct WithSpecial
+{
+  using Special = i32;
+  static constexpr bool big = true;
+};
+struct Small
+{
+  static constexpr bool big = false;
+};
+
+template<class T, class = void>
+constexpr i32 bySize = 0;
+template<class T>
+constexpr i32 bySize<T, EnableIf<(sizeof(T) > 4)>::type> = 8;
+template<class T, class = void>
+constexpr i32 byMember = 0;
+template<class T>
+constexpr i32 byMember<T, EnableIf<T::big>::type> = 8;
+template<class T, class = void>
+constexpr i32 byWrapper = 0;
+template<class T>
+constexpr i32 byWrapper<T, AlwaysVoid<T::Special>::type> = 1;
+template<class T, class = void>
+constexpr i32 byAlias = 0;
+template<class T>
+constexpr i32 byAlias<T, VoidT<T::Special>> = 3;
+
+i32 main()
+{
+  std::println(bySize<i64>, " ", bySize<i8>);
+  std::println(byMember<WithSpecial>, " ", byMember<Small>, " ", byMember<f64>);
+  std::println(byWrapper<WithSpecial>, " ", byWrapper<f64>, " ", byWrapper<Small>);
+  std::println(byAlias<WithSpecial>, " ", byAlias<f64>);
+  return 0;
+}
