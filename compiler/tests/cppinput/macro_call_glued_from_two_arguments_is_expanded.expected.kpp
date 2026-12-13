@@ -1,0 +1,22 @@
+// cppinput: a macro's name and its parenthesized arguments that two arguments of another macro put in side by side
+// (Blender's `#define _VA_NARGS_GLUE(x, y) x y`, through which ELEM(v, ...) calls _VA_ELEM3 or _VA_ELEM4 by its number of
+// arguments) are a call of that macro as C rescans them, also where an argument's macro names another macro (GHOST's
+// `ELEM(dropType, dndTypePlainText, dndTypeOctetStream)`, `#define dndTypePlainText dnd_types_[dndTypePlainTextID]`):
+// the call was left `_VA_ELEM3 (...)`, a name not declared.
+
+i32 types[4] = {1, 2, 3, 4};
+private const auto FIRST_ID = 0;
+private const auto SECOND_ID = 1;
+// macro written out at its uses: FIRST_TYPE
+// macro written out at its uses: SECOND_TYPE
+
+i32 pick(i32 type)
+{
+	if ((((type) == (types[FIRST_ID])) || ((type) == (types[SECOND_ID]))))
+		return 1;
+	if (((((type) == (7)) || ((type) == (8))) || ((type) == (9))))
+		return 2;
+	return 0;
+}
+
+i32 main() { return pick(2) == 1 && pick(8) == 2 && pick(5) == 0 ? 0 : 1; }

@@ -1112,6 +1112,26 @@
             size_t open = j; // (`NAME (`, as C has it too: glibc's `__FD_SET (fd, fdsetp)`)
             while (open < result.size() && (result[open] == ' ' || result[open] == '\t'))
               ++open;
+            // (and the name and its parenthesized arguments put in by two arguments of an outer macro, each its rewritten
+            // text between its marks, \x04 and \x05 (expandMacroOnce): Blender's `#define _VA_NARGS_GLUE(x, y) x y`, whose
+            // rescan C reads as a call of the name, `_VA_ELEM3 (v, a, b)` in ELEM's expansion when an argument's macro
+            // names another macro, `ELEM(type, dndTypePlainText, dndTypeOctetStream)`, which was left a name not declared
+            // until 2026-12-12. The call's arguments stay between marks each, and the name's region ends where it stood.)
+            bool markedCall = false;
+            if (inner && open < result.size() && result[open] == '\x05')
+            {
+              size_t k = open + 1;
+              while (k < result.size() && (result[k] == ' ' || result[k] == '\t'))
+                ++k;
+              size_t p = k < result.size() && result[k] == '\x04' ? k + 1 : std::string::npos;
+              while (p < result.size() && (result[p] == ' ' || result[p] == '\t'))
+                ++p;
+              if (p < result.size() && result[p] == '(')
+              {
+                markedCall = true;
+                open = p;
+              }
+            }
             if (inner && open < result.size() && result[open] == '(')
             {
               // Parse arguments from the text.
@@ -1172,8 +1192,12 @@
               {
                 while (!a.empty() && isspace((unsigned char)a.front())) a.erase(a.begin());
                 while (!a.empty() && isspace((unsigned char)a.back())) a.pop_back();
+                if (markedCall && !a.empty())
+                  a = "\x04" + a + "\x05";
               }
-              if (closed && argumentsFit(*inner, innerArgs.size()))
+              // (a marked call: its arguments' region ends right after the `)`, which the call takes with it)
+              bool marksClosed = !markedCall || (closed && k + 1 < result.size() && result[k + 1] == '\x05');
+              if (closed && marksClosed && argumentsFit(*inner, innerArgs.size()))
               {
                 // (the text here is both the arguments and their spelling, but for one an outer macro passed on with
                 // both (taggedArgument): one the inner macro passes on to another macro, which may paste or stringize
@@ -1187,8 +1211,12 @@
                   rewritten.push_back(untagged(a, true));
                   spelled.push_back(withoutRescanMarks(untagged(a, false)));
                 }
+                if (markedCall)
+                  next += '\x05';
                 next += rescanPainted(expandMacroOnce(*inner, rewritten, &spelled, useOffset, &disabled), useOffset,
                                       inside(inner->name.empty() ? name : inner->name));
+                if (markedCall)
+                  ++k;
                 changed = true;
                 i = k + 1;
                 continue;
