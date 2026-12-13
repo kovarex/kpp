@@ -685,6 +685,9 @@ namespace codegen
     bool onDemandUnchecked = false;
     // (with it: the polymorphic class instances whose layout those texts used, asked about then too)
     std::vector<const Ty*> layoutsUnchecked;
+    // (and the shared helpers those texts named: the functions written once for the program and homed in one module, Shared::
+    // emittedShared's, that a build from scratch writes only for a text that names one: rebuildModules)
+    NameKeySet helpersUnchecked;
     bool inlineTrivial = true;                          // trivial callees emitted in their callers (--no-inline: false)
     bool sanitizeUndefined = false;                      // --sanitize undefined: Emitter::undefinedCheck
     bool sanitizeOverflow = false;                       // --sanitize overflow: signed overflow, Emitter::undefinedCheck

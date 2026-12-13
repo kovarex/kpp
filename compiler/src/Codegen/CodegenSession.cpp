@@ -4637,7 +4637,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     if (const Ty* t = layoutKey(used); t && !t->args.empty())
       if (auto it = sh.structs.find(t); it != sh.structs.end() && it->second.polymorphic && !it->second.vtableText.empty())
         lostLayouts.insert(t);
-  if (!lost.empty() || sh.onDemandUnchecked || !lostLayouts.empty())
+  if (!lost.empty() || sh.onDemandUnchecked || !lostLayouts.empty() || !sh.helpersUnchecked.empty())
   {
     for (unsigned k = 0; k < sh.moduleCount && (!lost.empty() || !lostLayouts.empty()); ++k)
     {
@@ -4681,6 +4681,124 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     sh.layoutsUnchecked.assign(lostLayouts.begin(), lostLayouts.end());
     if (!sh.onDemandUnchecked)
       sh.layoutsUnchecked.clear();
+    // A shared helper, a function the emitters write once for the program and home in one module (Shared::emittedShared: SEH's
+    // @kpp_destroy_unwinding, which destroys an object whose destructor may throw while an exception unwinds), that the dropped
+    // texts named and no text names now: a build from scratch writes none, so it goes from its home module, assembled again
+    // without it (dropDestructorHelper), and a later use writes it again. A helper whose own text named another takes that one
+    // with it when no other text names it. A build with errors (the texts of the functions that failed are missing) or a check
+    // leaves the question to the first build without errors that writes its modules (Shared::helpersUnchecked). Until
+    // 2026-12-13 such a helper stayed: a member whose destructor may throw, taken out of Part, left the helper that main's
+    // cleanup had called defined (--target windows; --verify-incremental: "what it wrote differs", kpp/server_helper_of_a_
+    // destructor_that_may_throw_goes_with_its_last_call).
+    for (const std::string& name : lost)
+      if (auto it = sh.emittedShared.find(name); it != sh.emittedShared.end() && it->second && !sh.requested.contains(name))
+        sh.helpersUnchecked.insert(name);
+    while (!failing && assembleModules && !sh.helpersUnchecked.empty())
+    {
+      std::vector<std::string> list;
+      for (const std::string& name : sh.helpersUnchecked)
+        if (auto it = sh.emittedShared.find(name); it != sh.emittedShared.end() && it->second && sh.definedIn.count(name))
+          list.push_back(name);
+      sh.helpersUnchecked.clear();
+      std::sort(list.begin(), list.end());
+      // Each one's own definition in its home module, among those the build keeps (a helper is homed once its build is
+      // assembled): its own name there is no use of it.
+      NameViewKeyMap<uint32_t> index;
+      std::unordered_map<const Shared::Definition*, uint32_t> ownDefinition;
+      size_t shortest = SIZE_MAX, longest = 0;
+      for (const std::string& name : list)
+      {
+        uint32_t j = uint32_t(index.size());
+        index.emplace(name, j);
+        shortest = std::min(shortest, name.size());
+        longest = std::max(longest, name.size());
+        unsigned home = sh.definedIn.find(name)->second;
+        const std::vector<Shared::Definition>& defs = sh.definitions[home];
+        for (size_t i = 0; i < dropped[home].keptDefinitions && i < defs.size(); ++i)
+        {
+          const std::string& text = defs[i].text;
+          if (!defs[i].name.empty())
+            continue;
+          size_t at = text.starts_with("define ") ? 0 : text.find("\ndefine ");
+          if (at != std::string::npos && std::string_view(text).substr(at, text.find('\n', at + 1) - at).find(" " + name + "(") != std::string_view::npos)
+          {
+            ownDefinition.emplace(&defs[i], j);
+            break;
+          }
+        }
+      }
+      if (list.empty())
+        break;
+      const unsigned workers = std::max(1u, std::min(session.threads, sh.moduleCount));
+      std::vector<std::vector<char>> namedBy(workers + 1, std::vector<char>(list.size(), 0));
+      auto look = [&](std::vector<char>& into, std::string_view name, uint32_t own)
+      {
+        if (name.size() >= shortest && name.size() <= longest)
+          if (auto it = index.find(name); it != index.end() && it->second != own)
+            into[it->second] = 1;
+      };
+      // (a text read line by line: a `declare` line names what it declares, no use of it)
+      auto scan = [&](std::vector<char>& into, std::string_view text)
+      {
+        for (size_t from = 0; from < text.size();)
+        {
+          size_t end = text.find('\n', from);
+          end = end == std::string_view::npos ? text.size() : end + 1;
+          std::string_view line = text.substr(from, end - from);
+          if (!line.starts_with("declare "))
+            irNamesIn(line, [&](size_t at, size_t length) { look(into, line.substr(at, length), UINT32_MAX); });
+          from = end;
+        }
+      };
+      std::atomic<unsigned> nextModule{0};
+      auto byModules = [&](unsigned t)
+      {
+        for (unsigned k; (k = nextModule++) < sh.moduleCount;)
+        {
+          for (const Shared::Definition& d : sh.definitions[k])
+          {
+            auto own = d.name.empty() ? ownDefinition.find(&d) : ownDefinition.end();
+            for (auto [at, length] : d.names)
+              look(namedBy[t], std::string_view(d.text).substr(at, length), own == ownDefinition.end() ? UINT32_MAX : own->second);
+          }
+          for (const Shared::OwnedEntry& o : sh.ownedEntries[k])
+            scan(namedBy[t], o.text);
+          for (const std::string& entry : sh.keptModuleEntries[k])
+            scan(namedBy[t], entry);
+        }
+      };
+      onThreads(workers, byModules);
+      for (const SharedText* text : {&sh.shared, &sh.decls})
+      {
+        scan(namedBy[workers], text->text);
+        for (const std::string& entry : text->entries)
+          scan(namedBy[workers], entry);
+      }
+      // (each unnamed one with its text, taken before any goes: a definition dropped moves the others of its module)
+      std::vector<std::pair<std::string, std::string>> unnamed;
+      for (auto& [d, j] : ownDefinition)
+        if (std::none_of(namedBy.begin(), namedBy.end(), [&](const std::vector<char>& by) { return by[j] != 0; }))
+          unnamed.push_back({list[j], d->text});
+      if (unnamed.empty())
+        break;
+      std::sort(unnamed.begin(), unnamed.end());
+      for (const auto& [helper, text] : unnamed)
+      {
+        if (!dropDestructorHelper(helper))
+        {
+          out.declined = "a shared helper " + helper + " that no text names now, which is in every module's shared definitions";
+          return out;
+        }
+        // (the helpers its text named are asked again: this one may have been the last to name one)
+        irNamesIn(text, [&](size_t at, size_t length)
+        {
+          std::string name(std::string_view(text).substr(at, length));
+          if (name != helper)
+            if (auto it = sh.emittedShared.find(name); it != sh.emittedShared.end() && it->second && !sh.requested.contains(name))
+              sh.helpersUnchecked.insert(std::move(name));
+        });
+      }
+    }
     if (ask && !failing && assembleModules)
     {
       auto asked = std::chrono::steady_clock::now();

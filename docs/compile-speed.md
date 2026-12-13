@@ -310,7 +310,8 @@ that leave them out: a literal, or an enumerator whose enumeration's values up t
 the walks are done, and when its walk decided what it decided before, of a parameter of an arithmetic, pointer or
 enumeration type, it is the constant it was. A function made on demand (an instance, a defaulted function) that no
 text reaches any more, its last call edited out, is dropped with what only it named, since a build from scratch would
-not make it. Then it assembles again only the modules whose definitions changed, and the back end compiles only those
+not make it; so is a helper written once for the program (Windows' `kpp_destroy_unwinding`, which destroys an object
+whose destructor may throw while an exception unwinds) that no text names any more. Then it assembles again only the modules whose definitions changed, and the back end compiles only those
 whose text is new.
 
 Within a changed module, a debug build in pieces assembles again only the pieces whose inputs changed: each piece has

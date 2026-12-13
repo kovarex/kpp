@@ -1,0 +1,84 @@
+// spec: a compile server's build that takes out the last call of a helper written once for the program keeps no definition of it, as a build from scratch writes none: on Windows main destroys a local whose destructor may throw, while an exception unwinds, through `kpp_destroy_unwinding` (which ends the program if that destructor throws then), and once the member whose destructor may throw is taken out of the local's class nothing calls the helper; each build what a build from scratch gives. Until 2026-12-13 the helper stayed defined in its home module (--verify-incremental: "what it wrote differs"; Windows CI, kpp/server_data_member_added_makes_a_destructor_throw_in_another_file once the build after its error was incremental)
+// steps: incremental
+//--- step: the program, its main destroying a local whose destructor may throw
+struct Thrower
+{
+  ~Thrower() noexcept(false) {}
+};
+struct Part
+{
+  i32 size = 3;
+  Thrower thrower;
+};
+struct Holder
+{
+  Part part;
+};
+int main()
+{
+  Holder holder;
+  std::println("size ", holder.part.size);
+  return 0;
+}
+// expect: size 3
+//--- step: that member taken out of Part
+struct Thrower
+{
+  ~Thrower() noexcept(false) {}
+};
+struct Part
+{
+  i32 size = 3;
+};
+struct Holder
+{
+  Part part;
+};
+int main()
+{
+  Holder holder;
+  std::println("size ", holder.part.size);
+  return 0;
+}
+// expect: size 3
+//--- step: put back
+struct Thrower
+{
+  ~Thrower() noexcept(false) {}
+};
+struct Part
+{
+  i32 size = 3;
+  Thrower thrower;
+};
+struct Holder
+{
+  Part part;
+};
+int main()
+{
+  Holder holder;
+  std::println("size ", holder.part.size);
+  return 0;
+}
+// expect: size 3
+//--- step: taken out again
+struct Thrower
+{
+  ~Thrower() noexcept(false) {}
+};
+struct Part
+{
+  i32 size = 3;
+};
+struct Holder
+{
+  Part part;
+};
+int main()
+{
+  Holder holder;
+  std::println("size ", holder.part.size);
+  return 0;
+}
+// expect: size 3
