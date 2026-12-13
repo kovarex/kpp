@@ -3131,21 +3131,11 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
         return Value{r, types.boolType()};
       }
       case P::Spaceship:
-      {
-        // (the order the other way round; unordered, 2, stays unordered, as rewrittenComparison turns a class's)
-        std::string turned = newTemp(), unordered = newTemp(), negated = newTemp();
-        std::string forward = orderOf(result, b).text;
-        fn += "  " + turned + " = sub i8 0, " + forward + "\n";
-        fn += "  " + unordered + " = icmp eq i8 " + forward + ", 2\n";
-        fn += "  " + negated + " = select i1 " + unordered + ", i8 2, i8 " + turned + "\n";
-        Value order{negated, types.intType(8)};
-        const Ty* ot = types.unqualified(types.stripRef(result.ty));
-        return isClass(ot) ? orderingObject(order, b) : convert(order, ot, b);
-      }
+        return threeWayResultTurned(result, b); // (`0 <=> (P0 <=> O1)`)
       default:
       {
         P cmp = !b->rewrittenReversed ? op : op == P::Less ? P::Greater : op == P::Greater ? P::Less : op == P::LessEq ? P::GreaterEq : P::LessEq;
-        return orderHolds(cmp, orderOf(result, b), b);
+        return threeWayResultHolds(cmp, result, b);
       }
     }
   }
@@ -3507,6 +3497,26 @@ auto codegen::Emitter::orderingObject(Value order, Node* at) -> Value
   return {slot, ot, true};
 }
 
+auto codegen::Emitter::threeWayResultHolds(P cmp, Value result, Node* at) -> Value
+{
+  if (isClass(types.unqualified(types.stripRef(result.ty))))
+    return orderHolds(cmp, orderOf(result, at), at);
+  return compare(cmp, result, Value{"0", types.intType()}, at);
+}
+
+auto codegen::Emitter::threeWayResultTurned(Value result, Node* at) -> Value
+{
+  if (!isClass(types.unqualified(types.stripRef(result.ty))))
+    return orderingObject(orderOfScalars(Value{"0", types.intType()}, result, at), at);
+  // (unordered, 2, stays unordered: a NaN's is no less the other way round)
+  std::string turned = newTemp(), unordered = newTemp(), negated = newTemp();
+  std::string forward = orderOf(result, at).text;
+  fn += "  " + turned + " = sub i8 0, " + forward + "\n";
+  fn += "  " + unordered + " = icmp eq i8 " + forward + ", 2\n";
+  fn += "  " + negated + " = select i1 " + unordered + ", i8 2, i8 " + turned + "\n";
+  return orderingObject(Value{negated, types.intType(8)}, at);
+}
+
 auto codegen::Emitter::orderOf(Value ordering, Node* at) -> Value
 {
   const Ty* t = types.stripRef(ordering.ty);
@@ -3724,7 +3734,7 @@ auto codegen::Emitter::rewrittenComparison(BinaryExpr* b, P op, const Ty* lt, co
     std::optional<Value> ordering = call(P::Spaceship);
     if (!ordering)
       return std::nullopt;
-    return orderHolds(cmp, orderOf(*ordering, b), b);
+    return threeWayResultHolds(cmp, *ordering, b);
   };
   // `scale < ScreenshotRequest::MinScale` with a double on the left: the right operand's
   // `operator<=>(const double&)`, the operands the other way round (`0 < (b <=> a)`).
@@ -3737,11 +3747,11 @@ auto codegen::Emitter::rewrittenComparison(BinaryExpr* b, P op, const Ty* lt, co
     Span<Expr*> left{&lhsExpr, 1};
     const Ty* foundIn = nullptr;
     if (rt && isClass(rt) && findMemberFunction(types.unqualified(rt), "operator<=>", argTypesOf(left), types.unqualified(rt), b, &foundIn, true))
-      return orderHolds(swapped, orderOf(callRvalue(operatorCall(rvalue(b->rhs), "operator<=>", left, b, true), b), b), b);
+      return threeWayResultHolds(swapped, callRvalue(operatorCall(rvalue(b->rhs), "operator<=>", left, b, true), b), b);
     // `2 < o` through a free operator<=>(const O&, int).
     if (b->lhs->ty && b->rhs && b->rhs->ty && b->lhs->ty->isKnown() && b->rhs->ty->isKnown())
       if (std::optional<Value> ordering = freeCall(P::Spaceship, b->rhs, b->lhs))
-        return orderHolds(swapped, orderOf(*ordering, b), b);
+        return threeWayResultHolds(swapped, *ordering, b);
     return std::nullopt;
   };
   // C++20: a class whose operator<=> is defaulted has a defaulted operator==(const T&) too, which
@@ -3830,8 +3840,8 @@ auto codegen::Emitter::rewrittenComparison(BinaryExpr* b, P op, const Ty* lt, co
       return reversedOrder(op);
     case P::Spaceship:
     {
-      // `minimum <=> scale`: the reversed `0 <=> (scale <=> minimum)`, its order negated, of the
-      // type that call gives (as the resolver types it).
+      // `minimum <=> scale`: the reversed `0 <=> (scale <=> minimum)`, its order turned (threeWayResultTurned), of the
+      // type the resolver gives it (Walker::turnedOrderType).
       if (!rt || !isClass(rt) || (lt && isClass(lt)))
         return std::nullopt;
       Expr* lhsExpr = b->lhs;
@@ -3844,16 +3854,7 @@ auto codegen::Emitter::rewrittenComparison(BinaryExpr* b, P op, const Ty* lt, co
         reversedCall = freeCall(P::Spaceship, b->rhs, b->lhs); // `2 <=> m` through a free operator<=>(const M&, int)
       if (!reversedCall)
         return std::nullopt;
-      Value ordering = *reversedCall;
-      // (unordered, 2, stays unordered: a NaN's is no less the other way round)
-      std::string turned = newTemp(), unordered = newTemp(), negated = newTemp();
-      std::string forward = orderOf(ordering, b).text;
-      fn += "  " + turned + " = sub i8 0, " + forward + "\n";
-      fn += "  " + unordered + " = icmp eq i8 " + forward + ", 2\n";
-      fn += "  " + negated + " = select i1 " + unordered + ", i8 2, i8 " + turned + "\n";
-      Value order{negated, types.intType(8)};
-      const Ty* ot = types.unqualified(types.stripRef(ordering.ty));
-      return isClass(ot) ? orderingObject(order, b) : convert(order, ot, b);
+      return threeWayResultTurned(*reversedCall, b);
     }
     default:
       return std::nullopt;

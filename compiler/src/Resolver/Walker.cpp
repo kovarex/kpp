@@ -12697,7 +12697,8 @@ auto GlobalScope::Impl::Walker::overloadedOperator(P op, const Ty* lhs, const Ty
       }
       case P::Spaceship:
       {
-        // `minimum <=> scale`: the reversed `0 <=> (scale <=> minimum)`, of that call's type.
+        // `minimum <=> scale`: the reversed `0 <=> (scale <=> minimum)`, of that call's type, or the library's
+        // strong_ordering where the call gives a number (turnedOrderType).
         Subst reversed;
         if (FunctionDecl* f = operatorFunction(P::Spaceship, rhs, lhs, token, 2, reversed, isMember))
         {
@@ -12710,7 +12711,7 @@ auto GlobalScope::Impl::Walker::overloadedOperator(P op, const Ty* lhs, const Ty
           rewrittenChosen = f;
           rewrittenMember = isMember;
           rewrittenReversed = true;
-          return type;
+          return turnedOrderType(type);
         }
         break;
       }
@@ -13273,6 +13274,15 @@ auto GlobalScope::Impl::Walker::enumOperator(P op, const Ty* lhs, const Ty* rhs,
   return returnTypeOfCall(f, args.empty() ? nullptr : &args, none, nullptr, nullptr, &operands);
 }
 
+auto GlobalScope::Impl::Walker::turnedOrderType(const Ty* type) -> const Ty*
+{
+  const Ty* t = type ? types.unqualified(types.stripRef(type)) : nullptr;
+  if (!t || !t->isKnown() || types.isDependent(t) || t->kind == TyKind::Class)
+    return type;
+  const Ty* ordering = impl.orderingType();
+  return ordering ? ordering : type;
+}
+
 // A comparison of operands of no class, an enumeration among them: the operators that take the operands as written (operator==s
 // for `a != b`), for a relation the operator<=>s that take them so, and the operator==s (for a relation the operator<=>s) that
 // take them reversed, each found as operatorFunction finds them (the one overload resolution among them picks, and those tied
@@ -13306,7 +13316,7 @@ auto GlobalScope::Impl::Walker::enumComparison(P op, const Ty* lhs, const Ty* rh
     rewrittenChosen = c.f;
     rewrittenMember = c.member;
     rewrittenReversed = c.reversed;
-    return op == P::Spaceship ? type : types.boolType();
+    return op == P::Spaceship ? turnedOrderType(type) : types.boolType();
   };
   P written = op == P::NotEq ? P::EqEq : op;    // (the operator whose functions take the operands as written)
   P turned = equality ? P::EqEq : P::Spaceship; // (and whose functions take them reversed)

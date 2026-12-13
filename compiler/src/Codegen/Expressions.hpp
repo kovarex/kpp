@@ -105,6 +105,14 @@
     // `(a <=> b) cmp 0` of an order (an i8: -1, 0, 1, or 2 for unordered, a NaN's, which only != holds),
     // what a rewritten `a >= b` tests: until 2026-11-06 unordered counted as greater (E's battery).
     Value orderHolds(P cmp, Value order, Node* at);
+    // `result cmp 0` of what an operator<=> gave (a rewritten relation's, [over.match.oper] 9): an ordering object's order
+    // against 0 (orderHolds), a number compared with 0 as C++ compares it, all of it (an operator<=> may give one: until
+    // 2026-12-13 cut to the order's byte, 2 taken for unordered: `b > 0` of a Box whose `int operator<=>(Box, int)` gave
+    // 512 was false: classes/three_way_operator_giving_a_number_rewrites_relations).
+    Value threeWayResultHolds(P cmp, Value result, Node* at);
+    // `0 <=> result` of what an operator<=> gave (a reversed `a <=> b`): an ordering object's order turned (unordered
+    // stays unordered), a number's order against 0, as the library's strong_ordering.
+    Value threeWayResultTurned(Value result, Node* at);
     // An expression that needs an operator class cls has none of (`name`, "operator+="): an error.
     // The library's String and WString have no `+=` on purpose (`<<` appends: docs/stdlib/text.md,
     // design.md 14), which it says, with what to write.
