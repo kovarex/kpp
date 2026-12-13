@@ -9655,6 +9655,30 @@ auto GlobalScope::Impl::Walker::parenthesisedTypeName(Expr* inner) -> NameExpr*
   return type ? n : nullptr;
 }
 
+auto GlobalScope::Impl::Walker::parenthesisedFunctionCallee(Expr* callee) -> NameExpr*
+{
+  if (!callee || callee->kind != NodeKind::ParenExpr)
+    return nullptr;
+  Expr* e = callee;
+  while (e && e->kind == NodeKind::ParenExpr)
+    e = static_cast<ParenExpr*>(e)->inner;
+  bool address = e && e->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(e)->isKeyword && !static_cast<UnaryExpr*>(e)->postfix &&
+                 P(static_cast<UnaryExpr*>(e)->op) == P::Amp;
+  if (address)
+    for (e = static_cast<UnaryExpr*>(e)->operand; e && e->kind == NodeKind::ParenExpr;)
+      e = static_cast<ParenExpr*>(e)->inner;
+  if (!e || e->kind != NodeKind::NameExpr || static_cast<NameExpr*>(e)->name.empty())
+    return nullptr;
+  auto* n = static_cast<NameExpr*>(e);
+  Lookup l = lookupHere(n->name);
+  if (l.found == Found::Dependent || !l.decl || l.decl->kind != NodeKind::FunctionDecl || (l.decl->flags & (DF_Constructor | DF_Destructor)))
+    return nullptr;
+  // (`&Class::member` of a member function: a pointer to a member, which is no function to call)
+  if (address && !(l.decl->flags & DF_Static) && l.decl->parent && l.decl->parent->kind == NodeKind::ClassDecl)
+    return nullptr;
+  return n;
+}
+
 auto GlobalScope::Impl::Walker::castChain(Expr* e, std::vector<Expr*>* names) -> ParenExpr*
 {
   if (!e || e->kind != NodeKind::CallExpr || static_cast<CallExpr*>(e)->args.size() != 1)
@@ -11206,6 +11230,20 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
     noteRewrite(c->callee);
     c->callee = typeName; // `(ImU32)(255)` as the functional cast `ImU32(255)`, which means the same
   }
+  // `(f)(x)`, `(&f)(x)`: a call of the functions f names, chosen among them by the arguments as `f(x)`'s are, without
+  // argument-dependent lookup ([over.call.func] 3): the Windows headers' `(std::max)(a, b)` beside a max macro, Eigen's
+  // `(std::min)(a, b)`. Until 2026-12-13 the parenthesised name was typed as the first of its functions and that one
+  // called: `(std::abs)(-2.5)` was 2, silently, and `(std::max)(1.5, 2.5)` codegen's "taking the address of a function
+  // template without all its arguments". A probe of an instance walks the template's own nodes (probesSharedNodes): it
+  // takes the name without rewriting the call.
+  NameExpr* parenthesisedName = parenthesisedFunctionCallee(c->callee);
+  if (parenthesisedName && !probesSharedNodes())
+  {
+    noteRewrite(c->callee);
+    noteRewrite(c->parenthesisedCallee);
+    c->callee = parenthesisedName;
+    c->parenthesisedCallee = true;
+  }
   std::vector<const Ty*> walked;
   walked.reserve(c->args.size());
   for (Expr* a : c->args)
@@ -11226,7 +11264,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
     ~SetsScope() { current = saved; }
   } setsScope{callSets, callSets};
   callSets = sets.empty() ? nullptr : &sets;
-  Expr* callee = c->callee;
+  Expr* callee = parenthesisedName ? parenthesisedName : c->callee;
   bool ambiguous = false;
   if (callee->kind == NodeKind::NameExpr)
   {
@@ -11376,7 +11414,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
     // (`shortNumberFormat(time, StringUtil::Compactness::Loose)` from namespace TimeUtil),
     // unless ordinary lookup found something else than namespace functions (a member, a local).
     if (n->name.parts.size() == 1 && !c->args.empty() && (l.found == Found::No || (l.found == Found::Global && l.decl && l.decl->kind == NodeKind::FunctionDecl)) &&
-        !(l.found == Found::No && impl.builtinByName(n->name.parts[0].symbol)))
+        !(l.found == Found::No && impl.builtinByName(n->name.parts[0].symbol)) && !parenthesisedName && !c->parenthesisedCallee)
       addArgumentDependentCandidates(l, n->name.parts[0].symbol, argTypesOf(c->args), friendArgs, n->token, &callInstances);
     n->resolved = l.decl;
     switch (l.found)

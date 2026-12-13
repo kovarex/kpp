@@ -1,0 +1,41 @@
+// spec: `(f)(x)` and `(&f)(x)` call the functions f names, the one the arguments choose as `f(x)` chooses, with f's default arguments, a function template among them deducing its arguments from the call, but without argument-dependent lookup ([over.call.func] 3, [basic.lookup.argdep] 1): `(std::abs)(-2.5)` is 2.5, `(std::max)(1.5, 2.5)` 2.5 (the Windows headers' way past a max macro), and `(pick)(box)` the global pick(f64)'s where `pick(box)` calls lib's pick(Box) (clang's and g++'s output)
+// found converting Blender's Eigen (2026-12-13): 38 of its files call `(std::min)(a, b)` or `(std::max)(a, b)`, which took std's first min, a template without its arguments (codegen's "taking the address of a function template without all its arguments"), and `(std::abs)(-2.5)` was 2, the first overload's, silently
+namespace lib
+{
+  struct Box
+  {
+    i32 v = 0;
+
+    implicit operator f64() const { return this.v * 2.0; }
+  };
+
+  i32 pick(Box b) { return b.v + 100; }
+}
+
+i32 pick(f64 x) { return i32(x); }
+i32 scaled(i32 x) { return x * 3; }
+f64 scaled(f64 x) { return x * 2; }
+f64 sum(f64 x, f64 y = 10) { return x + y; }
+
+template<class T>
+T larger(T a, T b)
+{
+  return a < b ? b : a;
+}
+
+struct Meter
+{
+  static i32 count(i32 x) { return x + 1; }
+  static f64 count(f64 x) { return x + 0.5; }
+};
+
+i32 main()
+{
+  std::println((scaled)(2.5), " ", (&scaled)(2.5), " ", (scaled)(2), " ", ((scaled))(4), " ", (&(scaled))(1.5));
+  std::println((std::abs)(-2.5), " ", (std::max)(1.5, 2.5), " ", (std::min)(3, 1));
+  std::println((sum)(1), " ", (larger)(2, 7), " ", (larger<f64>)(2, 7.5));
+  std::println((Meter::count)(1), " ", (Meter::count)(1.0));
+  lib::Box box{7};
+  std::println(pick(box), " ", (pick)(box));
+  return 0;
+}
