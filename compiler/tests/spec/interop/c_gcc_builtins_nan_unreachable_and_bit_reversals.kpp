@@ -1,0 +1,33 @@
+// spec: GCC's __builtin_nanf and __builtin_nan are the quiet NaN of a narrow string literal, as clang folds them: "" the default one, a number (0x hexadecimal, 0b binary, a leading 0 octal, else decimal) its payload in the significand's low bits, cut to fit (`2143289344 2143289349 2143289352 2147483647`, `9221120237041090560 9221120237041090572 9221120237041090565`), a constant too (`2143289349 true`); clang's __builtin_bitreverse8 to 64 are the operand's bits in reverse order, of its type, constants too (`128 32768 2147483648 510274632 9223372036854775808`); __builtin_unreachable is a point the program never reaches, which ends a path as a [[noreturn]] call does (`-1 0 1`; reached, it ends the program, as __builtin_trap; another argument of the NaNs is an error: interop/c_builtin_nan_of_no_number_is_an_error)
+// blender: BLI_math_base_c.hh's `#define NAN_FLT __builtin_nanf("")` under __GNUC__ (14 "'__builtin_nanf' is not declared"), Cycles' reverse_integer_bits under `#if __has_builtin(__builtin_bitreverse32)` and toml11's `__builtin_unreachable()` under `#if __has_builtin(__builtin_unreachable)`
+extern "C" import "stdint.h";
+
+constexpr f32 payload = __builtin_nanf("0x5");
+static_assert(payload != payload);
+static_assert(__builtin_bitreverse8(u8(1)) == 128 && __builtin_bitreverse32(0x12345678u) == 0x1E6A2C48u);
+static_assert(__builtin_bitreverse64(uint64_t(1)) == uint64_t(1) << 63);
+
+i32 sign(i32 x)
+{
+  if (x > 0)
+    return 1;
+  if (x < 0)
+    return -1;
+  if (x == 0)
+    return 0;
+  __builtin_unreachable();
+}
+
+i32 main()
+{
+  std::println(std::bitCast<u32>(__builtin_nanf("")), " ", std::bitCast<u32>(__builtin_nanf("0x5")), " ",
+               std::bitCast<u32>(__builtin_nanf("010")), " ", std::bitCast<u32>(__builtin_nanf("0xFFFFFFFF")));
+  std::println(std::bitCast<u64>(__builtin_nan("")), " ", std::bitCast<u64>(__builtin_nan("12")), " ",
+               std::bitCast<u64>(__builtin_nan("0b101")));
+  std::println(std::bitCast<u32>(payload), " ", payload != payload);
+  u32 one = 1;
+  std::println(u32(__builtin_bitreverse8(u8(one))), " ", u32(__builtin_bitreverse16(u16(one))), " ",
+               __builtin_bitreverse32(one), " ", __builtin_bitreverse32(0x12345678u), " ", __builtin_bitreverse64(uint64_t(one)));
+  std::println(sign(-5), " ", sign(0), " ", sign(7));
+  return 0;
+}

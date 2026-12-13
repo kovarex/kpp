@@ -2388,10 +2388,11 @@ auto codegen::Emitter::gccBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Val
     fn += "  " + r + " = call ptr " + intrinsic + "(i32 " + std::to_string(*level) + ")\n";
     return Value{r, types.pointer(types.voidType()), false};
   }
-  if (base == "trap")
+  if (base == "trap" || base == "unreachable")
   {
-    // An abnormal end of the program where the call is (ud2 on x86-64, brk on arm64), as clang emits it: llvm.trap, which
-    // does not return.
+    // An abnormal end of the program where the call is (ud2 on x86-64, brk on arm64), as clang emits __builtin_trap:
+    // llvm.trap, which does not return. __builtin_unreachable's too: clang emits LLVM's unreachable there, past which a
+    // program that reaches it runs into whatever code comes next (C++ leaves it undefined), and kpp's program ends.
     arguments(0, 0);
     if (declaredNames.claim("@llvm.trap"))
       decls += "declare void @llvm.trap()\n";
@@ -2426,6 +2427,53 @@ auto codegen::Emitter::gccBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Val
     std::string iN = "i" + std::to_string(bits);
     std::string v = convert(rvalue(c->args[0]), types.intType(uint8_t(bits), true), c).text;
     return Value{sseCall(sseIntrinsic("llvm.bswap." + iN, iN, iN), iN, iN + " " + v), types.intType(uint8_t(bits), true)};
+  }
+  if (base == "bitreverse8" || base == "bitreverse16" || base == "bitreverse32" || base == "bitreverse64")
+  {
+    // The operand's bits in reverse order, of its type, as clang emits them (GCC has none): llvm.bitreverse. The 64-bit
+    // one's type is the target's uint64_t, as clang declares it (unsigned long on Linux and FreeBSD): its declaration's.
+    arguments(1, 1);
+    int bits = std::stoi(base.substr(10));
+    std::string iN = "i" + std::to_string(bits);
+    const Ty* declared = n->resolved ? declType(n->resolved) : nullptr;
+    const Ty* operand = declared && declared->kind == TyKind::Function && declared->inner ? declared->inner : types.intType(uint8_t(bits), true);
+    std::string v = convert(rvalue(c->args[0]), operand, c).text;
+    return Value{sseCall(sseIntrinsic("llvm.bitreverse." + iN, iN, iN), iN, iN + " " + v), operand};
+  }
+  if (base == "nanf" || base == "nan")
+  {
+    // A quiet NaN, a float of nanf and a double of nan, of a narrow string literal, as clang folds it (nanBuiltinBits: ""
+    // the default one, a number its payload); clang calls the C library's nanf or nan for any other argument, which is an
+    // error here.
+    arguments(1, 1);
+    Expr* argument = c->args[0];
+    while (argument->kind == NodeKind::ParenExpr)
+      argument = static_cast<ParenExpr*>(argument)->inner;
+    int width = base == "nanf" ? 32 : 64;
+    std::optional<uint64_t> bits;
+    if (argument->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(argument)->literalKind == TokenKind::String)
+    {
+      auto* l = static_cast<LiteralExpr*>(argument);
+      std::string spliced, bytes;
+      bool narrow = true;
+      const std::vector<Token>& toks = *literalFile(l)->tokens;
+      for (size_t i = l->token; i < toks.size() && toks[i].getKind() == TokenKind::String; ++i)
+      {
+        std::string_view spelling = literalSpelling(l, uint32_t(i), spliced);
+        narrow = narrow && (spelling.starts_with("\"") || spelling.starts_with("R\""));
+        bytes += decodeString(spelling);
+      }
+      if (narrow)
+        bits = nanBuiltinBits(bytes, width);
+    }
+    if (!bits)
+      fail(c->args[0], name + "'s argument is no string literal of a number, \"\" or a payload as \"0x1\": clang calls the C library's " +
+                           base + " for it, which kpp does not");
+    // (LLVM writes a float as the double of its value: a float NaN's significand in the double's top bits)
+    uint64_t raw = width == 32 ? (0x7FFull << 52) | (uint64_t(*bits & 0x7FFFFF) << 29) : *bits;
+    char text[32];
+    snprintf(text, sizeof text, "0x%016llX", (unsigned long long)raw);
+    return Value{text, types.floatType(uint8_t(width))};
   }
   if (base == "rotateleft8" || base == "rotateleft16" || base == "rotateleft32" || base == "rotateleft64" || base == "rotateright8" ||
       base == "rotateright16" || base == "rotateright32" || base == "rotateright64")

@@ -1306,6 +1306,9 @@ template<class T> static inline T kpp_load_bytes(const void* p, unsigned n) { T 
       case Intrinsic::bswap:
         text = result + "__builtin_bswap" + number(bits) + "(" + argument(0) + ");";
         return bits == 16 || bits == 32 || bits == 64;
+      case Intrinsic::bitreverse:
+        text = result + "__builtin_bitreverse" + number(bits) + "(" + argument(0) + ");";
+        return bits == 8 || bits == 16 || bits == 32 || bits == 64;
       case Intrinsic::fabs: return math("fabs", 1);
       case Intrinsic::sqrt: return math("sqrt", 1);
       case Intrinsic::floor: return math("floor", 1);

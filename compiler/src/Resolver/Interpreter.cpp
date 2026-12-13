@@ -2964,17 +2964,19 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
   // GCC's bit builtins, which the C import declares and the code generator builds (gccBuiltin): clang evaluates them in a
   // constant expression, and so does kpp, with the code generator's answers (a zero's clz and ctz are its width). Unreal's
   // FMath::CountLeadingZeros64 under clang, `constexpr uint32 MaxBitsForPoolIndex = 64 - __builtin_clzll(...)`, was "a call
-  // to __builtin_clzll, a C function, which has no body to run at compile time" until 2026-12-07.
+  // to __builtin_clzll, a C function, which has no body to run at compile time" until 2026-12-07. clang's bit reversals
+  // too, of their declared type, and the quiet NaN __builtin_nanf and __builtin_nan make of a narrow string literal.
   if (!f->body && c->args.size() == 1 && !f->name.empty() && ((f->file && f->file->isImported) || (f->flags & DF_ExternC)))
     if (std::string_view name = symbols.name(functionSymbol(f->name)); name.starts_with("__builtin_"))
     {
       std::string_view base = name.substr(10), op;
-      for (std::string_view p : {"clz", "ctz", "popcount", "ffs", "bswap"})
+      for (std::string_view p : {"clz", "ctz", "popcount", "ffs", "bswap", "bitreverse"})
         if (base.starts_with(p))
           op = p;
       std::string_view suffix = base.substr(op.size());
       int width = op.empty() ? 0
-                  : op == "bswap" ? (suffix == "16" ? 16 : suffix == "32" ? 32 : suffix == "64" ? 64 : 0)
+                  : op == "bswap" || op == "bitreverse"
+                    ? (suffix == "8" && op == "bitreverse" ? 8 : suffix == "16" ? 16 : suffix == "32" ? 32 : suffix == "64" ? 64 : 0)
                   : suffix.empty() ? 32 : suffix == "l" ? int(types.longType(true)->bits) : suffix == "ll" ? 64 : 0;
       if (width)
       {
@@ -2991,11 +2993,46 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
             swapped |= ((x >> b) & 0xff) << (width - 8 - b);
           return ConstValue::integer(int64_t(swapped), types.intType(uint8_t(width), true));
         }
+        if (op == "bitreverse")
+        {
+          uint64_t reversed = 0;
+          for (int b = 0; b < width; ++b)
+            reversed |= ((x >> b) & 1) << (width - 1 - b);
+          const Ty* declared = f->returnType ? convertType(f->returnType, ctx, depth + 1) : nullptr;
+          return ConstValue::integer(int64_t(reversed), declared ? declared : types.intType(uint8_t(width), true));
+        }
         int64_t r = op == "clz"        ? (x == 0 ? width : std::countl_zero(x) - (64 - width))
                     : op == "ctz"      ? (x == 0 ? width : std::countr_zero(x))
                     : op == "popcount" ? std::popcount(x)
                                        : (x == 0 ? 0 : std::countr_zero(x) + 1);
         return ConstValue::integer(r, types.intType(32));
+      }
+      Expr* argument = c->args[0];
+      while (argument->kind == NodeKind::ParenExpr)
+        argument = static_cast<ParenExpr*>(argument)->inner;
+      if ((base == "nanf" || base == "nan") && argument->kind == NodeKind::LiteralExpr &&
+          static_cast<LiteralExpr*>(argument)->literalKind == TokenKind::String)
+      {
+        // (nanBuiltinBits, as the code generator's; any other argument is no constant, as clang's)
+        auto* l = static_cast<LiteralExpr*>(argument);
+        const std::vector<Token>* toks = l->file && l->file->tokens ? l->file->tokens : ctx.tokens ? ctx.tokens : fallbackTokens;
+        std::string_view text = l->file && l->file->tokens ? l->file->text : ctx.tokens ? ctx.text : fallbackText;
+        std::string bytes;
+        bool read = toks && l->token < toks->size();
+        for (size_t i = l->token; read && i < toks->size() && (*toks)[i].getKind() == TokenKind::String; ++i)
+        {
+          std::string spliced;
+          read = decodeNarrowString(tokenSpelling(text, (*toks)[i], spliced), bytes);
+        }
+        int bits = base == "nanf" ? 32 : 64;
+        if (std::optional<uint64_t> nan = read ? nanBuiltinBits(bytes, bits) : std::nullopt)
+        {
+          // (a float's value as the double of it: its significand in the double's top bits)
+          uint64_t raw = bits == 32 ? (uint64_t(0x7FF) << 52) | (uint64_t(*nan & 0x7FFFFF) << 29) : *nan;
+          double value;
+          memcpy(&value, &raw, sizeof value);
+          return ConstValue::floating(value, types.floatType(uint8_t(bits)));
+        }
       }
     }
   if (int which = intrinsicOf(f))
