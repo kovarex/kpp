@@ -5283,6 +5283,25 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
           templates.push_back(r->of);
         if (r->recheck && r->recheck->source)
           templates.push_back(r->recheck->source);
+        // The classes and enumerations its body declares go with it, as a replaced body's do (BodyGraft): their names and
+        // layouts in codegen, and what was made of them. The instance asked for again is a new copy of its template's body,
+        // whose classes are new types. Until 2026-12-13 a function template's local struct, its instance no longer called and
+        // then called again, kept the old type's IR name, and the new one was named with `.2` after it (--verify-incremental:
+        // "what it wrote differs"; spec kpp/server_local_struct_of_an_instance_used_again_keeps_its_name).
+        auto localTypes = [&](Node* n)
+        {
+          if (n->kind == NodeKind::EnumDecl)
+            droppedClasses.push_back(impl->types.enumType(static_cast<Decl*>(n)));
+          if (n->kind != NodeKind::ClassDecl)
+            return;
+          auto* c = static_cast<ClassDecl*>(n);
+          if (!c->lambda && c->isDefinition && c->templateParams.empty())
+            droppedClasses.push_back(impl->types.classType(c, {}));
+        };
+        if (r->body)
+          forEachNode(r->body->body, localTypes);
+        if (r->lambda)
+          forEachNode(r->lambda, localTypes);
         drop.insert(r);
         impl->droppedInstances.push_back(std::move(it->second));
         it = shard.map.erase(it);

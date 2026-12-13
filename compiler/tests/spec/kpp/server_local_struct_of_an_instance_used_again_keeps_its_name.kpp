@@ -1,0 +1,57 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): a function template declares a local struct; an edit makes main call another instance, which takes the first one out (no one asks for it), and the edit undone asks for it again, a new copy of the template's body whose struct is a new class, which the server's build names as a build from scratch names its one. Until 2026-12-13 the old instance's struct kept its IR name, and the new one was named with `.2` after it (--verify-incremental: "what it wrote differs")
+// found by the edit fuzzer with --release (2026-12-13, seed 73, templates/requires_clause_given_a_local_class_of_a_template_waits_for_its_instance in three files)
+// steps: incremental
+//--- step: the program
+template<typename T>
+i32 sizeOfLocal()
+{
+  struct Local
+  {
+    T value = 0;
+  };
+  Local local;
+  return i32(sizeof(local));
+}
+
+int main()
+{
+  std::println(sizeOfLocal<f32>());
+  return 0;
+}
+// expect: 4
+//--- step: another instance called
+template<typename T>
+i32 sizeOfLocal()
+{
+  struct Local
+  {
+    T value = 0;
+  };
+  Local local;
+  return i32(sizeof(local));
+}
+
+int main()
+{
+  std::println(sizeOfLocal<f64>());
+  return 0;
+}
+// expect: 8
+//--- step: the first one again
+template<typename T>
+i32 sizeOfLocal()
+{
+  struct Local
+  {
+    T value = 0;
+  };
+  Local local;
+  return i32(sizeof(local));
+}
+
+int main()
+{
+  std::println(sizeOfLocal<f32>());
+  return 0;
+}
+// expect: 4
