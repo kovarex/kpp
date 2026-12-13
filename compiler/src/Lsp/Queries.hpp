@@ -332,11 +332,23 @@ struct Queries
     return mark != std::string::npos && rest.compare(mark, 2, "__") == 0 ? rest.substr(0, mark) : rest;
   }
 
+  // A private declaration's file tag (`Helper.kpp@ec3386b1`), the first part of its qualified name: no code writes it.
+  static bool isFileTag(std::string_view part)
+  {
+    size_t at = part.find(".kpp@");
+    if (at == std::string_view::npos || part.size() != at + 5 + 8)
+      return false;
+    return std::all_of(part.begin() + at + 5, part.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+  }
+
   // A qualified name the parser wrote (parseTest, parseGenerate, a suite's namespace; a --tests build's renamed main) as
   // the code that made it writes it: a test's function or its fixture's body `test SUITE::NAME`, a generator's body
-  // `generate SUITE::NAME`, a suite's namespace SUITE, the program's main `main`. Any other name as it is.
-  static std::string shownName(const std::string& name)
+  // `generate SUITE::NAME`, a suite's namespace SUITE, the program's main `main`. A private declaration's file tag is
+  // left out: the answer's place says the file. Any other name as it is.
+  static std::string shownName(const std::string& tagged)
   {
+    size_t colons = tagged.find("::");
+    const std::string& name = colons != std::string::npos && isFileTag(std::string_view(tagged).substr(0, colons)) ? tagged.substr(colons + 2) : tagged;
     if (name.find("__kpp_") == std::string::npos)
       return name;
     std::vector<std::string> parts;
@@ -693,6 +705,13 @@ struct Queries
     if (isPlace(name))
       return this->declarationAt(name, error);
     std::vector<std::string> parts = nameParts(withoutWord(name));
+    // (a private declaration's name as an older answer or the IR writes it: the tag picks its file's)
+    std::string fileTag;
+    if (parts.size() > 1 && isFileTag(parts.front()))
+    {
+      fileTag = parts.front() + "::";
+      parts.erase(parts.begin());
+    }
     if (parts.empty())
     {
       error = "no name given";
@@ -759,6 +778,8 @@ struct Queries
             add(d);
       }
     }
+    if (!fileTag.empty())
+      found.erase(std::remove_if(found.begin(), found.end(), [&](Decl* d) { return filePrivatePrefix(d) != fileTag; }), found.end());
     if (found.empty())
     {
       error = "nothing is named " + name + " in the program of " + this->project() + this->namedElsewhere(last, scope) + this->namesLike(last, scope);

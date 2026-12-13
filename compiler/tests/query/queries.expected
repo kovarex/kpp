@@ -64,6 +64,33 @@ nothing is named Box::volum in the program of <project> (branch query-tests); na
   function Box::volume  src/Box.kpp:10
 [exit 1]
 
+> declaration twice
+function twice  src/Doubling.kpp:2
+  private i32 twice(i32 x)
+  // A file's private helper, named in answers without its file's tag.
+
+> callers twice
+1 function uses twice
+quadruple  (2 uses)  src/Doubling.kpp:9
+
+> callees quadruple
+quadruple calls 1 function in its own code (a virtual call: every override; the destructors it runs too)
+  twice  src/Doubling.kpp:2  (called at src/Doubling.kpp:9)
+
+> body Doubling.kpp@7435d6d3::twice
+function twice  src/Doubling.kpp:2-5
+1 // A file's private helper, named in answers without its file's tag.
+private i32 twice(i32 x)
+{
+  return x * 2;
+}
+
+> body Doubling.kpp@00000000::twice
+nothing is named Doubling.kpp@00000000::twice in the program of <project> (branch query-tests); names like it:
+  function twice  src/Doubling.kpp:2
+  suite Twice  src/ShapeTests.kpp:68
+[exit 1]
+
 > declaration geometry::Circle::grow
 function geometry::Shape::grow  src/geometry/Shape.kpp:9
   virtual void grow(i32 by)

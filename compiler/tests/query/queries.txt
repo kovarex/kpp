@@ -17,6 +17,13 @@ declaration ShapeList
 declaration main
 declaration Nothing
 declaration Box::volum
+# A file's private function is named without its file's tag, and that name is asked again as it is.
+declaration twice
+callers twice
+callees quadruple
+# The tagged name, as an older answer or the IR writes it: the tag picks that file's, and another file's tag finds none.
+body Doubling.kpp@7435d6d3::twice
+body Doubling.kpp@00000000::twice
 # A member a base declares: Shape's grow, through Circle (which has none).
 declaration geometry::Circle::grow
 members Box

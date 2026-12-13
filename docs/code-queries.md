@@ -44,7 +44,9 @@ files. `kpp query --help` lists the tools:
 Every tool that writes no file takes `--max-chars N` and `--cursor CURSOR` ("Long answers").
 
 A name is written as code writes it, and the tail of a qualified name is enough (`grow`, `Box::grow`,
-`geometry::Shape::grow`); a class's member that only a base declares is found there, as C++ finds it. `--line N`, or
+`geometry::Shape::grow`); a class's member that only a base declares is found there, as C++ finds it. A file's
+private declaration is named as code writes it, without the file's tag the IR gives it (`Doubling.kpp@7435d6d3::`),
+since an answer's place names the file; a name with that tag is taken too, of that file's declarations alone. `--line N`, or
 `NAME:LINE` for one name of several, picks one of several declarations so named (overloads): the one whose name is
 on that line, as `find` and `declaration` give it (`Box::grow:14`), else the one whose text holds it, so a use's
 line from `references` names the function it is in. A place, `FILE.kpp:LINE`, is a name too, in every tool that
