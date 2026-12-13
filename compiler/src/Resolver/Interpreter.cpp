@@ -11224,7 +11224,7 @@ auto GlobalScope::Impl::constUndecidedEnumOperator(P op, const std::vector<Const
   // arguments the operands deduce, as enumOperator chooses it.
   FunctionDecl* f = constFreeFunction(symbol, operandTypes, ctx.scope, true);
   Subst fnArgs;
-  if (!f || !takesEnumOperands(f, operandTypes) || !constEnumOperatorArgs(f, operandTypes, fnArgs))
+  if (!f || enumOperatorCall(f, op, operandTypes) != EnumOperatorCall::Function || !constEnumOperatorArgs(f, operandTypes, fnArgs))
     return std::nullopt; // the built-in operator
   return std::optional<std::optional<ConstValue>>(constCallOn(f, fnArgs, operands, nullptr, depth + 1));
 }

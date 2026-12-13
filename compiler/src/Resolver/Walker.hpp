@@ -810,7 +810,9 @@
     // ambiguous operator. Until 2026-11-30 the first one declared was called, silently: `std::cerr << size` of a
     // usize, with StderrStream's operator<< for i32, i64 and u32, printed its low 32 bits as an i32
     // (expressions/free_operator_overloads_tied_by_integer_conversions_is_ambiguous).
-    void reportAmbiguousOperator(uint32_t token, P op, const std::vector<const Ty*>& operands, const std::vector<FunctionDecl*>& tied, const Subst* classSubst);
+    // builtin: the built-in operator is one of them (an enumeration's operator, calledEnumOperator).
+    void reportAmbiguousOperator(uint32_t token, P op, const std::vector<const Ty*>& operands, const std::vector<FunctionDecl*>& tied, const Subst* classSubst,
+                                 bool builtin = false);
     // A tie operatorFunction found among the operators that take the operands (two or more of a class's own, or of the
     // free ones, that take them equally well; or a class's member and a free one, neither better), kept instead of said
     // while overloadedOperator ranks a comparison's rewritten candidates beside them ([over.match.oper] 3.4): said only of
@@ -830,6 +832,10 @@
       bool hasClassSubst = false;
     };
     void sayOperatorTie(const OperatorTie& tie);
+    // The operator function C++ calls for an enumeration's operator (enumOperator, enumUnaryOperator), of f and the
+    // operators tied with it, beside the built-in operator: null for the built-in one. Its definition says more.
+    FunctionDecl* calledEnumOperator(FunctionDecl* f, const OperatorTie& tie, P op, const std::vector<const Ty*>& operands, uint32_t token,
+                                     const Subst& subst, Subst& args);
     // A call that own, a function private to the file it is written in (design.md 15), takes and global takes better.
     void reportPrivateTakenOver(CallExpr* c, const NamePart& name, const std::vector<const Ty*>& argTypes, FunctionDecl* own, FunctionDecl* global,
                                 const Subst* classSubst);
