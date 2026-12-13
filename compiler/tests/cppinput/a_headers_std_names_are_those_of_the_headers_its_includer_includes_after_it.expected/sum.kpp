@@ -1,0 +1,9 @@
+// A source file that reads record.h after std_all.h.
+
+i32 recordTotal(const Record &record)
+{
+  std::Vector<i32> values;
+  for (i32 i = 0; i < record.size; ++i)
+    values.push_back(i32(record.data[i]));
+  return total(values);
+}

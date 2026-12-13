@@ -1,0 +1,9 @@
+// A header with `using namespace std;`, which one source file includes before record.h and the other does not.
+
+inline i32 total(const std::Vector<i32>& values)
+{
+  i32 sum = 0;
+  for (i32 value : values)
+    sum += value;
+  return sum;
+}

@@ -1,0 +1,25 @@
+// Eigen's Core/CoreEvaluators.h: it includes nothing that declares internal's names, which the module header includes
+// before it.
+
+namespace lib
+{
+namespace internal
+{
+template <typename T>
+struct is_small : bool_constant<(sizeof(T) <= 2)>
+{
+};
+
+struct linear_access : std::TrueType
+{
+};
+}
+
+template <typename T>
+struct evaluator
+{
+  i32 coeff(std::TrueType /* linear */) const { return 1; }
+  i32 coeff(std::FalseType /* not linear */) const { return 2; }
+  i32 run() const { return this->coeff(internal::bool_constant<internal::is_small<T>::value>()); }
+};
+}
