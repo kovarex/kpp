@@ -36,10 +36,14 @@
     // instantiations. Returns its IR name.
     struct UsedFunction
     {
-      std::string name;
+      std::string other;  // the name, when it is not the key's text (the key's, as it mostly is, is not kept twice)
       bool instantiation; // asked for as an instantiation: each use is a request (noteRequest)
+      bool named;         // other is the name
+      std::string_view name(std::string_view key) const { return named ? std::string_view(this->other) : key; }
     };
-    NameKeyMap<UsedFunction> usedFunctions; // what useFunction answered this emitter (its shared part done)
+    // What useFunction answered this emitter (its shared part done), keyed by a view of functionNames' value: never erased
+    // while this emitter lives.
+    NameViewKeyMap<UsedFunction> usedFunctions;
     // Why f under args (and classTy) is no instantiation a symbol can name: one of its own template
     // parameters, or of the class template it is a member of, is unbound or bound to a type not known
     // or still dependent (`@Bindable::debugChildren<?>(int32)`, undefined at the link). Empty when it is one.

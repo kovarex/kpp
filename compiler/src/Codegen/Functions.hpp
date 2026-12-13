@@ -22,6 +22,8 @@
         return h;
       }
     };
+    // Never erased, cleared or rewritten: usedFunctions' keys are views of its values. Its keys' declarations stay allocated
+    // while the session lives (nothing of a kept build is freed), so no address is reused under a cached name.
     std::unordered_map<NameKey, std::string, NameKeyHash> functionNames;
 
     const std::string& functionName(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy);

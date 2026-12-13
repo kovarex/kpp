@@ -1519,6 +1519,8 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   // A release build (ThinLTO) puts its short definitions in modules of their own (Emitter::placeShortDefinitions).
   if (!debug && sh.moduleCount >= 2)
     sh.importableModules = sh.moduleCount / 2;
+  // (a release build's placement reads whole texts: placeShortDefinitions)
+  sh.definitionTexts = options.assemble || !keep || sh.moduleCount <= 1 || sh.importableModules != 0;
   sh.patchableLines = !optimize && sh.target.windows() && !sh.importableModules;
   // A debug build of several modules, not optimized, has each in two pieces (Shared::splitPieces).
   sh.splitPieces = codegenOutputModules(sh.moduleCount, debug, optimize) != sh.moduleCount;
@@ -1570,6 +1572,8 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     {
       if (keep && session->usable)
       {
+        for (const std::unique_ptr<Emitter>& em : emitters)
+          em->forgetDebugAsks();
         session->shared = std::move(shared);
         session->emitters = std::move(emitters);
         *keep = std::move(session);
@@ -1743,7 +1747,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
         // each is the end's.
         bool streaming = stream && sh.splitPieces &&
                          std::all_of(emitters.begin(), emitters.end(), [](const std::unique_ptr<Emitter>& em) { return em->errors.empty() && em->hiddenErrors == 0; });
-        if ((sh.checkBarrier || streaming) && sh.splitPieces)
+        if (((sh.checkBarrier && sh.definitionTexts) || streaming) && sh.splitPieces)
         {
           PieceSources sources = pieceSources(sh, true);
           if (sh.checkBarrier)
@@ -2052,6 +2056,10 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
             late = sh.programOwned(sh.ownedEntries[k][i].owner);
           sh.latePieces[k] = sh.latePieces[k] || late;
         }
+        // (those not written by addDefinition: the shared functions homed here)
+        if (!sh.definitionTexts)
+          for (Shared::Definition& d : sh.definitions[k])
+            Shared::outlineText(d, sh.fullDebugInfo);
         // The definitions in the order SharedText puts entries: by their text.
         std::sort(sh.definitions[k].begin(), sh.definitions[k].end(),
                   [](const Shared::Definition& a, const Shared::Definition& b) { return a.text < b.text; });
@@ -2521,6 +2529,8 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
     out.declined = "the functions made on demand that no text reaches did not end (" + unreached.front() + ")";
   }
   out.droppedUnreached = dropped;
+  for (const std::unique_ptr<Emitter>& em : session.emitters)
+    em->forgetDebugAsks();
   // The classes every module defines (the session's, made again by homeDebugClasses when this
   // build named a class), whatever path the rebuild took: one place, so that no return of it
   // gives the natvis an empty list. (A build from scratch's homeDebugClasses fills its result.)
@@ -2624,6 +2634,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   {
     // (a function emitted again would change its probes, and module 0's table lists every function's)
     out.declined = "--coverage generates the program in full";
+    return out;
+  }
+  if (assembleModules && !session.shared->definitionTexts)
+  {
+    out.declined = "the session is a check's, which keeps no definition's text";
     return out;
   }
   session.usable = false; // until this rebuild is done: one that fails leaves the session to a build from scratch
@@ -3613,7 +3628,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   if (!releasedNames.empty())
     onEachEmitter([&](Emitter& em)
     {
-      erase_if(em.usedFunctions, [&](const auto& used) { return releasedNames.count(used.first) || releasedNames.count(used.second.name); });
+      erase_if(em.usedFunctions, [&](const auto& used) { return releasedNames.count(used.first) || releasedNames.count(used.second.name(used.first)); });
     });
   // An instance the definitions pass put among those emitted again as they were (its lines moved, a body it inlined was
   // edited) is made for an old closure once a writer of the closures it is made of is emitted again with new ones, which the
@@ -4411,6 +4426,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   std::erase_if(sh.debugClassesUndefined, [&](uint64_t key) { return sh.debugClassesDefined.count(key) != 0; });
   std::vector<unsigned> which;
   std::vector<bool> linesOnly(sh.moduleCount, false); // (texts changed in their lines alone, debug or assert lines: linesOnlyModules)
+  // (before the merge below, which sorts by text: those not written by addDefinition, a shared function homed now, main's)
+  if (!sh.definitionTexts)
+    for (std::vector<Shared::Definition>& defs : sh.definitions)
+      for (Shared::Definition& d : defs)
+        Shared::outlineText(d, sh.fullDebugInfo);
   for (unsigned k = 0; k < sh.moduleCount; ++k)
   {
     Dropped& was = dropped[k];

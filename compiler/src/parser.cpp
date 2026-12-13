@@ -10868,7 +10868,9 @@ void parseFile(std::vector<Token>& tokens, std::string_view text, SymbolTable& s
     dropConfigDeclarations(tokens, text, &out.kppWords); // read before parsing (config.cpp)
   out.tokens = &tokens;
   out.text = text;
-  out.arena.reserve(tokens.size() * 40 + 4096); // Measured: about 30 bytes of AST per token.
+  // The game's files take 50 to 62 bytes of AST per token (10th to 75th percentile): sized at the low end, a file that
+  // needs more takes a small second chunk, which wastes less than a large first one does in every file.
+  out.arena.reserve(tokens.size() * 50 + 4096);
   // kpp has no preprocessor (design.md 7): a directive is an error, at its own line, never a line skipped
   // (`#include` did nothing and the lines between `#ifdef NOPE` and `#endif` compiled, until 2026-11-06).
   // Each moves behind the End token, where no parse reaches it and the message still finds it.

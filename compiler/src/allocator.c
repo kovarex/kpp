@@ -49,6 +49,8 @@ size_t kppAllocatorTrim(size_t keepBytes)
 #  define ENABLE_OVERRIDE 0
 #  define ENABLE_PRELOAD 0
 #endif
+// 64 KB spans mapped 1 MB at a time, not 4 MB: an idle server keeps less of each mapping committed.
+#define DEFAULT_SPAN_MAP_COUNT 16
 #include "../third_party/rpmalloc/rpmalloc.c"
 
 // ---------------- Giving memory back while the process waits ----------------

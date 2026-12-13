@@ -5,7 +5,8 @@ class Arena
 {
 public:
   // Sizes the first chunk so that a typical file needs exactly one allocation. Many small
-  // allocations of a fixed large chunk size serialise on the OS page allocator.
+  // allocations of a fixed large chunk size serialise on the OS page allocator. The chunks after a
+  // reserved one are an eighth of it, at least 16 KB: what overflows an estimate is mostly a little.
   void reserve(size_t bytes)
   {
     if (capacity == 0 && bytes > 0)
@@ -15,6 +16,7 @@ public:
       base = chunks.back().get();
       capacity = bytes;
       pos = 0;
+      nextChunk = std::max<size_t>(bytes / 8, 16 << 10);
     }
   }
   void* allocate(size_t size, size_t align)
@@ -22,7 +24,7 @@ public:
     size_t aligned = (pos + align - 1) & ~(align - 1);
     if (aligned + size > capacity)
     {
-      size_t chunk = fitted(std::max<size_t>(size + align, std::max<size_t>(capacity, DEFAULT_CHUNK)));
+      size_t chunk = fitted(std::max<size_t>(size + align, nextChunk));
       chunks.emplace_back(new char[chunk]); // Not value-initialised: no 1 MB memset per chunk.
       base = chunks.back().get();
       capacity = chunk;
@@ -71,4 +73,5 @@ private:
   size_t capacity = 0;
   size_t pos = 0;
   size_t bytes = 0;
+  size_t nextChunk = DEFAULT_CHUNK;
 };
