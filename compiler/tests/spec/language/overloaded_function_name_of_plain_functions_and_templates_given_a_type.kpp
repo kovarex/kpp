@@ -1,0 +1,27 @@
+// spec: a name of plain functions and function templates given a function pointer's type, at a call's argument, a functional cast or a variable, is the plain function of that type, else the instance of a template that has it, of several templates the most specialized ([over.over] 4 and 5), and the same C++ prints the same
+// found converting Blender (2026-12-13): its expression evaluator's `UnaryOpFunc(trunc)`, the C trunc beside Eigen's trunc of an array, was "nothing here gives the type"; `Unary(tr)` beside a tr(i32) declared first converted that one, silently, and a call's argument was codegen's "does not convert"
+i32 tr(i32 x) { return x * 100; }
+template<typename T> T tr(T x) { return x + 0.5; }
+
+template<typename T> T pick(T t) { return t + 1; }
+template<typename T> T pick(T* t) { return *t + 10; }
+i32 pick(i32 x, i32 y) { return x + y; }
+
+f64 lowered(const std::Vector<f64>& v) { return v[0]; }
+template<typename T> T lowered(T x) { return x - 0.25; }
+
+using Unary = f64 (*)(f64);
+f64 apply(Unary f, f64 x) { return f(x); }
+
+i32 main()
+{
+  Unary u = Unary(tr);
+  std::println(u(2.0), " ", apply(tr, 3.0), " ", (Unary)tr == u);
+  i32 v = 5;
+  i32 (*a)(i32*) = pick;
+  i32 (*b)(i32) = pick;
+  auto c = static_cast<i32 (*)(i32*)>(pick);
+  std::println(a(&v), " ", b(v), " ", c(&v), " ", pick(2, 3));
+  std::println(apply(lowered, 2.0), " ", apply(&lowered, 3.0), " ", lowered(std::Vector<f64>{1.5}));
+  return 0;
+}

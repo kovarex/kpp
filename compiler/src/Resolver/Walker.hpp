@@ -1002,6 +1002,30 @@
     // member function an object's member names without calling it (`requires(T t) { t.f; }`).
     bool namesFunctionsWithoutTarget(Expr* e);
 
+    // The names of several functions, or of a function template without its template arguments, that the walk met outside a
+    // call (`&f`, `f`): such a name is one function where a target type chooses it ([over.over] 1: a variable's, a
+    // parameter's, a cast's, a return value's, a template parameter's), which binds it (bindOverloadSet, bindTemplateAddress);
+    // the walk types it as its first function meanwhile. One that nothing binds by the end of its statement or declaration
+    // is an error (checkFunctionNamesBound): `auto p = &f;`, `decltype(&f)`, `&f == p`, a deduced return type,
+    // `std::Function<R(A)> h = &f;` (a constructor template's parameter deduces nothing from it). A template argument is
+    // its template parameter's (walkTemplateArgument), which the template's own checks choose by.
+    struct FunctionNameUse
+    {
+      NameExpr* name = nullptr;
+      bool bound = false;
+      const Ty* wanted = nullptr; // a target's function type none of them has, or several (bindOverloadSet)
+      bool several = false;
+    };
+    std::vector<FunctionNameUse> functionNameUses;
+    bool walkingTemplateArgument = false;
+    void noteFunctionNameUse(NameExpr* n);
+    void bindFunctionNameUse(NameExpr* n);
+    void bindFunctionNameUsesFrom(size_t from); // (all met since: nameof's operand names them, and needs no function)
+    void checkFunctionNamesBound(size_t from);
+    void walkTemplateArgument(Node* arg);
+    // A user operator's parameters are targets for its operands ([over.over] 1), as a call's are its arguments'.
+    void bindOperatorOperands(FunctionDecl* callee, bool member, Expr* lhs, Expr* rhs);
+
     // An argument naming several functions, alone or under `&` (`Expression::computeConstant` with
     // an overload for one constant and one for a Vector of them): C++ takes the overload whose type
     // the parameter names, once the callee is chosen, so meanwhile the argument decides nothing.
@@ -1012,12 +1036,18 @@
       Expr* address; // the `&name` around it, or null
       Lookup set;
       bool templates = false; // the name, written without template arguments, names function templates alone
+      bool withTemplates = false; // its plain functions come with function templates (an instance only where none has the type)
     };
     const std::vector<OverloadSetArgument>* callSets = nullptr; // the overload sets among the arguments of the call being typed
 
     // Whether a function of overload set `set` has exactly the function type target (what a
-    // pointer to it as the argument needs: C++ [over.over]).
+    // pointer to it as the argument needs: C++ [over.over]), or, with withTemplates, an instance of its templates has.
     bool setHasFunctionOf(const OverloadSetArgument& set, const Ty* target);
+
+    // The instance of function template f, written with the arguments of written, for a target of function type want
+    // ([temp.deduct.funcaddr] 1: the other arguments deduced from want's parameters), its arguments in s; null where its
+    // arguments are not all deduced.
+    const Ty* instanceForTarget(FunctionDecl* f, const NamePart& written, const Ty* want, Subst& s);
 
     // Whether candidate f (its class's and explicit arguments in s) can take each overload set
     // among the call's arguments: a parameter that is a pointer to a function or a member function
@@ -1827,6 +1857,7 @@
     void walkDecls(Span<Decl*> decls);
 
     void walkDecl(Decl* d);
+    void walkDeclUnchecked(Decl* d);
 
     // Declarations inside function bodies: add their names to the local stack.
     void declareLocal(Decl* d);
@@ -1883,6 +1914,7 @@
     void walkLocalDecl(Decl* d);
 
     void walkStmt(Stmt* s);
+    void walkStmtUnchecked(Stmt* s);
 
     void walkExprs(Span<Expr*> exprs);
 

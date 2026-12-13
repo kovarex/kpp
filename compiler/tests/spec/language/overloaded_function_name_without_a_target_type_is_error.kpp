@@ -1,0 +1,32 @@
+// spec: a name of several functions, or of a function template, that nothing gives a function's type (an `auto` variable, `decltype`, a deduced result, a template's deduced parameter, std::Function's constructor, a lambda's capture, a comparison, sizeof) names no function and is an error that names the fix, as C++ refuses it ([over.over] 1: the target's type chooses the function; clang's "variable 'p' with type 'auto' has incompatible initializer of type '<overloaded function type>'")
+// found converting Blender (2026-12-13): such a name was its first function, silently: `auto p = &std::abs; p(-2.5)` was 2, abs(i32)'s, and `std::Function<f64(f64)> h = &scaled;` beside a scaled(i32) declared first called that one
+// error: overloaded_function_name_without_a_target_type_is_error.kpp:17: error: `scaled` names several functions (double(double) at line 14 and int32(int32) at line 13), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &scaled;` or `static_cast<R (*)(A)>(&scaled)`
+// error: overloaded_function_name_without_a_target_type_is_error.kpp:21: error: `scaled` names several functions (double(double) at line 14 and int32(int32) at line 13), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &scaled;` or `static_cast<R (*)(A)>(&scaled)`
+// error: overloaded_function_name_without_a_target_type_is_error.kpp:22: error: `scaled` names several functions (double(double) at line 14 and int32(int32) at line 13), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &scaled;` or `static_cast<R (*)(A)>(&scaled)`
+// error: overloaded_function_name_without_a_target_type_is_error.kpp:23: error: `scaled` names several functions (double(double) at line 14 and int32(int32) at line 13), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &scaled;` or `static_cast<R (*)(A)>(&scaled)`
+// error: overloaded_function_name_without_a_target_type_is_error.kpp:24: error: `scaled` names several functions (double(double) at line 14 and int32(int32) at line 13), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &scaled;` or `static_cast<R (*)(A)>(&scaled)`
+// error: overloaded_function_name_without_a_target_type_is_error.kpp:25: error: `scaled` names several functions (double(double) at line 14 and int32(int32) at line 13), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &scaled;` or `static_cast<R (*)(A)>(&scaled)`
+// error: overloaded_function_name_without_a_target_type_is_error.kpp:26: error: `scaled` names several functions (double(double) at line 14 and int32(int32) at line 13), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &scaled;` or `static_cast<R (*)(A)>(&scaled)`
+// error: overloaded_function_name_without_a_target_type_is_error.kpp:27: error: `scaled` names several functions (double(double) at line 14 and int32(int32) at line 13), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &scaled;` or `static_cast<R (*)(A)>(&scaled)`
+// error: overloaded_function_name_without_a_target_type_is_error.kpp:28: error: `scaled` names several functions (double(double) at line 14 and int32(int32) at line 13), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &scaled;` or `static_cast<R (*)(A)>(&scaled)`
+// error: overloaded_function_name_without_a_target_type_is_error.kpp:29: error: `twice` is a function template, and nothing here gives the type that chooses its arguments ([over.over]): give it a function pointer's type, `R (*p)(A) = &twice;` or `static_cast<R (*)(A)>(&twice)`
+i32 scaled(i32 x) { return x * 3; }
+f64 scaled(f64 x) { return x * 2; }
+template<class T> T same(T t) { return t; }
+template<class T> T twice(T t) { return t + t; }
+auto chosen() { return &scaled; }
+
+i32 main()
+{
+  auto p = &scaled;
+  auto q = scaled;
+  decltype(&scaled) r = nullptr;
+  auto s = same(&scaled);
+  std::Function<f64(f64)> h = &scaled;
+  auto l = [f = &scaled]() { return f(2); };
+  bool none = &scaled == nullptr;
+  usize size = sizeof(&scaled);
+  auto t = &twice;
+  (void)p, (void)q, (void)r, (void)s, (void)h, (void)l, (void)none, (void)size, (void)t;
+  return 0;
+}
