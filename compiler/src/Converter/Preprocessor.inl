@@ -2701,9 +2701,9 @@
     {"_Exit", "::_Exit"}, {"exit", "::exit"}, {"printf", "::printf"}, {"signal", "::signal"},
     {"getenv", "std::getenv"}, {"malloc", "std::malloc"}, {"free", "std::free"}, {"memcmp", "std::memcmp"},
     {"strcpy", "::strcpy"}, {"strstr", "::strstr"}, {"qsort", "::qsort"},
-    // math → global
-    {"acos", "::acos"}, {"atan", "::atan"}, {"hypot", "::hypot"}, {"log2", "::log2"},
-    {"log10", "::log10"}, {"modf", "::modf"}, {"isnormal", "::isnormal"},
+    // math → global; acos, atan and log10 std's, whose overloads take a complex number too
+    {"acos", "std::acos"}, {"atan", "std::atan"}, {"hypot", "::hypot"}, {"log2", "::log2"},
+    {"log10", "std::log10"}, {"modf", "::modf"}, {"isnormal", "::isnormal"},
     {"nextafterf", "std::nextafterf"},
     // time → global
     {"gmtime", "::gmtime"}, {"strftime", "::strftime"},
@@ -2743,6 +2743,11 @@
     {"uninitialized_value_construct_n", "std::uninitializedValueConstructN"},
     {"uninitialized_fill", "std::uninitializedFill"}, {"uninitialized_fill_n", "std::uninitializedFillN"},
     {"make_reverse_iterator", "std::makeReverseIterator"},
+    // numbers: complex numbers, and the functions of <cmath> that <complex> overloads for them (std's, which has C's too)
+    {"complex", "std::Complex"}, {"real", "std::real"}, {"imag", "std::imag"}, {"arg", "std::arg"}, {"norm", "std::norm"},
+    {"conj", "std::conj"}, {"proj", "std::proj"}, {"polar", "std::polar"}, {"asin", "std::asin"}, {"tan", "std::tan"},
+    {"sinh", "std::sinh"}, {"cosh", "std::cosh"}, {"tanh", "std::tanh"}, {"asinh", "std::asinh"}, {"acosh", "std::acosh"},
+    {"atanh", "std::atanh"},
     // containers and data structures
     {"bitset", "std::Bitset"}, {"stack", "std::Stack"}, {"priority_queue", "std::PriorityQueue"},
     {"forward_list", "std::ForwardList"}, {"multimap", "std::MultiMap"}, {"multiset", "std::MultiSet"},
