@@ -153,22 +153,32 @@ auto codegen::Emitter::staticConstant(VariableDecl* v, const Ty* t) -> std::opti
 {
   const Ty* st = types.unqualified(t);
   ConstContextScope context(*this, v); // traits in the initializer resolve their names in the declaration's context
-  if (std::optional<ConstValue> c = foldAs(foldConst(v->init), st); c && c->isScalar())
+  // A number, a character, an enumerator or a bool is the value the initializer folds to. Any other type's value is
+  // constantData's, which evaluates the initializer itself, so it is not folded first (until 2026-12-13 a static local of a
+  // class type was evaluated twice, the fold's object thrown away: the game's static maps of lambdas, whose constants leave
+  // memory allocated and fail).
+  if (st->kind == TyKind::Int || st->kind == TyKind::Char || st->kind == TyKind::Enum || st->kind == TyKind::Float || st->kind == TyKind::Bool)
   {
-    if ((st->kind == TyKind::Int || st->kind == TyKind::Char || st->kind == TyKind::Enum) && !c->isFloat())
-      return std::to_string(c->i);
+    std::optional<ConstValue> c = foldAs(foldConst(v->init), st);
+    if (!c || !c->isScalar())
+      return std::nullopt;
     if (st->kind == TyKind::Float)
       return floatConstant(c->isFloat() ? c->f : double(c->i), st->bits);
     if (st->kind == TyKind::Bool)
       return std::string(c->truthy() ? "true" : "false");
+    return c->isFloat() ? std::nullopt : std::optional<std::string>(std::to_string(c->i));
   }
   if (st->kind == TyKind::Pointer && v->init->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(v->init)->keyword == Kw::nullptr_)
     return std::string("null");
   if (st->kind == TyKind::Pointer && v->init->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(v->init)->literalKind == TokenKind::String)
     return stringConstant(static_cast<LiteralExpr*>(v->init));
-  if (isClass(st) || st->kind == TyKind::Array || st->kind == TyKind::Pointer)
-    return constantData(st, v->init, v, currentArgs ? *currentArgs : TemplateArgs(), v);
-  return std::nullopt;
+  if (!isClass(st) && st->kind != TyKind::Array && st->kind != TyKind::Pointer)
+    return std::nullopt;
+  bool layoutFailed = false;
+  std::optional<std::string> data = constantData(st, v->init, v, currentArgs ? *currentArgs : TemplateArgs(), v, nullptr, &layoutFailed);
+  if (!data && layoutFailed)
+    throw Unsupported{}; // the failed layout reported itself (as foldConst throws it)
+  return data;
 }
 
 auto codegen::Emitter::staticLocal(VariableDecl* v, const Ty* t) -> void

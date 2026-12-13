@@ -647,8 +647,8 @@ auto codegen::Emitter::hasMutableMember(const Ty* t, Node* at, int depth) -> boo
   return false;
 }
 
-auto codegen::Emitter::constantData(const Ty* t, Expr* value, VariableDecl* def, const TemplateArgs& args, Node* at, bool* evaluated)
-  -> std::optional<std::string>
+auto codegen::Emitter::constantData(const Ty* t, Expr* value, VariableDecl* def, const TemplateArgs& args, Node* at, bool* evaluated,
+                                    bool* layoutFailedOut) -> std::optional<std::string>
 {
   bool layoutFailed = false;
   std::optional<ConstValue> v;
@@ -671,6 +671,8 @@ auto codegen::Emitter::constantData(const Ty* t, Expr* value, VariableDecl* def,
     v = global.evaluateInitializer(t, value, def->file, def, args, foldHooks(at, layoutFailed));
     notConstantWhy = v ? std::string() : GlobalScope::constantReason();
   }
+  if (layoutFailedOut)
+    *layoutFailedOut = layoutFailed;
   if (evaluated)
     *evaluated = v.has_value();
   if (!v)

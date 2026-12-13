@@ -1,0 +1,63 @@
+// spec: a static local of a class or array type whose initializer is a constant is that constant from the start, as a scalar's is, so a goto past its declaration reads it (`7 30`); one whose constant fails, a vector whose evaluation leaves its memory allocated, is built when its declaration first runs, once (`5 5 1`); a static pointer to a string literal is the literal (`abc`)
+// found by plan row 3 (2026-12-13): codegen folded such an initializer and threw the object away before evaluating it again for its constant data
+struct Pair
+{
+  i32 a = 0;
+  i32 b = 0;
+};
+
+i32 skipPair(bool skip)
+{
+  if (skip)
+    goto after;
+  static const Pair pair(3, 4);
+after:
+  return pair.a + pair.b;
+}
+
+i32 skipTable(bool skip)
+{
+  if (skip)
+    goto after;
+  static constexpr i32 table[] = {10, 20};
+after:
+  return table[0] + table[1];
+}
+
+i32 built = 0;
+
+std::Vector<i32> squares(i32 n)
+{
+  if !consteval
+  {
+    ++built; // (a write to a global would fail the constant by itself)
+  }
+  std::Vector<i32> values;
+  for (i32 i = 1; i <= n; ++i)
+    values.push_back(i * i);
+  return values;
+}
+
+i32 sumOfSquares()
+{
+  static const std::Vector<i32> values = squares(2);
+  i32 sum = 0;
+  for (i32 v : values)
+    sum += v;
+  return sum;
+}
+
+const char* name()
+{
+  static const char* text = "abc";
+  return text;
+}
+
+i32 main()
+{
+  std::println(skipPair(true), " ", skipTable(true));
+  i32 first = sumOfSquares();
+  std::println(first, " ", sumOfSquares(), " ", built);
+  std::println(name());
+  return 0;
+}

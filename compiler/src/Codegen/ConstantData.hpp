@@ -67,7 +67,9 @@
     // A global's initializer as constant data: the value the interpreter computes for it as type t,
     // lowered (constantText), or nothing (it is built at startup). evaluated: whether the
     // interpreter computed the value (nothing then means no LLVM constant expresses it yet).
-    std::optional<std::string> constantData(const Ty* t, Expr* value, VariableDecl* def, const TemplateArgs& args, Node* at, bool* evaluated = nullptr);
+    // layoutFailedOut: whether a layout the evaluation measured failed, which reported itself (foldHooks).
+    std::optional<std::string> constantData(const Ty* t, Expr* value, VariableDecl* def, const TemplateArgs& args, Node* at, bool* evaluated = nullptr,
+                                            bool* layoutFailedOut = nullptr);
     // What a reference of static storage initialized by value holds when that is an object of static
     // storage the interpreter can name: its address, as an LLVM constant.
     std::optional<std::string> referenceConstant(const Ty* t, Expr* value, VariableDecl* def, const TemplateArgs& args, Node* at);
