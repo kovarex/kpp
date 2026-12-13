@@ -1,0 +1,128 @@
+// spec: a variable given to a parameter pack that binds references is written through its own element, whichever element it is: `std::tie(a, b) = pair`, a function template's `T&... v`, one after a parameter of its own, a member of a class template's instance whose pack is the class's, a call operator template's; a parameter taken by value, or a local, that the function reads after such a call reads the value written there, and a C function's variadic arguments are read as values
+// found: 2026-12-13, by the spec suite of a later change: a by-value parameter the function otherwise only read, given to such a pack after its first element, was read as the value it came with (`std::tie(a, b) = std::Pair<i32, i32>(3, 4)` left b as it was): a function's type is variadic for a pack too, and the code generator took the arguments past the pack's first element for a C function's `...`
+extern "C" int snprintf(char* buffer, usize size, const char* format, ...);
+
+template<typename... T>
+void bump(T&... v)
+{
+  ((v += 1), ...);
+}
+
+template<typename... T>
+void setAll(i32 to, T&... v)
+{
+  ((v = to), ...);
+}
+
+template<typename... T>
+struct Setter
+{
+  void set(i32 to, T&... v) { ((v = to * 2), ...); }
+};
+
+struct Doubler
+{
+  template<typename... T>
+  void operator()(T&... v) const { ((v *= 2), ...); }
+};
+
+private i32 tieParameters(i32 a, i32 b)
+{
+  std::tie(a, b) = std::Pair<i32, i32>(3, 4);
+  return a * 10 + b;
+}
+
+private i32 bumpParameters(i32 a, i32 b, i32 c)
+{
+  bump(a, b, c);
+  return a * 100 + b * 10 + c;
+}
+
+private i32 setParameters(i32 a, i32 b, i32 c)
+{
+  setAll(9, a, b, c);
+  return a * 100 + b * 10 + c;
+}
+
+private i32 memberParameters(i32 a, i32 b)
+{
+  Setter<i32, i32> setter;
+  setter.set(4, a, b);
+  return a * 10 + b;
+}
+
+private i32 operatorParameters(i32 a, i32 b)
+{
+  Doubler doubler;
+  doubler(a, b);
+  return a * 100 + b;
+}
+
+private i32 variadicParameters(i32 a, i32 b)
+{
+  std::Array<char, 32> buffer;
+  snprintf(buffer.data(), 32, "%d %d", a, b);
+  return i32(buffer[0] - '0') * 10 + i32(buffer[2] - '0');
+}
+
+private i32 tieLocals(i32 seed)
+{
+  i32 a = seed;
+  i32 b = seed + 1;
+  std::tie(a, b) = std::Pair<i32, i32>(3, 4);
+  return a * 10 + b;
+}
+
+private i32 bumpLocals(i32 seed)
+{
+  i32 a = seed;
+  i32 b = seed + 1;
+  i32 c = seed + 2;
+  bump(a, b, c);
+  return a * 100 + b * 10 + c;
+}
+
+private i32 setLocals(i32 seed)
+{
+  i32 a = seed;
+  i32 b = seed + 1;
+  i32 c = seed + 2;
+  setAll(9, a, b, c);
+  return a * 100 + b * 10 + c;
+}
+
+private i32 memberLocals(i32 seed)
+{
+  i32 a = seed;
+  i32 b = seed + 1;
+  Setter<i32, i32> setter;
+  setter.set(4, a, b);
+  return a * 10 + b;
+}
+
+private i32 operatorLocals(i32 seed)
+{
+  i32 a = seed;
+  i32 b = seed + 1;
+  Doubler doubler;
+  doubler(a, b);
+  return a * 100 + b;
+}
+
+private i32 variadicLocals(i32 seed)
+{
+  i32 a = seed;
+  i32 b = seed + 1;
+  std::Array<char, 32> buffer;
+  snprintf(buffer.data(), 32, "%d %d", a, b);
+  return i32(buffer[0] - '0') * 10 + i32(buffer[2] - '0');
+}
+
+i32 main()
+{
+  std::println(tieParameters(1, 2), " ", bumpParameters(1, 2, 3), " ", setParameters(1, 2, 3), " ", memberParameters(1, 2), " ",
+               operatorParameters(5, 6), " ", variadicParameters(7, 8));
+  std::println(tieLocals(1), " ", bumpLocals(1), " ", setLocals(1), " ", memberLocals(1), " ", operatorLocals(5), " ",
+               variadicLocals(7));
+  return 0;
+}
