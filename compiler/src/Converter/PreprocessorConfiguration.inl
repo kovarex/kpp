@@ -411,6 +411,10 @@
   // (kpp --convert-merge-platform), before the configurations are by config::debug.
   std::string convertPlatform = "windows";
   std::map<std::string, std::string> convertPredefines;
+  // The names of the macros that are a namespace's name whose uses the conversion wrote out before reading the texts
+  // (writeOutNamespaceNameMacros: glog's and gflags' MUTEX_NAMESPACE): their #define lines are written out at their uses
+  // too, never constants of a namespace's name (macroToKppText).
+  std::set<std::string> namespaceNameMacroNames;
   // A program's own build, --convert-predefines FILE: the file's names are its predefines, all of them, the
   // compiler's and the build's -D flags (Blender's and OpenTTD's conversions write them so), with C++17's
   // __has_include, which each of its compilers defines and no -dM prints. None of the game's defines above, its

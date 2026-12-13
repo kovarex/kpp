@@ -1,0 +1,11 @@
+// Its mutex, as gflags' src/mutex.h has it: the same macro's name for another namespace, left defined for the includers.
+// macro written out at its uses: MUTEX_NAMESPACE
+
+namespace second_mutex_namespace
+{
+class Mutex
+{
+public:
+  i32 Lock() { return 2; }
+};
+}  // namespace MUTEX_NAMESPACE

@@ -1,0 +1,14 @@
+// A library's mutex in a namespace that a macro names, as glog's src/base/mutex.h has it: its using-directive left for
+// the includers, the macro undefined at the header's end.
+// macro written out at its uses: MUTEX_NAMESPACE
+
+namespace first_mutex_namespace
+{
+class Mutex
+{
+public:
+  i32 Lock() { return 1; }
+};
+}  // namespace MUTEX_NAMESPACE
+
+using namespace first_mutex_namespace;

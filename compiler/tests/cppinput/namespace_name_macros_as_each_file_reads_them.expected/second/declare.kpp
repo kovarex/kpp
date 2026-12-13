@@ -1,0 +1,3 @@
+// The other library's namespace macro, as gflags' gflags_declare.h has GFLAGS_NAMESPACE (`google`), unless its includer
+// names another; and a macro whose body names it, as its DECLARE_int32's `::GFLAGS_NAMESPACE::int32`.
+// macro written out at its uses: FLAGS_NAMESPACE

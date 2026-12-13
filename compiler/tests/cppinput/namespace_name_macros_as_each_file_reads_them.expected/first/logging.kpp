@@ -1,0 +1,10 @@
+namespace detail
+{
+i32 one() { return 1; }
+}
+
+i32 first()
+{
+  Mutex mutex;
+  return mutex.Lock() * detail::one();
+}

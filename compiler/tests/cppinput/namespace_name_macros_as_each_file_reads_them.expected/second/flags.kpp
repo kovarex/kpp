@@ -1,0 +1,8 @@
+namespace google_flags
+{
+i32 flagCount()
+{
+  second_mutex_namespace::Mutex mutex;
+  return mutex.Lock() + twice(1);
+}
+}

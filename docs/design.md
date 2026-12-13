@@ -2108,6 +2108,14 @@ by one, again at every upstream update.
   `#define SIZE 1024*1024` (`x / SIZE` would change), strings (sizeof), bodies naming a variable (the use's local in
   C), macros defined twice, and every header's macro (each library's interface: its home is the library's scope,
   section 16).
+- C++: an object-like macro that is a namespace's name (gflags' `#define GFLAGS_NAMESPACE google`; glog's and gflags'
+  MUTEX_NAMESPACE, each its own library's namespace) is written out after `namespace` and before `::`, in the code and
+  in other macros' bodies, as the definition the file reads there gives it: by its own #define, #undef and #include
+  lines, as their #if groups say C++ reads them (`#if 0` never, a condition it does not decide maybe, `#ifndef NAME`
+  `#define NAME body` where the name is undefined), a source file reading every name undefined but the build's -D
+  flags; or, in a header whose includer gives it, as the macro's one definition, where no #if group may give another.
+  The namespace is the one C++ names, and the macro is no constant. A use where none of these says is left as it is
+  written.
 - C++: a source file's `static` functions, variables and operators at the global namespace's scope and its anonymous
   namespaces at that scope, unwrapped, their declarations each `private`, and its using-declarations there (`using
   libmv::Marker;`, which C++ keeps to its translation unit), but std's, which go, and an operator's or an
