@@ -5074,12 +5074,20 @@ auto GlobalScope::Impl::Walker::withUsingOverloads(const Lookup& l, const Ty* t,
   const Ty* owner = !t || !cls ? nullptr : l.foundIn == cls ? t : instantiationOfBase(t, cls, l.foundIn, 0);
   // The class's own function hides the base's of the same parameter types and qualifiers
   // (C++ [namespace.udecl] 14): ArtilleryTurret's `getInventory(uint8) override` beside `using
-  // super::getInventory;` is one candidate. Only where both are plain functions. A type that names
-  // a template parameter is compared in the instance, as C++ instantiates both declarations:
+  // super::getInventory;` is one candidate. A type that names a template parameter of the class is
+  // compared in the instance, as C++ instantiates both declarations:
   // TargeterWithCallback<T>'s `operator=(T*)` hides Targeter<TargetType>'s `operator=(TargetType*)`,
   // and Derived<T>'s `g(T)` the base's `g(i32)` in Derived<i32> only (until 2026-11-30 such types
   // were never the same, and a call of either function was ambiguous:
-  // classes/using_declaration_of_a_dependent_base_hidden_in_the_instance).
+  // classes/using_declaration_of_a_dependent_base_hidden_in_the_instance). A function template hides
+  // the base's function template whose parameters are its own with the base's template parameters
+  // read as its own, by position, of the same kinds, as g++ and clang have it (neither compares the
+  // result types nor the defaults): Eigen's Map, whose `template<typename OtherDerived> Map&
+  // operator=(const DenseBase<OtherDerived>&)` stands beside `using Base::operator=;` of MatrixBase's
+  // `Derived& operator=(const DenseBase<OtherDerived>&)`. Not where either is constrained (a
+  // requires-clause or a concept's parameter), whose template heads C++ compares: overload resolution
+  // chooses there. Until 2026-12-13 only plain functions hid, and a call of such a template was
+  // ambiguous: classes/using_declaration_of_a_base_function_template_hidden_by_the_class_s_own.
   Subst ownArgs = owner ? impl.substFor(owner) : t && cls ? Subst{} : instanceArgs;
   auto inInstance = [&](FunctionDecl* f, const Subst* args)
   {
@@ -5088,25 +5096,79 @@ auto GlobalScope::Impl::Walker::withUsingOverloads(const Lookup& l, const Ty* t,
       ft = impl.declaredTypeOf(f, args, 0);
     return ft && ft->kind == TyKind::Function ? ft : nullptr;
   };
+  // (a function template whose template head C++ compares: a requires-clause, or a parameter that a concept constrains)
+  auto constrained = [](FunctionDecl* f)
+  {
+    if (f->requiresClause)
+      return true;
+    for (Decl* p : f->templateParams)
+      if (static_cast<TemplateParamDecl*>(p)->isType && static_cast<TemplateParamDecl*>(p)->valueType)
+        return true;
+    return false;
+  };
   auto hidden = [&](FunctionDecl* base, const Subst* baseSubst)
   {
     const uint32_t quals = DF_Const | DF_Volatile | DF_RefQual | DF_Static | DF_Variadic;
-    if (!base->templateParams.empty())
+    if (!base->templateParams.empty() && constrained(base))
       return false;
     const Ty* bt = nullptr; // (computed for the first own function that could hide it)
     for (size_t i = 0; i < ownCount; ++i)
     {
       auto* own = static_cast<FunctionDecl*>((*merged)[i].decl);
-      if (!own->templateParams.empty() || (own->flags & quals) != (base->flags & quals) || own->refQualifier != base->refQualifier || own->params.size() != base->params.size())
+      if (own->templateParams.size() != base->templateParams.size() || (own->flags & quals) != (base->flags & quals) ||
+          own->refQualifier != base->refQualifier || own->params.size() != base->params.size())
+        continue;
+      // The base's template parameters as the class's function's, by position (`OtherDerived` of each).
+      Subst asOwn;
+      bool alike = own->templateParams.empty() || !constrained(own);
+      for (size_t k = 0; k < own->templateParams.size() && alike; ++k)
+      {
+        auto* op = static_cast<TemplateParamDecl*>(own->templateParams[k]);
+        auto* bp = static_cast<TemplateParamDecl*>(base->templateParams[k]);
+        alike = op->isType == bp->isType && op->isPack == bp->isPack && op->innerParams.size() == bp->innerParams.size();
+        asOwn.pairs.push_back({bp, types.param(op)});
+      }
+      if (!alike)
         continue;
       if (!bt && !(bt = inInstance(base, baseSubst)))
         return false;
+      // (A constant parameter of another type, `template<i64 N>` beside `template<i32 N>`: the template heads differ, which
+      // g++ and clang ignore where the parameter types do not name it, `g(W<i32>)`, and not where they do, `f(A<N>)`, an
+      // A<i32(N)> in C++.)
+      for (size_t k = 0; k < own->templateParams.size() && alike; ++k)
+      {
+        auto* op = static_cast<TemplateParamDecl*>(own->templateParams[k]);
+        auto* bp = static_cast<TemplateParamDecl*>(base->templateParams[k]);
+        if (op->isType || !op->valueType || !bp->valueType)
+          continue;
+        const Ty* ov = impl.valueParamTypeIn(own->templateParams, k, ownArgs, 0);
+        const Ty* bv = impl.valueParamTypeIn(base->templateParams, k, baseSubst ? *baseSubst : Subst{}, 0);
+        if (ov && bv && ov == impl.substitute(bv, asOwn))
+          continue;
+        auto names = [&](auto& self, const Ty* x, int level) -> bool
+        {
+          if (!x || level > 16)
+            return false;
+          if (x->decl == bp)
+            return true;
+          if (self(self, x->inner, level + 1))
+            return true;
+          for (const Ty* a : x->args)
+            if (self(self, a, level + 1))
+              return true;
+          return false;
+        };
+        for (const Ty* a : bt->args)
+          alike = alike && !names(names, a, 0);
+      }
+      if (!alike)
+        continue;
       const Ty* ot = inInstance(own, &ownArgs);
       if (!ot || ot->args.size() != bt->args.size())
         continue;
       bool same = true;
       for (size_t a = 0; a < ot->args.size() && same; ++a)
-        same = ot->args[a] == bt->args[a];
+        same = ot->args[a] == (asOwn.empty() ? bt->args[a] : impl.substitute(bt->args[a], asOwn));
       if (same)
         return true;
     }

@@ -1,0 +1,65 @@
+// spec: a member function template of the class hides the base's function template that a using-declaration brings in when their parameter types are the same, each template's parameters matched by position (C++ [namespace.udecl] 14, as clang and gcc have it: neither compares the result types, Base's `i64 h(const T&)` beside the class's `i32 h(const U&)`), so a call of it is no ambiguity, a named call and an operator alike; a const one beside a plain one hides nothing (the plain object calls the class's, a const one the base's), nor does one with a requires-clause, where overload resolution chooses by the constraint; a constant template parameter of another type (`template<i64 N>` beside the base's `template<i32 N>`) hides where the parameter types do not name it, and not where they do (`f(Sized<N>)`, which C++ reads as a Sized<i32(N)>), where the base's is called (`derived g / derived h / derived = / derived c / base c / derived k / base k / base f / derived m`, clang's and gcc's)
+// found converting Blender's Eigen (2026-12-13): Map's `template<typename OtherDerived> Map& operator=(const DenseBase<OtherDerived>&)` beside `using Base::operator=;`, which brings MatrixBase's `Derived& operator=(const DenseBase<OtherDerived>&)`, made each assignment to a Map (and to a Block, the same through four classes) ambiguous
+template<typename T>
+struct Wrapped
+{
+  T value = T();
+};
+
+template<i32 N>
+struct Sized
+{
+};
+
+class Base
+{
+public:
+  template<typename T> i32 g(const T&) { std::println("base g"); return 10; }
+  template<typename T> i64 h(const T&) { std::println("base h"); return 11; }
+  template<typename T> void operator=(const Wrapped<T>&) { std::println("base ="); }
+  template<typename T> void c(const T&) const { std::println("base c"); }
+  template<typename T> requires (sizeof(T) <= 4) void k(const T&) { std::println("base k"); }
+  template<i32 N> void f(Sized<N>) { std::println("base f"); }
+  template<i32 N> void m(Wrapped<i32>) { std::println("base m"); }
+};
+
+class Derived : public Base
+{
+public:
+  using Base::g;
+  using Base::h;
+  using Base::operator=;
+  using Base::c;
+  using Base::k;
+  using Base::f;
+  using Base::m;
+  template<typename U> i32 g(const U&) { std::println("derived g"); return 20; }
+  template<typename U> i32 h(const U&) { std::println("derived h"); return 21; }
+
+  template<typename U> Derived& operator=(const Wrapped<U>&)
+  {
+    std::println("derived =");
+    return this;
+  }
+
+  template<typename U> void c(const U&) { std::println("derived c"); }
+  template<typename U> requires (sizeof(U) > 4) void k(const U&) { std::println("derived k"); }
+  template<i64 N> void f(Sized<N>) { std::println("derived f"); }
+  template<i64 N> void m(Wrapped<i32>) { std::println("derived m"); }
+};
+
+i32 main()
+{
+  Derived d;
+  d.g(4);
+  d.h(4);
+  d = Wrapped<i32>{};
+  d.c(4);
+  const Derived& constant = d;
+  constant.c(4);
+  d.k(i64(4));
+  d.k(i16(4));
+  d.f(Sized<3>());
+  d.m<5>(Wrapped<i32>{});
+  return 0;
+}
