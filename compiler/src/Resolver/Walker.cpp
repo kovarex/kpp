@@ -16254,6 +16254,19 @@ auto GlobalScope::Impl::Walker::walkDecl(Decl* d) -> void
       {
         ++stats.typesUnresolved;
         countUnresolved(u->name, u->token);
+        // A name its namespace does not declare (`using std::tan;` where the library has no tan, `using nowhere::thing;`)
+        // is an error where it is written, as in C++ ([namespace.udecl] 1): until 2026-12-13 nothing was said, and a call
+        // of the name went to whatever else of it was visible. Eigen's numext::tan, `using std::tan; return tan(x);`,
+        // called itself until the stack ran out (exit 139), where C++ runs std::tan. A class's member (`using Base::f;`)
+        // is left to the member lookup, and an instance's walk to its template's own, which said it.
+        if (!u->isEnum && !u->isPack && u->name.parts.size() > 1 && !u->name.typeQualifier && !activeSubst)
+        {
+          QualifiedName qualifier = u->name;
+          qualifier.parts.count -= 1;
+          Lookup q = lookupHere(qualifier);
+          if (q.found == Found::No || (q.decl && q.decl->kind == NodeKind::NamespaceDecl && !q.ambiguousWith))
+            reportUndeclared(u->name, u->token, nullptr, false);
+        }
       }
       else
         ++stats.typesResolved;
