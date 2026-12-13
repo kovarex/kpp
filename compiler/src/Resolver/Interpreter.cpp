@@ -4340,6 +4340,15 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
       return std::nullopt;
     return boolean(*order != 2 && (op == P::Less ? *order < 0 : op == P::Greater ? *order > 0 : op == P::LessEq ? *order <= 0 : *order >= 0));
   }
+  // `0 <=> b` of a class's b that the checker rewrote as `0 <=> (b <=> 0)` (Walker::overloadedOperator): the operator<=> that
+  // takes the operands reversed, its order turned (constRewrittenComparison; until 2026-12-13 no constant).
+  if (op == P::Spaceship && objects && node && node->call == OperatorCall::Rewritten && node->rewrittenReversed && !verifyInterpreterDecisions())
+  {
+    std::optional<std::optional<ConstValue>> ordering = direct(P::Spaceship, r, l, ro, lo);
+    if (!ordering || !*ordering)
+      return std::nullopt;
+    return constRewrittenComparison(op, **ordering, true, ctx, depth);
+  }
   // (`w != x` rewritten as `!(w == x)` over the class's own operator!=, a template's: the
   // rewritten equality below, never that operator)
   bool rewrittenEquality = (op == P::EqEq || op == P::NotEq) && node && node->call == OperatorCall::Rewritten && !verifyInterpreterDecisions();
@@ -11786,17 +11795,26 @@ auto GlobalScope::Impl::constRewrittenComparison(P op, const ConstValue& result,
   {
     if (!reversed)
       return result;
-    // (the order the other way round, unordered, 2, staying unordered, as codegen turns it)
-    const ConstValue* order = result.kind == ConstValue::Kind::Int ? &result : nullptr;
-    if (result.isObject() && result.parts && result.parts->size() == 1 && (*result.parts)[0].kind == ConstValue::Kind::Int)
-      order = &(*result.parts)[0]; // (the library's strong_ordering, its value)
-    const Ty* ot = result.type ? types.unqualified(types.stripRef(result.type)) : nullptr;
-    if (!order || !ot)
+    // `0 <=> result`: an ordering's order the other way round (unordered, 2, staying unordered), of its type; a number's
+    // order against 0 as the built-in `0 <=> n` gives it, the library's strong_ordering (Walker::turnedOrderType), as
+    // codegen turns them (threeWayResultTurned)
+    std::optional<int64_t> turned;
+    const Ty* ot = nullptr;
+    if (result.isScalar())
+    {
+      if (std::optional<int> order = constScalarOrder(ConstValue::integer(0, types.intType(32)), result))
+        turned = *order;
+      ot = orderingType();
+    }
+    else if (result.isObject() && result.parts && result.parts->size() == 1 && (*result.parts)[0].kind == ConstValue::Kind::Int)
+    {
+      int64_t order = (*result.parts)[0].i; // (the library's strong_ordering, its value)
+      turned = order == 2 ? 2 : -order;
+      ot = result.type ? types.unqualified(types.stripRef(result.type)) : nullptr;
+    }
+    if (!turned || !ot || ot->kind != TyKind::Class)
       return std::nullopt;
-    int64_t turned = order->i == 2 ? 2 : -order->i;
-    if (ot->kind == TyKind::Class)
-      return constConstruct(ot, {ConstValue::integer(turned, types.intType(8))}, false, depth + 1);
-    return ConstValue::integer(turned, ot);
+    return constConstruct(ot, {ConstValue::integer(*turned, types.intType(8))}, false, depth + 1);
   }
   const ConstValue zero = ConstValue::integer(0, types.intType(32));
   P cmp = !reversed ? op : op == P::Less ? P::Greater : op == P::Greater ? P::Less : op == P::LessEq ? P::GreaterEq : P::LessEq;

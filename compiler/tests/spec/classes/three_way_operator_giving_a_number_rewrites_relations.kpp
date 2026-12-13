@@ -1,0 +1,28 @@
+// spec: an operator<=> that gives a number rewrites the relations as `n @ 0` of that number, all of it, and the reversed `0 <=> b` as the built-in `0 <=> n`, a std::strong_ordering ([over.match.oper] 9, [expr.spaceship]): Box's `i32 operator<=>(Box, i32)` gives 512 for `one <=> 0`, so `one > 0` holds and `0 > one` does not; Meters' `f64 operator<=>(Meters, f64)` gives 2.0 for `two <=> 0.0`, which is no unordered order; in a constant too. clang and g++ print the three lines of the .expected
+// found beside the enumerations' rewritten comparisons (2026-12-13): codegen cut the number to the order's byte and took 2 for unordered, `false false true false false false` and `false true false false true`, and `(0 <=> Box(1)) < 0` was false at run time, silently; `0 <=> one` had the type i32, and `(0 <=> Box(1)) < 0` in a constant was no constant
+struct Box
+{
+  i32 v = 0;
+};
+constexpr i32 operator<=>(Box a, i32 b) { return (a.v - b) * 512; }
+
+struct Meters
+{
+  f64 v = 0;
+};
+constexpr f64 operator<=>(Meters a, f64 b) { return a.v - b; }
+
+constexpr bool reversedThreeWay = (0 <=> Box(1)) < 0;
+constexpr bool oneAbove = Box(1) > 0;
+
+i32 main()
+{
+  Box one(1);
+  Meters two(2.0);
+  auto turned = 0 <=> one;
+  static_assert(std::isSame<decltype(turned), std::strong_ordering>);
+  std::println(one > 0, " ", one < 0, " ", one >= 1, " ", 0 < one, " ", 0 > one, " ", 2 > one);
+  std::println(turned < 0, " ", turned == 0, " ", two > 0.0, " ", two < 1.0, " ", 1.0 < two);
+  std::println(reversedThreeWay, " ", oneAbove);
+  return 0;
+}

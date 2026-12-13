@@ -1629,6 +1629,11 @@
     // b`, a relation through an operator<=>, or the operands reversed: rewrittenChosen, rewrittenMember, rewrittenReversed),
     // callee and member the operator called.
     const Ty* enumComparison(P op, const Ty* lhs, const Ty* rhs, uint32_t token, OperatorCall& call, FunctionDecl*& callee, bool& member);
+    // The type of a reversed `a <=> b`, `0 <=> (b <=> a)`, whose operator<=> gives type: that type where it is a class (an
+    // ordering), the library's strong_ordering where it is a number, as the built-in `0 <=> n` gives ([expr.spaceship]; until
+    // 2026-12-13 the number's type, of the order negated and cut to a byte:
+    // classes/three_way_operator_giving_a_number_rewrites_relations).
+    const Ty* turnedOrderType(const Ty* type);
     // The same for a unary operator on an enumeration operand (`!flags`, `~flags`, `-p`, `++d`;
     // postfix `d++` the `operator++(E&, int)`), which C++ calls where it is declared and kpp took
     // as the built-in operator (language/enum_operand_calls_user_defined_operator).

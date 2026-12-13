@@ -1,0 +1,21 @@
+// spec: a relation of enumeration operands through an operator<=> that gives a number compares all of that number with 0, and the reversed `a <=> b` of one is the built-in `0 <=> n`, a std::strong_ordering ([over.match.oper] 9): `P0 > O1` beside `i32 operator<=>(Plain, Other)` giving 256 holds, `O1 > P0` beside `f64 operator<=>(Other, Plain)` giving 2.0 holds (no unordered order), `T0 < P0` beside `i32 operator<=>(Third, Plain)` giving -256 holds, and `P0 <=> T0` is `0 <=> -256`, greater; in a constant too. clang and g++ print the two lines of the .expected
+// found beside the enumerations' rewritten comparisons (2026-12-13): kpp took the built-in operators, `true false true false false false` and `false true false`, silently, and `P0 <=> T0` was the built-in `<=>` of the enumerations' numbers; the relations through the operator<=> cut its number to the order's byte and took 2 for unordered, as a class's did (classes/three_way_operator_giving_a_number_rewrites_relations)
+enum Plain { P0, P1 };
+enum Other { O0, O1 };
+
+constexpr i32 operator<=>(Plain, Other) { return 256; }
+constexpr f64 operator<=>(Other, Plain) { return 2.0; }
+
+enum Third { T0 };
+constexpr i32 operator<=>(Third, Plain) { return -256; }
+
+constexpr bool constant = P0 > O1;
+
+i32 main()
+{
+  auto turned = P0 <=> T0;
+  static_assert(std::isSame<decltype(turned), std::strong_ordering>);
+  std::println(P0 < O1, " ", P0 > O1, " ", O1 > P0, " ", O1 <= P0, " ", P0 < T0, " ", T0 < P0);
+  std::println(turned > 0, " ", turned == 0, " ", constant);
+  return 0;
+}
