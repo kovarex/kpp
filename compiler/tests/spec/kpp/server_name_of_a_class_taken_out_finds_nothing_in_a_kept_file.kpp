@@ -1,0 +1,118 @@
+// spec: a compile server's build after an edit that takes out a class which another file's function names in its declaration (`Tracked make(bool fail)` in make.kpp, which the edit leaves as it was: 'Tracked' is not declared) types that function as a build from scratch does, the name finding nothing, never with the class taken out, which a walk of that file had found for the name before; through the builds with errors and once the class is put back, the server's builds are what builds from scratch give: the class put back is laid out as the one class of its name
+// found by the compile server's edit fuzzer (2026-12-13, seed 89, language/throwing_call_result_temporary in three files): the build with errors typed `make` with the class taken out (its name found nothing, and convertType took the class the name's node still held from an earlier walk, NamedType::resolved), the code generator laid it out and kept the layout through the builds with errors, and the class put back was a second class of its name, `%struct.00709ad4416afcf3.2` (--verify-incremental: "what it wrote differs")
+//--- step: the program
+struct Tracked
+{
+  i32 id;
+  Tracked(i32 id) : id(id) {}
+  ~Tracked() { std::println("~Tracked ", this.id); }
+};
+
+int main()
+{
+  try
+  {
+    std::println(idOf(make(true)));
+  }
+  catch (const std::Exception& e)
+  {
+    std::println("caught ", std::StringView(e.what()));
+  }
+  std::println(idOf(make(false)));
+  return 0;
+}
+// expect: caught no result
+// expect: 1
+// expect: ~Tracked 1
+//--- file: make.kpp
+Tracked make(bool fail)
+{
+  if (fail)
+    throw std::RuntimeError(std::String("no result"));
+  return Tracked(1);
+}
+//--- file: idof.kpp
+i32 idOf(const Tracked& t) { return t.id; }
+//--- step: the class taken out: its uses in the other files stay
+int main()
+{
+  try
+  {
+    std::println(idOf(make(true)));
+  }
+  catch (const std::Exception& e)
+  {
+    std::println("caught ", std::StringView(e.what()));
+  }
+  std::println(idOf(make(false)));
+  return 0;
+}
+// error: 'Tracked' is not declared
+//--- file: make.kpp
+Tracked make(bool fail)
+{
+  if (fail)
+    throw std::RuntimeError(std::String("no result"));
+  return Tracked(1);
+}
+//--- file: idof.kpp
+i32 idOf(const Tracked& t) { return t.id; }
+//--- step: a comment added in another file: the error stays
+int main()
+{
+  try
+  {
+    std::println(idOf(make(true)));
+  }
+  catch (const std::Exception& e)
+  {
+    std::println("caught ", std::StringView(e.what()));
+  }
+  std::println(idOf(make(false)));
+  return 0;
+}
+// error: 'Tracked' is not declared
+//--- file: make.kpp
+Tracked make(bool fail)
+{
+  if (fail)
+    throw std::RuntimeError(std::String("no result"));
+  return Tracked(1);
+}
+//--- file: idof.kpp
+// the id a tracked value carries
+i32 idOf(const Tracked& t) { return t.id; }
+//--- step: the class put back
+struct Tracked
+{
+  i32 id;
+  Tracked(i32 id) : id(id) {}
+  ~Tracked() { std::println("~Tracked ", this.id); }
+};
+
+int main()
+{
+  try
+  {
+    std::println(idOf(make(true)));
+  }
+  catch (const std::Exception& e)
+  {
+    std::println("caught ", std::StringView(e.what()));
+  }
+  std::println(idOf(make(false)));
+  return 0;
+}
+// expect: caught no result
+// expect: 1
+// expect: ~Tracked 1
+//--- file: make.kpp
+Tracked make(bool fail)
+{
+  if (fail)
+    throw std::RuntimeError(std::String("no result"));
+  return Tracked(1);
+}
+//--- file: idof.kpp
+// the id a tracked value carries
+i32 idOf(const Tracked& t) { return t.id; }

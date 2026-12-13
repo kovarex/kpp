@@ -4396,6 +4396,14 @@ void GlobalScope::unindexMember(VariableDecl* v)
 void GlobalScope::unindexClass(ClassDecl* c)
 {
   ++impl->indexVersion;
+  {
+    std::lock_guard lock(impl->takenOutMutex);
+    forEachNode(c, [&](Node* n)
+    {
+      if (n->kind == NodeKind::ClassDecl || n->kind == NodeKind::EnumDecl)
+        impl->takenOut.insert(static_cast<const Decl*>(n));
+    });
+  }
   impl->forgetKeptAnswers(); // (an answer may hold an entry this changes)
   // What indexing it counted (the index line's scopes and entries, which a build from scratch counts without it): its name in
   // its namespace, its scope and the entries in it, and each class or enumeration a member function's body declares, a scope

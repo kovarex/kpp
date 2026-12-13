@@ -2738,8 +2738,12 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
           // A class or enumeration the walk found where this context does not see it: one a
           // function body declares, met again in a lambda's signature (`enum class Row` of a
           // constructor) or in a member of a class of that body (`Vector<PowerSwitchConnection>`).
+          // Not one a compile server's edit took out, which a walk of a kept file found before: the name finds nothing now, as
+          // from scratch. (Until 2026-12-13 `Tracked make(bool fail);` in a kept file was typed with the class Tracked taken out of
+          // another, until the walk of make said 'Tracked' is not declared; the code generator kept its layout through the build
+          // with errors, and the class put back was a second class of its name, `%struct.00709ad4416afcf3.2`.)
           if (n->resolved && (n->resolved->kind == NodeKind::ClassDecl || n->resolved->kind == NodeKind::EnumDecl) &&
-              n->name.parts.size() == 1 && !first.hasTemplateArgs && n->resolved->templateParams.empty())
+              n->name.parts.size() == 1 && !first.hasTemplateArgs && n->resolved->templateParams.empty() && !wasTakenOut(n->resolved))
           {
             Lookup found;
             found.found = Found::Local;

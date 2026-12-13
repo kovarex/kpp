@@ -236,9 +236,11 @@ elsewhere it lists every root each build. Then, by what changed:
   removed, changed in its signature or made private to its file or global, a data member of a plain class added or
   removed, and a plain class added or removed whole (a test with a fixture is one) are taken out of the index and
   put in (a file's private function: its file's private scope), and what read their names is walked again (the
-  dependency record). A class in a class is kept when its head and its `}` are at one new class's places. An
-  anonymous class (`struct { ... } inner;`) is named by its number in its file, which an edit elsewhere in the file
-  does not change; an edit that gives a kept one another number is a build from scratch.
+  dependency record). A name that found a class taken out finds nothing then, as from scratch, also where it is typed
+  before its walk is done again (a kept file's function that returns the class). A class in a class is kept when its
+  head and its `}` are at one new class's places. An anonymous class (`struct { ... } inner;`) is named by its number
+  in its file, which an edit elsewhere in the file does not change; an edit that gives a kept one another number is a
+  build from scratch.
 - **A template's body:** its instances are copied from the new body and checked again, each with its own
   arguments.
 - **A body the compile-time evaluator ran** (any function's: kpp's evaluator runs any function): what ran it is

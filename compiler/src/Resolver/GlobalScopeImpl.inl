@@ -1098,6 +1098,16 @@
   std::unordered_map<const Decl*, const Decl*> keptCopySources; // (under ranOutsideMutex) ranForKept's copies, each with its function (or null)
   std::unordered_set<const ParsedFile*> keptCopiesUnplaced; // (under ranOutsideMutex) the files of those whose functions were not found
   std::unordered_set<const void*> membersReadOutside; // (under membersOutsideMutex) see membersOutsideSink
+  // The classes and enumerations a compile server's edit took out of the program (GlobalScope::unindexClass: a class and those
+  // declared in it), which the names a walk of a kept file resolved to them still hold (NamedType::resolved): convertType takes
+  // none of them for a name that finds nothing (wasTakenOut).
+  std::mutex takenOutMutex;
+  std::unordered_set<const Decl*> takenOut; // (under takenOutMutex)
+  bool wasTakenOut(const Decl* d)
+  {
+    std::lock_guard lock(takenOutMutex);
+    return takenOut.count(d) != 0;
+  }
 
   // ---- generic lambdas: where each was written, so that its body can be typed for every call ----
   // A lambda with template parameters (written, or invented for `auto` parameters) is a template
