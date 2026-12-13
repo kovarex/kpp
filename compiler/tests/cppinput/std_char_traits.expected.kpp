@@ -1,0 +1,39 @@
+// cppinput: std::CharTraits converts to the library's std::CharTraits, as Blender's BLI_string_ref.hh measures a literal
+// by std::CharTraits<char>::length in StringRef's constexpr constructors, where it kept its name and was undeclared (and
+// 282 of StringRef's constants, `constexpr StringRefNull node_idname = "...";`, were no constants in kpp's check of
+// Blender's conversion); a namespace's own char_traits that derives from it (nlohmann json's) keeps its name
+
+namespace detail {
+template<typename T> struct char_traits : std::CharTraits<T> {};
+
+template<> struct char_traits<u8> : std::CharTraits<char> {
+  using char_type = u8;
+  using int_type = u64;
+
+  static int_type to_int_type(char_type c) noexcept { return static_cast<int_type>(c); }
+  static constexpr int_type eof() noexcept { return static_cast<int_type>(std::CharTraits<char>::eof()); }
+};
+}  // namespace detail
+
+class StringRef {
+  const char *data_;
+  i64 size_;
+
+ public:
+  implicit constexpr StringRef(const char *str) : data_(str), size_(str ? i64(std::CharTraits<char>::length(str)) : 0) {}
+  constexpr i64 size() const { return this->size_; }
+  constexpr const char *data() const { return this->data_; }
+};
+
+constexpr StringRef node_idname = "GeometryNodeSimulationOutput";
+static_assert(node_idname.size() == 28);
+
+i32 main()
+{
+  const char *found = std::CharTraits<char>::find(node_idname.data(), 8, 'r');
+  std::CharTraits<char>::int_type end = std::CharTraits<char>::eof();
+  bool ok = found == node_idname.data() + 6 && end == -1 && std::CharTraits<char>::to_int_type('\xff') == 255 &&
+            detail::char_traits<char>::length("abc") == 3 && detail::char_traits<u8>::eof() == UINT64_MAX &&
+            detail::char_traits<u8>::to_int_type((u8)200) == 200;
+  return ok ? 0 : 1;
+}
