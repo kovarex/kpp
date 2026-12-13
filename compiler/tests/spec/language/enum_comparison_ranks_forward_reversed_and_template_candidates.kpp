@@ -1,0 +1,46 @@
+// spec: a comparison of enumeration operands ranks the operator==s that take them as written beside the reversed ones ([over.match.best] 2): where both take them as well, the one that takes them as written (`T0 == F0` calls `operator==(Third, Fourth)`, `F0 == T0` calls `operator==(Fourth, Third)`, and `T0 != F0` is `!(T0 == F0)`, 2.8), unless that one is a template's specialization and the reversed one a function (`V0 == S0` calls `operator==(Six, Five)` reversed, not the template's `operator==(E, Six)`, 2.4). clang and g++ print `true 1 false 2 false 1 false 4`
+// found beside the enumerations' rewritten comparisons (2026-12-13): kpp printed `true 1 false 2 false 2 true 3`, the built-in `!=` and the template's `operator==(E, Six)`, silently
+enum Third { T0, T1 };
+enum Fourth { F0, F1 };
+enum Five { V0, V1 };
+enum Six { S0, S1 };
+
+i32 which = 0;
+
+bool operator==(Third, Fourth)
+{
+  which = 1;
+  return true;
+}
+
+bool operator==(Fourth, Third)
+{
+  which = 2;
+  return false;
+}
+
+template<typename E> bool operator==(E, Six)
+{
+  which = 3;
+  return true;
+}
+
+bool operator==(Six, Five)
+{
+  which = 4;
+  return false;
+}
+
+i32 main()
+{
+  bool f = T0 == F0;
+  i32 w1 = which;
+  bool g = F0 == T0;
+  i32 w2 = which;
+  bool h = T0 != F0;
+  i32 w3 = which;
+  bool i = V0 == S0;
+  i32 w4 = which;
+  std::println(f, " ", w1, " ", g, " ", w2, " ", h, " ", w3, " ", i, " ", w4);
+  return 0;
+}

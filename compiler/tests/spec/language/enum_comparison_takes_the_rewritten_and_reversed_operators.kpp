@@ -1,13 +1,17 @@
-// spec: a comparison of enumeration operands of no class takes C++20's rewritten and reversed candidates beside the others ([over.match.oper] 3.4): `O1 == P0` of an Other and a Plain calls `operator==(Plain, Other)` reversed, better than the built-in `==`, which promotes both; `O1 != P0` is `!(P0 == O1)`; and `P0 != P1` is `!(P0 == P1)` with the user's `operator==(Plain, Plain)`, as kpp's `a != b` always is `!(a == b)`. clang prints `true false false` (g++ `true false true`: it keeps the built-in `!=` of two Plains, which beats the rewritten `==` as no rewritten candidate, [over.match.best] 2.8, where clang leaves that built-in operator out for the user's operator of its parameter types)
-// pending: an enumeration's comparison takes no rewritten or reversed operator function yet: kpp prints `false true true`, the built-in `==` and `!=` (found beside the Blender thread's enumerations compared beside two classes' operators, 2026-12-13)
+// spec: a comparison of operands of no class, an enumeration among them, takes C++20's rewritten and reversed candidates beside the others ([over.match.oper] 3.4, [over.match.best] 2.8, 2.9): `O1 == P0` of an Other and a Plain calls `operator==(Plain, Other)` reversed, better than the built-in `==`, which promotes both; `O1 != P0` is `!(P0 == O1)`; `P0 != P1` is `!(P0 == P1)` with the user's `operator==(Plain, Plain)`, as kpp's `a != b` always is `!(a == b)`; `7 == P0` calls `operator==(Plain, i32)` reversed, and `5 != P0` is `!(P0 == 5)`; at compile time too. clang prints `true false false true true true false` (g++ `true false true ...`: it keeps the built-in `!=` of two Plains, which beats the rewritten `==` as no rewritten candidate, [over.match.best] 2.8, where clang leaves that built-in operator out for the user's operator of its parameter types)
+// found beside the Blender thread's enumerations compared beside two classes' operators (2026-12-13): kpp printed `false true true false true false true`, the built-in `==` and `!=`, silently
 enum Plain { P0, P1 };
 enum Other { O0, O1 };
 
 bool operator==(Plain, Plain) { return true; }
-bool operator==(Plain, Other) { return true; }
+constexpr bool operator==(Plain, Other) { return true; }
+bool operator==(Plain, i32 n) { return n == 7; }
+
+constexpr bool reversedConstant = O1 == P0;
+constexpr bool rewrittenConstant = O1 != P0;
 
 i32 main()
 {
-  std::println(O1 == P0, " ", O1 != P0, " ", P0 != P1);
+  std::println(O1 == P0, " ", O1 != P0, " ", P0 != P1, " ", 7 == P0, " ", 5 != P0, " ", reversedConstant, " ", rewrittenConstant);
   return 0;
 }
