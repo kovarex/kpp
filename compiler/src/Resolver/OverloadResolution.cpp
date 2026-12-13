@@ -5053,6 +5053,114 @@ auto GlobalScope::Impl::builtinEnumOperatorRanks(P op, const std::vector<const T
   }
 }
 
+auto GlobalScope::Impl::addEnumComparisonCandidates(std::vector<EnumComparisonCandidate>& candidates, P which, const std::vector<FunctionDecl*>& found,
+                                                    const Subst& classArgs, bool member, bool reversed, bool threeWay, const Ty* lhs, const Ty* rhs) -> void
+{
+  const Ty* first = reversed ? rhs : lhs;
+  const Ty* second = reversed ? lhs : rhs;
+  for (FunctionDecl* f : found)
+  {
+    EnumComparisonCandidate c;
+    c.f = f;
+    c.member = member;
+    c.reversed = reversed;
+    c.rewritten = reversed || threeWay;
+    c.threeWay = threeWay;
+    if (member)
+      c.args = classArgs;
+    else if (enumOperatorCall(f, which, {first, second}, classArgs.empty() ? nullptr : &classArgs, &c.args) == EnumOperatorCall::NotCandidate)
+      continue;
+    c.ranks = binaryOperatorRanks(f, classArgs, member, first, second);
+    if (c.ranks.size() != 2)
+      continue;
+    if (reversed)
+      std::swap(c.ranks[0], c.ranks[1]);
+    candidates.push_back(std::move(c));
+  }
+}
+
+// A comparison of operands of no class, an enumeration among them ([over.match.oper] 3.4): the operators that take the
+// operands as written (enumOperatorCall's candidates; operator==s for `a != b`), C++20's rewritten candidates (for a relation
+// the operator<=>s that take the operands as written, `(a <=> b) < 0`), the reversed ones (`b == a` for `a == b` and `a != b`,
+// `0 < (b <=> a)` for a relation, `0 <=> (b <=> a)` for `a <=> b`) and the built-in operator, ranked together
+// ([over.match.best] 2: by the operands' conversions, then a function or the built-in operator before a template's
+// specialization, then one not rewritten before a rewritten one, then of two rewritten ones the one that takes the operands as
+// written). The built-in operator is no candidate beside a function of its parameter types that is no template's
+// specialization and takes the operands as written, a relation's operator<=> among them, as clang has it ([over.match.oper]
+// 3.3.4; g++ keeps the built-in `<` of two Plain beside `operator<=>(Plain, Plain)`, which 2.8 ranks before the rewritten one).
+// kpp's `a != b` is `!(a == b)` with the choice `a == b` makes, as clang's is (g++ takes the built-in `!=` of two Plain beside
+// `operator==(Plain, Plain)`): its operator==s that take the operands as written rank as for `a == b`. Until 2026-12-13 the
+// rewritten and reversed ones were no candidates, and `a != b` was the built-in `!=` beside any operator==: `O1 == P0` of an
+// Other and a Plain beside `operator==(Plain, Other)` compared them as integers, `p != q` of two Plain beside
+// `operator==(Plain, Plain)` did not call it (language/enum_comparison_takes_the_rewritten_and_reversed_operators), and `P0 <
+// O1` beside `operator<=>(Plain, Other)` was the built-in `<` (language/enum_relation_takes_the_rewritten_three_way_operator),
+// each silently another operation than C++'s, also where no walk decided the comparison (a function template's signature:
+// language/enum_comparison_in_a_signature_takes_the_rewritten_operators). A kpp enum's own member operator that takes the
+// operands as written is called, as enumOperator calls it (not ranked here); one of the right operand's enumeration, and a
+// relation's member operator<=>, are candidates as a class's are.
+auto GlobalScope::Impl::chooseEnumComparison(P op, std::vector<EnumComparisonCandidate>& candidates, const Ty* lhs, const Ty* rhs,
+                                             std::vector<size_t>* unbeaten) -> std::optional<size_t>
+{
+  const Ty* l = types.unqualified(types.stripRef(lhs));
+  auto ofBuiltinParameters = [&](const EnumComparisonCandidate& c)
+  {
+    if (c.member || c.reversed || !c.f->templateParams.empty() || l->kind != TyKind::Enum || l != types.unqualified(types.stripRef(rhs)))
+      return false;
+    const Ty* ft = declaredTypeOf(c.f, c.args.empty() ? nullptr : &c.args, 0);
+    if (!ft || ft->kind != TyKind::Function || ft->args.size() != 2)
+      return false;
+    for (const Ty* p : ft->args)
+      if (p->isReference() || types.unqualified(p) != l)
+        return false;
+    return true;
+  };
+  // (none where no built-in operator takes the operands: two scoped enumerations of two types)
+  if (std::optional<std::vector<int>> builtin = builtinEnumOperatorRanks(op, {lhs, rhs});
+      builtin && builtin->size() == 2 && std::none_of(candidates.begin(), candidates.end(), ofBuiltinParameters))
+  {
+    EnumComparisonCandidate b;
+    b.ranks = *builtin;
+    candidates.push_back(std::move(b));
+  }
+  auto better = [](const EnumComparisonCandidate& a, const EnumComparisonCandidate& b)
+  {
+    bool lower = false;
+    bool higher = false;
+    for (size_t i = 0; i < 2; ++i)
+    {
+      lower = lower || a.ranks[i] < b.ranks[i];
+      higher = higher || a.ranks[i] > b.ranks[i];
+    }
+    if (lower || higher)
+      return lower && !higher;
+    bool aTemplate = a.f && !a.f->templateParams.empty();
+    bool bTemplate = b.f && !b.f->templateParams.empty();
+    if (aTemplate != bTemplate)
+      return bTemplate;
+    if (a.rewritten != b.rewritten)
+      return b.rewritten;
+    return a.rewritten && !a.reversed && b.reversed;
+  };
+  for (size_t i = 0; i < candidates.size(); ++i)
+  {
+    bool best = true;
+    for (size_t j = 0; j < candidates.size() && best; ++j)
+      best = i == j || better(candidates[i], candidates[j]);
+    if (best)
+      return i;
+  }
+  if (unbeaten)
+    for (size_t i = 0; i < candidates.size(); ++i)
+    {
+      bool beaten = false;
+      for (size_t j = 0; j < candidates.size() && !beaten; ++j)
+        beaten = i != j && better(candidates[j], candidates[i]);
+      if (!beaten)
+        unbeaten->push_back(i);
+    }
+  return std::nullopt;
+}
+
 auto GlobalScope::Impl::memberOperatorRanks(FunctionDecl* f, const Subst& subst, const Ty* rhs, size_t arity) -> std::vector<int>
 {
   if (!f || !f->templateParams.empty())

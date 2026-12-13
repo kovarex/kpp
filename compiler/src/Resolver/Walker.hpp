@@ -1621,12 +1621,13 @@
     // parameters take the enum operands as they are (not through a conversion to some class), or a kpp
     // enum's own member operator (`Dir operator+(const Dir&) const`, design.md 8.4): member says which.
     const Ty* enumOperator(P op, const Ty* lhs, const Ty* rhs, uint32_t token, FunctionDecl** chosen = nullptr, bool* member = nullptr);
-    // `a == b` and `a != b` of operands of no class, an enumeration among them: the operator== C++ calls, of the ones that
-    // take the operands as written, the ones that take them the other way round (C++20's reversed candidates) and the
-    // built-in operator, ranked together ([over.match.oper] 3.4); `a != b` is `!(a == b)` with that choice. Its definition
-    // says more. Null for the built-in operator (or after an ambiguity, said); else the comparison's type, with call
-    // Function (`a == b` through one that takes the operands as written) or Rewritten (`a != b`, or the operands
-    // reversed: rewrittenChosen, rewrittenMember, rewrittenReversed), callee and member the operator== called.
+    // A comparison (`==`, `!=`, `<`, `>`, `<=`, `>=`, `<=>`) of operands of no class, an enumeration among them: the operator C++
+    // calls, of the ones that take the operands as written, C++20's rewritten ones (a relation's operator<=>s) and reversed ones,
+    // and the built-in operator, ranked together ([over.match.oper] 3.4); `a != b` is `!(a == b)` with the choice `a == b` makes
+    // (Impl::chooseEnumComparison has the rule). Null for the built-in operator (or after an ambiguity, said); else the
+    // comparison's type, with call Function (the written operator's function, taking the operands as written) or Rewritten (`a !=
+    // b`, a relation through an operator<=>, or the operands reversed: rewrittenChosen, rewrittenMember, rewrittenReversed),
+    // callee and member the operator called.
     const Ty* enumComparison(P op, const Ty* lhs, const Ty* rhs, uint32_t token, OperatorCall& call, FunctionDecl*& callee, bool& member);
     // The same for a unary operator on an enumeration operand (`!flags`, `~flags`, `-p`, `++d`;
     // postfix `d++` the `operator++(E&, int)`), which C++ calls where it is declared and kpp took
@@ -1666,7 +1667,7 @@
           call = OperatorCall::Builtin;
       }
       e->call = call;
-      // (a rewritten comparison's operator== where the walk gives it: an enumeration's, Walker::enumComparison)
+      // (a rewritten comparison's operator== or operator<=> where the walk gives it: an enumeration's, Walker::enumComparison)
       bool recorded = call == OperatorCall::Function || call == OperatorCall::Rewritten;
       e->callee = recorded ? callee : nullptr;
       e->calleeMember = recorded && member;

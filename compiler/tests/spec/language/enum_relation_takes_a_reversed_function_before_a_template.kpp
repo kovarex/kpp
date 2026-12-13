@@ -1,0 +1,37 @@
+// spec: a relation or `<=>` of enumeration operands takes a reversed operator<=> that is a function before one that takes the operands as written and is a template's specialization ([over.match.best] 2.4 before 2.9): `V0 < S0` of a Five and a Six beside `template<typename E> auto operator<=>(E, Six)` and `auto operator<=>(Six, Five)` is `0 < (S0 <=> V0)`; `S0 < V0` calls `operator<=>(Six, Five)`, a rewritten candidate, before a template's `operator<(E, Five)`; `V0 <=> S0` is `0 <=> (S0 <=> V0)`, in a constant too. clang and g++ print `true 4 false 4 false`
+// found beside the enumerations' rewritten comparisons (2026-12-13): kpp took the built-in `<`, the template's `operator<` and the template's `operator<=>`, silently (`false 3 true 5 true` with `ordered` not constexpr; constexpr, it was no constant, the template being no constexpr function)
+enum Five { V0, V1 };
+enum Six { S0, S1 };
+
+i32 which = 0;
+
+template<typename E> auto operator<=>(E, Six)
+{
+  which = 3;
+  return 1 <=> 0;
+}
+
+constexpr auto operator<=>(Six, Five)
+{
+  if (!std::isConstantEvaluated())
+    which = 4;
+  return 1 <=> 0;
+}
+
+template<typename E> bool operator<(E, Five)
+{
+  which = 5;
+  return true;
+}
+
+constexpr bool ordered = (V0 <=> S0) > 0;
+
+i32 main()
+{
+  bool a = V0 < S0;
+  i32 wa = which;
+  bool b = S0 < V0;
+  i32 wb = which;
+  std::println(a, " ", wa, " ", b, " ", wb, " ", ordered);
+  return 0;
+}

@@ -1,0 +1,30 @@
+// spec: a comparison of a kpp enum's value in a function template's signature, which no walk decides, takes the enum's own member operator== and operator<=> as one in a body does (design.md 8.4): with Level's `bool operator==(i32 n) const` and `auto operator<=>(i32 n) const` (its value times ten against n), `Flag<(L != 10)>` is `!(L == 10)`, `Flag<(20 == L)>` is `L == 20`, `Flag<(L < 2)>` is `(L <=> 2) < 0`, `Flag<(15 < L)>` is `0 < (L <=> 15)` and `Flag<((5 <=> L) > 0)>` is `(0 <=> (L <=> 5)) > 0`, the values the same comparisons in main give
+// found beside the enumerations' rewritten comparisons (2026-12-13): the signature's were the built-in operators on the enum's number, `true false true false true`, silently
+enum class Level : u8
+{
+  { Low, Mid, High }
+
+  bool operator==(i32 n) const { return i32(u8(this)) * 10 == n; }
+  auto operator<=>(i32 n) const { return i32(u8(this)) * 10 <=> n; }
+};
+
+template<bool B> struct Flag
+{
+  static constexpr bool value = B;
+};
+
+template<Level L> Flag<(L != 10)> notTen() { return {}; }
+template<Level L> Flag<(20 == L)> reversedTwenty() { return {}; }
+template<Level L> Flag<(L < 2)> belowTwo() { return {}; }
+template<Level L> Flag<(15 < L)> aboveFifteen() { return {}; }
+template<Level L> Flag<((5 <=> L) > 0)> threeWay() { return {}; }
+
+i32 main()
+{
+  Level m = Level::Mid;
+  Level h = Level::High;
+  std::println(decltype(notTen<Level::Mid>())::value, " ", decltype(reversedTwenty<Level::High>())::value, " ", decltype(belowTwo<Level::Mid>())::value,
+               " ", decltype(aboveFifteen<Level::High>())::value, " ", decltype(threeWay<Level::Mid>())::value);
+  std::println(m != 10, " ", 20 == h, " ", m < 2, " ", 15 < h, " ", (5 <=> m) > 0);
+  return 0;
+}

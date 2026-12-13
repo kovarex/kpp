@@ -1,0 +1,65 @@
+// spec: a relation of enumeration operands ranks the operators that take them as written beside the rewritten operator<=>s and the reversed ones ([over.match.best] 2): `P0 < O1`, `O1 < P0` and `P0 >= O1` call `operator<=>(Plain, Other)`, the last two as `0 < (P0 <=> O1)` and `(P0 <=> O1) >= 0`; `T0 < F0` calls `operator<(Third, Fourth)`, which is no rewritten candidate, before `operator<=>(Third, Fourth)` (2.8); `T0 > F0` calls `operator<=>(Third, Fourth)` before the reversed `operator<=>(Fourth, Third)` (2.9), and `F0 > T0` the latter as written; `O0 < O1` of two Other calls `operator<=>(Other, Other)`, beside which the built-in `<` of its parameter types is no candidate, as clang has it; `O1 <=> P0` is `0 <=> (P0 <=> O1)`, reversed; in a constant too. clang prints `false 1 true 1 true 1 true 2 true 3 false 4 false 5 true 1 true true` (g++ `... true 4 ...` for `O0 < O1`: it keeps the built-in `<`, which [over.match.best] 2.8 ranks before the rewritten operator<=>)
+// found beside the enumerations' rewritten comparisons (2026-12-13): kpp printed `true 0 false 0 false 0 true 2 false 2 false 2 true 2 false 2 false false`, the built-in `<`, `>`, `>=` and `<=>`, silently
+enum Plain { P0, P1 };
+enum Other { O0, O1 };
+enum Third { T0, T1 };
+enum Fourth { F0, F1 };
+
+i32 which = 0;
+
+constexpr auto operator<=>(Plain, Other)
+{
+  if (!std::isConstantEvaluated())
+    which = 1;
+  return 1 <=> 0;
+}
+
+bool operator<(Third, Fourth)
+{
+  which = 2;
+  return true;
+}
+
+auto operator<=>(Third, Fourth)
+{
+  which = 3;
+  return 1 <=> 0;
+}
+
+auto operator<=>(Fourth, Third)
+{
+  which = 4;
+  return 0 <=> 1;
+}
+
+auto operator<=>(Other, Other)
+{
+  which = 5;
+  return 1 <=> 0;
+}
+
+constexpr bool reversedConstant = O1 < P0;
+constexpr bool orderConstant = (O1 <=> P0) < 0;
+
+i32 main()
+{
+  bool a = P0 < O1;
+  i32 wa = which;
+  bool b = O1 < P0;
+  i32 wb = which;
+  bool c = P0 >= O1;
+  i32 wc = which;
+  bool d = T0 < F0;
+  i32 wd = which;
+  bool e = T0 > F0;
+  i32 we = which;
+  bool f = F0 > T0;
+  i32 wf = which;
+  bool g = O0 < O1;
+  i32 wg = which;
+  bool h = (O1 <=> P0) < 0;
+  i32 wh = which;
+  std::println(a, " ", wa, " ", b, " ", wb, " ", c, " ", wc, " ", d, " ", wd, " ", e, " ", we, " ", f, " ", wf, " ", g, " ", wg, " ", h, " ", wh, " ",
+               reversedConstant, " ", orderConstant);
+  return 0;
+}

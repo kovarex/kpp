@@ -357,8 +357,10 @@
   // classes' namespaces, the arguments choosing among them (GlobalScope::findFree's search).
   // templates: function templates too, their arguments deduced. classArgs: where the arguments' classes have hidden
   // friends of an instance of a class template, those ranked too, and the instance's arguments for the one chosen
-  // (empty for any other); without it no function is chosen there.
-  FunctionDecl* constFreeFunction(uint32_t symbol, const std::vector<const Ty*>& argTypes, Scope* scope, bool templates = false, Subst* classArgs = nullptr);
+  // (empty for any other); without it no function is chosen there. tiedOut: where none is better than the others they tie
+  // with, those (none is chosen).
+  FunctionDecl* constFreeFunction(uint32_t symbol, const std::vector<const Ty*>& argTypes, Scope* scope, bool templates = false, Subst* classArgs = nullptr,
+                                  std::vector<FunctionDecl*>* tiedOut = nullptr);
 
   // Set when constCallPlace runs a function (constArguments: a call whose result was no place is
   // not run again for its value).
@@ -1389,6 +1391,17 @@
   // for the built-in operator, where there is none. Until 2026-12-02 always the built-in one: `-S` of Sign::Positive was
   // Sign(-1) where C++ calls `constexpr Sign operator-(Sign)`, silently (VerseCompiler's `TIntOrInfinity<-OperandSign>`).
   std::optional<std::optional<ConstValue>> constUndecidedEnumOperator(P op, const std::vector<ConstValue>& operands, const TypeContext& ctx, int depth);
+  // The same for a comparison (`==`, `!=`, `<`, `>`, `<=`, `>=`, `<=>`) of l and r, of the types lt and rt: the one C++ calls
+  // of its operators, rewritten and reversed ones and the built-in operator, as the walk chooses it (Walker::enumComparison,
+  // chooseEnumComparison), run as codegen runs it; none (no constant) where the choice is C++'s ambiguity. Until 2026-12-13 only
+  // the operators that take the operands as written: `Flag<(O == P0)>` beside `operator==(Plain, Other)` compared them as
+  // integers (language/enum_comparison_in_a_signature_takes_the_rewritten_operators).
+  std::optional<std::optional<ConstValue>> constUndecidedEnumComparison(P op, const ConstValue& l, const ConstValue& r, const Ty* lt, const Ty* rt,
+                                                                        const TypeContext& ctx, int depth);
+  // A rewritten comparison's value from result, what its operator== or operator<=> gave ([over.match.oper] 9): `a == b` of a
+  // reversed operator== its truth, `a != b` the opposite, a relation `result @ 0` (reversed: `0 @ result`), `a <=> b` of a
+  // reversed operator<=> the order turned (`0 <=> result`).
+  std::optional<ConstValue> constRewrittenComparison(P op, const ConstValue& result, bool reversed, const TypeContext& ctx, int depth);
 
   static bool isAssignmentOperator(P op);
 

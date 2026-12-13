@@ -651,4 +651,26 @@
   // enumeration's arithmetic, ++ and --, a compound assignment to an enumeration, an operand converted to no promoted
   // arithmetic type); nullopt where they are not told here (a pointer operand, an explicit type's own operators).
   std::optional<std::vector<int>> builtinEnumOperatorRanks(P op, const std::vector<const Ty*>& operands);
+  // A candidate of a comparison of operands of no class, an enumeration among them (chooseEnumComparison).
+  struct EnumComparisonCandidate
+  {
+    FunctionDecl* f = nullptr; // (null: the built-in operator)
+    Subst args;               // (a template's arguments, as the operands deduce them; a member's class's)
+    bool member = false;      // a kpp enum's own member operator, its object the first operand it takes
+    bool reversed = false;    // given the operands the other way round
+    bool rewritten = false;   // a rewritten candidate as [over.match.best] 2.8 ranks it
+    bool threeWay = false;    // a relation's operator<=>: `(a <=> b) < 0`
+    std::vector<int> ranks;   // (each operand's conversion, in the order the operands are written)
+  };
+  // Adds to candidates the operator functions found of which (the comparison's own operator, or the operator== or
+  // operator<=> a rewritten candidate calls) that take lhs and rhs, the other way round where reversed: a free one where it
+  // takes an enumeration operand as its type (enumOperatorCall), each ranked for the operands as written.
+  void addEnumComparisonCandidates(std::vector<EnumComparisonCandidate>& candidates, P which, const std::vector<FunctionDecl*>& found,
+                                   const Subst& classArgs, bool member, bool reversed, bool threeWay, const Ty* lhs, const Ty* rhs);
+  // The choice of the comparison `lhs op rhs` among candidates (not empty) and the built-in operator, which this adds to them
+  // where it is one ([over.match.oper] 3.4, its definition says more): the index of the one better than each other one, or
+  // nullopt where none is, C++'s ambiguity (*unbeaten: the indexes of those no other beats). Walker::enumComparison chooses
+  // so, and the interpreter where no walk decided the comparison (constUndecidedEnumComparison).
+  std::optional<size_t> chooseEnumComparison(P op, std::vector<EnumComparisonCandidate>& candidates, const Ty* lhs, const Ty* rhs,
+                                             std::vector<size_t>* unbeaten);
 

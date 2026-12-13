@@ -13273,164 +13273,95 @@ auto GlobalScope::Impl::Walker::enumOperator(P op, const Ty* lhs, const Ty* rhs,
   return returnTypeOfCall(f, args.empty() ? nullptr : &args, none, nullptr, nullptr, &operands);
 }
 
-// `a == b` and `a != b` of operands of no class, an enumeration among them ([over.match.oper] 3.4): the operator==s that take
-// the operands as written (enumOperator's candidates), the ones that take them the other way round (`b == a`, C++20's
-// rewritten candidates, reversed) and the built-in operator, ranked together ([over.match.best] 2: by the operands'
-// conversions, then a function or the built-in operator before a template's specialization, then the built-in operator or
-// one that takes the operands as written before a reversed one). The built-in operator is no candidate beside a function of
-// its parameter types that is no template's specialization ([over.match.oper] 3.3.4). kpp's `a != b` is `!(a == b)` with the
-// choice `a == b` makes, as clang's is (g++ takes the built-in `!=` of two Plain beside `operator==(Plain, Plain)`, which C++
-// ranks before a rewritten candidate, 2.8, where clang leaves that built-in operator out as one of the function's parameter
-// types). Until 2026-12-13 the reversed ones were no candidates, and `a != b` was the built-in `!=` beside any operator==:
-// `O1 == P0` of an Other and a Plain beside `operator==(Plain, Other)` compared them as integers, and `p != q` of two Plain
-// beside `operator==(Plain, Plain)` did not call it, each silently another operation than C++'s
-// (language/enum_comparison_takes_the_rewritten_and_reversed_operators). A kpp enum's own member operator== that takes the
-// operands as written is called, as enumOperator calls it; one of the right operand's enumeration is a reversed candidate, as
-// a class's is.
+// A comparison of operands of no class, an enumeration among them: the operators that take the operands as written (operator==s
+// for `a != b`), for a relation the operator<=>s that take them so, and the operator==s (for a relation the operator<=>s) that
+// take them reversed, each found as operatorFunction finds them (the one overload resolution among them picks, and those tied
+// with it), ranked beside the built-in operator by Impl::chooseEnumComparison, whose definition has the rule. A kpp enum's own
+// member operator that takes the operands as written is called, as enumOperator calls it.
 auto GlobalScope::Impl::Walker::enumComparison(P op, const Ty* lhs, const Ty* rhs, uint32_t token, OperatorCall& call, FunctionDecl*& callee,
                                                bool& member) -> const Ty*
 {
   if (!lhs || !rhs)
     return nullptr;
+  bool equality = op == P::EqEq || op == P::NotEq;
   Span<Expr*> none;
-  // The one called, given the operands as it takes them: `a == b` through one that takes them as written is its call, `a !=
-  // b` or a reversed one a rewritten comparison, a bool ([over.match.oper] 9).
-  auto called = [&](FunctionDecl* f, const Subst& args, bool isMember, bool reversed) -> const Ty*
+  // The one called, given the operands as it takes them: the written operator's that takes them as written is its call, any
+  // other a rewritten comparison ([over.match.oper] 9) of bool, or for `a <=> b` the reversed `0 <=> (b <=> a)`, of the type
+  // its operator<=> gives.
+  auto called = [&](const EnumComparisonCandidate& c) -> const Ty*
   {
-    callee = f;
-    member = isMember;
+    callee = c.f;
+    member = c.member;
     std::vector<const Ty*> operands;
-    if (!isMember)
-      operands.push_back(reversed ? rhs : lhs);
-    operands.push_back(reversed ? lhs : rhs);
-    const Ty* type = returnTypeOfCall(f, isMember || !args.empty() ? &args : nullptr, none, nullptr, nullptr, &operands);
-    if (op == P::EqEq && !reversed)
+    if (!c.member)
+      operands.push_back(c.reversed ? rhs : lhs);
+    operands.push_back(c.reversed ? lhs : rhs);
+    const Ty* type = returnTypeOfCall(c.f, c.member || !c.args.empty() ? &c.args : nullptr, none, nullptr, nullptr, &operands);
+    if (op != P::NotEq && !c.reversed && !c.threeWay)
     {
       call = OperatorCall::Function;
       return type;
     }
     call = OperatorCall::Rewritten;
-    rewrittenChosen = f;
-    rewrittenMember = isMember;
-    rewrittenReversed = reversed;
-    return types.boolType();
+    rewrittenChosen = c.f;
+    rewrittenMember = c.member;
+    rewrittenReversed = c.reversed;
+    return op == P::Spaceship ? type : types.boolType();
   };
+  P written = op == P::NotEq ? P::EqEq : op;    // (the operator whose functions take the operands as written)
+  P turned = equality ? P::EqEq : P::Spaceship; // (and whose functions take them reversed)
   Subst subst;
   bool isMember = false;
   OperatorTie tie;
-  FunctionDecl* f = operatorFunction(P::EqEq, lhs, rhs, token, 2, subst, isMember, nullptr, &tie);
+  FunctionDecl* f = operatorFunction(written, lhs, rhs, token, 2, subst, isMember, nullptr, &tie);
   if (isMember)
   {
     sayOperatorTie(tie);
-    return f ? called(f, subst, true, false) : nullptr;
+    if (!f)
+      return nullptr;
+    EnumComparisonCandidate own;
+    own.f = f;
+    own.args = subst;
+    own.member = true;
+    return called(own);
   }
-  struct Candidate
-  {
-    FunctionDecl* f = nullptr; // (null: the built-in operator)
-    Subst args;
-    bool member = false;
-    bool reversed = false;
-    std::vector<int> ranks; // (each operand's conversion, in the order the operands are written)
-  };
-  std::vector<Candidate> candidates;
-  // The one overload resolution among them picks and those tied with it, each a candidate where it takes an enumeration
-  // operand as its type (Impl::enumOperatorCall): the built-in operator may beat some of them.
-  auto add = [&](FunctionDecl* found, const OperatorTie& tied, const Subst& classArgs, bool isMember, bool reversed)
+  std::vector<EnumComparisonCandidate> candidates;
+  // (the one overload resolution picks and those tied with it: the built-in operator may beat some of them)
+  auto add = [&](P which, FunctionDecl* found, const OperatorTie& tied, const Subst& classArgs, bool isMember, bool reversed, bool threeWay)
   {
     std::vector<FunctionDecl*> list;
     if (!isMember && tied.found && !tied.memberAndFree)
       list = tied.tied;
     else if (found)
       list.push_back(found);
-    const Ty* first = reversed ? rhs : lhs;
-    const Ty* second = reversed ? lhs : rhs;
-    for (FunctionDecl* g : list)
-    {
-      Candidate c;
-      c.f = g;
-      c.member = isMember;
-      c.reversed = reversed;
-      if (isMember)
-        c.args = classArgs;
-      else if (impl.enumOperatorCall(g, P::EqEq, {first, second}, classArgs.empty() ? nullptr : &classArgs, &c.args) == EnumOperatorCall::NotCandidate)
-        continue;
-      c.ranks = impl.binaryOperatorRanks(g, classArgs, isMember, first, second);
-      if (c.ranks.size() != 2)
-        continue;
-      if (reversed)
-        std::swap(c.ranks[0], c.ranks[1]);
-      candidates.push_back(std::move(c));
-    }
+    impl.addEnumComparisonCandidates(candidates, which, list, classArgs, isMember, reversed, threeWay, lhs, rhs);
   };
-  add(f, tie, subst, false, false);
+  add(written, f, tie, subst, false, false, false);
+  if (!equality && op != P::Spaceship)
+  {
+    Subst forwardSubst;
+    bool forwardMember = false;
+    OperatorTie forwardTie;
+    FunctionDecl* g = operatorFunction(P::Spaceship, lhs, rhs, token, 2, forwardSubst, forwardMember, nullptr, &forwardTie);
+    add(P::Spaceship, g, forwardTie, forwardSubst, forwardMember, false, true);
+  }
   Subst reversedSubst;
   bool reversedMember = false;
   OperatorTie reversedTie;
-  FunctionDecl* g = operatorFunction(P::EqEq, rhs, lhs, token, 2, reversedSubst, reversedMember, nullptr, &reversedTie);
-  add(g, reversedTie, reversedSubst, reversedMember, true);
+  FunctionDecl* g = operatorFunction(turned, rhs, lhs, token, 2, reversedSubst, reversedMember, nullptr, &reversedTie);
+  add(turned, g, reversedTie, reversedSubst, reversedMember, true, !equality);
   if (candidates.empty())
     return nullptr;
-  const Ty* l = types.unqualified(types.stripRef(lhs));
-  auto ofBuiltinParameters = [&](const Candidate& c)
-  {
-    if (c.member || c.reversed || !c.f->templateParams.empty() || l->kind != TyKind::Enum || l != types.unqualified(types.stripRef(rhs)))
-      return false;
-    const Ty* ft = impl.declaredTypeOf(c.f, c.args.empty() ? nullptr : &c.args, 0);
-    if (!ft || ft->kind != TyKind::Function || ft->args.size() != 2)
-      return false;
-    for (const Ty* p : ft->args)
-      if (p->isReference() || types.unqualified(p) != l)
-        return false;
-    return true;
-  };
-  // (none where no built-in operator takes the operands: two scoped enumerations of two types)
-  if (std::optional<std::vector<int>> builtin = impl.builtinEnumOperatorRanks(P::EqEq, {lhs, rhs});
-      builtin && builtin->size() == 2 && std::none_of(candidates.begin(), candidates.end(), ofBuiltinParameters))
-  {
-    Candidate b;
-    b.ranks = *builtin;
-    candidates.push_back(std::move(b));
-  }
-  auto better = [](const Candidate& a, const Candidate& b)
-  {
-    bool lower = false;
-    bool higher = false;
-    for (size_t i = 0; i < 2; ++i)
-    {
-      lower = lower || a.ranks[i] < b.ranks[i];
-      higher = higher || a.ranks[i] > b.ranks[i];
-    }
-    if (lower || higher)
-      return lower && !higher;
-    bool aTemplate = a.f && !a.f->templateParams.empty();
-    bool bTemplate = b.f && !b.f->templateParams.empty();
-    if (aTemplate != bTemplate)
-      return bTemplate;
-    return !a.reversed && b.reversed;
-  };
-  for (const Candidate& c : candidates)
-  {
-    bool best = true;
-    for (const Candidate& d : candidates)
-      if (&c != &d && !better(c, d))
-      {
-        best = false;
-        break;
-      }
-    if (best)
-      return c.f ? called(c.f, c.args, c.member, c.reversed) : nullptr;
-  }
+  std::vector<size_t> unbeaten;
+  if (std::optional<size_t> chosen = impl.chooseEnumComparison(op, candidates, lhs, rhs, &unbeaten))
+    return candidates[*chosen].f ? called(candidates[*chosen]) : nullptr;
   // None better than each other one: C++'s ambiguity, said with the ones no other beats.
   std::vector<FunctionDecl*> tied;
   const Subst* tiedArgs = nullptr;
   bool builtinTied = false;
-  for (const Candidate& c : candidates)
+  for (size_t i : unbeaten)
   {
-    bool beaten = false;
-    for (const Candidate& d : candidates)
-      beaten = beaten || (&c != &d && better(d, c));
-    if (beaten)
-      continue;
+    const EnumComparisonCandidate& c = candidates[i];
     if (!c.f)
       builtinTied = true;
     else if (std::find(tied.begin(), tied.end(), c.f) == tied.end())
@@ -13822,7 +13753,8 @@ auto GlobalScope::Impl::Walker::typeOfBinaryOperator(BinaryExpr* b, OperatorCall
   }
   if (ls->kind == TyKind::Param || rs->kind == TyKind::Param)
     return ls->kind == TyKind::Param ? ls : rs;
-  if ((ls->kind == TyKind::Enum || rs->kind == TyKind::Enum) && (op == P::EqEq || op == P::NotEq))
+  if ((ls->kind == TyKind::Enum || rs->kind == TyKind::Enum) && (op == P::EqEq || op == P::NotEq || op == P::Less || op == P::Greater ||
+                                                                 op == P::LessEq || op == P::GreaterEq || op == P::Spaceship))
   {
     if (bool isMember = false; const Ty* user = enumComparison(op, argumentType(b->lhs, l, types), argumentType(b->rhs, r, types), b->token, call, callee, isMember))
     {

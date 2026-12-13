@@ -1,0 +1,15 @@
+// spec: a kpp enum's own member operator<=> gives its relations, and given the operands reversed as a class's member does (design.md 8.4): with `auto operator<=>(i32 n) const` in Level, `l < 2` is `(l <=> 2) < 0`, `2 < l` is `0 < (l <=> 2)` and `1 <=> l` is `0 <=> (l <=> 1)`, of a Mid
+// found beside the enumerations' rewritten comparisons (2026-12-13): `l < 2` was "a comparison of a value of an enum class with another type"
+enum class Level : u8
+{
+  { Low, Mid, High }
+
+  auto operator<=>(i32 n) const { return i32(u8(this)) <=> n; }
+};
+
+i32 main()
+{
+  Level l = Level::Mid;
+  std::println(l < 2, " ", l > 0, " ", 2 < l, " ", 0 < l, " ", (1 <=> l) == 0, " ", (2 <=> l) > 0);
+  return 0;
+}

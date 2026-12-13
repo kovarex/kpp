@@ -3470,7 +3470,8 @@ auto GlobalScope::Impl::constMembersNamed(const Ty* t, uint32_t symbol, Subst& s
   return out;
 }
 
-auto GlobalScope::Impl::constFreeFunction(uint32_t symbol, const std::vector<const Ty*>& argTypes, Scope* scope, bool templates, Subst* classArgs) -> FunctionDecl*
+auto GlobalScope::Impl::constFreeFunction(uint32_t symbol, const std::vector<const Ty*>& argTypes, Scope* scope, bool templates, Subst* classArgs,
+                                          std::vector<FunctionDecl*>* tiedOut) -> FunctionDecl*
 {
   // The arguments' classes' friend functions are candidates too; those of a class template's instance ranked under its
   // arguments, as the walk ranks them (Walker's friend lookup: the call's class arguments), and classArgs gets them when
@@ -3496,7 +3497,12 @@ auto GlobalScope::Impl::constFreeFunction(uint32_t symbol, const std::vector<con
     else if (look.decl && look.decl->kind == NodeKind::FunctionDecl && (templates || look.decl->templateParams.empty()))
       candidates.push_back(static_cast<FunctionDecl*>(look.decl));
     bool ambiguous = false;
-    FunctionDecl* f = candidates.empty() ? nullptr : chooseAmong(candidates, argTypes, friendArgs.empty() ? nullptr : &friendArgs, nullptr, ambiguous);
+    std::vector<FunctionDecl*> tied;
+    FunctionDecl* f = candidates.empty() ? nullptr
+                                         : chooseAmong(candidates, argTypes, friendArgs.empty() ? nullptr : &friendArgs, nullptr, ambiguous, nullptr, nullptr,
+                                                       tiedOut ? &tied : nullptr);
+    if (f && ambiguous && tiedOut)
+      *tiedOut = std::move(tied);
     return f && !ambiguous ? f : nullptr;
   };
   auto ofFriends = [&](FunctionDecl* f) -> bool
@@ -4023,18 +4029,19 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
       return std::nullopt;
     return result;
   }
-  // `O1 == P0` through `operator==(Plain, Other)`, its operands reversed, and `a != b` as `!(a == b)`: the operator== the
-  // checker chose (Walker::enumComparison), given them in the order it takes them, as codegen calls it (until 2026-12-13
-  // the built-in `==` and `!=`).
-  if (enums && (op == P::EqEq || op == P::NotEq) && node->call == OperatorCall::Rewritten && node->callee)
+  // `O1 == P0` through `operator==(Plain, Other)`, its operands reversed, `a != b` as `!(a == b)`, `P0 < O1` as `(P0 <=> O1) <
+  // 0` and `O1 <=> P0` as `0 <=> (P0 <=> O1)`: the operator the checker chose (Walker::enumComparison), given them in the order
+  // it takes them, as codegen calls it (until 2026-12-13 the built-in operator).
+  if (enums && (op == P::EqEq || op == P::NotEq || op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq || op == P::Spaceship) &&
+      node->call == OperatorCall::Rewritten && node->callee)
   {
     const ConstValue& a = node->rewrittenReversed ? r : l;
     const ConstValue& b = node->rewrittenReversed ? l : r;
-    std::optional<ConstValue> eq;
+    std::optional<ConstValue> result;
     if (node->calleeMember)
     {
       ConstValue self = a;
-      eq = constEnumMethod(node->callee, self, {b}, depth + 1);
+      result = constEnumMethod(node->callee, self, {b}, depth + 1);
     }
     else
     {
@@ -4043,12 +4050,11 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
         operandTypes.push_back(v->type ? types.unqualified(types.stripRef(v->type)) : nullptr);
       Subst fnArgs;
       if (operandTypes[0] && operandTypes[1] && constEnumOperatorArgs(node->callee, operandTypes, fnArgs))
-        eq = constCallOn(node->callee, fnArgs, {a, b}, nullptr, depth + 1);
+        result = constCallOn(node->callee, fnArgs, {a, b}, nullptr, depth + 1);
     }
-    std::optional<bool> holds = eq ? constTruth(*eq, depth + 1) : std::nullopt;
-    if (!holds)
+    if (!result)
       return std::nullopt;
-    return ConstValue::integer(op == P::EqEq ? *holds : !*holds, types.boolType());
+    return constRewrittenComparison(op, *result, node->rewrittenReversed, ctx, depth);
   }
   // `this->items + N`: an array an operator meets is a pointer to its first element.
   auto decayed = [this](const ConstValue& v) -> std::optional<ConstValue> {
@@ -11616,6 +11622,9 @@ auto GlobalScope::Impl::constUndecidedEnumOperator(P op, const std::vector<Const
   }
   if (!anyEnum)
     return std::nullopt;
+  if (operands.size() == 2 && (op == P::EqEq || op == P::NotEq || op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq ||
+                               op == P::Spaceship))
+    return constUndecidedEnumComparison(op, operands[0], operands[1], operandTypes[0], operandTypes[1], ctx, depth);
   uint32_t symbol = opSymbols[uint32_t(op)];
   // A kpp enum's own member operator, of the left operand's enumeration (`Dir operator-() const`, `Dir operator+(const Dir&)
   // const`), its object that value.
@@ -11652,6 +11661,146 @@ auto GlobalScope::Impl::constUndecidedEnumOperator(P op, const std::vector<Const
   if (!f || enumOperatorCall(f, op, operandTypes) != EnumOperatorCall::Function || !constEnumOperatorArgs(f, operandTypes, fnArgs))
     return std::nullopt; // the built-in operator
   return std::optional<std::optional<ConstValue>>(constCallOn(f, fnArgs, operands, nullptr, depth + 1));
+}
+
+auto GlobalScope::Impl::constUndecidedEnumComparison(P op, const ConstValue& l, const ConstValue& r, const Ty* lt, const Ty* rt, const TypeContext& ctx,
+                                                     int depth) -> std::optional<std::optional<ConstValue>>
+{
+  const std::optional<std::optional<ConstValue>> noConstant(std::in_place, std::nullopt);
+  auto value = [](std::optional<ConstValue> v) { return std::optional<std::optional<ConstValue>>(std::move(v)); };
+  bool equality = op == P::EqEq || op == P::NotEq;
+  P written = op == P::NotEq ? P::EqEq : op;    // (the operator whose functions take the operands as written)
+  P turned = equality ? P::EqEq : P::Spaceship; // (and whose functions take them reversed)
+  // The operators of which that take first and second, as the walk finds them (Walker::operatorFunction): the first
+  // operand's kpp enum's own member operator, unless a free one takes them strictly better, else the free one, or the free
+  // ones tied where none is better. False where a member and a free one take them equally well, or two members do (C++'s
+  // ambiguity, which the walk says where it reaches the comparison).
+  struct Found
+  {
+    std::vector<FunctionDecl*> functions;
+    Subst classArgs;
+    bool member = false;
+  };
+  auto lookup = [&](P which, const Ty* first, const Ty* second, Found& found) -> bool
+  {
+    uint32_t symbol = opSymbols[uint32_t(which)];
+    FunctionDecl* own = nullptr;
+    Lookup members;
+    if (Scope* scope = first->kind == TyKind::Enum && first->decl ? first->decl->ownScope : nullptr;
+        scope && lookupInScope(scope, symbol, members, depth + 1) && members.foundIn == scope)
+    {
+      std::vector<FunctionDecl*> candidates;
+      auto take = [&](Decl* d)
+      {
+        if (d && d->kind == NodeKind::FunctionDecl && !(d->flags & DF_Static) && d->templateParams.empty())
+          candidates.push_back(static_cast<FunctionDecl*>(d));
+      };
+      if (members.overloads)
+        for (const Entry& e : *members.overloads)
+          take(e.decl);
+      else
+        take(members.decl);
+      bool ambiguous = false;
+      own = candidates.empty() ? nullptr : chooseAmong(candidates, {second}, nullptr, first, ambiguous);
+      if (ambiguous)
+        return false;
+    }
+    Subst classArgs;
+    std::vector<FunctionDecl*> tied;
+    FunctionDecl* free = own && memberOperatorExact(own, Subst{}, second, 2) ? nullptr
+                                                                            : constFreeFunction(symbol, {first, second}, ctx.scope, true, &classArgs, &tied);
+    if (own)
+    {
+      int better = free ? compareFreeWithMember(free, classArgs, own, Subst{}, first, second, 2) : -1;
+      if (better == 0 || (!free && !tied.empty()))
+        return false;
+      if (better != 1)
+      {
+        found.functions = {own};
+        found.member = true;
+        return true;
+      }
+    }
+    found.functions = free ? std::vector<FunctionDecl*>{free} : std::move(tied);
+    found.classArgs = classArgs;
+    return true;
+  };
+  Found forward;
+  if (!lookup(written, lt, rt, forward))
+    return noConstant;
+  if (forward.member)
+  {
+    // (a kpp enum's own member operator that takes the operands as written: called, as the walk calls it)
+    ConstValue self = l;
+    std::optional<ConstValue> result = constEnumMethod(forward.functions[0], self, {r}, depth + 1);
+    if (!result || op != P::NotEq)
+      return value(std::move(result));
+    return value(constRewrittenComparison(op, *result, false, ctx, depth));
+  }
+  std::vector<EnumComparisonCandidate> candidates;
+  addEnumComparisonCandidates(candidates, written, forward.functions, forward.classArgs, false, false, false, lt, rt);
+  if (!equality && op != P::Spaceship)
+  {
+    Found threeWay;
+    if (!lookup(P::Spaceship, lt, rt, threeWay))
+      return noConstant;
+    addEnumComparisonCandidates(candidates, P::Spaceship, threeWay.functions, threeWay.classArgs, threeWay.member, false, true, lt, rt);
+  }
+  Found back;
+  if (!lookup(turned, rt, lt, back))
+    return noConstant;
+  addEnumComparisonCandidates(candidates, turned, back.functions, back.classArgs, back.member, true, !equality, lt, rt);
+  if (candidates.empty())
+    return std::nullopt; // the built-in operator
+  std::optional<size_t> chosen = chooseEnumComparison(op, candidates, lt, rt, nullptr);
+  if (!chosen)
+    return noConstant;
+  const EnumComparisonCandidate& c = candidates[*chosen];
+  if (!c.f)
+    return std::nullopt; // the built-in operator
+  const ConstValue& a = c.reversed ? r : l;
+  const ConstValue& b = c.reversed ? l : r;
+  std::optional<ConstValue> result;
+  if (c.member)
+  {
+    ConstValue self = a;
+    result = constEnumMethod(c.f, self, {b}, depth + 1);
+  }
+  else
+    result = constCallOn(c.f, c.args, {a, b}, nullptr, depth + 1);
+  if (!result || (op != P::NotEq && !c.reversed && !c.threeWay))
+    return value(std::move(result));
+  return value(constRewrittenComparison(op, *result, c.reversed, ctx, depth));
+}
+
+auto GlobalScope::Impl::constRewrittenComparison(P op, const ConstValue& result, bool reversed, const TypeContext& ctx, int depth) -> std::optional<ConstValue>
+{
+  if (op == P::EqEq || op == P::NotEq)
+  {
+    std::optional<bool> holds = constTruth(result, depth + 1);
+    if (!holds)
+      return std::nullopt;
+    return ConstValue::integer(op == P::EqEq ? *holds : !*holds, types.boolType());
+  }
+  if (op == P::Spaceship)
+  {
+    if (!reversed)
+      return result;
+    // (the order the other way round, unordered, 2, staying unordered, as codegen turns it)
+    const ConstValue* order = result.kind == ConstValue::Kind::Int ? &result : nullptr;
+    if (result.isObject() && result.parts && result.parts->size() == 1 && (*result.parts)[0].kind == ConstValue::Kind::Int)
+      order = &(*result.parts)[0]; // (the library's strong_ordering, its value)
+    const Ty* ot = result.type ? types.unqualified(types.stripRef(result.type)) : nullptr;
+    if (!order || !ot)
+      return std::nullopt;
+    int64_t turned = order->i == 2 ? 2 : -order->i;
+    if (ot->kind == TyKind::Class)
+      return constConstruct(ot, {ConstValue::integer(turned, types.intType(8))}, false, depth + 1);
+    return ConstValue::integer(turned, ot);
+  }
+  const ConstValue zero = ConstValue::integer(0, types.intType(32));
+  P cmp = !reversed ? op : op == P::Less ? P::Greater : op == P::Greater ? P::Less : op == P::LessEq ? P::GreaterEq : P::LessEq;
+  return constBinaryValues(cmp, result, zero, ctx, depth + 1);
 }
 
 auto GlobalScope::Impl::constEnumOperatorArgs(FunctionDecl* f, const std::vector<const Ty*>& operandTypes, Subst& out) -> bool

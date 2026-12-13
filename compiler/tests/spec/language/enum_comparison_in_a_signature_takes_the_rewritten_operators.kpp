@@ -1,0 +1,25 @@
+// spec: a comparison of enumeration operands in a function template's signature, which no walk decides (its operand's type depends on the template), takes the rewritten and reversed operators as one in a body does: beside `operator==(Plain, Other)` and `operator<=>(Plain, Other)`, `Flag<(O == P0)>` of O1 is `P0 == O1`, `Flag<(O < P0)>` is `0 < (P0 <=> O1)`, `Flag<(P < O1)>` of P0 is `(P0 <=> O1) < 0`, `Flag<(P != O1)>` is `!(P0 == O1)` and `Flag<((O <=> P0) < 0)>` is `(0 <=> (P0 <=> O1)) < 0`. clang and g++ print `true true false false true`
+// found beside the enumerations' rewritten comparisons (2026-12-13): kpp printed `false false true true false`, the built-in operators, silently
+enum Plain { P0, P1 };
+enum Other { O0, O1 };
+
+constexpr bool operator==(Plain, Other) { return true; }
+constexpr auto operator<=>(Plain, Other) { return 1 <=> 0; }
+
+template<bool B> struct Flag
+{
+  static constexpr bool value = B;
+};
+
+template<Other O> Flag<(O == P0)> reversed() { return {}; }
+template<Other O> Flag<(O < P0)> reversedRelation() { return {}; }
+template<Plain P> Flag<(P < O1)> relation() { return {}; }
+template<Plain P> Flag<(P != O1)> notEqual() { return {}; }
+template<Other O> Flag<((O <=> P0) < 0)> reversedThreeWay() { return {}; }
+
+i32 main()
+{
+  std::println(decltype(reversed<O1>())::value, " ", decltype(reversedRelation<O1>())::value, " ", decltype(relation<P0>())::value, " ",
+               decltype(notEqual<P0>())::value, " ", decltype(reversedThreeWay<O1>())::value);
+  return 0;
+}
