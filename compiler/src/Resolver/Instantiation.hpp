@@ -618,6 +618,10 @@
   // The primary template's arguments of a specialisation's instance: `Owner<T, Del<T>>` with T =
   // int is Owner<int, Del<int>>. Empty when t is no instance of a specialisation of `primary`.
   std::vector<const Ty*> primaryArgumentsOf(const Ty* t, Decl* primary, int depth);
+  // The partial specialization whose own type t is, written with the primary template's name and the specialization's
+  // pattern in its own parameters (`TViewImpl<M_, Mode_, Dense>` in an out-of-line member of `template<typename M_, u32
+  // Mode_> class TViewImpl<M_, Mode_, Dense>`, [temp.dep.type] 1): that specialization's selfType; null otherwise.
+  const Ty* partialSpecializationSelf(const Ty* t, int depth);
 
   // A parameter whose type became a pack (`Args...` -> int, String), also under a reference or a
   // pointer (`Args&&...` -> int&&, String&&): appends one type per element and returns true.

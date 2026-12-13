@@ -2859,10 +2859,12 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       // `using X = T::IDType;` in a template body, or `using IDType = IDTypeParameter;` in the class
       // being instantiated, then `X::IndexType` / `IDType::PrototypeType`: the alias's type under the
       // instantiation's arguments (a member alias in its own class's scope).
+      const Ty* aliasedUnderSubst = nullptr;
       if (subst && (step.found == Found::Local || step.found == Found::Member))
       {
         bool local = step.found == Found::Local;
-        if (enterAliased(convertType(aliased, TypeContext{local ? context : lexicalScopeOf(alias), local ? locals : nullptr, subst}, depth + 1)))
+        aliasedUnderSubst = convertType(aliased, TypeContext{local ? context : lexicalScopeOf(alias), local ? locals : nullptr, subst}, depth + 1);
+        if (enterAliased(aliasedUnderSubst))
           continue;
       }
       // `using HorizontalScrollBar = ScrollBar<HorizontalPolicy>;` then
@@ -2885,8 +2887,13 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       }
       // `using IDType = IDTypeParameter;` and then `IDType::PrototypeType` in the class template:
       // dependent on the parameter the alias names, the same type as `IDTypeParameter::PrototypeType`
-      // (which an out-of-line definition may write instead).
-      if (!subst && step.found != Found::Local && aliased && aliased->kind == NodeKind::NamedType)
+      // (which an out-of-line definition may write instead). So too under arguments that leave the alias's type a
+      // parameter: the class's own, as an out-of-line definition's `typename View<M, UpLo>::PlainObject` is read in the
+      // class, where `typedef MatrixType::PlainObject PlainObject;` follows `typedef MatrixType_ MatrixType;` (Eigen's
+      // SelfAdjointView). Until 2026-12-13 nothing was found there, the type was unknown, and the definition matched no
+      // declaration: spec templates/out_of_line_result_through_member_typedefs_of_a_parameter.
+      if ((!subst || (aliasedUnderSubst && types.isDependent(aliasedUnderSubst))) && step.found != Found::Local && aliased &&
+          aliased->kind == NodeKind::NamedType)
       {
         Lookup target = lookupQualified(static_cast<NamedType*>(aliased)->name, lexicalScopeOf(alias), nullptr, depth + 1);
         if (target.found == Found::Dependent && target.decl && target.decl->kind == NodeKind::TemplateParamDecl)

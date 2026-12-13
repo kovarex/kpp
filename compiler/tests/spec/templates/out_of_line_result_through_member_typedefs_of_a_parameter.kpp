@@ -1,0 +1,46 @@
+// spec: an out-of-line member definition of a class template whose result names a member typedef that goes through another member typedef to its parameter's member (`typedef MatrixType_ MatrixType; typedef MatrixType::PlainObject PlainObject;`, then `const Ldlt<typename View<MatrixType, UpLo>::PlainObject, UpLo> View<MatrixType, UpLo>::ldlt() const`, the definition's parameter named as the class's typedef) matches its declaration: each instance's call runs it (`7 3`)
+// found converting Blender's Eigen (2026-12-13): SelfAdjointView's ldlt() and llt() matched no declaration ("used, but no definition"), the result type unknown where the definition's parameter name is the class's typedef
+struct Mat
+{
+  using PlainObject = Mat;
+};
+struct Vec
+{
+  using PlainObject = i64;
+};
+template<typename T, u32 Up>
+struct Ldlt
+{
+  i32 v = 0;
+};
+template<typename Derived>
+class TriBase
+{
+};
+template<typename MatrixType_, u32 UpLo>
+class View : public TriBase<View<MatrixType_, UpLo>>
+{
+public:
+  typedef MatrixType_ MatrixType;
+  typedef MatrixType::PlainObject PlainObject;
+
+  const Ldlt<PlainObject, UpLo> ldlt() const;
+  PlainObject plain(i32 v) const;
+};
+template<typename MatrixType, u32 UpLo>
+inline const Ldlt<typename View<MatrixType, UpLo>::PlainObject, UpLo> View<MatrixType, UpLo>::ldlt() const
+{
+  return Ldlt<PlainObject, UpLo>{7};
+}
+template<typename MatrixType, u32 UpLo>
+typename View<MatrixType, UpLo>::PlainObject View<MatrixType, UpLo>::plain(i32 v) const
+{
+  return PlainObject(v);
+}
+i32 main()
+{
+  View<Mat, 1> view;
+  View<Vec, 2> other;
+  std::println(view.ldlt().v, " ", other.plain(3));
+  return 0;
+}

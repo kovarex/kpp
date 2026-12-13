@@ -5570,6 +5570,45 @@ auto GlobalScope::Impl::primaryArgumentsOf(const Ty* t, Decl* primary, int depth
   return out;
 }
 
+auto GlobalScope::Impl::partialSpecializationSelf(const Ty* t, int depth) -> const Ty*
+{
+  Decl* primary = t && t->kind == TyKind::Class ? t->decl : nullptr;
+  if (!primary || primary->kind != NodeKind::ClassDecl || (primary->flags & DF_Specialization) || !(primary->attributes & ATTR_Specialized) ||
+      t->args.empty() || static_cast<ClassDecl*>(primary)->name.empty() || !types.isDependent(t))
+    return nullptr;
+  // (Only a specialization whose first parameter t names: the parameters of the specialization t is its own type of.)
+  std::vector<const Decl*> named;
+  auto collect = [&](auto& self, const Ty* x, int level) -> void
+  {
+    if (!x || level > 16)
+      return;
+    if (x->kind == TyKind::Param && x->decl)
+      named.push_back(x->decl);
+    self(self, x->inner, level + 1);
+    for (const Ty* a : x->args)
+      self(self, a, level + 1);
+  };
+  for (const Ty* a : t->args)
+    collect(collect, a, 0);
+  if (named.empty())
+    return nullptr;
+  Lookup l;
+  if (!lookupAt(lexicalScopeOf(primary), static_cast<ClassDecl*>(primary)->name.last().symbol, l, 1) || !l.overloads)
+    return nullptr;
+  for (const Entry& e : *l.overloads)
+  {
+    auto* c = e.decl && e.decl != primary && e.decl->kind == NodeKind::ClassDecl && (e.decl->flags & DF_Specialization)
+                ? static_cast<ClassDecl*>(e.decl) : nullptr;
+    if (!c || c->templateParams.empty() || std::find(named.begin(), named.end(), c->templateParams[0]) == named.end())
+      continue;
+    const Ty* self = selfType(c);
+    std::vector<const Ty*> args = primaryArgumentsOf(self, primary, depth + 1);
+    if (args.size() == t->args.size() && std::equal(args.begin(), args.end(), t->args.begin()))
+      return self;
+  }
+  return nullptr;
+}
+
 auto GlobalScope::Impl::spliceIfPack(const Ty* sub, std::vector<const Ty*>& out) -> bool
 {
   if (!sub)
@@ -5679,21 +5718,35 @@ auto GlobalScope::Impl::substitute(const Ty* t, const Subst& s, int depth) -> co
         sub = resolveSpecialization(sub, depth + 1);
       // (Also the current instantiation, the class with its own parameters: `typename ID<T,
       // I>::IndexType` in `ID<T, I>::loadIndex`'s definition is ID's IndexType, I.)
+      // (So too a partial specialization's, written with the primary's name and the specialization's pattern: `typename
+      // TViewImpl<M_, Mode_, Dense>::TriangularViewType` in an out-of-line member of that specialization, Eigen's
+      // TriangularViewImpl<MatrixType_, Mode_, Dense>. Until 2026-12-13 it stayed the primary's dependent member, and the
+      // definition matched no declaration: templates/out_of_line_member_of_a_partial_specialization_through_its_typedef.)
       // (And a dependent instance of a template that has no specialisations, `Map<int*, T>`:
       // whatever T becomes, its member is the primary's, under these arguments.)
-      if (sub && sub->kind == TyKind::Class && sub->decl &&
-          (!types.isDependent(sub) || sub == selfType(sub->decl) || !(sub->decl->attributes & ATTR_Specialized)))
-        if (const Ty* r = memberTypeOf(sub, uint32_t(t->value), depth + 1))
+      auto ownType = [&](const Ty* c) -> const Ty*
+      {
+        if (c && c->kind == TyKind::Class && c->decl && types.isDependent(c) && (c->decl->attributes & ATTR_Specialized) &&
+            !(c->decl->flags & DF_Specialization))
+          if (const Ty* own = partialSpecializationSelf(c, depth + 1))
+            return own;
+        return c;
+      };
+      if (const Ty* of = ownType(sub); of && of->kind == TyKind::Class && of->decl &&
+          (!types.isDependent(of) || of == selfType(of->decl) || !(of->decl->attributes & ATTR_Specialized)))
+        if (const Ty* r = memberTypeOf(of, uint32_t(t->value), depth + 1))
         {
           // A member that names another class's member (`using CountType = Button<IDType>::CountType;` in Slot, a class
           // deriving from Button<IDType>): that one too, by the same rule, so that the class's name for the type and the
           // other class's are one type. Until 2026-11-10 the first step alone: an out-of-line `typename Slot<IDType>::CountType
           // Slot<IDType>::getCount() const` was Button<IDType>::CountType where its declaration's was uint32, and matched none.
-          for (int step = 0; step < 16 && r && r->kind == TyKind::DependentMember && r->inner && r->inner->kind == TyKind::Class && r->inner->decl &&
-                             (!types.isDependent(r->inner) || r->inner == selfType(r->inner->decl) || !(r->inner->decl->attributes & ATTR_Specialized));
-               ++step)
+          for (int step = 0; step < 16 && r && r->kind == TyKind::DependentMember; ++step)
           {
-            const Ty* next = memberTypeOf(r->inner, uint32_t(r->value), depth + 1);
+            const Ty* in = ownType(r->inner);
+            if (!in || in->kind != TyKind::Class || !in->decl ||
+                (types.isDependent(in) && in != selfType(in->decl) && (in->decl->attributes & ATTR_Specialized)))
+              break;
+            const Ty* next = memberTypeOf(in, uint32_t(r->value), depth + 1);
             if (!next || next == r)
               break;
             r = types.qualified(next, r->isConst || next->isConst, r->isVolatile || next->isVolatile);

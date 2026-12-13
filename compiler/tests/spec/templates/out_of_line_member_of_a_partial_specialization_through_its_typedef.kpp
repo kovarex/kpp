@@ -1,0 +1,62 @@
+// spec: an out-of-line member definition of a class template's partial specialization that names the specialization's own members through its written name (`typename TViewImpl<M_, Mode_, Dense>::TriangularViewType& TViewImpl<M_, Mode_, Dense>::assign(const P& p, const typename TViewImpl<M_, Mode_, Dense>::Scalar& alpha)`, [temp.dep.type] 1) matches its declaration: the result and the parameter are the specialization's typedefs, and each instance's call runs it (`7.5 4`)
+// found converting Blender's Eigen (2026-12-13): TriangularViewImpl<MatrixType_, Mode_, Dense>'s _assignProduct and two solveInPlace matched no declaration ("used, but no definition"), the specialization's member read as the primary template's
+struct Mat
+{
+  using Scalar = f64;
+};
+struct Count
+{
+  using Scalar = i32;
+};
+template<typename T>
+struct Traits;
+template<typename M, u32 Mode>
+class TView;
+template<typename M, u32 Mode>
+struct Traits<TView<M, Mode>>
+{
+  using Scalar = M::Scalar;
+};
+struct Dense
+{
+};
+template<typename M, u32 Mode, typename Kind>
+class TViewImpl;
+template<typename M_, u32 Mode_>
+class TViewImpl<M_, Mode_, Dense>
+{
+public:
+  typedef TView<M_, Mode_> TriangularViewType;
+  typedef Traits<TriangularViewType>::Scalar Scalar;
+
+  template<typename P>
+  TriangularViewType& assign(const P& p, const Scalar& alpha);
+  Scalar mode() const;
+};
+template<typename M, u32 Mode>
+class TView : public TViewImpl<M, Mode, Dense>
+{
+public:
+  f64 value = 0;
+};
+template<typename M_, u32 Mode_>
+template<typename P>
+typename TViewImpl<M_, Mode_, Dense>::TriangularViewType& TViewImpl<M_, Mode_, Dense>::assign(const P& p,
+                                                                                              const typename TViewImpl<M_, Mode_, Dense>::Scalar& alpha)
+{
+  auto& view = static_cast<TriangularViewType&>(this);
+  view.value = p * alpha;
+  return view;
+}
+template<typename M_, u32 Mode_>
+typename TViewImpl<M_, Mode_, Dense>::Scalar TViewImpl<M_, Mode_, Dense>::mode() const
+{
+  return Scalar(Mode_);
+}
+i32 main()
+{
+  TView<Mat, 1> view;
+  TView<Count, 4> counted;
+  std::println(view.assign(3, 2.5).value, " ", counted.mode());
+  return 0;
+}
