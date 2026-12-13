@@ -1,0 +1,153 @@
+// spec: a compile server's build after an edit of a function that an enumeration's values ran (`Second = compute()`, a function template's instance) is what a build from scratch gives: the values are kept as they were computed, so an edit of a body they ran is a build from scratch, as one of a constant they read is. Until 2026-12-13 a walk that read a kept value recorded none of what computed it: after compute's `return 4;` became `return 8;`, main's `i32 values[Second]` kept its 5 elements and `valueOf<Kind::B>()` its instance for 5 (`20 9 50 5` where a build from scratch printed `36 9 90 5`), silently
+//--- step: the program
+constexpr i32 compute()
+{
+  return 4;
+}
+template<class T>
+constexpr i32 computeOf()
+{
+  return 4;
+}
+enum Plain
+{
+  First = compute(),
+  Second
+};
+enum class Kind : i32
+{
+  A = compute(),
+  B
+};
+enum Other
+{
+  X = computeOf<u8>(),
+  Y
+};
+template<Kind k>
+i32 valueOf()
+{
+  return i32(k) * 10;
+}
+int main()
+{
+  i32 values[Second] = {};
+  u8 more[Y] = {};
+  std::println(sizeof(values), " ", i32(Second), " ", valueOf<Kind::B>(), " ", sizeof(more));
+  return 0;
+}
+// expect: 20 5 50 5
+//--- step: compute gives 8: Second and Kind::B are 9, which main's array bound and valueOf's argument read
+constexpr i32 compute()
+{
+  return 8;
+}
+template<class T>
+constexpr i32 computeOf()
+{
+  return 4;
+}
+enum Plain
+{
+  First = compute(),
+  Second
+};
+enum class Kind : i32
+{
+  A = compute(),
+  B
+};
+enum Other
+{
+  X = computeOf<u8>(),
+  Y
+};
+template<Kind k>
+i32 valueOf()
+{
+  return i32(k) * 10;
+}
+int main()
+{
+  i32 values[Second] = {};
+  u8 more[Y] = {};
+  std::println(sizeof(values), " ", i32(Second), " ", valueOf<Kind::B>(), " ", sizeof(more));
+  return 0;
+}
+// expect: 36 9 90 5
+//--- step: computeOf, a function template, gives 8: Y, which its instance computes, is 9
+constexpr i32 compute()
+{
+  return 8;
+}
+template<class T>
+constexpr i32 computeOf()
+{
+  return 8;
+}
+enum Plain
+{
+  First = compute(),
+  Second
+};
+enum class Kind : i32
+{
+  A = compute(),
+  B
+};
+enum Other
+{
+  X = computeOf<u8>(),
+  Y
+};
+template<Kind k>
+i32 valueOf()
+{
+  return i32(k) * 10;
+}
+int main()
+{
+  i32 values[Second] = {};
+  u8 more[Y] = {};
+  std::println(sizeof(values), " ", i32(Second), " ", valueOf<Kind::B>(), " ", sizeof(more));
+  return 0;
+}
+// expect: 36 9 90 9
+//--- step: back to the program
+constexpr i32 compute()
+{
+  return 4;
+}
+template<class T>
+constexpr i32 computeOf()
+{
+  return 4;
+}
+enum Plain
+{
+  First = compute(),
+  Second
+};
+enum class Kind : i32
+{
+  A = compute(),
+  B
+};
+enum Other
+{
+  X = computeOf<u8>(),
+  Y
+};
+template<Kind k>
+i32 valueOf()
+{
+  return i32(k) * 10;
+}
+int main()
+{
+  i32 values[Second] = {};
+  u8 more[Y] = {};
+  std::println(sizeof(values), " ", i32(Second), " ", valueOf<Kind::B>(), " ", sizeof(more));
+  return 0;
+}
+// expect: 20 5 50 5

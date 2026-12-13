@@ -1088,14 +1088,15 @@
   // (nothing records that it did): an edit of one is built from scratch.
   std::mutex ranOutsideMutex;
   std::unordered_set<const Decl*> ranOutside;
-  // The constants whose initializers an enumeration's values read (readInitializer while enumeratorValues is set): those
-  // values are kept for the GlobalScope's life (keptEnumerators, enumValueRange), so an edit of one is built from scratch.
+  // The constants whose initializers an enumeration's values read (readInitializer while enumeratorValues is set), and the
+  // bodies they ran (ranForKept): those values are kept for the GlobalScope's life (keptEnumerators, enumValueRange), so an edit
+  // of one is built from scratch.
   std::unordered_set<const Decl*> readByEnumerations; // (under ranOutsideMutex)
   // The constants whose initializers a class's layout read (readInitializer under GlobalScope::LayoutReads), and the bodies it
-  // ran (ranByLayout): the layouts are kept, codegen's and the evaluator's, so an edit of one is built from scratch.
+  // ran (ranForKept): the layouts are kept, codegen's and the evaluator's, so an edit of one is built from scratch.
   std::unordered_set<const Decl*> readByLayouts; // (under ranOutsideMutex)
-  std::unordered_set<const Decl*> layoutCopies; // (under ranOutsideMutex) the instances' copies ranByLayout has noted
-  std::unordered_set<const ParsedFile*> layoutCopiesUnplaced; // (under ranOutsideMutex) the files of those not found beside their functions
+  std::unordered_map<const Decl*, const Decl*> keptCopySources; // (under ranOutsideMutex) ranForKept's copies, each with its function (or null)
+  std::unordered_set<const ParsedFile*> keptCopiesUnplaced; // (under ranOutsideMutex) the files of those whose functions were not found
   std::unordered_set<const void*> membersReadOutside; // (under membersOutsideMutex) see membersOutsideSink
 
   // ---- generic lambdas: where each was written, so that its body can be typed for every call ----
