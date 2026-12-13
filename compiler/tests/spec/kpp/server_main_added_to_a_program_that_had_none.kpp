@@ -1,0 +1,71 @@
+// spec: a compile server's build after an edit that adds main to a program that had none (whose build before failed to
+// link) writes the program's entry (the C `main` that calls kpp's), as a build from scratch does; until 2026-12-13 it wrote
+// the entry again only when main was emitted again, not when main was added, and the program linked none ("undefined
+// symbol: main") until a build from scratch
+// found by the compile server's edit fuzzer (2026-12-13, docs/differences_base_padding: main taken out with a struct, then
+// both put back)
+//--- step: the program
+struct Pair
+{
+  i32 a = 1;
+  i32 b = 2;
+};
+
+i32 sum(Pair p) { return p.a + p.b; }
+
+int main()
+{
+  std::println(sum(Pair{}));
+  return 0;
+}
+// expect: 3
+//--- step: main taken out (the link fails, in the words of the platform's linker: Windows' names no main)
+struct Pair
+{
+  i32 a = 1;
+  i32 b = 2;
+};
+
+i32 sum(Pair p) { return p.a + p.b; }
+// error: error
+//--- step: main put back
+struct Pair
+{
+  i32 a = 1;
+  i32 b = 2;
+};
+
+i32 sum(Pair p) { return p.a + p.b; }
+
+int main()
+{
+  std::println(sum(Pair{}));
+  return 0;
+}
+// expect: 3
+// log: incremental: 1 file(s) changed (1 with whole functions)
+//--- step: main taken out again
+struct Pair
+{
+  i32 a = 1;
+  i32 b = 2;
+};
+
+i32 sum(Pair p) { return p.a + p.b; }
+// error: error
+//--- step: main put back, taking its arguments
+struct Pair
+{
+  i32 a = 1;
+  i32 b = 2;
+};
+
+i32 sum(Pair p) { return p.a + p.b; }
+
+int main(int argc, char** argv)
+{
+  std::println(sum(Pair{}), " ", argc > 0, " ", argv != nullptr);
+  return 0;
+}
+// expect: 3 true true
+// log: incremental: 1 file(s) changed (1 with whole functions)

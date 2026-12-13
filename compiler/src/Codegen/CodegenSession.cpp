@@ -2800,11 +2800,14 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // removed function does, with what its emission added, and none is emitted again (its name is released below).
   for (const std::string& name : unreached)
     owners.insert(name);
+  bool mainAdded = false; // (main or wmain: the program's entry is written again, below)
   for (FunctionDecl* f : added)
     if (e.isProgramFunction(f))
     {
       level.push_back(programFunction(f));
       startupsChanged |= (f->attributes & ATTR_Startup) != 0;
+      std::string name = e.functionName(f, {}, nullptr);
+      mainAdded = mainAdded || name == "@kpp.main" || name == "@kpp.wmain";
     }
   // Kept functions whose lines moved (--debug-info): emitted again for their line tables; their callers stay.
   for (FunctionDecl* f : movedLines)
@@ -4234,8 +4237,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // build writes: main's, or on Windows wmain's when the program has no main. The old one is a dropped text of its module, the
   // new one a text emitted now, sorted in among the kept ones as from scratch, and its module assembled again when it changed.
   // Until 2026-12-12 the new one took the old one's place, out of order when its name changed (Windows: main's parameters choose
-  // main or wmain), and --verify-incremental said "what it wrote differs".
-  if (owners.count("@kpp.main") || owners.count("@kpp.wmain"))
+  // main or wmain), and --verify-incremental said "what it wrote differs". Main added (to a program that had none, its build
+  // failing to link) is written too: until 2026-12-13 only main emitted again was, and the program linked no entry
+  // ("undefined symbol: main") until a build from scratch.
+  if (mainAdded || owners.count("@kpp.main") || owners.count("@kpp.wmain"))
   {
     auto isEntry = [](const Shared::Definition& d)
     { return d.owner.empty() && (d.text.starts_with("define i32 @main(") || d.text.starts_with("define i32 @wmain(")); };
