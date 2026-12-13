@@ -70,7 +70,9 @@
       // A parameter, or `this`, of a call inlined here (inlineCall): the value its argument passed, the address for
       // `this` and a reference, read as it is, with no slot (addr stays empty). Where the parameter's own address is
       // asked for (a reference to a parameter taken by value returned), inlineParameterAddress fills the slot
-      // inlineSlot(inlineKey, inlineType) with it then: the parameter is only read (trivialExpression).
+      // inlineSlot(inlineKey, inlineType) with it then: the parameter is only read (trivialExpression). `this` of the
+      // function's own code too: its parameter, or a lambda's closure's field read once (addr: its slot for the
+      // debugger, or empty).
       std::string inlineValue, inlineKey, inlineType;
     };
     // An argument of the call a check tests (design.md 8.7): its address, or a scalar's value and

@@ -1049,14 +1049,20 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
       Decl* d = slots[i].decl;
       if (!d)
       {
-        std::string thisSlot = "%v" + std::to_string(temp++);
-        allocas += "  " + thisSlot + " = alloca ptr\n";
-        std::string loaded = newTemp();
-        fn += "  " + loaded + " = load ptr, ptr " + field + "\n";
-        fn += "  store ptr " + loaded + ", ptr " + thisSlot + "\n";
-        locals[nullptr] = {thisSlot, nullptr, false};
-        if (currentClassTy) // (const in a const member function's lambda, as that function's own `this`)
-          debugVariable("this", l, thisSlot, types.pointer(currentFunction ? types.qualified(currentClassTy, currentFunction->flags & DF_Const, currentFunction->flags & DF_Volatile) : currentClassTy));
+        // `this` of the function around, read once: its value, as a function's own (FunctionDefinitions), with a slot
+        // for the debugger alone.
+        Local self{std::string(), nullptr, false};
+        self.inlineValue = newTemp();
+        fn += "  " + self.inlineValue + " = load ptr, ptr " + field + "\n";
+        if (currentClassTy && sh.fullDebugInfo)
+        {
+          self.addr = "%v" + std::to_string(temp++);
+          allocas += "  " + self.addr + " = alloca ptr\n";
+          fn += "  store ptr " + self.inlineValue + ", ptr " + self.addr + "\n";
+          // (const in a const member function's lambda, as that function's own `this`)
+          debugVariable("this", l, self.addr, types.pointer(currentFunction ? types.qualified(currentClassTy, currentFunction->flags & DF_Const, currentFunction->flags & DF_Volatile) : currentClassTy));
+        }
+        locals[nullptr] = self;
         continue;
       }
       // (by value the capture is its field; by reference the field holds its address: a reference)

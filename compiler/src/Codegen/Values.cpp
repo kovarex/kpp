@@ -965,7 +965,7 @@ auto codegen::Emitter::thisPointer(Node* at) -> std::string
   if (it == locals.end())
     unsupported(at, "a member used outside a method");
   if (!it->second.inlineValue.empty())
-    return it->second.inlineValue; // (a call inlined here: the object it was called on, inlineCall)
+    return it->second.inlineValue; // (the function's own parameter, a lambda's read once, or an inlined call's object, inlineCall)
   if (Local& self = it->second; !self.pendingThis.empty())
   {
     // A default member initializer's object (withMemberInitializer): its slot is made here, where the

@@ -1,0 +1,186 @@
+// spec: `this` in a member function is the object it was called on wherever its body reads it: in every branch, loop and case, in a catch after a call that threw in the same function, in a constructor whose member throws once others are built (each destroyed at its own place in the object), through a base at an offset (a virtual call through it reaches the derived object), in a lambda capturing it (in a loop, in a lambda inside it, through a copy of the closure), in a const member function, in a [[packed]] class (its first member at the object's own address, the next ones at no alignment) and in each call of a chain on a temporary that returns it
+// factorio: code generation read `this` from a stack slot at each use, 361,698 loads in the game's debug code, 22% of its loads (2026-12-12); a member function now reads its parameter (a lambda: its closure's field, once), and keeps the slot only for the debugger
+// (a value the compiler cannot know)
+i32 opaque(i32 n) { return std::getenv("KPP_SPEC_NEVER_SET") ? 0 : n; }
+class Counter
+{
+public:
+  i32 run(i32 n)
+  {
+    for (i32 i = 0; i < n; ++i)
+    {
+      if (i % 3 == opaque(0))
+        this.hits += 1;
+      else
+        this.misses += 1;
+      switch (i % 4)
+      {
+        case 0:
+          this.hits += 10;
+        case 1, 2:
+          this.misses += 10;
+        default:
+          this.bump();
+      }
+    }
+    return this.hits * 1000 + this.misses;
+  }
+
+  void bump() { this.hits += 100; }
+
+  i32 guarded(i32 n)
+  {
+    try
+    {
+      this.mayThrow(n);
+      this.hits += 1;
+    }
+    catch (...)
+    {
+      this.misses += 1;
+    }
+    return this.hits * 1000 + this.misses;
+  }
+
+  void mayThrow(i32 n) const
+  {
+    if (n == opaque(2))
+      throw std::RuntimeError("two");
+  }
+
+  bool same(const Counter& other) const { return &this == &other; }
+
+  i32 hits = 0;
+  i32 misses = 0;
+};
+class Part
+{
+public:
+  Part(i32 id) : id(id) { std::print("P", id, " "); }
+  ~Part() { std::print("~P", this.id, " "); }
+
+  i32 id;
+};
+i32 failAt(i32 n)
+{
+  if (n == opaque(3))
+    throw std::RuntimeError("three");
+  return n;
+}
+class Machine
+{
+public:
+  Machine(i32 n) : first(1), second(2), third(failAt(n)) { std::print("M", this.first.id + this.second.id + this.third.id, " "); }
+
+  Part first;
+  Part second;
+  Part third;
+};
+class Named
+{
+public:
+  virtual std::String name() const { return "named"; }
+
+  i64 tag = 5;
+};
+class Sized
+{
+public:
+  virtual i32 size() const { return 0; }
+
+  i32 extra = 0;
+};
+class Box : public Named, public Sized
+{
+public:
+  virtual std::String name() const override { return std::toString("box", this.width, "x", this.height); }
+  virtual i32 size() const override { return this.width * this.height + this.extra + i32(this.tag); }
+
+  i32 width = 3;
+  i32 height = 4;
+};
+class Totals
+{
+public:
+  i32 sum(i32 n)
+  {
+    auto add = [&this](i32 k)
+    {
+      this.total += k;
+      return this.total;
+    };
+    for (i32 i = 1; i <= n; ++i)
+      add(i);
+    auto twice = [&this]()
+    {
+      auto inner = [&this]() { return this.total * 2; };
+      return inner() + this.total;
+    };
+    auto copy = add;
+    copy(100);
+    return twice();
+  }
+
+  i32 total = 0;
+};
+class [[packed]] Record
+{
+public:
+  i64 bumped(i64 by)
+  {
+    this.value += by;
+    this.kind += 1;
+    this.count += 1;
+    return this.value * 10 + this.kind;
+  }
+
+  i64 value = 0;
+  u8 kind = 1;
+  i32 count = 0;
+};
+class Builder
+{
+public:
+  Builder(i32 start) : n(start) {}
+  ~Builder() { std::print("~B", this.n, " "); }
+
+  Builder& add(i32 k)
+  {
+    this.n += k;
+    return this;
+  }
+
+  Builder& twice()
+  {
+    this.n *= 2;
+    return this;
+  }
+
+  i32 n;
+};
+int main()
+{
+  Counter c;
+  std::println(c.run(opaque(8)));
+  i32 thrown = c.guarded(opaque(2));
+  i32 passed = c.guarded(opaque(1));
+  std::println(thrown, " ", passed, " ", c.same(c), " ", c.same(Counter()));
+  try { Machine m(opaque(1)); } catch (...) { std::print("| no "); }
+  std::println("|");
+  try { Machine m(opaque(3)); } catch (...) { std::print("| thrown "); }
+  std::println("|");
+  Box box;
+  Sized& sized = box;
+  Named& named = box;
+  std::println(sized.size(), " ", named.name(), " ", box.size());
+  Totals t;
+  std::println(t.sum(opaque(4)), " ", t.total);
+  Record records[3];
+  records[1].value = 7;
+  i64 second = records[1].bumped(opaque(5));
+  i64 first = records[0].bumped(1);
+  std::println(second, " ", records[1].count, " ", first, " ", records[2].kind, " ", sizeof(Record));
+  i32 built = Builder(1).add(2).twice().add(opaque(5)).n;
+  std::println(built);
+  return 0;
+}
