@@ -2316,7 +2316,15 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
         // its cycle counter on clang)
         "int __builtin_ffs(int)", "int __builtin_ffsl(long)", "int __builtin_ffsll(long long)",
         "void* __builtin_return_address(unsigned int)", "void* __builtin_frame_address(unsigned int)",
-        "__attribute__((noreturn)) void __builtin_trap(void)", "unsigned long long __builtin_readcyclecounter(void)"})
+        "__attribute__((noreturn)) void __builtin_trap(void)", "unsigned long long __builtin_readcyclecounter(void)",
+        // (a point the program never reaches: toml11's `#if __has_builtin(__builtin_unreachable)`; a quiet NaN of a
+        // string: Blender's `#define NAN_FLT __builtin_nanf("")` under __GNUC__; clang's bit reversals, Cycles'
+        // reverse_integer_bits under `#if __has_builtin(__builtin_bitreverse32)`, the 64-bit one of the target's uint64_t
+        // as clang declares it)
+        "__attribute__((noreturn)) void __builtin_unreachable(void)", "float __builtin_nanf(const char*)",
+        "double __builtin_nan(const char*)", "unsigned char __builtin_bitreverse8(unsigned char)",
+        "unsigned short __builtin_bitreverse16(unsigned short)", "unsigned int __builtin_bitreverse32(unsigned int)",
+        "__UINT64_TYPE__ __builtin_bitreverse64(__UINT64_TYPE__)"})
   {
     std::string text = declaration;
     size_t start = text.find("__builtin_"), end = text.find('(', start);

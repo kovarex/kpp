@@ -1,0 +1,31 @@
+// spec: __builtin_nanf and __builtin_nan of an argument that is no narrow string literal of a number are an error, where clang calls the C library's nanf or nan: a variable's text, a word, a radix with no digits and a sign
+// error: c_builtin_nan_of_no_number_is_an_error.kpp:10: error: __builtin_nanf's argument is no string literal of a number, "" or a payload as "0x1": clang calls the C library's nanf for it, which kpp does not
+// error: c_builtin_nan_of_no_number_is_an_error.kpp:15: error: __builtin_nan's argument is no string literal of a number, "" or a payload as "0x1": clang calls the C library's nan for it, which kpp does not
+// error: c_builtin_nan_of_no_number_is_an_error.kpp:20: error: __builtin_nanf's argument is no string literal of a number, "" or a payload as "0x1": clang calls the C library's nanf for it, which kpp does not
+// error: c_builtin_nan_of_no_number_is_an_error.kpp:25: error: __builtin_nanf's argument is no string literal of a number, "" or a payload as "0x1": clang calls the C library's nanf for it, which kpp does not
+extern "C" import "stdint.h";
+
+f32 given(const char* text)
+{
+  return __builtin_nanf(text);
+}
+
+f64 word()
+{
+  return __builtin_nan("payload");
+}
+
+f32 noDigits()
+{
+  return __builtin_nanf("0x");
+}
+
+f32 negative()
+{
+  return __builtin_nanf("-1");
+}
+
+i32 main()
+{
+  return given("") != given("") && word() != word() && noDigits() != noDigits() && negative() != negative() ? 0 : 1;
+}

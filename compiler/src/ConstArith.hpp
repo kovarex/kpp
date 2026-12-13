@@ -5,6 +5,10 @@
 // constant, with the reason in *why (the first one is kept: what stopped the evaluation).
 // Whether a character literal's spelling holds several characters (`'ab'`), and their bytes.
 bool multiCharacterLiteral(std::string_view spelling, std::vector<uint8_t>* bytes = nullptr);
+// The bits of the quiet NaN of 32 or 64 bits that GCC's __builtin_nanf or __builtin_nan makes of a string's bytes, as clang
+// folds them: "" the default one, a number (0x hexadecimal, 0b binary, 0o or a leading 0 octal, else decimal) its payload,
+// the significand's low bits, the quiet bit set; nullopt for any other text (clang calls the C library's nan then).
+std::optional<uint64_t> nanBuiltinBits(std::string_view text, int bits);
 
 struct ConstArith
 {

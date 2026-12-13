@@ -244,6 +244,40 @@ std::optional<ConstValue> ConstArith::fitted(__int128 exact, IntType it, const c
 
 // --- literals ---
 
+std::optional<uint64_t> nanBuiltinBits(std::string_view text, int bits)
+{
+  // (StringRef::getAsInteger with the radix sensed, which clang's TryEvaluateBuiltinNaN asks; GCC parses it as strtol: a
+  // sign or leading spaces, which clang refuses, are no constant here either. The number's low 64 bits are enough: the
+  // significand keeps fewer.)
+  uint64_t fill = 0;
+  if (!text.empty())
+  {
+    unsigned radix = 10;
+    if (text.size() >= 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X'))
+      radix = 16, text.remove_prefix(2);
+    else if (text.size() >= 2 && text[0] == '0' && (text[1] == 'b' || text[1] == 'B'))
+      radix = 2, text.remove_prefix(2);
+    else if (text.size() >= 2 && text[0] == '0' && text[1] == 'o')
+      radix = 8, text.remove_prefix(2);
+    else if (text.size() >= 2 && text[0] == '0' && isdigit(uint8_t(text[1])))
+      radix = 8, text.remove_prefix(1);
+    if (text.empty())
+      return std::nullopt;
+    for (char c : text)
+    {
+      unsigned digit = c >= '0' && c <= '9' ? unsigned(c - '0') : c >= 'a' && c <= 'z' ? unsigned(c - 'a' + 10)
+                       : c >= 'A' && c <= 'Z' ? unsigned(c - 'A' + 10) : 36u;
+      if (digit >= radix)
+        return std::nullopt;
+      fill = fill * radix + digit;
+    }
+  }
+  // (the exponent all ones, the significand's top bit the quiet one: a float's 23 bits, a double's 52)
+  if (bits == 32)
+    return 0x7FC00000u | (fill & 0x3FFFFFu);
+  return 0x7FF8000000000000ull | (fill & 0x7FFFFFFFFFFFFull);
+}
+
 bool multiCharacterLiteral(std::string_view spelling, std::vector<uint8_t>* bytes)
 {
   // Only an ordinary literal: a prefixed one holds one character, a suffix is the program's own.
