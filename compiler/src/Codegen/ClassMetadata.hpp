@@ -150,8 +150,19 @@
     void callDestructor(const std::string& dtor, const std::string& object, bool mayThrow);
 
     // How many calls destroying an object of class type t spells out inline (destroy without a
-    // helper), at most 1000.
-    std::unordered_map<const Ty*, size_t> destructionCallCounts;
+    // helper), at most 1000; a part more than 16 deep counts 1000. A count is kept with the depth
+    // it is asked at (as memberwiseCalls' are): the type's at that depth, whatever was asked before.
+    struct TypeAtDepth
+    {
+      const Ty* t;
+      int depth;
+      bool operator==(const TypeAtDepth&) const = default;
+    };
+    struct TypeAtDepthHash
+    {
+      size_t operator()(const TypeAtDepth& k) const { return std::hash<const void*>()(k.t) * 31 + size_t(k.depth); }
+    };
+    std::unordered_map<TypeAtDepth, size_t, TypeAtDepthHash> destructionCallCounts;
     size_t destructionCalls(const Ty* t, Node* at, int depth = 0);
     // How many calls a member-wise copy, move or assignment of t spells out where it is written, at most 1000: none for
     // bytes, one for a part copied by a function (a copy constructor written for it, a typed union's helper), the sum of
@@ -168,7 +179,7 @@
       size_t calls = 0;
       std::vector<const Ty*> layouts;
     };
-    std::unordered_map<const Ty*, MemberwiseCount> memberwiseCallCounts;
+    std::unordered_map<TypeAtDepth, MemberwiseCount, TypeAtDepthHash> memberwiseCallCounts;
     std::vector<const Ty*>* memberwiseLayouts = nullptr; // a count being computed: the layouts it reads (noteLayout)
     size_t memberwiseCalls(const Ty* t, Node* at, int depth = 0);
 

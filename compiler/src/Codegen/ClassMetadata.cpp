@@ -688,12 +688,19 @@ auto codegen::Emitter::destructionCalls(const Ty* t, Node* at, int depth) -> siz
 {
   t = types.stripRef(t);
   noteLayout(t);
-  if (auto it = destructionCallCounts.find(t); it != destructionCallCounts.end())
+  // A part more than 16 deep counts 1000, so a count is kept with the depth it was asked at (TypeAtDepth), the type's at
+  // that depth whatever this emitter asked before. Until 2026-12-13 the first answer was kept for every depth: a class
+  // asked about first deep in another counted 1000 when asked at the top, one asked about first near the top counted
+  // its calls deep in another, and whether a function destroyed a deep class through its helper depended on what its
+  // emitter had emitted before, which another thread's share of the work or a compile server's build (whose emitters
+  // are the builds' before) changes: main called `@kpp.dtor` where a build from scratch spelled the destruction out
+  // (the edit fuzzer, seed 47: language/member_of_a_class_many_bases_up_at_run_time). memberwiseCalls' too.
+  if (depth > 16)
+    return 1000;
+  if (auto it = destructionCallCounts.find({t, depth}); it != destructionCallCounts.end())
     return it->second;
   size_t n = 0;
-  if (depth > 16)
-    n = 1000;
-  else if (t->kind == TyKind::Array)
+  if (t->kind == TyKind::Array)
     n = needsDestruction(t->inner, at) ? std::min<size_t>(1000, size_t(t->count) * destructionCalls(t->inner, at, depth + 1)) : 0;
   else if (isLambda(t))
   {
@@ -715,7 +722,7 @@ auto codegen::Emitter::destructionCalls(const Ty* t, Node* at, int depth) -> siz
     }
   }
   n = std::min<size_t>(n, 1000);
-  destructionCallCounts.emplace(t, n);
+  destructionCallCounts.emplace(TypeAtDepth{t, depth}, n);
   return n;
 }
 
@@ -3431,7 +3438,9 @@ auto codegen::Emitter::copyConstruct(const std::string& dst, const std::string& 
 auto codegen::Emitter::memberwiseCalls(const Ty* t, Node* at, int depth) -> size_t
 {
   t = types.unqualified(types.stripRef(t));
-  if (auto it = memberwiseCallCounts.find(t); it != memberwiseCallCounts.end())
+  if (depth > 16)
+    return 1000; // (a count is kept with its depth, as destructionCalls' are)
+  if (auto it = memberwiseCallCounts.find({t, depth}); it != memberwiseCallCounts.end())
   {
     for (const Ty* layout : it->second.layouts)
       noteLayout(layout); // (what computing it noted: see memberwiseCallCounts)
@@ -3447,9 +3456,7 @@ auto codegen::Emitter::memberwiseCalls(const Ty* t, Node* at, int depth) -> size
   } recording{*this, memberwiseLayouts};
   memberwiseLayouts = &layouts;
   size_t n = 0;
-  if (depth > 16)
-    n = 1000;
-  else if (t->kind == TyKind::Array)
+  if (t->kind == TyKind::Array)
     n = std::min<size_t>(1000, size_t(t->count) * memberwiseCalls(t->inner, at, depth + 1));
   else if (isLambda(t))
     n = 1;
@@ -3502,7 +3509,7 @@ auto codegen::Emitter::memberwiseCalls(const Ty* t, Node* at, int depth) -> size
   layouts.erase(std::unique(layouts.begin(), layouts.end()), layouts.end());
   if (recording.outer)
     recording.outer->insert(recording.outer->end(), layouts.begin(), layouts.end());
-  memberwiseCallCounts.emplace(t, MemberwiseCount{n, std::move(layouts)});
+  memberwiseCallCounts.emplace(TypeAtDepth{t, depth}, MemberwiseCount{n, std::move(layouts)});
   return n;
 }
 

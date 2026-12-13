@@ -1,0 +1,236 @@
+// spec: a class whose parts nest more than 16 deep is destroyed and copied through its helper (`@kpp.dtor`, its copy
+// helper), one that nests less inline, whatever code generation asked before: a count of a destruction's or a copy's calls
+// is the class's at the depth it is asked at. So a compile server's build gives a build from scratch's code. Until
+// 2026-12-13 the first count of a class was kept for every depth: C3, first asked about 17 deep in C20's destruction,
+// counted 1000 at the top too, and C10, first asked about by tens(), counted its one call 10 deep in C20's, so main
+// destroyed and copied its C20 and D20 inline or through their helpers as tens() was emitted before it or not, and a
+// server's build that emitted tens() again and kept main differed from a build from scratch (one codegen thread: the
+// order is fixed; with more, which thread emitted main decided)
+// found by an edit fuzzer: spec snippets edited step by step through one compile server, each build checked by
+// --verify-incremental (language/member_of_a_class_many_bases_up_at_run_time: a call added, in some runs)
+// kpp: --codegen-threads 1
+// steps: incremental
+//--- step: the program
+i32 destroyed = 0;
+i32 copied = 0;
+
+struct C1
+{
+  ~C1() { destroyed += 1; }
+};
+
+struct C2 : C1 {};
+struct C3 : C2 {};
+struct C4 : C3 {};
+struct C5 : C4 {};
+struct C6 : C5 {};
+struct C7 : C6 {};
+struct C8 : C7 {};
+struct C9 : C8 {};
+struct C10 : C9 {};
+struct C11 : C10 {};
+struct C12 : C11 {};
+struct C13 : C12 {};
+struct C14 : C13 {};
+struct C15 : C14 {};
+struct C16 : C15 {};
+struct C17 : C16 {};
+struct C18 : C17 {};
+struct C19 : C18 {};
+struct C20 : C19 {};
+
+struct D1
+{
+  D1(const D1& other) : v(other.v) { copied += 1; }
+
+  i32 v = 4;
+};
+
+struct D2 : D1 {};
+struct D3 : D2 {};
+struct D4 : D3 {};
+struct D5 : D4 {};
+struct D6 : D5 {};
+struct D7 : D6 {};
+struct D8 : D7 {};
+struct D9 : D8 {};
+struct D10 : D9 {};
+struct D11 : D10 {};
+struct D12 : D11 {};
+struct D13 : D12 {};
+struct D14 : D13 {};
+struct D15 : D14 {};
+struct D16 : D15 {};
+struct D17 : D16 {};
+struct D18 : D17 {};
+struct D19 : D18 {};
+struct D20 : D19 {};
+
+void tens()
+{
+  C10 ten;
+  D10 first;
+  D10 second = first;
+}
+
+int main()
+{
+  tens();
+  {
+    C20 twenty;
+  }
+  D20 first;
+  D20 second = first;
+  std::println(destroyed, " ", copied, " ", second.v);
+  return 0;
+}
+// expect: 2 2 4
+//--- step: tens() destroys and copies no class
+i32 destroyed = 0;
+i32 copied = 0;
+
+struct C1
+{
+  ~C1() { destroyed += 1; }
+};
+
+struct C2 : C1 {};
+struct C3 : C2 {};
+struct C4 : C3 {};
+struct C5 : C4 {};
+struct C6 : C5 {};
+struct C7 : C6 {};
+struct C8 : C7 {};
+struct C9 : C8 {};
+struct C10 : C9 {};
+struct C11 : C10 {};
+struct C12 : C11 {};
+struct C13 : C12 {};
+struct C14 : C13 {};
+struct C15 : C14 {};
+struct C16 : C15 {};
+struct C17 : C16 {};
+struct C18 : C17 {};
+struct C19 : C18 {};
+struct C20 : C19 {};
+
+struct D1
+{
+  D1(const D1& other) : v(other.v) { copied += 1; }
+
+  i32 v = 4;
+};
+
+struct D2 : D1 {};
+struct D3 : D2 {};
+struct D4 : D3 {};
+struct D5 : D4 {};
+struct D6 : D5 {};
+struct D7 : D6 {};
+struct D8 : D7 {};
+struct D9 : D8 {};
+struct D10 : D9 {};
+struct D11 : D10 {};
+struct D12 : D11 {};
+struct D13 : D12 {};
+struct D14 : D13 {};
+struct D15 : D14 {};
+struct D16 : D15 {};
+struct D17 : D16 {};
+struct D18 : D17 {};
+struct D19 : D18 {};
+struct D20 : D19 {};
+
+void tens()
+{
+  destroyed += 1;
+  copied += 1;
+}
+
+int main()
+{
+  tens();
+  {
+    C20 twenty;
+  }
+  D20 first;
+  D20 second = first;
+  std::println(destroyed, " ", copied, " ", second.v);
+  return 0;
+}
+// expect: 2 2 4
+//--- step: tens() destroys and copies a C10 and a D10 again
+i32 destroyed = 0;
+i32 copied = 0;
+
+struct C1
+{
+  ~C1() { destroyed += 1; }
+};
+
+struct C2 : C1 {};
+struct C3 : C2 {};
+struct C4 : C3 {};
+struct C5 : C4 {};
+struct C6 : C5 {};
+struct C7 : C6 {};
+struct C8 : C7 {};
+struct C9 : C8 {};
+struct C10 : C9 {};
+struct C11 : C10 {};
+struct C12 : C11 {};
+struct C13 : C12 {};
+struct C14 : C13 {};
+struct C15 : C14 {};
+struct C16 : C15 {};
+struct C17 : C16 {};
+struct C18 : C17 {};
+struct C19 : C18 {};
+struct C20 : C19 {};
+
+struct D1
+{
+  D1(const D1& other) : v(other.v) { copied += 1; }
+
+  i32 v = 4;
+};
+
+struct D2 : D1 {};
+struct D3 : D2 {};
+struct D4 : D3 {};
+struct D5 : D4 {};
+struct D6 : D5 {};
+struct D7 : D6 {};
+struct D8 : D7 {};
+struct D9 : D8 {};
+struct D10 : D9 {};
+struct D11 : D10 {};
+struct D12 : D11 {};
+struct D13 : D12 {};
+struct D14 : D13 {};
+struct D15 : D14 {};
+struct D16 : D15 {};
+struct D17 : D16 {};
+struct D18 : D17 {};
+struct D19 : D18 {};
+struct D20 : D19 {};
+
+void tens()
+{
+  C10 ten;
+  D10 first;
+  D10 second = first;
+}
+
+int main()
+{
+  tens();
+  {
+    C20 twenty;
+  }
+  D20 first;
+  D20 second = first;
+  std::println(destroyed, " ", copied, " ", second.v);
+  return 0;
+}
+// expect: 2 2 4
