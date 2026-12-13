@@ -1,0 +1,6 @@
+// Freestyle's system/Precision.h: a type of the library's own, named as one of std's functions (Freestyle's `real`).
+
+namespace geo
+{
+typedef f64 distance;
+}

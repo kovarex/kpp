@@ -3485,6 +3485,50 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     }
   addInheritedNames(scopeNames, classBases);
   addInheritedNames(scopeTypeNames, classBases);
+  // The files that every translation unit reading a file reads in full before it (a source file: none): their
+  // declarations are the file's too, as C++'s translation units have them, where the file includes none of them
+  // (FileConverter::unitDeclares). Freestyle's geometry/SweepLine.h names `real`, namespace Freestyle's typedef in
+  // system/Precision.h, which it does not include, and the one file that includes it includes Geom.h before it, which
+  // does: taken for a translation unit of its own, which declares no Freestyle::real, its `real` after a Freestyle
+  // header's `using namespace std;` was written std::real (until 2026-12-13, when std's complex functions became std's
+  // names to the converter: 7 "'real' is a function, not a type").
+  std::vector<std::vector<uint32_t>> readBeforeInEveryUnit(inputs.size());
+  {
+    const size_t words = (inputs.size() + 63) / 64;
+    std::vector<std::vector<uint64_t>> before(inputs.size()); // (empty: read by no translation unit yet)
+    std::vector<uint64_t> done(words);
+    std::vector<char> started(inputs.size());
+    // (a file is read in full once the files it includes are, depth first in the includes' order, each once)
+    std::function<void(size_t)> read = [&](size_t k)
+    {
+      started[k] = 1;
+      if (before[k].empty())
+        before[k] = done;
+      else
+        for (size_t w = 0; w < words; ++w)
+          before[k][w] &= done[w];
+      for (size_t inc : includedInputs[k])
+        if (!started[inc])
+          read(inc);
+      done[k / 64] |= uint64_t(1) << (k % 64);
+    };
+    for (size_t unit = 0; unit < inputs.size(); ++unit)
+    {
+      std::string ext = inputs[unit].path.extension().string();
+      if (!inputs[unit].parsed || inputs[unit].parsed->isImported || inputs[unit].c ||
+          !(ext == ".cpp" || ext == ".cc" || ext == ".cxx"))
+        continue;
+      std::fill(done.begin(), done.end(), 0);
+      std::fill(started.begin(), started.end(), 0);
+      read(unit);
+    }
+    for (size_t k = 0; k < inputs.size(); ++k)
+      for (size_t w = 0; w < before[k].size(); ++w)
+        if (before[k][w] != 0)
+          for (size_t bit = 0; bit < 64; ++bit)
+            if ((before[k][w] >> bit) & 1)
+              readBeforeInEveryUnit[k].push_back(uint32_t(w * 64 + bit));
+  }
   // (A source file's directives are its own, as C++'s translation unit has them: no other file finds a name through
   // them, and the file converter removes them, FileConverter::collectDirectiveRanges. A header's are every file's.)
   std::map<std::string, std::set<std::string>> writtenDirectives;
@@ -4385,6 +4429,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.scopeTypeNames = &scopeTypeNames;
     fc.namespaceNameFiles = &namespaceNameFiles;
     fc.includedInputs = &includedInputs;
+    fc.readBeforeInEveryUnit = &readBeforeInEveryUnit;
     fc.inputIndex = size_t(&in - inputs.data());
     fc.namespaceDirectives = &namespaceDirectives;
     NamespaceDirectives withOwnDirectives;
