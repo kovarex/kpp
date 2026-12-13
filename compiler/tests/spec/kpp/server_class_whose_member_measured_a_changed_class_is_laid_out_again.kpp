@@ -1,0 +1,211 @@
+// spec: a compile server's build after a data member is added to a class that class templates' members measure without holding it (`Bytes<sizeof(T)>`, `u8 raw[sizeof(T)]`, a base `Bytes<sizeof(T)>`, `alignas(alignof(T))`, `Bytes<sizeof(Storage<T>)>`) is what a build from scratch gives: codegen notes the types a class's layout measured, and lays the class out again when one of them is laid out again or, one codegen has not laid out, is or holds a changed class as the front end lays it out, and so each class holding one. Until 2026-12-13 the server kept those layouts: after an i64 was added to Big, Storage<Big> kept 12 bytes where a build from scratch has 24, and `sizeof(Holder)` 68 for 136, silently (found by the edit fuzzer)
+//--- step: the program
+template<usize Size>
+struct Bytes
+{
+  u8 pad[Size];
+};
+template<typename T>
+struct Storage
+{
+  Bytes<sizeof(T)> storage;
+};
+template<typename T>
+struct Raw
+{
+  u8 raw[sizeof(T)];
+};
+template<typename T>
+struct Derived : Bytes<sizeof(T)>
+{
+  u8 tag = 0;
+};
+template<typename T>
+struct Slot
+{
+  alignas(alignof(T)) u8 bytes[sizeof(T)];
+};
+template<typename T>
+struct Outer
+{
+  Bytes<sizeof(Storage<T>)> outer;
+};
+struct Big
+{
+  i32 values[3];
+};
+struct Holder
+{
+  Storage<Big> storage;
+  Raw<Big> raw;
+  Derived<Big> derived;
+  Slot<Big> slot;
+  Outer<Big> outer;
+  u8 typeIndex = 0;
+};
+int main()
+{
+  Holder holder;
+  std::println(sizeof(holder.storage), " ", sizeof(holder.raw), " ", sizeof(holder.derived), " ", sizeof(holder.slot), " ",
+               alignof(Slot<Big>), " ", sizeof(holder.outer), " ", sizeof(Holder));
+  return 0;
+}
+// expect: 12 12 13 12 4 12 68
+//--- step: an i64 added to Big, which no class holds: the templates' members measure it
+template<usize Size>
+struct Bytes
+{
+  u8 pad[Size];
+};
+template<typename T>
+struct Storage
+{
+  Bytes<sizeof(T)> storage;
+};
+template<typename T>
+struct Raw
+{
+  u8 raw[sizeof(T)];
+};
+template<typename T>
+struct Derived : Bytes<sizeof(T)>
+{
+  u8 tag = 0;
+};
+template<typename T>
+struct Slot
+{
+  alignas(alignof(T)) u8 bytes[sizeof(T)];
+};
+template<typename T>
+struct Outer
+{
+  Bytes<sizeof(Storage<T>)> outer;
+};
+struct Big
+{
+  i32 values[3];
+  i64 extra = 3;
+};
+struct Holder
+{
+  Storage<Big> storage;
+  Raw<Big> raw;
+  Derived<Big> derived;
+  Slot<Big> slot;
+  Outer<Big> outer;
+  u8 typeIndex = 0;
+};
+int main()
+{
+  Holder holder;
+  std::println(sizeof(holder.storage), " ", sizeof(holder.raw), " ", sizeof(holder.derived), " ", sizeof(holder.slot), " ",
+               alignof(Slot<Big>), " ", sizeof(holder.outer), " ", sizeof(Holder));
+  return 0;
+}
+// expect: 24 24 25 24 8 24 136
+//--- step: main prints sizeof(Big) too: codegen lays Big out
+template<usize Size>
+struct Bytes
+{
+  u8 pad[Size];
+};
+template<typename T>
+struct Storage
+{
+  Bytes<sizeof(T)> storage;
+};
+template<typename T>
+struct Raw
+{
+  u8 raw[sizeof(T)];
+};
+template<typename T>
+struct Derived : Bytes<sizeof(T)>
+{
+  u8 tag = 0;
+};
+template<typename T>
+struct Slot
+{
+  alignas(alignof(T)) u8 bytes[sizeof(T)];
+};
+template<typename T>
+struct Outer
+{
+  Bytes<sizeof(Storage<T>)> outer;
+};
+struct Big
+{
+  i32 values[3];
+  i64 extra = 3;
+};
+struct Holder
+{
+  Storage<Big> storage;
+  Raw<Big> raw;
+  Derived<Big> derived;
+  Slot<Big> slot;
+  Outer<Big> outer;
+  u8 typeIndex = 0;
+};
+int main()
+{
+  Holder holder;
+  std::println(sizeof(holder.storage), " ", sizeof(holder.raw), " ", sizeof(holder.derived), " ", sizeof(holder.slot), " ",
+               alignof(Slot<Big>), " ", sizeof(holder.outer), " ", sizeof(Holder), " ", sizeof(Big));
+  return 0;
+}
+// expect: 24 24 25 24 8 24 136 24
+//--- step: the i64 taken out again: Big, which codegen laid out, is laid out again, and so the layouts that measured it
+template<usize Size>
+struct Bytes
+{
+  u8 pad[Size];
+};
+template<typename T>
+struct Storage
+{
+  Bytes<sizeof(T)> storage;
+};
+template<typename T>
+struct Raw
+{
+  u8 raw[sizeof(T)];
+};
+template<typename T>
+struct Derived : Bytes<sizeof(T)>
+{
+  u8 tag = 0;
+};
+template<typename T>
+struct Slot
+{
+  alignas(alignof(T)) u8 bytes[sizeof(T)];
+};
+template<typename T>
+struct Outer
+{
+  Bytes<sizeof(Storage<T>)> outer;
+};
+struct Big
+{
+  i32 values[3];
+};
+struct Holder
+{
+  Storage<Big> storage;
+  Raw<Big> raw;
+  Derived<Big> derived;
+  Slot<Big> slot;
+  Outer<Big> outer;
+  u8 typeIndex = 0;
+};
+int main()
+{
+  Holder holder;
+  std::println(sizeof(holder.storage), " ", sizeof(holder.raw), " ", sizeof(holder.derived), " ", sizeof(holder.slot), " ",
+               alignof(Slot<Big>), " ", sizeof(holder.outer), " ", sizeof(Holder), " ", sizeof(Big));
+  return 0;
+}
+// expect: 12 12 13 12 4 12 68 12

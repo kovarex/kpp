@@ -35,6 +35,10 @@ struct StructInfo
   // A union's members' types, in declaration order: its fieldTypes are its storage alone, and its layout holds its members'
   // classes as a struct's holds its fields' (laid out with it, and laid out again when one of theirs changes).
   std::vector<const Ty*> memberTypes;
+  // The types whose layouts laying it out measured (a compile server's: GlobalScope::MeasuredLayouts): `Bytes<sizeof(T)>` of
+  // Storage<Big> measured Big, which Storage<Big> does not hold. A server lays it out again when one of them is laid out again,
+  // as one it holds (rebuildModules).
+  std::vector<const Ty*> measured;
   std::vector<std::pair<Decl*, uint32_t>> anonymous; // anonymous struct/union members -> field index
   // Bit-field member -> its place inside its storage field: this layout's own, never looked up by
   // the member alone (an instance's members are its template's declarations, and Bits<3> and

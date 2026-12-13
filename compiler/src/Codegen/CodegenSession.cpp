@@ -3149,11 +3149,35 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       return std::any_of(fields.begin(), fields.end(),
                          [&](const Ty* ft) { return ft && !ft->isReference() && droppedLayouts.count(layoutFor(ft)); });
     };
+    // (and the layouts that measured one, or measured a type codegen has not laid out that is one or holds one, as the front
+    // end's layout tells: `Bytes<sizeof(T)> storage;` of a Storage<Big>, whose member's type is another once a data member is
+    // added to Big, which it does not hold. Until 2026-12-13 such a layout was kept, Storage<Big> 12 bytes where a build from
+    // scratch has 24, and a Holder holding one with it: `sizeof(Holder)` 68 for 136, silently;
+    // kpp/server_class_whose_member_measured_a_changed_class_is_laid_out_again)
+    std::unordered_map<const Ty*, bool> measuredHolds; // a measured type codegen has not laid out -> the front end's answer
+    auto measuredDropped = [&](const std::vector<const Ty*>& measured)
+    {
+      for (const Ty* t : measured)
+      {
+        if (const StructInfo* l = layoutFor(t))
+        {
+          if (droppedLayouts.count(l))
+            return true;
+          continue;
+        }
+        auto [it, isNew] = measuredHolds.emplace(t, false);
+        if (isNew)
+          it->second = e.global.layoutHoldsAny(t, changedLayouts);
+        if (it->second)
+          return true;
+      }
+      return false;
+    };
     for (bool grew = true; grew;)
     {
       grew = false;
       for (auto& [key, info] : sh.structs)
-        if (!droppedLayouts.count(&info) && (holdsDropped(info.fieldTypes) || holdsDropped(info.memberTypes)))
+        if (!droppedLayouts.count(&info) && (holdsDropped(info.fieldTypes) || holdsDropped(info.memberTypes) || measuredDropped(info.measured)))
         {
           droppedLayouts.insert(&info);
           grew = true;

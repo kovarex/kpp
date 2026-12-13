@@ -627,6 +627,12 @@ std::optional<GlobalScope::ClassBytes> GlobalScope::classBytes(const Ty* t)
   return ClassBytes{l->size, l->align, l->polymorphic, l->members, l->bases};
 }
 
+bool GlobalScope::layoutHoldsAny(const Ty* t, const std::vector<const Decl*>& classes)
+{
+  Impl::ByteLayoutScope scope;
+  return impl->layoutHoldsAny(t, std::unordered_set<const void*>(classes.begin(), classes.end()), 0);
+}
+
 std::optional<std::pair<int64_t, int64_t>> GlobalScope::fieldSizeAndAlign(const Ty* t)
 {
   Impl::ByteLayoutScope scope;

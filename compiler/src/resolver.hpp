@@ -636,6 +636,23 @@ public:
     LayoutReads(const LayoutReads&) = delete;
     LayoutReads& operator=(const LayoutReads&) = delete;
   };
+  // While codegen lays a class out on this thread (buildStruct): the types whose layouts the evaluator measures for it (sizeof(T)
+  // in a member's or a base's type, an alignas: its size, its alignment, a member's offset, a cached answer's measurements
+  // replayed) go into `into`, the measurements of the front end's own layouts made on the way too, but not those of another class
+  // codegen lays out meanwhile, which collects its own (the innermost one collects). A compile server lays the class out again
+  // when one of them changes (rebuildModules).
+  struct MeasuredLayouts
+  {
+    explicit MeasuredLayouts(std::vector<const Ty*>& into);
+    ~MeasuredLayouts();
+    MeasuredLayouts(const MeasuredLayouts&) = delete;
+    MeasuredLayouts& operator=(const MeasuredLayouts&) = delete;
+
+    std::vector<const Ty*>* saved;
+  };
+  // Whether t's layout, the front end's (a type codegen has not laid out), is that of a class of the declarations given or holds
+  // one in its fields, down; true where that cannot be told (a layout that fails, one too deep).
+  bool layoutHoldsAny(const Ty* t, const std::vector<const Decl*>& classes);
   bool recheckInstancesOf(const std::vector<FunctionDecl*>& sources, const std::vector<const void*>& readers, std::string& why,
                           size_t* dropped = nullptr, std::vector<const Decl*>* instancesOf = nullptr);
   // The instance statistics as the resolve counts them: every instance walk's but codegen's.

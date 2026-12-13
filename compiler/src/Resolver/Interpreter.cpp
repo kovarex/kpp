@@ -76,6 +76,12 @@ static thread_local int layoutsUnderWay = 0;
 GlobalScope::LayoutReads::LayoutReads() { ++layoutsUnderWay; }
 GlobalScope::LayoutReads::~LayoutReads() { --layoutsUnderWay; }
 
+// (the measurements of the class codegen lays out on this thread, the innermost: GlobalScope::MeasuredLayouts)
+static thread_local std::vector<const Ty*>* measuredInto = nullptr;
+
+GlobalScope::MeasuredLayouts::MeasuredLayouts(std::vector<const Ty*>& into) : saved(measuredInto) { measuredInto = &into; }
+GlobalScope::MeasuredLayouts::~MeasuredLayouts() { measuredInto = saved; }
+
 auto GlobalScope::Impl::readInitializer(const VariableDecl* def) -> void
 {
   if (const ConstHooks* h = constHooks(); h && h->read)
@@ -203,6 +209,8 @@ auto GlobalScope::Impl::collectMeasured(const Ty* t) -> void
 {
   if (usesCollector && !collectedAlready({USE_MeasuredLayout, t}))
     usesCollector->push_back({USE_MeasuredLayout, t});
+  if (measuredInto && std::find(measuredInto->begin(), measuredInto->end(), t) == measuredInto->end())
+    measuredInto->push_back(t);
 }
 
 namespace

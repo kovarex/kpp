@@ -283,7 +283,10 @@ build hands it what changed (`rebuildLLVM`), and it emits again only what that r
 changed or whose record holds a changed body or constant, the functions added and the walks that read a changed name,
 the constructors of the globals whose initializers read a change or were edited (each from its initializer as it is
 now, a class template's static member's under its instance's arguments), what holds a position an edit moved, the
-layouts that changed and what used them. A constant it defined as data (its address taken, a const global) whose value changed
+layouts that changed and what used them. A layout holding a changed one is laid out again, and so is one whose members' types
+measured one without holding it (`Bytes<sizeof(T)> storage;` of a `Storage<Big>`, `u8 raw[sizeof(T)]`, an
+`alignas(alignof(T))`): each layout keeps the types it measured, and one that codegen has not laid out counts as changed when
+the front end's layout of it is or holds a changed class. A constant it defined as data (its address taken, a const global) whose value changed
 has its definition made again in the shared declarations, and the modules are assembled again with it; such a constant
 keeps the types whose layouts its evaluation measured (a size, an alignment, a member's offset), and is evaluated again
 when one of those layouts changed, as when a body it ran was edited. Once everything is emitted, every static_assert on

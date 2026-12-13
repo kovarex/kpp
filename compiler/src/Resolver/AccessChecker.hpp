@@ -303,6 +303,9 @@
   std::optional<ByteLayout> closureByteLayout(const Ty* t, int depth);
   // Whether a field of type t (arrays stripped) is of class wanted or holds one in its fields, down (codegen's holdsClass).
   bool layoutHoldsClass(const Ty* t, const Ty* wanted, int depth);
+  // Whether the layout of t (one a class's layout measured: GlobalScope::layoutHoldsAny) is that of a class of the declarations
+  // given or holds one in its fields, down, and true where that cannot be told (a layout that fails, one too deep).
+  bool layoutHoldsAny(const Ty* t, const std::unordered_set<const void*>& classes, int depth);
   // The class a class type names, its definition's (codegen's canonicalClass, its arguments as they are).
   const Ty* layoutClassKey(const Ty* t);
   // A class or closure whose size and alignment (or a data member's offset in it) a constant took from the front end's

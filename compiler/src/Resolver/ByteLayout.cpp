@@ -176,6 +176,33 @@ auto GlobalScope::Impl::fieldBytes(const Ty* t, int depth) -> std::optional<Fiel
   return f;
 }
 
+auto GlobalScope::Impl::layoutHoldsAny(const Ty* t, const std::unordered_set<const void*>& classes, int depth) -> bool
+{
+  if (!t)
+    return false;
+  if (depth > maxNestedLevels)
+    return true; // (too deep to tell: as if it held one)
+  t = types.unqualified(types.stripRef(t));
+  while ((t->kind == TyKind::Array || t->kind == TyKind::Vector) && t->inner)
+    t = types.unqualified(t->inner);
+  if (t->kind == TyKind::MemberPointer) // (its size asks whether its class has a base at an offset)
+    return !t->args.empty() && layoutHoldsAny(t->args[0], classes, depth + 1);
+  if (t->kind != TyKind::Class && !(t->kind == TyKind::Lambda && t->decl))
+    return false;
+  const Ty* held = layoutClassKey(t);
+  if (!held)
+    return true;
+  if (held->decl && classes.count(held->decl))
+    return true;
+  std::shared_ptr<const ByteLayout> l = byteLayoutOf(held, depth + 1);
+  if (!l)
+    return true;
+  for (const Ty* field : l->held)
+    if (layoutHoldsAny(field, classes, depth + 1))
+      return true;
+  return false;
+}
+
 auto GlobalScope::Impl::layoutHoldsClass(const Ty* t, const Ty* wanted, int depth) -> bool
 {
   if (!t || depth > maxNestedLevels)
