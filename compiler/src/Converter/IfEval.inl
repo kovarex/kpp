@@ -139,6 +139,7 @@
           at = comma + 1;
         }
       // (`...` last: __VA_ARGS__ is the arguments from its place on, as written between their commas)
+      standardVariadicParameter(parameters, body);
       size_t named = !parameters.empty() && parameters.back() == "..." ? parameters.size() - 1 : parameters.size();
       std::string expanded;
       for (size_t i = 0; i < body.size();)

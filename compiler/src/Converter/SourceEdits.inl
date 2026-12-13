@@ -512,6 +512,7 @@ namespace
     d.body = cMacroCollapsed(line.substr(close + 1));
     if (!d.body.empty() && d.body[0] == ' ')
       d.body.erase(0, 1);
+    standardVariadicParameter(d.params, d.body);
     return name;
   }
 

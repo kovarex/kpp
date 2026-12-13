@@ -399,6 +399,7 @@
             m.body.erase(m.body.begin());
           while (!m.body.empty() && isspace((unsigned char)m.body.back()))
             m.body.pop_back();
+          standardVariadicParameter(m.params, m.body);
           if (std::optional<std::string> failure = kppReleaseAssert(name, m.params, m.body))
           {
             counts.add("release_assert written as kpp's statement");

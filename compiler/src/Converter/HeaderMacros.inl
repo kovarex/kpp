@@ -34,6 +34,7 @@ std::pair<std::vector<std::string>, std::string> functionMacroDefinition(const s
     if ((at == 0 || !(isalnum((unsigned char)body[at - 1]) || body[at - 1] == '_')) &&
         (at + 4 >= body.size() || !(isalnum((unsigned char)body[at + 4]) || body[at + 4] == '_')))
       body.replace(at, 4, "nullptr");
+  standardVariadicParameter(params, body);
   return {params, body};
 }
 

@@ -1,0 +1,38 @@
+// cppinput: GNU's named variadic parameter (Blender's RNA_access.hh `#define RNA_warning(format, args...)
+// _RNA_warning("%s: " format "\n", __func__, ##args)`) is the arguments from its place on, as __VA_ARGS__ is for `...`,
+// and `, ##args` drops its comma where they are none. The conversion took `args...` for a parameter of another name: a
+// use's arguments after the format were dropped and the body's `args` was written as it stands, `_RNA_warning("%s: "
+// "..." "\n", __func__,args)`, which named whatever `args` the use's scope had (silently in a function with a local of
+// that name, as Python's C API functions have), and a use with more arguments than parameters was not expanded.
+
+i32 length(const char *text)
+{
+	i32 n = 0;
+	while (text[n] != 0)
+		++n;
+	return n;
+}
+
+bool same(const char *a, const char *b)
+{
+	i32 n = 0;
+	while (a[n] != 0 && a[n] == b[n])
+		++n;
+	return a[n] == b[n];
+}
+
+i32 count(const char *text) { return length(text); }
+i32 count(const char *text, i32 a) { return length(text) + a; }
+i32 count(const char *text, i32 a, i32 b) { return length(text) + a * b; }
+
+i32 main()
+{
+	i32 args = 100; // a local of the parameter's name, which the expansion named
+	i32 plain = count("warning: " "x");
+	i32 one = count("warning: " "x",3);
+	i32 two = count("warning: " "x",3, 4);
+	i32 traced = count("abc", 2);
+	i32 noted = count("args " "y",1);
+	const char *spelled = "a, b";
+	return plain == 10 && one == 13 && two == 22 && traced == 5 && noted == 7 && same(spelled, "a, b") && args == 100 ? 0 : 1;
+}

@@ -171,8 +171,10 @@ static SystemMacros systemFunctionMacros(const Preprocessed& p, const std::set<s
         params.push_back(list.substr(a, b + 1 - a));
       start = comma + 1;
     }
+    std::string body = entry->second.substr(mark + 1);
+    standardVariadicParameter(params, body);
     std::set<std::string> active = {name};
-    out[name] = {params, writtenOut(entry->second.substr(mark + 1), params, active)};
+    out[name] = {params, writtenOut(body, params, active)};
   }
   return out;
 }

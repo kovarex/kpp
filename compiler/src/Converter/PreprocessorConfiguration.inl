@@ -245,6 +245,67 @@
     return out;
   }
 
+  // A function-like macro's GNU named variadic parameter (Blender's `#define RNA_warning(format, args...)
+  // _RNA_warning("%s: " format "\n", __func__, ##args)`) as C's: the parameter `...`, and its name in the body
+  // `__VA_ARGS__` outside literals and comments, so that a use's arguments from its place on are what the name stood for
+  // and `, ##args` drops its comma where they are none, as GNU's `, ##__VA_ARGS__` does. Every reader of a macro's
+  // parameter list that expands its uses calls it, which then knows `...` alone.
+  void standardVariadicParameter(std::vector<std::string>& params, std::string& body)
+  {
+    if (params.empty())
+      return;
+    std::string& last = params.back();
+    if (last.size() <= 3 || last.compare(last.size() - 3, 3, "...") != 0)
+      return;
+    size_t end = last.find_last_not_of(" \t.");
+    std::string name = end == std::string::npos ? std::string() : last.substr(0, end + 1);
+    if (name.empty() || isdigit((unsigned char)name[0]) || !std::all_of(name.begin(), name.end(), isIdentChar))
+      return;
+    last = "...";
+    std::string out;
+    for (size_t i = 0; i < body.size();)
+    {
+      if (size_t raw = rawStringEnd(body, i); raw != std::string_view::npos)
+      {
+        out += body.substr(i, raw - i);
+        i = raw;
+      }
+      else if (body[i] == '"' || (body[i] == '\'' && !isDigitSeparator(body, i)))
+      {
+        char quote = body[i];
+        size_t e = i + 1;
+        for (; e < body.size() && body[e] != quote; ++e)
+          e += body[e] == '\\';
+        e = std::min(e + 1, body.size());
+        out += body.substr(i, e - i);
+        i = e;
+      }
+      else if (body.compare(i, 2, "/*") == 0)
+      {
+        size_t e = body.find("*/", i + 2);
+        e = e == std::string::npos ? body.size() : e + 2;
+        out += body.substr(i, e - i);
+        i = e;
+      }
+      else if (body.compare(i, 2, "//") == 0)
+      {
+        out += body.substr(i);
+        i = body.size();
+      }
+      else if (isIdentChar(body[i]))
+      {
+        size_t e = i;
+        while (e < body.size() && isIdentChar(body[e]))
+          ++e;
+        out += body.compare(i, e - i, name) == 0 && e - i == name.size() ? std::string("__VA_ARGS__") : body.substr(i, e - i);
+        i = e;
+      }
+      else
+        out += body[i++];
+    }
+    body = out;
+  }
+
   // Whether a block comment is open at the end of text, given whether one was at its start: a `/*`
   // without its `*/`, outside literals and line comments.
   bool blockCommentOpenAfter(std::string_view text, bool open)
