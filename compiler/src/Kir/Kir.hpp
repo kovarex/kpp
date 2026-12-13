@@ -393,6 +393,8 @@ namespace kir
     const StructLayout* getStructLayout(Type* type) const { return getStructLayout(static_cast<StructType*>(type)); }
     // Where LLVM places a global variable (DataLayout::getPreferredAlign).
     llvm::Align getPreferredAlign(const struct GlobalVariable* global) const;
+    // The byte offset of a GEP's constant indices into `type` (DataLayout::getIndexedOffsetInType).
+    int64_t getIndexedOffsetInType(Type* type, ArrayRef<struct Value*> indices) const;
     unsigned getPointerSize(unsigned = 0) const { return 8; }
     unsigned getPointerSizeInBits(unsigned = 0) const { return 64; }
     unsigned getProgramAddressSpace() const { return 0; }
@@ -479,6 +481,8 @@ namespace kir
   struct Constant : Value
   {
     using Value::Value;
+    const Constant* stripPointerCasts() const { return this; }
+    Constant* stripPointerCasts() { return this; }
     static bool classof(const Value* value) { return value->kind <= ConstantTokenNoneVal; }
     // A constant made only of zeros (Constant::isNullValue).
     bool isNullValue() const;
@@ -883,11 +887,16 @@ namespace kir
     bool hasLocalLinkage() const { return linkage == InternalLinkage || linkage == PrivateLinkage; }
     bool hasExternalWeakLinkage() const { return linkage == ExternalWeakLinkage; }
     bool hasCommonLinkage() const { return linkage == CommonLinkage; }
-    bool isWeakForLinker() const
+    bool isWeakForLinker() const { return isWeakForLinker(linkage); }
+    static bool isWeakForLinker(LinkageTypes linkage)
     {
       return linkage == WeakAnyLinkage || linkage == WeakODRLinkage || linkage == LinkOnceAnyLinkage ||
              linkage == LinkOnceODRLinkage || linkage == CommonLinkage || linkage == ExternalWeakLinkage;
     }
+    static bool isLocalLinkage(LinkageTypes linkage) { return linkage == InternalLinkage || linkage == PrivateLinkage; }
+    static bool isExternalLinkage(LinkageTypes linkage) { return linkage == ExternalLinkage; }
+    // Whether a reference may go through a local alias of the symbol (GlobalValue::canBenefitFromLocalAlias).
+    bool canBenefitFromLocalAlias() const;
     bool isDiscardableIfUnused() const
     {
       return linkage == LinkOnceAnyLinkage || linkage == LinkOnceODRLinkage || linkage == InternalLinkage ||
@@ -896,7 +905,7 @@ namespace kir
     bool isDeclaration() const;
     bool isDeclarationForLinker() const { return linkage == AvailableExternallyLinkage || isDeclaration(); }
     bool isIntrinsic() const { return name.size() > 5 && memcmp(name.data(), "llvm.", 5) == 0; }
-    // The comdat of a function or a global variable (GlobalObject::getComdat); an alias has none.
+    // The comdat of a function or a global variable, an alias's that of the object it names (GlobalValue::getComdat).
     struct Comdat* getComdat() const;
     static bool classof(const Value* value) { return value->kind <= GlobalVariableVal; }
   };
@@ -935,10 +944,7 @@ namespace kir
     static bool classof(const Value* value) { return value->kind == FunctionVal || value->kind == GlobalVariableVal; }
   };
 
-  inline Comdat* GlobalValue::getComdat() const
-  {
-    return kind == FunctionVal || kind == GlobalVariableVal ? static_cast<const GlobalObject*>(this)->comdat : nullptr;
-  }
+
 
   struct GlobalVariable : GlobalObject
   {
@@ -982,6 +988,7 @@ namespace kir
       X86_StdCall = 64,
       X86_FastCall = 65,
       X86_ThisCall = 70,
+      X86_64_SysV = 78,
       Win64 = 79,
       X86_VectorCall = 80,
     };
@@ -1539,6 +1546,8 @@ namespace kir
     bool doesNotReturn() const { return hasFnAttr(Attribute::NoReturn); }
     bool doesNotThrow() const { return hasFnAttr(Attribute::NoUnwind); }
     bool hasOperandBundles() const { return bundles; }
+    bool isMustTailCall() const { return getOpcode() == Call && (flags & FlagMustTail); }
+    bool isTailCall() const { return getOpcode() == Call && (flags & FlagTail); }
     Intrinsic::ID getIntrinsicID() const
     {
       Function* function = getCalledFunction();
@@ -1710,6 +1719,9 @@ namespace kir
     static bool classof(const Value* value) { return value->kind == InstructionVal && value->subclassData == InsertElement; }
   };
 
+  // A shuffle mask's element that names no element (LLVM's PoisonMaskElem).
+  constexpr int PoisonMaskElem = -1;
+
   struct ShuffleVectorInst : Instruction
   {
     ShuffleVectorInst(Type* type, BasicBlock* parent) : Instruction(type, ShuffleVector, parent) {}
@@ -1834,6 +1846,10 @@ namespace kir
     Function* getFunction(std::string_view name) const;
     GlobalVariable* getNamedGlobal(std::string_view name) const;
     const std::vector<uint32_t>* getNamedMetadata(std::string_view name) const;
+    // A DILocation's number as LLVM's uniquing would have it: the first node of the same text (0 for none), so
+    // that two locations are the same when their numbers are; and its line.
+    uint32_t location(uint32_t number);
+    uint32_t locationLine(uint32_t number);
     // A numbered node's text, empty for none.
     std::string_view node(uint32_t number) const
     {
@@ -1847,11 +1863,21 @@ namespace kir
     Constant* nullValue(Type* type);
     PoisonValue* poison(Type* type);
     UndefValue* undef(Type* type);
+    // An aggregate of these elements as LLVM's ConstantArray::get, ConstantStruct::get and ConstantVector::get give
+    // it (zero, undef, poison or data where the elements allow); data of these bytes (zero where they all are).
+    Constant* aggregate(Type* type, ArrayRef<Constant*> elements);
+    Constant* data(Type* type, const char* bytes, size_t size);
 
     struct Names;
     Names* names;
     // Values whose destructors free memory of their own (an APInt of more than 64 bits, x87's APFloat).
     std::vector<Value*> destroyed;
+
+  private:
+    // location's and locationLine's answers by number (~0u: not asked yet), and the first number of each text.
+    std::vector<uint32_t> locations, locationLines;
+    struct LocationTexts;
+    LocationTexts* locationTexts = nullptr;
   };
 
   // Reads a module text that kpp's code generation wrote. On text it does not take (a construct kpp never writes, or

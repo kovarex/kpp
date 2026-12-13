@@ -1,0 +1,94 @@
+// SPDX-FileCopyrightText: 2025 Contributors to TPDE <https://tpde.org>
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#pragma once
+
+// kpp: tpde-llvm's compiler (tpde-llvm/include/tpde-llvm/LLVMCompiler.hpp)
+// over kir, kpp's own IR (compiler/src/Kir/Kir.hpp), which kpp reads from the
+// module texts its code generation writes: the same compiler, so that both
+// write a function's same bytes, without an LLVM module.
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace kir {
+struct AllocaInst;
+struct Function;
+struct GlobalValue;
+struct Module;
+} // namespace kir
+
+namespace tpde::elf {
+class AssemblerElf;
+} // namespace tpde::elf
+
+namespace tpde_kir {
+
+/// kpp: a function compile_to_elf compiled, as a debug information writer
+/// (kpp's tpdedwarf.cpp) is told of it.
+struct DebugFunction {
+  const kir::Function *function;
+  /// Its code's section (a tpde::SecRef's id) and where it is in it.
+  uint32_t section, start, size;
+  /// The first code byte (offset in the section) of each instruction whose
+  /// location differs from the one before it, in order, with the location's
+  /// DILocation (its metadata node's number in the module).
+  std::span<const std::pair<uint32_t, uint32_t>> rows;
+  /// Each static alloca's place in the frame: rbp plus this, once the
+  /// prologue has run.
+  std::span<const std::pair<const kir::AllocaInst *, int32_t>> slots;
+};
+
+/// kpp: writes a module's debug information into TPDE's object.
+class DebugWriter {
+public:
+  virtual ~DebugWriter() = default;
+  virtual void function(const DebugFunction &) = 0;
+  /// After the module's last function: adds its sections to the object;
+  /// symbol gives a global's symbol in it (a tpde::SymRef's id, 0: none).
+  virtual void
+      finish(tpde::elf::AssemblerElf &,
+             const std::function<uint32_t(const kir::GlobalValue *)> &symbol) = 0;
+};
+
+/// Compiler for kir modules
+class KirCompiler {
+protected:
+  KirCompiler() = default;
+
+public:
+  virtual ~KirCompiler();
+
+  KirCompiler(const KirCompiler &) = delete;
+  KirCompiler &operator=(const KirCompiler &) = delete;
+
+  /// Create a compiler for x86-64 ELF (Linux), the one target kir's modules
+  /// have. The only supported code model is small, the only supported
+  /// relocation model is PIC.
+  static std::unique_ptr<KirCompiler> create();
+
+  /// Compile the module to an object file and emit it into the buffer. The
+  /// module might be modified during compilation.
+  /// \returns true on success.
+  virtual bool compile_to_elf(kir::Module &mod, std::vector<uint8_t> &buf) = 0;
+
+  /// kpp: the functions the last compile_to_elf could not compile, by name
+  /// (empty when it failed for the module as a whole).
+  std::vector<std::string> failed_functions;
+
+  /// kpp: told of each function compile_to_elf compiles, when set, and asked
+  /// to finish before the object is written.
+  DebugWriter *debug_writer = nullptr;
+
+  /// kpp: a section of its own for each function and global variable, as
+  /// clang's -ffunction-sections -fdata-sections give them, so that the
+  /// linker's --gc-sections drops those nothing uses.
+  bool function_sections = false;
+};
+
+} // namespace tpde_kir

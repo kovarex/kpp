@@ -403,6 +403,36 @@ namespace kir
     return align;
   }
 
+  int64_t DataLayout::getIndexedOffsetInType(Type* type, ArrayRef<Value*> indices) const
+  {
+    // (LLVM's gep_type_iterator: the first index steps over `type`, each next one into the type the one before named)
+    int64_t result = 0;
+    Type* at = type;
+    for (size_t i = 0; i < indices.size(); ++i)
+    {
+      const auto* index = llvm::cast<ConstantInt>(indices[i]);
+      if (i == 0)
+      {
+        if (int64_t n = index->getSExtValue())
+          result += n * int64_t(getTypeAllocSize(at).getFixedValue());
+        continue;
+      }
+      if (at->id == Type::StructTyID)
+      {
+        unsigned field = unsigned(index->getZExtValue());
+        result += int64_t(getStructLayout(at)->getElementOffset(field));
+        at = at->contained[field];
+        continue;
+      }
+      Type* element = at->element;
+      if (int64_t n = index->getSExtValue())
+        result += n * int64_t(at->isVectorTy() ? getTypeStoreSize(element).getFixedValue()
+                                               : getTypeAllocSize(element).getFixedValue());
+      at = element;
+    }
+    return result;
+  }
+
   // Values.
 
   llvm::StringRef Value::getName() const
@@ -506,6 +536,24 @@ namespace kir
       case GlobalVariableVal: return !static_cast<const GlobalVariable*>(this)->initializer;
       default: return false; // (an alias)
     }
+  }
+
+  Comdat* GlobalValue::getComdat() const
+  {
+    if (kind == GlobalAliasVal)
+    {
+      const GlobalObject* object = static_cast<const GlobalAlias*>(this)->getAliaseeObject();
+      return object ? object->comdat : nullptr;
+    }
+    return static_cast<const GlobalObject*>(this)->comdat;
+  }
+
+  bool GlobalValue::canBenefitFromLocalAlias() const
+  {
+    // (LLVM 19's: AsmPrinter::getSymbolPreferLocal; a deduplicated comdat's local symbol may be discarded)
+    Comdat* comdat = getComdat();
+    bool deduplicated = comdat && comdat->getSelectionKind() != Comdat::NoDeduplicate;
+    return hasDefaultVisibility() && isExternalLinkage(linkage) && !isDeclaration() && !deduplicated;
   }
 
   const GlobalObject* GlobalAlias::getAliaseeObject() const
@@ -899,25 +947,9 @@ namespace kir
     return nullptr;
   }
 
-  llvm::MaybeAlign CallBase::getParamAlign(unsigned i) const
-  {
-    if (llvm::MaybeAlign align = attributes.getParamAlignment(i))
-      return align;
-    const Function* function = getCalledFunction();
-    if (function && i < function->argCount)
-      return function->attributes.getParamAlignment(i);
-    return llvm::MaybeAlign();
-  }
-
-  llvm::MaybeAlign CallBase::getParamStackAlign(unsigned i) const
-  {
-    if (llvm::MaybeAlign align = attributes.getParamStackAlignment(i))
-      return align;
-    const Function* function = getCalledFunction();
-    if (function && i < function->argCount)
-      return function->attributes.getParamStackAlignment(i);
-    return llvm::MaybeAlign();
-  }
+  // (the call's own attributes only, as LLVM 19's CallBase::getParamAlign and getParamStackAlign read them)
+  llvm::MaybeAlign CallBase::getParamAlign(unsigned i) const { return attributes.getParamAlignment(i); }
+  llvm::MaybeAlign CallBase::getParamStackAlign(unsigned i) const { return attributes.getParamStackAlignment(i); }
 
   bool IntrinsicInst::classof(const Value* value)
   {
@@ -1003,8 +1035,46 @@ namespace kir
 
   Module::Module() : types(arena), layout(arena), names(new Names) {}
 
+  struct Module::LocationTexts
+  {
+    std::unordered_map<std::string_view, uint32_t> first;
+  };
+
+  uint32_t Module::location(uint32_t number)
+  {
+    if (number == 0 || number >= metadata.size())
+      return 0;
+    if (locations.size() < metadata.size())
+      locations.resize(metadata.size(), ~0u);
+    uint32_t& known = locations[number];
+    if (known != ~0u)
+      return known;
+    if (!locationTexts)
+      locationTexts = new LocationTexts;
+    return known = locationTexts->first.try_emplace(node(number), number).first->second;
+  }
+
+  uint32_t Module::locationLine(uint32_t number)
+  {
+    if (number == 0 || number >= metadata.size())
+      return 0;
+    if (locationLines.size() < metadata.size())
+      locationLines.resize(metadata.size(), ~0u);
+    uint32_t& known = locationLines[number];
+    if (known != ~0u)
+      return known;
+    std::string_view text = node(number);
+    size_t at = text.find("line: ");
+    uint32_t line = 0;
+    if (at != std::string_view::npos)
+      for (at += 6; at < text.size() && text[at] >= '0' && text[at] <= '9'; ++at)
+        line = line * 10 + uint32_t(text[at] - '0');
+    return known = line;
+  }
+
   Module::~Module()
   {
+    delete locationTexts;
     for (Value* value : destroyed)
       if (value->kind == Value::ConstantIntVal)
         static_cast<ConstantInt*>(value)->~ConstantInt();
@@ -1074,6 +1144,105 @@ namespace kir
       }
       default: return arena.make<ConstantAggregateZero>(Value::ConstantAggregateZeroVal, type);
     }
+  }
+
+  // An aggregate as LLVM's ConstantArray::get, ConstantStruct::get, ConstantVector::get make it: zero, undef or
+  // poison where every element is, data where every element is a number of a type data takes.
+  static bool dataElementType(Type* type)
+  {
+    switch (type->id)
+    {
+      case Type::HalfTyID:
+      case Type::BFloatTyID:
+      case Type::FloatTyID:
+      case Type::DoubleTyID: return true;
+      case Type::IntegerTyID: return type->bits == 8 || type->bits == 16 || type->bits == 32 || type->bits == 64;
+      default: return false;
+    }
+  }
+
+  Constant* Module::data(Type* type, const char* bytes, size_t size)
+  {
+    bool zero = true;
+    for (size_t i = 0; i < size; ++i)
+      if (bytes[i])
+      {
+        zero = false;
+        break;
+      }
+    if (zero)
+      return arena.make<ConstantAggregateZero>(Value::ConstantAggregateZeroVal, type);
+    std::string_view copy = arena.copy(std::string_view(bytes, size));
+    return arena.make<ConstantDataSequential>(
+      type->id == Type::ArrayTyID ? Value::ConstantDataArrayVal : Value::ConstantDataVectorVal, type, copy);
+  }
+
+  Constant* Module::aggregate(Type* type, ArrayRef<Constant*> elements)
+  {
+    if (elements.empty())
+      return arena.make<ConstantAggregateZero>(Value::ConstantAggregateZeroVal, type);
+    Constant** list = arena.array<Constant*>(elements.size());
+    std::copy(elements.begin(), elements.end(), list);
+    if (type->id == Type::StructTyID)
+    {
+      bool isZero = elements[0]->isNullValue();
+      bool isUndef = llvm::isa<UndefValue>(elements[0]);
+      bool isPoison = llvm::isa<PoisonValue>(elements[0]);
+      if (isUndef || isZero)
+        for (Constant* element : elements)
+        {
+          if (!element->isNullValue())
+            isZero = false;
+          if (!llvm::isa<PoisonValue>(element))
+            isPoison = false;
+          if (llvm::isa<PoisonValue>(element) || !llvm::isa<UndefValue>(element))
+            isUndef = false;
+        }
+      if (isZero)
+        return arena.make<ConstantAggregateZero>(Value::ConstantAggregateZeroVal, type);
+      if (isPoison)
+        return poison(type);
+      if (isUndef)
+        return undef(type);
+      return arena.make<ConstantStruct>(Value::ConstantStructVal, type, list, unsigned(elements.size()));
+    }
+    // An array or a vector.
+    Constant* first = elements[0];
+    bool allPoison = llvm::isa<PoisonValue>(first), allUndef = llvm::isa<UndefValue>(first) && !allPoison,
+         allZero = first->isNullValue();
+    bool allNumbers = true;
+    for (Constant* element : elements)
+    {
+      allPoison = allPoison && llvm::isa<PoisonValue>(element);
+      allUndef = allUndef && llvm::isa<UndefValue>(element) && !llvm::isa<PoisonValue>(element);
+      allZero = allZero && element->isNullValue() && element->kind == first->kind;
+      allNumbers = allNumbers && (element->kind == Value::ConstantIntVal || element->kind == Value::ConstantFPVal);
+    }
+    if (allPoison)
+      return poison(type);
+    if (allUndef)
+      return undef(type);
+    if (allZero)
+      return arena.make<ConstantAggregateZero>(Value::ConstantAggregateZeroVal, type);
+    if (allNumbers && dataElementType(type->element))
+    {
+      Type* element = type->element;
+      if (!element->laidOut)
+        DataLayout::layOut(element);
+      size_t size = size_t(element->storeSize);
+      std::vector<char> bytes(size * elements.size());
+      for (size_t i = 0; i < elements.size(); ++i)
+      {
+        llvm::APInt bits = elements[i]->kind == Value::ConstantIntVal
+                             ? static_cast<ConstantInt*>(elements[i])->value
+                             : static_cast<ConstantFP*>(elements[i])->value.bitcastToAPInt();
+        uint64_t raw = bits.getZExtValue();
+        memcpy(bytes.data() + i * size, &raw, size);
+      }
+      return data(type, bytes.data(), bytes.size());
+    }
+    Value::ValueTy kind = type->id == Type::ArrayTyID ? Value::ConstantArrayVal : Value::ConstantVectorVal;
+    return arena.make<ConstantAggregate>(kind, type, list, unsigned(elements.size()));
   }
 
   PoisonValue* Module::poison(Type* type) { return arena.make<PoisonValue>(Value::PoisonValueVal, type); }

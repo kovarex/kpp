@@ -1530,102 +1530,8 @@ namespace kir
         return q;
       }
 
-      // An aggregate as LLVM's ConstantArray::get, ConstantStruct::get, ConstantVector::get make it: zero, undef or
-      // poison where every element is, data where every element is a number of a type data takes.
-      static bool dataElementType(Type* type)
-      {
-        switch (type->id)
-        {
-          case Type::HalfTyID:
-          case Type::BFloatTyID:
-          case Type::FloatTyID:
-          case Type::DoubleTyID: return true;
-          case Type::IntegerTyID: return type->bits == 8 || type->bits == 16 || type->bits == 32 || type->bits == 64;
-          default: return false;
-        }
-      }
-
-      Constant* data(Type* type, const char* bytes, size_t size)
-      {
-        bool zero = true;
-        for (size_t i = 0; i < size; ++i)
-          if (bytes[i])
-          {
-            zero = false;
-            break;
-          }
-        if (zero)
-          return arena.make<ConstantAggregateZero>(Value::ConstantAggregateZeroVal, type);
-        std::string_view copy = arena.copy(std::string_view(bytes, size));
-        return arena.make<ConstantDataSequential>(
-          type->id == Type::ArrayTyID ? Value::ConstantDataArrayVal : Value::ConstantDataVectorVal, type, copy);
-      }
-
-      Constant* aggregate(Type* type, std::vector<Constant*>& elements)
-      {
-        if (elements.empty())
-          return arena.make<ConstantAggregateZero>(Value::ConstantAggregateZeroVal, type);
-        if (type->id == Type::StructTyID)
-        {
-          bool isZero = elements[0]->isNullValue();
-          bool isUndef = llvm::isa<UndefValue>(elements[0]);
-          bool isPoison = llvm::isa<PoisonValue>(elements[0]);
-          if (isUndef || isZero)
-            for (Constant* element : elements)
-            {
-              if (!element->isNullValue())
-                isZero = false;
-              if (!llvm::isa<PoisonValue>(element))
-                isPoison = false;
-              if (llvm::isa<PoisonValue>(element) || !llvm::isa<UndefValue>(element))
-                isUndef = false;
-            }
-          if (isZero)
-            return arena.make<ConstantAggregateZero>(Value::ConstantAggregateZeroVal, type);
-          if (isPoison)
-            return module.poison(type);
-          if (isUndef)
-            return module.undef(type);
-          return arena.make<ConstantStruct>(Value::ConstantStructVal, type, copyConstants(elements), unsigned(elements.size()));
-        }
-        // An array or a vector.
-        Constant* first = elements[0];
-        bool allPoison = llvm::isa<PoisonValue>(first), allUndef = llvm::isa<UndefValue>(first) && !allPoison,
-             allZero = first->isNullValue();
-        bool allNumbers = true;
-        for (Constant* element : elements)
-        {
-          allPoison = allPoison && llvm::isa<PoisonValue>(element);
-          allUndef = allUndef && llvm::isa<UndefValue>(element) && !llvm::isa<PoisonValue>(element);
-          allZero = allZero && element->isNullValue() && element->kind == first->kind;
-          allNumbers = allNumbers && (element->kind == Value::ConstantIntVal || element->kind == Value::ConstantFPVal);
-        }
-        if (allPoison)
-          return module.poison(type);
-        if (allUndef)
-          return module.undef(type);
-        if (allZero)
-          return arena.make<ConstantAggregateZero>(Value::ConstantAggregateZeroVal, type);
-        if (allNumbers && dataElementType(type->element))
-        {
-          Type* element = type->element;
-          if (!element->laidOut)
-            DataLayout::layOut(element);
-          size_t size = size_t(element->storeSize);
-          std::vector<char> bytes(size * elements.size());
-          for (size_t i = 0; i < elements.size(); ++i)
-          {
-            llvm::APInt bits = elements[i]->kind == Value::ConstantIntVal
-                                 ? static_cast<ConstantInt*>(elements[i])->value
-                                 : static_cast<ConstantFP*>(elements[i])->value.bitcastToAPInt();
-            uint64_t raw = bits.getZExtValue();
-            memcpy(bytes.data() + i * size, &raw, size);
-          }
-          return data(type, bytes.data(), bytes.size());
-        }
-        Value::ValueTy kind = type->id == Type::ArrayTyID ? Value::ConstantArrayVal : Value::ConstantVectorVal;
-        return arena.make<ConstantAggregate>(kind, type, copyConstants(elements), unsigned(elements.size()));
-      }
+      Constant* data(Type* type, const char* bytes, size_t size) { return module.data(type, bytes, size); }
+      Constant* aggregate(Type* type, std::vector<Constant*>& elements) { return module.aggregate(type, elements); }
 
       Constant** copyConstants(const std::vector<Constant*>& elements)
       {
@@ -3473,21 +3379,9 @@ namespace kir
           need(')', "')' after a call's arguments");
         }
         readAttributes(parts.sets.function, true);
-        // Operand bundles.
+        // Operand bundles: kpp writes none, and their operands would be uses kir does not count.
         if (peek() == '[')
-        {
-          p++;
-          parts.bundles = true;
-          int depth = 1;
-          while (depth > 0 && p != end)
-          {
-            if (*p == '[')
-              depth++;
-            else if (*p == ']')
-              depth--;
-            p++;
-          }
-        }
+          fail(p, "an operand bundle, which kir does not take");
         // The function type: written whole, or the result's type and the arguments'.
         if (type->isFunctionTy())
           parts.functionType = static_cast<FunctionType*>(type);

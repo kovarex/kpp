@@ -33,6 +33,12 @@ into a Linux x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR).
     function with any other inline assembly goes to LLVM (src/backend.cpp's beyondTpde).
   - x86-64 alone: tpde-llvm/src/LLVMCompiler.cpp includes an architecture's compiler under its TPDE_ARCH_ macro,
     tpde/src/ElfMapper.cpp uses disarm only on AArch64.
+- tpde-kir/ is kpp's: tpde-llvm (src, include) compiling kpp's own IR (src/Kir/, kir) instead of an LLVM module, its
+  `llvm::` IR classes `kir::`'s of the same names and members, LLVM 19's branches alone. Where it does what tpde-llvm
+  does another way, the code is marked `kpp`: values numbered by kir's reader (no lookup tables), a global's index by
+  its kind, a constant expression's instructions counting their uses as LLVM's use lists would, the offsets of a
+  global initializer folded as LLVM's ConstantFoldConstant folds them, a thread-local global found where it is used,
+  no JIT. A change to tpde-llvm is made to tpde-kir too: both compile a module to the same object, byte for byte.
 
 To update: take TPDE's new commit and fadec's commit its deps/fadec names, copy the files listed above over these
 (keeping kpp's changes, found by `kpp` in the code), bring tpde.cmake's source lists in line with TPDE's
