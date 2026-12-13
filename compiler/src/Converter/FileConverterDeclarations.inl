@@ -183,6 +183,11 @@
           else if (fmtFormatFunctionShape(d, symbols, formatIndex, least))
             convertFmtFormatFunction(static_cast<FunctionDecl*>(d), formatIndex);
         }
+      // (a named namespace's block, the innermost namespace around the declarations named: its prefix "a::b::"; one of
+      // an unnamed namespace ends "::::"; and an unnamed namespace's declarations whose braces went, cUnwrapAnonymousNamespace:
+      // at the global namespace's scope "::", in a named namespace's block that one's "a::::")
+      bool namedNamespace = namespaceScope && !prefix.empty() && prefix != "::" && !prefix.ends_with("::::");
+      bool unwrapped = namespaceScope && (prefix == "::" || (!unwrappedPrefix.empty() && prefix == unwrappedPrefix));
       size_t position = 0;
       for (Decl* d : decls)
       {
@@ -275,19 +280,23 @@
           counts.add("forward declarations removed");
           continue;
         }
-        // C++: a source file's names of its own, a `static` at the global namespace's scope and what
-        // an anonymous namespace there declares, are `private` (design.md 15: a file's names; not in
-        // a named namespace, where private is no kpp, nor in a header, which other files include).
-        // One that a header only this file includes names stays global, its `static` gone (headerSharedNames).
+        // C++: a source file's names of its own, a `static` at the global namespace's scope or a named namespace's and
+        // what an anonymous namespace there declares, are `private` (design.md 15: a file's names; not in a header,
+        // which other files include). (Until 2026-12-13 not in a named namespace, where private was no kpp: its
+        // `static` went, and the name was the program's, "defined twice" beside another file's: 1,081 of Blender's
+        // functions, 173 `static CLG_LogRef LOG`s.) One that a header only this file includes names stays global, its
+        // `static` gone (headerSharedNames).
         // (a `static` that a macro writes too: stb_truetype's STBTT_DEF, staticByMacro)
         // An operator function too, which has no name of its own: a candidate for its file's operators only, as C++
         // has it in its translation unit only (until 2026-12-02 its `static` stayed, which kpp's top level does not
         // take, so it was global: OpenTTD's script_priorityqueue.cpp's `static bool operator==(const
         // ScriptPriorityQueue::PriorityItem &lhs, const HSQOBJECT &rhs)` was a candidate for window.cpp's `WindowNumber
         // == WindowNumber`, through WindowNumber's conversion template, and made it ambiguous).
+        // (Not an operator in a named namespace, which kpp keeps from private: its `static` goes, and it is the program's.)
         bool operatorFunction = d->kind == NodeKind::FunctionDecl && !static_cast<FunctionDecl*>(d)->name.empty() &&
                                 static_cast<FunctionDecl*>(d)->name.last().special == 2;
-        if (!in.c && namespaceScope && !isHeader() && ((d->flags & DF_Static) || staticByMacro(d)) && prefix.empty() &&
+        if (!in.c && namespaceScope && !isHeader() && ((d->flags & DF_Static) || staticByMacro(d)) &&
+            (prefix.empty() || (namedNamespace && !operatorFunction)) &&
             (d->kind == NodeKind::VariableDecl || d->kind == NodeKind::FunctionDecl) && (cDeclName(d).size() || operatorFunction) &&
             !(d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->name.parts.size() > 1))
         {
@@ -304,10 +313,11 @@
           writePrivate(d, &decls, index);
           counts.add("C++ functions overloading a private one of their file written private");
         }
-        if (!in.c && namespaceScope && !isHeader() && prefix == "::" &&
+        if (!in.c && namespaceScope && !isHeader() && unwrapped &&
             (d->kind == NodeKind::FunctionDecl || d->kind == NodeKind::VariableDecl || d->kind == NodeKind::ClassDecl ||
              d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl) &&
-            !(d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->name.parts.size() > 1))
+            !(d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->name.parts.size() > 1) &&
+            !(prefix != "::" && operatorFunction))
         {
           auto* alias = static_cast<UsingAliasDecl*>(d);
           std::string name = d->kind != NodeKind::UsingAliasDecl ? cDeclName(d)
@@ -324,7 +334,7 @@
         // libmv::Marker;`, freestyle's `using blender::float3;` beside intern/sky's `struct float3`, frame_accessor.cc's
         // `using mv::Region;` in an anonymous namespace beside X11's Region). Not std's, which the token pass removes,
         // nor an operator's or an enumeration's, which stay the program's.
-        if (!in.c && namespaceScope && !isHeader() && (prefix.empty() || prefix == "::") && d->kind == NodeKind::UsingNameDecl &&
+        if (!in.c && namespaceScope && !isHeader() && (prefix.empty() || unwrapped) && d->kind == NodeKind::UsingNameDecl &&
             !(d->flags & DF_ExternC))
           if (std::string name = privateUsingName(static_cast<UsingNameDecl*>(d)); !name.empty())
           {
@@ -418,10 +428,13 @@
               counts.add("namespace std blocks of stand-ins for the library's functions removed (the library's stand)");
               break;
             }
-            if (!in.c && name.empty() && prefix.empty() && !isHeader() && !n->isInline && cUnwrapAnonymousNamespace(n))
+            if (!in.c && name.empty() && (prefix.empty() || namedNamespace) && !isHeader() && !n->isInline && cUnwrapAnonymousNamespace(n))
             {
-              // its declarations private, each (convertDecls with the prefix "::")
-              convertDecls(n->decls, true, "::");
+              // its declarations private, each (convertDecls with the prefix "::", or the named namespace's and "::")
+              std::string saved = unwrappedPrefix;
+              unwrappedPrefix = prefix.empty() ? std::string("::") : prefix + "::";
+              convertDecls(n->decls, true, unwrappedPrefix);
+              unwrappedPrefix = saved;
               break;
             }
             convertDecls(n->decls, true, prefix + name + "::");

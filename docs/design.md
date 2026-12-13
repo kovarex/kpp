@@ -2180,12 +2180,13 @@ by one, again at every upstream update.
   written out too. A use where none of these says is left as it is written.
 - C++: a source file's `static` functions, variables and operators at the global namespace's scope and its anonymous
   namespaces at that scope, unwrapped, their declarations each `private`, and its using-declarations there (`using
-  libmv::Marker;`, which C++ keeps to its translation unit), but std's, which go, and an operator's or an
-  enumeration's, which stay the program's. Not in a named namespace (private is no kpp there) nor in a header (other
-  files include it; a header's `static` goes). A function the file defines at that
-  scope beside a private one of the same name, which C++ overloads with it in one scope, is private too where no other
-  file spells the name, so the file's calls see both; one another file names (a header declares it) stays global, and
-  the file's calls see it beside the private one.
+  libmv::Marker;`, which C++ keeps to its translation unit), but std's, which go, and an operator's or an enumeration's,
+  which stay the program's. So are its `static` functions and variables in a named namespace's block and the
+  declarations of an anonymous namespace there, unwrapped, but for operators, which stay the namespace's, their `static`
+  gone. Not in a header (other files include it; a header's `static` goes). A function the file defines at the global
+  namespace's scope beside a private one of the same name, which C++ overloads with it in one scope, is private too
+  where no other file spells the name, so the file's calls see both; one another file names (a header declares it) stays
+  global, and the file's calls see it beside the private one.
 - A source file's own name, a `static`, an anonymous namespace's or a using-declaration's, that a header only it
   includes names stays global, its `static` gone, where no other file spells it: C++ compiles the header's text in the
   file, and in kpp the header is a file of its own, from which a private name is hidden. (A header that declares a

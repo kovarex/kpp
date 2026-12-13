@@ -1392,42 +1392,50 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         if (symbol != UINT32_MAX)
           own.insert(std::string(symbols.name(symbol)));
       };
-      for (Decl* d : inputs[k].parsed->decls)
+      auto addUsing = [&](Decl* u)
       {
-        if ((d->kind == NodeKind::FunctionDecl || d->kind == NodeKind::VariableDecl) && (d->flags & DF_Static))
+        const QualifiedName& name = static_cast<UsingNameDecl*>(u)->name;
+        if (static_cast<UsingNameDecl*>(u)->isEnum || name.parts.empty() || name.last().special != 0 || name.last().symbol == UINT32_MAX)
+          return;
+        add(name.last().symbol); // (a using-declaration's name: the file's, convertDecls)
+        usingNames.insert(std::string(symbols.name(name.last().symbol)));
+      };
+      // (at the global namespace's scope and in named namespaces' blocks, whose statics and unnamed namespaces' names are
+      // private too, convertDecls; a using-declaration only at the global one's)
+      auto collectOwn = [&](auto& self, Span<Decl*> decls, bool named) -> void
+      {
+        for (Decl* d : decls)
         {
-          const QualifiedName& name =
-            d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d)->name : static_cast<VariableDecl*>(d)->name;
-          if (name.parts.size() == 1)
-            add(name.last().symbol);
+          if ((d->kind == NodeKind::FunctionDecl || d->kind == NodeKind::VariableDecl) && (d->flags & DF_Static))
+          {
+            const QualifiedName& name =
+              d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d)->name : static_cast<VariableDecl*>(d)->name;
+            if (name.parts.size() == 1)
+              add(name.last().symbol);
+          }
+          if (d->kind == NodeKind::UsingNameDecl && !named)
+            addUsing(d);
+          auto* n = static_cast<NamespaceDecl*>(d);
+          if (d->kind == NodeKind::NamespaceDecl && !n->isInline && (n->name != UINT32_MAX || !n->nested.empty()))
+            self(self, n->decls, true);
+          if (d->kind != NodeKind::NamespaceDecl || n->name != UINT32_MAX || !n->nested.empty() || n->isInline)
+            continue;
+          for (Decl* inner : n->decls)
+            if (inner->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(inner)->name.parts.size() == 1)
+              add(static_cast<FunctionDecl*>(inner)->name.last().symbol);
+            else if (inner->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(inner)->name.parts.size() == 1)
+              add(static_cast<VariableDecl*>(inner)->name.last().symbol);
+            else if (inner->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(inner)->name.parts.size() == 1)
+              add(static_cast<ClassDecl*>(inner)->name.last().symbol);
+            else if (inner->kind == NodeKind::EnumDecl && static_cast<EnumDecl*>(inner)->name.parts.size() == 1)
+              add(static_cast<EnumDecl*>(inner)->name.last().symbol);
+            else if (inner->kind == NodeKind::UsingAliasDecl)
+              add(static_cast<UsingAliasDecl*>(inner)->name);
+            else if (inner->kind == NodeKind::UsingNameDecl)
+              addUsing(inner);
         }
-        auto addUsing = [&](Decl* u)
-        {
-          const QualifiedName& name = static_cast<UsingNameDecl*>(u)->name;
-          if (static_cast<UsingNameDecl*>(u)->isEnum || name.parts.empty() || name.last().special != 0 || name.last().symbol == UINT32_MAX)
-            return;
-          add(name.last().symbol); // (a using-declaration's name: the file's, convertDecls)
-          usingNames.insert(std::string(symbols.name(name.last().symbol)));
-        };
-        if (d->kind == NodeKind::UsingNameDecl)
-          addUsing(d);
-        auto* n = static_cast<NamespaceDecl*>(d);
-        if (d->kind != NodeKind::NamespaceDecl || n->name != UINT32_MAX || !n->nested.empty() || n->isInline)
-          continue;
-        for (Decl* inner : n->decls)
-          if (inner->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(inner)->name.parts.size() == 1)
-            add(static_cast<FunctionDecl*>(inner)->name.last().symbol);
-          else if (inner->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(inner)->name.parts.size() == 1)
-            add(static_cast<VariableDecl*>(inner)->name.last().symbol);
-          else if (inner->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(inner)->name.parts.size() == 1)
-            add(static_cast<ClassDecl*>(inner)->name.last().symbol);
-          else if (inner->kind == NodeKind::EnumDecl && static_cast<EnumDecl*>(inner)->name.parts.size() == 1)
-            add(static_cast<EnumDecl*>(inner)->name.last().symbol);
-          else if (inner->kind == NodeKind::UsingAliasDecl)
-            add(static_cast<UsingAliasDecl*>(inner)->name);
-          else if (inner->kind == NodeKind::UsingNameDecl)
-            addUsing(inner);
-      }
+      };
+      collectOwn(collectOwn, inputs[k].parsed->decls, false);
       for (const std::string& name : own)
         owners[name].push_back(k);
     }

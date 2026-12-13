@@ -6,7 +6,7 @@
 // a::Thing;` is one of the global Thing, as is other.cpp's, and one after it of outer::a's.
 
 namespace blender::multi_eval {
-i32 value()
+private i32 value()
 {
   const RangeOrSegment segment = index_mask::make();
   return (segment)[::RangeOrSegment::Segment].v;

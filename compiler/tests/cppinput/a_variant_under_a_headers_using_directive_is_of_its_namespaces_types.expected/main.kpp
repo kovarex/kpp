@@ -17,7 +17,7 @@ ThingOrCharVariant second;
 ThingOrCharVariant2 third;
 
 namespace outer {
-i32 read_b(const ThingOrChar &value) { return (value)[::ThingOrChar::Thing].v; }
+private i32 read_b(const ThingOrChar &value) { return (value)[::ThingOrChar::Thing].v; }
 }  // namespace outer
 
 i32 main()

@@ -3,7 +3,8 @@
 // point++)`, used as `LOOP_POINTS { ... }`, and LOOP_VISIBLE_POINTS, LOOP_POINTS with an `if` after it), is written out
 // in the text before the conversion reads it, so that its parse reads the loops: the name was a name to it, the parse
 // was lost at the `{` after it, and the declarations after that were no longer read in their namespace (count's static
-// written private there, which kpp has at a file's top level only): 326 of the parse errors of Blender's conversion.
+// was written private there, which kpp had at a file's top level only until 2026-12-13): 326 of the parse errors of
+// Blender's conversion.
 #include "loops.h"
 
 namespace blender {

@@ -5,7 +5,7 @@
 private const auto SOCK_BASE_COLOR_ID = 0;
 private const auto SOCK_METALLIC_ID = 1;
 namespace blender::nodes::bsdf_cc {
-i32 declare(i32 *sockets)
+private i32 declare(i32 *sockets)
 {
   sockets[0] = 3;
   sockets[1] = 5;
@@ -14,7 +14,7 @@ const auto SOCK_COUNT_HERE = 7;
   return unused_sockets + SOCK_COUNT_HERE;
 }
 
-i32 gpu(const i32 *in) { return in[SOCK_BASE_COLOR_ID] + in[SOCK_METALLIC_ID]; }
+private i32 gpu(const i32 *in) { return in[SOCK_BASE_COLOR_ID] + in[SOCK_METALLIC_ID]; }
 }  // namespace blender::nodes::bsdf_cc
 
 i32 node_total()

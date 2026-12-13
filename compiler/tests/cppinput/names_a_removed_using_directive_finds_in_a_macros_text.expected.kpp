@@ -16,7 +16,7 @@ struct Source
 i32 made = 100;
 }  // namespace gpu
 
-blender::gpu::Source *first = nullptr;
+private blender::gpu::Source *first = nullptr;
 
 // macro written out at its uses: NO_SOURCE
 

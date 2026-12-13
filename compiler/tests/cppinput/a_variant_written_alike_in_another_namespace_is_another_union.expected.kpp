@@ -55,7 +55,7 @@ union enum ItemOrNumber
   std::VariantAlternative<I, ItemOrNumber>&& get() && { for constexpr (auto a : alternatives(ItemOrNumber)) if constexpr (i32(a.tag) == I) return std::move((*this)[a]); }
 };
 
-i32 first_body()
+private i32 first_body()
 {
   ItemOrChar z;
   return (z)[::ItemOrChar::Item].v;
@@ -101,7 +101,7 @@ struct Thing {
 }  // namespace two
 
 namespace user1 {
-i32 first_thing()
+private i32 first_thing()
 {
   ThingOrChar z;
   return (z)[::ThingOrChar::Thing].v;

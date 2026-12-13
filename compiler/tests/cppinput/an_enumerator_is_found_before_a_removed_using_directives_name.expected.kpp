@@ -20,25 +20,25 @@ enum class DirectiveType : char {
 
 enum class Palette { Endif = 80 };
 
-i32 local_enum()
+private i32 local_enum()
 {
   enum { Undef = 60 };
   return Undef;
 }
 
-i32 own_initializer()
+private i32 own_initializer()
 {
   enum { Undef = lexit::Undef + 10 };
   return Undef;
 }
 
-i32 local_scoped_enum()
+private i32 local_scoped_enum()
 {
   enum class Local { Endif = 70, Else = Endif + 1 };
   return i32(Local::Else);
 }
 
-i32 block_using_enum()
+private i32 block_using_enum()
 {
   using enum DirectiveType;
   return i32(Define);
@@ -47,7 +47,7 @@ i32 block_using_enum()
 namespace paint {
 using enum Palette;
 
-i32 endif_color() { return i32(Endif); }
+private i32 endif_color() { return i32(Endif); }
 }
 
 struct Painter {
@@ -56,8 +56,8 @@ struct Painter {
   i32 color() const { return i32(Endif); }
 };
 
-i32 directive_else() { return lexit::Else; }
-i32 directive_if() { return lexit::If + 0; }
+private i32 directive_else() { return lexit::Else; }
+private i32 directive_if() { return lexit::If + 0; }
 
 i32 sum()
 {

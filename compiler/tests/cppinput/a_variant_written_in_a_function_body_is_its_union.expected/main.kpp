@@ -72,7 +72,7 @@ private i32 total(const IntOrFloat &value)
 }
 
 namespace geo {
-i32 sum_segments(const i32 *values)
+private i32 sum_segments(const i32 *values)
 {
   std::Vector<RangeOrSpan> segments;
   segments.push_back(Range{2, 3});

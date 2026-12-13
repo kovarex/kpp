@@ -1202,8 +1202,8 @@
       writePrivate(d);
     }
     // C++: an anonymous namespace at a source file's global scope (Atlas.cpp's helpers, AppManager.cpp's
-    // ConfirmationBoxConnectToServer): its braces go and its declarations are the file's private ones
-    // (design.md 15), when it holds no namespace (private is for a file's top-level declarations).
+    // ConfirmationBoxConnectToServer) or a named namespace's: its braces go and its declarations are the file's private
+    // ones (design.md 15), when it holds no namespace (private is for a file's top level and its named namespaces' blocks).
     bool cUnwrapAnonymousNamespace(NamespaceDecl* n)
     {
       for (Decl* inner : n->decls)

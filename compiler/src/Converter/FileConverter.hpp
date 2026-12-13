@@ -4320,6 +4320,9 @@
     // The functions this source file defines at the global namespace's scope beside a private one of the same name, which
     // no other file names (convertToKpp's privateOverloads): written private too, overloading it as in C++.
     std::set<std::string> privateOverloads;
+    // The prefix convertDecls gives the declarations of the unnamed namespace whose braces it took (cUnwrapAnonymousNamespace)
+    // in a named namespace's block, "a::::": those are private, as the global namespace's unnamed namespace's ("::") are.
+    std::string unwrappedPrefix;
     // This source file's own names (its statics at the global namespace's scope, its anonymous namespaces' names) that a
     // header only it includes names and no other file spells (convertToKpp's headerSharedNames): global, not private,
     // so that the header, a file of its own in kpp, sees them as C++ compiles its text in this file.
