@@ -1,0 +1,30 @@
+// spec: a constant function's call answered by what an earlier call of it with the same argument values computed counts as running it again would: its steps toward the asker's budget of a million (heavy(1) twice is a constant, four times none, though three of the four ask a call computed before), and its calls toward the bound of 512 nested ones (down(300), computed for a static assertion, asked 300 calls deep by deep(300) is no constant, as running it there is, and deep(100) is one); fib(22) is a constant and fib(24) none, as when each call ran
+// kpp: -j 1
+// error: consteval_repeated_call_counts_steps_and_nesting.kpp:21: error: the constexpr variable four is no constant: an evaluation of more than a million steps
+// error: consteval_repeated_call_counts_steps_and_nesting.kpp:25: error: the constexpr variable tooDeep is no constant: calls nested more than 512 deep
+// error: consteval_repeated_call_counts_steps_and_nesting.kpp:28: error: the constexpr variable fib24 is no constant: an evaluation of more than a million steps
+constexpr i32 heavy(i32 x)
+{
+  i32 s = 0;
+  for (i32 i = 0; i < 36000; ++i)
+    s = s + x;
+  return s;
+}
+constexpr i32 down(i32 n) { return n == 0 ? 0 : 1 + down(n - 1); }
+constexpr i32 deep(i32 n) { return n == 0 ? down(300) : deep(n - 1); }
+constexpr i64 fib(i64 n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
+i32 main()
+{
+  constexpr i32 one = heavy(1);
+  constexpr i32 two = heavy(1) + heavy(1);
+  static_assert(one == 36000 && two == 72000);
+  constexpr i32 four = heavy(1) + heavy(1) + heavy(1) + heavy(1);
+  static_assert(down(300) == 300);
+  constexpr i32 shallow = deep(100);
+  static_assert(shallow == 300);
+  constexpr i32 tooDeep = deep(300);
+  constexpr i64 fib22 = fib(22);
+  static_assert(fib22 == 17711);
+  constexpr i64 fib24 = fib(24);
+  return four + tooDeep + i32(fib24);
+}

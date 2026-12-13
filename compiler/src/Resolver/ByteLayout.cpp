@@ -85,8 +85,11 @@ auto GlobalScope::Impl::byteLayoutOf(const Ty* t, int depth) -> std::shared_ptr<
     return nullptr;
   bool keep = constEvaluating() > 0 || ByteLayoutScope::depth() > 0;
   if (keep)
+  {
+    ++layoutReads; // (keptCalls: computed at its first read in the evaluation, and kept for the next)
     if (auto known = byteLayouts().find(t); known != byteLayouts().end())
       return known->second;
+  }
   // A class that holds itself, through a member or a base (codegen's "which contains itself"), has no layout.
   static thread_local std::vector<const Ty*> underWay;
   if (std::find(underWay.begin(), underWay.end(), t) != underWay.end())

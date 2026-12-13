@@ -1,0 +1,53 @@
+// spec: a constant function's call asked again with the same argument values answers as its first run did, and one with other values its own: a function of a name's chars, asked by a for constexpr over a class's methods once per method of each class, by the chars (`luaJump` of two classes alike), a class template's static member function by its class's arguments too (`Binder<i8>::kind` and `Binder<i64>::kind` of one name), and a call that takes a `caller` default each the line of its own call (`lineOf()` on two lines, and twice on one)
+// found by the speed round (2026-12-13): the game's LuaBinder evaluates `constexpr i32 kind = luaKind(f.name)` for each of its classes' 4,746 functions six times (the checker's walk of the loop's element, code generation's retyping of it, its folds), now run once each
+struct Api
+{
+  void luaReadSpeed() {}
+  void luaWriteSpeed() {}
+  void luaJump() {}
+  void helper() {}
+};
+struct OtherApi
+{
+  void luaJump() {}
+  void luaReadName() {}
+};
+constexpr i32 kindOf(const char* name)
+{
+  if (name[0] != 'l' || name[1] != 'u' || name[2] != 'a')
+    return 0;
+  if (name[3] == 'R')
+    return 1;
+  if (name[3] == 'W')
+    return 2;
+  return 3;
+}
+template<typename T>
+struct Binder
+{
+  static constexpr i32 kind(const char* name) { return kindOf(name) * 10 + i32(sizeof(T)); }
+};
+template<typename C>
+std::String kinds()
+{
+  std::String out;
+  for constexpr (auto f : methods(C))
+  {
+    constexpr i32 kind = kindOf(f.name);
+    if constexpr (kind != 0)
+      out << std::StringView(f.name) << "=" << kind << " ";
+  }
+  return out;
+}
+constexpr u32 lineOf(std::CallerLocation at = caller) { return at.line(); }
+static_assert(Binder<i8>::kind("luaJump") == 31 && Binder<i64>::kind("luaJump") == 38 && Binder<i8>::kind("luaJump") == 31);
+i32 main()
+{
+  constexpr u32 first = lineOf();
+  constexpr u32 second = lineOf();
+  static_assert(second == first + 1);
+  constexpr i32 small = Binder<i8>::kind("luaReadX");
+  constexpr i32 large = Binder<i64>::kind("luaReadX");
+  std::println(kinds<Api>(), "| ", kinds<OtherApi>(), "| ", small, " ", large, " | ", second - first, " ", lineOf() == lineOf());
+  return 0;
+}

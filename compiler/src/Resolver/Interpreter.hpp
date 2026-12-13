@@ -363,6 +363,11 @@
   // Set when constCallPlace runs a function (constArguments: a call whose result was no place is
   // not run again for its value).
   static thread_local bool constCallPlaceRan;
+  static void setCallPlaceRan(bool ran)
+  {
+    constCallPlaceRan = ran;
+    ++placeRanWrites; // (keptCalls)
+  }
 
   // `caller` at compile time (a `CallerLocation here = caller` default, or `caller.line()` in one, which Unreal's
   // `__builtin_LINE()` defaults convert to): the location of the call whose default argument it is, the outermost one
@@ -1339,6 +1344,8 @@
   // places: the arguments' places, for reference parameters (a reference parameter given none
   // gets a copy it may not write).
   std::optional<ConstValue> constRun(FunctionDecl* f, const std::vector<ConstValue>& args, TypeContext fctx, int depth, std::optional<ConstValue>* self = nullptr, const std::vector<std::optional<ConstPlace>>* places = nullptr, const std::vector<uint8_t>* categories = nullptr, const ConstPlace* selfPlace = nullptr, std::optional<ConstPlace>* returnPlace = nullptr);
+  // Its run of the function's body (an answer keptCalls holds is its result).
+  std::optional<ConstValue> constRunCall(FunctionDecl* f, const std::vector<ConstValue>& args, TypeContext fctx, std::optional<ConstValue>* self, const std::vector<std::optional<ConstPlace>>* places, const std::vector<uint8_t>* categories, const ConstPlace* selfPlace, std::optional<ConstPlace>* returnPlace);
 
   // Parameter p (not a pack) of a function or a constructor being run, of type `type`, bound in env
   // to argument i (its default when the call gives none), as constRun and constRunConstructor bind

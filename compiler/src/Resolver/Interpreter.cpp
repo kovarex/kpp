@@ -139,6 +139,11 @@ auto GlobalScope::Impl::forgetCachedAnswers(const std::function<bool(const Colle
       std::unique_lock lock(shard.mutex);
       std::erase_if(shard.answers, [&](const auto& e) { return meets(e.second.uses); });
     }
+  for (CallCache::Shard& shard : keptCalls.shards)
+  {
+    std::unique_lock lock(shard.mutex);
+    std::erase_if(shard.answers, [&](const auto& e) { return meets(e.second.uses); });
+  }
   for (SpecializationShard& shard : specializationShards)
   {
     std::unique_lock lock(shard.mutex);
@@ -2126,7 +2131,7 @@ auto GlobalScope::Impl::constExpand(Expr* pattern, const TypeContext& ctx, int d
                          (static_cast<CallExpr*>(pattern)->callee->kind == NodeKind::MemberExpr || static_cast<CallExpr*>(pattern)->callee->kind == NodeKind::NameExpr);
     if (referenceCall)
     {
-      constCallPlaceRan = false;
+      setCallPlaceRan(false);
       called = constPlaceOf(pattern, ectx, depth + 1, true, &calledValue);
       if (ectx.subst)
         if (const Ty* result = substitute(pattern->ty, *ectx.subst); result && result->kind == TyKind::LRef)
@@ -2284,7 +2289,7 @@ auto GlobalScope::Impl::constArguments(Span<Expr*> args, const TypeContext& ctx,
     if (places && bare && bare->kind == NodeKind::CallExpr && bare->ty && bare->ty->isReference() && bare->ty->inner && static_cast<CallExpr*>(bare)->callee &&
         (static_cast<CallExpr*>(bare)->callee->kind == NodeKind::MemberExpr || static_cast<CallExpr*>(bare)->callee->kind == NodeKind::NameExpr))
     {
-      constCallPlaceRan = false;
+      setCallPlaceRan(false);
       called = constPlaceOf(bare, ctx, depth + 1, true, &calledValue);
       if (!called && !calledValue && constCallPlaceRan)
         return false; // it ran, and its result is no place the run holds: never run twice
@@ -2301,7 +2306,7 @@ auto GlobalScope::Impl::constArguments(Span<Expr*> args, const TypeContext& ctx,
     bool once = places && !called && !calledValue && !constPure(a);
     if (once)
     {
-      constCallPlaceRan = false;
+      setCallPlaceRan(false);
       called = constPlaceOf(category == 2 && source && source != a ? source : a, ctx, depth + 1, false, &calledValue); // (no call run for a place: a reference's is above)
       if (!called && !calledValue && constCallPlaceRan)
         return false; // evaluated, and its result is no place the run holds: never a second time
@@ -2549,7 +2554,7 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
     ~Ran()
     {
       if (on)
-        constCallPlaceRan = true;
+        setCallPlaceRan(true);
     }
 
     bool on;
@@ -3524,11 +3529,12 @@ auto GlobalScope::Impl::constCallPlace(FunctionDecl* f, const Subst& subst, cons
     return std::nullopt;
   std::optional<ConstValue> object = constRead(self);
   std::optional<ConstPlace> out;
-  constCallPlaceRan = constCallPlaceRan || object;
+  ++placeRanReads; // (keptCalls)
+  setCallPlaceRan(constCallPlaceRan || object);
   if (!object)
     return std::nullopt;
   std::optional<ConstValue> value = constRun(f, args, fctx, depth, &object, places, categories, &self, &out);
-  constCallPlaceRan = true; // (an evaluation inside the run clears it for its own calls)
+  setCallPlaceRan(true); // (an evaluation inside the run clears it for its own calls)
   if (!value)
     return std::nullopt;
   if (!out)
@@ -5300,7 +5306,7 @@ auto GlobalScope::Impl::constCopyInit(Expr* init, const Ty* t, const TypeContext
   std::optional<ConstValue> ran;
   if (source->kind == NodeKind::CallExpr && source->ty && source->ty->isReference())
   {
-    constCallPlaceRan = false;
+    setCallPlaceRan(false);
     called = constPlaceOf(source, ctx, depth + 1, true, &ran);
     if (!called && !ran && constCallPlaceRan)
       return std::optional<std::optional<ConstValue>>(std::optional<ConstValue>()); // it ran, and gave nothing: never run twice
@@ -8374,6 +8380,7 @@ auto GlobalScope::Impl::constStaticTargetPlace(const ConstTarget& target, const 
   if (!d || d->kind != NodeKind::VariableDecl || (d->flags & DF_ThreadLocal) || !type || type->isReference() || depth > maxNestedLevels ||
       constEvaluating() == 0)
     return std::nullopt; // (a thread_local's address is no constant, [expr.const] 11)
+  ++staticPlaces; // (keptCalls)
   ConstTarget variable = target;
   variable.path.clear();
   ConstStatics& statics = constStatics();
@@ -9911,7 +9918,7 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
     std::optional<ConstPlace> object = pure && calls ? constPlaceOf(operand, ctx, depth + 1, calls) : std::nullopt;
     std::optional<ConstValue> p = object ? constRead(*object) : constValue(operand, ctx, depth + 1);
     if (!pure)
-      constCallPlaceRan = true; // (evaluated here: never a second time)
+      setCallPlaceRan(true); // (evaluated here: never a second time)
     if (p && p->isAddress() && p->target->storage)
       return constStoragePlace(*p, "a use of", depth);
     if (p && p->isAddress() && p->target->decl && p->target->decl->kind == NodeKind::VariableDecl)
@@ -9939,7 +9946,7 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
         // (a proxy's operator* giving a value: a temporary, its value)
         std::optional<ConstValue> self = p;
         *ran = constCallOn(f, subst, {}, &self, depth + 1, &*object);
-        constCallPlaceRan = true;
+        setCallPlaceRan(true);
       }
     }
     return std::nullopt;
@@ -10023,7 +10030,7 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
       bool pure = constPure(x->base) && constPure(x->args[0]);
       std::optional<ConstValue> p = constValue(x->base, ctx, depth + 1);
       if (!pure)
-        constCallPlaceRan = true; // (evaluated here: never a second time)
+        setCallPlaceRan(true); // (evaluated here: never a second time)
       if (p && p->isAddress() && (p->target->storage || (p->target->decl && p->target->decl->kind == NodeKind::VariableDecl)))
       {
         std::optional<ConstValue> index = constValue(x->args[0], ctx, depth + 1);
@@ -10128,14 +10135,14 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
     if (P(b->op) == P::Comma)
     {
       std::optional<ConstPlace> at = constValue(b->lhs, ctx, depth + 1) ? constPlaceOf(b->rhs, ctx, depth + 1, calls, ran) : std::nullopt;
-      constCallPlaceRan = true; // (evaluated here: never a second time)
+      setCallPlaceRan(true); // (evaluated here: never a second time)
       return at;
     }
     std::optional<ConstPlace> where;
     std::optional<ConstValue> v = constAssign(b, ctx, depth + 1, &where);
     if (v && !where && ran)
       *ran = v;
-    constCallPlaceRan = true;
+    setCallPlaceRan(true);
     return v ? where : std::nullopt;
   }
   if (calls && e->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(e)->isKeyword && !static_cast<UnaryExpr*>(e)->postfix &&
@@ -10147,7 +10154,7 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
       return std::nullopt; // (an enumeration's operator++ the checker may have chosen, evaluated as a value)
     std::optional<ConstPlace> where;
     std::optional<ConstValue> v = constIncrement(u, P(u->op) == P::PlusPlus, ctx, depth + 1, &where);
-    constCallPlaceRan = true; // (evaluated here: never a second time)
+    setCallPlaceRan(true); // (evaluated here: never a second time)
     return v ? where : std::nullopt;
   }
   if (e->kind == NodeKind::NamedCastExpr && static_cast<NamedCastExpr*>(e)->castKind == Kw::dynamic_cast_)
@@ -10267,7 +10274,7 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
     bool argued = constArguments(c->args, ctx, depth, args, &places, &categories, &elementTypes);
     for (Expr* a : c->args)
       if (!constPure(a))
-        constCallPlaceRan = true; // (an argument with a side effect evaluated: never a second time)
+        setCallPlaceRan(true); // (an argument with a side effect evaluated: never a second time)
     if (!argued)
       return std::nullopt;
     LocalStack own;
@@ -10308,7 +10315,7 @@ auto GlobalScope::Impl::constPlacedOperand(Expr* e, const TypeContext& ctx, int 
                  ((member && member->base && constPure(member->base)) || (call->callee && call->callee->kind == NodeKind::NameExpr)));
   if (t->kind != TyKind::Class || !called)
     return std::nullopt;
-  constCallPlaceRan = false;
+  setCallPlaceRan(false);
   std::optional<ConstValue> ran;
   if (std::optional<ConstPlace> at = constPlaceOf(source, ctx, depth + 1, true, &ran))
   {
@@ -10407,6 +10414,7 @@ auto GlobalScope::Impl::constPointerArith(P op, const ConstValue& l, const Const
     return constPointerArith(P::Plus, r, l);
   if (into(l) && into(r))
   {
+    ++pointerComparisons; // (keptCalls)
     if (l.parts != r.parts)
     {
       if (constWhy().empty() && op != P::EqEq && op != P::NotEq) // pointers into different arrays: no order, no difference
@@ -10480,7 +10488,7 @@ auto GlobalScope::Impl::constReferenceTo(Expr* x, const Ty* reference, const Typ
   if (!x || !referent || constCategory(x, source) == 0)
     return std::nullopt; // a prvalue: a temporary, which the member keeps a copy of (as before)
   std::optional<ConstValue> ran;
-  constCallPlaceRan = false;
+  setCallPlaceRan(false);
   std::optional<ConstPlace> at = constPlaceOf(x, ctx, depth + 1, true, &ran);
   if (at && constAddressable(*at))
     return std::optional<ConstValue>(ConstValue::address(types.pointer(referent), constStorageTarget(*at)));
@@ -10707,13 +10715,312 @@ auto GlobalScope::Impl::constRun(FunctionDecl* f, const std::vector<ConstValue>&
       Subst subst = memberSubst(types.unqualified((*self)->type), g->parent ? g->parent->ownScope : nullptr, 0);
       return constCallOn(g, subst, args, self, depth + 1, selfPlace, places, categories, returnPlace);
     }
+  // A call whose result is kept (keptCalls): that result, else its run, its result kept where it may be.
+  std::vector<uint64_t> key;
+  if ((self && *self) || returnPlace || !keptCallKey(f, args, fctx, categories, key))
+    return constRunCall(f, args, fctx, self, places, categories, selfPlace, returnPlace);
+  if (const KeptCall* kept = keptCalls.find(key); kept && keptCallFits(*kept))
+  {
+    replayUses(kept->uses);
+    if (kept->placeRan >= 0)
+      setCallPlaceRan(kept->placeRan != 0);
+    return kept->value;
+  }
+  // The run, as CachedEvaluation tracks a cached answer's computation, but the caller's: its budgets, its nesting, its
+  // const globals' values. It starts with no reason (constWhy) and no layout needed (layoutNeeded): the reason it leaves
+  // is the one it gives an asker whose evaluation has none yet (where the caller's had one, that stays, as the run sets
+  // one only where there is none), and one that needed a layout is not kept. Nor is one that took the evaluation's state
+  // (its static variables, its globals' values and layouts, a failed statement's place: AccessChecker.hpp's counters) or
+  // left memory allocated, which the evaluation's end finds.
+  struct Run
+  {
+    Run()
+      : names(nameEvaluations), calls(constCalls()), levels(cachedLevels), outerNames(deepestNames), outerCalls(deepestCalls), outerLevels(deepestLevels),
+        outerCut(cycleCutAt), trips(evaluationTrips), steps(constSteps()), made(constValuesMade()), compared(pointerComparisons), writes(placeRanWrites),
+        reads(placeRanReads), statics(staticPlaces), globals(globalValueReads), layouts(layoutReads), told(variablesTold), failed(failedStatements),
+        allocations(constAllocations().size()), outerNeeded(layoutNeeded), outerWhy(std::move(constWhy()))
+    {
+      deepestNames = names;
+      deepestCalls = calls;
+      deepestLevels = levels;
+      cycleCutAt = INT_MAX;
+      layoutNeeded = false;
+      constWhy().clear();
+    }
+    ~Run()
+    {
+      cycleCutAt = std::min(outerCut, cycleCutAt);
+      deepestNames = std::max(outerNames, deepestNames);
+      deepestCalls = std::max(outerCalls, deepestCalls);
+      deepestLevels = std::max(outerLevels, deepestLevels);
+      layoutNeeded = outerNeeded || layoutNeeded;
+      if (!outerWhy.empty())
+        constWhy() = std::move(outerWhy);
+    }
+    Run(const Run&) = delete;
+    Run& operator=(const Run&) = delete;
+
+    // Whether the run (its result r) may be kept.
+    bool keepable(const std::optional<ConstValue>& r) const
+    {
+      if (!r || evaluationTrips != trips || cycleCutAt <= levels || pointerComparisons != compared || placeRanReads != reads || layoutNeeded ||
+          !constWhy().empty() || staticPlaces != statics || globalValueReads != globals || layoutReads != layouts || variablesTold != told ||
+          failedStatements != failed)
+        return false;
+      const std::vector<ConstAllocation>& all = constAllocations();
+      return std::all_of(all.begin() + std::min(allocations, all.size()), all.end(), [](const ConstAllocation& a) { return a.isFreed; }) &&
+             keptCallResult(*r, 0);
+    }
+
+    int names, calls, levels, outerNames, outerCalls, outerLevels, outerCut;
+    uint64_t trips, steps, made, compared, writes, reads, statics, globals, layouts, told, failed;
+    size_t allocations;
+    bool outerNeeded;
+    std::string outerWhy;
+  };
+  CollectUses collected;
+  Run run;
+  std::optional<ConstValue> r = constRunCall(f, args, fctx, self, places, categories, selfPlace, returnPlace);
+  if (!run.keepable(r))
+    return r;
+  // (every parameter by value, of a type whose argument the run takes nothing of the caller's but its value from, as its
+  // type is here (keptCallKey's look at the declarations sees no alias's reference): a scalar; a pointer into an array, to
+  // a declaration, or to an array given as a value, which the call holds no place of (a string literal); an object whose
+  // destruction runs no code, made for the call or copied as its bytes are. Not one a constructor copies from the
+  // caller's: which constructor depends on how the caller holds it (a forwarding constructor takes a non-const lvalue,
+  // the copy constructor a const one), and one may change it; nor one whose destructor runs, which the caller's temporary
+  // would run where the call hands it over or converts it. Not an array the caller holds either, whose pointer parameter
+  // points where it is.)
+  for (size_t i = 0; i < f->params.size(); ++i)
+  {
+    const Ty* t = constParameterType(static_cast<ParamDecl*>(f->params[i]), fctx, 1);
+    t = t ? types.unqualified(t) : nullptr;
+    const ConstValue& a = args[i];
+    bool plain = false;
+    switch (t ? t->kind : TyKind::Unknown)
+    {
+      case TyKind::Bool:
+      case TyKind::Char:
+      case TyKind::Int:
+      case TyKind::Float:
+      case TyKind::Enum:
+      case TyKind::Nullptr:
+      case TyKind::MemberPointer:
+      case TyKind::Vector:
+        plain = true;
+        break;
+      case TyKind::Pointer:
+        plain = a.isPointer() || a.kind == ConstValue::Kind::Int || (a.isAddress() && a.target && !a.target->storage) ||
+                (a.isObject() && a.type && types.unqualified(a.type)->kind == TyKind::Array && !(places && i < places->size() && (*places)[i]));
+        break;
+      case TyKind::Class:
+      case TyKind::Lambda:
+      {
+        const Ty* given = a.isObject() && a.type ? types.unqualified(types.stripRef(a.type)) : nullptr;
+        bool prvalue = categories && i < categories->size() && (*categories)[i] == 0;
+        plain = given && !constDestroyRunsCode(t) && !constDestroyRunsCode(given) && (prvalue || (given == t && !constCopyRunsCode(t)));
+        break;
+      }
+      default:
+        break;
+    }
+    if (!plain)
+      return r;
+  }
+  KeptCall kept{*r, collected.uses, {deepestNames - run.names, deepestCalls - run.calls, deepestLevels - run.levels}, constSteps() - run.steps,
+                constValuesMade() - run.made, int8_t(placeRanWrites != run.writes ? constCallPlaceRan : -1)};
+  keptCalls.keep(std::move(key), std::move(kept));
+  return r;
+}
+
+auto GlobalScope::Impl::keptCallKey(FunctionDecl* f, const std::vector<ConstValue>& args, const TypeContext& fctx, const std::vector<uint8_t>* categories,
+                                    std::vector<uint64_t>& key) -> bool
+{
+  // (an argument for each parameter, none a pack; no reference parameter as declared, and none of an alias or a template
+  // parameter either, which the run's types show: constRun)
+  if (args.size() != f->params.size() || fctx.elementPacks || fctx.variableTemplate)
+    return false;
+  for (Decl* d : f->params)
+    if (auto* p = static_cast<ParamDecl*>(d); p->isPack || !p->type || p->type->kind == NodeKind::LRefType || p->type->kind == NodeKind::RRefType)
+      return false;
+  // (the code generator's hooks: which it lends, each lender's answers alike, and its arithmetic's mode)
+  const ConstHooks* hooks = constHooks();
+  key.push_back(reinterpret_cast<uintptr_t>(f));
+  key.push_back((exactLayoutOnly ? 1 : 0) |
+                (!hooks ? 0
+                        : 2 | (hooks->mode == ConstMode::Required ? 4 : 0) | (hooks->underlying ? 8 : 0) | (hooks->layout ? 16 : 0) |
+                              (hooks->offset ? 32 : 0) | (hooks->ran ? 64 : 0) | (hooks->read ? 128 : 0) | (hooks->variable ? 256 : 0)));
+  if (fctx.subst)
+    for (const Subst::Pair& p : fctx.subst->pairs)
+    {
+      key.push_back(reinterpret_cast<uintptr_t>(p.param));
+      key.push_back(reinterpret_cast<uintptr_t>(p.type));
+    }
+  key.push_back(UINT64_MAX);
+  std::vector<const void*> arrays; // (the arrays the arguments' pointers point into, numbered as met)
+  for (size_t i = 0; i < args.size(); ++i)
+  {
+    if (isDefaultArgumentMark(args[i]))
+      return false;
+    key.push_back(categories && i < categories->size() ? (*categories)[i] : 255);
+    if (!keptCallKeyOf(args[i], key, arrays, 0))
+      return false;
+  }
+  return true;
+}
+
+auto GlobalScope::Impl::keptCallKeyOf(const ConstValue& v, std::vector<uint64_t>& key, std::vector<const void*>& arrays, int depth) -> bool
+{
+  if (depth > 8 || key.size() > 4096)
+    return false;
+  key.push_back(uint64_t(v.kind));
+  key.push_back(reinterpret_cast<uintptr_t>(v.type));
+  auto parts = [&]() -> bool
+  {
+    if (!v.parts)
+    {
+      key.push_back(UINT64_MAX);
+      return true;
+    }
+    key.push_back(v.parts->size());
+    // (a string's chars: one type, then the values)
+    const Ty* same = !v.parts->empty() && (*v.parts)[0].kind == ConstValue::Kind::Int ? (*v.parts)[0].type : nullptr;
+    for (const ConstValue& p : *v.parts)
+      if (p.kind != ConstValue::Kind::Int || p.type != same)
+      {
+        same = nullptr;
+        break;
+      }
+    if (same && same->bits == 8 && (same->kind == TyKind::Char || same->kind == TyKind::Int))
+    {
+      // (eight to a word: each value is its type's, and one byte holds it)
+      key.push_back(reinterpret_cast<uintptr_t>(same));
+      uint64_t word = 0;
+      size_t n = 0;
+      for (const ConstValue& p : *v.parts)
+      {
+        word |= uint64_t(uint8_t(p.i)) << (8 * (n % 8));
+        if (++n % 8 == 0)
+        {
+          key.push_back(word);
+          word = 0;
+        }
+      }
+      if (n % 8 != 0)
+        key.push_back(word);
+      return key.size() <= 4096;
+    }
+    if (same)
+    {
+      key.push_back(reinterpret_cast<uintptr_t>(same));
+      for (const ConstValue& p : *v.parts)
+        key.push_back(uint64_t(p.i));
+      return key.size() <= 4096;
+    }
+    key.push_back(0);
+    for (const ConstValue& p : *v.parts)
+      if (!keptCallKeyOf(p, key, arrays, depth + 1))
+        return false;
+    return true;
+  };
+  switch (v.kind)
+  {
+    case ConstValue::Kind::Int:
+      key.push_back(uint64_t(v.i));
+      return true;
+    case ConstValue::Kind::Float:
+    {
+      uint64_t bits = 0;
+      memcpy(&bits, &v.f, sizeof bits);
+      key.push_back(bits);
+      return true;
+    }
+    case ConstValue::Kind::Unset:
+      return true;
+    case ConstValue::Kind::Object:
+      return parts();
+    case ConstValue::Kind::Pointer:
+    {
+      key.push_back(uint64_t(v.i));
+      auto known = std::find(arrays.begin(), arrays.end(), static_cast<const void*>(v.parts.get()));
+      key.push_back(uint64_t(known - arrays.begin())); // (the array's number: arguments sharing one alike)
+      if (known != arrays.end())
+        return true;
+      arrays.push_back(v.parts.get());
+      return parts();
+    }
+    case ConstValue::Kind::Address:
+    case ConstValue::Kind::MemberPointer:
+    {
+      if (!v.target || v.target->storage)
+        return false; // (one of the evaluation's own objects)
+      key.push_back(reinterpret_cast<uintptr_t>(v.target->decl));
+      key.push_back(reinterpret_cast<uintptr_t>(v.target->owner));
+      key.push_back(v.target->args.size());
+      for (const auto& [param, type] : v.target->args)
+      {
+        key.push_back(reinterpret_cast<uintptr_t>(param));
+        key.push_back(reinterpret_cast<uintptr_t>(type));
+      }
+      key.push_back(v.target->path.size());
+      for (size_t i : v.target->path)
+        key.push_back(i);
+      return true;
+    }
+  }
+  return false;
+}
+
+auto GlobalScope::Impl::keptCallFits(const KeptCall& kept) -> bool
+{
+  int names = nameEvaluations + kept.needed.names, calls = constCalls() + kept.needed.calls, levels = cachedLevels + kept.needed.levels;
+  if (names > maxNestedNames || calls > maxNestedCalls || levels > maxNestedLevels || constSteps() + kept.steps > constStepBudget() ||
+      constValuesMade() + kept.values > constValueBudget())
+    return false;
+  deepestNames = std::max(deepestNames, names);
+  deepestCalls = std::max(deepestCalls, calls);
+  deepestLevels = std::max(deepestLevels, levels);
+  constSteps() += kept.steps;
+  constValuesMade() += kept.values;
+  return true;
+}
+
+auto GlobalScope::Impl::keptCallResult(const ConstValue& v, int depth) -> bool
+{
+  if (depth > 64)
+    return false;
+  switch (v.kind)
+  {
+    case ConstValue::Kind::Pointer:
+      return false;
+    case ConstValue::Kind::Address:
+    case ConstValue::Kind::MemberPointer:
+      return v.target && !v.target->storage;
+    case ConstValue::Kind::Object:
+      if (v.parts)
+        for (const ConstValue& p : *v.parts)
+          if (!keptCallResult(p, depth + 1))
+            return false;
+      return true;
+    case ConstValue::Kind::Int:
+    case ConstValue::Kind::Float:
+    case ConstValue::Kind::Unset:
+      return true;
+  }
+  return false;
+}
+
+auto GlobalScope::Impl::constRunCall(FunctionDecl* f, const std::vector<ConstValue>& args, TypeContext fctx, std::optional<ConstValue>* self,
+                                     const std::vector<std::optional<ConstPlace>>* places, const std::vector<uint8_t>* categories, const ConstPlace* selfPlace,
+                                     std::optional<ConstPlace>* returnPlace) -> std::optional<ConstValue>
+{
   EvaluationCall call; // (past the bound: its why is set)
   if (!call.ok)
     return std::nullopt;
   // The body counts its own nesting from here: the calls that reached it are the call guard's to
   // bound, and a type written in it converts as deep as it is written, not as deep as the chain
   // (`sizeof(T)` in Limits<T>::max(), six calls into BoundingBox::emptyValue()).
-  depth = 0;
+  int depth = 0;
   // A member function declared in the class and defined after it: the definition's body and
   // parameters, the declaration's default arguments.
   FunctionDecl* def = constDefinition(f);
@@ -11002,7 +11309,7 @@ auto GlobalScope::Impl::constAssign(BinaryExpr* b, const TypeContext& ctx, int d
   std::optional<std::optional<ConstValue>> placed = constPlacedOperand(b->rhs, ctx, depth, rightPlace);
   std::optional<ConstValue> r = placed ? *placed : constValue(b->rhs, ctx, depth + 1);
   std::optional<ConstValue> ranLeft;
-  constCallPlaceRan = false;
+  setCallPlaceRan(false);
   std::optional<ConstPlace> place = r ? constPlaceOf(b->lhs, ctx, depth + 1, true, &ranLeft) : std::nullopt;
   // `tie(a, b) = pair`: a class prvalue's operator runs on a temporary of the full expression, through
   // whose reference members it assigns what they refer to (the left operand evaluated once).
@@ -11874,7 +12181,7 @@ auto GlobalScope::Impl::constDeclare(VariableDecl* v, const TypeContext& ctx, st
         static_cast<FunctionalCastExpr*>(init)->type == v->type && static_cast<FunctionalCastExpr*>(init)->args.size() == 1)
       init = static_cast<FunctionalCastExpr*>(init)->args[0];
     std::optional<ConstValue> ran;
-    constCallPlaceRan = false;
+    setCallPlaceRan(false);
     std::optional<ConstPlace> at = init ? constPlaceOf(init, ctx, depth + 1, true, &ran) : std::nullopt;
     if (!at && ran)
     {
@@ -12147,8 +12454,12 @@ auto GlobalScope::Impl::constStatement(Stmt* s, const TypeContext& ctx, std::vec
     flow = ConstFlow::Failed;
   if (temps && !constEndTemps(*temps, depth, flow != ConstFlow::Failed))
     flow = ConstFlow::Failed;
-  if (flow == ConstFlow::Failed && !constFailedAt().file)
-    constFailedAt() = ConstWhere{constRunningFile(), s->token}; // the innermost statement that failed
+  if (flow == ConstFlow::Failed)
+  {
+    ++failedStatements; // (keptCalls)
+    if (!constFailedAt().file)
+      constFailedAt() = ConstWhere{constRunningFile(), s->token}; // the innermost statement that failed
+  }
   return flow;
 }
 
@@ -12355,6 +12666,7 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
         cond = condition(i->cond);
         if (!cond)
         {
+          ++failedStatements; // (keptCalls)
           if (!constFailedAt().file)
             constFailedAt() = ConstWhere{constRunningFile(), i->token};
           return ConstFlow::Failed;

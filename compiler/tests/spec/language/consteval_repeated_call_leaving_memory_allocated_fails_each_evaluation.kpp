@@ -1,0 +1,28 @@
+// spec: a constant function's call that leaves memory allocated fails each evaluation that asks it with the same argument values, not the first alone: leak(1) allocates with `new` and never deletes, and the constexpr variables a and b, each initialized by it, are both no constant, as is c, whose evaluation asks it twice; held(1), which deletes what it allocated, is a constant each time
+// found by the speed round (2026-12-13): a run's result kept for the call's later askers (keptCalls) left out its allocation, so that only the first evaluation's end found memory never freed
+// kpp: -j 1
+// error: consteval_repeated_call_leaving_memory_allocated_fails_each_evaluation.kpp:24: error: the constexpr variable a is no constant: memory allocated at consteval_repeated_call_leaving_memory_allocated_fails_each_evaluation.kpp:9 is never freed
+// error: consteval_repeated_call_leaving_memory_allocated_fails_each_evaluation.kpp:25: error: the constexpr variable b is no constant: memory allocated at consteval_repeated_call_leaving_memory_allocated_fails_each_evaluation.kpp:9 is never freed
+// error: consteval_repeated_call_leaving_memory_allocated_fails_each_evaluation.kpp:26: error: the constexpr variable c is no constant: memory allocated at consteval_repeated_call_leaving_memory_allocated_fails_each_evaluation.kpp:9 is never freed
+constexpr i32 leak(i32 x)
+{
+  i32* p = new i32(x);
+  return *p;
+}
+constexpr i32 held(i32 x)
+{
+  i32* p = new i32(x);
+  i32 v = *p;
+  delete p;
+  return v;
+}
+i32 main()
+{
+  constexpr i32 first = held(1);
+  constexpr i32 second = held(1) + held(1);
+  static_assert(first == 1 && second == 2);
+  constexpr i32 a = leak(1);
+  constexpr i32 b = leak(1);
+  constexpr i32 c = leak(1) + leak(1);
+  return a + b + c;
+}

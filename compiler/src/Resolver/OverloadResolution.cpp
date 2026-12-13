@@ -2679,6 +2679,7 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
       for (const Subst::Pair& p : sourceSubst.pairs)
         args.push_back({p.param, p.type});
       h->variable(source, args, value);
+      ++variablesTold; // (keptCalls)
     }
   };
   if (keep)

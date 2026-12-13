@@ -1325,8 +1325,11 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
       key.second.push_back(p.type);
     bool evaluating = constEvaluating() > 0; // (outside an evaluation nothing is kept)
     if (evaluating)
+    {
+      ++globalValueReads; // (keptCalls: its first read runs the initializer, the next ones take its value)
       if (auto known = constGlobalValues().find(key); known != constGlobalValues().end())
         return known->second;
+    }
     Expr* init = constInitializerOf(def, ofClass.empty() ? nullptr : &ofClass);
     std::optional<ConstValue> value = constInitialize(constDeducedType(v, convertType(v->type, ictx, depth + 1), init), init, ictx, depth + 1);
     if (evaluating && value)

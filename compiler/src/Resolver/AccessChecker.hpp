@@ -417,7 +417,7 @@
   {
     CachedEvaluation()
       : names(nameEvaluations), calls(constCalls()), levels(cachedLevels), outerNames(deepestNames), outerCalls(deepestCalls), outerLevels(deepestLevels),
-        outerCut(cycleCutAt), trips(evaluationTrips), steps(constSteps()), made(constValuesMade())
+        outerCut(cycleCutAt), trips(evaluationTrips), steps(constSteps()), made(constValuesMade()), globalReads(globalValueReads)
     {
       cycleCutAt = INT_MAX;
       deepestNames = names;
@@ -443,6 +443,7 @@
       deepestLevels = std::max(outerLevels, deepestLevels);
       constSteps() = steps;
       constValuesMade() = made;
+      globalValueReads = globalReads; // (its globals are its own: keptCalls)
       if (globals)
         std::swap(*globals, constGlobalValues());
       else
@@ -468,6 +469,7 @@
     uint64_t trips;
     uint64_t steps;
     uint64_t made;
+    uint64_t globalReads;
     std::optional<std::map<std::pair<Decl*, std::vector<const Ty*>>, ConstValue>> globals; // the asker's, none when it had none
     CachedEvaluation& operator=(const CachedEvaluation&) = delete;
   };
@@ -569,6 +571,99 @@
   // specialization they pick and its arguments: Unreal's TModels_V<CInsertable<FArchive&>, T> is asked by the constraint
   // of an operator<< candidate of every insertion of a T, and its own insertion has that candidate.
   ConstantCache variableTemplateValues;
+  // A constant function's result for the arguments it is given (constRun), kept: the code that calls it asks again each
+  // time it is walked (the checker's walk of a for constexpr's element, code generation's retyping of it, its folds), and
+  // LuaBinder's `constexpr i32 kind = luaKind(f.name)` ran six times for each function of each bound class. Kept are the
+  // calls that see nothing of their caller but what the key holds: run on no object, every parameter by value, every
+  // argument given (a default can be the caller's location), no argument holding one of the evaluation's own objects; a
+  // pointer into an array (a string's chars) is keyed by the elements it points into and by which of the arguments share
+  // that array. Kept are the runs whose result holds no pointer into an array and none of the evaluation's own objects,
+  // that compared no two pointers into arrays (one array the caller's, which the key does not name), read no
+  // constCallPlaceRan they had not written and left no reason (constWhy) behind, and that neither tripped nor cut a
+  // recursion through a computation outside them; that took nothing of the evaluation around them either: no variable of
+  // static storage, const global's value or class layout it keeps (its first read runs the initializer's steps or lays the
+  // class out, the next ones take what it kept), no failed statement's place, no memory left allocated (the evaluation's end
+  // finds it), and no variable template's value told to the code generator (a hit tells none). The
+  // run is the caller's, with its budgets and its nesting; an asker the answer is kept for takes the steps and values it
+  // took and nests as much deeper, or runs the call itself where that passes a bound (which then fails or trips there as
+  // the run did), and reads what it read (CollectUses) and is left the constCallPlaceRan it left. The key has which of the
+  // code generator's hooks are lent (a debug record's, a fold's) and its arithmetic's mode (folding, a required constant),
+  // whose layouts and arithmetic are not the checker's, and whether a static_assert or a constexpr variable is checked
+  // (exactLayoutOnly: a class's layout left to the code generator); a run that needed such a layout (layoutNeeded) is not
+  // kept.
+  struct KeptCall
+  {
+    ConstValue value;
+    std::vector<CollectedUse> uses;
+    Nesting needed;
+    uint64_t steps = 0;
+    uint64_t values = 0;
+    int8_t placeRan = -1; // the constCallPlaceRan the run left, -1 where it wrote none
+  };
+  // Kept calls by their key (keptCallKey), in shards by its hash, as ConstantCache's.
+  struct CallCache
+  {
+    struct Hash
+    {
+      size_t operator()(const std::vector<uint64_t>& key) const
+      {
+        uint64_t h = 0x9E3779B97F4A7C15ull;
+        for (uint64_t w : key)
+        {
+          h = (h ^ w) * 0xBF58476D1CE4E5B9ull;
+          h ^= h >> 31;
+        }
+        return size_t(h);
+      }
+    };
+    struct Shard
+    {
+      std::shared_mutex mutex;
+      std::unordered_map<std::vector<uint64_t>, KeptCall, Hash> answers;
+    };
+    Shard shards[64];
+
+    Shard& shardOf(const std::vector<uint64_t>& key) { return shards[(uint64_t(Hash()(key)) >> 58) % std::size(shards)]; }
+    // The answer kept for key (none: not kept).
+    const KeptCall* find(const std::vector<uint64_t>& key)
+    {
+      Shard& shard = shardOf(key);
+      std::shared_lock lock(shard.mutex);
+      auto it = shard.answers.find(key);
+      return it == shard.answers.end() ? nullptr : &it->second;
+    }
+    void keep(std::vector<uint64_t> key, KeptCall answer)
+    {
+      Shard& shard = shardOf(key);
+      std::unique_lock lock(shard.mutex);
+      shard.answers.emplace(std::move(key), std::move(answer));
+    }
+  };
+  CallCache keptCalls;
+  // The key of a call of f that constRun may keep, false for one it never keeps (above).
+  bool keptCallKey(FunctionDecl* f, const std::vector<ConstValue>& args, const TypeContext& fctx, const std::vector<uint8_t>* categories,
+                   std::vector<uint64_t>& key);
+  bool keptCallKeyOf(const ConstValue& v, std::vector<uint64_t>& key, std::vector<const void*>& arrays, int depth);
+  // An answer kept for a call, taken here: its steps, values and nesting counted; false, nothing counted, where they
+  // pass a bound (the call is run instead).
+  bool keptCallFits(const KeptCall& kept);
+  // Whether a call's result may be kept: no pointer into an array, none of the evaluation's own objects.
+  static bool keptCallResult(const ConstValue& v, int depth);
+  // This thread's comparisons of two pointers into arrays (constPointerArith), writes of constCallPlaceRan, and reads of
+  // one it found (constCallPlace's): a run that compared or read is not kept, one that wrote leaves its asker what it left.
+  static thread_local uint64_t pointerComparisons;
+  static thread_local uint64_t placeRanWrites;
+  static thread_local uint64_t placeRanReads;
+  // And its places of variables of static storage the evaluation holds (constStaticTargetPlace: a global or a static
+  // local, whose first place reads its initializer), its reads of the const globals' values and of the layouts the
+  // evaluation keeps (constGlobalValues, a cached computation's own not counted: CachedEvaluation; byteLayouts), the
+  // variable template values it told the code generator of (ConstHooks::variable) and its failed statements
+  // (constFailedAt): a run that took any is not kept.
+  static thread_local uint64_t staticPlaces;
+  static thread_local uint64_t globalValueReads;
+  static thread_local uint64_t layoutReads;
+  static thread_local uint64_t variablesTold;
+  static thread_local uint64_t failedStatements;
   // The variable template values this thread is computing, each with its computation's level. One asked again while it is
   // computed has no value there, as clang and g++ have it (a variable read in its own initializer is no constant; Unreal's
   // operator<<(FArchive&, T&), constrained by !TModels_V<CInsertable<FArchive&>, T>, is a candidate of the insertion that

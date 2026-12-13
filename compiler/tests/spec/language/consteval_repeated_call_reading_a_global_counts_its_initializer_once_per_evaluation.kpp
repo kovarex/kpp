@@ -1,0 +1,23 @@
+// spec: a constant function's call asked again with the same argument values counts the steps its run would take in the evaluation asking it, where it reads a const global: the global's initializer runs at the evaluation's first read of it (about 400,000 steps of count(45000)) and is read from then on, so that readG(0) twice and 350,000 steps more is a constant, as is G with readH(0), and readH(0) with 700,000 steps more is none (the global's initializer runs in its evaluation), whatever an evaluation before took for the call
+// found by the speed round (2026-12-13): a run's result kept for the call's later askers (keptCalls) counted the steps of the evaluation that first ran it, with or without the global's initializer
+// kpp: -j 1
+// error: consteval_repeated_call_reading_a_global_counts_its_initializer_once_per_evaluation.kpp:21: error: the constexpr variable b is no constant: an evaluation of more than a million steps
+constexpr i32 count(i32 n)
+{
+  i32 s = 0;
+  for (i32 i = 0; i < n; ++i)
+    s += i % 7;
+  return s;
+}
+const i32 G = count(45000);
+constexpr i32 readG(i32 x) { return G + x; }
+constexpr i32 readH(i32 x) { return G + x; }
+constexpr i32 work(i32 n) { return count(n) - count(n) + n; }
+i32 main()
+{
+  constexpr i32 c = readG(0) + readG(0) + work(20000);
+  constexpr i32 a = G + readH(0);
+  static_assert(c == 2 * G + 20000 && a == 2 * G);
+  constexpr i32 b = readH(0) + work(40000);
+  return b;
+}

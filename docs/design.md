@@ -3552,7 +3552,11 @@ deep, [implimits]' recommended limits and clang's defaults. A cached answer (a s
 answer, a class's layout, a partial specialisation's match) keeps how much deeper its own computation nested, and an
 asker it answers nests that much deeper; past a bound the evaluation trips: no answer, why "constants nested more
 than 1024 deep", and nothing computed while it tripped is cached. Each cached computation also has its own budget of
-steps and values and its own const globals' values. C++ compilers count only the instantiations not made yet, so
+steps and values and its own const globals' values. A constant function's call on no object, its parameters all by
+value, is cached by the function and its arguments' values, but within its asker's budget: an asker it answers takes
+the steps and values its run took, as running it there would, and a run that read what the evaluation keeps for its
+later reads (a const global's value, a class's layout, a static variable) or left memory allocated is not cached. C++
+compilers count only the instantiations not made yet, so
 whether a deep recursion compiles depends on the order things are asked; kpp's declarations have no order and its
 threads no fixed one, so the count is the one with nothing made before ([differences][diffnest]). Every thread kpp
 starts has the same stack, 1 GB reserved (host::compilerStack: /STACK on Windows, glibc's thread default and main on
