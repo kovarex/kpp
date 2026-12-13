@@ -1,0 +1,103 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives, and incremental (docs/compile-speed.md, "The compile server"): a class template's member function whose body an edit makes call a function template (`twiceOf(this.value)`) asks for its instance, and the edit taken back asks for it no more; the instance, which a build from scratch never makes, is taken out with what only it asked for, as the instances an edited function's old walk asked for are
+// found by a survey of the game's edits through the compile server (2026-12-13): taking back an edit of ObjectPool::returnObject that called `this.freeObjects.reserve(...)` built the program from scratch ("not incremental: an instance an old template body asked for that nothing asks for now"), 30.0 and 30.6 s where the edit itself took 3.9 and 3.7 s (Linux debug build in a server, 4 cores); with the instance taken out, 3.5 and 3.8 s
+// steps: incremental
+//--- step: the program
+template<typename T>
+T twiceOf(T x)
+{
+  return addOne(x) + x - 1;
+}
+template<typename T>
+T addOne(T x)
+{
+  return x + 1;
+}
+template<typename T>
+struct Box
+{
+  T get() const { return this.value; }
+
+  T value;
+};
+int main()
+{
+  Box<i32> b(4);
+  std::println(b.get());
+  return 0;
+}
+// expect: 4
+//--- step: get() calls a function template
+template<typename T>
+T twiceOf(T x)
+{
+  return addOne(x) + x - 1;
+}
+template<typename T>
+T addOne(T x)
+{
+  return x + 1;
+}
+template<typename T>
+struct Box
+{
+  T get() const { return twiceOf(this.value) - this.value + 1; }
+
+  T value;
+};
+int main()
+{
+  Box<i32> b(4);
+  std::println(b.get());
+  return 0;
+}
+// expect: 5
+//--- step: the call taken out again
+template<typename T>
+T twiceOf(T x)
+{
+  return addOne(x) + x - 1;
+}
+template<typename T>
+T addOne(T x)
+{
+  return x + 1;
+}
+template<typename T>
+struct Box
+{
+  T get() const { return this.value; }
+
+  T value;
+};
+int main()
+{
+  Box<i32> b(4);
+  std::println(b.get());
+  return 0;
+}
+// expect: 4
+//--- step: called again
+template<typename T>
+T twiceOf(T x)
+{
+  return addOne(x) + x - 1;
+}
+template<typename T>
+T addOne(T x)
+{
+  return x + 1;
+}
+template<typename T>
+struct Box
+{
+  T get() const { return twiceOf(this.value) - this.value + 2; }
+
+  T value;
+};
+int main()
+{
+  Box<i32> b(4);
+  std::println(b.get());
+  return 0;
+}
+// expect: 6

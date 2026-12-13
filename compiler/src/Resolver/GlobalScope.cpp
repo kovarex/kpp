@@ -3819,7 +3819,8 @@ namespace
 }
 
 bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, const std::vector<const void*>& readers, std::string& why, size_t* dropped,
-                                     std::vector<const Decl*>* instancesOf, std::vector<const Ty*>* droppedClasses)
+                                     std::vector<const Decl*>* instancesOf, std::vector<const Ty*>* droppedClasses,
+                                     std::vector<const void*>* unasked)
 {
   // The classes and enumerations of the old copies of the instances checked again or taken out go with them (localTypesOfCopy).
   // Until 2026-12-13 the polymorphic local class of a function template's instances, checked again as they read a class that a
@@ -4097,7 +4098,11 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
     if (callersRead && r->deducedReturn != deducedBefore)
       return why = "an instance of a changed template deduces another return type", false;
   }
-  // An instance the old checks asked for and nothing asks for now would not be in a build from scratch.
+  // An instance the old checks asked for and nothing asks for now would not be in a build from scratch: the caller takes it out
+  // once the files are walked again (unasked: dropUnusedInstances, with what only it asked for), or the build is from scratch.
+  // Until 2026-12-13 every such instance made it one: taking back an edit of the game's ObjectPool::returnObject that called
+  // `this.freeObjects.reserve(...)` took 37 s, where the edit took 5 (kpp/server_template_body_that_asks_for_an_instance_no_
+  // more_is_incremental).
   if (!requestedBefore.empty())
   {
     auto drop = [&](Dependencies& d)
@@ -4129,8 +4134,10 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
       for (auto& [key, inst] : shard.classes)
         drop(inst->deps);
     }
-    if (!requestedBefore.empty())
+    if (!requestedBefore.empty() && !unasked)
       return why = "an instance an old template body asked for that nothing asks for now", false;
+    if (unasked)
+      unasked->insert(unasked->end(), requestedBefore.begin(), requestedBefore.end());
   }
   return true;
 }
@@ -5155,7 +5162,7 @@ GlobalScope::InstantiationStats GlobalScope::rewalkCounts() const
   return out;
 }
 
-void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances, const ParsedFile& file, InstantiationStats& dropped,
+void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances, const ParsedFile* file, InstantiationStats& dropped,
                                       std::vector<const Decl*>& templates, std::vector<const Ty*>& droppedClasses)
 {
   // The instances the old walks asked for that no one asks for now, and what only they asked for: a
@@ -5166,13 +5173,15 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
   // (A declaration's typing whose declaration the file no longer has, a local of a body replaced by
   // its edit, is no root: what it asked for is the old body's.)
   std::unordered_set<const Node*> current;
-  forEachNode(file.decls, [&](Node* n) { current.insert(n); });
+  if (file)
+    forEachNode(file->decls, [&](Node* n) { current.insert(n); });
   std::vector<std::vector<const void*>> rootParts(std::size(impl->declDependencies) + 1);
   std::vector<const void*> staleUses = instances; // the old walks' requests, and those of the declarations they made
+  if (file)
   {
     std::lock_guard lock(impl->typeDependenciesMutex);
     for (auto& [owner, deps] : impl->typeDependencyOwners)
-      if (owner->file == &file && !current.count(owner))
+      if (owner->file == file && !current.count(owner))
       {
         std::lock_guard l(deps->mutex);
         for (auto& [kind, what] : deps->list.uses)
@@ -5269,12 +5278,12 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
   std::unordered_map<const Ty*, bool> goneIn;
   std::function<bool(const Ty*)> gone = [&](const Ty* t)
   {
-    if (!t)
+    if (!t || !file)
       return false;
     if (auto known = goneIn.find(t); known != goneIn.end())
       return known->second;
     goneIn[t] = false;
-    bool found = t->kind == TyKind::Lambda && t->decl && t->decl->file == &file && t->decl->kind == NodeKind::ClassDecl &&
+    bool found = t->kind == TyKind::Lambda && t->decl && t->decl->file == file && t->decl->kind == NodeKind::ClassDecl &&
                  static_cast<const ClassDecl*>(t->decl)->lambda && !current.count(static_cast<const ClassDecl*>(t->decl)->lambda);
     found = found || gone(t->inner);
     for (const Ty* a : t->args)
@@ -5286,8 +5295,8 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
     std::lock_guard lock(shard.mutex);
     for (auto& [key, r] : shard.map)
     {
-      bool forGone = r->of && r->of->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(r->of)->lambda &&
-                     r->of->file == &file && !current.count(static_cast<const ClassDecl*>(r->of)->lambda);
+      bool forGone = file && r->of && r->of->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(r->of)->lambda &&
+                     r->of->file == file && !current.count(static_cast<const ClassDecl*>(r->of)->lambda);
       if (!forGone && r->recheck)
       {
         forGone = gone(r->recheck->thisType) || gone(r->recheck->lambdaTy);

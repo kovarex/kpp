@@ -243,7 +243,8 @@ elsewhere it lists every root each build. Then, by what changed:
   in its file, which an edit elsewhere in the file does not change; an edit that gives a kept one another number is a
   build from scratch.
 - **A template's body:** its instances are copied from the new body and checked again, each with its own
-  arguments.
+  arguments. An instance that their old checks asked for and nothing asks for now (the edit took out the call that
+  made it) is taken out, with what only it asked for, once the edited files are walked again.
 - **A body the compile-time evaluator ran** (any function's: kpp's evaluator runs any function): what ran it is
   walked again, and the cached answers that ran it are dropped. One that a class's layout ran (a member's type,
   `Bytes<capacity()>`, an alignment) or an enumeration's values ran (`Second = compute()`) is built from scratch: the

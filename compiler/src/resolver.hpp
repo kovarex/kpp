@@ -495,12 +495,13 @@ public:
   bool endRewalk();
   void forgetWalks(const ParsedFile& file);
   std::vector<const void*> instancesWalksUse(const ParsedFile& file);
-  // Those of the instances (the old walks' of file) no walk or used instance asks for now, and what only they asked
+  // Those of the instances (the old walks' of file, or with no file those that the old checks of instances checked again
+  // asked for: recheckInstancesOf's unasked) no walk or used instance asks for now, and what only they asked
   // for, taken out of the tables with their statistics and errors (a server's edit; a build from
   // scratch never makes them): what the report counted of them added to dropped, their templates to
   // templates. (One codegen still asks for, through a use the recorded dependencies do not hold, it
   // makes again from its template: the same code, made after the resolve.)
-  void dropUnusedInstances(const std::vector<const void*>& instances, const ParsedFile& file, InstantiationStats& dropped,
+  void dropUnusedInstances(const std::vector<const void*>& instances, const ParsedFile* file, InstantiationStats& dropped,
                            std::vector<const Decl*>& templates, std::vector<const Ty*>& droppedClasses);
   // What the instances a rewalk made (beginRewalk to endRewalk) added to the report's counts.
   InstantiationStats rewalkCounts() const;
@@ -623,7 +624,10 @@ public:
   // instance checked again or taken out (once each, in their files' order), what codegen emits their
   // instances again from: what it asked instanceBody for (and the definition whose body was copied,
   // where that is another declaration). droppedClasses: the classes and enumerations the old copies of those instances declare
-  // (codegen drops their names and layouts, as a replaced body's).
+  // (codegen drops their names and layouts, as a replaced body's). unasked: the instances the old checks asked for that no
+  // unit asks for now, the walks of the files walked again aside (forgotten: walked after this), which a build from scratch
+  // may not make (dropUnusedInstances takes out those that no walk reaches once the files are walked); without it such an
+  // instance makes it false.
   // Of functions, those with an instance record that copied their body, though they are no template
   // (the evaluator runs a function from such a copy; an `auto` return typed before its file's walk
   // makes one): a body edit of one has its copy made anew (recheckInstancesOf), as a template's.
@@ -661,7 +665,7 @@ public:
   bool layoutHoldsAny(const Ty* t, const std::vector<const Decl*>& classes);
   bool recheckInstancesOf(const std::vector<FunctionDecl*>& sources, const std::vector<const void*>& readers, std::string& why,
                           size_t* dropped = nullptr, std::vector<const Decl*>* instancesOf = nullptr,
-                          std::vector<const Ty*>* droppedClasses = nullptr);
+                          std::vector<const Ty*>* droppedClasses = nullptr, std::vector<const void*>* unasked = nullptr);
   // The instance statistics as the resolve counts them: every instance walk's but codegen's.
   ResolveStats instanceStatsAtResolveEnd();
 

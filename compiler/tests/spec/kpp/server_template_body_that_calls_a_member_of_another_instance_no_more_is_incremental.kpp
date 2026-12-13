@@ -1,0 +1,88 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives, and incremental: a class template's member function whose body an edit makes call a member of another class template's instance (`this.free.reserve(...)` of `std::Vector<T*>`) asks for that member's instance, and the edit taken back asks for it no more; the instance is taken out, as a build from scratch never makes it, and made again when the call is put back (the shape of the game's edit in kpp/server_template_body_that_asks_for_an_instance_no_more_is_incremental)
+// steps: incremental
+//--- step: the program
+template<typename T>
+class Pool
+{
+public:
+  void give(T* p)
+  {
+    this.free.push_back(p);
+  }
+
+  std::Vector<T*> free;
+};
+int main()
+{
+  Pool<i32> pool;
+  i32 a = 1;
+  pool.give(&a);
+  std::println(pool.free.size());
+  return 0;
+}
+// expect: 1
+//--- step: give() reserves room first
+template<typename T>
+class Pool
+{
+public:
+  void give(T* p)
+  {
+    this.free.reserve(this.free.size() + 8);
+    this.free.push_back(p);
+  }
+
+  std::Vector<T*> free;
+};
+int main()
+{
+  Pool<i32> pool;
+  i32 a = 1;
+  pool.give(&a);
+  std::println(pool.free.size());
+  return 0;
+}
+// expect: 1
+//--- step: that call taken out again
+template<typename T>
+class Pool
+{
+public:
+  void give(T* p)
+  {
+    this.free.push_back(p);
+  }
+
+  std::Vector<T*> free;
+};
+int main()
+{
+  Pool<i32> pool;
+  i32 a = 1;
+  pool.give(&a);
+  std::println(pool.free.size());
+  return 0;
+}
+// expect: 1
+//--- step: put back, with more room
+template<typename T>
+class Pool
+{
+public:
+  void give(T* p)
+  {
+    this.free.reserve(this.free.size() + 9);
+    this.free.push_back(p);
+  }
+
+  std::Vector<T*> free;
+};
+int main()
+{
+  Pool<i32> pool;
+  i32 a = 1;
+  pool.give(&a);
+  std::println(pool.free.size());
+  return 0;
+}
+// expect: 1
