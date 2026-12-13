@@ -509,11 +509,14 @@
     static constexpr int fromLevel = 4;
   };
   static thread_local SubstTypeMemo* substTypeMemo; // the outermost computation's, none outside one
-  // Declarations whose types this thread is computing (without a substitution), each with its
-  // computation's level, and the lowest level a cycle was cut at inside the current computation.
+  // Declarations whose types this thread is computing, each with its substitution (null for none) and, under one, the
+  // file its lookups are made for (lookupFile, as a kept answer's: DeclaredAnswer), and its computation's level; and the
+  // lowest level a cycle was cut at inside the current computation.
   struct TypeInProgress
   {
     Decl* decl;
+    const Subst* subst;
+    const ParsedFile* file;
     int level;
   };
   static thread_local std::vector<TypeInProgress> typesInProgress;

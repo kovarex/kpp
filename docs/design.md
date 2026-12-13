@@ -3577,8 +3577,10 @@ template's type under its arguments; a written type's own parts (a pointee, a te
 depth, only a name leading to another declaration's text does (the parser bounds how deep a written type nests). A
 declaration keeps how much deeper its type's computation nested beside the type (Decl::typeNeeded), and a type under
 a substitution, kept in no declaration, is computed once within the outermost such computation. A declaration whose
-type is asked while it is being computed (a C struct's member `UOW UOW;`, the name finding the member before the
-typedef) has no type there, at once, and the computation takes the name's other meaning; a computation a cycle was
+type is asked while it is being computed, under the same arguments if any (a C struct's member `UOW UOW;`, the name
+finding the member before the typedef; a class template's member whose return type names its class's next instance's,
+`S<n - 1>::next`, in the template's own check, where `n - 1` is not known), has no type there, at once, and the
+computation takes the name's other meaning; a computation a cycle was
 cut through from outside it is not kept (it holds for the way in, not for every asker). Past 4096 levels the
 variable whose type it is gets the error "the type of d: ... nested more than 4096 deep" (clang's bound is 1024
 nested instantiations).

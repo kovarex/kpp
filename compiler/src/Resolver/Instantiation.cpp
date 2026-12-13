@@ -3370,13 +3370,17 @@ auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*
   // type's name finds the member first, then the typedef): no type from here, at once, and the way
   // past it is taken (a name's other meaning); it ran on to the bound of 40 before, and the bound of
   // levels now. Not kept by what it was cut through from (cycleCutAt).
-  if (useCache)
-    for (const TypeInProgress& p : typesInProgress)
-      if (p.decl == d)
-      {
-        cycleCutAt = std::min(cycleCutAt, p.level);
-        return types.unknown();
-      }
+  // Under a substitution, the same one: a member whose declared type names its class's next instance's
+  // (Eigen's `h_array_reduce<Reducer, T, N, n - 1>::run` in its own return type) asks for itself again when the
+  // argument is not known (`n - 1` of a template parameter n). Until 2026-12-13 only a computation without one was
+  // cut: the recursion ran on until a bound stopped it, and nothing computed below that is kept, so each level asked
+  // the next again: checking the class template alone passed 3 GB in 24 s, and converting Eigen 10 GB in 80 s.
+  for (const TypeInProgress& p : typesInProgress)
+    if (p.decl == d && sameArguments(p.subst, subst) && (useCache || p.file == lookupFile))
+    {
+      cycleCutAt = std::min(cycleCutAt, p.level);
+      return types.unknown();
+    }
   // Under a substitution, one computed earlier in the outermost such computation (SubstTypeMemo).
   std::optional<SubstTypeMemo> ownMemo;
   std::vector<const void*> memoKey;
@@ -3431,21 +3435,11 @@ auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*
     return types.unknown();
   struct InProgress
   {
-    InProgress(Decl* d, bool own) : own(own)
-    {
-      if (own)
-        typesInProgress.push_back({d, cachedLevels});
-    }
-    ~InProgress()
-    {
-      if (own)
-        typesInProgress.pop_back();
-    }
+    InProgress(Decl* d, const Subst* subst) { typesInProgress.push_back({d, subst, subst ? lookupFile : nullptr, cachedLevels}); }
+    ~InProgress() { typesInProgress.pop_back(); }
     InProgress(const InProgress&) = delete;
     InProgress& operator=(const InProgress&) = delete;
-
-    bool own;
-  } inProgress(d, useCache);
+  } inProgress(d, useCache ? nullptr : subst);
   uint64_t cuts = lookupCuts;
   const Ty* result = computeDeclaredType(d, subst, 0);
   // A cycle cut through an outer computation's declaration: this answer holds for the way in this
@@ -3475,6 +3469,19 @@ auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*
       d->cachedType.store(result, std::memory_order_release);
     }
   return result;
+}
+
+auto GlobalScope::Impl::sameArguments(const Subst* a, const Subst* b) -> bool
+{
+  bool aNone = !a || a->empty(), bNone = !b || b->empty();
+  if (aNone || bNone)
+    return aNone == bNone;
+  if (a->failed != b->failed || a->ofSpecialization != b->ofSpecialization || a->pairs.size() != b->pairs.size())
+    return false;
+  for (size_t i = 0; i < a->pairs.size(); ++i)
+    if (a->pairs[i].param != b->pairs[i].param || a->pairs[i].type != b->pairs[i].type)
+      return false;
+  return true;
 }
 
 auto GlobalScope::Impl::declaredHash(const Decl* d, const ParsedFile* file, const Subst& s) -> size_t

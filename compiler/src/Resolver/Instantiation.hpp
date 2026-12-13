@@ -368,6 +368,9 @@
     Nesting needed;
   };
   static size_t declaredHash(const Decl* d, const ParsedFile* file, const Subst& s);
+  // Whether two substitutions give the same arguments to the same parameters (null and empty alike: none), as
+  // DeclaredAnswer::same compares them: a declaration's type computed under one is computed under the other.
+  static bool sameArguments(const Subst* a, const Subst* b);
   static bool declaredInFunction(const Decl* d);
   KeptShard<DeclaredAnswer> declaredShards[64];
 

@@ -1,0 +1,65 @@
+// spec: a declaration's type computed under a substitution that needs the same declaration's type under the same arguments has none there, at once, as one computed without a substitution has (design.md, "Compile-time evaluation: one interpreter"): a class template's member whose return type names its class's next instance's member, `HArrayReduce<Reducer, T, N, n - 1>::run`, asks for itself again in the template's own check, where `n - 1` of the parameter n is not known, and the recursion ran on, each level computing the next anew: checking this file took more than 3 GB. The instances are computed as before (`10 24`, `3`)
+// blender: Eigen's MoreMeta.h h_array_reduce (its array_sum and array_prod): converting Eigen in Blender's tree passed 10 GB in 80 s
+template<typename Reducer, typename T, usize N, usize n = N - 1>
+struct HArrayReduce
+{
+  static auto run(std::Array<T, N> values, T identity) -> decltype(Reducer::run(HArrayReduce<Reducer, T, N, n - 1>::run(values, identity), values[n]))
+  {
+    return Reducer::run(HArrayReduce<Reducer, T, N, n - 1>::run(values, identity), values[n]);
+  }
+};
+
+template<typename Reducer, typename T, usize N>
+struct HArrayReduce<Reducer, T, N, 0>
+{
+  static T run(const std::Array<T, N>& values, T) { return values[0]; }
+};
+
+template<typename Reducer, typename T>
+struct HArrayReduce<Reducer, T, 0>
+{
+  static T run(const std::Array<T, 0>&, T identity) { return identity; }
+};
+
+template<typename Reducer, typename T, usize N>
+auto arrayReduce(const std::Array<T, N>& values, T identity) -> decltype(HArrayReduce<Reducer, T, N>::run(values, identity))
+{
+  return HArrayReduce<Reducer, T, N>::run(values, identity);
+}
+
+struct Sum
+{
+  static i32 run(i32 a, i32 b) { return a + b; }
+};
+
+struct Product
+{
+  static i32 run(i32 a, i32 b) { return a * b; }
+};
+
+// The shape alone, never used: the template's own check asks for `next`'s type under `n - 1` of a parameter.
+template<usize n>
+struct Countdown
+{
+  static auto next(i32 x) -> decltype(Countdown<n - 1>::next(x)) { return x; }
+};
+
+template<usize n>
+struct Steps
+{
+  static auto count(i32 x) -> decltype(Steps<n - 1>::count(x)) { return Steps<n - 1>::count(x) + 1; }
+};
+
+template<>
+struct Steps<0>
+{
+  static i32 count(i32 x) { return x; }
+};
+
+i32 main()
+{
+  std::Array<i32, 4> values = {1, 2, 3, 4};
+  std::println(arrayReduce<Sum>(values, 0), " ", arrayReduce<Product>(values, 1));
+  std::println(Steps<3>::count(0));
+  return 0;
+}
