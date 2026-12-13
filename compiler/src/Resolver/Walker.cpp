@@ -3201,7 +3201,7 @@ auto GlobalScope::Impl::Walker::reportAmbiguity(const Lookup& l, const Qualified
   {
     // (a qualified name: one the namespace it names declares none of, which two namespaces its using-directives
     // nominate declare, [namespace.qual] 2: `C::Thing` of `namespace C { using namespace A; using namespace B; }`; until
-    // 2026-12-08 the first one's was taken, silently)
+    // 2026-12-08 the first one's was taken, silently; or one that it and an inline namespace of it declare)
     if (!l.foundIn || l.foundIn->kind != ScopeKind::Namespace)
       return;
     for (size_t i = 0; i < name.parts.size(); ++i)
@@ -3210,10 +3210,23 @@ auto GlobalScope::Impl::Walker::reportAmbiguity(const Lookup& l, const Qualified
       else if (i > 0)
         return; // (an operator's or a destructor's name)
   }
+  // (two declarations of one namespace, one or both in an inline namespace of it, [namespace.def] 7: no using-directive's;
+  // until 2026-12-13 the message said a using-directive reached them, of Blender's sculpt brushes' `LocalData`)
+  auto inlineNamespace = [](const Decl* p) { return p && p->kind == NodeKind::NamespaceDecl && static_cast<const NamespaceDecl*>(p)->isInline; };
+  auto namespaceOf = [&](const Decl* d) -> const Scope*
+  {
+    const Decl* p = d->parent;
+    while (inlineNamespace(p))
+      p = p->parent;
+    return p ? p->ownScope : nullptr;
+  };
+  bool inlineNamespaces = (inlineNamespace(l.decl->parent) || inlineNamespace(l.ambiguousWith->parent)) &&
+                          namespaceOf(l.decl) == namespaceOf(l.ambiguousWith);
   impl.reportCheckerError(file, token, "'" + spelled + "' is ambiguous: the one declared at " + impl.locationOf(l.decl->file, l.decl->token) + " and the one at " +
                                            impl.locationOf(l.ambiguousWith->file, l.ambiguousWith->token) +
-                                           (name.parts.size() == 1 ? " (a using-directive puts both at one level)"
-                                                                   : " (the namespace's using-directives reach both)"));
+                                           (inlineNamespaces         ? " (an inline namespace's names are its enclosing namespace's too)"
+                                            : name.parts.size() == 1 ? " (a using-directive puts both at one level)"
+                                                                     : " (the namespace's using-directives reach both)"));
 }
 
 // A class template's name alone in a class with two bases of that template's classes, one a specialization (`struct Two :

@@ -1,0 +1,25 @@
+// spec: a name that a namespace declares and its inline namespaces in other files declare too is ambiguous where it is looked for in the namespace ([namespace.def] 7, [namespace.qual] 2), an error that names the namespace's own declaration and, of the inline namespaces' declarations, the one in the namespace whose name comes last, whatever order the compiler's threads index the files in: the same message at every run, for the name written alone and qualified
+// found converting Blender (2026-12-13): the inline namespaces were searched in the order the index's threads reached their files, so the error named another of their declarations from one run to the next (87 errors about the sculpt brushes' `LocalData`, each file's own in the inline namespace the converter writes for its anonymous namespace), and said that a using-directive put the two at one level
+// error: inline_namespaces_ambiguity_names_the_same_declarations_at_every_run.kpp:16: error: 'LocalData' is ambiguous: the one declared at
+// error: inline_namespaces_ambiguity_names_the_same_declarations_at_every_run.kpp:23: error: 'brushes::LocalData' is ambiguous: the one declared at
+// error: inline_namespaces_ambiguity_names_the_same_declarations_at_every_run.kpp:9 and the one at
+// error: a.kpp:5 (an inline namespace's names are its enclosing namespace's too)
+namespace brushes
+{
+  struct LocalData
+  {
+    i32 positions = 0;
+  };
+
+  i32 countPositions()
+  {
+    LocalData data;
+    return data.positions;
+  }
+}
+
+i32 main()
+{
+  brushes::LocalData data;
+  return data.positions + brushes::countPositions();
+}
