@@ -1,0 +1,53 @@
+// spec: an object of a class is an error when a pure virtual function that nothing overrides is in a base of a base or in its second base, as in C++ (classes/abstract_class_object_is_error), and no error when a class between them overrides it: every base of the class is read, from the class up
+// error: abstract_class_found_through_a_base_of_a_base_or_a_second_base.kpp:49: error: an object of the abstract class Deep
+// error: abstract_class_found_through_a_base_of_a_base_or_a_second_base.kpp:50: error: an object of the abstract class Tagged
+class Shape
+{
+public:
+  virtual i32 area() const = 0;
+};
+
+class Box : public Shape
+{
+public:
+  i32 width = 2;
+};
+
+class Deep : public Box
+{
+public:
+  i32 depth = 3;
+};
+
+class Square : public Box
+{
+public:
+  virtual i32 area() const override { return 4; }
+};
+
+class Label
+{
+public:
+  i32 size = 1;
+};
+
+class Named
+{
+public:
+  virtual i32 id() const = 0;
+};
+
+class Tagged : public Label, public Named
+{
+public:
+  i32 tag = 5;
+};
+
+i32 main()
+{
+  Square square;
+  Deep deep;
+  Tagged tagged;
+  std::println(square.area(), " ", deep.depth, " ", tagged.tag);
+  return 0;
+}

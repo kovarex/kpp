@@ -1322,10 +1322,42 @@ auto GlobalScope::Impl::polymorphicClass(const Ty* t, int depth) -> std::optiona
   return false;
 }
 
+auto GlobalScope::Impl::declaresPure(const Ty* t, int depth) -> std::optional<bool>
+{
+  if (!t->isKnown() || types.isDependent(t) || depth > maxNestedLevels)
+    return std::nullopt;
+  if (t->kind != TyKind::Class)
+    return false;
+  ClassDecl* def = classDefinition(t);
+  if (!def)
+    return std::nullopt;
+  for (Decl* m : membersRead(def))
+    if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Pure) && !(m->flags & (DF_Static | DF_Constructor)) &&
+        m->templateParams.empty())
+      return true;
+  std::vector<const Ty*> bases;
+  if (!directBases(t, def, bases))
+    return std::nullopt;
+  for (const Ty* b : bases)
+  {
+    std::optional<bool> p = declaresPure(b, depth + 1);
+    if (!p || *p)
+      return p;
+  }
+  return false;
+}
+
 auto GlobalScope::Impl::abstractClass(const Ty* t, std::unordered_set<std::string> overridden, int depth) -> std::optional<bool>
 {
   if (!t->isKnown() || types.isDependent(t) || depth > maxNestedLevels)
     return std::nullopt;
+  // A class without a pure virtual function in it or its bases is not abstract: the keys of all their member functions
+  // (overrideKey, each one's declared type) are made only for one with. Each local of a class type asks it
+  // (Walker::checkAbstractObject), and the keys were 1.8% of the CPU time of the game's debug build. The classes are read
+  // in the order below, so an unknown one gives the same nullopt.
+  if (depth == 0)
+    if (std::optional<bool> pure = declaresPure(t); !pure || !*pure)
+      return pure;
   if (t->kind != TyKind::Class)
     return false;
   ClassDecl* def = classDefinition(t);
