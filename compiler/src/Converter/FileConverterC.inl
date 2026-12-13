@@ -5148,22 +5148,46 @@
     // `PNG_FUNCTION(void, (PNGCBAPI png_safe_error), (...), PNG_NORETURN)` and its PNG_INTERNAL_CALLBACK declarations,
     // `void (png_safe_error) (...)` once the calling convention is written out as nothing): the name alone, as
     // convertTokens writes one outside a macro. After a name, a type's word or `*`, as there, and before a parameter list.
-    std::string cUnwrapDeclaratorNamesIn(const std::string& expansion)
+    // In C++ also after `&`, `&&` and a template's `>`, and an operator's name: Eigen writes its functions' names in
+    // parentheses so that a function-like macro of the name does not expand (GlobalFunctions.h's `inline const
+    // Eigen::CwiseUnaryOp<...>(NAME)(const Eigen::ArrayBase<Derived>& x)`, EIGEN_MAKE_CWISE_BINARY_OP's `(METHOD)(` with
+    // METHOD `operator-`), which kpp's grammar reads as a call; until 2026-12-13 they stayed, 140 parse errors in Eigen's
+    // classes. In C++ only where the expansion declares, its top level: outside its braces (a body's `return (f)(x);`)
+    // and parentheses, and not in a declaration's initializer, after its `=` (`auto v = Box<T>(f)(x);`, a call).
+    std::string unwrapDeclaratorNamesIn(const std::string& expansion)
     {
       static const std::set<std::string_view> typeWords = {"void", "char", "short", "int", "long", "float", "double", "signed",
                                                            "unsigned", "const", "volatile", "_Bool"};
+      static const std::set<std::string_view> cppTypeWords = {"bool", "auto", "wchar_t", "char8_t", "char16_t", "char32_t"};
+      bool cpp = !in.c;
       std::string out;
-      bool declaratorBefore = false; // (the last token was a name, a type's word or `*`)
+      bool declaratorBefore = false; // (the last token was a name, a type's word or `*`; in C++ also `&`, `&&` or `>`)
+      // (C++: the braces and parentheses around, the `<...>` of a template's head, and whether an `=` of the declaration
+      // came: what is unwrapped is at the top level, outside these)
+      int braces = 0, parens = 0, templateHead = 0;
+      bool initializer = false, templateNext = false;
+      std::string_view lastWord;
       auto skipSpace = [&](size_t k)
       {
         while (k < expansion.size() && isspace((unsigned char)expansion[k]))
           ++k;
         return k;
       };
+      // C++: an operator's name from k, after `operator` (`operator-`, `operator==`, `operator()`, `operator[]`): its end, or k
+      auto operatorEnd = [&](size_t k)
+      {
+        k = skipSpace(k);
+        if (expansion.compare(k, 2, "()") == 0 || expansion.compare(k, 2, "[]") == 0)
+          return k + 2;
+        size_t e = k;
+        while (e < expansion.size() && strchr("+-*/%^&|~!=<>,", expansion[e]) && expansion[e] != '\0')
+          ++e;
+        return e;
+      };
       for (size_t i = 0; i < expansion.size();)
       {
         char ch = expansion[i];
-        if (ch == '"' || ch == '\'')
+        if (ch == '"' || (ch == '\'' && !(cpp && isDigitSeparator(expansion, i))))
         {
           size_t end = i + 1;
           while (end < expansion.size() && expansion[end] != ch)
@@ -5188,21 +5212,26 @@
           while (end < expansion.size() && isIdentChar(expansion[end]))
             ++end;
           std::string_view word(expansion.data() + i, end - i);
-          declaratorBefore = typeWords.count(word) || lookupKeyword(word) == UINT32_MAX;
+          declaratorBefore = typeWords.count(word) || (cpp && cppTypeWords.count(word)) || lookupKeyword(word) == UINT32_MAX;
+          templateNext = cpp && word == "template";
+          lastWord = word;
           out.append(word);
           i = end;
           continue;
         }
-        if (ch == '(' && declaratorBefore)
+        if (ch == '(' && declaratorBefore && (!cpp || (braces == 0 && parens == 0 && templateHead == 0 && !initializer)))
         {
           size_t name = skipSpace(i + 1), nameEnd = name;
           while (nameEnd < expansion.size() && isIdentChar(expansion[nameEnd]))
             ++nameEnd;
+          if (cpp && expansion.compare(name, nameEnd - name, "operator") == 0 && nameEnd - name == 8)
+            if (size_t e = operatorEnd(nameEnd); e > skipSpace(nameEnd))
+              nameEnd = e;
           size_t close = skipSpace(nameEnd);
           if (nameEnd > name && !isdigit((unsigned char)expansion[name]) && close < expansion.size() && expansion[close] == ')')
             if (size_t open = skipSpace(close + 1); open < expansion.size() && expansion[open] == '(')
             {
-              if (!out.empty() && isIdentChar(out.back()))
+              if (!out.empty() && (isIdentChar(out.back()) || out.back() == '>'))
                 out += ' ';
               out.append(expansion, name, nameEnd - name);
               counts.add("parenthesized declarator names unwrapped");
@@ -5211,8 +5240,35 @@
               continue;
             }
         }
+        if (cpp)
+        {
+          // (an `=` alone, not one of `==`, `<=`, `+=` ..., nor an operator's name: `operator=`)
+          bool alone = ch == '=' && (i + 1 == expansion.size() || expansion[i + 1] != '=') &&
+                       (i == 0 || !strchr("=!<>+-*/%&|^", expansion[i - 1])) && lastWord != "operator";
+          if (ch == '{')
+            ++braces;
+          else if (ch == '}' && braces > 0 && --braces == 0)
+            initializer = false; // (a body's end: the next declaration)
+          else if (ch == '(')
+            ++parens;
+          else if (ch == ')' && parens > 0)
+            --parens;
+          else if (ch == '<' && (templateNext || templateHead > 0))
+            ++templateHead;
+          else if (ch == '>' && templateHead > 0)
+            --templateHead;
+          else if (alone && braces == 0 && parens == 0 && templateHead == 0)
+            initializer = true;
+          else if ((ch == ';' || ch == ',') && braces == 0 && parens == 0 && templateHead == 0)
+            initializer = false;
+          if (!isspace((unsigned char)ch))
+          {
+            templateNext = false;
+            lastWord = {};
+          }
+        }
         if (!isspace((unsigned char)ch))
-          declaratorBefore = ch == '*';
+          declaratorBefore = ch == '*' || (cpp && (ch == '&' || ch == '>'));
         out += ch;
         ++i;
       }
