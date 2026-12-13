@@ -2169,6 +2169,10 @@ by one, again at every upstream update.
   otherwise, so that its conversion would differ there (a line of a class, a function or an initializer, a macro its
   code uses), is an error; one that only drops top-level declarations is none, kpp having them for every file, unless
   every #include of it drops them: C++ compiles them in no file, and that is an error.
+- C++: an object-like macro that is written out at its uses, no constant (its body names something the program may
+  vary: Blender's `#define _BMESH_DUMMY_ABORT abort`, beside its variables named abort), is written out wherever the
+  preprocessor writes it, before a `(` in another macro's expansion too (BMESH_ASSERT's text calls
+  `_BMESH_DUMMY_ABORT()`: `abort()`), unless a function-like macro of its name is defined there.
 - The conversion's last pass over each output file's text drops every `static` at namespace scope the conversion left
   (one a macro's use writes, one in a declaration the C++ parse did not read, one in a named namespace or a header),
   which kpp refuses: the name stays global, and the report counts them.

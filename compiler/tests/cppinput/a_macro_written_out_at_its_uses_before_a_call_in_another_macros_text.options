@@ -1,0 +1,1 @@
+--convert-platform linux --convert-predefines a_macro_written_out_at_its_uses_before_a_call_in_another_macros_text.predefines

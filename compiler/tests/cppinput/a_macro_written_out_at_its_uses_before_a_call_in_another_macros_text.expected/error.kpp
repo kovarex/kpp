@@ -1,0 +1,6 @@
+// An assertion whose text calls a hook where it fails, the hook a macro of the build's choosing (Blender's
+// bmesh_error.hh: BMESH_ASSERT calls _BMESH_DUMMY_ABORT(), `abort` where the build defines WITH_ASSERT_ABORT).
+
+namespace blender {
+// macro written out at its uses: FAIL_HOOK
+}  // namespace blender

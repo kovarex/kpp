@@ -1290,9 +1290,14 @@
             // `"" MEMERRMSG`), which convertTokens writes out at the uses it sees, but not in here.
             // Another name for a function is one before a call too: luaconf.h's lua_number2str is
             // `sprintf(...)`, which override_printf.h's `#define sprintf trio_sprintf` makes trio's
-            // in Lua's C++ build (the C runtime's printed 0/0 as `-nan(ind)`, trio `nan`).
+            // in Lua's C++ build (the C runtime's printed 0/0 as `-nan(ind)`, trio `nan`). In C++ any
+            // object macro written out is one before a call, where no function-like macro of its name
+            // holds, as the preprocessor rescans it and as convertTokens writes such a call in the text:
+            // Blender's bmesh_error.hh `#define _BMESH_DUMMY_ABORT abort` (written out: Blender has
+            // variables named abort), which BMESH_ASSERT's text calls; until 2026-12-14 its uses in
+            // BMESH_ASSERT's expansions stayed `_BMESH_DUMMY_ABORT()`, "not declared" (36 errors).
             if (const std::string* om = objectMacroUseAt(name, useOffset);
-                om && (!(j < result.size() && result[j] == '(') || isAliasMacro(name, *om)) &&
+                om && (!(j < result.size() && result[j] == '(') || isAliasMacro(name, *om) || (!in.c && !inner)) &&
                 !(i > 0 && (result[i - 1] == '.' || (result[i - 1] == '>' && i > 1 && result[i - 2] == '-') ||
                             (result[i - 1] == ':' && i > 1 && result[i - 2] == ':'))) &&
                 !cOwnConstant(name))
