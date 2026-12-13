@@ -3433,13 +3433,16 @@ candidate is called where it takes the operands better than the built-in operato
 `a + b` of two Color calls `operator+(Color, i32)`, which takes a Color as it is where the built-in `+` promotes both,
 and `a == b` of two Color is the built-in comparison beside a template's `operator==(E, E)`, which takes them as well
 and is a template. A candidate that takes them as well as the built-in operator, no template and not of its parameter
-types, or better for one operand and worse for the other, is ambiguous with it: an error. `a == b` and `a != b` rank the
-operator==s that take the operands as written beside the ones that take them reversed and the built-in operator, as C++
-ranks its rewritten candidates ([over.match.oper] 3.4, [over.match.best]): `O1 == P0` of an Other and a Plain calls
-`operator==(Plain, Other)` with the operands reversed, and on a tie a function goes before a template's specialization,
-then the built-in operator or one that takes the operands as written before a reversed one. `a != b` is `!(a == b)` with
-the operator `a == b` calls, the built-in one where that is it. A kpp enum's own member operator== is a candidate both
-ways, as a class's is.
+types, or better for one operand and worse for the other, is ambiguous with it: an error. A comparison ranks the
+operators that take the operands as written beside C++'s rewritten and reversed candidates and the built-in operator
+([over.match.oper] 3.4, [over.match.best]): `O1 == P0` of an Other and a Plain calls `operator==(Plain, Other)` with the
+operands reversed, `P0 < O1` beside `operator<=>(Plain, Other)` is `(P0 <=> O1) < 0`, `O1 < P0` is `0 < (P0 <=> O1)` and
+`O1 <=> P0` is `0 <=> (P0 <=> O1)`. On a tie a function goes before a template's specialization, then the built-in
+operator or the operator written before a rewritten one (a relation's operator<=>, a reversed one), then of two rewritten
+ones the one that takes the operands as written. The built-in operator is no candidate beside a function of its
+parameter types that takes the operands as written, a relation's operator<=> among them. `a != b` is `!(a == b)` with
+the operator `a == b` calls, the built-in one where that is it. A kpp enum's own member operator== and operator<=> are
+candidates both ways, as a class's are.
 
 ## Instantiations own their typed bodies
 

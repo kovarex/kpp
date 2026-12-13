@@ -46,9 +46,10 @@ struct MemberExpr : Expr { Expr* base; QualifiedName member; P op; uint8_t objec
 // (a template's dependent operand, a node codegen made). Builtin: no operator function, the built-in
 // operator (on the operands' scalar conversions for a class). Function: callee, a member of the left
 // operand's class when calleeMember. Rewritten: a comparison C++ rewrites (`a != b` as `!(a == b)`,
-// reversed operands, `<=>`), its function recorded as callee only for operands of no class (an enumeration's operator==,
-// Walker::enumComparison); rewrittenReversed: through the right operand's operator== or operator<=> given the operands the
-// other way round (`id != n` as `!(n == id)`, `m < two` as `0 < (two <=> m)`, `O1 == P0` as `P0 == O1`).
+// reversed operands, `<=>`), its function recorded as callee only for operands of no class (an enumeration's
+// operator== or operator<=>, Walker::enumComparison); rewrittenReversed: through the right operand's operator== or
+// operator<=> given the operands the other way round (`id != n` as `!(n == id)`, `m < two` as `0 < (two <=> m)`,
+// `O1 == P0` as `P0 == O1`).
 enum class OperatorCall : uint8_t { Undecided, Builtin, Function, Rewritten };
 struct UnaryExpr : Expr { Expr* operand; uint32_t op; bool isKeyword : 1; bool postfix : 1; bool implicitThis : 1 = false; OperatorCall call = OperatorCall::Undecided; bool calleeMember = false; FunctionDecl* callee = nullptr; };
 // called: `(o.*p)(args)`, `(q->*p)(args)`, a .* or ->* that is a call's callee, the one use C++ allows the access of a

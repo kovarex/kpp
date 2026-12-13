@@ -1,0 +1,15 @@
+// spec: a relation of enumeration operands where the rewritten operator<=> that takes them as written takes one operand better and the reversed one the other is ambiguous, as C++ has it ([over.match.best] 2; clang: "use of overloaded operator '<' is ambiguous"): `a < b` of an A and a B beside `operator<=>(A, i32)` and `operator<=>(B, i32)`, each better than the built-in `<`, which promotes both. An error, never either one taken
+// found beside the enumerations' rewritten comparisons (2026-12-13): kpp compared them with the built-in `<`, silently
+// error: enum_relation_neither_forward_nor_reversed_better_is_ambiguous.kpp:14: error: the operator < on A and B is ambiguous between std::strong_ordering(A, int32) (
+enum A { A0, A1 };
+enum B { B0, B1 };
+
+auto operator<=>(A, i32) { return 1 <=> 0; }
+auto operator<=>(B, i32) { return 0 <=> 1; }
+
+i32 main()
+{
+  A a = A0;
+  B b = B1;
+  return a < b ? 1 : 0;
+}

@@ -3112,18 +3112,42 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
     Expr* operands[2] = {b->lhs, b->rhs};
     return callChosenOperator(b, chosen, b->calleeMember, Span<Expr*>{operands, 2});
   }
-  // `O1 == P0` through `operator==(Plain, Other)`, its operands reversed, and `a != b` as `!(a == b)`, of operands of no
-  // class, an enumeration among them: the operator== the checker chose (Walker::enumComparison), given the operands in the
-  // order it takes them (until 2026-12-13 the built-in `==` and `!=`).
-  if ((op == P::EqEq || op == P::NotEq) && b->call == OperatorCall::Rewritten && b->callee && !isClass(lt) && !isClass(rt))
+  // `O1 == P0` through `operator==(Plain, Other)`, its operands reversed, `a != b` as `!(a == b)`, `P0 < O1` as `(P0 <=> O1)
+  // < 0` and `O1 <=> P0` as `0 <=> (P0 <=> O1)`, of operands of no class, an enumeration among them: the operator the checker
+  // chose (Walker::enumComparison), given the operands in the order it takes them (until 2026-12-13 the built-in operator).
+  if ((op == P::EqEq || op == P::NotEq || op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq || op == P::Spaceship) &&
+      b->call == OperatorCall::Rewritten && b->callee && !isClass(lt) && !isClass(rt))
   {
     Expr* operands[2] = {b->rewrittenReversed ? b->rhs : b->lhs, b->rewrittenReversed ? b->lhs : b->rhs};
-    Value eq = callChosenOperator(b, b->callee, b->calleeMember, Span<Expr*>{operands, 2});
-    if (op == P::EqEq)
-      return eq;
-    std::string r = newTemp();
-    fn += "  " + r + " = xor i1 " + convert(eq, types.boolType(), b, false, ConversionContext::Direct).text + ", true\n";
-    return Value{r, types.boolType()};
+    Value result = callChosenOperator(b, b->callee, b->calleeMember, Span<Expr*>{operands, 2});
+    switch (op)
+    {
+      case P::EqEq:
+        return result;
+      case P::NotEq:
+      {
+        std::string r = newTemp();
+        fn += "  " + r + " = xor i1 " + convert(result, types.boolType(), b, false, ConversionContext::Direct).text + ", true\n";
+        return Value{r, types.boolType()};
+      }
+      case P::Spaceship:
+      {
+        // (the order the other way round; unordered, 2, stays unordered, as rewrittenComparison turns a class's)
+        std::string turned = newTemp(), unordered = newTemp(), negated = newTemp();
+        std::string forward = orderOf(result, b).text;
+        fn += "  " + turned + " = sub i8 0, " + forward + "\n";
+        fn += "  " + unordered + " = icmp eq i8 " + forward + ", 2\n";
+        fn += "  " + negated + " = select i1 " + unordered + ", i8 2, i8 " + turned + "\n";
+        Value order{negated, types.intType(8)};
+        const Ty* ot = types.unqualified(types.stripRef(result.ty));
+        return isClass(ot) ? orderingObject(order, b) : convert(order, ot, b);
+      }
+      default:
+      {
+        P cmp = !b->rewrittenReversed ? op : op == P::Less ? P::Greater : op == P::Greater ? P::Less : op == P::LessEq ? P::GreaterEq : P::LessEq;
+        return orderHolds(cmp, orderOf(result, b), b);
+      }
+    }
   }
   // `a | b` on an enum with its own `Flags operator|(Flags, Flags)`: the user's function, as the
   // resolver typed it (a scoped enum has no built-in one).
