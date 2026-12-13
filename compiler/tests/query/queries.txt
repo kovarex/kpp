@@ -302,6 +302,10 @@ members Box --cursor 4
 members Box --max-chars 120 --cursor 2
 members Box --cursor 400
 members Box --cursor x
+# A cut body's page that starts between two line numbers: its first line gets its number; one that starts on a numbered
+# line keeps its own.
+body Ledger --full --max-chars 120 --cursor 5
+body Ledger --full --max-chars 60 --cursor 10
 # A cursor after an edit that moved its lines (a field added above them): it resumes where they are now; one whose lines
 # are gone is refused.
 edit src/Box.kpp: i32 depth = 3; => i32 spare = 0; i32 depth = 3;

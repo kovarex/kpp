@@ -1862,6 +1862,18 @@ members: the cursor 400 is no place in the answer, which has 11 lines now (a cur
 members: the cursor x is no place in the answer, which has 11 lines now (a cursor is the one a cut answer of this same query ended with; the program may have changed since)
 [exit 1]
 
+> body Ledger --full --max-chars 120 --cursor 5
+5   // An entry: small enough to stay whole in the overview, its longer function folded.
+  struct Entry
+  {
+next: 8@f9336c33 (97 more lines; the same query with cursor 8@f9336c33 gives them)
+
+> body Ledger --full --max-chars 60 --cursor 10
+10 
+    bool isLarge() const { return this.amount > 100; }
+
+next: 13@d5b47538 (92 more lines; the same query with cursor 13@d5b47538 gives them)
+
 edit src/Box.kpp: i32 depth = 3; => i32 spare = 0; i32 depth = 3;
 
 > members Box --max-chars 120 --cursor 6@1944ee17

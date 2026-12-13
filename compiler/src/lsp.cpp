@@ -5900,6 +5900,46 @@ int answerQuery(CompileFunction compile, const std::string& self, const std::vec
     }
   }
   std::string cut;
+  // (body numbers a line in ten: a page that starts between two numbers gets its first line's, counted from the number
+  // above it, `N text` or a fold's `N-M text`, at most ten lines up and with no declaration's title or note in between)
+  if (tool == "body" && first > 0 && first < lines.size())
+  {
+    auto numbered = [](std::string_view text, size_t& number)
+    {
+      size_t digits = text.find_first_not_of("0123456789");
+      if (digits == 0 || digits == std::string_view::npos || digits > 9)
+        return false;
+      if (text[digits] == '-')
+      {
+        size_t end = text.find_first_not_of("0123456789", digits + 1);
+        if (end == digits + 1 || end == std::string_view::npos || end - digits > 10 || text[end] != ' ')
+          return false;
+        number = size_t(std::stoul(std::string(text.substr(digits + 1, end - digits - 1))));
+        return true;
+      }
+      if (text[digits] != ' ')
+        return false;
+      number = size_t(std::stoul(std::string(text.substr(0, digits))));
+      return true;
+    };
+    auto noSource = [](std::string_view text)
+    {
+      return text.starts_with("...") || text.starts_with("note: ") || text.starts_with("next: ") ||
+             (!text.empty() && text[0] != ' ' && text[0] != '\t' && text.find(".kpp:") != std::string_view::npos && text.find("  ") != std::string_view::npos);
+    };
+    size_t number = 0;
+    if (!numbered(lines[first], number) && !noSource(lines[first]))
+      for (size_t k = first; k-- > 0 && first - k <= 10;)
+      {
+        if (noSource(lines[k]))
+          break;
+        if (numbered(lines[k], number))
+        {
+          cut = std::to_string(number + (first - k)) + " ";
+          break;
+        }
+      }
+  }
   size_t next = first;
   for (; next < lines.size() && (next == first || cut.size() + lines[next].size() + 1 <= limit); ++next)
     cut += (next == first ? "" : "\n") + std::string(lines[next]);
