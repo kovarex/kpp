@@ -350,12 +350,18 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
     size_t slot = 0;
     if (s.hasThis)
     {
-      std::string thisSlot = "%v" + std::to_string(temp++);
-      allocas += "  " + thisSlot + " = alloca ptr\n";
-      fn += "  store ptr " + paramNames[slot] + ", ptr " + thisSlot + "\n";
-      locals[nullptr] = {thisSlot, nullptr, false};
-      if (currentClassTy)
-        debugVariable("this", f, thisSlot, types.pointer(types.qualified(currentClassTy, f->flags & DF_Const, f->flags & DF_Volatile)), 1, true); // (a const one's points to const, as clang's)
+      // `this` is read as its parameter (Local::inlineValue, thisPointer): it never changes. Its slot is the debugger's
+      // alone, with variables (Shared::fullDebugInfo): a load of it at each use was 22% of the game's loads.
+      Local self{std::string(), nullptr, false};
+      self.inlineValue = paramNames[slot];
+      if (currentClassTy && sh.fullDebugInfo)
+      {
+        self.addr = "%v" + std::to_string(temp++);
+        allocas += "  " + self.addr + " = alloca ptr\n";
+        fn += "  store ptr " + paramNames[slot] + ", ptr " + self.addr + "\n";
+        debugVariable("this", f, self.addr, types.pointer(types.qualified(currentClassTy, f->flags & DF_Const, f->flags & DF_Volatile)), 1, true); // (a const one's points to const, as clang's)
+      }
+      locals[nullptr] = self;
       ++slot;
     }
     if (s.hasSret)
