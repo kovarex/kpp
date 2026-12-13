@@ -1,0 +1,109 @@
+// spec: a compile server's build after an edit that leaves a template instance with an error unused (an overload added that
+// main's call takes now) is what a build from scratch gives: no code asks for the instance, and the program builds and runs;
+// with the overload taken out again the instance is asked for anew, with its error. Until 2026-12-13 the server's build kept
+// emitting the instance for the error it had, and failed with it after the overload was added
+//--- step: the program
+template<typename T>
+i32 inner([[maybe_unused]] T v)
+{
+  if constexpr (std::isSame<T, i32>)
+  {
+    i32* first = nullptr;
+    return first == nullptr ? 1 : 0;
+  }
+  return 2;
+}
+
+template<typename T>
+i32 middle(T v)
+{
+  return inner(v) + 1;
+}
+
+int main()
+{
+  i32 a = 2;
+  std::println(middle(a));
+  return 0;
+}
+// expect: 2
+//--- step: an error typed into inner's branch for i32
+template<typename T>
+i32 inner([[maybe_unused]] T v)
+{
+  if constexpr (std::isSame<T, i32>)
+  {
+    i32* first = nullptr;
+    return first;
+  }
+  return 2;
+}
+
+template<typename T>
+i32 middle(T v)
+{
+  return inner(v) + 1;
+}
+
+int main()
+{
+  i32 a = 2;
+  std::println(middle(a));
+  return 0;
+}
+// error: :7: error: a pointer (int32*) does not convert to int32 without a cast (in inner<int32>(int32), requested by middle<int32>(int32))
+//--- step: an overload of middle added, which main's call takes
+template<typename T>
+i32 inner([[maybe_unused]] T v)
+{
+  if constexpr (std::isSame<T, i32>)
+  {
+    i32* first = nullptr;
+    return first;
+  }
+  return 2;
+}
+
+template<typename T>
+i32 middle(T v)
+{
+  return inner(v) + 1;
+}
+
+i32 middle(i32 v)
+{
+  return v + 10;
+}
+
+int main()
+{
+  i32 a = 2;
+  std::println(middle(a));
+  return 0;
+}
+// expect: 12
+//--- step: the overload taken out
+template<typename T>
+i32 inner([[maybe_unused]] T v)
+{
+  if constexpr (std::isSame<T, i32>)
+  {
+    i32* first = nullptr;
+    return first;
+  }
+  return 2;
+}
+
+template<typename T>
+i32 middle(T v)
+{
+  return inner(v) + 1;
+}
+
+int main()
+{
+  i32 a = 2;
+  std::println(middle(a));
+  return 0;
+}
+// error: :7: error: a pointer (int32*) does not convert to int32 without a cast (in inner<int32>(int32), requested by middle<int32>(int32))

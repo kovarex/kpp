@@ -327,8 +327,11 @@ scratch. Codegen keeps its session across the errors of a function's own emissio
 in every later build, so its error is given again at its current line, or goes. An instance's error notes say the
 lines the statements that asked for it are at now: codegen keeps those as offsets of their files, and each file keeps
 its edits' runs of kept tokens, which carry an offset to where its token is now; a statement in a body an edit
-replaced may ask for something else now, so a note at one runs codegen in full. A build that generates no code
-leaves what changed to the next one.
+replaced may ask for something else now, so a note at one runs codegen in full. An instance emitted again for its
+error that no program function asks for now may be one the edit left unused (an overload added that the call takes
+now): when the edit took a naming away, it is asked about with the functions made on demand, and one that no text
+reaches is no error of the program (codegen in full). A build that generates no code leaves what changed to the next
+one.
 
 ### When codegen runs in full
 
@@ -346,7 +349,7 @@ a function's declared type read a name the edit changed and a name codegen gave 
 module's object is missing or was written by another build, the last build generated no code and changed what
 codegen does not follow, a static_assert on a class's size or alignment fails (an error of no function's), or the
 rebuild declines a change it cannot follow alone (a polymorphic class instance that no text uses any more, an error's
-note at a statement an edit replaced, a `--coverage` build).
+note at a statement an edit replaced, an instance with an error that no text reaches now, a `--coverage` build).
 
 Either way it lays out what a build from scratch lays out. Codegen lays out each type whose size, alignment or member
 offset a constant it evaluates takes (a class template instance's layout asks for its vtable's functions, and

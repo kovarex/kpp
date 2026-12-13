@@ -848,7 +848,7 @@ static NameKeyMap<std::string> definedNames(const Shared& sh)
 // holds it), or is the layout of a class that holds it (a base, a member). Otherwise the class's member functions and its
 // tables would keep each other: the functions named by the tables, the layout used by the functions.
 static std::vector<std::string> unreachedOnDemand(Shared& sh, unsigned threads, bool moduleTexts, const std::vector<const Ty*>& asked = {},
-                                                  std::vector<const Ty*>* unusedAsked = nullptr)
+                                                  std::vector<const Ty*>* unusedAsked = nullptr, const std::vector<std::string>& failed = {})
 {
   // Those that have a definition: each module's found on the threads (Shared::requested is asked of every definition's name,
   // the game's 265,000), each with its name's hash, then numbered in the modules' order.
@@ -868,7 +868,7 @@ static std::vector<std::string> unreachedOnDemand(Shared& sh, unsigned threads, 
           madeIn[k].push_back({&d.name, NameHash::hash(d.name.data(), d.name.size())});
   };
   onThreads(workers, findMade);
-  size_t made = 0;
+  size_t made = failed.size();
   for (const std::vector<Made>& in : madeIn)
     made += in.size();
   if (!made)
@@ -897,6 +897,19 @@ static std::vector<std::string> unreachedOnDemand(Shared& sh, unsigned threads, 
       hashes.push_back(m.hash);
       table[at] = uint32_t(names.size());
     }
+  // (and the instances whose emission failed that were asked about: no text of their own, each reached or not as the others)
+  for (const std::string& name : failed)
+  {
+    const uint64_t hash = NameHash::hash(name.data(), name.size());
+    uint64_t at = hash & mask;
+    while (table[at] && !(hashes[table[at] - 1] == hash && *names[table[at] - 1] == name))
+      at = (at + 1) & mask;
+    if (table[at])
+      continue;
+    names.push_back(&name);
+    hashes.push_back(hash);
+    table[at] = uint32_t(names.size());
+  }
   constexpr uint32_t none = UINT32_MAX; // (a text of no function made on demand; a name that is no such function's)
   auto numberOf = [&](std::string_view name)
   {
@@ -2830,6 +2843,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // alone must fail again (an error that goes without a change is one that a mark of something
   // emitted once hid: codegen in full).
   std::vector<std::string> erroredBefore;
+  // The instances emitted again from how they were emitted for the last build's errors, and the functions emitted now that ask
+  // for one again (as each level is collected, below: the first of an emitter's): one that fails again may be one that no text
+  // reaches now, unless a program function asks for it (the failed instances asked about with the functions made on demand,
+  // below).
+  NameKeySet erroredAgain;
+  std::vector<std::pair<std::string, std::string>> askedAgain; // (by, instance)
   const bool hadErrors = !sh.erroring.empty() || !sh.erroringInstances.empty();
   // The instances (below, once the level items are gathered: their emission is a level's item, as it was).
   std::map<std::string, Instantiation> erroredInstances(sh.erroringInstances.begin(), sh.erroringInstances.end());
@@ -3735,6 +3754,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       const Decl* written = defined && defined->kind == NodeKind::FunctionDecl ? defined : inst.f;
       if (!editedOrRechecked.count(written) && !editedOrRechecked.count(inst.f))
         erroredBefore.push_back(name);
+      erroredAgain.insert(name);
       holding[inst.depth].push_back(inst);
     }
     for (const Shared::Definition* d : editedInstances)
@@ -4134,6 +4154,14 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // depth d - 1 asked for, after all of those (a closure's call operator goes to the function that
   // uses it first, as the build decided it level by level).
   std::set<std::pair<StaticAssertDecl*, std::string>> assertsChecked;
+  auto noteAskedAgain = [&]
+  {
+    if (!erroredAgain.empty())
+      for (auto& em : emitters)
+        for (const auto& [name, r] : em->levelRequests)
+          if (erroredAgain.count(name))
+            askedAgain.push_back({r.by, name});
+  };
   for (unsigned depth = 0;; ++depth)
   {
     if (auto it = holding.find(depth); it != holding.end())
@@ -4165,6 +4193,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         }
       if (!checked)
         break;
+      noteAskedAgain();
       collectNextLevel(emitters, level);
       continue;
     }
@@ -4254,6 +4283,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         }
         ++out.emittedAgain;
       }
+    noteAskedAgain();
     collectNextLevel(emitters, level);
   }
   gatherProgramFunctions(sh, emitters);
@@ -4447,6 +4477,37 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         out.declined = "a polymorphic class instance that no text uses any more (" + classes.front() + "): its member functions, its tables and what was made for them go";
         return out;
       }
+    }
+    // An instance whose emission failed is no error of the program once no text reaches it: the edit took its last naming
+    // away (main's call takes an overload added since), and a build from scratch does not make it. A build with errors asks it
+    // of the instances that failed again, emitted again for the last build's errors, that no program function asked for now,
+    // when a naming was lost, and runs codegen in full when one is not reached (the texts of the functions that failed are
+    // missing: one they would name is not reached either, and codegen in full gives its error). Until 2026-12-13 the server's
+    // build failed with the error of an instance nothing used.
+    if (failing && !erroredAgain.empty())
+    {
+      NameKeySet askedByProgram;
+      for (const auto& [by, name] : askedAgain)
+        if (sh.programOwned(by))
+          askedByProgram.insert(name);
+      std::vector<std::string> failedInstances;
+      for (auto& em : emitters)
+        for (const auto& [name, inst] : em->erroringInstances)
+          if (erroredAgain.count(name) && !askedByProgram.count(name))
+            failedInstances.push_back(name);
+      std::sort(failedInstances.begin(), failedInstances.end());
+      failedInstances.erase(std::unique(failedInstances.begin(), failedInstances.end()), failedInstances.end());
+      bool namingLost = !candidates.empty() || std::any_of(failedInstances.begin(), failedInstances.end(), [&](const std::string& name)
+      {
+        return lost.count(name) != 0;
+      });
+      if (!failedInstances.empty() && namingLost)
+        for (const std::string& name : unreachedOnDemand(sh, session.threads, false, {}, nullptr, failedInstances))
+          if (std::binary_search(failedInstances.begin(), failedInstances.end(), name))
+          {
+            out.declined = "the instance with an error " + name + " is one no text reaches now";
+            return out;
+          }
     }
   }
   // --debug-info: a class's definition lists the member functions a definition names (Shared::DebugTypeText::hasCode,
