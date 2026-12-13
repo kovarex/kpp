@@ -369,7 +369,10 @@ computed with codegen's layouts is forgotten when a class's data members change,
 edited function or constant is evaluated again once the changed layouts are dropped. Each value of a variable template
 that code holds (folded, or in its object: `isSmall<Holder>`, whose walk takes only its type) is looked up again where
 the evaluator keeps it before codegen asks for anything: one it forgot, or that is another now, has the code holding it
-emitted again and its object made again. A class that only what an edit took
+emitted again and its object made again. Each value of a built-in trait that code holds
+(`isNothrowDefaultConstructible<After>` folded, an `if constexpr` on one, a constant global made of one) is looked up
+again the same way: one forgotten or changed has the code holding it emitted again, and a constant global made of it made
+again. A class that only what an edit took
 out laid out goes, and its bases' and members' classes stay only while a layout that stays holds them: `Pair<i8, u16>`,
 which no function constructs any more, takes its base `PairBase<i8, u16>` and that one's elements with it.
 

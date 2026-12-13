@@ -896,6 +896,9 @@ public:
                                                      const ConstHooks& hooks);
   // That value as the resolver keeps it, computing nothing (none: not kept, as after an edit of what computing it read).
   std::optional<ConstValue> keptVariableTemplateValue(VariableDecl* source, const std::vector<std::pair<Decl*, const Ty*>>& args);
+  // A built-in trait's value for these arguments (ConstHooks::trait gave both) as the resolver keeps it, computing nothing
+  // (none: not kept, as after an edit of what computing it read).
+  std::optional<bool> keptTraitValue(std::string_view name, const std::vector<const Ty*>& args);
   // Re-types the body of f for one instantiation (expression types and resolved callees are
   // rewritten in place). objectType: the instantiated class for members, or null. packElement:
   // args bind a parameter pack to one of its elements (to emit a pattern of its expansion), and

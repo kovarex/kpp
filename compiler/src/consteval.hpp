@@ -84,6 +84,12 @@ struct ConstHooks
   // having read any of that (where code only names `isSmall<Holder>`, its walk takes its type): a compile server's build
   // looks it up again (GlobalScope::keptVariableTemplateValue), and computes an object's again (variableTemplateValueFor).
   std::function<void(VariableDecl* source, const std::vector<std::pair<Decl*, const Ty*>>& args, const ConstValue& value)> variable;
+  // Each built-in trait's value the evaluation takes (GlobalScope's traitValue, computed or kept: `isNothrowDefaultConstructible<
+  // After>`, and the traits computing it asks, nothrowDefaultConstruction of each member's type): its name, its arguments and
+  // the value. As a variable template's, the code generator's text then holds that value, which an edit of what computing it
+  // read can change (a class's member list, a member's type, a constructor's noexcept) with no walk of the code holding it
+  // having read any of that: a compile server's build looks it up again (GlobalScope::keptTraitValue).
+  std::function<void(std::string_view name, const std::vector<const Ty*>& args, bool value)> trait;
 };
 
 // The operator of a unary or binary expression (its op and isKeyword), `and`, `not` and `bitor`

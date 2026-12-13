@@ -164,6 +164,9 @@
 
   // isArray<T>, isSame<A, B>, ... ; nullopt when `name` is not a trait.
   std::optional<bool> traitValue(std::string_view name, const std::vector<const Ty*>& a);
+  // The answer traitValue keeps for these arguments, computing none: nullopt when it keeps none (never computed, or forgotten
+  // by an edit of what computing it read, forgetCachedAnswers).
+  std::optional<bool> keptTraitValue(std::string_view name, const std::vector<const Ty*>& a);
 
   std::optional<bool> traitValueUncached(std::string_view name, const std::vector<const Ty*>& a);
 

@@ -2898,6 +2898,24 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     valuesChanged.insert(*it);
     it = sh.variableValues.erase(it); // (taken again where the code holding it is emitted again)
   }
+  // So are the built-in traits' values the code took (Shared::traitValues): one the resolver keeps no more, or keeps another of,
+  // is held by code that is emitted again, noted by the classes its arguments name (edited, below). Until 2026-12-13 they kept
+  // the value they had: `std::println(std::isNothrowDefaultConstructible<After>)` printed true after an edit made Numbers's
+  // `f64 xs[2];` `f64 xs[3];`, so that After's `Numbers numbers = { 1.0, 2.0, 3.0 };` builds its Part member with Part's
+  // default constructor, which may throw, where a build from scratch printed false, silently
+  // (kpp/server_trait_value_follows_an_edit).
+  std::vector<const Decl*> traitSourcesChanged;
+  for (auto it = sh.traitValues.begin(); it != sh.traitValues.end();)
+  {
+    std::optional<bool> kept = e.global.keptTraitValue(it->first.first, it->first.second);
+    if (kept && *kept == it->second.value)
+    {
+      ++it;
+      continue;
+    }
+    traitSourcesChanged.insert(traitSourcesChanged.end(), it->second.sources.begin(), it->second.sources.end());
+    it = sh.traitValues.erase(it); // (taken again where the code holding it is emitted again)
+  }
   std::map<std::string, std::string> constantLines;
   std::vector<Shared::GlobalInit> globalsAgain;
   // (a constant's made again with the layouts the code is emitted with: here, or where an edit changed class layouts once the
@@ -3002,6 +3020,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       edited.insert(g);
   for (const auto& [key, taken] : valuesChanged)
     edited.insert(taken.source);
+  edited.insert(traitSourcesChanged.begin(), traitSourcesChanged.end());
   // The constant globals whose evaluation ran a changed or removed body: their data made again, kept
   // when it is the same (keptConstantGlobal), else codegen in full. No walk records that a global's
   // initializer read a constructor, so the readers above miss them: until 2026-11-10 a constant `const V

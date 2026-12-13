@@ -200,6 +200,27 @@ auto codegen::Emitter::foldHooks(Node* at, bool& layoutFailed) -> ConstHooks
       std::lock_guard lock(sh.variableValuesMutex);
       sh.variableValues[std::move(key)] = Shared::VariableValue{source, args, value};
     };
+  // And so is a built-in trait's value it takes (Shared::traitValues), noted by the classes, enumerations and closures its
+  // arguments name (through pointers, references and arrays): what an edit can change it by. Only a server's.
+  if (GlobalScope::recordsDependencies())
+    hooks.trait = [this](std::string_view name, const std::vector<const Ty*>& args, bool value)
+    {
+      std::vector<const Decl*> sources;
+      for (const Ty* t : args)
+      {
+        while (t && (t->kind == TyKind::Pointer || t->isReference() || t->kind == TyKind::Array))
+          t = t->inner;
+        if (t && (t->kind == TyKind::Class || t->kind == TyKind::Enum || t->kind == TyKind::Lambda) && t->decl &&
+            std::find(sources.begin(), sources.end(), t->decl) == sources.end())
+          sources.push_back(t->decl);
+      }
+      if (sources.empty())
+        return; // (`isSame<i32, u8>`: no edit changes it)
+      for (const Decl* d : sources)
+        noteInlined(d);
+      std::lock_guard lock(sh.variableValuesMutex);
+      sh.traitValues[{std::string(name), args}] = Shared::TraitValue{std::move(sources), value};
+    };
   return hooks;
 }
 

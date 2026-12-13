@@ -1,0 +1,210 @@
+// spec: a compile server's build after an edit that changes a built-in trait's value for the arguments code names it with
+// (an array member one element longer, so that a member initializer's elided braces reach another member, which its
+// default constructor then builds; a String member added to a class) is incremental, and its program prints what a build
+// from scratch prints: the value folded into an instance's code (`std::println` of `isNothrowDefaultConstructible<After>`),
+// an instance's `if constexpr` on `isTriviallyCopyable`, a constant global made of one, and a constexpr local made by a
+// call returning one; until 2026-12-13 the server kept the value the code had taken, silently (`true` where a build from
+// scratch printed `false`)
+// found by the compile server's edit fuzzer (2026-12-13)
+// steps: incremental
+//--- step: the program
+struct After
+{
+  Numbers numbers = { 1.0, 2.0, 3.0 };
+};
+template<typename T>
+i32 report(const char* name)
+{
+  std::println(name, " ", std::isNothrowDefaultConstructible<T>);
+  return 0;
+}
+template<typename T>
+i32 copies()
+{
+  if constexpr (std::isTriviallyCopyable<T>)
+    return 1;
+  return 2;
+}
+template<typename T>
+constexpr bool quietOf()
+{
+  return std::isNothrowDefaultConstructible<T>;
+}
+const bool quietGlobal = std::isNothrowDefaultConstructible<After>;
+i32 main()
+{
+  report<After>("After");
+  constexpr bool quietNow = quietOf<After>();
+  std::println(copies<Counted>(), " ", quietGlobal, " ", quietNow);
+  return 0;
+}
+// expect: After true
+// expect: 1 true true
+//--- file: numbers.kpp
+struct Part
+{
+  Part() {}
+  implicit Part(f64 v) noexcept : v(v) {}
+
+  f64 v = 0;
+};
+struct Numbers
+{
+  f64 xs[2];
+  Part p;
+};
+struct Counted
+{
+  i32 n = 0;
+};
+//--- step: Numbers's xs one element longer: After's `{ 1.0, 2.0, 3.0 }` leaves p to Part's default constructor, which may throw
+struct After
+{
+  Numbers numbers = { 1.0, 2.0, 3.0 };
+};
+template<typename T>
+i32 report(const char* name)
+{
+  std::println(name, " ", std::isNothrowDefaultConstructible<T>);
+  return 0;
+}
+template<typename T>
+i32 copies()
+{
+  if constexpr (std::isTriviallyCopyable<T>)
+    return 1;
+  return 2;
+}
+template<typename T>
+constexpr bool quietOf()
+{
+  return std::isNothrowDefaultConstructible<T>;
+}
+const bool quietGlobal = std::isNothrowDefaultConstructible<After>;
+i32 main()
+{
+  report<After>("After");
+  constexpr bool quietNow = quietOf<After>();
+  std::println(copies<Counted>(), " ", quietGlobal, " ", quietNow);
+  return 0;
+}
+// expect: After false
+// expect: 1 false false
+//--- file: numbers.kpp
+struct Part
+{
+  Part() {}
+  implicit Part(f64 v) noexcept : v(v) {}
+
+  f64 v = 0;
+};
+struct Numbers
+{
+  f64 xs[3];
+  Part p;
+};
+struct Counted
+{
+  i32 n = 0;
+};
+//--- step: a String added to Counted, which is no longer trivially copyable
+struct After
+{
+  Numbers numbers = { 1.0, 2.0, 3.0 };
+};
+template<typename T>
+i32 report(const char* name)
+{
+  std::println(name, " ", std::isNothrowDefaultConstructible<T>);
+  return 0;
+}
+template<typename T>
+i32 copies()
+{
+  if constexpr (std::isTriviallyCopyable<T>)
+    return 1;
+  return 2;
+}
+template<typename T>
+constexpr bool quietOf()
+{
+  return std::isNothrowDefaultConstructible<T>;
+}
+const bool quietGlobal = std::isNothrowDefaultConstructible<After>;
+i32 main()
+{
+  report<After>("After");
+  constexpr bool quietNow = quietOf<After>();
+  std::println(copies<Counted>(), " ", quietGlobal, " ", quietNow);
+  return 0;
+}
+// expect: After false
+// expect: 2 false false
+//--- file: numbers.kpp
+struct Part
+{
+  Part() {}
+  implicit Part(f64 v) noexcept : v(v) {}
+
+  f64 v = 0;
+};
+struct Numbers
+{
+  f64 xs[3];
+  Part p;
+};
+struct Counted
+{
+  i32 n = 0;
+  std::String label;
+};
+//--- step: both back
+struct After
+{
+  Numbers numbers = { 1.0, 2.0, 3.0 };
+};
+template<typename T>
+i32 report(const char* name)
+{
+  std::println(name, " ", std::isNothrowDefaultConstructible<T>);
+  return 0;
+}
+template<typename T>
+i32 copies()
+{
+  if constexpr (std::isTriviallyCopyable<T>)
+    return 1;
+  return 2;
+}
+template<typename T>
+constexpr bool quietOf()
+{
+  return std::isNothrowDefaultConstructible<T>;
+}
+const bool quietGlobal = std::isNothrowDefaultConstructible<After>;
+i32 main()
+{
+  report<After>("After");
+  constexpr bool quietNow = quietOf<After>();
+  std::println(copies<Counted>(), " ", quietGlobal, " ", quietNow);
+  return 0;
+}
+// expect: After true
+// expect: 1 true true
+//--- file: numbers.kpp
+struct Part
+{
+  Part() {}
+  implicit Part(f64 v) noexcept : v(v) {}
+
+  f64 v = 0;
+};
+struct Numbers
+{
+  f64 xs[2];
+  Part p;
+};
+struct Counted
+{
+  i32 n = 0;
+};

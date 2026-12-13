@@ -2326,6 +2326,11 @@ std::optional<ConstValue> GlobalScope::keptVariableTemplateValue(VariableDecl* s
   return std::nullopt;
 }
 
+std::optional<bool> GlobalScope::keptTraitValue(std::string_view name, const std::vector<const Ty*>& args)
+{
+  return impl->keptTraitValue(name, args);
+}
+
 std::string GlobalScope::constantReason()
 {
   return Impl::constWhy();

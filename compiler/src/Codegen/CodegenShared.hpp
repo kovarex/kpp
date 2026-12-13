@@ -427,6 +427,19 @@ namespace codegen
       ConstValue value;
     };
     std::map<std::vector<const void*>, VariableValue> variableValues;
+    // The built-in traits' values the code took (ConstHooks::trait: a fold of `std::isNothrowDefaultConstructible<After>`, an
+    // `if constexpr` on one, and the traits computing one asks), by the trait's name and its arguments, with the value taken
+    // and the declarations of the classes and enumerations its arguments name (sources). As a variable template's value, an
+    // edit can change one with no walk of the code holding it reading anything it read (code naming the trait is walked for
+    // its type, bool), so a server's build looks each one up again where the resolver keeps it (rebuildModules): what holds
+    // one that changed is emitted again (the definitions note its sources as initializers they read,
+    // Shared::Definition::inlined). A trait of no class or enumeration (`isSame<i32, u8>`) is none: no edit changes it.
+    struct TraitValue
+    {
+      std::vector<const Decl*> sources;
+      bool value = false;
+    };
+    std::map<std::pair<std::string, std::vector<const Ty*>>, TraitValue> traitValues;
     // A variable template's object for some arguments (Emitter::variableTemplateObject: `@"isSmall<Holder>"`, defined in the
     // shared declarations by its first use), by its IR name: the variable template as it was named, the value's key in
     // variableValues (empty: its fold took none), the type its definition gives it and the one its value is converted to, and
@@ -442,7 +455,7 @@ namespace codegen
       enum class Kind : uint8_t { Scalar, Object, Global } kind = Kind::Scalar;
     };
     std::map<std::string, VariableObject> variableObjects;
-    std::mutex variableValuesMutex; // (both: emitters take them on every thread)
+    std::mutex variableValuesMutex; // (the three: emitters take them on every thread)
     NameKeyMap<std::string> threadLocalInits; // a thread_local global built per thread -> the function building it
     std::vector<NameKeySet> vtablesIn; // per module: the vtables it already has
     // Per module: each of those vtables and descriptors -> the functions whose emission asked the module for it, by the hashes of

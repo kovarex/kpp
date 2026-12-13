@@ -622,6 +622,14 @@ auto GlobalScope::Impl::traitValue(std::string_view name, const std::vector<cons
   for (const Ty* t : a)
     key.append(reinterpret_cast<const char*>(&t), sizeof t);
   TraitShard& shard = traitShards[(PointerKeyHash()(key) >> 58) % std::size(traitShards)];
+  // (the code generator's hook told each value it takes: ConstHooks::trait)
+  auto told = [&](std::optional<bool> answer)
+  {
+    if (const ConstHooks* h = constHooks(); h && h->trait && answer)
+      h->trait(name, a, *answer);
+    return answer;
+  };
+  std::optional<bool> kept;
   {
     std::shared_lock lock(shard.mutex);
     if (auto it = shard.answers.find(key); it != shard.answers.end())
@@ -630,9 +638,11 @@ auto GlobalScope::Impl::traitValue(std::string_view name, const std::vector<cons
         replayUses(u->second);
       if (!cachedNestingFits(it->second.needed))
         return std::nullopt;
-      return it->second.value;
+      kept = it->second.value;
     }
   }
+  if (kept)
+    return told(kept);
   CollectUses collected;
   CachedEvaluation evaluation;
   if (!evaluation.ok)
@@ -647,7 +657,20 @@ auto GlobalScope::Impl::traitValue(std::string_view name, const std::vector<cons
       shard.uses.emplace(key, collected.uses);
     shard.answers.emplace(std::move(key), TraitShard::Answer{*answer, evaluation.needed()});
   }
-  return answer;
+  return told(answer);
+}
+
+auto GlobalScope::Impl::keptTraitValue(std::string_view name, const std::vector<const Ty*>& a) -> std::optional<bool>
+{
+  std::string key(name); // (traitValue's)
+  key.push_back('\0');
+  for (const Ty* t : a)
+    key.append(reinterpret_cast<const char*>(&t), sizeof t);
+  TraitShard& shard = traitShards[(PointerKeyHash()(key) >> 58) % std::size(traitShards)];
+  std::shared_lock lock(shard.mutex);
+  if (auto it = shard.answers.find(key); it != shard.answers.end())
+    return it->second.value;
+  return std::nullopt;
 }
 
 auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vector<const Ty*>& a) -> std::optional<bool>
