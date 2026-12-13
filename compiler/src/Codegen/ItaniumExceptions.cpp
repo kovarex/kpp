@@ -523,6 +523,7 @@ auto codegen::Emitter::catchHandlers(TryStmt* t, const std::string& slot, const 
           allocas += "  " + ref + " = alloca ptr\n";
           fn += "  store ptr " + v + ", ptr " + ref + "\n";
           locals[h.param] = {ref, pt, true};
+          referenceByValue(locals[h.param], v);
         }
         else
           locals[h.param] = {v, pt, false};
@@ -533,6 +534,7 @@ auto codegen::Emitter::catchHandlers(TryStmt* t, const std::string& slot, const 
         allocas += "  " + ref + " = alloca ptr\n";
         fn += "  store ptr " + obj + ", ptr " + ref + "\n";
         locals[h.param] = {ref, pt, true};
+        referenceByValue(locals[h.param], obj);
       }
       else if (isClass(pt))
       {

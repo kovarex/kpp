@@ -2652,7 +2652,9 @@ auto codegen::Emitter::bindingAddress(VariableDecl* v, Node* e, std::string& out
   if (it == locals.end())
     unsupported(e, "a structured binding outside its function");
   std::string base = localAddress(it->second);
-  if (it->second.isRef)
+  if (it->second.isRef && !it->second.inlineValue.empty())
+    base = it->second.inlineValue; // (`auto& [a, b] = x`: x's address, referenceByValue)
+  else if (it->second.isRef)
   {
     std::string r = newTemp();
     fn += "  " + r + " = load ptr, ptr " + base + "\n";
