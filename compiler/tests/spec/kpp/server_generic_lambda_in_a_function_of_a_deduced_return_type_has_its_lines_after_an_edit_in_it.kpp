@@ -1,0 +1,107 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"), with --debug-info: a line added inside a function whose return type is deduced (`auto lineByLine(...)`, which returns a transform view over a generic lambda written in it), and one added above it, move the debug lines of the lambda's call operator's instance (`operator()<int32>`, asked for by the view's iterator), whose closure the function's one instance declared (its return type is taken from that instance's body: Walker::returnTypeOfCall); taken out again, they move back
+// found by the edit fuzzer with --debug-info (2026-12-13, seed 71, templates/transform_view_of_generic_lambda): after a comment added inside lineByLine, its lambda's `operator()<int32>` kept the lines of the build before, as the server took for the lambda's writer only the function's own declaration, not its instance's copy, which declared the closure (--verify-incremental: "what it wrote differs")
+// steps: incremental
+// kpp: --debug-info
+//--- step: the program
+struct Chunk
+{
+  i32 x = 0;
+  i32 y = 0;
+
+  Chunk operator+(const Chunk& o) const { return Chunk{this.x + o.x, this.y + o.y}; }
+};
+
+auto lineByLine(const Chunk& leftTop, const Chunk& rightBottom)
+{
+  i32 width = rightBottom.x + 1 - leftTop.x;
+  return std::iotaView(0, (rightBottom.y + 1 - leftTop.y) * width) |
+         std::transformView([leftTop, width](const auto& index) { return leftTop + Chunk{index % width, index / width}; });
+}
+
+int main()
+{
+  i32 sum = 0;
+  for (const Chunk& c : lineByLine(Chunk{1, 1}, Chunk{2, 2}))
+    sum += c.x * 10 + c.y;
+  std::println(sum);
+  return 0;
+}
+// expect: 66
+//--- step: a comment inside the function
+struct Chunk
+{
+  i32 x = 0;
+  i32 y = 0;
+
+  Chunk operator+(const Chunk& o) const { return Chunk{this.x + o.x, this.y + o.y}; }
+};
+
+auto lineByLine(const Chunk& leftTop, const Chunk& rightBottom)
+{
+  i32 width = rightBottom.x + 1 - leftTop.x;
+  // the chunks, row by row
+  return std::iotaView(0, (rightBottom.y + 1 - leftTop.y) * width) |
+         std::transformView([leftTop, width](const auto& index) { return leftTop + Chunk{index % width, index / width}; });
+}
+
+int main()
+{
+  i32 sum = 0;
+  for (const Chunk& c : lineByLine(Chunk{1, 1}, Chunk{2, 2}))
+    sum += c.x * 10 + c.y;
+  std::println(sum);
+  return 0;
+}
+// expect: 66
+//--- step: a line added above it
+struct Chunk
+{
+  i32 x = 0;
+  i32 y = 0;
+
+  Chunk operator+(const Chunk& o) const { return Chunk{this.x + o.x, this.y + o.y}; }
+};
+
+// the chunks of a rectangle
+auto lineByLine(const Chunk& leftTop, const Chunk& rightBottom)
+{
+  i32 width = rightBottom.x + 1 - leftTop.x;
+  // the chunks, row by row
+  return std::iotaView(0, (rightBottom.y + 1 - leftTop.y) * width) |
+         std::transformView([leftTop, width](const auto& index) { return leftTop + Chunk{index % width, index / width}; });
+}
+
+int main()
+{
+  i32 sum = 0;
+  for (const Chunk& c : lineByLine(Chunk{1, 1}, Chunk{2, 2}))
+    sum += c.x * 10 + c.y;
+  std::println(sum);
+  return 0;
+}
+// expect: 66
+//--- step: both taken out again
+struct Chunk
+{
+  i32 x = 0;
+  i32 y = 0;
+
+  Chunk operator+(const Chunk& o) const { return Chunk{this.x + o.x, this.y + o.y}; }
+};
+
+auto lineByLine(const Chunk& leftTop, const Chunk& rightBottom)
+{
+  i32 width = rightBottom.x + 1 - leftTop.x;
+  return std::iotaView(0, (rightBottom.y + 1 - leftTop.y) * width) |
+         std::transformView([leftTop, width](const auto& index) { return leftTop + Chunk{index % width, index / width}; });
+}
+
+int main()
+{
+  i32 sum = 0;
+  for (const Chunk& c : lineByLine(Chunk{1, 1}, Chunk{2, 2}))
+    sum += c.x * 10 + c.y;
+  std::println(sum);
+  return 0;
+}
+// expect: 66

@@ -3395,10 +3395,19 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // left the debugger at the old line of its lambda's operator()<UniquePtr<SpiderLegSpecification>>).
   // (the lambda by its declaration, written in a function emitted for its moved lines, in a lambda's body there too: the generic
   // lambda SegmentedUnitAI::isValidEnemy's canTargetAnyLeg passes to Util::anyOf)
+  // (and by a copy of such a function, at its place: a function whose return type is deduced takes it from its one instance's
+  // body, Walker::returnTypeOfCall, which declares the closure of a lambda in its return statement. Until 2026-12-13 only the
+  // function's own declaration was looked for: a comment added in `auto lineByLine()` left its transform view's lambda's
+  // operator()<int32> at the lines of the build before, --verify-incremental with --debug-info: "what it wrote differs"; spec
+  // kpp/server_generic_lambda_in_a_function_of_a_deduced_return_type_has_its_lines_after_an_edit_in_it)
   std::unordered_set<const Decl*> movedBodies;
+  std::set<std::pair<const ParsedFile*, uint32_t>> movedPlaces;
   for (FunctionDecl* f : movedLines)
     if (!goneBodies.count(f))
+    {
       movedBodies.insert(f);
+      movedPlaces.insert({f->file, f->token});
+    }
   std::unordered_map<const Decl*, bool> movedDeclIn;
   auto movedDecl = [&](const Decl* d)
   {
@@ -3407,7 +3416,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     auto [it, isNew] = movedDeclIn.emplace(d, false);
     if (isNew)
       for (const Decl* p = d->parent; p; p = p->parent)
-        if (movedBodies.count(p))
+        if (movedBodies.count(p) || (p->kind == NodeKind::FunctionDecl && movedPlaces.count({p->file, p->token})))
         {
           it->second = true;
           break;
