@@ -1,0 +1,78 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): a constexpr function binds names to a struct's bit fields (`auto& [low, rest] = b;`, `auto [a, c] = b;`), and another file's static_assert runs it at compile time, from the copy of the function the evaluator runs (constInstanceBody: an instance's check typed it). An edit moves the struct below the function, which takes the struct out of the index and puts it in, so the copy, which read it, is checked again, before the files are walked again: the static_assert's walk runs the copy that binds the names to the struct as it is now. Until 2026-12-13 the copy was checked again after the walks, and the static_assert ran the old one, whose bindings were typed with the struct taken out: "static assertion whose condition is no constant: a literal read with another file's tokens (a compiler bug)" (with plain members: "the compiler cannot evaluate yet"), where a build from scratch built
+// found by the edit fuzzer with --release (2026-12-13, seed 97, classes/structured_binding_of_bit_field_is_the_field in three files; plain builds too)
+// steps: incremental
+//--- step: the program
+int main()
+{
+  std::println(atCompileTime());
+  return 0;
+}
+// expect: 102
+//--- file: bits.kpp
+struct Bits
+{
+  u32 low : 3;
+  u32 rest : 29;
+};
+
+constexpr i32 atCompileTime()
+{
+  Bits b{1, 2};
+  auto& [low, rest] = b;
+  low = 6;
+  low += 3;
+  auto [a, c] = b;
+  return i32(a) * 100 + i32(c);
+}
+//--- file: check.kpp
+static_assert(atCompileTime() == 102);
+//--- step: the struct moved below the function
+int main()
+{
+  std::println(atCompileTime());
+  return 0;
+}
+// expect: 102
+//--- file: bits.kpp
+constexpr i32 atCompileTime()
+{
+  Bits b{1, 2};
+  auto& [low, rest] = b;
+  low = 6;
+  low += 3;
+  auto [a, c] = b;
+  return i32(a) * 100 + i32(c);
+}
+
+struct Bits
+{
+  u32 low : 3;
+  u32 rest : 29;
+};
+//--- file: check.kpp
+static_assert(atCompileTime() == 102);
+//--- step: the struct moved back
+int main()
+{
+  std::println(atCompileTime());
+  return 0;
+}
+// expect: 102
+//--- file: bits.kpp
+struct Bits
+{
+  u32 low : 3;
+  u32 rest : 29;
+};
+
+constexpr i32 atCompileTime()
+{
+  Bits b{1, 2};
+  auto& [low, rest] = b;
+  low = 6;
+  low += 3;
+  auto [a, c] = b;
+  return i32(a) * 100 + i32(c);
+}
+//--- file: check.kpp
+static_assert(atCompileTime() == 102);

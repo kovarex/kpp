@@ -272,7 +272,10 @@ scope's bases and usings. Each records the names it looked up, found or not (a l
 its class, any other by its symbol alone), and the declarations, scopes and instances it used; a cached answer
 keeps the reads that made it and gives them to each later asker. An edit's changed names and declarations are
 followed through the record to the units that read them, which are walked or checked again, and to the cached
-answers that read them, which are dropped; an instance only codegen made is dropped and made anew. A declaration's declared type and the compile-time evaluator take what a
+answers that read them, which are dropped; an instance only codegen made is dropped and made anew. The instances are
+checked again before the files are walked again, so that a walk that runs a function at compile time runs the copy of
+it that reads the program as it is now (the evaluator runs a plain function's copy too, which an instance's check
+typed). A declaration's declared type and the compile-time evaluator take what a
 walk found for a name (the function a call in an array bound calls, the one a body run at compile time calls)
 without a lookup of their own, so the record holds no name of theirs for it: the walks and checks done again are
 compared with what they found before, and one that finds another declaration where such a reader took its old

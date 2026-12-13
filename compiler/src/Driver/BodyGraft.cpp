@@ -2142,6 +2142,15 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   bool rechecked = templateBodies.empty() ||
                    global.recheckInstancesOf(templateBodies, {}, why, &droppedInstances, &instancesOfBodies,
                                              &kept.droppedClasses);
+  // So are the instances that read a change (invalidateReaders), for the same reason: the copy of a plain function that the
+  // evaluator runs (constInstanceBody) is one, and a walk that runs the function (a static_assert, a constant) runs the copy as
+  // it reads now. Until 2026-12-13 they were checked again after the walks: a struct moved below a constexpr function that
+  // binds names to it (`auto [a, b] = s;`) had the old copy's binding typed with the struct taken out, and another file's
+  // static_assert running the function was "a condition the compiler cannot evaluate yet", where a build from scratch built
+  // (kpp/server_class_moved_below_a_function_a_static_assert_runs).
+  rechecked = rechecked && (readingInstances.empty() ||
+                            global.recheckInstancesOf({}, readingInstances, why, &droppedInstances, &instancesOfReaders,
+                                                      &kept.droppedClasses));
   for (size_t index : walked)
   {
     ResolveStats s;
@@ -2155,10 +2164,6 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     uint32_t fa = a->file ? a->file->index : UINT32_MAX, fb = b->file ? b->file->index : UINT32_MAX;
     return fa != fb ? fa < fb : a->token < b->token;
   };
-  // The instances that read a change (invalidateReaders), checked again once the walks are done.
-  rechecked = rechecked && (readingInstances.empty() ||
-                            global.recheckInstancesOf({}, readingInstances, why, &droppedInstances, &instancesOfReaders,
-                                                      &kept.droppedClasses));
   {
     // (both lists in their files' order, as recheckInstancesOf gives each)
     std::set<const Decl*> seen;
