@@ -475,6 +475,12 @@
   // A>::Type`, `Frac<gcd(N, M)>`), or an alias template defined with one (`Wider<A, B>`). A signature written so is converted again
   // with a call's deduced arguments. scope and locals: where t is written.
   bool astNeedsArguments(Node* n, Scope* scope, const LocalStack* locals, int depth = 0);
+  // Whether a template argument written as a name, which the parser takes for a type, is a value of template arguments:
+  // a bool trait of them (`std::isIntegral<T>`), a variable template's (`isWide<T>`) or a class template's static member
+  // (`IsInt<T>::value`).
+  bool namesComputedValue(const QualifiedName& name, Scope* scope, const LocalStack* locals, int depth);
+  // Whether the template that name's parts up to `part` name takes a value (a non-type parameter) at its argument `index`.
+  bool valueParameterAt(const QualifiedName& name, size_t part, size_t index, Scope* scope, const LocalStack* locals, int depth);
 
   // Does `t` mention one of the given template parameters?
   static bool dependsOn(const Ty* t, Span<Decl*> params);
