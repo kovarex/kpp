@@ -1,0 +1,59 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives with --debug-info too, and incremental (docs/compile-speed.md, "The compile server"): an edit that renames a class (Holder to Kept) and adds a data member to its base takes the old class's layout out with the base's changed one, and the old class is not laid out again, as nothing names it; its debug definition goes with its layout, as a build from scratch defines only the classes it lays out
+// found by the edit fuzzer (2026-12-13, seed 103, classes.empty_base_assignment in three files, --debug-info): the old class's definition stayed in its home module (--verify-incremental: "what it wrote differs"), where a class renamed alone, or a base changed alone, took it out
+// kpp: --debug-info
+// steps: incremental
+//--- step: the program
+struct Empty
+{
+  bool same(const Empty&) const { return true; }
+};
+struct Holder : Empty
+{
+  std::String s;
+  Holder(const char* t) : s(t) {}
+};
+int main()
+{
+  Holder a("first"), b("second");
+  a = b;
+  std::println(a.s, " ", a.same(b));
+  return 0;
+}
+// expect: second true
+//--- step: Holder renamed Kept, and a data member added to its base
+struct Empty
+{
+  bool same(const Empty&) const { return true; }
+  i32 tag = 6;
+};
+struct Kept : Empty
+{
+  std::String s;
+  Kept(const char* t) : s(t) {}
+};
+int main()
+{
+  Kept a("first"), b("second");
+  a = b;
+  std::println(a.s, " ", a.same(b), " ", a.tag);
+  return 0;
+}
+// expect: second true 6
+//--- step: both taken back
+struct Empty
+{
+  bool same(const Empty&) const { return true; }
+};
+struct Holder : Empty
+{
+  std::String s;
+  Holder(const char* t) : s(t) {}
+};
+int main()
+{
+  Holder a("first"), b("second");
+  a = b;
+  std::println(a.s, " ", a.same(b));
+  return 0;
+}
+// expect: second true

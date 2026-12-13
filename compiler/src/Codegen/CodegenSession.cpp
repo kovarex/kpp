@@ -4283,9 +4283,17 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       return goneIn[t] = found;
     };
     erase_if(sh.irTypeNames, [&](const auto& named) { return gone(named.second); });
+    // (a changed layout's, which went with it above, and its debug definition with it: a class renamed (Holder to Kept) as a
+    // data member was added to its base, whose old class was dropped as it held the base and is not laid out again, kept its
+    // definition in its home module until 2026-12-13, where a build from scratch has none (--verify-incremental: "what it
+    // wrote differs" with --debug-info;
+    // kpp/server_class_renamed_as_a_member_is_added_to_its_base_takes_its_debug_definition_with_it))
     for (const Ty* key : droppedKeys)
       if (gone(key))
-        layoutsGone.insert(key); // (a changed layout's, which went with it above)
+      {
+        layoutsGone.insert(key);
+        dropDebugClass(key);
+      }
     // Their layouts go too (`Hold<closure>`, laid out for the old closure): a build from scratch never
     // lays them out, nor counts them; every answer computed from them with them.
     std::unordered_set<const StructInfo*> goneLayouts;
