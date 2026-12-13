@@ -73,7 +73,8 @@
       // inlineSlot(inlineKey, inlineType) with it then: the parameter is only read (trivialExpression). `this` of the
       // function's own code too: its parameter, or a lambda's closure's field read once (addr: its slot for the
       // debugger, or empty); and a reference parameter's or a reference variable's, whose slot stays (referenceByValue);
-      // and a scalar parameter taken by value that the function's code only reads (Emitter::onlyReadParameters), whose
+      // and a scalar parameter taken by value, or a scalar local, that the function's code only reads
+      // (Emitter::onlyReadVariables): the parameter, or the value the local's initializer stored (declareLocal), whose
       // slot, stored once, stays too, with no inlineKey: the debugger's, and the address inlineParameterAddress gives.
       std::string inlineValue, inlineKey, inlineType;
     };
@@ -207,6 +208,9 @@
     std::vector<uint64_t> cReturnOffsets;
     uint64_t cReturnSize = 0; // the struct's bytes (CPassing::size)
     std::unordered_map<Decl*, Local> locals;
+    // The parameters and local variables of a scalar type that the function's code only reads (onlyReadVariables): each
+    // read takes the parameter, or the value the local's initializer stored (Local::inlineValue).
+    std::unordered_set<const Decl*> onlyRead;
     // One local per element of a parameter pack: the function's own parameters', or in a lambda's
     // call operator the closure's fields that hold the elements of a pack of the function it is
     // written in (the function's locals are other IR names: a lambda that read them printed its

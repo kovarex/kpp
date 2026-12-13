@@ -895,7 +895,23 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
   else if (v->init && (isClass(t) || (t->kind == TyKind::Array && v->init->kind == NodeKind::BraceInitExpr))) // (`Holder hs[2] = {{T(1)}, {T(2)}}` keeps its T's too, as clang and g++ do; until 2026-11-08 they died with the declaration)
     initializeExtending(slot, t, v, v->init, "", false, v->bracedInit ? ConversionContext::Direct : ConversionContext::Copy);
   else if (v->init)
+  {
+    size_t since = fn.size();
     initializeFrom(slot, t, v->init, v, scalarContext(t, v->bracedInit)); // (`T x = v;` and `T x = {v};` copy-initialize, `T x{v}` does not; `T x(v)` is a cast)
+    // A scalar local the function's code only reads (onlyReadVariables) is read as the value its initializer stored, as a
+    // parameter so read is read as the parameter (Local::inlineValue): nothing stores into its slot again, and its uses come
+    // after its declaration on every path (a goto past it is an error). Its slot, stored once, stays the debugger's.
+    const Ty* u = types.unqualified(t);
+    if (onlyRead.count(v) && inlining.empty() && !t->isVolatile &&
+        (u->kind == TyKind::Bool || u->kind == TyKind::Char || u->kind == TyKind::Int || u->kind == TyKind::Float || u->kind == TyKind::Enum ||
+         u->kind == TyKind::Pointer))
+      if (std::string type = llType(t, v), value = storedLast(type, slot, since); !value.empty())
+      {
+        Local& local = locals[v];
+        local.inlineValue = value;
+        local.inlineType = type;
+      }
+  }
   else if (isClass(t))
     defaultConstruct(slot, t, v);
   else if (t->kind == TyKind::Array && needsConstruction(t, v))
@@ -904,6 +920,32 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
     storeZero(t, slot, v);
   if (needsDestruction(t, v))
     scopes.back().push_back({slot, t});
+}
+
+auto codegen::Emitter::storedLast(const std::string& type, const std::string& slot, size_t since) const -> std::string
+{
+  if (fn.size() < since + 2 || fn.back() != '\n')
+    return {};
+  size_t start = fn.rfind('\n', fn.size() - 2);
+  start = start == std::string::npos ? 0 : start + 1;
+  if (start < since)
+    return {};
+  std::string_view line(fn.data() + start, fn.size() - 1 - start);
+  std::string head = "  store " + type + " ";
+  if (!line.starts_with(head))
+    return {};
+  line.remove_prefix(head.size());
+  size_t comma = line.find(',');
+  if (comma == std::string_view::npos || comma == 0)
+    return {};
+  std::string_view value = line.substr(0, comma), rest = line.substr(comma);
+  std::string place = ", ptr " + slot;
+  if (value.find(' ') != std::string_view::npos || !rest.starts_with(place))
+    return {};
+  rest.remove_prefix(place.size());
+  if (!rest.empty() && !rest.starts_with(", align "))
+    return {};
+  return std::string(value);
 }
 
 auto codegen::Emitter::debugLine(Node* at) -> void

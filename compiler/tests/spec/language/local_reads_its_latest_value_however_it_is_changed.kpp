@@ -1,0 +1,477 @@
+// spec: a local variable reads its latest value however the function changes it, or lets something else change it: assigned in a loop, incremented and compound-assigned, in a for loop's step, again after a goto back, through its address (kept in a struct too, given to a function), through a reference variable, a reference parameter, a const reference cast to a writable one, an rvalue reference parameter given std::move of it, a lambda capturing it by reference (by name, by default, in a generic lambda, in a lambda of its own, one returning a reference to it), a conditional's and a comma's result assigned, a pointer moved along a list, a reference member a constructor binds it to, std::swap, in a catch handler, a function template's parameter whose type is a reference (given explicitly, deduced), a member of a class template's instance for a reference type, an if constexpr's branch taken, a closure's reference parameter, a placement operator new's reference parameter; and one only read keeps its value: declared again on each pass of a loop and of a goto back, in a case, in an if's init statement and its condition, read in a catch handler and after a call that may throw, given by a conditional or by && (one value of several paths), copied into a lambda whose mutable copy changes, changed after a lambda copied it, read by a lambda capturing it by reference, a pointer through which another local is written, a piece of a Text, cast to void, through ?->, written only in an if constexpr's branch not taken
+// factorio: code generation read a local variable from its stack slot at each use, about 133,000 loads in the game's debug code (2026-12-13); a scalar local the function only reads is now read as the value its initializer stored, its slot kept for the debugger and for a use that asks for its address
+// (a value the compiler cannot know)
+i32 opaque(i32 n) { return std::getenv("KPP_SPEC_NEVER_SET") ? 0 : n; }
+
+struct Node
+{
+  i32 value = 0;
+  Node* next = nullptr;
+};
+
+struct Holder
+{
+  i32* target = nullptr;
+};
+
+void bump(i32& n) { n += 100; }
+void sneaky(const i32& n) { const_cast<i32&>(n) = 77; }
+void setThrough(i32* p) { *p = 3; }
+void consume(i32&& n) { n = 9; }
+
+i32 countdown()
+{
+  i32 n = opaque(4);
+  i32 sum = 0;
+  while (n > 0)
+  {
+    sum += n;
+    n -= 1;
+  }
+  return sum * 10 + n;
+}
+
+i32 increments()
+{
+  i32 n = opaque(1);
+  i32 a = n++;
+  i32 b = ++n;
+  n *= 3;
+  n--;
+  return a * 1000 + b * 100 + n;
+}
+
+i32 steps()
+{
+  i32 n = opaque(3);
+  i32 seen = 0;
+  for (; n > 0; --n)
+    seen = seen * 10 + n;
+  return seen * 10 + n;
+}
+
+i32 jumps()
+{
+  i32 n = opaque(7);
+  i32 total = 0;
+again:
+  if (n > 0)
+  {
+    total += n;
+    n -= 2;
+    goto again;
+  }
+  return total * 10 - n;
+}
+
+i32 throughAddress()
+{
+  i32 n = opaque(1);
+  i32* p = &n;
+  *p = 41;
+  return n + 1;
+}
+
+i32 throughStored()
+{
+  i32 n = opaque(1);
+  Holder h;
+  h.target = &n;
+  *h.target += 5;
+  return n;
+}
+
+i32 throughCallee()
+{
+  i32 n = opaque(1);
+  i32 before = n;
+  setThrough(&n);
+  return before * 10 + n;
+}
+
+i32 throughReference()
+{
+  i32 n = opaque(1);
+  i32& r = n;
+  r = 7;
+  return n;
+}
+
+i32 throughReferenceParameter()
+{
+  i32 n = opaque(1);
+  bump(n);
+  return n;
+}
+
+i32 throughConstReference()
+{
+  i32 n = opaque(1);
+  sneaky(n);
+  return n;
+}
+
+i32 throughMove()
+{
+  i32 n = opaque(1);
+  consume(std::move(n));
+  return n;
+}
+
+i32 throughLambda()
+{
+  i32 n = opaque(1);
+  auto add = [&n](i32 k) { n += k; };
+  add(3);
+  add(4);
+  return n;
+}
+
+i32 throughDefaultCapture()
+{
+  i32 n = opaque(21);
+  auto twice = [&] { n *= 2; };
+  twice();
+  return n;
+}
+
+i32 throughGenericLambda()
+{
+  i32 n = opaque(1);
+  auto add = [&](auto k) { n += k; };
+  add(3);
+  return n;
+}
+
+i32 conditionalResult(bool first)
+{
+  i32 a = opaque(1);
+  i32 b = opaque(2);
+  (first ? a : b) = 50;
+  return a * 1000 + b;
+}
+
+i32 commaResult()
+{
+  i32 a = opaque(1);
+  i32 b = opaque(2);
+  (opaque(b), a) = 9;
+  return a * 10 + b;
+}
+
+i32 walk(Node* head)
+{
+  Node* p = head;
+  i32 sum = 0;
+  while (p)
+  {
+    sum = sum * 10 + p->value;
+    p = p->next;
+  }
+  return sum;
+}
+
+class Bound
+{
+public:
+  Bound(i32& v) : ref(v) { this.ref += 1; }
+
+  i32& ref;
+};
+
+i32 boundByConstructor()
+{
+  i32 n = opaque(10);
+  Bound bound(n);
+  return n;
+}
+
+i32 swapped()
+{
+  i32 a = opaque(1);
+  i32 b = opaque(2);
+  std::swap(a, b);
+  return a * 10 + b;
+}
+
+i32 inHandler()
+{
+  i32 n = opaque(10);
+  try
+  {
+    if (opaque(1) == 1)
+      throw std::RuntimeError("five");
+  }
+  catch (const std::RuntimeError&)
+  {
+    n += 5;
+  }
+  return n;
+}
+
+bool flipped()
+{
+  bool flag = opaque(1) == 1;
+  flag = !flag;
+  return flag;
+}
+
+f64 halved()
+{
+  f64 x = f64(opaque(5));
+  x *= 0.5;
+  return x;
+}
+
+template<typename T>
+void setTo(T v) { v = 31; }
+
+template<typename T>
+void addTo(T& to, T amount) { to += amount; }
+
+i32 explicitReference()
+{
+  i32 n = opaque(1);
+  setTo<i32&>(n);
+  return n;
+}
+
+i32 deducedReference()
+{
+  i32 n = opaque(3);
+  addTo(n, n);
+  return n;
+}
+
+template<typename T>
+class Cell
+{
+public:
+  void put(T v) { v = 77; }
+};
+
+i32 throughInstance()
+{
+  i32 n = opaque(5);
+  Cell<i32&> cell;
+  i32 first = n;
+  cell.put(n);
+  return first * 100 + n;
+}
+
+template<typename T>
+T onlyIfWide(T x)
+{
+  T n = x;
+  if constexpr (sizeof(T) == 8)
+    n = 99;
+  return n + 1;
+}
+
+i32 nestedWrite()
+{
+  i32 n = opaque(1);
+  auto outer = [&]
+  {
+    auto inner = [&] { n += 4; };
+    inner();
+  };
+  outer();
+  return n;
+}
+
+i32 returnedReference()
+{
+  i32 n = opaque(1);
+  auto at = [&]() -> i32& { return n; };
+  at() = 12;
+  return n;
+}
+
+i32 byClosure()
+{
+  i32 n = opaque(3);
+  auto twice = [](i32 v) { return v * 2; };
+  auto bumped = [](i32& v) { v += 1; };
+  i32 a = twice(n);
+  bumped(n);
+  return a * 100 + n;
+}
+
+struct AllocatorStorage
+{
+  alignas(16) u8 bytes[64];
+};
+
+AllocatorStorage allocatorStorage;
+
+void* operator new(usize size, i32& made) noexcept
+{
+  made += 10;
+  return size <= 64 ? &allocatorStorage.bytes[0] : nullptr;
+}
+
+i32 throughAllocator()
+{
+  i32 n = opaque(1);
+  i32* p = new (n) i32(5);
+  return n * 10 + *p;
+}
+
+i32 declaredEachPass()
+{
+  i32 total = 0;
+  for (i32 i = 1; i <= 3; ++i)
+  {
+    i32 square = opaque(i) * opaque(i);
+    total = total * 10 + square;
+  }
+  i32 k = 0;
+  do
+  {
+    i32 step = opaque(k + 1);
+    total = total * 10 + step;
+    ++k;
+  } while (k < 2);
+  return total;
+}
+
+i32 declaredAfterLabel()
+{
+  i32 k = 0;
+  i32 total = 0;
+again:
+  i32 v = opaque(k) * 10 + 1;
+  total = total * 100 + v;
+  if (++k < 3)
+    goto again;
+  return total;
+}
+
+i32 inCase(i32 which)
+{
+  switch (which)
+  {
+    case 1:
+      i32 x = opaque(5);
+      return x * 2;
+    case 2:
+      i32 y = opaque(6);
+      return y * 3;
+    default:
+      return 0;
+  }
+}
+
+i32 inIf()
+{
+  if (i32 m = opaque(6); m > 5)
+    return m * 10;
+  if (i32 c = opaque(3))
+    return c;
+  return 0;
+}
+
+[[noinline]] i32 mayThrow(i32 n)
+{
+  if (n < 0)
+    throw std::RuntimeError("negative");
+  return n;
+}
+
+i32 readInHandler()
+{
+  i32 base = opaque(7);
+  try
+  {
+    i32 inside = mayThrow(opaque(4));
+    i32 twice = mayThrow(inside * 2);
+    mayThrow(-twice);
+  }
+  catch (const std::RuntimeError&)
+  {
+    return base * 100;
+  }
+  return base;
+}
+
+i32 severalPaths(bool flag)
+{
+  i32 m = flag ? opaque(1) : opaque(2);
+  bool both = opaque(m) > 0 && opaque(2) > 1;
+  return m * 10 + (both ? 1 : 0);
+}
+
+i32 copiedIntoLambda()
+{
+  i32 n = opaque(4);
+  auto later = [n]() mutable
+  {
+    n += 1;
+    return n;
+  };
+  i32 first = later();
+  i32 second = later();
+  return n * 100 + first * 10 + second;
+}
+
+i32 changedAfterCopy()
+{
+  i32 n = opaque(4);
+  auto get = [n] { return n; };
+  n = 5;
+  return get() * 10 + n;
+}
+
+i32 readByLambda()
+{
+  i32 n = opaque(3);
+  auto get = [&] { return n * 2; };
+  return get() + n;
+}
+
+i32 writesThroughPointer()
+{
+  i32 target = opaque(1);
+  i32* p = &target;
+  *p = 6;
+  i32* q = &target;
+  auto set = [=] { *q += 1; };
+  set();
+  return target;
+}
+
+i32 onlyRead(Node* head, Node* none)
+{
+  i32 n = opaque(8);
+  f64 scale = opaque(3) * 0.5;
+  (void)n;
+  std::String text = std::toString("n=", n, " scale=", scale);
+  i32 viaArrow = head?->value ?: -1;
+  i32 viaNone = none?->value ?: -1;
+  std::println(text, " ", viaArrow, " ", viaNone);
+  i32 size = i32(std::toString(opaque(123)).size());
+  return n * 10 + (head->next?->value ?: -1) + size * 1000;
+}
+
+i32 main()
+{
+  Node c{3, nullptr};
+  Node b{2, &c};
+  Node a{1, &b};
+  std::println(countdown(), " ", increments(), " ", steps(), " ", jumps());
+  std::println(throughAddress(), " ", throughStored(), " ", throughCallee());
+  std::println(throughReference(), " ", throughReferenceParameter(), " ", throughConstReference(), " ", throughMove());
+  std::println(throughLambda(), " ", throughDefaultCapture(), " ", throughGenericLambda());
+  std::println(conditionalResult(true), " ", conditionalResult(false), " ", commaResult());
+  std::println(walk(&a), " ", walk(nullptr), " ", boundByConstructor());
+  std::println(swapped(), " ", inHandler(), " ", flipped(), " ", halved());
+  std::println(explicitReference(), " ", deducedReference(), " ", throughInstance());
+  std::println(onlyIfWide(opaque(4)), " ", onlyIfWide(i64(opaque(4))));
+  std::println(nestedWrite(), " ", returnedReference(), " ", byClosure(), " ", throughAllocator());
+  std::println(declaredEachPass(), " ", declaredAfterLabel(), " ", inCase(1), " ", inCase(2), " ", inCase(3), " ", inIf());
+  std::println(readInHandler(), " ", severalPaths(true), " ", severalPaths(false));
+  std::println(copiedIntoLambda(), " ", changedAfterCopy(), " ", readByLambda(), " ", writesThroughPointer());
+  std::println(onlyRead(&a, nullptr));
+  return 0;
+}

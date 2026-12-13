@@ -129,12 +129,12 @@ auto codegen::Emitter::containsForConstexpr(Node* n, bool intoLambdas, int depth
   }
 }
 
-// The parameters a function's code only reads (Emitter::onlyReadParameters): each use of one takes its value, as it is or
-// converted, and is never a place: one written, bound to a reference, whose address is taken, or that a member function is
-// called on. A use this walk does not know is taken for a place: its parameter keeps its slot's loads.
+// The parameters and local variables a function's code only reads (Emitter::onlyReadVariables): each use of one takes its
+// value, as it is or converted, and is never a place: one written, bound to a reference, whose address is taken, or that a
+// member function is called on. A use this walk does not know is taken for a place: its variable keeps its slot's loads.
 namespace
 {
-struct ParameterReads
+struct VariableReads
 {
   // Whether a value of type t is a scalar passed whole: a number, a bool, a character, an enumeration or a pointer; never a
   // class, an array, a reference or a volatile value.
@@ -181,13 +181,13 @@ struct ParameterReads
     return a && (a->isArithmetic() || a->kind == TyKind::Enum);
   }
 
-  // Whether x names a tracked parameter.
+  // Whether x names a tracked variable.
   bool named(Expr* x) const
   {
     return x && x->kind == NodeKind::NameExpr && tracked->count(static_cast<NameExpr*>(x)->resolved);
   }
 
-  // Each name of a tracked parameter in n, which is not evaluated (a type, sizeof's operand), or only read.
+  // Each name of a tracked variable in n, which is not evaluated (a type, sizeof's operand), or only read.
   void readsIn(Node* n)
   {
     if (!n)
@@ -199,7 +199,7 @@ struct ParameterReads
     }, [](Node* x) { return x->kind == NodeKind::FunctionDecl || x->kind == NodeKind::ClassDecl; });
   }
 
-  // Whether x, as its context takes it (its value or its place), is a tracked parameter itself: through parentheses, a
+  // Whether x, as its context takes it (its value or its place), is a tracked variable itself: through parentheses, a
   // condition's branches, a comma's right operand. What the walk reads for a context that depends on x's own type.
   bool namesTracked(Expr* x, int steps = 0) const
   {
@@ -365,7 +365,7 @@ struct ParameterReads
   }
 
   // A call's arguments, in the order of its parameters (the checker's, design.md 32) from parameter `first` on, each read
-  // where its parameter takes it by value as a scalar; the callee asked only where an argument is a tracked parameter itself.
+  // where its parameter takes it by value as a scalar; the callee asked only where an argument is a tracked variable itself.
   template<typename Make>
   void arguments(Span<Expr*> args, Make&& make, size_t first = 0)
   {
@@ -387,7 +387,7 @@ struct ParameterReads
   void expr(Expr* x, bool read)
   {
     if (!x || depth > 400)
-      return; // (its names are not read: their parameters keep their slots' loads)
+      return; // (its names are not read: their variables keep their slots' loads)
     ++depth;
     switch (x->kind)
     {
@@ -604,32 +604,42 @@ struct ParameterReads
     expr(b->rhs, false);
   }
 
-  // A lambda copies a tracked parameter (read where the lambda is made; its body's names of it are the copy's) or refers
-  // to it: its body, emitted on its own, reads and writes the parameter's slot, so it is walked for the parameters it
+  // The name a capture gives a tracked variable.
+  static uint32_t symbolOf(const Decl* d)
+  {
+    if (d->kind == NodeKind::ParamDecl)
+      return static_cast<const ParamDecl*>(d)->name;
+    auto* v = static_cast<const VariableDecl*>(d);
+    return v->name.empty() ? UINT32_MAX : v->name.last().symbol;
+  }
+
+  // A lambda copies a tracked variable (read where the lambda is made; its body's names of it are the copy's) or refers
+  // to it: its body, emitted on its own, reads and writes the variable's slot, so it is walked for the variables it
   // refers to, which it must only read too. A generic lambda's body is typed per call: its names of them stay places.
   void lambda(LambdaExpr* l)
   {
     for (const LambdaCapture& c : l->captures)
       if (c.init)
         expr(c.init, !c.byRef && !c.isPack); // (`[x = a]` copies a, `[&x = a]` refers to it)
-    std::unordered_set<const Decl*> referred;
+    std::unordered_set<const Decl*> copied, referred;
     for (const Decl* p : *tracked)
     {
-      uint32_t symbol = static_cast<const ParamDecl*>(p)->name;
+      uint32_t symbol = symbolOf(p);
       uint8_t mode = l->defaultCapture; // 0 none, 1 by copy, 2 by reference
       for (const LambdaCapture& c : l->captures)
         if (!c.init && !c.isThis && c.symbol == symbol)
           mode = c.byRef ? 2 : 1;
-      if (mode == 2)
+      if (mode == 1)
+        copied.insert(p);
+      else if (mode == 2)
         referred.insert(p);
-      if (mode != 1)
-        continue;
+    }
+    if (!copied.empty())
       forEachNodeExcept(l->body, [&](Node* x)
       {
-        if (x->kind == NodeKind::NameExpr && static_cast<NameExpr*>(x)->resolved == p)
+        if (x->kind == NodeKind::NameExpr && copied.count(static_cast<NameExpr*>(x)->resolved))
           reads.insert(x);
       }, [](Node* x) { return x->kind == NodeKind::FunctionDecl || x->kind == NodeKind::ClassDecl; });
-    }
     if (referred.empty() || !l->templateParams.empty())
       return;
     const Ty* closure = typeOf(l);
@@ -643,7 +653,7 @@ struct ParameterReads
     returnsScalar = outerReturns;
   }
 
-  // A variable's initializer (`T x = a`, `T x(a)`, `T x{a}`): a tracked parameter copied when the variable is a scalar
+  // A variable's initializer (`T x = a`, `T x(a)`, `T x{a}`): a tracked variable copied when the variable is a scalar
   // given that one value (its type asked only then); a list of several, or a reference bound, are places.
   void decl(Decl* d)
   {
@@ -806,32 +816,63 @@ struct ParameterReads
   }
 
   codegen::Emitter& e;
-  const std::unordered_set<const Decl*>* tracked; // the parameters asked about: those a lambda's body refers to while it is walked
+  const std::unordered_set<const Decl*>* tracked; // the variables asked about: those a lambda's body refers to while it is walked
   bool returnsScalar = false;
-  std::unordered_set<const Node*> reads;   // names of tracked parameters read
+  std::unordered_set<const Node*> reads;   // names of tracked variables read
   std::unordered_set<const Node*> places;  // and those (a node in two places too) that are places
   std::unordered_set<const Node*> leftOut; // branches the code generator does not emit
   int depth = 0;
 };
 }
 
-auto codegen::Emitter::onlyReadParameters(FunctionDecl* f) -> std::unordered_set<const Decl*>
+auto codegen::Emitter::onlyReadVariables(FunctionDecl* f) -> std::unordered_set<const Decl*>
 {
   std::unordered_set<const Decl*> tracked;
   if (!f->body || retypedPerElement(f))
     return tracked;
   for (Decl* d : f->params)
     if (d->kind == NodeKind::ParamDecl && !static_cast<ParamDecl*>(d)->isPack && static_cast<ParamDecl*>(d)->name != UINT32_MAX &&
-        ParameterReads::scalar(declType(d)))
+        VariableReads::scalar(declType(d)))
       tracked.insert(d);
+  // A local variable is asked about where its initializer is the one store into its slot, which declareLocal then reads it
+  // as: one of a scalar type declared with a value by a statement of its own (a condition's variable, a range for's and a
+  // handler's are declared otherwise), neither static nor extern, and in no switch of C's rules, whose labels may enter its
+  // scope past it (a goto may not: jumpBypassesInitialization); a lambda's body and a local class are functions of their own.
+  std::unordered_set<const Node*> conditions;
+  forEachNodeExcept(f->body, [&](Node* x)
+  {
+    switch (x->kind)
+    {
+      case NodeKind::IfStmt: conditions.insert(static_cast<IfStmt*>(x)->cond); break;
+      case NodeKind::ForStmt: conditions.insert(static_cast<ForStmt*>(x)->cond); break;
+      case NodeKind::WhileStmt: conditions.insert(static_cast<WhileStmt*>(x)->cond); break;
+      case NodeKind::SwitchStmt: conditions.insert(static_cast<SwitchStmt*>(x)->cond); break;
+      case NodeKind::DeclStmt:
+        if (conditions.count(x))
+          break;
+        for (Decl* d : static_cast<DeclStmt*>(x)->decls)
+        {
+          if (d->kind != NodeKind::VariableDecl || d->when)
+            continue;
+          auto* v = static_cast<VariableDecl*>(d);
+          if (v->init && !v->name.empty() && v->structuredBindings.empty() && !v->tupleBinding &&
+              !(v->flags & (DF_Static | DF_ThreadLocal | DF_Extern | DF_Typedef | DF_Constexpr)) && VariableReads::scalar(declType(v)))
+            tracked.insert(d);
+        }
+        break;
+      default:
+        break;
+    }
+  }, [](Node* x) { return x->kind == NodeKind::FunctionDecl || x->kind == NodeKind::ClassDecl || x->kind == NodeKind::LambdaExpr ||
+                          (x->kind == NodeKind::SwitchStmt && static_cast<SwitchStmt*>(x)->cRules); });
   if (tracked.empty())
     return tracked;
-  ParameterReads walk{*this, &tracked};
-  walk.returnsScalar = currentReturn && ParameterReads::scalar(types.unqualified(currentReturn));
+  VariableReads walk{*this, &tracked};
+  walk.returnsScalar = currentReturn && VariableReads::scalar(types.unqualified(currentReturn));
   walk.memberInits(f);
   walk.stmt(f->body);
-  // Every name of a parameter in the function, which the walk saw read or not (a name it did not see is no read): those
-  // of the parameters left are reads alone. Branches never emitted are not looked at.
+  // Every name of a tracked variable in the function, which the walk saw read or not (a name it did not see is no read):
+  // those of the variables left are reads alone. Branches never emitted are not looked at.
   std::unordered_set<const Decl*> placed;
   auto note = [&](Node* x)
   {
@@ -1089,8 +1130,9 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
       sretAddr = paramNames[slot++];
     packLocals.clear();
     // The parameters only read are read as themselves (Local::inlineValue), as an inlined call's are: their slots, stored
-    // once, are the debugger's, and that of any use that asks for the parameter's address to read it.
-    std::unordered_set<const Decl*> onlyRead = onlyReadParameters(f);
+    // once, are the debugger's, and that of any use that asks for the parameter's address to read it. The locals only
+    // read, as the value their initializers stored (declareLocal).
+    onlyRead = onlyReadVariables(f);
     for (size_t i = 0; i < f->params.size(); ++i)
     {
       auto* pd = static_cast<ParamDecl*>(f->params[i]);
@@ -1124,7 +1166,7 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
           fn += "  store " + (isRef ? std::string("ptr") : parameterType(pt, f)) + " " + paramNames[slot] + ", ptr " + ps + "\n";
           local = {ps, pt, isRef};
           referenceByValue(local, paramNames[slot]);
-          if (!isRef && !pd->isPack && onlyRead.count(pd) && ParameterReads::scalar(pt))
+          if (!isRef && !pd->isPack && onlyRead.count(pd) && VariableReads::scalar(pt))
           {
             local.inlineValue = paramNames[slot];
             local.inlineType = parameterType(pt, f);

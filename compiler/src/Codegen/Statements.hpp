@@ -134,6 +134,10 @@
     void debugAggregateBindings(VariableDecl* v);
 
     void declareLocal(VariableDecl* v);
+    // The value of `store TYPE VALUE, ptr SLOT` where that is the last instruction the function's text has had since its
+    // length was `since`: what a local's initializer stored in its slot (declareLocal). Empty where it is not, or where
+    // VALUE is more than one word.
+    std::string storedLast(const std::string& type, const std::string& slot, size_t since) const;
 
     // --debug-info: the instructions from here on are at the line `at` starts on (debugLines makes
     // the marker their location): a statement's, a loop's step or condition emitted after its body.

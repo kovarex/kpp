@@ -690,7 +690,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
             return {t->kind == TyKind::Bool ? (*c ? "true" : "false") : std::to_string(*c), types.unqualified(t)};
       }
       // A parameter of a call inlined here, taken by value: the value the call passed (inlineCall), of the type the
-      // load would have; one of the function's own code that the code only reads, its own value (onlyReadParameters).
+      // load would have; a parameter or a local of the function's own code that the code only reads, the parameter or the
+      // value the local's initializer stored (onlyReadVariables, declareLocal).
       if (d)
         if (auto local = locals.find(d); local != locals.end() && !local->second.inlineValue.empty() && !local->second.isRef)
         {
