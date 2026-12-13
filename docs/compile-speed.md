@@ -135,13 +135,15 @@ each module's `.N.ll` file; `KPP_BACKEND=clang` asks for that path, to compare. 
 
 In a Linux x86-64 kpp built with LLVM, TPDE (compiler/third_party/tpde) compiles a debug build's functions for Linux
 x86-64, in one pass over each module, and LLVM only the functions TPDE does not take (vector types, LLVM's x86
-intrinsics, inline assembly but an empty one, `nop`, `pause` and `int3`), a module's functions and global variables in
-one section, as its link keeps every section (docs/debugging.md, "The edit's link"). kpp merges the two objects of a
-module (src/elfmerge.cpp) and writes the DWARF of TPDE's functions itself (src/tpdedwarf.cpp: lines, lexical blocks,
-parameters and locals, types, global variables), which gdb reads as it reads LLVM's. The build's report counts the
-functions each compiled (`TPDE N functions, LLVM M`). `KPP_BACKEND=llvm` leaves every function to LLVM, to compare;
-`KPP_BACKEND=tpde` asks for TPDE, an error in a kpp without it. CI's linux_build builds such a kpp, and linux_spec and
-linux_backends run the specification with it ([build.md](build.md), "Continuous integration").
+intrinsics, inline assembly but an empty one, `nop`, `pause` and `int3`, and a call of a function that returns twice,
+as setjmp, whose second return reads values TPDE may have given another value's stack slot), a module's functions and
+global variables in one section, as its link keeps every section (docs/debugging.md, "The edit's link"). kpp merges
+the two objects of a module (src/elfmerge.cpp) and writes the DWARF of TPDE's functions itself (src/tpdedwarf.cpp:
+lines, lexical blocks, parameters and locals, types, global variables), which gdb reads as it reads LLVM's. The
+build's report counts the functions each compiled (`TPDE N functions, LLVM M`). `KPP_BACKEND=llvm` leaves every
+function to LLVM, to compare; `KPP_BACKEND=tpde` asks for TPDE, an error in a kpp without it. CI's linux_build builds
+such a kpp, and linux_spec and linux_backends run the specification with it ([build.md](build.md), "Continuous
+integration").
 
 A module whose text is the last build's (its hash file) keeps its object, and the report counts it unchanged.
 `KPP_OBJECT_CACHE=DIR` shares objects between builds and checkouts, keyed by the text, the compiler and the

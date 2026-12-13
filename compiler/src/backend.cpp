@@ -430,7 +430,12 @@ namespace
   // - one with vector values: TPDE takes some, but splits most into their elements; the game made its seed-12345 map with
   //   20% more CPU time than LLVM's build where its 153 such functions were TPDE's, 5% with them LLVM's (2026-12-07);
   // - inline asm other than what TPDE writes itself (none, a nop, pause, int3: kpp's spin waits), and x86's own
-  //   intrinsics, which it takes none of.
+  //   intrinsics, which it takes none of;
+  // - one that calls a function that returns twice (setjmp: the call's returns_twice, Emitter::cReturnsTwice), which TPDE
+  //   does not know of: after a value's last use in its order of the blocks it gives the value's stack slot to another
+  //   value, and that order may put the path that ends in longjmp after the uses that the second return reaches, so that
+  //   a value read there (a parameter or a reference variable read as itself, `this`) was another's by then; LLVM's -O0
+  //   keeps each value's slot its own.
   // (Any other function TPDE fails on goes to LLVM too: compileWithTpde.)
   bool beyondTpde(const llvm::Function& function)
   {
@@ -446,6 +451,8 @@ namespace
           return true;
         else if (const auto* call = llvm::dyn_cast<llvm::CallBase>(&instruction))
         {
+          if (call->hasFnAttr(llvm::Attribute::ReturnsTwice))
+            return true;
           if (const auto* inlineAsm = llvm::dyn_cast<llvm::InlineAsm>(call->getCalledOperand()))
           {
             llvm::StringRef text = inlineAsm->getAsmString();

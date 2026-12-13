@@ -1,0 +1,91 @@
+// spec: after setjmp's second return (longjmp from a call) a function reads the values set before setjmp and not changed since as they were, in a debug build too: `this`, parameters taken by value and by reference and reference variables, which the code generator reads as themselves (not from a stack slot at each use), and locals, read only where setjmp returned again, while the path that ends in longjmp keeps more values across its calls than there are registers. A debug build for linux x86-64 compiled such a function with TPDE, which knows nothing of setjmp: it gave a value's stack slot to another value after the value's last use in its order of the blocks, which put the path that ends in longjmp after the uses that the second return reaches, so a reference parameter or variable read there crashed the program (since 2026-12-13, when the code generator first read them as themselves) and a parameter taken by value read so was another number; a function that calls setjmp is LLVM's now
+// factorio: none; OpenTTD's libpng errors (`if (setjmp(png_jmpbuf(png_ptr)))`, whose handler reads what was set before)
+// target: linux (glibc's setjmp.h; TPDE compiles a debug build for linux x86-64)
+extern "C" import "setjmp.h";
+
+jmp_buf buffer;
+
+[[noinline]] i64 opaque(i64 x) { return x; }
+
+[[noinline]] void fail(i32 code) { longjmp(buffer, code); }
+
+struct Counter
+{
+  i64 base = 0;
+
+  i64 attempt(i64 a, i64 b, i64 c, i64 d, i64 e)
+  {
+    if (setjmp(buffer) != 0)
+      return this.base + a + 10 * b + 100 * c + 1000 * d + 10000 * e;
+    // values kept across calls on the path that ends in longjmp
+    i64 t = opaque(opaque(1) + opaque(2) + opaque(3) + opaque(4) + opaque(5) + opaque(6));
+    i64 u = opaque(opaque(t) * opaque(7) + opaque(8) * opaque(9) + opaque(10) * opaque(11) + opaque(12) * opaque(13));
+    fail(1);
+    return t + u;
+  }
+};
+
+i64 byReference(i64& a, i64& b, i64& c, i64& d, i64& e, i64& f)
+{
+  if (setjmp(buffer) != 0)
+    return a + 10 * b + 100 * c + 1000 * d + 10000 * e + 100000 * f;
+  i64 t = opaque(opaque(1) + opaque(2) + opaque(3) + opaque(4) + opaque(5) + opaque(6));
+  i64 u = opaque(opaque(t) * opaque(7) + opaque(8) * opaque(9) + opaque(10) * opaque(11) + opaque(12) * opaque(13));
+  fail(2);
+  return t + u;
+}
+
+i64 byValue(i64 a, i64 b, i64 c, i64 d, i64 e, i64 f)
+{
+  if (setjmp(buffer) != 0)
+    return a + 10 * b + 100 * c + 1000 * d + 10000 * e + 100000 * f;
+  i64 t = opaque(opaque(1) + opaque(2) + opaque(3) + opaque(4) + opaque(5) + opaque(6));
+  i64 u = opaque(opaque(t) * opaque(7) + opaque(8) * opaque(9) + opaque(10) * opaque(11) + opaque(12) * opaque(13));
+  fail(3);
+  return t + u;
+}
+
+i64 referenceVariables(std::Array<i64, 6>& values)
+{
+  i64& a = values[0];
+  i64& b = values[1];
+  i64& c = values[2];
+  i64& d = values[3];
+  i64& e = values[4];
+  i64& f = values[5];
+  if (setjmp(buffer) != 0)
+    return a + 10 * b + 100 * c + 1000 * d + 10000 * e + 100000 * f;
+  i64 t = opaque(opaque(1) + opaque(2) + opaque(3) + opaque(4) + opaque(5) + opaque(6));
+  i64 u = opaque(opaque(t) * opaque(7) + opaque(8) * opaque(9) + opaque(10) * opaque(11) + opaque(12) * opaque(13));
+  fail(4);
+  return t + u;
+}
+
+i64 locals(i64 seed)
+{
+  i64 a = opaque(seed + 1);
+  i64 b = opaque(seed + 2);
+  i64 c = opaque(seed + 3);
+  i64 d = opaque(seed + 4);
+  i64 e = opaque(seed + 5);
+  i64 f = opaque(seed + 6);
+  if (setjmp(buffer) != 0)
+    return a + 10 * b + 100 * c + 1000 * d + 10000 * e + 100000 * f;
+  i64 t = opaque(opaque(1) + opaque(2) + opaque(3) + opaque(4) + opaque(5) + opaque(6));
+  i64 u = opaque(opaque(t) * opaque(7) + opaque(8) * opaque(9) + opaque(10) * opaque(11) + opaque(12) * opaque(13));
+  fail(5);
+  return t + u;
+}
+
+i32 main()
+{
+  Counter counter(7000000);
+  std::println("this and by value: ", counter.attempt(1, 2, 3, 4, 5));
+  i64 a = 1, b = 2, c = 3, d = 4, e = 5, f = 6;
+  std::println("by reference: ", byReference(a, b, c, d, e, f));
+  std::println("by value: ", byValue(6, 5, 4, 3, 2, 1));
+  std::Array<i64, 6> values = { 2, 3, 4, 5, 6, 7 };
+  std::println("reference variables: ", referenceVariables(values));
+  std::println("locals: ", locals(0));
+  return 0;
+}
