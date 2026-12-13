@@ -85,6 +85,10 @@ def copy_project(project, edits):
     os.makedirs(os.path.join(project, ".git"))
     with open(os.path.join(project, ".git", "HEAD"), "w", encoding="utf-8", newline="\n") as f:
         f.write("ref: refs/heads/query-tests\n")
+    # (other/ as a git worktree of it named other-tree, as `git worktree add` records one, for a project named so)
+    os.makedirs(os.path.join(project, ".git", "worktrees", "other-tree"))
+    with open(os.path.join(project, ".git", "worktrees", "other-tree", "gitdir"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(os.path.join(project, "other", ".git").replace("\\", "/") + "\n")
     make_edits(project, edits)
 
 
@@ -93,12 +97,19 @@ def project_pattern(project):
     return re.compile(re.escape(os.path.normpath(project).replace("\\", "/")), re.IGNORECASE if os.name == "nt" else 0)
 
 
+def shown_project(text, project):
+    """An answer with the copy's folder written <project>: its path, and its name where check's first line names it."""
+    text = project_pattern(project).sub("<project>", text)
+    name = re.escape(os.path.basename(os.path.normpath(project)))
+    return re.sub(r"^(\s*checked [^\n]*? in )" + name + r"(?= \(branch |: )", r"\1<project>", text, flags=re.MULTILINE)
+
+
 def ask(kpp, line, cwd, env, no_server, std_pattern, project):
     """A query's lines in the transcript: `> QUERY`, its answer (and what it wrote to stderr), its exit code unless 0."""
     command = [kpp, "query"] + (["--no-server"] if no_server else []) + shlex.split(line)
     done = subprocess.run(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
     answer = done.stdout.decode("utf-8", "replace") + done.stderr.decode("utf-8", "replace")
-    answer = project_pattern(project).sub("<project>", std_pattern.sub("<std>/", answer.replace("\r\n", "\n")))
+    answer = shown_project(std_pattern.sub("<std>/", answer.replace("\r\n", "\n")), project)
     return ["> " + line] + answer.rstrip("\n").split("\n") + ([f"[exit {done.returncode}]"] if done.returncode != 0 else [])
 
 
@@ -209,7 +220,7 @@ def run_mcp(kpp, work, env, no_server, std):
         if "content" in result:
             lines = [f"{head}isError {json.dumps(result.get('isError'))}"]
             for item in result["content"]:
-                lines += ["  " + l for l in project_pattern(project).sub("<project>", std_pattern.sub("<std>/", item.get("text", ""))).split("\n")]
+                lines += ["  " + l for l in shown_project(std_pattern.sub("<std>/", item.get("text", "")), project).split("\n")]
             return lines
         if "tools" in result:
             lines = [head + "tool " + json.dumps(tool) for tool in result["tools"]]

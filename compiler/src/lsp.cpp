@@ -5577,6 +5577,45 @@ namespace
     return given;
   }
 
+  // The folder of the git worktree named so (its folder's name, as `git worktree add` names its entry) in the repository
+  // that from is in, else empty. An agent names a worktree by the short name its session gave it.
+  fs::path worktreeNamed(const fs::path& from, const std::string& name)
+  {
+    std::error_code ec;
+    if (name.empty() || name == "." || name == ".." || name.find_first_of("/\\:") != std::string::npos)
+      return fs::path();
+    for (fs::path at = fs::absolute(from, ec).lexically_normal(); !at.empty(); at = at.parent_path())
+    {
+      fs::path git = at / ".git";
+      if (fs::exists(git, ec))
+      {
+        if (!fs::is_directory(git, ec))
+        {
+          // (a worktree's .git names its entry in the repository's, whose commondir leads back to the repository's)
+          std::string line = Queries::firstLineOfFile(git);
+          if (line.compare(0, 8, "gitdir: ") != 0)
+            return fs::path();
+          fs::path entry(line.substr(8));
+          entry = entry.is_relative() ? at / entry : entry;
+          std::string common = Queries::firstLineOfFile(entry / "commondir");
+          if (common.empty())
+            return fs::path();
+          git = fs::path(common).is_relative() ? entry / common : fs::path(common);
+        }
+        // (the entry's gitdir is the worktree's .git file)
+        std::string worktreeGit = Queries::firstLineOfFile(git / "worktrees" / name / "gitdir");
+        if (worktreeGit.empty())
+          return fs::path();
+        fs::path named(worktreeGit);
+        fs::path folder = (named.is_relative() ? git / "worktrees" / name / named : named).lexically_normal().parent_path();
+        return fs::is_directory(folder, ec) ? folder : fs::path();
+      }
+      if (at == at.parent_path())
+        break;
+    }
+    return fs::path();
+  }
+
   // A file's size and time of writing, "" when it is missing: build.kpp's, whose change describes the project again.
   std::string stampOfFile(const fs::path& path)
   {
@@ -5696,14 +5735,34 @@ namespace
     return std::string();
   }
 
-  // A request's argument of a parameter by the name it has for one value alone (name for names): the parameter's.
+  // A request's argument of a parameter by another of its names (name for names, file for paths): the parameter's. A
+  // strings parameter's list written as one string of JSON (`"[\"Box\"]"`, as agents send it): that list.
   void renameAliases(const QueryTool& tool, Json& arguments)
   {
     for (const QueryParameter& p : tool.parameters)
+    {
       if (p.alias && !arguments.has(p.name))
+      {
+        std::string aliases = std::string(",") + p.alias + ",";
         for (auto& [key, value] : arguments.members)
-          if (key == p.alias)
+          if (aliases.find("," + key + ",") != std::string::npos)
+          {
             key = p.name;
+            break;
+          }
+      }
+      if (std::string(p.type) != "strings")
+        continue;
+      for (auto& [key, value] : arguments.members)
+        if (key == p.name && value.kind == Json::String && value.text.size() >= 2 && value.text.front() == '[' && value.text.back() == ']')
+        {
+          JsonParser parser{std::string_view(value.text)};
+          Json list = parser.value();
+          if (parser.ok && list.kind == Json::Array && !list.items.empty() &&
+              std::all_of(list.items.begin(), list.items.end(), [](const Json& item) { return item.kind == Json::String; }))
+            value = std::move(list);
+        }
+    }
   }
 
   // A strings parameter's values (checkArguments': a list of strings, or one string).
@@ -5717,9 +5776,12 @@ namespace
     return out;
   }
 
-  // NAME:LINE as a name and, of several declarations so named, the line of the one meant; any other name as it is.
+  // NAME:LINE as a name and, of several declarations so named, the line of the one meant; any other name, a place
+  // (FILE.kpp:LINE) too, as it is.
   std::string withoutLine(const std::string& written, int64_t& line)
   {
+    if (Queries::isPlace(written))
+      return written;
     size_t colon = written.rfind(':');
     if (colon == std::string::npos || colon == 0 || colon + 1 >= written.size() || written[colon - 1] == ':' || written.size() - colon > 10)
       return written;
@@ -5791,23 +5853,102 @@ int answerQuery(CompileFunction compile, const std::string& self, const std::vec
       break;
     from = end + 1;
   }
+  // A cursor is LINE@MARK: the line of the answer it resumes at, and a mark of that line's text and the two before it, their
+  // leading line numbers left out. Where an edit in between moved those lines, the cursor resumes where they are now.
+  auto markAt = [&](size_t at)
+  {
+    uint32_t hash = 2166136261u;
+    for (size_t k = at >= 2 ? at - 2 : 0; k <= at; ++k)
+    {
+      std::string_view text = lines[k];
+      text.remove_prefix(std::min(text.size(), text.find_first_not_of(" \t0123456789")));
+      for (char c : text)
+        hash = (hash ^ uint8_t(c)) * 16777619u;
+      hash = (hash ^ uint8_t('\n')) * 16777619u;
+    }
+    char written[9];
+    snprintf(written, sizeof written, "%08x", hash);
+    return std::string(written);
+  };
   size_t first = 0;
   if (!cursor.empty())
   {
-    if (cursor.find_first_not_of("0123456789") != std::string::npos || cursor.size() > 9 || (first = size_t(std::stoul(cursor))) >= lines.size())
+    size_t at = cursor.find('@');
+    std::string index = cursor.substr(0, at), mark = at == std::string::npos ? std::string() : cursor.substr(at + 1);
+    bool number = !index.empty() && index.size() <= 9 && index.find_first_not_of("0123456789") == std::string::npos;
+    if (!number || (mark.empty() && size_t(std::stoul(index)) >= lines.size()))
     {
       answer = tool + ": the cursor " + cursor + " is no place in the answer, which has " + std::to_string(lines.size()) +
                (lines.size() == 1 ? " line" : " lines") + " now (a cursor is the one a cut answer of this same query ended with; the program may have changed since)";
       return 1;
     }
+    first = size_t(std::stoul(index));
+    if (!mark.empty() && (first >= lines.size() || markAt(first) != mark))
+    {
+      // (the nearest lines so marked: several, when the same lines repeat)
+      size_t found = SIZE_MAX;
+      for (size_t k = 0; k < lines.size(); ++k)
+        if ((found == SIZE_MAX || (k > first ? k - first : first - k) < (found > first ? found - first : first - found)) && markAt(k) == mark)
+          found = k;
+      if (found == SIZE_MAX)
+      {
+        answer = tool + ": the cursor " + cursor + " resumes at lines that are no longer in the answer (they changed since the answer it "
+               "ended): ask again without it";
+        return 1;
+      }
+      first = found;
+    }
   }
   std::string cut;
+  // (body numbers a line in ten: a page that starts between two numbers gets its first line's, counted from the number
+  // above it, `N text` or a fold's `N-M text`, at most ten lines up and with no declaration's title or note in between)
+  if (tool == "body" && first > 0 && first < lines.size())
+  {
+    auto numbered = [](std::string_view text, size_t& number)
+    {
+      size_t digits = text.find_first_not_of("0123456789");
+      if (digits == 0 || digits == std::string_view::npos || digits > 9)
+        return false;
+      if (text[digits] == '-')
+      {
+        size_t end = text.find_first_not_of("0123456789", digits + 1);
+        if (end == digits + 1 || end == std::string_view::npos || end - digits > 10 || text[end] != ' ')
+          return false;
+        number = size_t(std::stoul(std::string(text.substr(digits + 1, end - digits - 1))));
+        return true;
+      }
+      if (text[digits] != ' ')
+        return false;
+      number = size_t(std::stoul(std::string(text.substr(0, digits))));
+      return true;
+    };
+    auto noSource = [](std::string_view text)
+    {
+      return text.starts_with("...") || text.starts_with("note: ") || text.starts_with("next: ") ||
+             (!text.empty() && text[0] != ' ' && text[0] != '\t' && text.find(".kpp:") != std::string_view::npos && text.find("  ") != std::string_view::npos);
+    };
+    size_t number = 0;
+    if (!numbered(lines[first], number) && !noSource(lines[first]))
+      for (size_t k = first; k-- > 0 && first - k <= 10;)
+      {
+        if (noSource(lines[k]))
+          break;
+        if (numbered(lines[k], number))
+        {
+          cut = std::to_string(number + (first - k)) + " ";
+          break;
+        }
+      }
+  }
   size_t next = first;
   for (; next < lines.size() && (next == first || cut.size() + lines[next].size() + 1 <= limit); ++next)
     cut += (next == first ? "" : "\n") + std::string(lines[next]);
   if (next < lines.size())
-    cut += "\nnext: " + std::to_string(next) + " (" + std::to_string(lines.size() - next) + (lines.size() - next == 1 ? " more line" : " more lines") +
-           "; the same query with cursor " + std::to_string(next) + " gives them)";
+  {
+    std::string written = std::to_string(next) + "@" + markAt(next);
+    cut += "\nnext: " + written + " (" + std::to_string(lines.size() - next) + (lines.size() - next == 1 ? " more line" : " more lines") +
+           "; the same query with cursor " + written + " gives them)";
+  }
   answer = std::move(cut);
   return 0;
 }
@@ -5877,7 +6018,7 @@ int answerWholeQuery(CompileFunction compile, const std::string& self, const std
     Queries q{server, none, folder};
     if (everyDiagnostic || !args["sinceLast"].boolean)
     {
-      answer = q.check(everyDiagnostic ? SIZE_MAX : 200);
+      answer = q.check(everyDiagnostic ? SIZE_MAX : 200, nullptr, nullptr, everyDiagnostic);
       return 0;
     }
     auto& clients = queryState->lastChecks;
@@ -5910,7 +6051,8 @@ int answerWholeQuery(CompileFunction compile, const std::string& self, const std
     {
       int64_t line = number("line", 0);
       std::string name = withoutLine(text("name"), line);
-      answer = q.edit(tool, name, line, text("text"), text("from"), error);
+      // (text given empty: the declaration removed)
+      answer = q.edit(tool, name, line, text("text"), text("from"), error, std::string(), std::string(), args.has("text") && text("text").empty());
       return;
     }
     if (tool == "edit")
@@ -5953,13 +6095,54 @@ int answerWholeQuery(CompileFunction compile, const std::string& self, const std
       if (std::string(p.type) == "strings")
         values = stringsOf(args[p.name]);
     std::string note = q.errorsNote(), rev = text("rev"), diff = text("diff");
+    if (tool == "body" && (args.has("match") || args.has("lines") || args.has("context")))
+    {
+      std::string lines = text("lines");
+      if (!diff.empty())
+        error = "body: match and lines are of a declaration's text, diff of its changes: not both";
+      else if (args.has("context") && !args.has("match"))
+        error = "body: context is the lines around each line match finds: give match too";
+      else if (number("context", 0) < 0)
+        error = "body: context is a number of lines, not " + std::to_string(number("context", 0));
+      else if (args.has("lines"))
+      {
+        size_t dash = lines.find('-');
+        std::string a = lines.substr(0, dash), b = dash == std::string::npos ? a : lines.substr(dash + 1);
+        auto isLine = [](const std::string& s) { return !s.empty() && s.size() < 10 && s.find_first_not_of("0123456789") == std::string::npos; };
+        if (!isLine(a) || !isLine(b) || std::stoul(a) == 0 || std::stoul(a) > std::stoul(b))
+          error = "body: lines is a range of a file's lines, FIRST-LAST (820-860) or one LINE, not `" + lines + "`";
+        else
+          q.cut.first = std::stoul(a), q.cut.last = std::stoul(b);
+      }
+      if (error.empty() && args.has("match"))
+      {
+        try
+        {
+          std::regex::flag_type flags = std::regex::ECMAScript | std::regex::optimize;
+#ifdef __GLIBCXX__
+          // (libstdc++'s backtracking search has no step limit, where MSVC's and libc++'s throw: a pattern such as
+          // `(\s*\S*)*x` would hold the server for ever. Its polynomial search takes no back-reference.)
+          flags |= std::regex_constants::__polynomial;
+#endif
+          q.cut.match = std::regex(text("match"), flags);
+          q.cut.matching = true;
+          q.cut.context = size_t(number("context", 2));
+        }
+        catch (const std::regex_error&)
+        {
+          error = "body: match is no regular expression (ECMAScript's): `" + text("match") + "`";
+        }
+      }
+      if (!error.empty())
+        return;
+    }
     size_t failed = 0;
     for (size_t k = 0; k < values.size(); ++k)
     {
       int64_t line = number("line", 0);
       std::string value = tool == "find" || tool == "outline" ? values[k] : withoutLine(values[k], line), one, wrong;
       // (a line is of a file as it is now)
-      if (!rev.empty() && line && tool != "outline" && tool != "find")
+      if (!rev.empty() && (line || Queries::isPlace(value)) && tool != "outline" && tool != "find")
         wrong = "rev: " + values[k] + " picks by a line of the file as it is now: name it without one";
       else if (!rev.empty() && (!diff.empty() || args["inherited"].boolean))
         wrong = std::string("rev: not with ") + (diff.empty() ? "inherited (a revision's members are those its file declares)" : "diff (one revision)");
@@ -6000,7 +6183,7 @@ int answerWholeQuery(CompileFunction compile, const std::string& self, const std
       else if (tool == "layout")
         one = q.layout(value, wrong);
       else if (tool == "effects")
-        one = q.effects(value, line, limit, args["reads"].boolean, number("depth", -1), wrong);
+        one = q.effects(value, line, limit, args["reads"].boolean, number("depth", -1), wrong, args["functions"].boolean);
       if (!wrong.empty())
         one = wrong, ++failed;
       if (!note.empty() && one.size() >= note.size() && one.compare(one.size() - note.size(), note.size(), note) == 0)
@@ -6045,6 +6228,26 @@ int runQuery(int argc, char** argv, CompileFunction compile)
     arguments.set(name, std::move(value));
   };
   bool server = true;
+  // A tool's line of the usage: its words and parameters.
+  auto toolUsage = [](const QueryTool& t)
+  {
+    std::string line = std::string("  ") + t.name;
+    for (const QueryParameter& p : t.parameters)
+    {
+      std::string value = p.values ? p.values : std::string(p.type) == "integer" ? "N" : "TEXT";
+      std::replace(value.begin(), value.end(), ',', '|');
+      std::string name = p.name;
+      if (name == "rev" || name == "diff")
+        value = "REV";
+      else if (name == "from" || name == "oldFrom" || name == "newFrom")
+        value = "FILE";
+      std::string option = kebabCase(name);
+      line += p.positional ? " " + std::string(name == "paths" ? "FILE" : name == "texts" ? "TEXT" : name == "place" ? "FILE:LINE [EXPRESSION]" : "NAME") + (std::string(p.type) == "strings" ? "..." : "")
+              : p.required ? " --" + option + " " + value
+                           : " [--" + option + (std::string(p.type) == "boolean" ? "]" : " " + value + "]");
+    }
+    return line;
+  };
   auto usage = [&](const std::string& problem)
   {
     if (!problem.empty())
@@ -6054,27 +6257,10 @@ int runQuery(int argc, char** argv, CompileFunction compile)
                     "  in a project's folder (build.kpp) or below it, or of the project at or above DIR (--project: another\n"
                     "  checkout's, a worktree's), answered by the cell's compile server (--no-server: by this process); NAME... is\n"
                     "  one name or several, each answered in turn (NAME:LINE: of several declarations so named, the one on that\n"
-                    "  line); an operator function is named as written (Box::operator==, operator[], Box::operator new,\n"
-                    "  Box::operator bool); the tools (docs/code-queries.md):\n");
+                    "  line; FILE.kpp:LINE: the declaration holding that line); an operator function is named as written\n"
+                    "  (Box::operator==, operator[], Box::operator new, Box::operator bool); the tools (docs/code-queries.md):\n");
     for (const QueryTool& t : queryTools())
-    {
-      std::string line = std::string("  ") + t.name;
-      for (const QueryParameter& p : t.parameters)
-      {
-        std::string value = p.values ? p.values : std::string(p.type) == "integer" ? "N" : "TEXT";
-        std::replace(value.begin(), value.end(), ',', '|');
-        std::string name = p.name;
-        if (name == "rev" || name == "diff")
-          value = "REV";
-        else if (name == "from" || name == "oldFrom" || name == "newFrom")
-          value = "FILE";
-        std::string option = kebabCase(name);
-        line += p.positional ? " " + std::string(name == "paths" ? "FILE" : name == "texts" ? "TEXT" : name == "place" ? "FILE:LINE [EXPRESSION]" : "NAME") + (std::string(p.type) == "strings" ? "..." : "")
-                : p.required ? " --" + option + " " + value
-                             : " [--" + option + (std::string(p.type) == "boolean" ? "]" : " " + value + "]");
-      }
-      fprintf(stderr, "%s\n", line.c_str());
-    }
+      fprintf(stderr, "%s\n", toolUsage(t).c_str());
     return 2;
   };
   for (int i = 2; i < argc; ++i)
@@ -6113,10 +6299,26 @@ int runQuery(int argc, char** argv, CompileFunction compile)
     {
       const QueryParameter* p = nullptr;
       for (const QueryParameter& q : tool->parameters)
-        if (a.substr(2) == q.name || a.substr(2) == kebabCase(q.name))
+        if (a.substr(2) == q.name || a.substr(2) == kebabCase(q.name) ||
+            (q.alias && (std::string(",") + q.alias + ",").find("," + a.substr(2) + ",") != std::string::npos))
           p = &q;
       if (!p)
-        return usage(std::string(tool->name) + " has no parameter " + a.substr(2));
+      {
+        // (its own line of the usage alone: the whole usage hides what was wrong)
+        fprintf(stderr, "kpp query: %s has no parameter %s; it takes:\n%s\n", tool->name, a.substr(2).c_str(), toolUsage(*tool).c_str());
+        return 2;
+      }
+      if (std::string(p->type) == "strings")
+      {
+        // (a list's parameter given as an option, `--file F`: one value, a path from the current directory)
+        if (i + 1 >= argc)
+          return usage(a + " needs a value");
+        std::string value = argv[++i];
+        Json list = arguments.has(p->name) ? arguments[p->name] : Json::array();
+        list.push(std::string(p->name) == "paths" ? fs::absolute(fs::path(value), ec).lexically_normal().string() : value);
+        put(p->name, std::move(list));
+        continue;
+      }
       std::string type = p->type;
       if (type == "boolean")
       {
@@ -6150,6 +6352,14 @@ int runQuery(int argc, char** argv, CompileFunction compile)
         positional = &q;
     if (!positional)
       return usage(std::string(tool->name) + " takes no more words: " + a);
+    // (a place's file from the current directory when it is there, else the end of a path, as the server finds it)
+    if (Queries::isPlace(a))
+    {
+      std::error_code ec;
+      size_t colon = a.rfind(':');
+      if (fs::path file(a.substr(0, colon)); file.is_relative() && fs::is_regular_file(file, ec))
+        a = fs::absolute(file, ec).lexically_normal().string() + a.substr(colon);
+    }
     if (std::string(positional->type) == "strings")
     {
       // Each word a value, of which a name may have several words (continuesName's); a file from the current directory,
@@ -6177,8 +6387,11 @@ int runQuery(int argc, char** argv, CompileFunction compile)
   cell = cellOptions(configuration, cell);
   std::error_code ec;
   if (!project.empty() && !fs::is_directory(fs::path(project), ec))
+    if (fs::path worktree = worktreeNamed(fs::current_path(ec), project); !worktree.empty())
+      project = worktree.string();
+  if (!project.empty() && !fs::is_directory(fs::path(project), ec))
   {
-    fprintf(stderr, "kpp query: --project %s: there is no such folder\n", project.c_str());
+    fprintf(stderr, "kpp query: --project %s: there is no such folder, nor a worktree so named\n", project.c_str());
     return 2;
   }
   fs::path folder = projectFolderOf(project.empty() ? fs::current_path(ec) : fs::path(project));
@@ -6352,11 +6565,10 @@ namespace
     sendMcp(Json::object().set("jsonrpc", "2.0").set("id", id).set("error", Json::object().set("code", code).set("message", message)));
   }
 
-  // Each tool's parameter beside its own: the project asked, when it is not the one this server was started for.
+  // Each tool's parameter beside its own: the project asked, when it is not the one this server was started for. Agents
+  // passed their own folder on nearly every call; it says first when to leave it out.
   const char* mcpProjectParameter =
-    "Another project's folder (a worktree's, another checkout's; absolute, or from this server's folder), or one below it: "
-    "the query is of that project's program, answered by its own compile server. Default: the project this server was "
-    "started for, which a check's answer names.";
+    "Leave it out for this server's own folder. Only for another checkout: its folder or a git worktree's name";
 
   // A tool as tools/list gives it: its parameters as a JSON Schema object.
   Json mcpToolOf(const QueryTool& tool)
@@ -6401,24 +6613,25 @@ namespace
   const char* mcpInstructions =
     // The rule, then the order of a change, then what each tool stands in for: a client may show only the start.
     "kpp's code queries: this project's program as the kpp compiler resolved it, asked by name. Ask them before a text "
-    "search and before reading a .kpp file: the answers are shorter, and a use is one the compiler resolved (a text "
-    "search also finds comments, strings and other declarations of the name). The program is the one of the folder this "
-    "server was started in (check's answer names it and its branch): when you edit another checkout (a git worktree), "
-    "give each call that checkout's folder as project.\n\n"
-    "A change, in order: outline a file you do not know (depth 0 of a long one); body the functions you will change; "
-    "edit a few lines of one, replace the whole of one or insertAfter a new one, none of which needs the file read; "
+    "search and before reading a .kpp file: the answers are shorter, and a use is one the compiler resolved. The program "
+    "is the one of the folder this "
+    "server was started in, a worktree session's own worktree (check's answer names it and its branch): leave project "
+    "out for it, and give project (a folder, or a worktree's name) only to ask about another checkout.\n\n"
+    "A change, in order: outline a file you do not know; body the functions you will change; "
+    "edit a few lines of one, replace the whole of one or insertAfter a new one; "
     "check with sinceLast for the errors that made or mended; tests with changed for the tests to run.\n\n"
     "Instead of a text search: find (a name you know a part of), references and callers (uses; access write: what "
     "writes a variable; as field: what holds a type), implementations (derived classes, overrides), rename (in every "
     "file). Instead of reading files: declaration (what a name is), members (a class's fields and methods), body (a "
-    "long class as an overview; rev and diff: at another revision), callees and path (what a function calls, how one "
+    "long class as an overview; match or lines: only the lines of a long one you need; rev and diff: at another "
+    "revision, instead of git show or diff), callees and path (what a function calls, how one "
     "reaches another), effects (what a function and all it calls can write), type (an auto's type, a call's overload), "
     "layout (offsets and padding).\n\n"
     "Names are written as code writes them (Inserter, Inserter::update; the tail of a qualified name is enough; a test "
     "as `test Name`), and a tool takes several in one call (names: a list): ask for all you need at once. Places are "
-    "path:line, from the project's folder. A long answer ends with `next: CURSOR`: the same call with that cursor gives "
-    "the rest. Every answer is of the files as they are now: the first query checks the program (as long as a check of "
-    "it takes), the next ones only what changed.";
+    "path:line, from the project's folder; a list gives each file once, its lines under it. A place is also a name: the "
+    "declaration holding that line (body src/Box.kpp:120). A long answer ends with `next: CURSOR`: the same call with "
+    "that cursor gives the rest. Answers follow the files as they are now; the first query checks the whole program.";
 }
 
 int runMcpServer(int argc, char** argv, CompileFunction compile)
@@ -6549,11 +6762,15 @@ int runMcpServer(int argc, char** argv, CompileFunction compile)
         fs::path named = given.kind == Json::String ? fs::path(given.text) : fs::path();
         if (named.is_relative())
           named = folder / named;
+        if (given.kind == Json::String && !fs::is_directory(named, ec))
+          if (fs::path worktree = worktreeNamed(folder, given.text); !worktree.empty())
+            named = worktree;
         if (given.kind != Json::String || given.text.empty() || !fs::is_directory(named, ec))
         {
           std::string written;
           write(given, written);
-          answer = tool + ": project is a folder, and there is none at " + (given.kind == Json::String ? named.lexically_normal().generic_string() : written);
+          answer = tool + ": project is a folder or a worktree's name, and there is no folder at " +
+                   (given.kind == Json::String ? named.lexically_normal().generic_string() + " nor a worktree so named" : written);
           code = 2;
         }
         else

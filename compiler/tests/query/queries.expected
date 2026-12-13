@@ -1,20 +1,25 @@
 > check
-checked every target, debug, with its tests, in <project> (branch query-tests): no errors
+checked debug with tests in <project> (branch query-tests): no errors
 
 > find Box::
-member function Box::grow  src/Box.kpp:11
-member function Box::grow  src/Box.kpp:14
-data member Box::depth  src/Box.kpp:6
-data member Box::width  src/Box.kpp:5
-data member Box::height  src/Box.kpp:5
-member function Box::volume  src/Box.kpp:10
-data member Box::stacked  src/Box.kpp:8
+src/Box.kpp
+  11 function Box::grow
+  14 function Box::grow
+  6 field Box::depth
+  5 field Box::width
+  5 field Box::height
+  10 function Box::volume
+  8 field Box::stacked
 
 > find geometry::
-class geometry::Shape  src/geometry/Shape.kpp:4
-class geometry::Circle  src/geometry/Circle.kpp:3
-class geometry::Square  src/geometry/Square.kpp:4
-class geometry::Labelled  src/geometry/Labelled.kpp:4
+src/geometry/Shape.kpp
+  4 class geometry::Shape
+src/geometry/Circle.kpp
+  3 class geometry::Circle
+src/geometry/Square.kpp
+  4 class geometry::Square
+src/geometry/Labelled.kpp
+  4 class geometry::Labelled
 
 > find geometry::sqr
 class geometry::Square  src/geometry/Square.kpp:4
@@ -30,14 +35,15 @@ no name matches nothingNamedSo in the program of <project> (branch query-tests)
 [exit 1]
 
 > declaration Box::grow
-member function Box::grow  src/Box.kpp:11
-  void grow()
-member function Box::grow  src/Box.kpp:14
-  void grow(i32 by)
-  // Grows each side by `by`.
+src/Box.kpp
+  11 function Box::grow
+    void grow()
+  14 function Box::grow
+    void grow(i32 by)
+    // Grows each side by `by`.
 
 > declaration geometry::Shape::grown
-data member geometry::Shape::grown  src/geometry/Shape.kpp:12
+field geometry::Shape::grown  src/geometry/Shape.kpp:12
   i32 grown = 0
   // tiles grown since it was made
 
@@ -55,11 +61,38 @@ nothing is named Nothing in the program of <project> (branch query-tests)
 
 > declaration Box::volum
 nothing is named Box::volum in the program of <project> (branch query-tests); names like it:
-  member function Box::volume  src/Box.kpp:10
+  function Box::volume  src/Box.kpp:10
+[exit 1]
+
+> declaration twice
+function twice  src/Doubling.kpp:2
+  private i32 twice(i32 x)
+  // A file's private helper, named in answers without its file's tag.
+
+> callers twice
+1 function uses twice
+quadruple  (2 uses)  src/Doubling.kpp:9
+
+> callees quadruple
+quadruple calls 1 function in its own code (a virtual call: every override; the destructors it runs too)
+  twice  src/Doubling.kpp:2  (called at src/Doubling.kpp:9)
+
+> body Doubling.kpp@7435d6d3::twice
+function twice  src/Doubling.kpp:2-5
+1 // A file's private helper, named in answers without its file's tag.
+private i32 twice(i32 x)
+{
+  return x * 2;
+}
+
+> body Doubling.kpp@00000000::twice
+nothing is named Doubling.kpp@00000000::twice in the program of <project> (branch query-tests); names like it:
+  function twice  src/Doubling.kpp:2
+  suite Twice  src/ShapeTests.kpp:68
 [exit 1]
 
 > declaration geometry::Circle::grow
-member function geometry::Shape::grow  src/geometry/Shape.kpp:9
+function geometry::Shape::grow  src/geometry/Shape.kpp:9
   virtual void grow(i32 by)
   // Grows the shape by the given number of tiles each way.
 
@@ -195,8 +228,8 @@ where grow appears and the compiler resolved nothing (2):
 
 > references Box::grow --line 99
 no declaration of Box::grow is on line 99 or holds it; its declarations:
-  member function Box::grow  src/Box.kpp:11
-  member function Box::grow  src/Box.kpp:14
+  function Box::grow  src/Box.kpp:11
+  function Box::grow  src/Box.kpp:14
 [exit 1]
 
 > references geometry::Shape::grow
@@ -265,59 +298,70 @@ src/Stock.kpp
   45 read Stock::reset: std::println("checked ", stockChecks);
 
 > references Stock::add --access write
-references: access is for a variable, a data member or a parameter, not member function Stock::add  src/Stock.kpp:7
+references: access is for a variable, a data member or a parameter, not function Stock::add  src/Stock.kpp:7
 [exit 1]
 
 > callers Box::grow
 4 functions use Box::grow
-Box::grow  src/Box.kpp:11
-test BoxGrows  src/BoxTests.kpp:4
-Depot::growAll  src/Depot.kpp:30  (2 uses)
-main  src/main.kpp:28
+src/Box.kpp
+  11 Box::grow
+src/BoxTests.kpp
+  4 test BoxGrows
+src/Depot.kpp
+  30 Depot::growAll  (2 uses)
+src/main.kpp
+  28 main
 note: grow appears in 2 places where the compiler resolved nothing (references lists them)
 
 > callers geometry::Shape::area
 2 functions use geometry::Shape::area
-(file scope)  src/ShapeTests.kpp:3
-totalArea  src/main.kpp:7
+src/ShapeTests.kpp
+  3 (file scope)
+src/main.kpp
+  7 totalArea
 
 > callers geometry::Circle::grow
 3 functions use geometry::Shape::grow
-Depot::paint  src/Depot.kpp:40
-geometry::Square::grow  src/geometry/Square.kpp:19
-main  src/main.kpp:26
+src/Depot.kpp
+  40 Depot::paint
+src/geometry/Square.kpp
+  19 geometry::Square::grow
+src/main.kpp
+  26 main
 note: grow appears in 2 places where the compiler resolved nothing (references lists them)
 
 > callers Stock::boxes
 3 functions use Stock::boxes
-Stock::add  src/Stock.kpp:10  (2 uses, writes)
-Stock::copyTo  src/Stock.kpp:17  (2 uses, writes)
-Stock::reset  src/Stock.kpp:40  (3 uses, writes)
+src/Stock.kpp
+  10 Stock::add  (2 uses, writes)
+  17 Stock::copyTo  (2 uses, writes)
+  40 Stock::reset  (3 uses, writes)
 note: boxes appears in 1 place where the compiler resolved nothing (references lists it)
 
 > callers Stock::history --access write
 4 functions write Stock::history
-Stock::add  src/Stock.kpp:12
-Stock::mergeInto  src/Stock.kpp:24
-Stock::reset  src/Stock.kpp:42
-Stock::take  src/Stock.kpp:48
+src/Stock.kpp
+  12 Stock::add
+  24 Stock::mergeInto
+  42 Stock::reset
+  48 Stock::take
 
 > body geometry::Square::grow
-member function geometry::Square::grow  src/geometry/Square.kpp:17-21
+function geometry::Square::grow  src/geometry/Square.kpp:17-21
 17   void Square::grow(i32 by)
-18   {
-19     super::grow(by);
+  {
+    super::grow(by);
 20     this.side += 2 * by;
-21   }
+  }
 
 > body Box::grow --line 11
-member function Box::grow  src/Box.kpp:11
+function Box::grow  src/Box.kpp:11
 11   void grow() { this.grow(1); }
 
 > body Box::stacked
-data member Box::stacked  src/Box.kpp:8
+field Box::stacked  src/Box.kpp:8
 7   /** How many boxes are stacked. */
-8   i32 stacked = 0;
+  i32 stacked = 0;
 
 > body Color::Green
 enumerator Color::Green  src/Color.kpp:3
@@ -326,43 +370,43 @@ enumerator Color::Green  src/Color.kpp:3
 > body BoxGrows
 test BoxGrows  src/BoxTests.kpp:1-6
 1 test BoxGrows
-2 {
-3   Box box;
-4   box.grow(2);
-5   check(box.width == 3);
-6 }
+{
+  Box box;
+  box.grow(2);
+  check(box.width == 3);
+}
 
 > body Stacking::StartsWithBoxes
 test Stacking::StartsWithBoxes  src/BoxTests.kpp:19-22
 19   test StartsWithBoxes : Shelf(3)
 20   {
-21     require(this.boxes == 3);
-22   }
+    require(this.boxes == 3);
+  }
 
 > body main --limit 4
 function main  src/main.kpp:19-35
 19 i32 main()
 20 {
-21   geometry::Square square(2);
-22   geometry::Circle circle(1);
+  geometry::Square square(2);
+  geometry::Circle circle(1);
 ... 13 more lines (limit shows more)
 
 > body Box::volume test BoxGrows Box::nothing
-member function Box::volume  src/Box.kpp:10
+function Box::volume  src/Box.kpp:10
 10   i32 volume() const { return this.width * this.height * this.depth; }
 
 test BoxGrows  src/BoxTests.kpp:1-6
 1 test BoxGrows
-2 {
-3   Box box;
-4   box.grow(2);
-5   check(box.width == 3);
-6 }
+{
+  Box box;
+  box.grow(2);
+  check(box.width == 3);
+}
 
 nothing is named Box::nothing in the program of <project> (branch query-tests)
 
 > references Ledger::add:80 Stock::boxes --access write
-references: access is for a variable, a data member or a parameter, not member function Ledger::add  src/Ledger.kpp:80
+references: access is for a variable, a data member or a parameter, not function Ledger::add  src/Ledger.kpp:80
 
 4 writes of Stock::boxes in 1 file
 src/Stock.kpp
@@ -373,20 +417,75 @@ src/Stock.kpp
 note: boxes appears in 1 place where the compiler resolved nothing, so neither a read nor a write (references without access lists it)
 
 > declaration Ledger::add:78 Ledger::add:9
-member function Ledger::add  src/Ledger.kpp:78
+function Ledger::add  src/Ledger.kpp:78
   void add(i32 amount)
 
 no declaration of Ledger::add is on line 9 or holds it; its declarations:
-  member function Ledger::add  src/Ledger.kpp:78
-  member function Ledger::add  src/Ledger.kpp:80
+  function Ledger::add  src/Ledger.kpp:78
+  function Ledger::add  src/Ledger.kpp:80
 
 > body Ledger::add:82
-member function Ledger::add  src/Ledger.kpp:80-84
+function Ledger::add  src/Ledger.kpp:80-84
 80   void add(i32 amount, i32 shelf)
-81   {
-82     this.entries.push_back(Entry(amount, shelf));
-83     this.balance += amount;
-84   }
+  {
+    this.entries.push_back(Entry(amount, shelf));
+    this.balance += amount;
+  }
+
+> body src/Ledger.kpp:82 Ledger.kpp:30
+function Ledger::add  src/Ledger.kpp:80-84
+80   void add(i32 amount, i32 shelf)
+  {
+    this.entries.push_back(Entry(amount, shelf));
+    this.balance += amount;
+  }
+
+function Ledger::Archive::store  src/Ledger.kpp:25-34
+25     void store(const Entry& entry)
+    {
+      if (this.pages.empty() || this.pages.back().size() >= This::PAGE)
+        this.pages.emplace_back();
+      this.pages.back().push_back(entry);
+30       this.stored += 1;
+      this.total += entry.amount;
+      if (entry.amount > this.largest)
+        this.largest = entry.amount;
+    }
+
+> declaration Ledger.kpp:86 geometry/Circle.kpp:3 Depot.kpp:46
+function Ledger::close  src/Ledger.kpp:87
+  void close()
+  // Moves every entry to the archive.
+
+class geometry::Circle  src/geometry/Circle.kpp:3
+  class Circle final : public Shape, public Labelled
+
+field Depot::received  src/Depot.kpp:46
+  i32 received = 0
+
+> callers Depot.kpp:16
+2 functions use Depot::note
+src/Depot.kpp
+  11 Depot::receive
+  35 Depot::growAll
+
+> members Depot.kpp:16 --what fields
+class Depot  src/Depot.kpp:4
+fields:
+  42 public Box* last = nullptr
+  43 public std::Vector<Box*> boxes
+  44 public Box^ spare
+  45 public Box sample
+  46 public i32 received = 0
+  47 public i32 step = 1
+
+> declaration Depot.kpp:3 Depot.kpp:500 Nowhere.kpp:3
+src/Depot.kpp:3 is in no declaration; outline src/Depot.kpp lists the file's
+
+src/Depot.kpp:500 is in no declaration (the file has 49 lines)
+
+Nowhere.kpp is not a file of the program (there is no such file)
+[exit 1]
 
 > callers Box::nothing Shelf::nothing
 nothing is named Box::nothing in the program of <project> (branch query-tests)
@@ -396,123 +495,194 @@ nothing is named Shelf::nothing in the program of <project> (branch query-tests)
 
 > find Ledger:: Archive::
 12 names match Ledger::
-member function Ledger::add  src/Ledger.kpp:78
-member function Ledger::add  src/Ledger.kpp:80
-struct Ledger::Entry  src/Ledger.kpp:6
-member function Ledger::close  src/Ledger.kpp:87
-data member Ledger::limit  src/Ledger.kpp:94
-constructor Ledger::Ledger  src/Ledger.kpp:69
-member function Ledger::change  src/Ledger.kpp:77
-data member Ledger::opened  src/Ledger.kpp:99
-class Ledger::Archive  src/Ledger.kpp:22
-data member Ledger::archive  src/Ledger.kpp:101
-data member Ledger::balance  src/Ledger.kpp:98
-data member Ledger::entries  src/Ledger.kpp:100
+src/Ledger.kpp
+  78 function Ledger::add
+  80 function Ledger::add
+  6 struct Ledger::Entry
+  87 function Ledger::close
+  94 field Ledger::limit
+  69 constructor Ledger::Ledger
+  77 function Ledger::change
+  99 field Ledger::opened
+  22 class Ledger::Archive
+  101 field Ledger::archive
+  98 field Ledger::balance
+  100 field Ledger::entries
 
 14 names match Archive::
-data member Ledger::Archive::PAGE  src/Ledger.kpp:48
-member function Ledger::Archive::count  src/Ledger.kpp:36
-member function Ledger::Archive::empty  src/Ledger.kpp:44
-data member Ledger::Archive::pages  src/Ledger.kpp:50
-member function Ledger::Archive::store  src/Ledger.kpp:25
-data member Ledger::Archive::total  src/Ledger.kpp:54
-data member Ledger::Archive::stored  src/Ledger.kpp:52
-member function Ledger::Archive::average  src/Ledger.kpp:45
-data member Ledger::Archive::largest  src/Ledger.kpp:56
-data member Ledger::Archive::lastDay  src/Ledger.kpp:60
-data member Ledger::Archive::firstDay  src/Ledger.kpp:58
-data member Ledger::Archive::lastShelf  src/Ledger.kpp:64
-data member Ledger::Archive::firstShelf  src/Ledger.kpp:62
-data member Ledger::Archive::fullestShelf  src/Ledger.kpp:66
+src/Ledger.kpp
+  48 field Ledger::Archive::PAGE
+  36 function Ledger::Archive::count
+  44 function Ledger::Archive::empty
+  50 field Ledger::Archive::pages
+  25 function Ledger::Archive::store
+  54 field Ledger::Archive::total
+  52 field Ledger::Archive::stored
+  45 function Ledger::Archive::average
+  56 field Ledger::Archive::largest
+  60 field Ledger::Archive::lastDay
+  58 field Ledger::Archive::firstDay
+  64 field Ledger::Archive::lastShelf
+  62 field Ledger::Archive::firstShelf
+  66 field Ledger::Archive::fullestShelf
 
 > outline src/Color.kpp src/geometry/Circle.kpp
 src/Color.kpp: 5 declarations
 1 enum class Color : u8
-  3 enumerator Red
-  3 enumerator Green
-  3 enumerator Blue
-  5 function bool isWarm() const
+  3 Red
+  3 Green
+  3 Blue
+  5 bool isWarm() const
 
 src/geometry/Circle.kpp: 5 declarations
 1 namespace geometry
   3 class Circle final : public Shape, public Labelled
-    8 constructor Circle(i32 radius)
-    10 member function virtual i32 area() const override
-    12 data member i32 radius = 1
+    8 Circle(i32 radius)
+    10 virtual i32 area() const override
+    12 i32 radius = 1
 
 > body Ledger
 class Ledger  src/Ledger.kpp:2-104
 1 // A shop's ledger: a class of more than 60 lines, whose body is an overview (its longer functions folded).
-2 class Ledger
-3 {
-4 public:
-5   // An entry: small enough to stay whole in the overview, its longer function folded.
-6   struct Entry
-7   {
-8     i32 amount = 0;
-9     i32 shelf = 0;
+class Ledger
+{
+public:
+  // An entry: small enough to stay whole in the overview, its longer function folded.
+  struct Entry
+  {
+    i32 amount = 0;
+    i32 shelf = 0;
 10 
-11     bool isLarge() const { return this.amount > 100; }
-12 
+    bool isLarge() const { return this.amount > 100; }
+
 13-18     i32 weighted(i32 factor) const { ... }  6 lines
 19   };
 20 
-21   // The entries closed, by page, and what they add up to: long enough to be folded whole.
+  // The entries closed, by page, and what they add up to: long enough to be folded whole.
 22-67   class Archive { ... }  46 lines
 68 
 69-75   Ledger(i32 opening) : ... { ... }  7 lines
 76 
-77   i32 change() const { return this.balance - this.opened; }
-78   void add(i32 amount) { this.add(amount, 0); }
-79 
+  i32 change() const { return this.balance - this.opened; }
+  void add(i32 amount) { this.add(amount, 0); }
+
 80-84   void add(i32 amount, i32 shelf) { ... }  5 lines
 85 
-86   // Moves every entry to the archive.
+  // Moves every entry to the archive.
 87-92   void close() { ... }  6 lines
 93 
 94-97   i32 limit = 100 ...  4 lines
 98   i32 balance = 0;
-99   i32 opened = 0;
+  i32 opened = 0;
 100   std::Vector<Entry> entries;
-101   Archive archive;
-102 
-103   friend class Stock; // (the stock reads the entries)
-104 };
+  Archive archive;
+
+  friend class Stock; // (the stock reads the entries)
+};
 note: an overview (more than 60 lines): body Ledger::NAME shows a member folded above (NAME:LINE, a line of it, picks one of several so named); full shows the whole text
 
 > body Ledger --full --limit 8
 class Ledger  src/Ledger.kpp:2-104
 1 // A shop's ledger: a class of more than 60 lines, whose body is an overview (its longer functions folded).
-2 class Ledger
-3 {
-4 public:
-5   // An entry: small enough to stay whole in the overview, its longer function folded.
-6   struct Entry
-7   {
-8     i32 amount = 0;
+class Ledger
+{
+public:
+  // An entry: small enough to stay whole in the overview, its longer function folded.
+  struct Entry
+  {
+    i32 amount = 0;
 ... 96 more lines (limit shows more)
 
 > body Ledger::Archive --limit 6
 class Ledger::Archive  src/Ledger.kpp:22-67
 21   // The entries closed, by page, and what they add up to: long enough to be folded whole.
-22   class Archive
-23   {
-24   public:
-25     void store(const Entry& entry)
-26     {
+  class Archive
+  {
+  public:
+    void store(const Entry& entry)
+    {
 ... 41 more lines (limit shows more)
 
 > body Ledger::Entry::weighted Ledger::change
-member function Ledger::Entry::weighted  src/Ledger.kpp:13-18
+function Ledger::Entry::weighted  src/Ledger.kpp:13-18
 13     i32 weighted(i32 factor) const
-14     {
-15       if (this.amount < 0)
-16         return 0;
-17       return this.amount * factor;
-18     }
+    {
+      if (this.amount < 0)
+        return 0;
+      return this.amount * factor;
+    }
 
-member function Ledger::change  src/Ledger.kpp:77
+function Ledger::change  src/Ledger.kpp:77
 77   i32 change() const { return this.balance - this.opened; }
+
+> body Ledger --match "total|stored" --context 1
+class Ledger  src/Ledger.kpp:2-104
+29       this.pages.back().push_back(entry);
+30       this.stored += 1;
+31       this.total += entry.amount;
+32       if (entry.amount > this.largest)
+...
+44     bool empty() const { return this.pages.empty(); }
+45     i32 average() const { return this.stored > 0 ? this.total / this.stored : 0; }
+46 
+...
+50     std::Vector<std::Vector<Entry>> pages;
+51     // The entries stored.
+52     i32 stored = 0;
+53     // What their amounts add up to.
+54     i32 total = 0;
+55     // The largest amount stored.
+56     i32 largest = 0;
+57     // The day of the first entry stored.
+58     i32 firstDay = 0;
+59     // The day of the last entry stored.
+60     i32 lastDay = 0;
+61     // The entries stored from the shop's first shelf.
+62     i32 firstShelf = 0;
+63     // The entries stored from its last.
+64     i32 lastShelf = 0;
+65     // The most entries one shelf stored.
+66     i32 fullestShelf = 0;
+
+> body Ledger --match "\+=" --context 0 --limit 2
+class Ledger  src/Ledger.kpp:2-104
+30       this.stored += 1;
+31       this.total += entry.amount;
+... 2 more lines (limit shows more)
+
+> body Ledger --lines 28-33
+class Ledger  src/Ledger.kpp:2-104
+28         this.pages.emplace_back();
+29       this.pages.back().push_back(entry);
+30       this.stored += 1;
+31       this.total += entry.amount;
+32       if (entry.amount > this.largest)
+33         this.largest = entry.amount;
+
+> body Ledger::add:80 --lines 81-200 --match amount --context 0
+function Ledger::add  src/Ledger.kpp:80-84
+82     this.entries.push_back(Entry(amount, shelf));
+83     this.balance += amount;
+
+> body Ledger::change --match nothingSoNamed
+function Ledger::change  src/Ledger.kpp:77
+its line does not match
+
+> body Ledger::change --lines 1-5
+function Ledger::change  src/Ledger.kpp:77
+none of its lines is in 1-5: it is on line 77
+
+> body Ledger --lines 33-28
+body: lines is a range of a file's lines, FIRST-LAST (820-860) or one LINE, not `33-28`
+[exit 1]
+
+> body Ledger --match "(unclosed"
+body: match is no regular expression (ECMAScript's): `(unclosed`
+[exit 1]
+
+> body Ledger --context 3
+body: context is the lines around each line match finds: give match too
+[exit 1]
 
 > implementations geometry::Shape
 2 classes derive from geometry::Shape, at every depth:
@@ -590,18 +760,18 @@ note: grow appears in 2 places where the compiler resolved nothing (references l
 src/BoxTests.kpp: 6 declarations
 1 test BoxGrows
 9 class Shelf
-  12 constructor Shelf(i32 boxes)
-  14 data member i32 boxes = 0
+  12 Shelf(i32 boxes)
+  14 i32 boxes = 0
 17 suite Stacking
   19 test Stacking::StartsWithBoxes
 
 > outline src/Color.kpp
 src/Color.kpp: 5 declarations
 1 enum class Color : u8
-  3 enumerator Red
-  3 enumerator Green
-  3 enumerator Blue
-  5 function bool isWarm() const
+  3 Red
+  3 Green
+  3 Blue
+  5 bool isWarm() const
 
 > outline src/missing.kpp
 src/missing.kpp is not a file of the program (there is no such file)
@@ -613,12 +783,12 @@ cd src/geometry
 src/geometry/Square.kpp: 8 declarations
 1 namespace geometry
   4 class Square : public Shape
-    7 constructor Square(i32 side)
-    9 member function virtual i32 area() const override
-    10 member function virtual void grow(i32 by) override
-    11 member function i32 sideLength() const
-    14 data member i32 side = 1
-  17 member function void Square::grow(i32 by)
+    7 Square(i32 side)
+    9 virtual i32 area() const override
+    10 virtual void grow(i32 by) override
+    11 i32 sideLength() const
+    14 i32 side = 1
+  17 void Square::grow(i32 by)
 
 > members Square
 class geometry::Square : public Shape  src/geometry/Square.kpp:4
@@ -634,7 +804,7 @@ bases (inherited shows their members): geometry::Shape
 cd .
 
 > --project other check
-checked every target, debug, in <project>/other (branch query-tests): no errors
+checked debug in other (branch query-tests): no errors
 
 > --project other find Crate
 struct Crate  src/Crate.kpp:2
@@ -645,13 +815,18 @@ fields:
   4 i32 boxes = 4
 
 > --project nowhere check
-kpp query: --project nowhere: there is no such folder
+kpp query: --project nowhere: there is no such folder, nor a worktree so named
 [exit 2]
+
+> --project other-tree members Crate
+struct Crate  src/Crate.kpp:2
+fields:
+  4 i32 boxes = 4
 
 cd other
 
 > find Box
-data member Crate::boxes  src/Crate.kpp:4
+field Crate::boxes  src/Crate.kpp:4
 
 > outline ../src/Box.kpp ../nowhere.kpp src/Crate.kpp
 <project>/src/Box.kpp is outside this project (<project>/other (branch query-tests))
@@ -660,8 +835,8 @@ data member Crate::boxes  src/Crate.kpp:4
 
 src/Crate.kpp: 3 declarations
 2 struct Crate
-  4 data member i32 boxes = 4
-7 function i32 main()
+  4 i32 boxes = 4
+7 i32 main()
 
 cd .
 
@@ -674,104 +849,104 @@ src/Wide.kpp: 100 declarations, 95 no deeper than 1
 2 struct Wide
   4 enum class Kind : u8  (3 in it)
   6 struct Corner  (2 in it)
-  12 member function i32 sumThrough01() const
-  13 member function i32 sumThrough02() const
-  14 member function i32 sumThrough03() const
-  15 member function i32 sumThrough04() const
-  16 member function i32 sumThrough05() const
-  17 member function i32 sumThrough06() const
-  18 member function i32 sumThrough07() const
-  19 member function i32 sumThrough08() const
-  20 member function i32 sumThrough09() const
-  21 member function i32 sumThrough10() const
-  22 member function i32 sumThrough11() const
-  23 member function i32 sumThrough12() const
-  24 member function i32 sumThrough13() const
-  25 member function i32 sumThrough14() const
-  26 member function i32 sumThrough15() const
-  27 member function i32 sumThrough16() const
-  28 member function i32 sumThrough17() const
-  29 member function i32 sumThrough18() const
-  30 member function i32 sumThrough19() const
-  31 member function i32 sumThrough20() const
-  32 member function i32 sumThrough21() const
-  33 member function i32 sumThrough22() const
-  34 member function i32 sumThrough23() const
-  35 member function i32 sumThrough24() const
-  36 member function i32 sumThrough25() const
-  37 member function i32 sumThrough26() const
-  38 member function i32 sumThrough27() const
-  39 member function i32 sumThrough28() const
-  40 member function i32 sumThrough29() const
-  41 member function i32 sumThrough30() const
-  43 data member Kind kind = Kind::Narrow
-  44 data member Corner corner
-  45 data member i32 column01 = 1
-  46 data member i32 column02 = 2
-  47 data member i32 column03 = 3
-  48 data member i32 column04 = 4
-  49 data member i32 column05 = 5
-  50 data member i32 column06 = 6
-  51 data member i32 column07 = 7
-  52 data member i32 column08 = 8
-  53 data member i32 column09 = 9
-  54 data member i32 column10 = 10
-  55 data member i32 column11 = 11
-  56 data member i32 column12 = 12
-  57 data member i32 column13 = 13
-  58 data member i32 column14 = 14
-  59 data member i32 column15 = 15
-  60 data member i32 column16 = 16
-  61 data member i32 column17 = 17
-  62 data member i32 column18 = 18
-  63 data member i32 column19 = 19
-  64 data member i32 column20 = 20
-  65 data member i32 column21 = 21
-  66 data member i32 column22 = 22
-  67 data member i32 column23 = 23
-  68 data member i32 column24 = 24
-  69 data member i32 column25 = 25
-  70 data member i32 column26 = 26
-  71 data member i32 column27 = 27
-  72 data member i32 column28 = 28
-  73 data member i32 column29 = 29
-  74 data member i32 column30 = 30
-  75 data member i32 column31 = 31
-  76 data member i32 column32 = 32
-  77 data member i32 column33 = 33
-  78 data member i32 column34 = 34
-  79 data member i32 column35 = 35
-  80 data member i32 column36 = 36
-  81 data member i32 column37 = 37
-  82 data member i32 column38 = 38
-  83 data member i32 column39 = 39
-  84 data member i32 column40 = 40
-  85 data member i32 column41 = 41
-  86 data member i32 column42 = 42
-  87 data member i32 column43 = 43
-  88 data member i32 column44 = 44
-  89 data member i32 column45 = 45
-  90 data member i32 column46 = 46
-  91 data member i32 column47 = 47
-  92 data member i32 column48 = 48
-  93 data member i32 column49 = 49
-  94 data member i32 column50 = 50
-  95 data member i32 column51 = 51
-  96 data member i32 column52 = 52
-  97 data member i32 column53 = 53
-  98 data member i32 column54 = 54
-  99 data member i32 column55 = 55
-  100 data member i32 column56 = 56
-  101 data member i32 column57 = 57
-  102 data member i32 column58 = 58
-  103 data member i32 column59 = 59
-  104 data member i32 column60 = 60
+  12 i32 sumThrough01() const
+  13 i32 sumThrough02() const
+  14 i32 sumThrough03() const
+  15 i32 sumThrough04() const
+  16 i32 sumThrough05() const
+  17 i32 sumThrough06() const
+  18 i32 sumThrough07() const
+  19 i32 sumThrough08() const
+  20 i32 sumThrough09() const
+  21 i32 sumThrough10() const
+  22 i32 sumThrough11() const
+  23 i32 sumThrough12() const
+  24 i32 sumThrough13() const
+  25 i32 sumThrough14() const
+  26 i32 sumThrough15() const
+  27 i32 sumThrough16() const
+  28 i32 sumThrough17() const
+  29 i32 sumThrough18() const
+  30 i32 sumThrough19() const
+  31 i32 sumThrough20() const
+  32 i32 sumThrough21() const
+  33 i32 sumThrough22() const
+  34 i32 sumThrough23() const
+  35 i32 sumThrough24() const
+  36 i32 sumThrough25() const
+  37 i32 sumThrough26() const
+  38 i32 sumThrough27() const
+  39 i32 sumThrough28() const
+  40 i32 sumThrough29() const
+  41 i32 sumThrough30() const
+  43 Kind kind = Kind::Narrow
+  44 Corner corner
+  45 i32 column01 = 1
+  46 i32 column02 = 2
+  47 i32 column03 = 3
+  48 i32 column04 = 4
+  49 i32 column05 = 5
+  50 i32 column06 = 6
+  51 i32 column07 = 7
+  52 i32 column08 = 8
+  53 i32 column09 = 9
+  54 i32 column10 = 10
+  55 i32 column11 = 11
+  56 i32 column12 = 12
+  57 i32 column13 = 13
+  58 i32 column14 = 14
+  59 i32 column15 = 15
+  60 i32 column16 = 16
+  61 i32 column17 = 17
+  62 i32 column18 = 18
+  63 i32 column19 = 19
+  64 i32 column20 = 20
+  65 i32 column21 = 21
+  66 i32 column22 = 22
+  67 i32 column23 = 23
+  68 i32 column24 = 24
+  69 i32 column25 = 25
+  70 i32 column26 = 26
+  71 i32 column27 = 27
+  72 i32 column28 = 28
+  73 i32 column29 = 29
+  74 i32 column30 = 30
+  75 i32 column31 = 31
+  76 i32 column32 = 32
+  77 i32 column33 = 33
+  78 i32 column34 = 34
+  79 i32 column35 = 35
+  80 i32 column36 = 36
+  81 i32 column37 = 37
+  82 i32 column38 = 38
+  83 i32 column39 = 39
+  84 i32 column40 = 40
+  85 i32 column41 = 41
+  86 i32 column42 = 42
+  87 i32 column43 = 43
+  88 i32 column44 = 44
+  89 i32 column45 = 45
+  90 i32 column46 = 46
+  91 i32 column47 = 47
+  92 i32 column48 = 48
+  93 i32 column49 = 49
+  94 i32 column50 = 50
+  95 i32 column51 = 51
+  96 i32 column52 = 52
+  97 i32 column53 = 53
+  98 i32 column54 = 54
+  99 i32 column55 = 55
+  100 i32 column56 = 56
+  101 i32 column57 = 57
+  102 i32 column58 = 58
+  103 i32 column59 = 59
+  104 i32 column60 = 60
 
 > outline src/geometry/Square.kpp src/BoxTests.kpp --depth 0
 src/geometry/Square.kpp: 8 declarations, 3 no deeper than 0
 1 namespace geometry
   4 class Square : public Shape  (5 in it)
-  17 member function void Square::grow(i32 by)
+  17 void Square::grow(i32 by)
 
 src/BoxTests.kpp: 6 declarations, 4 no deeper than 0
 1 test BoxGrows
@@ -1003,15 +1178,15 @@ fields:
 
 > declaration Ledger::grow
 nothing is named Ledger::grow in the program of <project> (branch query-tests); did you mean:
-  member function Box::grow  src/Box.kpp:11
-  member function geometry::Shape::grow  src/geometry/Shape.kpp:9
-  member function geometry::Square::grow  src/geometry/Square.kpp:10
-  member function std::HashTable::grow  <std>/core/HashMap.kpp:404
+  function Box::grow  src/Box.kpp:11
+  function geometry::Shape::grow  src/geometry/Shape.kpp:9
+  function geometry::Square::grow  src/geometry/Square.kpp:10
+  function std::HashTable::grow  <std>/core/HashMap.kpp:404
 [exit 1]
 
 > references Circle::volume
 nothing is named Circle::volume in the program of <project> (branch query-tests); did you mean:
-  member function Box::volume  src/Box.kpp:10
+  function Box::volume  src/Box.kpp:10
 [exit 1]
 
 > references Stock::boxes
@@ -1027,29 +1202,30 @@ where boxes appears and the compiler resolved nothing (1):
 
 > callers Stock::boxes --access write
 3 functions write Stock::boxes
-Stock::add  src/Stock.kpp:10
-Stock::copyTo  src/Stock.kpp:17
-Stock::reset  src/Stock.kpp:40  (2 uses)
+src/Stock.kpp
+  10 Stock::add
+  17 Stock::copyTo
+  40 Stock::reset  (2 uses)
 note: boxes appears in 1 place where the compiler resolved nothing (references lists it)
 
 > declaration Amount::operator== Amount::operator[] Amount::operator() Amount::operator new Amount::operator bool
-member function Amount::operator==  src/Amount.kpp:10
+function Amount::operator==  src/Amount.kpp:10
   bool operator==(const Amount& other) const
 
-member function Amount::operator[]  src/Amount.kpp:11
+function Amount::operator[]  src/Amount.kpp:11
   i64 operator[](i32 digit) const
 
-member function Amount::operator()  src/Amount.kpp:12
+function Amount::operator()  src/Amount.kpp:12
   i64 operator()() const
 
-member function Amount::operator new  src/Amount.kpp:14
+function Amount::operator new  src/Amount.kpp:14
   void* operator new(usize size)
 
-member function Amount::operator bool  src/Amount.kpp:13
+function Amount::operator bool  src/Amount.kpp:13
   implicit operator bool() const
 
 > declaration Amount::operator+:9
-member function Amount::operator+  src/Amount.kpp:9
+function Amount::operator+  src/Amount.kpp:9
   Amount operator+(i64 more) const
   // Adds whole cents.
 
@@ -1072,18 +1248,19 @@ src/Amount.kpp
 centsOfSum  src/Amount.kpp:25
 
 > body Amount::operator delete
-member function Amount::operator delete  src/Amount.kpp:15
+function Amount::operator delete  src/Amount.kpp:15
 15   void operator delete(void* memory) { std::free(memory); }
 
 > find Amount::operator
-member function Amount::operator bool  src/Amount.kpp:13
-member function Amount::operator+  src/Amount.kpp:7
-member function Amount::operator+  src/Amount.kpp:9
-member function Amount::operator()  src/Amount.kpp:12
-member function Amount::operator==  src/Amount.kpp:10
-member function Amount::operator[]  src/Amount.kpp:11
-member function Amount::operator new  src/Amount.kpp:14
-member function Amount::operator delete  src/Amount.kpp:15
+src/Amount.kpp
+  13 function Amount::operator bool
+  7 function Amount::operator+
+  9 function Amount::operator+
+  12 function Amount::operator()
+  10 function Amount::operator==
+  11 function Amount::operator[]
+  14 function Amount::operator new
+  15 function Amount::operator delete
 
 > members Amount --what methods
 class Amount  src/Amount.kpp:2
@@ -1101,7 +1278,7 @@ methods:
 edit src/Box.kpp: i32 depth = 3; => i32 depth = 3;\n  i32 weight = nope; // in kilograms
 
 > check
-checked every target, debug, with its tests, in <project> (branch query-tests): 1 error, 0 warnings
+checked debug with tests in <project> (branch query-tests): 1 error
 src/Box.kpp:7:16: error: 'nope' is not declared
 
 > members Box --what fields
@@ -1114,10 +1291,25 @@ fields:
   9 i32 stacked = 0  // How many boxes are stacked.
 note: the program has 1 error now (check lists them): a use in code an error leaves unresolved is not above
 
+edit src/Box.kpp: i32 weight = nope; => i32 weight = nope + nope + nope + nope + nope + nope + nope;
+
+> check
+checked debug with tests in <project> (branch query-tests): 7 errors
+7 errors: 'nope' is not declared
+  src/Box.kpp
+    7:16
+    7:23
+    7:30
+    7:37
+    7:44
+    ... 2 more in this file
+
+edit src/Box.kpp: i32 weight = nope + nope + nope + nope + nope + nope + nope; => i32 weight = nope;
+
 edit src/Box.kpp: i32 weight = nope; => i32 weight = 5;
 
 > check
-checked every target, debug, with its tests, in <project> (branch query-tests): no errors
+checked debug with tests in <project> (branch query-tests): no errors
 
 > references Box::weight
 0 uses of Box::weight in 0 files
@@ -1146,7 +1338,7 @@ edit src/Box.kpp: this.height * this.depth * (this.weight > 0 ? 1 : 0); } => thi
 0 uses of Box::weight in 0 files
 
 > --configuration release check
-checked every target, release, with its tests, in <project> (branch query-tests): no errors
+checked release with tests in <project> (branch query-tests): no errors
 
 > --configuration release references Box::grow --line 15
 4 uses of Box::grow in 4 files
@@ -1163,6 +1355,13 @@ where grow appears and the compiler resolved nothing (1):
 
 > effects Depot::receive --depth 1
 Depot::receive writes 7 data members and globals, itself and the 2 functions it can call through 1 call or fewer (a virtual call: every override; the destructors it runs too)
+globals: depotVisits
+Depot: boxes, last, received
+std::Vector: allocated, items, length
+calls deeper than depth 1, not followed (9)
+
+> effects Depot::receive --depth 1 --functions
+Depot::receive writes 7 data members and globals, itself and the 2 functions it can call through 1 call or fewer (a virtual call: every override; the destructors it runs too)
 globals
   depotVisits  written in Depot::note  src/Depot.kpp:17
 Depot
@@ -1177,37 +1376,24 @@ calls deeper than depth 1, not followed (9)
 
 > effects Depot::receive --depth 0
 Depot::receive writes 2 data members and globals, itself and the 0 functions it can call through 0 calls or fewer (a virtual call: every override; the destructors it runs too)
-Depot
-  boxes  written in Depot::receive  src/Depot.kpp:10
-  last  written in Depot::receive  src/Depot.kpp:9
+Depot: boxes, last
 calls deeper than depth 0, not followed (2)
 
 > effects Depot::total Depot::note --reads
 Depot::total writes 0 data members and globals and only reads 2, itself and the 0 functions it can call (a virtual call: every override; the destructors it runs too)
-globals
-  depotVisits  read in Depot::total  src/Depot.kpp:20
-Depot
-  received  read in Depot::total  src/Depot.kpp:20
+globals: reads depotVisits
+Depot: reads received
 
 Depot::note writes 2 data members and globals and only reads 0, itself and the 0 functions it can call (a virtual call: every override; the destructors it runs too)
-globals
-  depotVisits  written in Depot::note  src/Depot.kpp:17
-Depot
-  received  written in Depot::note  src/Depot.kpp:16
+globals: depotVisits
+Depot: received
 
 > effects Depot::growAll --depth 2
-Depot::growAll writes 7 data members and globals, itself and the 11 functions it can call through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
-globals
-  depotVisits  written in Depot::note  src/Depot.kpp:17
-Box
-  height  written in Box::grow  src/Box.kpp:18
-  width  written in Box::grow  src/Box.kpp:17
-Depot
-  received  written in Depot::note  src/Depot.kpp:16
-std::FunctionImpl
-  invoke  written in std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:60
-  operations  written in std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:62
-  storage  written in std::FunctionImpl::FunctionImpl  <std>/core/Function.kpp:59
+Depot::growAll writes 7 data members and globals, itself and the 11 functions it can call through 2 calls or fewer (a virtual call: every override; the destructors it runs too); (N): in N functions
+globals: depotVisits
+Box: height, width
+Depot: received
+std::FunctionImpl: invoke, operations, storage (3)
 calls deeper than depth 2, not followed (4)
 calls it cannot follow (3): through a function pointer or a std::Function, whose target may write anything
   Depot::each  src/Depot.kpp:25: visit(*box);
@@ -1216,17 +1402,13 @@ calls it cannot follow (3): through a function pointer or a std::Function, whose
 
 > effects Depot::paint
 Depot::paint writes 2 data members and globals, itself and the 2 functions it can call (a virtual call: every override; the destructors it runs too)
-geometry::Shape
-  grown  written in geometry::Shape::grow  src/geometry/Shape.kpp:9
-geometry::Square
-  side  written in geometry::Square::grow  src/geometry/Square.kpp:20
+geometry::Shape: grown
+geometry::Square: side
 
 > effects Depot::receive --depth 1 --limit 2
 Depot::receive writes 7 data members and globals, itself and the 2 functions it can call through 1 call or fewer (a virtual call: every override; the destructors it runs too)
-globals
-  depotVisits  written in Depot::note  src/Depot.kpp:17
-Depot
-  boxes  written in Depot::receive  src/Depot.kpp:10
+globals: depotVisits
+Depot: boxes
 ... 5 more (limit shows more)
 calls deeper than depth 1, not followed (9)
 
@@ -1236,16 +1418,12 @@ effects: of a function, not class Depot  src/Depot.kpp:4
 
 > effects unpack strengthOfNew
 unpack writes 1 data member or global, itself and the 2 functions it can call (a virtual call: every override; the destructors it runs too)
-globals
-  sealsBroken  written in Seal::~Seal  src/Parcel.kpp:7
+globals: sealsBroken
 
 strengthOfNew writes 3 data members and globals, itself and the 3 functions it can call (a virtual call: every override; the destructors it runs too)
-globals
-  sealsBroken  written in Seal::~Seal  src/Parcel.kpp:7
-Parcel
-  seal  written in wrapped  src/Parcel.kpp:31
-Seal
-  strength  written in wrapped  src/Parcel.kpp:31
+globals: sealsBroken
+Parcel: seal
+Seal: strength
 
 > callees Depot::growAll
 Depot::growAll calls 5 functions in its own code (a virtual call: every override; the destructors it runs too)
@@ -1293,19 +1471,24 @@ callees: of a function, not class Depot  src/Depot.kpp:4
 [exit 1]
 
 > path main Box::grow
-main reaches Box::grow through 1 call, a shortest chain:
-  main  src/main.kpp:19
-  calls Box::grow  src/Box.kpp:12  (at src/main.kpp:28)
+main reaches Box::grow through 1 call, a shortest chain (calls at: the line of the next call):
+src/main.kpp
+  19 main, calls at 28
+src/Box.kpp
+  12 Box::grow
 
 > path Depot::paint geometry::Square::grow
-Depot::paint reaches geometry::Square::grow through 1 call, a shortest chain:
-  Depot::paint  src/Depot.kpp:40
-  calls geometry::Square::grow  src/geometry/Square.kpp:10  (at src/Depot.kpp:40, an override of geometry::Shape::grow)
+Depot::paint reaches geometry::Square::grow through 1 call, a shortest chain (calls at: the line of the next call):
+src/Depot.kpp
+  40 Depot::paint, calls at 40
+src/geometry/Square.kpp
+  10 geometry::Square::grow (an override of geometry::Shape::grow)
 
 > path strengthOfNew wrapped
-strengthOfNew reaches wrapped through 1 call, a shortest chain:
-  strengthOfNew  src/Parcel.kpp:36
-  calls wrapped  src/Parcel.kpp:28  (at src/Parcel.kpp:36)
+strengthOfNew reaches wrapped through 1 call, a shortest chain (calls at: the line of the next call):
+src/Parcel.kpp
+  36 strengthOfNew, calls at 36
+  28 wrapped
 
 > path Depot::note Depot::growAll
 Depot::note cannot reach Depot::growAll (through the calls that can be followed: 0 functions reached, a virtual call's every override and the destructors run among them)
@@ -1321,14 +1504,14 @@ path: of a function, not class Depot  src/Depot.kpp:4
 > type src/Amount.kpp:22
 src/Amount.kpp:22  Amount sum = a + b + 1;
   a + b + 1: Amount
-    calls member function Amount::operator+  src/Amount.kpp:9
+    calls function Amount::operator+  src/Amount.kpp:9
   a + b: Amount
-    calls member function Amount::operator+  src/Amount.kpp:7
+    calls function Amount::operator+  src/Amount.kpp:7
 
 > type src/Amount.kpp:25
 src/Amount.kpp:25  Amount* kept = new Amount(sum());
   sum(): i64
-    calls member function Amount::operator()  src/Amount.kpp:12
+    calls function Amount::operator()  src/Amount.kpp:12
 
 > type src/Depot.kpp:32
 src/Depot.kpp:32  auto bump = [first, &this]()
@@ -1336,15 +1519,15 @@ src/Depot.kpp:32  auto bump = [first, &this]()
 
 > type src/Amount.kpp:25 sum()
 src/Amount.kpp:25  sum(): i64
-    calls member function Amount::operator()  src/Amount.kpp:12
+    calls function Amount::operator()  src/Amount.kpp:12
 
 > type src/Amount.kpp:24 sum[0]
 src/Amount.kpp:24  sum[0]: i64
-    calls member function Amount::operator[]  src/Amount.kpp:11
+    calls function Amount::operator[]  src/Amount.kpp:11
 
 > type src/Amount.kpp:22 a + b
 src/Amount.kpp:22  a + b: Amount
-    calls member function Amount::operator+  src/Amount.kpp:7
+    calls function Amount::operator+  src/Amount.kpp:7
 
 > type src/Amount.kpp:22 b
 src/Amount.kpp:22  b: const Amount&
@@ -1453,7 +1636,7 @@ src/Ledger.kpp
 0 lambdas capture it by a capture written out (what a default capture, [&] or [=], takes is not listed)
 
 > references Box::grow --as field
-references: as field is for a class, a struct or an enum, not member function Box::grow  src/Box.kpp:12
+references: as field is for a class, a struct or an enum, not function Box::grow  src/Box.kpp:12
 [exit 1]
 
 > references Box --as field --access read
@@ -1469,18 +1652,18 @@ edit src/Box.kpp: this.height += by; => this.height += by; this.depth += by;
 edit src/Stock.kpp: usize changes() const { return this.history.size(); } => // (changes was here)
 
 > body Box::grow --rev before
-member function Box::grow  src/Box.kpp:12 at before
+function Box::grow  src/Box.kpp:12 at before
 12   void grow() { this.grow(1); }
-member function Box::grow  src/Box.kpp:15-19 at before
+function Box::grow  src/Box.kpp:15-19 at before
 14   // Grows each side by `by`.
-15   void grow(i32 by)
-16   {
-17     this.width += by;
-18     this.height += by;
-19   }
+  void grow(i32 by)
+  {
+    this.width += by;
+    this.height += by;
+  }
 
 > body Box::grow:15 --diff before
-member function Box::grow  src/Box.kpp:15-19 against before (src/Box.kpp:15-19 there): 1 line added, 1 removed
+function Box::grow  src/Box.kpp:15-19 against before (src/Box.kpp:15-19 there): 1 line added, 1 removed
 @@ -15,5 +15,5 @@
    void grow(i32 by)
    {
@@ -1490,21 +1673,21 @@ member function Box::grow  src/Box.kpp:15-19 against before (src/Box.kpp:15-19 t
    }
 
 > body Box::volume Box::isFlat --diff before
-member function Box::volume  src/Box.kpp:11 against before (src/Box.kpp:11 there): no difference
+function Box::volume  src/Box.kpp:11 against before (src/Box.kpp:11 there): no difference
 
-member function Box::isFlat  src/Box.kpp:12 against before: new since (Box::isFlat is not declared at before: the file that declares it now does not declare it there (src/Box.kpp), nor does any file there have the word isFlat)
+function Box::isFlat  src/Box.kpp:12 against before: new since (Box::isFlat is not declared at before: the file that declares it now does not declare it there (src/Box.kpp), nor does any file there have the word isFlat)
 
 > body Stock::changes Stock --rev before --limit 6
-member function Stock::changes  src/Stock.kpp:16 at before
+function Stock::changes  src/Stock.kpp:16 at before
 16   usize changes() const { return this.history.size(); }
 
 class Stock  src/Stock.kpp:4-53 at before
 4 class Stock
-5 {
-6 public:
-7   void add(Color color, i32 count)
-8   {
-9     this.counts[color] += count;
+{
+public:
+  void add(Color color, i32 count)
+  {
+    this.counts[color] += count;
 ... 44 more lines (limit shows more)
 
 > members Box --rev before
@@ -1530,7 +1713,7 @@ enum Color  src/Color.kpp:1 at before, as its file declares it there (no inherit
   3 Blue
   5 bool isWarm() const  // red alone
 
-member function Box::grow (src/Box.kpp at before) is no class, struct or enum: it has no members
+function Box::grow (src/Box.kpp at before) is no class, struct or enum: it has no members
 
 > outline src/Box.kpp --rev before --depth 0
 src/Box.kpp at before: 9 declarations, 1 no deeper than 0
@@ -1539,27 +1722,27 @@ src/Box.kpp at before: 9 declarations, 1 no deeper than 0
 > outline src/Box.kpp src/nowhere.kpp --rev before
 src/Box.kpp at before: 9 declarations
 3 struct Box
-  5 data member i32 width = 1
-  5 data member i32 height = 2
-  6 data member i32 depth = 3
-  7 data member i32 weight = 5
-  9 data member i32 stacked = 0
-  11 member function i32 volume() const
-  12 member function void grow()
-  15 member function void grow(i32 by)
+  5 i32 width = 1
+  5 i32 height = 2
+  6 i32 depth = 3
+  7 i32 weight = 5
+  9 i32 stacked = 0
+  11 i32 volume() const
+  12 void grow()
+  15 void grow(i32 by)
 
 src/nowhere.kpp is not at before
 
 > find grow --rev before --limit 3
 8 declarations at before named like grow, as the files there declare them (nothing resolved: no instantiations, no members the compiler adds)
-member function Box::grow  src/Box.kpp:12
-member function Box::grow  src/Box.kpp:15
-member function geometry::Shape::grow  src/geometry/Shape.kpp:9
+function Box::grow  src/Box.kpp:12
+function Box::grow  src/Box.kpp:15
+function geometry::Shape::grow  src/geometry/Shape.kpp:9
 ... 5 more (limit shows more)
 
 > find Stock::ch --rev before
 1 declaration at before named like Stock::ch, as the files there declare them (nothing resolved: no instantiations, no members the compiler adds)
-member function Stock::changes  src/Stock.kpp:16
+function Stock::changes  src/Stock.kpp:16
 
 > body Box::grow:15 --rev before
 rev: Box::grow:15 picks by a line of the file as it is now: name it without one
@@ -1581,24 +1764,32 @@ nowhere is no revision of the repository of <project> (branch query-tests) (a co
 rev: not with diff (one revision)
 [exit 1]
 
+> body Box::grow --match grow --diff before
+body: match and lines are of a declaration's text, diff of its changes: not both
+[exit 1]
+
+> body Stock::changes --rev before --match size
+function Stock::changes  src/Stock.kpp:16 at before
+16   usize changes() const { return this.history.size(); }
+
 > body Box::grow --diff before
 2 declarations are named Box::grow: line picks the one to compare
-  member function Box::grow  src/Box.kpp:12
-  member function Box::grow  src/Box.kpp:15
+  function Box::grow  src/Box.kpp:12
+  function Box::grow  src/Box.kpp:15
 [exit 1]
 
 > tests --changed before
 2 functions' code is changed in the files as they are now against before:
-  member function Box::grow  src/Box.kpp:12
-  member function Box::grow  src/Box.kpp:15
+  function Box::grow  src/Box.kpp:12
+  function Box::grow  src/Box.kpp:15
 1 test reaches them
 test BoxGrows  src/BoxTests.kpp:1
 the runner's arguments that run them: --filter "> BoxGrows"
 
 > tests --changed before --limit 2
 2 functions' code is changed in the files as they are now against before:
-  member function Box::grow  src/Box.kpp:12
-  member function Box::grow  src/Box.kpp:15
+  function Box::grow  src/Box.kpp:12
+  function Box::grow  src/Box.kpp:15
 1 test reaches them
 test BoxGrows  src/BoxTests.kpp:1
 the runner's arguments that run them: --filter "> BoxGrows"
@@ -1632,7 +1823,7 @@ fields:
 methods:
   11 i32 volume() const
   12 void grow()
-next: 10 (1 more line; the same query with cursor 10 gives them)
+next: 10@bea6a33e (1 more line; the same query with cursor 10@bea6a33e gives them)
 
 > members Box --max-chars 300 --cursor 4
   6 i32 depth = 3
@@ -1657,7 +1848,7 @@ methods:
   5 i32 height = 2  // in tiles
   6 i32 depth = 3
   7 i32 weight = 5  // in kilograms
-next: 6 (5 more lines; the same query with cursor 6 gives them)
+next: 6@1944ee17 (5 more lines; the same query with cursor 6@1944ee17 gives them)
 
 > members Box --cursor 400
 members: the cursor 400 is no place in the answer, which has 11 lines now (a cursor is the one a cut answer of this same query ended with; the program may have changed since)
@@ -1667,6 +1858,33 @@ members: the cursor 400 is no place in the answer, which has 11 lines now (a cur
 members: the cursor x is no place in the answer, which has 11 lines now (a cursor is the one a cut answer of this same query ended with; the program may have changed since)
 [exit 1]
 
+> body Ledger --full --max-chars 120 --cursor 5
+5   // An entry: small enough to stay whole in the overview, its longer function folded.
+  struct Entry
+  {
+next: 8@f9336c33 (97 more lines; the same query with cursor 8@f9336c33 gives them)
+
+> body Ledger --full --max-chars 60 --cursor 10
+10 
+    bool isLarge() const { return this.amount > 100; }
+
+next: 13@d5b47538 (92 more lines; the same query with cursor 13@d5b47538 gives them)
+
+edit src/Box.kpp: i32 depth = 3; => i32 spare = 0; i32 depth = 3;
+
+> members Box --max-chars 120 --cursor 6@1944ee17
+  9 i32 stacked = 0  // How many boxes are stacked.
+methods:
+  11 i32 volume() const
+  12 void grow()
+next: 11@bea6a33e (1 more line; the same query with cursor 11@bea6a33e gives them)
+
+> members Box --cursor 6@00000000
+members: the cursor 6@00000000 resumes at lines that are no longer in the answer (they changed since the answer it ended): ask again without it
+[exit 1]
+
+edit src/Box.kpp: i32 spare = 0; i32 depth = 3; => i32 depth = 3;
+
 > frob x
 kpp query: no tool is named frob
 usage: kpp query [--project DIR] [--target T] [--configuration C] [--set NAME=VALUE] [--no-server] TOOL [WORDS]
@@ -1674,21 +1892,21 @@ usage: kpp query [--project DIR] [--target T] [--configuration C] [--set NAME=VA
   in a project's folder (build.kpp) or below it, or of the project at or above DIR (--project: another
   checkout's, a worktree's), answered by the cell's compile server (--no-server: by this process); NAME... is
   one name or several, each answered in turn (NAME:LINE: of several declarations so named, the one on that
-  line); an operator function is named as written (Box::operator==, operator[], Box::operator new,
-  Box::operator bool); the tools (docs/code-queries.md):
+  line; FILE.kpp:LINE: the declaration holding that line); an operator function is named as written
+  (Box::operator==, operator[], Box::operator new, Box::operator bool); the tools (docs/code-queries.md):
   find TEXT... [--limit N] [--rev REV] [--max-chars N] [--cursor TEXT]
   declaration NAME... [--line N] [--max-chars N] [--cursor TEXT]
   members NAME... [--what all|fields|methods|types] [--inherited] [--filter TEXT] [--rev REV] [--max-chars N] [--cursor TEXT]
   references NAME... [--line N] [--limit N] [--access read|write] [--as field] [--max-chars N] [--cursor TEXT]
   callers NAME... [--line N] [--limit N] [--access read|write] [--max-chars N] [--cursor TEXT]
-  body NAME... [--line N] [--limit N] [--full] [--rev REV] [--diff REV] [--max-chars N] [--cursor TEXT]
+  body NAME... [--line N] [--limit N] [--full] [--match TEXT] [--context N] [--lines TEXT] [--rev REV] [--diff REV] [--max-chars N] [--cursor TEXT]
   implementations NAME... [--line N] [--max-chars N] [--cursor TEXT]
   tests NAME... [--line N] [--limit N] [--changed TEXT] [--max-chars N] [--cursor TEXT]
   rename NAME --to TEXT [--line N]
   replace NAME [--text TEXT] [--from FILE] [--line N]
   insertAfter NAME [--text TEXT] [--from FILE] [--line N]
   edit NAME [--old TEXT] [--new TEXT] [--old-from FILE] [--new-from FILE] [--line N]
-  effects NAME... [--line N] [--limit N] [--reads] [--depth N] [--max-chars N] [--cursor TEXT]
+  effects NAME... [--line N] [--limit N] [--reads] [--functions] [--depth N] [--max-chars N] [--cursor TEXT]
   callees NAME... [--line N] [--limit N] [--depth N] [--max-chars N] [--cursor TEXT]
   path NAME... [--max-chars N] [--cursor TEXT]
   type FILE:LINE [EXPRESSION] [--max-chars N] [--cursor TEXT]
@@ -1702,34 +1920,13 @@ body needs its names
 [exit 2]
 
 > members Box --frob
-kpp query: members has no parameter frob
-usage: kpp query [--project DIR] [--target T] [--configuration C] [--set NAME=VALUE] [--no-server] TOOL [WORDS]
-                 [--PARAMETER VALUE]...
-  in a project's folder (build.kpp) or below it, or of the project at or above DIR (--project: another
-  checkout's, a worktree's), answered by the cell's compile server (--no-server: by this process); NAME... is
-  one name or several, each answered in turn (NAME:LINE: of several declarations so named, the one on that
-  line); an operator function is named as written (Box::operator==, operator[], Box::operator new,
-  Box::operator bool); the tools (docs/code-queries.md):
-  find TEXT... [--limit N] [--rev REV] [--max-chars N] [--cursor TEXT]
-  declaration NAME... [--line N] [--max-chars N] [--cursor TEXT]
+kpp query: members has no parameter frob; it takes:
   members NAME... [--what all|fields|methods|types] [--inherited] [--filter TEXT] [--rev REV] [--max-chars N] [--cursor TEXT]
-  references NAME... [--line N] [--limit N] [--access read|write] [--as field] [--max-chars N] [--cursor TEXT]
-  callers NAME... [--line N] [--limit N] [--access read|write] [--max-chars N] [--cursor TEXT]
-  body NAME... [--line N] [--limit N] [--full] [--rev REV] [--diff REV] [--max-chars N] [--cursor TEXT]
-  implementations NAME... [--line N] [--max-chars N] [--cursor TEXT]
-  tests NAME... [--line N] [--limit N] [--changed TEXT] [--max-chars N] [--cursor TEXT]
-  rename NAME --to TEXT [--line N]
-  replace NAME [--text TEXT] [--from FILE] [--line N]
-  insertAfter NAME [--text TEXT] [--from FILE] [--line N]
-  edit NAME [--old TEXT] [--new TEXT] [--old-from FILE] [--new-from FILE] [--line N]
-  effects NAME... [--line N] [--limit N] [--reads] [--depth N] [--max-chars N] [--cursor TEXT]
-  callees NAME... [--line N] [--limit N] [--depth N] [--max-chars N] [--cursor TEXT]
-  path NAME... [--max-chars N] [--cursor TEXT]
-  type FILE:LINE [EXPRESSION] [--max-chars N] [--cursor TEXT]
-  layout NAME... [--max-chars N] [--cursor TEXT]
-  outline FILE... [--depth N] [--rev REV] [--max-chars N] [--cursor TEXT]
-  check [--since-last] [--client TEXT] [--max-chars N] [--cursor TEXT]
 [exit 2]
+
+> outline --file src/Color.kpp --depth 0
+src/Color.kpp: 5 declarations, 1 no deeper than 0
+1 enum class Color : u8  (4 in it)
 
 > rename Box::grow --to enlarge
 2 declarations are named Box::grow: --line picks one
@@ -1782,18 +1979,18 @@ src/Stock.kpp: 12, 16, 21, 23, 24, 42, 48, 52
 note: 2 lines are now longer than 130 characters, the style's limit: src/Stock.kpp:21, 48
 
 > check
-checked every target, debug, with its tests, in <project> (branch query-tests): no errors
+checked debug with tests in <project> (branch query-tests): no errors
 
 > body Rack
 class Rack  src/BoxTests.kpp:9-15
 8 // A shelf of boxes, which the stacking tests start from.
-9 class Rack
+class Rack
 10 {
-11 public:
-12   Rack(i32 boxes) : boxes(boxes) {}
-13 
-14   i32 boxes = 0;
-15 };
+public:
+  Rack(i32 boxes) : boxes(boxes) {}
+
+  i32 boxes = 0;
+};
 
 > tests Box::size
 1 test reaches Box::size
@@ -1801,21 +1998,21 @@ test BoxArea::Volume  src/ShapeTests.kpp:28
 the runner's arguments that run them: --filter BoxArea.Volume
 
 > replace Depot::note --from edits/note.txt
-replaced member function Depot::note in src/Depot.kpp: lines 14-18 are now 14-19
+replaced function Depot::note in src/Depot.kpp: lines 14-18 are now 14-19
 
 > insertAfter Depot::total --text "  i32 twice() const { return this.total() * 2; }"
-inserted after member function Depot::total in src/Depot.kpp: line 22
+inserted after function Depot::total in src/Depot.kpp: line 22
 
 > body Depot::note Depot::twice
-member function Depot::note  src/Depot.kpp:15-19
+function Depot::note  src/Depot.kpp:15-19
 14   // Counts a box received.
-15   void note()
-16   {
-17     this.received += 1;
-18     ++depotVisits;
-19   }
+  void note()
+  {
+    this.received += 1;
+    ++depotVisits;
+  }
 
-member function Depot::twice  src/Depot.kpp:22
+function Depot::twice  src/Depot.kpp:22
 22   i32 twice() const { return this.total() * 2; }
 
 > replace Depot::total --text "  i32 total() const { return this.received + ; }"
@@ -1828,8 +2025,8 @@ replace needs the new text: text, or from, a file that holds it (one of them)
 
 > replace Box::grow --text "  void grow() {}"
 2 declarations are named Box::grow: line picks one
-  member function Box::grow  src/Box.kpp:12
-  member function Box::grow  src/Box.kpp:15
+  function Box::grow  src/Box.kpp:12
+  function Box::grow  src/Box.kpp:15
 [exit 1]
 
 > insertAfter Depot::nothing --text "  i32 x = 0;"
@@ -1841,14 +2038,14 @@ replace: <std>/core/Vector.kpp is outside the project (<project> (branch query-t
 [exit 1]
 
 > check
-checked every target, debug, with its tests, in <project> (branch query-tests): no errors
+checked debug with tests in <project> (branch query-tests): no errors
 
 > edit Depot::note --old "t" --new "x"
-edit: the old text occurs 5 times in member function Depot::note (src/Depot.kpp, lines 14-19, as body shows them): nothing written; give more of the text around the one meant
+edit: the old text occurs 5 times in function Depot::note (src/Depot.kpp, lines 14-19, as body shows them): nothing written; give more of the text around the one meant
 [exit 1]
 
 > edit Depot::note --old "nothing" --new "x"
-edit: the old text does not occur in member function Depot::note (src/Depot.kpp, lines 14-19, as body shows them): nothing written
+edit: the old text does not occur in function Depot::note (src/Depot.kpp, lines 14-19, as body shows them): nothing written; old's line `nothing` is in none of them
 [exit 1]
 
 > edit Depot::twice --old "* 2;" --new "* ;"
@@ -1860,21 +2057,82 @@ edit needs the old text: old, or oldFrom, a file that holds it (one of them)
 [exit 1]
 
 > edit Depot::twice --old "* 2" --new "* 3"
-edited member function Depot::twice in src/Depot.kpp: line 22 is changed
+edited function Depot::twice in src/Depot.kpp: line 22 is changed
 
 > edit Depot::note --old-from edits/old.txt --new-from edits/new.txt
-edited member function Depot::note in src/Depot.kpp: lines 17-18 are now 17
+edited function Depot::note in src/Depot.kpp: lines 17-18 are now 17
 
 > body Depot::note Depot::twice
-member function Depot::note  src/Depot.kpp:15-18
+function Depot::note  src/Depot.kpp:15-18
 14   // Counts a box received.
-15   void note()
-16   {
-17     this.received += 3;
-18   }
+  void note()
+  {
+    this.received += 3;
+  }
 
-member function Depot::twice  src/Depot.kpp:21
+function Depot::twice  src/Depot.kpp:21
 21   i32 twice() const { return this.total() * 3; }
 
 > check --since-last --client first
-checked every target, debug, with its tests, in <project> (branch query-tests): no errors
+checked debug with tests in <project> (branch query-tests): no errors
+
+> edit Ledger::add --old "this.balance += amount;" --new "this.balance += amount * 1;"
+edited function Ledger::add in src/Ledger.kpp: line 83 is changed
+
+> edit Depot::receive --old-from edits/loose-old.txt --new-from edits/loose-new.txt
+edited function Depot::receive in src/Depot.kpp: lines 9-10 are now 9-11; old matched with its lines' leading whitespace aside, and the new text moved 4 columns right as the file has it
+
+> edit Depot::receive --old "this.boxes.push(box);" --new "x"
+edit: the old text does not occur in function Depot::receive (src/Depot.kpp, lines 7-13, as body shows them): nothing written; old's line `this.boxes.push(box);` is in none of them, the nearest: 11 `this.boxes.push_back(box);`
+[exit 1]
+
+> edit Depot.kpp:40 --old "this.step" --new "2 * this.step"
+edited function Depot::growAll in src/Depot.kpp: line 32 is changed
+
+> replace Depot::growAll --text ""
+removed function Depot::growAll from src/Depot.kpp: lines 30-41
+
+> body Depot Ledger::add:80
+class Depot  src/Depot.kpp:4-38
+4 class Depot
+{
+public:
+  void receive(Box* box)
+  {
+    this.last = box;
+10     if (box)
+      this.boxes.push_back(box);
+    this.note();
+  }
+
+  // Counts a box received.
+  void note()
+  {
+    this.received += 3;
+  }
+20 
+  i32 total() const { return this.received + depotVisits; }
+  i32 twice() const { return this.total() * 3; }
+
+  void each(std::Function<void(Box&)> visit)
+  {
+    for (Box* box : this.boxes)
+      visit(*box);
+  }
+
+30   void paint(geometry::Shape& shape) { shape.grow(this.step); }
+
+  Box* last = nullptr;
+  std::Vector<Box*> boxes;
+  Box^ spare;
+  Box sample;
+  i32 received = 0;
+  i32 step = 1;
+};
+
+function Ledger::add  src/Ledger.kpp:80-84
+80   void add(i32 amount, i32 shelf)
+  {
+    this.entries.push_back(Entry(amount, shelf));
+    this.balance += amount * 1;
+  }

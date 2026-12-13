@@ -16,6 +16,7 @@
 {"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"tests","arguments":{"name":"totalArea"}}}
 {"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"rename","arguments":{"name":"Box::width","to":"depth"}}}
 {"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"body","arguments":{"names":["Box::volume","test BoxGrows"]}}}
+{"jsonrpc":"2.0","id":220,"method":"tools/call","params":{"name":"body","arguments":{"names":["Ledger"],"match":"total","context":0,"lines":"20-40"}}}
 {"jsonrpc":"2.0","id":23,"method":"tools/call","params":{"name":"references","arguments":{"names":"Stock::boxes","access":"write"}}}
 {"jsonrpc":"2.0","id":24,"method":"tools/call","params":{"name":"callers","arguments":{"names":[]}}}
 {"jsonrpc":"2.0","id":25,"method":"tools/call","params":{"name":"find","arguments":{"texts":["Ledger::","nothingSo"]}}}
@@ -24,7 +25,10 @@
 {"jsonrpc":"2.0","id":28,"method":"tools/call","params":{"name":"declaration","arguments":{"name":"Crate"}}}
 {"jsonrpc":"2.0","id":29,"method":"tools/call","params":{"name":"check","arguments":{"project":"nowhere"}}}
 {"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"check","arguments":{"project":7}}}
+{"jsonrpc":"2.0","id":52,"method":"tools/call","params":{"name":"members","arguments":{"names":["Crate"],"project":"other-tree"}}}
 {"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"outline","arguments":{"path":"src/Wide.kpp","depth":0}}}
+{"jsonrpc":"2.0","id":53,"method":"tools/call","params":{"name":"outline","arguments":{"files":"[\"src/Wide.kpp\"]","depth":0}}}
+{"jsonrpc":"2.0","id":54,"method":"tools/call","params":{"name":"find","arguments":{"names":["Ledger::"],"limit":3}}}
 {"jsonrpc":"2.0","id":32,"method":"tools/call","params":{"name":"declaration","arguments":{"name":"Amount::operator new"}}}
 {"jsonrpc":"2.0","id":33,"method":"tools/call","params":{"name":"effects","arguments":{"name":"Depot::receive","depth":1}}}
 {"jsonrpc":"2.0","id":34,"method":"tools/call","params":{"name":"references","arguments":{"name":"Box","as":"field"}}}
@@ -45,6 +49,8 @@ this line is no JSON
 {"jsonrpc":"2.0","id":43,"method":"tools/call","params":{"name":"edit","arguments":{"name":"Depot::twice","old":"this.missing","new":"this.total()"}}}
 {"jsonrpc":"2.0","id":44,"method":"tools/call","params":{"name":"check","arguments":{"sinceLast":true}}}
 {"jsonrpc":"2.0","id":45,"method":"tools/call","params":{"name":"check","arguments":{"sinceLast":true}}}
+{"jsonrpc":"2.0","id":301,"method":"tools/call","params":{"name":"body","arguments":{"names":["Depot.kpp:16"]}}}
+{"jsonrpc":"2.0","id":302,"method":"tools/call","params":{"name":"replace","arguments":{"name":"Depot::twice","text":""}}}
 {"jsonrpc":"2.0","id":46,"method":"tools/call","params":{"name":"callees","arguments":{"name":"unpack"}}}
 {"jsonrpc":"2.0","id":47,"method":"tools/call","params":{"name":"path","arguments":{"names":["main","Box::grow"]}}}
 {"jsonrpc":"2.0","id":48,"method":"tools/call","params":{"name":"type","arguments":{"place":"src/Amount.kpp:25 sum()"}}}

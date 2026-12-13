@@ -41,6 +41,7 @@ def run(kpp, work, env, no_server):
     done = subprocess.run(command, cwd=project, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
     output = (done.stdout.decode("utf-8", "replace") + done.stderr.decode("utf-8", "replace")).replace("\r\n", "\n")
     output = re.sub(re.escape(os.path.normpath(project).replace("\\", "/")), "<project>", output, flags=re.IGNORECASE if os.name == "nt" else 0)
+    output = re.sub(r"^(checked [^\n]*? in )" + re.escape(os.path.basename(project)) + r"(?= \(branch |: )", r"\1<project>", output, flags=re.MULTILINE)
     output += f"[exit {done.returncode}]\n"
     files = files_of(project)
     subprocess.run(command, cwd=project, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600)

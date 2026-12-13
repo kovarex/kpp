@@ -1,0 +1,10 @@
+// A file's private helper, named in answers without its file's tag.
+private i32 twice(i32 x)
+{
+  return x * 2;
+}
+
+i32 quadruple(i32 x)
+{
+  return twice(twice(x));
+}

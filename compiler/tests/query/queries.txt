@@ -17,6 +17,13 @@ declaration ShapeList
 declaration main
 declaration Nothing
 declaration Box::volum
+# A file's private function is named without its file's tag, and that name is asked again as it is.
+declaration twice
+callers twice
+callees quadruple
+# The tagged name, as an older answer or the IR writes it: the tag picks that file's, and another file's tag finds none.
+body Doubling.kpp@7435d6d3::twice
+body Doubling.kpp@00000000::twice
 # A member a base declares: Shape's grow, through Circle (which has none).
 declaration geometry::Circle::grow
 members Box
@@ -64,6 +71,14 @@ references Ledger::add:80 Stock::boxes --access write
 declaration Ledger::add:78 Ledger::add:9
 # (a line inside a declaration: the one whose text holds it, as a use's line from references gives it)
 body Ledger::add:82
+# A place as a name, FILE.kpp:LINE: the innermost declaration holding the line (a member function's; a nested class's
+# member's; a comment's line, the declaration below it; the end of a path when one file's is that); members: the class
+# it is in; a line no declaration holds, one past the file's end, a file the program has none of.
+body src/Ledger.kpp:82 Ledger.kpp:30
+declaration Ledger.kpp:86 geometry/Circle.kpp:3 Depot.kpp:46
+callers Depot.kpp:16
+members Depot.kpp:16 --what fields
+declaration Depot.kpp:3 Depot.kpp:500 Nowhere.kpp:3
 callers Box::nothing Shelf::nothing
 find Ledger:: Archive::
 outline src/Color.kpp src/geometry/Circle.kpp
@@ -74,6 +89,18 @@ body Ledger
 body Ledger --full --limit 8
 body Ledger::Archive --limit 6
 body Ledger::Entry::weighted Ledger::change
+# Part of a declaration's whole text, folded or not: the lines a regular expression matches with context lines around
+# them, `...` for each gap; a range of the file's lines, alone or with match; none matched, none in the range; wrong
+# ones (and at a revision, below).
+body Ledger --match "total|stored" --context 1
+body Ledger --match "\+=" --context 0 --limit 2
+body Ledger --lines 28-33
+body Ledger::add:80 --lines 81-200 --match amount --context 0
+body Ledger::change --match nothingSoNamed
+body Ledger::change --lines 1-5
+body Ledger --lines 33-28
+body Ledger --match "(unclosed"
+body Ledger --context 3
 implementations geometry::Shape
 implementations Shape::grow
 implementations Box::grow
@@ -98,11 +125,13 @@ outline Square.kpp
 members Square
 cd .
 # The project asked: check's answer names its folder and its branch, and so does a name the program has none of; a
-# file outside it; another project's program (other/, a build.kpp of its own) by --project and from its folder.
+# file outside it; another project's program (other/, a build.kpp of its own) by --project, by its name as a git
+# worktree, and from its folder.
 --project other check
 --project other find Crate
 --project other/src members Crate
 --project nowhere check
+--project other-tree members Crate
 cd other
 find Box
 outline ../src/Box.kpp ../nowhere.kpp src/Crate.kpp
@@ -146,6 +175,10 @@ members Amount --what methods
 edit src/Box.kpp: i32 depth = 3; => i32 depth = 3;\n  i32 weight = nope; // in kilograms
 check
 members Box --what fields
+# Several errors of one message: the message once, then its places by file, at most 5 of a file.
+edit src/Box.kpp: i32 weight = nope; => i32 weight = nope + nope + nope + nope + nope + nope + nope;
+check
+edit src/Box.kpp: i32 weight = nope + nope + nope + nope + nope + nope + nope; => i32 weight = nope;
 edit src/Box.kpp: i32 weight = nope; => i32 weight = 5;
 check
 references Box::weight
@@ -169,6 +202,7 @@ references Box::weight
 # call, every override's writes; a limit (not of main: what the standard library's allocator calls differs by
 # platform); a class, refused.
 effects Depot::receive --depth 1
+effects Depot::receive --depth 1 --functions
 effects Depot::receive --depth 0
 effects Depot::total Depot::note --reads
 effects Depot::growAll --depth 2
@@ -245,6 +279,8 @@ members Box --rev before --inherited
 body Box::isFlat --rev before
 body Box::grow --rev nowhere
 body Box::grow --rev before --diff before
+body Box::grow --match grow --diff before
+body Stock::changes --rev before --match size
 body Box::grow --diff before
 # The tests of what changed against a revision (tests --changed): the functions whose code changed, the lines changed
 # outside any function, and the tests that run those functions; what is refused (no such revision, names with it, neither).
@@ -265,10 +301,22 @@ members Box --cursor 4
 members Box --max-chars 120 --cursor 2
 members Box --cursor 400
 members Box --cursor x
-# What the command line refuses.
+# A cut body's page that starts between two line numbers: its first line gets its number; one that starts on a numbered
+# line keeps its own.
+body Ledger --full --max-chars 120 --cursor 5
+body Ledger --full --max-chars 60 --cursor 10
+# A cursor after an edit that moved its lines (a field added above them): it resumes where they are now; one whose lines
+# are gone is refused.
+edit src/Box.kpp: i32 depth = 3; => i32 spare = 0; i32 depth = 3;
+members Box --max-chars 120 --cursor 6@1944ee17
+members Box --cursor 6@00000000
+edit src/Box.kpp: i32 spare = 0; i32 depth = 3; => i32 depth = 3;
+# What the command line refuses (a parameter it has not: that tool's line of the usage alone); a parameter by another of
+# its names.
 frob x
 body
 members Box --frob
+outline --file src/Color.kpp --depth 0
 # Rename, which writes the files (the next queries see them): what it refuses (a name that is overloaded, one the
 # compiler did not resolve where it is written, a name taken, a virtual function, the standard library's, no name); a
 # fixture's base class, whose name the parser copies into the fixture; a member used in three files; a class whose file
@@ -311,3 +359,12 @@ edit Depot::twice --old "* 2" --new "* 3"
 edit Depot::note --old-from edits/old.txt --new-from edits/new.txt
 body Depot::note Depot::twice
 check --since-last --client first
+# Of two declarations so named, the one old is in; old indented otherwise than the file (its lines' leading whitespace
+# aside, the new text moved as far); old not there: the line most like its missing one; a place as edit's name;
+# replace with an empty text removes the declaration, and an empty line beside it.
+edit Ledger::add --old "this.balance += amount;" --new "this.balance += amount * 1;"
+edit Depot::receive --old-from edits/loose-old.txt --new-from edits/loose-new.txt
+edit Depot::receive --old "this.boxes.push(box);" --new "x"
+edit Depot.kpp:40 --old "this.step" --new "2 * this.step"
+replace Depot::growAll --text ""
+body Depot Ledger::add:80

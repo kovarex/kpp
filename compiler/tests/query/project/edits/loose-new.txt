@@ -1,0 +1,3 @@
+this.last = box;
+if (box)
+  this.boxes.push_back(box);
