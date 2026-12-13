@@ -1,0 +1,90 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives, and incremental (docs/compile-speed.md, "The compile server"): a debug build gives a file its own program piece at its first edit; an edit whose build fails with the checker's error (a local never used) after codegen assembled that piece compiles no object, and the build after the error is fixed assembles the piece again and compiles it, as it does a piece that a build with codegen's own errors added
+// found while replaying an edit fuzzer finding (2026-12-13, seed 101, language.auto_lambda_reads_constant_below_it in three files): the build that fixed the error said "codegen in full: module 34's object is missing", the object of the piece the failed build had added
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  std::println(twice(3), " ", thrice(4));
+  return 0;
+}
+// expect: 6 12
+//--- file: twice.kpp
+i32 twice(i32 x)
+{
+  return x * 2;
+}
+//--- file: thrice.kpp
+i32 thrice(i32 x)
+{
+  return x * 3;
+}
+//--- step: thrice.kpp's first edit, with a local never used
+i32 main()
+{
+  std::println(twice(3), " ", thrice(4));
+  return 0;
+}
+// error: the local unused is never used
+//--- file: twice.kpp
+i32 twice(i32 x)
+{
+  return x * 2;
+}
+//--- file: thrice.kpp
+i32 thrice(i32 x)
+{
+  i32 unused = 0;
+  return x * 3 + 1;
+}
+//--- step: the local taken out
+i32 main()
+{
+  std::println(twice(3), " ", thrice(4));
+  return 0;
+}
+// expect: 6 13
+//--- file: twice.kpp
+i32 twice(i32 x)
+{
+  return x * 2;
+}
+//--- file: thrice.kpp
+i32 thrice(i32 x)
+{
+  return x * 3 + 1;
+}
+//--- step: twice.kpp's first edit, with an error of its own, beside an edit of thrice.kpp
+i32 main()
+{
+  std::println(twice(3), " ", thrice(4));
+  return 0;
+}
+// error: the local spare is never used
+//--- file: twice.kpp
+i32 twice(i32 x)
+{
+  i32 spare = 1;
+  return x * 2 + 1;
+}
+//--- file: thrice.kpp
+i32 thrice(i32 x)
+{
+  return x * 3 + 2;
+}
+//--- step: that one taken out too
+i32 main()
+{
+  std::println(twice(3), " ", thrice(4));
+  return 0;
+}
+// expect: 7 14
+//--- file: twice.kpp
+i32 twice(i32 x)
+{
+  return x * 2 + 1;
+}
+//--- file: thrice.kpp
+i32 thrice(i32 x)
+{
+  return x * 3 + 2;
+}

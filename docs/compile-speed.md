@@ -342,7 +342,9 @@ replaced may ask for something else now, so a note at one runs codegen in full. 
 and that no program function asks for now may be one the edit left unused (an overload added that the call takes now,
 the caller failing before the call): when the edit took a naming away, it is asked about with the functions made on
 demand, and one that no text reaches is no error of the program (codegen in full, which counts the errors of what it
-emits only). A build that generates no code leaves what changed to the next one.
+emits only). A build that generates no code leaves what changed to the next one, and one that stops at the checker's
+errors after codegen assembled its modules compiles none of them: the next build assembles them again and compiles
+them, the program piece of its own that the stopped build gave an edited file too.
 
 ### When codegen runs in full
 

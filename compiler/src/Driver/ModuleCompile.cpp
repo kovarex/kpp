@@ -1249,7 +1249,19 @@ void runCodegen(Build& build)
     // What this build assembled is assembled again by the next, its objects compiled then (codegen's own
     // errors assembled nothing: the session has them; a build in full's modules are all new).
     if (build.codegen && (!rebuilt || std::count(cg.changedModules.begin(), cg.changedModules.end(), true)))
+    {
       unassembledAgain(*build.codegen, rebuilt ? cg.changedModules : std::vector<bool>{});
+      // An edit piece among them without an object (this build added it) is one that no build assembled yet, as a piece a
+      // build with codegen's own errors added: the next build assembles and compiles it, where its missing object made
+      // codegen run in full (BodyGraft; spec kpp/server_file_first_edited_by_a_build_with_an_error_is_incremental_once_fixed).
+      for (size_t k = build.firstEditPiece; k < build.moduleBytes.size() && k < objects.size(); ++k)
+      {
+        std::error_code ec;
+        if ((!rebuilt || (k < cg.changedModules.size() && cg.changedModules[k])) &&
+            (!std::filesystem::exists(objects[k], ec) || !std::filesystem::exists(options.exe + "." + std::to_string(k) + ".hash", ec)))
+          build.moduleBytes[k] = 0;
+      }
+    }
     return; // (backEnd drops what it has not started)
   }
   start = Clock::now();

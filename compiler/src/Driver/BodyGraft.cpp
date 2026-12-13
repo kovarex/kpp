@@ -2425,7 +2425,8 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   {
     std::error_code ec;
     std::string base = kept.options.exe + "." + std::to_string(k);
-    // (an edit piece no build assembled yet has none: one added by a build with errors, which the next build assembles)
+    // (an edit piece no build assembled yet has none: one added by a build with codegen's errors, or by one that stopped at the
+    // checker's errors before compiling what it assembled, which the next build assembles: runCodegen)
     if (k >= kept.firstEditPiece && kept.moduleBytes[k] == 0)
       continue;
     if (!kept.options.check && (kept.options.exe.empty() || !std::filesystem::exists(base + ".o", ec) || !std::filesystem::exists(base + ".hash", ec)))
