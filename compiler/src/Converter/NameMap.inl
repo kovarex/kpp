@@ -418,6 +418,31 @@
     return out;
   }
 
+  // The names that using-declarations outside functions and classes declare (`using math::AxisSigned;` in namespace
+  // blender::eevee), by the ScopeNames key of the namespace each is written in ("(global)": the global one's), and one
+  // in an inline namespace by the key of the namespace around it too, whose names its are (TBB's `using
+  // detail::d1::spin_mutex;` in tbb::v1, as tbb's); not `using enum`.
+  void collectUsingDeclarationNames(Span<Decl*> decls, const std::string& prefix, const SymbolTable& symbols, ScopeNames& out,
+                                    const std::string& visible = "")
+  {
+    for (Decl* d : decls)
+      if (d->kind == NodeKind::NamespaceDecl)
+      {
+        auto* n = static_cast<NamespaceDecl*>(d);
+        std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
+        collectUsingDeclarationNames(n->decls, namespaceKey(prefix, name), symbols, out, n->isInline ? visible : namespaceKey(visible, name));
+      }
+      else if (d->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(d)->isEnum)
+      {
+        const QualifiedName& name = static_cast<UsingNameDecl*>(d)->name;
+        if (name.parts.empty() || name.last().special != 0 || name.last().symbol == UINT32_MAX)
+          continue;
+        out[prefix.empty() ? "(global)" : prefix].insert(std::string(symbols.name(name.last().symbol)));
+        if (visible != prefix)
+          out[visible.empty() ? "(global)" : visible].insert(std::string(symbols.name(name.last().symbol)));
+      }
+  }
+
   // The bases of the classes, as written (`ControllerProperties`, `agui::Widget`), by the class's
   // ScopeNames key, with the scope the class is declared in (where a base's name is looked up).
   struct ClassBases

@@ -3365,6 +3365,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   }
   ScopeNames scopeNames;
   ScopeNames scopeTypeNames; // (each scope's names of namespaces and types, what a name before `::` finds)
+  ScopeNames usingDeclarationNames; // (each namespace's names of using-declarations: FileConverter::usingDeclaredAt)
   std::set<std::string> opaqueKept;
   // The classes the program names, by the resolver's reading of each type (a template's argument too), and the
   // last names of the types it did not resolve (a template's dependent code), which keep a class of the name.
@@ -3480,6 +3481,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       for (auto& [key, names] : ownTypes)
         scopeTypeNames[key].insert(names.begin(), names.end());
       collectClassBases(in.parsed->decls, "", symbols, classBases);
+      if (!in.c)
+        collectUsingDeclarationNames(in.parsed->decls, "", symbols, usingDeclarationNames);
       if (in.tokens)
         collectVariants(in.parsed->decls, "", *in.tokens, in.text, symbols, variants);
     }
@@ -3532,13 +3535,17 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // (A source file's directives are its own, as C++'s translation unit has them: no other file finds a name through
   // them, and the file converter removes them, FileConverter::collectDirectiveRanges. A header's are every file's.)
   std::map<std::string, std::set<std::string>> writtenDirectives;
-  std::map<const ConvertInput*, std::map<std::string, std::set<std::string>>> sourceDirectives;
+  std::map<const ConvertInput*, std::map<std::string, std::set<std::string>>> sourceDirectives, headerDirectives;
   for (const ConvertInput& in : inputs)
     if (in.parsed && !in.parsed->isImported)
     {
       std::string ext = in.path.extension().string();
       bool source = ext == ".cpp" || ext == ".cc" || ext == ".c";
-      collectNamespaceDirectives(in.parsed->decls, "", symbols, source ? sourceDirectives[&in] : writtenDirectives);
+      std::map<std::string, std::set<std::string>>& written = source ? sourceDirectives[&in] : headerDirectives[&in];
+      collectNamespaceDirectives(in.parsed->decls, "", symbols, written);
+      if (!source)
+        for (const auto& [scope, names] : written)
+          writtenDirectives[scope].insert(names.begin(), names.end());
     }
   NamespaceDirectives namespaceDirectives = resolveNamespaceDirectives(writtenDirectives, scopeNames);
   // What a header's `using namespace std;` or `using std::NAME;` outside functions and classes brings in, in the header
@@ -3551,7 +3558,11 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // declared" of Eigen's conversion). Not Blender's mathutils.hh, which some of Freestyle's files read after a header's
   // `using namespace std;` and the other files that include it without one: there its BASE_MATH_MEMBERS's member `data`
   // was written `std::data`, and its 121 uses "no member".
+  // A header's using-directive in a namespace naming another of the program's reaches the same files (C++ finds its
+  // names in the header's later blocks of the namespace and the files read after it), and kpp's one program has it in
+  // every file: the files it does not reach get it as one of their leakedDirectives (FileConverter::leakedDirectiveFinding).
   std::map<const ConvertInput*, std::vector<StdNamesFound>> headerStdNames;
+  std::map<const ConvertInput*, std::vector<std::pair<std::string, std::string>>> leakedDirectives;
   {
     std::vector<std::vector<size_t>> includersOf(inputs.size());
     for (size_t k = 0; k < inputs.size(); ++k)
@@ -3562,6 +3573,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     {
       size_t header;
       std::vector<StdNamesFound> found;
+      std::vector<std::pair<std::string, std::string>> directives; // (the namespace each is written in, the one it names)
       std::vector<size_t> files; // (the header and its includers)
       std::vector<size_t> later; // (the files read after it, kept where no translation unit reads one before it: below)
     };
@@ -3574,7 +3586,14 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       StdReach reach;
       reach.header = h;
       collectStdNamesFound(inputs[h].parsed->decls, "", symbols, reach.found);
-      if (reach.found.empty())
+      // (a directive whose names are found at the global namespace's level, Eigen's of quadriflow's headers, hides no
+      // global name there: kpp finds both, and C++'s overload resolution or ambiguity is kpp's)
+      if (auto own = headerDirectives.find(&inputs[h]); own != headerDirectives.end())
+        for (const auto& [scope, keys] : resolveNamespaceDirectives(own->second, scopeNames))
+          for (const std::string& key : keys)
+            if (!FileConverter::namespaceAroundBoth(scope, key).empty())
+              reach.directives.push_back({scope, key});
+      if (reach.found.empty() && reach.directives.empty())
         continue;
       std::vector<size_t>& files = reach.files;
       files.push_back(h);
@@ -3644,12 +3663,19 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           position[k] = -1;
       }
     }
+    std::set<std::pair<std::string, std::string>> directives;      // (every header's)
+    std::vector<std::set<std::pair<std::string, std::string>>> read(inputs.size()); // (those each file's translation units read)
     for (size_t r = 0; r < reaches.size(); ++r)
     {
       std::vector<size_t> files = reaches[r].files;
       for (size_t k : reaches[r].later)
         if (!readBefore.count({r, k}))
           files.push_back(k);
+      directives.insert(reaches[r].directives.begin(), reaches[r].directives.end());
+      for (size_t k : files)
+        read[k].insert(reaches[r].directives.begin(), reaches[r].directives.end());
+      if (reaches[r].found.empty())
+        continue;
       for (size_t k : files)
       {
         std::vector<StdNamesFound>& reached = headerStdNames[&inputs[k]];
@@ -3666,6 +3692,12 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         }
       }
     }
+    if (!directives.empty())
+      for (size_t k = 0; k < inputs.size(); ++k)
+        if (inputs[k].parsed && !inputs[k].parsed->isImported && !inputs[k].c)
+          for (const auto& directive : directives)
+            if (!read[k].count(directive))
+              leakedDirectives[&inputs[k]].push_back(directive);
   }
   // The namespaces of a name that a namespace declares inside another namespace of the name (Blender's blender::ed::animrig,
   // which editors/animation's own files declare, inside blender, which declares blender::animrig), and of each file those
@@ -4442,6 +4474,11 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     }
     if (auto found = headerStdNames.find(&in); found != headerStdNames.end())
       fc.headerStdNames = &found->second;
+    if (auto leaked = leakedDirectives.find(&in); leaked != leakedDirectives.end())
+    {
+      fc.leakedDirectives = &leaked->second;
+      fc.usingDeclarationNames = &usingDeclarationNames;
+    }
     if (!nestedNamespaces.empty())
       if (auto visible = visibleNamespaces.find(&in); visible != visibleNamespaces.end())
       {

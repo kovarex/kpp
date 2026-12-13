@@ -5139,6 +5139,32 @@
           counts.add("namespaces kpp finds elsewhere in the whole program written as C++'s translation unit finds them");
           continue;
         }
+        if (!leakedRanges.empty() && t.getKind() == TokenKind::Identifier && nameExprTokens.count(i) &&
+            !(i > 0 && (toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::Dot) || toks[i - 1].is(Kw::template_))) &&
+            !(i + 1 < toks.size() && toks[i + 1].is(P::ColonColon)) && !memberAccessAt(i) && !offsetofMemberAt(i))
+        {
+          // A name in an expression (a call's, a value's: the parse's names, not a declaration's, nor one in code the parse
+          // did not read) that a header's using-directive finds in kpp, where this file's translation units never read the
+          // header: written as C++ finds it (leakedDirectiveFinding). Not a call of a function of the program that C++
+          // finds by an argument (argumentFoundFunction), which kpp finds by it too, nor a name C++ finds as the library's
+          // through a `using namespace std;` or a header's `using std::NAME;` (stdFoundBare, below).
+          std::string name(spelling(i));
+          if (std::string to = leakedDirectiveFinding(name, t.offset); !to.empty() && !argumentFoundFunction(name, i) && !stdFoundBare(i))
+          {
+            if (to == "?")
+              counts.add("names a header's using-directive finds where the file's translation units do not read it, left as written: "
+                         "what C++ finds there the conversion does not know");
+            else
+            {
+              if (to.size() >= 2 && to.compare(to.size() - 2, 2, "::") == 0)
+                insert(t.offset, to);
+              else
+                replace(t.offset, t.length, to);
+              counts.add("names a header's using-directive finds where the file's translation units do not read it written as C++ finds them");
+              continue;
+            }
+          }
+        }
         // `std::NAME`, or a bare NAME that C++ finds as the library's (stdFoundBare: after `using namespace std;`, a
         // header's `using std::string;`), or one qualified with a namespace whose header's using-declaration or directive
         // makes it the library's (stdFoundQualified: toml11's `cxx::enable_if_t`), which is converted as if `std::` were

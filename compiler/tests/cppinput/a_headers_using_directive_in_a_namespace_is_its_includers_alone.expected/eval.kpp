@@ -1,0 +1,40 @@
+namespace lib {
+using UnaryFunc = f64 (*)(f64);
+using lib::math::twice;
+}  // namespace lib
+
+f64 cube(f64 a) { return -a; }
+f64 twice(f64 a) { return a * 3.0; }
+
+// Blender's expr_pylike_eval.cc: in the namespace, never reading debug_shared.h
+namespace lib {
+f64 both(f64 a) { return a + 2000.0; }
+UnaryFunc function_named(bool root) { return root ? UnaryFunc(std::sqrt) : UnaryFunc(std::tan); }
+f64 tangent_of(i32 x) { return std::tan(x) + lib::both(1.0f); }
+f64 scaled(f64 square) { return square * 2.0; }
+
+f64 cubed(f64 x)
+{
+  using lib::math::cube;
+  return cube(x);
+}
+
+f64 doubled(f64 x) { return twice(x); }
+
+enum class Shape { square = 4, cube = 8 };
+i32 shape_sum() { return i32(Shape::square) + i32(Shape::cube); }
+
+f64 bound()
+{
+  auto [tan, sqrt] = std::Pair<f64, f64>(1.0, 2.0);
+  return tan * 10.0 + sqrt;
+}
+
+f64 first_of(const f64 *values)
+{
+  if (const f64 *tan = values) {
+    return *tan;
+  }
+  return [sqrt = 2.0]() { return sqrt; }();
+}
+}  // namespace lib
