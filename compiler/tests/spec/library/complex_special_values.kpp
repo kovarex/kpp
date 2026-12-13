@@ -1,0 +1,56 @@
+// spec: <complex>'s functions at zeros of either sign, infinities and NaNs give C's values (C11 Annex G.6: exp, log, sqrt, the hyperbolic functions and their inverses, and the trigonometric ones as those of iz), the signs C leaves open as glibc gives them, and proj sends every infinity to (+inf, ±0)
+// found converting Blender's Eigen (2026-12-13): `std::complex` was not declared (142 errors), nor in Blender's compositor's van_vliet filter and audaspace
+private void part(f64 x)
+{
+  if (std::isnan(x))
+    std::print("nan");
+  else
+    std::print(std::significant(x, 15));
+}
+
+private void show(const char* label, const std::Complex<f64>& z)
+{
+  std::print(" ", label, " (");
+  part(z.real());
+  std::print(",");
+  part(z.imag());
+  std::print(")");
+}
+
+int main()
+{
+  f64 inf = std::Limits<f64>::infinity();
+  f64 nan = std::Limits<f64>::quiet_NaN();
+  std::Array<std::Complex<f64>, 16> points = {
+    std::Complex<f64>(0.0, 0.0), std::Complex<f64>(-0.0, 0.0), std::Complex<f64>(0.0, -0.0), std::Complex<f64>(-0.0, -0.0),
+    std::Complex<f64>(inf, 0.0), std::Complex<f64>(-inf, 0.0), std::Complex<f64>(0.0, inf), std::Complex<f64>(inf, inf),
+    std::Complex<f64>(-inf, -inf), std::Complex<f64>(2.0, inf), std::Complex<f64>(-2.0, -inf), std::Complex<f64>(nan, 0.0),
+    std::Complex<f64>(0.0, nan), std::Complex<f64>(inf, nan), std::Complex<f64>(nan, -inf), std::Complex<f64>(1.0, 0.0) };
+  for (const std::Complex<f64>& z : points)
+  {
+    show("z", z);
+    std::println();
+    show("exp", std::exp(z));
+    show("log", std::log(z));
+    show("sqrt", std::sqrt(z));
+    show("proj", std::proj(z));
+    std::println();
+    show("sin", std::sin(z));
+    show("cos", std::cos(z));
+    show("tan", std::tan(z));
+    std::println();
+    show("asin", std::asin(z));
+    show("acos", std::acos(z));
+    show("atan", std::atan(z));
+    std::println();
+    show("sinh", std::sinh(z));
+    show("cosh", std::cosh(z));
+    show("tanh", std::tanh(z));
+    std::println();
+    show("asinh", std::asinh(z));
+    show("acosh", std::acosh(z));
+    show("atanh", std::atanh(z));
+    std::println();
+  }
+  return 0;
+}

@@ -1,0 +1,11 @@
+// spec: a Complex<f64> becomes a Complex<f32> only explicitly, as std::complex<float>'s constructor from a complex<double> is explicit: a copy-initialization from one is an error, the functional cast is not
+// found converting Blender's Eigen (2026-12-13): `std::complex` was not declared (142 errors), nor in Blender's compositor's van_vliet filter and audaspace
+// error: complex_narrowing_conversion_is_explicit.kpp:7: error: copy-initialising std::Complex<float> from std::Complex<double> by its constructor, which converts only when marked implicit (design.md "Explicit by default"): std::Complex<float>(...) takes it
+int main()
+{
+  std::Complex<f64> wide(1.0, 2.0);
+  std::Complex<f32> narrow = wide;
+  std::Complex<f32> also = std::Complex<f32>(wide);
+  std::println(narrow, also);
+  return 0;
+}

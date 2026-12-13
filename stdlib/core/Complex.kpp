@@ -1,0 +1,895 @@
+// kpp standard library: complex numbers. Complex<T> (std::complex) of a floating-point T: its arithmetic, comparisons
+// and printing, and <complex>'s functions. Specified in docs/stdlib/complex.md.
+// A Complex<T> is laid out as an array of two T, the real part first, as C++'s std::complex is: a pointer to a
+// Complex<T> may be read as a pointer to T.
+template<typename T> requires isFloatingPoint<T>
+class Complex
+{
+public:
+  using value_type = T;
+
+  implicit Complex(T re, T im = T()) : re(re), im(im) {}
+  // From a complex number of another floating-point type: implicit where no precision is lost (Complex<f64> from
+  // Complex<f32>), explicit where it is, as C++23's.
+  template<typename U> requires isFloatingPoint<U> && (sizeof(U) < sizeof(T))
+  implicit Complex(const Complex<U>& other) : re(T(other.real())), im(T(other.imag())) {}
+  template<typename U> requires isFloatingPoint<U> && (sizeof(U) > sizeof(T))
+  Complex(const Complex<U>& other) : re(T(other.real())), im(T(other.imag())) {}
+
+  T real() const { return this.re; }
+  T imag() const { return this.im; }
+  void real(T value) { this.re = value; }
+  void imag(T value) { this.im = value; }
+
+  Complex<T>& operator=(T value)
+  {
+    this.re = value;
+    this.im = T();
+    return this;
+  }
+
+  Complex<T>& operator+=(T value)
+  {
+    this.re += value;
+    return this;
+  }
+
+  Complex<T>& operator-=(T value)
+  {
+    this.re -= value;
+    return this;
+  }
+
+  Complex<T>& operator*=(T value)
+  {
+    this.re *= value;
+    this.im *= value;
+    return this;
+  }
+
+  Complex<T>& operator/=(T value)
+  {
+    this.re /= value;
+    this.im /= value;
+    return this;
+  }
+
+  template<typename U> requires isFloatingPoint<U>
+  Complex<T>& operator=(const Complex<U>& other)
+  {
+    this.re = T(other.real());
+    this.im = T(other.imag());
+    return this;
+  }
+
+  template<typename U> requires isFloatingPoint<U>
+  Complex<T>& operator+=(const Complex<U>& other)
+  {
+    this.re += T(other.real());
+    this.im += T(other.imag());
+    return this;
+  }
+
+  template<typename U> requires isFloatingPoint<U>
+  Complex<T>& operator-=(const Complex<U>& other)
+  {
+    this.re -= T(other.real());
+    this.im -= T(other.imag());
+    return this;
+  }
+
+  template<typename U> requires isFloatingPoint<U>
+  Complex<T>& operator*=(const Complex<U>& other)
+  {
+    Complex<T> product = complexProduct(this, Complex<T>(T(other.real()), T(other.imag())));
+    this.re = product.re;
+    this.im = product.im;
+    return this;
+  }
+
+  template<typename U> requires isFloatingPoint<U>
+  Complex<T>& operator/=(const Complex<U>& other)
+  {
+    Complex<T> quotient = complexQuotient(this, Complex<T>(T(other.real()), T(other.imag())));
+    this.re = quotient.re;
+    this.im = quotient.im;
+    return this;
+  }
+
+  bool operator==(const Complex<T>& other) const { return this.re == other.re && this.im == other.im; }
+  bool operator==(const T& value) const { return this.re == value && this.im == T(); }
+
+  // As C++'s operator<< writes it: "(re,im)".
+  void appendTo(String& out) const { out << "(" << this.re << "," << this.im << ")"; }
+
+private:
+  T re = T();
+  T im = T();
+};
+
+// The product as C computes it (C11 Annex G.5.1): its four products apart, no fused multiply-add, and where both parts
+// come out NaN, the infinities recovered that the products' NaNs hid ((inf + i inf) * (1 + i0) is inf + i inf, not
+// NaN + i NaN).
+private template<typename T>
+Complex<T> complexProduct(const Complex<T>& z, const Complex<T>& w)
+{
+  T a = z.real();
+  T b = z.imag();
+  T c = w.real();
+  T d = w.imag();
+  T ac = a * c;
+  T bd = b * d;
+  T ad = a * d;
+  T bc = b * c;
+  T x = ac - bd;
+  T y = ad + bc;
+  if (!isnan(x) || !isnan(y))
+    return Complex<T>(x, y);
+  bool again = false;
+  if (isinf(a) || isinf(b))
+  {
+    a = copysign(isinf(a) ? T(1) : T(0), a);
+    b = copysign(isinf(b) ? T(1) : T(0), b);
+    c = isnan(c) ? copysign(T(0), c) : c;
+    d = isnan(d) ? copysign(T(0), d) : d;
+    again = true;
+  }
+  if (isinf(c) || isinf(d))
+  {
+    c = copysign(isinf(c) ? T(1) : T(0), c);
+    d = copysign(isinf(d) ? T(1) : T(0), d);
+    a = isnan(a) ? copysign(T(0), a) : a;
+    b = isnan(b) ? copysign(T(0), b) : b;
+    again = true;
+  }
+  if (!again && (isinf(ac) || isinf(bd) || isinf(ad) || isinf(bc)))
+  {
+    a = isnan(a) ? copysign(T(0), a) : a;
+    b = isnan(b) ? copysign(T(0), b) : b;
+    c = isnan(c) ? copysign(T(0), c) : c;
+    d = isnan(d) ? copysign(T(0), d) : d;
+    again = true;
+  }
+  if (!again)
+    return Complex<T>(x, y);
+  T infinity = Limits<T>::infinity();
+  return Complex<T>(infinity * (a * c - b * d), infinity * (a * d + b * c));
+}
+
+// (u * w + v) / denominator. Where u * w is below f64's normal range and not a product of zero, the division comes
+// first and the smaller factor last (Baudin and Smith's order), so that no digit of a representable quotient is lost to
+// an intermediate's underflow.
+private f64 quotientTerm(f64 u, f64 w, f64 v, f64 denominator)
+{
+  f64 product = u * w;
+  if (fabs(product) >= Limits<f64>::min() || u == 0 || w == 0)
+    return (product + v) / denominator;
+  if (fabs(u) < fabs(w))
+    return v / denominator + u * (w / denominator);
+  return v / denominator + (u / denominator) * w;
+}
+
+// (a + ib) / (c + id) by Smith's algorithm (1962): the smaller of c and d divided by the larger, so that no square
+// overflows, with Baudin and Smith's orders where that ratio or a product of it underflows ("A Robust Complex Division
+// in Scilab", 2012). Its results are those of GCC's runtime for C's double division where neither scales its operands.
+private void smithQuotient(f64 a, f64 b, f64 c, f64 d, f64& x, f64& y)
+{
+  if (fabs(c) < fabs(d))
+  {
+    f64 ratio = c / d;
+    f64 denominator = c * ratio + d;
+    if (fabs(ratio) > Limits<f64>::min())
+    {
+      x = quotientTerm(a, ratio, b, denominator);
+      y = quotientTerm(b, ratio, -a, denominator);
+      return;
+    }
+    x = quotientTerm(c, a / d, b, denominator);
+    y = quotientTerm(c, b / d, -a, denominator);
+    return;
+  }
+  f64 ratio = d / c;
+  f64 denominator = d * ratio + c;
+  if (fabs(ratio) > Limits<f64>::min())
+  {
+    x = quotientTerm(b, ratio, a, denominator);
+    y = quotientTerm(-a, ratio, b, denominator);
+    return;
+  }
+  x = quotientTerm(d, b / c, a, denominator);
+  y = quotientTerm(-d, a / c, b, denominator);
+}
+
+// Where both parts of a quotient came out NaN, the infinities and zeros it hid, as C recovers them (C11 Annex G.5.1): a
+// nonzero number divided by zero is infinite, an infinite one by a finite one infinite, a finite one by an infinite one zero.
+private Complex<f64> recoveredQuotient(f64 a, f64 b, f64 c, f64 d, f64 x, f64 y)
+{
+  if (!isnan(x) || !isnan(y))
+    return Complex<f64>(x, y);
+  f64 infinity = Limits<f64>::infinity();
+  if (c == 0 && d == 0 && (!isnan(a) || !isnan(b)))
+    return Complex<f64>(copysign(infinity, c) * a, copysign(infinity, c) * b);
+  if ((isinf(a) || isinf(b)) && isfinite(c) && isfinite(d))
+  {
+    f64 e = copysign(isinf(a) ? 1.0 : 0.0, a);
+    f64 f = copysign(isinf(b) ? 1.0 : 0.0, b);
+    return Complex<f64>(infinity * (e * c + f * d), infinity * (f * c - e * d));
+  }
+  if ((isinf(c) || isinf(d)) && isfinite(a) && isfinite(b))
+  {
+    f64 g = copysign(isinf(c) ? 1.0 : 0.0, c);
+    f64 h = copysign(isinf(d) ? 1.0 : 0.0, d);
+    return Complex<f64>(0.0 * (a * g + b * h), 0.0 * (b * g - a * h));
+  }
+  return Complex<f64>(x, y);
+}
+
+// An f64 quotient: Smith's, its operands scaled by powers of two where their parts are near overflow or underflow.
+private Complex<f64> quotientParts(f64 a, f64 b, f64 c, f64 d)
+{
+  f64 big = fmax(fabs(a), fabs(b));
+  f64 divisorBig = fmax(fabs(c), fabs(d));
+  f64 scale = 1.0;
+  f64 p = a;
+  f64 q = b;
+  f64 r = c;
+  f64 s = d;
+  if (big >= 0x1p+1023)
+  {
+    p *= 0.5;
+    q *= 0.5;
+    scale *= 2.0;
+  }
+  if (divisorBig >= 0x1p+1023)
+  {
+    r *= 0.5;
+    s *= 0.5;
+    scale *= 0.5;
+  }
+  if (big <= 0x1p-969)
+  {
+    p *= 0x1p+105;
+    q *= 0x1p+105;
+    scale *= 0x1p-105;
+  }
+  if (divisorBig <= 0x1p-969)
+  {
+    r *= 0x1p+105;
+    s *= 0x1p+105;
+    scale *= 0x1p+105;
+  }
+  f64 x = 0;
+  f64 y = 0;
+  smithQuotient(p, q, r, s, x, y);
+  return recoveredQuotient(a, b, c, d, x * scale, y * scale);
+}
+
+// An f32 quotient in f64, by the schoolbook formula: an f32's products and squares are exact in f64 and cannot
+// overflow there. Its results are those of GCC's runtime for C's float division.
+private Complex<f64> floatQuotientParts(f64 a, f64 b, f64 c, f64 d)
+{
+  f64 denominator = c * c + d * d;
+  return recoveredQuotient(a, b, c, d, (a * c + b * d) / denominator, (b * c - a * d) / denominator);
+}
+
+private template<typename T>
+Complex<T> complexQuotient(const Complex<T>& z, const Complex<T>& w)
+{
+  f64 a = f64(z.real());
+  f64 b = f64(z.imag());
+  f64 c = f64(w.real());
+  f64 d = f64(w.imag());
+  if constexpr (isSame<T, f32>)
+    return roundedTo<T>(floatQuotientParts(a, b, c, d));
+  return roundedTo<T>(quotientParts(a, b, c, d));
+}
+
+template<typename T> Complex<T> operator+(const Complex<T>& z) { return z; }
+template<typename T> Complex<T> operator-(const Complex<T>& z) { return Complex<T>(-z.real(), -z.imag()); }
+
+template<typename T>
+Complex<T> operator+(const Complex<T>& z, const Complex<T>& w)
+{
+  return Complex<T>(z.real() + w.real(), z.imag() + w.imag());
+}
+
+template<typename T> Complex<T> operator+(const Complex<T>& z, const T& x) { return Complex<T>(z.real() + x, z.imag()); }
+template<typename T> Complex<T> operator+(const T& x, const Complex<T>& z) { return Complex<T>(x + z.real(), z.imag()); }
+
+template<typename T>
+Complex<T> operator-(const Complex<T>& z, const Complex<T>& w)
+{
+  return Complex<T>(z.real() - w.real(), z.imag() - w.imag());
+}
+
+template<typename T> Complex<T> operator-(const Complex<T>& z, const T& x) { return Complex<T>(z.real() - x, z.imag()); }
+// A real operand is not made a complex number first, as in C (C11 Annex G.5.2), so a zero imaginary part keeps its sign
+// through the other's: x - (u + iv) is (x - u) - iv.
+template<typename T> Complex<T> operator-(const T& x, const Complex<T>& z) { return Complex<T>(x - z.real(), -z.imag()); }
+template<typename T> Complex<T> operator*(const Complex<T>& z, const Complex<T>& w) { return complexProduct(z, w); }
+template<typename T> Complex<T> operator*(const Complex<T>& z, const T& x) { return Complex<T>(z.real() * x, z.imag() * x); }
+template<typename T> Complex<T> operator*(const T& x, const Complex<T>& z) { return Complex<T>(x * z.real(), x * z.imag()); }
+template<typename T> Complex<T> operator/(const Complex<T>& z, const Complex<T>& w) { return complexQuotient(z, w); }
+template<typename T> Complex<T> operator/(const Complex<T>& z, const T& x) { return Complex<T>(z.real() / x, z.imag() / x); }
+template<typename T> Complex<T> operator/(const T& x, const Complex<T>& z) { return complexQuotient(Complex<T>(x), z); }
+
+template<typename T> T real(const Complex<T>& z) { return z.real(); }
+template<typename T> T imag(const Complex<T>& z) { return z.imag(); }
+// |z|, without overflow or underflow of its squares: hypot's.
+template<typename T> T abs(const Complex<T>& z) { return hypot(z.real(), z.imag()); }
+// The phase angle, in [-pi, pi]: atan2's, which follows the sign of a zero imaginary part.
+template<typename T> T arg(const Complex<T>& z) { return T(atan2(f64(z.imag()), f64(z.real()))); }
+// The squared magnitude, x * x + y * y in T.
+template<typename T> T norm(const Complex<T>& z) { return z.real() * z.real() + z.imag() * z.imag(); }
+template<typename T> Complex<T> conj(const Complex<T>& z) { return Complex<T>(z.real(), -z.imag()); }
+
+// The projection onto the Riemann sphere: an infinite number (either part infinite, the other a NaN too) is
+// inf + i0 with the imaginary part's sign, any other is itself.
+template<typename T>
+Complex<T> proj(const Complex<T>& z)
+{
+  if (isinf(z.real()) || isinf(z.imag()))
+    return Complex<T>(Limits<T>::infinity(), copysign(T(0), z.imag()));
+  return z;
+}
+
+// The number of magnitude rho and phase angle theta (rho >= 0 and not NaN, theta finite).
+template<typename T> requires isFloatingPoint<T>
+Complex<T> polar(const T& rho, const T& theta = T())
+{
+  return Complex<T>(T(rho * cos(f64(theta))), T(rho * sin(f64(theta))));
+}
+
+// <complex>'s functions of a complex number are computed in f64 by the kernels below and rounded to T (a Complex<f32>'s
+// result is then about correctly rounded; a Complex<f64>'s is within a few units in the last place). Their values at
+// infinities, NaNs and signed zeros are C's (C11 Annex G.6, ctanh's at 0 + i inf C23's), as C++ specifies them by C's
+// functions; the trigonometric ones are the hyperbolic ones of iz, as C defines them (csin(z) = -i csinh(iz) ...).
+private template<typename T> Complex<T> roundedTo(const Complex<f64>& z) { return Complex<T>(T(z.real()), T(z.imag())); }
+
+// Two f64 summed exactly: their rounded sum and its error.
+private void exactSum(f64 a, f64 b, f64& sum, f64& error)
+{
+  sum = a + b;
+  f64 bPart = sum - a;
+  error = (a - (sum - bPart)) + (b - bPart);
+}
+
+// x * x exactly, as its rounded square and that rounding's error (Dekker's product, x split into halves of 26 bits by
+// Veltkamp's 2^27 + 1), for |x| below 2^996.
+private void exactSquare(f64 x, f64& square, f64& error)
+{
+  f64 scaled = 134217729.0 * x;
+  f64 high = scaled - (scaled - x);
+  f64 low = x - high;
+  square = x * x;
+  error = ((high * high - square) + 2 * high * low) + low * low;
+}
+
+// The exact sum of the terms, rounded: each term joins a list of parts that do not overlap, smallest first, by exact sums
+// (Shewchuk's expansion), and the parts are added from the smallest, so a sum that cancels to almost nothing keeps
+// its digits.
+private f64 summedExactly(Array<f64, 5> terms)
+{
+  Array<f64, 5> parts = {};
+  usize count = 0;
+  for (f64 term : terms)
+  {
+    f64 carried = term;
+    for (usize i = 0; i < count; ++i)
+    {
+      f64 sum = 0;
+      f64 error = 0;
+      exactSum(carried, parts[i], sum, error);
+      parts[i] = error;
+      carried = sum;
+    }
+    parts[count] = carried;
+    ++count;
+  }
+  f64 result = 0;
+  for (f64 part : parts)
+    result += part;
+  return result;
+}
+
+// a * a + b * b - 1 for |z| near 1, where 1 - |z|^2 cancels: the sum of the squares' rounded values and errors and -1.
+private f64 squaresMinusOne(f64 a, f64 b)
+{
+  f64 aa = 0;
+  f64 aaError = 0;
+  exactSquare(a, aa, aaError);
+  f64 bb = 0;
+  f64 bbError = 0;
+  exactSquare(b, bb, bbError);
+  return summedExactly(Array<f64, 5>{ -1.0, aa, bb, aaError, bbError });
+}
+
+// log |x + iy|: +inf for an infinite part, NaN for a NaN part, -inf for zero; for |z| in (1/2, 2) half the log1p of
+// |z|^2 - 1, where log of hypot would lose digits to the logarithm's nearness to 0, else
+// log of hypot, its operands scaled by powers of two where hypot overflows or loses digits to subnormals.
+private f64 logOfAbs(f64 x, f64 y)
+{
+  f64 a = fabs(x);
+  f64 b = fabs(y);
+  if (isinf(a) || isinf(b))
+    return Limits<f64>::infinity();
+  if (isnan(a) || isnan(b))
+    return a + b;
+  if (a < b)
+  {
+    f64 larger = b;
+    b = a;
+    a = larger;
+  }
+  if (a == 0)
+    return -Limits<f64>::infinity();
+  if (a > 0x1p+1000)
+    return log(hypot(a * 0.5, b * 0.5)) + Numbers::ln2;
+  if (a < 0x1p-1000)
+    return log(hypot(a * 0x1p+600, b * 0x1p+600)) - 600 * Numbers::ln2;
+  f64 squares = a * a + b * b;
+  if (squares > 0.25 && squares < 4.0)
+    return 0.5 * log1p(squaresMinusOne(a, b));
+  return log(hypot(a, b));
+}
+
+private Complex<f64> expParts(f64 x, f64 y)
+{
+  f64 infinity = Limits<f64>::infinity();
+  if (y == 0)
+    return Complex<f64>(exp(x), y);
+  if (isinf(x))
+  {
+    if (x < 0)
+      return isfinite(y) ? Complex<f64>(0.0 * cos(y), 0.0 * sin(y)) : Complex<f64>(0.0, copysign(0.0, y));
+    if (!isfinite(y))
+      return Complex<f64>(infinity, y - y);
+    return Complex<f64>(infinity * cos(y), infinity * sin(y));
+  }
+  if (isnan(x) || !isfinite(y))
+    return Complex<f64>(x + y - y, x + y - y);
+  if (x > 709)
+  {
+    // e^x overflows where e^x cos y may not: e^(x/2) twice
+    f64 half = exp(x / 2);
+    return Complex<f64>((half * cos(y)) * half, (half * sin(y)) * half);
+  }
+  f64 magnitude = exp(x);
+  return Complex<f64>(magnitude * cos(y), magnitude * sin(y));
+}
+
+private Complex<f64> sqrtParts(f64 x, f64 y)
+{
+  f64 infinity = Limits<f64>::infinity();
+  if (isinf(y))
+    return Complex<f64>(infinity, y);
+  if (isnan(x))
+    return Complex<f64>(x, x + y);
+  if (isinf(x))
+  {
+    if (x > 0)
+      return Complex<f64>(x, isnan(y) ? y : copysign(0.0, y));
+    return Complex<f64>(isnan(y) ? y : 0.0, copysign(infinity, y));
+  }
+  if (isnan(y))
+    return Complex<f64>(y, y);
+  if (x == 0 && y == 0)
+    return Complex<f64>(0.0, y);
+  f64 a = x;
+  f64 b = y;
+  f64 scale = 1.0;
+  if (fabs(a) > 0x1p+1020 || fabs(b) > 0x1p+1020)
+  {
+    a *= 0.25;
+    b *= 0.25;
+    scale = 2.0;
+  }
+  else if (fabs(a) < 0x1p-1020 && fabs(b) < 0x1p-1020)
+  {
+    a *= 0x1p+600;
+    b *= 0x1p+600;
+    scale = 0x1p-300;
+  }
+  // Kahan's: t = sqrt((|a| + |z|) / 2), with no cancellation; the other part |b| / 2t.
+  f64 t = sqrt((fabs(a) + hypot(a, b)) * 0.5);
+  if (a >= 0)
+    return Complex<f64>(t * scale, (b / (2 * t)) * scale);
+  return Complex<f64>((fabs(b) / (2 * t)) * scale, copysign(t, b) * scale);
+}
+
+private Complex<f64> sinhParts(f64 x, f64 y)
+{
+  f64 infinity = Limits<f64>::infinity();
+  if (isfinite(x) && isfinite(y))
+  {
+    // (of a real number the real sinh, and the zero keeps its sign: below, e^|x| / 2 past f64's range times sin 0 was NaN)
+    if (y == 0)
+      return Complex<f64>(sinh(x), y);
+    if (fabs(x) <= 709)
+      return Complex<f64>(sinh(x) * cos(y), cosh(x) * sin(y));
+    f64 half = exp(fabs(x) / 2) * 0.5;
+    f64 scaled = exp(fabs(x) / 2);
+    return Complex<f64>(copysign(1.0, x) * ((half * cos(y)) * scaled), (half * sin(y)) * scaled);
+  }
+  if (isinf(x))
+  {
+    if (y == 0)
+      return Complex<f64>(x, y);
+    if (isfinite(y))
+      return Complex<f64>(x * cos(y), infinity * sin(y));
+    return Complex<f64>(infinity, y - y); // (C leaves the infinity's sign open: +inf, as glibc's)
+  }
+  if (x == 0)
+    return Complex<f64>(x, y - y);
+  if (isnan(x) && y == 0)
+    return Complex<f64>(x, y);
+  return Complex<f64>(x + y - y, x + y - y);
+}
+
+private Complex<f64> coshParts(f64 x, f64 y)
+{
+  f64 infinity = Limits<f64>::infinity();
+  if (isfinite(x) && isfinite(y))
+  {
+    // (the imaginary part sinh x sin y of a zero y a zero of the sign of x * y)
+    if (y == 0)
+      return Complex<f64>(cosh(x), x * y);
+    if (fabs(x) <= 709)
+      return Complex<f64>(cosh(x) * cos(y), sinh(x) * sin(y));
+    f64 half = exp(fabs(x) / 2) * 0.5;
+    f64 scaled = exp(fabs(x) / 2);
+    return Complex<f64>((half * cos(y)) * scaled, copysign(1.0, x) * ((half * sin(y)) * scaled));
+  }
+  if (isinf(x))
+  {
+    if (y == 0)
+      return Complex<f64>(infinity, signbit(x) != signbit(y) ? -0.0 : 0.0);
+    if (isfinite(y))
+      return Complex<f64>(infinity * cos(y), x * sin(y));
+    return Complex<f64>(infinity, y - y);
+  }
+  if (x == 0)
+    return Complex<f64>(y - y, 0.0); // (C leaves the zero's sign open: +0, as glibc's)
+  if (isnan(x) && y == 0)
+    return Complex<f64>(x, y);
+  return Complex<f64>(x + y - y, x + y - y);
+}
+
+private Complex<f64> tanhParts(f64 x, f64 y)
+{
+  if (isfinite(x) && isfinite(y))
+  {
+    if (fabs(x) > 22)
+      return Complex<f64>(copysign(1.0, x), 4 * sin(y) * cos(y) * exp(-2 * fabs(x)));
+    // Kahan's (1987): with t = tan y, beta = 1 + t^2, s = sinh x and rho = cosh x, tanh z = (beta rho s + i t) / (1 + beta s^2)
+    f64 t = tan(y);
+    f64 beta = 1 + t * t;
+    f64 s = sinh(x);
+    f64 rho = sqrt(1 + s * s);
+    f64 denominator = 1 + beta * s * s;
+    return Complex<f64>((beta * rho * s) / denominator, t / denominator);
+  }
+  if (isinf(x))
+  {
+    if (isfinite(y))
+      return Complex<f64>(copysign(1.0, x), copysign(0.0, sin(y) * cos(y)));
+    return Complex<f64>(copysign(1.0, x), copysign(0.0, y));
+  }
+  if (x == 0)
+    return Complex<f64>(x, y - y);
+  if (isnan(x) && y == 0)
+    return Complex<f64>(x, y);
+  return Complex<f64>(x + y - y, x + y - y);
+}
+
+// Kahan's arcsine of a finite z (1987): Re atan(x / Re(sqrt(1 - z) sqrt(1 + z))), Im asinh(Im(conj(sqrt(1 - z)) sqrt(1 + z))),
+// their signed zeros taking each side of the branch cuts.
+private Complex<f64> finiteAsinParts(f64 x, f64 y)
+{
+  Complex<f64> oneMinus = sqrtParts(1 - x, -y);
+  Complex<f64> onePlus = sqrtParts(1 + x, y);
+  f64 re = atan(x / (oneMinus.real() * onePlus.real() - oneMinus.imag() * onePlus.imag()));
+  f64 im = asinh(oneMinus.real() * onePlus.imag() - oneMinus.imag() * onePlus.real());
+  return Complex<f64>(re, im);
+}
+
+// Of |z| past 2^500, where the products of square roots above overflow: acosh(z) and asinh(z) are log(2z) to double
+// precision (z's real part made positive for asinh, which is odd).
+private Complex<f64> logOfTwice(f64 x, f64 y) { return Complex<f64>(logOfAbs(x, y) + Numbers::ln2, atan2(y, x)); }
+private bool huge(f64 x, f64 y) { return fabs(x) > 0x1p+500 || fabs(y) > 0x1p+500; }
+
+private Complex<f64> asinhParts(f64 x, f64 y)
+{
+  f64 infinity = Limits<f64>::infinity();
+  if (isinf(x))
+  {
+    if (isnan(y))
+      return Complex<f64>(x, y);
+    return Complex<f64>(x, copysign(isinf(y) ? Numbers::pi / 4 : 0.0, y));
+  }
+  // (asinh(NaN + i inf) is inf + i NaN, the infinity of the NaN's sign, as glibc's: C leaves the sign open)
+  if (isinf(y))
+    return Complex<f64>(copysign(infinity, x), isnan(x) ? x : copysign(Numbers::pi / 2, y));
+  if (isnan(x))
+    return Complex<f64>(x, y == 0 ? y : x);
+  if (isnan(y))
+    return Complex<f64>(y, y);
+  if (huge(x, y))
+  {
+    if (signbit(x))
+    {
+      Complex<f64> reflected = logOfTwice(-x, -y);
+      return Complex<f64>(-reflected.real(), -reflected.imag());
+    }
+    return logOfTwice(x, y);
+  }
+  // asinh(z) = -i asin(iz)
+  Complex<f64> w = finiteAsinParts(-y, x);
+  return Complex<f64>(w.imag(), -w.real());
+}
+
+private Complex<f64> acoshParts(f64 x, f64 y)
+{
+  f64 infinity = Limits<f64>::infinity();
+  if (isinf(x))
+  {
+    if (isnan(y))
+      return Complex<f64>(infinity, y);
+    if (isinf(y))
+      return Complex<f64>(infinity, copysign(x > 0 ? Numbers::pi / 4 : 3 * Numbers::pi / 4, y));
+    return Complex<f64>(infinity, copysign(x > 0 ? 0.0 : Numbers::pi, y));
+  }
+  if (isinf(y))
+    return Complex<f64>(infinity, isnan(x) ? x : copysign(Numbers::pi / 2, y));
+  if (x == 0 && isnan(y))
+    return Complex<f64>(y, Numbers::pi / 2);
+  if (isnan(x) || isnan(y))
+    return Complex<f64>(x + y, x + y);
+  if (huge(x, y))
+    return logOfTwice(x, y);
+  // Kahan's (1987): Re asinh(Re(conj(sqrt(z - 1)) sqrt(z + 1))), Im 2 atan(Im sqrt(z - 1) / Re sqrt(z + 1))
+  Complex<f64> minusOne = sqrtParts(x - 1, y);
+  Complex<f64> plusOne = sqrtParts(x + 1, y);
+  f64 re = asinh(minusOne.real() * plusOne.real() + minusOne.imag() * plusOne.imag());
+  f64 im = 2 * atan(minusOne.imag() / plusOne.real());
+  return Complex<f64>(re, im);
+}
+
+private Complex<f64> acosParts(f64 x, f64 y)
+{
+  f64 infinity = Limits<f64>::infinity();
+  if (isinf(x))
+  {
+    if (isnan(y))
+      return Complex<f64>(y, -copysign(infinity, y));
+    if (isinf(y))
+      return Complex<f64>(x > 0 ? Numbers::pi / 4 : 3 * Numbers::pi / 4, -y);
+    return Complex<f64>(x > 0 ? 0.0 : Numbers::pi, copysign(infinity, -y));
+  }
+  if (isinf(y))
+    return Complex<f64>(isnan(x) ? x : Numbers::pi / 2, -y);
+  if (isnan(x))
+    return Complex<f64>(x, x);
+  if (isnan(y))
+    return Complex<f64>(x == 0 ? Numbers::pi / 2 : y, y);
+  if (huge(x, y))
+  {
+    // acos(z) = -i acosh(z) where Im z >= 0, i acosh(z) below
+    Complex<f64> w = logOfTwice(x, y);
+    if (signbit(y))
+      return Complex<f64>(-w.imag(), w.real());
+    return Complex<f64>(w.imag(), -w.real());
+  }
+  // Kahan's (1987): Re 2 atan(Re sqrt(1 - z) / Re sqrt(1 + z)), Im asinh(Im(conj(sqrt(1 + z)) sqrt(1 - z)))
+  Complex<f64> oneMinus = sqrtParts(1 - x, -y);
+  Complex<f64> onePlus = sqrtParts(1 + x, y);
+  f64 re = 2 * atan(oneMinus.real() / onePlus.real());
+  f64 im = asinh(onePlus.real() * oneMinus.imag() - onePlus.imag() * oneMinus.real());
+  return Complex<f64>(re, im);
+}
+
+private Complex<f64> atanhParts(f64 x, f64 y)
+{
+  if (isinf(x))
+    return Complex<f64>(copysign(0.0, x), isnan(y) ? y : copysign(Numbers::pi / 2, y));
+  if (isinf(y))
+    return Complex<f64>(copysign(0.0, x), copysign(Numbers::pi / 2, y));
+  if (isnan(x))
+    return Complex<f64>(x, x);
+  if (isnan(y))
+    return Complex<f64>(x == 0 ? x : y, y);
+  if (huge(x, y))
+  {
+    // atanh(z) = 1 / z + 1 / 3z^3 + ...: Re(1 / z), and the imaginary part's limit
+    return Complex<f64>(copysign(fabs(quotientParts(1.0, 0.0, x, y).real()), x), copysign(Numbers::pi / 2, y));
+  }
+  // atanh is odd: of a negative real part, the negated value of -z, so that log1p's argument below is never near -1
+  if (signbit(x))
+  {
+    Complex<f64> reflected = atanhParts(-x, -y);
+    return Complex<f64>(-reflected.real(), -reflected.imag());
+  }
+  // atanh(z) = log((1 + z) / (1 - z)) / 2: Re log1p(4x / ((1 - x)^2 + y^2)) / 4, Im atan2(2y, (1 - x)(1 + x) - y^2) / 2
+  f64 oneMinus = 1 - x;
+  f64 re = 0;
+  if (fabs(oneMinus) < 0x1p-400 && fabs(y) < 0x1p-400)
+    re = 0.25 * (log(4 * x) - 2 * logOfAbs(oneMinus, y)); // near 1, where the squares underflow
+  else
+    re = 0.25 * log1p(4 * x / (oneMinus * oneMinus + y * y));
+  f64 im = 0.5 * atan2(2 * y, oneMinus * (1 + x) - y * y);
+  return Complex<f64>(re, im);
+}
+
+template<typename T> Complex<T> exp(const Complex<T>& z) { return roundedTo<T>(expParts(f64(z.real()), f64(z.imag()))); }
+
+// The principal value: Im in [-pi, pi], the cut along the negative real axis, its sides told by the imaginary part's sign.
+template<typename T>
+Complex<T> log(const Complex<T>& z)
+{
+  f64 x = f64(z.real());
+  f64 y = f64(z.imag());
+  return Complex<T>(T(logOfAbs(x, y)), T(atan2(y, x)));
+}
+
+template<typename T>
+Complex<T> log10(const Complex<T>& z)
+{
+  f64 x = f64(z.real());
+  f64 y = f64(z.imag());
+  return Complex<T>(T(logOfAbs(x, y) / Numbers::ln10), T(atan2(y, x) / Numbers::ln10));
+}
+
+// The principal square root: its real part never negative.
+template<typename T> Complex<T> sqrt(const Complex<T>& z) { return roundedTo<T>(sqrtParts(f64(z.real()), f64(z.imag()))); }
+template<typename T> Complex<T> sinh(const Complex<T>& z) { return roundedTo<T>(sinhParts(f64(z.real()), f64(z.imag()))); }
+template<typename T> Complex<T> cosh(const Complex<T>& z) { return roundedTo<T>(coshParts(f64(z.real()), f64(z.imag()))); }
+template<typename T> Complex<T> tanh(const Complex<T>& z) { return roundedTo<T>(tanhParts(f64(z.real()), f64(z.imag()))); }
+template<typename T> Complex<T> asinh(const Complex<T>& z) { return roundedTo<T>(asinhParts(f64(z.real()), f64(z.imag()))); }
+template<typename T> Complex<T> acosh(const Complex<T>& z) { return roundedTo<T>(acoshParts(f64(z.real()), f64(z.imag()))); }
+template<typename T> Complex<T> atanh(const Complex<T>& z) { return roundedTo<T>(atanhParts(f64(z.real()), f64(z.imag()))); }
+template<typename T> Complex<T> acos(const Complex<T>& z) { return roundedTo<T>(acosParts(f64(z.real()), f64(z.imag()))); }
+
+// The trigonometric functions are the hyperbolic ones of iz = -y + ix, as C defines them: sin(z) = -i sinh(iz),
+// cos(z) = cosh(iz), tan(z) = -i tanh(iz), asin(z) = -i asinh(iz), atan(z) = -i atanh(iz).
+private Complex<f64> timesMinusI(const Complex<f64>& w) { return Complex<f64>(w.imag(), -w.real()); }
+template<typename T> Complex<T> cos(const Complex<T>& z) { return roundedTo<T>(coshParts(-f64(z.imag()), f64(z.real()))); }
+
+template<typename T>
+Complex<T> tan(const Complex<T>& z)
+{
+  return roundedTo<T>(timesMinusI(tanhParts(-f64(z.imag()), f64(z.real()))));
+}
+
+template<typename T>
+Complex<T> atan(const Complex<T>& z)
+{
+  return roundedTo<T>(timesMinusI(atanhParts(-f64(z.imag()), f64(z.real()))));
+}
+
+// (where sinh(iz) is an infinity of a sign C leaves open and NaN, sin(z) is NaN + i inf, as glibc's)
+template<typename T>
+Complex<T> sin(const Complex<T>& z)
+{
+  Complex<f64> w = sinhParts(-f64(z.imag()), f64(z.real()));
+  if (isinf(w.real()) && isnan(w.imag()))
+    return Complex<T>(T(w.imag()), Limits<T>::infinity());
+  return roundedTo<T>(timesMinusI(w));
+}
+
+// (asin(inf + i NaN) is NaN + i inf, of the NaN's sign, as glibc's: C leaves the sign open, and -i asinh(iz) gives -inf)
+template<typename T>
+Complex<T> asin(const Complex<T>& z)
+{
+  if (isinf(z.real()) && isnan(z.imag()))
+    return Complex<T>(z.imag(), copysign(Limits<T>::infinity(), z.imag()));
+  return roundedTo<T>(timesMinusI(asinhParts(-f64(z.imag()), f64(z.real()))));
+}
+
+// x^y = exp(y log x) (pow(0, y) of a y with a positive real part 0, through exp's limits).
+private Complex<f64> powParts(const Complex<f64>& x, const Complex<f64>& y)
+{
+  Complex<f64> logarithm(logOfAbs(x.real(), x.imag()), atan2(x.imag(), x.real()));
+  Complex<f64> exponent = complexProduct(y, logarithm);
+  return expParts(exponent.real(), exponent.imag());
+}
+
+template<typename T>
+Complex<T> pow(const Complex<T>& x, const Complex<T>& y)
+{
+  return roundedTo<T>(powParts(Complex<f64>(f64(x.real()), f64(x.imag())), Complex<f64>(f64(y.real()), f64(y.imag()))));
+}
+
+// Of a real exponent: a positive real x's power is the real pow's; otherwise the number of magnitude |x|^y and phase
+// angle y arg x.
+template<typename T>
+Complex<T> pow(const Complex<T>& x, const T& y)
+{
+  if (x.imag() == T() && x.real() > T())
+    return Complex<T>(T(pow(f64(x.real()), f64(y))));
+  f64 re = f64(x.real());
+  f64 im = f64(x.imag());
+  f64 power = f64(y);
+  f64 magnitude = exp(power * logOfAbs(re, im));
+  f64 angle = power * atan2(im, re);
+  return Complex<T>(T(magnitude * cos(angle)), T(magnitude * sin(angle)));
+}
+
+// Of a real base: a positive x's power has magnitude x^Re y and phase angle Im y log x.
+template<typename T>
+Complex<T> pow(const T& x, const Complex<T>& y)
+{
+  if (x > T())
+  {
+    f64 magnitude = pow(f64(x), f64(y.real()));
+    f64 angle = f64(y.imag()) * log(f64(x));
+    return Complex<T>(T(magnitude * cos(angle)), T(magnitude * sin(angle)));
+  }
+  return pow(Complex<T>(x), y);
+}
+
+// Of an integer exponent: repeated squaring, a negative exponent's reciprocal after (C++03's pow(complex, int), which
+// libstdc++ keeps in every C++ version).
+template<typename T>
+Complex<T> pow(const Complex<T>& x, i32 n)
+{
+  u32 remaining = n < 0 ? u32(0) - u32(n) : u32(n);
+  Complex<T> result = (remaining & 1u) != 0 ? x : Complex<T>(T(1));
+  Complex<T> square = x;
+  while ((remaining >>= 1) != 0)
+  {
+    square = square * square;
+    if ((remaining & 1u) != 0)
+      result = result * square;
+  }
+  return n < 0 ? Complex<T>(T(1)) / result : result;
+}
+
+// Of two different types (C++'s additional overloads, [cmplx.over]): both taken as the complex type of f64 where either
+// is an f64 or an integer, of f32 otherwise.
+template<typename A, typename B>
+using ComplexPowerType = Complex<typename Conditional<isSame<A, f32> && isSame<B, f32>, f32, f64>::Type>;
+
+template<typename T, typename U> requires isFloatingPoint<T> && isFloatingPoint<U> && (!isSame<T, U>)
+ComplexPowerType<T, U> pow(const Complex<T>& x, const Complex<U>& y)
+{
+  using Result = ComplexPowerType<T, U>;
+  return pow(Result(x), Result(y));
+}
+
+template<typename T, typename U> requires isFloatingPoint<T> && isArithmetic<U> && (!isSame<T, U>) && (!isSame<U, i32>)
+ComplexPowerType<T, U> pow(const Complex<T>& x, const U& y)
+{
+  using Result = ComplexPowerType<T, U>;
+  return pow(Result(x), typename Result::value_type(y));
+}
+
+template<typename T, typename U> requires isArithmetic<T> && isFloatingPoint<U> && (!isSame<T, U>)
+ComplexPowerType<T, U> pow(const T& x, const Complex<U>& y)
+{
+  using Result = ComplexPowerType<T, U>;
+  return pow(typename Result::value_type(x), Result(y));
+}
+
+// real, imag, arg, norm, conj and proj of a number (C++'s additional overloads): as of the complex number x + i0, an
+// integer taken as an f64.
+template<typename T> using ComplexPartType = typename Conditional<isIntegral<T>, f64, T>::Type;
+template<typename T> requires isArithmetic<T>
+ComplexPartType<T> real(T x) { return ComplexPartType<T>(x); }
+template<typename T> requires isArithmetic<T>
+ComplexPartType<T> imag(T) { return ComplexPartType<T>(); }
+// (pi for a negative number and for -0, as the sign bit says)
+template<typename T> requires isArithmetic<T>
+ComplexPartType<T> arg(T x) { return signbit(ComplexPartType<T>(x)) ? ComplexPartType<T>(Numbers::pi) : ComplexPartType<T>(); }
+
+template<typename T> requires isArithmetic<T>
+ComplexPartType<T> norm(T x)
+{
+  ComplexPartType<T> value = ComplexPartType<T>(x);
+  return value * value;
+}
+
+// (the conjugate of x + 0i: imaginary part -0)
+template<typename T> requires isArithmetic<T>
+Complex<ComplexPartType<T>> conj(T x) { return Complex<ComplexPartType<T>>(ComplexPartType<T>(x), -ComplexPartType<T>()); }
+template<typename T> requires isArithmetic<T>
+Complex<ComplexPartType<T>> proj(T x) { return proj(Complex<ComplexPartType<T>>(ComplexPartType<T>(x))); }

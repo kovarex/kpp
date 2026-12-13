@@ -35,6 +35,7 @@ Files:
 - [Atomic](atomic.md): values that threads share without locks; AtomicRef<T>; Atomic<SharedPtr<T>>.
 - [Limits](limits.md): the properties of the arithmetic types (std::numeric_limits), Endian (std::endian) and the
   mathematical constants, Numbers (std::numbers).
+- [Complex](complex.md): complex numbers of f32 or f64 parts, their arithmetic and functions (std::complex).
 - [Time](time.md): Duration, TimePoint, SteadyClock, SystemClock (std::chrono).
 - [The system's version](osversion.md): osAtLeast(MacOS(10, 15)), for `__builtin_available`.
 - [Views](views.md): Subrange, iotaView, transformView, reverseView, takeView, filterView (std::views,

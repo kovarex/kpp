@@ -1425,8 +1425,15 @@ struct S1 : B16 { int y; };   // 32 bytes; 16 with MSVC's layout
   two is ambiguous, an error as C++'s of any two classes converting to each other, where C++'s is the string_view:
   `crashlog ? std::StringView(path) : directory()` names the type meant
   (`expressions/conditional_of_two_classes_converting_to_each_other_is_error`). A WString and a WStringView the same.
+- **A real operand of a complex operation is a real number:** `r - z` of an f64 r and a `std::Complex<f64>` z is
+  (r - x) - iy, whose imaginary part is -0 where y is +0, where C++ computes (r + i0) - z and gives +0
+  (`library/complex_arithmetic`, [stdlib/complex.md](stdlib/complex.md)).
+- **`pow` of a complex number and an `int` multiplies:** `std::pow(z, n)` is z multiplied by itself in z's own type,
+  by repeated squaring, where C++ takes both as `complex<double>` and computes exp(n log z): the last bits differ,
+  `pow(z, 0)` is 1 for every z, and a `Complex<f32>`'s power is a `Complex<f32>` (`library/complex_mixed_types`).
 - **Not in the library:** `<chrono>`'s calendars and time zones (`std::CivilTime` is the
-  calendar). A duration is `std::Milliseconds(10)`, with no literals. No owning_view: a view of a temporary
+  calendar). A duration is `std::Milliseconds(10)`, with no literals, and an imaginary number is
+  `std::Complex<f64>(0, 2)`, with no `2.0i`. No owning_view: a view of a temporary
   container is an error (`library/view_of_a_temporary_container_is_error`).
 - **See:** [stdlib-conformance.md](stdlib-conformance.md); [stdlib/common.md](stdlib/common.md).
 

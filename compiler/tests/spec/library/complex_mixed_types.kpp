@@ -1,0 +1,33 @@
+// spec: <complex>'s overloads for other argument types ([cmplx.over]): real, imag, arg, norm, conj and proj of a real number are those of the complex number of imaginary part 0, an integer taken as an f64; pow of two different types computes in Complex<f64> where either is an f64, a Complex<f64> or an integer, in Complex<f32> where both are f32, and pow of a complex number and an int multiplies it by itself (repeated squaring) in its own type, as libstdc++ keeps from C++03 in every C++ version; a Complex<f32> becomes a Complex<f64> implicitly, the other way only explicitly
+// found converting Blender's Eigen (2026-12-13): `std::complex` was not declared (142 errors), nor in Blender's compositor's van_vliet filter and audaspace
+private void show(const char* label, const std::Complex<f64>& z)
+{
+  std::println(label, " (", std::significant(z.real(), 12), ",", std::significant(z.imag(), 12), ") ", sizeof(z));
+}
+
+private void showFloat(const char* label, const std::Complex<f32>& z)
+{
+  std::println(label, " (", std::significant(z.real(), 5), ",", std::significant(z.imag(), 5), ") ", sizeof(z));
+}
+
+private f64 twice(const std::Complex<f64>& z) { return 2 * z.real(); }
+
+int main()
+{
+  std::println(std::real(5), " ", sizeof(std::real(5)), " ", std::imag(2.5f), " ", sizeof(std::imag(2.5f)), " ",
+    std::significant(std::arg(-1), 15), " ", sizeof(std::arg(-1)), " ", std::significant(std::arg(-1.0f), 6), " ",
+    sizeof(std::arg(-1.0f)), " ", std::norm(3), " ", sizeof(std::norm(3)), " ", std::conj(2.0), " ", std::proj(4.0f), " ",
+    sizeof(std::conj(1.0f)), " ", std::arg(2.0));
+  std::Complex<f32> f(1.5f, 2.0f);
+  show("pow(f, 2.0)", std::pow(f, 2.0));
+  show("pow(f, (1, 1))", std::pow(f, std::Complex<f64>(1.0, 1.0)));
+  show("pow(2, f)", std::pow(2, f));
+  show("pow(f, 3u)", std::pow(f, 3u));
+  showFloat("pow(f, 2.5f)", std::pow(f, 2.5f));
+  showFloat("pow(f, 2)", std::pow(f, 2));
+  showFloat("pow(2.0f, f)", std::pow(2.0f, f));
+  show("pow((1, 2), -3)", std::pow(std::Complex<f64>(1.0, 2.0), -3));
+  std::Complex<f64> wide = f;
+  std::println(twice(f), " ", wide);
+  return 0;
+}
