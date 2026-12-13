@@ -224,8 +224,13 @@ std::string linkFlags(const Options& options, bool wideEntry)
                       : options.incrementalLink ? "-Wl,/OPT:NOREF -Wl,/INCREMENTAL"
                                                 : "-Wl,/OPT:REF -Wl,/OPT:NOICF";
   flags += " -llegacy_stdio_definitions -luser32 -ladvapi32 -lshell32 -lole32 -lws2_32";
-  if (bundledToolchain()) // its lld-link (Visual Studio's link.exe is clang's default)
+  // The bundled toolchain links with its lld-link; Visual Studio's clang with link.exe, named, since clang's default
+  // differs by release (Visual Studio 2026's clang 22 takes lld-link, which has no /INCREMENTAL, .ilk or /time+). An
+  // optimized build's LTO puts its own -fuse-ld=lld first, which a later one would undo.
+  if (bundledToolchain())
     flags += " -fuse-ld=lld";
+  else if (!options.optimize)
+    flags += " -fuse-ld=link";
   // --subsystem windows: the GUI subsystem, no console window, as Factorio's C++ Release and FinalRelease
   // link (/SUBSYSTEM:WINDOWS). Its default entry would be WinMain's: main's is named instead (wmain's,
   // as Factorio's /ENTRY:"wmainCRTStartup", or main's).
