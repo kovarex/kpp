@@ -120,11 +120,13 @@ namespace codegen
   // first token: the line is worked out for an error only), the requester as diagnostics show it, and
   // the requester's own step (null for a function that is no instantiation). Made once per instantiation
   // when its level is collected; shared, never changed. (An offset, not the node: a compile server keeps
-  // it across builds that graft bodies, and its files with it, as it keeps Instantiation::f.)
+  // it across builds that graft bodies, and its files with it, as it keeps Instantiation::f. With it the
+  // number of edits its file had then: the note says where the edits since moved it, ParsedFile::offsetNow.)
   struct RequestStep
   {
     ParsedFile* file = nullptr;
     uint32_t offset = 0;
+    uint32_t fileEdits = 0;
     std::string by;
     std::shared_ptr<const RequestStep> outer;
   };
@@ -180,6 +182,7 @@ namespace codegen
     std::string byContext; // by, as diagnostics show it (Emitter::currentContext)
     ParsedFile* file = nullptr; // the statement that asked (Emitter::requestingStatement): its file and first token's offset
     uint32_t offset = 0;
+    uint32_t fileEdits = 0; // (the file's edits then: RequestStep)
     std::shared_ptr<const RequestStep> chain; // by's own (Emitter::currentChain)
   };
 

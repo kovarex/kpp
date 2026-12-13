@@ -1,0 +1,119 @@
+// spec: a compile server's build after an edit that moves the statements asking for a template instance with an error (an
+// error typed into a template's body above them, lines added above) gives the instantiation notes at the lines they are at
+// now, as a build from scratch does; one whose statement the edit replaced is made anew (its call taken out: the program
+// builds). Until 2026-12-13 a kept instance's notes took the offsets its requests had in the file before the edits: the
+// error typed into inner said `:8:` and `:13:` for the lines 11 and 16, the call taken out kept the error
+//--- step: the program
+template<typename T>
+i32 inner(T v)
+{
+  i32 total = 1;
+  return total + v;
+}
+template<typename T>
+i32 middle(T v)
+{
+  return inner(v) + 1;
+}
+int main()
+{
+  i32 a = 2;
+  std::println(middle(a));
+  return 0;
+}
+// expect: 4
+//--- step: an error typed into inner, a line longer
+template<typename T>
+i32 inner(T v)
+{
+  i32* first = nullptr;
+  i32 total = first;
+  return total + v;
+}
+template<typename T>
+i32 middle(T v)
+{
+  return inner(v) + 1;
+}
+int main()
+{
+  i32 a = 2;
+  std::println(middle(a));
+  return 0;
+}
+// error: :5: error: a pointer (int32*) does not convert to int32 without a cast (in inner<int32>(int32), requested by middle<int32>(int32))
+// error: :11: note: in instantiation of inner<int32>(int32) requested here
+// error: :16: note: in instantiation of middle<int32>(int32) requested here
+// log: codegen: the session kept across 1 error(s)
+//--- step: empty lines added above middle and main
+template<typename T>
+i32 inner(T v)
+{
+  i32* first = nullptr;
+  i32 total = first;
+  return total + v;
+}
+
+template<typename T>
+i32 middle(T v)
+{
+  return inner(v) + 1;
+}
+
+int main()
+{
+  i32 a = 2;
+  std::println(middle(a));
+  return 0;
+}
+// error: :5: error: a pointer (int32*) does not convert to int32 without a cast (in inner<int32>(int32), requested by middle<int32>(int32))
+// error: :12: note: in instantiation of inner<int32>(int32) requested here
+// error: :18: note: in instantiation of middle<int32>(int32) requested here
+// log: codegen: the session kept across 1 error(s)
+//--- step: main's call taken out
+template<typename T>
+i32 inner(T v)
+{
+  i32* first = nullptr;
+  i32 total = first;
+  return total + v;
+}
+
+template<typename T>
+i32 middle(T v)
+{
+  return inner(v) + 1;
+}
+
+int main()
+{
+  i32 a = 2;
+  std::println(a);
+  return 0;
+}
+// expect: 2
+//--- step: the call put back in another statement
+template<typename T>
+i32 inner(T v)
+{
+  i32* first = nullptr;
+  i32 total = first;
+  return total + v;
+}
+
+template<typename T>
+i32 middle(T v)
+{
+  return inner(v) + 1;
+}
+
+int main()
+{
+  i32 a = 2;
+  i32 b = middle(a);
+  std::println(b);
+  return 0;
+}
+// error: :5: error: a pointer (int32*) does not convert to int32 without a cast (in inner<int32>(int32), requested by middle<int32>(int32))
+// error: :12: note: in instantiation of inner<int32>(int32) requested here
+// error: :18: note: in instantiation of middle<int32>(int32) requested here

@@ -23,7 +23,7 @@ auto codegen::Emitter::noteRequest(const std::string& name) -> void
     offset = (*file->tokens)[at->token].offset;
   else
     file = nullptr;
-  it->second = {currentFunctionName, currentDepth + 1, currentContext, file, offset, currentChain};
+  it->second = {currentFunctionName, currentDepth + 1, currentContext, file, offset, file ? uint32_t(file->edits.size()) : 0u, currentChain};
 }
 
 auto codegen::Emitter::claimInstantiation(const std::string& name) -> bool

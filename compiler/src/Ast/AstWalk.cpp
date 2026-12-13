@@ -1,4 +1,5 @@
 #include "AstWalk.hpp"
+#include <algorithm>
 #include <unordered_set>
 #include <vector>
 
@@ -502,6 +503,17 @@ void markRequiredThis(Span<Decl*> decls)
       else if (n->kind == NodeKind::NamedType)
         static_cast<NamedType*>(n)->name.requiresThis = false;
     });
+}
+
+uint32_t ParsedFile::offsetNow(uint32_t offset, size_t editsThen) const
+{
+  for (size_t e = editsThen; e < edits.size() && offset != UINT32_MAX; ++e)
+  {
+    const std::vector<OffsetRun>& runs = edits[e];
+    auto after = std::upper_bound(runs.begin(), runs.end(), offset, [](uint32_t o, const OffsetRun& r) { return o < r.from; });
+    offset = after != runs.begin() && offset < (after - 1)->to ? (after - 1)->at + (offset - (after - 1)->from) : UINT32_MAX;
+  }
+  return offset;
 }
 
 void remapNodeTokens(Node* n, const std::function<uint32_t(uint32_t)>& remap)

@@ -190,6 +190,9 @@ namespace codegen
     NameKeyMap<FunctionDecl*> erroring;
     NameKeyMap<Instantiation> erroringInstances;
     bool unattributedErrors = false;
+    // An error's note named a statement that an edit since replaced (instantiationNotes: a kept instance's chain):
+    // rebuildLLVM leaves the build to codegen in full.
+    bool notePlaceLost = false;
     // The failures not shown (error's shown false: each follows from an error the checker reported):
     // failures all the same, for every decision that asks whether codegen failed (errors holds the
     // shown ones only).

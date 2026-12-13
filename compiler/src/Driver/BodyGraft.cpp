@@ -577,6 +577,31 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
     }
   if (lost)
     return why = "a kept node's token has no place in the new version", false;
+  // The edit's runs of kept tokens, by their offsets (ParsedFile::edits): what code keeps as an offset of the file (a kept
+  // instance's "requested here" note, codegen's RequestStep) is where they took its token. A token the edit replaced, or one
+  // a node of a replaced body or a dropped declaration is at (a statement there asks for what its new version may not), ends
+  // a run, and has no place now.
+  {
+    const std::vector<Token>& before = *file.tokens;
+    const std::vector<Token>& after = *fresh.tokens;
+    std::vector<bool> replacedAt(before.size(), false);
+    for (Node* n : skip)
+      if (n->token < before.size())
+        replacedAt[n->token] = true;
+    auto stays = [&](size_t t) { return t < map.size() && map[t] != UINT32_MAX && map[t] < after.size() && !replacedAt[t]; };
+    std::vector<ParsedFile::OffsetRun> runs;
+    for (size_t t = 0; t < before.size(); ++t)
+    {
+      if (!stays(t))
+        continue;
+      uint32_t from = before[t].offset, at = after[map[t]].offset;
+      if (!runs.empty() && t > 0 && stays(t - 1) && map[t] == map[t - 1] + 1 && runs.back().at + (from - runs.back().from) == at)
+        runs.back().to = from + 1;
+      else
+        runs.push_back({from, from + 1, at});
+    }
+    file.edits.push_back(std::move(runs));
+  }
   return true;
 }
 

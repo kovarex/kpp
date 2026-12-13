@@ -674,7 +674,7 @@ static void emitInstantiation(Emitter& em, const Instantiation& item)
 // An instantiation's step of the chain that asked for it (an error's notes): its first request's.
 static std::shared_ptr<const RequestStep> requestStep(const Request& r)
 {
-  return std::make_shared<const RequestStep>(RequestStep{r.file, r.offset, r.byContext.empty() ? r.by : r.byContext, r.chain});
+  return std::make_shared<const RequestStep>(RequestStep{r.file, r.offset, r.fileEdits, r.byContext.empty() ? r.by : r.byContext, r.chain});
 }
 
 // The next level: what the emitters asked for (each function once: the names were claimed), in
@@ -4128,6 +4128,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     em->erroringInstances.clear();
     em->unattributedErrors = false;
     em->hiddenErrors = 0;
+    em->notePlaceLost = false;
   }
   // Level by level as the build emitted them: the functions of depth d with the first uses those of
   // depth d - 1 asked for, after all of those (a closure's call operator goes to the function that
@@ -4740,6 +4741,14 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     if (!erroring.count(name) && !erroringInstances.count(name))
     {
       out.declined = "the error of " + name + " went without a change to it";
+      return out;
+    }
+  // An error's note at a statement an edit replaced (the instance was emitted as its old requester asked for it): a build
+  // from scratch asks for it anew.
+  for (auto& em : emitters)
+    if (em->notePlaceLost)
+    {
+      out.declined = "an error's note is at a statement an edit replaced";
       return out;
     }
   // The layouts only the dropped definitions used, which no definition uses now (a local `Boxed

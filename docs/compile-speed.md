@@ -324,7 +324,10 @@ checker error belongs to the unit that reported it: a unit walked or checked aga
 reports what it still finds. A body that does not parse is grafted with what the parser recovered, when every
 parse error is inside a body the parser closed at its brace; a parse error outside the bodies is a build from
 scratch. Codegen keeps its session across the errors of a function's own emission and emits that function again
-in every later build, so its error is given again at its current line, or goes. A build that generates no code
+in every later build, so its error is given again at its current line, or goes. An instance's error notes say the
+lines the statements that asked for it are at now: codegen keeps those as offsets of their files, and each file keeps
+its edits' runs of kept tokens, which carry an offset to where its token is now; a statement in a body an edit
+replaced may ask for something else now, so a note at one runs codegen in full. A build that generates no code
 leaves what changed to the next one.
 
 ### When codegen runs in full
@@ -342,8 +345,8 @@ a function's declared type read a name the edit changed and a name codegen gave 
 (a class added nearer than the typedef its parameter's type names: its callers' calls name it by that name), a
 module's object is missing or was written by another build, the last build generated no code and changed what
 codegen does not follow, a static_assert on a class's size or alignment fails (an error of no function's), or the
-rebuild declines a change it cannot follow alone (a polymorphic class instance that no text uses any more, a
-`--coverage` build).
+rebuild declines a change it cannot follow alone (a polymorphic class instance that no text uses any more, an error's
+note at a statement an edit replaced, a `--coverage` build).
 
 Either way it lays out what a build from scratch lays out. Codegen lays out each type whose size, alignment or member
 offset a constant it evaluates takes (a class template instance's layout asks for its vtable's functions, and

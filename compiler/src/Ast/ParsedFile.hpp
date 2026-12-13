@@ -124,4 +124,16 @@ struct ParsedFile
   // A compile server's kept file whose bodies were replaced (step 3b): the arena holds the old
   // bodies too, so the parse statistics report what a parse of the file as it is now allocates.
   size_t arenaBytesReported = 0;
+  // A compile server's edits of the file, oldest first (remapKeptFile): each one's kept tokens, as runs of the source
+  // offsets [from, to) before it that are at `at` onwards after it, sorted. A place code keeps across builds as an offset
+  // (codegen's RequestStep: a kept instance's "requested here" note) is one with the number of edits the file had then,
+  // and where it is now is that offset carried through the edits since (offsetNow).
+  struct OffsetRun
+  {
+    uint32_t from, to, at;
+  };
+  std::vector<std::vector<OffsetRun>> edits;
+  // Where an offset of a token, taken when the file had had editsThen edits, is now (AstWalk.cpp): UINT32_MAX when an edit
+  // since replaced its token.
+  uint32_t offsetNow(uint32_t offset, size_t editsThen) const;
 };

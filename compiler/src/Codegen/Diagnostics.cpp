@@ -54,7 +54,11 @@ auto codegen::Emitter::instantiationNotes() -> std::string
     }
     if (step->file)
     {
-      size_t line = linesOf(step->file).line(step->offset);
+      // (at the line the file's edits since moved its statement to: a compile server keeps the instances with their chains)
+      uint32_t offset = step->file->offsetNow(step->offset, step->fileEdits);
+      if (offset == UINT32_MAX)
+        notePlaceLost = true, offset = step->offset;
+      size_t line = linesOf(step->file).line(offset);
       notes += "\n" + sourceLocation(step->file->path, line) + ": note: in instantiation of " + what + " requested here";
     }
     else
