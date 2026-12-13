@@ -101,3 +101,49 @@ double abs(double value)
 }
 
 i64 abs(i64 value) { return value < 0 ? -value : value; }
+
+// The rest of <cmath>'s functions are C's, declared globally with <cmath>'s overloads (clib/CMath.kpp: of a double the
+// C library's, of a float a float, of an integer a double): std names the same functions, as C++'s std::tan is C's
+// tan, so that `std::tan(x)` and `using std::tan;` find them and a call that sees both names finds one function
+// (until 2026-12-13 std had none of them: Eigen's numext::tan, `using std::tan; return tan(x);`, named nothing).
+using ::acos;
+using ::asin;
+using ::atan;
+using ::tan;
+using ::sinh;
+using ::cosh;
+using ::tanh;
+using ::asinh;
+using ::acosh;
+using ::atanh;
+using ::exp2;
+using ::expm1;
+using ::log2;
+using ::log10;
+using ::log1p;
+using ::logb;
+using ::ilogb;
+using ::cbrt;
+using ::hypot;
+using ::erf;
+using ::erfc;
+using ::tgamma;
+using ::lgamma;
+using ::nearbyint;
+using ::rint;
+using ::lrint;
+using ::llrint;
+using ::llround;
+using ::remquo;
+using ::remainder;
+using ::scalbn;
+using ::fma;
+using ::fmax;
+using ::fmin;
+using ::fdim;
+using ::copysign;
+using ::ldexp;
+using ::frexp;
+using ::modf;
+using ::isnormal;
+using ::nexttoward;

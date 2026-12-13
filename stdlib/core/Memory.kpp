@@ -2,6 +2,9 @@
 // These are the only external symbols the core library needs.
 extern "C" void* malloc(size_t size);
 extern "C" void free(void* p);
+// (and <cstdlib>'s other two, which the library does not call: std::realloc and std::calloc are C's, as in C++)
+extern "C" void* realloc(void* p, size_t size);
+extern "C" void* calloc(size_t count, size_t size);
 extern "C" void* memcpy(void* dst, const void* src, size_t n);
 extern "C" void* memmove(void* dst, const void* src, size_t n);
 extern "C" void* memset(void* dst, int value, size_t n);
