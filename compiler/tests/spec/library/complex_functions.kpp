@@ -1,8 +1,8 @@
-// spec: <complex>'s functions of std::Complex<T>: exp, log, log10, sqrt, pow (of two complex numbers, of a complex and a real number either way, of a complex number and an int), the trigonometric and hyperbolic functions and their inverses, abs, arg, norm, conj, proj and polar, of f64 and of f32 (a Complex<f32>'s computed in f64 and rounded), each on the principal branch C gives it; the values as libstdc++'s to 15 significant digits (f64) and 6 (f32)
+// spec: <complex>'s functions of std::Complex<T>: exp, log, log10, sqrt, pow (of two complex numbers, of a complex and a real number either way, of a complex number and an int), the trigonometric and hyperbolic functions and their inverses, abs, arg, norm, conj, proj and polar, of f64 and of f32 (a Complex<f32>'s computed in f64 and rounded), each on the principal branch C gives it; the values as libstdc++'s to 11 significant digits (f64: the platforms' C libraries differ in the last bits) and 6 (f32)
 // found converting Blender's Eigen (2026-12-13): `std::complex` was not declared (142 errors), nor in Blender's compositor's van_vliet filter and audaspace
 private void show(const char* label, const std::Complex<f64>& z)
 {
-  std::println(label, " (", std::significant(z.real(), 15), ",", std::significant(z.imag(), 15), ")");
+  std::println(label, " (", std::significant(z.real(), 11), ",", std::significant(z.imag(), 11), ")");
 }
 
 private void showFloat(const char* label, const std::Complex<f32>& z)
@@ -40,8 +40,8 @@ int main()
     show("pow z^-2", std::pow(z, -2));
     show("conj", std::conj(z));
     show("proj", std::proj(z));
-    std::println("abs ", std::significant(std::abs(z), 15), " arg ", std::significant(std::arg(z), 15), " norm ",
-                 std::significant(std::norm(z), 15));
+    std::println("abs ", std::significant(std::abs(z), 11), " arg ", std::significant(std::arg(z), 11), " norm ",
+                 std::significant(std::norm(z), 11));
   }
   show("polar(2, 1)", std::polar(2.0, 1.0));
   show("polar(3)", std::polar(3.0));
