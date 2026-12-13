@@ -378,7 +378,7 @@ auto codegen::Emitter::closureFor(const Ty* t, Node* at, bool) -> ClosureInfo&
     return it->second;
   }
   if (it != closures.end() && !it->second.failure.empty())
-    fail(at, "the closure of " + irString(t) + " could not be laid out (" + it->second.failure + ")");
+    fail(at, "the closure of " + irString(t) + " could not be laid out (" + it->second.failure + ")", it->second.failureShown);
   size_t errorsBefore = errors.size();
   try
   {
@@ -387,12 +387,18 @@ auto codegen::Emitter::closureFor(const Ty* t, Node* at, bool) -> ClosureInfo&
   catch (Unsupported&)
   {
     // Every use, the first one like the others, reports the closure and why: the same lines
-    // whichever function asks first.
+    // whichever function asks first. None where the lambda's text holds an error the checker reported (an init-capture
+    // naming a member the class does not have): the failure follows from that error, which the build fails with, as a
+    // failure on an expression that holds one does (fail). Until 2026-12-13 it was reported beside the checker's error,
+    // and a compile server whose closure was laid out before the edit that made the error reported the checker's alone
+    // (kpp/server_closure_of_a_capture_naming_a_member_taken_out_reports_only_the_checker_error).
     std::string why = lastFailure;
-    closures[t].failure = why;
+    ClosureInfo& failed = closures[t];
+    failed.failure = why;
+    failed.failureShown = !lambdaHoldsCheckerError(t);
     ++sh.failuresRemembered;
     errors.resize(errorsBefore);
-    fail(at, "the closure of " + irString(t) + " could not be laid out (" + why + ")");
+    fail(at, "the closure of " + irString(t) + " could not be laid out (" + why + ")", failed.failureShown);
   }
 }
 

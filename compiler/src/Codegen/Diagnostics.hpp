@@ -62,6 +62,10 @@
     // found no constant) is the code generator's own consequence, and stays shown.
     // tokensAfter: tokens past its last that are its own too (a member's name, after the `.`).
     bool holdsCheckerError(Node* at, uint32_t tokensAfter = 0);
+    // Whether the text of a lambda's closure t (its captures' initializers, its body) holds an error the checker reported, in
+    // the lambda's own file: a failure to lay out the closure follows from it, which function asks for the closure first
+    // aside (holdsCheckerError reads the file of the function being emitted).
+    bool lambdaHoldsCheckerError(const Ty* t);
     // A construct the code generator cannot translate yet.
     [[noreturn]] void unsupported(Node* at, const std::string& what, bool shown = true) { fail(at, "codegen does not support " + what + " yet", shown); }
     // Whether t (through references and pointers) is an undeclared type's placeholder class the

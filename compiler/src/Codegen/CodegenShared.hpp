@@ -100,6 +100,7 @@ namespace codegen
     std::string functionName;
     bool laidOut = false; // captures and fields known (read where the lambda is written); before that only the struct's name exists
     std::string failure;  // why laying it out failed where it is written, if it did
+    bool failureShown = true; // whether its uses report that failure: not where it follows from a checker error (closureFor)
   };
   // The function a lambda is written in, recorded whenever it comes, often after the closure was laid
   // out and read by others: by its closure's writer (makeClosure) or by its call operator's emission on

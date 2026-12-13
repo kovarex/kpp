@@ -1,0 +1,63 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): a by-reference init-capture names a member (`[&shown = this.shown]`) and an edit takes the member out. The build fails with the checker's error, and the closure that cannot be laid out without the member reports nothing more: its failure follows from that error, as the code generator's failures on an expression that holds one do
+// found by the edit fuzzer (2026-12-13, seed 101, language.lambda_by_reference_init_capture in three files): a build from scratch also said "the closure of Context::filter::__lambda_X could not be laid out (codegen does not support a capture of shown whose type the code generator could not work out yet)", where the compile server, whose closure was laid out before the edit, said only the checker's error
+//--- step: the program
+struct Context
+{
+  std::Vector<i32> shown;
+  i32 threshold = 2;
+
+  auto filter() const
+  {
+    return [&shown = this.shown, &limit = this.threshold](i32 v) { return v > limit && shown.size() > 0; };
+  }
+};
+
+int main()
+{
+  Context c;
+  c.shown.push_back(1);
+  auto f = c.filter();
+  std::println(f(1), " ", f(3));
+  return 0;
+}
+// expect: false true
+//--- step: the member taken out
+struct Context
+{
+  i32 threshold = 2;
+
+  auto filter() const
+  {
+    return [&shown = this.shown, &limit = this.threshold](i32 v) { return v > limit && shown.size() > 0; };
+  }
+};
+
+int main()
+{
+  Context c;
+  auto f = c.filter();
+  std::println(f(1), " ", f(3));
+  return 0;
+}
+// error: Context has no member 'shown'
+//--- step: the member back
+struct Context
+{
+  std::Vector<i32> shown;
+  i32 threshold = 2;
+
+  auto filter() const
+  {
+    return [&shown = this.shown, &limit = this.threshold](i32 v) { return v > limit && shown.size() > 0; };
+  }
+};
+
+int main()
+{
+  Context c;
+  c.shown.push_back(1);
+  auto f = c.filter();
+  std::println(f(1), " ", f(3));
+  return 0;
+}
+// expect: false true

@@ -169,6 +169,21 @@ auto codegen::Emitter::holdsCheckerError(Node* at, uint32_t tokensAfter) -> bool
   return global.checkerErrorWithin(currentFile, first, last + tokensAfter);
 }
 
+auto codegen::Emitter::lambdaHoldsCheckerError(const Ty* t) -> bool
+{
+  auto* c = t && t->decl && t->decl->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(t->decl) : nullptr;
+  LambdaExpr* l = c ? c->lambda : nullptr;
+  if (!l || !c->file)
+    return false;
+  uint32_t first = l->token, last = l->token;
+  forEachNode(l, [&](Node* n)
+  {
+    first = std::min(first, n->token);
+    last = std::max(last, n->kind == NodeKind::MemberExpr ? n->token + 1 : n->token); // (a member's name: holdsCheckerError)
+  });
+  return global.checkerErrorWithin(c->file, first, last);
+}
+
 auto codegen::Emitter::followsUndeclared(const Ty* t) -> bool
 {
   while (t && (t->isReference() || t->kind == TyKind::Pointer))

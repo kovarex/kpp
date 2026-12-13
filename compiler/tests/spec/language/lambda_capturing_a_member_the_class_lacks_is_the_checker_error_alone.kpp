@@ -1,0 +1,12 @@
+// spec: an init-capture that names a member the class does not have (`[&shown = this.shown]`) is the checker's error, and the closure, which cannot be laid out without the member's type, reports nothing more: its failure follows from that error, as a code generator's failure on an expression that holds one does, for the function the lambda is written in and for one in another file that holds the closure alike (until 2026-12-13 a closure that could not be laid out said so beside the checker's error, "the closure of Context::filter::__lambda_X could not be laid out (codegen does not support a capture of shown whose type the code generator could not work out yet)")
+// error: Context has no member 'shown'
+// no-warning: could not be laid out
+struct Context
+{
+  i32 threshold = 2;
+
+  auto filter() const
+  {
+    return [&shown = this.shown, &limit = this.threshold](i32 v) { return v > limit && shown.size() > 0; };
+  }
+};
