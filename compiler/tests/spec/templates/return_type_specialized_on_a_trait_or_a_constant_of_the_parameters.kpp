@@ -1,0 +1,63 @@
+// spec: a function template's return type chosen by a specialization on a value of its parameters written as a name, a trait (`typename Choose<std::isIntegral<T>, f64, T>::Type`), a variable template, a class template's static member (`IsInt<T>::value`) or a parameter's (`T::isWide`), directly or through an alias template, is the specialization's type for the call's arguments: a call taking it chooses its overload by that type, a local of it has it, and std::println prints it
+// found writing std::Complex's snippets (2026-12-13): std::real(5), of `ComplexPartType<T>` = `typename Conditional<isIntegral<T>, f64, T>::Type`, had no type the checker knew, and a call taking it went to the first of its overloads, silently: `pick(viaTrait(5))` called pick(i32) beside pick(f64), and `std::println(std::real(5), " x")` took the double for println's FILE*
+template<bool B, typename A, typename C>
+struct Choose
+{
+  using Type = A;
+};
+
+template<typename A, typename C>
+struct Choose<false, A, C>
+{
+  using Type = C;
+};
+
+template<typename T>
+struct IsInt
+{
+  static constexpr bool value = std::isIntegral<T>;
+};
+
+template<typename T>
+constexpr bool integral = std::isIntegral<T>;
+
+struct Wide
+{
+  static constexpr bool isWide = true;
+  i32 value = 3;
+};
+
+struct Narrow
+{
+  static constexpr bool isWide = false;
+  i32 value = 4;
+};
+
+template<typename T>
+using PartType = typename std::Conditional<std::isIntegral<T>, f64, T>::Type;
+
+template<typename T> typename Choose<std::isIntegral<T>, f64, T>::Type viaTrait(T x) { return x; }
+template<typename T> typename Choose<integral<T>, f64, T>::Type viaVariable(T x) { return x; }
+template<typename T> typename Choose<IsInt<T>::value, f64, T>::Type viaMember(T x) { return x; }
+template<typename T> typename Choose<T::isWide, f64, i32>::Type viaParameter(T x) { return x.value; }
+template<typename T> PartType<T> viaAlias(T x) { return PartType<T>(x); }
+
+private void pick(i32 x) { std::println("i32 ", x); }
+private void pick(f32 x) { std::println("f32 ", x); }
+private void pick(f64 x) { std::println("f64 ", x); }
+
+int main()
+{
+  pick(viaTrait(5));
+  pick(viaTrait(2.5f));
+  pick(viaVariable(6));
+  pick(viaMember(7));
+  pick(viaMember(3.5f));
+  pick(viaParameter(Wide()));
+  pick(viaParameter(Narrow()));
+  pick(viaAlias(8));
+  pick(viaAlias(4.5f));
+  auto local = viaAlias(9);
+  std::println(viaAlias(10), " ", sizeof(local), " ", sizeof(viaTrait(2.5f)), " ", std::isSame<decltype(viaMember(1)), f64>);
+  return 0;
+}

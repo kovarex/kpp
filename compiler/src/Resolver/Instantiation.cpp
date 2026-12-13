@@ -4372,9 +4372,10 @@ auto GlobalScope::Impl::astNeedsArguments(Node* n, Scope* scope, const LocalStac
       if (named->name.typeQualifier && astNeedsArguments(named->name.typeQualifier, scope, locals, depth + 1))
         return true;
       bool hasArgs = false;
-      for (const NamePart& part : named->name.parts)
-        for (Node* arg : part.templateArgs)
+      for (size_t k = 0; k < named->name.parts.size(); ++k)
+        for (size_t i = 0; i < named->name.parts[k].templateArgs.size(); ++i)
         {
+          Node* arg = named->name.parts[k].templateArgs[i];
           hasArgs = true;
           if (!arg)
             continue;
@@ -4382,6 +4383,19 @@ auto GlobalScope::Impl::astNeedsArguments(Node* n, Scope* scope, const LocalStac
           {
             if (astNeedsArguments(arg, scope, locals, depth + 1))
               return true;
+            // `Choose<std::isIntegral<T>, f64, T>::Type`, `Choose<IsInt<T>::value, f64, T>::Type`, `Choose<T::isWide, f64,
+            // i32>::Type`: a value the parser took for a type, which the generic type keeps no value of, so no
+            // specialization is picked: computed from the parameters as an expression's are (until 2026-12-13 the call's
+            // type was unknown, and a call taking it went to the first of its overloads, silently: `pick(i32)` beside
+            // `pick(f64)`, std::real(5) given to std::println as a FILE*)
+            if (arg->kind == NodeKind::NamedType)
+            {
+              const QualifiedName& argName = static_cast<NamedType*>(arg)->name;
+              if (namesComputedValue(argName, scope, locals, depth + 1))
+                return true;
+              if ((argName.parts.size() > 1 || argName.typeQualifier) && valueParameterAt(named->name, k, i, scope, locals, depth + 1))
+                return true;
+            }
           }
           else if (arg->kind != NodeKind::LiteralExpr &&
                    !(arg->kind == NodeKind::NameExpr && static_cast<NameExpr*>(arg)->name.parts.size() == 1 &&
@@ -4403,6 +4417,29 @@ auto GlobalScope::Impl::astNeedsArguments(Node* n, Scope* scope, const LocalStac
     }
     default: return false;
   }
+}
+
+auto GlobalScope::Impl::namesComputedValue(const QualifiedName& name, Scope* scope, const LocalStack* locals, int depth) -> bool
+{
+  bool hasArgs = std::any_of(name.parts.begin(), name.parts.end(), [](const NamePart& p) { return p.hasTemplateArgs; });
+  if (!hasArgs)
+    return false; // a parameter, a constant or a member of a class that is no template: the substitution keeps it
+  if (boolTraitPart(name, scope, locals, depth))
+    return true;
+  Lookup l = lookupQualified(name, scope, locals, depth);
+  return l.decl && ((l.decl->kind == NodeKind::VariableDecl && !(l.decl->flags & DF_Typedef)) || l.decl->kind == NodeKind::EnumeratorDecl);
+}
+
+auto GlobalScope::Impl::valueParameterAt(const QualifiedName& name, size_t part, size_t index, Scope* scope, const LocalStack* locals, int depth) -> bool
+{
+  QualifiedName templ = name;
+  templ.parts.count = part + 1;
+  Lookup l = lookupQualified(templ, scope, locals, depth);
+  if (!l.decl || l.decl->templateParams.empty())
+    return false;
+  Span<Decl*> params = l.decl->templateParams;
+  auto* p = static_cast<TemplateParamDecl*>(params[std::min(index, params.size() - 1)]);
+  return (index < params.size() || p->isPack) && !p->isType;
 }
 
 auto GlobalScope::Impl::dependsOn(const Ty* t, Span<Decl*> params) -> bool
