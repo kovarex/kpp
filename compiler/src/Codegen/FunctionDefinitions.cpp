@@ -348,11 +348,19 @@ struct ParameterReads
     return c.currentInstance ? e.withCurrentArgs(p) : nullptr;
   }
 
-  // Whether parameter i of c takes arg by value as a scalar: a C function's variadic one too.
+  // Whether parameter i of c takes arg by value as a scalar: a C function's variadic one too. An argument at or past a
+  // parameter pack's place is one of its elements, whatever the pack's pattern (`T&... v` binds each); a function's type
+  // is variadic for an unexpanded pack too, so one with no pack is C's only where the function says `...` (DF_Variadic)
+  // or the type names no template parameter.
   bool byValue(const Callee& c, size_t i, Expr* arg) const
   {
+    if (c.function)
+      for (size_t k = 0; k < c.function->params.size() && k <= i; ++k)
+        if (c.function->params[k]->kind != NodeKind::ParamDecl || static_cast<ParamDecl*>(c.function->params[k])->isPack)
+          return false;
     if (i >= c.type->args.size())
-      return c.type->kind == TyKind::Function && c.type->variadic;
+      return c.type->kind == TyKind::Function && c.type->variadic &&
+             (c.function ? (c.function->flags & DF_Variadic) != 0 : !e.types.isDependent(c.type));
     return converts(parameterType(c, i), arg);
   }
 
