@@ -2152,6 +2152,13 @@ by one, again at every upstream update.
   is not the library's), the name stays as it is written, and the report counts it. A call that C++ makes of a
   function found by an argument stays as it is written. A directive whose names are found at the global namespace's
   level hides no global name: kpp finds both, as one overload set.
+- A header is converted once, preprocessed with the build's macros, where C++ preprocesses it at each #include with the
+  translation unit's macros there. A name its #if lines read that every #include of it in the program's translation
+  units has, otherwise than the build, with one value (Eigen's EIGEN_COMP_CXXVER, which Macros.h defines and every unit
+  includes before StlFunctors.h) has that value where its preprocessing begins. An #include that preprocesses it
+  otherwise, so that its conversion would differ there (a line of a class, a function or an initializer, a macro its
+  code uses), is an error; one that only drops top-level declarations is none, kpp having them for every file, unless
+  every #include of it drops them: C++ compiles them in no file, and that is an error.
 - The conversion's last pass over each output file's text drops every `static` at namespace scope the conversion left
   (one a macro's use writes, one in a declaration the C++ parse did not read, one in a named namespace or a header),
   which kpp refuses: the name stays global, and the report counts them.

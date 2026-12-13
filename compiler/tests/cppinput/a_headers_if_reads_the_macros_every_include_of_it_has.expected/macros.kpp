@@ -1,0 +1,2 @@
+// Eigen's Macros.h: the language's version, as the library names it
+const auto LIB_CXXVER = 20;

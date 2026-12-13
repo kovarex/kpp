@@ -1248,12 +1248,18 @@
                                                            const FileSet&, uint32_t)>;
   using HeaderInContext = std::function<std::unique_ptr<Preprocessed>(const std::string&, bool, const MacroTable&, const std::set<std::string>&,
                                                                       const FileSet&, const std::set<std::string>&)>;
+  // `includedHere`: told of each #include of a converted header that C reads, not skipping it: the header as `included`
+  // gives it, and C's preprocessing of it there where that reads otherwise (inContext's), null where C reads it as the
+  // converter did (SourceConfiguration's sites; not an include cycle's run, Preprocessed::atInclude, nor an #include C
+  // reads otherwise that inContext does not preprocess, an error).
+  using HeaderIncludedHere = std::function<void(const Preprocessed&, const Preprocessed*)>;
   Preprocessed preprocessText(std::string_view text, const IncludedHeader& included, const std::set<std::string>* known = nullptr,
                               const MacroTable* base = nullptr, bool c = false, const SystemHeaders* system = nullptr,
                               const std::set<std::string>* baseSystem = nullptr, const HeaderInContext& inContext = nullptr,
                               const FileSet* baseOnce = nullptr, const Preprocessed* converted = nullptr,
                               const std::set<std::string>* basePerturbed = nullptr, const std::set<std::string>* varying = nullptr,
-                              const std::set<std::string>* fileUndefined = nullptr, const std::set<std::string>* braceMacros = nullptr)
+                              const std::set<std::string>* fileUndefined = nullptr, const std::set<std::string>* braceMacros = nullptr,
+                              const HeaderIncludedHere* includedHere = nullptr)
   {
     Preprocessed out;
     out.configured = std::string(text);
@@ -2042,6 +2048,8 @@
                 out.includerErrors.push_back({uint32_t(start), name, "an #include of " + spelled + ", whose line " + lineOf(offset) + " here, `" + line +
                                                                    "`, the converter does not read to its end"});
             }
+            if (includedHere && !header->atInclude && (here || otherwise.empty()))
+              (*includedHere)(*header, here.get());
             const Preprocessed& applied = here ? *here : *header;
             // (a read of this file's includer's is this file's own read, from the header or from those it includes)
             Preprocessed::Origin self{header->guard, header->onceFile};

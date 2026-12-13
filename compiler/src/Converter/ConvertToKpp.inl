@@ -738,6 +738,13 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           ++convertErrors;
         }
       }
+  // (C++: the headers preprocessed with their includers' macros, SourceConfiguration's headersAsIncluded)
+  if (configuration && !configuration->impl->givenIncludersMacros.empty())
+  {
+    total.add("headers preprocessed with a macro as every #include of them has it", int(configuration->impl->givenIncludersMacros.size()));
+    total.add("files preprocessed again for them, as they include them, directly or not", configuration->impl->filesPreprocessedAgain);
+    total.add("passes of that preprocessing", configuration->impl->includerPasses);
+  }
   // A library header's macros that have the names of macros the conversion writes by name for the game
   // (knownMacros, knownFunctionMacros, argumentMacros: the game's Log.hpp's LOG, LOG_ERROR, ...; overrides/own-
   // macros.txt, `FILE: NAME NAME ...` per line, # starts a comment): the header's own, in it and in the files that

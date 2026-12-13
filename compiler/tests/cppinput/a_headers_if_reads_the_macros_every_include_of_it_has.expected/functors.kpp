@@ -1,0 +1,4 @@
+// Eigen's StlFunctors.h: C++14's adaptors before C++17, where C++ has them; it includes nothing, its includers having
+// included macros.h first
+inline i32 pick(long) { return 2; }
+inline i32 version() { return 20; }

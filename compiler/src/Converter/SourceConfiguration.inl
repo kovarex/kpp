@@ -1162,6 +1162,8 @@ struct SourceConfiguration::Impl
         return nullptr;
       if (recordIncluders)
         includers[j].insert(i);
+      if (!running.empty())
+        reaches[runs[running.back()].root].insert(j);
       IncludeSite site{i, here, hereSystem, hereOnce, at, name, angled};
       return of(j, &site);
     };
@@ -1233,12 +1235,14 @@ struct SourceConfiguration::Impl
     FileSet self;
     if (pragmaOnceOutsideGroups(i))
       self.insert(uint32_t(i));
+    Running run(*this, i, false);
     auto result = std::make_unique<Preprocessed>(preprocessText(texts[i], includedBy(i), &defines, base, cBuild, includedSystemHeaders(), baseSystem,
                                                                 headerInContext(i), &self, nullptr, nullptr, &varying, &fileUndefined,
-                                                                braceMacros.empty() ? nullptr : &braceMacros));
+                                                                braceMacros.empty() ? nullptr : &braceMacros, sited()));
     if (result->pragmaOnce && result->guard.empty())
       result->onceFile = uint32_t(i); // (`once` holds it where it was included: Preprocessed::guard)
     results[i] = std::move(result);
+    resultFiles[results[i].get()] = i;
     state[i] = 2;
     checkCycles(i);
     return results[i].get();
@@ -1277,8 +1281,12 @@ struct SourceConfiguration::Impl
       if (pragmaOnceOutsideGroups(i))
         once.insert(uint32_t(i));
       ++cycleDepth;
-      cycle.run = std::make_unique<Preprocessed>(preprocessText(texts[i], includedBy(i), &defines, &site.table, cBuild, includedSystemHeaders(),
-                                                                &site.system, headerInContext(i), &once, nullptr, nullptr, &varying, &fileUndefined));
+      {
+        Running run(*this, i, true);
+        cycle.run = std::make_unique<Preprocessed>(preprocessText(texts[i], includedBy(i), &defines, &site.table, cBuild, includedSystemHeaders(),
+                                                                  &site.system, headerInContext(i), &once, nullptr, nullptr, &varying, &fileUndefined,
+                                                                  nullptr, sited()));
+      }
       --cycleDepth;
       Preprocessed& run = *cycle.run;
       run.atInclude = true;
@@ -1448,8 +1456,10 @@ struct SourceConfiguration::Impl
       if (j == SIZE_MAX || state[j] != 2 || contextDepth >= 200)
         return nullptr;
       ++contextDepth;
+      Running run(*this, j, true);
       auto result = std::make_unique<Preprocessed>(preprocessText(texts[j], includedBy(j, false), &defines, &here, cBuild, includedSystemHeaders(), &hereSystem,
-                                                                  headerInContext(j), &hereOnce, results[j].get(), &herePerturbed, &varying, &fileUndefined));
+                                                                  headerInContext(j), &hereOnce, results[j].get(), &herePerturbed, &varying, &fileUndefined,
+                                                                  nullptr, sited()));
       --contextDepth;
       if (result->pragmaOnce && result->guard.empty())
         result->onceFile = uint32_t(j);
@@ -1457,6 +1467,329 @@ struct SourceConfiguration::Impl
     };
   }
   int contextDepth = 0;
+
+  // The runs of preprocessText that `of`, atInclude and headerInContext make, as they are made: each with the file it
+  // preprocesses, for atInclude's and headerInContext's, which preprocess a header where an #include includes it, the
+  // run whose #include line that is (SIZE_MAX for `of`'s), and the file whose `of` run that is in the end (root);
+  // running, those being made, the innermost last; ofRun, a file's run by `of`; reaches, by file, the files that the
+  // #include lines of its runs include (includedBy): its `of` run's, and those made in it.
+  struct Run
+  {
+    size_t file, parent, root;
+  };
+  std::vector<Run> runs;
+  std::vector<size_t> running, ofRun;
+  std::vector<std::set<size_t>> reaches;
+  struct Running
+  {
+    Impl& impl;
+    Running(Impl& impl, size_t file, bool atInclude) : impl(impl)
+    {
+      size_t parent = atInclude && !impl.running.empty() ? impl.running.back() : SIZE_MAX;
+      impl.runs.push_back({file, parent, parent == SIZE_MAX ? file : impl.runs[parent].root});
+      impl.running.push_back(impl.runs.size() - 1);
+      if (!atInclude)
+        impl.ofRun[file] = impl.runs.size() - 1;
+    }
+    ~Running() { impl.running.pop_back(); }
+  };
+  // C++: the #include lines of converted headers that C reads in those runs (preprocessText's includedHere): the run it
+  // is in, the header, whether C reads it there as the converter did, and else the names C's #if lines read there
+  // (Preprocessed::reads of its run there) whose value there is not the one the header's preprocessing begins with
+  // (fileBases, programBase), with their value there, and the lines C drops there (Preprocessed::dropped, notReread).
+  // A header is preprocessed once, as `of` has it, and converted so: one that every #include of C++'s translation units
+  // reads otherwise, each with one value of a name its #if lines read, is preprocessed again with it
+  // (headersAsIncluded), and its lines that every such #include drops are an error (checkHeadersAsIncluded). Until
+  // 2026-12-13 a header was preprocessed with the build's macros alone: Eigen's StlFunctors.h, which Eigen/Core
+  // includes after Macros.h defines EIGEN_COMP_CXXVER 20, kept its `#if (EIGEN_COMP_CXXVER < 17)` group of C++14's
+  // unary_negate, as a header of `#if CXXVER < 17` `inline int pick(int)` kept the overload that C++ compiles in no
+  // file, which a call of `pick(1)` then took over `pick(long)`, silently (each #include, C++ reading the header
+  // otherwise there, dropping top-level declarations, which kpp has for every file: headerDifference).
+  struct Site
+  {
+    size_t run, header;
+    bool asConverted;
+    std::vector<std::pair<std::string, std::optional<std::string>>> otherwise;
+    std::vector<std::pair<uint32_t, uint32_t>> dropped;
+  };
+  std::vector<Site> sites;
+  std::unordered_map<const Preprocessed*, size_t> resultFiles; // (results' files)
+  HeaderIncludedHere includedHere = [this](const Preprocessed& header, const Preprocessed* here)
+  {
+    auto file = resultFiles.find(&header);
+    if (running.empty() || file == resultFiles.end())
+      return;
+    Site site{running.back(), file->second, here == nullptr, {}, {}};
+    if (here)
+    {
+      auto fileBase = fileBases.find(site.header);
+      const MacroTable& base = fileBase != fileBases.end() ? fileBase->second : programBase();
+      for (const auto& [name, read] : here->reads)
+      {
+        auto b = base.find(name);
+        if (!read.system && !sameMacro(read.value, b == base.end() ? std::nullopt : std::optional<std::string>(b->second), includedSystemHeaders()))
+          site.otherwise.emplace_back(name, read.value);
+      }
+      // (C's run there takes a group the converter's took and C skips, as it took it, where C read it before there, or
+      // else as one C skips there: notReread)
+      site.dropped = here->dropped;
+      for (const Preprocessed::NotReread& group : here->notReread)
+        site.dropped.push_back({group.begin, group.end});
+    }
+    sites.push_back(std::move(site));
+  };
+  const HeaderIncludedHere* sited() const { return cBuild ? nullptr : &includedHere; }
+  // The headers preprocessed again with their includers' macros (headersAsIncluded), the files preprocessed again for
+  // them in all (preprocessAgain), and the passes of `of` it took.
+  std::set<size_t> givenIncludersMacros;
+  int filesPreprocessedAgain = 0, includerPasses = 0;
+
+  // C++: the runs of C++'s translation units (sites): the `of` run of a file of a source's extension, or of one that
+  // no #include includes; the `of` run of a header that an #include in such a run reads as the converter did; and the
+  // runs made where an #include in such a run includes a header (headerInContext's, atInclude's). (Not a header's
+  // `of` run that its #include lines all read otherwise: C++ includes it so nowhere.)
+  std::vector<char> translationUnitRuns() const
+  {
+    std::vector<std::vector<size_t>> reached(runs.size());
+    for (size_t r = 0; r < runs.size(); ++r)
+      if (runs[r].parent != SIZE_MAX)
+        reached[runs[r].parent].push_back(r);
+    for (const Site& site : sites)
+      if (site.asConverted && ofRun[site.header] != SIZE_MAX)
+        reached[site.run].push_back(ofRun[site.header]);
+    std::vector<char> included(paths.size(), 0);
+    for (const std::set<size_t>& files : reaches)
+      for (size_t j : files)
+        included[j] = 1;
+    std::vector<char> unit(runs.size(), 0);
+    std::vector<size_t> work;
+    for (size_t i = 0; i < paths.size(); ++i)
+    {
+      std::string ext = paths[i].extension().string();
+      bool source = ext == ".c" || ext == ".cc" || ext == ".cpp" || ext == ".cxx" || ext == ".c++" || ext == ".C" || ext == ".m" || ext == ".mm";
+      if (ofRun[i] != SIZE_MAX && (source || !included[i]))
+      {
+        unit[ofRun[i]] = 1;
+        work.push_back(ofRun[i]);
+      }
+    }
+    while (!work.empty())
+    {
+      size_t r = work.back();
+      work.pop_back();
+      for (size_t next : reached[r])
+        if (!unit[next])
+        {
+          unit[next] = 1;
+          work.push_back(next);
+        }
+    }
+    return unit;
+  }
+
+  // C++, once `of` preprocessed every file: a header that no #include of C++'s translation units reads as the converter
+  // did (sites), where they all have one value of a name its #if lines read otherwise there, gets it where its
+  // preprocessing begins (fileBases), as C++ has it in every file that includes the header; those that did.
+  std::vector<size_t> headersAsIncluded()
+  {
+    std::vector<char> unit = translationUnitRuns();
+    struct Agreed
+    {
+      bool read = false, asConverted = false;
+      std::vector<std::pair<std::string, std::optional<std::string>>> names;
+    };
+    std::vector<Agreed> agreed(paths.size());
+    for (const Site& site : sites)
+      if (unit[site.run])
+      {
+        Agreed& a = agreed[site.header];
+        if (site.asConverted)
+          a.asConverted = true;
+        else if (!a.read)
+        {
+          a.read = true;
+          a.names = site.otherwise;
+        }
+        else
+          std::erase_if(a.names, [&](const std::pair<std::string, std::optional<std::string>>& name)
+          {
+            auto there = std::find_if(site.otherwise.begin(), site.otherwise.end(), [&](const auto& o) { return o.first == name.first; });
+            return there == site.otherwise.end() || !sameMacro(there->second, name.second, includedSystemHeaders());
+          });
+      }
+    std::vector<size_t> given;
+    for (size_t j = 0; j < paths.size(); ++j)
+      if (agreed[j].read && !agreed[j].asConverted && !agreed[j].names.empty())
+      {
+        MacroTable& base = fileBases.try_emplace(j, programBase()).first->second;
+        for (const auto& [name, value] : agreed[j].names)
+          if (value)
+            base[name] = *value;
+          else
+            base.erase(name);
+        givenIncludersMacros.insert(j);
+        given.push_back(j);
+      }
+    return given;
+  }
+
+  // C++: a header's lines that the converter reads and that every #include of C++'s translation units drops, none
+  // reading the header as the converter did (sites), where they have no one value of what it reads otherwise
+  // (headersAsIncluded): code of no file of the program, which its conversion would make the program's. An error at
+  // the first line of code of them (Preprocessed::includerErrors).
+  void checkHeadersAsIncluded()
+  {
+    std::vector<char> unit = translationUnitRuns();
+    using Lines = std::vector<std::pair<uint32_t, uint32_t>>;
+    // (in order, those that overlap or touch one)
+    auto sorted = [](Lines lines)
+    {
+      std::sort(lines.begin(), lines.end());
+      Lines out;
+      for (auto [begin, end] : lines)
+        if (!out.empty() && begin <= out.back().second)
+          out.back().second = std::max(out.back().second, end);
+        else if (begin < end)
+          out.push_back({begin, end});
+      return out;
+    };
+    // (the [begin, end) of a's lines that b holds too, or does not: both sorted)
+    auto both = [](const Lines& a, const Lines& b, bool in)
+    {
+      Lines out;
+      size_t k = 0;
+      for (auto [begin, end] : a)
+      {
+        while (k < b.size() && b[k].second <= begin)
+          ++k;
+        for (size_t m = k; m < b.size() && b[m].first < end && begin < end; ++m)
+        {
+          if (in)
+            out.push_back({std::max(begin, b[m].first), std::min(end, b[m].second)});
+          else if (b[m].first > begin)
+            out.push_back({begin, b[m].first});
+          begin = std::max(begin, b[m].second);
+        }
+        if (!in && begin < end)
+          out.push_back({begin, end});
+      }
+      return out;
+    };
+    struct Dropped
+    {
+      bool read = false, asConverted = false;
+      Lines lines;
+      const Site* first = nullptr;
+    };
+    std::vector<Dropped> dropped(paths.size());
+    for (const Site& site : sites)
+      if (unit[site.run])
+      {
+        Dropped& d = dropped[site.header];
+        if (site.asConverted)
+          d.asConverted = true;
+        else if (!d.read)
+        {
+          d.read = true;
+          d.lines = sorted(site.dropped);
+          d.first = &site;
+        }
+        else if (!d.lines.empty())
+          d.lines = both(d.lines, sorted(site.dropped), true);
+      }
+    for (size_t j = 0; j < paths.size(); ++j)
+    {
+      const Dropped& d = dropped[j];
+      if (!d.read || d.asConverted || d.lines.empty() || !results[j])
+        continue;
+      Preprocessed& p = *results[j];
+      std::string text = significantText(p.configured);
+      size_t at = SIZE_MAX;
+      for (auto [begin, end] : both(d.lines, sorted(p.dropped), false))
+      {
+        for (size_t pos = begin; pos < end && pos < text.size() && at == SIZE_MAX;)
+        {
+          size_t lineEnd = std::min(logicalLineEnd(text, pos, false), text.size());
+          size_t first = text.find_first_not_of(" \t\r\n", pos);
+          if (first < lineEnd && first < end && text[first] != '#')
+            at = first;
+          pos = lineEnd + 1;
+        }
+        if (at != SIZE_MAX)
+          break;
+      }
+      if (at == SIZE_MAX)
+        continue;
+      std::string why;
+      if (!d.first->otherwise.empty())
+      {
+        const auto& [name, value] = d.first->otherwise.front();
+        auto read = p.reads.find(name);
+        why = " (its #if lines read " + name + ", which is " + shownMacro(value) + " where " + paths[runs[d.first->run].file].filename().string() +
+              " includes it, and " + shownMacro(read == p.reads.end() ? std::nullopt : read->second.value) + " where the converter preprocessed it)";
+      }
+      p.includerErrors.push_back({uint32_t(at), paths[j].filename().string(),
+                                  "C++ drops this line at every #include of the header, each reading it otherwise than the converter, which converts "
+                                  "a header once and reads the line" + why + ", with no one value of what they read otherwise, which the converter "
+                                  "would preprocess the header with: the conversion would make code that C++ compiles in none of the program's "
+                                  "files the program's"});
+    }
+  }
+
+  // C++: the headers that headersAsIncluded gave their includers' macros (given), and the files whose runs read one of
+  // them, directly or through the headers their #include lines include (reaches), to be preprocessed again (`of`
+  // again: filesPreprocessedAgain counts them). Any other file's runs read none of them, and are as they were.
+  void preprocessAgain(const std::vector<size_t>& given)
+  {
+    std::vector<std::vector<size_t>> readers(paths.size());
+    for (size_t k = 0; k < reaches.size(); ++k)
+      for (size_t j : reaches[k])
+        readers[j].push_back(k);
+    std::vector<char> again(paths.size(), 0);
+    std::vector<size_t> work = given;
+    for (size_t j : given)
+      again[j] = 1;
+    while (!work.empty())
+    {
+      size_t j = work.back();
+      work.pop_back();
+      for (size_t k : readers[j])
+        if (!again[k])
+        {
+          again[k] = 1;
+          work.push_back(k);
+        }
+    }
+    for (size_t i = 0; i < paths.size(); ++i)
+      if (again[i])
+      {
+        resultFiles.erase(results[i].get());
+        results[i].reset();
+        state[i] = 0;
+        runOf[i] = SIZE_MAX;
+        reaches[i].clear();
+        ++filesPreprocessedAgain;
+      }
+    // (an include cycle's error is at an #include of a file that its header reaches again, both preprocessed again or
+    // neither; the sites of the runs of those preprocessed again go, their runs being no translation unit's now)
+    for (std::set<size_t>& files : includers)
+      std::erase_if(files, [&](size_t k) { return again[k] != 0; });
+    std::erase_if(cycleErrors, [&](const std::pair<size_t, Preprocessed::IncluderError>& error) { return again[error.first] != 0; });
+    std::erase_if(sites, [&](const Site& site) { return again[runs[site.run].root] != 0; });
+    cycles.clear();
+    ownTypes.clear();
+    ownExpressions.clear();
+    ownObjects.clear();
+  }
+  void startPreprocessing()
+  {
+    runs.clear();
+    running.clear();
+    ofRun.assign(paths.size(), SIZE_MAX);
+    reaches.assign(paths.size(), {});
+    sites.clear();
+    resultFiles.clear();
+  }
 
   const Preprocessed* find(const std::filesystem::path& p) const
   {

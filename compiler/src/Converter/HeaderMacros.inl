@@ -548,6 +548,7 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
   impl->state.assign(paths.size(), 0);
   impl->runOf.assign(paths.size(), SIZE_MAX);
   impl->includers.assign(paths.size(), {});
+  impl->startPreprocessing();
   // C: a name whose every #define is a fallback is no name the library defines, which would make its
   // tests' answer the library's own: a header the conversion does not read may define it first
   // (`#ifndef M_PI` `#define M_PI ...`, which math.h answers), so its tests are decisions
@@ -789,6 +790,24 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
     }
   for (size_t i = 0; i < paths.size(); ++i)
     impl->of(i);
+  // C++: a header that every #include of the program's translation units reads otherwise, each with one value of a name
+  // its #if lines read, preprocessed again with it, and the files that include it, directly or not, with it
+  // (headersAsIncluded, preprocessAgain), as many times as headers of such headers need, four at most; the lines of a
+  // header that they all drop otherwise, an error (checkHeadersAsIncluded).
+  if (!impl->cBuild)
+  {
+    for (int again = 0; again < 4; ++again)
+    {
+      std::vector<size_t> given = impl->headersAsIncluded();
+      if (given.empty())
+        break;
+      impl->preprocessAgain(given);
+      for (size_t i = 0; i < paths.size(); ++i)
+        impl->of(i);
+      ++impl->includerPasses;
+    }
+    impl->checkHeadersAsIncluded();
+  }
   if (!impl->braceMacros.empty())
     impl->writeOutBraceMacros();
   // (the #include lines of an include cycle's that C reads otherwise than the converter: checkCycles; one at a line)

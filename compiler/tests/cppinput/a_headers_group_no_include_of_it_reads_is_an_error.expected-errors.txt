@@ -1,0 +1,4 @@
+# The errors a_headers_group_no_include_of_it_reads_is_an_error's conversion fails with, one a line (a part of the
+# converter's output): functors.h's pick(int), which the converter reads, preprocessing the header alone, and every
+# #include of it drops, a.cpp's and main.cpp's, each with its own LIB_CXXVER.
+functors.h:4: error: C++ drops this line at every #include of the header, each reading it otherwise than the converter, which converts a header once and reads the line (its #if lines read LIB_CXXVER, which is `20` where a.cpp includes it, and undefined where the converter preprocessed it), with no one value of what they read otherwise, which the converter would preprocess the header with: the conversion would make code that C++ compiles in none of the program's files the program's
