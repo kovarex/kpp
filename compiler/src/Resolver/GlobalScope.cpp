@@ -3973,6 +3973,11 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
     }
     const Ty* deducedBefore = r->deducedReturn;
     Impl::InstanceRecord::Recheck& rc = *r->recheck;
+    // (whether it is a generic lambda's call operator: asked before the check again, which gives a function instance's record a
+    // new Recheck (Walker::runFunctionInstance) and frees the one rc names. Until 2026-12-13 it was asked after: freed memory,
+    // so that an edit of a function template's body, or of a class its instances read, was now and then a build from scratch,
+    // "an instance of a changed template deduces another return type", where callers read the return type it declares)
+    const bool lambdaCall = rc.lambdaTy != nullptr;
     if (rc.member)
     {
       RecordInto into(&r->deps);
@@ -4045,7 +4050,8 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
     // `auto` (instantiateFunction's autoReturn, a generic lambda's call operator): one it declares is what they typed,
     // whatever the body now gives (kovarex, 2026-11-20: an error typed into the game's LuaHelper::pushContainer, an
     // i32 function whose `return undeclared;` gives no type, made that build and the one after the fix full ones).
-    bool callersRead = rc.lambdaTy || !r->body || (r->body->returnType && Impl::astMentionsAuto(r->body->returnType) && !r->body->trailingReturn);
+    bool callersRead = lambdaCall || !r->body ||
+                       (r->body->returnType && Impl::astMentionsAuto(r->body->returnType) && !r->body->trailingReturn);
     if (callersRead && r->deducedReturn != deducedBefore)
       return why = "an instance of a changed template deduces another return type", false;
   }
