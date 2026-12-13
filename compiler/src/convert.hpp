@@ -130,6 +130,10 @@ int writeOutCStatementMacros(const std::vector<std::string*>& texts);
 // namespace aud {`, Cycles' -D flag CCL_NAMESPACE_BEGIN) written out in the texts before anything reads them, so that the
 // conversion's parse reads the namespace (Converter/SourceEdits.inl). Returns how many uses it wrote out.
 int writeOutNamespaceMacros(const std::vector<std::string*>& texts);
+// And the uses of the object-like macros that are a namespace's name (glog's and gflags' MUTEX_NAMESPACE, gflags'
+// `#define GFLAGS_NAMESPACE google`), after `namespace` and before `::`, as the definition each text reads there gives them,
+// by the #include lines of the texts (paths, each text's) (Converter/SourceEdits.inl). Returns how many it wrote out.
+int writeOutNamespaceNameMacros(const std::vector<std::string*>& texts, const std::vector<std::filesystem::path>& paths);
 // C++: the object-like macros whose text, in one of the texts' definitions at least, opens or closes braces it does not
 // close or open (Blender's MaterialX node macros), or names such a macro: those SourceConfiguration writes out at their
 // uses as C has them there (Converter/SourceEdits.inl).

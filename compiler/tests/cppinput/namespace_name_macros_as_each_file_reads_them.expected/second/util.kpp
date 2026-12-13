@@ -1,0 +1,5 @@
+// A header that names FLAGS_NAMESPACE without defining it: its includer has included declare.h before it.
+namespace google_flags
+{
+inline i32 twice(i32 value) { return 2 * value; }
+}

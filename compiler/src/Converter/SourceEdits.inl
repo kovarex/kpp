@@ -2443,6 +2443,409 @@ int writeOutNamespaceMacros(const std::vector<std::string*>& texts)
 
 namespace
 {
+  // A name macro's definition as a text reads it at a point (writeOutNamespaceNameMacros): not known there (a header's
+  // includer may give it one), undefined there (an #undef, or no definition before it in a text that no text includes),
+  // one name, or another (a body that is no name, or what an #if group that this reading does not decide may change). And
+  // in what a text leaves (effects), a definition that holds where the name is undefined before it (orDefault).
+  struct NameMacroState
+  {
+    enum class Kind
+    {
+      Unknown,
+      Undefined,
+      Defined,
+      Other,
+      DefinedWhereUndefined
+    };
+    Kind kind = Kind::Unknown;
+    std::string body;
+    bool operator==(const NameMacroState& other) const { return kind == other.kind && body == other.body; }
+  };
+
+  // A text's #include, #define and #undef lines, by which a name macro's definition is read at a point: an #include's
+  // spelling (name) and whether it is in angle brackets, a #define's name and its body where that is one name (empty
+  // otherwise: no name macro's definition, which ends one as an #undef does), an #undef's name. reach: whether C++ reads
+  // the line wherever it reads the text, by the #if groups around it: always (none, the text's include guard, `#if 1`),
+  // never (`#if 0`) or maybe (any other condition). orDefault: a #define of the name that the #ifndef right around it tests
+  // (`#ifndef NS` `#define NS lib` `#endif`), which defines it only where it is undefined.
+  struct NameMacroDirective
+  {
+    enum class Kind
+    {
+      Include,
+      Define,
+      Undef
+    };
+    enum class Reach
+    {
+      Always,
+      Never,
+      Maybe
+    };
+    Kind kind = Kind::Include;
+    size_t offset = 0;
+    std::string name, body;
+    bool angled = false;
+    Reach reach = Reach::Always;
+    bool orDefault = false;
+  };
+
+  // The directive of a text's logical line (cMacroLogicalLine) that a name macro's definition depends on, if it is one.
+  std::optional<NameMacroDirective> nameMacroDirective(const std::string& line, size_t offset)
+  {
+    size_t after = 0;
+    std::string word = cDirectiveWord(line, after);
+    NameMacroDirective d;
+    d.offset = offset;
+    if (word == "include" || word == "include_next" || word == "import")
+    {
+      size_t open = line.find_first_not_of(' ', after);
+      if (open == std::string::npos || (line[open] != '"' && line[open] != '<'))
+        return std::nullopt;
+      size_t close = line.find(line[open] == '"' ? '"' : '>', open + 1);
+      if (close == std::string::npos)
+        return std::nullopt;
+      d.kind = NameMacroDirective::Kind::Include;
+      d.name = line.substr(open + 1, close - open - 1);
+      d.angled = line[open] == '<';
+      return d;
+    }
+    if (word != "define" && word != "undef")
+      return std::nullopt;
+    size_t k = line.find_first_not_of(' ', after);
+    d.name = k == std::string::npos ? std::string() : cMacroIdentifierAt(line, k);
+    if (d.name.empty())
+      return std::nullopt;
+    d.kind = word == "undef" ? NameMacroDirective::Kind::Undef : NameMacroDirective::Kind::Define;
+    if (d.kind == NameMacroDirective::Kind::Define)
+    {
+      bool functionLike = k + d.name.size() < line.size() && line[k + d.name.size()] == '(';
+      std::string body = functionLike ? std::string() : cMacroCollapsed(cMacroWithoutComments(line.substr(k + d.name.size())));
+      d.body = isPlainName(body) && body != d.name ? body : std::string();
+    }
+    return d;
+  }
+}
+
+// C++: the uses of the object-like macros that are a namespace's name (glog's `#define MUTEX_NAMESPACE
+// glog_internal_namespace_` and gflags' `#define MUTEX_NAMESPACE gflags_mutex_namespace`, each its library's mutex.h's;
+// gflags' `#define GFLAGS_NAMESPACE google`), written out in the texts before anything reads them, so that the
+// conversion's parse reads the namespace C++ names: until 2026-12-13 the namespace kept the macro's name, which made glog's
+// and gflags' Mutex classes one namespace's (17 errors of Blender's check; the overloads of two such namespaces, one
+// namespace in kpp, would have been one set, silently), and gflags' namespace another than glog's `google`. A macro whose
+// body is a name, in one of its definitions at least, and that a text names after `namespace` (`namespace NAME {`, `using
+// namespace NAME;`): each use after `namespace` (an alias's `namespace a = NAME` too) and before `::` (`NAME::Mutex`), in
+// the code and in the bodies of other macros (gflags' `#define DECLARE_int32(name) DECLARE_VARIABLE(::GFLAGS_NAMESPACE::int32,
+// I, name)`), is the body of the definition that the text reads there: by its own #define and #undef lines before it and
+// those of the texts it includes (by their spellings: from the text's directory, or the one text whose path ends with it),
+// as the #if groups around them say C++ reads them (the include guard and `#if 1` always, `#if 0` never, another maybe: a
+// definition there is none this reading decides, but `#ifndef NAME` `#define NAME body`, the body where the name is
+// undefined). A text that no text includes reads every name undefined but the build's -D flags; a use where the
+// definition is unknown (a header whose includer defines the name) is the body of the macro's one definition, among the
+// texts' and the -D flags, where it has one and no #if group may give it another. One that the text reads undefined stays
+// the name, as in C++ (Blender's `namespace theme` in resources.cc, beside overlay_shader_shared.hh's `#define theme
+// uniform_buf` for its shaders alone, `#ifdef GPU_SHADER`); so does one of a definition that is no name, or of two.
+// Returns how many uses it wrote out.
+int writeOutNamespaceNameMacros(const std::vector<std::string*>& texts, const std::vector<std::filesystem::path>& paths)
+{
+  namespaceNameMacroNames.clear();
+  // Each text's directives, the definitions of each name whose body is a name (and whether one is no name, or one that an
+  // #if group may skip), and the names written after `namespace`.
+  std::vector<std::vector<NameMacroDirective>> directives(texts.size());
+  std::map<std::string, std::set<std::string>> bodies;
+  std::set<std::string> otherBodies, afterNamespace;
+  for (size_t t = 0; t < texts.size(); ++t)
+  {
+    const std::string& text = *texts[t];
+    bool hasNamespace = text.find("namespace") != std::string::npos;
+    if (!hasNamespace && text.find('#') == std::string::npos)
+      continue;
+    // (the #if groups open at a line: the include guard, a group C++ always reads, one it never reads, one it may, and
+    // each #ifndef's name; the first #if of the text, an #ifndef whose name the next directive defines, is the guard)
+    enum class Group
+    {
+      Guard,
+      Always,
+      Never,
+      Maybe
+    };
+    struct Open
+    {
+      Group group;
+      std::string ifndef;
+    };
+    std::vector<Open> groups;
+    bool firstIf = true;
+    std::string guard; // (the first #if's #ifndef name, until the next directive)
+    bool lineStart = true;
+    bool namespaceBefore = false;
+    CToken token;
+    for (size_t i = 0; cppNextTextToken(text, i, lineStart, token);)
+    {
+      if (token.kind == CToken::Kind::Directive)
+      {
+        size_t end = token.begin;
+        std::string line = cMacroLogicalLine(text, token.begin, end);
+        size_t after = 0;
+        std::string word = cDirectiveWord(line, after);
+        std::string condition = after < line.size() ? cMacroCollapsed(cMacroWithoutComments(line.substr(after))) : std::string();
+        std::string guardName = std::move(guard);
+        guard.clear();
+        if (word == "if" || word == "ifdef" || word == "ifndef")
+        {
+          Group group = word == "if" && condition == "0" ? Group::Never : word == "if" && condition == "1" ? Group::Always : Group::Maybe;
+          groups.push_back({group, word == "ifndef" ? condition : std::string()});
+          if (firstIf && word == "ifndef" && isPlainName(condition))
+            guard = condition;
+          firstIf = false;
+          continue;
+        }
+        if (word == "else" || word == "elif" || word == "elifdef" || word == "elifndef")
+        {
+          if (!groups.empty())
+          {
+            Open& open = groups.back();
+            open.ifndef.clear();
+            open.group = open.group == Group::Always ? Group::Never
+                         : word == "else" && open.group == Group::Never ? Group::Always
+                                                                         : Group::Maybe;
+          }
+          continue;
+        }
+        if (word == "endif")
+        {
+          if (!groups.empty())
+            groups.pop_back();
+          continue;
+        }
+        std::optional<NameMacroDirective> d = nameMacroDirective(line, token.begin);
+        if (!d)
+          continue;
+        if (!guardName.empty() && d->kind == NameMacroDirective::Kind::Define && d->name == guardName && groups.size() == 1)
+          groups.back().group = Group::Guard;
+        for (size_t g = 0; g < groups.size(); ++g)
+        {
+          if (groups[g].group == Group::Never)
+            d->reach = NameMacroDirective::Reach::Never;
+          else if (groups[g].group == Group::Maybe && d->reach == NameMacroDirective::Reach::Always)
+          {
+            // (`#ifndef NAME` right around `#define NAME body`: the body where the name is undefined)
+            if (g + 1 == groups.size() && d->kind == NameMacroDirective::Kind::Define && groups[g].ifndef == d->name)
+              d->orDefault = true;
+            else
+              d->reach = NameMacroDirective::Reach::Maybe;
+          }
+        }
+        if (d->reach == NameMacroDirective::Reach::Never)
+          continue;
+        if (d->kind == NameMacroDirective::Kind::Define)
+        {
+          if (d->body.empty())
+            otherBodies.insert(d->name);
+          else
+          {
+            bodies[d->name].insert(d->body);
+            if (d->reach == NameMacroDirective::Reach::Maybe)
+              otherBodies.insert(d->name);
+          }
+        }
+        directives[t].push_back(std::move(*d));
+        continue;
+      }
+      std::string word = token.kind == CToken::Kind::Word ? text.substr(token.begin, token.end - token.begin) : std::string();
+      if (namespaceBefore && !word.empty())
+        afterNamespace.insert(word);
+      namespaceBefore = word == "namespace";
+    }
+  }
+  // (the build's -D flags, as the texts' definitions)
+  for (const auto& [name, body] : convertPredefines)
+    if (std::string collapsed = cMacroCollapsed(cMacroWithoutComments(body)); isPlainName(collapsed) && collapsed != name)
+      bodies[name].insert(collapsed);
+  std::set<std::string> candidates;
+  for (const auto& [name, of] : bodies)
+    if (afterNamespace.count(name))
+      candidates.insert(name);
+  if (candidates.empty())
+    return 0;
+  // The texts by their paths, and by their file names, for the #include lines (includedTexts).
+  std::map<std::string, size_t> byPath;
+  std::map<std::string, std::vector<size_t>> byFileName;
+  for (size_t t = 0; t < texts.size() && t < paths.size(); ++t)
+  {
+    byPath.emplace(paths[t].lexically_normal().generic_string(), t);
+    byFileName[paths[t].filename().string()].push_back(t);
+  }
+  auto includedTexts = [&](size_t t, const NameMacroDirective& d) -> std::vector<size_t>
+  {
+    std::filesystem::path spelled = std::filesystem::path(d.name).lexically_normal();
+    if (!d.angled && t < paths.size())
+      if (auto found = byPath.find((paths[t].parent_path() / spelled).lexically_normal().generic_string()); found != byPath.end())
+        return {found->second};
+    std::vector<size_t> out;
+    std::string suffix = "/" + spelled.generic_string();
+    if (auto named = byFileName.find(spelled.filename().string()); named != byFileName.end())
+      for (size_t k : named->second)
+      {
+        std::string path = paths[k].lexically_normal().generic_string();
+        if (path.size() >= suffix.size() && path.compare(path.size() - suffix.size(), suffix.size(), suffix) == 0)
+          out.push_back(k);
+      }
+    return out;
+  };
+  // (the texts that another text includes: a header, whose includer may define a name before it)
+  std::vector<bool> included(texts.size());
+  for (size_t t = 0; t < texts.size(); ++t)
+    for (const NameMacroDirective& d : directives[t])
+      if (d.kind == NameMacroDirective::Kind::Include)
+        for (size_t k : includedTexts(t, d))
+          if (k != t)
+            included[k] = true;
+  using States = std::map<std::string, NameMacroState>;
+  // A definition after another: `into`, the name's in a state (null where a text's effects have none of it yet), and
+  // what a directive or an included text leaves; maybe: the directive's #if group may skip it.
+  auto compose = [](const NameMacroState* into, const NameMacroState& effect, bool maybe) -> NameMacroState
+  {
+    NameMacroState out = effect;
+    if (effect.kind == NameMacroState::Kind::DefinedWhereUndefined && into)
+      out = into->kind == NameMacroState::Kind::Undefined ? NameMacroState{NameMacroState::Kind::Defined, effect.body} : *into;
+    if (maybe && !(into && *into == out))
+      out = {NameMacroState::Kind::Other, std::string()};
+    return out;
+  };
+  // What a text leaves of the candidates' definitions, read from its start to its end (effects, the names it changes),
+  // with those of the texts it includes; one an include cycle reads again changes nothing there.
+  std::map<size_t, States> effects;
+  std::set<size_t> reading;
+  std::function<void(size_t, size_t, States&)> apply;
+  std::function<const States&(size_t)> effectOf = [&](size_t t) -> const States&
+  {
+    if (auto found = effects.find(t); found != effects.end())
+      return found->second;
+    static const States none;
+    if (!reading.insert(t).second)
+      return none;
+    States state;
+    apply(t, std::string::npos, state);
+    reading.erase(t);
+    return effects[t] = std::move(state);
+  };
+  // The definitions after a text's directives before offset `before`, from those in `state` (a later #define of a name
+  // the text defines is the one, as in C++).
+  apply = [&](size_t t, size_t before, States& state)
+  {
+    for (const NameMacroDirective& d : directives[t])
+    {
+      if (d.offset >= before)
+        break;
+      bool maybe = d.reach == NameMacroDirective::Reach::Maybe;
+      if (d.kind == NameMacroDirective::Kind::Include)
+      {
+        std::vector<size_t> included = includedTexts(t, d);
+        for (size_t k : included)
+          for (const auto& [name, s] : effectOf(k))
+          {
+            auto found = state.find(name);
+            state[name] = included.size() == 1 ? compose(found == state.end() ? nullptr : &found->second, s, maybe) : NameMacroState{};
+          }
+        continue;
+      }
+      if (!candidates.count(d.name))
+        continue;
+      auto found = state.find(d.name);
+      NameMacroState next = d.kind == NameMacroDirective::Kind::Undef ? NameMacroState{NameMacroState::Kind::Undefined, std::string()}
+                            : d.body.empty()                          ? NameMacroState{NameMacroState::Kind::Other, std::string()}
+                            : d.orDefault ? NameMacroState{NameMacroState::Kind::DefinedWhereUndefined, d.body}
+                                          : NameMacroState{NameMacroState::Kind::Defined, d.body};
+      state[d.name] = compose(found == state.end() ? nullptr : &found->second, next, maybe);
+    }
+  };
+  int written = 0;
+  for (size_t t = 0; t < texts.size(); ++t)
+  {
+    std::string& text = *texts[t];
+    if (std::none_of(candidates.begin(), candidates.end(), [&](const std::string& name) { return text.find(name) != std::string::npos; }))
+      continue;
+    std::vector<std::pair<std::pair<size_t, size_t>, std::string>> uses;
+    // The definition of name that the text reads at offset.
+    auto definitionAt = [&](const std::string& name, size_t offset) -> NameMacroState
+    {
+      States state;
+      if (auto flag = convertPredefines.find(name); flag != convertPredefines.end())
+      {
+        std::string collapsed = cMacroCollapsed(cMacroWithoutComments(flag->second));
+        state[name] = isPlainName(collapsed) ? NameMacroState{NameMacroState::Kind::Defined, collapsed} : NameMacroState{NameMacroState::Kind::Other, std::string()};
+      }
+      else
+        state[name] = {included[t] ? NameMacroState::Kind::Unknown : NameMacroState::Kind::Undefined, std::string()};
+      apply(t, offset, state);
+      NameMacroState s = state[name];
+      if (s.kind == NameMacroState::Kind::DefinedWhereUndefined)
+        s = {NameMacroState::Kind::Unknown, std::string()};
+      const std::set<std::string>& of = bodies[name];
+      if (s.kind == NameMacroState::Kind::Unknown && of.size() == 1 && !otherBodies.count(name))
+        s = {NameMacroState::Kind::Defined, *of.begin()};
+      return s;
+    };
+    // The uses in [from, to): `NAME::` and `namespace NAME`, each written as the definition at offset `at` gives it (the
+    // code's at the use, a macro body's at its #define line).
+    std::function<void(size_t, size_t, std::optional<size_t>)> collect = [&](size_t from, size_t to, std::optional<size_t> at)
+    {
+      // (the last three tokens before this one: a word's text, or a punctuator's character)
+      std::string last[3];
+      bool lineStart = !at.has_value();
+      CToken token;
+      for (size_t i = from; i < to && cppNextTextToken(text, i, lineStart, token) && token.begin < to;)
+      {
+        if (token.kind == CToken::Kind::Directive)
+        {
+          // (a #define's body, past its name and parameters)
+          size_t end = token.begin;
+          std::string line = cMacroLogicalLine(text, token.begin, end);
+          size_t after = 0;
+          if (cDirectiveWord(line, after) == "define")
+          {
+            size_t name = text.find("define", token.begin) + 6;
+            name = text.find_first_not_of(" \t", name);
+            size_t body = name;
+            while (body < token.end && (std::isalnum(static_cast<unsigned char>(text[body])) || text[body] == '_'))
+              ++body;
+            if (body < token.end && text[body] == '(')
+              body = std::min(token.end, text.find(')', body) + 1);
+            if (body < token.end)
+              collect(body, token.end, token.begin);
+          }
+          continue;
+        }
+        std::string spelled = text.substr(token.begin, token.end - token.begin);
+        if (token.kind == CToken::Kind::Word && candidates.count(spelled))
+        {
+          size_t next = text.find_first_not_of(" \t", token.end);
+          bool qualifier = next != std::string::npos && text.compare(next, 2, "::") == 0;
+          bool named = last[0] == "namespace" || (last[0] == "=" && !last[1].empty() && isPlainName(last[1]) && last[2] == "namespace");
+          if (qualifier || named)
+            if (NameMacroState s = definitionAt(spelled, at ? *at : token.begin); s.kind == NameMacroState::Kind::Defined)
+              uses.push_back({{token.begin, token.end}, s.body});
+        }
+        last[2] = last[1];
+        last[1] = last[0];
+        last[0] = spelled;
+      }
+    };
+    collect(0, text.size(), std::nullopt);
+    std::sort(uses.begin(), uses.end());
+    for (auto it = uses.rbegin(); it != uses.rend(); ++it)
+    {
+      namespaceNameMacroNames.insert(text.substr(it->first.first, it->first.second - it->first.first));
+      text.replace(it->first.first, it->first.second - it->first.first, it->second);
+    }
+    written += int(uses.size());
+  }
+  return written;
+}
+
+namespace
+{
   // Whether a macro's body (collapsed, without comments) is the heads of statements one after another, each `for (...)`,
   // `if (...)`, `while (...)`, `switch (...)` or the name of a macro of such heads (heads), and nothing else: what the
   // statement after a use of the macro is the body of (writeOutStatementHeadMacros).
