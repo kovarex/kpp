@@ -1,0 +1,18 @@
+// spec: a function template's name converts to a pointer to a function only where an instance of it has the target's type exactly ([over.over] 1, [temp.deduct.funcaddr] 1): `T lowered(const T&)` has no instance of type f64(f64), whose parameter is no reference, so a cast or an initializer of a `f64 (*)(f64)` from it is an error, as clang++ and g++ have it
+// found converting Blender (2026-12-13): a call's deduction gave T the target's f64 and its instance, f64(const f64&), was taken; `(UnaryOpFunc)lowered` then called it with a double where it reads an address, silently (it crashed)
+// error: function_template_address_for_a_target_of_another_type_is_error.kpp:12: error: `lowered` is a function template, and no instance of it is a double(double) ([over.over])
+// error: function_template_address_for_a_target_of_another_type_is_error.kpp:13: error: `lowered` is a function template, and no instance of it is a double(double) ([over.over])
+// error: function_template_address_for_a_target_of_another_type_is_error.kpp:14: error: `lowered` is a function template, and no instance of it is a double(double) ([over.over])
+// error: function_template_address_for_a_target_of_another_type_is_error.kpp:15: error: `lowered` is a function template, and no instance of it is a double(double) ([over.over])
+template<typename T> T lowered(const T& a) { return a - 0.5; }
+using UnaryOpFunc = f64 (*)(f64);
+
+i32 main()
+{
+  UnaryOpFunc a = (UnaryOpFunc)lowered;
+  UnaryOpFunc b = static_cast<UnaryOpFunc>(lowered);
+  UnaryOpFunc c = UnaryOpFunc(lowered);
+  UnaryOpFunc d = lowered;
+  (void)a, (void)b, (void)c, (void)d;
+  return 0;
+}
