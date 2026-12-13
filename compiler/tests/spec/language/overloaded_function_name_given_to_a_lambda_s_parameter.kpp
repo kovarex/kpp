@@ -1,0 +1,54 @@
+// spec: the name of several functions given to the parameter of a lambda, of a pointer to a function, of an object's operator() (std::Function's too), as a parameter's default argument or to a functional cast `Unary(scaled)` is the function of that type, as given to a named function's parameter ([over.over] 1), and the same C++ prints the same; `nameof(f)` names them and needs none
+// factorio: DebugVisualizationRenderer's `addEntityLayer(settings.showNextWaypointBB, &DebugVisualizationRenderer::renderNextWaypointBB)`, a lambda taking a pointer to the member renderNextWaypointBB(const Entity&), beside one of (const Commandable&, i32) declared first: until 2026-12-13 the first one was passed, silently
+// found converting Blender (2026-12-13): its expression evaluator's `UnaryOpFunc(sin)` converted the name's first function, so a sin(f32) declared first would run on a double's bits, silently; the other forms here were codegen's "does not convert"
+class Renderer
+{
+public:
+  void draw(const i32& a, i32 width) { this.total += a * width; }
+  void draw(const f64& e) { this.total += i32(e * 10); }
+
+  i32 run()
+  {
+    using Method = void (Renderer::*)(const f64&);
+    std::Vector<Method> methods;
+    auto add = [&](bool on, Method method)
+    {
+      if (on)
+        methods.push_back(method);
+    };
+    add(true, &Renderer::draw);
+    for (Method m : methods)
+      (this.*m)(2.5);
+    return this.total;
+  }
+
+  i32 total = 0;
+};
+
+i32 scaled(i32 x) { return x * 3; }
+f64 scaled(f64 x) { return x * 2; }
+
+struct Runner
+{
+  f64 operator()(f64 (*f)(f64)) const { return f(2.5); }
+};
+
+f64 applied(f64 (*f)(f64) = &scaled) { return f(1.5); }
+
+using Unary = f64 (*)(f64);
+
+i32 main()
+{
+  Renderer r;
+  std::print(r.run(), " ");
+  f64 (*apply)(f64 (*)(f64)) = [](f64 (*f)(f64)) { return f(2.5); };
+  std::print(apply(&scaled), " ");
+  Runner run;
+  std::print(run(&scaled), " ");
+  std::Function<f64(f64 (*)(f64))> held = [](f64 (*f)(f64)) { return f(0.5); };
+  std::print(held(&scaled), " ");
+  std::print(applied(), " ");
+  std::println(Unary(scaled)(4.5));
+  std::println(nameof(scaled));
+  return 0;
+}
