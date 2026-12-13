@@ -1,0 +1,69 @@
+// spec: std::Complex<T> (std::complex, T f32 or f64): its parts, the arithmetic of two complex numbers and of a complex and a real number, == with either, compound assignment, conversion to a wider type (implicit) and to a narrower one (explicit), and its text "(re,im)"; a real operand is a real number, not a complex one with imaginary part +0, as C's Annex G and libstdc++ take it: `x - z` of z = u + iv has imaginary part -v, so -0 for v = +0; a product or a quotient with an infinite part is infinite where the formula gave NaN in both parts, and a quotient by zero is infinite (Annex G.5.1), with the signs of zero libstdc++'s
+// found converting Blender's Eigen (2026-12-13): `std::complex` was not declared (142 errors), nor in Blender's compositor's van_vliet filter and audaspace
+private void show(const char* label, const std::Complex<f64>& z)
+{
+  std::println(label, " (", std::significant(z.real(), 17), ",", std::significant(z.imag(), 17), ")");
+}
+
+private void showFloat(const char* label, const std::Complex<f32>& z)
+{
+  std::println(label, " (", std::significant(z.real(), 9), ",", std::significant(z.imag(), 9), ")");
+}
+
+int main()
+{
+  std::Complex<f64> z(3.0, 4.0);
+  std::Complex<f64> w(1.0, -2.0);
+  std::println(z, " ", z.real(), " ", z.imag(), " ", std::Complex<f64>(), " ", std::Complex<f64>(2.5));
+  show("z + w", z + w);
+  show("z - w", z - w);
+  show("z * w", z * w);
+  show("z / w", z / w);
+  show("-z", -z);
+  show("+z", +z);
+  show("z + 2", z + 2.0);
+  show("2 + z", 2.0 + z);
+  show("z - 2", z - 2.0);
+  show("2 - z", 2.0 - z);
+  show("z * 2", z * 2.0);
+  show("2 * z", 2.0 * z);
+  show("z / 2", z / 2.0);
+  show("2 / z", 2.0 / z);
+  show("1 - (1, +0)", 1.0 - std::Complex<f64>(1.0, 0.0));
+  show("(1, +0) - 1", std::Complex<f64>(1.0, 0.0) - 1.0);
+  show("-0 * (1, 2)", -0.0 * std::Complex<f64>(1.0, 2.0));
+  show("(1, 1) / 3", std::Complex<f64>(1.0, 1.0) / 3.0);
+  show("(1e300, 1e300) * (1e10, 1)", std::Complex<f64>(1e300, 1e300) * std::Complex<f64>(1e10, 1.0));
+  show("(1e300, 1e-300) / (1e-300, 1e300)", std::Complex<f64>(1e300, 1e-300) / std::Complex<f64>(1e-300, 1e300));
+  f64 inf = std::Limits<f64>::infinity();
+  f64 nan = std::Limits<f64>::quiet_NaN();
+  std::Complex<f64> product = std::Complex<f64>(inf, nan) * std::Complex<f64>(2.0, 1.0);
+  std::println("(inf, nan) * (2, 1) infinite ", std::isinf(product.real()) || std::isinf(product.imag()));
+  show("(1, 1) / 0", std::Complex<f64>(1.0, 1.0) / std::Complex<f64>(0.0, 0.0));
+  show("(1, 1) / (inf, 2)", std::Complex<f64>(1.0, 1.0) / std::Complex<f64>(inf, 2.0));
+  std::Complex<f64> v = z;
+  v += w;
+  show("v += w", v);
+  v -= 1.0;
+  show("v -= 1", v);
+  v *= w;
+  show("v *= w", v);
+  v /= std::Complex<f64>(0.0, 1.0);
+  show("v /= i", v);
+  v *= 0.5;
+  show("v *= 0.5", v);
+  v.real(7.0);
+  v.imag(-1.0);
+  show("parts set", v);
+  std::println(z == std::Complex<f64>(3.0, 4.0), " ", z != w, " ", std::Complex<f64>(2.0, 0.0) == 2.0, " ",
+               2.0 == std::Complex<f64>(2.0, 0.0), " ", z == 3.0);
+  std::Complex<f32> small(0.1f, 0.2f);
+  std::Complex<f64> wide = small;
+  std::Complex<f32> narrow(std::Complex<f64>(1.0 / 3, 2.0 / 3));
+  showFloat("small * small", small * small);
+  showFloat("small / (0.3, 0.7)", small / std::Complex<f32>(0.3f, 0.7f));
+  show("wide", wide);
+  showFloat("narrow", narrow);
+  std::println(sizeof(std::Complex<f32>), " ", sizeof(std::Complex<f64>), " ", small);
+  return 0;
+}

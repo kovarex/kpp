@@ -243,6 +243,12 @@ Clang's model, one file at a time with every name declared before its use, canno
   the C locale, matched as ECMAScript's backtracking is, on a stack of its own in the heap. The other grammars (basic,
   extended, awk, grep, egrep) are not declared, so a program that names one does not compile; groups and lookaheads
   nest at most 250 deep (error_space).
+- **`<complex>`** is the library's Complex ([stdlib/complex.md](stdlib/complex.md)), of f32 or f64 parts. Its values
+  at zeros, infinities and NaNs are C's (Annex G), as C++ defines them through C's functions, and glibc's where C
+  leaves a sign open. A real operand is a real number, as in C and libstdc++ (the imaginary part of 1 - (1 + i0) is
+  -0, where the standard's (1 + i0) - (1 + i0) gives +0), and pow of a complex number and an int multiplies by
+  repeated squaring in the number's own type, as libstdc++'s does. The functions of a Complex<f32> are computed in f64
+  and rounded once.
 
 ### 5. Interop: C only
 

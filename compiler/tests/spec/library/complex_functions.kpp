@@ -1,0 +1,71 @@
+// spec: <complex>'s functions of std::Complex<T>: exp, log, log10, sqrt, pow (of two complex numbers, of a complex and a real number either way, of a complex number and an int), the trigonometric and hyperbolic functions and their inverses, abs, arg, norm, conj, proj and polar, of f64 and of f32 (a Complex<f32>'s computed in f64 and rounded), each on the principal branch C gives it; the values as libstdc++'s to 15 significant digits (f64) and 6 (f32)
+// found converting Blender's Eigen (2026-12-13): `std::complex` was not declared (142 errors), nor in Blender's compositor's van_vliet filter and audaspace
+private void show(const char* label, const std::Complex<f64>& z)
+{
+  std::println(label, " (", std::significant(z.real(), 15), ",", std::significant(z.imag(), 15), ")");
+}
+
+private void showFloat(const char* label, const std::Complex<f32>& z)
+{
+  std::println(label, " (", std::significant(z.real(), 6), ",", std::significant(z.imag(), 6), ")");
+}
+
+int main()
+{
+  std::Array<std::Complex<f64>, 3> points = { std::Complex<f64>(0.5, 0.25), std::Complex<f64>(-1.5, 2.0),
+                                              std::Complex<f64>(2.0, -3.0) };
+  for (const std::Complex<f64>& z : points)
+  {
+    std::println("z = ", z);
+    show("exp", std::exp(z));
+    show("log", std::log(z));
+    show("log10", std::log10(z));
+    show("sqrt", std::sqrt(z));
+    show("sin", std::sin(z));
+    show("cos", std::cos(z));
+    show("tan", std::tan(z));
+    show("asin", std::asin(z));
+    show("acos", std::acos(z));
+    show("atan", std::atan(z));
+    show("sinh", std::sinh(z));
+    show("cosh", std::cosh(z));
+    show("tanh", std::tanh(z));
+    show("asinh", std::asinh(z));
+    show("acosh", std::acosh(z));
+    show("atanh", std::atanh(z));
+    show("pow z^(0.5, -1)", std::pow(z, std::Complex<f64>(0.5, -1.0)));
+    show("pow z^2.5", std::pow(z, 2.5));
+    show("pow 2^z", std::pow(2.0, z));
+    show("pow z^3", std::pow(z, 3));
+    show("pow z^-2", std::pow(z, -2));
+    show("conj", std::conj(z));
+    show("proj", std::proj(z));
+    std::println("abs ", std::significant(std::abs(z), 15), " arg ", std::significant(std::arg(z), 15), " norm ",
+                 std::significant(std::norm(z), 15));
+  }
+  show("polar(2, 1)", std::polar(2.0, 1.0));
+  show("polar(3)", std::polar(3.0));
+  show("pow (-8)^(1/3)", std::pow(std::Complex<f64>(-8.0, 0.0), 1.0 / 3));
+  show("pow 0^2", std::pow(std::Complex<f64>(0.0, 0.0), 2));
+  show("pow 4^0.5", std::pow(std::Complex<f64>(4.0, 0.0), 0.5));
+  show("sqrt(-4)", std::sqrt(std::Complex<f64>(-4.0, 0.0)));
+  show("sqrt(-4 - 0i)", std::sqrt(std::Complex<f64>(-4.0, -0.0)));
+  show("log(-1)", std::log(std::Complex<f64>(-1.0, 0.0)));
+  show("log(-1 - 0i)", std::log(std::Complex<f64>(-1.0, -0.0)));
+  show("atanh(0.5)", std::atanh(std::Complex<f64>(0.5, 0.0)));
+  show("acos(2)", std::acos(std::Complex<f64>(2.0, 0.0)));
+  show("asin(2 - 0i)", std::asin(std::Complex<f64>(2.0, -0.0)));
+  std::Complex<f32> f(0.75f, -1.25f);
+  showFloat("f32 exp", std::exp(f));
+  showFloat("f32 log", std::log(f));
+  showFloat("f32 sqrt", std::sqrt(f));
+  showFloat("f32 sin", std::sin(f));
+  showFloat("f32 tanh", std::tanh(f));
+  showFloat("f32 asin", std::asin(f));
+  showFloat("f32 atanh", std::atanh(f));
+  showFloat("f32 pow", std::pow(f, std::Complex<f32>(1.5f, 0.5f)));
+  showFloat("f32 pow int", std::pow(f, 5));
+  std::println("f32 abs ", std::significant(std::abs(f), 6), " arg ", std::significant(std::arg(f), 6), " sizes ",
+               sizeof(std::exp(f)), " ", sizeof(std::abs(f)));
+  return 0;
+}
