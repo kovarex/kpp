@@ -1,0 +1,32 @@
+// spec: a using-declaration of a name that its namespace does not declare is an error where it is written, at block scope and at a namespace's, in a template's body too, as in C++ ([namespace.udecl] 1): a call of the name is not left to whatever else of it is visible, here numext::twice itself, which the call would run until the stack ran out
+// found converting Blender's Eigen (2026-12-13): numext::tan, `using std::tan; return tan(x);` (EIGEN_USING_STD, and std had no tan), said nothing and called itself, a crash (exit 139) where C++ runs std::tan
+// error: using_declaration_of_an_undeclared_name_is_error.kpp:11: error: 'std::noSuchFunction' is not declared
+// error: using_declaration_of_an_undeclared_name_is_error.kpp:18: error: 'std::noSuchType' is not declared
+// error: using_declaration_of_an_undeclared_name_is_error.kpp:21: error: 'nowhere' is not declared
+// error: using_declaration_of_an_undeclared_name_is_error.kpp:25: error: 'geometry::noSuchHalf' is not declared
+namespace numext
+{
+  template<typename T> T twice(const T& x)
+  {
+    using std::noSuchFunction;
+    return twice(x);
+  }
+}
+
+namespace geometry
+{
+  using std::noSuchType;
+}
+
+using nowhere::thing;
+
+i32 halve(i32 x)
+{
+  using geometry::noSuchHalf;
+  return x / 2;
+}
+
+i32 main()
+{
+  return numext::twice(2) + halve(4);
+}
