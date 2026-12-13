@@ -4471,6 +4471,14 @@
           counts.add("class and interface ids passed by address");
           continue;
         }
+        // A type's plain name before a declarator that kpp's grammar reads as a call (`uint (*tris)[3] = nullptr;`): the
+        // qualifier of its declaration (noteDeclarationReadAsCall), before whatever else writes the name (a renamed alias).
+        if (t.getKind() == TokenKind::Identifier && !declarationTypeQualifiers.empty())
+          if (auto q = declarationTypeQualifiers.find(i); q != declarationTypeQualifiers.end())
+          {
+            insertBefore(t.offset, q->second);
+            counts.add("types' plain names before a declarator that kpp's grammar reads as a call written qualified");
+          }
         if (t.getKind() == TokenKind::Identifier && !fileAliasRenames.empty() &&
             !(i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon))))
           if (auto rename = fileAliasRenames.find(std::string(spelling(i)));
@@ -4964,7 +4972,8 @@
           std::string name(spelling(i));
           if (const DirectiveRange* via = directiveFinding(name, t.offset, i + 1 < toks.size() && toks[i + 1].is(P::ColonColon), true);
               via && (via->removed || (libraryTypes && libraryTypes->count(name)) || globalNamed(name)) &&
-              !declaredCloser(name, t.offset, via->at, true) && (!declaredNameAt(i) || elaboratedTypeUseAt(i)))
+              !declaredCloser(name, t.offset, via->at, true) && (!declaredNameAt(i) || elaboratedTypeUseAt(i)) &&
+              !declarationTypeQualifiers.count(i)) // (qualified so above)
           {
             insert(t.offset, via->key);
             counts.add(via->removed ? "names of a removed using-directive qualified" : "names clashing with a global one qualified by their namespace");

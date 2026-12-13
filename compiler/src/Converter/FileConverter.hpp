@@ -909,6 +909,140 @@
           }
       }
     }
+    // C++'s declaration that kpp's grammar reads as a call (design.md 22, "Parenthesised declarators"): a statement's
+    // pointer to an array, or reference to one, after a type's plain name, `uint (*tris)[3] = nullptr;`, `Pair (&row)[2]
+    // = grid[1];`, which C++ reads as a declaration ([stmt.ambig] 1), and a grammar that does not know the name's kind,
+    // kpp's, as a call indexed or assigned to; the parse of the C++ input reads it so too. So: a call whose callee the
+    // resolver found a type's name (a class, an enumeration, an alias, a typedef, a template's type parameter) and whose
+    // one argument is `*name` or `&name`, followed by `[` or `=`, each operand of a comma after it another declarator of
+    // the declaration (Blender's `EDBMSplitElem (*pair_iter)[2], (*pair_array)[2] = nullptr;`). Its names are locals to
+    // the function's end (localNames; until 2026-12-13 none, and a namespace's function of the name that a
+    // using-directive finds was written for the local, `uint (*geo::tally)[3]`), and the type's name is written after the
+    // qualifier of its declaration (declarationTypeQualifiers, absoluteQualifierOf: `::uint (*tris)[3] = nullptr;`),
+    // after which kpp's grammar reads a declaration. A number type's name and a local type's need none: kpp's grammar
+    // knows them (`f32 (*rows)[4] = grid;`); a template's type parameter has none, and stays a call (an error).
+    void noteDeclarationReadAsCall(ExprStmt* s, uint32_t end)
+    {
+      if (in.c || !s->expr)
+        return;
+      std::vector<Expr*> operands; // (the comma's operands, in order)
+      std::function<void(Expr*)> flatten = [&](Expr* e)
+      {
+        auto* b = e && e->kind == NodeKind::BinaryExpr ? static_cast<BinaryExpr*>(e) : nullptr;
+        if (b && !b->isKeyword && b->op == uint32_t(P::Comma))
+        {
+          flatten(b->lhs);
+          flatten(b->rhs);
+        }
+        else
+          operands.push_back(e);
+      };
+      flatten(s->expr);
+      // (a declarator: an initializer's `=` and the subscripts stripped, then `*name`, `&name`, in parentheses or not)
+      auto declarator = [&](Expr* e, bool& followed) -> Expr*
+      {
+        followed = false;
+        if (e && e->kind == NodeKind::BinaryExpr && !static_cast<BinaryExpr*>(e)->isKeyword &&
+            static_cast<BinaryExpr*>(e)->op == uint32_t(P::Assign))
+        {
+          e = static_cast<BinaryExpr*>(e)->lhs;
+          followed = true;
+        }
+        while (e && e->kind == NodeKind::IndexExpr && static_cast<IndexExpr*>(e)->args.size() == 1)
+        {
+          e = static_cast<IndexExpr*>(e)->base;
+          followed = true;
+        }
+        return e;
+      };
+      auto declaredName = [&](Expr* e, bool pointer) -> NameExpr*
+      {
+        bool any = false;
+        for (;;)
+        {
+          if (e && e->kind == NodeKind::ParenExpr)
+            e = static_cast<ParenExpr*>(e)->inner;
+          else if (auto* u = e && e->kind == NodeKind::UnaryExpr ? static_cast<UnaryExpr*>(e) : nullptr;
+                   u && !u->isKeyword && !u->postfix && (u->op == uint32_t(P::Star) || u->op == uint32_t(P::Amp)))
+          {
+            e = u->operand;
+            any = true;
+          }
+          else
+            break;
+        }
+        auto* n = e && e->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(e) : nullptr;
+        if (!n || (pointer && !any) || n->name.parts.size() != 1 || n->name.global || n->name.parts[0].hasTemplateArgs ||
+            n->name.parts[0].symbol == UINT32_MAX)
+          return nullptr;
+        return n;
+      };
+      bool followed = false;
+      auto* call = operands.empty() ? nullptr : declarator(operands[0], followed);
+      if (!followed || !call || call->kind != NodeKind::CallExpr || static_cast<CallExpr*>(call)->args.size() != 1)
+        return;
+      auto* callee = static_cast<CallExpr*>(call)->callee;
+      auto* type = callee && callee->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(callee) : nullptr;
+      if (!type || type->name.parts.size() != 1 || type->name.global || type->name.parts[0].hasTemplateArgs || !type->resolved ||
+          type->token >= toks.size())
+        return;
+      Decl* d = global.throughUsing(type->resolved);
+      if (d && d->kind == NodeKind::FunctionDecl && (d->flags & DF_Constructor))
+        d = d->parent; // (a class's name as a call is its constructor's)
+      bool isType = d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
+                          (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)) ||
+                          (d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType));
+      if (!isType)
+        return;
+      std::vector<NameExpr*> names;
+      if (NameExpr* first = declaredName(static_cast<CallExpr*>(call)->args[0], true))
+        names.push_back(first);
+      else
+        return;
+      for (size_t k = 1; k < operands.size(); ++k)
+      {
+        bool initialized = false;
+        NameExpr* n = declaredName(declarator(operands[k], initialized), false);
+        if (!n)
+          return; // (no declaration's declarator: C++ reads the statement otherwise, which the conversion leaves)
+        names.push_back(n);
+      }
+      for (NameExpr* n : names)
+        if (n->token < toks.size())
+          localNames[std::string(symbols.name(n->name.parts[0].symbol))].push_back({toks[n->token].offset, end});
+      if (d->kind == NodeKind::TemplateParamDecl)
+        return;
+      std::string qualifier = absoluteQualifierOf(d);
+      if (!qualifier.empty() && qualifier.rfind("::std::", 0) != 0 &&
+          !(scopedLibraryNames && scopedLibraryNames->count(std::string(spelling(type->token)))))
+        declarationTypeQualifiers[type->token] = qualifier;
+    }
+    // The qualifier that names a declaration's scope from anywhere, as the conversion writes it: "::" for the global
+    // namespace's, "::geo::" for namespace geo's, "::geo::Box::" for a member of class Box; "" for a local one (a
+    // function's), a class template's member or an unnamed class's, which have none. An unnamed namespace's names are
+    // its enclosing one's, as the conversion writes them.
+    std::string absoluteQualifierOf(const Decl* d) const
+    {
+      std::string qualifier;
+      for (const Decl* p = d->parent; p; p = p->parent)
+        if (p->kind == NodeKind::NamespaceDecl)
+        {
+          auto* n = static_cast<const NamespaceDecl*>(p);
+          std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
+          if (!name.empty())
+            qualifier.insert(0, name + "::");
+        }
+        else if (p->kind == NodeKind::ClassDecl)
+        {
+          auto* c = static_cast<const ClassDecl*>(p);
+          if (c->name.empty() || !p->templateParams.empty() || namesTemplateArguments(c->name, c->name.parts.size()))
+            return std::string();
+          qualifier.insert(0, nameText(c->name, symbols) + "::");
+        }
+        else
+          return std::string();
+      return "::" + qualifier;
+    }
     // The locals named `_` (where each declaration starts, where its function ends, its name's
     // token): in kpp `_` is an unnamed variable, so one the code reads after all gets a name.
     struct UnderscoreLocal
@@ -969,6 +1103,7 @@
           for (Decl* d : static_cast<DeclStmt*>(s)->decls)
             collectLocal(d, end);
           break;
+        case NodeKind::ExprStmt: noteDeclarationReadAsCall(static_cast<ExprStmt*>(s), end); break;
         case NodeKind::IfStmt:
         {
           auto* i = static_cast<IfStmt*>(s);
@@ -2858,6 +2993,9 @@
     // The local classes, enumerations and aliases of the file's functions by name: where each is declared and where
     // its block ends (collectLocalsIn).
     std::map<std::string, std::vector<std::pair<uint32_t, uint32_t>>> localTypeNames;
+    // The types' names of C++'s declarations that kpp's grammar reads as calls (noteDeclarationReadAsCall), by their
+    // token: the qualifier the token pass writes before each.
+    std::map<uint32_t, std::string> declarationTypeQualifiers;
     std::vector<FunctionRange> functionRanges;
     std::vector<UnderscoreLocal> underscoreLocals;
     std::set<uint32_t> namedUnderscores;

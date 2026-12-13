@@ -326,7 +326,7 @@ sources; the converter's C++ input keeps C++'s reading.
   when it is a function.
 - **kpp:** after a name of one part, a parenthesised declarator followed by `[` or `=` declares only when the name is a
   number type's (`f32 (*rows)[4] = grid;`) or a local type's; after another name it is a call. Another type's
-  declarator is written after its qualified name, `::Cell (*cells)[2] = cellGrid;`.
+  declarator is written after its qualified name, `::Cell (*cells)[2] = cellGrid;`, as the converter writes C++'s.
 - **Why:** parsing needs no name lookup, and a name of one part may be a function's.
 - **See:** [design 22][d22]; specs `language/local_pointer_and_reference_to_array`,
   `language/pointer_to_an_array_after_a_number_type_declares`.
