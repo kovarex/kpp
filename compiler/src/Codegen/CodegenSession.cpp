@@ -4006,6 +4006,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       out.declined = "a changed layout's destructor helper " + helper + ", which is in every module's shared definitions";
       return out;
     }
+  // The destructor helpers that went with the layouts of the types below (goneKeys) and were defined: whether one that nothing
+  // made again is named by kept code is asked once the modules are assembled (below).
+  std::vector<std::string> goneHelpers;
   std::unordered_set<const Ty*> droppedTypes;
   for (auto& [t, info] : sh.closures)
     if (auto writer = sh.closureWriters.find(t);
@@ -4088,7 +4091,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         it = goneLayouts.count(it->second) ? sh.structsByType.erase(it) : std::next(it);
       for (const Ty* key : goneKeys)
       {
-        if (!dropDestructorHelper("@kpp.dtor." + sh.structs[key].name.substr(std::min<size_t>(8, sh.structs[key].name.size()))))
+        std::string helper = "@kpp.dtor." + sh.structs[key].name.substr(std::min<size_t>(8, sh.structs[key].name.size()));
+        if (sh.definedIn.count(helper))
+          goneHelpers.push_back(helper);
+        if (!dropDestructorHelper(helper))
         {
           out.declined = "the destructor helper of " + e.types.toString(key, &e.symbols) + ", which nothing uses now, is in every module's shared definitions";
           return out;
@@ -4752,6 +4758,35 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     sh.typeIndex.clear();
     e.prepareModuleTexts();
   }
+  // Whether code the build keeps names a destructor helper that went (droppedHelpers, goneHelpers) and that nothing made again:
+  // a build from scratch defines it, and the link would find it undefined.
+  auto keptNamesGone = [&](const std::string& helper)
+  {
+    if (auto again = sh.emittedShared.find(helper); again != sh.emittedShared.end() && again->second)
+      return false;
+    bool named = false;
+    auto names = [&](std::string_view text)
+    {
+      irNamesIn(text, [&](size_t at, size_t length) { named = named || text.substr(at, length) == helper; });
+    };
+    for (unsigned k = 0; k < sh.moduleCount && !named; ++k)
+    {
+      for (const Shared::Definition& d : sh.definitions[k])
+        for (auto [at, length] : d.names)
+          named = named || std::string_view(d.text).substr(at, length) == helper;
+      for (const Shared::OwnedEntry& o : sh.ownedEntries[k])
+        names(o.text);
+      for (const std::string& entry : sh.keptModuleEntries[k])
+        names(entry);
+    }
+    for (const SharedText* text : {&sh.shared, &sh.decls})
+    {
+      names(text->text);
+      for (const std::string& entry : text->entries)
+        names(entry);
+    }
+    return named;
+  };
   if (!droppedKeys.empty())
   {
     // The kept tables made again: a module's entry of the old text takes the new one (keptTables, above). One whose class
@@ -4779,36 +4814,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       }
     }
     for (const std::string& helper : droppedHelpers)
-    {
-      if (auto again = sh.emittedShared.find(helper); again != sh.emittedShared.end() && again->second)
-        continue;
-      bool named = false;
-      auto names = [&](std::string_view text)
-      {
-        irNamesIn(text, [&](size_t at, size_t length) { named = named || text.substr(at, length) == helper; });
-      };
-      for (unsigned k = 0; k < sh.moduleCount && !named; ++k)
-      {
-        for (const Shared::Definition& d : sh.definitions[k])
-          for (auto [at, length] : d.names)
-            named = named || std::string_view(d.text).substr(at, length) == helper;
-        for (const Shared::OwnedEntry& o : sh.ownedEntries[k])
-          names(o.text);
-        for (const std::string& entry : sh.keptModuleEntries[k])
-          names(entry);
-      }
-      for (const SharedText* text : {&sh.shared, &sh.decls})
-      {
-        names(text->text);
-        for (const std::string& entry : text->entries)
-          names(entry);
-      }
-      if (named)
+      if (keptNamesGone(helper))
       {
         out.declined = "a changed layout's destructor helper " + helper + ", which kept code names and nothing made again";
         return out;
       }
-    }
   }
   // Errors keep the session when they came from program functions' own emissions (as generate keeps
   // it), each of those emitted again only for its last error failing again.
@@ -5111,6 +5121,18 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     sh.moduleDecls[k].text.clear();
     sh.moduleDecls[k].finish();
   }
+  // A destructor helper that went with a type taken out (goneHelpers) and that a module's text names now, nothing having made it
+  // again: codegen in full. Asked once the modules are assembled: a removed class's vtable that names its helper goes from them
+  // there (dropUnusedTables). Such a text: a class instance taken out whose static member is destroyed at exit,
+  // `PrototypeList<ItemPrototype>` once main uses it no more, or once ItemPrototype moved below its base template (another class
+  // of the same name, whose instance names the global that is there): the global's exit function, kept, names the helper of
+  // its `std::Vector<const ItemPrototype*>`. Until 2026-12-13 the link found `kpp.dtor.X` undefined.
+  for (const std::string& helper : goneHelpers)
+    if (keptNamesGone(helper))
+    {
+      out.declined = "the destructor helper " + helper + " of a type taken out, which kept code names and nothing made again";
+      return out;
+    }
   // (module 0 lists the startup functions: one added or removed changes its text)
   if (startupsChanged && sh.moduleCount > 0 && std::find(which.begin(), which.end(), 0u) == which.end())
     which.insert(which.begin(), 0u);

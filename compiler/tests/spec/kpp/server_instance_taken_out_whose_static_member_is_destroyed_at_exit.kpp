@@ -1,0 +1,199 @@
+// spec: a compile server's build after an edit that takes out a class template instance whose static member is destroyed at exit (`PrototypeList<ItemPrototype>::indexToPrototype`, a std::Vector) is what a build from scratch gives: when the class it was made for moves below its base template (another class of the same name, whose instance names the same global), and when main stops using the instance. Until 2026-12-13 the server's link failed with `undefined symbol: kpp.dtor.X`: the instance's layouts went with their destructor helpers, and the global's exit function, kept, still called the vector's (found by the edit fuzzer)
+//--- step: the program
+struct ItemID
+{
+  using IndexType = u16;
+  IndexType index = 0;
+};
+
+class ItemPrototype : public Prototype<ItemID>
+{
+public:
+  i32 stackSize = 50;
+};
+
+template<class IDTypeParameter>
+class Prototype
+{
+public:
+  using IDType = IDTypeParameter;
+  IDType id;
+  IDType getID() const { return this.id; }
+};
+
+template<class PrototypeType>
+struct PrototypeList
+{
+  static std::Vector<const PrototypeType*> indexToPrototype;
+
+  static const PrototypeType* getSafe(const PrototypeType::IDType& id)
+  {
+    if (id.index >= PrototypeList<PrototypeType>::indexToPrototype.size())
+      return nullptr;
+    return PrototypeList<PrototypeType>::indexToPrototype[id.index];
+  }
+};
+
+template<class PrototypeType>
+std::Vector<const PrototypeType*> PrototypeList<PrototypeType>::indexToPrototype;
+
+i32 main()
+{
+  ItemPrototype iron;
+  iron.stackSize = 100;
+  PrototypeList<ItemPrototype>::indexToPrototype.push_back(&iron);
+  ItemPrototype::IDType id = iron.getID();
+  const ItemPrototype* found = PrototypeList<ItemPrototype>::getSafe(id);
+  id.index = 5;
+  std::println(found ? found->stackSize : 0, " z", PrototypeList<ItemPrototype>::getSafe(id) == nullptr);
+  return 0;
+}
+// expect: 100 ztrue
+//--- step: the class moved below its base template, main's line edited
+struct ItemID
+{
+  using IndexType = u16;
+  IndexType index = 0;
+};
+
+template<class IDTypeParameter>
+class Prototype
+{
+public:
+  using IDType = IDTypeParameter;
+  IDType id;
+  IDType getID() const { return this.id; }
+};
+
+class ItemPrototype : public Prototype<ItemID>
+{
+public:
+  i32 stackSize = 50;
+};
+
+template<class PrototypeType>
+struct PrototypeList
+{
+  static std::Vector<const PrototypeType*> indexToPrototype;
+
+  static const PrototypeType* getSafe(const PrototypeType::IDType& id)
+  {
+    if (id.index >= PrototypeList<PrototypeType>::indexToPrototype.size())
+      return nullptr;
+    return PrototypeList<PrototypeType>::indexToPrototype[id.index];
+  }
+};
+
+template<class PrototypeType>
+std::Vector<const PrototypeType*> PrototypeList<PrototypeType>::indexToPrototype;
+
+i32 main()
+{
+  ItemPrototype iron;
+  iron.stackSize = 100;
+  PrototypeList<ItemPrototype>::indexToPrototype.push_back(&iron);
+  ItemPrototype::IDType id = iron.getID();
+  const ItemPrototype* found = PrototypeList<ItemPrototype>::getSafe(id);
+  id.index = 5;
+  std::println(found ? found->stackSize : 0, " ", PrototypeList<ItemPrototype>::getSafe(id) == nullptr);
+  return 0;
+}
+// expect: 100 true
+// log: of a type taken out, which kept code names and nothing made again
+//--- step: main no longer uses the list: its instance taken out
+struct ItemID
+{
+  using IndexType = u16;
+  IndexType index = 0;
+};
+
+template<class IDTypeParameter>
+class Prototype
+{
+public:
+  using IDType = IDTypeParameter;
+  IDType id;
+  IDType getID() const { return this.id; }
+};
+
+class ItemPrototype : public Prototype<ItemID>
+{
+public:
+  i32 stackSize = 50;
+};
+
+template<class PrototypeType>
+struct PrototypeList
+{
+  static std::Vector<const PrototypeType*> indexToPrototype;
+
+  static const PrototypeType* getSafe(const PrototypeType::IDType& id)
+  {
+    if (id.index >= PrototypeList<PrototypeType>::indexToPrototype.size())
+      return nullptr;
+    return PrototypeList<PrototypeType>::indexToPrototype[id.index];
+  }
+};
+
+template<class PrototypeType>
+std::Vector<const PrototypeType*> PrototypeList<PrototypeType>::indexToPrototype;
+
+i32 main()
+{
+  ItemPrototype iron;
+  iron.stackSize = 100;
+  std::println(iron.stackSize, " ", iron.getID().index);
+  return 0;
+}
+// expect: 100 0
+// log: of a type taken out, which kept code names and nothing made again
+//--- step: the list used again
+struct ItemID
+{
+  using IndexType = u16;
+  IndexType index = 0;
+};
+
+template<class IDTypeParameter>
+class Prototype
+{
+public:
+  using IDType = IDTypeParameter;
+  IDType id;
+  IDType getID() const { return this.id; }
+};
+
+class ItemPrototype : public Prototype<ItemID>
+{
+public:
+  i32 stackSize = 50;
+};
+
+template<class PrototypeType>
+struct PrototypeList
+{
+  static std::Vector<const PrototypeType*> indexToPrototype;
+
+  static const PrototypeType* getSafe(const PrototypeType::IDType& id)
+  {
+    if (id.index >= PrototypeList<PrototypeType>::indexToPrototype.size())
+      return nullptr;
+    return PrototypeList<PrototypeType>::indexToPrototype[id.index];
+  }
+};
+
+template<class PrototypeType>
+std::Vector<const PrototypeType*> PrototypeList<PrototypeType>::indexToPrototype;
+
+i32 main()
+{
+  ItemPrototype iron;
+  iron.stackSize = 100;
+  PrototypeList<ItemPrototype>::indexToPrototype.push_back(&iron);
+  ItemPrototype::IDType id = iron.getID();
+  const ItemPrototype* found = PrototypeList<ItemPrototype>::getSafe(id);
+  id.index = 5;
+  std::println(found ? found->stackSize : 0, " ", PrototypeList<ItemPrototype>::getSafe(id) == nullptr);
+  return 0;
+}
+// expect: 100 true
