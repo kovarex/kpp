@@ -72,7 +72,9 @@
       // asked for (a reference to a parameter taken by value returned), inlineParameterAddress fills the slot
       // inlineSlot(inlineKey, inlineType) with it then: the parameter is only read (trivialExpression). `this` of the
       // function's own code too: its parameter, or a lambda's closure's field read once (addr: its slot for the
-      // debugger, or empty); and a reference parameter's or a reference variable's, whose slot stays (referenceByValue).
+      // debugger, or empty); and a reference parameter's or a reference variable's, whose slot stays (referenceByValue);
+      // and a scalar parameter taken by value that the function's code only reads (Emitter::onlyReadParameters), whose
+      // slot, stored once, stays too, with no inlineKey: the debugger's, and the address inlineParameterAddress gives.
       std::string inlineValue, inlineKey, inlineType;
     };
     // An argument of the call a check tests (design.md 8.7): its address, or a scalar's value and

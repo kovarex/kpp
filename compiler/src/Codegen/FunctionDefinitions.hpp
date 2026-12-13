@@ -11,6 +11,9 @@
     std::unordered_map<const Stmt*, bool> forConstexprIn; // this emitter's answers of containsForConstexpr, by function body
     // Whether n (a statement or an expression) has a `for constexpr`, or (intoLambdas) a lambda in it has one.
     static bool containsForConstexpr(Node* n, bool intoLambdas = true, int depth = 0);
+    // The parameters of f its code only reads: scalars taken by value whose every use takes the value, never a place
+    // (written, bound to a reference, its address taken), as far as the walk knows; none in a function emitted per element.
+    std::unordered_set<const Decl*> onlyReadParameters(FunctionDecl* f);
 
     // (spelledOverride: its debug name, Instantiation::spelled)
     void emitFunction(FunctionDecl* original, const TemplateArgs& args, const Ty* classTy, const std::string& nameOverride = "",

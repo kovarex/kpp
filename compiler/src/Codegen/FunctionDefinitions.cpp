@@ -129,6 +129,719 @@ auto codegen::Emitter::containsForConstexpr(Node* n, bool intoLambdas, int depth
   }
 }
 
+// The parameters a function's code only reads (Emitter::onlyReadParameters): each use of one takes its value, as it is or
+// converted, and is never a place: one written, bound to a reference, whose address is taken, or that a member function is
+// called on. A use this walk does not know is taken for a place: its parameter keeps its slot's loads.
+namespace
+{
+struct ParameterReads
+{
+  // Whether a value of type t is a scalar passed whole: a number, a bool, a character, an enumeration or a pointer; never a
+  // class, an array, a reference or a volatile value.
+  static bool scalar(const Ty* t)
+  {
+    if (!t || t->isVolatile)
+      return false;
+    switch (t->kind)
+    {
+      case TyKind::Bool: case TyKind::Char: case TyKind::Int: case TyKind::Float: case TyKind::Enum: case TyKind::Pointer:
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  // x's type as the walk gave it, under the template arguments of the function emitted (Emitter::withCurrentArgs).
+  const Ty* typeOf(Expr* x) const { return x && x->ty ? e.withCurrentArgs(x->ty) : nullptr; }
+
+  // Whether x is a number, a pointer or nullptr in the function emitted: an operator no walk decided on such operands is
+  // the built-in one (no operator function takes only these), as the code generator finds.
+  bool plain(Expr* x) const
+  {
+    const Ty* t = typeOf(x);
+    if (!t || !t->isKnown() || e.types.isDependent(t))
+      return false;
+    t = e.types.unqualified(e.types.stripRef(t));
+    return t->isArithmetic() || t->kind == TyKind::Pointer || t->kind == TyKind::Nullptr;
+  }
+
+  // Whether x is read where it is converted to t: t a scalar taken by value; an enumeration only from a number or another
+  // enumeration (from any other value a kpp enum's constructor may build it, Emitter::enumConstructs).
+  bool converts(const Ty* t, Expr* x) const
+  {
+    if (!t || !t->isKnown() || t->isReference())
+      return false;
+    t = e.types.unqualified(t);
+    if (!scalar(t))
+      return false;
+    if (t->kind != TyKind::Enum)
+      return true;
+    const Ty* a = typeOf(x);
+    a = a && a->isKnown() && !e.types.isDependent(a) ? e.types.unqualified(e.types.stripRef(a)) : nullptr;
+    return a && (a->isArithmetic() || a->kind == TyKind::Enum);
+  }
+
+  // Whether x names a tracked parameter.
+  bool named(Expr* x) const
+  {
+    return x && x->kind == NodeKind::NameExpr && tracked->count(static_cast<NameExpr*>(x)->resolved);
+  }
+
+  // Each name of a tracked parameter in n, which is not evaluated (a type, sizeof's operand), or only read.
+  void readsIn(Node* n)
+  {
+    if (!n)
+      return;
+    forEachNodeExcept(n, [&](Node* x)
+    {
+      if (named(x->kind == NodeKind::NameExpr ? static_cast<Expr*>(x) : nullptr))
+        reads.insert(x);
+    }, [](Node* x) { return x->kind == NodeKind::FunctionDecl || x->kind == NodeKind::ClassDecl; });
+  }
+
+  // Whether x, as its context takes it (its value or its place), is a tracked parameter itself: through parentheses, a
+  // condition's branches, a comma's right operand. What the walk reads for a context that depends on x's own type.
+  bool namesTracked(Expr* x, int steps = 0) const
+  {
+    while (x && x->kind == NodeKind::ParenExpr)
+      x = static_cast<ParenExpr*>(x)->inner;
+    if (!x || steps > 64)
+      return false;
+    switch (x->kind)
+    {
+      case NodeKind::NameExpr:
+        return named(x);
+      case NodeKind::ConditionalExpr:
+      {
+        auto* c = static_cast<ConditionalExpr*>(x);
+        return (!c->then && namesTracked(c->cond, steps + 1)) || (c->then && c->then->kind == NodeKind::HeldExpr && namesTracked(c->cond, steps + 1)) ||
+               namesTracked(c->then, steps + 1) || namesTracked(c->else_, steps + 1);
+      }
+      case NodeKind::BinaryExpr:
+        return P(static_cast<BinaryExpr*>(x)->op) == P::Comma && namesTracked(static_cast<BinaryExpr*>(x)->rhs, steps + 1);
+      default:
+        return false;
+    }
+  }
+
+  // Whether the left operand of `a?->b` that a conditional holds (`(a) ? held->b : default`, the parser's) is read as a
+  // pointer: the held value is the object of the chain's first `->`.
+  static bool heldThroughArrow(Expr* x)
+  {
+    for (int steps = 0; x && steps < 256; ++steps)
+      switch (x->kind)
+      {
+        case NodeKind::ParenExpr: x = static_cast<ParenExpr*>(x)->inner; break;
+        case NodeKind::CallExpr: x = static_cast<CallExpr*>(x)->callee; break;
+        case NodeKind::IndexExpr: x = static_cast<IndexExpr*>(x)->base; break;
+        case NodeKind::UnaryExpr:
+          if (!static_cast<UnaryExpr*>(x)->postfix)
+            return false;
+          x = static_cast<UnaryExpr*>(x)->operand;
+          break;
+        case NodeKind::MemberExpr:
+        {
+          auto* m = static_cast<MemberExpr*>(x);
+          if (m->base && m->base->kind == NodeKind::HeldExpr)
+            return m->op == P::Arrow;
+          x = m->base;
+          break;
+        }
+        default:
+          return false;
+      }
+    return false;
+  }
+
+  // The function a call gives its arguments to, as far as the walk knows it: the type its parameters' types come from (a
+  // declaration's as declared, a pointer's, a closure's), and for a declaration called, the declaration and the template
+  // arguments the call deduced for the declaration's own template parameters.
+  struct Callee
+  {
+    const Ty* type = nullptr; // TyKind::Function or TyKind::Lambda; null where the walk does not know it
+    FunctionDecl* function = nullptr;
+    Span<const Ty*> templateArgs;
+    bool currentInstance = false; // a member of the class instance emitted now, called on an object of that instance
+  };
+
+  Callee functionCallee(FunctionDecl* f) const
+  {
+    const Ty* t = f ? e.global.typeOfDecl(f) : nullptr;
+    return {t && t->kind == TyKind::Function ? t : nullptr, f, {}, false};
+  }
+
+  // Whether f, a member function, is called on an object of the class instance whose code is emitted now (`this.add(n)`):
+  // its parameters' types are then as the function emitted sees them.
+  bool ofCurrentInstance(Expr* callee, FunctionDecl* f) const
+  {
+    if (callee->kind != NodeKind::MemberExpr || !e.currentClassTy || e.global.owningClass(f) != e.currentClassTy->decl)
+      return false;
+    auto* m = static_cast<MemberExpr*>(callee);
+    const Ty* object = typeOf(m->base);
+    if (!object || !object->isKnown())
+      return false;
+    object = e.types.unqualified(e.types.stripRef(object));
+    if (m->op != P::Dot)
+    {
+      if (m->op != P::Arrow || object->kind != TyKind::Pointer || !object->inner)
+        return false;
+      object = e.types.unqualified(object->inner);
+    }
+    return object == e.types.unqualified(e.currentClassTy);
+  }
+
+  Callee callee(CallExpr* c) const
+  {
+    Expr* x = c->callee;
+    while (x && x->kind == NodeKind::ParenExpr)
+      x = static_cast<ParenExpr*>(x)->inner;
+    if (!x)
+      return {};
+    Decl* g = c->callOperator                    ? c->callOperator
+              : x->kind == NodeKind::NameExpr   ? static_cast<NameExpr*>(x)->resolved
+              : x->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(x)->resolved
+                                                : nullptr;
+    if (g && g->kind == NodeKind::FunctionDecl)
+    {
+      auto* f = static_cast<FunctionDecl*>(g);
+      Callee out = functionCallee(f);
+      if (!c->callOperator)
+      {
+        out.templateArgs = Span<const Ty*>{c->templateArgs, c->templateArgCount};
+        out.currentInstance = ofCurrentInstance(x, f);
+      }
+      return out;
+    }
+    if (c->callOperator || (g && g->kind != NodeKind::VariableDecl && g->kind != NodeKind::ParamDecl))
+      return {};
+    // (a pointer to a function, a closure: the type of the callee's value)
+    const Ty* t = typeOf(x);
+    if (!t || !t->isKnown())
+      return {};
+    t = e.types.unqualified(e.types.stripRef(t));
+    if (t->kind == TyKind::Pointer && t->inner)
+      t = e.types.unqualified(t->inner);
+    if (t->kind == TyKind::Function || (t->kind == TyKind::Lambda && !codegen::Emitter::isGenericLambda(t)))
+      return {t, nullptr, {}, false};
+    return {};
+  }
+
+  // The type of parameter i of c as the walk knows it for this call: its declared one where that depends on no template
+  // parameter; one of the function's own template parameters as the call deduced it; a pointer, whatever it points to;
+  // under the arguments of the function emitted for a member of the class instance emitted now. Null for any other: a
+  // parameter of another instance's member (`Box<i32&>::set(T)` called in Box<i32>'s code binds a reference), or one of a
+  // closure or a pointer's type that names a template parameter.
+  const Ty* parameterType(const Callee& c, size_t i) const
+  {
+    const Ty* p = c.type->args[i];
+    if (!p || !p->isKnown())
+      return nullptr;
+    if (!e.types.isDependent(p))
+      return p;
+    const Ty* u = e.types.unqualified(p);
+    if (u->kind == TyKind::Param && c.function)
+      for (size_t k = 0; k < c.function->templateParams.size(); ++k)
+        if (c.function->templateParams[k] == u->decl)
+          return k < c.templateArgs.size() && c.templateArgs[k] ? e.withCurrentArgs(c.templateArgs[k]) : nullptr;
+    if (u->kind == TyKind::Pointer)
+      return u;
+    return c.currentInstance ? e.withCurrentArgs(p) : nullptr;
+  }
+
+  // Whether parameter i of c takes arg by value as a scalar: a C function's variadic one too.
+  bool byValue(const Callee& c, size_t i, Expr* arg) const
+  {
+    if (i >= c.type->args.size())
+      return c.type->kind == TyKind::Function && c.type->variadic;
+    return converts(parameterType(c, i), arg);
+  }
+
+  // A call's arguments, in the order of its parameters (the checker's, design.md 32) from parameter `first` on, each read
+  // where its parameter takes it by value as a scalar; the callee asked only where an argument is a tracked parameter itself.
+  template<typename Make>
+  void arguments(Span<Expr*> args, Make&& make, size_t first = 0)
+  {
+    bool direct = false, expands = false;
+    for (Expr* a : args)
+    {
+      direct = direct || namesTracked(a);
+      expands = expands || e.isPackExpansion(a);
+    }
+    Callee c;
+    if (direct && !expands)
+      c = make();
+    for (size_t i = 0; i < args.size(); ++i)
+      expr(args[i], c.type && byValue(c, first + i, args[i]));
+  }
+
+  // x, whose value is read (read) or which is a place: written, bound to a reference, its address taken, an object a member
+  // function is called on, or used in a way the walk does not know.
+  void expr(Expr* x, bool read)
+  {
+    if (!x || depth > 400)
+      return; // (its names are not read: their parameters keep their slots' loads)
+    ++depth;
+    switch (x->kind)
+    {
+      case NodeKind::NameExpr:
+        if (named(x))
+          (read ? reads : places).insert(x);
+        break;
+      case NodeKind::ParenExpr:
+        expr(static_cast<ParenExpr*>(x)->inner, read);
+        break;
+      case NodeKind::BinaryExpr:
+        binary(static_cast<BinaryExpr*>(x), read);
+        break;
+      case NodeKind::UnaryExpr:
+      {
+        auto* u = static_cast<UnaryExpr*>(x);
+        P op = P(u->op);
+        bool builtin = u->call == OperatorCall::Builtin || (u->call == OperatorCall::Undecided && plain(u->operand));
+        expr(u->operand, !u->isKeyword && !u->postfix && builtin && (op == P::Minus || op == P::Plus || op == P::Bang || op == P::Tilde || op == P::Star));
+        break;
+      }
+      case NodeKind::ConditionalExpr:
+      {
+        // The condition is read; `a ?: b`'s a is the value too, as `then` holds it (C's form: no `then`); `a?->b`'s a is
+        // the pointer the chain reads.
+        auto* c = static_cast<ConditionalExpr*>(x);
+        bool holds = c->cond && c->cond->kind == NodeKind::ParenExpr && static_cast<ParenExpr*>(c->cond)->holds;
+        bool cond = !c->then ? read : !holds ? true : c->then->kind == NodeKind::HeldExpr ? read : heldThroughArrow(c->then);
+        expr(c->cond, cond);
+        expr(c->then, read);
+        expr(c->else_, read);
+        break;
+      }
+      case NodeKind::MemberExpr:
+      {
+        auto* m = static_cast<MemberExpr*>(x);
+        expr(m->base, !m->dynamicMember && (m->op == P::Arrow || m->op == P::SafeArrow)); // (a pointer read; `.`'s object a place)
+        expr(m->dynamicMember, false);
+        break;
+      }
+      case NodeKind::IndexExpr:
+      {
+        auto* ix = static_cast<IndexExpr*>(x);
+        const Ty* base = typeOf(ix->base);
+        base = base && base->isKnown() ? e.types.unqualified(e.types.stripRef(base)) : nullptr;
+        if (!ix->callee && base && (base->kind == TyKind::Pointer || base->kind == TyKind::Array))
+        {
+          expr(ix->base, base->kind == TyKind::Pointer); // (an array is a place, as its element is)
+          for (Expr* a : ix->args)
+            expr(a, true);
+          break;
+        }
+        expr(ix->base, false);
+        if (ix->callee)
+          arguments(ix->args, [&] { return functionCallee(ix->callee); });
+        else
+          for (Expr* a : ix->args)
+            expr(a, false);
+        break;
+      }
+      case NodeKind::CallExpr:
+      {
+        auto* c = static_cast<CallExpr*>(x);
+        expr(c->callee, true); // (a pointer to a function read; a member function's object as its MemberExpr has it)
+        arguments(c->args, [&] { return callee(c); });
+        break;
+      }
+      case NodeKind::CastExpr:
+      case NodeKind::NamedCastExpr:
+      {
+        // A value converted (a dynamic_cast's pointer read), or discarded (`(void)x`); a reference cast is a place.
+        bool namedCast = x->kind == NodeKind::NamedCastExpr;
+        Type* to = namedCast ? static_cast<NamedCastExpr*>(x)->type : static_cast<CastExpr*>(x)->type;
+        Expr* operand = namedCast ? static_cast<NamedCastExpr*>(x)->operand : static_cast<CastExpr*>(x)->operand;
+        const Ty* t = typeOf(x);
+        bool value = to && to->kind != NodeKind::LRefType && to->kind != NodeKind::RRefType && t && t->isKnown() && !t->isReference() &&
+                     (scalar(e.types.unqualified(t)) || t->kind == TyKind::Void);
+        readsIn(to);
+        expr(operand, value);
+        break;
+      }
+      case NodeKind::FunctionalCastExpr:
+      {
+        // `T(a)`, and `T{a}`, whose list holds a: its one value converted.
+        auto* f = static_cast<FunctionalCastExpr*>(x);
+        readsIn(f->type);
+        Span<Expr*> args = f->args;
+        if (args.size() == 1 && args[0]->kind == NodeKind::BraceInitExpr)
+        {
+          auto* b = static_cast<BraceInitExpr*>(args[0]);
+          if (!b->text && b->designators.empty() && b->indexes.empty())
+            args = b->args;
+        }
+        bool one = args.size() == 1 && converts(typeOf(x), args[0]);
+        for (Expr* a : args)
+          expr(a, one);
+        break;
+      }
+      case NodeKind::BraceInitExpr:
+      {
+        auto* b = static_cast<BraceInitExpr*>(x);
+        if (b->text)
+        {
+          // A Text's pieces (Emitter::textTemporary): each bound to the library's thunk for its type, which reads a number,
+          // a character or a pointer; an enumeration's prints through its own functions.
+          for (Expr* a : b->args)
+          {
+            const Ty* t = typeOf(a);
+            t = t && t->isKnown() && !e.types.isDependent(t) ? e.types.unqualified(e.types.stripRef(t)) : nullptr;
+            expr(a, t && scalar(t) && t->kind != TyKind::Enum);
+          }
+          break;
+        }
+        bool one = b->args.size() == 1 && b->designators.empty() && b->indexes.empty() && converts(typeOf(x), b->args[0]);
+        for (Expr* a : b->args)
+          expr(a, one);
+        break;
+      }
+      case NodeKind::SizeofExpr:
+      case NodeKind::NoexceptExpr:
+      case NodeKind::NameofExpr:
+      case NodeKind::RequiresExpr:
+        readsIn(x); // (not evaluated)
+        break;
+      case NodeKind::DeleteExpr:
+        expr(static_cast<DeleteExpr*>(x)->operand, true);
+        break;
+      case NodeKind::ThrowExpr:
+        expr(static_cast<ThrowExpr*>(x)->operand, true); // (a scalar copied into the exception)
+        break;
+      case NodeKind::NewExpr:
+      {
+        // The placement arguments as the operator new chosen takes them, after the size (and the alignment); without one,
+        // `new (place) T`'s pointer read. An array's length is read.
+        auto* n = static_cast<NewExpr*>(x);
+        if (n->allocator)
+          arguments(n->placement, [&] {
+            Callee c = functionCallee(n->allocator);
+            c.templateArgs = n->allocatorArgs;
+            return c;
+          }, n->alignedAllocation ? 2 : 1);
+        else
+          for (Expr* a : n->placement)
+            expr(a, n->placement.size() == 1);
+        if (n->type && n->type->kind == NodeKind::ArrayType)
+          expr(static_cast<ArrayType*>(n->type)->size, true);
+        readsIn(n->type);
+        const Ty* made = typeOf(x);
+        made = made && made->kind == TyKind::Pointer ? made->inner : nullptr;
+        bool one = n->args.size() == 1 && converts(made, n->args[0]);
+        for (Expr* a : n->args)
+          expr(a, one);
+        break;
+      }
+      case NodeKind::LambdaExpr:
+        lambda(static_cast<LambdaExpr*>(x));
+        break;
+      default:
+        break; // (a fold, a pack's element, typeid's operand...: no reads)
+    }
+    --depth;
+  }
+
+  // An operator: a built-in one reads its operands, but an assignment's left one, `.*`'s object, and a comma's right one,
+  // which is the expression's value; an operator function takes them as its parameters do (a member's left one is its
+  // object). Any other (a rewritten comparison, one not decided on a class or an enumeration) makes both places.
+  void binary(BinaryExpr* b, bool read)
+  {
+    P op = P(b->op);
+    if (b->isKeyword)
+    {
+      bool logical = Kw(b->op) == Kw::and_ || Kw(b->op) == Kw::or_; // (`and`, `or`: the built-in ones always)
+      expr(b->lhs, logical);
+      expr(b->rhs, logical);
+      return;
+    }
+    if (b->call == OperatorCall::Builtin || (b->call == OperatorCall::Undecided && plain(b->lhs) && plain(b->rhs)))
+    {
+      if (op == P::Comma)
+      {
+        expr(b->lhs, true);
+        expr(b->rhs, read);
+      }
+      else if (codegen::Emitter::isAssignment(op))
+      {
+        expr(b->lhs, false);
+        expr(b->rhs, true);
+      }
+      else if (op == P::DotStar || op == P::ArrowStar)
+      {
+        expr(b->lhs, op == P::ArrowStar); // (`o.*m`'s o is a place, `p->*m` reads p)
+        expr(b->rhs, true);
+      }
+      else
+      {
+        expr(b->lhs, true);
+        expr(b->rhs, true);
+      }
+      return;
+    }
+    if (b->call == OperatorCall::Function && b->callee)
+    {
+      Expr* operands[2] = {b->lhs, b->rhs};
+      if (b->calleeMember)
+      {
+        expr(b->lhs, false);
+        arguments(Span<Expr*>{operands + 1, 1}, [&] { return functionCallee(b->callee); });
+      }
+      else
+        arguments(Span<Expr*>{operands, 2}, [&] { return functionCallee(b->callee); });
+      return;
+    }
+    expr(b->lhs, false);
+    expr(b->rhs, false);
+  }
+
+  // A lambda copies a tracked parameter (read where the lambda is made; its body's names of it are the copy's) or refers
+  // to it: its body, emitted on its own, reads and writes the parameter's slot, so it is walked for the parameters it
+  // refers to, which it must only read too. A generic lambda's body is typed per call: its names of them stay places.
+  void lambda(LambdaExpr* l)
+  {
+    for (const LambdaCapture& c : l->captures)
+      if (c.init)
+        expr(c.init, !c.byRef && !c.isPack); // (`[x = a]` copies a, `[&x = a]` refers to it)
+    std::unordered_set<const Decl*> referred;
+    for (const Decl* p : *tracked)
+    {
+      uint32_t symbol = static_cast<const ParamDecl*>(p)->name;
+      uint8_t mode = l->defaultCapture; // 0 none, 1 by copy, 2 by reference
+      for (const LambdaCapture& c : l->captures)
+        if (!c.init && !c.isThis && c.symbol == symbol)
+          mode = c.byRef ? 2 : 1;
+      if (mode == 2)
+        referred.insert(p);
+      if (mode != 1)
+        continue;
+      forEachNodeExcept(l->body, [&](Node* x)
+      {
+        if (x->kind == NodeKind::NameExpr && static_cast<NameExpr*>(x)->resolved == p)
+          reads.insert(x);
+      }, [](Node* x) { return x->kind == NodeKind::FunctionDecl || x->kind == NodeKind::ClassDecl; });
+    }
+    if (referred.empty() || !l->templateParams.empty())
+      return;
+    const Ty* closure = typeOf(l);
+    const Ty* result = closure && closure->kind == TyKind::Lambda && closure->inner ? e.withCurrentArgs(closure->inner) : nullptr;
+    const std::unordered_set<const Decl*>* outer = tracked;
+    bool outerReturns = returnsScalar;
+    tracked = &referred;
+    returnsScalar = result && result->isKnown() && !result->isReference() && scalar(e.types.unqualified(result));
+    stmt(l->body);
+    tracked = outer;
+    returnsScalar = outerReturns;
+  }
+
+  // A variable's initializer (`T x = a`, `T x(a)`, `T x{a}`): a tracked parameter copied when the variable is a scalar
+  // given that one value (its type asked only then); a list of several, or a reference bound, are places.
+  void decl(Decl* d)
+  {
+    if (!d || d->kind != NodeKind::VariableDecl)
+      return; // (a local alias, static_assert, class: names in them are not read here)
+    auto* v = static_cast<VariableDecl*>(d);
+    readsIn(v->type); // (a type's names are not evaluated)
+    if (!v->init)
+      return;
+    // (`T x(a)` is a functional cast of the variable's type, `T x{a}` and `T x = {a}` a list: its one value is the
+    // variable's, which a reference binds; the list's or the cast's own type may not say so)
+    Span<Expr*> list{&v->init, 1};
+    bool single = true;
+    if (v->init->kind == NodeKind::FunctionalCastExpr)
+    {
+      auto* c = static_cast<FunctionalCastExpr*>(v->init);
+      readsIn(c->type);
+      list = c->args;
+    }
+    else if (v->init->kind == NodeKind::BraceInitExpr && !static_cast<BraceInitExpr*>(v->init)->text)
+    {
+      auto* b = static_cast<BraceInitExpr*>(v->init);
+      list = b->args;
+      single = b->designators.empty() && b->indexes.empty();
+    }
+    bool copies = single && list.size() == 1 && namesTracked(list[0]) && v->structuredBindings.empty() && !v->tupleBinding &&
+                  (list[0] == v->init || !v->init->ty || !v->init->ty->isReference()) && converts(e.declType(v), list[0]);
+    for (Expr* a : list)
+      expr(a, copies);
+  }
+
+  // A constructor's initializers: a data member of a scalar type given one value copies it; any other is a place.
+  void memberInits(FunctionDecl* f)
+  {
+    const codegen::StructInfo* info = nullptr;
+    for (const FunctionDecl::CtorInit& init : f->ctorInits)
+    {
+      bool copies = false;
+      if (init.args.size() == 1 && !init.isPack && !init.designated && init.member.parts.size() == 1 && !init.member.global &&
+          !init.member.last().hasTemplateArgs && namesTracked(init.args[0]) && e.currentClassTy && codegen::Emitter::isClass(e.currentClassTy))
+      {
+        if (!info)
+          info = &e.structFor(e.currentClassTy, f);
+        for (Decl* d : info->fieldDecls)
+          if (d->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(d)->name.empty() &&
+              static_cast<VariableDecl*>(d)->name.last().symbol == init.member.last().symbol)
+          {
+            const Ty* declared = e.global.typeOfDecl(d);
+            const Ty* field = info->fieldTypes[codegen::fieldIndexOf(*info, d)];
+            copies = !(declared && declared->isReference()) && converts(field, init.args[0]);
+          }
+      }
+      for (Expr* a : init.args)
+        expr(a, copies);
+    }
+  }
+
+  void leaveOut(Stmt* s)
+  {
+    if (s)
+      leftOut.insert(s);
+  }
+
+  void stmt(Node* s)
+  {
+    if (!s)
+      return;
+    if (s->kind == NodeKind::VariableDecl)
+    {
+      decl(static_cast<Decl*>(s));
+      return;
+    }
+    if (uint8_t(s->kind) >= uint8_t(NodeKind::NameExpr))
+    {
+      expr(static_cast<Expr*>(s), true); // (a condition, read)
+      return;
+    }
+    switch (s->kind)
+    {
+      case NodeKind::BlockStmt:
+        for (Stmt* inner : static_cast<BlockStmt*>(s)->stmts)
+          stmt(inner);
+        break;
+      case NodeKind::ExprStmt:
+        expr(static_cast<ExprStmt*>(s)->expr, true); // (its value, which nothing keeps)
+        break;
+      case NodeKind::DeclStmt:
+        for (Decl* d : static_cast<DeclStmt*>(s)->decls)
+          decl(d);
+        break;
+      case NodeKind::IfStmt:
+      {
+        // A branch the code generator never emits (`if consteval`'s first, an `if constexpr`'s the walk did not take,
+        // Emitter::constexprTaken) is left out: no use of a parameter there is.
+        auto* i = static_cast<IfStmt*>(s);
+        stmt(i->init);
+        stmt(i->cond);
+        if (i->ifConsteval)
+        {
+          leaveOut(i->ifConsteval == 1 ? i->then : i->else_);
+          stmt(i->ifConsteval == 1 ? i->else_ : i->then);
+          break;
+        }
+        if (i->isConstexpr && i->constexprKnown >= 0)
+        {
+          leaveOut(i->constexprKnown ? i->else_ : i->then);
+          stmt(i->constexprKnown ? i->then : i->else_);
+          break;
+        }
+        stmt(i->then);
+        stmt(i->else_);
+        break;
+      }
+      case NodeKind::ForStmt:
+      {
+        auto* f = static_cast<ForStmt*>(s);
+        stmt(f->init);
+        stmt(f->cond);
+        expr(f->step, true);
+        stmt(f->body);
+        break;
+      }
+      case NodeKind::WhileStmt:
+        stmt(static_cast<WhileStmt*>(s)->cond);
+        stmt(static_cast<WhileStmt*>(s)->body);
+        break;
+      case NodeKind::DoStmt:
+        stmt(static_cast<DoStmt*>(s)->body);
+        expr(static_cast<DoStmt*>(s)->cond, true);
+        break;
+      case NodeKind::SwitchStmt:
+        stmt(static_cast<SwitchStmt*>(s)->init);
+        stmt(static_cast<SwitchStmt*>(s)->cond);
+        stmt(static_cast<SwitchStmt*>(s)->body);
+        break;
+      case NodeKind::RangeForStmt:
+        expr(static_cast<RangeForStmt*>(s)->range, false); // (bound to the loop's reference)
+        stmt(static_cast<RangeForStmt*>(s)->body);
+        break;
+      case NodeKind::ReturnStmt:
+        expr(static_cast<ReturnStmt*>(s)->value, returnsScalar);
+        break;
+      case NodeKind::TryStmt:
+      {
+        auto* t = static_cast<TryStmt*>(s);
+        stmt(t->body);
+        for (const TryStmt::Handler& h : t->handlers)
+          stmt(h.body);
+        break;
+      }
+      case NodeKind::CaseStmt:
+        readsIn(s); // (constants)
+        break;
+      case NodeKind::AssertStmt:
+        expr(static_cast<AssertStmt*>(s)->cond, true);
+        break;
+      default:
+        break; // (a `for constexpr`, asm, a label, a jump: no reads)
+    }
+  }
+
+  codegen::Emitter& e;
+  const std::unordered_set<const Decl*>* tracked; // the parameters asked about: those a lambda's body refers to while it is walked
+  bool returnsScalar = false;
+  std::unordered_set<const Node*> reads;   // names of tracked parameters read
+  std::unordered_set<const Node*> places;  // and those (a node in two places too) that are places
+  std::unordered_set<const Node*> leftOut; // branches the code generator does not emit
+  int depth = 0;
+};
+}
+
+auto codegen::Emitter::onlyReadParameters(FunctionDecl* f) -> std::unordered_set<const Decl*>
+{
+  std::unordered_set<const Decl*> tracked;
+  if (!f->body || retypedPerElement(f))
+    return tracked;
+  for (Decl* d : f->params)
+    if (d->kind == NodeKind::ParamDecl && !static_cast<ParamDecl*>(d)->isPack && static_cast<ParamDecl*>(d)->name != UINT32_MAX &&
+        ParameterReads::scalar(declType(d)))
+      tracked.insert(d);
+  if (tracked.empty())
+    return tracked;
+  ParameterReads walk{*this, &tracked};
+  walk.returnsScalar = currentReturn && ParameterReads::scalar(types.unqualified(currentReturn));
+  walk.memberInits(f);
+  walk.stmt(f->body);
+  // Every name of a parameter in the function, which the walk saw read or not (a name it did not see is no read): those
+  // of the parameters left are reads alone. Branches never emitted are not looked at.
+  std::unordered_set<const Decl*> placed;
+  auto note = [&](Node* x)
+  {
+    if (x->kind != NodeKind::NameExpr || !tracked.count(static_cast<NameExpr*>(x)->resolved))
+      return;
+    if (!walk.reads.count(x) || walk.places.count(x))
+      placed.insert(static_cast<NameExpr*>(x)->resolved);
+  };
+  auto prune = [&](Node* x) { return x->kind == NodeKind::FunctionDecl || x->kind == NodeKind::ClassDecl || walk.leftOut.count(x); };
+  forEachNodeExcept(f->body, note, prune);
+  for (const FunctionDecl::CtorInit& init : f->ctorInits)
+    for (Expr* a : init.args)
+      forEachNodeExcept(a, note, prune);
+  for (const Decl* d : placed)
+    tracked.erase(d);
+  return tracked;
+}
+
 auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& args, const Ty* classTy, const std::string& nameOverride,
                                     const std::string& spelledOverride) -> void
 {
@@ -367,6 +1080,9 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
     if (s.hasSret)
       sretAddr = paramNames[slot++];
     packLocals.clear();
+    // The parameters only read are read as themselves (Local::inlineValue), as an inlined call's are: their slots, stored
+    // once, are the debugger's, and that of any use that asks for the parameter's address to read it.
+    std::unordered_set<const Decl*> onlyRead = onlyReadParameters(f);
     for (size_t i = 0; i < f->params.size(); ++i)
     {
       auto* pd = static_cast<ParamDecl*>(f->params[i]);
@@ -400,6 +1116,11 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
           fn += "  store " + (isRef ? std::string("ptr") : parameterType(pt, f)) + " " + paramNames[slot] + ", ptr " + ps + "\n";
           local = {ps, pt, isRef};
           referenceByValue(local, paramNames[slot]);
+          if (!isRef && !pd->isPack && onlyRead.count(pd) && ParameterReads::scalar(pt))
+          {
+            local.inlineValue = paramNames[slot];
+            local.inlineType = parameterType(pt, f);
+          }
         }
         // (a pack's elements are the debugger's as one each: name#k)
         if (pd->name != UINT32_MAX)

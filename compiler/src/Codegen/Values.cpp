@@ -1000,6 +1000,8 @@ auto codegen::Emitter::inlineParameterAddress(const Local& local) -> std::string
 {
   if (local.isRef)
     return local.inlineValue;
+  if (local.inlineKey.empty())
+    return localAddress(local); // (a parameter of the function's own code that it only reads: its slot holds its value)
   std::string slot = inlineSlot(local.inlineKey, local.inlineType);
   fn += "  store " + local.inlineType + " " + local.inlineValue + ", ptr " + slot + "\n";
   return slot;
