@@ -781,7 +781,9 @@ auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Va
     }
     Local& local = *found;
     std::string addr = local.addr;
-    if (local.isRef)
+    if (local.isRef && !local.inlineValue.empty())
+      addr = local.inlineValue; // (a reference parameter: its value, referenceByValue)
+    else if (local.isRef)
     {
       addr = newTemp();
       fn += "  " + addr + " = load ptr, ptr " + local.addr + "\n";
@@ -1127,6 +1129,7 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
           allocas += "  " + ps + " = alloca " + (isRef ? std::string("ptr") : parameterType(pt, l)) + "\n";
           fn += "  store " + (isRef ? std::string("ptr") : parameterType(pt, l)) + " " + paramNames[slot] + ", ptr " + ps + "\n";
           local = {ps, pt, isRef};
+          referenceByValue(local, paramNames[slot]);
           if (!name.empty())
             debugVariable(name, pd, ps, pt, uint32_t(slot + 1));
         }

@@ -274,4 +274,8 @@
     // The address of a parameter of a call inlined here (Local::inlineValue): a reference's is its value; one taken by
     // value has its slot (inlineSlot), filled with the value here, at each such use.
     std::string inlineParameterAddress(const Local& local);
+    // A reference parameter of the function being emitted, at its slot: read as its incoming value (Local::inlineValue),
+    // as an inlined call's is, since a reference is never bound again. The slot, stored once at the entry, stays for
+    // the debugger and for what reads it itself.
+    void referenceByValue(Local& local, const std::string& value);
 
