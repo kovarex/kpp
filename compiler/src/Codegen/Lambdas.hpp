@@ -96,6 +96,12 @@
 
     // closureFor's layout, from the lambda expression being emitted (at) or the closure's own.
     ClosureInfo& layOutClosure(const Ty* t, Node* at);
+    // What the closure of lambda l (of type t) holds, from its capture list as the lambda is typed now: info's captured, byRef,
+    // inits, bindings and fieldTypes, layOutClosure's.
+    void closureFields(LambdaExpr* l, const Ty* t, ClosureInfo& info);
+    // Whether the closure of t laid out as laidOut holds what its lambda captures now (closureFields): not where a capture's
+    // type is another (a compile server's walk done again typed anew what it copies or refers to) or cannot be worked out.
+    bool closureFieldsStand(const Ty* t, const ClosureInfo& laidOut);
 
     // Lays out the closure of every lambda written in n (not in a lambda's body), before n is
     // emitted: a slot for a class holding one (`auto h = hold([base](int x) { ... })` and its

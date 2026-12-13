@@ -1,0 +1,106 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): lambdas copy a member (`[v = this.reading]`, `[copy = this.marks]`) or a local that holds one (`auto r = this.reading;` and `[r]`), and an edit changes the member's type. The lambdas' texts, parameters and results stay as they were, so their types do too; their closures hold the new types, as a build from scratch lays them out. Until 2026-12-13 the server kept the closures as they were laid out: `v > limit` read an i64 from the field of the i32 it had held (false for 7000000000 > 5000000000, SILENT), and a copy of a String did not build: "no constructor of std::Vector takes (const std::String)"
+// found checking a finding of the edit fuzzer (2026-12-13, seed 101, language.lambda_by_reference_init_capture)
+//--- step: the program
+struct Meter
+{
+  i32 reading = 7;
+  std::Vector<i32> marks = {1, 2, 3};
+
+  auto above() const { return [v = this.reading](i64 limit) { return v > limit; }; }
+  auto counted() const { return [copy = this.marks]() { return copy.size(); }; }
+
+  auto aboveLocal() const
+  {
+    auto r = this.reading;
+    return [r](i64 limit) { return r > limit; };
+  }
+};
+
+int main()
+{
+  Meter m;
+  auto check = m.above();
+  auto count = m.counted();
+  auto local = m.aboveLocal();
+  std::println(check(5), " ", check(5000000000), " ", sizeof(check), " ", count(), " ", local(5000000000), " ", sizeof(local));
+  return 0;
+}
+// expect: true false 4 3 false 4
+//--- step: the reading made an i64
+struct Meter
+{
+  i64 reading = 7000000000;
+  std::Vector<i32> marks = {1, 2, 3};
+
+  auto above() const { return [v = this.reading](i64 limit) { return v > limit; }; }
+  auto counted() const { return [copy = this.marks]() { return copy.size(); }; }
+
+  auto aboveLocal() const
+  {
+    auto r = this.reading;
+    return [r](i64 limit) { return r > limit; };
+  }
+};
+
+int main()
+{
+  Meter m;
+  auto check = m.above();
+  auto count = m.counted();
+  auto local = m.aboveLocal();
+  std::println(check(5), " ", check(5000000000), " ", sizeof(check), " ", count(), " ", local(5000000000), " ", sizeof(local));
+  return 0;
+}
+// expect: true true 8 3 true 8
+//--- step: the marks made a String
+struct Meter
+{
+  i64 reading = 7000000000;
+  std::String marks = "abcde";
+
+  auto above() const { return [v = this.reading](i64 limit) { return v > limit; }; }
+  auto counted() const { return [copy = this.marks]() { return copy.size(); }; }
+
+  auto aboveLocal() const
+  {
+    auto r = this.reading;
+    return [r](i64 limit) { return r > limit; };
+  }
+};
+
+int main()
+{
+  Meter m;
+  auto check = m.above();
+  auto count = m.counted();
+  auto local = m.aboveLocal();
+  std::println(check(5), " ", check(5000000000), " ", sizeof(check), " ", count(), " ", local(5000000000), " ", sizeof(local));
+  return 0;
+}
+// expect: true true 8 5 true 8
+//--- step: both as they were
+struct Meter
+{
+  i32 reading = 7;
+  std::Vector<i32> marks = {1, 2, 3};
+
+  auto above() const { return [v = this.reading](i64 limit) { return v > limit; }; }
+  auto counted() const { return [copy = this.marks]() { return copy.size(); }; }
+
+  auto aboveLocal() const
+  {
+    auto r = this.reading;
+    return [r](i64 limit) { return r > limit; };
+  }
+};
+
+int main()
+{
+  Meter m;
+  auto check = m.above();
+  auto count = m.counted();
+  auto local = m.aboveLocal();
+  std::println(check(5), " ", check(5000000000), " ", sizeof(check), " ", count(), " ", local(5000000000), " ", sizeof(local));
+  return 0;
+}
+// expect: true false 4 3 false 4

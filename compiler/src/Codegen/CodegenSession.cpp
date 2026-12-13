@@ -4133,6 +4133,18 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       sh.closuresEmitted.erase(t);
       if (!ownOperatorClosures.count(t) && (writer == sh.closureWriters.end() || !sameClosures.count(writer->second.writtenIn)))
         droppedTypes.insert(t);
+      // A closure kept as it was laid out (its writer emitted again with the body it had, a constant's call operator): what a
+      // capture copies or refers to may have another type now, that body's walk done again having typed it anew
+      // (`[v = this.reading]` once the member is an i64, `auto r = this.reading;` and `[r]`), where the lambda's type is the one
+      // it was (its parameters' and its result's). Codegen in full, which lays the closure out anew, as a build from scratch
+      // does. Until 2026-12-13 the closure stayed as it was: the call operator emitted again read an i64 from the field of the
+      // i32 it had held, silently, and copying a String into the field of the Vector it had held did not build (spec
+      // kpp/server_closure_copying_a_member_whose_type_changed_holds_the_new_type).
+      else if (info.laidOut && !e.closureFieldsStand(t, info))
+      {
+        out.declined = "the closure of " + e.irString(t) + ", kept as it was laid out, holds another type now";
+        return out;
+      }
     }
   // So do the class instances the resolver took out (no one asks for them now: `Boxed<int>` after an
   // edit made it `Boxed<long long>`): their layouts and names go (a build from scratch has neither).

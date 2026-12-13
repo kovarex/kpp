@@ -396,16 +396,8 @@ auto codegen::Emitter::closureFor(const Ty* t, Node* at, bool) -> ClosureInfo&
   }
 }
 
-auto codegen::Emitter::layOutClosure(const Ty* t, Node* at) -> ClosureInfo&
+auto codegen::Emitter::closureFields(LambdaExpr* l, const Ty* t, ClosureInfo& info) -> void
 {
-  auto* c = static_cast<ClassDecl*>(t->decl);
-  LambdaExpr* l = c->lambda; // the instantiation's own lambda: the same whoever lays it out
-  if (!l)
-    unsupported(at, "a lambda without its expression");
-  // Laid out aside and published whole: a capture that fails (an unsupported one, a field whose
-  // class cannot be laid out) leaves the closure unbuilt for every later use, not half built.
-  ClosureInfo info;
-  info.structName = closureStructName(t);
   std::unordered_map<Decl*, const Ty*> useTypes;
   for (const CaptureSlot& s : captureList(l, &useTypes, t))
   {
@@ -425,6 +417,40 @@ auto codegen::Emitter::layOutClosure(const Ty* t, Node* at) -> ClosureInfo&
     // An element of a parameter pack: its own type (`Ts&... ts`: the object an element refers to).
     info.fieldTypes.push_back(s.element >= 0 || s.packElement >= 0 ? s.elementType : s.decl ? captureType(s.decl, s.init, useTypes, l) : types.pointer(types.voidType()));
   }
+}
+
+auto codegen::Emitter::closureFieldsStand(const Ty* t, const ClosureInfo& laidOut) -> bool
+{
+  auto* c = t ? static_cast<ClassDecl*>(t->decl) : nullptr;
+  if (!c || !c->lambda)
+    return false;
+  ClosureInfo now;
+  size_t errorsBefore = errors.size(), hiddenBefore = hiddenErrors;
+  try
+  {
+    closureFields(c->lambda, t, now);
+  }
+  catch (Unsupported&)
+  {
+    errors.resize(errorsBefore); // (not this build's error: codegen in full reports it where the closure is laid out)
+    hiddenErrors = hiddenBefore;
+    return false;
+  }
+  return now.captured == laidOut.captured && now.byRef == laidOut.byRef && now.bindings == laidOut.bindings &&
+         now.fieldTypes == laidOut.fieldTypes;
+}
+
+auto codegen::Emitter::layOutClosure(const Ty* t, Node* at) -> ClosureInfo&
+{
+  auto* c = static_cast<ClassDecl*>(t->decl);
+  LambdaExpr* l = c->lambda; // the instantiation's own lambda: the same whoever lays it out
+  if (!l)
+    unsupported(at, "a lambda without its expression");
+  // Laid out aside and published whole: a capture that fails (an unsupported one, a field whose
+  // class cannot be laid out) leaves the closure unbuilt for every later use, not half built.
+  ClosureInfo info;
+  info.structName = closureStructName(t);
+  closureFields(l, t, info);
   // The checker answers a closure's traits and whether its destructor may throw from what it holds
   // by value as it sees it (GlobalScope::closureValueParts): the parts laid out here, or an error,
   // never a trait of another class than the one built (isTriviallyCopyable choosing memcpy for a
