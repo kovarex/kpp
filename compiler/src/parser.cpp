@@ -594,6 +594,8 @@ namespace
       numberingFunction = f;
       unitLambdas = 0;
       unitTypes = 0;
+      unitAutoBase = autoCount;
+      unitAutos = 0;
     }
     template<typename T>
     T* decl(uint32_t token)
@@ -10000,7 +10002,7 @@ namespace
         tp->isPack = p->isPack;
         if (AutoType* a = autoIn(p->type); a && a->constraint)
           tp->valueType = a->constraint; // `Integral auto x`: `template<Integral T>`'s constraint
-        tp->name = symbols.intern("__auto_" + std::to_string(autoCount++));
+        tp->name = symbols.intern("__auto_" + std::to_string(numberingFunction ? unitAutoBase + unitAutos++ : autoCount++));
         NamedType* named = node<NamedType>(p->type->token);
         NamePart part;
         part.symbol = tp->name;
@@ -10420,7 +10422,14 @@ namespace
     uint32_t unitLambdas = 0, unitTypes = 0;   // Its lambdas and its numbered classes and enumerations so far.
     std::unordered_set<uint32_t> numberingTags; // The tags this file's functions have (FunctionDecl::numberingTag).
     uint32_t numberedLocals = 0;     // Static locals and `_` locals numbered so far in the function at file or class level parsed now.
-    uint32_t autoCount = 0;          // Type parameters invented for `auto` parameters so far in this file.
+    // Type parameters invented for `auto` parameters so far in this file outside the bodies of functions at file or class level
+    // (`__auto_3`). One in such a body (a generic lambda's) is numbered in its function, from the file's count where the body
+    // begins (unitAutoBase, unitAutos): a name no template around it has, and one that a generic lambda added to another
+    // function above does not change. Until 2026-12-13 numbered in the file: a compile server keeps what such an edit only
+    // moved, and a lambda in an abbreviated template below (`i32 sumWith(auto x)`, named by its instance's arguments) had
+    // another name than in a build from scratch (spec kpp/server_lambda_in_a_template_keeps_its_name_after_lines_added_above).
+    uint32_t autoCount = 0;
+    uint32_t unitAutoBase = 0, unitAutos = 0;
     uint16_t pendingAttributes = 0;  // [[noinline]] and friends seen before the current declaration.
     uint16_t carriedAttributes = 0;  // a template's, read after its header, for the declaration that follows it
     uint8_t pendingPack = 0;         // C: __kpp_pack(n) after `struct`: the next class's ClassDecl::pack.

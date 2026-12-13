@@ -18267,15 +18267,30 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       int64_t instance = 0;
       if (instanceArgs && !instanceArgs->pairs.empty())
       {
+        // An unnamed parameter (`template<typename F, typename = void>`, an abbreviated template's `auto`) by its rank among
+        // the unnamed ones in the order they are written (their files' paths, then their tokens), which an edit that only
+        // moves the template keeps. Until 2026-12-13 by its token: a compile server keeps the instance's lambda, and after
+        // lines added above the template a build from scratch named it otherwise; an undo left a call of the old name, its
+        // link failing with "undefined symbol" (spec kpp/server_lambda_in_a_template_keeps_its_name_after_lines_added_above).
+        // Until 2026-11-30 its name was read as a symbol, a crash where a lambda is in an instance of a template that has one
+        // (templates/lambda_in_an_instance_of_a_template_with_an_unnamed_parameter).
+        auto nameOf = [](const Decl* d)
+        { return d && d->kind == NodeKind::TemplateParamDecl ? static_cast<const TemplateParamDecl*>(d)->name : UINT32_MAX; };
+        auto writtenAt = [](const Decl* d)
+        { return std::pair(d && d->file ? std::string_view(d->file->path) : std::string_view(), d ? d->token : 0); };
+        std::vector<std::pair<std::string_view, uint32_t>> unnamed;
+        for (auto& [d, ty] : instanceArgs->pairs)
+          if (nameOf(d) == UINT32_MAX)
+            unnamed.push_back(writtenAt(d));
+        std::sort(unnamed.begin(), unnamed.end());
+        unnamed.erase(std::unique(unnamed.begin(), unnamed.end()), unnamed.end());
         std::vector<std::string> printed;
         for (auto& [d, ty] : instanceArgs->pairs)
         {
-          // (an unnamed parameter, `template<typename F, typename = void>`, by where it is written: until 2026-11-30 its
-          // name was read as a symbol, a crash where a lambda is in an instance of a template that has one, spec
-          // templates/lambda_in_an_instance_of_a_template_with_an_unnamed_parameter)
-          uint32_t name = d && d->kind == NodeKind::TemplateParamDecl ? static_cast<TemplateParamDecl*>(d)->name : UINT32_MAX;
-          printed.push_back((name != UINT32_MAX ? std::string(symbols.name(name)) : "#" + std::to_string(d ? d->token : 0)) + "=" +
-                            types.toString(ty, &symbols, true));
+          uint32_t name = nameOf(d);
+          size_t rank = std::lower_bound(unnamed.begin(), unnamed.end(), writtenAt(d)) - unnamed.begin();
+          std::string key = name != UINT32_MAX ? std::string(symbols.name(name)) : "#" + std::to_string(rank);
+          printed.push_back(key + "=" + types.toString(ty, &symbols, true));
         }
         std::sort(printed.begin(), printed.end());
         for (uint32_t element : expansionTrail)

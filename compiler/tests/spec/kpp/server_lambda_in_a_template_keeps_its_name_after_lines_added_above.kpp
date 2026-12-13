@@ -1,0 +1,289 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): a lambda in an instance of a template that has an unnamed parameter (`template<typename T, i32 = 0>`, a class template's `typename = i32`, a member template's inside one) or in an instance of an abbreviated template (`i32 sumWith(auto x)`) keeps its name when a function is added above the templates, when a generic lambda is added to that function's body, and when both are taken out again; the closures stay one per instance, also of instances that differ only in an unnamed parameter's argument (their static locals count apart)
+// found by the edit fuzzer (2026-12-13, seed 61, templates/lambda_in_an_instance_of_a_template_with_an_unnamed_parameter): an unnamed parameter told the instance's lambdas apart by its token, and an invented `auto` parameter by its number in the file, which a generic lambda in a function above raised; the server kept the lambdas' old names where a build from scratch gave new ones ("what it wrote differs"), and once the edit was undone the server's link failed: `undefined symbol: counted#...::__lambda_..._0#...::operator()()`
+//--- step: the program
+i32 helper()
+{
+  return 2;
+}
+
+template<typename T, i32 = 0>
+T applyBoth(T value)
+{
+  auto add = [value](T x) { return x + value; };
+  return add(1);
+}
+
+template<typename T, typename = i32>
+struct Box
+{
+  T value;
+
+  T doubled() const
+  {
+    auto f = [&this]() { return this.value * 2; };
+    return f();
+  }
+};
+
+i32 sumWith(auto x)
+{
+  auto add = [x](i32 y) { return i32(x) + y; };
+  return add(1);
+}
+
+template<typename T, typename = void>
+i32 counted()
+{
+  auto next = []
+  {
+    static i32 calls = 0;
+    return ++calls;
+  };
+  return next();
+}
+
+template<typename T, typename = void>
+struct Outer
+{
+  template<typename U, typename = void>
+  static i32 counted()
+  {
+    auto next = []
+    {
+      static i32 calls = 0;
+      return ++calls;
+    };
+    return next();
+  }
+};
+
+i32 main()
+{
+  std::println(helper(), " ", applyBoth(41), " ", applyBoth(i64(4999999999)), " ", Box<i32>{5}.doubled(), " ", sumWith(3), " ",
+               sumWith(i64(7)));
+  std::println(counted<i32>(), " ", counted<i32, i64>(), " ", counted<i32>());
+  std::println(Outer<i32, i64>::counted<i32, void>(), " ", Outer<i32, void>::counted<i32, i64>(), " ",
+               Outer<i32, i64>::counted<i32, void>());
+  return 0;
+}
+// expect: 2 42 5000000000 10 4 8
+// expect: 1 1 2
+// expect: 1 1 2
+//--- step: a function added above the templates
+i32 extra()
+{
+  return 3;
+}
+
+i32 helper()
+{
+  return 2;
+}
+
+template<typename T, i32 = 0>
+T applyBoth(T value)
+{
+  auto add = [value](T x) { return x + value; };
+  return add(1);
+}
+
+template<typename T, typename = i32>
+struct Box
+{
+  T value;
+
+  T doubled() const
+  {
+    auto f = [&this]() { return this.value * 2; };
+    return f();
+  }
+};
+
+i32 sumWith(auto x)
+{
+  auto add = [x](i32 y) { return i32(x) + y; };
+  return add(1);
+}
+
+template<typename T, typename = void>
+i32 counted()
+{
+  auto next = []
+  {
+    static i32 calls = 0;
+    return ++calls;
+  };
+  return next();
+}
+
+template<typename T, typename = void>
+struct Outer
+{
+  template<typename U, typename = void>
+  static i32 counted()
+  {
+    auto next = []
+    {
+      static i32 calls = 0;
+      return ++calls;
+    };
+    return next();
+  }
+};
+
+i32 main()
+{
+  std::println(helper(), " ", applyBoth(41), " ", applyBoth(i64(4999999999)), " ", Box<i32>{5}.doubled(), " ", sumWith(3), " ",
+               sumWith(i64(7)));
+  std::println(counted<i32>(), " ", counted<i32, i64>(), " ", counted<i32>());
+  std::println(Outer<i32, i64>::counted<i32, void>(), " ", Outer<i32, void>::counted<i32, i64>(), " ",
+               Outer<i32, i64>::counted<i32, void>());
+  return 0;
+}
+// expect: 2 42 5000000000 10 4 8
+// expect: 1 1 2
+// expect: 1 1 2
+//--- step: a generic lambda added to the function above them
+i32 extra()
+{
+  return 3;
+}
+
+i32 helper()
+{
+  auto plus = [](auto y) { return y + 1; };
+  return plus(1);
+}
+
+template<typename T, i32 = 0>
+T applyBoth(T value)
+{
+  auto add = [value](T x) { return x + value; };
+  return add(1);
+}
+
+template<typename T, typename = i32>
+struct Box
+{
+  T value;
+
+  T doubled() const
+  {
+    auto f = [&this]() { return this.value * 2; };
+    return f();
+  }
+};
+
+i32 sumWith(auto x)
+{
+  auto add = [x](i32 y) { return i32(x) + y; };
+  return add(1);
+}
+
+template<typename T, typename = void>
+i32 counted()
+{
+  auto next = []
+  {
+    static i32 calls = 0;
+    return ++calls;
+  };
+  return next();
+}
+
+template<typename T, typename = void>
+struct Outer
+{
+  template<typename U, typename = void>
+  static i32 counted()
+  {
+    auto next = []
+    {
+      static i32 calls = 0;
+      return ++calls;
+    };
+    return next();
+  }
+};
+
+i32 main()
+{
+  std::println(helper(), " ", applyBoth(41), " ", applyBoth(i64(4999999999)), " ", Box<i32>{5}.doubled(), " ", sumWith(3), " ",
+               sumWith(i64(7)));
+  std::println(counted<i32>(), " ", counted<i32, i64>(), " ", counted<i32>());
+  std::println(Outer<i32, i64>::counted<i32, void>(), " ", Outer<i32, void>::counted<i32, i64>(), " ",
+               Outer<i32, i64>::counted<i32, void>());
+  return 0;
+}
+// expect: 2 42 5000000000 10 4 8
+// expect: 1 1 2
+// expect: 1 1 2
+//--- step: both taken out again
+i32 helper()
+{
+  return 2;
+}
+
+template<typename T, i32 = 0>
+T applyBoth(T value)
+{
+  auto add = [value](T x) { return x + value; };
+  return add(1);
+}
+
+template<typename T, typename = i32>
+struct Box
+{
+  T value;
+
+  T doubled() const
+  {
+    auto f = [&this]() { return this.value * 2; };
+    return f();
+  }
+};
+
+i32 sumWith(auto x)
+{
+  auto add = [x](i32 y) { return i32(x) + y; };
+  return add(1);
+}
+
+template<typename T, typename = void>
+i32 counted()
+{
+  auto next = []
+  {
+    static i32 calls = 0;
+    return ++calls;
+  };
+  return next();
+}
+
+template<typename T, typename = void>
+struct Outer
+{
+  template<typename U, typename = void>
+  static i32 counted()
+  {
+    auto next = []
+    {
+      static i32 calls = 0;
+      return ++calls;
+    };
+    return next();
+  }
+};
+
+i32 main()
+{
+  std::println(helper(), " ", applyBoth(41), " ", applyBoth(i64(4999999999)), " ", Box<i32>{5}.doubled(), " ", sumWith(3), " ",
+               sumWith(i64(7)));
+  std::println(counted<i32>(), " ", counted<i32, i64>(), " ", counted<i32>());
+  std::println(Outer<i32, i64>::counted<i32, void>(), " ", Outer<i32, void>::counted<i32, i64>(), " ",
+               Outer<i32, i64>::counted<i32, void>());
+  return 0;
+}
+// expect: 2 42 5000000000 10 4 8
+// expect: 1 1 2
+// expect: 1 1 2
