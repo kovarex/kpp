@@ -3,13 +3,13 @@ checked debug with tests in <project> (branch query-tests): no errors
 
 > find Box::
 src/Box.kpp
-  5 field Box::width
-  5 field Box::height
-  6 field Box::depth
-  8 field Box::stacked
-  10 function Box::volume
   11 function Box::grow
   14 function Box::grow
+  6 field Box::depth
+  5 field Box::width
+  5 field Box::height
+  10 function Box::volume
+  8 field Box::stacked
 
 > find geometry::
 src/geometry/Shape.kpp
@@ -496,34 +496,34 @@ nothing is named Shelf::nothing in the program of <project> (branch query-tests)
 > find Ledger:: Archive::
 12 names match Ledger::
 src/Ledger.kpp
-  6 struct Ledger::Entry
-  22 class Ledger::Archive
-  69 constructor Ledger::Ledger
-  77 function Ledger::change
   78 function Ledger::add
   80 function Ledger::add
+  6 struct Ledger::Entry
   87 function Ledger::close
   94 field Ledger::limit
-  98 field Ledger::balance
+  69 constructor Ledger::Ledger
+  77 function Ledger::change
   99 field Ledger::opened
-  100 field Ledger::entries
+  22 class Ledger::Archive
   101 field Ledger::archive
+  98 field Ledger::balance
+  100 field Ledger::entries
 
 14 names match Archive::
 src/Ledger.kpp
-  25 function Ledger::Archive::store
+  48 field Ledger::Archive::PAGE
   36 function Ledger::Archive::count
   44 function Ledger::Archive::empty
-  45 function Ledger::Archive::average
-  48 field Ledger::Archive::PAGE
   50 field Ledger::Archive::pages
-  52 field Ledger::Archive::stored
+  25 function Ledger::Archive::store
   54 field Ledger::Archive::total
+  52 field Ledger::Archive::stored
+  45 function Ledger::Archive::average
   56 field Ledger::Archive::largest
-  58 field Ledger::Archive::firstDay
   60 field Ledger::Archive::lastDay
-  62 field Ledger::Archive::firstShelf
+  58 field Ledger::Archive::firstDay
   64 field Ledger::Archive::lastShelf
+  62 field Ledger::Archive::firstShelf
   66 field Ledger::Archive::fullestShelf
 
 > outline src/Color.kpp src/geometry/Circle.kpp
@@ -667,6 +667,10 @@ function Ledger::add  src/Ledger.kpp:80-84
 > body Ledger::change --match nothingSoNamed
 function Ledger::change  src/Ledger.kpp:77
 its line does not match
+
+> body Ledger --match '(\s*\S*)*zzz$'
+class Ledger  src/Ledger.kpp:2-104
+match takes too many steps on line 1: a simpler regular expression answers
 
 > body Ledger::change --lines 1-5
 function Ledger::change  src/Ledger.kpp:77
@@ -1253,12 +1257,12 @@ function Amount::operator delete  src/Amount.kpp:15
 
 > find Amount::operator
 src/Amount.kpp
+  13 function Amount::operator bool
   7 function Amount::operator+
   9 function Amount::operator+
+  12 function Amount::operator()
   10 function Amount::operator==
   11 function Amount::operator[]
-  12 function Amount::operator()
-  13 function Amount::operator bool
   14 function Amount::operator new
   15 function Amount::operator delete
 

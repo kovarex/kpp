@@ -174,9 +174,9 @@ without reading its file. The text is `--text`, or `--from FILE`'s content, its 
 file (indented; for `insertAfter` an empty first line where one is to stand between), ended as the file's lines are.
 The file is written (Queries::edit, with the writer `rename` uses) only when it is still as the program was checked
 and parses with the new text; else nothing is written and the answer is why (the parse error's line and message).
-The answer is the new text's line range (`replaced member function Depot::note in src/Depot.kpp: lines 14-18 are now
+The answer is the new text's line range (`replaced function Depot::note in src/Depot.kpp: lines 14-18 are now
 14-19`), and the next query checks the file as written. An empty `--text` removes the declaration, its comment too,
-and one of the empty lines around it where two would be left, or one after `{` or before `}` (`removed member function
+and one of the empty lines around it where two would be left, or one after `{` or before `}` (`removed function
 Depot::twice from src/Depot.kpp: lines 20-21`). Of several declarations so named, `--line` picks one; a file outside
 the project's folder (the standard library's) is not written.
 
@@ -187,7 +187,7 @@ one `--old` is in is changed. Where `--old` is not there as written, it is looke
 whitespace aside, as a text copied from an answer indented otherwise is: found once so, the new text's lines are moved
 as far as the file's first line of it is from `--old`'s, and the answer says so. Else nothing is written, and the
 answer says how many times it is there, or, when none, the first of its lines no line there holds and the line most
-like it. It writes under `replace`'s checks and answers the lines changed (`edited member function Depot::twice in
+like it. It writes under `replace`'s checks and answers the lines changed (`edited function Depot::twice in
 src/Depot.kpp: line 19 is changed`). The compile server is told of each file a query
 writes, so the next query checks it, however soon after it comes. With `rename`, these are the tools of `kpp --mcp`
 that are not read-only.

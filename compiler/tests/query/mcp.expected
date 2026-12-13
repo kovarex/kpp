@@ -160,18 +160,18 @@
 < isError false
   12 names match Ledger::
   src/Ledger.kpp
-    6 struct Ledger::Entry
-    22 class Ledger::Archive
-    69 constructor Ledger::Ledger
-    77 function Ledger::change
     78 function Ledger::add
     80 function Ledger::add
+    6 struct Ledger::Entry
     87 function Ledger::close
     94 field Ledger::limit
-    98 field Ledger::balance
+    69 constructor Ledger::Ledger
+    77 function Ledger::change
     99 field Ledger::opened
-    100 field Ledger::entries
+    22 class Ledger::Archive
     101 field Ledger::archive
+    98 field Ledger::balance
+    100 field Ledger::entries
   
   no name matches nothingSo in the program of <project> (branch query-tests)
 
@@ -216,9 +216,9 @@
 > {"jsonrpc":"2.0","id":54,"method":"tools/call","params":{"name":"find","arguments":{"names":["Ledger::"],"limit":3}}}
 < isError false
   src/Ledger.kpp
-    6 struct Ledger::Entry
     78 function Ledger::add
     80 function Ledger::add
+    6 struct Ledger::Entry
   ... 9 more (limit shows more; a longer text matches fewer)
 
 > {"jsonrpc":"2.0","id":32,"method":"tools/call","params":{"name":"declaration","arguments":{"name":"Amount::operator new"}}}

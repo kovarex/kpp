@@ -1073,7 +1073,8 @@ struct Queries
   // Rows under their files, as references lists its lines, since a path repeated on each row is most of a list: each
   // file on a line of its own, in the order of its first row, then its rows by line, each led by its line. A list of one row
   // stays on one line, `head  path:line`. inOrder: the rows keep their order (a chain), a file heading each run of them.
-  static std::string byFile(const std::vector<FiledRow>& rows, bool inOrder = false)
+  // ranked: a file's rows keep their order (the best match first), not by line.
+  static std::string byFile(const std::vector<FiledRow>& rows, bool inOrder = false, bool ranked = false)
   {
     auto placeOf = [](const FiledRow& r) { return r.line ? r.path + ":" + std::to_string(r.line) : r.path; };
     if (rows.size() == 1)
@@ -1089,7 +1090,7 @@ struct Queries
       }
       runs[inOrder ? runs.size() - 1 : runOf[r.path]].push_back(&r);
     }
-    if (!inOrder)
+    if (!inOrder && !ranked)
       for (auto& run : runs)
         std::stable_sort(run.begin(), run.end(), [](const FiledRow* a, const FiledRow* b) { return a->line < b->line; });
     std::string out;
@@ -1185,7 +1186,7 @@ struct Queries
     std::vector<FiledRow> rows;
     for (size_t k = 0; k < shown; ++k)
       rows.push_back(this->filedRow(ranked[k].symbol->decl, this->title(ranked[k].symbol->decl)));
-    out += byFile(rows);
+    out += byFile(rows, false, true);
     if (ranked.size() > shown)
       out += "\n... " + std::to_string(ranked.size() - shown) + " more (limit shows more; a longer text matches fewer)";
     return out;
@@ -2709,13 +2710,26 @@ struct Queries
     size_t matched = 0;
     if (this->cut.matching)
       for (size_t at = first; at <= last; ++at)
-        if (std::string text = this->rawLine(f, at); std::regex_search(text, this->cut.match))
+      {
+        std::string text = this->rawLine(f, at);
+        bool found = false;
+        // (a search that backtracks without end throws: the answer says so, and the server stays)
+        try
+        {
+          found = std::regex_search(text, this->cut.match);
+        }
+        catch (const std::regex_error&)
+        {
+          return "\nmatch takes too many steps on line " + std::to_string(at) + ": a simpler regular expression answers";
+        }
+        if (found)
         {
           ++matched;
           size_t around = this->cut.context;
           for (size_t k = at - std::min(around, at - first); k <= std::min(last, at + around); ++k)
             kept[k - first] = true;
         }
+      }
     if (this->cut.matching && !matched)
       return last == first ? std::string("\nits line does not match") : "\nnone of its " + std::to_string(last - first + 1) + " lines matches";
     std::string out;

@@ -97,6 +97,7 @@ body Ledger --match "\+=" --context 0 --limit 2
 body Ledger --lines 28-33
 body Ledger::add:80 --lines 81-200 --match amount --context 0
 body Ledger::change --match nothingSoNamed
+body Ledger --match '(\s*\S*)*zzz$'
 body Ledger::change --lines 1-5
 body Ledger --lines 33-28
 body Ledger --match "(unclosed"
