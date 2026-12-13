@@ -1,0 +1,34 @@
+// A namespace's or a class's alias of a fixed-width integer type under its own name, Eigen's numext (Meta.h's
+// typedefs of std's uint16_t and the others as numext's, named `numext::uint16_t` and `Eigen::numext::int32_t` where
+// they are used): the alias keeps its name, which those uses qualify, and its type is kpp's of the name. `::size_t`
+// after a keyword (`typedef ::size_t`) is the global type, kpp's of the name too.
+
+namespace numext
+{
+typedef u8 uint8_t;
+typedef i32 int32_t;
+using uint16_t = u16;
+typedef usize size_t;
+}
+
+struct Pixel
+{
+  typedef u8 uint8_t;
+  u8 red = 1;
+};
+
+i32 sum(numext::uint8_t a, numext::size_t b)
+{
+  using numext::int32_t;
+  i32 c = 2;
+  u8 d = 1;
+  return a + i32(b) + c + d;
+}
+
+i32 main()
+{
+  Pixel p;
+  numext::uint16_t w = 65535;
+  Pixel::uint8_t r = 255;
+  return sum(3, 4) + p.red + i32(w) + r - 10 - 1 - 65535 - 255;
+}

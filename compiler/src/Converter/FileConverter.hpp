@@ -2720,6 +2720,31 @@
       return out;
     }
 
+    // Whether the name that ends at e in text, the code before it written to out, is the one an alias declares:
+    // `typedef TYPE NAME;` (the statement begins with typedef, the name is its last word) or `using NAME =`.
+    static bool aliasNameAt(const std::string& out, const std::string& text, size_t e)
+    {
+      size_t next = text.find_first_not_of(" \t\r\n", e);
+      if (next == std::string::npos)
+        return false;
+      size_t last = out.find_last_not_of(" \t\r\n");
+      auto wordBefore = [&](size_t end)
+      {
+        size_t start = end + 1;
+        while (start > 0 && isIdentChar(out[start - 1]))
+          --start;
+        return std::string_view(out).substr(start, end + 1 - start);
+      };
+      if (text[next] == '=' && text.compare(next, 2, "==") != 0)
+        return last != std::string::npos && isIdentChar(out[last]) && wordBefore(last) == "using";
+      if (text[next] != ';')
+        return false;
+      // (the statement's start: after the last `;`, `{` or `}` of out)
+      size_t start = out.find_last_of(";{}");
+      start = out.find_first_not_of(" \t\r\n", start == std::string::npos ? 0 : start + 1);
+      return start != std::string::npos && out.compare(start, 7, "typedef") == 0 && (start + 7 == out.size() || !isIdentChar(out[start + 7]));
+    }
+
     // kpp's names of the integer and floating types (design.md 13, "What the converter does"):
     // `uint32_t` is `u32`, `int` `i32`, `unsigned char` `u8`, `size_t` `usize`, `double` `f64`. Each is
     // the same type under kpp's name, so nothing else changes. Done on the converted C++ file's text,
@@ -2916,16 +2941,34 @@
         // `::` before the name (one colon is an access specifier's, an enum's base, a bit-field's or
         // `?:`'s, after which the name is renamed as anywhere).
         bool qualified = before == ':' && beforeLast == ':';
+        if (name != names.end() && !member && !qualified && aliasNameAt(out, text, e))
+        {
+          // The name an alias declares in a namespace or a class, Eigen's numext `typedef std::uint16_t uint16_t;`
+          // (`using uint16_t = std::uint16_t;` too): it keeps its spelling, which the uses that qualify it name
+          // (`numext::uint16_t`, which stays), its type being kpp's of the name (`typedef u16 uint16_t;`). Until
+          // 2026-12-13 it was renamed too, `typedef ::uint16_t u16;`, a declaration of kpp's built-in name (an error),
+          // and numext's uint16_t was declared nowhere (41 errors of Eigen's conversion).
+          counts.add("C type names an alias declares kept");
+          code(word);
+          i = e;
+          continue;
+        }
         if (name != names.end() && !member)
         {
           if (qualified)
           {
             // `::size_t`: kpp's name is a built-in, which no `::` qualifies; `glm::uint32_t` (a
-            // qualified one, another namespace's) stays.
+            // qualified one, another namespace's) stays. (A keyword before the `::` qualifies nothing:
+            // `typedef ::uint16_t`, `return ::size_t(n)`.)
             size_t colons = out.find_last_not_of(" \t\r\n");
             size_t prior = colons >= 2 ? out.find_last_not_of(" \t\r\n", colons - 2) : std::string::npos;
+            size_t priorWord = prior;
+            while (priorWord != std::string::npos && priorWord > 0 && isIdentChar(out[priorWord - 1]))
+              --priorWord;
+            bool keywordBefore = prior != std::string::npos && isIdentChar(out[prior]) &&
+                                 lookupKeyword(std::string_view(out).substr(priorWord, prior + 1 - priorWord)) != UINT32_MAX;
             bool global = colons >= 1 && out[colons - 1] == ':' &&
-                          (prior == std::string::npos || !(isIdentChar(out[prior]) || out[prior] == '>'));
+                          (prior == std::string::npos || keywordBefore || !(isIdentChar(out[prior]) || out[prior] == '>'));
             if (!global)
             {
               code(word);
