@@ -166,7 +166,7 @@ auto codegen::Emitter::holdsCheckerError(Node* at, uint32_t tokensAfter) -> bool
     // A member access's own member name is the token after its `.` or `->` (`e.str()`: "E has no member 'str'").
     last = std::max(last, n->kind == NodeKind::MemberExpr ? n->token + 1 : n->token);
   });
-  return global.checkerErrorWithin(currentFile, first, last + tokensAfter);
+  return global.checkerErrorWithin(currentFile, first, last + tokensAfter, checkerChecked);
 }
 
 auto codegen::Emitter::lambdaHoldsCheckerError(const Ty* t) -> bool

@@ -1021,7 +1021,7 @@ bool GlobalScope::checkerErrorIn(const FunctionDecl* f)
   return false;
 }
 
-bool GlobalScope::checkerErrorWithin(const ParsedFile* file, uint32_t from, uint32_t to)
+bool GlobalScope::checkerErrorWithin(const ParsedFile* file, uint32_t from, uint32_t to, const FunctionDecl* owner)
 {
   std::lock_guard lock(impl->checkerErrorsMutex);
   for (const auto& [e, units] : impl->checkerErrorSet)
@@ -1029,6 +1029,14 @@ bool GlobalScope::checkerErrorWithin(const ParsedFile* file, uint32_t from, uint
       return true;
   for (auto it = impl->everyAlternativeErrors.lower_bound({file, from}); it != impl->everyAlternativeErrors.end() && it->first == file && it->second <= to; ++it)
     return true;
+  // (owner's own, which its emission reports: an instance's copy's, and those of the elements of a `for constexpr` in it,
+  // `Node has no member 'twice' (in m = member node)`)
+  if (owner)
+    for (const auto* table : {&impl->instanceNameErrors, &impl->instanceAssertErrors})
+      if (auto it = table->find(owner); it != table->end())
+        for (const CheckerError& e : it->second)
+          if (e.file == file && e.token >= from && e.token <= to)
+            return true;
   return false;
 }
 

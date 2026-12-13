@@ -1,0 +1,75 @@
+// spec: a compile server's build after an edit that takes out a member a `for constexpr` element reads (`twice`, which `m.initializer.twice` reads of the member `node` of a class template's instance) gives the checker's error alone, as a build from scratch does ("Node has no member 'twice' (in m = member node)"), and the build after it is undone prints what it printed (until 2026-12-13 the server's build said beside the error "codegen does not support a piece of a Text of no known type" where a build from scratch said "codegen does not support a call to std::println with 3 arguments": --verify-incremental, "stderr differs")
+// found by the edit fuzzer (2026-12-13, seed 103, kpp/reflection_member_initializer_in_class_template)
+//--- step: the program
+struct Node
+{
+  i32 value = 7;
+  i32 twice = this.value * 2;
+};
+
+template <typename T, i32 N>
+struct Holder
+{
+  T item = T(N);
+  Node node = Node();
+};
+
+int main()
+{
+  for constexpr (auto m : members(Holder<i64, 5>))
+    if constexpr (std::isSame<m.type, i64>)
+      std::println(m.initializer);
+    else
+      std::println(m.initializer.value, " ", m.initializer.twice);
+  return 0;
+}
+// expect: 5
+// expect: 7 14
+//--- step: `twice` taken out of Node
+struct Node
+{
+  i32 value = 7;
+};
+
+template <typename T, i32 N>
+struct Holder
+{
+  T item = T(N);
+  Node node = Node();
+};
+
+int main()
+{
+  for constexpr (auto m : members(Holder<i64, 5>))
+    if constexpr (std::isSame<m.type, i64>)
+      std::println(m.initializer);
+    else
+      std::println(m.initializer.value, " ", m.initializer.twice);
+  return 0;
+}
+// error: Node has no member 'twice' (in m = member node)
+//--- step: put back
+struct Node
+{
+  i32 value = 7;
+  i32 twice = this.value * 2;
+};
+
+template <typename T, i32 N>
+struct Holder
+{
+  T item = T(N);
+  Node node = Node();
+};
+
+int main()
+{
+  for constexpr (auto m : members(Holder<i64, 5>))
+    if constexpr (std::isSame<m.type, i64>)
+      std::println(m.initializer);
+    else
+      std::println(m.initializer.value, " ", m.initializer.twice);
+  return 0;
+}
+// expect: 5
+// expect: 7 14

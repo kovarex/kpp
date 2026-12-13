@@ -1,0 +1,42 @@
+// spec: an error the checker reports in an element of a `for constexpr` (`m.initializer.twice` of a member whose class has no `twice`: "Node has no member 'twice' (in m = member node)") is the error shown: the code generator's failure on an expression that holds it follows from it, as it does from any error the checker reported, in a call's argument (`std::println(..., m.initializer.twice)`) and read alone (`sum += m.initializer.twice`). Until 2026-12-13 each function said one more error beside it: "codegen does not support a call to std::println with 3 arguments, which takes 1 (and the overload resolution let it through)", "'twice' of Node is no data member"
+// found by the edit fuzzer (2026-12-13, seed 103, kpp/reflection_member_initializer_in_class_template): `twice` taken out of Node, a compile server's build said "codegen does not support a piece of a Text of no known type" beside the checker's error, and a build from scratch the first of those
+// error: Node has no member 'twice' (in m = member node)
+// no-warning: codegen does not support
+// no-warning: is no data member
+struct Node
+{
+  i32 value = 7;
+};
+
+struct Holder
+{
+  Node node = Node();
+  i32 count = 3;
+};
+
+void printAll()
+{
+  for constexpr (auto m : members(Holder))
+    if constexpr (std::isSame<m.type, Node>)
+      std::println(m.initializer.value, " ", m.initializer.twice);
+    else
+      std::println(m.initializer);
+}
+
+i32 sumAll()
+{
+  i32 sum = 0;
+  for constexpr (auto m : members(Holder))
+    if constexpr (std::isSame<m.type, Node>)
+      sum += m.initializer.twice;
+    else
+      sum += m.initializer;
+  return sum;
+}
+
+int main()
+{
+  printAll();
+  std::println(sumAll());
+  return 0;
+}
