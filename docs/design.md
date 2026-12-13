@@ -2141,6 +2141,17 @@ by one, again at every upstream update.
   namespace itself counts only where the translation unit declares it, the file or a header it includes, directly or
   not: C++ finds the directive's names beside it, so a translation unit that compiles has one of the two, and kpp sees
   every file's.
+- A header's using-directive at namespace scope stays, and kpp finds its names in every file, where C++ finds them in
+  the translation units that read the header. In a file that no translation unit reads after the header, a name in an
+  expression that the directive finds at the level of the namespace around both it and the namespace it names, where
+  nothing closer declares one and no using-declaration of the name is seen there, is written as the translation unit
+  finds it: qualified by the first namespace from that level outwards that the translation unit declares the name in
+  (a qualified name finds a namespace's own declarations before its directives' names), `::` for the global
+  namespace, or, where the program declares none there, as the library's (`std::tan`). Where the conversion does not
+  know what the translation unit finds (a using-declaration of the name farther out, a name it declares nowhere that
+  is not the library's), the name stays as it is written, and the report counts it. A call that C++ makes of a
+  function found by an argument stays as it is written. A directive whose names are found at the global namespace's
+  level hides no global name: kpp finds both, as one overload set.
 - The conversion's last pass over each output file's text drops every `static` at namespace scope the conversion left
   (one a macro's use writes, one in a declaration the C++ parse did not read, one in a named namespace or a header),
   which kpp refuses: the name stays global, and the report counts them.

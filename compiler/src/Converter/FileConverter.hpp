@@ -625,6 +625,175 @@
           }
       }
     }
+    // The blocks of this file that a header's using-directive in a namespace reaches in kpp's one program, where a
+    // header's directive is every file's, and C++'s translation units of the file do not (leakedDirectives): the file's
+    // blocks of the namespace the directive is written in, or of one inside it, and its functions defined outside them
+    // (`void blender::Mesh::f() {...}`), where C++ looks names up through the namespace too.
+    void collectLeakedRanges()
+    {
+      if (!leakedDirectives || !scopeNames)
+        return;
+      for (const auto& [space, key] : *leakedDirectives)
+      {
+        std::string at = namespaceAroundBoth(space, key);
+        for (const ScopeRange& sr : scopeRanges)
+          if (!sr.classBody && sr.key.compare(0, space.size(), space) == 0 &&
+              (leakedRanges.empty() || leakedRanges.back().begin != sr.begin || leakedRanges.back().key != key))
+            leakedRanges.push_back({sr.begin, sr.end, key, at});
+      }
+    }
+    // usingDeclaredNames' ranges: every `using NAME::NAME;` of the file, not `using namespace`, `using enum` or an alias
+    // (`using X = ...;`), each declarator of a list (`using a::f, b::g;`).
+    void collectUsingDeclarations()
+    {
+      std::vector<uint32_t> open; // the `{` of each block open
+      for (uint32_t i = 0; i < toks.size(); ++i)
+      {
+        if (toks[i].is(P::LBrace))
+          open.push_back(i);
+        else if (toks[i].is(P::RBrace) && !open.empty())
+          open.pop_back();
+        if (!toks[i].is(Kw::using_) || i + 1 >= toks.size() || toks[i + 1].is(Kw::namespace_) || toks[i + 1].is(Kw::enum_))
+          continue;
+        uint32_t semi = i + 1;
+        bool alias = false;
+        for (int depth = 0; semi < toks.size(); ++semi)
+          if (toks[semi].is(P::LParen) || toks[semi].is(P::LBracket) || toks[semi].is(P::LBrace))
+            ++depth;
+          else if (toks[semi].is(P::RParen) || toks[semi].is(P::RBracket) || toks[semi].is(P::RBrace))
+            --depth;
+          else if (depth == 0 && toks[semi].is(P::Assign))
+            alias = true;
+          else if (depth == 0 && toks[semi].is(P::Semi))
+            break;
+        if (alias || semi >= toks.size())
+          continue;
+        uint32_t end = semi + 1;
+        for (int depth = 0; end < toks.size(); ++end)
+          if (toks[end].is(P::LBrace))
+            ++depth;
+          else if (toks[end].is(P::RBrace) && depth-- == 0)
+            break;
+        uint32_t endAt = end < toks.size() ? toks[end].offset : UINT32_MAX;
+        std::vector<std::pair<uint32_t, uint32_t>> ranges{{toks[i].offset, endAt}};
+        if (endAt != UINT32_MAX && !open.empty() && namespaceBraceAt(open.back()))
+        {
+          std::string around = namespaceAround(toks[i].offset);
+          uint32_t covered = endAt;
+          for (const ScopeRange& sr : scopeRanges)
+            if (sr.namespaceBlock && sr.begin >= covered && !around.empty() && sr.key.compare(0, around.size(), around) == 0)
+            {
+              ranges.push_back({sr.begin, sr.end});
+              covered = sr.end;
+            }
+        }
+        for (uint32_t k = i + 1; k < semi; ++k)
+          if (toks[k].getKind() == TokenKind::Identifier && k > i + 1 && toks[k - 1].is(P::ColonColon) &&
+              (toks[k + 1].is(P::Semi) || toks[k + 1].is(P::Comma) || toks[k + 1].is(P::Ellipsis)))
+            for (auto range : ranges)
+              usingDeclaredNames[std::string(spelling(k))].push_back(range);
+        i = semi;
+      }
+    }
+    // Whether an unqualified `name` written at offset is a using-declaration's of this file's (usingDeclaredNames) or of a
+    // namespace around it inside the level `at` (a ScopeNames key) or at it, any file's (usingDeclarationNames): where C++
+    // finds the declaration's, before the names that a directive makes found at `at`.
+    bool usingDeclaredAt(const std::string& name, uint32_t offset, const std::string& at) const
+    {
+      if (auto u = usingDeclaredNames.find(name); u != usingDeclaredNames.end())
+        for (auto [declared, end] : u->second)
+          if (declared <= offset && offset < end)
+            return true;
+      if (!usingDeclarationNames)
+        return false;
+      auto declares = [&](const std::string& key)
+      {
+        auto it = usingDeclarationNames->find(key.empty() ? std::string("(global)") : key);
+        return it != usingDeclarationNames->end() && it->second.count(name);
+      };
+      if (declares(at))
+        return true;
+      for (const ScopeRange& r : scopeRanges)
+        if (r.begin <= offset && offset < r.end && r.key.size() > at.size() && r.key.compare(0, at.size(), at) == 0 && declares(r.key))
+          return true;
+      return false;
+    }
+    // Whether kpp finds an unqualified `name` written at offset before the level `at` (a ScopeNames key) that a
+    // directive's names are found at: a local or a parameter declared before it, or a member of a class or namespace
+    // around it inside `at`, any file's, as kpp sees them all.
+    bool declaredInside(const std::string& name, uint32_t offset, const std::string& at) const
+    {
+      for (const auto* locals : {&localNames, &localTypeNames})
+        if (auto l = locals->find(name); l != locals->end())
+          for (auto [declared, end] : l->second)
+            if (declared <= offset && offset < end)
+              return true;
+      for (const ScopeRange& r : scopeRanges)
+        if (r.begin <= offset && offset < r.end && r.key.size() > at.size() && r.key.compare(0, at.size(), at) == 0)
+          if (auto it = scopeNames->find(r.key); it != scopeNames->end() && it->second.count(name))
+            return true;
+      return false;
+    }
+    // An unqualified `name` written at offset, a name in an expression (a call's, a value's), that kpp finds through a
+    // header's using-directive in a namespace that C++'s translation unit does not read (leakedRanges), at the level of
+    // the namespace around both ([namespace.udir] 2), where nothing closer declares it: what C++ finds instead, written so
+    // that kpp finds it too. That is the first namespace from that level outwards that the translation unit declares the
+    // name in (unitDeclares), written before it (`lib::`: [namespace.qual] 2, a qualified name finds a namespace's own
+    // declarations before its directives' names), or the global namespace's (`::`), and where the program declares
+    // none there, the library's, as a bare <cmath> call is converted (`std::tan`: stdNames). Returns the qualifier to
+    // write before the name or the name to write instead of it; "" where kpp finds what C++ finds. A name that another
+    // directive finds there, one that the translation unit reads, is left to it. Blender's draw_debug_shared.hh says
+    // `namespace blender { using namespace blender::math; }`, and expr_pylike_eval.cc, which never reads it, takes C's
+    // `sin` in namespace blender, where kpp found blender::math's `template<typename T> T sin(const T &a)`. Returns "?"
+    // where the converter does not know what C++ finds: a using-declaration's (TBB's `using detail::d1::spin_mutex;` in
+    // its inline namespace tbb::v1), a declaration of the library's that it does not map; the name stays as it is written.
+    std::string leakedDirectiveFinding(const std::string& name, uint32_t offset) const
+    {
+      const LeakedRange* leaked = nullptr;
+      for (const LeakedRange& r : leakedRanges)
+        if (r.begin <= offset && offset < r.end && namespaceFinds(r.key, name))
+        {
+          leaked = &r;
+          break;
+        }
+      if (!leaked || declaredInside(name, offset, leaked->at) || usingDeclaredAt(name, offset, leaked->at) ||
+          directiveFinding(name, offset, false, true))
+        return std::string();
+      if (namespaceDirectives)
+      {
+        std::string around = namespaceAround(offset);
+        for (const auto& [space, keys] : *namespaceDirectives)
+          if (around.compare(0, space.size(), space) == 0)
+            for (const std::string& key : keys)
+              if (std::find(leakedDirectives->begin(), leakedDirectives->end(), std::make_pair(space, key)) == leakedDirectives->end() &&
+                  namespaceFinds(key, name, false, true))
+                return std::string();
+      }
+      auto usingDeclares = [&](const std::string& key)
+      {
+        if (!usingDeclarationNames)
+          return false;
+        auto u = usingDeclarationNames->find(key);
+        return u != usingDeclarationNames->end() && u->second.count(name) != 0;
+      };
+      for (std::string scope = leaked->at; !scope.empty();)
+      {
+        if (auto it = scopeNames->find(scope); it != scopeNames->end() && it->second.count(name) && unitDeclares(scope, name))
+          return scope;
+        if (usingDeclares(scope))
+          return "?";
+        size_t cut = scope.size() < 3 ? std::string::npos : scope.rfind("::", scope.size() - 3); // ("a::b::" -> "a::" -> "")
+        scope = cut == std::string::npos ? std::string() : scope.substr(0, cut + 2);
+      }
+      if (globalNamed(name) || (namespaceFunctions && namespaceFunctions->count(name)))
+        return "::";
+      if (usingDeclares("(global)"))
+        return "?";
+      if (auto mapped = stdNames.find(name);
+          mapped != stdNames.end() && (mapped->second.compare(0, 5, "std::") == 0 || mapped->second.compare(0, 2, "::") == 0))
+        return mapped->second;
+      return "?";
+    }
     // Whether the program declares a class, alias or variable of the name in the global namespace.
     bool globalNamed(const std::string& name) const
     {
@@ -898,6 +1067,16 @@
             for (Decl* p : l->params)
               if (auto* pd = static_cast<ParamDecl*>(p); pd->name != UINT32_MAX)
                 localNames[std::string(symbols.name(pd->name))].push_back({toks[p->token].offset, lambdaEnd});
+            // (an init-capture's variable, `[scale = 2.0f]`, in the body and its own name: a renamed alias of the name stays
+            // the capture's, `[eval_log = nmd.runtime->eval_log]` beside `namespace eval_log = nodes::eval_log;`)
+            for (const LambdaCapture& c : l->captures)
+              if (c.init && c.symbol != UINT32_MAX)
+              {
+                std::vector<std::pair<uint32_t, uint32_t>>& ranges = localNames[std::string(symbols.name(c.symbol))];
+                if (c.decl && c.decl->token < toks.size())
+                  ranges.push_back({toks[c.decl->token].offset, endOffset(c.decl->token)});
+                ranges.push_back({toks[l->body->token].offset, lambdaEnd});
+              }
             collectLocalsIn(l->body, lambdaEnd);
           });
         }
@@ -905,11 +1084,26 @@
     // A declaration among a statement's parts (`if (auto* x = ...)`, a range-for's variable).
     void collectLocal(Node* n, uint32_t end)
     {
+      // (a condition's declaration, `if (auto *log = find(object))`, the parse's DeclStmt: until 2026-12-13 none of its
+      // names was a local, and a function of the name that a header's using-directive finds was written for its uses,
+      // `std::log->ensure_node_warnings(nmd)`)
+      if (n && n->kind == NodeKind::DeclStmt)
+      {
+        for (Decl* d : static_cast<DeclStmt*>(n)->decls)
+          collectLocal(d, end);
+        return;
+      }
       if (n && n->kind == NodeKind::VariableDecl)
       {
         auto* v = static_cast<VariableDecl*>(n);
         if (v->name.parts.size() == 1 && v->name.parts[0].symbol != UINT32_MAX)
           localNames[std::string(symbols.name(v->name.parts[0].symbol))].push_back({toks[v->token].offset, end});
+        // (a structured binding's names, `auto [min, max] = bounds;`: until 2026-12-13 none, and a function of the name
+        // that a using-directive finds was written for each, `auto [lib::math::min, lib::math::max]`)
+        for (Expr* binding : v->structuredBindings)
+          if (binding && binding->kind == NodeKind::NameExpr && static_cast<NameExpr*>(binding)->name.parts.size() == 1 &&
+              static_cast<NameExpr*>(binding)->name.parts[0].symbol != UINT32_MAX)
+            localNames[std::string(symbols.name(static_cast<NameExpr*>(binding)->name.parts[0].symbol))].push_back({toks[v->token].offset, end});
         // A local named `_`, which the parser makes unnamed (`_<offset>`), as kpp does.
         for (uint32_t k = v->token; k < v->endToken && k < toks.size() && !toks[k].is(P::Semi); ++k)
           if (toks[k].getKind() == TokenKind::Identifier && spelling(k) == "_")
@@ -2051,6 +2245,9 @@
       collectLocals(in.parsed->decls);
       collectDirectiveRanges();
       collectStdDirectiveRanges();
+      collectLeakedRanges();
+      if (!leakedRanges.empty())
+        collectUsingDeclarations();
       forEachNode(in.parsed->decls, [&](Node* n)
       {
         if (n->kind == NodeKind::NameExpr)
@@ -3043,6 +3240,24 @@
     std::map<uint32_t, const VariantInfo*> callVariant; // a use's callee token -> the variant its argument is declared as
     std::vector<ScopeRange> scopeRanges;
     std::vector<DirectiveRange> directiveRanges;
+    // The using-directives of the program's headers in a namespace that no translation unit of this file reads before
+    // it (convertToKpp), as the namespace each is written in and the one it names, by their ScopeNames keys, and the
+    // file's blocks they reach in kpp (collectLeakedRanges).
+    const std::vector<std::pair<std::string, std::string>>* leakedDirectives = nullptr;
+    struct LeakedRange
+    {
+      uint32_t begin, end;
+      std::string key; // the namespace the directive names
+      std::string at;  // the namespace whose level its names are found at (namespaceAroundBoth)
+    };
+    std::vector<LeakedRange> leakedRanges;
+    // The names this file's using-declarations declare (`using math::square;` in a function of Blender's
+    // ocean_spectrum.cc), each from the declaration to the end of the block it is in (the file's end at file scope), and
+    // one in a namespace's block also in the file's later blocks of that namespace or of one inside it; and the names the
+    // program's using-declarations declare in each namespace, by its ScopeNames key (convertToKpp): where C++ finds the
+    // name through the declaration, closer than a header's using-directive (leakedDirectiveFinding).
+    std::map<std::string, std::vector<std::pair<uint32_t, uint32_t>>> usingDeclaredNames;
+    const ScopeNames* usingDeclarationNames = nullptr;
     // The locals and parameters of the file's functions by name: where each declaration starts and
     // where its function ends (the block it is in ends there or sooner: a `::` too many is harmless).
     std::map<std::string, std::vector<std::pair<uint32_t, uint32_t>>> localNames;
