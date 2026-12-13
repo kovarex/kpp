@@ -2843,12 +2843,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // alone must fail again (an error that goes without a change is one that a mark of something
   // emitted once hid: codegen in full).
   std::vector<std::string> erroredBefore;
-  // The instances emitted again from how they were emitted for the last build's errors, and the functions emitted now that ask
-  // for one again (as each level is collected, below: the first of an emitter's): one that fails again may be one that no text
-  // reaches now, unless a program function asks for it (the failed instances asked about with the functions made on demand,
-  // below).
-  NameKeySet erroredAgain;
-  std::vector<std::pair<std::string, std::string>> askedAgain; // (by, instance)
+  // What the functions emitted now ask for (as each level is collected, below: the first request of a name in an emitter's
+  // level): an instance whose emission fails may be one that no text reaches now, unless a program function asks for it (the
+  // failed instances asked about with the functions made on demand, below).
+  std::vector<std::pair<std::string, std::string>> askedNow; // (by, instance)
   const bool hadErrors = !sh.erroring.empty() || !sh.erroringInstances.empty();
   // The instances (below, once the level items are gathered: their emission is a level's item, as it was).
   std::map<std::string, Instantiation> erroredInstances(sh.erroringInstances.begin(), sh.erroringInstances.end());
@@ -3754,7 +3752,6 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       const Decl* written = defined && defined->kind == NodeKind::FunctionDecl ? defined : inst.f;
       if (!editedOrRechecked.count(written) && !editedOrRechecked.count(inst.f))
         erroredBefore.push_back(name);
-      erroredAgain.insert(name);
       holding[inst.depth].push_back(inst);
     }
     for (const Shared::Definition* d : editedInstances)
@@ -4154,13 +4151,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // depth d - 1 asked for, after all of those (a closure's call operator goes to the function that
   // uses it first, as the build decided it level by level).
   std::set<std::pair<StaticAssertDecl*, std::string>> assertsChecked;
-  auto noteAskedAgain = [&]
+  auto noteAsked = [&]
   {
-    if (!erroredAgain.empty())
-      for (auto& em : emitters)
-        for (const auto& [name, r] : em->levelRequests)
-          if (erroredAgain.count(name))
-            askedAgain.push_back({r.by, name});
+    for (auto& em : emitters)
+      for (const auto& [name, r] : em->levelRequests)
+        askedNow.push_back({r.by, name});
   };
   for (unsigned depth = 0;; ++depth)
   {
@@ -4193,7 +4188,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         }
       if (!checked)
         break;
-      noteAskedAgain();
+      noteAsked();
       collectNextLevel(emitters, level);
       continue;
     }
@@ -4283,7 +4278,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         }
         ++out.emittedAgain;
       }
-    noteAskedAgain();
+    noteAsked();
     collectNextLevel(emitters, level);
   }
   gatherProgramFunctions(sh, emitters);
@@ -4479,21 +4474,22 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       }
     }
     // An instance whose emission failed is no error of the program once no text reaches it: the edit took its last naming
-    // away (main's call takes an overload added since), and a build from scratch does not make it. A build with errors asks it
-    // of the instances that failed again, emitted again for the last build's errors, that no program function asked for now,
-    // when a naming was lost, and runs codegen in full when one is not reached (the texts of the functions that failed are
-    // missing: one they would name is not reached either, and codegen in full gives its error). Until 2026-12-13 the server's
-    // build failed with the error of an instance nothing used.
-    if (failing && !erroredAgain.empty())
+    // away (main's call takes an overload added since, or fails before it now), and a build from scratch does not make it. A
+    // build with errors asks it of the instances whose emission failed that no program function asked for now, when a naming
+    // was lost, and runs codegen in full when one is not reached (the texts of the functions that failed are missing: one they
+    // would name is not reached either, and codegen in full gives its error). Until 2026-12-13 the server's build failed with
+    // the error of an instance nothing used, and gave an instance's errors that a build from scratch, whose main fails before
+    // asking for it, does not.
+    if (failing)
     {
       NameKeySet askedByProgram;
-      for (const auto& [by, name] : askedAgain)
+      for (const auto& [by, name] : askedNow)
         if (sh.programOwned(by))
           askedByProgram.insert(name);
       std::vector<std::string> failedInstances;
       for (auto& em : emitters)
         for (const auto& [name, inst] : em->erroringInstances)
-          if (erroredAgain.count(name) && !askedByProgram.count(name))
+          if (!askedByProgram.count(name))
             failedInstances.push_back(name);
       std::sort(failedInstances.begin(), failedInstances.end());
       failedInstances.erase(std::unique(failedInstances.begin(), failedInstances.end()), failedInstances.end());

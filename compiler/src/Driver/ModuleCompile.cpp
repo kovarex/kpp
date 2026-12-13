@@ -950,6 +950,7 @@ void runCodegen(Build& build)
                                   .assemble = !options.check, // (a check writes nothing: no module text, CodegenOptions::assemble)
                                   .editPieces = editPieces ? edits : std::vector<std::string>(),
                                   .foldInstances = !options.noFold && !options.viaCpp}; // (C++'s compiler gets each instance)
+    global.forgetEmitted(); // (a compile server's earlier builds': what this generation emits counts)
     cg = generateLLVM(parsed, global, symbols, codegenOptions, servingBuild() ? &build.codegen : nullptr, backEnd ? &stream : nullptr);
     cg.changedModules.clear();
     if (backEnd)

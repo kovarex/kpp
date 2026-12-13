@@ -1,0 +1,64 @@
+// spec: a compile server's build after an edit that makes main fail before it asks for a template instance (the data member main reads first taken out, which the instance reads too) is what a build from scratch gives: main's emission stops at its error and asks for nothing after it, so the instance's errors are none of the program's; with the member back, it builds. Until 2026-12-13 the server's build gave the instance's errors as well, `Mixed has no member 'which' (in T = int32)` at line 10 and codegen's at the same line: it emitted the instance again for the change it read, and an earlier build's emission of it made its errors count (found by the edit fuzzer)
+//--- step: the program
+struct Mixed
+{
+  i32 which = 2;
+};
+
+template<typename T>
+i32 whichOf(T v)
+{
+  Mixed m;
+  return m.which + i32(v);
+}
+
+int main()
+{
+  Mixed made;
+  i32 a = made.which;
+  std::println(a, " ", whichOf(1));
+  return 0;
+}
+// expect: 2 3
+//--- step: the member main reads first taken out: main fails before the call
+struct Mixed
+{
+  i32 other = 2;
+};
+
+template<typename T>
+i32 whichOf(T v)
+{
+  Mixed m;
+  return m.which + i32(v);
+}
+
+int main()
+{
+  Mixed made;
+  i32 a = made.which;
+  std::println(a, " ", whichOf(1));
+  return 0;
+}
+// error: :16: error: Mixed has no member 'which'
+//--- step: the member back
+struct Mixed
+{
+  i32 which = 2;
+};
+
+template<typename T>
+i32 whichOf(T v)
+{
+  Mixed m;
+  return m.which + i32(v);
+}
+
+int main()
+{
+  Mixed made;
+  i32 a = made.which;
+  std::println(a, " ", whichOf(1));
+  return 0;
+}
+// expect: 2 3

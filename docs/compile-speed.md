@@ -330,11 +330,11 @@ scratch. Codegen keeps its session across the errors of a function's own emissio
 in every later build, so its error is given again at its current line, or goes. An instance's error notes say the
 lines the statements that asked for it are at now: codegen keeps those as offsets of their files, and each file keeps
 its edits' runs of kept tokens, which carry an offset to where its token is now; a statement in a body an edit
-replaced may ask for something else now, so a note at one runs codegen in full. An instance emitted again for its
-error that no program function asks for now may be one the edit left unused (an overload added that the call takes
-now): when the edit took a naming away, it is asked about with the functions made on demand, and one that no text
-reaches is no error of the program (codegen in full). A build that generates no code leaves what changed to the next
-one.
+replaced may ask for something else now, so a note at one runs codegen in full. An instance whose emission fails
+and that no program function asks for now may be one the edit left unused (an overload added that the call takes now,
+the caller failing before the call): when the edit took a naming away, it is asked about with the functions made on
+demand, and one that no text reaches is no error of the program (codegen in full, which counts the errors of what it
+emits only). A build that generates no code leaves what changed to the next one.
 
 ### When codegen runs in full
 

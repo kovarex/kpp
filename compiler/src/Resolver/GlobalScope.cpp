@@ -926,6 +926,15 @@ void GlobalScope::defaultArgumentUsed(const ParamDecl* p)
   impl->constCountedStale = true;
 }
 
+void GlobalScope::forgetEmitted()
+{
+  std::lock_guard lock(impl->checkerErrorsMutex);
+  impl->emittedFunctions.clear();
+  impl->emittedLambdas.clear();
+  impl->usedDefaults.clear();
+  impl->constCountedStale = true;
+}
+
 size_t GlobalScope::unusedFailedAsserts()
 {
   std::lock_guard lock(impl->checkerErrorsMutex);

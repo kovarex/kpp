@@ -357,6 +357,11 @@ public:
   // A default argument of a template instance's function (its copy's parameter, instanceBody's) that code generation evaluates
   // for a call: its errors count from then (checkerErrors), as C++ instantiates a default argument only where a call uses it.
   void defaultArgumentUsed(const ParamDecl* p);
+  // Codegen generates the program in full (a compile server's build its kept session declined, or one with none): what an
+  // earlier build emitted counts no more, and what this one emits counts (functionEmitted, defaultArgumentUsed, the lambda
+  // instances it asks for), so that an instance an earlier build emitted, which no code asks for now, has its errors count no
+  // more, as in a build from scratch.
+  void forgetEmitted();
   size_t unusedFailedAsserts();
   // Whether this build generated code (a compile server's kept program: the last build's code
   // generator emitted functions): when not, none counts as emitted, as in a build from scratch.
