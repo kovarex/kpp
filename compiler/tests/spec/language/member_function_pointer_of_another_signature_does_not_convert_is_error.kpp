@@ -1,0 +1,22 @@
+// spec: a pointer to a member function converts to none of other parameters or another result without a cast, as a pointer to a function does not ([conv.mem] 2 converts only the class: clang's "cannot initialize a variable of type 'void (C::*)(double)' with an rvalue of type 'void (C::*)(int)'"); an argument, a returned value and an initializer alike
+// found converting Blender (2026-12-13): `void (C::*a)(f64) = &C::single;` with a single(i32) compiled, and `(c.*a)(2.5)` called single with whatever its integer register held, silently
+// error: member_function_pointer_of_another_signature_does_not_convert_is_error.kpp:14: error: a pointer to a member function (void(int32) C::*) does not convert to void(double) C::* without a cast: their parameters or results differ
+// error: member_function_pointer_of_another_signature_does_not_convert_is_error.kpp:15: error: a pointer to a member function (int32(int32) C::*) does not convert to int64(int32) C::* without a cast: their parameters or results differ
+// error: member_function_pointer_of_another_signature_does_not_convert_is_error.kpp:16: error: a pointer to a member function (void(int32) C::*) does not convert to void(double) C::* without a cast: their parameters or results differ
+// error: member_function_pointer_of_another_signature_does_not_convert_is_error.kpp:20: error: a pointer to a member function (void(int32) C::*) does not convert to void(double) C::* without a cast: their parameters or results differ
+struct C
+{
+  i32 total = 0;
+  void single(i32 x) { this.total += x; }
+  i32 twice(i32 x) { return 2 * x; }
+};
+using Take = void (C::*)(f64);
+void e1() { [[maybe_unused]] Take p = &C::single; }
+void e2() { [[maybe_unused]] i64 (C::*p)(i32) = &C::twice; }
+Take e3() { return &C::single; }
+void e4(C& c)
+{
+  auto call = [&](Take m) { (c.*m)(2.5); };
+  call(&C::single);
+}
+i32 main() { return 0; }
