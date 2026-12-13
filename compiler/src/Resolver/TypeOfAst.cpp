@@ -37,6 +37,67 @@ auto GlobalScope::Impl::wellFormedArgument(Node* n, const TypeContext& ctx, int 
   return t && t->isKnown();
 }
 
+auto GlobalScope::Impl::qualifierNamesParam(const NamedType* n, Span<Decl*> params) -> bool
+{
+  auto isParam = [&](uint32_t symbol) {
+    return std::any_of(params.begin(), params.end(), [&](Decl* p) { return static_cast<TemplateParamDecl*>(p)->name == symbol; });
+  };
+  auto isParamName = [&](const QualifiedName& name) { return name.parts.size() == 1 && !name.global && !name.typeQualifier && isParam(name.parts[0].symbol); };
+  const Span<NamePart>& parts = n->name.parts;
+  if (parts.size() < 2 || n->name.typeQualifier)
+    return false;
+  bool names = !n->name.global && isParam(parts[0].symbol);
+  for (size_t i = 0; i + 1 < parts.size() && !names; ++i)
+    for (Node* a : parts[i].templateArgs)
+      if (a && !names)
+        forEachNode(a, [&](Node* x) {
+          names = names || (x->kind == NodeKind::NamedType && isParamName(static_cast<NamedType*>(x)->name)) ||
+                  (x->kind == NodeKind::NameExpr && isParamName(static_cast<NameExpr*>(x)->name));
+        });
+  return names;
+}
+
+auto GlobalScope::Impl::qualifiedNamesInArguments(Node* n, std::vector<NamedType*>& out, bool inArguments, int depth) -> void
+{
+  if (!n || depth > 32)
+    return;
+  switch (n->kind)
+  {
+    case NodeKind::NamedType:
+    {
+      auto* named = static_cast<NamedType*>(n);
+      if (inArguments && named->name.parts.size() > 1)
+        out.push_back(named);
+      for (const NamePart& part : named->name.parts)
+        for (Node* a : part.templateArgs)
+          qualifiedNamesInArguments(a, out, true, depth + 1);
+      return;
+    }
+    case NodeKind::PointerType: qualifiedNamesInArguments(static_cast<PointerType*>(n)->pointee, out, inArguments, depth + 1); return;
+    case NodeKind::LRefType: qualifiedNamesInArguments(static_cast<LRefType*>(n)->referenced, out, inArguments, depth + 1); return;
+    case NodeKind::RRefType: qualifiedNamesInArguments(static_cast<RRefType*>(n)->referenced, out, inArguments, depth + 1); return;
+    case NodeKind::ConstType: qualifiedNamesInArguments(static_cast<ConstType*>(n)->inner, out, inArguments, depth + 1); return;
+    case NodeKind::ArrayType: qualifiedNamesInArguments(static_cast<ArrayType*>(n)->element, out, inArguments, depth + 1); return;
+    case NodeKind::FunctionType: qualifiedNamesInArguments(static_cast<FunctionType*>(n)->result, out, inArguments, depth + 1); return;
+    case NodeKind::MemberPointerType:
+      qualifiedNamesInArguments(static_cast<MemberPointerType*>(n)->classType, out, inArguments, depth + 1);
+      qualifiedNamesInArguments(static_cast<MemberPointerType*>(n)->pointee, out, inArguments, depth + 1);
+      return;
+    case NodeKind::PackType: qualifiedNamesInArguments(static_cast<PackType*>(n)->pattern, out, inArguments, depth + 1); return;
+    default: return;
+  }
+}
+
+auto GlobalScope::Impl::qualifiedNameForms(NamedType* n, const TypeContext& ctx, int depth) -> bool
+{
+  if (const Ty* t = convertType(n, ctx, depth); t && t->isKnown() && !mentionsUnknown(t) && !namesMissingMember(t))
+    return true; // (a dependent one too: nothing tells yet)
+  if (n->typename_)
+    return false;
+  Lookup l = lookupQualified(n->name, ctx.scope, ctx.locals, depth, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+  return l.found == Found::Dependent || (l.found != Found::No && (l.decl || l.overloads));
+}
+
 auto GlobalScope::Impl::variableConstraintsHold(VariableDecl* v, const Subst& s) -> std::optional<bool>
 {
   bool unknownYet = false;

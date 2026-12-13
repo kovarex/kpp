@@ -1,0 +1,83 @@
+// spec: a partial specialization whose pattern names a member without `typename` (`T::type`: kpp needs none, and the converter writes C++'s `typename T::type` so) matches only where the name names something under the arguments deduced, as with `typename` ([temp.class.spec.match] 2, CWG 1558): `HasType<T, VoidT<T::type>>`, Eigen's `Filter<T, typename AlwaysVoid<T::Special>::type>` and `Nested<T, VoidT<T::Inner::type>>` take a double, an int and a class without the member to the primary, though the alias and the member type drop their argument, and a member that is a value, `Big<T, EnableIf<T::big>::type>`, still matches (clang's output for the same program)
+// found converting Blender's Eigen (2026-12-13): each specialization matched every T, silently (Filter<double>::type was the specialization's i32, 2.5 became 2); where its members named the missing type, Eigen's numext::real_ref "takes no" std::Complex<f32>
+template<typename...>
+using VoidT = void;
+template<typename T>
+struct AlwaysVoid
+{
+  typedef void type;
+};
+template<bool B, typename T = void>
+struct EnableIf
+{
+};
+template<typename T>
+struct EnableIf<true, T>
+{
+  using type = T;
+};
+template<typename T, typename = void>
+struct HasType
+{
+  static constexpr i32 value = 0;
+};
+template<typename T>
+struct HasType<T, VoidT<T::type>>
+{
+  static constexpr i32 value = 1;
+};
+template<typename T, typename = void>
+struct Filter
+{
+  typedef T type;
+};
+template<typename T>
+struct Filter<T, AlwaysVoid<T::Special>::type>
+{
+  typedef i32 type;
+};
+template<typename T, typename = void>
+struct Nested
+{
+  static constexpr i32 value = 0;
+};
+template<typename T>
+struct Nested<T, VoidT<T::Inner::type>>
+{
+  static constexpr i32 value = 1;
+};
+template<typename T, typename = void>
+struct Big
+{
+  static constexpr i32 value = 0;
+};
+template<typename T>
+struct Big<T, EnableIf<T::big>::type>
+{
+  static constexpr i32 value = 1;
+};
+struct S
+{
+  using type = i32;
+  typedef i32 Special;
+  struct Inner
+  {
+    using type = char;
+  };
+  static constexpr bool big = true;
+};
+struct E
+{
+  static constexpr bool big = false;
+};
+
+i32 main()
+{
+  std::println(HasType<S>::value, " ", HasType<E>::value, " ", HasType<i32>::value, " ", HasType<f64>::value);
+  Filter<f64>::type d = 2.5;
+  Filter<S>::type s = i32(2.5);
+  std::println(d, " ", s, " ", sizeof(Filter<E>::type), " ", sizeof(Filter<i32*>::type));
+  std::println(Nested<S>::value, " ", Nested<E>::value, " ", Nested<i32>::value);
+  std::println(Big<S>::value, " ", Big<E>::value, " ", Big<f64>::value);
+  return 0;
+}

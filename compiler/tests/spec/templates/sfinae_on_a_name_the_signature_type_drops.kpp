@@ -1,0 +1,53 @@
+// spec: a qualified name a function template's result or parameter type writes, with or without `typename`, must name something under the arguments deduced, also where the type drops it ([temp.deduct] 8, CWG 1558): `AlwaysVoid<T::Special>::type*`, `typename AlwaysVoid<typename T::Special>::type*`, `VoidT<T::Special>*` and a parameter `VoidT<T::Special>* = nullptr` take the template out of the overloads for a double, so the other overload is called, and a member that is a value, `Size<T::count>*`, keeps it for a class that has it (clang's output for the same program)
+// found converting Blender's Eigen (2026-12-13): the template stayed a candidate for every T, silently, as the type the name was written in was void whatever T was (the double's call took the overload for S)
+template<typename...>
+using VoidT = void;
+template<typename T>
+struct AlwaysVoid
+{
+  typedef void type;
+};
+template<i32 N>
+struct Size
+{
+};
+struct Low
+{
+};
+struct High : Low
+{
+};
+template<typename T>
+AlwaysVoid<T::Special>::type* viaMemberType(T, High) { return nullptr; }
+template<typename T>
+i32 viaMemberType(T, Low) { return 2; }
+template<typename T>
+typename AlwaysVoid<typename T::Special>::type* viaTypename(T, High) { return nullptr; }
+template<typename T>
+i32 viaTypename(T, Low) { return 2; }
+template<typename T>
+VoidT<T::Special>* viaAlias(T, High) { return nullptr; }
+template<typename T>
+i32 viaAlias(T, Low) { return 2; }
+template<typename T>
+i32 viaParameter(T, High, VoidT<T::Special>* = nullptr) { return 1; }
+template<typename T>
+i32 viaParameter(T, Low) { return 2; }
+template<typename T>
+i32 viaValue(T, High, Size<T::count>* = nullptr) { return 1; }
+template<typename T>
+i32 viaValue(T, Low) { return 2; }
+struct S
+{
+  typedef i32 Special;
+  static constexpr i32 count = 3;
+};
+
+i32 main()
+{
+  std::println(sizeof(viaMemberType(2.5, High())), " ", sizeof(viaMemberType(S(), High())), " ", sizeof(viaAlias(2.5, High())),
+               " ", sizeof(viaAlias(S(), High())));
+  std::println(sizeof(viaTypename(2.5, High())), " ", sizeof(viaTypename(S(), High())));
+  std::println(viaParameter(2.5, High()), " ", viaParameter(S(), High()), " ", viaValue(2.5, High()), " ", viaValue(S(), High()));
+  return 0;
+}
