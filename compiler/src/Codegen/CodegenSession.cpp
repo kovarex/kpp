@@ -3097,6 +3097,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // tables and that helper names (a global's definition), a closure holding one by value.
   std::unordered_set<const StructInfo*> droppedLayouts;
   std::vector<const Ty*> droppedKeys;
+  // What the dropped layouts held as they were (their fields' types, a union's members'): one that the layouts laid out again
+  // hold no more goes when nothing else holds or uses it (unusedLayouts, below).
+  std::vector<const Ty*> heldBefore;
   // A dropped layout's vtables (with their thunks and its deallocation) and its descriptor, each an entry of the declarations of
   // the modules that stored them (Emitter::useVtable, useDescriptor): their text names the class's layout through constant
   // expressions (subobjectAtNull, ptrtoint of a getelementptr: the offsets are the new layout's), and so stays where it is. Laid
@@ -3687,7 +3690,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       it = droppedLayouts.count(it->second) ? sh.structsByType.erase(it) : std::next(it);
     for (const Ty* key : droppedKeys)
     {
-      if (sh.structs[key].complete)
+      const StructInfo& info = sh.structs[key];
+      heldBefore.insert(heldBefore.end(), info.fieldTypes.begin(), info.fieldTypes.end());
+      heldBefore.insert(heldBefore.end(), info.memberTypes.begin(), info.memberTypes.end());
+      if (info.complete)
         --sh.result.structs; // (counted again when laid out again: the count is a build from scratch's)
       sh.structs.erase(key);
     }
@@ -5024,12 +5030,39 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // fields held, those of the layouts that went too, and the bases stayed laid out and defined in the debug information:
   // kpp/server_bases_of_a_class_instance_no_longer_used_go_with_it). (One needed for a use no definition notes is laid
   // out again by that use.)
-  if (!droppedUses.empty())
+  if (!droppedUses.empty() || !heldBefore.empty())
   {
     std::unordered_set<const Ty*> unusedLayouts;
     for (const Ty* used : droppedUses)
       if (const Ty* t = layoutKey(used); t && sh.structs.count(t))
         unusedLayouts.insert(t);
+    // (and the layouts that one of them holds, and that a changed layout held as it was (heldBefore), each with the ones it
+    // holds: `Storage<i64> storage;` taken out of Holder takes Storage<i64> with it, and that one its `Bytes<8>`, when nothing
+    // else holds or uses them. A definition notes the layouts its emission laid out, which an emission after the first does
+    // not lay out again: until 2026-12-13 they stayed, and defined in the debug information, once the definition that had
+    // laid them out was emitted again (a line added above it) before the data member went
+    // (kpp/server_classes_only_a_data_member_held_go_with_it). Not a polymorphic class's, which its member functions and
+    // tables keep while a text reaches them (lostLayouts, above).)
+    std::vector<const Ty*> holding(unusedLayouts.begin(), unusedLayouts.end());
+    auto candidate = [&](const Ty* f)
+    {
+      while (f && f->kind == TyKind::Array)
+        f = f->inner;
+      const Ty* t = f ? layoutKey(f) : nullptr;
+      if (auto it = t ? sh.structs.find(t) : sh.structs.end(); it != sh.structs.end() && !it->second.polymorphic)
+        if (unusedLayouts.insert(t).second)
+          holding.push_back(t);
+    };
+    for (const Ty* f : heldBefore)
+      candidate(f);
+    while (!holding.empty())
+    {
+      const StructInfo& info = sh.structs[holding.back()];
+      holding.pop_back();
+      for (const std::vector<const Ty*>* fields : {&info.fieldTypes, &info.memberTypes})
+        for (const Ty* f : *fields)
+          candidate(f);
+    }
     // (the definitions emitted now first, after each module's kept ones: an edited function's emission mostly uses what its old
     // one did; the others' only while some layout is left)
     for (unsigned k = 0; k < sh.moduleCount && !unusedLayouts.empty(); ++k)

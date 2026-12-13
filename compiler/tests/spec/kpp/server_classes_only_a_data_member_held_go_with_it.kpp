@@ -1,0 +1,168 @@
+// spec: a compile server's build after an edit that takes a data member out of a class is what a build from scratch gives with --debug-info: the classes only that member held go with it, `Storage<i64> storage;` taken out of Holder takes Storage<i64> with it and that one its `Bytes<8>`, also once the functions that first laid them out were emitted again (a line added above them: an emission notes the layouts it uses, and the first also those it laid out, Holder's members), and they stay while main has a Storage<i64> of its own, and go with it. Until 2026-12-13 they stayed laid out, and defined in the debug information: --verify-incremental "what it wrote differs" (found by the edit fuzzer, an edit of language/array_parameter_reads_through_its_pointer_in_a_constant that took `VariantStorage<int, Big, char> storage;` out of its Holder)
+// kpp: --debug-info
+//--- step: the program
+template<usize Size>
+struct Bytes
+{
+  u8 pad[Size];
+};
+template<class T>
+struct Storage
+{
+  Bytes<sizeof(T)> bytes;
+};
+struct Holder
+{
+  Storage<i64> storage;
+  u8 index = 2;
+};
+i32 indexOf(const Holder* holder)
+{
+  return holder ? i32(holder->index) : -1;
+}
+int main()
+{
+  Holder* none = nullptr;
+  std::println(sizeof(Holder), " ", indexOf(none));
+  return 0;
+}
+// expect: 9 -1
+//--- step: a line added above
+// the holder
+template<usize Size>
+struct Bytes
+{
+  u8 pad[Size];
+};
+template<class T>
+struct Storage
+{
+  Bytes<sizeof(T)> bytes;
+};
+struct Holder
+{
+  Storage<i64> storage;
+  u8 index = 2;
+};
+i32 indexOf(const Holder* holder)
+{
+  return holder ? i32(holder->index) : -1;
+}
+int main()
+{
+  Holder* none = nullptr;
+  std::println(sizeof(Holder), " ", indexOf(none));
+  return 0;
+}
+// expect: 9 -1
+//--- step: the data member taken out
+// the holder
+template<usize Size>
+struct Bytes
+{
+  u8 pad[Size];
+};
+template<class T>
+struct Storage
+{
+  Bytes<sizeof(T)> bytes;
+};
+struct Holder
+{
+  u8 index = 2;
+};
+i32 indexOf(const Holder* holder)
+{
+  return holder ? i32(holder->index) : -1;
+}
+int main()
+{
+  Holder* none = nullptr;
+  std::println(sizeof(Holder), " ", indexOf(none));
+  return 0;
+}
+// expect: 1 -1
+//--- step: put back
+// the holder
+template<usize Size>
+struct Bytes
+{
+  u8 pad[Size];
+};
+template<class T>
+struct Storage
+{
+  Bytes<sizeof(T)> bytes;
+};
+struct Holder
+{
+  Storage<i64> storage;
+  u8 index = 2;
+};
+i32 indexOf(const Holder* holder)
+{
+  return holder ? i32(holder->index) : -1;
+}
+int main()
+{
+  Holder* none = nullptr;
+  std::println(sizeof(Holder), " ", indexOf(none));
+  return 0;
+}
+// expect: 9 -1
+//--- step: taken out, main with a storage of its own
+// the holder
+template<usize Size>
+struct Bytes
+{
+  u8 pad[Size];
+};
+template<class T>
+struct Storage
+{
+  Bytes<sizeof(T)> bytes;
+};
+struct Holder
+{
+  u8 index = 2;
+};
+i32 indexOf(const Holder* holder)
+{
+  return holder ? i32(holder->index) : -1;
+}
+int main()
+{
+  Holder* none = nullptr;
+  Storage<i64> spare;
+  spare.bytes.pad[0] = 4;
+  std::println(sizeof(Holder), " ", spare.bytes.pad[0], " ", indexOf(none));
+  return 0;
+}
+// expect: 1 4 -1
+//--- step: main without it
+// the holder
+template<usize Size>
+struct Bytes
+{
+  u8 pad[Size];
+};
+template<class T>
+struct Storage
+{
+  Bytes<sizeof(T)> bytes;
+};
+struct Holder
+{
+  u8 index = 2;
+};
+i32 indexOf(const Holder* holder)
+{
+  return holder ? i32(holder->index) : -1;
+}
+int main()
+{
+  Holder* none = nullptr;
+  std::println(sizeof(Holder), " ", indexOf(none));
+  return 0;
+}
+// expect: 1 -1
