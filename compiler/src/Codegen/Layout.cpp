@@ -1942,8 +1942,14 @@ auto codegen::Emitter::gep(const std::string& structName, const std::string& add
 {
   // A number, an enumerator or a pointer first in its object is at the object's address: read and written through it,
   // with no getelementptr. (A class or an array keeps its own: code generation tells a subobject from its object by
-  // their addresses' names, a temporary's above all.)
-  if (index == 0)
+  // their addresses' names, a temporary's above all.) Not a closure's capture (`%closure.X`, laid out as LLVM lays it
+  // out, Shared::closures): its closure has a class's layout of the same name too once a class takes it for a base
+  // (`struct Holder : Ts...`), which the emitters that laid that class out have (layoutByName) and the others do not, so
+  // its code was the emitter's, and a compile server's build emitted a capture's read without the getelementptr a build
+  // from scratch wrote (--verify-incremental: "what it wrote differs"; until 2026-12-13, found by the edit fuzzer: spec
+  // kpp/server_lambda_whose_closure_is_a_base_reads_its_captures_as_from_scratch).
+  const bool capture = structName.starts_with("%closure.");
+  if (index == 0 && !capture)
     if (auto layout = layoutByName.find(structName); layout != layoutByName.end() && !layout->second->isUnion &&
                                                       !layout->second->fieldTypes.empty() && atObjectAddress(layout->second->fieldTypes[0]))
     {
@@ -1952,7 +1958,8 @@ auto codegen::Emitter::gep(const std::string& structName, const std::string& add
     }
   std::string r = newTemp();
   fn += "  " + r + " = getelementptr inbounds " + structName + ", ptr " + addr + ", i32 0, i32 " + std::to_string(index) + "\n";
-  noteFieldAlignment(structName, index, addr, r);
+  if (!capture) // (its alignment its type's, as for every closure: noteFieldAlignment)
+    noteFieldAlignment(structName, index, addr, r);
   return r;
 }
 

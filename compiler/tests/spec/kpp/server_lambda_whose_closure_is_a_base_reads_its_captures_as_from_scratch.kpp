@@ -1,0 +1,87 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives, a lambda's closure a base of a class (`struct Holder : Ts...`) among them: the call operator reads its capture through the closure's field, as every emitter writes it, whether or not it laid out the class that takes the closure for a base (Emitter::gep: a closure's capture is never read at the closure's own address, which a class's layout of the same name allowed the emitters that had it). Main emitted again (a call added, a function added above it), its lambda's operator is the one from scratch
+// found by the edit fuzzer (2026-12-13, seed 67, classes/lambda_closure_as_base, templates/overload_set_of_lambdas): the server's build read the capture `k` at the closure's address, with no getelementptr (and with --debug-info no declaration of `k`), where a build from scratch, whose emitter met the lambda before the class, wrote one (--verify-incremental: "what it wrote differs")
+// steps: incremental
+// kpp: --debug-info
+//--- step: the program
+template<class... Ts>
+struct Holder : Ts...
+{
+  i32 tag = 9;
+};
+
+int main()
+{
+  i32 k = 5;
+  auto add = [k](i32 x) { return x + k; };
+  Holder<decltype(add)> h{add};
+  decltype(add)& asBase = h;
+  std::println(asBase(10), " ", h.tag, " ", sizeof(h));
+  return 0;
+}
+// expect: 15 9 8
+//--- step: a function added above main and called
+template<class... Ts>
+struct Holder : Ts...
+{
+  i32 tag = 9;
+};
+
+i32 extra(i32 x)
+{
+  return x + 1;
+}
+
+int main()
+{
+  std::println("extra ", extra(3));
+  i32 k = 5;
+  auto add = [k](i32 x) { return x + k; };
+  Holder<decltype(add)> h{add};
+  decltype(add)& asBase = h;
+  std::println(asBase(10), " ", h.tag, " ", sizeof(h));
+  return 0;
+}
+// expect: extra 4
+// expect: 15 9 8
+//--- step: another line added above it
+// the classes
+template<class... Ts>
+struct Holder : Ts...
+{
+  i32 tag = 9;
+};
+
+i32 extra(i32 x)
+{
+  return x + 1;
+}
+
+int main()
+{
+  std::println("extra ", extra(3));
+  i32 k = 5;
+  auto add = [k](i32 x) { return x + k; };
+  Holder<decltype(add)> h{add};
+  decltype(add)& asBase = h;
+  std::println(asBase(10), " ", h.tag, " ", sizeof(h));
+  return 0;
+}
+// expect: extra 4
+// expect: 15 9 8
+//--- step: both taken out
+template<class... Ts>
+struct Holder : Ts...
+{
+  i32 tag = 9;
+};
+
+int main()
+{
+  i32 k = 5;
+  auto add = [k](i32 x) { return x + k; };
+  Holder<decltype(add)> h{add};
+  decltype(add)& asBase = h;
+  std::println(asBase(10), " ", h.tag, " ", sizeof(h));
+  return 0;
+}
+// expect: 15 9 8
