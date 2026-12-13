@@ -21,11 +21,18 @@ auto GlobalScope::Impl::wellFormedArgument(Node* n, const TypeContext& ctx, int 
   switch (n->kind)
   {
     case NodeKind::NamedType:
-      for (const NamePart& part : static_cast<NamedType*>(n)->name.parts)
+    {
+      auto* named = static_cast<NamedType*>(n);
+      for (const NamePart& part : named->name.parts)
         for (Node* a : part.templateArgs)
           if (!wellFormedArgument(a, ctx, depth + 1))
             return false;
+      // (a qualified name without `typename` may name a constant, `EnableIf<T::big>`: until 2026-12-13 one was typed as a
+      // type only, so a variable template's specialization that wrote one matched no arguments)
+      if (!named->typename_ && named->name.parts.size() > 1)
+        return qualifiedNameForms(named, ctx, depth + 1);
       break;
+    }
     case NodeKind::PointerType: return wellFormedArgument(static_cast<PointerType*>(n)->pointee, ctx, depth + 1);
     case NodeKind::LRefType: return wellFormedArgument(static_cast<LRefType*>(n)->referenced, ctx, depth + 1);
     case NodeKind::RRefType: return wellFormedArgument(static_cast<RRefType*>(n)->referenced, ctx, depth + 1);
@@ -164,6 +171,7 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
                      v->file ? v->file->tokens : nullptr, v->file ? v->file->text : std::string_view()};
     Match m{v, {}, {}};
     bool ok = true;
+    std::vector<size_t> deferred; // (patterns compared once every parameter is deduced)
     if (restPack)
     {
       std::vector<const Ty*> rest(args.begin() + fixed, args.end());
@@ -198,7 +206,18 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
           else
             m.s.pairs.push_back(q);
         }
-        ok = ok && sameArgument(substitute(pattern, m.s), args[i]);
+        if (const Ty* sub = ok ? substitute(pattern, m.s) : nullptr; ok && !sameArgument(sub, args[i]))
+        {
+          // A pattern whose value the substitution cannot compute (`EnableIf<(sizeof(T) > 4)>::type`, `EnableIf<T::big>::type`),
+          // a non-deduced context: converted anew from its written argument once every parameter is deduced, below, as a
+          // class's partial specialization's (matchPatterns). Until 2026-12-13 it matched nothing, silently (the primary's
+          // value was taken).
+          bool constant = param && param->kind == NodeKind::TemplateParamDecl && !static_cast<TemplateParamDecl*>(param)->isType;
+          if (!types.isDependent(sub) && !constant)
+            ok = false;
+          else
+            deferred.push_back(i);
+        }
       }
       else
         ok = pattern == args[i];
@@ -208,6 +227,14 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
     if (!ok)
       continue;
     TypeContext dctx{sctx.scope, sctx.locals, &m.s, sctx.tokens, sctx.text};
+    for (size_t i : deferred)
+    {
+      Decl* param = primary->templateParams.empty() ? nullptr : primary->templateParams[std::min(i, primary->templateParams.size() - 1)];
+      // (the earlier parameters' arguments the use's, which the patterns before matched)
+      EarlierArguments earlier = EarlierArguments::of(primary->templateParams, Span<const Ty* const>{args.data(), uint32_t(i)});
+      const Ty* retyped = templateArgument(written[i], param, dctx, 0, earlier.get());
+      ok = ok && retyped && retyped->isKnown() && !types.isDependent(retyped) && sameArgument(retyped, args[i]);
+    }
     for (size_t i = 0; i < fixed; ++i)
       ok = ok && wellFormedArgument(written[i], dctx);
     // Its constrained template parameters' constraints and its requires clause, for the arguments deduced, as a class's
