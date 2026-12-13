@@ -1,0 +1,17 @@
+i32 main()
+{
+  Packet packet = {};
+  i32 caught = 0;
+  try
+  {
+    passOn(3);
+  }
+  catch (i32 code)
+  {
+    caught = code;
+  }
+  i32 value = 5;
+  clear(value);
+  bool aligned = alignof(Packet) == 16 && alignedOnTheStack();
+  return aligned && sumOfEvenBelowTen(20) == 0 + 2 + 4 + 6 + 8 && caught == 3 && value == 0 && packet.lanes[0] == 0 ? 0 : 1;
+}
