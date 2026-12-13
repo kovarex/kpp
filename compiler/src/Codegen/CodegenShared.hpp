@@ -455,6 +455,12 @@ namespace codegen
     NameKeyMap<std::string> declareLines; // function name -> its declare line
     NameKeyMap<const Ty*> irTypeNames; // irTypeName(): a struct type's IR name -> its type
     SpinMutex irTypeNamesMutex;                              // (irTypeNames' own: taken without the shared lock)
+    // The private copy that each function re-typed per element (Emitter::emitFunction: a `for constexpr`, a pack expansion)
+    // was emitted from last, by its IR name. One whose body declares a class or an enumeration was typed by a walk of its own,
+    // whose types are the copy's: the next emission's copy declares new ones, so a rebuild that emits the function again drops
+    // the old copy's as it drops a replaced body's (rebuildModules). Under privateCopiesMutex.
+    NameKeyMap<const FunctionDecl*> privateCopies;
+    SpinMutex privateCopiesMutex;
     // String literals (constantName): each name's contents, one name per contents for the whole
     // program; the names the shared declarations define, and those each module defines itself. In
     // shards by the name, a lock each (the emitters queued on one lock for them all).

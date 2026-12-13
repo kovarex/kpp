@@ -925,6 +925,11 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
     currentReturn = types.pointer(types.voidType());
   sretAddr.clear();
   currentFunctionName = nameOverride.empty() ? functionName(original, args, classTy) : nameOverride;
+  if (f != checked)
+  {
+    std::lock_guard lock(sh.privateCopiesMutex);
+    sh.privateCopies[currentFunctionName] = f;
+  }
   // (a debugger's name where its spelling is another: the queue's for a definition out of its class, else made as functionName
   // makes the name)
   if (sh.debugInfo && debuggerSpellingDiffers(currentFunctionName))

@@ -3281,6 +3281,35 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // code names now: a new body's are new declarations, whose functions and instances are made by their first use.
   std::unordered_set<const Decl*> goneBodies(replaced.begin(), replaced.end());
   goneBodies.insert(removed.begin(), removed.end());
+  // A function emitted from a private copy (Emitter::emitFunction: re-typed per element of a `for constexpr` or a pack expansion)
+  // whose body declares a class or an enumeration was typed by a walk of its own, which made those types the copy's: emitted
+  // again, the function is copied anew, and the new copy's types are new ones. The old copy's go as a replaced body's do (their
+  // names and layouts, what was made of them), else they keep their IR names and the new ones are named beside them (the
+  // name a build from scratch gives, with `.2` after it). Until 2026-12-13 main, with a `for constexpr` and a local struct,
+  // emitted again as it read a struct whose member an edit made an i64, named its local struct so (--verify-incremental: "what
+  // it wrote differs"; spec kpp/server_local_struct_of_a_function_emitted_from_a_private_copy_keeps_its_name).
+  // An owner the passes below add is asked for before the dropped types go.
+  auto declaresTypes = [](const FunctionDecl* copy)
+  {
+    bool found = false;
+    forEachNode(copy->body, [&](Node* n)
+    {
+      found = found || (n->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n)->lambda) || n->kind == NodeKind::EnumDecl;
+    });
+    return found;
+  };
+  bool oldCopies = false;
+  erase_if(sh.privateCopies, [&](const auto& copy)
+  {
+    if (!owners.count(copy.first))
+      return false;
+    if (declaresTypes(copy.second))
+    {
+      goneBodies.insert(copy.second);
+      oldCopies = true;
+    }
+    return true;
+  });
   std::unordered_map<const Decl*, bool> goneDeclIn;
   auto goneDecl = [&](const Decl* d)
   {
@@ -4019,6 +4048,15 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // The destructor helpers that went with the layouts of the types below (goneKeys) and were defined: whether one that nothing
   // made again is named by kept code is asked once the modules are assembled (below).
   std::vector<std::string> goneHelpers;
+  // (an owner the passes above added whose private copy declares types: the passes, which drop what was made of an old copy's
+  // types, ran before it was an owner: codegen in full)
+  for (const auto& [name, copy] : sh.privateCopies)
+    if (owners.count(name) && declaresTypes(copy))
+    {
+      out.declined = "the function " + name + ", emitted again from a private copy that declares types of its own";
+      return out;
+    }
+  erase_if(sh.privateCopies, [&](const auto& copy) { return owners.count(copy.first) != 0; });
   std::unordered_set<const Ty*> droppedTypes;
   for (auto& [t, info] : sh.closures)
     if (auto writer = sh.closureWriters.find(t);
@@ -4036,7 +4074,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     droppedTypes.insert(t);
     droppedTypes.insert(e.types.unqualified(t));
   }
-  if (!droppedTypes.empty())
+  if (!droppedTypes.empty() || oldCopies)
   {
     // (each type once, to any depth: a type that keeps a name it should give back gets `.2` beside it)
     std::unordered_map<const Ty*, bool> mentionsIn;

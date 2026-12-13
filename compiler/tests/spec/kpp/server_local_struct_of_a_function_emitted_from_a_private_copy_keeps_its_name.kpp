@@ -1,0 +1,63 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): main declares a local struct and holds a `for constexpr`, so codegen emits it from a private copy typed anew (Emitter::emitFunction: retypedPerElement, GlobalScope::privateInstance), whose struct is a class of its own; an edit that changes the type of a member of another struct that main uses emits main again, from a new copy with a new local struct, which the server's build names as a build from scratch names its one. Until 2026-12-13 the old copy's struct kept its IR name, and the new one was named with `.2` after it (--verify-incremental: "what it wrote differs")
+// found by the edit fuzzer with --release (2026-12-13, seed 73, kpp/qualifiednameof_requires_false_without_name in three files)
+// steps: incremental
+//--- step: the program
+struct Named { i32 x = 0; };
+enum class Color : u8 { Red, Green };
+
+template<class T>
+void show(const T& t) { std::println(sizeof(t)); }
+
+int main()
+{
+  struct Local { i32 y = 0; };
+  for constexpr (auto e : enumerators(Color))
+    std::println(e.name);
+  show(Named());
+  show(Local());
+  return 0;
+}
+// expect: Red
+// expect: Green
+// expect: 4
+// expect: 4
+//--- step: the other struct's member made wider
+struct Named { i64 x = 0; };
+enum class Color : u8 { Red, Green };
+
+template<class T>
+void show(const T& t) { std::println(sizeof(t)); }
+
+int main()
+{
+  struct Local { i32 y = 0; };
+  for constexpr (auto e : enumerators(Color))
+    std::println(e.name);
+  show(Named());
+  show(Local());
+  return 0;
+}
+// expect: Red
+// expect: Green
+// expect: 8
+// expect: 4
+//--- step: and narrow again
+struct Named { i32 x = 0; };
+enum class Color : u8 { Red, Green };
+
+template<class T>
+void show(const T& t) { std::println(sizeof(t)); }
+
+int main()
+{
+  struct Local { i32 y = 0; };
+  for constexpr (auto e : enumerators(Color))
+    std::println(e.name);
+  show(Named());
+  show(Local());
+  return 0;
+}
+// expect: Red
+// expect: Green
+// expect: 4
+// expect: 4
