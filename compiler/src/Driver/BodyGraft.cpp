@@ -579,6 +579,46 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
     if (token < map.size())
       token = map[token] != UINT32_MAX ? map[token] : GlobalScope::lostStatsPlace;
   });
+  // So do the places in the file that kept messages name, in any file (`no sized takes (Holder*): with T = Holder, its
+  // constraints are not satisfied (sized.kpp:3)`, reported by a walk of another file not done again): a place is a token's line
+  // (and column, with --diagnostic-columns), now its new token's; one without a column moves when each token of its line is
+  // kept, on one line now. Until 2026-12-13 they kept their lines: after lines added above sized(), the server's build said
+  // `sized.kpp:3` where a build from scratch said `sized.kpp:6` (the edit fuzzer, seed 59).
+  {
+    const std::vector<Token>& before = *file.tokens;
+    const std::vector<Token>& after = *fresh.tokens;
+    LineStarts was(file.text), now(fresh.text);
+    auto stays = [&](size_t t) { return t < map.size() && map[t] != UINT32_MAX && map[t] < after.size(); };
+    auto tokenAt = [&](size_t offset) // (the first token at or past offset)
+    {
+      auto first = std::lower_bound(before.begin(), before.end(), offset, [](const Token& t, size_t o) { return t.offset < o; });
+      return size_t(first - before.begin());
+    };
+    kept.global->moveMessagePlaces(file.path, [&](size_t& line, size_t& column)
+    {
+      if (line == 0 || line > was.size())
+        return false;
+      size_t start = was[line - 1], end = line < was.size() ? was[line] : file.text.size() + 1;
+      if (column)
+      {
+        size_t t = tokenAt(start + column - 1);
+        if (t >= before.size() || before[t].offset != start + column - 1 || !stays(t))
+          return false;
+        line = now.line(after[map[t]].offset);
+        column = now.column(after[map[t]].offset);
+        return true;
+      }
+      size_t moved = 0;
+      for (size_t t = tokenAt(start); t < before.size() && before[t].offset < end; ++t)
+      {
+        if (!stays(t) || (moved && now.line(after[map[t]].offset) != moved))
+          return false;
+        moved = now.line(after[map[t]].offset);
+      }
+      line = moved;
+      return moved != 0;
+    });
+  }
   // A class an elaborated type specifier of the file declared (`class Cache* getCache();`, declareElaborated) is no node of its
   // declarations: it is at its specifier's place, which moved with them.
   for (ParsedFile::ElaboratedName& e : file.elaboratedNames)
@@ -2144,11 +2184,12 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     same = false;
     why = "an instance's statistic names a place in a replaced body";
   }
-  // An error's or a warning's place in a replaced body that no unit done again reported anew (remapKeptFile).
+  // An error's or a warning's place in a replaced body, or a place its message names that the edit replaced, that no unit done
+  // again reported anew (remapKeptFile).
   if (same && global.checkerPlaceLost())
   {
     same = false;
-    why = "a kept error or warning is at a place in a replaced body";
+    why = "a kept error or warning is at, or names, a place the edit replaced";
   }
   if (!same)
   {

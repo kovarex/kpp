@@ -3585,6 +3585,103 @@ void GlobalScope::moveCheckerPlaces(const ParsedFile* file, const std::function<
   }
 }
 
+void GlobalScope::moveMessagePlaces(const std::string& path, const std::function<bool(size_t& line, size_t& column)>& place)
+{
+  // A mark of the file: `\1PATH:LINE\3`, or `\1PATH:LINE\2COLUMN\3` (--diagnostic-columns), each moved; false when one has no
+  // place now (the message keeps it).
+  const std::string prefix = '\1' + path + ':';
+  auto rewrite = [&](std::string& message)
+  {
+    auto number = [](std::string_view s, size_t& n)
+    {
+      if (s.empty() || s.size() > 9 || !std::all_of(s.begin(), s.end(), [](char c) { return c >= '0' && c <= '9'; }))
+        return false;
+      n = std::stoul(std::string(s));
+      return true;
+    };
+    std::string out;
+    size_t from = 0;
+    bool placed = true;
+    for (size_t at = message.find(prefix); at != std::string::npos; at = message.find(prefix, at + 1))
+    {
+      size_t start = at + prefix.size(), close = message.find('\3', start);
+      if (close == std::string::npos)
+        break;
+      std::string_view mark(message.data() + start, close - start);
+      size_t columnAt = mark.find('\2');
+      size_t line = 0, column = 0;
+      bool hasColumn = columnAt != std::string_view::npos;
+      if (!number(mark.substr(0, columnAt), line) || (hasColumn && !number(mark.substr(columnAt + 1), column)))
+        continue;
+      if (!place(line, column))
+      {
+        placed = false;
+        continue;
+      }
+      out.append(message, from, start - from);
+      out += std::to_string(line);
+      if (hasColumn)
+        out += '\2' + std::to_string(column);
+      from = close;
+    }
+    if (from > 0)
+      message = out + message.substr(from);
+    return placed;
+  };
+  std::lock_guard lock(impl->checkerErrorsMutex);
+  // (a key's message is in its hash: taken out, rewritten and put back, as moveCheckerPlaces moves a token)
+  using Reported = std::unordered_map<CheckerError, std::vector<const void*>, CheckerError::Hash>;
+  auto moveKeys = [&](Reported& set)
+  {
+    std::vector<Reported::node_type> taken;
+    for (auto it = set.begin(); it != set.end();)
+      if (it->first.message.find(prefix) != std::string::npos)
+        taken.push_back(set.extract(it++));
+      else
+        ++it;
+    for (Reported::node_type& node : taken)
+    {
+      if (!rewrite(node.key().message))
+        node.key().token = lostStatsPlace;
+      auto placed = set.insert(std::move(node));
+      if (!placed.inserted)
+        for (const void* unit : placed.node.mapped())
+          if (std::find(placed.position->second.begin(), placed.position->second.end(), unit) == placed.position->second.end())
+            placed.position->second.push_back(unit);
+    }
+  };
+  moveKeys(impl->checkerErrorSet);
+  moveKeys(impl->checkerWarningSet);
+  {
+    std::vector<decltype(impl->reportedErrors)::node_type> taken;
+    for (auto it = impl->reportedErrors.begin(); it != impl->reportedErrors.end();)
+      if (it->message.find(prefix) != std::string::npos)
+        taken.push_back(impl->reportedErrors.extract(it++));
+      else
+        ++it;
+    for (auto& node : taken)
+    {
+      if (!rewrite(node.value().message))
+        node.value().token = lostStatsPlace;
+      auto placed = impl->reportedErrors.insert(std::move(node));
+      if (!placed.inserted)
+        impl->reportedErrorsMerged.push_back(std::move(placed.node));
+    }
+  }
+  auto moveEach = [&](auto& byOwner)
+  {
+    for (auto& [owner, errors] : byOwner)
+      for (CheckerError& e : errors)
+        if (e.message.find(prefix) != std::string::npos && !rewrite(e.message))
+          e.token = lostStatsPlace;
+  };
+  moveEach(impl->instanceAssertErrors);
+  moveEach(impl->instanceNameErrors);
+  moveEach(impl->instanceLambdaErrors);
+  moveEach(impl->instanceDefaultErrors);
+  moveEach(impl->instanceWarnings);
+}
+
 bool GlobalScope::checkerPlaceLost()
 {
   // (what a unit reports: the ones the code generator may print, and their pointers, reportedErrors, are not: a lost one there

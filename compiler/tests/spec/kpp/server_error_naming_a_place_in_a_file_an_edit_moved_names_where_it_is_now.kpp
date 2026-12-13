@@ -1,0 +1,105 @@
+// spec: a compile server's build after an edit that moves the lines of a file gives a kept error that names a place in it, reported by a walk of another file that the edit does not make again (`no sized takes (Holder*): ... its constraints are not satisfied (sized.kpp:3)`), the place's line now, as a build from scratch does: comments added above the template, and a function added above it. A place whose line the edit replaced makes the build one from scratch. Until 2026-12-13 such a message kept its lines: the server's build said `sized.kpp:3` where a build from scratch said `sized.kpp:6` (found by the compile server's edit fuzzer)
+//--- step: a call that no candidate takes
+struct Holder
+{
+  i32 value = 0;
+};
+
+i32 main()
+{
+  Holder h;
+  std::println(sized(&h));
+  return 0;
+}
+// error: its constraints are not satisfied (
+// error: sized.kpp:3)
+//--- file: sized.kpp
+template<typename T>
+  requires (sizeof(T) > 100)
+i32 sized(T* p)
+{
+  return sizeof(*p);
+}
+//--- step: comments added above the template
+struct Holder
+{
+  i32 value = 0;
+};
+
+i32 main()
+{
+  Holder h;
+  std::println(sized(&h));
+  return 0;
+}
+// error: its constraints are not satisfied (
+// error: sized.kpp:6)
+//--- file: sized.kpp
+// the size of a large object
+// (the constraint keeps the small ones out)
+
+template<typename T>
+  requires (sizeof(T) > 100)
+i32 sized(T* p)
+{
+  return sizeof(*p);
+}
+//--- step: a function added above it
+struct Holder
+{
+  i32 value = 0;
+};
+
+i32 main()
+{
+  Holder h;
+  std::println(sized(&h));
+  return 0;
+}
+// error: its constraints are not satisfied (
+// error: sized.kpp:11)
+//--- file: sized.kpp
+// the size of a large object
+// (the constraint keeps the small ones out)
+
+i32 limit()
+{
+  return 100;
+}
+
+template<typename T>
+  requires (sizeof(T) > 100)
+i32 sized(T* p)
+{
+  return sizeof(*p);
+}
+//--- step: the template's line edited, its requirement on a line of its own
+struct Holder
+{
+  i32 value = 0;
+};
+
+i32 main()
+{
+  Holder h;
+  std::println(sized(&h));
+  return 0;
+}
+// error: its constraints are not satisfied (
+// error: sized.kpp:12)
+//--- file: sized.kpp
+// the size of a large object
+// (the constraint keeps the small ones out)
+
+i32 limit()
+{
+  return 100;
+}
+
+template<typename T>
+  requires
+(sizeof(T) > 100)
+i32 sized(T* p)
+{
+  return sizeof(*p);
+}

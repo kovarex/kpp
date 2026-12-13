@@ -1092,6 +1092,11 @@ public:
   // unit not done again reported it (checkerPlaceLost; the build is then one from scratch).
   void moveCheckerPlaces(const ParsedFile* file, const std::function<void(uint32_t& token)>& visit);
   bool checkerPlaceLost();
+  // The places in a file that kept errors' and warnings' messages name, whatever file they are in (`its constraints are not
+  // satisfied (sized.kpp:3)`, sourceLocation's marks of a compile server), to move with its tokens: place(line, column)
+  // gives a place's line and column now (column 0: the mark has none), false when it has no place now. A message with such
+  // a place is lost as one in a replaced body is (checkerPlaceLost), unless its unit reports it anew.
+  void moveMessagePlaces(const std::string& path, const std::function<bool(size_t& line, size_t& column)>& place);
   // The instances' own copies of a file's nodes (bodies, initializers, generic lambdas' operators),
   // with the declaration each was copied from: they index the file's tokens too.
   void forEachInstanceCopy(const ParsedFile& file, const std::function<void(Node* copy, const Decl* source)>& visit);
