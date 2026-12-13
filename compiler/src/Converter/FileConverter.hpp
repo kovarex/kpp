@@ -671,7 +671,8 @@
       return false;
     }
     // Whether this file's translation unit, the file and the headers it includes, directly or not, declares `name` in
-    // the scope of the namespace of the ScopeNames key `space`; true where that is not known.
+    // the scope of the namespace of the ScopeNames key `space`; true where that is not known. A header's holds the
+    // files every translation unit that reads it reads in full before it too (readBeforeInEveryUnit).
     bool unitDeclares(const std::string& space, const std::string& name) const
     {
       if (!namespaceNameFiles || !includedInputs || inputIndex >= includedInputs->size())
@@ -684,6 +685,13 @@
         unitFiles.assign(includedInputs->size(), 0);
         std::vector<size_t> reached{inputIndex};
         unitFiles[inputIndex] = 1;
+        if (readBeforeInEveryUnit && inputIndex < readBeforeInEveryUnit->size())
+          for (uint32_t file : (*readBeforeInEveryUnit)[inputIndex])
+            if (!unitFiles[file])
+            {
+              unitFiles[file] = 1;
+              reached.push_back(file);
+            }
         for (size_t at = 0; at < reached.size(); ++at)
           for (size_t header : (*includedInputs)[reached[at]])
             if (!unitFiles[header])
@@ -3002,6 +3010,9 @@
     // (unitDeclares, which keeps the files it reaches in unitFiles once asked).
     const std::unordered_map<std::string, std::vector<uint32_t>>* namespaceNameFiles = nullptr;
     const std::vector<std::vector<size_t>>* includedInputs = nullptr;
+    // Each file's files that every translation unit reading it reads in full before it (convertToKpp): a header's
+    // translation unit holds them too.
+    const std::vector<std::vector<uint32_t>>* readBeforeInEveryUnit = nullptr;
     size_t inputIndex = SIZE_MAX;
     mutable std::vector<char> unitFiles;
     const NamespaceDirectives* namespaceDirectives = nullptr;
