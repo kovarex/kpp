@@ -476,7 +476,7 @@ public:
   /// kpp: an instruction's location, its code starting at the writer's offset
   /// now (a row of debug_writer's line table where the location changes).
   void debug_instruction(const kir::Instruction *i) {
-    u32 location = this->adaptor->mod->location(i->debugLocation);
+    u32 location = i->debugLocation;
     if (!location || this->adaptor->mod->locationLine(location) == 0) {
       return;
     }
@@ -487,16 +487,18 @@ public:
   }
 
   void debug_row(u32 offset, u32 location) {
+    // (kpp: locations alike are one, as LLVM's uniquing makes them)
+    kir::Module &mod = *this->adaptor->mod;
     if (!debug_rows.empty() && debug_rows.back().first == offset) {
       // (the instruction before wrote no code)
       debug_rows.back().second = location;
       if (debug_rows.size() >= 2 &&
-          debug_rows[debug_rows.size() - 2].second == location) {
+          mod.sameLocation(debug_rows[debug_rows.size() - 2].second, location)) {
         debug_rows.pop_back();
       }
       return;
     }
-    if (debug_rows.empty() || debug_rows.back().second != location) {
+    if (debug_rows.empty() || !mod.sameLocation(debug_rows.back().second, location)) {
       debug_rows.emplace_back(offset, location);
     }
   }

@@ -1035,46 +1035,9 @@ namespace kir
 
   Module::Module() : types(arena), layout(arena), names(new Names) {}
 
-  struct Module::LocationTexts
-  {
-    std::unordered_map<std::string_view, uint32_t> first;
-  };
-
-  uint32_t Module::location(uint32_t number)
-  {
-    if (number == 0 || number >= metadata.size())
-      return 0;
-    if (locations.size() < metadata.size())
-      locations.resize(metadata.size(), ~0u);
-    uint32_t& known = locations[number];
-    if (known != ~0u)
-      return known;
-    if (!locationTexts)
-      locationTexts = new LocationTexts;
-    return known = locationTexts->first.try_emplace(node(number), number).first->second;
-  }
-
-  uint32_t Module::locationLine(uint32_t number)
-  {
-    if (number == 0 || number >= metadata.size())
-      return 0;
-    if (locationLines.size() < metadata.size())
-      locationLines.resize(metadata.size(), ~0u);
-    uint32_t& known = locationLines[number];
-    if (known != ~0u)
-      return known;
-    std::string_view text = node(number);
-    size_t at = text.find("line: ");
-    uint32_t line = 0;
-    if (at != std::string_view::npos)
-      for (at += 6; at < text.size() && text[at] >= '0' && text[at] <= '9'; ++at)
-        line = line * 10 + uint32_t(text[at] - '0');
-    return known = line;
-  }
-
   Module::~Module()
   {
-    delete locationTexts;
+    release(debugNodes);
     for (Value* value : destroyed)
       if (value->kind == Value::ConstantIntVal)
         static_cast<ConstantInt*>(value)->~ConstantInt();

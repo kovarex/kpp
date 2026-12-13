@@ -107,6 +107,9 @@ namespace kir
   struct Function;
   struct BasicBlock;
   struct Instruction;
+  struct Metadata; // (KirDebug.hpp)
+  struct DIExpression;
+  struct DILocalVariable;
 
   // Types. One object per distinct type in a module (TypeTable), so that two types are the same when their pointers are.
   struct Type
@@ -1846,9 +1849,22 @@ namespace kir
     Function* getFunction(std::string_view name) const;
     GlobalVariable* getNamedGlobal(std::string_view name) const;
     const std::vector<uint32_t>* getNamedMetadata(std::string_view name) const;
-    // A DILocation's number as LLVM's uniquing would have it: the first node of the same text (0 for none), so
-    // that two locations are the same when their numbers are; and its line.
-    uint32_t location(uint32_t number);
+    // Debug information (KirDebug.hpp): a node's number as LLVM's uniquing would have it, the first of the nodes alike
+    // (not distinct, the same text but for the numbers of the nodes they name, which are alike), so that two nodes
+    // are one when their numbers are; and the node as LLVM's DI classes, made when first asked (null for none).
+    uint32_t canonical(uint32_t number);
+    Metadata* debugNode(uint32_t number);
+    // An expression as a debug record or a global variable's expression writes it: a node's number (`!12`), or the
+    // node itself (`!DIExpression(DW_OP_deref)`), made once per text.
+    DIExpression* debugExpression(std::string_view text);
+    // A node written in place of a reference (`file: !DIFile(...)`): the numbered one alike, or one made once per key.
+    Metadata* debugInline(std::string_view text);
+    // Locations (DILocation numbers, 0 for none): whether two are alike (LLVM's one node: the same fields, their scope the
+    // same node), and a location's line. A location is not made canonical: there are many, and few are asked whether
+    // they are alike.
+    bool sameLocation(uint32_t a, uint32_t b);
+    // Whether two local variables are alike (LLVM's one node), which are not made canonical either.
+    bool sameVariable(const DILocalVariable* a, const DILocalVariable* b);
     uint32_t locationLine(uint32_t number);
     // A numbered node's text, empty for none.
     std::string_view node(uint32_t number) const
@@ -1874,10 +1890,9 @@ namespace kir
     std::vector<Value*> destroyed;
 
   private:
-    // location's and locationLine's answers by number (~0u: not asked yet), and the first number of each text.
-    std::vector<uint32_t> locations, locationLines;
-    struct LocationTexts;
-    LocationTexts* locationTexts = nullptr;
+    struct DebugNodes;
+    DebugNodes* debugNodes = nullptr;
+    static void release(DebugNodes* nodes); // (KirDebug.cpp)
   };
 
   // Reads a module text that kpp's code generation wrote. On text it does not take (a construct kpp never writes, or
