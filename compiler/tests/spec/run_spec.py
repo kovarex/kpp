@@ -89,7 +89,9 @@ a directory beside it (given as a source); each step has all of them, and its ex
 its first file, written into the program's file as empty lines (a step that edits only another file
 leaves that one unchanged). `// stamps: kept` in a step: each of those files it writes takes back the
 write time it had (the step before wrote it, and the step keeps its size), so its stamp is the one the
-last build listed, as a write in the same tick of the file system's clock as the last one leaves it.
+last build listed, as a write in the same tick of the file system's clock as the last one leaves it; the
+step before writes them ahead of the clock, so that its build finds them written just before it listed
+them, however late its compile server started.
 `// steps: incremental` in the header: every step after the first must be built from the program the
 server kept, front end and codegen alike; a line of the server's log saying otherwise ("not
 incremental: ...", "codegen in full: ...", "rebuildLLVM declined ...") fails the step, however right its
@@ -699,6 +701,9 @@ def run_steps(path, info, work, options, result):
             logged = [e.strip() for e in re.findall(r"^//\s*log:(.*)$", body, flags=re.M)]
             # `// stamps: kept`: the step's files keep the stamps the last build listed (below)
             stamps_kept = re.search(r"^//\s*stamps:\s*kept\s*$", body, flags=re.M) is not None
+            # (the next step's too: the files this one writes are then written ahead of the clock, below)
+            following = re.split(r"^//--- file:", parts[i + 3], flags=re.M)[0] if i + 3 < len(parts) else ""
+            kept_next = re.search(r"^//\s*stamps:\s*kept\s*$", following, flags=re.M) is not None
             if stamps_kept and not has_files:
                 result["status"] = "FAIL"; result["note"] = f"{step}: `// stamps: kept` is for a step's `//--- file:` files"; return result
             if has_files:
@@ -722,7 +727,7 @@ def run_steps(path, info, work, options, result):
                     if not os.path.exists(target) or open(target, encoding="utf-8", newline="").read() != content:
                         # `// stamps: kept`: the file takes back the write time it had (its size the same), so its stamp is
                         # the one the last build listed, as a write in the tick of the file system's clock that the step
-                        # before wrote it in leaves it (the step before wrote it just before that build listed it)
+                        # before wrote it in leaves it (the step before wrote it ahead of the clock: below)
                         before = os.stat(target) if stamps_kept and os.path.exists(target) else None
                         if stamps_kept and (before is None or name not in last_written or len(content.encode("utf-8")) != before.st_size):
                             result["status"] = "FAIL"
@@ -732,6 +737,16 @@ def run_steps(path, info, work, options, result):
                             f.write(content)
                         if before:
                             os.utime(target, ns=(before.st_atime_ns, before.st_mtime_ns))
+                        elif kept_next:
+                            # The next step keeps this write's stamp: it stands for a write after this step's build read the file,
+                            # in the tick of this write, so this build must list the file soon after the write (a server keeps no
+                            # stamp written in the 3 seconds before its listing: stampSettled). A server's first start can take
+                            # longer (Windows copies kpp and scans the copy, on a loaded machine: CI's release shard, 2026-12-13),
+                            # and that listing then rightly kept the stamp, as no write in that tick can follow it. A write time
+                            # ahead of the clock by more than any server start (a client waits 120 s for one) is as recent to the
+                            # listing as a write just before it, however late the listing comes.
+                            ahead = time.time_ns() + 300 * 10**9
+                            os.utime(target, ns=(ahead, ahead))
                         written.add(name)
                 last_written = written
             started = time.time()
