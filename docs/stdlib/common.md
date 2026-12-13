@@ -224,7 +224,10 @@ variable template. Also SameAs, DerivedFrom, Integral, SignedIntegral, UnsignedI
 them, so that one subsumes another as there (a template taking a SignedIntegral is chosen over one taking an Integral
 for an i32): SameAs is isSame both ways; DerivedFrom<D, B> a public base B of D, or D itself, a class; Integral
 isIntegral (bool and the character types, a const one too, no reference); SignedIntegral an Integral that isSigned,
-UnsignedIntegral one that is not (bool is one); FloatingPoint isFloatingPoint. MakeSigned (std::make_signed_t,
-[meta.trans.sign]) of an unsigned integer type is the signed one of its size (MakeSigned<u32> is i32), of a signed one
-itself, of a character type or an enumeration the signed integer type of its size, keeping const and volatile; of
-bool, a class or a float no type. MakeUnsigned (std::make_unsigned_t) is the same with unsigned types.
+UnsignedIntegral one that is not (bool is one); FloatingPoint isFloatingPoint. Invocable, RegularInvocable and Predicate
+(std::invocable, regular_invocable, predicate): Invocable<F, Args...> is isInvocable (F called with Args as invoke
+calls it), RegularInvocable is Invocable (each subsumes the other, as in C++), Predicate a RegularInvocable whose
+result converts to bool. MakeSigned (std::make_signed_t, [meta.trans.sign]) of an unsigned integer type is the signed
+one of its size (MakeSigned<u32> is i32), of a signed one itself, of a character type or an enumeration the signed
+integer type of its size, keeping const and volatile; of bool, a class or a float no type. MakeUnsigned
+(std::make_unsigned_t) is the same with unsigned types.

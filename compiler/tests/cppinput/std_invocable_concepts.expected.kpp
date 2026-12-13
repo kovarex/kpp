@@ -1,0 +1,34 @@
+// cppinput: std::Invocable, std::RegularInvocable and std::Predicate convert to the library's std::Invocable,
+// std::RegularInvocable and std::Predicate, as Blender's BLI_index_mask.hh names std::Invocable in the concepts of
+// IndexMask::foreach_index, where it kept its name and was undeclared (2,393 errors of kpp's check of Blender's
+// conversion, each a foreach_index call whose constraint could not be evaluated)
+
+template<typename Fn> concept IndexFn = std::Invocable<Fn, i64>;
+template<typename Fn> concept IndexPosFn = std::Invocable<Fn, i64, i64>;
+template<typename Fn> concept ForeachIndexFn = IndexFn<Fn> || IndexPosFn<Fn>;
+
+template<ForeachIndexFn Fn> i64 foreach_index(i64 count, Fn &&fn)
+{
+  i64 sum = 0;
+  for (i64 i = 0; i < count; i++) {
+    if constexpr (IndexPosFn<Fn>) {
+      sum += fn(i * 10, i);
+    }
+    else {
+      sum += fn(i);
+    }
+  }
+  return sum;
+}
+
+template<std::RegularInvocable<i32> F> i32 twice(F f) { return f(1) + f(2); }
+template<typename F> bool holds(F f) requires std::Predicate<F, i32> { return f(3); }
+
+i32 main()
+{
+  i64 a = foreach_index(4, [](i64 i) { return i; });
+  i64 b = foreach_index(4, [](i64 i, i64 pos) { return i + pos; });
+  i32 c = twice([](i32 x) { return x * 5; });
+  bool d = holds([](i32 x) { return x > 2; });
+  return a == 6 && b == 66 && c == 15 && d ? 0 : 1;
+}
