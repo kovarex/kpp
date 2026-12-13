@@ -1,0 +1,3 @@
+# The errors msvc_function_of_a_class_template_member_or_an_operator_is_an_error.cpp's conversion fails with (parts of the converter's output).
+msvc_function_of_a_class_template_member_or_an_operator_is_an_error.cpp:7: error: __FUNCTION__ of S::name: the conversion does not know its text there (write the name it should give)
+msvc_function_of_a_class_template_member_or_an_operator_is_an_error.cpp:13: error: __func__ of Box::operator==: the conversion does not know its text there (write the name it should give)

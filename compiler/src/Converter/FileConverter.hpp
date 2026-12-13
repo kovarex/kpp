@@ -815,7 +815,15 @@
       std::string name;
       uint32_t body = 0;
       uint32_t nameOffset = UINT32_MAX;
+      // The function's own name, unqualified, as __func__ gives it (ownFunctionName), or none.
+      std::optional<std::string> own;
+      // A member of a class template, or of a class in one: MSVC's __FUNCTION__ names the instance's arguments
+      // (`TestClass<class UnitTestNative>::TestClass`), which the one function of the conversion has none of.
+      bool classTemplate = false;
     };
+    // Where each lambda's body that a function's holds starts and ends (its braces): a __func__ there is the lambda's
+    // call operator's name, not the function's (functionNameText).
+    std::vector<std::pair<uint32_t, uint32_t>> lambdaBodies;
     // A template's parameters, each from its own name to the template's end: names closer than a using-directive's
     // and a file's renamed alias (paint_vertex.cc's `template<typename Color, typename Traits> Color vpaint_blend(...)`,
     // whose Traits, its own name included, became the blender::color::Traits that the file's `using namespace
@@ -828,7 +836,7 @@
             if (auto* tp = static_cast<TemplateParamDecl*>(p); tp->name != UINT32_MAX && p->token < toks.size())
               (tp->isType ? localTypeNames : localNames)[std::string(symbols.name(tp->name))].push_back({toks[p->token].offset, endOffset(d->endToken - 1)});
     }
-    void collectLocals(Span<Decl*> decls, const std::string& prefix = "")
+    void collectLocals(Span<Decl*> decls, const std::string& prefix = "", bool classTemplate = false)
     {
       collectTemplateParams(decls);
       for (Decl* d : decls)
@@ -836,12 +844,13 @@
         {
           auto* n = static_cast<NamespaceDecl*>(d);
           std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
-          collectLocals(n->decls, name.empty() ? prefix : prefix + name + "::");
+          collectLocals(n->decls, name.empty() ? prefix : prefix + name + "::", classTemplate);
         }
         else if (d->kind == NodeKind::ClassDecl)
         {
           auto* c = static_cast<ClassDecl*>(d);
-          collectLocals(c->members, c->name.empty() ? prefix : prefix + nameText(c->name, symbols) + "::");
+          collectLocals(c->members, c->name.empty() ? prefix : prefix + nameText(c->name, symbols) + "::",
+                        classTemplate || !d->templateParams.empty() || namesTemplateArguments(c->name, c->name.parts.size()));
         }
         else if (d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->body && d->endToken > 0 && d->endToken <= toks.size())
         {
@@ -849,6 +858,8 @@
           uint32_t end = endOffset(d->endToken - 1);
           uint32_t body = f->body->token < toks.size() ? toks[f->body->token].offset : toks[d->token].offset;
           functionRanges.push_back({toks[d->token].offset, end, prefix + nameText(f->name, symbols), body});
+          functionRanges.back().own = ownFunctionName(f->name);
+          functionRanges.back().classTemplate = classTemplate || namesTemplateArguments(f->name, f->name.parts.size() - 1);
           // (C: the name's token, the first of its name before a parenthesis, which a macro may write otherwise)
           if (in.c && f->name.parts.size() == 1)
             for (uint32_t k = d->token; k + 1 < f->body->token && k + 1 < toks.size(); ++k)
@@ -873,6 +884,7 @@
             if (close == 0)
               return;
             uint32_t lambdaEnd = endOffset(close);
+            lambdaBodies.push_back({toks[l->body->token].offset, lambdaEnd});
             for (Decl* p : l->params)
               if (auto* pd = static_cast<ParamDecl*>(p); pd->name != UINT32_MAX)
                 localNames[std::string(symbols.name(pd->name))].push_back({toks[p->token].offset, lambdaEnd});
@@ -1493,7 +1505,7 @@
     // line, and a use written in an argument has its own (each is a use of localMacroUses, macroUseEnds'). A use
     // written out before the conversion (written-out-macros.txt) has its line's number written already
     // (SourceEdits.inl's cUseWrittenOut).
-    std::string withFileAndLine(std::string s, uint32_t offset) const
+    std::string withFileAndLine(std::string s, uint32_t offset)
     {
       for (const char* macro : {"__FILE__", "__FILE_NAME__"})
         for (size_t p = s.find(macro); p != std::string::npos; p = s.find(macro, p))
@@ -1515,16 +1527,15 @@
         s.replace(p, 8, line);
         p += line.size();
       }
-      // __FUNCTION__ and __func__: the name of the function around the use, qualified as MSVC's
-      // __FUNCTION__ is (`FramebufferOpenGL::generateFramebufferObject`; a template's without its
-      // arguments). Outside a function they stay, and the compiler reports them.
+      // __FUNCTION__ and __func__: the name of the function around the use, as the compiler of the platform converted
+      // for gives it (functionNameText). Outside a function they stay, and the compiler reports them.
       for (const char* macro : {"__FUNCTION__", "__func__"})
         for (size_t p = s.find(macro); p != std::string::npos; p = s.find(macro, p))
         {
           size_t length = strlen(macro);
           bool word = (p == 0 || !isIdentChar(s[p - 1])) && (p + length >= s.size() || !isIdentChar(s[p + length]));
-          const std::string* name = functionNameAt(offset);
-          if (!word || !name)
+          std::optional<std::string> name = word ? functionNameText(macro, offset) : std::nullopt;
+          if (!name)
           {
             p += length;
             continue;
@@ -1534,6 +1545,81 @@
           p += literal.size();
         }
       return s;
+    }
+    // The text of __func__ or __FUNCTION__ (macro) at offset, in a function: C++'s __func__ is the function's own
+    // name, unqualified (C++ 9.5.1 [dcl.fct.def.general] leaves it to the implementation; Clang, GCC and MSVC give
+    // `run` in `void blender::run()`, `show` in a member Box::show, `Box` in its constructor, `operator==`, a template's
+    // without its arguments), and so is GCC's and Clang's __FUNCTION__, where MSVC's is qualified
+    // (`FramebufferOpenGL::generateFramebufferObject`). In a lambda's body Clang and GCC give `operator()`. A text the
+    // conversion does not know is an error, and the macro stays: MSVC's in a lambda's body (its own name for the lambda's
+    // call operator, `run::<lambda_1>::operator ()`) and in an operator function (its spelling, `operator ()`), MSVC's
+    // __FUNCTION__ in a class template's member (the instance's arguments), and a conversion function's own (its type
+    // as the compiler spells it). None outside a function.
+    std::optional<std::string> functionNameText(const std::string& macro, uint32_t offset)
+    {
+      const FunctionRange* around = functionRangeAt(offset);
+      if (!around)
+        return std::nullopt;
+      bool msvc = convertPlatform == "windows" && !convertPredefines.count("__GNUC__");
+      bool inLambda = std::any_of(lambdaBodies.begin(), lambdaBodies.end(), [&](const std::pair<uint32_t, uint32_t>& l)
+                                  { return l.first >= around->begin && l.first <= offset && offset < l.second; });
+      std::optional<std::string> text;
+      if (inLambda)
+        text = msvc ? std::nullopt : std::optional<std::string>("operator()");
+      else if (msvc && around->own && around->own->compare(0, 8, "operator") == 0)
+        text = std::nullopt;
+      else if (msvc && macro == "__FUNCTION__")
+        text = around->own && !around->classTemplate ? std::optional<std::string>(around->name) : std::nullopt;
+      else
+        text = around->own;
+      if (!text)
+        error(offset, macro + (inLambda ? " in a lambda's body" : " of " + shownFunctionName(*around)) +
+                        ": the conversion does not know its text there (write the name it should give)");
+      return text;
+    }
+    // A function's qualified name for a message: an operator function's with its operator's characters, where the
+    // range's name has the converter's key for it (NameMap.inl's nameText: `operator#13`, `operator-conversion`).
+    static std::string shownFunctionName(const FunctionRange& f)
+    {
+      size_t k = f.name.rfind("operator");
+      if (k == std::string::npos || (f.name.compare(k, 9, "operator#") != 0 && f.name.compare(k, 19, "operator-conversion") != 0))
+        return f.name;
+      if (f.own)
+        return f.name.substr(0, k) + *f.own;
+      std::string owner = f.name.substr(0, k);
+      return owner.size() > 2 ? owner.substr(0, owner.size() - 2) + "'s conversion function" : "a conversion function";
+    }
+    // The function's own name as __func__ gives it: the last part of its name, a destructor's with its `~`, an operator
+    // function's `operator` and its operator's characters (`operator==`, `operator()`), a template's without its
+    // arguments. None for a conversion function, an allocation function's or a literal operator's, whose texts the
+    // compilers spell differently.
+    std::optional<std::string> ownFunctionName(const QualifiedName& name) const
+    {
+      if (name.parts.size() == 0)
+        return std::nullopt;
+      const NamePart& p = name.parts[name.parts.size() - 1];
+      if (p.special == 1 && p.symbol != UINT32_MAX)
+        return "~" + std::string(symbols.name(p.symbol));
+      if (p.special == 2)
+      {
+        if (p.opToken == uint32_t(P::LParen) || p.opToken == uint32_t(P::LBracket))
+          return std::string(p.opToken == uint32_t(P::LParen) ? "operator()" : "operator[]");
+        return p.opToken ? std::optional<std::string>("operator" + std::string(punctuatorSpelling(P(p.opToken)))) : std::nullopt;
+      }
+      if (p.special != 0 || p.symbol == UINT32_MAX)
+        return std::nullopt;
+      std::string own(symbols.name(p.symbol));
+      if (own.compare(0, 8, "operator") == 0 && (own.size() == 8 || !isIdentChar(own[8])))
+        return std::nullopt;
+      return own;
+    }
+    // Whether one of the first `count` parts of a name has template arguments (`S<T>::f`'s S<T>).
+    static bool namesTemplateArguments(const QualifiedName& name, size_t count)
+    {
+      for (size_t i = 0; i < count && i < name.parts.size(); ++i)
+        if (name.parts[i].hasTemplateArgs)
+          return true;
+      return false;
     }
     // The name of the file and the line that C's preprocessor gives the text at offset: this file's name and the line
     // of offset, or in a header written in place (placedLines) the header's name and its own line, and after it the
@@ -1625,7 +1711,7 @@
         {
           size_t a = expanded.find_first_not_of(" \t"), b = expanded.find_last_not_of(" \t");
           if (a != std::string::npos && isPlainName(expanded.substr(a, b + 1 - a)))
-            f.name = expanded.substr(a, b + 1 - a);
+            f.name = *(f.own = expanded.substr(a, b + 1 - a));
           return;
         }
     }
