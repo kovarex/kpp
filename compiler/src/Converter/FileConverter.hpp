@@ -2256,6 +2256,10 @@
                  call->callee->kind == NodeKind::NameExpr && static_cast<const NameExpr*>(call->callee)->name.parts.size() == 1 &&
                  !static_cast<const NameExpr*>(call->callee)->name.global)
           bareCallAt.emplace(call->callee->token, call);
+        else if (auto* b = static_cast<BinaryExpr*>(n); n->kind == NodeKind::BinaryExpr && !in.c && !b->isKeyword &&
+                 P(b->op) == P::Pipe && b->lhs && b->rhs && b->rhs->kind == NodeKind::NameExpr)
+          if (uint32_t name = reverseAdaptorAt(b->token); name != UINT32_MAX)
+            reversePipes[name] = {leftmostTokenOf(b->lhs), b->token, name + 4};
       });
       seedHeaderMacros();
       collectIteratorClassParameters();
@@ -3220,6 +3224,15 @@
     // The bare calls (`f(x)`, the callee a name of one part) by their callee's token, for the program's functions C++
     // finds by their arguments (argumentFoundFunction).
     std::unordered_map<uint32_t, const CallExpr*> bareCallAt;
+    // C++'s `range | std::views::reverse` by the `std` token of its std::views::reverse (reverseAdaptorAt): the range's
+    // leftmost token, the `|` and the `reverse`, which the token pass writes `std::reverseView(range)`.
+    struct ReversePipe
+    {
+      uint32_t rangeFirst = 0;
+      uint32_t pipe = 0;
+      uint32_t last = 0;
+    };
+    std::unordered_map<uint32_t, ReversePipe> reversePipes;
     // The functions the converted C++ files declare at a namespace's scope, by their qualified name (namespaceFunctions),
     // their declarations: argumentFoundFunction's parameters.
     const std::map<std::string, std::vector<const FunctionDecl*>>* namespaceFunctionDecls = nullptr;

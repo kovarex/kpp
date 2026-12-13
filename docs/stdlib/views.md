@@ -23,7 +23,7 @@ access; a reverse view's bidirectional).
   the last element (the range not empty; back() of a bidirectional one). Its iterators' `value_type` is
   f's result without its reference and const (an algorithm that keeps an element by value keeps that).
 - `reverseView(range)`: the elements of a bidirectional range from the last to the first
-  (std::views::reverse(range), std::ranges::reverse_view(range)).
+  (std::views::reverse(range), `range | std::views::reverse`, std::ranges::reverse_view(range)).
 - `takeView(range, n)`: the first n elements, or all of a shorter range (std::views::take(range, n));
   `range | takeView(n)` is the same. Over a random access range its iterators are the range's own (an
   element can be written through them); over another its iterators count down what is left to take

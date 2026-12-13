@@ -4204,6 +4204,21 @@
       return text;
     }
 
+    // The `std` token of `std::views::reverse` (or `::std::views::reverse`) written right after the `|` token at pipe and
+    // ending its right side (no call, no `::` after it), or UINT32_MAX: C++'s range adaptor closure object, which `|`
+    // applies to the range on its left (reversePipes).
+    uint32_t reverseAdaptorAt(uint32_t pipe) const
+    {
+      uint32_t k = pipe + 1;
+      if (k < toks.size() && toks[k].is(P::ColonColon))
+        ++k;
+      if (k + 5 >= toks.size() || spelling(k) != "std" || !toks[k + 1].is(P::ColonColon) || spelling(k + 2) != "views" ||
+          !toks[k + 3].is(P::ColonColon) || spelling(k + 4) != "reverse" || toks[k + 5].is(P::LParen) ||
+          toks[k + 5].is(P::ColonColon) || toks[k + 5].is(P::Less))
+        return UINT32_MAX;
+      return k;
+    }
+
     void convertTokens()
     {
       parenthesizeShiftsAfterLess();
@@ -5190,6 +5205,23 @@
             replace(t.offset, endOffset(n + 4) - t.offset, "caller");
             counts.add("source_location::current() to caller");
             i = n + 4;
+            continue;
+          }
+          if (auto pipe = reversePipes.find(i); qualifiedStd && pipe != reversePipes.end())
+          {
+            // C++'s `range | std::views::reverse`: std::views::reverse is an object, its range adaptor closure, which `|`
+            // applies to the range on its left; the library's reverseView is a function and has no `|` form
+            // (docs/stdlib/views.md), so the range is its argument, `std::reverseView(range)` (Blender's `for (Button &but
+            // : block.buttons() | std::views::reverse)`). The opening goes before whatever the range's first token is
+            // written as; the closing replaces the `|` and the name, with the space before the `|`.
+            const ReversePipe& r = pipe->second;
+            insertBefore(toks[r.rangeFirst].offset, "std::reverseView(");
+            uint32_t from = endOffset(r.pipe - 1);
+            if (text.substr(from, toks[r.pipe].offset - from).find_first_not_of(" \t") != std::string::npos)
+              from = toks[r.pipe].offset;
+            replace(from, endOffset(r.last) - from, ")");
+            counts.add("`range | std::views::reverse` written std::reverseView(range)");
+            i = r.last;
             continue;
           }
           if ((name == "views" || name == "ranges") && n + 2 < toks.size() && toks[n + 1].is(P::ColonColon) && toks[n + 2].getKind() == TokenKind::Identifier)
