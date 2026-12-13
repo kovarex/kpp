@@ -185,6 +185,10 @@ std::string programPath(const std::string& path);
 std::filesystem::path compilerPath();
 // What compilerPath gives from now on: path, or the running executable when path is empty.
 void setCompilerPath(const std::filesystem::path& path);
+// The kpp an IDE's files build with: the kpp on PATH, as PATH names it, when that is this kpp through a link (an unpacked
+// Linux release, its folder named by its version, linked into ~/.local/bin); otherwise compilerPath. The files then build
+// with the kpp the link names after an update, not with a folder that is deleted.
+std::filesystem::path compilerPathForIde();
 std::filesystem::path defaultStdlib(const std::filesystem::path& compiler);
 // A target's sysroot (its C headers and libraries) that comes with kpp: sysroots\NAME next to it,
 // NAME freebsd-x86_64, linux-x86_64 or linux-arm64 (a release brings FreeBSD's; tools\sysroot's

@@ -930,6 +930,11 @@ jobs:
           ! grep -q 'cppvsdbg' .vscode/launch.json
           ! grep -q 'cmd.exe' .vscode/tasks.json
           for f in tasks launch settings; do tail -n +2 ".vscode/$f.json" | python3 -m json.tool > /dev/null; done
+          # kpp run through a link on PATH (an unpacked release's versioned folder, linked into ~/.local/bin): the task
+          # names the link, which a newer kpp replaces, not the folder.
+          mkdir -p /tmp/linked && ln -sfn "$GITHUB_WORKSPACE/compiler/build/kpp" /tmp/linked/kpp
+          PATH="/tmp/linked:$PATH" kpp --generate-vs-code-files --exe build/hello hello.kpp
+          grep -q '"command": "/tmp/linked/kpp"' .vscode/tasks.json
 
       # kpp on a project with C libraries (tests/targets/clibrary: a C file, a C++ file, a define per
       # platform, Linux's own library with a sysroot include directory), built natively with clang 19

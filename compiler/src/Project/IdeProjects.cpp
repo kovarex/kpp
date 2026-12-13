@@ -93,7 +93,7 @@ namespace projects
   // that cell.
   int generate(const fs::path& root, const Description& d, const Request& request)
   {
-    fs::path self = compilerPath();
+    fs::path self = compilerPathForIde();
     std::vector<IdeTarget> targets;
     for (const std::string& name : targetNames(d))
     {
@@ -199,7 +199,7 @@ namespace projects
       for (const fs::path& match : matches)
         add(match);
     }
-    fs::path stdlib = defaultStdlib(self);
+    fs::path stdlib = defaultStdlib(compilerPath());
     return writeIdeFiles(request.visualStudio, request.vsCode, root.filename().string(), root, targets, stdlib,
                          {".cpp", ".hpp", ".h", ".kpp"}, solutionFiles) ? 0 : 1;
   }

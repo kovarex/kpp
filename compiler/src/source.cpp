@@ -608,6 +608,16 @@ std::filesystem::path compilerPath()
 
 void setCompilerPath(const std::filesystem::path& path) { givenCompilerPath = path; }
 
+std::filesystem::path compilerPathForIde()
+{
+  std::filesystem::path self = compilerPath(), onPath = host::findOnPath("kpp");
+  std::error_code ec;
+  if (onPath.empty() || onPath == self || !std::filesystem::equivalent(onPath, self, ec))
+    return self;
+  std::filesystem::path absolute = std::filesystem::absolute(onPath, ec);
+  return ec ? self : absolute;
+}
+
 std::filesystem::path defaultStdlib(const std::filesystem::path& compiler)
 {
   std::filesystem::path directory = compiler.parent_path();

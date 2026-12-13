@@ -534,10 +534,10 @@ int generateProjectFiles(int argc, char** argv)
                     "  kpp --generate-visual-studio-files [build options] --exe OUT.exe SOURCES...\n");
     return 2;
   }
-  fs::path kpp = compilerPath();
+  fs::path kpp = compilerPathForIde();
   fs::path stdlib;
   if (!g.noStd)
-    stdlib = g.stdDir.empty() ? defaultStdlib(kpp) : fs::absolute(g.stdDir).lexically_normal();
+    stdlib = g.stdDir.empty() ? defaultStdlib(compilerPath()) : fs::absolute(g.stdDir).lexically_normal();
   if (!stdlib.empty() && !fs::is_directory(stdlib))
     stdlib.clear();
   fs::path cwd = fs::current_path();
