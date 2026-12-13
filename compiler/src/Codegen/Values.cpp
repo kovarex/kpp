@@ -379,6 +379,18 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
       fail(at, "a pointer to a member function (" + types.toString(from, &symbols) + ") does not convert to " + types.toString(to, &symbols) + " without a cast: noexcept goes, it does not come");
     if (to->inner->memberQualifiers() != from->inner->memberQualifiers())
       fail(at, "a pointer to a member function (" + types.toString(from, &symbols) + ") does not convert to " + types.toString(to, &symbols) + " without a cast: their const, volatile and & differ");
+    // Nor to one of other parameters or another result, as a pointer to a function does not (impliedPointerConversion): the
+    // call through it would pass the arguments its type gives to a function that takes others. Until 2026-12-13 it did,
+    // silently: a lambda's parameter `void (Renderer::*)(const f64&)` given `&Renderer::draw` beside a draw(const i32&, i32)
+    // declared first took that one, the walk having bound no function of the name to the parameter.
+    const Ty* fromFunction = from->inner;
+    const Ty* toFunction = to->inner;
+    bool sameSignature = toFunction->kind != TyKind::Function ||
+                         (fromFunction->inner == toFunction->inner && fromFunction->variadic == toFunction->variadic && fromFunction->args.size() == toFunction->args.size());
+    for (uint32_t i = 0; sameSignature && toFunction->kind == TyKind::Function && i < fromFunction->args.size(); ++i)
+      sameSignature = fromFunction->args[i] == toFunction->args[i];
+    if (!sameSignature)
+      fail(at, "a pointer to a member function (" + types.toString(from, &symbols) + ") does not convert to " + types.toString(to, &symbols) + " without a cast: their parameters or results differ");
   }
   if (fromClass && toClass && types.isDependent(fromClass) && !types.isDependent(toClass))
     return {v.text, to};
