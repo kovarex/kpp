@@ -21,11 +21,9 @@ static_assert(std::isSame<decltype(&::bsearch), void* (*)(const void*, const voi
 static_assert(std::isSame<decltype(&::cbrt), double (*)(double)>, "cbrt");
 static_assert(std::isSame<decltype(&std::ceil), double (*)(double)>, "ceil");
 static_assert(std::isSame<decltype(&::copysign), double (*)(double, double)>, "copysign");
-static_assert(std::isSame<decltype(&std::cos), double (*)(double)>, "cos");
 static_assert(std::isSame<decltype(&::cosh), double (*)(double)>, "cosh");
 static_assert(std::isSame<decltype(&::difftime), double (*)(time_t, time_t)>, "difftime");
 static_assert(std::isSame<decltype(&::exit), void (*)(int)>, "exit");
-static_assert(std::isSame<decltype(&std::exp), double (*)(double)>, "exp");
 static_assert(std::isSame<decltype(&std::fabs), double (*)(double)>, "fabs");
 static_assert(std::isSame<decltype(&::fclose), int (*)(FILE*)>, "fclose");
 static_assert(std::isSame<decltype(&::feof), int (*)(FILE*)>, "feof");
@@ -59,7 +57,6 @@ static_assert(std::isSame<decltype(&::isupper), int (*)(int)>, "isupper");
 static_assert(std::isSame<decltype(&::isxdigit), int (*)(int)>, "isxdigit");
 static_assert(std::isSame<decltype(&::ldexp), double (*)(double, int)>, "ldexp");
 static_assert(std::isSame<decltype(&::localtime), tm* (*)(const time_t*)>, "localtime");
-static_assert(std::isSame<decltype(&std::log), double (*)(double)>, "log");
 static_assert(std::isSame<decltype(&::log10), double (*)(double)>, "log10");
 static_assert(std::isSame<decltype(&::log2), double (*)(double)>, "log2");
 static_assert(std::isSame<decltype(&std::lround), long (*)(double)>, "lround");
@@ -73,7 +70,6 @@ static_assert(std::isSame<decltype(&::mktime), time_t (*)(tm*)>, "mktime");
 static_assert(std::isSame<decltype(&::modf), double (*)(double, double*)>, "modf");
 static_assert(std::isSame<decltype(&std::nextafter), double (*)(double, double)>, "nextafter");
 static_assert(std::isSame<decltype(&std::nextafterf), float (*)(float, float)>, "nextafterf");
-static_assert(std::isSame<decltype(&std::pow), double (*)(double, double)>, "pow");
 static_assert(std::isSame<decltype(&::puts), int (*)(const char*)>, "puts");
 static_assert(std::isSame<decltype(&::qsort), void (*)(void*, size_t, size_t, int (*)(const void*, const void*))>, "qsort");
 static_assert(std::isSame<decltype(&::raise), int (*)(int)>, "raise");
@@ -82,9 +78,7 @@ static_assert(std::isSame<decltype(&::remove), int (*)(const char*)>, "remove");
 static_assert(std::isSame<decltype(&::rename), int (*)(const char*, const char*)>, "rename");
 static_assert(std::isSame<decltype(&std::round), double (*)(double)>, "round");
 static_assert(std::isSame<decltype(&::signal), SignalHandler (*)(int, SignalHandler)>, "signal");
-static_assert(std::isSame<decltype(&std::sin), double (*)(double)>, "sin");
 static_assert(std::isSame<decltype(&::sinh), double (*)(double)>, "sinh");
-static_assert(std::isSame<decltype(&std::sqrt), double (*)(double)>, "sqrt");
 static_assert(std::isSame<decltype(&::strcat), char* (*)(char*, const char*)>, "strcat");
 static_assert(std::isSame<decltype(&::strchr), char* (*)(const char*, int)>, "strchr");
 static_assert(std::isSame<decltype(&std::strcmp), int (*)(const char*, const char*)>, "strcmp");
@@ -117,6 +111,20 @@ static_assert(std::isSame<decltype(&::toupper), int (*)(int)>, "toupper");
 static_assert(std::isSame<decltype(&std::trunc), double (*)(double)>, "trunc");
 int main()
 {
+  // (std's cos, exp, log, pow, sin and sqrt are overloaded for std::Complex too, as in C++: the C function is the overload
+  // a pointer of its prototype's type takes)
+  double (*cosFunction)(double) = &std::cos;
+  double (*expFunction)(double) = &std::exp;
+  double (*logFunction)(double) = &std::log;
+  double (*powFunction)(double, double) = &std::pow;
+  double (*sinFunction)(double) = &std::sin;
+  double (*sqrtFunction)(double) = &std::sqrt;
+  (void)cosFunction;
+  (void)expFunction;
+  (void)logFunction;
+  (void)powFunction;
+  (void)sinFunction;
+  (void)sqrtFunction;
   std::println("ok");
   return 0;
 }

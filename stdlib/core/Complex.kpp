@@ -595,7 +595,7 @@ private Complex<f64> finiteAsinParts(f64 x, f64 y)
 
 // Of |z| past 2^500, where the products of square roots above overflow: acosh(z) and asinh(z) are log(2z) to double
 // precision (z's real part made positive for asinh, which is odd).
-private Complex<f64> logOfTwice(f64 x, f64 y) { return Complex<f64>(logOfAbs(x, y) + Numbers::ln2, atan2(y, x)); }
+private Complex<f64> logOfDoubled(f64 x, f64 y) { return Complex<f64>(logOfAbs(x, y) + Numbers::ln2, atan2(y, x)); }
 private bool huge(f64 x, f64 y) { return fabs(x) > 0x1p+500 || fabs(y) > 0x1p+500; }
 
 private Complex<f64> asinhParts(f64 x, f64 y)
@@ -618,10 +618,10 @@ private Complex<f64> asinhParts(f64 x, f64 y)
   {
     if (signbit(x))
     {
-      Complex<f64> reflected = logOfTwice(-x, -y);
+      Complex<f64> reflected = logOfDoubled(-x, -y);
       return Complex<f64>(-reflected.real(), -reflected.imag());
     }
-    return logOfTwice(x, y);
+    return logOfDoubled(x, y);
   }
   // asinh(z) = -i asin(iz)
   Complex<f64> w = finiteAsinParts(-y, x);
@@ -646,7 +646,7 @@ private Complex<f64> acoshParts(f64 x, f64 y)
   if (isnan(x) || isnan(y))
     return Complex<f64>(x + y, x + y);
   if (huge(x, y))
-    return logOfTwice(x, y);
+    return logOfDoubled(x, y);
   // Kahan's (1987): Re asinh(Re(conj(sqrt(z - 1)) sqrt(z + 1))), Im 2 atan(Im sqrt(z - 1) / Re sqrt(z + 1))
   Complex<f64> minusOne = sqrtParts(x - 1, y);
   Complex<f64> plusOne = sqrtParts(x + 1, y);
@@ -675,7 +675,7 @@ private Complex<f64> acosParts(f64 x, f64 y)
   if (huge(x, y))
   {
     // acos(z) = -i acosh(z) where Im z >= 0, i acosh(z) below
-    Complex<f64> w = logOfTwice(x, y);
+    Complex<f64> w = logOfDoubled(x, y);
     if (signbit(y))
       return Complex<f64>(-w.imag(), w.real());
     return Complex<f64>(w.imag(), -w.real());
