@@ -1,0 +1,38 @@
+// spec: a function template's signature substituted before the template's own walk typed it (its call in a file walked before the template's file, with one thread) is the same substitution as one after it: `decltype(f(a...))` of a lambda given more arguments than it takes does not form, so that template drops out and its fallback is chosen ([temp.deduct] 8), as it does for `-> decltype(f(a...), void())` and for `-> decltype(t.size(), void())` of a type without size
+// found by the compile server's edit fuzzer (2026-12-13, seed 71: templates/call_of_a_function_value_given_a_pack_in_a_signature, its declarations in three files): before that walk, the signature's expression was typed under the call's arguments outside a substitution, where a call that does not form forms, and its parts had no types yet to say that it depends on them, so the type it gave was taken: `tryPack(High{}, triple, 4, 5)` chose the template whose `decltype(f(a...))` does not form ("codegen does not support too many arguments to a lambda"), `tryQuiet(High{}, triple, 4, 5)` the one of `decltype(f(a...), void())`, whose program stopped at its end ("control reached the end of a function that returns a value"), and `sizeOrNot(High{}, 5)` the one of `decltype(t.size(), void())` ("a call to std::println with 2 arguments, which takes 1"); which thread came first decided it, from one build to the next
+// kpp: -j 1
+struct Low
+{
+};
+
+template<typename F, typename... A>
+i32 tryPack(Low, F&&, A&&...)
+{
+  return -1;
+}
+
+template<typename F, typename... A>
+void tryQuiet(Low, F&&, A&&...)
+{
+  std::println("low");
+}
+
+template<typename T>
+void sizeOrNot(Low, const T&)
+{
+  std::println("no size");
+}
+
+int main()
+{
+  auto triple = [](i32 x) { return x * 3; };
+  std::println(tryPack(High{}, triple, 4), " ", tryPack(High{}, triple, 4, 5), " ", tryPack(High{}, triple));
+  tryQuiet(High{}, triple, 4);
+  tryQuiet(High{}, triple, 4, 5);
+  std::Vector<i32> v;
+  v.push_back(1);
+  v.push_back(2);
+  sizeOrNot(High{}, v);
+  sizeOrNot(High{}, 5);
+  return 0;
+}

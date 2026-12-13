@@ -1,0 +1,17 @@
+template<typename F, typename... A>
+auto tryPack(High, F&& f, A&&... a) -> decltype(f(a...))
+{
+  return f(a...);
+}
+
+template<typename F, typename... A>
+auto tryQuiet(High, F&& f, A&&... a) -> decltype(f(a...), void())
+{
+  std::println("high");
+}
+
+template<typename T>
+auto sizeOrNot(High, const T& t) -> decltype(t.size(), void())
+{
+  std::println("size ", t.size());
+}

@@ -3071,11 +3071,24 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       const Ty* generic = d->expr && d->expr->ty ? decltypeOfExpr(d->expr->ty, d->expr) : types.unknown();
       if (namesTupleBinding(d->expr))
         generic = types.stripRef(generic); // `decltype(a)` of a tuple-like binding: the type get gives it, not its reference
+      // Before any walk typed it (`decltype(Definition::migrations)` in a member's type), a copy typed as the template's own
+      // walk types it: with none of the instance's arguments, its generic type, whose parts say what depends on them
+      // (genericParts). Which thread comes first, the template's walk or a call's substitution in another file, then decides
+      // nothing. Until 2026-12-13 the copy was typed under the arguments, outside a substitution, where a call that does not
+      // form forms, and its parts had no types to say it depends on them: that type was taken, so `decltype(f(a...))` of a
+      // lambda given more arguments than it takes, substituted before its template was walked, kept its candidate where the
+      // fallback is chosen (spec templates/decltype_in_a_signature_substituted_before_its_template_is_walked).
+      Expr* genericParts = d->expr;
       if (d->expr && !d->expr->ty && !d->isAuto)
       {
+        TypeContext alone = ctx;
+        alone.subst = nullptr;
+        alone.elementPacks = nullptr;
+        alone.wholePacks = nullptr;
         Expr* typedCopy = nullptr;
-        if (const Ty* typed = typeOfSignatureExpression(d->expr, ctx, &typedCopy); typed && typed->isKnown())
-          generic = decltypeOfExpr(typed, typedCopy); // `decltype(Definition::migrations)` in a member's type, before any walk typed it
+        if (const Ty* typed = typeOfSignatureExpression(d->expr, alone, &typedCopy); typed && typed->isKnown())
+          generic = decltypeOfExpr(typed, typedCopy);
+        genericParts = typedCopy;
       }
       // `-> Future<decltype(callable())>` under an instantiation's arguments: the generic type of
       // a dependent expression (F) stands in for no call's result, so the expression is typed
@@ -3102,7 +3115,8 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
         });
         return found;
       };
-      bool dependentExpr = d->expr && own.subst && !own.subst->empty() && (mentionsBound(d->expr, *own.subst) || dependentPart(d->expr));
+      bool dependentExpr =
+        d->expr && own.subst && !own.subst->empty() && (mentionsBound(d->expr, *own.subst) || (genericParts && dependentPart(genericParts)));
       if ((own.function || own.tokens) && own.subst && !own.subst->empty() && d->expr &&
           (!generic->isKnown() || types.isDependent(generic) || dependentExpr))
       {
