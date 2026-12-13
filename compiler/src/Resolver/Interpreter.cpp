@@ -3138,6 +3138,72 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
       return std::nullopt;
     return result;
   }
+  // The same in a body no walk has typed yet, whose names name nothing: an enum's method written below the constant that runs
+  // it (`constexpr Dir turnedEast = Dir::East.turned();` above `enum class Dir`, whose turned() calls `copy.turn()` or
+  // `this.after()`). The method is the one of its name in the enum of the value the base holds, a base read with no side
+  // effect, whose parameters the call's arguments fill. Until 2026-12-13 such a call was no constant, while the enum written
+  // above the constant built (kpp's names are seen in any order).
+  if (!qualified && m->op == P::Dot && (!m->base->ty || !m->resolved) && constPure(m->base))
+    if (std::optional<ConstValue> peek = constValue(m->base, ctx, depth + 1))
+      if (const Ty* et = peek->type ? types.unqualified(types.stripRef(peek->type)) : nullptr;
+          et && et->kind == TyKind::Enum && et->decl)
+      {
+        Decl* def = et->decl;
+        if (!def->ownScope)
+        {
+          Entry entry{def, nullptr};
+          if (Scope* s = scopeOfEntry(entry, 0))
+            def = s->owner;
+        }
+        auto fills = [&](Decl* d)
+        {
+          if (!d || d->kind != NodeKind::FunctionDecl || (d->flags & DF_Static))
+            return false;
+          auto* fd = static_cast<FunctionDecl*>(d);
+          if (c->args.size() > fd->params.size())
+            return false;
+          for (size_t i = c->args.size(); i < fd->params.size(); ++i)
+            if (fd->params[i]->kind != NodeKind::ParamDecl || !static_cast<ParamDecl*>(fd->params[i])->defaultValue)
+              return false;
+          return true;
+        };
+        Lookup l;
+        FunctionDecl* f = nullptr;
+        if (def && def->ownScope && lookupMember(def->ownScope, functionSymbol(m->member), l, depth + 1))
+        {
+          if (l.overloads)
+          {
+            int fitting = 0;
+            for (const Entry& entry : *l.overloads)
+              if (fills(entry.decl))
+              {
+                f = static_cast<FunctionDecl*>(entry.decl);
+                ++fitting;
+              }
+            if (fitting != 1)
+              f = nullptr;
+          }
+          else if (fills(l.decl))
+            f = static_cast<FunctionDecl*>(l.decl);
+        }
+        if (!f)
+          return std::nullopt;
+        bool changes = !(f->flags & DF_Const);
+        std::optional<ConstPlace> place = changes ? constPlaceOf(m->base, ctx, depth + 1, true) : std::nullopt;
+        std::vector<ConstValue> args;
+        for (Expr* a : c->args)
+        {
+          std::optional<ConstValue> v = constValue(a, ctx, depth + 1);
+          if (!v)
+            return std::nullopt;
+          args.push_back(*v);
+        }
+        ConstValue value = *peek;
+        std::optional<ConstValue> result = constEnumMethod(f, value, args, depth + 1);
+        if (!result || (place && !constWrite(*place, value)))
+          return std::nullopt;
+        return result;
+      }
   // `o->size()` of an Optional, an iterator, a handle (a class with operator->): the call on what
   // its operator-> points at, run before the arguments are evaluated, as the call's postfix
   // expression is ([expr.call] 8); its object the class that pointer's type names. (It was no

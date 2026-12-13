@@ -1,0 +1,52 @@
+// spec: the constant evaluation runs a kpp enum's methods written below the constants that call them, as it runs them written above (kpp's names are seen in any order): a method that calls another on `this` (`this.turned()`, `this.isValid()`), on a copy of `this` (`copy.turn()`, changing the copy), one that changes `this` through another (`this.turn()` in turnTwice(), run by a function evaluated at compile time), one with a default argument, and overloads chosen by their arguments. Until 2026-12-13 each such call in a body no walk had reached yet was "no constant": the call's names name nothing there, and the method is now found by its name in the enum of the value it is called on (found by the compile server's edit fuzzer, the enum of kpp/enum_method_in_constant_evaluation moved to the end of another file)
+constexpr Dir turnedEast = Dir::East.turned();
+constexpr Dir fromNorth = afterTwo(Dir::North);
+constexpr Dir byThree = Dir::North.turnedBy(3);
+constexpr Dir byOne = Dir::North.turnedBy();
+constexpr Dir stepped = Dir::West.step();
+constexpr Dir steppedTwo = Dir::West.step(2);
+constexpr bool valid = Dir::South.ok();
+constexpr bool invalid = Dir(9).ok();
+constexpr bool vertical = Dir::South.isVertical();
+
+constexpr Dir afterTwo(Dir d)
+{
+  d.turnTwice();
+  return d;
+}
+
+enum class Dir : u8
+{
+  { North, East, South, West }
+
+  void turn() { this = Dir((u8(this) + 1) & 3); }
+  void turnTwice()
+  {
+    this.turn();
+    this.turn();
+  }
+  Dir turned() const
+  {
+    Dir copy = this;
+    copy.turn();
+    return copy;
+  }
+  Dir turnedBy(i32 n = 1) const
+  {
+    Dir d = this;
+    for (i32 i = 0; i < n; ++i)
+      d.turn();
+    return d;
+  }
+  Dir step() const { return this.turned(); }
+  Dir step(i32 n) const { return this.turnedBy(n); }
+  bool ok() const { return this.isValid(); }
+  bool isVertical() const { return this == North || this == South; }
+};
+
+i32 main()
+{
+  std::println(turnedEast, " ", fromNorth, " ", byThree, " ", byOne, " ", stepped, " ", steppedTwo, " ", valid, " ", invalid, " ",
+               vertical);
+  return 0;
+}
