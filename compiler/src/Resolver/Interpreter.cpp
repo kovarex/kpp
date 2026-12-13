@@ -7280,8 +7280,33 @@ auto GlobalScope::Impl::constClosure(LambdaExpr* l, const Ty* type, const TypeCo
   return ConstValue::object(t, std::move(parts));
 }
 
+auto GlobalScope::Impl::constTypedCopyOf(LambdaExpr* l, const Ty* type) -> LambdaExpr*
+{
+  Decl* f = l->closure ? l->closure->parent : nullptr;
+  const Ty* t = type ? types.unqualified(types.stripRef(type)) : nullptr;
+  if (!t || !f || f->kind != NodeKind::FunctionDecl || !static_cast<FunctionDecl*>(f)->body)
+    return nullptr;
+  LambdaExpr* typed = nullptr;
+  forEachNode(static_cast<FunctionDecl*>(f)->body, [&](Node* n) {
+    auto* e = n->kind == NodeKind::LambdaExpr && n != l ? static_cast<LambdaExpr*>(n) : nullptr;
+    if (!typed && e && e->closure == l->closure && e->ty && types.unqualified(e->ty) == t)
+      typed = e;
+  });
+  return typed;
+}
+
 auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closure, CallExpr* c, const TypeContext& ctx, int depth, const ConstPlace* at) -> std::optional<ConstValue>
 {
+  // A closure's type names the lambda written in the function's own body (lambdaOf), which no walk may have typed yet
+  // where a typed copy of the function made the closure: a no-argument instance's, which keeps its closures' types
+  // (Walker::runFunctionInstance), run for `constexpr i64 c = captures();` written above captures(). That copy's lambda
+  // runs, the one that made the closure: its body typed, its captures the closure's parts. Until 2026-12-13 the untyped
+  // body ran, whose names name nothing: `[&](i64 v) { return v + base; }` captured nothing there where the copy's closure
+  // held `base`, and was no constant (a compile server's build, whose earlier walk had typed the function, printed the
+  // value), and a lambda written in such a body had no type to be made with.
+  if (!l->ty)
+    if (LambdaExpr* typed = constTypedCopyOf(l, closure.type))
+      l = typed;
   std::vector<ConstCapture> captures;
   bool variadic = !l->params.empty() && l->params[l->params.size() - 1]->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(l->params[l->params.size() - 1])->isPack;
   if (!l->body || (c->args.size() > l->params.size() && !variadic) || !closure.isObject() || !closure.parts || !constClosureCaptures(l, captures) ||

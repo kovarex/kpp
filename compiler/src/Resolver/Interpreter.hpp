@@ -897,6 +897,10 @@
   // read only, one by reference referring to its object), its parameters to the arguments.
   // at: where the closure is (a local), whose captures by copy the body changes there.
   std::optional<ConstValue> constCallClosure(LambdaExpr* l, const ConstValue& closure, CallExpr* c, const TypeContext& ctx, int depth, const ConstPlace* at = nullptr);
+  // For lambda l, which no walk has typed: the lambda of closure type type in a typed copy of its function that keeps its
+  // closures (InstanceCopier::keepClosures, whose copy is then the closure's parent: rehomeKeptClosure), the one that
+  // made a closure of that type. Null for none.
+  LambdaExpr* constTypedCopyOf(LambdaExpr* l, const Ty* type);
 
   // A function pointer's call (`f(v)` with f a parameter holding `&twice`, `ops[0](5)`): the
   // function it points at, run with the arguments.

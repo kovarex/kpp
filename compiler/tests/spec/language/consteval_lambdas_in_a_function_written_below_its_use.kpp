@@ -1,0 +1,98 @@
+// spec: at compile time, the lambdas of a function written below the code that asks for its value run as those of one written above it: a default capture (`[&]`, `[=]`) holds the locals and parameters its body names, a lambda written in another's body is made and called, a closure is returned and called elsewhere, a template's instance's lambdas run, a block's local that ended before the lambda is not captured (the program's constant of that name is read instead), and an `if constexpr` branch that is not taken names nothing
+// found by the compile server's edit fuzzer (2026-12-13, seed 53, language/consteval_generic_lambda_call with main moved above its functions): a build from scratch reported "the constexpr variable c is no constant" where the compile server's build, which had typed the function in an earlier build, printed the value. The closure is made by a typed copy of the function (its no-argument instance) and called through its type's lambda, the function's own, which no walk had typed yet: its default capture captured nothing, and a lambda written in its body had no type
+constexpr i64 base = 100;
+
+int main()
+{
+  constexpr i64 a = byReference();
+  constexpr i64 b = byCopy(3);
+  constexpr i64 c = nested();
+  constexpr i64 d = generic();
+  constexpr i64 e = shadowed();
+  constexpr i64 f = untaken();
+  constexpr i64 g = apply(make(3), 4);
+  constexpr i64 h = viaTemplate<i64>(5);
+  std::println(a, " ", byReference(), " ", b, " ", byCopy(3), " ", c, " ", nested(), " ", d, " ", generic());
+  std::println(e, " ", shadowed(), " ", f, " ", untaken(), " ", g, " ", apply(make(3), 4), " ", h, " ", viaTemplate<i64>(5));
+  return 0;
+}
+
+constexpr i64 byReference()
+{
+  i64 base = 7;
+  auto plus = [&](i64 v) { return v + base; };
+  base = 8;
+  return plus(1);
+}
+
+constexpr i64 byCopy(i64 step)
+{
+  i64 base = 7;
+  auto plus = [=](i64 v) { return v + base * step; };
+  base = 8;
+  return plus(1);
+}
+
+constexpr i64 nested()
+{
+  i64 base = 5;
+  i64 scale = 10;
+  auto outer = [&](i64 v) {
+    auto inner = [&](i64 w) { return w * scale + base; };
+    return inner(v) + base;
+  };
+  return outer(2);
+}
+
+constexpr i64 generic()
+{
+  i64 base = 7;
+  auto plus = [&](auto v) { return v + base; };
+  auto times = [=](auto v) { return v * base; };
+  base = 8;
+  return plus(1) * 100 + times(2);
+}
+
+constexpr i64 shadowed()
+{
+  i64 total = 0;
+  {
+    i64 base = 1;
+    total += base;
+  }
+  auto add = [&](i64 v) { return v + base + total; };
+  return add(10);
+}
+
+constexpr i64 untaken()
+{
+  i64 first = 1;
+  i64 second = 20;
+  auto f = [&](i64 v) {
+    if constexpr (false)
+      return second * 1000;
+    return v + first * 300 + second;
+  };
+  return f(1);
+}
+
+constexpr auto make(i64 k)
+{
+  i64 twice = k * 2;
+  return [=](i64 v) { return v * twice + k; };
+}
+
+constexpr i64 apply(auto f, i64 v)
+{
+  return f(v);
+}
+
+template<typename T>
+constexpr T viaTemplate(T start)
+{
+  T total = start;
+  auto add = [&](T v) { total += v; };
+  add(10);
+  add(100);
+  return total;
+}
