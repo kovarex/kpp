@@ -1,0 +1,165 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): the instances of a function template are checked again from new copies of its body when they read a class that an edit changed (a data member added to it, and taken out again) and when the template's body is edited; each copy's local class (a polymorphic one, made for each lambda) is a new class, named as a build from scratch names it, not with `.2` after the name the old copy's kept
+// found by the edit fuzzer (2026-12-13, seed 67, classes/polymorphic_local_class_of_a_template_made_for_a_lambda): after a data member was added to Helper, the instances `makeHelper<lambda>` checked again named their class `Inner` and its destructor's helper with `.2` after the names of the old copies' (--verify-incremental: "what it wrote differs")
+// steps: incremental
+//--- step: the program
+class Helper
+{
+public:
+  virtual ~Helper() {}
+  virtual i32 run() = 0;
+};
+
+template<class F>
+Helper* makeHelper(F&& f)
+{
+  class Inner : public Helper
+  {
+  public:
+    Inner(F&& g) : g(std::move(g)) {}
+    virtual i32 run() override { return this.g(); }
+    F g;
+  };
+  return new Inner(std::move(f));
+}
+
+i32 main()
+{
+  i32 base = 40;
+  Helper* a = makeHelper([base]() { return base + 2; });
+  Helper* b = makeHelper([]() { return 7; });
+  std::println(a->run(), " ", b->run());
+  delete a;
+  delete b;
+  return 0;
+}
+// expect: 42 7
+//--- step: a data member added to the base class
+class Helper
+{
+public:
+  virtual ~Helper() {}
+  virtual i32 run() = 0;
+  i32 extra = 4;
+};
+
+template<class F>
+Helper* makeHelper(F&& f)
+{
+  class Inner : public Helper
+  {
+  public:
+    Inner(F&& g) : g(std::move(g)) {}
+    virtual i32 run() override { return this.g(); }
+    F g;
+  };
+  return new Inner(std::move(f));
+}
+
+i32 main()
+{
+  i32 base = 40;
+  Helper* a = makeHelper([base]() { return base + 2; });
+  Helper* b = makeHelper([]() { return 7; });
+  std::println(a->run(), " ", b->run());
+  delete a;
+  delete b;
+  return 0;
+}
+// expect: 42 7
+//--- step: taken out again
+class Helper
+{
+public:
+  virtual ~Helper() {}
+  virtual i32 run() = 0;
+};
+
+template<class F>
+Helper* makeHelper(F&& f)
+{
+  class Inner : public Helper
+  {
+  public:
+    Inner(F&& g) : g(std::move(g)) {}
+    virtual i32 run() override { return this.g(); }
+    F g;
+  };
+  return new Inner(std::move(f));
+}
+
+i32 main()
+{
+  i32 base = 40;
+  Helper* a = makeHelper([base]() { return base + 2; });
+  Helper* b = makeHelper([]() { return 7; });
+  std::println(a->run(), " ", b->run());
+  delete a;
+  delete b;
+  return 0;
+}
+// expect: 42 7
+//--- step: the template's body edited
+class Helper
+{
+public:
+  virtual ~Helper() {}
+  virtual i32 run() = 0;
+};
+
+template<class F>
+Helper* makeHelper(F&& f)
+{
+  class Inner : public Helper
+  {
+  public:
+    Inner(F&& g) : g(std::move(g)) {}
+    virtual i32 run() override { return this.g(); }
+    F g;
+  };
+  Helper* made = new Inner(std::move(f));
+  return made;
+}
+
+i32 main()
+{
+  i32 base = 40;
+  Helper* a = makeHelper([base]() { return base + 2; });
+  Helper* b = makeHelper([]() { return 7; });
+  std::println(a->run(), " ", b->run());
+  delete a;
+  delete b;
+  return 0;
+}
+// expect: 42 7
+//--- step: as it was
+class Helper
+{
+public:
+  virtual ~Helper() {}
+  virtual i32 run() = 0;
+};
+
+template<class F>
+Helper* makeHelper(F&& f)
+{
+  class Inner : public Helper
+  {
+  public:
+    Inner(F&& g) : g(std::move(g)) {}
+    virtual i32 run() override { return this.g(); }
+    F g;
+  };
+  return new Inner(std::move(f));
+}
+
+i32 main()
+{
+  i32 base = 40;
+  Helper* a = makeHelper([base]() { return base + 2; });
+  Helper* b = makeHelper([]() { return 7; });
+  std::println(a->run(), " ", b->run());
+  delete a;
+  delete b;
+  return 0;
+}
+// expect: 42 7

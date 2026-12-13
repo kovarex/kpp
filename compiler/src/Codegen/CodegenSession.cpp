@@ -4063,6 +4063,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     }
   erase_if(sh.privateCopies, [&](const auto& copy) { return owners.count(copy.first) != 0; });
   std::unordered_set<const Ty*> droppedTypes;
+  // The layouts that go with them (goneKeys, below), those of the changed layouts' among them (droppedKeys): not laid out again
+  // where a changed layout's are, nor their tables made again. One that held a changed layout (a local class of an instance
+  // checked again as it read a class that a data member was added to: the instance's new copy declares another class, of the
+  // same name) was laid out again after the emission, the new class having its name: `.2` after it (spec
+  // kpp/server_local_class_of_an_instance_checked_again_keeps_its_name).
+  std::unordered_set<const Ty*> layoutsGone;
   for (auto& [t, info] : sh.closures)
     if (auto writer = sh.closureWriters.find(t);
         droppedNames.count(info.functionName) ||
@@ -4209,6 +4215,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       return goneIn[t] = found;
     };
     erase_if(sh.irTypeNames, [&](const auto& named) { return gone(named.second); });
+    for (const Ty* key : droppedKeys)
+      if (gone(key))
+        layoutsGone.insert(key); // (a changed layout's, which went with it above)
     // Their layouts go too (`Hold<closure>`, laid out for the old closure): a build from scratch never
     // lays them out, nor counts them; every answer computed from them with them.
     std::unordered_set<const StructInfo*> goneLayouts;
@@ -4256,6 +4265,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
           --sh.result.structs;
         sh.structs.erase(key);
         dropDebugClass(key);
+        layoutsGone.insert(key);
       }
       onEachEmitter([](Emitter& em) { em.forgetLayoutAnswers(); });
       sh.finalLayouts.clear();
@@ -4876,7 +4886,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   if (!droppedKeys.empty())
   {
     for (const Ty* key : droppedKeys)
-      if (!sh.structs.count(key))
+      if (!sh.structs.count(key) && !layoutsGone.count(key))
         try
         {
           emitters[0]->structFor(key, key->decl);
@@ -4947,6 +4957,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     // could not be laid out again, or that has no such table now, is no text a build from scratch has: codegen in full.
     for (const KeptTables& t : keptTables)
     {
+      if (layoutsGone.count(t.key))
+        continue; // (a class taken out: its tables go from the modules no text asks for them in, dropUnusedTables)
       auto now = sh.structs.find(t.key);
       for (auto [old, made] : {std::pair{&t.vtableText, now == sh.structs.end() ? nullptr : &now->second.vtableText},
                                std::pair{&t.descriptorText, now == sh.structs.end() ? nullptr : &now->second.descriptorText}})

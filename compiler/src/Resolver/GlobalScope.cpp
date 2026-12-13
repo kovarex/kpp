@@ -3788,9 +3788,43 @@ bool GlobalScope::takeOutInitializerCopies(const std::vector<const Decl*>& varia
   return true;
 }
 
-bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, const std::vector<const void*>& readers, std::string& why, size_t* dropped,
-                                     std::vector<const Decl*>* instancesOf)
+namespace
 {
+  // The classes and enumerations an instance's copy declares (its function's body, a generic lambda's call operator's), which go
+  // with the copy, as a replaced body's do (BodyGraft): their names and layouts in codegen, and what was made of them. The
+  // instance made again (checked again, or asked for again once taken out) is a new copy of its template's body, whose classes
+  // are new types.
+  void localTypesOfCopy(TypeTable& types, const FunctionDecl* body, Node* lambda, std::vector<const Ty*>& out)
+  {
+    auto localTypes = [&](Node* n)
+    {
+      if (n->kind == NodeKind::EnumDecl)
+        out.push_back(types.enumType(static_cast<Decl*>(n)));
+      if (n->kind != NodeKind::ClassDecl)
+        return;
+      auto* c = static_cast<ClassDecl*>(n);
+      if (!c->lambda && c->isDefinition && c->templateParams.empty())
+        out.push_back(types.classType(c, {}));
+    };
+    if (body)
+      forEachNode(body->body, localTypes);
+    if (lambda)
+      forEachNode(lambda, localTypes);
+  }
+}
+
+bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, const std::vector<const void*>& readers, std::string& why, size_t* dropped,
+                                     std::vector<const Decl*>* instancesOf, std::vector<const Ty*>* droppedClasses)
+{
+  // The classes and enumerations of the old copies of the instances checked again or taken out go with them (localTypesOfCopy).
+  // Until 2026-12-13 the polymorphic local class of a function template's instances, checked again as they read a class that a
+  // data member was added to, kept the old copies' IR names, and the new ones were named with `.2` after them
+  // (--verify-incremental: "what it wrote differs"; spec kpp/server_local_class_of_an_instance_checked_again_keeps_its_name).
+  auto oldCopyTypes = [&](const Impl::InstanceRecord* r)
+  {
+    if (droppedClasses)
+      localTypesOfCopy(impl->types, r->body, r->lambda, *droppedClasses);
+  };
   std::unordered_set<const void*> changed(sources.begin(), sources.end());
   std::vector<Impl::InstanceRecord*> stale;
   // An instance codegen made (late) is taken out of the table instead of checked again, with the
@@ -3888,6 +3922,8 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
       list.erase(std::remove_if(list.begin(), list.end(), [&](const Impl::InstanceContribution& c) { return drop.count(static_cast<const Impl::InstanceRecord*>(c.owner)); }),
                  list.end());
     }
+    for (const Impl::InstanceRecord* r : drop)
+      oldCopyTypes(r);
     // (and the static_asserts their copies failed, which count once the copy is emitted: the new
     // copies check theirs)
     std::lock_guard lock(impl->checkerErrorsMutex);
@@ -3934,6 +3970,7 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
   std::unordered_set<const void*> requestedBefore; // the instances the old checks asked for
   for (Impl::InstanceRecord* r : stale)
   {
+    oldCopyTypes(r);
     {
       std::lock_guard lock(r->deps.mutex);
       for (auto& [kind, what] : r->deps.list.uses)
@@ -5289,25 +5326,11 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
           templates.push_back(r->of);
         if (r->recheck && r->recheck->source)
           templates.push_back(r->recheck->source);
-        // The classes and enumerations its body declares go with it, as a replaced body's do (BodyGraft): their names and
-        // layouts in codegen, and what was made of them. The instance asked for again is a new copy of its template's body,
-        // whose classes are new types. Until 2026-12-13 a function template's local struct, its instance no longer called and
-        // then called again, kept the old type's IR name, and the new one was named with `.2` after it (--verify-incremental:
-        // "what it wrote differs"; spec kpp/server_local_struct_of_an_instance_used_again_keeps_its_name).
-        auto localTypes = [&](Node* n)
-        {
-          if (n->kind == NodeKind::EnumDecl)
-            droppedClasses.push_back(impl->types.enumType(static_cast<Decl*>(n)));
-          if (n->kind != NodeKind::ClassDecl)
-            return;
-          auto* c = static_cast<ClassDecl*>(n);
-          if (!c->lambda && c->isDefinition && c->templateParams.empty())
-            droppedClasses.push_back(impl->types.classType(c, {}));
-        };
-        if (r->body)
-          forEachNode(r->body->body, localTypes);
-        if (r->lambda)
-          forEachNode(r->lambda, localTypes);
+        // The classes and enumerations its body declares go with it (localTypesOfCopy): the instance asked for again is a new
+        // copy. Until 2026-12-13 a function template's local struct, its instance no longer called and then called again, kept
+        // the old type's IR name, and the new one was named with `.2` after it (--verify-incremental: "what it wrote differs";
+        // spec kpp/server_local_struct_of_an_instance_used_again_keeps_its_name).
+        localTypesOfCopy(impl->types, r->body, r->lambda, droppedClasses);
         drop.insert(r);
         impl->droppedInstances.push_back(std::move(it->second));
         it = shard.map.erase(it);

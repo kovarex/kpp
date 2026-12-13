@@ -622,7 +622,8 @@ public:
   // full, makes them anew); dropped: how many were taken out. instancesOf: the templates of every
   // instance checked again or taken out (once each, in their files' order), what codegen emits their
   // instances again from: what it asked instanceBody for (and the definition whose body was copied,
-  // where that is another declaration).
+  // where that is another declaration). droppedClasses: the classes and enumerations the old copies of those instances declare
+  // (codegen drops their names and layouts, as a replaced body's).
   // Of functions, those with an instance record that copied their body, though they are no template
   // (the evaluator runs a function from such a copy; an `auto` return typed before its file's walk
   // makes one): a body edit of one has its copy made anew (recheckInstancesOf), as a template's.
@@ -659,7 +660,8 @@ public:
   // one in its fields, down; true where that cannot be told (a layout that fails, one too deep).
   bool layoutHoldsAny(const Ty* t, const std::vector<const Decl*>& classes);
   bool recheckInstancesOf(const std::vector<FunctionDecl*>& sources, const std::vector<const void*>& readers, std::string& why,
-                          size_t* dropped = nullptr, std::vector<const Decl*>* instancesOf = nullptr);
+                          size_t* dropped = nullptr, std::vector<const Decl*>* instancesOf = nullptr,
+                          std::vector<const Ty*>* droppedClasses = nullptr);
   // The instance statistics as the resolve counts them: every instance walk's but codegen's.
   ResolveStats instanceStatsAtResolveEnd();
 

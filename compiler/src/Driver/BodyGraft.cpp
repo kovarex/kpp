@@ -2139,7 +2139,9 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   // which must be the new body's (after them, it ran the old one's and kept its answer).
   size_t droppedInstances = 0; // codegen's, taken out (codegen makes them anew)
   std::vector<const Decl*> instancesOfBodies, instancesOfReaders;
-  bool rechecked = templateBodies.empty() || global.recheckInstancesOf(templateBodies, {}, why, &droppedInstances, &instancesOfBodies);
+  bool rechecked = templateBodies.empty() ||
+                   global.recheckInstancesOf(templateBodies, {}, why, &droppedInstances, &instancesOfBodies,
+                                             &kept.droppedClasses);
   for (size_t index : walked)
   {
     ResolveStats s;
@@ -2154,7 +2156,9 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     return fa != fb ? fa < fb : a->token < b->token;
   };
   // The instances that read a change (invalidateReaders), checked again once the walks are done.
-  rechecked = rechecked && (readingInstances.empty() || global.recheckInstancesOf({}, readingInstances, why, &droppedInstances, &instancesOfReaders));
+  rechecked = rechecked && (readingInstances.empty() ||
+                            global.recheckInstancesOf({}, readingInstances, why, &droppedInstances, &instancesOfReaders,
+                                                      &kept.droppedClasses));
   {
     // (both lists in their files' order, as recheckInstancesOf gives each)
     std::set<const Decl*> seen;
