@@ -5811,6 +5811,14 @@ auto GlobalScope::Impl::Walker::reportAmbiguousCall(CallExpr* c, const NamePart&
   impl.reportCheckerError(file, c->token, message);
 }
 
+auto GlobalScope::Impl::Walker::tiedByUnknownArgument(const std::vector<const Ty*>& argTypes, const std::vector<FunctionDecl*>& tied) -> bool
+{
+  if (tied.size() < 2 || inGenericTemplate() || probing)
+    return false;
+  // (a type of a parameter there is no generic walk's: one the checker could not compute, `<unknown>::Type`)
+  return std::any_of(argTypes.begin(), argTypes.end(), [&](const Ty* a) { return a && (!a->isKnown() || Impl::mentionsUnknown(a) || types.isDependent(a)); });
+}
+
 auto GlobalScope::Impl::Walker::reportAmbiguousOperator(uint32_t token, P op, const std::vector<const Ty*>& operands, const std::vector<FunctionDecl*>& tied, const Subst* classSubst,
                                                        bool builtin) -> void
 {
@@ -11608,6 +11616,15 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       {
         ++stats.callsAmbiguousArity;
         reportAmbiguousCall(c, n->name.last(), argTypes, tied, classSubst);
+        // An argument of unknown type tied them: none called, as with no callee, which the code generator says where it is
+        // reached. Until 2026-12-13 the first was, silently: `pick(viaTrait(5))` with `viaTrait` of a return type the checker
+        // could not compute called pick(i32) beside pick(f64) (kpp/call_tied_by_an_argument_of_unknown_type_calls_none).
+        if (tiedByUnknownArgument(argTypes, tied))
+        {
+          n->resolved = nullptr;
+          record(n, types.unknown());
+          return unknown(Why::Overload);
+        }
       }
       ++stats.callsResolved;
       n->resolved = f;
@@ -11834,6 +11851,12 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       {
         ++stats.callsAmbiguousArity;
         reportAmbiguousCall(c, last, argTypes, tied, &r.subst);
+        if (tiedByUnknownArgument(argTypes, tied)) // (as for a name: none called)
+        {
+          m->resolved = nullptr;
+          record(m, types.unknown());
+          return unknown(Why::Overload);
+        }
       }
       ++stats.callsResolved;
       m->resolved = f;

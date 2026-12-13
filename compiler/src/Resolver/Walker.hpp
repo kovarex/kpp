@@ -805,6 +805,9 @@
     // types are concrete (a template's own walk decides nothing; its instances do), C++'s
     // `call is ambiguous`; behind Impl::ambiguousCallsAreErrors.
     void reportAmbiguousCall(CallExpr* c, const NamePart& name, const std::vector<const Ty*>& argTypes, const std::vector<FunctionDecl*>& tied, const Subst* classSubst);
+    // Whether a call's tie is one an argument of unknown type made (unknown types decide no overload), outside a template's
+    // generic walk and a probe: no callee the code generator could trust, whose error is the argument's where one was said.
+    bool tiedByUnknownArgument(const std::vector<const Ty*>& argTypes, const std::vector<FunctionDecl*>& tied);
     // An overloaded operator's (a class's own, a free one, a subscript) that two of its functions take equally well
     // (tied, as pickOverload gives them): as a named call's, an error when the operands are concrete, C++'s
     // ambiguous operator. Until 2026-11-30 the first one declared was called, silently: `std::cerr << size` of a
