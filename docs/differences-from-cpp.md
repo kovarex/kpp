@@ -320,6 +320,17 @@ sources; the converter's C++ input keeps C++'s reading.
 - **Why:** parsing needs no name lookup, and a declarator such as `std::Array<i32, 3> (*rows)[2]` reads that way.
 - **See:** [design 22][d22]; spec `language/parenthesised_declarator_after_a_function_name_is_error`.
 
+### `row(*p)[0] = v;` is a call after a plain name (built)
+
+- **C++:** a declaration of `p` when `row` is a type (`uint (*tris)[3] = nullptr;`), a call indexed and assigned
+  when it is a function.
+- **kpp:** after a name of one part, a parenthesised declarator followed by `[` or `=` declares only when the name is a
+  number type's (`f32 (*rows)[4] = grid;`) or a local type's; after another name it is a call. Another type's
+  declarator is written after its qualified name, `::Cell (*cells)[2] = cellGrid;`.
+- **Why:** parsing needs no name lookup, and a name of one part may be a function's.
+- **See:** [design 22][d22]; specs `language/local_pointer_and_reference_to_array`,
+  `language/pointer_to_an_array_after_a_number_type_declares`.
+
 ### The most vexing parse goes by scope (built)
 
 - **C++:** `T x();` declares a function, anywhere.

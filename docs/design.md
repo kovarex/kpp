@@ -2428,12 +2428,12 @@ core language", "Grammar parseable without name lookup").
   whose type names a variable is an error, so `Box box(four);` at namespace scope is "'four' is a variable, not a
   type", never an object.
 - **Parenthesised declarators.** A statement's `T (*name)(...)`, with any run of `*`, `&`, `&&`, `C::*` and
-  cv-qualifiers before the name, declares after any type; so a call of a call, `f(*p)(x);` and `f(**p)(x);`, reads as
-  a declaration and is a compile error when f is no type (a grammar without lookup cannot tell them). Nested
-  parentheses (`(*(*name))(...)`) and a following `[` or `=` declare only after a keyword's, a qualified or a template
-  name's type: `f(*(p))(x);`, `row(*p)[0] = v;` are calls, and `A::f(*p) = x;`, `f<T>(*p)[i] = x;` declare p, an
-  error where A::f or f is a function, whose name is no type. The call is written `(A::f(*p)) = x;`, as the converter
-  writes C++'s.
+  cv-qualifiers before the name, declares after any type; so a call of a call, `f(*p)(x);` and `f(**p)(x);`, reads as a
+  declaration and is a compile error when f is no type (a grammar without lookup cannot tell them). Nested parentheses
+  (`(*(*name))(...)`) and a following `[` or `=` declare only after a keyword's, a number type's
+  (`f32 (*rows)[4] = grid;`), a local type's, a qualified or a template name's type: `f(*(p))(x);`, `row(*p)[0] = v;`
+  are calls, and `A::f(*p) = x;`, `f<T>(*p)[i] = x;` declare p, an error where A::f or f is a function, whose name is no
+  type. The call is written `(A::f(*p)) = x;`, as the converter writes C++'s.
 - **`(T)(x)` before a postfix operator.** A parenthesised name before a parenthesised operand is a call to the parser,
   which the resolver makes the cast `T(x)` when the name is a type's. Followed by `.`, `->`, `[`, `(`, `++` or `--` it
   is an error that asks for `T(x)` or `(T)((x)...)`: C++ casts the whole postfix expression there, `(T)((x).m)`, where
