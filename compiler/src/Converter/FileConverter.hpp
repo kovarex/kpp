@@ -75,14 +75,16 @@
   // left unresolved (convertToKpp; a declaration of a class defined nowhere goes when neither names it).
   // typeNames: the last names of the types it declares or its types name (a class, an alias, a typedef, an
   // enumeration), valueNames of the variables and enumerators it declares and what its expressions name (a function
-  // too): a macro whose body is a name of the first and none of the second is a type's other name (an alias, never a
-  // constant: FileConverter's isTypeName). templateNames: the last names of the class templates and alias templates it
-  // declares, whose `<` opens their template arguments however it is spaced (parenthesizeShiftsAfterLess).
+  // too). freeValueNames: those of valueNames a name finds outside a class, no class's member nor an enumerator of a
+  // scoped enumeration or of one in a class: a macro whose body is a name of typeNames and none of freeValueNames is a
+  // type's other name (an alias, never a constant: FileConverter's isTypeName). templateNames: the last names of the
+  // class templates and alias templates it declares, whose `<` opens their template arguments however it is spaced
+  // (parenthesizeShiftsAfterLess).
   struct ProgramNames
   {
     std::set<std::string> classes;
     std::set<uint32_t> unresolved;
-    std::set<std::string> typeNames, valueNames, templateNames;
+    std::set<std::string> typeNames, valueNames, freeValueNames, templateNames;
   };
 
   struct FileConverter
