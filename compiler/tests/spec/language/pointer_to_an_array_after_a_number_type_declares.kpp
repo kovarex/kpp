@@ -1,0 +1,26 @@
+// spec: a statement's parenthesised declarator after a number type's name declares, as after a keyword's type (design.md 22): `f32 (*rows)[2] = grid + 1;`, `i32 (*first)[3], (*second)[3];`, `usize (&sizes)[2] = counts;`, `u8 (*byte) = &value;` and a for's `f32 (*row)[2] = grid`, since no function has a number type's name; a local type's name the same, `Pair (*pairs)[2] = pairGrid;` after the block's `struct Pair`
+// factorio: none; Blender's pointers to arrays, `float (*diff_points)[2], (*fp)[2];` (mask_evaluate.cc), converted with f32 for float, read as a call of f32 indexed: 1,159 "'diff_points' is not declared" and the like (f32 1,085, i32 50, u8 12, i16 10, f64 2)
+i32 main()
+{
+  f32 grid[3][2] = {{1.5f, 2.5f}, {3.5f, 4.5f}, {5.5f, 6.5f}};
+  f32 (*rows)[2] = grid + 1;
+  i32 table[2][3] = {{1, 2, 3}, {4, 5, 6}};
+  i32 (*first)[3], (*second)[3];
+  first = table;
+  second = table + 1;
+  usize counts[2] = {7, 8};
+  usize (&sizes)[2] = counts;
+  u8 value = 9;
+  u8 (*byte) = &value;
+  struct Pair
+  {
+    i32 a = 0;
+    i32 b = 0;
+  };
+  Pair pairGrid[1][2] = {{Pair(1, 2), Pair(3, 4)}};
+  Pair (*pairs)[2] = pairGrid;
+  for (f32 (*row)[2] = grid; row != grid + 3; ++row)
+    std::print((*row)[0], " ");
+  std::println((*rows)[1], " ", (*first)[2], " ", (*second)[0], " ", sizes[1], " ", *byte, " ", pairs[0][1].b);
+  return 0;
+}

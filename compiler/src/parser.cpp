@@ -8162,8 +8162,15 @@ namespace
                                    at(P::Comma, 1) || at(P::LBracket, 1) || at(P::RParen, 1));
           }
           else if (parenthesisedDeclaratorAhead(0, !(t->kind == NodeKind::NamedType && static_cast<NamedType*>(t)->name.parts.size() == 1 &&
-                                                     !static_cast<NamedType*>(t)->name.parts[0].hasTemplateArgs && !static_cast<NamedType*>(t)->name.global)))
-            result = true; // function pointer declarator `R (*f)(...)`, pointer to an array `R (*p)[N]`; `f(*p);` and `f(&x);` are calls
+                                                     !static_cast<NamedType*>(t)->name.parts[0].hasTemplateArgs && !static_cast<NamedType*>(t)->name.global) ||
+                                                   isNumberTypeNamed(t) || isLocalTypeName(t)))
+          {
+            // A function pointer declarator `R (*f)(...)`, a pointer to an array `R (*p)[N]`; `f(*p);` and `f(&x);` are calls.
+            // A number type's name and a local type's are no function's, so after them `(*p)[N]` declares as after a
+            // keyword's type: `f32 (*rows)[4] = grid;` (Blender's `float (*diff_points)[2], (*fp)[2];`, converted with f32 for
+            // float, read as a call of f32 indexed until 2026-12-13, its names not declared).
+            result = true;
+          }
           else if (at(P::LParen) && memberPointerAhead(1))
             result = true; // pointer to member declarator `R (C::*name)(...)`
           else if (at(P::LBracket) && autoUnderRefs(t))
