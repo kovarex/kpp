@@ -1,0 +1,15 @@
+// spec: a kpp enum's own member operator== is called for `a != b` too, as `!(a == b)`, and given the operands reversed as a class's member is (`3 == d` as `d == 3`; design.md 8.4): with `bool operator==(i32) const` in Dir, `d != 3`, `3 == d` and `4 != d` of a South
+// found beside the enumerations' rewritten comparisons (2026-12-13): `d != 3` was "a comparison of a value of an enum class with another type"
+enum class Dir : u8
+{
+  { North, East, South, West }
+
+  bool operator==(i32 n) const { return i32(u8(this)) + 1 == n; }
+};
+
+i32 main()
+{
+  Dir d = Dir::South;
+  std::println(d == 3, " ", d != 3, " ", 3 == d, " ", 4 != d, " ", d == Dir::South);
+  return 0;
+}

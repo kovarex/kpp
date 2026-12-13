@@ -3112,6 +3112,19 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
     Expr* operands[2] = {b->lhs, b->rhs};
     return callChosenOperator(b, chosen, b->calleeMember, Span<Expr*>{operands, 2});
   }
+  // `O1 == P0` through `operator==(Plain, Other)`, its operands reversed, and `a != b` as `!(a == b)`, of operands of no
+  // class, an enumeration among them: the operator== the checker chose (Walker::enumComparison), given the operands in the
+  // order it takes them (until 2026-12-13 the built-in `==` and `!=`).
+  if ((op == P::EqEq || op == P::NotEq) && b->call == OperatorCall::Rewritten && b->callee && !isClass(lt) && !isClass(rt))
+  {
+    Expr* operands[2] = {b->rewrittenReversed ? b->rhs : b->lhs, b->rewrittenReversed ? b->lhs : b->rhs};
+    Value eq = callChosenOperator(b, b->callee, b->calleeMember, Span<Expr*>{operands, 2});
+    if (op == P::EqEq)
+      return eq;
+    std::string r = newTemp();
+    fn += "  " + r + " = xor i1 " + convert(eq, types.boolType(), b, false, ConversionContext::Direct).text + ", true\n";
+    return Value{r, types.boolType()};
+  }
   // `a | b` on an enum with its own `Flags operator|(Flags, Flags)`: the user's function, as the
   // resolver typed it (a scoped enum has no built-in one).
   if (op != P::Assign && !isClass(lt) && !isClass(rt) && ((lt && lt->kind == TyKind::Enum) || (rt && rt->kind == TyKind::Enum)) &&

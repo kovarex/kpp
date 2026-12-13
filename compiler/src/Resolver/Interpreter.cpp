@@ -3957,6 +3957,33 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
       return std::nullopt;
     return result;
   }
+  // `O1 == P0` through `operator==(Plain, Other)`, its operands reversed, and `a != b` as `!(a == b)`: the operator== the
+  // checker chose (Walker::enumComparison), given them in the order it takes them, as codegen calls it (until 2026-12-13
+  // the built-in `==` and `!=`).
+  if (enums && (op == P::EqEq || op == P::NotEq) && node->call == OperatorCall::Rewritten && node->callee)
+  {
+    const ConstValue& a = node->rewrittenReversed ? r : l;
+    const ConstValue& b = node->rewrittenReversed ? l : r;
+    std::optional<ConstValue> eq;
+    if (node->calleeMember)
+    {
+      ConstValue self = a;
+      eq = constEnumMethod(node->callee, self, {b}, depth + 1);
+    }
+    else
+    {
+      std::vector<const Ty*> operandTypes;
+      for (const ConstValue* v : {&a, &b})
+        operandTypes.push_back(v->type ? types.unqualified(types.stripRef(v->type)) : nullptr);
+      Subst fnArgs;
+      if (operandTypes[0] && operandTypes[1] && constEnumOperatorArgs(node->callee, operandTypes, fnArgs))
+        eq = constCallOn(node->callee, fnArgs, {a, b}, nullptr, depth + 1);
+    }
+    std::optional<bool> holds = eq ? constTruth(*eq, depth + 1) : std::nullopt;
+    if (!holds)
+      return std::nullopt;
+    return ConstValue::integer(op == P::EqEq ? *holds : !*holds, types.boolType());
+  }
   // `this->items + N`: an array an operator meets is a pointer to its first element.
   auto decayed = [this](const ConstValue& v) -> std::optional<ConstValue> {
     const Ty* t = v.isObject() && v.type ? types.unqualified(types.stripRef(v.type)) : nullptr;

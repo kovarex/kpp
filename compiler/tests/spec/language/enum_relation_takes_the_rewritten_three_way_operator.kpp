@@ -1,0 +1,12 @@
+// spec: a relation of operands of no class, an enumeration among them, takes C++20's rewritten candidates of an operator<=> beside the built-in operator ([over.match.oper] 3.4): `P0 < O1` of a Plain and an Other beside `operator<=>(Plain, Other)` is `(P0 <=> O1) < 0`, which takes them better than the built-in `<`, which promotes both; `O1 < P0` is `0 < (P0 <=> O1)`, reversed; `P0 >= O1` is `(P0 <=> O1) >= 0`. clang and g++ print `false true true`
+// pending: an enumeration's relation takes no rewritten operator<=> yet: kpp prints `true false false`, the built-in `<` and `>=` (found beside the enumerations' rewritten comparisons, 2026-12-13)
+enum Plain { P0, P1 };
+enum Other { O0, O1 };
+
+auto operator<=>(Plain, Other) { return 1 <=> 0; }
+
+i32 main()
+{
+  std::println(P0 < O1, " ", O1 < P0, " ", P0 >= O1);
+  return 0;
+}
