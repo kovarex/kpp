@@ -25,6 +25,9 @@ struct CallExpr : Expr
   // both, the name's template argument and the call's two arguments, and their counts say which one the call is
   // (GlobalScope::Impl::chooseLiteralForm). 0: no such call; 1: its form not chosen yet; 2: chosen.
   uint8_t literalForms = 0;
+  // Written `(f)(x)` or `(&f)(x)`, which the walk made `f(x)` (Walker::parenthesisedFunctionCallee): a call without
+  // argument-dependent lookup ([basic.lookup.argdep] 1).
+  bool parenthesisedCallee = false;
   // The class instance whose member or hidden friend the callee is, where the walk chose it among the functions of several
   // instances of one class template (`using Base<Ts>::size...;` over Base<i32> and Base<f64>, the friends of
   // Compatible<i32>::mixin and Compatible<i64>::mixin): the base the using-declaration names (the function's own class

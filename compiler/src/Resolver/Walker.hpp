@@ -1289,6 +1289,10 @@
     NameExpr* parenthesisedTypeCallee(Expr* e);
     // The name of a type an expression is, as the parser read it (`u32` of `(u32)`), or null.
     NameExpr* parenthesisedTypeName(Expr* inner);
+    // `(f)(x)`, `(&f)(x)`: a callee that is the name of functions under parentheses, alone or under `&`. C++ calls the
+    // functions the name finds, as `f(x)` but without argument-dependent lookup ([over.call.func] 3, [basic.lookup.argdep]
+    // 1). The name, or null for any other callee (`(p)(x)` of a variable, `(*f)(x)`, `(&Class::member)(x)`).
+    NameExpr* parenthesisedFunctionCallee(Expr* callee);
     // `(T)(U)(x)`, `(T)(U)(V)(x)`: casts one after another through parenthesised names of types, which the parser read
     // as calls of calls, `((T)(U))(x)`. The first cast's parenthesised name (`(T)`), or null when e is no such chain;
     // names, when given, gets the next ones' names (U, then V).
