@@ -652,16 +652,22 @@
                 break;
               }
               // A source file's own declaration of a function that the program defines nowhere with its parameters, and
-              // that the file never names again: C++ sees it in that translation unit only, where nothing calls it (a call
-              // would not link), and in kpp every file would see it, beside the program's function of its name. (OpenTTD's
-              // dedicated_v.cpp declares `extern bool SafeLoad(..., struct LoadFilter *lf = nullptr);`, which openttd.cpp
-              // defines with a std::shared_ptr<LoadFilter>: openttd.cpp's two calls were ambiguous between the two.)
+              // that the file never names after it: C++ sees it in that translation unit only, after it, where nothing
+              // calls it (a call would not link), and in kpp every file would see it, beside the program's function of its
+              // name, the file's calls before it too. (OpenTTD's dedicated_v.cpp declares `extern bool SafeLoad(..., struct
+              // LoadFilter *lf = nullptr);`, which openttd.cpp defines with a std::shared_ptr<LoadFilter>: openttd.cpp's
+              // two calls were ambiguous between the two. Blender's makesrna writes a declaration of each function its
+              // generated file calls after the calls, "Repeated prototypes to detect errors": rna_action_gen.cc calls
+              // rna_action.cc's `static ActionSlot *rna_ActionSlot_duplicate(ID *action_id, const ActionSlot *self)`,
+              // which it includes, and then declares `ActionSlot *rna_ActionSlot_duplicate(ID *_selfid, ActionSlot
+              // *_self);`, which the calls took better in kpp. Until 2026-12-13 a name before it kept it too, and one in a
+              // comment or a string after it: rna_ui_gen.cc's `func->identifier = "template_modifiers"_ustr;`.)
               else if ((!def || def == f) && !isHeader() && f->templateParams.empty() && f->name.parts.size() == 1 &&
                        f->name.last().symbol != UINT32_MAX && f->name.last().special == 0 &&
-                       !namedOutside(symbols.name(f->name.last().symbol), declStart(d), endOffset(d->endToken - 1)))
+                       !namedInCodeAfter(symbols.name(f->name.last().symbol), endOffset(d->endToken - 1)))
               {
                 removeDecl(d);
-                counts.add("declarations in a source file of functions defined nowhere with their parameters, never named in the file, removed");
+                counts.add("declarations in a source file of functions defined nowhere with their parameters, never named after them in the file, removed");
                 break;
               }
             }
@@ -2374,15 +2380,50 @@
       return true;
     }
 
-    // Whether the file's text spells name as a word outside [begin, end): in code, a comment or a macro's body.
-    bool namedOutside(std::string_view name, uint32_t begin, uint32_t end) const
+    // Whether the file's text after from spells name as a word in code or a macro's body, not in a comment or a string or
+    // character literal, which names no function.
+    bool namedInCodeAfter(std::string_view name, uint32_t from) const
     {
-      auto word = [](char c) { return std::isalnum((unsigned char)c) || c == '_'; };
-      for (size_t at = text.find(name); !name.empty() && at != std::string_view::npos; at = text.find(name, at + 1))
-        if ((at < begin || at >= end) && (at == 0 || !word(text[at - 1])) && (at + name.size() >= text.size() || !word(text[at + name.size()])))
-          return true;
+      for (size_t p = from; p < text.size();)
+      {
+        char c = text[p];
+        if (c == '/' && p + 1 < text.size() && (text[p + 1] == '/' || text[p + 1] == '*'))
+        {
+          bool line = text[p + 1] == '/';
+          size_t e = line ? text.find('\n', p) : text.find("*/", p + 2);
+          if (e == std::string_view::npos)
+            return false;
+          p = e + (line ? 1 : 2);
+          continue;
+        }
+        if (c == '"' || (c == '\'' && !isDigitSeparator(text, p)))
+        {
+          if (size_t raw = c == '"' ? rawStringEnd(text, p) : std::string_view::npos; raw != std::string_view::npos)
+          {
+            p = raw;
+            continue;
+          }
+          size_t e = p + 1;
+          while (e < text.size() && text[e] != c && text[e] != '\n')
+            e += text[e] == '\\' ? 2 : 1;
+          p = e + 1;
+          continue;
+        }
+        if (isIdentChar(c))
+        {
+          size_t e = p;
+          while (e < text.size() && isIdentChar(text[e]))
+            ++e;
+          if (std::string_view(text).substr(p, e - p) == name)
+            return true;
+          p = e;
+          continue;
+        }
+        ++p;
+      }
       return false;
     }
+
     void removeDecl(Decl* d)
     {
       uint32_t start = declStart(d);
