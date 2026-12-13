@@ -2526,6 +2526,21 @@ auto codegen::Emitter::gccBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Val
     fn += "  " + r + " = alloca i8, i64 " + size + ", align 16\n";
     return Value{r, types.pointer(types.voidType()), false};
   }
+  if (base == "alloca_with_align")
+  {
+    // The same, aligned to the second argument, in bits: a constant power of two from 8 to 2^30, which clang refuses
+    // otherwise (GCC beyond 2^31; Eigen's EIGEN_ALIGNED_ALLOCA, CHAR_BIT * EIGEN_DEFAULT_ALIGN_BYTES), and never less
+    // than __builtin_alloca's 16 bytes.
+    arguments(2, 2);
+    std::optional<int64_t> bits = sseImmediate(c->args[1]);
+    if (!bits || *bits < 8 || *bits > (int64_t(1) << 30) || (*bits & (*bits - 1)) != 0)
+      fail(c->args[1], "__builtin_alloca_with_align's alignment is " +
+                           (bits ? std::to_string(*bits) + " bits" : std::string("no constant")) +
+                           ": clang takes a constant power of two from 8 bits to 2^30 (GCC to 2^31)");
+    std::string size = convert(rvalue(c->args[0]), types.intType(64, true), c).text, r = newTemp();
+    fn += "  " + r + " = alloca i8, i64 " + size + ", align " + std::to_string(std::max<int64_t>(*bits / 8, 16)) + "\n";
+    return Value{r, types.pointer(types.voidType()), false};
+  }
   return std::nullopt;
 }
 

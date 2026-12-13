@@ -2292,7 +2292,9 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
         "int __builtin_popcount(unsigned int)", "int __builtin_popcountl(unsigned long)", "int __builtin_popcountll(unsigned long long)",
         "unsigned short __builtin_bswap16(unsigned short)", "unsigned int __builtin_bswap32(unsigned int)",
         "unsigned long long __builtin_bswap64(unsigned long long)", "long __builtin_expect(long, long)",
-        "void __builtin_prefetch(const void*, ...)", "void* __builtin_alloca(__SIZE_TYPE__)", "void __builtin_debugtrap(void)",
+        "void __builtin_prefetch(const void*, ...)", "void* __builtin_alloca(__SIZE_TYPE__)",
+        // (aligned to its second argument's bits: Eigen's EIGEN_ALIGNED_ALLOCA under GCC and clang)
+        "void* __builtin_alloca_with_align(__SIZE_TYPE__, __SIZE_TYPE__)", "void __builtin_debugtrap(void)",
         // (of any value: macOS's libkern/_OSByteOrder.h, whose OSSwapInt16 CoreFoundation's inline functions call)
         "int __builtin_constant_p(...)",
         // (the C library's functions, as SDL3's SDL_memcpy, SDL_memmove and SDL_memset call them on Linux)
