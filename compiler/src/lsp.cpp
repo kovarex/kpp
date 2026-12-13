@@ -6118,7 +6118,13 @@ int answerWholeQuery(CompileFunction compile, const std::string& self, const std
       {
         try
         {
-          q.cut.match = std::regex(text("match"), std::regex::ECMAScript | std::regex::optimize);
+          std::regex::flag_type flags = std::regex::ECMAScript | std::regex::optimize;
+#ifdef __GLIBCXX__
+          // (libstdc++'s backtracking search has no step limit, where MSVC's and libc++'s throw: a pattern such as
+          // `(\s*\S*)*x` would hold the server for ever. Its polynomial search takes no back-reference.)
+          flags |= std::regex_constants::__polynomial;
+#endif
+          q.cut.match = std::regex(text("match"), flags);
           q.cut.matching = true;
           q.cut.context = size_t(number("context", 2));
         }

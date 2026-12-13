@@ -668,10 +668,6 @@ function Ledger::add  src/Ledger.kpp:80-84
 function Ledger::change  src/Ledger.kpp:77
 its line does not match
 
-> body Ledger --match '(\s*\S*)*zzz$'
-class Ledger  src/Ledger.kpp:2-104
-match takes too many steps on line 1: a simpler regular expression answers
-
 > body Ledger::change --lines 1-5
 function Ledger::change  src/Ledger.kpp:77
 none of its lines is in 1-5: it is on line 77
