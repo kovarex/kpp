@@ -3369,6 +3369,26 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // The classes the program names, by the resolver's reading of each type (a template's argument too), and the
   // last names of the types it did not resolve (a template's dependent code), which keep a class of the name.
   ProgramNames programNames;
+  // (a value only a name in its class, or a qualified one, finds: a class's member, an enumerator of a scoped
+  // enumeration or of one in a class, as Bullet's btSoftBody::eFeature::Link; no freeValueNames')
+  auto memberValue = [](const Decl* d)
+  {
+    const Decl* p = d->parent;
+    if (d->kind == NodeKind::EnumeratorDecl && p && p->kind == NodeKind::EnumDecl)
+    {
+      if (static_cast<const EnumDecl*>(p)->isClass)
+        return true;
+      p = p->parent;
+    }
+    return p && p->kind == NodeKind::ClassDecl;
+  };
+  auto addValue = [&](const Decl* d, uint32_t symbol)
+  {
+    std::string name(symbols.name(symbol));
+    if (!memberValue(d))
+      programNames.freeValueNames.insert(name);
+    programNames.valueNames.insert(std::move(name));
+  };
   for (const ConvertInput& in : inputs)
     if (in.parsed && !in.parsed->isImported)
       forEachNode(in.parsed->decls, [&](Node* n)
@@ -3380,8 +3400,12 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
                                         : n->kind == NodeKind::VariableDecl ? &static_cast<VariableDecl*>(n)->name
                                                                             : nullptr;
         if (declared && !declared->empty() && declared->last().symbol != UINT32_MAX)
-          (n->kind == NodeKind::VariableDecl && !(static_cast<Decl*>(n)->flags & DF_Typedef) ? programNames.valueNames : programNames.typeNames)
-            .insert(std::string(symbols.name(declared->last().symbol)));
+        {
+          if (n->kind == NodeKind::VariableDecl && !(static_cast<Decl*>(n)->flags & DF_Typedef))
+            addValue(static_cast<Decl*>(n), declared->last().symbol);
+          else
+            programNames.typeNames.insert(std::string(symbols.name(declared->last().symbol)));
+        }
         if (n->kind == NodeKind::UsingAliasDecl && static_cast<UsingAliasDecl*>(n)->name != UINT32_MAX)
           programNames.typeNames.insert(std::string(symbols.name(static_cast<UsingAliasDecl*>(n)->name)));
         // (a class template's or an alias template's: `TMap < FString, TSharedPtr<FArchive>>` is its template-id)
@@ -3391,7 +3415,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         if (n->kind == NodeKind::UsingAliasDecl && !static_cast<Decl*>(n)->templateParams.empty() && static_cast<UsingAliasDecl*>(n)->name != UINT32_MAX)
           programNames.templateNames.insert(std::string(symbols.name(static_cast<UsingAliasDecl*>(n)->name)));
         if (n->kind == NodeKind::EnumeratorDecl && static_cast<EnumeratorDecl*>(n)->name != UINT32_MAX)
-          programNames.valueNames.insert(std::string(symbols.name(static_cast<EnumeratorDecl*>(n)->name)));
+          addValue(static_cast<Decl*>(n), static_cast<EnumeratorDecl*>(n)->name);
         if (n->kind == NodeKind::NameExpr)
         {
           // (what an expression's name is, a value: a macro body of that name is no type's)
@@ -3400,7 +3424,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           if (r && !e->name.empty() && e->name.last().symbol != UINT32_MAX &&
               ((r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef)) || r->kind == NodeKind::FunctionDecl ||
                r->kind == NodeKind::EnumeratorDecl || r->kind == NodeKind::ParamDecl))
-            programNames.valueNames.insert(std::string(symbols.name(e->name.last().symbol)));
+            addValue(r, e->name.last().symbol);
           return;
         }
         if (n->kind != NodeKind::NamedType)

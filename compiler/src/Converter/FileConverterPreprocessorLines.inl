@@ -209,7 +209,10 @@
       return any;
     }
     // Whether a macro's body is a type's name: a name, or a qualified one, whose last part the program declares or
-    // names as a type and never as a value (ProgramNames::typeNames, valueNames).
+    // names as a type and never as a value that a name outside a class finds (ProgramNames::typeNames, freeValueNames:
+    // Blender's listbase.cc `#define SORT_IMPL_LINKTYPE Link` names DNA_listBase.h's struct Link, beside the enumerator
+    // Link of Bullet's `struct eFeature { enum _ { None, Node, Link, ... }; }`; until 2026-12-13 any value of the name
+    // made the macro a constant, `const auto SORT_IMPL_LINKTYPE = Link;`, and each use of it as a type an error).
     bool isTypeName(const std::string& body) const
     {
       if (!programNames || body.empty() || !(isalpha((unsigned char)body[0]) || body[0] == '_'))
@@ -219,7 +222,7 @@
         return false;
       size_t colon = body.rfind(':');
       std::string last = colon == std::string::npos ? body : body.substr(colon + 1);
-      return programNames->typeNames.count(last) && !programNames->valueNames.count(last);
+      return programNames->typeNames.count(last) && !programNames->freeValueNames.count(last);
     }
     // An interface header's own names (its functions, types and enumerators: zlib.h's deflateInit_,
     // z_stream), which its function-like macros may name; and its string constants (ZLIB_VERSION).
