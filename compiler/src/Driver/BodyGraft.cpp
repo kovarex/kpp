@@ -548,7 +548,28 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
       return t;
     });
   };
+  // A structured binding's hidden variables of a tuple-like object (Walker::tupleBindings: `get<0>(object)` at its name), which
+  // its walk made and the tree does not hold: their tokens move with the names, a function's and an instance's copy's alike
+  // (with --debug-info a binding is declared at its hidden variable's line). Until 2026-12-13 they kept the tokens they had:
+  // read against the new text after lines added above, a kept instance's bindings were declared lines above them, and a
+  // function's too until its walk again (spec kpp/server_structured_binding_after_lines_added_above_is_declared_at_its_line).
+  // (Not `get<i>`'s index, a token of the resolver's own file of indices.)
+  auto remapHidden = [&](Node* n)
+  {
+    if (n->kind != NodeKind::VariableDecl || skip.count(n))
+      return;
+    for (Expr* b : static_cast<VariableDecl*>(n)->structuredBindings)
+      if (Decl* h = b->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(b)->resolved : nullptr;
+          h && h->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(h)->tupleBinding)
+        forEachNode(h, [&](Node* m)
+        {
+          const ParsedFile* in = m->kind == NodeKind::LiteralExpr ? static_cast<LiteralExpr*>(m)->file : nullptr;
+          if (!in || in == &file)
+            remap(m);
+        });
+  };
   forEachNode(file.decls, remap);
+  forEachNode(file.decls, remapHidden);
   // A false `when`'s absent declarations, which the walk over the tree does not reach: their tokens
   // move too (the names stay in the index; sameDropped made sure they are the same).
   for (Decl* d : file.absentDecls)
@@ -561,8 +582,10 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
   });
   kept.global->forEachInstanceCopy(file, [&](Node* copy, const Decl* source)
   {
-    if (!staleSources.count(source))
-      forEachNode(copy, remap);
+    if (staleSources.count(source))
+      return;
+    forEachNode(copy, remap);
+    forEachNode(copy, remapHidden);
   });
   // A kept closure's parent is the declaration its lambda is written in, and once its function is emitted from a private copy
   // (privateInstance, whose copy keeps the closures: InstanceCopier::keepClosures), that copy's, which no walk of the file

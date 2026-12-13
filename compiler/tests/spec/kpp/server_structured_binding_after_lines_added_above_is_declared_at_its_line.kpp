@@ -1,0 +1,131 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"), with --debug-info: a line added above a function, and a function added there, move the debug lines of its structured bindings (a tuple-like one's names, each a hidden variable `auto&& name = get<i>(object)` the walk makes: `for (const auto& [name, count] : items)` over a Vector of Pairs, `auto& [first, second] = pair`, and in a function template's instance, whose copy no walk makes again (`auto& [left, right] = both` in sumOf<Pair<i32, i32>>); a struct's, whose names are its members) with the function's other lines; taken out again, they move back
+// found by the edit fuzzer with --debug-info (2026-12-13, seed 67, language/structured_bindings_range_for and templates/deduction_from_several_bases): the hidden variables an earlier walk made kept the tokens they had, which the edit's lines above had moved, read against the new text: `name` was declared two lines above its loop, and an instance's binding at its template's first line (language/structured_binding_tuple_forms; --verify-incremental: "what it wrote differs")
+// steps: incremental
+// kpp: --debug-info
+//--- step: the program
+struct Point3
+{
+  i32 x = 0;
+  i32 y = 0;
+  i32 z = 0;
+};
+template<class T>
+i32 sumOf(T& both)
+{
+  auto& [left, right] = both;
+  return left * 100 + right;
+}
+int main()
+{
+  std::Vector<std::Pair<std::String, i32>> items;
+  items.push_back(std::Pair<std::String, i32>(std::String("a"), 1));
+  items.push_back(std::Pair<std::String, i32>(std::String("bc"), 2));
+  i32 total = 0;
+  for (const auto& [name, count] : items)
+    total += count * i32(name.size());
+  std::Pair<i32, i32> pair(4, 5);
+  auto& [first, second] = pair;
+  second += 1;
+  Point3 point(1, 2, 3);
+  auto [a, b, c] = point;
+  std::println(total, " ", first + pair.second, " ", a + b + c, " ", sumOf(pair));
+  return 0;
+}
+// expect: 5 10 6 406
+//--- step: a line added above main
+// the program
+struct Point3
+{
+  i32 x = 0;
+  i32 y = 0;
+  i32 z = 0;
+};
+template<class T>
+i32 sumOf(T& both)
+{
+  auto& [left, right] = both;
+  return left * 100 + right;
+}
+int main()
+{
+  std::Vector<std::Pair<std::String, i32>> items;
+  items.push_back(std::Pair<std::String, i32>(std::String("a"), 1));
+  items.push_back(std::Pair<std::String, i32>(std::String("bc"), 2));
+  i32 total = 0;
+  for (const auto& [name, count] : items)
+    total += count * i32(name.size());
+  std::Pair<i32, i32> pair(4, 5);
+  auto& [first, second] = pair;
+  second += 1;
+  Point3 point(1, 2, 3);
+  auto [a, b, c] = point;
+  std::println(total, " ", first + pair.second, " ", a + b + c, " ", sumOf(pair));
+  return 0;
+}
+// expect: 5 10 6 406
+//--- step: a function added above it
+// the program
+i32 twice(i32 x)
+{
+  return x * 2;
+}
+
+struct Point3
+{
+  i32 x = 0;
+  i32 y = 0;
+  i32 z = 0;
+};
+template<class T>
+i32 sumOf(T& both)
+{
+  auto& [left, right] = both;
+  return left * 100 + right;
+}
+int main()
+{
+  std::Vector<std::Pair<std::String, i32>> items;
+  items.push_back(std::Pair<std::String, i32>(std::String("a"), 1));
+  items.push_back(std::Pair<std::String, i32>(std::String("bc"), 2));
+  i32 total = 0;
+  for (const auto& [name, count] : items)
+    total += count * i32(name.size());
+  std::Pair<i32, i32> pair(4, 5);
+  auto& [first, second] = pair;
+  second += 1;
+  Point3 point(1, 2, 3);
+  auto [a, b, c] = point;
+  std::println(total, " ", first + pair.second, " ", a + b + c, " ", sumOf(pair));
+  return 0;
+}
+// expect: 5 10 6 406
+//--- step: both taken out again
+struct Point3
+{
+  i32 x = 0;
+  i32 y = 0;
+  i32 z = 0;
+};
+template<class T>
+i32 sumOf(T& both)
+{
+  auto& [left, right] = both;
+  return left * 100 + right;
+}
+int main()
+{
+  std::Vector<std::Pair<std::String, i32>> items;
+  items.push_back(std::Pair<std::String, i32>(std::String("a"), 1));
+  items.push_back(std::Pair<std::String, i32>(std::String("bc"), 2));
+  i32 total = 0;
+  for (const auto& [name, count] : items)
+    total += count * i32(name.size());
+  std::Pair<i32, i32> pair(4, 5);
+  auto& [first, second] = pair;
+  second += 1;
+  Point3 point(1, 2, 3);
+  auto [a, b, c] = point;
+  std::println(total, " ", first + pair.second, " ", a + b + c, " ", sumOf(pair));
+  return 0;
+}
+// expect: 5 10 6 406
