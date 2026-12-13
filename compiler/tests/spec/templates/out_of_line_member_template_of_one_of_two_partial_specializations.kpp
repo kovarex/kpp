@@ -1,0 +1,64 @@
+// spec: an out-of-line definition of a member function template of one of a class template's partial specializations (`template<typename ExpressionType, u32 Mode> template<typename OtherDerived> i32 TViewImpl<ExpressionType, Mode, Sparse>::solveInPlace(...)`, the class's parameters named anew) is that specialization's member, beside another specialization defined first that has a member of the name: each instance's call runs it (`6 34`)
+// found converting Blender's Eigen (2026-12-13): SparseTriangularView's two solveInPlace were taken for members of TriangularViewImpl<MatrixType, Mode, Dense>, whose solveInPlace has other parameters ("matches no declaration", "used, but no definition")
+struct Dense
+{
+};
+struct Sparse
+{
+};
+template<typename Derived>
+class MatrixBase
+{
+public:
+  i32 v = 2;
+};
+template<typename Derived>
+class SparseMatrixBase
+{
+public:
+  i32 w = 3;
+};
+template<typename M, u32 Mode>
+class TView;
+template<typename M, u32 Mode, typename Kind>
+class TViewImpl;
+template<typename M_, u32 Mode_>
+class TViewImpl<M_, Mode_, Dense>
+{
+public:
+  template<i32 Side, typename OtherDerived>
+  void solveInPlace(const MatrixBase<OtherDerived>& other) const;
+};
+template<typename MatrixType, u32 Mode>
+class TViewImpl<MatrixType, Mode, Sparse> : public SparseMatrixBase<TView<MatrixType, Mode>>
+{
+public:
+  template<typename OtherDerived>
+  i32 solveInPlace(MatrixBase<OtherDerived>& other) const;
+  template<typename OtherDerived>
+  i32 solveInPlace(SparseMatrixBase<OtherDerived>& other) const;
+};
+template<typename M, u32 Mode>
+class TView : public TViewImpl<M, Mode, Sparse>
+{
+};
+template<typename ExpressionType, u32 Mode>
+template<typename OtherDerived>
+i32 TViewImpl<ExpressionType, Mode, Sparse>::solveInPlace(MatrixBase<OtherDerived>& other) const
+{
+  return other.v + i32(Mode);
+}
+template<typename ExpressionType, u32 Mode>
+template<typename OtherDerived>
+i32 TViewImpl<ExpressionType, Mode, Sparse>::solveInPlace(SparseMatrixBase<OtherDerived>& other) const
+{
+  return other.w * 10 + i32(Mode);
+}
+i32 main()
+{
+  TView<i32, 4> view;
+  MatrixBase<f32> m;
+  SparseMatrixBase<f64> s;
+  std::println(view.solveInPlace(m), " ", view.solveInPlace(s));
+  return 0;
+}

@@ -5118,10 +5118,17 @@ auto GlobalScope::Impl::partialSpecializationScope(const QualifiedName& qualifie
 {
   if (qualifier.empty() || !qualifier.last().hasTemplateArgs || !l.overloads || defParams.empty())
     return nullptr;
+  // The definition's parameters are the specialization's, then a member template's own (`template<typename E, u32 Mode>
+  // template<typename Other> i32 View<E, Mode, Sparse>::solve(...)`, Eigen's TriangularViewImpl<MatrixType, Mode, Sparse>
+  // ::solveInPlace): the specialization's are the first, after an enclosing template's. Until 2026-12-13 only a definition of
+  // as many parameters as the specialization's found it, and a member template's took the name's first specialization with
+  // a definition, the class's Dense one there, which declared no such member: "matches no declaration".
+  auto ownParamsAt = [](Decl* c) { return enclosingParamCount(c); };
   bool candidates = false; // (a partial specialisation of as many parameters: the arguments are evaluated only then)
   for (const Entry& e : *l.overloads)
     candidates = candidates || (e.decl && e.decl->kind == NodeKind::ClassDecl && (e.decl->flags & DF_Specialization) &&
-                                e.decl->ownScope && e.decl->templateParams.size() == defParams.size());
+                                e.decl->ownScope && !e.decl->templateParams.empty() &&
+                                ownParamsAt(e.decl) + e.decl->templateParams.size() <= defParams.size());
   if (!candidates)
     return nullptr;
   Decl* primary = primaryOf(*l.overloads);
@@ -5144,15 +5151,16 @@ auto GlobalScope::Impl::partialSpecializationScope(const QualifiedName& qualifie
     if (!e.decl || e.decl->kind != NodeKind::ClassDecl || !(e.decl->flags & DF_Specialization) || !e.decl->ownScope)
       continue;
     auto* c = static_cast<ClassDecl*>(e.decl);
-    if (!c->isDefinition || c->name.empty() || c->templateParams.size() != defParams.size() ||
+    size_t at = ownParamsAt(c);
+    if (!c->isDefinition || c->name.empty() || c->templateParams.empty() || at + c->templateParams.size() > defParams.size() ||
         c->name.last().templateArgs.size() != written.size())
       continue;
     LocalStack own;
     for (Decl* p : c->templateParams)
       own.push(static_cast<TemplateParamDecl*>(p)->name, p);
     Subst s;
-    for (size_t i = 0; i < defParams.size(); ++i)
-      s.pairs.push_back({c->templateParams[i], types.param(defParams[i])});
+    for (size_t i = 0; i < c->templateParams.size(); ++i)
+      s.pairs.push_back({c->templateParams[i], types.param(defParams[at + i])});
     TokenScope tokenScope(c->file ? c->file->tokens : nullptr, c->file ? c->file->text : std::string_view());
     TypeContext cctx{lexicalScopeOf(c), &own, nullptr, c->file ? c->file->tokens : nullptr, c->file ? c->file->text : std::string_view()};
     bool same = true;

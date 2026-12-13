@@ -1,0 +1,43 @@
+// spec: two partial specializations of a class template each declare a member function template of one signature, defined out of the class (`template<typename M> template<typename U> i32 Impl<M, Sparse>::f(U u) const` written before Impl<M, Dense>'s): each instance runs its own specialization's (`11 22 11`)
+// found converting Blender's Eigen (2026-12-13), silent: a member template's definition (the specialization's parameters and its own) was taken for the member of the name's first specialization with a definition, so that Impl<i32, Dense>::f ran Impl<M, Sparse>'s body, the first written, where C++ runs Dense's (21 for 11), and Impl<i32, Sparse>::f had none ("used, but no definition")
+struct Dense
+{
+};
+struct Sparse
+{
+};
+template<typename M, typename Kind>
+class Impl;
+template<typename M>
+class Impl<M, Dense>
+{
+public:
+  template<typename U>
+  i32 f(U u) const;
+};
+template<typename M>
+class Impl<M, Sparse>
+{
+public:
+  template<typename U>
+  i32 f(U u) const;
+};
+template<typename M>
+template<typename U>
+i32 Impl<M, Sparse>::f(U u) const
+{
+  return 20 + i32(u);
+}
+template<typename M>
+template<typename U>
+i32 Impl<M, Dense>::f(U u) const
+{
+  return 10 + i32(u);
+}
+i32 main()
+{
+  Impl<i32, Dense> d;
+  Impl<f64, Sparse> s;
+  std::println(d.f(1), " ", s.f(2), " ", d.f(1.5));
+  return 0;
+}
