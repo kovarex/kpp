@@ -7082,6 +7082,12 @@ auto GlobalScope::Impl::Walker::instanceForTarget(FunctionDecl* f, const NamePar
   }
   if (!instance || instance->kind != TyKind::Function || !instance->isKnown() || types.isDependent(instance))
     return nullptr;
+  // The instance is the target's function only where its type is the target's ([over.over] 1, [temp.deduct.funcaddr] 1):
+  // the deduction above, a call's, also gives `T lowered(const T&)` a T for a `f64 (*)(f64)`, and its instance takes a
+  // reference. Until 2026-12-13 that instance was taken, and an explicit conversion, `(UnaryOpFunc)lowered`, called it
+  // with a double where it reads an address, silently (a crash); an implicit one was codegen's "does not convert".
+  if (const Ty* named = impl.namedFunctionType(f, instance, &s); named != want && !impl.losesNoexcept(named, want))
+    return nullptr;
   return instance;
 }
 

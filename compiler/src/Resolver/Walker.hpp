@@ -1044,9 +1044,9 @@
     // pointer to it as the argument needs: C++ [over.over]), or, with withTemplates, an instance of its templates has.
     bool setHasFunctionOf(const OverloadSetArgument& set, const Ty* target);
 
-    // The instance of function template f, written with the arguments of written, for a target of function type want
-    // ([temp.deduct.funcaddr] 1: the other arguments deduced from want's parameters), its arguments in s; null where its
-    // arguments are not all deduced.
+    // The instance of function template f, written with the arguments of written, whose function type is want
+    // ([temp.deduct.funcaddr] 1: the other arguments deduced from want's parameters), its arguments in s; null where the
+    // deduced instance has another type, or its arguments are not all deduced.
     const Ty* instanceForTarget(FunctionDecl* f, const NamePart& written, const Ty* want, Subst& s);
 
     // Whether candidate f (its class's and explicit arguments in s) can take each overload set
