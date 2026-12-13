@@ -1,0 +1,53 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"), with --debug-info: an edit moves a function that a global's initializer names (`one`, in `globalTable`'s `{ two, one }`) out of the global's file into another, and takes out the function above the global, which moves the global's line; undone, both move back. The global is emitted again for the function it names, its text the one it had, but not its debug text (its DIGlobalVariable, which its text names by a key, as its module takes it): until 2026-12-13 its module, its definitions' texts the ones it had, was not assembled again, and the debug information declared the global at the line it had before the edit (--verify-incremental: "what it wrote differs")
+// found by the edit fuzzer with --debug-info (2026-12-13, seed 71, language/array_of_function_pointers in three files)
+// steps: incremental
+// kpp: --debug-info
+//--- step: the program
+int main()
+{
+  std::println(globalTable[0](), " ", globalTable[1]());
+  return 0;
+}
+// expect: 2 1
+//--- file: table.kpp
+i32 extra(i32 x)
+{
+  return x + 1;
+}
+
+int (*globalTable[2])() = { two, one };
+
+int one() { return 1; }
+//--- file: two.kpp
+i32 two() { return 2; }
+//--- step: one moved to the main file, extra taken out
+int main()
+{
+  std::println(globalTable[0](), " ", globalTable[1]());
+  return 0;
+}
+
+int one() { return 1; }
+// expect: 2 1
+//--- file: table.kpp
+int (*globalTable[2])() = { two, one };
+//--- file: two.kpp
+i32 two() { return 2; }
+//--- step: both back
+int main()
+{
+  std::println(globalTable[0](), " ", globalTable[1]());
+  return 0;
+}
+// expect: 2 1
+//--- file: table.kpp
+i32 extra(i32 x)
+{
+  return x + 1;
+}
+
+int (*globalTable[2])() = { two, one };
+
+int one() { return 1; }
+//--- file: two.kpp
+i32 two() { return 2; }

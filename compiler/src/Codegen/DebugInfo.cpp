@@ -471,7 +471,10 @@ auto codegen::Emitter::debugGlobal(const std::string& name, VariableDecl* def, c
   auto lock = sharedLock();
   std::string& kept = sh.debugGlobals[key];
   if (!kept.empty() && kept != text)
+  {
     sh.takenTextChanged = true;
+    sh.debugGlobalsRemade.push_back({name, kept});
+  }
   kept = std::move(text);
   return std::string(", !dbg ") + placeholder;
 }

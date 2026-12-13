@@ -2749,6 +2749,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   Shared& sh = *session.shared;
   ++sh.debugGeneration; // (--debug-info's types are made again as this build names them)
   sh.takenTextChanged = false;
+  sh.debugGlobalsRemade.clear();
   std::vector<std::unique_ptr<Emitter>>& emitters = session.emitters;
   Emitter& e = *emitters[0];
   for (auto& em : emitters)
@@ -5271,20 +5272,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       movedFiles.insert(m.file);
     auto lineAgain = [&](const std::string& name, VariableDecl* def, const Ty* t)
     {
-      auto home = sh.homedGlobals.find(name);
-      if (home == sh.homedGlobals.end() || !t)
-        return;
-      uint64_t key = debugGlobalKey(name);
-      auto kept = sh.debugGlobals.find(key);
-      if (kept == sh.debugGlobals.end())
-        return;
-      std::string before = kept->second;
-      e.debugGlobal(name, def, t);
-      if (sh.debugGlobals[key] != before && std::find(which.begin(), which.end(), home->second.home) == which.end())
-      {
-        which.push_back(home->second.home);
-        linesOnly[home->second.home] = true;
-      }
+      if (t && sh.homedGlobals.count(name) && sh.debugGlobals.count(debugGlobalKey(name)))
+        e.debugGlobal(name, def, t); // (one whose line changed is noted: Shared::debugGlobalsRemade, below)
     };
     for (auto& [decl, name] : sh.globals)
     {
@@ -5300,8 +5289,27 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (def && movedFiles.count(def->file))
         lineAgain(name, def, e.global.typeOfDeclIn(member.first, e.global.definitionArgs(def, e.global.classArgsOf(member.second))));
     }
-    std::sort(which.begin(), which.end());
   }
+  // --debug-info: a global whose metadata this build made otherwise than it was (Emitter::debugGlobal: its line made again above,
+  // or the global emitted again) has its home module assembled again, whose text names that metadata by its key alone
+  // (appendDebugTypes); its object patched where the metadata changed in its lines alone. A global emitted again for a function
+  // its initializer names has the text it had: one naming a function that an edit took out of the global's file into another,
+  // the lines above the global taken out with it. Until 2026-12-13 its metadata, made with its new line as it was emitted, was
+  // what the lines made again above found, the same, and no module's text changed: the global kept the line of the build before
+  // (--verify-incremental with --debug-info: "what it wrote differs"; spec
+  // kpp/server_global_naming_a_function_moved_to_another_file_has_its_debug_line).
+  if (sh.fullDebugInfo && sh.homeGlobals)
+    for (const auto& [name, before] : sh.debugGlobalsRemade)
+    {
+      auto home = sh.homedGlobals.find(name);
+      if (home == sh.homedGlobals.end() || std::find(which.begin(), which.end(), home->second.home) != which.end())
+        continue;
+      auto now = sh.debugGlobals.find(debugGlobalKey(name));
+      which.push_back(home->second.home);
+      linesOnly[home->second.home] = now != sh.debugGlobals.end() && withoutLines(before) == withoutLines(now->second);
+    }
+  sh.debugGlobalsRemade.clear();
+  std::sort(which.begin(), which.end());
   // --debug-info: a generated destructor is at its class's line, which no function holds: one of a class in a file whose
   // lines an edit moved is given the line a build from scratch writes, in its home module's text (its object's line table
   // patched where the build's lines are).

@@ -712,6 +712,9 @@ namespace codegen
     // --debug-info's globals (Emitter::debugGlobal), by their IR names' hash: the metadata of each,
     // which the module whose text defines it gets (appendDebugTypes).
     std::unordered_map<uint64_t, std::string> debugGlobals;
+    // The globals whose metadata a compile server's build made otherwise than it was (Emitter::debugGlobal), each with the one it
+    // had: their home modules are assembled again (rebuildModules), whose texts name the metadata by key alone.
+    std::vector<std::pair<std::string, std::string>> debugGlobalsRemade;
     uint32_t debugGeneration = 0;
     std::vector<std::vector<uint64_t>> debugHomes; // per module, the classes it defines (their keys, in order)
     std::vector<DebugClass> debugClasses;          // those classes with their names (CodegenResult::debugClasses), made with debugHomes
