@@ -875,6 +875,27 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
 {
   ClosureInfo info = closureFor(t, l);
   ClosureWriter writer = closureWriterOf(t);
+  // Written outside any function (LambdaExpr::ownFunction: a global's or a static member's initializer, a data member's default,
+  // a default argument), each of its lines is a position the code holds (--debug-info: its DISubprogram's, its statements'),
+  // held by the definition that emits it (Shared::Definition::positions): a global's constructor, a constant's call operator
+  // emitted on its own (emitOwnCallOperator), the function whose code made the closure first (a data member's default, a default
+  // argument) or called a generic one's instance. A line moved above it or in it emits that definition again (rebuildLLVM's
+  // positions' pass), as a moved line emits again a function a lambda is written in (BodyGraft's movedLines). Until 2026-12-13
+  // only a constant's call operator held one, its first: after a comment added above `auto twice = [](i32 x) { ... };`, or
+  // in a constant's lambda's body, the operator kept the lines of the build before (--verify-incremental with --debug-info:
+  // "what it wrote differs"; spec kpp/server_lambda_written_outside_a_function_has_its_lines_after_lines_added_above_and_in_it).
+  // (The lines of its tokens: one with none, empty or a comment, holds no code.)
+  if (sh.debugInfo && moduleCount > 1 && l->ownFunction && l->closure && l->closure->file && l->closure->file->tokens &&
+      l->body && l->body->kind == NodeKind::BlockStmt)
+  {
+    const ParsedFile* file = l->closure->file;
+    const std::vector<Token>& toks = *file->tokens;
+    const LineStarts& starts = linesOf(file);
+    uint32_t end = std::min<uint32_t>(static_cast<BlockStmt*>(l->body)->endToken + 1, uint32_t(toks.size()));
+    for (uint32_t k = l->token, held = UINT32_MAX; k < end; ++k)
+      if (uint32_t line = uint32_t(starts.line(toks[k].offset)); line != held)
+        positionsNow.push_back({file, held = line});
+  }
   FunctionState saved = saveState();
   uint64_t retypesBefore = wholeRetypes;
   const TemplateArgs* savedArgs = currentArgs;
@@ -1415,15 +1436,7 @@ auto codegen::Emitter::emitOwnCallOperator(const Ty* t, const std::vector<std::p
   const Ty* callTy = types.function(t->inner ? t->inner : types.voidType(), t->args, false);
   owner = info.functionName;
   onDemandNow = {info.functionName, t, callTy, nullptr}; // (no writer: no function's emission makes it again)
-  // Its line (--debug-info: its DISubprogram's, its statements' locations) is a position it holds: a line moved above it emits it
-  // again, as a moved line emits again the function a lambda is written in (rebuildLLVM's positions' pass).
-  if (sh.debugInfo && l->closure && l->closure->file)
-  {
-    ParsedFile* file = currentFile;
-    currentFile = l->closure->file;
-    lineColumnOf(l->token);
-    currentFile = file;
-  }
+  // (its lines, --debug-info, are positions it holds: emitLambda)
   // Written outside any function, it is in none: not in the function whose use of the constant emitted it first, nor in the
   // one a compile server's emitter emitted last (a caller location's function in its body: rebuildLLVM's emission of it again
   // named the function emitted before it, kpp/server_lambda_in_a_constant_follows_a_layout_an_inlined_body_and_a_moved_line).

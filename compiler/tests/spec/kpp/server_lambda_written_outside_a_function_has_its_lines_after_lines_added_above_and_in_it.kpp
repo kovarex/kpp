@@ -1,0 +1,139 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"), with --debug-info: a line added above lambdas written outside any function (a global's initializer, a default argument, a generic one, a data member's default, a constant's), and one added in the constant's lambda's body, move the debug lines of their call operators, which the functions above them that make or call them keep; taken out again, they move back
+// found by the edit fuzzer with --debug-info (2026-12-13, seed 67, language/auto_lambda_variables_used_above_them): after a comment added above `auto twice = [](int x) { return x * 2; };`, its call operator kept the lines of the build before, as no line of a lambda written outside a function was a position its code holds but a constant's lambda's first (--verify-incremental: "what it wrote differs")
+// steps: incremental
+// kpp: --debug-info
+//--- step: the program
+i32 useTwice() { return twice(4); }
+i32 useApply() { return apply(4); }
+i32 useShow() { return show(4) + show(i64(1)); }
+
+i32 useDoubler()
+{
+  Doubler d;
+  return d.next(4);
+}
+
+i32 useThrice() { return thrice(4); }
+
+auto twice = [](i32 x) { return x * 2; };
+i32 apply(i32 v, std::Function<i32(i32)> g = [](i32 x) { return x * 5; }) { return g(v); }
+auto show = [](auto x) { return i32(x) * 7; };
+
+struct Doubler
+{
+  std::Function<i32(i32)> next = [](i32 x) { return x * 2 + 1; };
+};
+
+constexpr i32 (*thrice)(i32) = [](i32 x)
+{
+  return x * 3;
+};
+
+i32 main()
+{
+  std::println(useTwice(), " ", useApply(), " ", useShow(), " ", useDoubler(), " ", useThrice());
+  return 0;
+}
+// expect: 8 20 35 9 12
+//--- step: a line added above the lambdas
+i32 useTwice() { return twice(4); }
+i32 useApply() { return apply(4); }
+i32 useShow() { return show(4) + show(i64(1)); }
+
+i32 useDoubler()
+{
+  Doubler d;
+  return d.next(4);
+}
+
+i32 useThrice() { return thrice(4); }
+
+// the lambdas
+auto twice = [](i32 x) { return x * 2; };
+i32 apply(i32 v, std::Function<i32(i32)> g = [](i32 x) { return x * 5; }) { return g(v); }
+auto show = [](auto x) { return i32(x) * 7; };
+
+struct Doubler
+{
+  std::Function<i32(i32)> next = [](i32 x) { return x * 2 + 1; };
+};
+
+constexpr i32 (*thrice)(i32) = [](i32 x)
+{
+  return x * 3;
+};
+
+i32 main()
+{
+  std::println(useTwice(), " ", useApply(), " ", useShow(), " ", useDoubler(), " ", useThrice());
+  return 0;
+}
+// expect: 8 20 35 9 12
+//--- step: a line added in the constant's lambda's body
+i32 useTwice() { return twice(4); }
+i32 useApply() { return apply(4); }
+i32 useShow() { return show(4) + show(i64(1)); }
+
+i32 useDoubler()
+{
+  Doubler d;
+  return d.next(4);
+}
+
+i32 useThrice() { return thrice(4); }
+
+// the lambdas
+auto twice = [](i32 x) { return x * 2; };
+i32 apply(i32 v, std::Function<i32(i32)> g = [](i32 x) { return x * 5; }) { return g(v); }
+auto show = [](auto x) { return i32(x) * 7; };
+
+struct Doubler
+{
+  std::Function<i32(i32)> next = [](i32 x) { return x * 2 + 1; };
+};
+
+constexpr i32 (*thrice)(i32) = [](i32 x)
+{
+  // three times
+  return x * 3;
+};
+
+i32 main()
+{
+  std::println(useTwice(), " ", useApply(), " ", useShow(), " ", useDoubler(), " ", useThrice());
+  return 0;
+}
+// expect: 8 20 35 9 12
+//--- step: both taken out again
+i32 useTwice() { return twice(4); }
+i32 useApply() { return apply(4); }
+i32 useShow() { return show(4) + show(i64(1)); }
+
+i32 useDoubler()
+{
+  Doubler d;
+  return d.next(4);
+}
+
+i32 useThrice() { return thrice(4); }
+
+auto twice = [](i32 x) { return x * 2; };
+i32 apply(i32 v, std::Function<i32(i32)> g = [](i32 x) { return x * 5; }) { return g(v); }
+auto show = [](auto x) { return i32(x) * 7; };
+
+struct Doubler
+{
+  std::Function<i32(i32)> next = [](i32 x) { return x * 2 + 1; };
+};
+
+constexpr i32 (*thrice)(i32) = [](i32 x)
+{
+  return x * 3;
+};
+
+i32 main()
+{
+  std::println(useTwice(), " ", useApply(), " ", useShow(), " ", useDoubler(), " ", useThrice());
+  return 0;
+}
+// expect: 8 20 35 9 12
