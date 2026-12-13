@@ -1,0 +1,187 @@
+// spec: a compile server's builds after an edit with an error and its undo are what a build from scratch gives, with --debug-info: the line that declares `range` taken out (its use stays: `'range' is not declared`), the resolver takes out the class instances only it used (`Range<i64>`, `Window<i64>`), but the build with errors keeps the functions made on demand for them (`Range<i64>::Range(Window<i64>)`: a build with errors lacks the texts of the functions that failed, so which ones no text reaches is asked by the next build without errors), and their layouts and debug definitions stay with them. Undone, the kept constructor is the one main calls again, and `Window<i64>`, which only its parameter names, is defined in the debug information as from scratch; once nothing uses them, they go with the functions
+// found by the edit fuzzer with --debug-info (2026-12-13, seed 67, library/vector_equality): the build with errors dropped the layouts and debug definitions of `std::Vector<std::String>` and `std::InitializerList<std::String>` while it kept the vector's constructor, and once the line was back no emission named the initializer list again, so its home module lacked its definition (--verify-incremental: "what it wrote differs")
+// steps: incremental
+// kpp: --debug-info
+//--- step: the program
+template <typename T>
+struct Window
+{
+  T low = 0;
+  T high = 0;
+};
+
+template <typename T>
+class Range
+{
+public:
+  Range(Window<T> window)
+  {
+    for (T v = window.low; v < window.high; ++v)
+      this.count += 1;
+  }
+
+  T width() const { return this.count; }
+
+private:
+  T count = 0;
+};
+
+int main()
+{
+  Range<i64> range(Window<i64>{3, 10});
+  std::println(range.width());
+  return 0;
+}
+// expect: 7
+//--- step: the line that declares `range` taken out: an error
+template <typename T>
+struct Window
+{
+  T low = 0;
+  T high = 0;
+};
+
+template <typename T>
+class Range
+{
+public:
+  Range(Window<T> window)
+  {
+    for (T v = window.low; v < window.high; ++v)
+      this.count += 1;
+  }
+
+  T width() const { return this.count; }
+
+private:
+  T count = 0;
+};
+
+int main()
+{
+  std::println(range.width());
+  return 0;
+}
+// error: 'range' is not declared
+//--- step: the edit undone
+template <typename T>
+struct Window
+{
+  T low = 0;
+  T high = 0;
+};
+
+template <typename T>
+class Range
+{
+public:
+  Range(Window<T> window)
+  {
+    for (T v = window.low; v < window.high; ++v)
+      this.count += 1;
+  }
+
+  T width() const { return this.count; }
+
+private:
+  T count = 0;
+};
+
+int main()
+{
+  Range<i64> range(Window<i64>{3, 10});
+  std::println(range.width());
+  return 0;
+}
+// expect: 7
+//--- step: taken out again
+template <typename T>
+struct Window
+{
+  T low = 0;
+  T high = 0;
+};
+
+template <typename T>
+class Range
+{
+public:
+  Range(Window<T> window)
+  {
+    for (T v = window.low; v < window.high; ++v)
+      this.count += 1;
+  }
+
+  T width() const { return this.count; }
+
+private:
+  T count = 0;
+};
+
+int main()
+{
+  std::println(range.width());
+  return 0;
+}
+// error: 'range' is not declared
+//--- step: the use taken out too: the instances are used no more
+template <typename T>
+struct Window
+{
+  T low = 0;
+  T high = 0;
+};
+
+template <typename T>
+class Range
+{
+public:
+  Range(Window<T> window)
+  {
+    for (T v = window.low; v < window.high; ++v)
+      this.count += 1;
+  }
+
+  T width() const { return this.count; }
+
+private:
+  T count = 0;
+};
+
+int main()
+{
+  std::println(4);
+  return 0;
+}
+// expect: 4
+//--- step: back
+template <typename T>
+struct Window
+{
+  T low = 0;
+  T high = 0;
+};
+
+template <typename T>
+class Range
+{
+public:
+  Range(Window<T> window)
+  {
+    for (T v = window.low; v < window.high; ++v)
+      this.count += 1;
+  }
+
+  T width() const { return this.count; }
+
+private:
+  T count = 0;
+};
+
+int main()
+{
+  Range<i64> range(Window<i64>{3, 10});
+  std::println(range.width());
+  return 0;
+}
+// expect: 7

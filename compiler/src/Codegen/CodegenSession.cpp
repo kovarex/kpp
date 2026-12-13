@@ -4074,13 +4074,94 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         return out;
       }
     }
-    erase_if(sh.irTypeNames, [&](const auto& named) { return mentions(named.second); });
+    // In a build whose checker found errors, the class instances the resolver took out (droppedClasses' instances:
+    // `std::Vector<std::String>` once main declares none) whose layouts a definition that stays still uses, with what those
+    // layouts hold: functions made on demand for them, which a build with errors keeps (its texts lack those of the functions
+    // that failed: which ones no text reaches is asked by the first build without errors, Shared::onDemandUnchecked). Their
+    // layouts, names and debug definitions stay with the code that uses them: that build drops the functions no text reaches
+    // then, and the layouts with them (unusedLayouts, below), or keeps both when the program uses them again (the edit undone),
+    // as a build from scratch lays them out and defines them for that code. Until 2026-12-13 a build with errors dropped them,
+    // and once its edit was undone the kept `Vector<String>(InitializerList<String>)` named a debug class that no emission
+    // named again, which no module defined (--verify-incremental with --debug-info: "what it wrote differs"; spec
+    // kpp/server_class_instance_of_a_build_with_errors_is_defined_after_the_edit_is_undone). A build without errors drops them
+    // here (what was made for them, a static member's exit function, goes as the layouts do, or codegen runs in full).
+    std::unordered_set<const Ty*> keptInstances;
+    std::unordered_map<const Ty*, const Ty*> keyOf; // (a noted type, an array's elements, -> its layout's key: memo)
+    auto layoutOfHeld = [&](const Ty* t)
+    {
+      while (t && t->kind == TyKind::Array)
+        t = t->inner;
+      if (!t)
+        return t;
+      auto [it, isNew] = keyOf.emplace(t, nullptr);
+      if (isNew)
+        it->second = layoutKey(t);
+      return it->second;
+    };
+    {
+      // (an instance's own: not one made of a closure, of a class an edit took out, or of a replaced body's declaration)
+      std::unordered_map<const Ty*, bool> otherIn;
+      std::function<bool(const Ty*)> other = [&](const Ty* t)
+      {
+        if (!t)
+          return false;
+        if (auto known = otherIn.find(t); known != otherIn.end())
+          return known->second;
+        otherIn[t] = false;
+        bool found = t->kind == TyKind::Lambda || goneDecl(t->decl) || other(t->inner) ||
+                     (t->args.empty() && (droppedTypes.count(t) || droppedTypes.count(e.types.unqualified(t))));
+        for (const Ty* a : t->args)
+          found = found || other(a);
+        return otherIn[t] = found;
+      };
+      std::unordered_set<const Ty*> instances;
+      if (e.global.hasCheckerErrors())
+        for (auto& [key, info] : sh.structs)
+          if (!key->args.empty() && mentions(key) && !other(key))
+            instances.insert(key);
+      std::vector<const Ty*> pending;
+      auto keep = [&](const Ty* t)
+      {
+        if (const Ty* key = layoutOfHeld(t); key && instances.count(key) && keptInstances.insert(key).second)
+          pending.push_back(key);
+      };
+      if (!instances.empty())
+        for (unsigned k = 0; k < sh.moduleCount; ++k)
+          for (const Shared::Definition& d : sh.definitions[k])
+            for (const Ty* t : d.layouts)
+              keep(t);
+      while (!pending.empty())
+      {
+        const StructInfo& info = sh.structs[pending.back()];
+        pending.pop_back();
+        for (const std::vector<const Ty*>* held : {&info.fieldTypes, &info.memberTypes, &info.measured})
+          for (const Ty* t : *held)
+            keep(t);
+      }
+    }
+    // (what goes: a type made of one taken out that does not stay; `Node<X>*` in a kept `Node<X>` stays with it)
+    std::unordered_map<const Ty*, bool> goneIn;
+    std::function<bool(const Ty*)> gone = [&](const Ty* t)
+    {
+      if (keptInstances.empty() || !t)
+        return mentions(t);
+      if (auto known = goneIn.find(t); known != goneIn.end())
+        return known->second;
+      goneIn[t] = false;
+      const Ty* u = e.types.unqualified(t);
+      bool found = ((droppedTypes.count(t) || droppedTypes.count(u)) && !keptInstances.count(layoutOfHeld(u))) ||
+                   goneDecl(t->decl) || gone(t->inner);
+      for (const Ty* a : t->args)
+        found = found || gone(a);
+      return goneIn[t] = found;
+    };
+    erase_if(sh.irTypeNames, [&](const auto& named) { return gone(named.second); });
     // Their layouts go too (`Hold<closure>`, laid out for the old closure): a build from scratch never
     // lays them out, nor counts them; every answer computed from them with them.
     std::unordered_set<const StructInfo*> goneLayouts;
     std::vector<const Ty*> goneKeys;
     for (auto& [key, info] : sh.structs)
-      if (mentions(key))
+      if (gone(key))
       {
         goneLayouts.insert(&info);
         goneKeys.push_back(key);
@@ -4098,7 +4179,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (!goneLayouts.count(&info))
         for (const std::vector<const Ty*>* held : {&info.fieldTypes, &info.memberTypes, &info.measured})
           for (const Ty* t : *held)
-            if (mentions(t))
+            if (gone(t))
             {
               out.declined = "the layout of " + e.types.toString(key, &e.symbols) + " holds " + e.types.toString(t, &e.symbols) +
                              ", made of a class an edit took out";
