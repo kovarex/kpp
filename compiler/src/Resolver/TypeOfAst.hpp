@@ -171,16 +171,28 @@
   // What an override has to match: the name, the parameter types under the class's template
   // arguments, const. Every destructor overrides every other.
   std::string overrideKey(FunctionDecl* f, const Ty* cls);
+  // The name an override key starts with (the whole of a destructor's, "~"): a function whose name is another never
+  // has the key, so its own (each parameter's type as text) need not be made to tell.
+  std::string overrideName(FunctionDecl* f);
+  static bool keyNamed(const std::string& key, const std::string& name)
+  {
+    return key.size() >= name.size() && key.compare(0, name.size(), name) == 0 &&
+           (key.size() == name.size() || key[name.size()] == '(');
+  }
 
   // isPolymorphic: the class or a base declares a virtual function.
   std::optional<bool> polymorphicClass(const Ty* t, int depth = 0);
 
   // isAbstract: a pure virtual function of the class or a base that no class from the base down
-  // to t overrides. `overridden` holds the keys the classes below (more derived) declare.
-  std::optional<bool> abstractClass(const Ty* t, std::unordered_set<std::string> overridden, int depth = 0);
+  // to t overrides. `overridden` holds the keys the classes below (more derived) declare; names, the names of the
+  // pure functions (pureNames): only functions so named have their keys made.
+  std::optional<bool> abstractClass(const Ty* t, std::unordered_set<std::string> overridden, int depth = 0,
+                                    const std::unordered_set<std::string>* names = nullptr);
   // Whether the class or a base declares a pure virtual function, which abstractClass looks for first: without one no
   // class is abstract, and none of its member functions' keys need be made.
   std::optional<bool> declaresPure(const Ty* t, int depth = 0);
+  // The names (overrideName) of the pure virtual functions of the class and its bases; false when a class is not known.
+  bool pureNames(const Ty* t, std::unordered_set<std::string>& names, int depth = 0);
 
   // The copy and move constructors and assignment operators a class declares (none of them is a
   // template), and whether it declares a destructor: what decides its implicit ones.

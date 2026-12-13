@@ -40,8 +40,9 @@
   // redeclarations compare that).
   const Ty* namedFunctionType(Decl* d, const Ty* t, const Subst* subst);
 
-  // A noexcept virtual function of t's bases that f, of overrideKey key, overrides; null when none is.
-  FunctionDecl* overriddenNoexcept(const Ty* t, FunctionDecl* f, const std::string& key, int depth);
+  // A noexcept virtual function of t's bases that f, a member of self, overrides; null when none is. key: f's
+  // overrideKey, made once a base function of f's name is found (empty until then: most have none).
+  FunctionDecl* overriddenNoexcept(const Ty* t, FunctionDecl* f, const Ty* self, std::string& key, int depth);
 
   // Whether function type from is function type to with noexcept on it: the one conversion between
   // function types (a pointer, a member pointer, a reference; [conv.fctptr]), never the other way.
