@@ -1,0 +1,41 @@
+// spec: <cmath>'s functions that C declares (tan, asin, sinh, asinh, atanh, cbrt, copysign, ldexp, frexp, remainder, exp2, rint, isnormal ...) are std's too, the same functions, as C++'s std::tan is C's tan: `std::tan(x)` and a using-declaration of it, in a block (Eigen's numext form, beside the template of the name) or a namespace, find them; of a float a float, of an integer a double, of a float and a double a double, as <cmath>'s overloads; and std::realloc and std::calloc are C's
+// found converting Blender's Eigen (2026-12-13): numext::tan, `using std::tan; return tan(x);`, named nothing in std and called numext::tan itself (exit 139); sinh, asinh and the others of a float gave a double, where C++ gives a float
+namespace numext
+{
+  template<typename T> T tan(const T& x)
+  {
+    using std::tan;
+    return tan(x);
+  }
+
+  template<typename T> T asinh(const T& x)
+  {
+    using std::asinh;
+    return asinh(x);
+  }
+}
+
+namespace geometry
+{
+  using std::cbrt;
+  using std::copysign;
+
+  f32 signedRoot(f32 x, f32 sign) { return copysign(cbrt(x), sign); }
+}
+
+i32 main()
+{
+  std::println(std::tan(0.5) == ::tan(0.5), " ", numext::tan(0.5) == ::tan(0.5), " ", numext::tan(0.25f) == ::tan(0.25f), " ",
+               numext::asinh(0.0), " ", geometry::signedRoot(27.0f, -1.0f) == -std::cbrt(27.0f));
+  std::println(sizeof(std::tan(0.5f)), " ", sizeof(std::sinh(0.5f)), " ", sizeof(std::atanh(0.5f)), " ", sizeof(std::cbrt(8.0f)), " ",
+               sizeof(std::tan(1)), " ", sizeof(std::log10(100)), " ", sizeof(std::exp2(10)), " ", sizeof(std::copysign(1.0f, -2.0)));
+  i32 exponent = 0;
+  f32 mantissa = std::frexp(8.0f, &exponent);
+  std::println(std::ldexp(1.5f, 4), " ", mantissa, " ", exponent, " ", std::remainder(7.0f, 2.0f), " ", std::acosh(1.0), " ",
+               std::rint(2.5), " ", std::isnormal(0.0f), " ", std::isnormal(1.0));
+  void* block = std::calloc(4, 8);
+  block = std::realloc(block, 64);
+  std::println(block != nullptr);
+  std::free(block);
+  return 0;
+}

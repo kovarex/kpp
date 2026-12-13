@@ -43,6 +43,66 @@ float hypot(float x, float y) { return (float)hypot((double)x, (double)y); }
 extern "C" float modff(float x, float* intpart);
 float modf(float x, float* intpart) { return modff(x, intpart); }
 
+// The hyperbolic functions and their inverses, cbrt, copysign, remainder, ldexp and frexp of a float are floats, as
+// <cmath>'s overloads are, computed through the double function as acos's are (until 2026-12-13 a float took the
+// double function, a double result where C++'s is a float; asinh, acosh and atanh were not declared). A C call of them
+// keeps the double function: the converter casts C's arguments to double (cMathDoubleParameters).
+extern "C" double asinh(double x);
+extern "C" double acosh(double x);
+extern "C" double atanh(double x);
+float sinh(float x) { return (float)sinh((double)x); }
+float cosh(float x) { return (float)cosh((double)x); }
+float tanh(float x) { return (float)tanh((double)x); }
+float asinh(float x) { return (float)asinh((double)x); }
+float acosh(float x) { return (float)acosh((double)x); }
+float atanh(float x) { return (float)atanh((double)x); }
+float cbrt(float x) { return (float)cbrt((double)x); }
+float copysign(float magnitude, float sign) { return (float)copysign((double)magnitude, (double)sign); }
+float remainder(float x, float y) { return (float)remainder((double)x, (double)y); }
+float ldexp(float x, int exp) { return (float)ldexp((double)x, exp); }
+float frexp(float x, int* exp) { return (float)frexp((double)x, exp); }
+// Of an integer: taken as a double, as <cmath>'s overloads for integral types (no tie between the float and the double
+// form); two arguments of different arithmetic types, or integers, too.
+template<typename T> requires isIntegral<T>
+double acos(T x) { return acos(double(x)); }
+template<typename T> requires isIntegral<T>
+double asin(T x) { return asin(double(x)); }
+template<typename T> requires isIntegral<T>
+double atan(T x) { return atan(double(x)); }
+template<typename T> requires isIntegral<T>
+double tan(T x) { return tan(double(x)); }
+template<typename T> requires isIntegral<T>
+double sinh(T x) { return sinh(double(x)); }
+template<typename T> requires isIntegral<T>
+double cosh(T x) { return cosh(double(x)); }
+template<typename T> requires isIntegral<T>
+double tanh(T x) { return tanh(double(x)); }
+template<typename T> requires isIntegral<T>
+double asinh(T x) { return asinh(double(x)); }
+template<typename T> requires isIntegral<T>
+double acosh(T x) { return acosh(double(x)); }
+template<typename T> requires isIntegral<T>
+double atanh(T x) { return atanh(double(x)); }
+template<typename T> requires isIntegral<T>
+double log2(T x) { return log2(double(x)); }
+template<typename T> requires isIntegral<T>
+double log10(T x) { return log10(double(x)); }
+template<typename T> requires isIntegral<T>
+double cbrt(T x) { return cbrt(double(x)); }
+template<typename T> requires isIntegral<T>
+double ldexp(T x, int exp) { return ldexp(double(x), exp); }
+template<typename T> requires isIntegral<T>
+double frexp(T x, int* exp) { return frexp(double(x), exp); }
+template<typename A, typename B>
+  requires isArithmetic<A> && isArithmetic<B> && (!isSame<A, B> || isIntegral<A>)
+double hypot(A x, B y) { return hypot(double(x), double(y)); }
+template<typename A, typename B>
+  requires isArithmetic<A> && isArithmetic<B> && (!isSame<A, B> || isIntegral<A>)
+double copysign(A magnitude, B sign) { return copysign(double(magnitude), double(sign)); }
+template<typename A, typename B>
+  requires isArithmetic<A> && isArithmetic<B> && (!isSame<A, B> || isIntegral<A>)
+double remainder(A x, B y) { return remainder(double(x), double(y)); }
+
 // C99's math functions that <cmath> declares, each the C library's own, double and float (the float
 // one its `f` function, as std's float overloads are), and an integer argument taken as a double.
 extern "C" double nearbyint(double x);
