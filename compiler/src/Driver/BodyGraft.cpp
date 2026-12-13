@@ -529,10 +529,13 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
   }
   bool lost = false;
   std::unordered_set<Node*> done;
+  std::vector<ClassDecl*> closures; // (those remapped: their parents follow, below)
   auto remap = [&](Node* n)
   {
     if (skip.count(n) || !done.insert(n).second)
       return;
+    if (n->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(n)->lambda)
+      closures.push_back(static_cast<ClassDecl*>(n));
     remapNodeTokens(n, [&](uint32_t t)
     {
       if (t < map.size() && map[t] != UINT32_MAX)
@@ -557,6 +560,15 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
     if (!staleSources.count(source))
       forEachNode(copy, remap);
   });
+  // A kept closure's parent is the declaration its lambda is written in, and once its function is emitted from a private copy
+  // (privateInstance, whose copy keeps the closures: InstanceCopier::keepClosures), that copy's, which no walk of the file
+  // reaches. Its tokens move with the file's too: the next copy finds the declaration it copies at the place of the parent
+  // (InstanceCopier::rehomeKeptClosure). Until 2026-12-13 they stayed, so after an edit above the function the next copy did
+  // not find it, the closure kept the copy before as its parent, and a `for constexpr` over a pack's types in the lambda took
+  // one element's types for every element, silently: `show(E{7})` printed "A7" for an int (the edit fuzzer, seed 47).
+  for (size_t i = 0; i < closures.size(); ++i)
+    if (Decl* p = closures[i]->parent; p && p->file == &file && !done.count(p))
+      forEachNode(p, remap);
   // The checker's errors and warnings in the file move with its tokens: one a unit not walked or checked again reported (an
   // instance kept with its warning) says where it is now; one in a replaced body is marked lost, and its unit, done again,
   // reports it anew (one left after the rewalk makes the build one from scratch, GlobalScope::checkerPlaceLost). Until

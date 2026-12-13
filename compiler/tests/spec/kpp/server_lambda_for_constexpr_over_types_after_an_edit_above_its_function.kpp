@@ -1,0 +1,205 @@
+// spec: a compile server's build after an edit above a function whose lambda has a `for constexpr` over types (a template's
+// pack, a list) gives each element its own code, as a build from scratch does: the function is emitted from a private copy,
+// which the lambda's closure names as the function it is written in, and the next copy finds the function it copies at that
+// copy's place, which moves with the edit. Until 2026-12-13 the copy's place stayed where it was, so after a function added
+// above the template the next copy did not find it, the closure named the copy before, and the lambda took one element's types
+// for every element: wrong code with no error, `show(E{7})` printing "Az7" for an i32 once show(const A&) was edited
+// found by an edit fuzzer: spec snippets edited step by step through one compile server, each build checked by
+// --verify-incremental (templates/for_constexpr_over_pack_types: a function added above the template, then a string edited)
+// steps: incremental
+//--- step: the program
+struct A
+{
+  i32 v = 0;
+};
+
+struct B
+{
+  i32 v = 0;
+};
+
+void show(i32 x) { std::println(x); }
+void show(const A& a) { std::println("A", a.v); }
+void show(const B& b) { std::println("B", b.v); }
+
+template<typename... Ts>
+void eachTypeInLambda()
+{
+  auto g = [&]() { for constexpr (typename E : types<Ts...>) show(E{7}); };
+  g();
+}
+
+void eachListedType()
+{
+  auto g = [&]() { for constexpr (typename E : types<B, i32>) show(E{8}); };
+  g();
+}
+
+int main()
+{
+  eachTypeInLambda<i32, A>();
+  eachListedType();
+  return 0;
+}
+// expect: 7
+// expect: A7
+// expect: B8
+// expect: 8
+//--- step: a function added above the template
+struct A
+{
+  i32 v = 0;
+};
+
+struct B
+{
+  i32 v = 0;
+};
+
+void show(i32 x) { std::println(x); }
+void show(const A& a) { std::println("A", a.v); }
+void show(const B& b) { std::println("B", b.v); }
+
+i32 other() { return 1; }
+
+template<typename... Ts>
+void eachTypeInLambda()
+{
+  auto g = [&]() { for constexpr (typename E : types<Ts...>) show(E{7}); };
+  g();
+}
+
+void eachListedType()
+{
+  auto g = [&]() { for constexpr (typename E : types<B, i32>) show(E{8}); };
+  g();
+}
+
+int main()
+{
+  eachTypeInLambda<i32, A>();
+  eachListedType();
+  return 0;
+}
+// expect: 7
+// expect: A7
+// expect: B8
+// expect: 8
+//--- step: show(const A&)'s text edited
+struct A
+{
+  i32 v = 0;
+};
+
+struct B
+{
+  i32 v = 0;
+};
+
+void show(i32 x) { std::println(x); }
+void show(const A& a) { std::println("Az", a.v); }
+void show(const B& b) { std::println("B", b.v); }
+
+i32 other() { return 1; }
+
+template<typename... Ts>
+void eachTypeInLambda()
+{
+  auto g = [&]() { for constexpr (typename E : types<Ts...>) show(E{7}); };
+  g();
+}
+
+void eachListedType()
+{
+  auto g = [&]() { for constexpr (typename E : types<B, i32>) show(E{8}); };
+  g();
+}
+
+int main()
+{
+  eachTypeInLambda<i32, A>();
+  eachListedType();
+  return 0;
+}
+// expect: 7
+// expect: Az7
+// expect: B8
+// expect: 8
+//--- step: show(const B&)'s text edited
+struct A
+{
+  i32 v = 0;
+};
+
+struct B
+{
+  i32 v = 0;
+};
+
+void show(i32 x) { std::println(x); }
+void show(const A& a) { std::println("Az", a.v); }
+void show(const B& b) { std::println("Bz", b.v); }
+
+i32 other() { return 1; }
+
+template<typename... Ts>
+void eachTypeInLambda()
+{
+  auto g = [&]() { for constexpr (typename E : types<Ts...>) show(E{7}); };
+  g();
+}
+
+void eachListedType()
+{
+  auto g = [&]() { for constexpr (typename E : types<B, i32>) show(E{8}); };
+  g();
+}
+
+int main()
+{
+  eachTypeInLambda<i32, A>();
+  eachListedType();
+  return 0;
+}
+// expect: 7
+// expect: Az7
+// expect: Bz8
+// expect: 8
+//--- step: the function above taken out again
+struct A
+{
+  i32 v = 0;
+};
+
+struct B
+{
+  i32 v = 0;
+};
+
+void show(i32 x) { std::println(x); }
+void show(const A& a) { std::println("Az", a.v); }
+void show(const B& b) { std::println("Bz", b.v); }
+
+template<typename... Ts>
+void eachTypeInLambda()
+{
+  auto g = [&]() { for constexpr (typename E : types<Ts...>) show(E{7}); };
+  g();
+}
+
+void eachListedType()
+{
+  auto g = [&]() { for constexpr (typename E : types<B, i32>) show(E{8}); };
+  g();
+}
+
+int main()
+{
+  eachTypeInLambda<i32, A>();
+  eachListedType();
+  return 0;
+}
+// expect: 7
+// expect: Az7
+// expect: Bz8
+// expect: 8
