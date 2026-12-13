@@ -3222,6 +3222,7 @@ void GlobalScope::forgetWalks(const ParsedFile& file)
 {
   impl->forgetDeclaredAnswers(); // (one may hold what a walk forgotten here gave)
   std::unordered_set<const void*> units;
+  std::vector<const Decl*> walkedDecls;
   for (Impl::DeclDependencyShard& shard : impl->declDependencies)
   {
     std::lock_guard lock(shard.mutex);
@@ -3237,10 +3238,17 @@ void GlobalScope::forgetWalks(const ParsedFile& file)
         deps->list = DependencyList{};
         deps->tidied = true;
         units.insert(deps.get());
+        walkedDecls.push_back(walkUnitDecl(key));
       }
   }
   // (and the errors they reported: the walk reports what it still finds)
   impl->forgetErrorsOf(units);
+  // So do a function's errors and warnings in the walks of its `for constexpr` elements, which it holds as an instance's copy
+  // holds its own (Walker::reportInInstance, reportWarning), shown where no walk reported the same text without its element.
+  // Until 2026-12-13 they stayed: `'outer' is not declared (in v = 2)`, hidden behind the body's own walk's error once the
+  // local was taken out, failed the server's build after it was put back, where a build from scratch builds
+  // (kpp/server_error_in_a_for_constexpr_element_goes_when_its_cause_does).
+  impl->forgetElementErrors(walkedDecls);
   // The types the old walk cached on its functions' locals (a deduced auto, a class template's
   // arguments from its initializer): kept, the walk again took them for the answer instead of
   // deducing them from what they read now (a return type edited: `Boxed b(unitDepth())` kept

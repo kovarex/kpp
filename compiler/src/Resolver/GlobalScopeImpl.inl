@@ -226,6 +226,16 @@
   // usedDefaults), as C++ instantiates a default argument only where a call uses it ([temp.inst] 12).
   std::unordered_map<const ParamDecl*, std::vector<CheckerError>> instanceDefaultErrors;
   std::unordered_set<const ParamDecl*> usedDefaults;
+  void forgetElementErrors(const std::vector<const Decl*>& walked) // (walks forgotten: GlobalScope::forgetWalks, forgetUnitsOf)
+  {
+    std::lock_guard lock(checkerErrorsMutex);
+    for (const Decl* d : walked)
+      if (d && d->kind == NodeKind::FunctionDecl)
+      {
+        instanceNameErrors.erase(static_cast<const FunctionDecl*>(d));
+        instanceWarnings.erase(static_cast<const FunctionDecl*>(d));
+      }
+  }
   void forgetDefaultErrors(const FunctionDecl* body) // (an instance's copy dropped or typed again: under checkerErrorsMutex)
   {
     for (Decl* p : body->params)

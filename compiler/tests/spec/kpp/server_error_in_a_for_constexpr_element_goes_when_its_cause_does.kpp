@@ -1,0 +1,71 @@
+// spec: a compile server's builds after an edit with an error and its undo are what a build from scratch gives: a local of a `for constexpr` body taken out, its uses are `'outer' is not declared`, which the body's own walk reports; each element's walk (`v = 2`, `v = 3`) finds it too, and its errors, which the function holds as an instance's copy holds its own, are shown only where no walk reported the same text, so not here. Put back, the walk again reports what it still finds: nothing, and the program builds as from scratch
+// found by the edit fuzzer (2026-12-13, seed 67, kpp/for_constexpr_lambda_captures_variable): the elements' errors stayed with main, and once the local was back the server's build failed with `'outer' is not declared (in v = 2)` and `(in v = 3)`, where a build from scratch builds
+// steps: incremental
+//--- step: the program
+int main()
+{
+  i32 total = 0;
+  for constexpr (i32 v : {2, 3})
+  {
+    i32 outer = v * 1000;
+    auto twice = [v] { return v * 2; };
+    total += outer + twice();
+  }
+  std::println(total);
+  return 0;
+}
+// expect: 5010
+//--- step: the local taken out: an error
+int main()
+{
+  i32 total = 0;
+  for constexpr (i32 v : {2, 3})
+  {
+    auto twice = [v] { return v * 2; };
+    total += outer + twice();
+  }
+  std::println(total);
+  return 0;
+}
+// error: 'outer' is not declared
+//--- step: put back
+int main()
+{
+  i32 total = 0;
+  for constexpr (i32 v : {2, 3})
+  {
+    i32 outer = v * 1000;
+    auto twice = [v] { return v * 2; };
+    total += outer + twice();
+  }
+  std::println(total);
+  return 0;
+}
+// expect: 5010
+//--- step: taken out again
+int main()
+{
+  i32 total = 0;
+  for constexpr (i32 v : {2, 3})
+  {
+    auto twice = [v] { return v * 2; };
+    total += outer + twice();
+  }
+  std::println(total);
+  return 0;
+}
+// error: 'outer' is not declared
+//--- step: put back again
+int main()
+{
+  i32 total = 0;
+  for constexpr (i32 v : {2, 3})
+  {
+    i32 outer = v * 1000;
+    auto twice = [v] { return v * 2; };
+    total += outer + twice();
+  }
+  std::println(total);
+  return 0;
+}
+// expect: 5010
