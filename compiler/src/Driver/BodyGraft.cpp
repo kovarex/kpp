@@ -514,9 +514,13 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
     std::vector<Decl*> containers;
     collectFunctions(file.decls, nullptr, false, functions, containers);
     // (the member functions of a class declared in a function go with it: its emission owns them)
+    // A defaulted function (`virtual ~Base() = default;`) has no body, but its code is at its declaration's line: emitted
+    // again as an instance of it is (codegen's instanceOfEdited). Until 2026-12-13 it kept the line of the build
+    // before, after a line added above its class (--verify-incremental with --debug-info: "what it wrote differs"; spec
+    // kpp/server_defaulted_function_after_lines_added_above_has_its_line_now).
     for (const DeclaredFunction& d : functions)
     {
-      if (!d.f->body || skip.count(d.f->body))
+      if (d.f->body ? skip.count(d.f->body) != 0 : !(d.f->flags & DF_Default))
         continue;
       uint32_t last = std::min<uint32_t>(d.f->endToken, uint32_t(before.size()));
       for (uint32_t t = d.f->token; t < last; ++t)
