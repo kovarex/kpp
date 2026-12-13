@@ -4085,6 +4085,25 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         goneLayouts.insert(&info);
         goneKeys.push_back(key);
       }
+    // A layout that stays and holds one of them (a base or a member of that type, an array of it), or measured one: a class
+    // whose base names a class an edit took out through a template's argument (`class Field : public Buffer<View>` once View
+    // moved below a template in its file, which takes it out and puts it in again as a new declaration: BodyGraft's
+    // removedClasses), which no walk reads again (the lookups through Field's bases ask for their instances anew). Laid out
+    // again from what it holds, the old class's layout would be made again, and its member initializers read at tokens of the
+    // new text: codegen in full, which lays it out from the new class, as a build from scratch. Until 2026-12-13 Field kept
+    // `Buffer<View>` of the old View, whose `v = 3` was read at the token of the template's `5` that took its place, SILENT:
+    // `f.v` printed 5 where a build from scratch printed 3; at another token, the error "codegen does not support this
+    // literal yet" (kpp/server_class_whose_base_names_a_struct_moved_below_a_template_is_laid_out_again).
+    for (auto& [key, info] : sh.structs)
+      if (!goneLayouts.count(&info))
+        for (const std::vector<const Ty*>* held : {&info.fieldTypes, &info.memberTypes, &info.measured})
+          for (const Ty* t : *held)
+            if (mentions(t))
+            {
+              out.declined = "the layout of " + e.types.toString(key, &e.symbols) + " holds " + e.types.toString(t, &e.symbols) +
+                             ", made of a class an edit took out";
+              return out;
+            }
     if (!goneKeys.empty())
     {
       for (auto it = sh.structsByType.begin(); it != sh.structsByType.end();)

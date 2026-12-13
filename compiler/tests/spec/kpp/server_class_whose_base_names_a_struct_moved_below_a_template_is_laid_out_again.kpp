@@ -1,0 +1,89 @@
+// spec: a compile server's build after an edit that moves a struct below a class template in its file (which takes the struct out and puts it in again as a new declaration) lays out a class whose base names the struct through a template's argument (`class Field : public Buffer<View>`) from the new struct, as a build from scratch does, its member initializers read where they now are. Until 2026-12-13 Field kept `Buffer<View>` of the old struct, whose `v = 3` was read at the token that took its place, the template's `5`, SILENT: the program printed `0 5 0` where a build from scratch printed `0 3 0`; at another token, the error "codegen does not support this literal yet" (found by the compile server's edit fuzzer)
+//--- step: the program
+struct View
+{
+  i32 u, v = 3;
+};
+
+template<typename FieldType, i32 N = 5>
+class Iter : public FieldType
+{
+};
+
+template<typename ViewType>
+class Buffer : public ViewType
+{
+public:
+  i32 outer = 0;
+};
+
+class Field : public Buffer<View>
+{
+};
+
+i32 main()
+{
+  Field f;
+  std::println(f.u, " ", f.v, " ", f.outer);
+  return 0;
+}
+// expect: 0 3 0
+//--- step: the struct moved below the template
+template<typename FieldType, i32 N = 5>
+class Iter : public FieldType
+{
+};
+
+struct View
+{
+  i32 u, v = 3;
+};
+
+template<typename ViewType>
+class Buffer : public ViewType
+{
+public:
+  i32 outer = 0;
+};
+
+class Field : public Buffer<View>
+{
+};
+
+i32 main()
+{
+  Field f;
+  std::println(f.u, " ", f.v, " ", f.outer);
+  return 0;
+}
+// expect: 0 3 0
+// log: the layout of Field holds Buffer<View>, made of a class an edit took out
+//--- step: moved back above it
+struct View
+{
+  i32 u, v = 3;
+};
+
+template<typename FieldType, i32 N = 5>
+class Iter : public FieldType
+{
+};
+
+template<typename ViewType>
+class Buffer : public ViewType
+{
+public:
+  i32 outer = 0;
+};
+
+class Field : public Buffer<View>
+{
+};
+
+i32 main()
+{
+  Field f;
+  std::println(f.u, " ", f.v, " ", f.outer);
+  return 0;
+}
+// expect: 0 3 0
