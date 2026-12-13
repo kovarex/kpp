@@ -4341,6 +4341,39 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       return out;
     }
   }
+  // A program function taken out that a text still names, kept or emitted now: its declaration stays (`int readA();`, its
+  // definition taken out), so the walks of its callers read no change, and nothing defines it now. A build from scratch says it
+  // "is used, but no definition of it was found" (generate: Shared::undefinedUses); here no module would declare it (clang:
+  // "use of undefined value"). Codegen in full gives the error. Until 2026-12-13 the server's build failed with clang's or the
+  // link's message (the edit fuzzer, seed 47: a global's initializer that called it).
+  {
+    NameKeySet takenOut;
+    std::vector<size_t> lengths;
+    for (FunctionDecl* f : removed)
+      if (e.isProgramFunction(f))
+        if (std::string name = e.functionName(f, {}, nullptr); !sh.definedIn.count(name) && takenOut.insert(name).second)
+          lengths.push_back(name.size());
+    std::string named;
+    auto look = [&](std::string_view text, size_t at, size_t length)
+    {
+      if (named.empty() && std::find(lengths.begin(), lengths.end(), length) != lengths.end() &&
+          takenOut.count(text.substr(at, length)))
+        named = std::string(text.substr(at, length));
+    };
+    for (unsigned k = 0; k < sh.moduleCount && !takenOut.empty() && named.empty(); ++k)
+    {
+      for (const Shared::Definition& d : sh.definitions[k])
+        for (auto [at, length] : d.names)
+          look(d.text, at, length);
+      for (const Shared::OwnedEntry& o : sh.ownedEntries[k])
+        irNamesIn(o.text, [&](size_t at, size_t length) { look(o.text, at, length); });
+    }
+    if (!named.empty())
+    {
+      out.declined = "the function " + named + ", taken out, is named by a text that stays or is emitted now";
+      return out;
+    }
+  }
   // The functions made on demand that the dropped texts named: one that the texts emitted now do not name may be named by no
   // text any more (the edit took out its last call), and a build from scratch does not make such a function. Whether some
   // text still reaches it is asked of every text (unreachedOnDemand: a pass over the program's definitions, so only when a

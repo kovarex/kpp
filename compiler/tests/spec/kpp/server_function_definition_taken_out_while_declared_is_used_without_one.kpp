@@ -1,0 +1,111 @@
+// spec: a compile server's build after a function's definition is taken out while its declaration stays (`int readA();`, an
+// out-of-line member's in its class) gives the error of a build from scratch: the function is used, but no definition of it
+// was found. Its callers' walks read no change (their calls name the declaration), so their texts stay: a global's initializer,
+// a function, main. With the definition put back (moved below main) the program builds again. Until 2026-12-13 the server's
+// build failed with clang's "use of undefined value '@readA()'" (no module declared it) or the link's "undefined symbol"
+//--- step: the program
+int readA();
+int early = readA();
+
+class Gauge
+{
+public:
+  i32 level();
+};
+
+int user() { return readA() + 1; }
+int readA() { return 5; }
+i32 Gauge::level() { return 4; }
+
+int main()
+{
+  Gauge g;
+  std::println(early, " ", user(), " ", g.level());
+  return 0;
+}
+// expect: 5 6 4
+//--- step: readA's definition taken out
+int readA();
+int early = readA();
+
+class Gauge
+{
+public:
+  i32 level();
+};
+
+int user() { return readA() + 1; }
+i32 Gauge::level() { return 4; }
+
+int main()
+{
+  Gauge g;
+  std::println(early, " ", user(), " ", g.level());
+  return 0;
+}
+// error: :1: error: readA is used, but no definition of it was found
+//--- step: readA's definition put back below main
+int readA();
+int early = readA();
+
+class Gauge
+{
+public:
+  i32 level();
+};
+
+int user() { return readA() + 1; }
+i32 Gauge::level() { return 4; }
+
+int main()
+{
+  Gauge g;
+  std::println(early, " ", user(), " ", g.level());
+  return 0;
+}
+
+int readA() { return 7; }
+// expect: 7 8 4
+//--- step: Gauge::level's definition taken out
+int readA();
+int early = readA();
+
+class Gauge
+{
+public:
+  i32 level();
+};
+
+int user() { return readA() + 1; }
+
+int main()
+{
+  Gauge g;
+  std::println(early, " ", user(), " ", g.level());
+  return 0;
+}
+
+int readA() { return 7; }
+// error: :7: error: Gauge::level is used, but no definition of it was found
+//--- step: Gauge::level's definition put back
+int readA();
+int early = readA();
+
+class Gauge
+{
+public:
+  i32 level();
+};
+
+int user() { return readA() + 1; }
+i32 Gauge::level() { return 4; }
+
+int main()
+{
+  Gauge g;
+  std::println(early, " ", user(), " ", g.level());
+  return 0;
+}
+
+int readA() { return 7; }
+// expect: 7 8 4

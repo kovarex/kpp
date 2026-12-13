@@ -352,7 +352,8 @@ a function's declared type read a name the edit changed and a name codegen gave 
 module's object is missing or was written by another build, the last build generated no code and changed what
 codegen does not follow, a static_assert on a class's size or alignment fails (an error of no function's), or the
 rebuild declines a change it cannot follow alone (a polymorphic class instance that no text uses any more, an error's
-note at a statement an edit replaced, an instance with an error that no text reaches now, a `--coverage` build).
+note at a statement an edit replaced, an instance with an error that no text reaches now, a function whose definition an
+edit took out while its declaration stays and that a text still calls, a `--coverage` build).
 
 Either way it lays out what a build from scratch lays out. Codegen lays out each type whose size, alignment or member
 offset a constant it evaluates takes (a class template instance's layout asks for its vtable's functions, and
