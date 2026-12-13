@@ -4925,32 +4925,131 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
   return pick->f;
 }
 
-auto GlobalScope::Impl::takesEnumOperands(FunctionDecl* f, const std::vector<const Ty*>& operands, const Subst* classArgs) -> bool
+auto GlobalScope::Impl::enumOperatorCall(FunctionDecl* f, P op, const std::vector<const Ty*>& operands, const Subst* classArgs, Subst* deduced)
+  -> EnumOperatorCall
 {
   if (!f)
-    return false;
+    return EnumOperatorCall::NotCandidate;
   for (const Ty* o : operands)
     if (!o)
-      return false;
+      return EnumOperatorCall::NotCandidate;
   // (a template's own parameters deduced from the operands, its defaults filled, as binaryOperatorRanks has them: until
   // 2026-12-01 a template was never the enumeration's operator, and `Zoom::Min + 2` was codegen's "+ on a value of an
   // enum class", `++zoom` called nothing: language/enum_operand_calls_operator_template)
-  Subst deduced = classArgs ? *classArgs : Subst{};
+  Subst args = classArgs ? *classArgs : Subst{};
   if (!f->templateParams.empty())
   {
-    deduceCall(f, declaredTypeOf(f, deduced.empty() ? nullptr : &deduced, 0), operands, deduced);
-    fillDefaultTemplateArgs(f, deduced);
+    deduceCall(f, declaredTypeOf(f, args.empty() ? nullptr : &args, 0), operands, args);
+    fillDefaultTemplateArgs(f, args);
     for (Decl* p : f->templateParams)
-      if (const Ty* bound = deduced.find(p); !bound || !bound->isKnown() || types.isDependent(bound))
-        return false;
+      if (const Ty* bound = args.find(p); !bound || !bound->isKnown() || types.isDependent(bound))
+        return EnumOperatorCall::NotCandidate;
   }
-  const Ty* ft = declaredTypeOf(f, deduced.empty() ? nullptr : &deduced, 0);
+  const Ty* ft = declaredTypeOf(f, args.empty() ? nullptr : &args, 0);
   if (!ft || ft->kind != TyKind::Function || ft->args.size() != operands.size())
-    return false;
+    return EnumOperatorCall::NotCandidate;
+  bool some = false;
+  bool every = true;
   for (size_t i = 0; i < operands.size(); ++i)
-    if (const Ty* o = types.unqualified(types.stripRef(operands[i])); o->kind == TyKind::Enum && types.unqualified(types.stripRef(ft->args[i])) != o)
-      return false;
-  return true;
+    if (const Ty* o = types.unqualified(types.stripRef(operands[i])); o->kind == TyKind::Enum)
+    {
+      bool takes = types.unqualified(types.stripRef(ft->args[i])) == o;
+      some = some || takes;
+      every = every && takes;
+    }
+  if (deduced)
+    *deduced = args;
+  std::optional<std::vector<int>> builtin = builtinEnumOperatorRanks(op, operands);
+  if (!builtin)
+    return every ? EnumOperatorCall::Function : EnumOperatorCall::NotCandidate;
+  if (!some)
+    return EnumOperatorCall::NotCandidate;
+  if (builtin->empty())
+    return EnumOperatorCall::Function;
+  // Until 2026-12-13 f was called only where it took every enumeration operand as its type, the built-in operator
+  // otherwise, and always where it did: `a + b` of two Color with `int operator+(Color, int)` was the built-in `+`, a
+  // template's `operator==(E, E)` was called for two Color, each silently another operation than C++'s
+  // (language/enum_operator_beside_the_built_in_operator).
+  bool better = false;
+  bool worse = false;
+  for (size_t i = 0; i < operands.size(); ++i)
+  {
+    int mine = std::max(1, conversionRank(operands[i], ft->args[i])) - 1;
+    better = better || mine < (*builtin)[i];
+    worse = worse || mine > (*builtin)[i];
+  }
+  if (better != worse)
+    return better ? EnumOperatorCall::Function : EnumOperatorCall::BuiltIn;
+  if (better)
+    return EnumOperatorCall::Ambiguous;
+  if (!f->templateParams.empty())
+    return EnumOperatorCall::BuiltIn;
+  for (size_t i = 0; i < operands.size(); ++i)
+    if (ft->args[i]->isReference() || types.unqualified(ft->args[i]) != types.unqualified(types.stripRef(operands[i])))
+      return EnumOperatorCall::Ambiguous;
+  return EnumOperatorCall::Function;
+}
+
+auto GlobalScope::Impl::builtinEnumOperatorRanks(P op, const std::vector<const Ty*>& operands) -> std::optional<std::vector<int>>
+{
+  std::vector<const Ty*> plain;
+  for (const Ty* o : operands)
+  {
+    if (!o || !o->isKnown() || types.isDependent(o))
+      return std::nullopt;
+    const Ty* t = types.unqualified(types.stripRef(o));
+    bool known = t->kind == TyKind::Enum ? !(t->decl && static_cast<EnumDecl*>(t->decl)->isExplicitType) : t->isArithmetic() && t->kind != TyKind::Vector;
+    if (!known)
+      return std::nullopt;
+    plain.push_back(t);
+  }
+  // Each operand's best conversion to one of the types the built-in operators take (all of their pairs are candidates,
+  // so the best is each operand's own); none where one converts to none of them.
+  auto best = [&](const std::vector<const Ty*>& targets) -> std::vector<int>
+  {
+    std::vector<int> ranks;
+    for (const Ty* o : operands)
+    {
+      int r = NotViable;
+      for (const Ty* t : targets)
+        r = std::min(r, conversionRank(o, t));
+      if (r >= NotViable)
+        return {};
+      ranks.push_back(std::max(1, r) - 1);
+    }
+    return ranks;
+  };
+  std::vector<const Ty*> integral{types.intType(32), types.intType(32, true), types.longType(), types.longType(true), types.intType(64), types.intType(64, true)};
+  std::vector<const Ty*> arithmetic = integral;
+  arithmetic.push_back(types.floatType(32));
+  arithmetic.push_back(types.floatType(64));
+  bool enumLeft = plain[0]->kind == TyKind::Enum;
+  if (plain.size() == 1)
+    switch (op)
+    {
+      case P::Plus: case P::Minus: return best(arithmetic);
+      case P::Tilde: return best(integral);
+      case P::Bang: return best({types.boolType()});
+      case P::PlusPlus: case P::MinusMinus: case P::Amp: return std::vector<int>{}; // (++ and -- take an arithmetic lvalue; & has none)
+      default: return std::nullopt;
+    }
+  switch (op)
+  {
+    case P::Plus: case P::Minus: case P::Star: case P::Slash: return best(arithmetic);
+    case P::Percent: case P::Amp: case P::Pipe: case P::Caret: case P::Shl: case P::Shr: return best(integral);
+    case P::EqEq: case P::NotEq: case P::Less: case P::Greater: case P::LessEq: case P::GreaterEq: case P::Spaceship:
+      if (enumLeft && plain[0] == plain[1])
+        return std::vector<int>{0, 0}; // (`bool operator==(T, T)` of the enumeration T)
+      return best(arithmetic);
+    case P::AndAnd: case P::OrOr: return best({types.boolType()});
+    case P::PlusPlus: case P::MinusMinus: return std::vector<int>{}; // (a postfix one's operand and int)
+    case P::PlusAssign: case P::MinusAssign: case P::StarAssign: case P::SlashAssign: case P::PercentAssign: case P::AmpAssign: case P::PipeAssign:
+    case P::CaretAssign: case P::ShlAssign: case P::ShrAssign:
+      if (enumLeft)
+        return std::vector<int>{}; // (the built-in compound assignments take an arithmetic lvalue)
+      return std::nullopt;
+    default: return std::nullopt;
+  }
 }
 
 auto GlobalScope::Impl::memberOperatorRanks(FunctionDecl* f, const Subst& subst, const Ty* rhs, size_t arity) -> std::vector<int>

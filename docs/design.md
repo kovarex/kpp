@@ -3426,6 +3426,15 @@ takes the operands better. `==` and `!=` see no tie among a class's operator<=>s
 defaulted, through the == it implies. The checker records which way it takes the operands on the node, which codegen
 and the interpreter follow when they find the operator again.
 
+**An operator on enumerations calls the function C++ calls, beside the built-in operator.** On operands of no class,
+an enumeration among them, a free operator function is a candidate only where it takes an enumeration operand as its
+type (or a reference to it), never where it takes them only through conversions, however many such functions tie; a
+candidate is called where it takes the operands better than the built-in operator ([over.match.oper] 3, [over.built]):
+`a + b` of two Color calls `operator+(Color, i32)`, which takes a Color as it is where the built-in `+` promotes both,
+and `a == b` of two Color is the built-in comparison beside a template's `operator==(E, E)`, which takes them as well
+and is a template. A candidate that takes them as well as the built-in operator, no template and not of its parameter
+types, or better for one operand and worse for the other, is ambiguous with it: an error.
+
 ## Instantiations own their typed bodies
 
 **An instantiation is a thing of its own, built once.** Each (template, arguments) gets its own typed body when it

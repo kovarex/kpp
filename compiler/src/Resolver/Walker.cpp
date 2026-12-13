@@ -5798,9 +5798,10 @@ auto GlobalScope::Impl::Walker::reportAmbiguousCall(CallExpr* c, const NamePart&
   impl.reportCheckerError(file, c->token, message);
 }
 
-auto GlobalScope::Impl::Walker::reportAmbiguousOperator(uint32_t token, P op, const std::vector<const Ty*>& operands, const std::vector<FunctionDecl*>& tied, const Subst* classSubst) -> void
+auto GlobalScope::Impl::Walker::reportAmbiguousOperator(uint32_t token, P op, const std::vector<const Ty*>& operands, const std::vector<FunctionDecl*>& tied, const Subst* classSubst,
+                                                       bool builtin) -> void
 {
-  if (!Impl::ambiguousCallsAreErrors || tied.size() < 2 || inGenericTemplate() || probing)
+  if (!Impl::ambiguousCallsAreErrors || tied.size() + (builtin ? 1 : 0) < 2 || inGenericTemplate() || probing)
     return;
   for (const Ty* a : operands)
     if (!a || !a->isKnown() || types.isDependent(a) || Impl::mentionsUnknown(a))
@@ -5814,7 +5815,10 @@ auto GlobalScope::Impl::Walker::reportAmbiguousOperator(uint32_t token, P op, co
     candidates.push_back(types.toString(ft, &impl.symbols) + " (" + Impl::locationOf(f->file, f->token) + ")");
   }
   std::sort(candidates.begin(), candidates.end());
-  std::string message = "the operator " + std::string(op == P::LBracket ? "[]" : op < P::Count ? punctuatorSpelling(op) : "?") + " on ";
+  std::string spelling(op == P::LBracket ? "[]" : op < P::Count ? punctuatorSpelling(op) : "?");
+  if (builtin)
+    candidates.push_back("the built-in operator " + spelling + " ([over.match.oper] 3: neither takes the operands better)");
+  std::string message = "the operator " + spelling + " on ";
   for (size_t i = 0; i < operands.size(); ++i)
     message += (i ? " and " : "") + types.toString(types.unqualified(types.stripRef(operands[i])), &impl.symbols);
   message += " is ambiguous between " + candidates[0];
@@ -13142,6 +13146,57 @@ auto GlobalScope::Impl::Walker::checkTestComparison(const AssertStmt* a) -> void
   missingComparison.clear();
 }
 
+// The function C++ calls for an enumeration's operator (enumOperator, enumUnaryOperator: no operand a class), of f, the
+// free operator the lookup's overload resolution picks, and those tied with it: the ones that take an enumeration operand
+// as its type are the candidates, beside the built-in operator ([over.match.oper] 3, Impl::enumOperatorCall). Null for
+// the built-in operator; two candidates that it does not beat, or one that it neither beats nor loses to, are C++'s
+// ambiguity, said. Operators that take the enumerations only through conversions (to some class) are no candidates,
+// however many of them tie (until 2026-12-13 two such tied were "ambiguous": Blender's compositor compared two
+// eNodeSocketDatatype beside the operator==s of two classes built from a float;
+// language/enum_operands_beside_class_operators_tied_are_compared_built_in). args: the function's template's arguments.
+auto GlobalScope::Impl::Walker::calledEnumOperator(FunctionDecl* f, const OperatorTie& tie, P op, const std::vector<const Ty*>& operands, uint32_t token,
+                                                   const Subst& subst, Subst& args) -> FunctionDecl*
+{
+  std::vector<FunctionDecl*> found;
+  if (tie.found && !tie.memberAndFree)
+    found = tie.tied;
+  else if (f)
+    found.push_back(f);
+  size_t candidates = 0;
+  size_t beaten = 0;
+  FunctionDecl* called = nullptr;
+  bool equal = false;
+  for (FunctionDecl* g : found)
+  {
+    Subst gArgs;
+    EnumOperatorCall call = impl.enumOperatorCall(g, op, operands, subst.empty() ? nullptr : &subst, &gArgs);
+    if (call == EnumOperatorCall::NotCandidate)
+      continue;
+    ++candidates;
+    if (call == EnumOperatorCall::BuiltIn)
+    {
+      ++beaten;
+      continue;
+    }
+    called = g;
+    equal = call == EnumOperatorCall::Ambiguous;
+    args = std::move(gArgs);
+  }
+  if (beaten == candidates)
+    return nullptr;
+  if (candidates > 1)
+  {
+    sayOperatorTie(tie);
+    return nullptr;
+  }
+  if (equal)
+  {
+    reportAmbiguousOperator(token, op, operands, {called}, args.empty() ? nullptr : &args, true);
+    return nullptr;
+  }
+  return called;
+}
+
 auto GlobalScope::Impl::Walker::enumUnaryOperator(P op, bool postfix, const Ty* operand, uint32_t token, FunctionDecl** chosen, bool* member) -> const Ty*
 {
   // Postfix `d++` is `operator++(d, 0)` ([over.oper.incr]): the candidates taking (E&, int).
@@ -13149,9 +13204,12 @@ auto GlobalScope::Impl::Walker::enumUnaryOperator(P op, bool postfix, const Ty* 
   bool twoOperands = step && postfix;
   Subst subst;
   bool isMember;
-  FunctionDecl* f = operatorFunction(op, operand, twoOperands ? types.intType() : nullptr, token, twoOperands ? 2 : 1, subst, isMember);
+  OperatorTie tie;
+  FunctionDecl* f = operatorFunction(op, operand, twoOperands ? types.intType() : nullptr, token, twoOperands ? 2 : 1, subst, isMember, nullptr, &tie);
   if (member)
     *member = false;
+  if (isMember)
+    sayOperatorTie(tie);
   if (f && isMember && member)
   {
     // (a kpp enum's own member operator, `Dir operator-() const`: the operand its object)
@@ -13164,27 +13222,34 @@ auto GlobalScope::Impl::Walker::enumUnaryOperator(P op, bool postfix, const Ty* 
       operands.push_back(types.intType());
     return returnTypeOfCall(f, &subst, none, nullptr, nullptr, &operands);
   }
-  // Only one that takes the enumeration as it is (not through a conversion to some class); a template's for the
-  // arguments the operands deduce (OpenTTD's `++zoom` of `template <typename E, enable_if_t<...> = true> E&
-  // operator++(E&)`).
+  if (!f || isMember)
+    return nullptr;
+  // One that takes the enumeration as it is (not through a conversion to some class), better than the built-in operator;
+  // a template's for the arguments the operands deduce (OpenTTD's `++zoom` of `template <typename E, enable_if_t<...> =
+  // true> E& operator++(E&)`).
   std::vector<const Ty*> operands{operand};
   if (twoOperands)
     operands.push_back(types.intType());
-  if (!f || isMember || !impl.takesEnumOperands(f, operands, subst.empty() ? nullptr : &subst))
+  Subst args;
+  f = calledEnumOperator(f, tie, op, operands, token, subst, args);
+  if (!f)
     return nullptr;
   if (chosen)
     *chosen = f;
   Span<Expr*> none;
-  return returnTypeOfCall(f, subst.empty() ? nullptr : &subst, none, nullptr, nullptr, &operands);
+  return returnTypeOfCall(f, args.empty() ? nullptr : &args, none, nullptr, nullptr, &operands);
 }
 
 auto GlobalScope::Impl::Walker::enumOperator(P op, const Ty* lhs, const Ty* rhs, uint32_t token, FunctionDecl** chosen, bool* member) -> const Ty*
 {
   Subst subst;
   bool isMember;
-  FunctionDecl* f = operatorFunction(op, lhs, rhs, token, 2, subst, isMember);
+  OperatorTie tie;
+  FunctionDecl* f = operatorFunction(op, lhs, rhs, token, 2, subst, isMember, nullptr, &tie);
   if (member)
     *member = false;
+  if (isMember)
+    sayOperatorTie(tie);
   if (f && isMember && member)
   {
     // (a kpp enum's own member operator: its object the left operand, the right one its argument)
@@ -13195,13 +13260,17 @@ auto GlobalScope::Impl::Walker::enumOperator(P op, const Ty* lhs, const Ty* rhs,
     std::vector<const Ty*> operands{rhs};
     return returnTypeOfCall(f, &subst, none, nullptr, nullptr, &operands);
   }
+  if (!f || isMember || !lhs || !rhs)
+    return nullptr;
   std::vector<const Ty*> operands{lhs, rhs};
-  if (!f || isMember || !lhs || !rhs || !impl.takesEnumOperands(f, operands, subst.empty() ? nullptr : &subst))
+  Subst args;
+  f = calledEnumOperator(f, tie, op, operands, token, subst, args);
+  if (!f)
     return nullptr;
   if (chosen)
     *chosen = f;
   Span<Expr*> none;
-  return returnTypeOfCall(f, subst.empty() ? nullptr : &subst, none, nullptr, nullptr, &operands);
+  return returnTypeOfCall(f, args.empty() ? nullptr : &args, none, nullptr, nullptr, &operands);
 }
 
 auto GlobalScope::Impl::Walker::unparenthesized(Expr* e) -> Expr*

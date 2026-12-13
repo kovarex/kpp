@@ -1,0 +1,32 @@
+// spec: two enumeration operands of no class beside free operators that take them only through classes' converting constructors (`operator==(const Key&, const Key&)` and `operator==(const OtherKey&, const OtherKey&)`, each class built from a float, which a Color converts to; a unary `-` alike) are compared by the built-in operator, as C++ does: a function is the enumeration's candidate only where it takes an enumeration operand as its type ([over.match.oper] 3.2), however many of the others tie; the classes' operators still compare the classes. clang and g++ print `false true -1 true false`
+// found by the Blender thread (2026-12-13): "the operator == on Color and Color is ambiguous between bool(const Key&, const Key&) and bool(const OtherKey&, const OtherKey&)": the compositor's `eNodeSocketDatatype == eNodeSocketDatatype` beside DericheGaussianCoefficientsKey's and VanVlietGaussianCoefficientsKey's operator== (12 errors of kpp's check of Blender's conversion)
+enum Color { Red, Green };
+
+class Key
+{
+public:
+  implicit Key(f32 sigma) : sigma(sigma) {}
+
+  f32 sigma = 0;
+};
+
+class OtherKey
+{
+public:
+  implicit OtherKey(f32 sigma) : sigma(sigma) {}
+
+  f32 sigma = 0;
+};
+
+bool operator==(const Key& a, const Key& b) { return a.sigma == b.sigma; }
+bool operator==(const OtherKey& a, const OtherKey& b) { return a.sigma == b.sigma; }
+i32 operator-(const Key&) { return 100; }
+i32 operator-(const OtherKey&) { return 200; }
+
+i32 main()
+{
+  Color a = Red;
+  Color b = Green;
+  std::println(a == b, " ", a != b, " ", -b, " ", Key(1.0f) == Key(1.0f), " ", OtherKey(1.0f) == OtherKey(2.0f));
+  return 0;
+}

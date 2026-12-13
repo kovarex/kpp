@@ -1,0 +1,17 @@
+// spec: an operator function on enumeration operands that takes them as well as the built-in operator does and is neither a template nor of the built-in operator's parameter types (`operator==(const Color&, const Color&)` beside the built-in `bool operator==(Color, Color)`), or better for one operand and worse for the other (`operator+(Color, i64)`, where the built-in `+` promotes both Colors to int), is ambiguous with the built-in operator, as C++ has it ([over.match.oper] 3, [over.match.best]; clang: "use of overloaded operator '==' is ambiguous"): an error, never either one taken
+// found beside the Blender thread's enumerations compared beside two classes' operators (2026-12-13): kpp called the first function and took the built-in `+` for the second, silently
+// error: enum_operator_neither_better_than_the_built_in_operator_is_ambiguous.kpp:14: error: the operator == on Color and Color is ambiguous between bool(const Color&, const Color&) (
+// error: enum_operator_neither_better_than_the_built_in_operator_is_ambiguous.kpp:15: error: the operator + on Color and Color is ambiguous between int32(Color, int64) (
+enum Color { Red, Green };
+
+bool operator==(const Color&, const Color&) { return true; }
+i32 operator+(Color, i64) { return 1000; }
+
+i32 main()
+{
+  Color a = Red;
+  Color b = Green;
+  bool same = a == b;
+  i32 sum = a + b;
+  return same ? sum : 0;
+}

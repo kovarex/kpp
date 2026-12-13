@@ -1,0 +1,27 @@
+// spec: an operator on operands of no class, an enumeration among them, calls the operator function C++ calls, ranked beside the built-in operator ([over.match.oper] 3, [over.built]): a function that takes an enumeration operand as its type is a candidate, called where it takes the operands better than the built-in operator (`a + b` of two Color with `operator+(Color, i32)`: its Color exact, where the built-in `+` promotes both, at run time and at compile time; `Red == Square` of a Color and a Shape with `operator==(Color, i32)`; `Mode::A + Mode::B` of a scoped enumeration, which no built-in `+` takes, with `operator+(Mode, const Box&)`), the built-in operator where that one takes them better, or equally and the function is a template's specialization (`operator==(E, E)` and `operator<(E, E)` of a template beside the built-in `bool operator==(Level, Level)`, no template). clang and g++ print `1000 true 1000 false true 4000`
+// found beside the Blender thread's enumerations compared beside two classes' operators (2026-12-13): a function was called only where it took every enumeration operand as its type, and always where it did: kpp printed `1 false 1` for the first three, silently, the built-in `+` and `==` where C++ calls the functions; the templates were called for every comparison of two of one enumeration, the library's own `config::platform == Platform::Mac` among them, true on Linux ("'platform::macosAtLeast' is not declared"); and the scoped `+` was "+ on a value of an enum class"
+enum Color { Red, Green };
+enum Shape { Round, Square };
+enum Level { Low, High };
+enum class Mode { A, B };
+
+struct Box
+{
+  implicit Box(Mode) {}
+};
+
+constexpr i32 operator+(Color, i32) { return 1000; }
+bool operator==(Color, i32 n) { return n == 1; }
+template<typename E> requires std::isEnum<E> bool operator==(E, E) { return true; }
+template<typename E> requires std::isEnum<E> bool operator<(E, E) { return false; }
+i32 operator+(Mode, const Box&) { return 4000; }
+
+constexpr i32 constSum = Red + Green;
+
+i32 main()
+{
+  Color a = Red;
+  Color b = Green;
+  std::println(a + b, " ", Red == Square, " ", constSum, " ", Low == High, " ", Low < High, " ", Mode::A + Mode::B);
+  return 0;
+}

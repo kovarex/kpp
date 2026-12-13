@@ -628,10 +628,27 @@
   int compareFreeWithMember(FunctionDecl* free, const Subst& freeSubst, FunctionDecl* member, const Subst& memberSubst, const Ty* lhs,
                             const Ty* rhs, size_t arity);
 
-  // Whether the free operator f takes the enumeration operands of an operator as they are (`lhs op rhs`, `op operand`,
-  // a postfix `operand op`'s operand and int), so that it is the user's operator for that enum (`Flags operator|(Flags,
-  // Flags)`) rather than one reached through a conversion to some class. A template's parameters are deduced from the
-  // operands (with classArgs, a friend's class's arguments), and its parameters of their types take them as they are
-  // (OpenTTD's `template <typename E, enable_if_t<is_enum_sequential_v<E>, bool> = true> E operator+(E, int)`).
-  bool takesEnumOperands(FunctionDecl* f, const std::vector<const Ty*>& operands, const Subst* classArgs = nullptr);
+  // How C++ takes the free operator f for operator op on operands of no class, an enumeration among them (`lhs op rhs`,
+  // `op operand`, a postfix `operand op`'s operand and int; [over.match.oper] 3). f is a candidate only where it takes an
+  // enumeration operand as its type, a parameter of that type or a reference to it (3.2), not where it takes them only
+  // through conversions (to some class: `operator==(const Key&, const Key&)` beside a Key built from a float); then the
+  // built-in operators are candidates beside it (3.3, builtinEnumOperatorRanks): f is called where it takes the operands
+  // better than the best of them (`a + b` of two Color with `operator+(Color, int)`: its Color exact, where the built-in
+  // `+` promotes both), the built-in operator where that one takes them better, or equally and f is a template's
+  // specialization (`template<class E> bool operator==(E, E)` beside the built-in `bool operator==(Color, Color)`, no
+  // template, [over.match.best] 2.4); equal, a function of the built-in operator's parameter types replaces it (3.3.4).
+  // Neither better is C++'s ambiguity. Where the built-in operators are not told (a pointer operand, an explicit type's
+  // own arithmetic, design.md 33), f is called where it takes every enumeration operand as its type. A template's
+  // parameters are deduced from the operands (with classArgs, a friend's class's arguments), into *deduced (OpenTTD's
+  // `template <typename E, enable_if_t<is_enum_sequential_v<E>, bool> = true> E operator+(E, int)`).
+  enum class EnumOperatorCall { NotCandidate, BuiltIn, Function, Ambiguous };
+  EnumOperatorCall enumOperatorCall(FunctionDecl* f, P op, const std::vector<const Ty*>& operands, const Subst* classArgs = nullptr,
+                                    Subst* deduced = nullptr);
+  // The ranks of the operands' conversions (binaryOperatorRanks': 0 exact, 1 promotion, 2 conversion) to the best of the
+  // built-in operators op ([over.built]) for operands of no class, an enumeration among them (enumOperatorCall): an
+  // unscoped enumeration promoted for the arithmetic, bitwise and shift operators, two of one enumeration exact for a
+  // comparison (`bool operator==(T, T)`), each converted to bool for ! && and ||. Empty where none takes them (a scoped
+  // enumeration's arithmetic, ++ and --, a compound assignment to an enumeration, an operand converted to no promoted
+  // arithmetic type); nullopt where they are not told here (a pointer operand, an explicit type's own operators).
+  std::optional<std::vector<int>> builtinEnumOperatorRanks(P op, const std::vector<const Ty*>& operands);
 

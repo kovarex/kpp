@@ -1,0 +1,13 @@
+// spec: a comparison of enumeration operands of no class takes C++20's rewritten and reversed candidates beside the others ([over.match.oper] 3.4): `O1 == P0` of an Other and a Plain calls `operator==(Plain, Other)` reversed, better than the built-in `==`, which promotes both; `O1 != P0` is `!(P0 == O1)`; and `P0 != P1` is `!(P0 == P1)` with the user's `operator==(Plain, Plain)`, as kpp's `a != b` always is `!(a == b)`. clang prints `true false false` (g++ `true false true`: it keeps the built-in `!=` of two Plains, which beats the rewritten `==` as no rewritten candidate, [over.match.best] 2.8, where clang leaves that built-in operator out for the user's operator of its parameter types)
+// pending: an enumeration's comparison takes no rewritten or reversed operator function yet: kpp prints `false true true`, the built-in `==` and `!=` (found beside the Blender thread's enumerations compared beside two classes' operators, 2026-12-13)
+enum Plain { P0, P1 };
+enum Other { O0, O1 };
+
+bool operator==(Plain, Plain) { return true; }
+bool operator==(Plain, Other) { return true; }
+
+i32 main()
+{
+  std::println(O1 == P0, " ", O1 != P0, " ", P0 != P1);
+  return 0;
+}
