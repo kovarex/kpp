@@ -59,6 +59,9 @@
     std::unordered_map<const ParsedFile*, std::string> debugFilesAsked;
     uint32_t debugAskedGeneration = UINT32_MAX;
     void debugAskedThisGeneration();
+    // Frees the answers above once a build is done: a kept session's next build is a new generation, whose first ask clears
+    // them unread, so the session would keep them for nothing until then.
+    void forgetDebugAsks();
 
     // A type's name in the debug information (and so in the .natvis, which takes the classes' from
     // CodegenResult::debugClasses): kpp's (TypeTable::toString, qualified) with closing angle

@@ -249,12 +249,13 @@ auto codegen::Emitter::useFunction(FunctionDecl* f, const TemplateArgs& args, co
       fail(at ? at : f, "the address of " + sym(f->name.last().symbol) + " on Windows: a call through it would not pass its caller's frame, which a "
                         "setjmp takes there as a hidden argument (design.md 5, \"setjmp\")");
   }
-  std::string key = functionName(f, args, classTy);
+  std::string_view key = functionName(f, args, classTy);
   if (auto mine = usedFunctions.find(key); mine != usedFunctions.end())
   {
+    std::string name(mine->second.name(key));
     if (mine->second.instantiation)
-      noteRequest(mine->second.name);
-    return mine->second.name;
+      noteRequest(name);
+    return name;
   }
   // Never a symbol for a template's function that is no instantiation: an error at the use,
   // which the headline counts, not an undefined name at the link.
@@ -262,7 +263,10 @@ auto codegen::Emitter::useFunction(FunctionDecl* f, const TemplateArgs& args, co
     unsupported(at ? at : f, "emitting " + why);
   lastUseInstantiates = false;
   std::string name = useFunctionOnce(f, args, classTy);
-  usedFunctions.emplace(std::move(key), UsedFunction{name, lastUseInstantiates});
+  if (name == key)
+    usedFunctions.emplace(key, UsedFunction{{}, lastUseInstantiates, false});
+  else
+    usedFunctions.emplace(key, UsedFunction{name, lastUseInstantiates, true});
   return name;
 }
 
