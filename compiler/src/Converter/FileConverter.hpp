@@ -2168,8 +2168,8 @@
               std::string expansion = rewriteVariantText(rewriteFmtText(rewritePrintfText(expandMacro(*use.macro, args, use.begin, &spellings))));
               if (in.c)
                 expansion = cStaticRenamesIn(cRenameTagsIn(expansion), use.begin);
-              if (in.c && level == 0 && !inFunctionBody(use.begin))
-                expansion = cUnwrapDeclaratorNamesIn(expansion);
+              if (level == 0 && !inFunctionBody(use.begin))
+                expansion = unwrapDeclaratorNamesIn(expansion);
               // A statement macro in the do/while form, used as a statement (`blueprintAssert(x);`):
               // its body without the wrapper, which only made the use one statement. The use's `;`
               // goes with it; a body of several statements keeps braces, and so does one before an
