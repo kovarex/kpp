@@ -92,7 +92,9 @@ next build, and one without the option goes back to the hour. With 0 the server 
 (within its check's 2 s). The option is no part of the server's key: a build with it and one without share a server.
 In a project, build.kpp.user's `serverIdleMinutes` says the time for every build of the project's cells, and the
 command line's `--server-idle` goes before it ("build.kpp.user" below). The server's log says why it went (`idle for
-5 minutes: exiting`). `--no-server` builds with no server at all, in a project's directory and with `--run` and
+5 minutes: exiting`). Once a server has waited 30 s after a request, it gives the free memory its allocator keeps
+back to the system ("The allocator" below), and its log says how much (`waited 30s: 1390 MB of free memory given
+back`): the next build maps what it needs again. `--no-server` builds with no server at all, in a project's directory and with `--run` and
 `--test`: the build runs in a kpp process that ends with it, and nothing is left in memory; the next build then
 reads the whole program again. tests\project.ps1 (serveridle) builds with `--server-idle 0` and waits for the
 server's log line, and builds with `--no-server` and finds no server.
@@ -144,6 +146,15 @@ compiler/src/allocator.c compiles it into kpp:
 strdup) must return the block rpmalloc's heap of that thread hands out next. Its last line is
 `allocator: rpmalloc 1.4.5`, or `allocator: not rpmalloc 1.4.5: ...` naming the ones that went elsewhere, with exit
 code 1. run_tests' project test and CI's Linux jobs run it.
+
+rpmalloc keeps the memory a thread freed: an ending thread's free spans go to a cache of the process, whose limits
+a compiler never meets, and a block freed after the thread that allocated it ended waits in that thread's heap. A
+build's threads end with it, so a compile server would hold gigabytes that nothing uses. `allocator::trim`
+(allocator.c's `kppAllocatorTrim`) gives them back to the system: the cache's spans but 256 MB, and what the heaps of
+ended threads hold. A living thread's own cache stays. A compile server calls it once it has waited 30 s after a
+request ("How long a compile server stays" above). `kpp --version` with `KPP_ALLOCATOR_TRIM_TEST=1` checks it
+beside threads that allocate, free each other's blocks and end (tests\servers.ps1): its line is
+`allocator trim: checked`.
 
 **Sanitizers.** `--sanitize address` builds with AddressSanitizer: every load and store of kpp's code is checked, and
 a use after free, a heap or stack overflow or a use after return stops the program with ASan's report and exit code

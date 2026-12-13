@@ -988,6 +988,8 @@ auto codegen::Emitter::addDefinition(const std::string& name, const std::string&
   }
   std::string declare = declareFromHeader(text);
   Shared::Definition definition = Shared::definitionOf(text);
+  if (!sh.definitionTexts)
+    Shared::outlineText(definition, sh.fullDebugInfo);
   definition.name = name;
   definition.owner = ownItself || owner.empty() ? name : owner;
   definition.counted = counted;
@@ -1007,9 +1009,9 @@ auto codegen::Emitter::addDefinition(const std::string& name, const std::string&
   {
     // The layouts it and its lambdas used (a call operator emitted on demand: what its
     // emission used, its writer's so far included; emitted again with its writer).
+    // (copied at its size: the session keeps every definition, and the buffer, grown by every use, is reused)
     std::sort(layoutsNow.begin(), layoutsNow.end());
-    layoutsNow.erase(std::unique(layoutsNow.begin(), layoutsNow.end()), layoutsNow.end());
-    definition.layouts = std::move(layoutsNow);
+    definition.layouts.assign(layoutsNow.begin(), std::unique(layoutsNow.begin(), layoutsNow.end()));
     layoutsNow.clear();
   }
   if ((name == owner || onDemand) && !positionsNow.empty())
@@ -1017,8 +1019,7 @@ auto codegen::Emitter::addDefinition(const std::string& name, const std::string&
     // The positions it and its lambdas hold (a global's constructor: its own; an operator emitted on demand: its own, emitted
     // again with its writer).
     std::sort(positionsNow.begin(), positionsNow.end());
-    positionsNow.erase(std::unique(positionsNow.begin(), positionsNow.end()), positionsNow.end());
-    definition.positions = std::move(positionsNow);
+    definition.positions.assign(positionsNow.begin(), std::unique(positionsNow.begin(), positionsNow.end()));
     positionsNow.clear();
   }
   if ((!ownItself || globalInit) && (name == owner || onDemand) && !inlinedNow.empty())
@@ -1026,8 +1027,7 @@ auto codegen::Emitter::addDefinition(const std::string& name, const std::string&
     // The function's own definition, its emission done: what it and its lambdas inlined. (What
     // an operator emitted on demand inlined emits its writer again, and the operator with it.)
     std::sort(inlinedNow.begin(), inlinedNow.end());
-    inlinedNow.erase(std::unique(inlinedNow.begin(), inlinedNow.end()), inlinedNow.end());
-    definition.inlined = std::move(inlinedNow);
+    definition.inlined.assign(inlinedNow.begin(), std::unique(inlinedNow.begin(), inlinedNow.end()));
     inlinedNow.clear();
     if (!ownOperator && !globalInit)
       definition.emitted = std::make_unique<Instantiation>(

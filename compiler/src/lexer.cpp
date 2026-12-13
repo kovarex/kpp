@@ -476,6 +476,8 @@ LexResult lex(std::string_view text, SymbolTable& symbols)
 {
   Lexer lexer(text, symbols);
   lexer.run();
+  // The reserve is a guess of a fifth of the bytes, and a file's tokens are kept as long as its tree.
+  lexer.result.tokens.shrink_to_fit();
   return std::move(lexer.result);
 }
 

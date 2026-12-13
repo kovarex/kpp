@@ -88,6 +88,14 @@ auto codegen::Emitter::debugAskedThisGeneration() -> void
   debugFilesAsked.clear();
 }
 
+auto codegen::Emitter::forgetDebugAsks() -> void
+{
+  std::unordered_map<const Ty*, std::string>().swap(debugTypesAsked);
+  std::unordered_map<const Ty*, std::string>().swap(debugObjectPointersAsked);
+  std::unordered_map<const ParsedFile*, std::string>().swap(debugFilesAsked);
+  debugAskedGeneration = UINT32_MAX;
+}
+
 auto codegen::Emitter::debugType(const Ty* t) -> std::string
 {
   debugAskedThisGeneration();

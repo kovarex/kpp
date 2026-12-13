@@ -2,6 +2,9 @@
 // in Layout.hpp, part of the struct's body in Codegen/Emitter.hpp. A translation unit of its own
 // since 2026-11-05 (codegen.cpp split, stage 2), moved without a change.
 #include "Emitter.hpp"
+#include <mutex>
+#include <set>
+#include <unordered_set>
 
 auto codegen::Emitter::sizeOf(const Ty* t, Node* at) -> uint64_t
 {
@@ -1317,17 +1320,52 @@ auto codegen::Emitter::overlappingMembers(ClassDecl* c, const Ty* key, const Tem
   return overlapping;
 }
 
+namespace codegen
+{
+  // (Node-based sets: an element's address stays while others are added. Which thread interns first
+  // changes no answer: a slot's key and path are only compared and read, never ordered by address.)
+  namespace
+  {
+    std::mutex slotInternLock;
+    std::unordered_set<std::string> slotKeys;
+    std::set<std::vector<uint32_t>> slotPaths;
+  }
+
+  const std::string* internSlotKey(const std::string& key)
+  {
+    std::lock_guard lock(slotInternLock);
+    return &*slotKeys.insert(key).first;
+  }
+
+  const std::vector<uint32_t>* internSlotPath(const std::vector<uint32_t>& path)
+  {
+    std::lock_guard lock(slotInternLock);
+    return &*slotPaths.insert(path).first;
+  }
+}
+
 auto codegen::Emitter::collectVtables(const Ty* key, ClassDecl* c, const TemplateArgs& args, const std::vector<const Ty*>& baseKeys, const std::vector<uint32_t>& baseIndex, int primary, Node* at) -> std::vector<Vtable>
 {
   std::vector<Vtable> tables(1);
   for (size_t i = 0; i < baseKeys.size(); ++i)
   {
     std::vector<Vtable> inherited = structFor(baseKeys[i], at).vtables;
+    // (a base's slots share few paths: each is extended once, not once per slot)
+    std::vector<std::pair<const std::vector<uint32_t>*, const std::vector<uint32_t>*>> extended;
     for (size_t j = 0; j < inherited.size(); ++j)
     {
       Vtable& t = inherited[j];
       for (VtableSlot& s : t.slots)
-        s.ownerPath.insert(s.ownerPath.begin(), baseIndex[i]);
+      {
+        auto it = std::find_if(extended.begin(), extended.end(), [&](const auto& e) { return e.first == s.ownerPath; });
+        if (it == extended.end())
+        {
+          std::vector<uint32_t> path = *s.ownerPath;
+          path.insert(path.begin(), baseIndex[i]);
+          it = extended.insert(extended.end(), {s.ownerPath, internSlotPath(path)});
+        }
+        s.ownerPath = it->second;
+      }
       if (int(i) == primary && j == 0)
       {
         tables[0].slots = std::move(t.slots);
@@ -1356,6 +1394,7 @@ auto codegen::Emitter::collectVtables(const Ty* key, ClassDecl* c, const Templat
   // implicit one after the class's own virtual functions (where no base has the slot), so that the slots of
   // the functions declared before it stay where C's table of them has them (interop/c_object_with_vtable).
   bool virtualByRule = global.hasVirtualDestructor(key);
+  const std::vector<uint32_t>* here = internSlotPath({});
   {
     ArgsScope scope(*this, &args);
     for (Decl* m : c->members)
@@ -1364,12 +1403,17 @@ auto codegen::Emitter::collectVtables(const Ty* key, ClassDecl* c, const Templat
         continue;
       auto* f = static_cast<FunctionDecl*>(m);
       declaresDestructor = declaresDestructor || (f->flags & DF_Destructor);
-      VtableSlot own{methodKey(f), f, key, {}};
-      bool overrides = false;
+      std::string ownKey = methodKey(f);
+      // (interned only once a slot keeps it: most member functions are not virtual)
+      VtableSlot own{nullptr, f, key, here};
       for (const Vtable& t : tables)
         for (const VtableSlot& s : t.slots)
-          if (s.key == own.key)
+          if (*s.key == ownKey)
+          {
+            own.key = s.key;
             own.overridesTest = own.overridesTest || s.overridesTest || (s.function && s.function->testCode);
+          }
+      bool overrides = own.key != nullptr;
       for (Vtable& t : tables)
         for (VtableSlot& s : t.slots)
           if (s.key == own.key)
@@ -1377,10 +1421,11 @@ auto codegen::Emitter::collectVtables(const Ty* key, ClassDecl* c, const Templat
             const Ty* callersExpect = s.result;
             s = own;
             s.result = callersExpect;
-            overrides = true;
           }
       if (overrides || (f->flags & (DF_Virtual | DF_Override)) || ((f->flags & DF_Destructor) && virtualByRule))
       {
+        if (!own.key)
+          own.key = internSlotKey(ownKey);
         bool pointer = false;
         own.result = resultClassOf(f, key, pointer);
         // (Its layout would wait for this one, or this one for it, by which is asked for first. C++
@@ -1398,15 +1443,15 @@ auto codegen::Emitter::collectVtables(const Ty* key, ClassDecl* c, const Templat
   {
     // A class that declares no destructor has an implicit one, virtual when a base's is: it
     // destroys this class's members too, so it takes the destructor slots.
-    VtableSlot implicit{"~", nullptr, key, {}};
+    VtableSlot implicit{internSlotKey("~"), nullptr, key, here};
     bool virtualDestructor = false, deletedBase = false;
     for (const Vtable& t : tables)
       for (const VtableSlot& s : t.slots)
-        deletedBase = deletedBase || (s.key == "~" && s.function && (s.function->flags & DF_Delete));
+        deletedBase = deletedBase || (s.key == implicit.key && s.function && (s.function->flags & DF_Delete));
     // (a base's deleted destructor makes this one deleted, [class.dtor] 7: its slots stay the deleted one's)
     for (Vtable& t : tables)
       for (VtableSlot& s : t.slots)
-        if (s.key == "~" && !deletedBase)
+        if (s.key == implicit.key && !deletedBase)
         {
           s = implicit;
           virtualDestructor = true;
@@ -1486,12 +1531,12 @@ auto codegen::Emitter::emitVtables(const Ty* key, StructInfo& info, Node* at) ->
       // (a covariant override's result moved to the base its callers here expect: until 2026-11-05
       // `Second* s = &both; s->self()` gave the whole object's address back as the Second)
       ResultMove move = covariantMove(slot, at);
-      if (move.bytes && t == 0 && slotKeyed(info, slot.key) == int(s))
+      if (move.bytes && t == 0 && slotKeyed(info, *slot.key) == int(s))
         unsupported(at, "the covariant override " + qualifiedName(slot.function) + " in " + types.toString(key, &symbols) + ": its slot gives a base of its result, where calls through the class want all of it");
-      if (!samePlace(slot.ownerPath, table.path) || move.bytes)
+      if (!samePlace(*slot.ownerPath, table.path) || move.bytes)
       {
         std::string thunk = "@\"thunk." + classIrName(key, info) + "." + std::to_string(t) + "." + std::to_string(s) + "\"";
-        thunks += adjustingThunk(thunk, target, slot, subobjectAtNull(key, table.path, at), subobjectAtNull(key, slot.ownerPath, at), at, move);
+        thunks += adjustingThunk(thunk, target, slot, subobjectAtNull(key, table.path, at), subobjectAtNull(key, *slot.ownerPath, at), at, move);
         target = thunk;
       }
       entries += ", ptr " + target;
@@ -1899,7 +1944,7 @@ auto codegen::Emitter::slotKeyed(const StructInfo& info, const std::string& key)
   if (info.vtables.empty())
     return -1;
   for (size_t i = info.vtables[0].slots.size(); i-- > 0;) // (the last of a key: the one calls through this class use)
-    if (info.vtables[0].slots[i].key == key)
+    if (*info.vtables[0].slots[i].key == key)
       return int(i);
   return -1;
 }
@@ -1917,7 +1962,7 @@ auto codegen::Emitter::virtualCallee(const std::string& addr, const Ty* classTy,
       // (only where the vtable holds the function itself: its class starts the object, so `this` is not moved, and
       // a covariant result is not moved either; elsewhere the slot holds a thunk, and the call stays one through it)
       if (s.function && !(s.function->flags & (DF_Pure | DF_Delete | DF_Destructor)) && (finalClass || (s.function->flags & DF_Final)) &&
-          samePlace(s.ownerPath, {}) && !covariantMove(s, at).bytes)
+          samePlace(*s.ownerPath, {}) && !covariantMove(s, at).bytes)
         return useFunction(s.function, global.classArgsOf(s.owner), s.owner);
     }
   }

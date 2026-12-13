@@ -47,12 +47,14 @@ namespace codegen
   // A key has several slots in a table where a covariant override's result does not start with the
   // class its callers so far expect: the override takes a slot of its own, the last of its key, and
   // the earlier ones keep their callers, each with the result they expect (design.md section 9).
+  // The key and the path are interned (one copy for the process, never freed): every class derived
+  // from another holds all of its slots, so they would be copied for each.
   struct VtableSlot
   {
-    std::string key;                  // name(param types) [const], "~" for the destructor
+    const std::string* key = nullptr; // name(param types) [const], "~" for the destructor; equal keys are one pointer
     FunctionDecl* function = nullptr; // null: pure virtual, or (key "~") the owner's implicit destructor
     const Ty* owner = nullptr;
-    std::vector<uint32_t> ownerPath;
+    const std::vector<uint32_t>* ownerPath = nullptr;
     bool overridesTest = false; // over a test function, whose call notes its site (Emitter::forgetTestCall)
     const Ty* result = nullptr;       // the class whose pointer or reference this slot's callers expect back: the function's that made the slot, whichever overrides it
   };
@@ -64,6 +66,9 @@ namespace codegen
     std::string name;                 // @"vtable.C" for the primary, @"vtable.C.1" and on for the others
     std::string vptrValue;            // what the pointer holds: the address of the first function's slot
   };
+  // The one copy of a slot's key, of its owner's path; safe from any thread.
+  const std::string* internSlotKey(const std::string& key);
+  const std::vector<uint32_t>* internSlotPath(const std::vector<uint32_t>& path);
 
   // A bit field's place in its class's layout: its bits of a storage unit.
   struct BitfieldInfo
@@ -286,8 +291,15 @@ namespace codegen
       // new one).
       struct FoldShape;
       mutable std::shared_ptr<FoldShape> fold;
+      bool outline = false; // text is its outline (outlineText), not its IR
     };
     static Definition definitionOf(std::string text);
+    // A kept session that assembles nothing (Shared::definitionTexts false) keeps of a definition's text only what its later
+    // builds read: its define line, which finds a destructor helper's definition and main's; a hash of the whole text, so that
+    // two outlines are equal only where the texts are; with --debug-info the lines naming a member function's declaration, by
+    // which a class's debug definition lists the functions with code; and each name and type it names, names and types pointing
+    // into the outline. A check of the game kept 1.4 GB of IR it never assembled.
+    static void outlineText(Definition& d, bool debugDeclarations);
     bool programOwned(const std::string& owner) const { return programFunctions.count(owner) != 0; }
     unsigned outputModules() const { return splitPieces ? 2 * moduleCount + unsigned(editFiles.size()) : moduleCount; }
     // Step 4's P2: per module, its program piece as handed to the stream at the barrier (PieceStream),
@@ -493,6 +505,9 @@ namespace codegen
     std::string exceptionMessageOffset = "0"; // where the message is in an Exception, after its vtable pointer
     uint64_t exceptionMessageMark = 0;                   // the byte of Exception's message (a String) that says heap or small
     std::vector<std::vector<Definition>> definitions;    // per module, sorted by text at the end (as SharedText sorts)
+    // False in the kept session of a check (CodegenOptions::assemble false) of a debug build: it never assembles a module, so
+    // each definition keeps its outline alone (outlineText); a build that would assemble declines it (rebuildModules).
+    bool definitionTexts = true;
     // Folding (kovarex, 2026-12-07: "Fold identical instances of the same template in debug builds?", "Yes, fold them"): a debug
     // build of several modules, and a release build, compile once each set of instances whose code and lines are the same (the
     // same template's, whose types have the same layouts and whose callees are folded alike), the one its key's order keeps;
@@ -1048,6 +1063,49 @@ namespace codegen
       i = end - 1;
     }
     return d;
+  }
+
+  inline void Shared::outlineText(Definition& d, bool debugDeclarations)
+  {
+    if (d.outline)
+      return;
+    std::string_view t = d.text;
+    size_t define = t.starts_with("define ") ? 0 : t.find("\ndefine ");
+    size_t headerEnd = define == std::string_view::npos ? 0 : t.find('\n', define + 1);
+    headerEnd = headerEnd == std::string_view::npos ? t.size() : headerEnd;
+    size_t size = headerEnd + 20;
+    for (auto [at, length] : d.names)
+      size += length + 1;
+    for (auto [at, length] : d.types)
+      size += length + 1;
+    std::string out;
+    out.reserve(size);
+    out.append(t.substr(0, headerEnd));
+    char hash[24];
+    snprintf(hash, sizeof hash, "\n; %016llx\n", (unsigned long long)NameHash::hash(t.data(), t.size()));
+    out += hash;
+    if (debugDeclarations)
+    {
+      static constexpr std::string_view declaration = ", declaration: !T";
+      for (size_t at = t.find(declaration); at != std::string_view::npos;)
+      {
+        size_t from = t.rfind('\n', at);
+        from = from == std::string_view::npos ? 0 : from + 1;
+        size_t to = t.find('\n', at);
+        to = to == std::string_view::npos ? t.size() : to;
+        out.append(t.substr(from, to - from)).push_back('\n');
+        at = to == t.size() ? std::string_view::npos : t.find(declaration, to);
+      }
+    }
+    for (auto& span : {&d.names, &d.types})
+      for (auto& [at, length] : *span)
+      {
+        uint32_t now = uint32_t(out.size());
+        out.append(t.substr(at, length)).push_back('\n');
+        at = now;
+      }
+    d.text = std::move(out);
+    d.outline = true;
   }
 
   // Folding (Shared::foldInstances, Codegen/FoldInstances.cpp): takes the shape of each definition that has none, keys the

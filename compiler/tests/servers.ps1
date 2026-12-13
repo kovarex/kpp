@@ -336,6 +336,17 @@ else
   $ErrorActionPreference = 'Stop'
 }
 
+# A server that waits gives the allocator's free memory back (allocator.hpp, trim), on its idle check's thread,
+# while a client may come: the trim run again and again beside threads that allocate, free each other's blocks
+# and end must leave every block as it was, and give memory back once all are free.
+$ErrorActionPreference = 'Continue'
+$env:KPP_ALLOCATOR_TRIM_TEST = '1'
+$said = (& $copy --version 2>&1) -join "`n"
+$trimExit = $LASTEXITCODE
+$env:KPP_ALLOCATOR_TRIM_TEST = $null
+$ErrorActionPreference = 'Stop'
+if ($trimExit -ne 0 -or $said -notmatch '(?m)^allocator trim: checked\r?$') { Fail "the allocator's trim beside allocating threads (exit $trimExit): $(($said -split "`n") | Select-Object -Last 2)" }
+
 StopLeftovers
 if ($failed -eq 0) { "ok   servers: one exits when its kpp changes, --stop-all-servers stops them all, stale server files go, one server writes each client's diagnostic form, Visual Studio's own variables leave a replay a replay, a client waits for a server that starts slowly, no client reaches another kpp's server or runs another kpp's copy" }
 exit $failed

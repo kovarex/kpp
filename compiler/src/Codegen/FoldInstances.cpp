@@ -203,7 +203,10 @@ void takeShape(const Shared& sh, const Definition& d)
       if (name != d.name)
         s->uses.resize(placeOf(t, name, s->names, nameIndex) + 1, 2);
     }
-    d.fold = std::move(s);
+    // (most take no address: one shape for them all, as the session keeps a shape per definition and a non-candidate's is
+    // only read)
+    static const std::shared_ptr<FoldShape> none = std::make_shared<FoldShape>();
+    d.fold = s->names.empty() ? none : std::move(s);
     return;
   }
   s->name = d.name;
