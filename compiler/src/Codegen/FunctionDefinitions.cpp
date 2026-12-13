@@ -399,6 +399,7 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
           allocas += "  " + ps + " = alloca " + (isRef ? std::string("ptr") : parameterType(pt, f)) + "\n";
           fn += "  store " + (isRef ? std::string("ptr") : parameterType(pt, f)) + " " + paramNames[slot] + ", ptr " + ps + "\n";
           local = {ps, pt, isRef};
+          referenceByValue(local, paramNames[slot]);
         }
         // (a pack's elements are the debugger's as one each: name#k)
         if (pd->name != UINT32_MAX)

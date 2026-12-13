@@ -988,6 +988,14 @@ auto codegen::Emitter::thisPointer(Node* at) -> std::string
   return r;
 }
 
+auto codegen::Emitter::referenceByValue(Local& local, const std::string& value) -> void
+{
+  if (!local.isRef)
+    return;
+  local.inlineValue = value;
+  local.inlineType = "ptr";
+}
+
 auto codegen::Emitter::inlineParameterAddress(const Local& local) -> std::string
 {
   if (local.isRef)

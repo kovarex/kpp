@@ -1,0 +1,113 @@
+// spec: a reference parameter is the object its argument named wherever its function reads it, writes it or takes its address: in a loop that writes through it, in a catch after a call that threw, in a lambda capturing it by reference (the caller's object, through a copy of the closure too) and by copy (its value then), in a structured binding of it, moved from as an rvalue reference, bound to another reference and passed on to a function taking one, compared by address with its argument, a reference to a pointer the function points elsewhere, each element of a pack of references, and a generic lambda's parameter
+// factorio: code generation read a reference parameter's address from its stack slot at each use, 190,171 loads in the game's debug code (2026-12-13); a reference is never bound again, so the function now reads its parameter itself, and keeps the slot only for the debugger
+// (a value the compiler cannot know)
+i32 opaque(i32 n) { return std::getenv("KPP_SPEC_NEVER_SET") ? 0 : n; }
+struct Pair
+{
+  i32 a = 0;
+  i32 b = 0;
+};
+void bumpAll(i32& total, std::Vector<i32>& seen, i32 times)
+{
+  for (i32 i = 0; i < times; ++i)
+  {
+    total += i;
+    seen.push_back(total);
+    if (total > opaque(5))
+      total -= 1;
+  }
+}
+void mayThrow(i32 n)
+{
+  if (n == opaque(2))
+    throw std::RuntimeError("two");
+}
+i32 caught(i32& counter)
+{
+  try
+  {
+    counter += 1;
+    mayThrow(counter);
+    counter += 10;
+  }
+  catch (...)
+  {
+    counter += 100;
+  }
+  return counter;
+}
+i32 captured(i32& value)
+{
+  auto byCopy = [value]() { return value + 1; };
+  auto byReference = [&value]()
+  {
+    value *= 2;
+    return value;
+  };
+  byReference();
+  auto copy = byReference;
+  copy();
+  return byCopy() * 1000 + value;
+}
+i32 split(Pair& p)
+{
+  auto& [first, second] = p;
+  first += 5;
+  second = first * 2;
+  return p.a + p.b;
+}
+std::String take(std::String&& text)
+{
+  std::String moved = std::move(text);
+  moved << "!";
+  return moved;
+}
+void addTo(i32& target, i32 amount) { target += amount; }
+i32 relay(i32& x, const i32& original)
+{
+  i32& alias = x;
+  addTo(alias, 7);
+  addTo(x, 1);
+  return &x == &original ? x : -1;
+}
+i32 elsewhere = 99;
+void retarget(i32*& p) { p = &elsewhere; }
+template<class... Ts>
+void doubleAll(Ts&... values)
+{
+  ((values *= 2), ...);
+}
+int main()
+{
+  i32 total = 0;
+  std::Vector<i32> seen;
+  bumpAll(total, seen, opaque(5));
+  std::println(total, " ", seen.size(), " ", seen.back());
+  i32 counter = 1;
+  i32 first = caught(counter);
+  i32 second = caught(counter);
+  std::println(first, " ", second, " ", counter);
+  i32 value = 3;
+  std::println(captured(value), " ", value);
+  Pair p(1, 2);
+  std::println(split(p), " ", p.a, " ", p.b);
+  std::String s = "hi";
+  std::println(take(std::move(s)));
+  i32 x = 10;
+  std::println(relay(x, x), " ", x);
+  i32 local = 5;
+  i32* pointer = &local;
+  retarget(pointer);
+  std::println(*pointer, " ", pointer == &elsewhere, " ", local);
+  i32 a = 1;
+  i64 b = 20;
+  f64 c = 1.5;
+  doubleAll(a, b, c);
+  std::println(a, " ", b, " ", c);
+  auto twice = [](auto& v) { v = v + v; };
+  std::String word = "ab";
+  twice(word);
+  twice(a);
+  std::println(word, " ", a);
+  return 0;
+}
