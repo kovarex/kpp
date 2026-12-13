@@ -798,13 +798,17 @@ auto codegen::Emitter::preEvaluateGlobal(VariableDecl* v, Node* at, const Ty* cl
   }
   pre.value = value;
   pre.type = st;
+  // A class's or an array's value is the evaluation below, so it is not folded first (until 2026-12-13 it was, and the
+  // fold's object thrown away: 4,110 of the game's globals).
+  bool object = isClass(st) || st->kind == TyKind::Array;
+  if (!object)
   {
     ConstContextScope context(*this, def);
     pre.scalar = foldAs(foldConst(value), st);
     if (pre.scalar && !pre.scalar->isScalar())
       pre.scalar.reset();
-    pre.folded = true;
   }
+  pre.folded = true;
   const std::optional<ConstValue>& c = pre.scalar;
   bool scalarInit = c && (((st->kind == TyKind::Int || st->kind == TyKind::Char || st->kind == TyKind::Enum) && !c->isFloat()) ||
                           st->kind == TyKind::Float || st->kind == TyKind::Bool);
@@ -817,6 +821,8 @@ auto codegen::Emitter::preEvaluateGlobal(VariableDecl* v, Node* at, const Ty* cl
     ConstContextScope context(*this, def);
     GlobalScope::clearConstantReason();
     pre.data = global.evaluateInitializer(st, value, def->file, def, classArgs, foldHooks(at, layoutFailed));
+    if (!pre.data && layoutFailed && object)
+      throw Unsupported{}; // the failed layout reported itself, as the fold throws it
     pre.why = pre.data ? std::string() : GlobalScope::constantReason();
     pre.evaluated = true;
     if (pre.data && pureData(st, at))

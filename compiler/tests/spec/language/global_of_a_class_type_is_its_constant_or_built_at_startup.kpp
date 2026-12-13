@@ -1,0 +1,35 @@
+// spec: a global of a class or array type whose initializer is a constant holds that constant (`7 30`); one whose constant fails, a vector whose evaluation leaves its memory allocated, is built at startup, once (`14 1`)
+// found by plan row 3 (2026-12-13): codegen folded such an initializer and threw the object away before evaluating it again for its constant data
+struct Pair
+{
+  i32 a = 0;
+  i32 b = 0;
+};
+
+i32 built = 0;
+
+std::Vector<i32> squares(i32 n)
+{
+  if !consteval
+  {
+    ++built; // (a write to a global would fail the constant by itself)
+  }
+  std::Vector<i32> values;
+  for (i32 i = 1; i <= n; ++i)
+    values.push_back(i * i);
+  return values;
+}
+
+const Pair PAIR{3, 4};
+constexpr i32 TABLE[] = {10, 20};
+const std::Vector<i32> SQUARES = squares(3);
+
+i32 main()
+{
+  std::println(PAIR.a + PAIR.b, " ", TABLE[0] + TABLE[1]);
+  i32 sum = 0;
+  for (i32 v : SQUARES)
+    sum += v;
+  std::println(sum, " ", built);
+  return 0;
+}
