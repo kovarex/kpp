@@ -1766,7 +1766,10 @@ auto GlobalScope::Impl::withNamespaceUsings(const Lookup& l, int depth) -> Looku
       merged.push_back(e);
     else if (isUsing(e.decl))
     {
-      Lookup target = usingTarget(static_cast<UsingNameDecl*>(e.decl), depth + 1);
+      // (a using-declaration of a name that another namespace's using-declaration brings in: the functions that one names,
+      // `using mid::twice;` with mid's `using lib::twice;`, as std's `using ::tan;` is for `using std::tan;`. Until
+      // 2026-12-13 the set held the using-declaration itself, which codegen took for a function's address)
+      Lookup target = withNamespaceUsings(usingTarget(static_cast<UsingNameDecl*>(e.decl), depth + 1), depth + 1);
       if (!target.decl || target.decl->kind != NodeKind::FunctionDecl)
         return l;
       if (target.overloads)

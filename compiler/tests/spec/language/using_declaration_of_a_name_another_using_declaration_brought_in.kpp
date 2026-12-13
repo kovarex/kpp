@@ -1,0 +1,34 @@
+// spec: a namespace's using-declaration of a name that another namespace's using-declaration brought in names the functions that one names, as in C++ ([namespace.udecl] 1): freestyle's `using mid::twice;`, with mid's `using lib::twice;`, calls lib::twice, beside freestyle's own twice(i32), which a call of an f64 does not take; a third namespace's using-declaration of freestyle's name takes both, and so do qualified calls
+// found declaring std's <cmath> functions as using-declarations of C's (2026-12-13): a namespace's `using std::tan;` and its call were "codegen does not support taking the address of tan" (the call's set held the using-declaration itself)
+namespace lib
+{
+  f64 twice(f64 x) { return 2 * x; }
+}
+
+namespace mid
+{
+  using lib::twice;
+}
+
+namespace freestyle
+{
+  using mid::twice;
+  i32 twice(i32 x) { return 1000 + x; }
+
+  f64 ofReal(f64 x) { return twice(x); }
+  i32 ofInteger(i32 x) { return twice(x); }
+}
+
+namespace outer
+{
+  using freestyle::twice;
+
+  f64 deep(f64 x) { return twice(x); }
+}
+
+i32 main()
+{
+  std::println(freestyle::ofReal(0.5), " ", freestyle::ofInteger(3), " ", outer::deep(2.0), " ", freestyle::twice(0.25), " ", outer::twice(4),
+               " ", mid::twice(8.0));
+  return 0;
+}
