@@ -16,3 +16,11 @@ template<typename T> concept Integral = isIntegral<T>;
 template<typename T> concept SignedIntegral = Integral<T> && isSigned<T>;
 template<typename T> concept UnsignedIntegral = Integral<T> && !SignedIntegral<T>;
 template<typename T> concept FloatingPoint = isFloatingPoint<T>;
+// std::invocable, regular_invocable, predicate: F called with Args as invoke calls it (a member function's pointer given
+// its object too), isInvocable. RegularInvocable is Invocable, as in C++, where it adds only what the call must not do,
+// which no compiler checks: each subsumes the other, so a template taking one is not chosen over one taking the other.
+// Predicate is a RegularInvocable whose result converts to bool, and subsumes both.
+template<typename F, typename... Args> concept Invocable = isInvocable<F, Args...>;
+template<typename F, typename... Args> concept RegularInvocable = Invocable<F, Args...>;
+template<typename F, typename... Args>
+concept Predicate = RegularInvocable<F, Args...> && isConvertible<InvokeResult<F, Args...>, bool>;

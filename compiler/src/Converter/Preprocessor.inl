@@ -2827,6 +2827,7 @@
     {"convertible_to", "std::ConvertibleTo"}, {"equality_comparable", "std::EqualityComparable"},
     {"same_as", "std::SameAs"}, {"derived_from", "std::DerivedFrom"}, {"integral", "std::Integral"},
     {"signed_integral", "std::SignedIntegral"}, {"unsigned_integral", "std::UnsignedIntegral"}, {"floating_point", "std::FloatingPoint"},
+    {"invocable", "std::Invocable"}, {"regular_invocable", "std::RegularInvocable"}, {"predicate", "std::Predicate"},
     // misc C++
     {"sig_atomic_t", "::sig_atomic_t"}, {"isupper", "::isupper"},
     {"ratio", "std::Ratio"}, {"nano", "std::Nano"}, {"micro", "std::Micro"}, {"milli", "std::Milli"}, {"centi", "std::Centi"}, {"deci", "std::Deci"}, {"kilo", "std::Kilo"}, {"mega", "std::Mega"},

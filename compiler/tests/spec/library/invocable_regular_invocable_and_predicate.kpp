@@ -1,0 +1,48 @@
+// spec: the library's Invocable, RegularInvocable and Predicate (std::invocable, regular_invocable, predicate) are concepts defined as C++ defines them: Invocable<F, Args...> is isInvocable (a lambda, a function, a member function's pointer given its object), RegularInvocable is Invocable, and Predicate a RegularInvocable whose result converts to bool, which subsumes Invocable, so a template taking it is chosen for a lambda returning a bool; a type-constraint (`template <std::Invocable<i32> F>`) and a concept of two joined by || (`IndexFn<Fn> || IndexPosFn<Fn>`) take them; clang and g++ print the same
+// found by the Blender thread (2026-12-13): BLI_index_mask.hh's ForeachIndexFn is `IndexFn<Fn> || IndexPosFn<Fn>`, each a `std::invocable<Fn, int64_t>`: "'invocable' is not declared", and 2,393 errors of the constraints of IndexMask::foreach_index, foreach_segment and their optimized forms
+template <typename Fn>
+concept IndexFn = std::Invocable<Fn, i64>;
+template <typename Fn>
+concept IndexPosFn = std::Invocable<Fn, i64, i64>;
+template <typename Fn>
+concept ForeachIndexFn = IndexFn<Fn> || IndexPosFn<Fn>;
+
+template <ForeachIndexFn Fn>
+i64 forEachIndex(i64 count, Fn&& fn)
+{
+  i64 sum = 0;
+  for (i64 i = 0; i < count; ++i)
+  {
+    if constexpr (IndexPosFn<Fn>)
+      sum += fn(i * 10, i);
+    else
+      sum += fn(i);
+  }
+  return sum;
+}
+
+template <std::Invocable<i32> F> const char* kind(F) { return "invocable"; }
+template <std::Predicate<i32> F> const char* kind(F) { return "predicate"; }
+
+template <std::RegularInvocable<i32> F> i32 twice(F f) { return f(1) + f(2); }
+
+struct Counter
+{
+  i32 at = 3;
+
+  i32 next() const { return this.at + 1; }
+};
+
+i32 triple(i32 x) { return x * 3; }
+
+i32 main()
+{
+  std::println(forEachIndex(4, [](i64 i) { return i; }), " ", forEachIndex(4, [](i64 i, i64 pos) { return i + pos; }));
+  std::println(kind([](i32 x) { return x > 2; }), " ", kind([](i32 x) { return std::toString(x); }), " ", kind(triple));
+  std::println(twice([](i32 x) { return x * 5; }));
+  std::println(std::Invocable<decltype(&Counter::next), const Counter&>, " ", std::Invocable<i32 (*)(i32), i32>, " ",
+               std::Invocable<i32 (*)(i32), Counter>, " ", std::Invocable<i32>);
+  std::println(std::Predicate<i32 (*)(i32), i32>, " ", std::Predicate<std::String (*)(i32), i32>, " ",
+               std::RegularInvocable<decltype(triple), i32>, " ", std::RegularInvocable<decltype(triple), const char*>);
+  return 0;
+}
