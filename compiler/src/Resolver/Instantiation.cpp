@@ -3301,14 +3301,14 @@ auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out) -> void
         for (Decl* tp : f->templateParams)
           params.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
         Lookup l = lookupQualified(qualifier, lexicalScopeOf(f), &params, 0);
-        if (l.scope && l.scope->kind == ScopeKind::Class)
+        if (l.scope && (l.scope->kind == ScopeKind::Class || l.scope->kind == ScopeKind::Enum)) // (a kpp enum's method: the enum's, as the walk has it)
         {
           out.scope = l.scope;
           out.params.writtenIn = f->file;
           // An instance's copy of a specialisation's member, which specializationMembers does not hold (it holds the
           // original): that specialisation's scope too, whose members the body reads (`R r;` in `template <typename T>
           // usize P<T, bool>::g()` is P<T, bool>'s R, never the primary template's).
-          if (f->attributes & ATTR_InstanceCopy)
+          if ((f->attributes & ATTR_InstanceCopy) && l.scope->kind == ScopeKind::Class)
           {
             if (Scope* special = fullSpecializationScope(qualifier, lexicalScopeOf(f), &params, f->file, f->token))
               out.scope = special;

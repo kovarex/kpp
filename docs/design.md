@@ -736,8 +736,10 @@ a `String` passes its `c_str()`, and a hand-written `fromStr` replaces it.
 Inside the enum's methods `this` is the value and the enumerators are in scope unqualified. A method that is not
 const changes the value it is called on, as a class's method changes its object (`void turn() { this =
 Direction(...); }`, then `d.turn()` changes d); a const method's `this` is const, and a method that is not const is
-not called on a const value. In a member function template too, `this` is the value. A static data member declared
-in the enum and defined after it (`const std::Array<Dir, 2> Dir::vertical = {...};`) is that member, as a class's is.
+not called on a const value. In a member function template too, `this` is the value. A static data member or a
+method declared in the enum and defined after it (`const std::Array<Dir, 2> Dir::vertical = {...};`, `i32
+Dir::code(i32 k) const {...}`) is that member, as a class's is, and a definition that matches no declaration in the
+enum is an error; such a method's body does not name `this` yet (an error).
 
 An enum may declare constructors, as a class does (`Direction() { this = None; }`). Its default constructor makes
 every value of it that has no initializer, wherever kpp would make it zero: a local, a global, a static, a member, an

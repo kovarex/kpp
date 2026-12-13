@@ -1,0 +1,95 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): a kpp enum's methods defined after the enum in another file, a method's body edited, that method moved into the enum's file and edited again, lines added above the other and its body edited; undone. Each build is incremental, and each method stays the enum's member, called on the value (kpp/enum_method_defined_after_the_enum_is_called_on_its_value)
+// steps: incremental
+//--- step: the program
+enum class Dir : u8
+{
+  { North, East, South, West }
+  i32 code(i32 k) const;
+  static i32 count(i32 k);
+};
+
+i32 main()
+{
+  Dir d = Dir::South;
+  std::println(d.code(3), " ", Dir::count(4));
+  return 0;
+}
+// expect: 21 104
+//--- file: methods.kpp
+i32 Dir::code(i32 k) const { return 7 * k; }
+i32 Dir::count(i32 k) { return 100 + k; }
+//--- step: code's body edited
+enum class Dir : u8
+{
+  { North, East, South, West }
+  i32 code(i32 k) const;
+  static i32 count(i32 k);
+};
+
+i32 main()
+{
+  Dir d = Dir::South;
+  std::println(d.code(3), " ", Dir::count(4));
+  return 0;
+}
+// expect: 27 104
+//--- file: methods.kpp
+i32 Dir::code(i32 k) const { return 9 * k; }
+i32 Dir::count(i32 k) { return 100 + k; }
+//--- step: code moved into the enum's file
+enum class Dir : u8
+{
+  { North, East, South, West }
+  i32 code(i32 k) const;
+  static i32 count(i32 k);
+};
+
+i32 main()
+{
+  Dir d = Dir::South;
+  std::println(d.code(3), " ", Dir::count(4));
+  return 0;
+}
+i32 Dir::code(i32 k) const { return 9 * k; }
+// expect: 27 104
+//--- file: methods.kpp
+i32 Dir::count(i32 k) { return 100 + k; }
+//--- step: code edited again, lines added above count, count's body edited
+enum class Dir : u8
+{
+  { North, East, South, West }
+  i32 code(i32 k) const;
+  static i32 count(i32 k);
+};
+
+i32 main()
+{
+  Dir d = Dir::South;
+  std::println(d.code(3), " ", Dir::count(4));
+  return 0;
+}
+i32 Dir::code(i32 k) const { return 11 * k; }
+// expect: 33 204
+//--- file: methods.kpp
+
+
+
+i32 Dir::count(i32 k) { return 200 + k; }
+//--- step: all undone
+enum class Dir : u8
+{
+  { North, East, South, West }
+  i32 code(i32 k) const;
+  static i32 count(i32 k);
+};
+
+i32 main()
+{
+  Dir d = Dir::South;
+  std::println(d.code(3), " ", Dir::count(4));
+  return 0;
+}
+// expect: 21 104
+//--- file: methods.kpp
+i32 Dir::code(i32 k) const { return 7 * k; }
+i32 Dir::count(i32 k) { return 100 + k; }

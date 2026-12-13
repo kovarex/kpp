@@ -63,11 +63,17 @@ auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached) ->
           f->attributes |= ATTR_MemberSpecialization;
       }
     }
-    if (l.scope && (l.scope->kind == ScopeKind::Class || l.scope->kind == ScopeKind::Namespace))
+    bool member = l.scope && (l.scope->kind == ScopeKind::Class || l.scope->kind == ScopeKind::Enum);
+    if (l.scope && (member || l.scope->kind == ScopeKind::Namespace))
       if (auto it = localTypesOfOutOfLine.find(f); it != localTypesOfOutOfLine.end())
         for (Scope* local : it->second)
           local->parent = l.scope; // a class declared in `void A::f() {...}` sees A's members
-    if (l.scope && l.scope->kind == ScopeKind::Class)
+    // A kpp enum's method defined outside the enum (`i32 Dir::code(i32 k) const {...}`) is its member as a class's is: its
+    // declaration's `static` and the enum's `this` (owningClassOf). Until 2026-12-13 it was attached to nothing and
+    // emitted as a free function, so a method's callers passed the value it was called on where its definition took its
+    // first parameter (`d.code(3)` printed garbage for 21), silently, and whether a call declared it in every module
+    // or one depended on which thread emitted first (kpp/enum_method_defined_after_the_enum_is_called_on_its_value).
+    if (member)
     {
       l.scope->outOfLineMembers.push_back(f);
       outOfLineScope[f] = l.scope; // (a compile server's later build may take it out again)

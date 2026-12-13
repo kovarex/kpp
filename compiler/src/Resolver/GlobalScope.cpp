@@ -464,7 +464,7 @@ void GlobalScope::finishIndex()
     if (impl->declarationOfDefinition(f))
       continue;
     Decl* cls = impl->owningClassOf(f);
-    if (!cls || cls->kind != NodeKind::ClassDecl)
+    if (!cls || (cls->kind != NodeKind::ClassDecl && cls->kind != NodeKind::EnumDecl))
       continue;
     // Constructors, destructors and conversions are no entries of the class's scope: its members.
     // (Not a read of the member list: the answer is the special members', whose edits a compile
@@ -472,7 +472,7 @@ void GlobalScope::finishIndex()
     const uint32_t special = DF_Constructor | DF_Destructor | DF_Conversion;
     bool declared = false;
     if (f->flags & special)
-      for (Decl* m : static_cast<ClassDecl*>(cls)->members)
+      for (Decl* m : cls->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(cls)->members : static_cast<EnumDecl*>(cls)->members)
         if (!declared && m->kind == NodeKind::FunctionDecl && m != f && (m->flags & special) == (f->flags & special) &&
             !static_cast<FunctionDecl*>(m)->body)
           declared = (f->flags & DF_Destructor) ||
@@ -3309,10 +3309,10 @@ GlobalScope::ChangedName GlobalScope::changedNameOf(const FunctionDecl* f)
   ChangedName out{impl->functionSymbol(f->name), nullptr};
   if (f->parent && f->parent->kind == NodeKind::ClassDecl)
     out.classScope = f->parent->ownScope ? static_cast<const void*>(f->parent->ownScope) : ChangedName::anyClass;
-  else if (auto it = impl->outOfLineScope.find(f); it != impl->outOfLineScope.end())
+  else if (auto it = impl->outOfLineScope.find(f); it != impl->outOfLineScope.end() && it->second->kind == ScopeKind::Class)
     out.classScope = it->second;
   else if (f->name.parts.size() > 1)
-    out.classScope = ChangedName::anyClass; // `X::f` whose class is not known here: every class's f
+    out.classScope = ChangedName::anyClass; // `X::f` whose class is not known here, or a kpp enum's method: every class's f
   out.memberOnly = out.classScope && !(f->flags & DF_Friend); // (a friend defined in its class is found by ADL, recorded by name)
   return out;
 }

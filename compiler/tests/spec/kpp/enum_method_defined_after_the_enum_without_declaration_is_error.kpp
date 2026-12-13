@@ -1,0 +1,15 @@
+// spec: a kpp enum's method defined after the enum whose signature matches no declaration in the enum is an error, as a class's is
+// error: the out-of-line definition of Dir::code matches no declaration in Dir
+enum class Dir : u8
+{
+  { North, East, South, West }
+  i32 code(i32 k) const;
+};
+
+i32 Dir::code(i64 k) const { return 7 * i32(k); }
+
+i32 main()
+{
+  std::println(Dir::South.code(3));
+  return 0;
+}

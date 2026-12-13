@@ -1,0 +1,22 @@
+// spec: a method of a kpp enum declared in a class template, defined after the class, is the enum's member in each instance of the class: it reads the instance's arguments
+template<typename T>
+struct Box
+{
+  enum class Kind : u8
+  {
+    { A, B }
+    i32 code(i32 k) const;
+    static i32 size() { return i32(sizeof(T)); }
+  };
+  T value;
+};
+
+template<typename T>
+i32 Box<T>::Kind::code(i32 k) const { return 7 * k + i32(sizeof(T)); }
+
+i32 main()
+{
+  Box<i64>::Kind k = Box<i64>::Kind::B;
+  std::println(k.code(3), " ", Box<i16>::Kind::A.code(1), " ", Box<i64>::Kind::size());
+  return 0;
+}

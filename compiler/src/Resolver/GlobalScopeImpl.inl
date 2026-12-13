@@ -870,7 +870,7 @@
         for (Decl* p : f->templateParams)
           params.push(static_cast<TemplateParamDecl*>(p)->name, p);
         Lookup l = lookupQualified(qualifier, lexicalScopeOf(f), &params, 0);
-        if (l.scope && l.scope->kind == ScopeKind::Class)
+        if (l.scope && (l.scope->kind == ScopeKind::Class || l.scope->kind == ScopeKind::Enum)) // (a kpp enum's method too)
           return l.scope->owner;
       }
     }
