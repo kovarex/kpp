@@ -496,14 +496,16 @@ public:
   bool endRewalk();
   void forgetWalks(const ParsedFile& file);
   std::vector<const void*> instancesWalksUse(const ParsedFile& file);
-  // Those of the instances (the old walks' of file, or with no file those that the old checks of instances checked again
-  // asked for: recheckInstancesOf's unasked) no walk or used instance asks for now, and what only they asked
+  // Those of the instances (the old walks' of the files walked again, and those that the old checks of instances checked
+  // again asked for: recheckInstancesOf's unasked) no walk or used instance asks for now, and what only they asked
   // for, taken out of the tables with their statistics and errors (a server's edit; a build from
   // scratch never makes them): what the report counted of them added to dropped, their templates to
   // templates. (One codegen still asks for, through a use the recorded dependencies do not hold, it
-  // makes again from its template: the same code, made after the resolve.)
-  void dropUnusedInstances(const std::vector<const void*>& instances, const ParsedFile* file, InstantiationStats& dropped,
-                           std::vector<const Decl*>& templates, std::vector<const Ty*>& droppedClasses);
+  // makes again from its template: the same code, made after the resolve.) One call for all the files: each call
+  // goes over every unit's recorded uses.
+  void dropUnusedInstances(const std::vector<const void*>& instances, const std::vector<const ParsedFile*>& files,
+                           InstantiationStats& dropped, std::vector<const Decl*>& templates,
+                           std::vector<const Ty*>& droppedClasses);
   // What the instances a rewalk made (beginRewalk to endRewalk) added to the report's counts.
   InstantiationStats rewalkCounts() const;
   // Whether the class instance classTy is made now: asked for by a walk, a check or codegen, and taken out by no drop since.

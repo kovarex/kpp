@@ -2201,25 +2201,29 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   // What the old walks asked for and no one asks for now (an old lambda's closure in a template's
   // instance): taken out, as a build from scratch never makes it; the instances the rewalk made
   // counted in. The report's counts and the instances' statistics follow.
+  // So are the instances that the old checks of the instances checked again asked for, and that no unit asked for before the
+  // walks: those the walks asked for now aside, what no walk reaches goes, with what only it asked for (an instance of a
+  // template body the edit took back from calling another template: `twiceOf<i32>`, and the `addOne<i32>` it called). One
+  // call takes them all out, as each goes over every unit's recorded uses (until 2026-12-14 one for each file walked again:
+  // the game's edit that adds a data member to Inserter walks 9 files again, and its resolve took 2.46 s, now 1.93 s).
   GlobalScope::InstantiationStats droppedCounts{};
   std::vector<const Decl*> droppedTemplates;
   std::sort(unasked.begin(), unasked.end());
   unasked.erase(std::unique(unasked.begin(), unasked.end()), unasked.end());
+  std::vector<const void*> staleUses;
+  std::vector<const ParsedFile*> walkedFiles;
   for (size_t n = 0; same && n < walked.size(); ++n)
   {
     const ParsedFile& file = *kept.parsed[walked[n]];
-    std::vector<const void*> after = global.instancesWalksUse(file), dropped;
-    std::set_difference(before[n].begin(), before[n].end(), after.begin(), after.end(), std::back_inserter(dropped));
-    global.dropUnusedInstances(dropped, &file, droppedCounts, droppedTemplates, kept.droppedClasses); // (its declarations' typing too)
-    std::vector<const void*> left;
+    std::vector<const void*> after = global.instancesWalksUse(file), left;
+    std::set_difference(before[n].begin(), before[n].end(), after.begin(), after.end(), std::back_inserter(staleUses));
+    walkedFiles.push_back(&file); // (its declarations' typing too)
     std::set_difference(unasked.begin(), unasked.end(), after.begin(), after.end(), std::back_inserter(left));
     unasked = std::move(left);
   }
-  // So are the instances that the old checks of the instances checked again asked for, and that no unit asked for before the
-  // walks: those the walks asked for now aside (above), what no walk reaches goes, with what only it asked for (an instance
-  // of a template body the edit took back from calling another template: `twiceOf<i32>`, and the `addOne<i32>` it called).
-  if (same && !unasked.empty())
-    global.dropUnusedInstances(unasked, nullptr, droppedCounts, droppedTemplates, kept.droppedClasses);
+  staleUses.insert(staleUses.end(), unasked.begin(), unasked.end());
+  if (same)
+    global.dropUnusedInstances(staleUses, walkedFiles, droppedCounts, droppedTemplates, kept.droppedClasses);
   GlobalScope::InstantiationStats made = global.rewalkCounts();
   if (same && (made.classes || made.functions || made.bodies || !droppedTemplates.empty()))
   {

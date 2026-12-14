@@ -5195,26 +5195,30 @@ bool GlobalScope::hasClassInstance(const Ty* classTy) const
   return shard.classes.count(classTy) != 0;
 }
 
-void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances, const ParsedFile* file, InstantiationStats& dropped,
-                                      std::vector<const Decl*>& templates, std::vector<const Ty*>& droppedClasses)
+void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances, const std::vector<const ParsedFile*>& files,
+                                      InstantiationStats& dropped, std::vector<const Decl*>& templates,
+                                      std::vector<const Ty*>& droppedClasses)
 {
   // The instances the old walks asked for that no one asks for now, and what only they asked for: a
   // build from scratch never makes them. One pass over every unit's recorded uses (in parallel, by
-  // shard) gives the roots (every walk, file's new ones too, and the declarations' typing) and what
-  // each instance asked for; an instance is used when a root reaches it.
+  // shard) gives the roots (every walk, the files' new ones too, and the declarations' typing) and what
+  // each instance asked for; an instance is used when a root reaches it. (All the files at once: what one
+  // file's old walks asked for that another's asks for now stays, what neither asks for goes, as one file
+  // after another would leave it.)
   auto isInstance = [](uint8_t kind) { return kind == USE_Instance || kind == USE_ClassInstance; };
-  // (A declaration's typing whose declaration the file no longer has, a local of a body replaced by
+  // (A declaration's typing whose declaration its file no longer has, a local of a body replaced by
   // its edit, is no root: what it asked for is the old body's.)
+  std::unordered_set<const ParsedFile*> walkedFiles(files.begin(), files.end());
   std::unordered_set<const Node*> current;
-  if (file)
+  for (const ParsedFile* file : walkedFiles)
     forEachNode(file->decls, [&](Node* n) { current.insert(n); });
   std::vector<std::vector<const void*>> rootParts(std::size(impl->declDependencies) + 1);
   std::vector<const void*> staleUses = instances; // the old walks' requests, and those of the declarations they made
-  if (file)
+  if (!walkedFiles.empty())
   {
     std::lock_guard lock(impl->typeDependenciesMutex);
     for (auto& [owner, deps] : impl->typeDependencyOwners)
-      if (owner->file == file && !current.count(owner))
+      if (walkedFiles.count(owner->file) && !current.count(owner))
       {
         std::lock_guard l(deps->mutex);
         for (auto& [kind, what] : deps->list.uses)
@@ -5305,19 +5309,20 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
   for (const void* p : candidates)
     if (!reached.count(p))
       unused.insert(p);
-  // And every instance made for a closure whose lambda the file no longer has (the edit replaced its
+  // And every instance made for a closure whose lambda its file no longer has (the edit replaced its
   // body): nothing can name that closure, whether or not a recorded request led to the instance (a
   // class instance's, `Hold<Hold<...<closure>>>` ten deep, is no one's recorded request).
   std::unordered_map<const Ty*, bool> goneIn;
   std::function<bool(const Ty*)> gone = [&](const Ty* t)
   {
-    if (!t || !file)
+    if (!t || walkedFiles.empty())
       return false;
     if (auto known = goneIn.find(t); known != goneIn.end())
       return known->second;
     goneIn[t] = false;
-    bool found = t->kind == TyKind::Lambda && t->decl && t->decl->file == file && t->decl->kind == NodeKind::ClassDecl &&
-                 static_cast<const ClassDecl*>(t->decl)->lambda && !current.count(static_cast<const ClassDecl*>(t->decl)->lambda);
+    bool found = t->kind == TyKind::Lambda && t->decl && walkedFiles.count(t->decl->file) &&
+                 t->decl->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(t->decl)->lambda &&
+                 !current.count(static_cast<const ClassDecl*>(t->decl)->lambda);
     found = found || gone(t->inner);
     for (const Ty* a : t->args)
       found = found || gone(a);
@@ -5328,8 +5333,8 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
     std::lock_guard lock(shard.mutex);
     for (auto& [key, r] : shard.map)
     {
-      bool forGone = file && r->of && r->of->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(r->of)->lambda &&
-                     r->of->file == file && !current.count(static_cast<const ClassDecl*>(r->of)->lambda);
+      bool forGone = r->of && r->of->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(r->of)->lambda &&
+                     walkedFiles.count(r->of->file) && !current.count(static_cast<const ClassDecl*>(r->of)->lambda);
       if (!forGone && r->recheck)
       {
         forGone = gone(r->recheck->thisType) || gone(r->recheck->lambdaTy);
@@ -5371,6 +5376,7 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
   // Out of the tables (kept: their addresses stay theirs), with their statistics and errors; the
   // report's counts lose what each added (not codegen's own, which the report never counted).
   std::unordered_set<const void*> drop;
+  const size_t instancesBefore = impl->droppedInstances.size(), classesBefore = impl->droppedClasses.size();
   for (Impl::InstanceShard& shard : impl->instanceShards)
   {
     std::lock_guard lock(shard.mutex);
@@ -5425,29 +5431,28 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
     auto& list = impl->instanceContributions;
     list.erase(std::remove_if(list.begin(), list.end(), [&](const Impl::InstanceContribution& c) { return drop.count(c.owner) != 0; }), list.end());
   }
+  // (this call's are the last ones in the dropped lists, which keep every edit's)
   std::unordered_set<const void*> units;
-  for (auto& r : impl->droppedInstances)
-    if (drop.count(r.get()))
-      units.insert(&r->deps);
-  for (auto& c : impl->droppedClasses)
-    if (drop.count(c.get()))
-      units.insert(&c->deps);
+  for (size_t n = instancesBefore; n < impl->droppedInstances.size(); ++n)
+    units.insert(&impl->droppedInstances[n]->deps);
+  for (size_t n = classesBefore; n < impl->droppedClasses.size(); ++n)
+    units.insert(&impl->droppedClasses[n]->deps);
   impl->forgetErrorsOf(units);
   std::lock_guard lock(impl->checkerErrorsMutex);
-  for (auto& r : impl->droppedInstances)
-    if (drop.count(r.get()))
+  for (size_t n = instancesBefore; n < impl->droppedInstances.size(); ++n)
+  {
+    const std::unique_ptr<Impl::InstanceRecord>& r = impl->droppedInstances[n];
+    if (r->body)
     {
-      if (r->body)
-      {
-        impl->instanceAssertErrors.erase(r->body);
-        impl->instanceNameErrors.erase(r->body);
-        impl->instanceWarnings.erase(r->body);
-        impl->forgetDefaultErrors(r->body);
-      }
-      if (r->lambda)
-        impl->instanceLambdaErrors.erase(r->lambda);
-      impl->forgetConstRuns(r->body, r->lambda);
+      impl->instanceAssertErrors.erase(r->body);
+      impl->instanceNameErrors.erase(r->body);
+      impl->instanceWarnings.erase(r->body);
+      impl->forgetDefaultErrors(r->body);
     }
+    if (r->lambda)
+      impl->instanceLambdaErrors.erase(r->lambda);
+    impl->forgetConstRuns(r->body, r->lambda);
+  }
 }
 
 GlobalScope::DependencyStats GlobalScope::dependencyStats()
