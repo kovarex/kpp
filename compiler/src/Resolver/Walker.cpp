@@ -3475,6 +3475,33 @@ auto GlobalScope::Impl::Walker::checkSpecializationTie(NamedType* t, const Looku
   for (const Ty* a : args)
     if (!a->isKnown() || types.isDependent(a) || Impl::mentionsUnknown(a))
       return;
+  // The parameters not written take their defaults, which pick among the specializations as written arguments do: a default
+  // that gives no constant the compiler could evaluate, or no type it could resolve, names none of the classes either. Until
+  // 2026-12-14 the lookup's appendDefaultPatterns stopped at it and the name was the primary's, silently: Blender's Eigen,
+  // converted, defaulted conservative_resize_like_impl's IsVector to `&& bool(OtherDerived::IsVectorAtCompileTime)`, so its
+  // specialization for vectors was never taken, and `bool V = D::Missing` or `typename U = typename D::Missing`, C++'s errors
+  // where the name is written, took the primary. (Not a member template of a class template: its defaults may name the
+  // enclosing class's arguments, which the lookup has and this check does not.)
+  if (Impl::enclosingParamCount(primary) == 0)
+  {
+    std::vector<const Ty*> full = args;
+    TemplateParamDecl* failed = nullptr;
+    Impl::constWhy().clear();
+    impl.appendDefaultPatterns(primary, full, 0, nullptr, &failed);
+    if (failed)
+    {
+      size_t index = full.size();
+      why = failed->isType ? std::string() : Impl::constWhy();
+      full.push_back(types.unknown());
+      const Ty* named = types.classType(primary, Span<const Ty*>{full.data(), uint32_t(full.size())});
+      std::string which = failed->name != UINT32_MAX ? std::string(symbols.name(failed->name))
+                                                     : "its parameter " + std::to_string(index + 1);
+      std::string what = failed->isType ? "a type the compiler could not resolve" : "a constant the compiler could not evaluate";
+      reportCheck(t->token, types.toString(named, &symbols) + ": the default argument for " + which + ", which picks among " +
+                                impl.debugName(last.symbol) + "'s specializations, is " + what + (why.empty() ? "" : " (" + why + ")"));
+      return;
+    }
+  }
   std::vector<ClassDecl*> tied;
   impl.matchSpecialization(l, args, 0, &tied);
   if (tied.size() < 2)

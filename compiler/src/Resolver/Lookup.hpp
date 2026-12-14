@@ -413,8 +413,10 @@
   // (`is_optional<Optional<T>>` of `template<typename T, typename Enable = void>`): the rest are
   // the primary's defaults, read with the arguments before them, as C++ completes it.
   // `enclosing`: a member template's enclosing class's arguments, which a default may name
-  // (`template<typename U, typename W = T>` in Wrapper<T>).
-  void appendDefaultPatterns(Decl* primary, std::vector<const Ty*>& out, int depth, const Subst* enclosing = nullptr);
+  // (`template<typename U, typename W = T>` in Wrapper<T>). It stops at a default that gives no type or constant the
+  // compiler could resolve or evaluate, its parameter then in `undecided` (the checker's error, checkSpecializationTie).
+  void appendDefaultPatterns(Decl* primary, std::vector<const Ty*>& out, int depth, const Subst* enclosing = nullptr,
+                             TemplateParamDecl** undecided = nullptr);
 
   // Deduces partial specialisation c's parameters from the arguments: `<T, T, R...>` against
   // <B, B, C> makes T = B and R = {C}, against <C, A, B> it does not match. A pack expansion

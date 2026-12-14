@@ -1887,7 +1887,8 @@ auto GlobalScope::Impl::specializationPatterns(ClassDecl* c, Decl* primary, std:
   return true;
 }
 
-auto GlobalScope::Impl::appendDefaultPatterns(Decl* primary, std::vector<const Ty*>& out, int depth, const Subst* enclosing) -> void
+auto GlobalScope::Impl::appendDefaultPatterns(Decl* primary, std::vector<const Ty*>& out, int depth, const Subst* enclosing,
+                                              TemplateParamDecl** undecided) -> void
 {
   // (The template's own parameters, as out has its own arguments, parameterFor's: a member
   // template's effective ones begin with the enclosing class template's, so that `Pick<char*>` of
@@ -1917,7 +1918,11 @@ auto GlobalScope::Impl::appendDefaultPatterns(Decl* primary, std::vector<const T
                      holder->file ? holder->file->text : std::string_view()};
     const Ty* t = templateArgument(p->defaultArg, p, dctx, depth + 1);
     if (!t || !t->isKnown())
+    {
+      if (undecided)
+        *undecided = p;
       return;
+    }
     out.push_back(t);
   }
 }

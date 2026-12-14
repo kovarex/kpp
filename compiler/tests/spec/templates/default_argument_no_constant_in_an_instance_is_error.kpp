@@ -1,0 +1,36 @@
+// spec: a class template's default argument that picks among its partial specializations and that the compiler cannot evaluate is an error in a template's instance too, where the arguments that the default reads are known (a function template's, a class template's member function), never the primary template
+// found with templates/default_argument_no_constant_picks_no_specialization_is_error (2026-12-14): the default reads the instance's argument, so only the instance can tell
+// error: default_argument_no_constant_in_an_instance_is_error.kpp:23: error: Resize<Vector, <unknown>>: the default argument for IsVector, which picks among Resize's specializations, is a constant the compiler could not evaluate (in T = Vector)
+// error: default_argument_no_constant_in_an_instance_is_error.kpp:28: error: Resize<Vector, <unknown>>: the default argument for IsVector, which picks among Resize's specializations, is a constant the compiler could not evaluate (in T = Vector)
+struct Vector
+{
+  static constexpr bool IsVectorAtCompileTime = true;
+};
+
+template <typename D, bool IsVector = D::IsVectorAtCompileTime && D::IsResizable>
+struct Resize
+{
+  static i32 run() { return 1; }
+};
+
+template <typename D>
+struct Resize<D, true>
+{
+  static i32 run() { return 2; }
+};
+
+template <typename T>
+i32 resized() { return Resize<T>::run(); }
+
+template <typename T>
+struct Holder
+{
+  i32 get() const { return Resize<T>::run(); }
+};
+
+i32 main()
+{
+  Holder<Vector> holder;
+  std::println(resized<Vector>(), " ", holder.get());
+  return 0;
+}
