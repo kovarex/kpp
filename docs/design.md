@@ -158,9 +158,15 @@ Clang's model, one file at a time with every name declared before its use, canno
   call), so a partial specialization on arrays matches them, the more specialized of `T[N]` and `T[N][M]` taken. Two
   partial specializations that both match, neither more specialized than the other, are ambiguous: an error where the
   type is named.
-- A template argument that reads both as a function type and as a call (`Holder<std::size(values)>`; the parser keeps
-  both) is the call where a name of the type reading is no type (a function, a variable, an enumerator, a constant
-  parameter), as in C++ ([temp.arg] 2 prefers the type only where both readings are valid).
+- A template argument that reads both as a function type and as a call or a built-in type's cast
+  (`Holder<std::size(values)>`, `Pick<bool(flag)>`; the parser keeps both) is the call or the cast where a name of the
+  type reading is no type (a function, a variable, an enumerator, a constant parameter), and the function type where
+  each is a type, as in C++ ([temp.arg] 2 prefers the type only where both readings are valid).
+- A template argument of the other kind than its parameter is an error where it is written: a value for a type
+  parameter ([temp.arg.type] 1: `Box<5>`, `Box<flag>`, `Box<bool(flag)>`), a type for a constant parameter
+  ([temp.arg.nontype] 2: `Pick<i32>`, `Pick<bool(Thing)>`), a class template's and an alias template's, in a type and
+  in a qualifier, and in an instance where the argument is one of the template's parameters (`Box<N>` of a constant
+  N). A template template parameter takes a template.
 - **Class-type template parameters** (C++20 [temp.param] 6): `template<Fixed F>` takes a constant of the class, a
   named constexpr object or a brace list (`scaled<Fixed{3, 14}>()`). The argument is the object's value, its parts
   (bases, then data members) each an integer, bool, char or enumeration value or an object of such parts

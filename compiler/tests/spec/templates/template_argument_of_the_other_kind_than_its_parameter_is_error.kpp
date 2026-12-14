@@ -1,0 +1,75 @@
+// spec: a template argument is of its parameter's kind, a type for a type parameter ([temp.arg.type] 1), a value for a constant parameter ([temp.arg.nontype] 2), and one that reads as a type and as an expression is the type where it is one ([temp.arg] 2): `Box<5>`, `Box<flag>` of a variable, `Box<bool(flag)>`, a cast as flag is no type, and `Box<Pick<true>::value>` for `template<typename T>`, `Pick<i32>`, `Pick<Box<i32>>` and `Pick<bool(Thing)>`, a function type as Thing is a type, for `template<bool B>`, an alias template's (`BoxOf<5>`, `PickOf<i32>`) and a qualifier's (`Box<5>::Inner`, `Box<5>::size`) are errors where they are written (an instance's: templates/template_argument_of_the_other_kind_in_an_instance_is_error); a function type (`Box<bool(Thing)>`), a cast (`Pick<bool(flag)>`), a value trait (`Pick<std::isSame<T, i32>>`) and a template for a template template parameter (`Wrap<Box>`) are taken. clang and g++ refuse the same
+// found 2026-12-14 beside templates/functional_cast_of_a_name_as_template_argument (Blender's Eigen): each was taken without a word, a class made of an argument its parameter was not meant for (`Box<5>::size` 4, `Pick<i32>::value` 1, the primary's)
+// error: template_argument_of_the_other_kind_than_its_parameter_is_error.kpp:62: error: a template argument for Box's T, a type parameter, is a value ([temp.arg.type] 1): C++ refuses it
+// error: template_argument_of_the_other_kind_than_its_parameter_is_error.kpp:63: error: a template argument for Box's T, a type parameter, is 'flag', a variable ([temp.arg.type] 1): C++ refuses it
+// error: template_argument_of_the_other_kind_than_its_parameter_is_error.kpp:64: error: a template argument for Box's T, a type parameter, is a cast, as 'flag' is a variable ([temp.arg.type] 1): C++ refuses it
+// error: template_argument_of_the_other_kind_than_its_parameter_is_error.kpp:65: error: a template argument for Box's T, a type parameter, is 'value', a variable ([temp.arg.type] 1): C++ refuses it
+// error: template_argument_of_the_other_kind_than_its_parameter_is_error.kpp:66: error: a template argument for Pick's B, a constant parameter, is a type, int32 ([temp.arg.nontype] 2): C++ refuses it
+// error: template_argument_of_the_other_kind_than_its_parameter_is_error.kpp:67: error: a template argument for Pick's B, a constant parameter, is a type, Box<int32> ([temp.arg.nontype] 2): C++ refuses it
+// error: template_argument_of_the_other_kind_than_its_parameter_is_error.kpp:68: error: a template argument for Pick's B, a constant parameter, is a type, the function type bool(Thing): what reads as a type and as an expression is the type ([temp.arg] 2, [temp.arg.nontype] 2): C++ refuses it
+// error: template_argument_of_the_other_kind_than_its_parameter_is_error.kpp:69: error: a template argument for BoxOf's T, a type parameter, is a value ([temp.arg.type] 1): C++ refuses it
+// error: template_argument_of_the_other_kind_than_its_parameter_is_error.kpp:70: error: a template argument for PickOf's B, a constant parameter, is a type, int32 ([temp.arg.nontype] 2): C++ refuses it
+// error: template_argument_of_the_other_kind_than_its_parameter_is_error.kpp:71: error: a template argument for Box's T, a type parameter, is a value ([temp.arg.type] 1): C++ refuses it
+// error: template_argument_of_the_other_kind_than_its_parameter_is_error.kpp:72: error: a template argument for Box's T, a type parameter, is a value ([temp.arg.type] 1): C++ refuses it
+// error: template_argument_of_the_other_kind_than_its_parameter_is_error.kpp:72: error: a template argument for Pick's B, a constant parameter, is a type, int32 ([temp.arg.nontype] 2): C++ refuses it
+template <typename T>
+struct Box
+{
+  static constexpr i32 size = 4;
+
+  struct Inner
+  {
+    i32 x = 0;
+  };
+};
+
+template <bool B>
+struct Pick
+{
+  static constexpr i32 value = 1;
+};
+
+template <>
+struct Pick<true>
+{
+  static constexpr i32 value = 2;
+};
+
+template <typename T>
+using BoxOf = Box<T>;
+
+template <bool B>
+using PickOf = Pick<B>;
+
+template <template <typename> class Holder>
+struct Wrap
+{
+  static constexpr i32 size = Holder<i32>::size;
+};
+
+struct Thing
+{
+};
+
+const u32 flag = 0x100;
+
+template <typename T>
+i32 rightInside() { return Box<T>::size + Pick<std::isSame<T, i32>>::value; }
+
+i32 main()
+{
+  i32 fine = Box<i32>::size + Box<bool(Thing)>::size + Pick<bool(flag)>::value + Wrap<Box>::size + rightInside<i32>();
+  usize a = sizeof(Box<5>);
+  usize b = sizeof(Box<flag>);
+  usize c = sizeof(Box<bool(flag)>);
+  usize d = sizeof(Box<Pick<true>::value>);
+  usize e = sizeof(Pick<i32>);
+  usize f = sizeof(Pick<Box<i32>>);
+  usize g = sizeof(Pick<bool(Thing)>);
+  usize h = sizeof(BoxOf<5>);
+  usize k = sizeof(PickOf<i32>);
+  Box<5>::Inner m;
+  i32 n = Box<5>::size + Pick<i32>::value;
+  std::println(fine, a, b, c, d, e, f, g, h, k, m.x, n);
+  return 0;
+}

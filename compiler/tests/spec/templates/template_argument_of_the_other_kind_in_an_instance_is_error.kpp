@@ -1,0 +1,37 @@
+// spec: a template argument of the other kind than its parameter in a template is an error in its instance, where the parameter it names is bound: `Box<N>` of a constant parameter N for a type parameter, `Pick<T>` of a type parameter T for a constant one, in a function template's body, a type there (`sizeof(Pick<T>)`) and a class template's member function. clang and g++ refuse each already in the template
+// found 2026-12-14 beside templates/template_argument_of_the_other_kind_than_its_parameter_is_error: each was taken without a word, `wrongKind<3>()` 4, `sizeOfPick<i32>()` 1, `Holder<i32>::get()` 1, the primary's
+// error: template_argument_of_the_other_kind_in_an_instance_is_error.kpp:19: error: a template argument for Box's T, a type parameter, is 'N', a constant parameter ([temp.arg.type] 1): C++ refuses it (in N = 3)
+// error: template_argument_of_the_other_kind_in_an_instance_is_error.kpp:22: error: a template argument for Pick's B, a constant parameter, is a type, int32 ([temp.arg.nontype] 2): C++ refuses it (in T = int32)
+// error: template_argument_of_the_other_kind_in_an_instance_is_error.kpp:27: error: a template argument for Pick's B, a constant parameter, is a type, int32 ([temp.arg.nontype] 2): C++ refuses it (in T = int32)
+template <typename T>
+struct Box
+{
+  static constexpr i32 size = 4;
+};
+
+template <bool B>
+struct Pick
+{
+  static constexpr i32 value = 1;
+};
+
+template <i32 N>
+i32 wrongKind() { return Box<N>::size; }
+
+template <typename T>
+i32 sizeOfPick() { return i32(sizeof(Pick<T>)); }
+
+template <typename T>
+struct Holder
+{
+  static i32 get() { return Pick<T>::value; }
+};
+
+template <typename T, i32 N>
+i32 rightKinds() { return Box<T>::size + Pick<N == 3>::value; }
+
+i32 main()
+{
+  std::println(wrongKind<3>(), sizeOfPick<i32>(), Holder<i32>::get(), rightKinds<f32, 3>());
+  return 0;
+}

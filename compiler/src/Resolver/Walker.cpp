@@ -3426,9 +3426,12 @@ auto GlobalScope::Impl::Walker::resolveTypeName(NamedType* t) -> void
     for (Node* arg : part.templateArgs)
       walkTemplateArgument(arg);
   checkTemplateArgumentCount(t, l);
-  checkValueArgumentsFit(t, l);
-  checkClassConstraints(t, l);
-  checkSpecializationTie(t, l);
+  if (!checkArgumentKinds(t, l)) // (one of the other kind: no class of its arguments to check further)
+  {
+    checkValueArgumentsFit(t, l);
+    checkClassConstraints(t, l);
+    checkSpecializationTie(t, l);
+  }
   if (!inGenericTemplate())
     checkQualifierTies(t->name, t->token); // `S<const long, long*>::Inner x;`
   checkUndecidedMember(t, l);
@@ -3559,6 +3562,8 @@ auto GlobalScope::Impl::Walker::checkQualifierTies(const QualifiedName& name, ui
     qualifier.name = name;
     qualifier.name.parts.count = uint32_t(i + 1);
     Lookup l = lookupHere(qualifier.name);
+    if (checkArgumentKinds(&qualifier, l)) // `Box<5>::size`
+      continue;
     checkValueArgumentsFit(&qualifier, l); // `Small<300>::value()`
     checkClassConstraints(&qualifier, l); // `C<double>::v()`, `S<double>::Inner::w()`
     checkSpecializationTie(&qualifier, l);
@@ -3662,22 +3667,11 @@ auto GlobalScope::Impl::Walker::checkTemplateArgumentCount(NamedType* t, const L
   const NamePart& last = t->name.last();
   if (!last.hasTemplateArgs || !found.decl || !file)
     return;
-  // An alias's own name in its type, and an elaborated name, are what is around the alias, as convertType has them:
-  // `using Option = Option<DataType>;` names the base's member template Option (the game's LuaEventFiltersInstance).
-  Lookup l = found;
-  bool alias = l.decl->kind == NodeKind::UsingAliasDecl || (l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef));
-  if (alias && t->name.parts.size() == 1 &&
-      (t->elaborated || (l.decl->kind == NodeKind::UsingAliasDecl ? static_cast<UsingAliasDecl*>(l.decl)->type : static_cast<VariableDecl*>(l.decl)->type) == t))
-    l = impl.lookupPastAlias(l.decl, t->name.parts[0].symbol, 0);
-  if (!l.decl)
+  Span<Decl*> params;
+  size_t enclosing = 0; // (an enclosing class template's, first)
+  Decl* def = argumentsTemplate(t, found, params, enclosing);
+  if (!def)
     return;
-  Decl* def = l.decl->kind == NodeKind::ClassDecl && l.scope && l.scope->owner && l.scope->kind == ScopeKind::Class ? l.scope->owner : l.decl;
-  if (def->kind == NodeKind::ClassDecl && l.overloads)
-    if (Decl* primary = impl.primaryOf(*l.overloads))
-      def = primary; // the primary's parameters, not a partial specialisation's (`FallbackValueHolder<T, true>`)
-  if (def->kind != NodeKind::ClassDecl && def->kind != NodeKind::UsingAliasDecl)
-    return;
-  Span<Decl*> params = def->kind == NodeKind::ClassDecl ? impl.effectiveParams(def) : def->templateParams;
   if (params.empty())
   {
     // `Plain<int>`, `std::StringView<char, CaseInsensitiveCharTraits>`: arguments for a class or an alias that is no
@@ -3689,7 +3683,6 @@ auto GlobalScope::Impl::Walker::checkTemplateArgumentCount(NamedType* t, const L
                                                 " given");
     return;
   }
-  size_t enclosing = def->kind == NodeKind::ClassDecl ? impl.enclosingParamCount(def) : 0; // (an enclosing class template's, first)
   bool pack = static_cast<TemplateParamDecl*>(params[params.size() - 1])->isPack;
   size_t given = 0;
   for (Node* arg : last.templateArgs)
@@ -3725,23 +3718,11 @@ auto GlobalScope::Impl::Walker::checkValueArgumentsFit(NamedType* t, const Looku
   const NamePart& last = t->name.last();
   if (!last.hasTemplateArgs || !found.decl || !file || file->isImported || (inGenericTemplate() && !activeSubst))
     return;
-  // The template as checkTemplateArgumentCount has it: an alias's own name in its type is what is around the alias, and a
-  // class template's parameters are its primary's.
-  Lookup l = found;
-  bool alias = l.decl->kind == NodeKind::UsingAliasDecl || (l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef));
-  if (alias && t->name.parts.size() == 1 &&
-      (t->elaborated || (l.decl->kind == NodeKind::UsingAliasDecl ? static_cast<UsingAliasDecl*>(l.decl)->type : static_cast<VariableDecl*>(l.decl)->type) == t))
-    l = impl.lookupPastAlias(l.decl, t->name.parts[0].symbol, 0);
-  if (!l.decl)
+  Span<Decl*> params;
+  size_t first = 0; // (an enclosing class template's: not written here)
+  Decl* def = argumentsTemplate(t, found, params, first);
+  if (!def)
     return;
-  Decl* def = l.decl->kind == NodeKind::ClassDecl && l.scope && l.scope->owner && l.scope->kind == ScopeKind::Class ? l.scope->owner : l.decl;
-  if (def->kind == NodeKind::ClassDecl && l.overloads)
-    if (Decl* primary = impl.primaryOf(*l.overloads))
-      def = primary;
-  if (def->kind != NodeKind::ClassDecl && def->kind != NodeKind::UsingAliasDecl)
-    return;
-  Span<Decl*> params = def->kind == NodeKind::ClassDecl ? impl.effectiveParams(def) : def->templateParams;
-  size_t first = def->kind == NodeKind::ClassDecl ? impl.enclosingParamCount(def) : 0; // (an enclosing class template's: not written here)
   if (std::none_of(params.begin() + std::min(first, params.size()), params.end(),
                    [](Decl* p) { return !static_cast<TemplateParamDecl*>(p)->isType && static_cast<TemplateParamDecl*>(p)->valueType; }))
     return;
@@ -3785,6 +3766,210 @@ auto GlobalScope::Impl::Walker::valueNarrowingMessage(const std::string& narrows
   std::string param = p && p->name != UINT32_MAX ? std::string(symbols.name(p->name)) : std::string("parameter");
   return "a template argument narrows " + narrows + ", " + (owner.empty() ? param : owner + "'s " + param) +
          " ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant";
+}
+
+auto GlobalScope::Impl::Walker::argumentsTemplate(NamedType* t, const Lookup& found, Span<Decl*>& params, size_t& first) -> Decl*
+{
+  // An alias's own name in its type, and an elaborated name, are what is around the alias, as convertType has them:
+  // `using Option = Option<DataType>;` names the base's member template Option (the game's LuaEventFiltersInstance).
+  Lookup l = found;
+  bool alias = l.decl->kind == NodeKind::UsingAliasDecl || (l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef));
+  if (alias && t->name.parts.size() == 1 &&
+      (t->elaborated || (l.decl->kind == NodeKind::UsingAliasDecl ? static_cast<UsingAliasDecl*>(l.decl)->type : static_cast<VariableDecl*>(l.decl)->type) == t))
+    l = impl.lookupPastAlias(l.decl, t->name.parts[0].symbol, 0);
+  if (!l.decl)
+    return nullptr;
+  Decl* def = l.decl->kind == NodeKind::ClassDecl && l.scope && l.scope->owner && l.scope->kind == ScopeKind::Class ? l.scope->owner : l.decl;
+  if (def->kind == NodeKind::ClassDecl && l.overloads)
+    if (Decl* primary = impl.primaryOf(*l.overloads))
+      def = primary; // the primary's parameters, not a partial specialisation's (`FallbackValueHolder<T, true>`)
+  if (def->kind != NodeKind::ClassDecl && def->kind != NodeKind::UsingAliasDecl)
+    return nullptr;
+  params = def->kind == NodeKind::ClassDecl ? impl.effectiveParams(def) : def->templateParams;
+  first = def->kind == NodeKind::ClassDecl ? impl.enclosingParamCount(def) : 0;
+  return def;
+}
+
+// What a value of a template argument is, in its message: `'flag', a variable`.
+static const char* valueWhat(const Decl* d)
+{
+  switch (d->kind)
+  {
+    case NodeKind::VariableDecl: return d->templateParams.empty() ? "a variable" : "a variable template";
+    case NodeKind::EnumeratorDecl: return "an enumerator";
+    case NodeKind::FunctionDecl: return d->templateParams.empty() ? "a function" : "a function template";
+    case NodeKind::ParamDecl: return "a function's parameter";
+    case NodeKind::TemplateParamDecl: return "a constant parameter";
+    default: return "a value";
+  }
+}
+
+auto GlobalScope::Impl::Walker::checkArgumentKinds(NamedType* t, const Lookup& found) -> bool
+{
+  const NamePart& last = t->name.last();
+  if (!last.hasTemplateArgs || !found.decl || !file || file->isImported || (inGenericTemplate() && !activeSubst))
+    return false;
+  Span<Decl*> params;
+  size_t at = 0; // (an enclosing class template's parameters first: not written here)
+  if (!argumentsTemplate(t, found, params, at))
+    return false;
+  bool reported = false;
+  for (Node* written : last.templateArgs)
+  {
+    // (an expansion: the parameters its elements meet are known once they are; one too many: checkTemplateArgumentCount's)
+    if (!written || written->kind == NodeKind::PackType || at >= params.size())
+      break;
+    auto* p = static_cast<TemplateParamDecl*>(params[at]);
+    if (!p->isPack)
+      ++at;
+    if (!p->innerParams.empty())
+      continue; // (a template template parameter's: a template, as templateArgument takes it)
+    ValueName named;
+    ArgumentKind kind = writtenArgumentKind(written, named);
+    if (p->isType ? kind != ArgumentKind::Value : kind != ArgumentKind::Type)
+      continue;
+    reported = true;
+    std::string message = "a template argument for " + impl.debugName(last.symbol) + "'s " +
+                          (p->name != UINT32_MAX ? std::string(symbols.name(p->name)) : std::string("parameter"));
+    if (p->isType)
+    {
+      std::string name = "'" + impl.debugName(named.symbol) + "'";
+      if (!named.decl)
+        message += ", a type parameter, is a value";
+      else if (written->kind == NodeKind::NamedType)
+        message += ", a type parameter, is " + name + ", " + valueWhat(named.decl);
+      else // (a function type's call or cast, an array type's index: `bool(flag)`)
+      {
+        Node* reading = written->kind == NodeKind::FunctionType ? static_cast<FunctionType*>(written)->asCall : nullptr;
+        const char* what = !reading ? "an index" : reading->kind == NodeKind::FunctionalCastExpr ? "a cast" : "a call";
+        message += std::string(", a type parameter, is ") + what + ", as " + name + " is " + valueWhat(named.decl);
+      }
+      reportCheck(written->token, message + " ([temp.arg.type] 1): C++ refuses it");
+      continue;
+    }
+    const Ty* type = impl.convertType(static_cast<Type*>(written), ctx(), 0);
+    std::string text = type && type->isKnown() ? types.toString(type, &symbols) : std::string("?");
+    if (written->kind == NodeKind::FunctionType && static_cast<FunctionType*>(written)->asCall)
+      reportCheck(written->token, message + ", a constant parameter, is a type, the function type " + text +
+                                      ": what reads as a type and as an expression is the type ([temp.arg] 2, [temp.arg.nontype] 2): C++ refuses it");
+    else
+      reportCheck(written->token, message + ", a constant parameter, is a type, " + text + " ([temp.arg.nontype] 2): C++ refuses it");
+  }
+  return reported;
+}
+
+auto GlobalScope::Impl::Walker::writtenArgumentKind(Node* arg, ValueName& named) -> ArgumentKind
+{
+  if (!arg)
+    return ArgumentKind::Unsure;
+  switch (arg->kind)
+  {
+    case NodeKind::NamedType:
+    case NodeKind::BuiltinType:
+    case NodeKind::DecltypeType: return typeReadingKind(static_cast<Type*>(arg), named);
+    case NodeKind::FunctionType:
+    case NodeKind::ArrayType:
+    {
+      // A name in it that is no type leaves the call, the cast or the index the parser read beside the type; without one, a
+      // type that does not form (its walk's error).
+      ArgumentKind kind = typeReadingKind(static_cast<Type*>(arg), named);
+      bool expression = arg->kind == NodeKind::FunctionType ? static_cast<FunctionType*>(arg)->asCall : static_cast<ArrayType*>(arg)->asIndex;
+      return kind == ArgumentKind::Value && !expression ? ArgumentKind::Unsure : kind;
+    }
+    case NodeKind::PointerType:
+    case NodeKind::LRefType:
+    case NodeKind::RRefType:
+    case NodeKind::ConstType:
+    case NodeKind::MemberPointerType:
+    {
+      ArgumentKind kind = typeReadingKind(static_cast<Type*>(arg), named);
+      return kind == ArgumentKind::Value ? ArgumentKind::Unsure : kind;
+    }
+    case NodeKind::AutoType:
+    case NodeKind::PackType:
+    case NodeKind::NameExpr: // (a name the parser read as an expression: what it names is the walk's)
+    case NodeKind::ErrorExpr:
+    case NodeKind::HeldExpr:
+    case NodeKind::DefaultValueExpr:
+    case NodeKind::DefaultArgumentExpr:
+    case NodeKind::PackElementExpr: return ArgumentKind::Unsure;
+    default: return uint8_t(arg->kind) >= uint8_t(NodeKind::NameExpr) ? ArgumentKind::Value : ArgumentKind::Unsure;
+  }
+}
+
+auto GlobalScope::Impl::Walker::typeReadingKind(Type* t, ValueName& named) -> ArgumentKind
+{
+  if (!t)
+    return ArgumentKind::Unsure;
+  switch (t->kind)
+  {
+    case NodeKind::NamedType: return static_cast<NamedType*>(t)->elaborated ? ArgumentKind::Type : nameKind(static_cast<NamedType*>(t), named);
+    case NodeKind::BuiltinType:
+    case NodeKind::DecltypeType: return ArgumentKind::Type;
+    case NodeKind::PointerType: return typeReadingKind(static_cast<PointerType*>(t)->pointee, named);
+    case NodeKind::LRefType: return typeReadingKind(static_cast<LRefType*>(t)->referenced, named);
+    case NodeKind::RRefType: return typeReadingKind(static_cast<RRefType*>(t)->referenced, named);
+    case NodeKind::ConstType: return typeReadingKind(static_cast<ConstType*>(t)->inner, named);
+    case NodeKind::ArrayType: return typeReadingKind(static_cast<ArrayType*>(t)->element, named); // (its size is a value either way)
+    case NodeKind::FunctionType:
+    {
+      auto* f = static_cast<FunctionType*>(t);
+      ArgumentKind kind = typeReadingKind(f->result, named);
+      for (Decl* p : f->params)
+      {
+        if (kind == ArgumentKind::Value)
+          break;
+        ArgumentKind each = p && p->kind == NodeKind::ParamDecl ? typeReadingKind(static_cast<ParamDecl*>(p)->type, named) : ArgumentKind::Unsure;
+        if (each != ArgumentKind::Type)
+          kind = each;
+      }
+      return kind;
+    }
+    default: return ArgumentKind::Unsure;
+  }
+}
+
+auto GlobalScope::Impl::Walker::nameKind(const NamedType* t, ValueName& named) -> ArgumentKind
+{
+  const QualifiedName& name = t->name;
+  if (name.empty())
+    return ArgumentKind::Unsure;
+  if (impl.boolTraitPart(name, scope, &locals, 0))
+    return ArgumentKind::Value; // `isSame<T, U>`
+  if ((name.parts.size() == 1 && impl.builtinByName(name.parts[0].symbol)) || impl.typeTraitPart(name, scope, &locals, 0))
+    return ArgumentKind::Type; // `uint32_t`, `RemoveConst<T>`
+  // (as a type name is found: `Box<Value> Value;` names the Value around its class, `This` the class)
+  Lookup l = impl.lookupTypeName(t, scope, &locals, 0, activeSubst, elementPacks, elementIndex);
+  if (l.found == Found::No || l.ambiguousWith || !l.decl)
+    return ArgumentKind::Unsure;
+  // (a template parameter's own name is found dependent in its instances too, a name through one is known there only)
+  if (l.found == Found::Dependent && (l.decl->kind != NodeKind::TemplateParamDecl || name.parts.size() != 1 || name.typeQualifier))
+    return ArgumentKind::Unsure;
+  Decl* d = l.decl;
+  bool alone = !d->templateParams.empty() && !name.last().hasTemplateArgs; // (a template named alone: no type, no value here)
+  auto value = [&]
+  {
+    named = ValueName{d, name.last().symbol};
+    return ArgumentKind::Value;
+  };
+  switch (d->kind)
+  {
+    case NodeKind::ClassDecl:
+    case NodeKind::EnumDecl:
+    case NodeKind::UsingAliasDecl: return alone ? ArgumentKind::Unsure : ArgumentKind::Type;
+    case NodeKind::VariableDecl: return (d->flags & DF_Typedef) ? ArgumentKind::Type : alone ? ArgumentKind::Unsure : value();
+    case NodeKind::EnumeratorDecl:
+    case NodeKind::FunctionDecl:
+    case NodeKind::ParamDecl: return value();
+    case NodeKind::TemplateParamDecl:
+    {
+      auto* p = static_cast<TemplateParamDecl*>(d);
+      if (!p->innerParams.empty() || p->isPack)
+        return ArgumentKind::Unsure;
+      return p->isType ? ArgumentKind::Type : value();
+    }
+    default: return ArgumentKind::Unsure;
+  }
 }
 
 auto GlobalScope::Impl::Walker::hiddenObjectType(VariableDecl* v) -> const Ty*
