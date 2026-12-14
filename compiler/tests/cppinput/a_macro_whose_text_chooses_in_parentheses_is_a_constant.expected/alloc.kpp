@@ -3,4 +3,4 @@ const auto MIN_CPP_ALIGNMENT =
   (std::mallocAlignment < alignof(void *) ? std::mallocAlignment : alignof(void *));
 
 // (a choice in a choice)
-const auto BLOCK_LIMIT = (sizeof(void *) < 8 ? 32 : sizeof(long) < 8 ? 64 : 128);
+const auto BLOCK_LIMIT = (sizeof(void *) < 8 ? 32 : sizeof(i32) < 4 ? 64 : 128);
