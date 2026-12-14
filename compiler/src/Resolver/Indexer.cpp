@@ -717,7 +717,32 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
     {
       auto* w = static_cast<SwitchStmt*>(s);
       declared(w->init);
-      if (w->body && w->body->token <= at)
+      if (w->body && w->body->token <= at && w->body->kind == NodeKind::BlockStmt && noImplicitFallthroughOn() && !w->cRules)
+      {
+        // kpp's switch, whose groups are scopes of their own (design.md "No implicit fallthrough" 4), as the walk has them
+        // (walkSwitchBody): what the body declares before its first label, then the group `at` is in. Until 2026-12-14 every
+        // declaration before `at`, an earlier group's too: `return Level;` in `case 2:` after `case 1: using enum Unused;
+        // fallthrough;` was Unused::Level's 50 to code generation where the walk had the global Level's 7, silently.
+        Span<Stmt*> stmts = static_cast<BlockStmt*>(w->body)->stmts;
+        size_t reached = 0; // the statements that start at or before `at`
+        while (reached < stmts.size() && stmts[reached] && stmts[reached]->token <= at)
+          ++reached;
+        auto label = [&](size_t i) { return stmts[i]->kind == NodeKind::CaseStmt || stmts[i]->kind == NodeKind::DefaultStmt; };
+        size_t group = reached; // the label of the group `at` is in (reached: `at` is in the head)
+        for (size_t i = reached; i-- > 0 && group == reached;)
+          if (label(i))
+            group = i;
+        bool head = true;
+        for (size_t i = 0; i < reached; ++i)
+        {
+          head = head && !label(i);
+          if (head || i >= group)
+            declared(stmts[i]);
+        }
+        if (reached)
+          inner(stmts[reached - 1]);
+      }
+      else if (w->body && w->body->token <= at)
         inner(w->body);
       else
       {
