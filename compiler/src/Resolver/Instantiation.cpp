@@ -2578,7 +2578,13 @@ auto GlobalScope::Impl::sizeofOperandDecl(NamedType* n, const TypeContext& ctx, 
 {
   if (!n)
     return nullptr;
-  if (Decl* r = n->resolved)
+  // (a qualified name under a template's arguments is what the lookup under them finds, as constName has it: the walk of the
+  // template's own text bound `Holder<T>::Value` to the primary's member, where the class the arguments pick, a partial
+  // specialization, may declare it with another type or not at all; until 2026-12-14 the size was the primary's member's,
+  // silently: a class template's `u8 data[sizeof(Holder<T>::Value)]` took 4 bytes where the partial specialization's i64
+  // makes 8, and a static_assert of it passed for one without the member)
+  bool qualifiedUnder = ctx.subst && !ctx.subst->pairs.empty() && (n->name.parts.size() > 1 || n->name.typeQualifier);
+  if (Decl* r = n->resolved; r && !qualifiedUnder)
     return r;
   if (n->name.empty())
     return nullptr;

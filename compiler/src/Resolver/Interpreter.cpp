@@ -1970,6 +1970,16 @@ auto GlobalScope::Impl::constName(NameExpr* n, const TypeContext& ctx) -> std::o
   if (n->name.parts.size() == 1 && !n->name.typeQualifier && l.decl && (l.decl->kind == NodeKind::VariableDecl || l.decl->kind == NodeKind::EnumeratorDecl))
     if (Subst bs = baseSubstForUnqualified(l, ctx, 1); !bs.pairs.empty())
       return memberConstant(l.decl, ctx, bs);
+  // A qualified name read under a template's arguments in the template's own text (a function template's requires clause
+  // as a call chooses among its overloads, a class template's static_assert for an instance) is what the lookup under those
+  // arguments finds: where it finds nothing (`Holder<F>::Value` of an F whose Holder is a partial specialization that
+  // declares no Value), the name is no constant, whatever the walk of the template's own text bound it to (the primary's
+  // Value, in n->resolved, which the reads below take for a name the context cannot see). Until 2026-12-14 that Value was
+  // the answer once the template's declarations had been walked: a call in an instance's body, or one a compile server
+  // checked again, took the overload whose constraint the primary's Value satisfied, and a class template's static_assert
+  // passed for such an instance, silently (found by the edit fuzzer, seed 117, where a build from scratch reported the call).
+  if (!l.decl && ctx.subst && !ctx.subst->pairs.empty() && (n->name.parts.size() > 1 || n->name.typeQualifier))
+    return std::nullopt;
   // A name the context cannot see (a for constexpr variable in `int buffer[i + 1]`, a function's
   // local where the code generator asks without the function's locals): the declaration the
   // type checker bound where the name is written.
