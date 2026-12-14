@@ -49,6 +49,11 @@
       }
       auto* b = static_cast<BlockStmt*>(body);
       Stmt* last = nullptr; // last statement since the previous label
+      // The body's head, before its first label: whether a label is seen, and whether a statement of the head runs
+      // something. Declarations that run nothing (`switch (ty) { using enum Kind; case Motion: ...`, Blender's
+      // GHOST_SystemWayland) run on into no label, and kpp has their names in scope through the body, as C++ does: no
+      // `fallthrough;` follows them (until 2026-12-14 one did).
+      bool labelled = false, headRuns = false;
       // a label with nothing after it so far: in C++ it shares the next label's statements, in kpp it would run none
       Stmt* bareLabel = nullptr;
       bool writtenFallthrough = false; // and whether the label's only statement is C++'s `[[fallthrough]];`
@@ -69,7 +74,9 @@
           writtenFallthrough = false;
           removeTrailingBreak(last);
           moveFallthroughOutOfBlock(last);
-          if (last && !terminates(last))
+          bool quietHead = !labelled && !headRuns;
+          labelled = true;
+          if (last && !terminates(last) && !quietHead)
           {
             // Indented as the case's last statement (its line's), before the label (which keeps its own).
             uint32_t at = toks[s->token].offset;
@@ -110,6 +117,8 @@
           continue;
         }
         walkStmt(s, owner);
+        if (!labelled && !runsNothing(s))
+          headRuns = true;
         if ((s->kind == NodeKind::FallthroughStmt || isFallthroughMacroUse(s)) && bareLabel && !last && !writtenFallthrough)
         {
           // (`case A: [[fallthrough]]; case B:` is labels side by side too: joined, the statement goes with the text
@@ -127,6 +136,22 @@
       }
       shareLabels(shared, nullptr);
       removeTrailingBreak(last); // (the last group's)
+    }
+
+    // Whether the statement runs nothing: an empty one, or one declaring only names (a using-declaration, `using enum`, a
+    // using-directive, an alias, a class or an enumeration, a static_assert), not a variable.
+    static bool runsNothing(const Stmt* s)
+    {
+      if (!s || s->kind == NodeKind::EmptyStmt)
+        return true;
+      if (s->kind != NodeKind::DeclStmt)
+        return false;
+      for (const Decl* d : static_cast<const DeclStmt*>(s)->decls)
+        if (!d || !(d->kind == NodeKind::UsingNameDecl || d->kind == NodeKind::UsingDirectiveDecl || d->kind == NodeKind::UsingAliasDecl ||
+                    d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::StaticAssertDecl ||
+                    (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))))
+          return false;
+      return true;
     }
 
     // Whether the statement is a macro's use whose expansion starts with a label (`case`, `default`).
