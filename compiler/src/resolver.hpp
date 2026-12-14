@@ -1017,6 +1017,9 @@ public:
   FunctionDecl* findFreeOperator(uint32_t punctuator, const Ty* lhs, const Ty* rhs, Decl* context);
   // Whether a value of type from (an lvalue as a reference to its type) converts implicitly to to.
   bool converts(const Ty* from, const Ty* to);
+  // Whether class t is an aggregate as C++ has it ([dcl.init.aggr] 1): no constructors (inherited ones included), no private
+  // or protected data member or base, no virtual base or function. Not known (no definition): nullopt.
+  std::optional<bool> aggregateClass(const Ty* t);
   // The same for a free function by name (`begin(range)` and `end(range)` of a range-for over a
   // class without those members).
   FunctionDecl* findFreeFunction(std::string_view name, const std::vector<const Ty*>& argTypes, Decl* context);

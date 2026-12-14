@@ -1754,6 +1754,7 @@ auto codegen::Emitter::directInitialize(const std::string& addr, const Ty* t, Sp
 
 auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<Expr*> args, Node* at, bool listElements, bool copyInit) -> void
 {
+  bool fromList = std::exchange(pendingList, false); // (a list-initialization's elements, pendingList)
   ClassDecl* c = classDef(t->decl, at);
   if (args.empty())
   {
@@ -1800,6 +1801,7 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
     if (!valueInitialised && listConstructorInto(addr, t, list, args, at))
       return; // `Vector<int> v = {1, 2, 3}`, `Poly p({1, 2, 3, 4})`: the list as one InitializerList argument
     pendingDesignators = static_cast<BraceInitExpr*>(args[0])->designators;
+    pendingList = true;
     constructInto(addr, t, static_cast<BraceInitExpr*>(args[0])->args, at, true);
     return;
   }
@@ -1902,7 +1904,15 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
     const Ty* a = argumentType(e, e->ty, types);
     return a && !a->isReference() && isClass(a) ? types.rref(a) : a;
   };
-  bool converts = args.size() == 1 && !copyLike && args[0]->ty && isClass(types.stripRef(args[0]->ty)) &&
+  // A list's one element of a class that is not t nor derived from it initializes an aggregate t's first member, as any
+  // other element does ([dcl.init.list] 3.2, 3.4), whatever the class converts to: `S s{x};` of an X with `operator S()` and
+  // `operator i32()` is S's i32 member made from x (until 2026-12-14 x's S, silently, and `S s{x};` of an X with only
+  // `operator S()`, which C++ refuses, its S).
+  bool aggregateElement = fromList && args.size() == 1 && !copyLike && args[0]->ty && isClass(types.stripRef(args[0]->ty)) &&
+                          !types.isDependent(types.stripRef(args[0]->ty)) && !hasUserConstructors(c) &&
+                          global.aggregateClass(withCurrentArgs(types.unqualified(t))) == std::optional<bool>(true) &&
+                          !isOrDerivesFrom(withCurrentArgs(types.unqualified(types.stripRef(args[0]->ty))), t, at);
+  bool converts = args.size() == 1 && !copyLike && !aggregateElement && args[0]->ty && isClass(types.stripRef(args[0]->ty)) &&
                   !types.isDependent(types.stripRef(args[0]->ty)) && conversionOperator(valueObject(args[0]), t, at, nullptr, !copyInit);
   // (a direct-initialization's an explicit one too, `A x(b);` with `explicit operator A()`, as clang and g++ take it;
   // a list's as well, as clang does, where g++ takes none for `A x = {b};`)
@@ -2125,7 +2135,7 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
       return;
     }
   }
-  if (args.size() == 1 && firstTy && isClass(types.stripRef(firstTy)) && classKey(firstTy) != classKey(t) &&
+  if (args.size() == 1 && !aggregateElement && firstTy && isClass(types.stripRef(firstTy)) && classKey(firstTy) != classKey(t) &&
       conversionOperator(types.stripRef(firstTy), t, at))
   {
     // No constructor of t takes the value, its class converts to t: `ProtoID copy = connector;`
@@ -2587,7 +2597,10 @@ auto codegen::Emitter::initializeFromElided(const std::string& addr, const Ty* e
   if (et->kind == TyKind::Array)
     initializeArrayElements(addr, et, values, at);
   else
+  {
+    pendingList = true; // (the elements of a list for et's members, its braces elided)
     constructInto(addr, et, values, at, true);
+  }
 }
 
 auto codegen::Emitter::initializeArrayElements(const std::string& addr, const Ty* t, Span<Expr*> values, Node* at) -> void
