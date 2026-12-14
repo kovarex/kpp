@@ -12,6 +12,9 @@
   // (overrideKey) is key: what a member function marked `override` must override (C++
   // [class.virtual]). Null when a base is not known.
   std::optional<bool> overridesVirtual(const Ty* t, const std::string& key, int depth = 0);
+  // Every virtual function of a base of class t (directly or deeper) whose override key is key, into out, each base's member
+  // list read as it is (no unit's read: a compile server's edit asks, outside any walk); false when a base is not known.
+  bool collectOverridden(const Ty* t, const std::string& key, std::vector<FunctionDecl*>& out, int depth = 0);
 
   // The function said `final` in a base of class t (directly or deeper) that a member with this override key
   // (overrideKey) would override, with in base the base declaring it; null for none. Such an override is

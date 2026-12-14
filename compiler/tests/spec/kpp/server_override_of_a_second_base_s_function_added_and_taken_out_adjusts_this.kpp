@@ -1,0 +1,101 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"), and an override added to a class with two bases, of the second base's virtual function, or taken out of it, is built from the program the server kept: a call through a reference to the second base (`s.two()`, which adjusts `this` from the second base to the class) reaches the override once it is added, which reads the second base's member, and the base's function once it is taken out: `28 1 28` with it, `2 1 2` without
+// found making an override added or taken out incremental (2026-12-14), as kpp/server_call_through_a_base_reaches_an_override_added_to_or_taken_out_of_a_class: the class's tables are made again, the second base's with the adjustment of `this`
+// steps: incremental
+//--- step: the program
+i32 viaSecond(const Second& s) { return s.two(); }
+
+i32 main()
+{
+  Both both;
+  std::println(viaSecond(both), " ", both.one(), " ", both.two());
+  return 0;
+}
+// expect: 2 1 2
+//--- file: bases.kpp
+class First
+{
+public:
+  virtual i32 one() const { return 1; }
+
+  i32 a = 5;
+};
+
+class Second
+{
+public:
+  virtual i32 two() const { return 2; }
+
+  i32 b = 6;
+};
+//--- file: both.kpp
+class Both : public First, public Second
+{
+public:
+  i32 c = 7;
+};
+//--- step: an override of the second base's function added
+i32 viaSecond(const Second& s) { return s.two(); }
+
+i32 main()
+{
+  Both both;
+  std::println(viaSecond(both), " ", both.one(), " ", both.two());
+  return 0;
+}
+// expect: 28 1 28
+//--- file: bases.kpp
+class First
+{
+public:
+  virtual i32 one() const { return 1; }
+
+  i32 a = 5;
+};
+
+class Second
+{
+public:
+  virtual i32 two() const { return 2; }
+
+  i32 b = 6;
+};
+//--- file: both.kpp
+class Both : public First, public Second
+{
+public:
+  virtual i32 two() const override { return 22 + this.b; }
+
+  i32 c = 7;
+};
+//--- step: the override taken out
+i32 viaSecond(const Second& s) { return s.two(); }
+
+i32 main()
+{
+  Both both;
+  std::println(viaSecond(both), " ", both.one(), " ", both.two());
+  return 0;
+}
+// expect: 2 1 2
+//--- file: bases.kpp
+class First
+{
+public:
+  virtual i32 one() const { return 1; }
+
+  i32 a = 5;
+};
+
+class Second
+{
+public:
+  virtual i32 two() const { return 2; }
+
+  i32 b = 6;
+};
+//--- file: both.kpp
+class Both : public First, public Second
+{
+public:
+  i32 c = 7;
+};

@@ -252,11 +252,15 @@ elsewhere it lists every root each build. Then, by what changed:
   removed, changed in its signature or made private to its file or global, a data member of a plain class added or
   removed, and a plain class added or removed whole (a test with a fixture is one) are taken out of the index and
   put in (a file's private function: its file's private scope), and what read their names is walked again (the
-  dependency record). A name that found a class taken out finds nothing then, as from scratch, also where it is typed
-  before its walk is done again (a kept file's function that returns the class). A class in a class is kept when its
-  head and its `}` are at one new class's places. An anonymous class (`struct { ... } inner;`) is named by its number
-  in its file, which an edit elsewhere in the file does not change; an edit that gives a kept one another number is a
-  build from scratch.
+  dependency record). So is an override in a plain class (not pure, final or a destructor, of virtual functions none
+  of which is pure or a template's), defined in its class or outside it in the class's file, which also changes its
+  class's tables as a layout edit does: the class and every class holding it are laid out again and their tables
+  made anew, and what the compile-time evaluator ran of the functions it overrides, or of it, is walked again, with
+  the code that inlined them or holds a constant they made. A name that found a class taken out finds nothing then,
+  as from scratch, also where it is typed before its walk is done again (a kept file's function that returns the
+  class). A class in a class is kept when its head and its `}` are at one new class's places. An anonymous class
+  (`struct { ... } inner;`) is named by its number in its file, which an edit elsewhere in the file does not change;
+  an edit that gives a kept one another number is a build from scratch.
 - **A template's body:** its instances are copied from the new body and checked again, each with its own
   arguments. An instance that their old checks asked for and nothing asks for now (the edit took out the call that
   made it) is taken out, with what only it asked for, once the edited files are walked again.
@@ -275,10 +279,10 @@ elsewhere it lists every root each build. Then, by what changed:
   argument): the server keeps those as they were made.
 
 Anything else is built from scratch in the server, and the log says why: another kind of declaration changed (a
-template's, an enumeration's, a virtual function's), a file was added or removed, a C header or a `config::`
-value changed, a unit that read the change cannot be checked again on its own, or a walk done again found another
-declaration for a name whose old answer a declared type or the compile-time evaluator had taken (the dependency
-record, below). Another option is another server's build.
+template's, an enumeration's, a virtual function's other than such an override), a file was added or removed, a C
+header or a `config::` value changed, a unit that read the change cannot be checked again on its own, or a walk done
+again found another declaration for a name whose old answer a declared type or the compile-time evaluator had taken
+(the dependency record, below). Another option is another server's build.
 
 ### The dependency record
 

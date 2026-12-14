@@ -950,11 +950,12 @@ uint32_t withAttributes(const std::vector<Token>& tokens, uint32_t start)
   return start;
 }
 
-bool plainFunction(const DeclaredFunction& d, const std::vector<Token>& tokens)
+bool plainFunction(const DeclaredFunction& d, const std::vector<Token>& tokens, uint32_t allowed)
 {
   FunctionDecl* f = d.f;
-  const uint32_t excluded = DF_Virtual | DF_Override | DF_Pure | DF_Constructor | DF_Destructor | DF_Conversion | DF_Friend | DF_Constexpr |
-                            DF_Consteval | DF_Specialization | DF_ExternC;
+  const uint32_t excluded = (DF_Virtual | DF_Override | DF_Pure | DF_Constructor | DF_Destructor | DF_Conversion | DF_Friend | DF_Constexpr |
+                             DF_Consteval | DF_Specialization | DF_ExternC) &
+                            ~allowed;
   if (d.templated || f->isTemplate || !f->templateParams.empty() || (f->flags & excluded) || f->name.empty() || f->name.last().special ||
       !f->objectArgs.empty())
     return false;
@@ -969,6 +970,26 @@ bool plainFunction(const DeclaredFunction& d, const std::vector<Token>& tokens)
       localType = true;
   });
   return !localType;
+}
+
+bool plainOverride(const DeclaredFunction& d, const std::vector<Token>& tokens)
+{
+  const FunctionDecl* f = d.f;
+  if (f->flags & (DF_Pure | DF_Final | DF_Destructor | DF_Static))
+    return false;
+  // A definition outside its class (`i32 Mid::value() const { ... }`) has its declaration's `virtual` once attached (an added
+  // one has none yet: it is a plain function): one taken out goes as a plain function's does, and as an override taken out
+  // (incrementalBuild: its declaration overrides, or the build is one from scratch).
+  if (f->name.parts.size() > 1 && (!d.container || d.container->kind != NodeKind::ClassDecl))
+    return (f->flags & DF_Virtual) && !(f->flags & DF_Override) && plainFunction(d, tokens, DF_Virtual);
+  if (!(f->flags & DF_Override) || !d.container || d.container->kind != NodeKind::ClassDecl || f->parent != d.container ||
+      f->name.parts.size() != 1)
+    return false;
+  const ClassDecl* c = static_cast<const ClassDecl*>(d.container);
+  if (c->isTemplate || !c->templateParams.empty() || c->keyword == Kw::union_ || c->isTypedUnion || c->lambda || c->isClosure || !c->isDefinition ||
+      c->name.empty())
+    return false;
+  return plainFunction(d, tokens, DF_Virtual | DF_Override);
 }
 
 void collectClasses(Span<Decl*> decls, Decl* container, std::vector<DeclaredClass>& out)
@@ -1397,10 +1418,10 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
       if (d->f->builtin)
         return why = "an enumeration changed (its underlying type, an enumerator or a member)", false;
   for (const DeclaredFunction* d : removed)
-    if (!plainFunction(*d, oldTokens))
+    if (!plainFunction(*d, oldTokens) && !plainOverride(*d, oldTokens))
       return why = "a removed or changed function others may read without its name (a template, virtual, special, constexpr, a friend)", false;
   for (const DeclaredFunction* d : added)
-    if (!plainFunction(*d, out.tokens))
+    if (!plainFunction(*d, out.tokens) && !plainOverride(*d, out.tokens))
       return why = "an added or changed function others may read without its name (a template, virtual, special, constexpr, a friend)", false;
   // A declaration taken out while its out-of-line definition stays: a build from scratch reports it.
   for (const DeclaredFunction* d : removed)
@@ -1889,10 +1910,45 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   // for, the instances to take out when nothing asks for them now (the instance a removed fixture test's function asked for,
   // __kppRunFixture<its class>, which until 2026-11-27 stayed in the server's index, counted in its report).
   std::map<size_t, std::vector<const void*>> removedUses;
+  // An override taken out or added (plainOverride): its class's tables change, which its layout made again makes anew in
+  // codegen, with the tables of every class holding it (one derived from it), and so does what the evaluator dispatched to the
+  // functions it overrides, or to it: those are found as an edited body's runs are (constantBodies), and codegen emits them
+  // again, with what inlined or folded them and the constants that ran them (overriddenBodies, taken as changed bodies once
+  // the edited names' readers are found: a call through a table reads no body). (Until 2026-12-14 any override added or
+  // taken out was a build from scratch: the game's Inserter given an override of updateConnections, 31 s, now 3.4 s.)
+  std::vector<FunctionDecl*> overriddenBodies;
+  auto followOverride = [&](FunctionDecl* f, bool takenOut)
+  {
+    // (a definition outside its class taken out: plainOverride; one added is a plain function, its declaration the override)
+    if (!(f->flags & DF_Override) && !(takenOut && (f->flags & DF_Virtual) && f->name.parts.size() > 1))
+      return true;
+    std::vector<FunctionDecl*> overridden;
+    ClassDecl* owner = nullptr;
+    if (!global.overriddenFunctions(f, owner, overridden, why))
+      return false;
+    kept.changedLayouts.push_back(owner);
+    if (takenOut)
+      overridden.push_back(f);
+    for (FunctionDecl* o : overridden)
+    {
+      if (std::find(constantBodies.begin(), constantBodies.end(), o) == constantBodies.end())
+        constantBodies.push_back(o);
+      Decl* def = o == f ? nullptr : global.definitionOf(o);
+      if (def && def->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(def)->body)
+        overriddenBodies.push_back(static_cast<FunctionDecl*>(def));
+    }
+    return true;
+  };
   for (FunctionChange& c : functionEdits)
   {
     rewalk.insert(c.index);
     std::vector<const Decl*> taken;
+    for (auto& [f, container] : c.removed)
+      if (!followOverride(f, true))
+      {
+        logBuildNote("not incremental: " + kept.files[c.index].path.string() + ": " + why);
+        return false;
+      }
     for (auto& [f, container] : c.removed)
     {
       names.push_back(global.changedNameOf(f));
@@ -1959,7 +2015,14 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     }
     // (once grafted: an added member's class is then the kept one, its lookups' scope)
     for (auto& [f, container] : c.added)
+    {
       names.push_back(global.changedNameOf(f));
+      if (!followOverride(f, false))
+      {
+        logBuildNote("not incremental: " + kept.files[c.index].path.string() + ": " + why);
+        return false;
+      }
+    }
     for (auto& [v, cls] : c.addedMembers)
     {
       names.push_back(global.changedNameOf(v));
@@ -2533,6 +2596,13 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     for (const Ty* t : carriedDropped)
       if (!global.hasClassInstance(t))
         kept.droppedClasses.push_back(t);
+  }
+  {
+    // (not one taken out by this edit too: an override of an override taken out with it)
+    std::unordered_set<const FunctionDecl*> removed(kept.removedFunctions.begin(), kept.removedFunctions.end());
+    for (FunctionDecl* f : overriddenBodies)
+      if (!removed.count(f))
+        kept.changedBodies.push_back(f);
   }
   std::sort(kept.changedBodies.begin(), kept.changedBodies.end());
   kept.changedBodies.erase(std::unique(kept.changedBodies.begin(), kept.changedBodies.end()), kept.changedBodies.end());

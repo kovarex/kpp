@@ -547,6 +547,12 @@ public:
   // only a whole index gives. Both forget the cached overload sets.
   void unindexClass(ClassDecl* c);
   bool indexClasses(const std::vector<ClassDecl*>& added);
+  // The virtual functions of the bases of member function f's class (directly or deeper) that f overrides, by its override key,
+  // and f's class (owner; f may be its definition outside it): an override added or taken out (step 4) changes its class's
+  // tables, and what the evaluator ran of those it overrides. False, with why, where a compile server's edit leaves it to a
+  // build from scratch: f overrides none, a base is not known here, or one that it overrides is pure (whether a class is
+  // abstract changes with it) or a template's.
+  bool overriddenFunctions(FunctionDecl* f, ClassDecl*& owner, std::vector<FunctionDecl*>& out, std::string& why);
   // The instances the walks and the declared types of declarations about to be taken out asked for (unindexFunction,
   // unindexMember and unindexClass forget what they read): candidates the rewalk's dropUnusedInstances takes out when nothing
   // else asks for them, as a build from scratch never makes them (a fixture test's __kppRunFixture<its class>).

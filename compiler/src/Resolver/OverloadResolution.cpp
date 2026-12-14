@@ -36,6 +36,30 @@ auto GlobalScope::Impl::overridesVirtual(const Ty* t, const std::string& key, in
   return unknown ? std::nullopt : std::optional<bool>(false);
 }
 
+auto GlobalScope::Impl::collectOverridden(const Ty* t, const std::string& key, std::vector<FunctionDecl*>& out, int depth) -> bool
+{
+  if (!t || !t->isKnown() || types.isDependent(t) || t->kind != TyKind::Class || depth > maxNestedLevels)
+    return false;
+  ClassDecl* def = classDefinition(t);
+  std::vector<const Ty*> bases;
+  if (!def || !directBases(t, def, bases))
+    return false;
+  for (const Ty* b : bases)
+  {
+    ClassDecl* bd = b && b->kind == TyKind::Class ? classDefinition(b) : nullptr;
+    if (!bd)
+      return false;
+    for (Decl* m : bd->members)
+      if (m && m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Virtual | DF_Override | DF_Pure)) && !(m->flags & (DF_Static | DF_Constructor)) &&
+          m->templateParams.empty() && keyNamed(key, overrideName(static_cast<FunctionDecl*>(m))) &&
+          overrideKey(static_cast<FunctionDecl*>(m), b) == key)
+        out.push_back(static_cast<FunctionDecl*>(m));
+    if (!collectOverridden(b, key, out, depth + 1))
+      return false;
+  }
+  return true;
+}
+
 auto GlobalScope::Impl::finalOverridden(const Ty* t, const std::string& key, const Ty** base, int depth) -> FunctionDecl*
 {
   if (!t || !t->isKnown() || types.isDependent(t) || t->kind != TyKind::Class || depth > maxNestedLevels)

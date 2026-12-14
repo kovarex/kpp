@@ -4610,6 +4610,30 @@ bool GlobalScope::indexClasses(const std::vector<ClassDecl*>& added)
   return whole;
 }
 
+bool GlobalScope::overriddenFunctions(FunctionDecl* f, ClassDecl*& owner, std::vector<FunctionDecl*>& out, std::string& why)
+{
+  out.clear();
+  owner = nullptr;
+  Decl* cls = f ? impl->owningClassOf(f) : nullptr;
+  const Ty* self = cls && cls->kind == NodeKind::ClassDecl ? impl->selfType(cls) : nullptr;
+  if (!self || !self->isKnown() || impl->types.isDependent(self))
+    return why = "an override outside a known class", false;
+  owner = static_cast<ClassDecl*>(cls);
+  Impl::TokenScope tokenScope(f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view());
+  if (!impl->collectOverridden(self, impl->overrideKey(f, self), out))
+    return why = "an override of a class whose bases are not known here", false;
+  if (out.empty())
+    return why = "an override that overrides no virtual function", false;
+  for (FunctionDecl* o : out)
+  {
+    if (o->flags & DF_Pure)
+      return why = "an override of a pure function (whether its class is abstract changes with it)", false;
+    if (isTemplateContext(o))
+      return why = "an override of a template's function", false;
+  }
+  return true;
+}
+
 void GlobalScope::indexMembers(const std::vector<VariableDecl*>& added)
 {
   ++impl->indexVersion;
