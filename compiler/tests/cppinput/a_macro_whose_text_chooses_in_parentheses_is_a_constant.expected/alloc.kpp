@@ -1,0 +1,6 @@
+// Blender's MEM_guardedalloc.h: the alignment of a block that operator new(size_t) gives, or of a pointer if that is less
+const auto MIN_CPP_ALIGNMENT = 
+  (std::mallocAlignment < alignof(void *) ? std::mallocAlignment : alignof(void *));
+
+// (a choice in a choice)
+const auto BLOCK_LIMIT = (sizeof(void *) < 8 ? 32 : sizeof(long) < 8 ? 64 : 128);

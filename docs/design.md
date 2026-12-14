@@ -2115,7 +2115,7 @@ by one, again at every upstream update.
   around a use take its operands apart (`SUM * 3` is 7, `~FLAG` of `1u << 1` is `~1u << 1`); so is one whose text names
   such a macro, with that macro's text in it. A sign or another prefix operator before an operand (`-1`, `~0u`), a
   type's `*` or `&` (`Node *`), a template's angle brackets (`Limits<int>::value`) and a parenthesized operation are no
-  operation: such a macro is a constant as any other.
+  operation: such a macro is a constant as any other, also one whose parentheses hold a choice (`(a < b ? a : b)`).
 - C++: an object-like macro that is a namespace's name (gflags' `#define GFLAGS_NAMESPACE google`; glog's and gflags'
   MUTEX_NAMESPACE, each its own library's namespace) is written out after `namespace` and before `::`, in the code and
   in other macros' bodies, as the definition the file reads there gives it: by its own #define, #undef and #include
