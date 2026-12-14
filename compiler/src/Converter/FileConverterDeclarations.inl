@@ -598,8 +598,11 @@
               {
                 if (uint32_t at = overrideToken(f); at != UINT32_MAX)
                 {
-                  insert(endOffset(at - 1), " override");
-                  counts.add("override added");
+                  if (!overrideByMacro(f, at))
+                  {
+                    insert(endOffset(at - 1), " override");
+                    counts.add("override added");
+                  }
                 }
                 else
                   todo(toks[f->token].offset, "a function that overrides a virtual one, whose place for override was not found");
@@ -2885,6 +2888,57 @@
       counts.add("explicit(condition) written as implicit(!condition)");
     }
 
+    // Whether a function is virtual by an object macro among its specifiers, which the parse passed over (skipMacroSpecifier)
+    // and the conversion writes out at its uses (isSplicedMacroBody): Bullet's btDbvt.h, `#define DBVT_VIRTUAL virtual`
+    // where its build makes ICollide's functions virtual (nothing where its policies are template parameters), before each
+    // of them. Until 2026-12-14 such a macro stayed a name, an error at each use, and the functions that override one said
+    // no `override`, nor were their structs classes. The macro's text is the one that holds at the declaration: of this
+    // file's, objectMacroUseAt's; of another file's, the one that file reads there (objectMacroOfFileAt), for btDbvt.h
+    // #undefs DBVT_VIRTUAL at its end, and the files that include it see none (until 2026-12-14 the structs that derive
+    // from ICollide in seven files, btDbvtBroadphase.cpp's btDbvtTreeCollider, btSoftBodyInternals.h's ClusterBase, ...,
+    // which took the text those files see, stayed structs without `override`, kpp's errors); where that file says nothing
+    // of the name, the one the headers this file reaches give.
+    bool virtualByMacro(const Decl* d) const
+    {
+      if (in.c || d->kind != NodeKind::FunctionDecl || (d->flags & DF_Constructor) || !d->file || !d->file->tokens)
+        return false;
+      auto* f = static_cast<const FunctionDecl*>(d);
+      const std::vector<Token>& ts = *d->file->tokens;
+      for (uint32_t k = d->token; k < ts.size() && k < d->endToken; ++k)
+      {
+        // (the specifiers end at the return type, at a destructor's `~` and at `operator`)
+        if ((f->returnType && k >= f->returnType->token) || ts[k].is(P::Tilde) || ts[k].is(Kw::operator_))
+          return false;
+        if (ts[k].getKind() != TokenKind::Identifier)
+          continue;
+        std::string name(symbols.name(ts[k].id));
+        const std::string* text = nullptr;
+        std::optional<std::string> there;
+        if (d->file == in.parsed)
+          text = objectMacroUseAt(name, ts[k].offset);
+        else if (objectMacroOfFileAt && objectMacroOfFileAt(d->file, name, ts[k].offset, &there))
+          text = there ? &*there : nullptr;
+        else if (auto o = objectMacros.find(name); o != objectMacros.end())
+          text = &o->second;
+        if (text && isSplicedMacroBody(*text) && containsWord(*text, "virtual"))
+          return true;
+      }
+      return false;
+    }
+
+    // Whether f says override by an object macro after its parameters, written out at its uses as virtualByMacro's: Bullet's
+    // btThreads.h, `#define BT_OVERRIDE override` with MSVC, `virtual int getNumThreads() const BT_OVERRIDE`, or a macro of
+    // `final`. The conversion adds no `override` beside it (kpp took `override override` until 2026-12-14, and refuses it now).
+    bool overrideByMacro(const FunctionDecl* f, uint32_t at) const
+    {
+      for (uint32_t k = f->token; k < at && k < toks.size(); ++k)
+        if (toks[k].getKind() == TokenKind::Identifier)
+          if (const std::string* text = objectMacroUseAt(std::string(spelling(k)), toks[k].offset);
+              text && isSplicedMacroBody(*text) && (containsWord(*text, "override") || containsWord(*text, "final")))
+            return true;
+      return false;
+    }
+
     // Whether a base of cls, or one of theirs, declares f's name virtual with the same parameter types and
     // constness: kpp requires `override` there (design.md 23b) and C++ libraries leave it out
     // (cxxopts). A wrong answer is loud either way: `override` of nothing, or an unmarked override, is
@@ -2925,7 +2979,7 @@
           {
             std::map<uint32_t, std::string> arguments = writtenTemplateArguments(static_cast<NamedType*>(b.type), baseDef, c->file);
             for (Decl* m : static_cast<ClassDecl*>(baseDef)->members)
-              if (m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Virtual | DF_Override)))
+              if (m->kind == NodeKind::FunctionDecl && ((m->flags & (DF_Virtual | DF_Override)) || virtualByMacro(m)))
               {
                 auto* v = static_cast<FunctionDecl*>(m);
                 if (v->name.parts.size() == 1 && v->name.parts[0].special == 0 && v->name.parts[0].symbol == name &&

@@ -3311,6 +3311,12 @@
     // which decides by them which of its object-like macros are written out at their uses; none where unset): a #define
     // line whose text calls one whose text can be no constant is written out at its uses (callsMacroOfNoConstant).
     FunctionMacroLookup functionMacrosSeen;
+    // The text of an object-like macro where another file names it, as that file reads to there: its own #define and
+    // #undef lines before it and the headers it includes before it (convertToKpp's objectMacrosAt). True, with *text the
+    // text (nullopt: undefined there), where those say anything of the name; false where they say nothing of it, or unset.
+    // virtualByMacro reads another file's class by it: Bullet's btDbvt.h #undefs DBVT_VIRTUAL at its end, after ICollide's
+    // functions, so no file that includes it sees the macro.
+    std::function<bool(const ParsedFile*, const std::string&, uint32_t, std::optional<std::string>*)> objectMacroOfFileAt;
     // The includes of this file that name a converted file beside it (siblingIncludes): removed.
     const std::set<std::string>* siblingIncludes = nullptr;
     // C: its includes of an interface header that the import spells otherwise (ConvertToKpp's importSpellings)

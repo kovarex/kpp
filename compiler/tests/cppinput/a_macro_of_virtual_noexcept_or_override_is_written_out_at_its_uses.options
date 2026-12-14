@@ -1,0 +1,1 @@
+--convert-platform linux --convert-predefines a_macro_of_virtual_noexcept_or_override_is_written_out_at_its_uses.predefines
