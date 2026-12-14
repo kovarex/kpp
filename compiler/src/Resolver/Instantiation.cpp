@@ -2166,6 +2166,20 @@ auto GlobalScope::Impl::deduceAggregateArgs(const Ty* primary, const std::vector
   return resolveSpecialization(types.classType(cls, Span<const Ty*>{args.data(), uint32_t(args.size())}), 0);
 }
 
+// Whether no template is around d: no class template, partial or explicit specialization, function or instance's copy
+// encloses it, and d is no copy itself. What its declaration writes then names no template parameter, so its declared type
+// is one under any instance's arguments (typeOfTypeDecl's aliases and typedefs).
+static bool outsideTemplates(const Decl* d)
+{
+  if (d->attributes & ATTR_InstanceCopy)
+    return false;
+  for (const Decl* p = d->parent; p; p = p->parent)
+    if (p->kind != NodeKind::NamespaceDecl &&
+        (p->kind != NodeKind::ClassDecl || p->isTemplate || !p->templateParams.empty() || (p->attributes & ATTR_InstanceCopy)))
+      return false;
+  return true;
+}
+
 auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart& lastPart, const TypeContext& ctx, int depth,
                                        const TypeContext* writtenIn) -> const Ty*
 {
@@ -2524,6 +2538,14 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
       // enclosing function).
       if (ctx.locals && d->parent && d->parent->kind == NodeKind::FunctionDecl)
         return convertType(u->type, ctx, depth + 1);
+      // One outside every template (`using LabelString = SizeLimitedString<MAXIMUM_LABEL_SIZE>;` at namespace scope): its own
+      // declared type, kept with what computing it read (declaredTypeOf with no arguments), wherever it is named. Until
+      // 2026-12-14 an instance that named it had the type computed again under its arguments, which kept none of what that
+      // read: the constant was read outside any recorded unit where the code generator asked first (a local of the type in an
+      // instance's function), and a compile server built an edit of the constant from scratch ("the evaluator read a changed
+      // constant outside any recorded unit": spec kpp/server_alias_of_an_edited_constant_named_in_template_code_is_incremental).
+      if (outsideTemplates(d))
+        return declaredTypeOf(d, nullptr, depth + 1);
       Subst whole;
       return declaredTypeOf(d, packsWhole(whole), depth + 1); // under the instantiation's arguments, if any
     }
@@ -2536,7 +2558,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         if (ctx.locals && d->parent && d->parent->kind == NodeKind::FunctionDecl)
           return convertType(static_cast<VariableDecl*>(d)->type, ctx, depth + 1);
         Subst whole;
-        const Ty* t = declaredTypeOf(d, packsWhole(whole), depth + 1);
+        const Ty* t = declaredTypeOf(d, outsideTemplates(d) ? nullptr : packsWhole(whole), depth + 1); // (as an alias's, above)
         // An imported C header's typedef of a name kpp builds in (int64_t, uint64_t, size_t,
         // ptrdiff_t, intptr_t, uintptr_t) is kpp's own type where the two agree in width and
         // signedness (thread B, 2026-11-05: design.md, "Targets and hosts"): glibc's `typedef long
