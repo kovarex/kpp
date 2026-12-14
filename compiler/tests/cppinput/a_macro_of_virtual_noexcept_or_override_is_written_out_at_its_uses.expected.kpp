@@ -1,0 +1,87 @@
+// A macro whose text is a word a declaration takes, `virtual`, `noexcept`, `override`, `final` or `mutable` (Bullet's
+// btDbvt.h `#define DBVT_VIRTUAL virtual` before ICollide's member functions, whose overrides do not say override, and
+// btThreads.h's `#define BT_OVERRIDE override` with MSVC; audaspace's Exception.h `#define AUD_NOEXCEPT noexcept` after
+// its exceptions' destructors and what()), is written out at its uses. A function such a macro makes virtual is virtual
+// to the conversion too: its overrides say override, and a struct that declares one, or derives from one that does, is a
+// class, also where the class is another file's whose macro is undefined after it (collide.h, as btDbvt.h #undefs
+// DBVT_VIRTUAL at its end). One whose macro says override, or final, says it once.
+
+// macro written out at its uses: SHAPES_NOEXCEPT
+
+// macro written out at its uses: SHAPES_VIRTUAL
+
+// macro written out at its uses: SHAPES_OVERRIDE
+// macro written out at its uses: SHAPES_FINAL
+// macro written out at its uses: SHAPES_MUTABLE
+
+class Visitor {
+public:
+  virtual ~Visitor() {}
+  virtual i32 visit(i32 x) { return x; }
+  virtual bool descend(i32 depth) { return depth < 2; }
+};
+
+class Doubler : public Visitor {
+public:
+  i32 visit(i32 x) override { return 2 * x; }
+  bool descend(i32) override { return false; }
+};
+
+class Tripler : public Visitor {
+public:
+  i32 visit(i32 x) override { return 3 * x; }
+  bool descend(i32) final { return true; }
+};
+
+// (as Bullet's ICollide: no virtual function but by the macros)
+class Collider {
+public:
+  virtual ~Collider() {}
+  virtual bool hit(i32 x) { return x > 0; }
+  virtual bool all(i32) const {
+    ++this->asked;
+    return true;
+  }
+  mutable i32 asked = 0;
+};
+
+class Counter : public Collider {
+public:
+  i32 hits = 0;
+  bool hit(i32 x) override {
+    ++this->hits;
+    return x > 1;
+  }
+};
+
+class Summer : public Tree::Collide {
+public:
+  i32 sum = 0;
+  void Process(i32 n) override { this->sum += n; }
+  bool Descent(i32 n) override { return n < 3; }
+};
+
+class Failure : public std::Exception {
+public:
+  ~Failure() noexcept override {}
+  const char* what() const noexcept override { return "failure"; }
+};
+
+i32 run(Visitor& visitor, i32 value) { return visitor.descend(0) ? visitor.visit(value) : -visitor.visit(value); }
+i32 collide(Collider& collider) { return collider.hit(1) + 2 * collider.hit(2) + 4 * collider.all(3); }
+
+i32 main() {
+  Doubler doubler;
+  Tripler tripler;
+  Visitor plain;
+  Failure failure;
+  const std::Exception& thrown = failure;
+  Counter counter;
+  Collider collider;
+  bool visited = run(doubler, 21) == -42 && run(tripler, 2) == 6 && run(plain, 5) == 5;
+  bool collided = collide(counter) == 6 && counter.hits == 2 && counter.asked == 1 && collide(collider) == 7 && collider.asked == 1;
+  Tree tree;
+  Summer summer;
+  bool walked = tree.walk(summer) == 3 && summer.sum == 3;
+  return visited && collided && walked && thrown.what()[0] == 'f' ? 0 : 1;
+}

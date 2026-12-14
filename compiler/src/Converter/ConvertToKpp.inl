@@ -4330,6 +4330,30 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           give(from, std::string(symbols.name((*to.begin())->name.last().symbol)) + "(*this)");
     }
   }
+  // The text an object-like macro has where another file's text names it, as objectMacrosAt reads that file to there
+  // (FileConverter::objectMacroOfFileAt), each answer kept: a base class's functions are read again for each class that
+  // derives from it and each function of those.
+  std::unordered_map<const ParsedFile*, size_t> inputOfParsed;
+  for (size_t i = 0; i < inputs.size(); ++i)
+    if (inputs[i].parsed)
+      inputOfParsed.emplace(inputs[i].parsed, i);
+  std::map<std::pair<size_t, uint32_t>, std::pair<bool, std::optional<std::string>>> objectMacroOfFileAnswers;
+  auto objectMacroOfFileAt = [&](const ParsedFile* file, const std::string& name, uint32_t offset, std::optional<std::string>* text)
+  {
+    auto k = inputOfParsed.find(file);
+    if (k == inputOfParsed.end())
+      return false;
+    auto [answer, added] = objectMacroOfFileAnswers.try_emplace({k->second, offset});
+    if (added)
+    {
+      std::set<std::string> names = {name};
+      std::map<std::string, std::optional<std::string>> there = objectMacrosAt(k->second, offset, &names);
+      if (auto m = there.find(name); m != there.end())
+        answer->second = {true, m->second};
+    }
+    *text = answer->second.second;
+    return answer->second.first;
+  };
   // The files left out below, for the classes defined only there (FileConverter::leftOutFiles).
   std::set<const ParsedFile*> leftOutFiles;
   for (const ConvertInput& in : inputs)
@@ -4564,6 +4588,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       if (const MacroMap* configured = cIncluderConfiguredMacros(ip->second, fc.preprocessed))
         fc.includedMacros.insert(fc.includedMacros.begin(), configured);
       fc.objectMacros = visibleObjectMacros(ip->second, &fc.functionMacrosSeen);
+      fc.objectMacroOfFileAt = objectMacroOfFileAt;
       // (the library headers' own macros of the names the conversion writes, of this file and those it reaches)
       {
         std::set<size_t> seen;

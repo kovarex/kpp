@@ -3093,10 +3093,12 @@
     // function or a polymorphic base is a class: `class`, then `public:` first so that its members
     // keep the C++'s access, and `public` before each base written without an access (a class's bases
     // start private). Its friends stay.
-    static bool declaresVirtualFunction(const ClassDecl* c)
+    // (a function virtual by a macro too, virtualByMacro: Bullet's ICollide, whose functions DBVT_VIRTUAL makes virtual)
+    bool declaresVirtualFunction(const ClassDecl* c) const
     {
       for (Decl* m : c->members)
-        if (m && m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Virtual | DF_Override | DF_Final | DF_Pure)))
+        if (m && m->kind == NodeKind::FunctionDecl &&
+            ((m->flags & (DF_Virtual | DF_Override | DF_Final | DF_Pure)) || virtualByMacro(m)))
           return true;
       return false;
     }

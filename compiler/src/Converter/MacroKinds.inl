@@ -283,12 +283,18 @@
     // JSON_PRIVATE_UNLESS_TESTED private`, `public` in its tests' build, used as a label in its class, and `#define JSON_TRY
     // try`, until 2026-12-08 constants `= private;` and `= try;` that kpp refuses; and a statement's words: Eigen's Macros.h,
     // `#define EIGEN_THROW throw`, a rethrow at each use, until 2026-12-13 the constant `= throw;`, "expected an expression"
-    // and its 7 uses "not declared")
+    // and its 7 uses "not declared"; and the words a member function's declaration takes, before it or after its
+    // parameters: Bullet's btDbvt.h `#define DBVT_VIRTUAL virtual` before ICollide's member functions, until 2026-12-14 left
+    // with a TODO, its name standing before each of them, kpp's error at each, and audaspace's Exception.h `#define
+    // AUD_NOEXCEPT noexcept` after its exceptions' destructors and what(), until 2026-12-14 the constant `= noexcept;` and
+    // each use "expected ';' or function body"; not `explicit`, which kpp has not, a constructor converting only where it
+    // says implicit: the conversion reads that from the constructor's own words)
     static const std::set<std::string> words = {"void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "bool",
                                                 "const", "volatile", "extern", "static", "inline", "__forceinline", "__inline", "register",
                                                 "__vectorcall", "__cdecl", "__stdcall", "__fastcall", "__thiscall",
                                                 "constexpr", "consteval", "constinit", "thread_local", "public", "protected", "private", "try",
-                                                "throw", "return", "break", "continue", "goto"};
+                                                "throw", "return", "break", "continue", "goto", "virtual", "mutable", "noexcept",
+                                                "override", "final"};
     bool keyword = false;
     size_t identifiers = 0;
     std::string last;
@@ -313,7 +319,11 @@
         i = e;
         // (and C++'s alignas, a declaration's alignment as __declspec(align(16)) is: Eigen's `#define EIGEN_ALIGN_TO_BOUNDARY(n)
         // alignas(n)`, whose EIGEN_ALIGN16 was until 2026-12-13 the constant `= alignas(16);`, splicedCallText)
-        if (w == "__declspec" || w == "__attribute__" || w == "alignas")
+        // (a condition after noexcept and a dynamic exception specification's types after throw too: `noexcept(false)`,
+        // `throw()`, each taken with its parentheses)
+        size_t next = body.find_first_not_of(" \t", i);
+        bool exceptionSpecification = (w == "noexcept" || w == "throw") && next != std::string::npos && body[next] == '(';
+        if (w == "__declspec" || w == "__attribute__" || w == "alignas" || exceptionSpecification)
         {
           size_t open = body.find_first_not_of(" \t", i);
           if (open == std::string::npos || body[open] != '(')
