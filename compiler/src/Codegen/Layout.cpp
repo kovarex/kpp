@@ -797,6 +797,7 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
     if (!info.align) // (an over-aligned union's are set above)
       std::tie(info.size, info.align) = fieldsSize(info, key, at);
     info.complete = true;
+    setFieldOffsets(info, at);
     return;
   }
   info.name = irTypeName("%struct.", key);
@@ -1170,6 +1171,7 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
                    std::to_string(info.size) + " bytes aligned to " + std::to_string(info.align) + ")");
   }
   info.complete = true;
+  setFieldOffsets(info, at);
   if (info.polymorphic)
   {
     // The base fields are final now (alignPadding may have moved them).
@@ -1813,13 +1815,18 @@ auto codegen::Emitter::descriptorFor(const Ty* cls, Node* at) -> std::string
       snprintf(hex, sizeof hex, "\\%02X", c);
       escaped += hex;
     }
+  // Each base's offset: in bytes where the layout has its offsets (StructInfo::fieldOffsets), so that the descriptor names no
+  // struct type and stays the same text while its bases keep their places (a compile server's build gives a module the
+  // descriptor made again only where it is another text: keptTables in rebuildModules).
   std::string structName = info.name, list;
   for (size_t i = 0; i < info.bases.size(); ++i)
   {
     uint32_t index = info.bases[i].second;
-    list += (list.empty() ? "" : ", ") + std::string("{ ptr, i64, i64 } { ptr ") + descriptorFor(info.fieldTypes[index], at) +
-            ", i64 ptrtoint (ptr getelementptr (" + structName + ", ptr null, i32 0, i32 " + std::to_string(index) + ") to i64), i64 " +
-            (info.basePublic[i] ? "1" : "0") + " }";
+    std::string offset = index < info.fieldOffsets.size()
+                           ? std::to_string(info.fieldOffsets[index])
+                           : "ptrtoint (ptr getelementptr (" + structName + ", ptr null, i32 0, i32 " + std::to_string(index) + ") to i64)";
+    list += (list.empty() ? "" : ", ") + std::string("{ ptr, i64, i64 } { ptr ") + descriptorFor(info.fieldTypes[index], at) + ", i64 " + offset +
+            ", i64 " + (info.basePublic[i] ? "1" : "0") + " }";
   }
   std::vector<BaseSubobject> subobjects = baseSubobjects(key, at);
   std::unordered_set<const Ty*> distinct;
@@ -1957,10 +1964,64 @@ auto codegen::Emitter::gep(const std::string& structName, const std::string& add
       return addr;
     }
   std::string r = newTemp();
+  // The field's offset in bytes, which names no struct type (StructInfo::fieldOffsets): its code is the same text while the field
+  // keeps its place, however the class's other fields change. (Until 2026-12-14 its field number in the struct type: every module
+  // whose code reached a field of a class had the class's type line, and a data member added to the game's Inserter changed 31 of
+  // its 32 debug modules where 15 had code that reached a field it moved.)
+  if (!capture)
+    if (auto layout = layoutByName.find(structName); layout != layoutByName.end() && index < layout->second->fieldOffsets.size())
+    {
+      fn += "  " + r + " = getelementptr inbounds i8, ptr " + addr + ", i64 " + std::to_string(layout->second->fieldOffsets[index]) + "\n";
+      noteFieldAlignment(structName, index, addr, r);
+      return r;
+    }
   fn += "  " + r + " = getelementptr inbounds " + structName + ", ptr " + addr + ", i32 0, i32 " + std::to_string(index) + "\n";
   if (!capture) // (its alignment its type's, as for every closure: noteFieldAlignment)
     noteFieldAlignment(structName, index, addr, r);
   return r;
+}
+
+auto codegen::Emitter::setFieldOffsets(StructInfo& info, Node* at) -> void
+{
+  // LLVM's layout of the type line (DataLayout's StructLayout): each field at its type's ABI alignment (llvmAlignOf, which the
+  // layout's padding fields make its own alignment, alignPadding), at 1 in a packed struct, a zero-size field's `[0 x i8]` where
+  // the field before it ends; then an empty class's byte of its own and the tail padding, the whole rounded up to the largest
+  // alignment. That is the class's size, which every object of it is allocated and copied by: if it is another, the offsets are
+  // not set, and gep names the type (LLVM's layout, whatever it is). Nor where a field's size is not known to be LLVM's: a closure
+  // held by value (its struct LLVM's to lay out), a class whose own offsets are not set.
+  std::vector<uint64_t> offsets;
+  offsets.reserve(info.fieldTypes.size());
+  uint64_t end = 0, align = 1;
+  for (size_t i = 0; i < info.fieldTypes.size(); ++i)
+  {
+    if (i < info.zeroSize.size() && info.zeroSize[i])
+    {
+      offsets.push_back(end);
+      continue;
+    }
+    const Ty* held = types.unqualified(info.fieldTypes[i]);
+    while (held->kind == TyKind::Array)
+      held = types.unqualified(held->inner);
+    if (held->kind == TyKind::Lambda || (isClass(held) && !structFor(held, at).offsetsKnown))
+      return;
+    uint64_t a = info.packed ? 1 : llvmAlignOf(info.fieldTypes[i], at);
+    uint64_t place = (end + a - 1) / a * a;
+    offsets.push_back(place);
+    end = place + sizeOf(info.fieldTypes[i], at);
+    align = std::max(align, a);
+  }
+  if (info.empty)
+    end += 1;
+  end += info.tailPadding;
+  if ((end + align - 1) / align * align != info.size)
+  {
+    if (getenv("KPP_FIELD_OFFSETS_REPORT"))
+      fprintf(stderr, "kpp: field offsets of %s: its fields end at %llu (aligned to %llu), its size is %llu\n", info.name.c_str(),
+              (unsigned long long)end, (unsigned long long)align, (unsigned long long)info.size);
+    return;
+  }
+  info.fieldOffsets = std::move(offsets);
+  info.offsetsKnown = true;
 }
 
 auto codegen::Emitter::atObjectAddress(const Ty* fieldTy) -> bool

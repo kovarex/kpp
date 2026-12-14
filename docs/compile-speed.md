@@ -325,7 +325,11 @@ enumeration type, it is the constant it was. A function made on demand (an insta
 text reaches any more, its last call edited out, is dropped with what only it named, since a build from scratch would
 not make it; so is a helper written once for the program (Windows' `kpp_destroy_unwinding`, which destroys an object
 whose destructor may throw while an exception unwinds) that no text names any more. Then it assembles again only the modules whose definitions changed, and the back end compiles only those
-whose text is new.
+whose text is new. A field's address is its offset in bytes (`getelementptr inbounds i8, ptr %p, i64 16`), not its
+number in its class's struct type, so code names a class's type to reach its fields no more (`StructInfo::fieldOffsets`):
+after a data member is added, the code that reaches only fields that kept their offsets is the text it was, and so is
+a module that holds no other (the game's Inserter given a data member in the middle of its others: 16 of its 33 debug
+modules compiled again).
 
 Within a changed module, a debug build in pieces assembles again only the pieces whose inputs changed: each piece has
 a hash of what it is assembled from (its definitions, by name alone the instances folding left out of it, its owned

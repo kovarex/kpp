@@ -822,6 +822,23 @@ auto codegen::Emitter::derivedAddress(const std::vector<std::pair<std::string, u
 {
   if (path.empty())
     return baseAddr;
+  // Back by the base's offset in bytes, which names no struct type where the layouts on the path have their offsets
+  // (StructInfo::fieldOffsets, as gep).
+  uint64_t back = 0;
+  bool known = true;
+  for (auto& [name, index] : path)
+  {
+    auto layout = layoutByName.find(name);
+    known = known && layout != layoutByName.end() && index < layout->second->fieldOffsets.size();
+    if (known)
+      back += layout->second->fieldOffsets[index];
+  }
+  if (known)
+  {
+    std::string r = newTemp();
+    fn += "  " + r + " = getelementptr i8, ptr " + baseAddr + ", i64 " + (back ? "-" + std::to_string(back) : std::string("0")) + "\n";
+    return r;
+  }
   std::string offset = "ptr null";
   for (auto& [name, index] : path)
     offset = "ptr getelementptr (" + name + ", " + offset + ", i32 0, i32 " + std::to_string(index) + ")";
