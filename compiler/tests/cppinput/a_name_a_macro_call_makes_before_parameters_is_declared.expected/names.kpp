@@ -1,0 +1,5 @@
+// The macros of a pasted name, as Cycles' bvh/types.h has them.
+
+// GCC's unused attribute before a pasted name, as Blender's BLI_utildefines.hh has it, and a macro that names it.
+
+// A pointer to a function, as the wayland loader's WL_DYN_FN.

@@ -1661,7 +1661,19 @@
             if (t == table.end())
               return;
             std::set<std::string> hidden = {name};
-            if (isFunctionMacroEntry(t->second))
+            // (an object-like one whose text is the name of a function-like one of them, that one's `(` after it on its
+            // line, is a use of that one: Blender's `#define UNUSED_FUNCTION_NO_SLIM UNUSED_FUNCTION` before
+            // `(p_chart_...)`, cppBraceMacroNames)
+            bool called = isFunctionMacroEntry(t->second);
+            if (!called && braceMacros->count(t->second))
+              if (auto f = table.find(t->second); f != table.end() && isFunctionMacroEntry(f->second))
+              {
+                size_t open = at + name.size();
+                while (open < end && (text[open] == ' ' || text[open] == '\t'))
+                  ++open;
+                called = open < end && text[open] == '(';
+              }
+            if (called)
             {
               // (a function-like one, its `(` on its line, written out with its arguments, as C has it: json.hpp's
               // `JSON_CATCH (std::out_of_range&)`; arguments that go on over lines, oneTBB's `__TBB_requires(

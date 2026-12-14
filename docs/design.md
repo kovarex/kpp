@@ -2234,6 +2234,15 @@ by one, again at every upstream update.
   vary: Blender's `#define _BMESH_DUMMY_ABORT abort`, beside its variables named abort), is written out wherever the
   preprocessor writes it, before a `(` in another macro's expansion too (BMESH_ASSERT's text calls
   `_BMESH_DUMMY_ABORT()`: `abort()`), unless a function-like macro of its name is defined there.
+- C++: a function-like macro whose text, in each of its definitions, is a name (words pasted with `##`, a parameter
+  among them; a parameter alone; a call of such a macro), in parentheses too, after a `*` there, and with GCC's
+  attributes before it (Cycles' `#define BVH_FUNCTION_FULL_NAME(prefix) BVH_NAME_EVAL(prefix, BVH_FUNCTION_NAME)`,
+  wayland's `#define WL_DYN_FN(a) (*a)`, Blender's `#define UNUSED_FUNCTION(x) __attribute__((__unused__))
+  UNUSED_##x`), and an object-like macro whose text is such a macro's name, is written out where a `(` follows its use:
+  before the parameters of the function or of the pointer to one that it names (`bool BVH_FUNCTION_FULL_NAME(BVH)(
+  KernelGlobals kg, ...)`), and before a call's arguments, as the preprocessor writes it there, with the macros the file
+  has at that line (a header written in place, at each #include, its includer's). A use whose text keeps a name the
+  preprocessor gives its line or its count (`__LINE__`, `__COUNTER__`) stays as written.
 - The conversion's last pass over each output file's text drops every `static` at namespace scope the conversion left
   (one a macro's use writes, one in a declaration the C++ parse did not read, one in a named namespace or a header),
   which kpp refuses: the name stays global, and the report counts them.

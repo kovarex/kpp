@@ -1,0 +1,2 @@
+# main.cpp includes body.h as its own code, twice, as Cycles' bvh.h includes its traversals.
+main.cpp: body.h

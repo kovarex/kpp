@@ -3574,6 +3574,113 @@ namespace
     return false;
   }
 
+  // The tokens of a macro's text (collapsed, without comments), each as written.
+  std::vector<std::string> macroTextTokens(const std::string& text)
+  {
+    std::vector<std::string> tokens;
+    bool lineStart = false;
+    CToken token;
+    for (size_t i = 0; cppNextTextToken(text, i, lineStart, token);)
+      tokens.push_back(text.substr(token.begin, token.end - token.begin));
+    return tokens;
+  }
+
+  // From tokens[k], GCC's attributes, `__attribute__((...))`, read past; false where one does not close.
+  bool pastAttributes(const std::vector<std::string>& tokens, size_t& k)
+  {
+    while (k < tokens.size() && tokens[k] == "__attribute__")
+    {
+      if (++k >= tokens.size() || tokens[k] != "(")
+        return false;
+      for (int depth = 0; k < tokens.size(); ++k)
+        if (tokens[k] == "(")
+          ++depth;
+        else if (tokens[k] == ")" && --depth == 0)
+          break;
+      if (k++ >= tokens.size())
+        return false;
+    }
+    return true;
+  }
+
+  // Whether a function-like macro's text (collapsed, without comments; `parameters`, its parameters) is the name of
+  // something declared, written before its parameters where it names a function: words pasted with `##`, a parameter
+  // among them (Cycles' `#define BVH_NAME_JOIN(x, y) x##_##y`), a parameter alone, or a call of a macro of `known`, such
+  // macros (`#define BVH_FUNCTION_FULL_NAME(prefix) BVH_NAME_EVAL(prefix, BVH_FUNCTION_NAME)`); in parentheses too, after a
+  // `*` there (a pointer to a function: wayland_dynload's `#define WL_DYN_FN(a) (*a)`), and with GCC's attributes before
+  // it (Blender's `#define UNUSED_FUNCTION(x) __attribute__((__unused__)) UNUSED_##x`) (cppBraceMacroNames).
+  bool declaratorNameMacro(const std::string& text, const std::vector<std::string>& parameters, const std::set<std::string>& known)
+  {
+    std::vector<std::string> tokens = macroTextTokens(text);
+    auto word = [&](size_t k) { return k < tokens.size() && (isalpha((unsigned char)tokens[k][0]) || tokens[k][0] == '_'); };
+    size_t k = 0;
+    if (!pastAttributes(tokens, k))
+      return false;
+    bool parenthesized = k < tokens.size() && tokens[k] == "(";
+    if (parenthesized && ++k < tokens.size() && tokens[k] == "*")
+      ++k;
+    if (word(k) && known.count(tokens[k]) && k + 1 < tokens.size() && tokens[k + 1] == "(")
+    {
+      ++k;
+      for (int depth = 0; k < tokens.size(); ++k)
+        if (tokens[k] == "(")
+          ++depth;
+        else if (tokens[k] == ")" && --depth == 0)
+          break;
+      if (k++ >= tokens.size())
+        return false;
+    }
+    else
+    {
+      bool named = false;
+      for (bool first = true;; first = false)
+      {
+        if (!word(k) && (first || k >= tokens.size() || !isdigit((unsigned char)tokens[k][0])))
+          return false;
+        named = named || std::find(parameters.begin(), parameters.end(), tokens[k]) != parameters.end();
+        if (++k + 1 >= tokens.size() || tokens[k] != "#" || tokens[k + 1] != "#")
+          break;
+        k += 2;
+      }
+      if (!named)
+        return false;
+    }
+    if (parenthesized && (k >= tokens.size() || tokens[k++] != ")"))
+      return false;
+    return k == tokens.size();
+  }
+
+  // A use of such a macro (declaratorNameMacro), written out (Preprocessed::BraceUse's text), where it is a name: in
+  // parentheses too, after a `*` there, and with GCC's attributes before it; its tokens with a space only between two
+  // words and after a `)` before one (`(*wl_display_connect)`). Empty for another text, and for one the preprocessor
+  // writes with its own line or count (__LINE__, __COUNTER__), which a written-out use leaves a name.
+  std::string declaratorNameText(const std::string& text)
+  {
+    if (text.find("__LINE__") != std::string::npos || text.find("__COUNTER__") != std::string::npos)
+      return std::string();
+    std::vector<std::string> tokens = macroTextTokens(text);
+    auto word = [&](size_t k) { return isalpha((unsigned char)tokens[k][0]) || tokens[k][0] == '_' || isdigit((unsigned char)tokens[k][0]); };
+    size_t k = 0;
+    if (!pastAttributes(tokens, k))
+      return std::string();
+    bool parenthesized = k < tokens.size() && tokens[k] == "(";
+    if (parenthesized && ++k < tokens.size() && tokens[k] == "*")
+      ++k;
+    if (k >= tokens.size() || isdigit((unsigned char)tokens[k][0]) || !word(k) || tokens[k] == "__attribute__")
+      return std::string();
+    ++k;
+    if ((parenthesized && (k >= tokens.size() || tokens[k++] != ")")) || k != tokens.size())
+      return std::string();
+    std::string written;
+    for (size_t i = 0; i < tokens.size(); ++i)
+    {
+      if (i > 0 && word(i) && (word(i - 1) || tokens[i - 1] == ")"))
+        written += ' ';
+      written += tokens[i];
+    }
+    return written;
+  }
+
   // The text C has at a use of a function-like macro (use.text) whose arguments go on over lines (lineBreaks, the use's),
   // to be written out on its first line: the arguments as the file writes them, their line breaks and comments with them,
   // where the text has them as they are, one after another (oneTBB's `requires __VA_ARGS__`), and lineBreaks less the
@@ -3701,6 +3808,27 @@ namespace
             read(configured, token, false);
           continue;
         }
+        // (a use of a macro of a declared name (cppBraceMacroNames' declaratorNameMacro) before the parameters of a
+        // function or of a pointer to one, or before a call's arguments: written out, so that the parse reads the name,
+        // the line breaks of its arguments after it)
+        if (std::string name = use.end != token.end ? declaratorNameText(use.text) : std::string(); !name.empty())
+        {
+          size_t k = use.end;
+          bool afterLineStart = false;
+          CToken after;
+          if (cppNextTextToken(configured, k, afterLineStart, after) && after.kind == CToken::Kind::Punctuator &&
+              configured[after.begin] == '(')
+          {
+            out.append(text, from, token.begin - from);
+            out += name;
+            out.append(size_t(std::count(text.begin() + token.begin, text.begin() + use.end, '\n')), '\n');
+            from = use.end;
+            read(configured, token, false);
+            while (i < use.end && cppNextTextToken(configured, i, lineStart, token))
+              read(configured, token, false);
+            continue;
+          }
+        }
         if (use.end != token.end)
         {
           read(configured, token, false); // (a function-like macro of another text: as written)
@@ -3771,6 +3899,8 @@ std::set<std::string> cppBraceMacroNames(const std::vector<std::string*>& texts)
   // (function-like macros of a catch clause's head or of a text that goes on from the words before it, in a definition at
   // least)
   std::set<std::string> functionLike;
+  // (each function-like macro's definitions: its parameters and its text)
+  std::map<std::string, std::set<std::pair<std::vector<std::string>, std::string>>> functionBodies;
   for (const std::string* text : texts)
   {
     if (text->find("define") == std::string::npos)
@@ -3800,8 +3930,16 @@ std::set<std::string> cppBraceMacroNames(const std::vector<std::string*>& texts)
       if (!(k + name.size() < line.size() && line[k + name.size()] == '('))
         bodies[name].insert(cMacroCollapsed(cMacroWithoutComments(line.substr(k + name.size()))));
       else if (size_t close = line.find(')', k + name.size()); close != std::string::npos)
-        if (std::string body = cMacroCollapsed(cMacroWithoutComments(line.substr(close + 1))); catchHead(body) || macroContinuation(body))
+      {
+        std::string body = cMacroCollapsed(cMacroWithoutComments(line.substr(close + 1)));
+        if (catchHead(body) || macroContinuation(body))
           functionLike.insert(name);
+        std::vector<std::string> parameters;
+        for (const std::string& parameter : macroTextTokens(line.substr(k + name.size() + 1, close - k - name.size() - 1)))
+          if (parameter != ",")
+            parameters.push_back(parameter);
+        functionBodies[name].insert({std::move(parameters), std::move(body)});
+      }
     }
   }
   std::set<std::string> names = functionLike;
@@ -3837,6 +3975,32 @@ std::set<std::string> cppBraceMacroNames(const std::vector<std::string*>& texts)
           }
         }
   }
+  // (and the function-like macros of a declared name in each of their definitions, declaratorNameMacro, which the parse
+  // cannot read before the parameters of a function or of a pointer to one, `bool BVH_FUNCTION_FULL_NAME(BVH)(KernelGlobals
+  // kg, ...)`: their uses there written out, those of the name of a function called too, cppBraceMacrosWrittenOut; and an
+  // object-like macro whose text is such a macro's name in each of its definitions, Blender's uv_parametrizer.cc's
+  // `#define UNUSED_FUNCTION_NO_SLIM UNUSED_FUNCTION`)
+  std::set<std::string> declarators;
+  for (bool more = true; more;)
+  {
+    more = false;
+    for (const auto& [name, of] : functionBodies)
+      if (!declarators.count(name) && !names.count(name) &&
+          std::all_of(of.begin(), of.end(), [&](const auto& definition)
+                      { return declaratorNameMacro(definition.second, definition.first, declarators); }))
+      {
+        declarators.insert(name);
+        more = true;
+      }
+  }
+  for (const std::string& name : declarators)
+    if (auto object = bodies.find(name);
+        object == bodies.end() || std::all_of(object->second.begin(), object->second.end(), [&](const std::string& body) { return declarators.count(body) != 0; }))
+      names.insert(name);
+  for (const auto& [name, of] : bodies)
+    if (!names.count(name) && !functionBodies.count(name) &&
+        std::all_of(of.begin(), of.end(), [&](const std::string& body) { return declarators.count(body) != 0; }))
+      names.insert(name);
   return names;
 }
 
