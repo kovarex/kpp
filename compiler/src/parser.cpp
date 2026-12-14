@@ -9023,6 +9023,12 @@ namespace
           case P::PlusPlus: case P::MinusMinus: case P::Plus: case P::Minus: case P::Bang: case P::Tilde:
           case P::Star: case P::Amp: case P::AndAnd:
           {
+            // `&&x` is no operation of kpp's: GNU C's address of a label, `&&label`, it does not have. Until 2026-12-14 it
+            // was a unary operator that nothing evaluated, and a template's default `bool IsVector = && bool(...)` (Eigen's,
+            // which a conversion had cut) passed with no error and picked the primary template, silently. (In C and C++,
+            // the conversion's parse, it is read as before: what is written of it is an error in kpp.)
+            if (p == P::AndAnd && isKpp())
+              error("`&&` before an operand: kpp has no unary `&&` (the address of a label, GNU's `&&label`, is not supported)");
             // `~Foo()` could be a destructor name in `obj.~Foo()` but that goes through member parsing.
             advance();
             UnaryExpr* u = node<UnaryExpr>(start);

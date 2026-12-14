@@ -1,0 +1,15 @@
+// spec: `&&` before an operand is an error: kpp has no unary `&&`, and not GNU C's address of a label (`&&label`); in a template parameter's default too, never a value that nothing evaluates
+// found in Blender's Eigen, converted (2026-12-14): a conversion that had cut a default's first operand wrote `bool IsVector = && bool(OtherDerived::IsVectorAtCompileTime)`, which kpp passed, so the template's specialization for vectors was never taken; `bool b = && true;` reached the code generator ("this unary operator")
+// error: unary_and_and_is_error.kpp:5: error: `&&` before an operand: kpp has no unary `&&` (the address of a label, GNU's `&&label`, is not supported) (at '&&')
+// error: unary_and_and_is_error.kpp:13: error: `&&` before an operand: kpp has no unary `&&` (the address of a label, GNU's `&&label`, is not supported) (at '&&')
+template <typename Derived, bool IsVector = && bool(Derived::IsVectorAtCompileTime)>
+struct Resize
+{
+  static i32 run() { return 1; }
+};
+
+i32 main()
+{
+  bool b = && true;
+  return b ? 1 : 0;
+}
