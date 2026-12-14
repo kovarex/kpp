@@ -1595,7 +1595,8 @@ project files for an editor ("Project files for an IDE" above).
   whose manifest carries kpp's version (the source keeps its own). Every step's failure stops the script, and its last
   line gives each step's time. `-NoSmokeTest` leaves the smoke test out when iterating by hand; in CI it is an error.
 - **`tools/release/kpp.iss`** is the installer. It installs into Program Files\kpp and adds that directory to the
-  system PATH (the uninstaller removes it). It checks for nothing else installed. When VS Code is found (`code.cmd`
+  system PATH (the uninstaller removes it). It checks for nothing else installed. It holds ld.lld.exe once and copies
+  it to ld64.lld.exe as it installs. When VS Code is found (`code.cmd`
   on the PATH, else `%LOCALAPPDATA%\Programs\Microsoft VS Code\bin`, else Program Files'), it offers to install
   kpp-vscode.vsix into it; when vswhere finds Visual Studio 2022 17.14 or later, it offers kpp-visualstudio.vsix,
   installed by that Visual Studio's VSIXInstaller (`/quiet`, as the user who started the installer). Each editor's
