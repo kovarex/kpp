@@ -10905,10 +10905,20 @@ auto GlobalScope::Impl::Walker::walkSwitchBody(Stmt* body) -> void
   if (body != scopeBody)
     scopeLocals = mark;
   blockStarts.push_back(mark);
+  // What the body declares before its first label is in scope through the body, as in C++'s one block: `switch (ty) {
+  // using enum Kind; case Motion: ...` (Blender's GHOST_SystemWayland). Each group's own names end with the group. Until
+  // 2026-12-14 the first label ended the head's names too: `Motion` was not declared, and a name declared outside the
+  // switch too was that one to the walk, silently: `describe(Scroll)` beside a global `const i32 Scroll` called
+  // describe(i32), with Kind::Scroll's 1, where C++ calls describe(Kind).
+  size_t groups = SIZE_MAX; // where a group's names start: after the head's, from the first label on
   for (Stmt* inner : static_cast<BlockStmt*>(body)->stmts)
   {
     if (inner && (inner->kind == NodeKind::CaseStmt || inner->kind == NodeKind::DefaultStmt))
-      locals.pop(mark); // (the group before it ends: its names with it)
+    {
+      if (groups == SIZE_MAX)
+        groups = locals.mark();
+      locals.pop(groups); // (the group before it ends: its names with it)
+    }
     walkStmt(inner);
   }
   blockStarts.pop_back();

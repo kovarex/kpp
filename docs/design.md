@@ -4911,7 +4911,9 @@ Every group of statements after a label ends with an implicit `break`:
 3. A label nested in another statement (Duff's device) is an error: it means nothing with implicit breaks. The
    converter writes one as a label of the function that a case of the switch jumps to: `case 3: goto switch1Case3;`.
 4. Each group is a scope of its own: `case 1: Foo f; ...` needs no braces, two groups may declare one name, and a
-   group's objects are destroyed at its end. A `for constexpr`'s element is its group.
+   group's objects are destroyed at its end. A `for constexpr`'s element is its group. What the body declares before
+   its first label is in scope through the body, as in C++'s one block: `switch (ty) { using enum Kind; case Motion:
+   ...`.
 5. `break;` keeps only its early-exit meaning (inside an `if`, in the middle of a group); a `break;` that is a group's
    last statement, also as the last statement of a block that ends it, is an error naming the fix ("every case ends
    with a break: remove `break;`"). `case A: break;` is written `case A:`.
