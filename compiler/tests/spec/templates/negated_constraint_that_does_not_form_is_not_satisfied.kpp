@@ -1,0 +1,66 @@
+// spec: `!` over a constraint is one atomic constraint with its operand ([temp.constr.normal] 1: only `&&` and `||` join constraints): where the operand does not form for the arguments (`decltype(Holder<F>::Value)` of an F whose Holder declares no Value), the `!` is not satisfied too, not the negation of a false; `!` over a constraint that forms is its negation, and `||` beside it still joins (clang prints the same)
+// found by the edit fuzzer's finding of seed 117 (2026-12-14): the `!` negated the false that a part not forming is, so `kind(numbers)` took the overload of a Holder whose Value is no i32, 1 where C++ has 0, silently
+template<typename T>
+struct Holder
+{
+  static constexpr i32 Value = 7;
+};
+
+template<typename T, u32 N>
+struct Holder<T[N]>
+{
+};
+
+template<typename T>
+struct Holder<T*>
+{
+  static constexpr i64 Value = 1;
+};
+
+template<typename F>
+  requires (!std::isSame<decltype(Holder<F>::Value), const i32>)
+i32 kind(const F&) { return 1; }
+
+template<typename F>
+i32 kind(const F&) { return 0; }
+
+template<typename F>
+  requires (!std::isSame<decltype(Holder<F>::Value), const i32> || sizeof(F) == 16)
+i32 either(const F&) { return 1; }
+
+template<typename F>
+i32 either(const F&) { return 0; }
+
+template<typename F>
+  requires (!(std::isSame<decltype(Holder<F>::Value), const i32> || sizeof(F) == 16))
+i32 neither(const F&) { return 1; }
+
+template<typename F>
+i32 neither(const F&) { return 0; }
+
+template<typename F>
+  requires (!!std::isSame<decltype(Holder<F>::Value), const i32>)
+i32 twice(const F&) { return 1; }
+
+template<typename F>
+i32 twice(const F&) { return 0; }
+
+template<typename F>
+  requires (!requires(F f) { f.missing(); })
+i32 lacking(const F&) { return 1; }
+
+template<typename F>
+i32 lacking(const F&) { return 0; }
+
+i32 main()
+{
+  i32 numbers[4] = {1, 2, 3, 4};
+  i32 one = 1;
+  i32* pointer = &one;
+  std::println(kind(one), " ", kind(pointer), " ", kind(numbers));
+  std::println(either(one), " ", either(pointer), " ", either(numbers));
+  std::println(neither(one), " ", neither(pointer), " ", neither(numbers));
+  std::println(twice(one), " ", twice(pointer), " ", twice(numbers));
+  std::println(lacking(one), " ", lacking(numbers));
+  return 0;
+}

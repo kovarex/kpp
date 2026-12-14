@@ -2414,19 +2414,31 @@ auto GlobalScope::Impl::pushFunctionParams(Decl* d, LocalStack& own) -> void
         own.push(static_cast<ParamDecl*>(p)->name, p);
 }
 
-auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int depth, Span<Decl*> local) -> std::optional<bool>
+auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int depth, Span<Decl*> local, bool* failed) -> std::optional<bool>
 {
   if (!e || depth > 16)
     return std::nullopt;
+  auto doesNotForm = [failed] {
+    if (failed)
+      *failed = true;
+    return std::optional<bool>(false);
+  };
   switch (e->kind)
   {
-    case NodeKind::ParenExpr: return constraintValue(static_cast<ParenExpr*>(e)->inner, f, s, depth + 1, local);
+    case NodeKind::ParenExpr: return constraintValue(static_cast<ParenExpr*>(e)->inner, f, s, depth + 1, local, failed);
     case NodeKind::UnaryExpr:
     {
       auto* u = static_cast<UnaryExpr*>(e);
       if (u->isKeyword ? Kw(u->op) == Kw::not_ : P(u->op) == P::Bang)
       {
-        std::optional<bool> v = constraintValue(u->operand, f, s, depth + 1, local);
+        // `!E` is one atomic constraint, E with it ([temp.constr.normal] 1 makes atomic constraints of all but `&&` and `||`):
+        // where a part of E does not form for the arguments, it is not satisfied, as E is. Until 2026-12-14 the `!` took the
+        // false of such a part for a value, and `requires (!isSame<decltype(Holder<F>::Value), i32>)` held for an F whose
+        // Holder declares no Value: a call took that overload where C++ has no candidate, silently.
+        bool operandFailed = false;
+        std::optional<bool> v = constraintValue(u->operand, f, s, depth + 1, local, &operandFailed);
+        if (operandFailed)
+          return doesNotForm();
         return v ? std::optional<bool>(!*v) : std::nullopt;
       }
       break;
@@ -2438,7 +2450,7 @@ auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int de
       bool orOp = b->isKeyword ? Kw(b->op) == Kw::or_ : P(b->op) == P::OrOr;
       if (!andOp && !orOp)
         break;
-      std::optional<bool> l = constraintValue(b->lhs, f, s, depth + 1, local), r = constraintValue(b->rhs, f, s, depth + 1, local);
+      std::optional<bool> l = constraintValue(b->lhs, f, s, depth + 1, local, failed), r = constraintValue(b->rhs, f, s, depth + 1, local, failed);
       if (andOp)
         return (l && !*l) || (r && !*r) ? std::optional<bool>(false) : (l && r ? std::optional<bool>(true) : std::nullopt);
       return (l && *l) || (r && *r) ? std::optional<bool>(true) : (l && r ? std::optional<bool>(false) : std::nullopt);
@@ -2463,7 +2475,7 @@ auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int de
           if (!bound || bound->kind != TyKind::Pack)
             break;
           if (count && *count != bound->args.size())
-            return false;
+            return doesNotForm();
           count = bound->args.size();
           for (Subst::Pair& q : probe.pairs)
             if (q.param == pack)
@@ -2496,7 +2508,7 @@ auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int de
           for (Decl* tp : p->templateParams)
             if (const Ty* t = s.find(tp); !t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
               return std::nullopt;
-        return false;
+        return doesNotForm();
       }
       return traitValue(symbols.name(trait->symbol), args);
     }
@@ -2518,7 +2530,7 @@ auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int de
   const Ty* t = typeOfSignatureExpression(e, ctx, nullptr, f->file);
   if (t && t->isKnown())
     return std::nullopt;
-  return undeclaredNameIn(e, f, own, depth + 1).empty() ? std::optional<bool>(false) : std::nullopt;
+  return undeclaredNameIn(e, f, own, depth + 1).empty() ? doesNotForm() : std::nullopt;
 }
 
 auto GlobalScope::Impl::primaryVariableTemplate(const Lookup& l) -> VariableDecl*

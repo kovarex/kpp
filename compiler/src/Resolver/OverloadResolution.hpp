@@ -271,8 +271,11 @@
   // (`N1 * D2 <= N2 * D1`). nullopt when it cannot be told (an argument still dependent, an
   // expression the constant evaluation does not know). f is the function (or the concept) whose
   // template parameters s binds. local: the parameters of the requires-expression a nested requirement is
-  // in (`requires(T t) { requires sizeof(t) > 1; }`), in scope for it, unevaluated operands as C++ allows.
-  std::optional<bool> constraintValue(Expr* e, Decl* f, const Subst& s, int depth = 0, Span<Decl*> local = {});
+  // in (`requires(T t) { requires sizeof(t) > 1; }`), in scope for it, unevaluated operands as C++ allows. failed, when
+  // given, is set where a part does not form for the arguments (`isSame<decltype(T::value), int>` of a T without value),
+  // which is false, not satisfied ([temp.constr.atomic] 3): so is a `!` over such a part, which is one atomic constraint
+  // with it, not the negation of its value.
+  std::optional<bool> constraintValue(Expr* e, Decl* f, const Subst& s, int depth = 0, Span<Decl*> local = {}, bool* failed = nullptr);
 
   // The primary of the variable template a lookup found (its declaration without written
   // arguments), or null when the name is no variable template.
