@@ -443,6 +443,9 @@
     // object, which an earlier binding of the declaration names too (`auto [a, a] = pair;`), not d declared again (a
     // variable is declared before its initializer and again after it).
     void checkDeclaredOnce(Decl* d, uint32_t symbol, uint32_t token, bool binding = false);
+    // `using enum Base<T>::Kind;` in a template's own walk: an error where the enum depends on the template's parameters
+    // and is no class's around the declaration (l: the declaration's lookup).
+    void checkUsingEnumOfDependentType(const UsingNameDecl* u, const Lookup& l);
     // An explicit specialisation (`template<> Hash hashName<Case::Ignore>(i32 name) {...}`) that no function template of
     // its scope's name has the type of is an error, as in C++ ("no function template matches", [temp.expl.spec]).
     void checkSpecializesTemplate(FunctionDecl* f);

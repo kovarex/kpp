@@ -16906,6 +16906,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
     {
       auto* u = static_cast<UsingNameDecl*>(d);
       Lookup l = impl.lookupQualified(u->name, scope, &locals, 0);
+      checkUsingEnumOfDependentType(u, l);
       if (l.found == Found::No)
       {
         ++stats.typesUnresolved;
@@ -17108,6 +17109,7 @@ auto GlobalScope::Impl::Walker::declareLocal(Decl* d) -> void
       auto* u = static_cast<UsingNameDecl*>(d);
       if (u->isEnum)
       {
+        checkUsingEnumOfDependentType(u, impl.lookupQualified(u->name, scope, &locals, 0));
         impl.pushLocalUsingEnum(u, scope, locals); // `using enum UndoActionDescription::Type;`: its enumerators
         break;
       }
@@ -17131,6 +17133,57 @@ auto GlobalScope::Impl::Walker::declareLocal(Decl* d) -> void
     }
     default: break;
   }
+}
+
+auto GlobalScope::Impl::Walker::checkUsingEnumOfDependentType(const UsingNameDecl* u, const Lookup& l) -> void
+{
+  // `using enum Base<T>::Kind;` (or `using enum E;` of a parameter) in a template: an enum that depends on the template's
+  // parameters, which C++ does not allow ([enum.udecl] 1), and which each instance may have another of, a specialization's.
+  // Its enumerators are found once, where the declaration is (ensureUsingEnums, pushLocalUsingEnum): until 2026-12-14 the
+  // primary's, so that `B` in Holder<i32[4]> was the primary Base's Kind::B, 1, where the specialization Base<T[N]>
+  // declares its own B, 0, silently. An enum of a class around the declaration (`using enum Kind;` beside a class template's
+  // own `enum class Kind`), which C++ rejects too, is the same in every instance (a specialization declares its own), and
+  // stays accepted, as before.
+  if (!u->isEnum || activeSubst || probing || !file || file->isImported || u->name.empty() || !inGenericTemplate())
+    return;
+  bool dependent = l.found == Found::Dependent;
+  if (!dependent && u->name.parts.size() > 1)
+  {
+    bool own = false;
+    if (l.decl && l.decl->kind == NodeKind::EnumDecl)
+      for (Scope* s = scope; s && !own; s = s->parent)
+        own = s->kind == ScopeKind::Class && s->owner && l.decl->parent == s->owner;
+    if (!own)
+    {
+      NamedType written{};
+      written.kind = NodeKind::NamedType;
+      written.token = u->token;
+      written.name = u->name;
+      written.name.parts.count -= 1;
+      const Ty* q = typeOf(&written);
+      dependent = q && q->isKnown() && types.isDependent(q);
+    }
+  }
+  if (!dependent)
+    return;
+  // The name as written, from after `using enum` to its `;` (or the `,` of the next one).
+  uint32_t first = u->token + 1;
+  while (first < tokens.size() && (tokens[first].is(Kw::enum_) || tokens[first].is(Kw::typename_)))
+    ++first;
+  uint32_t end = first;
+  while (end < tokens.size() && !tokens[end].is(P::Semi) && !tokens[end].is(P::Comma))
+    ++end;
+  std::string written(symbols.name(u->name.last().symbol));
+  if (first < end && end <= tokens.size())
+    written = std::string(text.substr(tokens[first].offset, tokens[end - 1].offset + tokens[end - 1].length - tokens[first].offset));
+  // (the fix names an enumerator of the enum the lookup found, the primary's, when there is one)
+  std::string enumerator = "X";
+  if (l.decl && l.decl->kind == NodeKind::EnumDecl && !static_cast<EnumDecl*>(l.decl)->enumerators.empty())
+    if (Decl* e = static_cast<EnumDecl*>(l.decl)->enumerators[0]; e && e->kind == NodeKind::EnumeratorDecl)
+      enumerator = std::string(symbols.name(static_cast<EnumeratorDecl*>(e)->name));
+  impl.reportCheckerError(file, u->token,
+                          "`using enum " + written + "` names an enum that depends on the template's parameters, which C++ does not "
+                          "allow ([enum.udecl] 1): name its enumerators through it, `" + written + "::" + enumerator + "`");
 }
 
 auto GlobalScope::Impl::Walker::checkDeclaredOnce(Decl* d, uint32_t symbol, uint32_t token, bool binding) -> void

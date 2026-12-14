@@ -1,0 +1,64 @@
+// spec: `using enum` of an enum that depends on the template's parameters is an error, as in C++ ([enum.udecl] 1, clang's "using-enum cannot name a dependent type"): `using enum Base<T>::Kind;` in a class template and in a function template's or a member function's block, and `using enum E;` of a parameter; the fix names an enumerator through the enum
+// error: using_enum_of_an_enum_that_depends_on_the_template_parameters_is_error.kpp:31: error: `using enum Base<T>::Kind` names an enum that depends on the template's parameters, which C++ does not allow ([enum.udecl] 1): name its enumerators through it, `Base<T>::Kind::A`
+// error: using_enum_of_an_enum_that_depends_on_the_template_parameters_is_error.kpp:39: error: `using enum Base<T>::Kind` names an enum that depends on the template's parameters, which C++ does not allow ([enum.udecl] 1): name its enumerators through it, `Base<T>::Kind::A`
+// error: using_enum_of_an_enum_that_depends_on_the_template_parameters_is_error.kpp:46: error: `using enum E` names an enum that depends on the template's parameters, which C++ does not allow ([enum.udecl] 1): name its enumerators through it, `E::X`
+// error: using_enum_of_an_enum_that_depends_on_the_template_parameters_is_error.kpp:55: error: `using enum Base<T>::Kind` names an enum that depends on the template's parameters, which C++ does not allow ([enum.udecl] 1): name its enumerators through it, `Base<T>::Kind::A`
+// found beside templates/using_declaration_names_the_class_or_enum_of_the_specialization_its_arguments_pick (2026-12-14): the enumerators were looked up once, where the declaration is, the primary's: `B` in Holder<i32[4]>'s code was the primary Base's Kind::B, 1, where the partial specialization Base<T[N]> declares its own B, 0, silently, in an instance of a function template too
+template<typename T>
+struct Base
+{
+  enum class Kind : u8
+  {
+    A,
+    B
+  };
+};
+
+template<typename T, u32 N>
+struct Base<T[N]>
+{
+  enum class Kind : u32
+  {
+    B,
+    A,
+    Z
+  };
+};
+
+template<typename T>
+struct Holder : Base<T>
+{
+  using enum Base<T>::Kind;
+
+  static u32 b() { return u32(B); }
+};
+
+template<typename T>
+u32 inBlock()
+{
+  using enum Base<T>::Kind;
+  return u32(B);
+}
+
+template<typename E>
+u32 ofParameter()
+{
+  using enum E;
+  return 0;
+}
+
+template<typename T>
+struct Member
+{
+  static u32 b()
+  {
+    using enum Base<T>::Kind;
+    return u32(B);
+  }
+};
+
+i32 main()
+{
+  std::println(Holder<i32[4]>::b(), " ", inBlock<i32[4]>(), " ", ofParameter<Base<i32>::Kind>(), " ", Member<i32>::b());
+  return 0;
+}
