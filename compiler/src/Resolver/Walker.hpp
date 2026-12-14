@@ -1777,6 +1777,10 @@
     // it: of a scalar target from a null pointer, a pointer to member or a pointer to function, which conversionRank does
     // not decide (probedScalarConversion).
     std::string builtinOperatorRefused(P op, const Ty* l, const Ty* r, Expr* le, Expr* re);
+    // Whether e is a name that a function and a variable claim, two top-level entities of one name (the program's error,
+    // GlobalScope::topLevelClashes): the walk took one of them, so an operator's error on it would only follow from that
+    // error (tests/clashes: `total + measure` in b.kpp, whose `int measure` is a.kpp's `int measure()` too).
+    bool claimedTwice(Expr* e);
 
     // --- literals ---
 

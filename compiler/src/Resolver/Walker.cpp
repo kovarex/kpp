@@ -14442,7 +14442,8 @@ auto GlobalScope::Impl::Walker::typeOfBinaryOperator(BinaryExpr* b, OperatorCall
         break;
     }
   std::string refused = builtinOperatorRefused(op, ls, rs, b->lhs, b->rhs);
-  if (!refused.empty() && (probing || substituting || op != P::Assign)) // (`=` in a body: the conversion's own error)
+  if (!refused.empty() && (probing || substituting || op != P::Assign) && // (`=` in a body: the conversion's own error)
+      !claimedTwice(b->lhs) && !claimedTwice(b->rhs))
   {
     if (!substituting) // (there a substitution failure)
       reportHere(b->token, refused);
@@ -14954,7 +14955,7 @@ auto GlobalScope::Impl::Walker::typeOfUnaryOperator(UnaryExpr* u, OperatorCall& 
     t = c;
     s = types.stripRef(c);
   }
-  if (std::string refused = builtinOperatorRefused(op, s, nullptr, u->operand, nullptr); !refused.empty())
+  if (std::string refused = builtinOperatorRefused(op, s, nullptr, u->operand, nullptr); !refused.empty() && !claimedTwice(u->operand))
   {
     if (!substituting) // (there a substitution failure)
       reportHere(u->token, refused);
@@ -15018,6 +15019,25 @@ auto GlobalScope::Impl::Walker::typeOfUnaryOperator(UnaryExpr* u, OperatorCall& 
       return u->postfix ? types.unqualified(s) : t;
     default: return unknown(Why::Unsupported);
   }
+}
+
+auto GlobalScope::Impl::Walker::claimedTwice(Expr* e) -> bool
+{
+  while (e && e->kind == NodeKind::ParenExpr)
+    e = static_cast<ParenExpr*>(e)->inner;
+  if (!e || e->kind != NodeKind::NameExpr || static_cast<NameExpr*>(e)->name.empty())
+    return false;
+  Lookup l = lookupHere(static_cast<NameExpr*>(e)->name);
+  if (!l.overloads)
+    return false;
+  bool function = false;
+  bool variable = false;
+  for (const Entry& x : *l.overloads)
+  {
+    function = function || (x.decl && x.decl->kind == NodeKind::FunctionDecl);
+    variable = variable || (x.decl && x.decl->kind == NodeKind::VariableDecl && !(x.decl->flags & DF_Typedef));
+  }
+  return function && variable;
 }
 
 auto GlobalScope::Impl::Walker::builtinOperatorRefused(P op, const Ty* l, const Ty* r, Expr* le, Expr* re) -> std::string
