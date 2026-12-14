@@ -1954,8 +1954,13 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
   }
 }
 
-auto codegen::Emitter::moduleText(unsigned k, const std::string& prefix, bool instancePiece, std::string* errors) -> std::string
+auto codegen::Emitter::moduleText(unsigned k, const std::string& prefix, bool instancePiece, std::string* errors, Shared::PieceTrace* trace) -> std::string
 {
+  if (trace)
+  {
+    *trace = {};
+    trace->complete = true;
+  }
   NameViewKeySet programNames, programPrivate; // (an instance piece's: what its program piece defines)
   if (instancePiece)
   {
@@ -2048,6 +2053,8 @@ auto codegen::Emitter::moduleText(unsigned k, const std::string& prefix, bool in
   auto declare = [&](const std::string& name)
   {
     auto line = declareLines.find(name);
+    if (trace)
+      trace->declarations.push_back({name, line != declareLines.end() ? takenTextHash(line->second) : 0});
     if (line != declareLines.end())
       declares += line->second + "\n";
   };
@@ -2165,6 +2172,10 @@ auto codegen::Emitter::moduleText(unsigned k, const std::string& prefix, bool in
     {
       types.append(sh.typeLines[t].line);
       types += '\n';
+      if (trace && t < sh.typeLineHashes.size())
+        trace->types.push_back({uint32_t(t), sh.typeLineHashes[t]});
+      else if (trace)
+        trace->complete = false;
     }
   size_t size = prefix.size() + types.size() + decls.size() + ownDecls.size() + sh.placedDecls[k].size() + ctors.size() + 1 +
                 sharedText.size() + declares.size() + 1 + aliases.size();
@@ -2205,7 +2216,8 @@ auto codegen::Emitter::moduleText(unsigned k, const std::string& prefix, bool in
   size_t metadataAt = out.size();
   DebugLists lists;
   if (sh.fullDebugInfo)
-    lists = appendDebugTypes(sh, out, definitionsAt, nextDebugId, (!sh.splitPieces || instancePiece) && k < sh.debugHomes.size() ? &sh.debugHomes[k] : nullptr, &marks);
+    lists = appendDebugTypes(sh, out, definitionsAt, nextDebugId, (!sh.splitPieces || instancePiece) && k < sh.debugHomes.size() ? &sh.debugHomes[k] : nullptr, &marks,
+                             trace);
   if (sh.debugInfo)
   {
     out += debugModuleTailFor(sh.target, sh.fullDebugInfo, lists);

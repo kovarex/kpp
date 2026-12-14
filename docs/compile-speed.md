@@ -333,12 +333,16 @@ modules compiled again).
 
 Within a changed module, a debug build in pieces assembles again only the pieces whose inputs changed: each piece has
 a hash of what it is assembled from (its definitions, by name alone the instances folding left out of it, its owned
-entries, the declarations and shared texts it takes, and a count of the builds that rewrote a debug text or a declare
-line under the same name; `pieceInputsOf`). A piece whose inputs are those of its last assembly, the server's build
-in full included, keeps its text, its object and its hash file. The object a module's new text replaces is kept
-beside the executable under its text's hash (`EXE.versions`: each module's last four, together no more bytes than the
-build's own objects), so an edit taken back, or made again, takes its earlier object instead of compiling it.
-`KPP_CHECK_PIECES=1` in a server's environment assembles the kept pieces too and says so where a text differs.
+entries, the declarations but their type lines and the shared texts it takes; `pieceInputsOf`), and a trace of what it
+took by name or key from texts that change apart from those: the type lines it holds, the debug types and globals'
+debug texts, the declare lines of the functions it declares, each with its text's hash (`Shared::PieceTrace`). A piece
+whose inputs are those of its last assembly and whose trace's texts are the ones there now, the server's build in full
+included, keeps its text, its object and its hash file: after a class's layout changed, the pieces that hold neither
+its type line nor its debug type, nor a function emitted again, are not assembled. The object a module's new text
+replaces is kept beside the executable under its text's hash (`EXE.versions`: each module's last four, together no
+more bytes than the build's own objects), so an edit taken back, or made again, takes its earlier object instead of
+compiling it. `KPP_CHECK_PIECES=1` in a server's environment assembles the kept pieces too and says so where a text
+differs (on in the specification's runs).
 
 In a debug build a file edited in a server gets a program piece of its own (an edit piece: up to 64, in the order
 the files are first edited), so each later edit of the file compiles that small piece alone. In an unoptimized

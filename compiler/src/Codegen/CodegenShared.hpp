@@ -358,6 +358,7 @@ namespace codegen
       std::string definition;         // a class's members, bases and vtable pointer
       uint32_t definitionGeneration = UINT32_MAX;
       bool hasCode = false;           // a member function's: a definition names it (rebuildModules takes it back with the definition)
+      uint64_t textHash = 0, definitionHash = 0; // (theirs as a build assembles its pieces: hashTakenTexts, PieceTrace)
     };
 
     explicit Shared(CodegenResult& result) : result(result) {}
@@ -686,11 +687,29 @@ namespace codegen
     std::vector<bool> unassembledInputs;
     // KPP_CHECK_PIECES: per output piece, its text's hash when last assembled (each piece kept is assembled too, and compared).
     std::vector<uint64_t> pieceTexts;
-    // A text a piece takes by key or name that a build made again otherwise than it was: a debug type's or a global's debug text
-    // (Emitter::debugType's, debugGlobal's), a function's declare line (its return type changed under the same name,
-    // rebuildModules). A piece holds those only once assembled, so each such build is counted, in every piece's inputs.
-    std::atomic<bool> takenTextChanged{false};
-    uint64_t takenTextChanges = 0;
+    // What each piece took by name or key, as its last assembly found them, from texts that change apart from what its inputs
+    // hash (pieceInputsOf, pieceSharedInputs): the type lines it holds (each one's place in typeLines: a class's layout), the
+    // debug types (a class's members, an enum's enumerators) and globals' debug texts it holds (by key; a type with whether the
+    // piece is its home), the declare lines of the functions it declares (by name), each with its text's hash (0: none there).
+    // A build assembles a piece again when one of them is another text now (pieceTraceStands), and only that piece: the game's
+    // Inserter given a data member, the 16 of its 33 debug pieces that hold neither its type line nor its debug type keep their
+    // texts, where every piece was assembled again (2026-12-14).
+    struct TakenDebugType
+    {
+      uint64_t key = 0, hash = 0;
+      bool homed = false; // (appendDebugTypes' defined: the piece's module is the class's home, its definition taken)
+    };
+    struct PieceTrace
+    {
+      bool complete = false; // (false: none recorded, or a type named that has no line)
+      bool requests = false; // (its declarations taken from requestDeclarations too: a program piece's)
+      std::vector<std::pair<uint32_t, uint64_t>> types;
+      std::vector<TakenDebugType> debugTypes;
+      std::vector<std::pair<uint64_t, uint64_t>> debugGlobals;
+      std::vector<std::pair<std::string, uint64_t>> declarations;
+    };
+    std::vector<PieceTrace> pieceTraces;  // (per output piece)
+    std::vector<uint64_t> typeLineHashes; // (typeLines' as the build assembles: hashTakenTexts)
     // A build with errors, or a check, dropped texts that named functions made on demand, and did not ask which of those no
     // text reaches now (the functions that failed have no text; a check writes no module): the first build without errors
     // that writes its modules asks (rebuildModules, unreachedOnDemand).
@@ -860,8 +879,40 @@ namespace codegen
   {
     uint32_t retained = 0, globals = 0;
   };
+  // The hash a piece's trace keeps of a text it took (Shared::PieceTrace): never 0, which is none.
+  inline uint64_t takenTextHash(std::string_view text)
+  {
+    uint64_t h = NameHash::hash(text.data(), text.size());
+    return h ? h : 1;
+  }
+  // Of the text appendDebugTypes takes for a debug type: its definition where the piece is its home and it has one, its text
+  // otherwise (the hashes hashTakenTexts made), 0 for none.
+  inline uint64_t takenDebugTypeHash(const Shared::DebugTypeText* type, bool homed)
+  {
+    if (!type)
+      return 0;
+    uint64_t h = homed && !type->definition.empty() ? type->definitionHash * 0x9E3779B97F4A7C15ull + 1 : type->textHash;
+    return h ? h : 1;
+  }
+  inline uint64_t takenDebugGlobalHash(const Shared& sh, uint64_t key)
+  {
+    auto it = sh.debugGlobals.find(key);
+    return it == sh.debugGlobals.end() || it->second.empty() ? 0 : takenTextHash(it->second);
+  }
+  // Of the declaration a piece takes for a function defined elsewhere: its declare line, or a program piece's its request's
+  // (requests: Shared::requestDeclarations), 0 for none.
+  inline uint64_t takenDeclarationHash(const Shared& sh, const std::string& name, bool requests)
+  {
+    if (auto it = sh.declareLines.find(name); it != sh.declareLines.end())
+      return takenTextHash(it->second);
+    if (requests)
+      if (auto it = sh.requestDeclarations.find(name); it != sh.requestDeclarations.end())
+        return takenTextHash(it->second);
+    return 0;
+  }
+
   inline DebugLists appendDebugTypes(const Shared& sh, std::string& out, size_t from, uint32_t& nextDebugId, const std::vector<uint64_t>* homed = nullptr,
-                                     const std::vector<uint32_t>* marks = nullptr)
+                                     const std::vector<uint32_t>* marks = nullptr, Shared::PieceTrace* trace = nullptr)
   {
     DebugLists lists;
     // The places of the `!T` and `!G` in out from `from` on: the definitions' (marks, or a scan), then each text appended here
@@ -900,6 +951,13 @@ namespace codegen
     };
     std::unordered_map<uint64_t, uint32_t> globalIds;
     std::vector<uint32_t> globalList;
+    if (trace)
+    {
+      std::unordered_set<uint64_t> taken;
+      for (uint32_t at : globalPlaces)
+        if (std::optional<uint64_t> key = debugTypeKeyAt(out, at, 'G'); key && taken.insert(*key).second)
+          trace->debugGlobals.push_back({*key, takenDebugGlobalHash(sh, *key)});
+    }
     for (uint32_t at : globalPlaces)
       if (std::optional<uint64_t> key = debugTypeKeyAt(out, at, 'G'); key && !globalIds.count(*key))
         if (auto it = sh.debugGlobals.find(*key); it != sh.debugGlobals.end() && !it->second.empty())
@@ -952,6 +1010,12 @@ namespace codegen
         collect(textOf(*type, key));
       }
     }
+    if (trace)
+      for (uint64_t key : keys)
+      {
+        auto found = typeOf.find(key);
+        trace->debugTypes.push_back({key, takenDebugTypeHash(found == typeOf.end() ? nullptr : found->second, defined(key)), defined(key)});
+      }
     std::unordered_map<uint64_t, uint32_t> ids;
     for (uint64_t key : keys)
       if (auto found = typeOf.find(key); found != typeOf.end() && !textOf(*found->second, key).empty())

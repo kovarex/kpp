@@ -112,8 +112,6 @@ auto codegen::Emitter::debugType(const Ty* t) -> std::string
   std::string text = debugTypeText(t, spelling);
   std::lock_guard lock(shard.mutex);
   Shared::DebugTypeText& made = shard.types[key];
-  if (!made.text.empty() && made.text != text)
-    sh.takenTextChanged = true; // (the pieces that name it hold the old one: Shared::takenTextChanges)
   made.text = std::move(text);
   made.type = isClass ? t : nullptr;
   return debugTypesAsked[t] = placeholder;
@@ -136,8 +134,6 @@ auto codegen::Emitter::debugSharedNode(const std::string& spelling, const std::f
   std::string text = make();
   std::lock_guard lock(shard.mutex);
   Shared::DebugTypeText& made = shard.types[key];
-  if (!made.text.empty() && made.text != text)
-    sh.takenTextChanged = true;
   made.text = std::move(text);
   made.type = nullptr;
   return placeholder;
@@ -471,10 +467,7 @@ auto codegen::Emitter::debugGlobal(const std::string& name, VariableDecl* def, c
   auto lock = sharedLock();
   std::string& kept = sh.debugGlobals[key];
   if (!kept.empty() && kept != text)
-  {
-    sh.takenTextChanged = true;
     sh.debugGlobalsRemade.push_back({name, kept});
-  }
   kept = std::move(text);
   return std::string(", !dbg ") + placeholder;
 }
@@ -647,8 +640,6 @@ auto codegen::Emitter::debugMethodText(const Ty* cls, ClassDecl* c, FunctionDecl
                      "types: " + debugId(2) + ")\n" + debugId(2) + " = !{ " + list + " }\n";
   std::lock_guard lock(shard.mutex);
   Shared::DebugTypeText& made = shard.types[key];
-  if (!made.text.empty() && made.text != text)
-    sh.takenTextChanged = true;
   made.text = std::move(text);
   made.type = nullptr;
   return placeholder;

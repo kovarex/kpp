@@ -403,8 +403,10 @@
     // Module k's text. Reads only what is finished (the texts) and prepareModuleTexts' lookups, so
     // the modules are assembled on all threads at once. instancePiece: its instance piece
     // (Shared::splitPieces), without what its program piece holds, which it declares; errors gets a
-    // name private to the program piece (a static local's) that it names.
-    std::string moduleText(unsigned k, const std::string& prefix, bool instancePiece = false, std::string* errors = nullptr);
+    // name private to the program piece (a static local's) that it names; trace, what a piece takes by
+    // name or key (Shared::PieceTrace).
+    std::string moduleText(unsigned k, const std::string& prefix, bool instancePiece = false, std::string* errors = nullptr,
+                           Shared::PieceTrace* trace = nullptr);
 
     // The default assert handler, unless the program defines `extern "C" kpp_assert_failed`.
     // The C runtime's stderr stream, loaded into %err (the lines that do it; the declaration it needs
