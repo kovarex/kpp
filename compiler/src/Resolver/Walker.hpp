@@ -1006,6 +1006,18 @@
     // `T(x)`'s one argument (argTypesOf's) is a prvalue of T's own class, which initializes the object itself, no
     // constructor called ([dcl.init.general] 16.6.1).
     bool initializesItself(const Ty* t, const std::vector<const Ty*>& argTypes);
+    // While probing or substituting: whether `T{elements}` (a list naming no members) is no valid expression, by the rules a
+    // function's body has for it, the checker's and the code generator's, which are C++'s list-initialization
+    // ([dcl.init.list] 3) with kpp's constructions (design.md 29, 30): a scalar takes one element that converts to it
+    // without narrowing (an enumeration with a fixed underlying type an integer too, 3.8); a class with constructors the
+    // InitializerList constructor that takes the list or else the constructor chosen for the elements, neither ambiguous,
+    // deleted or narrowing an element to its parameter, a struct the member-wise construction where none takes them; an
+    // aggregate its bases and members in order from the elements, brace elision as C++'s ([dcl.init.aggr] 4.2, 16: an
+    // element that does not convert to a member that is an aggregate or an array begins that member's own elements), no
+    // element narrowed, none left over, and no reference member left without a value. False where it builds or where the
+    // rules are not told here (an element of unknown type, a class with an unknown member, an element its class's
+    // conversion function makes).
+    bool listInitializationRefused(const Ty* t, Span<Expr*> elements, int depth = 0);
 
     // The arguments of the callee's type that a call of f deduces from: classSubst, or else the enclosing instantiation's
     // (activeSubst), but never f's own parameters (outer holds those it keeps then).

@@ -7141,6 +7141,292 @@ auto GlobalScope::Impl::Walker::initializesItself(const Ty* t, const std::vector
   return c->kind == TyKind::Class && !c->isBraceList() && types.unqualified(argTypes[0]) == c;
 }
 
+auto GlobalScope::Impl::Walker::listInitializationRefused(const Ty* t, Span<Expr*> elements, int depth) -> bool
+{
+  if (!t || !t->isKnown() || types.isDependent(t) || Impl::mentionsUnknown(t) || depth > 8 || elements.empty())
+    return false;
+  for (Expr* e : elements)
+  {
+    if (!e || (e->kind == NodeKind::BraceInitExpr && (!static_cast<BraceInitExpr*>(e)->designators.empty() || static_cast<BraceInitExpr*>(e)->text)))
+      return false; // (a list naming members, a text: not told here)
+    if (e->kind != NodeKind::BraceInitExpr && (!e->ty || !e->ty->isKnown() || types.isDependent(e->ty) || Impl::mentionsUnknown(e->ty)))
+      return false;
+    bool expansion = e->kind == NodeKind::UnaryExpr && static_cast<UnaryExpr*>(e)->postfix && P(static_cast<UnaryExpr*>(e)->op) == P::Ellipsis;
+    if (e->ty && e->ty->kind == TyKind::Pack && !expansion)
+      return false; // (a pack named without its expansion, one of its elements in a fold: not told here)
+  }
+  // The elements as values, a pack's expansion by each of its elements, a list among them its own (argTypesOf's).
+  std::vector<Expr*> from;
+  std::vector<const Ty*> given = argTypesOf(elements, &from);
+  if (given.empty() || given.size() != from.size())
+    return false; // (`T{a...}` of an empty pack is `T{}`, value-initialized: the probe's own check)
+  for (size_t i = 0; i < given.size(); ++i)
+  {
+    const Ty* g = given[i];
+    if (!g || !g->isKnown() || types.isDependent(g) || Impl::mentionsUnknown(g) || g->kind == TyKind::Pack)
+      return false;
+    if (g->isBraceList() && !g->inner && (!from[i] || from[i]->kind != NodeKind::BraceInitExpr || !static_cast<BraceInitExpr*>(from[i])->args.empty()))
+      return false; // (a list whose elements are not all known)
+  }
+  size_t n = given.size();
+  std::string why;
+  const Ty* k = types.unqualified(types.stripRef(t));
+  // A scalar: one element, converted to it without narrowing; an enumeration with a fixed underlying type from an integer
+  // or an unscoped enumeration, unless that narrows ([dcl.init.list] 3.8, 3.9); none is its value-initialization.
+  if (k->isArithmetic() || k->kind == TyKind::Enum || k->kind == TyKind::Pointer || k->kind == TyKind::MemberPointer || k->kind == TyKind::Nullptr)
+  {
+    if (k->kind == TyKind::Enum && impl.enumWithConstructors(k))
+      return false; // (a kpp enum's constructors: not told here)
+    if (n != 1)
+      return n > 1;
+    const Ty* g = types.unqualified(types.stripRef(given[0]));
+    if (g->isBraceList() || g->kind == TyKind::Class || g->kind == TyKind::Lambda || !from[0])
+      return false; // (a list in the list; a conversion function, an explicit one too in a direct-list-initialization: not told here)
+    auto enumeration = [&](const Ty* x) -> EnumDecl*
+    {
+      Decl* def = x->decl;
+      if (def && !def->ownScope)
+      {
+        Entry entry{def, nullptr};
+        if (Scope* s = impl.scopeOfEntry(entry, 0))
+          def = s->owner;
+      }
+      return def && def->kind == NodeKind::EnumDecl ? static_cast<EnumDecl*>(def) : nullptr;
+    };
+    if (k->kind == TyKind::Enum && g != k)
+      if (EnumDecl* d = enumeration(k); d && (d->underlying || d->isClass))
+        if (g->isArithmetic() || (g->kind == TyKind::Enum && enumeration(g) && !enumeration(g)->isClass))
+          return narrows(from[0], given[0], k, why);
+    return impl.conversionRank(given[0], k, 0) >= NotViable || narrows(from[0], given[0], k, why);
+  }
+  if (k->kind != TyKind::Class || k->isBraceList() || Impl::lambdaOf(k) || impl.isInitializerList(k) || (k->decl && (k->decl->attributes & ATTR_Draft)))
+    return false;
+  ClassDecl* def = impl.classDefinition(k);
+  if (!def || def->isTypedUnion || def->isClosure)
+    return false;
+  // One element of the class, of a class derived from it, or of one that may convert to a class that is no aggregate: its
+  // copy or move (copiesRefusedInCall's), or a conversion function's (CWG2327): not told here. An aggregate takes a converting
+  // class's element member-wise, as any other ([dcl.init.list] 3.2, 3.4: `Empty{any}` is refused, whatever `any` converts to).
+  if (n == 1)
+    if (const Ty* g = types.unqualified(types.stripRef(given[0]));
+        g == k || (g->kind == TyKind::Class && !g->isBraceList() &&
+                   (impl.isBaseClass(k, g) || (impl.hasConversionOperator(g) && impl.aggregateClass(k) != std::optional<bool>(true)))))
+      return false;
+  bool constructors = false;
+  for (Decl* m : membersRead(def))
+    constructors = constructors || (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor));
+  std::vector<const Ty*> inherited;
+  impl.inheritedConstructorSources(def, k, inherited, 0);
+  if (constructors || !inherited.empty())
+  {
+    // [over.match.list] 1: the InitializerList constructor that takes the list, its elements not narrowed to the list's
+    // element type; else the constructor chosen for the elements as arguments, as checkListConstruction and code
+    // generation choose it.
+    if (n == 1 && given[0]->isBraceList())
+      return false; // (`T{{a, b}}`: the copy or move constructor may take the inner list: not told here)
+    // A private or protected constructor out of reach where the list is written: its access as a requirement's names'
+    // (copiesRefusedInCall's context), where a function's body has codegen's "PC::PC is private, named in the function f".
+    auto outOfReach = [&](FunctionDecl* f)
+    {
+      if (f->access != Access::Private && f->access != Access::Protected)
+        return false;
+      FunctionDecl* fn = bodyOf ? bodyOf : probedBody;
+      std::vector<Scope*> context;
+      if (fn)
+        impl.accessContext(fn, context);
+      for (Scope* s = scope; s; s = s->parent)
+        if (s->kind == ScopeKind::Class)
+          context.push_back(s);
+      return !impl.accessOf(f, fn, context, impl.classScopeOf(k), nullptr, k).allowed;
+    };
+    const Ty* list = nullptr;
+    const Ty* listElement = nullptr;
+    bool ambiguousList = false;
+    if (FunctionDecl* taking = listConstructorFor(k, elements, elements[0]->token, &list, &listElement, nullptr, &ambiguousList))
+    {
+      if (outOfReach(taking))
+        return true;
+      if (listElement)
+        for (size_t i = 0; i < n; ++i)
+          if (!given[i]->isBraceList() && from[i] && narrows(from[i], given[i], listElement, why))
+            return true;
+      return false;
+    }
+    if (ambiguousList)
+      return true;
+    bool ambiguous = false;
+    const Ty* inheritedFrom = nullptr;
+    FunctionDecl* chosen = impl.chooseConstructor(k, given, nullptr, &inheritedFrom, false, &ambiguous);
+    if (ambiguous)
+      return true;
+    if (!chosen)
+    {
+      // A struct's member-wise construction (design.md 30): a value for each of its bases and members.
+      if (Impl::memberwiseBesideConstructors(def))
+        return std::none_of(given.begin(), given.end(), [](const Ty* g) { return g->isBraceList(); }) && !impl.memberwiseTakes(k, def, given);
+      // (overload resolution's ranking of the list too, which takes no constructor: a second opinion of the same rules)
+      return list && impl.listInitRank(list, k, 0) >= NotViable;
+    }
+    if ((chosen->flags & DF_Delete) || (!inheritedFrom && outOfReach(chosen)))
+      return true;
+    if (!inheritedFrom && chosen->templateParams.empty())
+    {
+      Subst s = impl.substFor(k);
+      for (size_t i = 0; i < n && i < chosen->params.size(); ++i)
+        if (auto* param = static_cast<ParamDecl*>(chosen->params[i]); param && !param->isPack && !given[i]->isBraceList() && from[i])
+          if (const Ty* pt = impl.declaredTypeOf(param, s.pairs.empty() ? nullptr : &s, 0); pt && narrows(from[i], given[i], pt, why))
+            return true;
+    }
+    return false;
+  }
+  // An aggregate's initialization from the elements: each part, a base or a member in order (an array's elements),
+  // takes the next element where that converts to the part's type, without narrowing for a scalar; else a part that is
+  // an aggregate or an array takes elements for its own parts (brace elision, [dcl.init.aggr] 4.2, 16), and any other
+  // part refuses them. A list among the elements initializes one part whole, as a list of its own. Each answer: true
+  // where the elements fit, false where C++ refuses them, nullopt where not told here.
+  struct BraceElision
+  {
+    Walker& w;
+    const std::vector<const Ty*>& given; // the elements' types (argTypesOf's)
+    const std::vector<Expr*>& from;      // the expression each comes from (a pack's expansion for each of its elements)
+    int depth;
+    size_t next = 0;
+
+    // A class's parts: its bases, then its data members, each with whether it has a default member initializer; a union's
+    // first member alone. False where not told here (an anonymous struct or union among them, a member of unknown type).
+    bool partsOf(const Ty* cls, std::vector<const Ty*>& parts, std::vector<bool>& defaulted)
+    {
+      ClassDecl* def = w.impl.classDefinition(cls);
+      if (!def || def->isTypedUnion || def->isClosure || (def->attributes & ATTR_Draft) || !w.impl.directBases(cls, def, parts))
+        return false;
+      defaulted.assign(parts.size(), true);
+      Subst s = w.impl.substFor(cls);
+      for (Decl* m : membersRead(def))
+      {
+        if (m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->name.parts.empty() && static_cast<ClassDecl*>(m)->isDefinition)
+          return false;
+        if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef | DF_Friend)))
+          continue;
+        auto* v = static_cast<VariableDecl*>(m);
+        const Ty* part = v->name.empty() ? nullptr : w.impl.declaredTypeOf(m, s.pairs.empty() ? nullptr : &s, 0);
+        if (!part || !part->isKnown() || w.types.isDependent(part) || Impl::mentionsUnknown(part))
+          return false;
+        parts.push_back(part);
+        defaulted.push_back(v->init != nullptr);
+      }
+      if (def->keyword == Kw::union_ && parts.size() > 1)
+      {
+        parts.resize(1);
+        defaulted.resize(1);
+      }
+      for (const Ty* p : parts)
+        if (!p || !p->isKnown() || w.types.isDependent(p))
+          return false;
+      return true;
+    }
+
+    // Parts in order from the elements left: one left without an element is initialized from its default member
+    // initializer, else from `{}`, which binds no reference ([dcl.init.aggr] 5.2).
+    std::optional<bool> fill(const std::vector<const Ty*>& parts, const std::vector<bool>& defaulted, int level)
+    {
+      for (size_t i = 0; i < parts.size(); ++i)
+      {
+        if (next >= given.size())
+        {
+          if (parts[i]->isReference() && !defaulted[i])
+            return false;
+          continue;
+        }
+        std::optional<bool> fits = take(parts[i], level);
+        if (!fits || !*fits)
+          return fits;
+      }
+      return true;
+    }
+
+    std::optional<bool> take(const Ty* part, int level)
+    {
+      if (level > 16)
+        return std::nullopt;
+      const Ty* g = given[next];
+      Expr* e = from[next];
+      while (e && e->kind == NodeKind::ParenExpr && static_cast<ParenExpr*>(e)->inner)
+        e = static_cast<ParenExpr*>(e)->inner;
+      const Ty* p = w.types.unqualified(w.types.stripRef(part));
+      if (g->isBraceList())
+      {
+        ++next;
+        auto* list = e && e->kind == NodeKind::BraceInitExpr ? static_cast<BraceInitExpr*>(e) : nullptr;
+        if (!list || part->isReference())
+          return std::nullopt;
+        return !w.listInitializationRefused(part, list->args, depth + 1);
+      }
+      bool scalar = p->isArithmetic() || p->kind == TyKind::Enum || p->kind == TyKind::Pointer || p->kind == TyKind::MemberPointer ||
+                    p->kind == TyKind::Nullptr;
+      if (part->isReference() || scalar)
+      {
+        // (a reference member bound to the element, a scalar copy-initialized from it)
+        std::string why;
+        if (w.impl.conversionRank(g, part, 0) >= Impl::NotViable || (scalar && !part->isReference() && e && w.narrows(e, g, part, why)))
+          return false;
+        ++next;
+        return true;
+      }
+      const Ty* u = w.types.unqualified(w.types.stripRef(g));
+      if (p->kind == TyKind::Class && !p->isBraceList())
+      {
+        if (u == p || (u->kind == TyKind::Class && !u->isBraceList() && w.impl.isBaseClass(p, u)) ||
+            w.impl.conversionRank(g, part, 0) < Impl::NotViable)
+        {
+          ++next;
+          return true;
+        }
+        std::optional<bool> aggregate = w.impl.aggregateClass(p);
+        if (!aggregate || !*aggregate)
+          return aggregate; // (no aggregate the element converts to: refused)
+        std::vector<const Ty*> parts;
+        std::vector<bool> defaulted;
+        if (!partsOf(p, parts, defaulted))
+          return std::nullopt;
+        return fill(parts, defaulted, level + 1);
+      }
+      if (p->kind == TyKind::Array && p->inner && p->count && !p->decl)
+      {
+        // (a string literal initializes an array of characters whole, its length not told here)
+        if (e && e->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(e)->literalKind == TokenKind::String)
+        {
+          if (w.types.unqualified(p->inner)->kind != TyKind::Char)
+            return std::nullopt;
+          ++next;
+          return true;
+        }
+        for (uint64_t i = 0; i < p->count && next < given.size(); ++i)
+        {
+          std::optional<bool> fits = take(p->inner, level + 1);
+          if (!fits || !*fits)
+            return fits;
+        }
+        return true;
+      }
+      return std::nullopt;
+    }
+  };
+  // An aggregate: its bases and members from the elements (brace elision as C++'s), none left over; a class that is no
+  // aggregate (a private member, a virtual function) and declares no constructor takes no elements.
+  std::optional<bool> aggregate = impl.aggregateClass(k);
+  if (!aggregate)
+    return false;
+  if (!*aggregate)
+    return true;
+  BraceElision elision{*this, given, from, depth};
+  std::vector<const Ty*> parts;
+  std::vector<bool> defaulted;
+  if (!elision.partsOf(k, parts, defaulted))
+    return false;
+  std::optional<bool> fits = elision.fill(parts, defaulted, 0);
+  return fits && (!*fits || elision.next < n);
+}
+
 auto GlobalScope::Impl::Walker::addArgumentDependentCandidates(Lookup& l, uint32_t symbol, const std::vector<const Ty*>& argTypes, Subst& friendArgs, uint32_t token,
                                                               InstanceArgs* instances) -> void
 {
@@ -9033,9 +9319,14 @@ auto GlobalScope::Impl::Walker::narrows(Expr* e, const Ty* from, const Ty* to, s
   bool intToInt = integral(f) && integral(t) && !holdsAll(t, f);
   if (!floatNarrower && !intToFloat && !intToInt)
     return false;
-  // The exception: a constant the target holds.
+  // The exception: a constant the target holds. (A probe under arguments walks nodes other walks share, so it evaluates
+  // nothing that may be kept on them, but a literal, read from its spelling: `T{300}` for a u8 member narrows there too.)
+  const Expr* bare = e;
+  while (bare && bare->kind == NodeKind::ParenExpr && static_cast<const ParenExpr*>(bare)->inner)
+    bare = static_cast<const ParenExpr*>(bare)->inner;
+  bool literal = bare && bare->kind == NodeKind::LiteralExpr;
   std::string savedWhy = Impl::constWhy();
-  std::optional<ConstValue> v = probesSharedNodes() || notConstant ? std::nullopt : impl.constValue(e, ctx());
+  std::optional<ConstValue> v = (probesSharedNodes() && !literal) || notConstant ? std::nullopt : impl.constValue(e, ctx());
   Impl::constWhy() = savedWhy;
   if (!v || !v->isScalar())
   {
@@ -19734,6 +20025,11 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
             !Impl::lambdaOf(k) && !hasListConstructor(k))
           if (copiesRefusedInCall(Span<const Ty*>{&t, 1}, nullptr, argTypesOf(elements)))
             return record(e, unknown(Why::Overload));
+        // `T{a, b, c}` that a function's body refuses (listInitializationRefused): `requires (A... a) { T{a...}; }` held for
+        // every T and A until 2026-12-14, so counting an aggregate's members by the elements it takes never ended, and a
+        // constructor that takes no such elements, an element narrowed or one too many were each a requirement met.
+        if (listInitializationRefused(t, elements))
+          return record(e, unknown(Why::Overload));
       }
       return record(e, t);
     }

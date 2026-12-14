@@ -1,0 +1,229 @@
+// spec: a requirement, a concept or a substitution that probes a braced construction `T{a, b, c}` is met only where C++ list-initializes a T from the elements ([dcl.init.list] 3, 7, [over.match.list], [dcl.init.aggr] 4, 16): a scalar from one element that converts to it without narrowing (no i32 from an f64 or an i64, no u8 from 300, no f64 from an i32 that is no constant, no bool from an i32 or a pointer), an enumeration with a fixed underlying type from an integer it holds; a class by its InitializerList constructor, no element narrowed to the list's type, else by the constructor chosen for the elements, not when two take them equally well, nor a deleted one, nor a private one out of reach (its own function reaches it), nor one whose parameter an element narrows to; an aggregate member by member, a member that is an aggregate or an array taking elements for its own members where the next element does not convert to it (brace elision), none left over, no reference member left without one, and a value of a class that converts to anything one member each, an empty aggregate none, so that counting an aggregate's members by the elements it takes, as Boost.PFR does, ends; clang's and gcc's output (until 2026-12-14 each held whatever the elements, and the counting ran into "template instantiations nested more than 64 deep")
+struct Agg
+{
+  i32 a;
+  i32 b;
+};
+
+struct Outer
+{
+  Agg inner;
+  i32 c;
+};
+
+struct Arr
+{
+  i32 v[2];
+  i32 c;
+};
+
+struct Derived : Agg
+{
+  i32 c;
+};
+
+struct Pieces
+{
+  Agg v[2];
+};
+
+struct Name
+{
+  char s[8];
+  i32 n;
+};
+
+struct Ref
+{
+  i32& r;
+};
+
+struct Pair
+{
+  i32 a;
+  i32& r;
+};
+
+union Number
+{
+  i32 i;
+  f32 f;
+};
+
+struct Empty
+{
+};
+
+struct Small
+{
+  u8 c;
+};
+
+template<typename T>
+struct Box
+{
+  T v;
+};
+
+class Takes
+{
+public:
+  implicit Takes(i32) {}
+};
+
+struct Holds
+{
+  Takes t;
+  i32 c;
+};
+
+struct Any
+{
+  template<typename U>
+  implicit operator U() const { return U(); }
+};
+
+enum class Byte : u8 { A };
+enum class Word : i32 { A };
+
+class Needs
+{
+public:
+  Needs(i32) {}
+};
+
+class Two
+{
+public:
+  Two(i32, f64) {}
+};
+
+class Either
+{
+public:
+  Either(i64) {}
+  Either(i16) {}
+};
+
+class Deleted
+{
+public:
+  Deleted(i32) = delete;
+  Deleted(f64) {}
+};
+
+class Exp
+{
+public:
+  Exp(i32) {}
+};
+
+class Hidden
+{
+public:
+  static Hidden make() { return Hidden{1}; }
+  static bool inside() { return requires (i32 a) { Hidden{a}; }; }
+
+private:
+  Hidden(i32) {}
+};
+
+class Same
+{
+public:
+  template<typename T>
+  Same(T, T) {}
+};
+
+class Base
+{
+public:
+  Base(i32, i32) {}
+};
+
+class Inherits : public Base
+{
+public:
+  using Base::Base;
+};
+
+class Listed
+{
+public:
+  Listed(std::InitializerList<i32>) {}
+};
+
+class Integral
+{
+public:
+  template<typename T>
+    requires std::Integral<T>
+  Integral(T) {}
+};
+
+template<typename T, typename... A> concept Braced = requires (A... a) { T{a...}; };
+template<typename T, typename... A> concept BracedOf = requires { T{std::declval<A>()...}; };
+template<typename T> concept FromThree = requires { T{3}; };
+template<typename T> concept From300 = requires { T{300}; };
+template<typename T> concept NestedPair = requires { T{{1, 2}, 3}; };
+template<typename T> concept NestedTriple = requires { T{{1, 2, 3}, 4}; };
+template<typename T> concept NestedOne = requires { T{{1}, 2, 3}; };
+template<typename T> concept Text = requires { T{"abc", 1}; };
+template<typename T> concept TextAndTwo = requires { T{"abc", 1, 2}; };
+
+// An aggregate's members counted by the elements it takes, as Boost.PFR counts them.
+template<typename T, typename... A>
+constexpr i32 memberCount()
+{
+  if constexpr (Braced<T, A..., Any>)
+    return memberCount<T, A..., Any>();
+  return i32(sizeof...(A));
+}
+
+template<typename T> requires Braced<T, i32, i32>
+std::StringView build() { return "T{a, b}"; }
+template<typename T> requires (!Braced<T, i32, i32>)
+std::StringView build() { return "no T{a, b}"; }
+
+template<typename T>
+auto pick(i32 a, i32 b, i32) -> decltype(T{a, b}, std::StringView()) { return "T{a, b}"; }
+template<typename T>
+std::StringView pick(i32, i32, i64) { return "other"; }
+
+void say(std::InitializerList<bool> answers)
+{
+  std::String line;
+  for (bool b : answers)
+    line << (line.empty() ? "" : " ") << b;
+  std::println(line);
+}
+
+i32 main()
+{
+  (void)Hidden::make();
+  say({Braced<i32, f64>, Braced<i32, i64>, Braced<f32, f64>, Braced<u8, i32>, Braced<f64, i32>, Braced<i32, i32, i32>,
+       Braced<i32, const char*>, Braced<bool, i32*>, Braced<bool, i32>});
+  say({Braced<i64, i32>, Braced<f64, f32>, Braced<i32*, i32*>, Braced<i32>, Braced<bool, bool>});
+  say({Braced<Byte, i32>, Braced<Word, f64>, Braced<Word, Byte>, Braced<Byte, u8>, Braced<Word, i32>});
+  say({FromThree<Small>, From300<Small>, FromThree<u8>, From300<u8>});
+  say({Braced<Needs, i32>, Braced<Needs, const char*>, Braced<Needs, i32, i32, i32>, Braced<Needs, f64>, Braced<Two, i32, f64>,
+       Braced<Two, i32>, Braced<Two, i32, i32>});
+  say({Braced<Either, i32>, Braced<Deleted, i32>, Braced<Deleted, f64>, Braced<Exp, i32>, Braced<Hidden, i32>, Hidden::inside(),
+       Braced<Same, i32, i32>, Braced<Same, i32, f64>, Braced<Inherits, i32, i32>, Braced<Inherits, i32>});
+  say({Braced<Listed, i32, i32, i32>, Braced<Listed, const char*>, Braced<Listed, f64>, Braced<Listed, i16>,
+       Braced<Integral, i32>, Braced<Integral, f64>});
+  say({Braced<Agg, i32>, Braced<Agg, i32, i32>, Braced<Agg, i32, i32, i32>, Braced<Agg, const char*>,
+       Braced<Agg, i32, const char*>, Braced<Agg, f64, i32>, Braced<Agg, i64, i32>, Braced<Agg, i16, i32>});
+  say({Braced<Outer, i32, i32, i32>, Braced<Outer, i32, i32, i32, i32>, Braced<Outer, Agg, i32>, Braced<Outer, Agg, i32, i32>,
+       Braced<Arr, i32, i32, i32>, Braced<Arr, i32, i32, i32, i32>, Braced<Derived, Agg, i32>, Braced<Derived, i32, i32, i32>,
+       Braced<Derived, i32, i32, i32, i32>, Braced<Pieces, i32, i32, i32, i32>, Braced<Pieces, i32, i32, i32, i32, i32>});
+  say({NestedPair<Outer>, NestedTriple<Outer>, NestedOne<Outer>, Text<Name>, TextAndTwo<Name>, BracedOf<Ref, i32&>,
+       BracedOf<Ref, i32>, Braced<Pair, i32>, BracedOf<Pair, i32, i32&>, Braced<Number, i32>, Braced<Number, i32, i32>,
+       Braced<Empty>, Braced<Empty, i32>});
+  say({Braced<Box<i32>, i32>, Braced<Box<i32>, i32, i32>, Braced<Box<Agg>, i32, i32>, Braced<Box<Agg>, i32, i32, i32>,
+       Braced<Holds, i32, i32>, Braced<Holds, i32, i32, i32>});
+  std::println(memberCount<Agg>(), " ", memberCount<Outer>(), " ", memberCount<Arr>(), " ", memberCount<Derived>(), " ",
+               memberCount<Pieces>(), " ", memberCount<Name>(), " ", memberCount<Empty>());
+  std::println(build<Agg>(), ", ", build<Needs>(), ", ", build<Two>(), ", ", pick<Agg>(1, 2, 0), ", ", pick<Two>(1, 2, 0));
+  return 0;
+}
