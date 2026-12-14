@@ -2125,8 +2125,12 @@ namespace
       VariableDecl* values = decl<VariableDecl>(start);
       values->flags |= DF_Static | DF_Const;
       values->builtin = BUILTIN_EnumValues;
+      // The enum's own name in these types is elaborated, as `enum Round` would be: it finds the enum past an enumerator
+      // of its name, which the enum's scope holds (`enum class Round : u8 { Floor, Round }`, the game's: until 2026-12-14
+      // fromStr returned a std::Optional<1>, the enumerator's value as the argument, "codegen does not support the type 1").
       NamedType* self = node<NamedType>(start);
       self->name = e->name;
+      self->elaborated = true;
       ArrayType* array = node<ArrayType>(start);
       array->element = self;
       array->size = nullptr;
@@ -2175,6 +2179,7 @@ namespace
         from->builtin = BUILTIN_EnumFromStr;
         NamedType* selfArg = node<NamedType>(start);
         selfArg->name = e->name;
+        selfArg->elaborated = true; // (as values' element)
         NamePart optional;
         optional.symbol = kwOptional;
         optional.hasTemplateArgs = true;

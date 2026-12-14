@@ -925,7 +925,10 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
     if (t && t->kind == TyKind::Member && t->decl && t->decl->kind == NodeKind::FunctionDecl)
       return t->inner && t->inner->isKnown() && !types.isDependent(t->inner) ? types.functionValue(t->inner, t->decl) : types.unknown();
   }
-  if (arg->kind == NodeKind::NamedType)
+  // An elaborated name is a type, never a constant of its name (`Box<class Value>`, or the enum's own name in its built-ins'
+  // types, std::Optional<Round> of `enum class Round : u8 { Floor, Round }`, the parser's: until 2026-12-14 the enumerator,
+  // so fromStr returned a std::Optional<1>): convertType, whose lookup of it passes over what names no type.
+  if (arg->kind == NodeKind::NamedType && !static_cast<NamedType*>(arg)->elaborated)
   {
     const QualifiedName& an = static_cast<NamedType*>(arg)->name;
     if (const NamePart* trait = boolTraitPart(an, ctx.scope, ctx.locals, depth + 1))
