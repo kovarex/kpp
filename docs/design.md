@@ -2205,7 +2205,13 @@ by one, again at every upstream update.
   know what the translation unit finds (a using-declaration of the name farther out, a name it declares nowhere that
   is not the library's), the name stays as it is written, and the report counts it. A call that C++ makes of a
   function found by an argument stays as it is written. A directive whose names are found at the global namespace's
-  level hides no global name: kpp finds both, as one overload set.
+  level hides no global name: kpp finds both, as one overload set. In the header after the directive, in a file that
+  the translation units read after the header, and in a file after a directive of its own that the conversion keeps, a
+  name that the directive finds, where kpp finds a declaration of the name before it that the translation unit does not
+  declare (another file's, in a namespace around the code, at or inside that level), is written qualified by the
+  directive's namespace; where two directives' names are found at that level, or a using-declaration of the name is
+  seen around the code, or a call that C++ makes finds a function by an argument, it stays as it is written, and the
+  report counts it.
 - A header is converted once, preprocessed with the build's macros, where C++ preprocesses it at each #include with the
   translation unit's macros there. A name its #if lines read that every #include of it in the program's translation
   units has, otherwise than the build, with one value (Eigen's EIGEN_COMP_CXXVER, which Macros.h defines and every unit

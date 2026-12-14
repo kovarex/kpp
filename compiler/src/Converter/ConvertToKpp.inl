@@ -3610,8 +3610,11 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // A header's using-directive in a namespace naming another of the program's reaches the same files (C++ finds its
   // names in the header's later blocks of the namespace and the files read after it), and kpp's one program has it in
   // every file: the files it does not reach get it as one of their leakedDirectives (FileConverter::leakedDirectiveFinding).
+  // The files it reaches get it as one of their readDirectives, the header's own block after it aside, which its own
+  // conversion reads (FileConverter::hiddenDirectiveFinding): there kpp may find another file's declaration of a name
+  // before the directive's, which C++'s translation unit does not see.
   std::map<const ConvertInput*, std::vector<StdNamesFound>> headerStdNames;
-  std::map<const ConvertInput*, std::vector<std::pair<std::string, std::string>>> leakedDirectives;
+  std::map<const ConvertInput*, std::vector<std::pair<std::string, std::string>>> leakedDirectives, readDirectives;
   {
     std::vector<std::vector<size_t>> includersOf(inputs.size());
     for (size_t k = 0; k < inputs.size(); ++k)
@@ -3623,6 +3626,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       size_t header;
       std::vector<StdNamesFound> found;
       std::vector<std::pair<std::string, std::string>> directives; // (the namespace each is written in, the one it names)
+      std::vector<std::pair<std::string, std::string>> all;        // (those and the ones whose names are found at the global level)
       std::vector<size_t> files; // (the header and its includers)
       std::vector<size_t> later; // (the files read after it, kept where no translation unit reads one before it: below)
     };
@@ -3640,9 +3644,12 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       if (auto own = headerDirectives.find(&inputs[h]); own != headerDirectives.end())
         for (const auto& [scope, keys] : resolveNamespaceDirectives(own->second, scopeNames))
           for (const std::string& key : keys)
+          {
+            reach.all.push_back({scope, key});
             if (!FileConverter::namespaceAroundBoth(scope, key).empty())
               reach.directives.push_back({scope, key});
-      if (reach.found.empty() && reach.directives.empty())
+          }
+      if (reach.found.empty() && reach.all.empty())
         continue;
       std::vector<size_t>& files = reach.files;
       files.push_back(h);
@@ -3714,6 +3721,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     }
     std::set<std::pair<std::string, std::string>> directives;      // (every header's)
     std::vector<std::set<std::pair<std::string, std::string>>> read(inputs.size()); // (those each file's translation units read)
+    std::vector<std::set<std::pair<std::string, std::string>>> readAll(inputs.size()); // (and at the global level, not the file's own)
     for (size_t r = 0; r < reaches.size(); ++r)
     {
       std::vector<size_t> files = reaches[r].files;
@@ -3722,7 +3730,11 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           files.push_back(k);
       directives.insert(reaches[r].directives.begin(), reaches[r].directives.end());
       for (size_t k : files)
+      {
         read[k].insert(reaches[r].directives.begin(), reaches[r].directives.end());
+        if (k != reaches[r].header)
+          readAll[k].insert(reaches[r].all.begin(), reaches[r].all.end());
+      }
       if (reaches[r].found.empty())
         continue;
       for (size_t k : files)
@@ -3747,6 +3759,9 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           for (const auto& directive : directives)
             if (!read[k].count(directive))
               leakedDirectives[&inputs[k]].push_back(directive);
+    for (size_t k = 0; k < inputs.size(); ++k)
+      if (!readAll[k].empty() && inputs[k].parsed && !inputs[k].parsed->isImported && !inputs[k].c)
+        readDirectives[&inputs[k]].assign(readAll[k].begin(), readAll[k].end());
   }
   // The namespaces of a name that a namespace declares inside another namespace of the name (Blender's blender::ed::animrig,
   // which editors/animation's own files declare, inside blender, which declares blender::animrig), and of each file those
@@ -4547,11 +4562,11 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     }
     if (auto found = headerStdNames.find(&in); found != headerStdNames.end())
       fc.headerStdNames = &found->second;
+    fc.usingDeclarationNames = &usingDeclarationNames;
     if (auto leaked = leakedDirectives.find(&in); leaked != leakedDirectives.end())
-    {
       fc.leakedDirectives = &leaked->second;
-      fc.usingDeclarationNames = &usingDeclarationNames;
-    }
+    if (auto reading = readDirectives.find(&in); reading != readDirectives.end())
+      fc.readDirectives = &reading->second;
     if (!nestedNamespaces.empty())
       if (auto visible = visibleNamespaces.find(&in); visible != visibleNamespaces.end())
       {

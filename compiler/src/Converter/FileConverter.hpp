@@ -642,6 +642,27 @@
             leakedRanges.push_back({sr.begin, sr.end, key, at});
       }
     }
+    // The blocks of this file that a header's using-directive in a namespace reaches in C++'s translation units of the
+    // file, as in kpp (readDirectives): the file's blocks of the namespace the directive is written in, or of one inside
+    // it, and its functions defined outside them, as collectLeakedRanges has them; and the blocks after one of the file's
+    // own, which kpp keeps for a header.
+    void collectReadRanges()
+    {
+      if (!scopeNames)
+        return;
+      if (readDirectives)
+        for (const auto& [space, key] : *readDirectives)
+        {
+          std::string at = namespaceAroundBoth(space, key);
+          for (const ScopeRange& sr : scopeRanges)
+            if (!sr.classBody && sr.key.compare(0, space.size(), space) == 0 &&
+                (readRanges.empty() || readRanges.back().begin != sr.begin || readRanges.back().key != key))
+              readRanges.push_back({sr.begin, sr.end, key, at});
+        }
+      for (const DirectiveRange& d : directiveRanges)
+        if (!d.removed)
+          readRanges.push_back({d.begin, d.end, d.key, namespaceAroundBoth(namespaceAround(d.begin), d.key)});
+    }
     // usingDeclaredNames' ranges: every `using NAME::NAME;` of the file, not `using namespace`, `using enum` or an alias
     // (`using X = ...;`), each declarator of a list (`using a::f, b::g;`).
     void collectUsingDeclarations()
@@ -793,6 +814,43 @@
           mapped != stdNames.end() && (mapped->second.compare(0, 5, "std::") == 0 || mapped->second.compare(0, 2, "::") == 0))
         return mapped->second;
       return "?";
+    }
+    // An unqualified `name` written at offset that C++ finds through a header's using-directive in a namespace, in the
+    // header after it or in a file whose translation units read the header before (readRanges), at the level of the
+    // namespace around both it and the one it names ([namespace.udir] 2), where kpp, which sees every file's
+    // declarations, finds one of the name before it: another file's, in a namespace around the code inside that level,
+    // that C++'s translation unit does not declare (unitDeclares). Returns the namespace to write before the name, so
+    // that kpp finds what C++ finds ([namespace.qual] 2); "" where kpp finds it already; "?" where the conversion does not
+    // know what C++ finds: two directives' names at the level, a using-declaration of the name around the code (any
+    // file's, as kpp sees them). Blender's path_templates.cc declares an `enum class TokenType` in an unnamed namespace of
+    // namespace blender, and shader_tool's ast.hh says `namespace blender::gpu::shader::parser { using namespace lexit; }`:
+    // token.hh's `TokenType type() const`, which C++ finds as lexit's, was blender's in kpp (206 case labels of lexit's
+    // enumerators "a lexit::TokenType, and the switch is on blender::TokenType"), and a function or a value of the name
+    // that another file declares there was taken without a word.
+    std::string hiddenDirectiveFinding(const std::string& name, uint32_t offset, bool beforeColons) const
+    {
+      if (readRanges.empty())
+        return std::string();
+      // (the directives whose names C++ finds the name among, at the innermost level that has any: a level inside
+      // another is searched first)
+      const LeakedRange* found = nullptr;
+      bool two = false;
+      for (const LeakedRange& r : readRanges)
+        if (r.begin <= offset && offset < r.end && namespaceFinds(r.key, name, beforeColons, true))
+        {
+          if (!found || r.at.size() > found->at.size())
+          {
+            two = false;
+            found = &r;
+          }
+          else if (r.at.size() == found->at.size() && r.key != found->key)
+            two = true;
+        }
+      if (!found || declaredCloser(name, offset, found->at, true) || !declaredCloser(name, offset, found->at, false))
+        return std::string();
+      if (two || usingDeclaredAt(name, offset, found->at))
+        return "?";
+      return found->key;
     }
     // Whether the program declares a class, alias or variable of the name in the global namespace.
     bool globalNamed(const std::string& name) const
@@ -2246,12 +2304,15 @@
       collectDirectiveRanges();
       collectStdDirectiveRanges();
       collectLeakedRanges();
-      if (!leakedRanges.empty())
+      collectReadRanges();
+      if (!leakedRanges.empty() || !readRanges.empty())
         collectUsingDeclarations();
       forEachNode(in.parsed->decls, [&](Node* n)
       {
         if (n->kind == NodeKind::NameExpr)
           nameExprTokens.insert(n->token);
+        else if (n->kind == NodeKind::EnumeratorDecl)
+          enumeratorTokens.insert(n->token);
         else if (auto* call = static_cast<const CallExpr*>(n); n->kind == NodeKind::CallExpr && call->callee &&
                  call->callee->kind == NodeKind::NameExpr && static_cast<const NameExpr*>(call->callee)->name.parts.size() == 1 &&
                  !static_cast<const NameExpr*>(call->callee)->name.global)
@@ -3221,6 +3282,8 @@
     // `Scalar * PerpCW(V)` and `DistanceSquared` in `Valid && DistanceSquared(A, B) < K`, which declaredNameAt's tokens
     // alone take for `T* f(...)` and `T&& f(...)`.
     std::unordered_set<uint32_t> nameExprTokens;
+    // The names of the file's enumerators where each is declared (`enum class Shape { Number, Word };`).
+    std::set<uint32_t> enumeratorTokens;
     // The bare calls (`f(x)`, the callee a name of one part) by their callee's token, for the program's functions C++
     // finds by their arguments (argumentFoundFunction).
     std::unordered_map<uint32_t, const CallExpr*> bareCallAt;
@@ -3264,6 +3327,11 @@
       std::string at;  // the namespace whose level its names are found at (namespaceAroundBoth)
     };
     std::vector<LeakedRange> leakedRanges;
+    // The using-directives of the program's headers in a namespace that the translation units of this file read before
+    // it (convertToKpp), the file's own aside, as leakedDirectives has them, and the file's blocks they reach, the blocks
+    // after the file's own kept directives too (collectReadRanges): hiddenDirectiveFinding.
+    const std::vector<std::pair<std::string, std::string>>* readDirectives = nullptr;
+    std::vector<LeakedRange> readRanges;
     // The names this file's using-declarations declare (`using math::square;` in a function of Blender's
     // ocean_spectrum.cc), each from the declaration to the end of the block it is in (the file's end at file scope), and
     // one in a namespace's block also in the file's later blocks of that namespace or of one inside it; and the names the

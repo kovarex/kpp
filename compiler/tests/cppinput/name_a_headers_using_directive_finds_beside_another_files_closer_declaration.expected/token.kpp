@@ -1,0 +1,9 @@
+// Blender's shader_tool/token.hh, which reads ast.h
+namespace app::parser {
+struct Cursor : lexit::Token {
+  lexit::TokenType type() const { return lexit::Number; }
+  i32 own_id() const { return this->id; }
+};
+
+inline i32 first_kind() { return lexit::kind(); }
+}  // namespace app::parser

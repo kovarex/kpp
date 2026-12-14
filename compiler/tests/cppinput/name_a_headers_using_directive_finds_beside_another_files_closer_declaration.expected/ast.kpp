@@ -1,0 +1,6 @@
+// Blender's shader_tool/ast.hh: the parser's namespace finds the lexer's names
+namespace app::parser {
+using namespace lexit;
+
+inline lexit::TokenType assign() { return Assign; }
+}  // namespace app::parser

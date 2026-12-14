@@ -5004,6 +5004,31 @@
             continue;
           }
         }
+        if (t.getKind() == TokenKind::Identifier && !readRanges.empty() &&
+            !(i > 0 && (toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::Dot) || toks[i - 1].is(Kw::template_))) &&
+            !memberAccessAt(i) && !offsetofMemberAt(i) && (!declaredNameAt(i) || elaboratedTypeUseAt(i)) && !declarationTypeQualifiers.count(i) &&
+            !enumeratorTokens.count(i) &&
+            !(i > 1 && toks[i - 1].is(P::Tilde) && (toks[i - 2].is(P::ColonColon) || toks[i - 2].is(P::Dot) || toks[i - 2].is(P::Arrow))))
+        {
+          // A name that C++ finds through a header's using-directive, where kpp finds another file's declaration of the
+          // name before it (hiddenDirectiveFinding): qualified by the directive's namespace. Not a call of a function of
+          // the program that C++ finds by an argument too (argumentFoundFunction), whose candidates the qualified name
+          // would lose, nor a name C++ finds as the library's (stdFoundBare): those stay as written, and the report
+          // counts them.
+          std::string name(spelling(i));
+          if (std::string to = hiddenDirectiveFinding(name, t.offset, i + 1 < toks.size() && toks[i + 1].is(P::ColonColon)); !to.empty())
+          {
+            if (to == "?" || argumentFoundFunction(name, i) || stdFoundBare(i))
+              counts.add("names a header's using-directive finds where kpp finds another file's declaration before them, left as written: "
+                         "what C++ finds there the conversion does not know");
+            else
+            {
+              insert(t.offset, to);
+              counts.add("names a header's using-directive finds where kpp finds another file's declaration before them, qualified by its namespace");
+              continue;
+            }
+          }
+        }
         if (t.getKind() == TokenKind::Identifier && i + 2 < toks.size() && toks[i + 1].is(P::LParen) && toks[i + 2].is(P::RParen) &&
             (spelling(i) == "__builtin_LINE" || spelling(i) == "__builtin_FILE" || spelling(i) == "__builtin_COLUMN" || spelling(i) == "__builtin_FUNCTION"))
         {
