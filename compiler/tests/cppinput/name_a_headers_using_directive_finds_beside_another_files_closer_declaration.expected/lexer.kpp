@@ -1,0 +1,9 @@
+// Blender's shader_tool/lexit: the lexer's tokens, in a namespace of their own
+namespace lexit {
+enum TokenType : u8 { Invalid, Word, Number, Assign };
+constexpr i32 id = 5;
+inline i32 kind() { return 1; }
+struct Token {
+  i32 id = 3;
+};
+}  // namespace lexit
