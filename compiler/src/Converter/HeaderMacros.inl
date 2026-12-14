@@ -454,6 +454,9 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
               isFallthroughAttribute(body) || isOperationBody(body) || severalTexts.count(line.substr(p, nameEnd - p)) ||
               (writtenOut && (writtenOut->count("*") || writtenOut->count(line.substr(p, nameEnd - p)))) ||
               (isAliasMacro(line.substr(p, nameEnd - p), body) && !macros.count(body)) ||
+              // (and a name, of a namespace or after `::`, whose uses the conversion wrote out before it read the texts:
+              // writeOutNamespaceNameMacros, eevee's `#define RAYTRACE_RADIANCE_FORMAT UFLOAT_11_11_10`)
+              (namespaceNameMacroNames.count(line.substr(p, nameEnd - p)) && isPlainName(body)) ||
               (functionMacroNames && callsFunction(body, *functionMacroNames)) || readsMemberOrElement(body) ||
               (varying && !isStringLiterals(body) && namesVaryingValue(body, *varying)) ||
               // (and one whose text names the macro itself, which C does not replace there: Blender's `#define BM_FACE

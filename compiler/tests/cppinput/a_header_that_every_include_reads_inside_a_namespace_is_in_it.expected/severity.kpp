@@ -9,5 +9,5 @@ const i32 INFO = LOG_INFO, WARNING = LOG_WARNING, ERROR = LOG_ERROR;
 
 // (the severity a debug build's fatal errors log with: a macro of the namespace's names, which its users qualify,
 // `logs::DFATAL_LEVEL`, as glog's `google::DFATAL_LEVEL`)
-const auto DFATAL_LEVEL = WARNING;
+// macro written out at its uses: DFATAL_LEVEL
 }  // namespace logs
