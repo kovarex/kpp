@@ -1925,7 +1925,7 @@
         use.typeEnd = endOffset(close - 1);
         bool anyAlternative = false;
         for (const VariantInfo& v : variants->all)
-          anyAlternative = anyAlternative || alternativeFor(v, use.typeSpelling);
+          anyAlternative = anyAlternative || (alternativeFor(v, use.typeSpelling) && variantSeenHere(v));
         // `std::get<IDType>(this->extraData)` in a template: no alternative is spelled IDType, and
         // the union's generic accessors serve it once the argument's variant is known (run()).
         use.noAlternative = !anyAlternative;
@@ -2097,6 +2097,21 @@
         counts.add("std::variant constructions in an alternative written U(U::Tag, ...) in a macro's expansion");
       }
       return from == 0 ? t : out + t.substr(from);
+    }
+
+    // Whether this file's code may read a value of the union's variant, for a std::get, std::get_if or
+    // std::holds_alternative whose argument's variant the converter cannot tell: a union that only other files' function
+    // bodies name, an anonymous variant's (collectAnonymousVariants) or a block's alias's (collectLocalVariants), is the
+    // type of nothing outside those bodies. (Until 2026-12-14 every union was a candidate, and once the variants in
+    // bodies had unions, Blender's interface_handlers.cc's `std::variant<bool, int, float, std::string, PointerRNA>` in a
+    // function's body made context.cc's `std::holds_alternative<PointerRNA>(entry->value)` and
+    // `std::get<PointerRNA>(entry->value)`, of BKE_context.hh's bContextStoreEntry::value through an `auto` iterator,
+    // ambiguous: left as written, TODOs.)
+    bool variantSeenHere(const VariantInfo& v) const
+    {
+      if (v.decl)
+        return v.qualified.rfind("::", 0) == 0 || v.decl->file == in.parsed; // (a block's union is named unqualified)
+      return v.outsideBodies || v.bodyFiles.count(&in);
     }
 
     // Whether a name is a converted std::variant's union, as written (`SettingVariant`, `V` of `ns::V`).

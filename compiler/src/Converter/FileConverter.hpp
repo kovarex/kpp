@@ -3108,7 +3108,7 @@
           }
           if (!info && use.kind != "visit")
             for (const VariantInfo& v : variants->all)
-              if (alternativeFor(v, use.typeSpelling) && !(info && info->qualified == v.qualified)) // (a shared member's is one union)
+              if (alternativeFor(v, use.typeSpelling) && variantSeenHere(v) && !(info && info->qualified == v.qualified)) // (a shared member's is one union)
               {
                 if (info)
                 {
