@@ -3117,6 +3117,11 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
   --nesting.depth;
   if (typed)
     *typed = copy;
+  // A call or an operator that two functions take equally well, anywhere in it (`decltype(Two::f(x), 1)`): no valid
+  // expression, the substitution failed (Walker::reportAmbiguousCall; until 2026-12-14 the call's error, where C++ takes
+  // the next overload).
+  if (substituting && probe.probeErrors)
+    return types.unknown();
   return t;
 }
 

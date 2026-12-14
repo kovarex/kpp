@@ -826,8 +826,9 @@
     // Picks a function among overloads by argument count and conversion ranking.
     // An ambiguous call (tied: one of each function no other beats), a checker error when the
     // types are concrete (a template's own walk decides nothing; its instances do), C++'s
-    // `call is ambiguous`; behind Impl::ambiguousCallsAreErrors.
-    void reportAmbiguousCall(CallExpr* c, const NamePart& name, const std::vector<const Ty*>& argTypes, const std::vector<FunctionDecl*>& tied, const Subst* classSubst);
+    // `call is ambiguous`; behind Impl::ambiguousCallsAreErrors. In a requirement's probe or a substitution: true, the call
+    // no valid expression (counted in probeErrors), and none is called.
+    bool reportAmbiguousCall(CallExpr* c, const NamePart& name, const std::vector<const Ty*>& argTypes, const std::vector<FunctionDecl*>& tied, const Subst* classSubst);
     // Whether a call's tie is one an argument of unknown type made (unknown types decide no overload), outside a template's
     // generic walk and a probe: no callee the code generator could trust, whose error is the argument's where one was said.
     bool tiedByUnknownArgument(const std::vector<const Ty*>& argTypes, const std::vector<FunctionDecl*>& tied);
@@ -836,7 +837,8 @@
     // ambiguous operator. Until 2026-11-30 the first one declared was called, silently: `std::cerr << size` of a
     // usize, with StderrStream's operator<< for i32, i64 and u32, printed its low 32 bits as an i32
     // (expressions/free_operator_overloads_tied_by_integer_conversions_is_ambiguous).
-    // builtin: the built-in operator is one of them (an enumeration's operator, calledEnumOperator).
+    // builtin: the built-in operator is one of them (an enumeration's operator, calledEnumOperator). In a requirement's
+    // probe or a substitution: counted in probeErrors, the expression no valid one.
     void reportAmbiguousOperator(uint32_t token, P op, const std::vector<const Ty*>& operands, const std::vector<FunctionDecl*>& tied, const Subst* classSubst,
                                  bool builtin = false);
     // A tie operatorFunction found among the operators that take the operands (two or more of a class's own, or of the

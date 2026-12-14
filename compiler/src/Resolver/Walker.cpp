@@ -6172,13 +6172,13 @@ auto GlobalScope::Impl::Walker::thisReachesClassScope(Scope* target) -> bool
   return instance && instance->isKnown() && !types.isDependent(instance) && impl.instantiationOfBase(instance, cls, target, 0);
 }
 
-auto GlobalScope::Impl::Walker::reportAmbiguousCall(CallExpr* c, const NamePart& name, const std::vector<const Ty*>& argTypes, const std::vector<FunctionDecl*>& tied, const Subst* classSubst) -> void
+auto GlobalScope::Impl::Walker::reportAmbiguousCall(CallExpr* c, const NamePart& name, const std::vector<const Ty*>& argTypes, const std::vector<FunctionDecl*>& tied, const Subst* classSubst) -> bool
 {
-  if (!Impl::ambiguousCallsAreErrors || tied.size() < 2 || inGenericTemplate() || probing)
-    return;
+  if (!Impl::ambiguousCallsAreErrors || tied.size() < 2 || inGenericTemplate())
+    return false;
   for (const Ty* a : argTypes)
     if (!a || !a->isKnown() || types.isDependent(a) || Impl::mentionsUnknown(a))
-      return;
+      return false;
   std::vector<std::string> candidates;
   for (FunctionDecl* f : tied)
   {
@@ -6186,8 +6186,17 @@ auto GlobalScope::Impl::Walker::reportAmbiguousCall(CallExpr* c, const NamePart&
     // (a function template's type names its own parameters: `int32(T)` beside `int32(T&)` is
     // as ambiguous, C++'s partial ordering finding neither more specialised)
     if (!ft || (types.isDependent(ft) && f->templateParams.empty()))
-      return;
+      return false;
     candidates.push_back(types.toString(ft, &impl.symbols) + " (" + Impl::locationOf(f->file, f->token) + ")");
+  }
+  if (probing || substituting)
+  {
+    // A requirement's probe, or a substitution: no valid expression, the requirement not met, the substitution failed
+    // ([expr.prim.req] 5, [temp.deduct] 8). Until 2026-12-14 a probe went on with the first of them, so
+    // `requires (i32 n) { Two::f(n); }` with f(bool) beside f(char) held where clang's does not, and a substitution
+    // (`-> decltype(Two::f(x), 1)`) said the call was ambiguous where C++ takes the next overload.
+    ++probeErrors;
+    return true;
   }
   std::sort(candidates.begin(), candidates.end());
   std::string message = "the call of " + impl.namePartText(name) + " with (";
@@ -6197,6 +6206,7 @@ auto GlobalScope::Impl::Walker::reportAmbiguousCall(CallExpr* c, const NamePart&
   for (size_t i = 1; i < candidates.size(); ++i)
     message += (i + 1 == candidates.size() ? " and " : ", ") + candidates[i];
   impl.reportCheckerError(file, c->token, message);
+  return false;
 }
 
 auto GlobalScope::Impl::Walker::tiedByUnknownArgument(const std::vector<const Ty*>& argTypes, const std::vector<FunctionDecl*>& tied) -> bool
@@ -6213,7 +6223,7 @@ auto GlobalScope::Impl::Walker::tiedByUnknownArgument(const std::vector<const Ty
 auto GlobalScope::Impl::Walker::reportAmbiguousOperator(uint32_t token, P op, const std::vector<const Ty*>& operands, const std::vector<FunctionDecl*>& tied, const Subst* classSubst,
                                                        bool builtin) -> void
 {
-  if (!Impl::ambiguousCallsAreErrors || tied.size() + (builtin ? 1 : 0) < 2 || inGenericTemplate() || probing)
+  if (!Impl::ambiguousCallsAreErrors || tied.size() + (builtin ? 1 : 0) < 2 || inGenericTemplate())
     return;
   for (const Ty* a : operands)
     if (!a || !a->isKnown() || types.isDependent(a) || Impl::mentionsUnknown(a))
@@ -6225,6 +6235,13 @@ auto GlobalScope::Impl::Walker::reportAmbiguousOperator(uint32_t token, P op, co
     if (!ft || (types.isDependent(ft) && f->templateParams.empty()))
       return;
     candidates.push_back(types.toString(ft, &impl.symbols) + " (" + Impl::locationOf(f->file, f->token) + ")");
+  }
+  // (a requirement's probe or a substitution: no valid expression, as for a call, reportAmbiguousCall; until 2026-12-14
+  // the probe went on with the first of them, so `requires (A a, i32 n) { a + n; }` held beside two tied operator+)
+  if (probing || substituting)
+  {
+    ++probeErrors;
+    return;
   }
   std::sort(candidates.begin(), candidates.end());
   std::string spelling(op == P::LBracket ? "[]" : op < P::Count ? punctuatorSpelling(op) : "?");
@@ -6245,6 +6262,16 @@ auto GlobalScope::Impl::Walker::sayOperatorTie(const OperatorTie& tie) -> void
     return;
   if (!tie.memberAndFree)
     return reportAmbiguousOperator(tie.token, tie.op, tie.operands, tie.tied, tie.hasClassSubst ? &tie.classSubst : nullptr);
+  if (probing || substituting)
+  {
+    // (a requirement's probe or a substitution: no valid expression, as reportAmbiguousOperator says; operands of a type
+    // not known decide nothing)
+    if (!inGenericTemplate() && std::all_of(tie.operands.begin(), tie.operands.end(), [&](const Ty* a) {
+          return a && a->isKnown() && !types.isDependent(a) && !Impl::mentionsUnknown(a);
+        }))
+      ++probeErrors;
+    return;
+  }
   std::string spelling(tie.op < P::Count ? punctuatorSpelling(tie.op) : std::string_view("?"));
   reportHere(tie.token, "the operator " + spelling + " on " + types.toString(types.unqualified(types.stripRef(tie.operands[0])), &symbols) + " and " +
                           types.toString(types.unqualified(types.stripRef(tie.operands[1])), &symbols) + " is ambiguous: the class's member operator" + spelling +
@@ -12205,11 +12232,11 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       if (ambiguous)
       {
         ++stats.callsAmbiguousArity;
-        reportAmbiguousCall(c, n->name.last(), argTypes, tied, classSubst);
         // An argument of unknown type tied them: none called, as with no callee, which the code generator says where it is
         // reached. Until 2026-12-13 the first was, silently: `pick(viaTrait(5))` with `viaTrait` of a return type the checker
         // could not compute called pick(i32) beside pick(f64) (kpp/call_tied_by_an_argument_of_unknown_type_calls_none).
-        if (tiedByUnknownArgument(argTypes, tied))
+        // And none in a requirement's probe or a substitution, where the call is no valid expression (reportAmbiguousCall).
+        if (reportAmbiguousCall(c, n->name.last(), argTypes, tied, classSubst) || tiedByUnknownArgument(argTypes, tied))
         {
           n->resolved = nullptr;
           record(n, types.unknown());
@@ -12443,8 +12470,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       if (ambiguous)
       {
         ++stats.callsAmbiguousArity;
-        reportAmbiguousCall(c, last, argTypes, tied, &r.subst);
-        if (tiedByUnknownArgument(argTypes, tied)) // (as for a name: none called)
+        if (reportAmbiguousCall(c, last, argTypes, tied, &r.subst) || tiedByUnknownArgument(argTypes, tied)) // (as for a name: none called)
         {
           m->resolved = nullptr;
           record(m, types.unknown());
@@ -12679,7 +12705,8 @@ auto GlobalScope::Impl::Walker::callResultOfValue(const Ty* t, CallExpr* c, cons
           NamePart callOperator;
           callOperator.special = 2;
           callOperator.opToken = uint32_t(P::LParen);
-          reportAmbiguousCall(c, callOperator, argTypes, tied, &r.subst);
+          if (reportAmbiguousCall(c, callOperator, argTypes, tied, &r.subst))
+            return unknown(Why::Overload); // (a probe's or a substitution's: none called)
         }
         if (ClosureCall* call = impl.closureCallOf(f))
           return callResultOfValue(call->closure, c, written);
@@ -13010,8 +13037,9 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
         return free;
       }
       // Neither takes the operands better: ambiguous, as in C++ (`m + 1` with M::operator+(long)
-      // beside operator+(const M&, unsigned); the member was taken).
-      if (better == 0 && !probing)
+      // beside operator+(const M&, unsigned); the member was taken). A requirement's probe of it is not met (sayOperatorTie;
+      // until 2026-12-14 it was, the member taken).
+      if (better == 0)
       {
         std::vector<FunctionDecl*> both{member, free};
         tiedOperators(both, nullptr, true);
