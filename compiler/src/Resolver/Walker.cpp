@@ -5718,6 +5718,16 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
       if ((!found && !l.absent) || viaOtherClass) // (a false `when` member's name stops it: design.md 19)
         if (std::optional<MemberResult> viaBase = memberOfInstantiatedBases(t, cls, symbol, token))
           return *viaBase;
+      // Found only in a base class template's scope that t does not derive from (the primary's, where t's base is a
+      // specialization that declares no such member), and none of t's bases has it: no member of t's, as
+      // lookupThroughBaseInstances has it (until 2026-12-14 the primary's member, silently: `Holder<i32[4]>::Value` 7).
+      if (viaOtherClass)
+      {
+        std::vector<const Ty*> bases = impl.directBaseInstances(t, cls, 0);
+        found = !std::all_of(bases.begin(), bases.end(), [&](const Ty* bt) {
+          return bt && bt->isKnown() && !types.isDependent(bt) && !Impl::mentionsUnknown(bt);
+        });
+      }
     }
     else if (!found && !l.absent && !types.isDependent(t) && !cls->baseTypes.empty())
     {

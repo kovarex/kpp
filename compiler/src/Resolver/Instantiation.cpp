@@ -264,7 +264,22 @@ auto GlobalScope::Impl::lookupThroughBaseInstances(const Ty* t, uint32_t symbol,
   }
   Lookup instead;
   if (lookupInBaseInstances(t, cls, symbol, instead, depth + 1))
+  {
     l = instead;
+    return;
+  }
+  // Found only in a base class template's scope that t does not derive from (the static lookup's bases: the primary's
+  // scope, where t's base is a specialisation), and none of t's bases, all known, has it: no member of t's. Until
+  // 2026-12-14 the primary's member was t's: with `template<typename T> struct Holder : Base<T>` and a partial
+  // specialisation Base<T[N]> that declares no Value, `Holder<i32[4]>::Value` was the primary's 7 where C++ has no
+  // member, so `requires { Holder<T>::Value; }` held and `requires (Holder<F>::Value == 7)` was satisfied for arrays,
+  // silently, where C++ calls another overload.
+  if (l.found == Found::No)
+    return;
+  for (const Ty* bt : directBaseInstances(t, cls, depth + 1))
+    if (!bt || !bt->isKnown() || types.isDependent(bt) || mentionsUnknown(bt))
+      return; // (a base not known yet may have it)
+  l = Lookup{};
 }
 
 auto GlobalScope::Impl::lookupInBaseInstances(const Ty* t, Scope* cls, uint32_t symbol, Lookup& out, int depth) -> bool

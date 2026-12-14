@@ -1,0 +1,31 @@
+// spec: a static member that a class template's instance reaches only through the primary of its base's template, where the base its arguments pick is a partial specialization that declares none, is no member of the instance: `Holder<i32[4]>::Value` with `struct Holder : Base<T>` and a `Base<T[N]>` without Value is an error, as clang's "no member named 'Value'", also in a function template's instance
+// error: member_of_a_base_its_specialization_lacks_named_through_the_instance_is_error.kpp:25: error: Holder<int32[4]> has no member 'Value'
+// error: member_of_a_base_its_specialization_lacks_named_through_the_instance_is_error.kpp:23: error: Holder<int32[4]> has no member 'Value' (in T = int32[4])
+// found beside the edit fuzzer's finding of seed 117 (2026-12-14): the primary's 7, silently (the static lookup reaches the primary's scope through the template's own bases)
+template<typename T>
+struct Base
+{
+  static constexpr i32 Value = 7;
+};
+
+template<typename T, u32 N>
+struct Base<T[N]>
+{
+  static constexpr i32 Other = 9;
+};
+
+template<typename T>
+struct Holder : Base<T>
+{
+};
+
+template<typename T>
+i32 read() { return Holder<T>::Value; }
+
+i32 direct() { return Holder<i32[4]>::Value; }
+
+i32 main()
+{
+  std::println(read<i32[4]>(), " ", direct(), " ", Holder<i32[4]>::Other);
+  return 0;
+}

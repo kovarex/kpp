@@ -1,0 +1,37 @@
+// spec: a class template's default template argument, and a variable template's value, that name a member the class their arguments pick does not declare are an error where the instance is named, as clang's "no member named 'Value' in 'Holder<int[4]>'": with `struct Holder : Base<T>` and a partial specialization `Base<T[N]>` that declares no Value, `Box<i32[4]>` of `template<typename T, i32 V = Holder<T>::Value> struct Box` and `valueOf<i32[4]>` of `template<typename T> constexpr i32 valueOf = Holder<T>::Value`
+// pending: the checker says nothing of either, and codegen refuses them: "codegen does not support emitting Box::get of Box<int32[4], ?<int32[4]>::Value>, a class not instantiated yet" and "a variable template whose value is not a constant" (until 2026-12-14 both were the primary's 7, silently; found beside templates/member_of_a_base_its_specialization_lacks_is_no_member_of_the_instance)
+// error: default_argument_naming_a_member_its_arguments_class_lacks_is_error.kpp:22: error: Holder<int32[4]> has no member 'Value' (in T = int32[4])
+// error: default_argument_naming_a_member_its_arguments_class_lacks_is_error.kpp:29: error: Holder<int32[4]> has no member 'Value' (in T = int32[4])
+template<typename T>
+struct Base
+{
+  static constexpr i32 Value = 7;
+};
+
+template<typename T, u32 N>
+struct Base<T[N]>
+{
+  static constexpr i32 Other = 9;
+};
+
+template<typename T>
+struct Holder : Base<T>
+{
+};
+
+template<typename T, i32 V = Holder<T>::Value>
+struct Box
+{
+  static i32 get() { return V; }
+};
+
+template<typename T>
+constexpr i32 valueOf = Holder<T>::Value;
+
+i32 main()
+{
+  std::println(Box<i32>::get(), " ", valueOf<i32>);
+  std::println(Box<i32[4]>::get());
+  std::println(valueOf<i32[4]>);
+  return 0;
+}
