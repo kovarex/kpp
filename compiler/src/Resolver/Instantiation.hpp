@@ -205,6 +205,13 @@
   const Ty* functionOfSignature(const Ty* signature);
 
   Decl* initializerListDecl();
+  // The class a brace list's type names for the walk and the code generator (braceListType, TypeTable::braceList): the
+  // library's InitializerList, and in a program without the standard library (--no-std) a stand-in of that name, which
+  // nothing declares and no code names, so that a list ranks its overloads there as well (the evaluator makes no value
+  // of a list there: it could not destroy the stand-in's object). Until 2026-12-14 such a list had no type, and a call
+  // given one among overloads called the first.
+  Decl* braceListDecl();
+  ClassDecl* braceListStandIn_ = nullptr; // (made once, under draftStorageMutex)
   bool isInitializerList(const Ty* t);
   // The library's Text (design.md 14): a parameter of the type takes a call's remaining arguments.
   uint32_t textSymbol_ = UINT32_MAX;

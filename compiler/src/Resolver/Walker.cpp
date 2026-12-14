@@ -5877,8 +5877,11 @@ auto GlobalScope::Impl::Walker::tiedByUnknownArgument(const std::vector<const Ty
 {
   if (tied.size() < 2 || inGenericTemplate() || probing)
     return false;
-  // (a type of a parameter there is no generic walk's: one the checker could not compute, `<unknown>::Type`)
-  return std::any_of(argTypes.begin(), argTypes.end(), [&](const Ty* a) { return a && (!a->isKnown() || Impl::mentionsUnknown(a) || types.isDependent(a)); });
+  // (a type of a parameter there is no generic walk's: one the checker could not compute, `<unknown>::Type`; and no
+  // type at all, a brace list's with an element of unknown type, braceListType's null, which until 2026-12-14 tied them
+  // and the first was called, silently)
+  return std::any_of(argTypes.begin(), argTypes.end(),
+                     [&](const Ty* a) { return !a || !a->isKnown() || Impl::mentionsUnknown(a) || types.isDependent(a); });
 }
 
 auto GlobalScope::Impl::Walker::reportAmbiguousOperator(uint32_t token, P op, const std::vector<const Ty*>& operands, const std::vector<FunctionDecl*>& tied, const Subst* classSubst,
@@ -6461,7 +6464,7 @@ auto GlobalScope::Impl::Walker::argTypesOf(const Span<Expr*>& args, std::vector<
       continue;
     }
     if (a && a->kind == NodeKind::BraceInitExpr)
-      out.push_back(braceListType(a, impl.initializerListDecl(), types));
+      out.push_back(braceListType(a, impl.braceListDecl(), types));
     else
       out.push_back(a ? argumentType(a, t, types) : nullptr);
     if (from)
@@ -8119,7 +8122,7 @@ auto GlobalScope::Impl::Walker::listConstructorFor(const Ty* c, Span<Expr*> elem
   written.kind = NodeKind::BraceInitExpr;
   written.token = token;
   written.args = elements;
-  const Ty* typed = braceListType(&written, impl.initializerListDecl(), types);
+  const Ty* typed = braceListType(&written, impl.braceListDecl(), types);
   if (list)
     *list = typed;
   if (!typed)

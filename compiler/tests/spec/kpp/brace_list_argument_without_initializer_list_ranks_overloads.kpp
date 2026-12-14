@@ -1,0 +1,60 @@
+// spec: in a program without the standard library (--no-std), where no InitializerList is, a brace list argument ranks the overloads it is given to as it does with the library: a call operator, operator=, operator[] and a list's constructor given `{1, 2, 3, 4}` among overloads taking Vec<i32, 2>, Vec<i32, 3> and Vec<i32, 4> take Vec<i32, 4>, whose constructor alone takes four values, as C++ does
+// found checking the brace list constraint fix (2026-12-14): the list had no type there, every overload took it alike and the first declared was called, silently (each gave Vec<i32, 2>'s value, its struct built member by member)
+// kpp: --no-std
+template<typename T, i32 Size>
+struct Vec
+{
+  T x = 0;
+  T y = 0;
+  T z = 0;
+  T w = 0;
+
+  Vec(T x, T y) requires(Size == 2) : x(x), y(y) {}
+  Vec(T x, T y, T z) requires(Size == 3) : x(x), y(y), z(z) {}
+  Vec(T x, T y, T z, T w) requires(Size == 4) : x(x), y(y), z(z), w(w) {}
+};
+
+class Picker
+{
+public:
+  i32 operator()(Vec<i32, 2> v) const { return 20 + v.x; }
+  i32 operator()(Vec<i32, 3> v) const { return 30 + v.x; }
+  i32 operator()(Vec<i32, 4> v) const { return 40 + v.x; }
+};
+
+class Holder
+{
+public:
+  Holder(Vec<i32, 2> v) : got(20 + v.x) {}
+  Holder(Vec<i32, 4> v) : got(40 + v.x) {}
+
+  Holder& operator=(Vec<i32, 2> v)
+  {
+    this.got = 20 + v.y;
+    return this;
+  }
+
+  Holder& operator=(Vec<i32, 4> v)
+  {
+    this.got = 40 + v.y;
+    return this;
+  }
+
+  i32 operator[](Vec<i32, 2> v) const { return 20 + v.z; }
+  i32 operator[](Vec<i32, 4> v) const { return 40 + v.z; }
+
+  i32 got = 0;
+};
+
+i32 main()
+{
+  i32 wrong = 0;
+  Picker pick;
+  wrong += pick({1, 2, 3, 4}) != 41;
+  Holder h{{1, 2, 3, 4}};
+  wrong += h.got != 41;
+  h = {1, 2, 3, 4};
+  wrong += h.got != 42;
+  wrong += h[{1, 2, 3, 4}] != 43;
+  return wrong;
+}

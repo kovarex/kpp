@@ -1747,6 +1747,7 @@ TemplateArgs GlobalScope::definitionArgs(Decl* def, const TemplateArgs& classArg
 }
 
 Decl* GlobalScope::initializerListDecl() { return impl->initializerListDecl(); }
+Decl* GlobalScope::braceListDecl() { return impl->braceListDecl(); }
 const Ty* GlobalScope::textType() { return impl->textType(); }
 int GlobalScope::intrinsicOf(const FunctionDecl* f) { return impl->intrinsicOf(f); }
 GlobalScope::CallIntrinsic GlobalScope::callIntrinsicOf(const FunctionDecl* f) { return impl->callIntrinsicOf(f); }
