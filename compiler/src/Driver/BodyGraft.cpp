@@ -438,7 +438,11 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
   // 2026-12-14 such a lambda's copy was mapped as a kept node: an edit inside a generic lambda (`x * 2` -> `x * 3`), or a
   // function holding one taken out, was "a kept node's token has no place in the new version", a build from scratch, and a
   // function holding one whose result type changed was "a lambda or a local type was renumbered" (the old closure took the name
-  // of the new function's), codegen in full.
+  // of the new function's), codegen in full. And a copy of a declaration an old copy holds: a class declared in a function's
+  // body is the copy's own class (localTypesOfCopy), so the copy of its data member's default initializer that constant
+  // evaluation of the copy read (Walker's constInitializerOf), or a copy of its member function's body the evaluator ran, is of
+  // the old copy's member. Until 2026-12-14 those were mapped as kept nodes: an edit of the initializer (`i32 n = 0;` -> `= 1;`
+  // in a constexpr function's local class) was "a kept node's token has no place in the new version" (the edit fuzzer, seed 131).
   std::vector<std::pair<Node*, const Decl*>> copies;
   kept.global->forEachInstanceCopy(file, [&](Node* copy, const Decl* source) { copies.push_back({copy, source}); });
   std::vector<bool> old(copies.size(), false);
@@ -458,29 +462,37 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
       old[c] = true;
       found.push_back(c);
     }
-    // (then the lambdas' copies whose closures the old copies hold, until no more are found)
-    std::unordered_set<const Decl*> oldClosures;
+    // (then the copies of what the old copies hold, until no more are found: a lambda's whose closure is theirs, one whose
+    // source is a declaration of theirs)
+    std::unordered_set<const Node*> inOld;
     while (!found.empty())
     {
-      bool lambdasLeft = false;
-      for (size_t c = 0; c < copies.size() && !lambdasLeft; ++c)
-        lambdasLeft = !old[c] && closureOf(copies[c].first);
-      if (!lambdasLeft)
+      bool left = false;
+      for (size_t c = 0; c < copies.size() && !left; ++c)
+        left = !old[c];
+      if (!left)
         break;
       for (size_t c : found)
         forEachNode(copies[c].first, [&](Node* n)
         {
           if (Decl* closure = closureOf(n))
-            oldClosures.insert(closure);
+            inOld.insert(closure);
+          else if (n->kind >= NodeKind::NamespaceDecl && n->kind <= NodeKind::ImportDecl)
+            inOld.insert(n);
         });
       found.clear();
       for (size_t c = 0; c < copies.size(); ++c)
-        if (Decl* closure = closureOf(copies[c].first); !old[c] && closure && oldClosures.count(closure))
-        {
+      {
+        if (old[c])
+          continue;
+        auto [copy, source] = copies[c];
+        if (Decl* closure = closureOf(copy); closure && inOld.count(closure))
           kept.closureInstancesGone = true;
-          old[c] = true;
-          found.push_back(c);
-        }
+        else if (!(source && inOld.count(source)))
+          continue;
+        old[c] = true;
+        found.push_back(c);
+      }
     }
   }
   bool renumbered = false;

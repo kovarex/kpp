@@ -1,0 +1,112 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): a class a constexpr function's body declares, which constant evaluation builds and runs (its data member's default initializer, its member function), its initializer edited, then its member function, then lines added above it: each build is one from the kept program
+// found by the edit fuzzer (2026-12-14, seed 131, language/consteval_local_class_definitions): the build after the initializer's edit was one from scratch ("not incremental: a kept node's token has no place in the new version"): the copy of the initializer that constant evaluation read was of the class of the function's copy the evaluator ran, which the server took for a kept node of the function's file
+// steps: incremental
+//--- step: the program
+constexpr i32 value = counted();
+
+constexpr i32 counted()
+{
+  struct Counter
+  {
+    i32 n = 0;
+    constexpr i32 next() { return this.n += 1; }
+  };
+  Counter c;
+  c.next();
+  return c.next();
+}
+
+i32 main()
+{
+  std::println(value, " ", counted());
+  return 0;
+}
+// expect: 2 2
+//--- step: its member's initializer edited
+constexpr i32 value = counted();
+
+constexpr i32 counted()
+{
+  struct Counter
+  {
+    i32 n = 1;
+    constexpr i32 next() { return this.n += 1; }
+  };
+  Counter c;
+  c.next();
+  return c.next();
+}
+
+i32 main()
+{
+  std::println(value, " ", counted());
+  return 0;
+}
+// expect: 3 3
+//--- step: its member function edited
+constexpr i32 value = counted();
+
+constexpr i32 counted()
+{
+  struct Counter
+  {
+    i32 n = 1;
+    constexpr i32 next() { return this.n += 2; }
+  };
+  Counter c;
+  c.next();
+  return c.next();
+}
+
+i32 main()
+{
+  std::println(value, " ", counted());
+  return 0;
+}
+// expect: 5 5
+//--- step: lines added above it
+// a comment
+
+constexpr i32 value = counted();
+
+constexpr i32 counted()
+{
+  struct Counter
+  {
+    i32 n = 1;
+    constexpr i32 next() { return this.n += 2; }
+  };
+  Counter c;
+  c.next();
+  return c.next();
+}
+
+i32 main()
+{
+  std::println(value, " ", counted());
+  return 0;
+}
+// expect: 5 5
+//--- step: its member's initializer edited again
+// a comment
+
+constexpr i32 value = counted();
+
+constexpr i32 counted()
+{
+  struct Counter
+  {
+    i32 n = 4;
+    constexpr i32 next() { return this.n += 2; }
+  };
+  Counter c;
+  c.next();
+  return c.next();
+}
+
+i32 main()
+{
+  std::println(value, " ", counted());
+  return 0;
+}
+// expect: 8 8
