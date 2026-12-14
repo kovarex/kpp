@@ -1941,8 +1941,24 @@ auto GlobalScope::Impl::constName(NameExpr* n, const TypeContext& ctx) -> std::o
       const Ty* named = self && self->kind == TyKind::Class && !types.isDependent(self) ? usingQualifierOf(u, self, l.foundIn, 1) : nullptr;
       if (named && !types.isDependent(named) && target.decl && target.foundIn &&
           (target.decl->kind == NodeKind::VariableDecl || target.decl->kind == NodeKind::EnumeratorDecl))
-        if (Subst ms = memberSubst(named, target.foundIn, 1); !ms.pairs.empty())
-          return memberConstant(target.decl, ctx, ms);
+      {
+        // The member of the class the qualifier names under these arguments, a specialization's where they pick one:
+        // `using Base<T>::Value;` of Holder<i32[4]>, with a partial specialization Base<T[N]>, is that one's Value, and no
+        // constant where it declares none. (Until 2026-12-14 the using-declaration's target without the arguments, the
+        // primary's Value under the specialization's arguments: 7 where the specialization's is 9, silently.)
+        Lookup member;
+        if (Scope* namedScope = named->kind == TyKind::Class ? classScopeOf(named) : nullptr)
+        {
+          lookupInScopeOrPrivate(namedScope, ctx.scope, n->name.last().symbol, member, 1);
+          lookupThroughBaseInstances(named, n->name.last().symbol, member, 1);
+        }
+        if (!member.decl || !member.foundIn || (member.decl->kind != NodeKind::VariableDecl && member.decl->kind != NodeKind::EnumeratorDecl))
+          return std::nullopt;
+        if (Subst ms = memberSubst(named, member.foundIn, 1); !ms.pairs.empty())
+          return memberConstant(member.decl, ctx, ms);
+        if (member.foundIn->owner && (member.foundIn->owner->flags & DF_Specialization) && member.foundIn->owner->templateParams.empty())
+          return memberConstant(member.decl, ctx, Subst{}); // (an explicit specialization's: no parameters to bind)
+      }
     }
   // `Bits<uint64_t>::count`: a static member of a class template, under that instantiation's
   // arguments.

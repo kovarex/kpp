@@ -2921,6 +2921,53 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
             out = step;
             continue;
           }
+    // `using typename Base<T>::Inner;` in a class template, then `This::Inner::tag`, `Holder<i32[4]>::Kind::count` or a bare
+    // `Inner::tag` in the instance's code: the class or enum the using-declaration names as the instance has it, in the
+    // specialization its qualifier's arguments pick, as `Base<T>::Inner::tag` written out finds it. Until 2026-12-14 the
+    // static lookup's, the primary's member: the primary's Inner::tag and Kind::count where the instance's base is a
+    // specialization with its own (spec templates/using_declaration_names_the_member_of_the_specialization_its_arguments_pick).
+    if (step.scope && step.decl && step.decl->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(step.decl)->isEnum &&
+        step.found == Found::Member && step.foundIn && step.foundIn->kind == ScopeKind::Class && step.foundIn->owner)
+    {
+      const Ty* self = nullptr;
+      if (currentTy && currentTy->kind == TyKind::Class)
+        self = instantiationOfBase(currentTy, classScopeOf(currentTy), step.foundIn, depth + 1);
+      else if (!currentTy && i == 0)
+      {
+        // (named bare: the instance whose code this is, or the base of it the name was found in)
+        Subst bs = baseSubstForUnqualified(step, TypeContext{context, locals, subst}, depth);
+        if (!bs.empty() || subst)
+          self = selfType(step.foundIn->owner);
+        if (self)
+          self = substitute(self, bs.empty() ? *subst : bs, depth + 1);
+      }
+      self = self ? types.unqualified(self) : nullptr;
+      // (a member template's arguments, `This::Box<i8>::tag`, typed where the name is written)
+      Subst ss = self && self->kind == TyKind::Class && self->decl && !types.isDependent(self) && classScopeOf(self) == step.foundIn
+                   ? memberSubst(self, step.foundIn, depth)
+                   : Subst{};
+      const Ty* at = ss.empty() ? nullptr : typeOfTypeDecl(step.decl, step, part, TypeContext{step.foundIn, nullptr, &ss}, depth + 1, &own);
+      at = at ? types.unqualified(types.stripRef(at)) : nullptr;
+      if (at && at->decl && !(at->decl->attributes & ATTR_Draft) && !types.isDependent(at))
+      {
+        if (at->kind == TyKind::Class)
+          if (const Ty* picked = resolveSpecialization(at, depth + 1); picked && picked->kind == TyKind::Class && picked->decl)
+            if (Scope* inside = classScopeOf(picked))
+            {
+              current = inside;
+              currentTy = picked;
+              out = step;
+              continue;
+            }
+        if (at->kind == TyKind::Enum && at->decl->ownScope)
+        {
+          current = at->decl->ownScope;
+          currentTy = nullptr;
+          out = step;
+          continue;
+        }
+      }
+    }
     // `using Super::AllocatorType;` in a class, then `AllocatorType::RequireRangeCheck`: the alias the using-declaration names
     // as the class its qualifier names has it (`using Super = TCompactSetBase<...>;`, under the arguments of the instance whose
     // member this is), then the rest of the name inside the type it stands for, as the alias inherited and named unqualified

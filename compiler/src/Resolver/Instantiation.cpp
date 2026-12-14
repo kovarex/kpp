@@ -2557,6 +2557,38 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
       Lookup inner = usingTarget(static_cast<UsingNameDecl*>(d), depth + 1);
       if (inner.decl && inner.decl != d)
       {
+        auto* u = static_cast<UsingNameDecl*>(d);
+        // `using typename Base<T>::Box;` in a class template, then `Box<i8>`: the member template of the class the qualifier
+        // names under the arguments of the instance it is named in, of the specialization they pick, with that class's
+        // arguments for its enclosing parameters and the written ones typed where it is named. Until 2026-12-14 the static
+        // lookup's, the primary's Box with its enclosing parameter unbound: the primary's in the instance whose base is a
+        // specialization with its own Box, silently, and "a local of unknown type" for a local of the type (spec
+        // templates/using_declaration_names_the_member_of_the_specialization_its_arguments_pick).
+        if (lastPart.hasTemplateArgs && ctx.subst && inner.decl->kind == NodeKind::ClassDecl && !inner.decl->templateParams.empty() &&
+            d->parent && d->parent->kind == NodeKind::ClassDecl && u->name.parts.size() > 1)
+        {
+          NamedType qualifier{};
+          qualifier.kind = NodeKind::NamedType;
+          qualifier.token = u->token;
+          qualifier.name = u->name;
+          qualifier.name.parts.count -= 1;
+          const Ty* q = convertType(&qualifier, TypeContext{lexicalScopeOf(d), nullptr, ctx.subst}, depth + 1);
+          q = q ? types.unqualified(types.stripRef(q)) : nullptr;
+          if (q && q->kind == TyKind::Class && q->decl && !types.isDependent(q))
+            if (const Ty* picked = resolveSpecialization(q, depth + 1); picked && picked->kind == TyKind::Class && picked->decl)
+              if (Scope* inside = classScopeOf(picked))
+              {
+                Lookup member;
+                lookupMember(inside, lastPart.symbol, member, depth + 1);
+                lookupThroughBaseInstances(picked, lastPart.symbol, member, depth + 1);
+                if (member.decl && member.decl->kind == NodeKind::ClassDecl && !member.decl->templateParams.empty())
+                {
+                  Subst ms = memberSubst(picked, member.foundIn, depth + 1);
+                  return typeOfTypeDecl(member.decl, member, lastPart, TypeContext{inside, nullptr, ms.empty() ? nullptr : &ms}, depth + 1,
+                                        writtenIn ? writtenIn : &ctx);
+                }
+              }
+        }
         // `using std::Vector;` then `Vector<int>`: the arguments written where it is named, typed there (the declaration's
         // own name has none: until 2026-11-16 "no constructor or deduction guide of Vector deduces its arguments from ()").
         if (lastPart.hasTemplateArgs)
@@ -2568,14 +2600,14 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         Decl* target = throughUsing(inner.decl, depth + 1); // (`using Super::Scope;` of a base's own `using Base::Scope;`)
         bool namesType = target->kind == NodeKind::ClassDecl || target->kind == NodeKind::EnumDecl || target->kind == NodeKind::UsingAliasDecl ||
                          (target->kind == NodeKind::VariableDecl && (target->flags & DF_Typedef));
-        if (namesType && d->parent && d->parent->kind == NodeKind::ClassDecl && static_cast<UsingNameDecl*>(d)->name.parts.size() > 1)
+        if (namesType && d->parent && d->parent->kind == NodeKind::ClassDecl && u->name.parts.size() > 1)
         {
           NamedType written{};
           written.kind = NodeKind::NamedType;
-          written.name = static_cast<UsingNameDecl*>(d)->name;
+          written.name = u->name;
           return convertType(&written, TypeContext{lexicalScopeOf(d), nullptr, ctx.subst}, depth + 1);
         }
-        return typeOfTypeDecl(inner.decl, inner, static_cast<UsingNameDecl*>(d)->name.last(), TypeContext{lexicalScopeOf(d), nullptr, nullptr}, depth + 1);
+        return typeOfTypeDecl(inner.decl, inner, u->name.last(), TypeContext{lexicalScopeOf(d), nullptr, nullptr}, depth + 1);
       }
       return types.unknown();
     }

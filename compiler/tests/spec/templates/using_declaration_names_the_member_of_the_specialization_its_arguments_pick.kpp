@@ -1,0 +1,75 @@
+// spec: a class template's using-declaration of a base's member (`using Super::counter;` with `using Super = Base<T>;`) names the member of the class its arguments pick: a partial or an explicit specialization's own static constant, static variable, function and data member where one matches, through `Holder<i32[4]>::counter` (read and written), `This::Value` in the class's code, a derived class's `This::counter`, a function template's `Holder<T>::Value` and an if constexpr's condition, and the primary's for the other arguments; clang prints the same of the C++
+// found beside templates/member_of_a_base_its_specialization_lacks_is_no_member_of_the_instance (2026-12-14): the using-declaration's target was looked up without the instance's arguments, so a static member was the primary's, silently: `Holder<i32[4]>::Value` 7 and `::counter` 40 where the specialization's are 9 and 90, `Holder<i32[4]>::counter = 91` wrote the primary's variable for Base<i32[4]>, and the explicit specialization's Value was no constant in an if constexpr
+template<typename T>
+struct Base
+{
+  static constexpr i32 Value = 7;
+  static i32 counter = 40;
+  static i32 make() { return 70; }
+
+  i32 field = 1;
+};
+
+template<typename T, u32 N>
+struct Base<T[N]>
+{
+  static constexpr i32 Value = 9;
+  static i32 counter = 90;
+  static i32 make() { return 99; }
+
+  u8 pad = 0;
+  i64 field = 2;
+};
+
+template<>
+struct Base<i16>
+{
+  static constexpr i32 Value = 5;
+  static i32 counter = 50;
+  static i32 make() { return 55; }
+
+  i32 field = 3;
+};
+
+template<typename T>
+struct Holder : Base<T>
+{
+  using Super = Base<T>;
+  using Super::Value;
+  using Super::counter;
+  using Super::make;
+  using Super::field;
+
+  static i32 value() { return This::Value; }
+  i64 read() const { return this.field; }
+};
+
+template<typename T>
+struct Derived : Holder<T>
+{
+  static i32 both() { return This::Value * 100 + This::counter; }
+};
+
+template<typename T>
+i32 viaTemplate() { return Holder<T>::Value * 1000 + Holder<T>::counter * 10 + Holder<T>::make(); }
+
+template<typename T>
+i32 pick()
+{
+  if constexpr (Holder<T>::Value == 9)
+    return 1;
+  return 0;
+}
+
+i32 main()
+{
+  std::println(Holder<i32[4]>::Value, " ", Holder<i32[4]>::counter, " ", Holder<i32[4]>::make(), " ", Holder<i32[4]>::value(), " ", viaTemplate<i32[4]>(), " ", viaTemplate<i32>());
+  Holder<i32[4]>::counter = 91;
+  Derived<i16>::counter = 51;
+  Holder<i32[4]> a;
+  Holder<i16> b;
+  Holder<i32> c;
+  std::println(Holder<i16>::Value, " ", Holder<i16>::counter, " ", Derived<i32[4]>::Value, " ", Derived<i32[4]>::counter, " ", Derived<i16>::both());
+  std::println(pick<i32[4]>(), " ", pick<i16>(), " ", pick<i32>(), " ", a.read(), " ", b.read(), " ", c.read(), " ", a.field, " ", sizeof(Holder<i32[4]>));
+  return 0;
+}

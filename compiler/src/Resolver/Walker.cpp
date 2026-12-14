@@ -4254,8 +4254,46 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
       (l.foundIn->kind == ScopeKind::Namespace || l.foundIn->kind == ScopeKind::Class)) // (`using A::x;` in a class: A's field)
   {
     Lookup target = impl.lookupQualified(static_cast<UsingNameDecl*>(l.decl)->name, impl.lexicalScopeOf(l.decl), nullptr, 0);
+    bool noneInInstance = false;
+    // Named through a class template's instance (`Holder<i32[4]>::counter`, `This::counter` in its code), a class's
+    // using-declaration names its qualifier's member under the instance's arguments, as the member lookup has it
+    // (usingQualifierIn): `using Base<T>::counter;` is the counter of Base<i32[4]>, a partial specialization's where one
+    // matches, and nothing where that class declares none. The lookup without the arguments is the primary's: until
+    // 2026-12-14 Holder<i32[4]>::counter read the primary Base's counter, 40 where the specialization's is 90, silently.
+    if (target.decl && target.decl->kind == NodeKind::VariableDecl && l.foundIn->kind == ScopeKind::Class && e->name.parts.size() > 1 &&
+        !e->name.typeQualifier && !e->name.last().hasTemplateArgs)
+    {
+      QualifiedName qualifier = e->name;
+      qualifier.parts.count -= 1;
+      NamedType written{};
+      written.kind = NodeKind::NamedType;
+      written.token = e->token;
+      written.name = qualifier;
+      const Ty* q = typeOf(&written);
+      q = q ? types.unqualified(types.stripRef(q)) : nullptr;
+      if (q && q->kind == TyKind::Class && q->isKnown() && !types.isDependent(q) && !Impl::mentionsUnknown(q))
+      {
+        MemberResult r = memberOf(q, e->name.last().symbol, nullptr, e->token, false);
+        if (r.decl && r.decl->kind == NodeKind::VariableDecl && r.decl->parent && r.decl->parent->kind == NodeKind::ClassDecl && r.decl->parent->ownScope)
+        {
+          target = Lookup{};
+          target.found = Found::Member;
+          target.decl = r.decl;
+          target.foundIn = r.decl->parent->ownScope;
+        }
+        else
+        {
+          // (no such member in the instance: the name is not found, and the walk says so; another kind of member there,
+          // a function: the using-declaration, as for one that names functions)
+          noneInInstance = !r.decl;
+          target = Lookup{};
+        }
+      }
+    }
     if (target.decl && target.decl->kind == NodeKind::VariableDecl)
       l = target;
+    else if (noneInInstance)
+      l = Lookup{};
   }
   e->resolved = l.decl;
   // A template-id naming a variable: `println(ll < u, " ", sc >> 1)` reads `ll<u, " ", sc>` and then
@@ -11852,13 +11890,17 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
     // (until 2026-11-16 the declaration itself, a value of no type, which codegen took for a function's address); a class's
     // `using Base::Nested;` then `Nested(4)` in a member too. (`using Base::Base;` inherits constructors and is no name in
     // the class: Indexer.)
+    bool classUsing = false; // (the type as the instance has it: below)
     if (l.decl && l.decl->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(l.decl)->isEnum && !l.ambiguousWith && l.foundIn &&
         (l.foundIn->kind == ScopeKind::Namespace || l.foundIn->kind == ScopeKind::Class))
     {
       Lookup target = impl.lookupQualified(static_cast<UsingNameDecl*>(l.decl)->name, impl.lexicalScopeOf(l.decl), nullptr, 0);
       if (Decl* t = target.decl; t && (t->kind == NodeKind::ClassDecl || t->kind == NodeKind::EnumDecl || t->kind == NodeKind::UsingAliasDecl ||
                                        (t->kind == NodeKind::VariableDecl && (t->flags & DF_Typedef))))
+      {
+        classUsing = l.foundIn->kind == ScopeKind::Class;
         l = target;
+      }
     }
     if ((!l.decl || l.decl->kind != NodeKind::FunctionDecl) && l.found != Found::Dependent && n->name.parts.size() > 1 &&
         n->name.last().special == 2 && P(n->name.last().opToken) == P::Assign && c->args.size() == 1 && thisType)
@@ -12208,7 +12250,10 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
               (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))))
     {
       ++stats.callsResolved; // a functional cast, `int64_t(x)` included when int64_t is an imported typedef
-      if (n->name.parts.size() > 1 &&
+      // (named through a class's using-declaration, `Inner()` with `using typename Base<T>::Inner;` in a class template: the
+      // type as the type path reads it, in the instance the specialization its qualifier's arguments pick; until 2026-12-14
+      // the static lookup's, the primary's Inner, silently)
+      if ((n->name.parts.size() > 1 || classUsing) &&
           (d->kind == NodeKind::UsingAliasDecl || d->kind == NodeKind::VariableDecl ||
            ((d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl) &&
             (d->templateParams.empty() ? !impl.effectiveParams(d).empty() : impl.enclosingParamCount(d) > 0))))
