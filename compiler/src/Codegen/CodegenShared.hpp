@@ -288,6 +288,9 @@ namespace codegen
       uint32_t member;
       std::string function;
       const Decl* at = nullptr;
+      // The static members of class templates' instances that its initializer names (Emitter::noteStartupRead), whose
+      // startup functions run before it (ctorsText).
+      std::vector<std::string> after;
       uint32_t place() const { return at ? at->token : token; }
     };
     // What a global's startup function does: builds it and registers its destruction; builds it alone

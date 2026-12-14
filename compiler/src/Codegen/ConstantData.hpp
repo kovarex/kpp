@@ -150,6 +150,11 @@
     };
 
     std::string globalFor(VariableDecl* v, Node* at, const Ty* classTy = nullptr);
+    // A static member of a class template's instance (classTy) or of an explicit specialization named by the initializer of
+    // a global whose startup function is being emitted (startupReads: emitGlobalConstructor's): noted, so that its startup
+    // function runs first (ctorsText).
+    std::vector<std::string>* startupReads = nullptr;
+    void noteStartupRead(VariableDecl* v, const Ty* classTy, const std::string& name);
 
     // A thread_local global built per thread: its function, called before the use being emitted
     // (it returns at once once this thread has built it). Known for good once the global is defined

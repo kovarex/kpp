@@ -1571,6 +1571,10 @@ auto codegen::Emitter::emitGlobalConstructor(VariableDecl* v, const std::string&
   // What it adds (its static InitializerList arrays) belongs to it, not to its first user.
   Restore<std::string> ownerRestore(owner);
   owner = fnName;
+  // The static members of class templates' instances it names, whose startup functions run before it (noteStartupRead).
+  std::vector<std::string> reads;
+  Restore<std::vector<std::string>*> readsRestore(startupReads);
+  startupReads = !perThread && build != Shared::GlobalBuild::ExitOnly ? &reads : nullptr;
   // Nor is what it inlines its first user's, nor the layouts it uses: its own, its lambdas' with them (Shared::Definition::
   // inlined, layouts: an edit of one emits it again, rebuildLLVM). Until 2026-12-07 neither was recorded, and a lambda its
   // initializer writes (OpenTTD's SlVehicleEffect::description, `+[] (const void *b, usize) -> const auto * { return
@@ -1648,12 +1652,21 @@ auto codegen::Emitter::emitGlobalConstructor(VariableDecl* v, const std::string&
       fn += "  br label %tls.done\ntls.done:\n";
     fn += "  ret void\n";
     addDefinition(fnName, functionText("define void " + fnName + "() {\nentry:\n"), true); // the global's, not its first user's
+    std::sort(reads.begin(), reads.end());
+    reads.erase(std::unique(reads.begin(), reads.end()), reads.end());
     auto lock = sharedLock();
     if (perThread)
       threadLocalInits[name] = fnName;
     else if (sh.startupFunctions.insert(fnName).second) // (once: a server's build emits it again)
+    {
       startups.push_back(startupAt ? Shared::Startup{startupAt->file, startupAt->token, def->token, fnName}
                                    : Shared::Startup{def->file ? def->file->index : 0, def->token, 0, fnName, def});
+      startups.back().after = std::move(reads);
+    }
+    else
+      for (Shared::Startup& s : startups)
+        if (s.function == fnName)
+          s.after = reads; // (emitted again: what its initializer names now)
   }
   catch (Unsupported&)
   {
@@ -1682,9 +1695,34 @@ auto codegen::Emitter::ctorsText(unsigned k) -> std::string
   std::sort(order.begin(), order.end(), [](const Shared::Startup& a, const Shared::Startup& b) {
     return std::tuple(a.file, a.place(), a.member, std::string_view(a.function)) < std::tuple(b.file, b.place(), b.member, std::string_view(b.function));
   });
-  std::string s = "@llvm.global_ctors = appending global [" + std::to_string(order.size()) + " x { i32, ptr, ptr }] [";
+  // A static member of a class template's instance built at startup runs before the startup functions whose initializers
+  // name it (Startup::after, noteStartupRead), those it names before it, and so on; the rest keep the order above.
+  std::unordered_map<std::string_view, size_t> indexOf;
   for (size_t i = 0; i < order.size(); ++i)
-    append(s, std::string(i ? ", " : ""), "{ i32, ptr, ptr } { i32 65535, ptr ", order[i].function, ", ptr null }");
+    indexOf.emplace(order[i].function, i);
+  std::vector<uint8_t> placedYet(order.size(), 0);
+  std::vector<size_t> placed;
+  placed.reserve(order.size());
+  auto place = [&](auto& self, size_t i) -> void
+  {
+    if (placedYet[i])
+      return; // (placed, or being placed: of a cycle, A<1>::value naming A<2>'s naming A<1>'s, the one reached first is built last)
+    placedYet[i] = 1;
+    std::vector<size_t> first;
+    for (const std::string& global : order[i].after)
+      if (global.size() > 3 && global.compare(0, 2, "@\"") == 0)
+        if (auto it = indexOf.find("@\"kpp.init." + global.substr(2, global.size() - 3) + "\""); it != indexOf.end())
+          first.push_back(it->second);
+    std::sort(first.begin(), first.end());
+    for (size_t j : first)
+      self(self, j);
+    placed.push_back(i);
+  };
+  for (size_t i = 0; i < order.size(); ++i)
+    place(place, i);
+  std::string s = "@llvm.global_ctors = appending global [" + std::to_string(order.size()) + " x { i32, ptr, ptr }] [";
+  for (size_t i = 0; i < placed.size(); ++i)
+    append(s, std::string(i ? ", " : ""), "{ i32, ptr, ptr } { i32 65535, ptr ", order[placed[i]].function, ", ptr null }");
   return table + s + "]\n";
 }
 

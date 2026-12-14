@@ -998,6 +998,7 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
   if (auto mine = globalCache.find({v, classTy}); mine != globalCache.end())
   {
     buildThreadLocal(mine->second);
+    noteStartupRead(v, classTy, mine->second);
     return mine->second;
   }
   // Defined for good by another emitter (or by this one): its published answer, without the shared
@@ -1008,6 +1009,7 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
     threadLocalCache.emplace(known.name, known.threadLocalInit);
     const std::string& mine = globalCache.emplace(std::pair<Decl*, const Ty*>{v, classTy}, std::move(known.name)).first->second;
     buildThreadLocal(mine);
+    noteStartupRead(v, classTy, mine);
     return mine;
   }
   std::string name;
@@ -1141,7 +1143,27 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
     inlinedNow.resize(inlinedBefore); // (another emitter defined it meanwhile: nothing of it is this function's)
   globalCache.emplace(std::pair<Decl*, const Ty*>{v, classTy}, name);
   buildThreadLocal(name);
+  noteStartupRead(v, classTy, name);
   return name;
+}
+
+auto codegen::Emitter::noteStartupRead(VariableDecl* v, const Ty* classTy, const std::string& name) -> void
+{
+  // C++ leaves the order of class templates' instances' static members built at startup unspecified ([basic.start.dynamic]
+  // 1), and clang and gcc build one before the initializers that name it: `static i32 value = N + Sum<N - 1>::value;` gives
+  // Sum<100>::value 5050 there. Until 2026-12-14 kpp built them in the order of their names, Sum<100> before Sum<99>, and
+  // Sum<100>::value was 100, silently (spec templates/instance_static_member_is_built_before_the_initializers_that_name_it).
+  // So is a static member of an explicit specialization (`template<> struct Sum<0> { static i32 value = start(); };`), which
+  // C++ does not order before them either, where the primary template comes first in its file.
+  if (!startupReads)
+    return;
+  if (!classTy)
+  {
+    Decl* owner = global.owningClass(v);
+    if (!owner || owner->kind != NodeKind::ClassDecl || global.isTemplateContext(owner) || !global.primaryTemplateOf(static_cast<ClassDecl*>(owner)))
+      return;
+  }
+  startupReads->push_back(name);
 }
 
 auto codegen::Emitter::buildThreadLocal(const std::string& name) -> void

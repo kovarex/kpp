@@ -1,0 +1,125 @@
+// spec: a compile server's build orders the startup functions as a build from scratch does when an edit changes which static members of class templates' instances an initializer names: a global's initializer that comes to name an instance's member whose template comes after it in the file runs after that member (early, Late<5>::value), and stops waiting for it when the name goes; an edit of an explicit specialization's member that ends a recursion (Count<0>) is read by the instances built after it (templates/instance_static_member_is_built_before_the_initializers_that_name_it)
+//--- step: the program
+i32 base = 1000;
+
+i32 compute(i32 x) { return x; }
+
+template<i32 N>
+struct Count
+{
+  static i32 value = compute(N) + Count<N - 1>::value;
+};
+
+template<>
+struct Count<0>
+{
+  static i32 value = base;
+};
+
+i32 early = compute(1);
+
+template<i32 N>
+struct Late
+{
+  static i32 value = compute(N) + base - 1000;
+};
+
+i32 main()
+{
+  std::println(Count<3>::value, " ", early, " ", Late<5>::value);
+  return 0;
+}
+// expect: 1006 1 5
+//--- step: early names Late<5>::value
+i32 base = 1000;
+
+i32 compute(i32 x) { return x; }
+
+template<i32 N>
+struct Count
+{
+  static i32 value = compute(N) + Count<N - 1>::value;
+};
+
+template<>
+struct Count<0>
+{
+  static i32 value = base;
+};
+
+i32 early = compute(1) + Late<5>::value;
+
+template<i32 N>
+struct Late
+{
+  static i32 value = compute(N) + base - 1000;
+};
+
+i32 main()
+{
+  std::println(Count<3>::value, " ", early, " ", Late<5>::value);
+  return 0;
+}
+// expect: 1006 6 5
+//--- step: Count<0>'s initializer edited
+i32 base = 1000;
+
+i32 compute(i32 x) { return x; }
+
+template<i32 N>
+struct Count
+{
+  static i32 value = compute(N) + Count<N - 1>::value;
+};
+
+template<>
+struct Count<0>
+{
+  static i32 value = base + 1;
+};
+
+i32 early = compute(1) + Late<5>::value;
+
+template<i32 N>
+struct Late
+{
+  static i32 value = compute(N) + base - 1000;
+};
+
+i32 main()
+{
+  std::println(Count<3>::value, " ", early, " ", Late<5>::value);
+  return 0;
+}
+// expect: 1007 6 5
+//--- step: early no longer names it
+i32 base = 1000;
+
+i32 compute(i32 x) { return x; }
+
+template<i32 N>
+struct Count
+{
+  static i32 value = compute(N) + Count<N - 1>::value;
+};
+
+template<>
+struct Count<0>
+{
+  static i32 value = base + 1;
+};
+
+i32 early = compute(1);
+
+template<i32 N>
+struct Late
+{
+  static i32 value = compute(N) + base - 1000;
+};
+
+i32 main()
+{
+  std::println(Count<3>::value, " ", early, " ", Late<5>::value);
+  return 0;
+}
+// expect: 1007 1 5
