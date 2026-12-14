@@ -1408,6 +1408,10 @@ auto codegen::Emitter::lambdaThunk(const Ty* t, const Ty* fnTy, Node* at) -> std
   text += "}\n\n";
   NameHome home(*this, name);
   addFunction(name, text, true); // emitted once, at its first use: its own, not the user's
+  {
+    auto lock = sharedLock();
+    sh.thunkClosures[name] = t; // (it goes with an old closure's operator: rebuildLLVM)
+  }
   return name;
 }
 

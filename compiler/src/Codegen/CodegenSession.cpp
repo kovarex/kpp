@@ -4117,6 +4117,19 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   const NameKeySet unreachedNames(unreached.begin(), unreached.end());
   bool droppedBeyond = false;
   oldClosureIn.clear(); // (the verdicts with the owners as they are now: the made-trivial callers' above too)
+  // The thunks of old closures (Shared::thunkClosures): each its own owner, made once by the first use that converts its closure
+  // to a pointer to function, goes with the old closure's call operator, which it calls, as the instances made for the closure do;
+  // a new closure's is made by its first such use (the name released with the definition: lambdaInstances). Until 2026-12-14 one
+  // stayed, calling an operator that went with its writer: `i32 local()` made `i64 local()`, whose lambda a pointer held, did not
+  // link ("undefined symbol: local::__lambda_8d40fd33_0::operator()()"; found by the edit fuzzer, seed 127; spec
+  // kpp/server_lambda_as_a_pointer_to_function_goes_with_its_function_made_again).
+  erase_if(sh.thunkClosures, [&](const auto& thunk)
+  {
+    if (!oldClosure(thunk.second))
+      return false;
+    owners.insert(thunk.first);
+    return true;
+  });
   for (unsigned k = 0; k < sh.moduleCount; ++k)
   {
     Dropped& was = dropped[k];

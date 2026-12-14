@@ -541,6 +541,10 @@ namespace codegen
     // one again on its own when a layout it used, a body it inlined or a position it holds changed.
     std::unordered_map<const Ty*, std::vector<std::pair<Decl*, const Ty*>>> ownCallOperators;
     NameKeySet lambdaInstances;     // call operators of generic lambdas emitted so far, by IR name
+    // A lambda's function-pointer thunk (Emitter::lambdaThunk), by its IR name -> the (unqualified) closure whose call operator it
+    // calls. Its own owner, made once by the first use that converts the closure, it goes with an old closure's operator
+    // (rebuildLLVM: the thunks of old closures).
+    NameKeyMap<const Ty*> thunkClosures;
     NameSet requested;                                   // instantiated names queued or emitted
     FinalAnswers<const Ty*, StructInfo*> finalLayouts;   // complete (or failed) layouts, by any spelling of the class type
     FinalAnswers<const Ty*, std::pair<uint64_t, uint64_t>> finalSizes; // classSizeAndAlign

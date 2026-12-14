@@ -1,0 +1,92 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): the lambdas of a function converted to pointers to functions (a local's, a static constexpr local's) when the function's result is made an i64 from an i32, then an i32 again, and a generic lambda's (for the pointer's parameters) when its function's body is edited and edited back, then the first function taken out: each edit makes the function's lambdas new ones, and the thunk each pointer calls (one per closure, made by the first use that converts it) goes with the old lambda's call operator, a new one made by the new lambda's first such use
+// found by the edit fuzzer (2026-12-14, seed 127, language/lambda_as_function_pointer_in_a_constant): `i32 local()` made `i64 local()` left the old closure's thunk in its module, calling the old call operator that went with the function: the link failed ("undefined symbol: local::__lambda_8d40fd33_0::operator()()"), where a build from scratch links
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  std::println(local(), " ", doubled());
+  return 0;
+}
+// expect: 42 100
+//--- file: local.kpp
+using Make = i32();
+
+i32 local()
+{
+  Make* plain = [] { return 12; };
+  static constexpr Make* kept = [] { return 30; };
+  return plain() + kept();
+}
+//--- file: doubled.kpp
+using Twice = i32(i32);
+
+i32 doubled()
+{
+  Twice* generic = [](auto x) { return x * 2; };
+  return generic(50);
+}
+//--- step: local's result an i64, doubled's body edited
+i32 main()
+{
+  std::println(local(), " ", doubled());
+  return 0;
+}
+// expect: 42 102
+//--- file: local.kpp
+using Make = i32();
+
+i64 local()
+{
+  Make* plain = [] { return 12; };
+  static constexpr Make* kept = [] { return 30; };
+  return plain() + kept();
+}
+//--- file: doubled.kpp
+using Twice = i32(i32);
+
+i32 doubled()
+{
+  Twice* generic = [](auto x) { return x * 2; };
+  return generic(51);
+}
+//--- step: both as they were
+i32 main()
+{
+  std::println(local(), " ", doubled());
+  return 0;
+}
+// expect: 42 100
+//--- file: local.kpp
+using Make = i32();
+
+i32 local()
+{
+  Make* plain = [] { return 12; };
+  static constexpr Make* kept = [] { return 30; };
+  return plain() + kept();
+}
+//--- file: doubled.kpp
+using Twice = i32(i32);
+
+i32 doubled()
+{
+  Twice* generic = [](auto x) { return x * 2; };
+  return generic(50);
+}
+//--- step: local taken out
+i32 main()
+{
+  std::println(doubled());
+  return 0;
+}
+// expect: 100
+//--- file: local.kpp
+using Make = i32();
+//--- file: doubled.kpp
+using Twice = i32(i32);
+
+i32 doubled()
+{
+  Twice* generic = [](auto x) { return x * 2; };
+  return generic(50);
+}
