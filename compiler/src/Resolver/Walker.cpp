@@ -6978,6 +6978,15 @@ auto GlobalScope::Impl::Walker::returnTypeOfCall(FunctionDecl* f, const Subst* c
   // A template's is decided once its arguments are, as the explicit specialization for them is no deleted function.
   if ((probing || substituting) && (f->flags & DF_Delete) && f->templateParams.empty())
     return unknown(Why::Overload);
+  // And of a call whose argument, an lvalue or an xvalue of the class a parameter takes by value (or of a class derived from
+  // it), is copied or moved into the parameter by a constructor C++ refuses there, deleted or out of reach ([dcl.init.general]
+  // 16.6.2: `requires (NoCopy n) { take(n); }` of a take(NoCopy)). A template's is decided below, by its deduced parameters.
+  auto copiesRefused = [&](const Ty* fnTy, const Subst* deduced)
+  {
+    return (probing || substituting) && fnTy && fnTy->kind == TyKind::Function && copiesRefusedInCall(fnTy->args, deduced, argTypes());
+  };
+  if (f->templateParams.empty() && copiesRefused(impl.declaredTypeOf(f, classSubst ? classSubst : activeSubst, 0), nullptr))
+    return unknown(Why::Overload);
   if (f->body == nullptr && f->returnType == nullptr && !(f->flags & (DF_Constructor | DF_Destructor | DF_Conversion)))
     return unknown(Why::Unsupported);
   bool autoReturn = false;
@@ -6996,6 +7005,8 @@ auto GlobalScope::Impl::Walker::returnTypeOfCall(FunctionDecl* f, const Subst* c
       impl.fillDefaultTemplateArgs(f, s);
       if ((probing || substituting) && (f->flags & DF_Delete) && !impl.functionSpecializationFor(f, s))
         return unknown(Why::Overload);
+      if (copiesRefused(fnTy, &s))
+        return unknown(Why::Overload); // (`deduced(n)` of a `T` by value, T a NoCopy)
       if (call)
       {
         recordTemplateArgs(call, f, s);
@@ -7026,6 +7037,8 @@ auto GlobalScope::Impl::Walker::returnTypeOfCall(FunctionDecl* f, const Subst* c
     impl.fillDefaultTemplateArgs(f, subst);
     if ((probing || substituting) && (f->flags & DF_Delete) && !impl.functionSpecializationFor(f, subst))
       return unknown(Why::Overload);
+    if (copiesRefused(fnTy, &subst))
+      return unknown(Why::Overload); // (`deduced(n)` of a `T` by value, T a NoCopy)
     if (call)
     {
       recordTemplateArgs(call, f, subst);
@@ -7088,6 +7101,44 @@ auto GlobalScope::Impl::Walker::returnTypeOfCall(FunctionDecl* f, const Subst* c
     return result;
   }
   return fnTy->inner;
+}
+
+auto GlobalScope::Impl::Walker::copiesRefusedInCall(Span<const Ty*> params, const Subst* deduced, const std::vector<const Ty*>& argTypes) -> bool
+{
+  // The constructor's access from where the call is, as a requirement's names' (the RequiresExpr's walk): the function
+  // walked (a probe's, the one its requires-expression is in), its class and the classes around it.
+  FunctionDecl* fn = bodyOf ? bodyOf : probedBody;
+  std::vector<Scope*> context;
+  bool contextMade = false;
+  for (size_t i = 0; i < argTypes.size() && i < params.size(); ++i)
+  {
+    const Ty* param = params[i];
+    if (!param || param->kind == TyKind::Pack)
+      return false; // (a pack's parameters: not lined up with the arguments here)
+    if (deduced && !deduced->pairs.empty())
+      param = impl.substitute(param, *deduced);
+    if (!param || param->isReference() || types.unqualified(param)->kind != TyKind::Class)
+      continue;
+    if (!std::exchange(contextMade, true))
+    {
+      if (fn)
+        impl.accessContext(fn, context);
+      for (Scope* s = scope; s; s = s->parent)
+        if (s->kind == ScopeKind::Class)
+          context.push_back(s);
+    }
+    if (impl.byValueCopyRefused(param, argTypes[i], fn, &context))
+      return true;
+  }
+  return false;
+}
+
+auto GlobalScope::Impl::Walker::initializesItself(const Ty* t, const std::vector<const Ty*>& argTypes) -> bool
+{
+  if (!t || argTypes.size() != 1 || !argTypes[0] || argTypes[0]->isReference() || argTypes[0]->kind == TyKind::Pack)
+    return false;
+  const Ty* c = types.unqualified(types.stripRef(t));
+  return c->kind == TyKind::Class && !c->isBraceList() && types.unqualified(argTypes[0]) == c;
 }
 
 auto GlobalScope::Impl::Walker::addArgumentDependentCandidates(Lookup& l, uint32_t symbol, const std::vector<const Ty*>& argTypes, Subst& friendArgs, uint32_t token,
@@ -8124,7 +8175,7 @@ auto GlobalScope::Impl::Walker::castConstructs(const Ty* t, Expr* operand, uint3
   Span<Expr*> args{&operand, 1};
   if (probing || substituting)
     if (std::vector<const Ty*> argTypes = argTypesOf(args);
-        argTypes.size() == 1 && argTypes[0] && argTypes[0]->isKnown() && !types.isDependent(argTypes[0]) &&
+        argTypes.size() == 1 && argTypes[0] && argTypes[0]->isKnown() && !types.isDependent(argTypes[0]) && !initializesItself(t, argTypes) &&
         impl.traitValue("isConstructible", {t, argTypes[0]}) == false)
       return false;
   checkConstruction(t, args, token);
@@ -11661,14 +11712,14 @@ auto GlobalScope::Impl::Walker::typeOfCall(CallExpr* c) -> const Ty*
     // the arguments (`decltype(T(), 1)` of a class with only a `Needs(int)` held until 2026-11-10).
     if (probing || substituting)
     {
-      std::vector<const Ty*> traitArgs{t};
+      std::vector<const Ty*> given = argTypesOf(c->args), traitArgs{t};
       bool known = true;
-      for (const Ty* a : argTypesOf(c->args))
+      for (const Ty* a : given)
       {
         known = known && a && a->isKnown() && !types.isDependent(a);
         traitArgs.push_back(a);
       }
-      if (known && impl.traitValue("isConstructible", traitArgs) == false)
+      if (known && !initializesItself(t, given) && impl.traitValue("isConstructible", traitArgs) == false)
         return unknown(Why::Overload);
     }
     // And in an instance, its construction is checked as a class's named so is (`T(x)` of T = Number beside implicit
@@ -11682,16 +11733,18 @@ auto GlobalScope::Impl::Walker::typeOfCall(CallExpr* c) -> const Ty*
     // because the cast has the class's type whatever the constructors.
     // (While substituting too, and without arguments: `decltype(T(), 1)` of a class with only a `Needs(int)`, which held until
     // 2026-11-10.)
+    // (`NoCopy(NoCopy())`: the prvalue initializes the object itself, no constructor called, where until 2026-12-14 the trait
+    // took it for an xvalue, its value moved: the requirement was unmet.)
     if ((probing || substituting) && types.unqualified(t)->kind == TyKind::Class && !types.isDependent(t))
     {
-      std::vector<const Ty*> traitArgs{t};
+      std::vector<const Ty*> given = argTypesOf(c->args), traitArgs{t};
       bool known = true;
-      for (const Ty* a : argTypesOf(c->args))
+      for (const Ty* a : given)
       {
         known = known && a && a->isKnown() && !types.isDependent(a);
         traitArgs.push_back(a);
       }
-      if (known && impl.traitValue("isConstructible", traitArgs) == false)
+      if (known && !initializesItself(t, given) && impl.traitValue("isConstructible", traitArgs) == false)
         return unknown(Why::Overload);
     }
     arrangeConstructionByType(t, c->args, c->token); // `Build(position, BuildMode::Forced)` (design.md 32)
@@ -12544,6 +12597,9 @@ auto GlobalScope::Impl::Walker::genericLambdaCall(const Ty* t, CallExpr* c, cons
   }
   if (own.pairs.size() > 8)
     return unknown(Why::Deduction);
+  // (`[](auto x) {}(n)` of a NoCopy n: x a NoCopy, copied by its deleted constructor)
+  if ((probing || substituting) && copiesRefusedInCall(Span<const Ty*>{patterns.data(), uint32_t(patterns.size())}, &own, argTypes))
+    return unknown(Why::Overload);
   for (size_t i = 0; i < own.pairs.size(); ++i)
     c->templateArgs[i] = own.pairs[i].type;
   c->templateArgCount = uint8_t(own.pairs.size()); // the count last: other threads type the same call
@@ -12587,7 +12643,8 @@ auto GlobalScope::Impl::Walker::callResultOfValue(const Ty* t, CallExpr* c, cons
   // convert left the call formed, and until 2026-11-30 the count too, and a pack was one argument matched with the first
   // parameter, so `decltype(f(a...))` of a lambda or a pointer to a function given one element never formed: a priority
   // tag's fallback was chosen instead, silently (spec templates/call_of_a_function_value_given_a_pack_in_a_signature).
-  // A body's call is the code generator's error, as before. A literal 0 still reaches a pointer.
+  // A body's call is the code generator's error, as before. A literal 0 still reaches a pointer. And an argument of a class
+  // a parameter takes by value must be copied or moved by a constructor C++ lets the call use (copiesRefusedInCall).
   auto argumentsConvert = [&](Span<const Ty*> params, bool variadic, LambdaExpr* l)
   {
     if (!c || (!probing && !substituting))
@@ -12635,7 +12692,7 @@ auto GlobalScope::Impl::Walker::callResultOfValue(const Ty* t, CallExpr* c, cons
         continue;
       return false;
     }
-    return true;
+    return !copiesRefusedInCall(params, nullptr, given); // (`take(n)` with a `void (*)(NoCopy)` take)
   };
   if (t->kind == TyKind::Function)
   {
@@ -19652,6 +19709,31 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         if (noArguments && k->kind == TyKind::Class && !k->isBraceList() && !Impl::lambdaOf(k))
           if (impl.traitValue("isConstructible", {t}) == false)
             return record(e, unknown(Why::Overload));
+        // `T{x}` of one element of the class (or of a class derived from it) is the class's copy or move ([dcl.init.list] 3.2,
+        // 3.7), refused where that constructor is deleted or out of reach (copiesRefusedInCall): `requires (NoCopy n) {
+        // NoCopy{n}; }` held until 2026-12-14. A class with an initializer list constructor, which a list may take first, is
+        // left as it was.
+        auto hasListConstructor = [&](const Ty* cls)
+        {
+          ClassDecl* def = impl.classDefinition(cls);
+          if (!def)
+            return true;
+          Subst own = impl.substFor(cls);
+          for (Decl* m : membersRead(def))
+            if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) && impl.isListConstructor(static_cast<FunctionDecl*>(m), own))
+              return true;
+          return false;
+        };
+        Span<Expr*> elements = c->braced ? c->args : Span<Expr*>{};
+        if (elements.size() == 1 && elements[0] && elements[0]->kind == NodeKind::BraceInitExpr)
+        {
+          auto* list = static_cast<BraceInitExpr*>(elements[0]);
+          elements = list->designators.empty() && !list->text ? list->args : Span<Expr*>{};
+        }
+        if (elements.size() == 1 && elements[0] && elements[0]->kind != NodeKind::BraceInitExpr && k->kind == TyKind::Class && !k->isBraceList() &&
+            !Impl::lambdaOf(k) && !hasListConstructor(k))
+          if (copiesRefusedInCall(Span<const Ty*>{&t, 1}, nullptr, argTypesOf(elements)))
+            return record(e, unknown(Why::Overload));
       }
       return record(e, t);
     }
@@ -19754,6 +19836,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       probe.activeSubst = activeSubst;
       probe.thisType = thisType;
       probe.probing = true;
+      probe.probedBody = bodyOf ? bodyOf : probedBody;
       probe.probedFile = file ? file : probedFile;
       Impl::ProbedOperatorCalls operatorCalls; // (the operator functions it chooses, for their access)
       probe.probedOperatorCalls = &operatorCalls;

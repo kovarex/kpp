@@ -36,6 +36,7 @@
     const ParsedFile* rootFile = nullptr;
     uint32_t rootToken = UINT32_MAX;
     FunctionDecl* bodyOf = nullptr;   // The function whose body is being walked.
+    FunctionDecl* probedBody = nullptr; // A requirement's probe's: the function its requires-expression is in, for access
     int instantiatedBaseDepth = 0;    // memberOfInstantiatedBases nesting
     Expr* const* walkedArgs = nullptr; // see WalkedArgs
     std::vector<const Ty*> walkedArgTypes;
@@ -997,6 +998,14 @@
     // Return type of calling `f` with the given arguments, deducing its template parameters. An
     // operator expression has no argument list: its operand types (operands) are deduced from.
     const Ty* returnTypeOfCall(FunctionDecl* f, const Subst* classSubst, const Span<Expr*>& args, const NamePart* namePart, CallExpr* call = nullptr, const std::vector<const Ty*>* operands = nullptr);
+    // A call of a function with these parameters (substituted by deduced, a template's deduction) and arguments of these
+    // types (argTypesOf's: an lvalue's an lvalue reference) copies or moves one into a parameter it takes by value by a
+    // constructor C++ refuses there, deleted or out of reach of the calling code: the function walked (or probedBody), its
+    // class and the classes around it (Impl::byValueCopyRefused).
+    bool copiesRefusedInCall(Span<const Ty*> params, const Subst* deduced, const std::vector<const Ty*>& argTypes);
+    // `T(x)`'s one argument (argTypesOf's) is a prvalue of T's own class, which initializes the object itself, no
+    // constructor called ([dcl.init.general] 16.6.1).
+    bool initializesItself(const Ty* t, const std::vector<const Ty*>& argTypes);
 
     // The arguments of the callee's type that a call of f deduces from: classSubst, or else the enclosing instantiation's
     // (activeSubst), but never f's own parameters (outer holds those it keeps then).

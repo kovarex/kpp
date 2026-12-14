@@ -1,0 +1,8 @@
+NoCopy false false true false false false false false false false false
+MoveOnly false true true false false false false false false false false
+PrivateCopy false false true false false false false false false false false
+MoveDeleted true false true true false false false true true true false
+DerivedNoCopy false false false false false false false false false false false
+Plain true true true true true true true true true true true
+true true true met true
+by reference by value by reference by value
