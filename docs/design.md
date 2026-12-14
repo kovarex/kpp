@@ -136,9 +136,10 @@ Clang's model, one file at a time with every name declared before its use, canno
     implicit operator=: "an int32 does not convert to Foo: no constructor of Foo takes one, and an aggregate takes its
     values in braces (Foo{...})". Braces and parentheses initialize an aggregate. A call of a single plain candidate
     has the function's result type whatever its arguments, so a call around it picks by that.
-  - A class template or an alias template named with too few or too many template arguments is an error ([temp.arg]
-    4): "Pair takes 2 template arguments, 1 given", "Def takes 1 to 2 template arguments, 0 given", "Variadic takes
-    at least 1 template argument, 0 given". A default written on another declaration of the template counts; a
+  - A class template, an alias template or a variable template named with too few or too many template arguments is
+    an error ([temp.arg] 4), in a type, in a qualifier (`Box<i32, i32>::size`) and in an expression: "Pair takes 2
+    template arguments, 1 given", "Def takes 1 to 2 template arguments, 0 given", "Variadic takes at least 1 template
+    argument, 0 given". A default written on another declaration of the template counts; a
     nested class template's count is its own parameters', not its enclosing template's. Template arguments for a
     class or an alias that is no template are an error too: "Plain is not a template: it takes no template arguments,
     1 given". An alias's own name in its type is what is around the alias (`using Option = Option<T>;`).
@@ -164,9 +165,9 @@ Clang's model, one file at a time with every name declared before its use, canno
   each is a type, as in C++ ([temp.arg] 2 prefers the type only where both readings are valid).
 - A template argument of the other kind than its parameter is an error where it is written: a value for a type
   parameter ([temp.arg.type] 1: `Box<5>`, `Box<flag>`, `Box<bool(flag)>`), a type for a constant parameter
-  ([temp.arg.nontype] 2: `Pick<i32>`, `Pick<bool(Thing)>`), a class template's and an alias template's, in a type and
-  in a qualifier, and in an instance where the argument is one of the template's parameters (`Box<N>` of a constant
-  N). A template template parameter takes a template.
+  ([temp.arg.nontype] 2: `Pick<i32>`, `Pick<bool(Thing)>`), a class template's, an alias template's and a variable
+  template's, in a type, in a qualifier and in an expression, and in an instance where the argument is one of the
+  template's parameters (`Box<N>` of a constant N). A template template parameter takes a template.
 - **Class-type template parameters** (C++20 [temp.param] 6): `template<Fixed F>` takes a constant of the class, a
   named constexpr object or a brace list (`scaled<Fixed{3, 14}>()`). The argument is the object's value, its parts
   (bases, then data members) each an integer, bool, char or enumeration value or an object of such parts
