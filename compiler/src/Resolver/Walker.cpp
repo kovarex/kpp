@@ -665,6 +665,26 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
         (void)memberOf(cls, name.parts[name.parts.size() - 1].symbol, nullptr, token);
       return;
     }
+    // A qualifier that names, in an instance's walk, the instance's own class or a class its arguments decide (`This::make()`,
+    // `super::Value`, a member alias of the class): that class's member lookup judges, under the arguments, and says
+    // "Holder<int32[4]> has no member 'make'" where the class they pick declares none (until 2026-12-14 codegen's "a call that
+    // did not resolve" or "an unresolved name", and the primary's member, silently, through a base whose specialization the
+    // arguments pick: templates/member_of_a_base_its_specialization_lacks_named_through_the_instance_is_error).
+    if (activeSubst && q.found != Found::No && q.decl && !q.ambiguousWith && !name.parts[name.parts.size() - 1].hasTemplateArgs &&
+        (q.decl->kind == NodeKind::ClassDecl || q.decl->kind == NodeKind::UsingAliasDecl) && !replayingRequirements)
+    {
+      NamedType written{};
+      written.kind = NodeKind::NamedType;
+      written.token = token;
+      written.name = qualifier;
+      const Ty* cls = typeOf(&written);
+      cls = cls ? types.unqualified(types.stripRef(cls)) : nullptr;
+      if (cls && cls->kind == TyKind::Class && cls->isKnown() && !types.isDependent(cls) && !Impl::mentionsUnknown(cls))
+      {
+        (void)memberOf(cls, name.parts[name.parts.size() - 1].symbol, nullptr, token);
+        return;
+      }
+    }
     // A qualifier that is an enumeration declared here: its enumerators are all its names (no base, no specialization),
     // so one it does not have is not declared (2026-11-25: `case SignalIDBase::Type::VirtualSignal:` after the
     // enumerator's rename said nothing until codegen's "a case label that is not a constant").
@@ -5793,7 +5813,24 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
       if (!probing && !Impl::mentionsUnknown(t) && symbols.name(symbol) != "operator=")
       {
         bool afterOperator = token + 1 < tokens.size() && (tokens[token].is(P::Dot) || tokens[token].is(P::Arrow)); // (the error marks the name)
-        std::string said = types.toString(types.unqualified(t), &impl.symbols) + " has no member '" + std::string(symbols.name(symbol)) + "'";
+        // (A specialization's instance as the code names it, by its primary template's arguments: `Base<int32[4]>`, not by its
+        // own parameters' `Base<int32, 4>` and the specialization's mark, which keeps the program's names of it apart.)
+        std::string shown = types.toString(types.unqualified(t), &impl.symbols);
+        if (const Ty* u = types.unqualified(t); u->kind == TyKind::Class && u->decl && u->decl->kind == NodeKind::ClassDecl && (u->decl->flags & DF_Specialization))
+        {
+          auto* spec = static_cast<ClassDecl*>(u->decl);
+          Lookup all;
+          Decl* primary = !spec->name.empty() && impl.lookupAt(impl.lexicalScopeOf(spec), spec->name.last().symbol, all, 0) && all.overloads
+                            ? Impl::primaryOf(*all.overloads) : nullptr;
+          if (std::vector<const Ty*> args = primary ? impl.primaryArgumentsOf(u, primary, 0) : std::vector<const Ty*>{}; !args.empty())
+          {
+            shown = types.toString(types.classType(primary, {}), &impl.symbols) + "<";
+            for (size_t i = 0; i < args.size(); ++i)
+              shown += (i ? ", " : "") + types.toString(args[i], &impl.symbols);
+            shown += ">";
+          }
+        }
+        std::string said = shown + " has no member '" + std::string(symbols.name(symbol)) + "'";
         // (`TransportBelt::runGrid` where a class and a suite share the name)
         if (const Ty* u = types.unqualified(t); !afterOperator && u->kind == TyKind::Class && u->decl && u->decl->kind == NodeKind::ClassDecl)
           if (const QualifiedName& n = static_cast<ClassDecl*>(u->decl)->name; !n.empty())
