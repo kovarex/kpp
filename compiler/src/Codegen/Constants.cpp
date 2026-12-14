@@ -1099,6 +1099,20 @@ auto codegen::Emitter::forgetLayoutAnswers() -> void
   droppedLayouts.clear();              // (nothing points into them once the answers above go)
 }
 
+auto codegen::Emitter::forgetDeclarationAnswers() -> void
+{
+  // Until 2026-12-14 they outlived the build that took them, in an emitter the session keeps: `Nest n{{.x = 3}};` went on
+  // building its Nest from a B after an edit made A the aggregate naming x and B no aggregate, silently
+  // (kpp/server_constructor_a_brace_list_picks_follows_an_edit_of_its_classes); a pointer to a member function of a class
+  // whose empty first base had a data member added was refused, its second base still taken to be at the start
+  // (kpp/server_pointer_to_a_member_function_follows_a_member_added_to_an_empty_base); an object whose member was made a
+  // pointer to a data member was zeroed without its -1
+  // (kpp/server_zeroed_object_holding_a_pointer_to_a_data_member_follows_its_member_s_type).
+  constructors.clear();
+  dataMemberPointerHolders.clear();
+  baseAtOffsetCache.clear();
+}
+
 auto codegen::Emitter::noteLayout(const Ty* classTy) -> void
 {
   if (memberwiseLayouts)

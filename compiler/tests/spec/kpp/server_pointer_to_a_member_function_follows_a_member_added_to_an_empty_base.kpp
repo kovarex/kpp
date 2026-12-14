@@ -1,0 +1,104 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): a pointer to a member function of a class with two bases, the first one empty (`i32 (Both::*p)() const = &Both::get;`, get the second base's), carries the adjustment of `this` once an edit adds a data member to the empty base, which moves the second base off the start (kpp's pointer to a member function is the function alone while no base is at an offset, the function and the adjustment once one is), and none once that is undone: `(both.*p)()` is 7 after each, after an edit of main's file gave main a module of its own
+// found probing the code generator's answers that a compile server keeps from build to build (2026-12-14), after seed 137's constructor choice (kpp/server_constructor_a_brace_list_picks_follows_an_edit_of_its_classes): the server kept the answer that no base of Both is at an offset, and refused the conversion of get's pointer ("codegen does not support a pointer to a member function of Second as one of Both, whose base moves by 4 bytes where neither carries an adjustment yet") where a build from scratch builds the program and prints 7
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  i32 (Both::*p)() const = &Both::get;
+  Both both;
+  std::println((both.*p)());
+  return 0;
+}
+// expect: 7
+//--- file: empty.kpp
+struct Empty
+{
+};
+//--- file: both.kpp
+struct Second
+{
+  i32 get() const { return this.f; }
+
+  i32 f = 7;
+};
+
+struct Both : Empty, Second
+{
+  i32 d = 1;
+};
+//--- step: the line main prints edited
+i32 main()
+{
+  i32 (Both::*p)() const = &Both::get;
+  Both both;
+  std::println((both.*p)(), "!");
+  return 0;
+}
+// expect: 7!
+//--- file: empty.kpp
+struct Empty
+{
+};
+//--- file: both.kpp
+struct Second
+{
+  i32 get() const { return this.f; }
+
+  i32 f = 7;
+};
+
+struct Both : Empty, Second
+{
+  i32 d = 1;
+};
+//--- step: a data member added to the empty base
+i32 main()
+{
+  i32 (Both::*p)() const = &Both::get;
+  Both both;
+  std::println((both.*p)(), "!");
+  return 0;
+}
+// expect: 7!
+//--- file: empty.kpp
+struct Empty
+{
+  i32 e = 100;
+};
+//--- file: both.kpp
+struct Second
+{
+  i32 get() const { return this.f; }
+
+  i32 f = 7;
+};
+
+struct Both : Empty, Second
+{
+  i32 d = 1;
+};
+//--- step: undone
+i32 main()
+{
+  i32 (Both::*p)() const = &Both::get;
+  Both both;
+  std::println((both.*p)(), "!");
+  return 0;
+}
+// expect: 7!
+//--- file: empty.kpp
+struct Empty
+{
+};
+//--- file: both.kpp
+struct Second
+{
+  i32 get() const { return this.f; }
+
+  i32 f = 7;
+};
+
+struct Both : Empty, Second
+{
+  i32 d = 1;
+};

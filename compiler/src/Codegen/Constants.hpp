@@ -237,6 +237,11 @@
 
     // A changed layout (rebuildLLVM): every answer this emitter remembers from layouts goes.
     void forgetLayoutAnswers();
+    // Each build of a compile server's (rebuildLLVM): the answers this emitter took from the classes' declarations, which an
+    // edit may change with or without a layout, go: the constructor a class and argument types pick (findConstructor), whether
+    // a type holds a pointer to a data member (holdsDataMemberPointer) and whether a class has a base at an offset
+    // (hasBaseAtOffset).
+    void forgetDeclarationAnswers();
 
     // A class type whose layout (or an answer computed from it) the function being emitted uses
     // (Shared::Definition::layouts).
