@@ -3613,7 +3613,9 @@ special). Any function with a body may run, marked `constexpr` or not.
   value cannot disagree.
 - Statements: local declarations, assignment and compound assignment, `++`/`--`, `if`/`else`, `switch`, `for`,
   `while`, `do`, range-for over arrays, brace lists and objects with begin/end, `break`, `continue`, `return`, `if
-  constexpr`, `for constexpr`, `static_assert`, `assert`, `using namespace`. A void function runs for what it checks.
+  constexpr`, `for constexpr`, `static_assert`, `assert`. A block's classes, enumerations and aliases, `using enum`,
+  using-declarations and `using namespace` name for the statements after them what they name when the program runs,
+  in a switch's labels and groups too. A void function runs for what it checks.
 - C functions: none has a body to run, but for these over the evaluation's own objects: `strlen`, `memcmp`, `memchr`
   and `strcmp` over chars; `memcpy`, `memmove` and `memset` by the objects' types (a whole object, a scalar's bits as
   another scalar of its size, element runs; anything else is no constant: the evaluator has typed values, not bytes);

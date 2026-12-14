@@ -1453,3 +1453,8 @@
 
   ConstFlow constStatementIn(Stmt* s, const TypeContext& ctx, std::vector<ConstBinding>& env, std::optional<ConstValue>& result, int depth);
 
+  // The names a statement of a block declares for the statements after it, as the walk has them (pushVisibleLocalAlias): a
+  // local class, enumeration or alias, the enumerators of a `using enum Kind;`, the declaration a `using sp::Level;` names,
+  // a `using namespace Verse;`. names starts as base's locals the first time, and inner (base with them) reads them.
+  void constDeclaredNames(Stmt* s, const TypeContext& base, std::optional<LocalStack>& names, TypeContext& inner);
+
