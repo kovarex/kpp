@@ -3000,60 +3000,6 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   };
   if (changedLayouts.empty() && !remakeChangedConstants())
     return out;
-  // Code holding a source position an edit moved (Shared::Definition::positions: an assert's line and column, a check's, a test
-  // call's, a caller location's, in its own body or an inlined callee's or a default argument's) is emitted again with the body it
-  // had, in every build: its text is then a build from scratch's, and where only its lines changed its object is patched, not
-  // compiled (Shared::patchableLines). A position is moved when its line is another now, or none (its tokens on two lines now), or
-  // a token of its line has another column. Until 2026-11-11 a kept function's assert said the line it had before the edit unless
-  // --debug-info emitted the function again for its line tables (the sanitizer thread's report: `--verify-incremental: ... what it
-  // wrote differs`), and with it a trivial callee's position in its caller's kept code.
-  auto positionMoved = [&](const std::pair<const ParsedFile*, uint32_t>& p)
-  {
-    for (const MovedPositions& m : movedPositions)
-    {
-      if (m.file != p.first)
-        continue;
-      if (m.all)
-        return true;
-      auto it = std::lower_bound(m.lines.begin(), m.lines.end(), std::pair<uint32_t, uint32_t>{p.second, 0});
-      if (it == m.lines.end() || it->first != p.second || it->second != p.second ||
-          std::binary_search(m.columnsMoved.begin(), m.columnsMoved.end(), p.second))
-        return true;
-    }
-    return false;
-  };
-  HashedNames positionsMovedIn; // (the owners emitted again for their positions alone: by the definitions' pass)
-  if (!movedPositions.empty())
-    for (unsigned k = 0; k < sh.moduleCount; ++k)
-      for (const Shared::Definition& d : sh.definitions[k])
-      {
-        if (d.positions.empty() || !std::any_of(d.positions.begin(), d.positions.end(), positionMoved) || owners.holdsOwnerOf(d) ||
-            positionsMovedIn.holdsOwnerOf(d))
-          continue;
-        if (d.emitted)
-          positionsMovedIn.insert(d.owner);
-        else if (auto g = sh.globalInits.find(d.name); g != sh.globalInits.end() && d.owner == d.name)
-        {
-          owners.insert(d.name);
-          globalsAgain.push_back(g->second);
-        }
-        else if (d.closure && d.owner == d.name && sh.ownCallOperators.count(d.closure))
-          owners.insert(d.name); // (a call operator a constant made: emitted again on its own, as the definitions go below)
-        else
-        {
-          out.declined = d.name + " holds a source position an edit moved, and nothing emits it again on its own";
-          return out;
-        }
-        sameClosures.insert(d.owner); // (the body it had: its lambdas' closures are the types they were)
-      }
-  // Each emitter's verdicts on which callees are trivial (inlined) were taken on the old bodies:
-  // taken again. (A changed body that is trivial now is inlined by callers that only called it
-  // before, which codegen does not know: the server passes an edited function's callers too.)
-  for (auto& em : emitters)
-  {
-    em->trivialDefinitions.clear();
-    em->inlinedInstances.clear(); // (an instance's copy made again is another)
-  }
   // The functions whose emission inlined a changed or removed body, or ran it in a constant fold
   // (Shared::Definition::inlined), hold it: emitted again too, each as it was emitted (an instance
   // in the module that asked for it). So do those whose folds read a changed constant's value: one
@@ -3070,38 +3016,6 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     edited.insert(taken.source);
   edited.insert(traitSourcesChanged.begin(), traitSourcesChanged.end());
   edited.insert(nameSourcesChanged.begin(), nameSourcesChanged.end());
-  // The constant globals whose evaluation ran a changed or removed body: their data made again, kept
-  // when it is the same (keptConstantGlobal), else codegen in full. No walk records that a global's
-  // initializer read a constructor, so the readers above miss them: until 2026-11-10 a constant `const V
-  // scale = V(1.5, 2)` kept the value of the constructor before its edit, silently (`3 5` where a build
-  // from scratch printed `4 6`, kpp/server_constant_global_reads_an_edited_constructor).
-  // Made again here, or where an edit changed class layouts below, once the changed ones are dropped: made here, the evaluation
-  // would measure the old ones, and the resolver keep what it computed from them (a variable template's value, a static
-  // member's) for the evaluations made after the drop, which then take it. Until 2026-12-12 `constexpr usize measured =
-  // usize(helper()) + sz<Holder>;` kept the size Holder had before a data member was added in the build that edited helper,
-  // which made it again here, and so did the code's `sz<Holder>` (kpp/server_variable_template_value_follows_an_edit).
-  std::vector<std::string> ranEdited;
-  for (const auto& [name, c] : sh.constantGlobals)
-    if (std::any_of(c.ran.begin(), c.ran.end(), [&](const Decl* f) { return edited.count(f) != 0; }))
-      ranEdited.push_back(name);
-  std::sort(ranEdited.begin(), ranEdited.end());
-  auto remakeRanEdited = [&](const std::set<std::string>& madeAgainAlready)
-  {
-    for (const std::string& name : ranEdited)
-    {
-      if (madeAgainAlready.count(name))
-        continue;
-      const Shared::ConstantGlobal c = sh.constantGlobals.at(name);
-      if (c.classTy || !keptConstantGlobal(sh, e, c.v, constantLines))
-      {
-        out.declined = "the constant global " + name + " ran an edited function or read an edited constant, and its value is not the one kept";
-        return false;
-      }
-    }
-    return true;
-  };
-  if (changedLayouts.empty() && !remakeRanEdited({}))
-    return out;
   // An instance whose template's body (the definition it is emitted from, as written: an
   // out-of-line one, an explicit specialisation) changed is emitted again too, from the copy the
   // resolver checked again.
@@ -3156,6 +3070,99 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
           return true;
     return false;
   };
+  // Code holding a source position an edit moved (Shared::Definition::positions: an assert's line and column, a check's, a test
+  // call's, a caller location's, in its own body or an inlined callee's or a default argument's) is emitted again with the body it
+  // had, in every build: its text is then a build from scratch's, and where only its lines changed its object is patched, not
+  // compiled (Shared::patchableLines). A position is moved when its line is another now, or none (its tokens on two lines now), or
+  // a token of its line has another column. Until 2026-11-11 a kept function's assert said the line it had before the edit unless
+  // --debug-info emitted the function again for its line tables (the sanitizer thread's report: `--verify-incremental: ... what it
+  // wrote differs`), and with it a trivial callee's position in its caller's kept code.
+  auto positionMoved = [&](const std::pair<const ParsedFile*, uint32_t>& p)
+  {
+    for (const MovedPositions& m : movedPositions)
+    {
+      if (m.file != p.first)
+        continue;
+      if (m.all)
+        return true;
+      auto it = std::lower_bound(m.lines.begin(), m.lines.end(), std::pair<uint32_t, uint32_t>{p.second, 0});
+      if (it == m.lines.end() || it->first != p.second || it->second != p.second ||
+          std::binary_search(m.columnsMoved.begin(), m.columnsMoved.end(), p.second))
+        return true;
+    }
+    return false;
+  };
+  HashedNames positionsMovedIn; // (the owners emitted again for their positions alone: by the definitions' pass)
+  if (!movedPositions.empty())
+    for (unsigned k = 0; k < sh.moduleCount; ++k)
+      for (const Shared::Definition& d : sh.definitions[k])
+      {
+        if (d.positions.empty() || !std::any_of(d.positions.begin(), d.positions.end(), positionMoved) || owners.holdsOwnerOf(d) ||
+            positionsMovedIn.holdsOwnerOf(d))
+          continue;
+        if (d.emitted)
+          positionsMovedIn.insert(d.owner);
+        else if (auto g = sh.globalInits.find(d.name); g != sh.globalInits.end() && d.owner == d.name)
+        {
+          owners.insert(d.name);
+          globalsAgain.push_back(g->second);
+        }
+        else if (d.closure && d.owner == d.name && sh.ownCallOperators.count(d.closure))
+          owners.insert(d.name); // (a call operator a constant made: emitted again on its own, as the definitions go below)
+        else
+        {
+          out.declined = d.name + " holds a source position an edit moved, and nothing emits it again on its own";
+          return out;
+        }
+        // (the body it had: its lambdas' closures are the types they were. Not an instance whose template's body was edited or
+        // checked again: emitted again from its new copy, whose lambdas' closures are new types, as the definitions' pass has it.
+        // Until 2026-12-14 such an instance holding a moved position kept the closures its copy before had, and its new copy's
+        // closure took a name after them (`%closure.<hash>.2`) where a build from scratch has none: after a checker error in a
+        // template's instance was fixed, --verify-incremental "what it wrote differs", found by the edit fuzzer (seed 109); spec
+        // kpp/server_lambda_of_an_instance_fixed_after_an_error_keeps_its_closure_name)
+        if (!d.emitted || !instanceOfEdited(d))
+          sameClosures.insert(d.owner);
+      }
+  // Each emitter's verdicts on which callees are trivial (inlined) were taken on the old bodies:
+  // taken again. (A changed body that is trivial now is inlined by callers that only called it
+  // before, which codegen does not know: the server passes an edited function's callers too.)
+  for (auto& em : emitters)
+  {
+    em->trivialDefinitions.clear();
+    em->inlinedInstances.clear(); // (an instance's copy made again is another)
+  }
+  // The constant globals whose evaluation ran a changed or removed body: their data made again, kept
+  // when it is the same (keptConstantGlobal), else codegen in full. No walk records that a global's
+  // initializer read a constructor, so the readers above miss them: until 2026-11-10 a constant `const V
+  // scale = V(1.5, 2)` kept the value of the constructor before its edit, silently (`3 5` where a build
+  // from scratch printed `4 6`, kpp/server_constant_global_reads_an_edited_constructor).
+  // Made again here, or where an edit changed class layouts below, once the changed ones are dropped: made here, the evaluation
+  // would measure the old ones, and the resolver keep what it computed from them (a variable template's value, a static
+  // member's) for the evaluations made after the drop, which then take it. Until 2026-12-12 `constexpr usize measured =
+  // usize(helper()) + sz<Holder>;` kept the size Holder had before a data member was added in the build that edited helper,
+  // which made it again here, and so did the code's `sz<Holder>` (kpp/server_variable_template_value_follows_an_edit).
+  std::vector<std::string> ranEdited;
+  for (const auto& [name, c] : sh.constantGlobals)
+    if (std::any_of(c.ran.begin(), c.ran.end(), [&](const Decl* f) { return edited.count(f) != 0; }))
+      ranEdited.push_back(name);
+  std::sort(ranEdited.begin(), ranEdited.end());
+  auto remakeRanEdited = [&](const std::set<std::string>& madeAgainAlready)
+  {
+    for (const std::string& name : ranEdited)
+    {
+      if (madeAgainAlready.count(name))
+        continue;
+      const Shared::ConstantGlobal c = sh.constantGlobals.at(name);
+      if (c.classTy || !keptConstantGlobal(sh, e, c.v, constantLines))
+      {
+        out.declined = "the constant global " + name + " ran an edited function or read an edited constant, and its value is not the one kept";
+        return false;
+      }
+    }
+    return true;
+  };
+  if (changedLayouts.empty() && !remakeRanEdited({}))
+    return out;
   // Changed class layouts (the resolver's changedLayouts: data members of non-template classes
   // added, removed or changed): those layouts, and every one holding one of them by value or as a
   // base (transitively), are dropped and laid out again by their first use; every function whose
