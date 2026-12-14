@@ -36,7 +36,39 @@
     std::map<std::string, size_t> byKey;                                // an anonymous variant's alternatives (variantKey) -> its union
     std::map<const void*, std::vector<AnonymousVariantUse>> anonymous; // by input: its ConvertInput
     std::map<std::pair<const void*, uint32_t>, size_t> byToken;       // an anonymous variant's union by its file (ParsedFile) and token
+    // The classes and functions that take std::in_place_type_t themselves, as a first parameter (a constructor's, the
+    // class's: Blender's BLI_any.hh, `template<typename T, typename... Args> explicit Any(std::in_place_type_t<T> /*tag*/,
+    // Args &&...args)`), by their names, and the aliases of the classes (BLI_task.hh's `using ReduceValue = Any<void, 64,
+    // alignof(std::max_align_t)>;`): a call of one keeps its tag, which is no variant's alternative there
+    // (FileConverter's in_place_type).
+    std::set<std::string> inPlaceClasses;
+    // The aliases and typedefs of a named type, each with the last name of its type, until the classes above are known
+    // (resolveInPlaceAliases).
+    std::vector<std::pair<std::string, std::string>> aliasedNames;
   };
+
+  // Whether a written type is `std::in_place_type_t<...>`.
+  bool isStdInPlaceTypeTag(Type* t, const SymbolTable& symbols)
+  {
+    if (!t || t->kind != NodeKind::NamedType)
+      return false;
+    const QualifiedName& n = static_cast<NamedType*>(t)->name;
+    return n.parts.size() == 2 && n.parts[0].symbol != UINT32_MAX && n.parts[1].symbol != UINT32_MAX &&
+           symbols.name(n.parts[0].symbol) == "std" && symbols.name(n.parts[1].symbol) == "in_place_type_t" && n.parts[1].hasTemplateArgs;
+  }
+
+  // The aliases of the classes that take std::in_place_type_t (Variants::inPlaceClasses), and those of them, once every
+  // file's are collected.
+  void resolveInPlaceAliases(Variants& out)
+  {
+    for (bool added = !out.inPlaceClasses.empty(); added;)
+    {
+      added = false;
+      for (const auto& [alias, target] : out.aliasedNames)
+        if (out.inPlaceClasses.count(target) && out.inPlaceClasses.insert(alias).second)
+          added = true;
+    }
+  }
 
   // Whether a written type is `std::variant<...>`.
   bool isStdVariant(Type* t, const SymbolTable& symbols)
@@ -252,6 +284,11 @@
     {
       Type* type = nullptr;
       std::string unionName;
+      // (a function whose first parameter is std::in_place_type_t's, a constructor's the class's: it takes the tag itself)
+      if (d->kind == NodeKind::FunctionDecl && !static_cast<FunctionDecl*>(d)->params.empty() && !static_cast<FunctionDecl*>(d)->name.empty() &&
+          static_cast<FunctionDecl*>(d)->name.last().symbol != UINT32_MAX &&
+          isStdInPlaceTypeTag(static_cast<ParamDecl*>(static_cast<FunctionDecl*>(d)->params[0])->type, symbols))
+        out.inPlaceClasses.insert(std::string(symbols.name(static_cast<FunctionDecl*>(d)->name.last().symbol)));
       if (d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->body)
       {
         collectLocalVariants(static_cast<FunctionDecl*>(d)->body, tk, text, symbols, out, {}, withTemplateNames(templateNames, d, symbols));
@@ -271,6 +308,18 @@
         collectVariants(static_cast<ClassDecl*>(d)->members, prefix + nameText(static_cast<ClassDecl*>(d)->name, symbols) + "::", tk, text, symbols, out,
                         withTemplateNames(templateNames, d, symbols));
         continue;
+      }
+      // (an alias or a typedef of a named type: one of a class that takes std::in_place_type_t takes it too)
+      Type* aliased = d->kind == NodeKind::UsingAliasDecl ? static_cast<UsingAliasDecl*>(d)->type
+                      : d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef) && static_cast<VariableDecl*>(d)->name.parts.size() == 1
+                        ? static_cast<VariableDecl*>(d)->type
+                        : nullptr;
+      if (aliased && aliased->kind == NodeKind::NamedType && !static_cast<NamedType*>(aliased)->name.empty() &&
+          static_cast<NamedType*>(aliased)->name.last().symbol != UINT32_MAX)
+      {
+        uint32_t alias = d->kind == NodeKind::UsingAliasDecl ? static_cast<UsingAliasDecl*>(d)->name : static_cast<VariableDecl*>(d)->name.last().symbol;
+        if (alias != UINT32_MAX)
+          out.aliasedNames.emplace_back(std::string(symbols.name(alias)), std::string(symbols.name(static_cast<NamedType*>(aliased)->name.last().symbol)));
       }
       if (d->kind == NodeKind::UsingAliasDecl && isStdVariant(static_cast<UsingAliasDecl*>(d)->type, symbols))
       {

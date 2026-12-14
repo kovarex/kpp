@@ -3537,6 +3537,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     }
   addInheritedNames(scopeNames, classBases);
   addInheritedNames(scopeTypeNames, classBases);
+  resolveInPlaceAliases(variants);
   // The files that every translation unit reading a file reads in full before it (a source file: none): their
   // declarations are the file's too, as C++'s translation units have them, where the file includes none of them
   // (FileConverter::unitDeclares). Freestyle's geometry/SweepLine.h names `real`, namespace Freestyle's typedef in
