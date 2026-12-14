@@ -1125,6 +1125,25 @@
             return braces("a class of the program");
         }
       }
+      // One brace list, which names no type, is the object's own list, as `T x = {...}` takes it, and so is it written:
+      // in C++ the list makes T there, by its list constructor or a copy of a T built from it (where a constructor takes
+      // the list as another class, `= {...}` is refused, no other constructor chosen), and in kpp the braces of an
+      // argument name their type (`std::Array<f32, 3>({0.5f, 1.0f, 1.5f})` is an error). Blender's grease_pencil_add.cc
+      // `static constexpr std::array<float, 175> stroke_radii({0.038f, ...});`, which until 2026-12-14 the parse took
+      // for a function.
+      uint32_t listEnd = toks[open + 1].is(P::LBrace) ? open + 1 : close;
+      for (int depth = 0; listEnd < close; ++listEnd)
+        if (toks[listEnd].is(P::LBrace))
+          ++depth;
+        else if (toks[listEnd].is(P::RBrace) && --depth == 0)
+          break;
+      if (argCount == 1 && listEnd + 1 == close && listEnd > open + 2)
+      {
+        replace(toks[open].offset, 1, " = ");
+        remove(toks[close].offset, 1);
+        counts.add("namespace- and class-scope objects initialized by a brace list in parentheses written `= {...}`");
+        return;
+      }
       // `T x = T(args)`: the type written again (its C++ text, mapped as the token pass maps it),
       // without the declaration's own const.
       uint32_t nameStart = open;

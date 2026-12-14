@@ -3985,10 +3985,13 @@ namespace
       // (and a named cast, which no parameter starts with: `const TIntPoint<T> TIntPoint<T>::NoneValue(static_cast<T>(INDEX_NONE), ...)`;
       // and a lambda, whose `[` no parameter starts with but its `[[attribute]]`: Unreal's uLangCore, `const CAllocatorInstance
       // GSystemAllocatorInstance([](const CAllocatorInstance *, size_t NumBytes) -> void * { ... }, ...)`, was a function's
-      // parameters until 2026-12-02, "expected parameter type (at '[')")
+      // parameters until 2026-12-02, "expected parameter type (at '[')"; and a brace list: Blender's grease_pencil_add.cc
+      // `static std::array<float3, 175> stroke_positions({float3(-1.281f, 0.0f, -0.315f), ...});` was a function's
+      // parameters until 2026-12-14, "expected parameter type (at '{')")
       if (at(TokenKind::Number, 1) || at(TokenKind::String, 1) || at(TokenKind::Char, 1) || at(P::Minus, 1) ||
           at(Kw::true_, 1) || at(Kw::false_, 1) || at(Kw::nullptr_, 1) || at(Kw::this_, 1) || at(Kw::static_cast_, 1) ||
-          at(Kw::reinterpret_cast_, 1) || at(Kw::const_cast_, 1) || at(Kw::dynamic_cast_, 1) || (at(P::LBracket, 1) && !at(P::LBracket, 2)))
+          at(Kw::reinterpret_cast_, 1) || at(Kw::const_cast_, 1) || at(Kw::dynamic_cast_, 1) || (at(P::LBracket, 1) && !at(P::LBracket, 2)) ||
+          at(P::LBrace, 1))
         return false;
       if (scope != Scope::Local) // At namespace/class scope `name(...)` is a function.
         return !laterArgumentIsLiteral() && !firstParameterIsExpression() &&
