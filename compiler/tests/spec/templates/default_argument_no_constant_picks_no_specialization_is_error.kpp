@@ -1,0 +1,69 @@
+// spec: a class template with partial specializations, named with fewer arguments than it has parameters, takes its defaults for the rest, which pick among its classes as written arguments do: a default that gives no constant the compiler could evaluate (a member its class has not, a division by zero, a C function's result) or no type it could resolve names none of the classes, an error where the name is written (a type, a qualifier), never the primary template; C++ refuses such a default where the name is written
+// found in Blender's Eigen, converted (2026-12-14): conservative_resize_like_impl's default `bool IsVector = bool(Derived::IsVectorAtCompileTime) && bool(OtherDerived::IsVectorAtCompileTime)` was converted as `bool IsVector = && bool(OtherDerived::IsVectorAtCompileTime)`, which kpp passed, so its specialization for vectors (IsVector true) was never taken; `bool V = D::Missing` and `typename U = typename D::Missing` took the primary template alike
+// error: default_argument_no_constant_picks_no_specialization_is_error.kpp:65: error: Resize<Vector, <unknown>>: the default argument for IsVector, which picks among Resize's specializations, is a constant the compiler could not evaluate
+// error: default_argument_no_constant_picks_no_specialization_is_error.kpp:67: error: ByValue<Vector, <unknown>>: the default argument for Small, which picks among ByValue's specializations, is a constant the compiler could not evaluate (a call to opaqueSmall, a C function, which has no body to run at compile time)
+// error: default_argument_no_constant_picks_no_specialization_is_error.kpp:67: error: Resize<Vector, <unknown>>: the default argument for IsVector, which picks among Resize's specializations, is a constant the compiler could not evaluate
+// error: default_argument_no_constant_picks_no_specialization_is_error.kpp:67: error: Split<Vector, <unknown>>: the default argument for Parts, which picks among Split's specializations, is a constant the compiler could not evaluate (a division by zero)
+// error: default_argument_no_constant_picks_no_specialization_is_error.kpp:67: error: Storage<Vector, <unknown>>: the default argument for Scalar, which picks among Storage's specializations, is a type the compiler could not resolve
+extern "C" bool opaqueSmall(usize size); // a C function: no body the compiler could run
+
+struct Vector
+{
+  static constexpr bool IsVectorAtCompileTime = true;
+};
+
+template <typename D, bool IsVector = D::IsVectorAtCompileTime && D::IsResizable>
+struct Resize
+{
+  static i32 run() { return 1; }
+};
+
+template <typename D>
+struct Resize<D, true>
+{
+  static i32 run() { return 2; }
+};
+
+template <typename D, i32 Parts = i32(D::IsVectorAtCompileTime) / 0>
+struct Split
+{
+  static i32 run() { return 1; }
+};
+
+template <typename D>
+struct Split<D, 1>
+{
+  static i32 run() { return 2; }
+};
+
+template <typename D, bool Small = opaqueSmall(sizeof(D))>
+struct ByValue
+{
+  static i32 run() { return 1; }
+};
+
+template <typename D>
+struct ByValue<D, true>
+{
+  static i32 run() { return 2; }
+};
+
+template <typename D, typename Scalar = typename D::Scalar>
+struct Storage
+{
+  static i32 run() { return 1; }
+};
+
+template <typename D>
+struct Storage<D, f32>
+{
+  static i32 run() { return 2; }
+};
+
+i32 main()
+{
+  Resize<Vector> resize;
+  (void)resize;
+  std::println(Resize<Vector>::run(), " ", Split<Vector>::run(), " ", ByValue<Vector>::run(), " ", Storage<Vector>::run());
+  return 0;
+}
