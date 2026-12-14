@@ -1571,15 +1571,55 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
   return true;
 }
 
+// Which of a class's members the parser makes once it has read the others, which a parse puts after them, whatever their tokens:
+// 1 the operator== a defaulted <=> declares (Parser::implicitEquality, its tokens the <=>'s), 2 the alias super (implicitSuper,
+// its token its base's); 0 any other.
+static int madeAfterMembers(const ClassDecl* cls, const std::vector<Decl*>& members, const Decl* m)
+{
+  if (m->kind == NodeKind::UsingAliasDecl && !cls->bases.empty() && static_cast<const UsingAliasDecl*>(m)->type == cls->bases[0].type)
+    return 2;
+  auto isOperator = [](const Decl* d, P op)
+  {
+    if (d->kind != NodeKind::FunctionDecl)
+      return false;
+    const QualifiedName& name = static_cast<const FunctionDecl*>(d)->name;
+    return name.parts.size() == 1 && name.last().special == 2 && P(name.last().opToken) == op;
+  };
+  if (!isOperator(m, P::EqEq) || !(m->flags & DF_Default))
+    return 0;
+  for (const Decl* d : members)
+    if (d != m && d->token == m->token && isOperator(d, P::Spaceship))
+      return 1;
+  return 0;
+}
+
 Span<Decl*> withFunctions(Span<Decl*> list, const std::unordered_set<const Decl*>& removed, const std::vector<Decl*>& added,
-                          Arena& arena)
+                          Arena& arena, const ClassDecl* cls)
 {
   std::vector<Decl*> out;
   for (Decl* d : list)
     if (!removed.count(d))
       out.push_back(d);
   out.insert(out.end(), added.begin(), added.end());
-  std::stable_sort(out.begin(), out.end(), [](const Decl* a, const Decl* b) { return a->token < b->token; });
+  // (Until 2026-12-14 by their tokens alone: a member grafted into a class with a base put its super first, which a parse puts
+  // last, and the class's member functions' places moved by one; the definitions the server kept named their declarations by
+  // their old places (Emitter::debugMethod), and a Windows build's debug definition of the class left one out: spec
+  // kpp/server_member_function_added_to_a_derived_class_keeps_the_class_s_debug_methods.)
+  std::unordered_map<const Decl*, int> last;
+  if (cls)
+    for (const Decl* d : out)
+      if (int rank = madeAfterMembers(cls, out, d))
+        last[d] = rank;
+  auto rankOf = [&](const Decl* d)
+  {
+    auto it = last.find(d);
+    return it == last.end() ? 0 : it->second;
+  };
+  std::stable_sort(out.begin(), out.end(), [&](const Decl* a, const Decl* b)
+  {
+    int ra = rankOf(a), rb = rankOf(b);
+    return ra != rb ? ra < rb : a->token < b->token;
+  });
   Span<Decl*> span;
   span.count = uint32_t(out.size());
   span.data = static_cast<Decl**>(arena.allocate(sizeof(Decl*) * std::max<size_t>(1, out.size()), alignof(Decl*)));
@@ -1667,7 +1707,8 @@ bool graftFunctions(Build& kept, FunctionChange& c, std::string& why)
     else if (container->kind == NodeKind::NamespaceDecl)
       static_cast<NamespaceDecl*>(container)->decls = withFunctions(static_cast<NamespaceDecl*>(container)->decls, removed, in, file.arena);
     else if (container->kind == NodeKind::ClassDecl)
-      static_cast<ClassDecl*>(container)->members = withFunctions(static_cast<ClassDecl*>(container)->members, removed, in, file.arena);
+      static_cast<ClassDecl*>(container)->members = withFunctions(static_cast<ClassDecl*>(container)->members, removed, in, file.arena,
+                                                                  static_cast<ClassDecl*>(container));
     else if (container->kind == NodeKind::EnumDecl)
       static_cast<EnumDecl*>(container)->members = withFunctions(static_cast<EnumDecl*>(container)->members, removed, in, file.arena);
   }

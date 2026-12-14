@@ -165,9 +165,10 @@
 
 
   // The list of a declaration's members (or the file's top level) with the removed functions taken
-  // out and the added ones put in, in the order of their tokens.
+  // out and the added ones put in, in the order a parse of the new text gives: of their tokens, and a
+  // class's (cls) members the parser makes after its own last (madeAfterMembers).
   Span<Decl*> withFunctions(Span<Decl*> list, const std::unordered_set<const Decl*>& removed, const std::vector<Decl*>& added,
-                            Arena& arena);
+                            Arena& arena, const ClassDecl* cls = nullptr);
 
 
   // Takes the removed functions out of the kept file and its index, points what it keeps at the
