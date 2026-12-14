@@ -1,0 +1,94 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): a top-level name declared twice is reported at the lines where its two declarations are now, after an edit that moves them and adds or takes out no declaration (a comment added in a struct above them, one in a function's body above them, both taken out again)
+// found by the edit fuzzer (2026-12-14, seed 125, language/consteval_aggregate_from_derived_slices): a comment added in a struct above `o2`'s two declarations left the error at the lines they had before (--verify-incremental: "stderr differs")
+// steps: incremental
+//--- step: the program, a name declared twice
+i32 main()
+{
+  std::println(range.low, " ", spread());
+  return 0;
+}
+// error: limits.kpp:13: error: 'range' is declared here and at
+// error: limits.kpp:11; top-level names are global, rename one of them
+//--- file: limits.kpp
+i32 spread()
+{
+  return 4;
+}
+
+struct Limits
+{
+  i32 low;
+  i32 high;
+};
+constexpr Limits range{1, 5};
+
+constexpr Limits range{2, 6};
+//--- step: a comment added in the struct above them
+i32 main()
+{
+  std::println(range.low, " ", spread());
+  return 0;
+}
+// error: limits.kpp:14: error: 'range' is declared here and at
+// error: limits.kpp:12; top-level names are global, rename one of them
+//--- file: limits.kpp
+i32 spread()
+{
+  return 4;
+}
+
+struct Limits
+{
+  // the bounds
+  i32 low;
+  i32 high;
+};
+constexpr Limits range{1, 5};
+
+constexpr Limits range{2, 6};
+//--- step: a comment added in a function's body above them
+i32 main()
+{
+  std::println(range.low, " ", spread());
+  return 0;
+}
+// error: limits.kpp:15: error: 'range' is declared here and at
+// error: limits.kpp:13; top-level names are global, rename one of them
+//--- file: limits.kpp
+i32 spread()
+{
+  // twice the lowest
+  return 4;
+}
+
+struct Limits
+{
+  // the bounds
+  i32 low;
+  i32 high;
+};
+constexpr Limits range{1, 5};
+
+constexpr Limits range{2, 6};
+//--- step: both comments taken out again
+i32 main()
+{
+  std::println(range.low, " ", spread());
+  return 0;
+}
+// error: limits.kpp:13: error: 'range' is declared here and at
+// error: limits.kpp:11; top-level names are global, rename one of them
+//--- file: limits.kpp
+i32 spread()
+{
+  return 4;
+}
+
+struct Limits
+{
+  i32 low;
+  i32 high;
+};
+constexpr Limits range{1, 5};
+
+constexpr Limits range{2, 6};
