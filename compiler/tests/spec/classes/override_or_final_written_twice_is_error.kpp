@@ -1,0 +1,22 @@
+// spec: `override` or `final` written twice on one function is an error whose fix names the word to remove, as C++'s virt-specifier-seq holds each at most once ([class.mem] 5); `final` beside `override` stays allowed (until 2026-12-14 kpp took `i32 f() override override`, which the converter wrote beside a macro of `override`)
+// error: override_or_final_written_twice_is_error.kpp:14: error: override is written twice: remove `override`
+// error: override_or_final_written_twice_is_error.kpp:15: error: final is written twice: remove `final`
+class Base
+{
+public:
+  virtual i32 f() { return 1; }
+  virtual i32 g() { return 2; }
+  virtual i32 h() { return 3; }
+};
+class Derived : public Base
+{
+public:
+  i32 f() override override { return 4; }
+  i32 g() final final { return 5; }
+  i32 h() final override { return 6; }
+};
+i32 main()
+{
+  Derived d;
+  return d.f() + d.g() + d.h();
+}
