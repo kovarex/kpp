@@ -2162,14 +2162,21 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   rechecked = rechecked && (readingInstances.empty() ||
                             global.recheckInstancesOf({}, readingInstances, why, &droppedInstances, &instancesOfReaders,
                                                       &kept.droppedClasses, &unasked));
+  // The files walked again on the build's threads, as a build from scratch walks them (resolveAll): a walk's statistics are
+  // its file's own, which the tasks it queued add to once every walk is done. (Until 2026-12-14 one file after another: the
+  // game's edit that adds a data member to Inserter walks 9 files again, 0.52 s, now 0.19 s on 4 threads.)
   for (size_t index : walked)
   {
-    ResolveStats s;
+    ResolveStats& s = kept.stats[index];
+    s = ResolveStats{};
     s.fileIndex = uint32_t(index);
     s.collectWhy = kept.options.showWhy > 0;
-    global.resolveFile(*kept.parsed[index], kept.lexed[index].tokens, kept.files[index].text, s);
-    kept.stats[index] = std::move(s);
   }
+  global.resolveAll(walked.size(), kept.options.threads, [&](size_t n)
+  {
+    size_t index = walked[n];
+    global.resolveFile(*kept.parsed[index], kept.lexed[index].tokens, kept.files[index].text, kept.stats[index]);
+  });
   auto inFileOrder = [](const Decl* a, const Decl* b)
   {
     uint32_t fa = a->file ? a->file->index : UINT32_MAX, fb = b->file ? b->file->index : UINT32_MAX;

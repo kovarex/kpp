@@ -3868,6 +3868,8 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
   std::unordered_set<const Impl::InstanceRecord*> drop;
   for (Impl::InstanceShard& shard : impl->instanceShards)
   {
+    if (changed.empty())
+      break; // (the readers alone, below: no instance is of a changed function, and no shard is read for one)
     std::lock_guard lock(shard.mutex);
     for (auto& [key, record] : shard.map)
       if ((record->recheck && changed.count(record->recheck->source)) || changed.count(record->of))
@@ -4131,35 +4133,50 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
   // more_is_incremental).
   if (!requestedBefore.empty())
   {
-    auto drop = [&](Dependencies& d)
+    // The units' lists are read until each of them is found asked for, those of the instances checked again first (the likeliest
+    // to ask for them again). Until 2026-12-14 every list was read: the game's edit that adds a data member to Inserter checks
+    // one instance again, which asks again for the 2 it asked for, and reading every list took 0.4 s of its 1.6 s of checks.
+    auto found = [&](Dependencies& d)
     {
       std::lock_guard lock(d.mutex);
       for (auto& [kind, what] : d.list.uses)
         requestedBefore.erase(what);
+      return requestedBefore.empty();
     };
-    for (Impl::DeclDependencyShard& shard : impl->declDependencies)
+    auto findAll = [&]
     {
-      std::lock_guard lock(shard.mutex);
-      for (auto& [key, deps] : shard.map)
-        drop(*deps);
-    }
-    {
-      std::lock_guard lock(impl->typeDependenciesMutex);
-      for (auto& deps : impl->typeDependencies)
-        drop(*deps);
-    }
-    for (Impl::InstanceShard& shard : impl->instanceShards)
-    {
-      std::lock_guard lock(shard.mutex);
-      for (auto& [key, record] : shard.map)
-        drop(record->deps);
-    }
-    for (Impl::InstShard& shard : impl->instShards)
-    {
-      std::lock_guard lock(shard.mutex);
-      for (auto& [key, inst] : shard.classes)
-        drop(inst->deps);
-    }
+      for (Impl::InstanceRecord* r : stale)
+        if (found(r->deps))
+          return;
+      for (Impl::DeclDependencyShard& shard : impl->declDependencies)
+      {
+        std::lock_guard lock(shard.mutex);
+        for (auto& [key, deps] : shard.map)
+          if (found(*deps))
+            return;
+      }
+      {
+        std::lock_guard lock(impl->typeDependenciesMutex);
+        for (auto& deps : impl->typeDependencies)
+          if (found(*deps))
+            return;
+      }
+      for (Impl::InstanceShard& shard : impl->instanceShards)
+      {
+        std::lock_guard lock(shard.mutex);
+        for (auto& [key, record] : shard.map)
+          if (found(record->deps))
+            return;
+      }
+      for (Impl::InstShard& shard : impl->instShards)
+      {
+        std::lock_guard lock(shard.mutex);
+        for (auto& [key, inst] : shard.classes)
+          if (found(inst->deps))
+            return;
+      }
+    };
+    findAll();
     if (!requestedBefore.empty() && !unasked)
       return why = "an instance an old template body asked for that nothing asks for now", false;
     if (unasked)
