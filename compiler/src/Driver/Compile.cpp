@@ -1060,12 +1060,16 @@ int compile(int argc, char** argv)
         writeOutCFunctionMacros(editTexts);
         writeOutCStatementMacros(editTexts);
       }
-      // (C++: the macros that open and close namespaces written out, so that the parse reads the namespaces: Blender's
-      // AUD_NAMESPACE_BEGIN, Cycles' CCL_NAMESPACE_BEGIN of a -D flag; those that are a namespace's name, glog's and
-      // gflags' MUTEX_NAMESPACE, as each text reads them; those that are a statement's heads, Blender's LOOP_POINTS;
-      // and the macros of specifier words, which the parse takes for macros whatever their case: Cycles' ccl_device)
+      // (C++: clang's nullability qualifiers erased, which say nothing kpp keeps, VMA's `#define VMA_NULLABLE
+      // _Nullable`; the macros that open and close namespaces written out, so that the parse reads the namespaces:
+      // Blender's AUD_NAMESPACE_BEGIN, Cycles' CCL_NAMESPACE_BEGIN of a -D flag; those that are a namespace's name,
+      // glog's and gflags' MUTEX_NAMESPACE, as each text reads them; those that are a statement's heads, Blender's
+      // LOOP_POINTS; and the macros of specifier words, which the parse takes for macros whatever their case: Cycles'
+      // ccl_device)
       else
       {
+        for (std::string* text : editTexts)
+          eraseNullabilityQualifiers(*text);
         writeOutNamespaceMacros(editTexts);
         writeOutNamespaceNameMacros(editTexts, editPaths);
         writeOutStatementHeadMacros(editTexts);

@@ -360,6 +360,67 @@ int spellCStaticAsserts(std::string& text)
   return count;
 }
 
+// C++: clang's nullability qualifiers (`_Nonnull`, `_Nullable`, `_Nullable_result`, `_Null_unspecified`), which say
+// nothing about a pointer's type or its code, only what clang's warnings and sanitizers check, erased from the texts,
+// directives' included, as the C import's parse drops them: so a macro of one is a macro of nothing, erased at its uses
+// (Vulkan Memory Allocator's `#define VMA_NULLABLE _Nullable` under clang, `VmaAllocator VMA_NULLABLE allocator`). Each
+// goes as as many spaces, so that every other place keeps its line and column. Until 2026-12-14 such a macro was a
+// constant of the qualifier's name, its uses parse errors (38 errors of Blender's check, in vk_mem_alloc).
+int eraseNullabilityQualifiers(std::string& text)
+{
+  static const std::array<std::string_view, 4> qualifiers = {"_Nonnull", "_Nullable", "_Nullable_result",
+                                                              "_Null_unspecified"};
+  if (text.find("_N") == std::string::npos)
+    return 0;
+  int count = 0;
+  for (size_t i = 0; i < text.size();)
+  {
+    char c = text[i];
+    if (c == '/' && i + 1 < text.size() && (text[i + 1] == '/' || text[i + 1] == '*'))
+    {
+      size_t end = text[i + 1] == '/' ? text.find('\n', i) : text.find("*/", i + 2);
+      i = end == std::string::npos ? text.size() : end + (text[i + 1] == '/' ? 0 : 2);
+      continue;
+    }
+    // (a raw string, whose text holds quotes that end nothing, and a number's digit separator, `1'000`, which starts
+    // no character literal)
+    if (size_t raw = c == '"' ? rawStringEnd(text, i) : std::string::npos; raw != std::string::npos)
+    {
+      i = raw;
+      continue;
+    }
+    if (c == '\'' && isDigitSeparator(text, i))
+    {
+      ++i;
+      continue;
+    }
+    if (c == '"' || c == '\'')
+    {
+      size_t j = i + 1;
+      while (j < text.size() && text[j] != c && text[j] != '\n')
+        j += text[j] == '\\' ? 2 : 1;
+      i = j + 1;
+      continue;
+    }
+    if (!isIdentChar(c))
+    {
+      ++i;
+      continue;
+    }
+    size_t j = i;
+    while (j < text.size() && isIdentChar(text[j]))
+      ++j;
+    std::string_view word(text.data() + i, j - i);
+    if (std::find(qualifiers.begin(), qualifiers.end(), word) != qualifiers.end())
+    {
+      text.replace(i, j - i, j - i, ' ');
+      ++count;
+    }
+    i = j;
+  }
+  return count;
+}
+
 namespace
 {
   // A function-like macro of a C library's texts.

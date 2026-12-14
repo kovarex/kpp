@@ -114,6 +114,9 @@ std::string applyConvertInPlaceIncludes(const std::filesystem::path& overridesDi
 // C11's _Static_assert in a C input's text spelled static_assert (Converter/SourceEdits.inl), before anything reads it.
 // Returns how many it spelled so.
 int spellCStaticAsserts(std::string& text);
+// Clang's nullability qualifiers (_Nonnull, _Nullable, ...) in a C++ input's text erased (Converter/SourceEdits.inl),
+// before anything reads it. Returns how many it erased.
+int eraseNullabilityQualifiers(std::string& text);
 // The macros a C library's recipe names (overridesDir's written-out-macros.txt: OpenSSL's STACK_OF), written out at each
 // use in its inputs' texts before anything reads them, as C expands them (Converter/SourceEdits.inl). Returns the errors,
 // empty if none; written counts the uses it wrote out.

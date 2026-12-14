@@ -1783,6 +1783,12 @@ namespace
         }
         else if (atIdent() && spelling() == "__restrict")
           advance();
+        // (a macro of specifier words of the C++ the converter reads where a qualifier stands, after the type or its
+        // `*`, ParsedFile::specifierMacros: Cycles' `float *ccl_restrict buffer`, Vulkan Memory Allocator's `VmaAllocator
+        // VMA_NULLABLE* VMA_NOT_NULL pAllocator`, macros of nothing once clang's nullability qualifiers go; until
+        // 2026-12-14 the macro was read as the declarator's name, and the parse lost there)
+        else if (out.specifierMacros && atIdent() && out.specifierMacros->count(spelling()))
+          advance();
         else if (at(P::ColonColon) && at(P::Star, 1))
         {
           // T C::* : the qualified name was already consumed into `type`; treat as member pointer.

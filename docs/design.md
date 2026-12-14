@@ -2113,6 +2113,9 @@ by one, again at every upstream update.
   `#define SIZE 1024*1024` (`x / SIZE` would change), strings (sizeof), bodies naming a variable (the use's local in
   C), macros defined twice, and every header's macro (each library's interface: its home is the library's scope,
   section 16).
+- C++: clang's nullability qualifiers (`_Nonnull`, `_Nullable`, `_Nullable_result`, `_Null_unspecified`) go, as kpp
+  has none and they change no code; so a macro of one (Vulkan Memory Allocator's `#define VMA_NULLABLE _Nullable` under
+  clang) is a macro of nothing, which goes at its uses.
 - C++: an object-like macro whose text is an operation, an operator between two operands outside any brackets (`#define
   SUM 1 + 2`, `1u << 1`, `a ? b : c`), is written out at its uses, as the preprocessor writes it, so that the operators
   around a use take its operands apart (`SUM * 3` is 7, `~FLAG` of `1u << 1` is `~1u << 1`); so is one whose text names
