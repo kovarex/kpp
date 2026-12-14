@@ -1,0 +1,11 @@
+// A header's macro constants inside its namespace that name others of its constants, or NULL (Blender's
+// ED_transform.hh: `#define P_MIRROR_DUMMY (P_MIRROR | (1 << 1))` in namespace blender::ed::transform, and
+// UI_interface_icons.hh's `#define UI_NO_ICON_OVERLAY_TEXT NULL` in namespace blender::ui), which other namespaces name.
+
+const auto P_MIRROR = (1 << 0);
+const auto P_MIRROR_DUMMY = (P_MIRROR | (1 << 1));
+const auto P_SNAP = (1 << 6);
+const auto P_GEO_SNAP = (P_SNAP | (1 << 7));
+const auto P_NO_OVERLAY_TEXT = nullptr;
+namespace blender::transform {
+}  // namespace blender::transform

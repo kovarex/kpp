@@ -3453,6 +3453,37 @@
     // aside (knownMacros, knownFunctionMacros, argumentMacros).
     std::set<std::string> ownMacroNames;
     bool ownMacro(const std::string& name) const { return ownMacroNames.count(name) != 0; }
+    // C++: the macro constants of this file that its conversion wrote at the file's scope so far, at its top level or
+    // before the namespace or the function they were defined in, which a later constant's value may name where it goes
+    // there too (convertPreprocessor: ED_transform.hh's `#define P_MIRROR_DUMMY (P_MIRROR | (1 << 1))`).
+    std::set<std::string> fileScopeMacroConstants;
+    // How many #define lines of the file's text define name (`#define NAME`, `#  define NAME(`): the directives alone, not
+    // a comment that names one.
+    size_t macroDefinitionLines(const std::string& name) const
+    {
+      size_t count = 0;
+      for (size_t line = 0; line < text.size();)
+      {
+        size_t k = line;
+        while (k < text.size() && (text[k] == ' ' || text[k] == '\t'))
+          ++k;
+        if (k < text.size() && text[k] == '#')
+        {
+          ++k;
+          while (k < text.size() && (text[k] == ' ' || text[k] == '\t'))
+            ++k;
+          size_t n = k + 6;
+          if (text.compare(k, 6, "define") == 0)
+            while (n < text.size() && (text[n] == ' ' || text[n] == '\t'))
+              ++n;
+          count += text.compare(k, 6, "define") == 0 && n > k + 6 && text.compare(n, name.size(), name) == 0 &&
+                   (n + name.size() >= text.size() || !isIdentChar(text[n + name.size()]));
+        }
+        size_t end = text.find('\n', line);
+        line = end == std::string::npos ? text.size() : end + 1;
+      }
+      return count;
+    }
     // The functions the converted files define at a named namespace's scope with external linkage, by their qualified
     // name (convertToKpp), for a declaration of one through its function type's alias in another file (functionDeclaredByType).
     const std::set<std::string>* definedFunctions = nullptr;

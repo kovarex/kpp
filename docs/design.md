@@ -2119,6 +2119,14 @@ by one, again at every upstream update.
   such a macro, with that macro's text in it. A sign or another prefix operator before an operand (`-1`, `~0u`), a
   type's `*` or `&` (`Node *`), a template's angle brackets (`Limits<int>::value`) and a parenthesized operation are no
   operation: such a macro is a constant as any other, also one whose parentheses hold a choice (`(a < b ? a : b)`).
+- C++: a macro constant (`const auto NAME = value;`, `private` in a source file) is the rest of its file's and its
+  includers', as the preprocessor makes it every later line's, not its scope's alone. One defined in a namespace or
+  among a function's statements, whose value is literals (numbers, strings, `true`, `false`, `nullptr`, `NULL` and the
+  file's constants written so before it), is written before its outermost namespace where the code after that
+  namespace names it, or the code after the function (one the file defines once and names nowhere before its
+  #define); a header's in a namespace is written so where no file of the conversion gives its name another text, its
+  includers naming it in other namespaces. One that only its scope's code names stays there. A `NULL` in a constant's
+  value is `nullptr`, as in code.
 - C++: an object-like macro that is a namespace's name (gflags' `#define GFLAGS_NAMESPACE google`; glog's and gflags'
   MUTEX_NAMESPACE, each its own library's namespace) is written out after `namespace` and before `::`, in the code and
   in other macros' bodies, as the definition the file reads there gives it: by its own #define, #undef and #include
