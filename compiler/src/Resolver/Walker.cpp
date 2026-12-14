@@ -14396,6 +14396,13 @@ auto GlobalScope::Impl::Walker::typeOfBinaryOperator(BinaryExpr* b, OperatorCall
       default:
         break;
     }
+  std::string refused = builtinOperatorRefused(op, ls, rs, b->lhs, b->rhs);
+  if (!refused.empty() && (probing || substituting || op != P::Assign)) // (`=` in a body: the conversion's own error)
+  {
+    if (!substituting) // (there a substitution failure)
+      reportHere(b->token, refused);
+    return unknown(Why::Operator);
+  }
   switch (op)
   {
     case P::Assign: case P::PlusAssign: case P::MinusAssign: case P::StarAssign: case P::SlashAssign:
@@ -14902,6 +14909,12 @@ auto GlobalScope::Impl::Walker::typeOfUnaryOperator(UnaryExpr* u, OperatorCall& 
     t = c;
     s = types.stripRef(c);
   }
+  if (std::string refused = builtinOperatorRefused(op, s, nullptr, u->operand, nullptr); !refused.empty())
+  {
+    if (!substituting) // (there a substitution failure)
+      reportHere(u->token, refused);
+    return unknown(Why::Operator);
+  }
   switch (op)
   {
     case P::Star:
@@ -14959,6 +14972,276 @@ auto GlobalScope::Impl::Walker::typeOfUnaryOperator(UnaryExpr* u, OperatorCall& 
         checkAssignable(u->token, op == P::PlusPlus ? "the operand of ++" : "the operand of --", u->operand, t);
       return u->postfix ? types.unqualified(s) : t;
     default: return unknown(Why::Unsupported);
+  }
+}
+
+auto GlobalScope::Impl::Walker::builtinOperatorRefused(P op, const Ty* l, const Ty* r, Expr* le, Expr* re) -> std::string
+{
+  // Until 2026-12-14 the walk gave each of these operators a type whatever its scalar operands were, so a requirement
+  // or a concept that probes one held where C++'s does not: of the 4,428 pairs of an operator and the operand types bool,
+  // char, i32, u32, f64, i32*, const i32*, void*, a pointer to a function, std::nullptr_t, a pointer to a member and
+  // i64*, 3,205 held in kpp where clang has no such operator (`requires (T a) { a % a; }` of f64, `-a` of i32*,
+  // `a < a` of std::nullptr_t, `a += 1.5` of i32*), and in a body `f % 2` of a double was LLVM's frem, `nullptr <
+  // nullptr` false, and `-nullptr` a constant (`Box<-nullptr>` the Box<nullptr> specialization), each without a word.
+  auto ruled = [&](const Ty* t) {
+    if (!t || !t->isKnown() || types.isDependent(t) || Impl::mentionsUnknown(t))
+      return false;
+    switch (t->kind)
+    {
+      case TyKind::Bool: case TyKind::Char: case TyKind::Int: case TyKind::Float: case TyKind::Nullptr: case TyKind::Pointer:
+      case TyKind::Array: case TyKind::Function: case TyKind::MemberPointer:
+        return true;
+      default:
+        return false;
+    }
+  };
+  l = l ? types.unqualified(types.stripRef(l)) : nullptr;
+  r = r ? types.unqualified(types.stripRef(r)) : nullptr;
+  if (!ruled(l) || (r && !ruled(r)))
+    return {};
+  // What a pointer points to, unqualified: an array's element, and a function itself, as they decay; null for no pointer.
+  auto pointee = [&](const Ty* t) -> const Ty* {
+    if ((t->kind == TyKind::Pointer || t->kind == TyKind::Array) && t->inner)
+      return types.unqualified(t->inner);
+    return t->kind == TyKind::Function ? t : nullptr;
+  };
+  auto integral = [](const Ty* t) { return t->kind == TyKind::Bool || t->kind == TyKind::Char || t->kind == TyKind::Int; };
+  auto objectPointer = [&](const Ty* t) {
+    const Ty* p = pointee(t);
+    return p && p->kind != TyKind::Function && p->kind != TyKind::Void;
+  };
+  auto functionPointer = [&](const Ty* t) {
+    const Ty* p = pointee(t);
+    return p && p->kind == TyKind::Function;
+  };
+  // Two function types alike but for noexcept, whose pointers have a composite pointer type ([expr.type] 4).
+  auto sameFunction = [](const Ty* a, const Ty* b) {
+    if (a == b)
+      return true;
+    if (a->inner != b->inner || a->variadic != b->variadic || (a->count & ~2u) != (b->count & ~2u) || a->args.size() != b->args.size())
+      return false;
+    for (size_t i = 0; i < a->args.size(); ++i)
+      if (a->args[i] != b->args[i])
+        return false;
+    return true;
+  };
+  // Two types alike but for their qualifiers at each level of pointers and arrays (`i32**` and `const i32* const*`,
+  // `f32[4]` and `const f32[4]`, whose const is its elements'), which qualification conversions bring to one ([conv.qual]
+  // 1: an array of a bound and one of none are alike too).
+  auto similar = [&](const Ty* a, const Ty* b) {
+    for (int depth = 0; depth < 16 && a && b; ++depth)
+    {
+      a = types.unqualified(a);
+      b = types.unqualified(b);
+      if (a == b)
+        return true;
+      bool pointers = a->kind == TyKind::Pointer && b->kind == TyKind::Pointer;
+      bool arrays = a->kind == TyKind::Array && b->kind == TyKind::Array && (a->count == b->count || !a->count || !b->count);
+      if (!pointers && !arrays)
+        return false;
+      a = a->inner;
+      b = b->inner;
+    }
+    return false;
+  };
+  // Two pointers of a composite pointer type ([expr.type] 4): to similar types, one to void and the other to an object,
+  // to a class and a class derived from it (classes not both defined, or with a base not known, are not decided here),
+  // or to functions of one type but for noexcept.
+  auto composite = [&](const Ty* a, const Ty* b) {
+    const Ty* pa = pointee(a);
+    const Ty* pb = pointee(b);
+    if (!pa || !pb)
+      return false;
+    if (pa->kind == TyKind::Function || pb->kind == TyKind::Function)
+      return pa->kind == TyKind::Function && pb->kind == TyKind::Function && sameFunction(pa, pb);
+    if (pa->kind == TyKind::Void || pb->kind == TyKind::Void || similar(pa, pb))
+      return true;
+    if (pa->kind != TyKind::Class || pb->kind != TyKind::Class)
+      return false;
+    if (impl.isBaseClass(pa, pb) || impl.isBaseClass(pb, pa))
+      return true;
+    return !impl.classDefinition(pa) || !impl.classDefinition(pb) || hasUnknownBase(impl.classScopeOf(pa), 0) ||
+           hasUnknownBase(impl.classScopeOf(pb), 0);
+  };
+  // A literal 0, a null pointer constant ([conv.ptr] 1): `p == 0` (in a body the literal's own error says to write
+  // nullptr: noteZeroNull). Also a constant of a C header whose value is a literal 0, as the import makes a macro of one,
+  // for C++ reads the macro's literal where it is written: X11's `#define None 0L` (`context != None`), OpenXR's
+  // XR_NULL_HANDLE, which is `0` outside C++.
+  auto zero = [&](Expr* e) {
+    while (e && e->kind == NodeKind::ParenExpr)
+      e = static_cast<ParenExpr*>(e)->inner;
+    const ParsedFile* in = nullptr; // the header whose text spells the literal, for a constant of one
+    if (e && e->kind == NodeKind::NameExpr)
+    {
+      Decl* d = static_cast<NameExpr*>(e)->resolved;
+      if (!d || d->kind != NodeKind::VariableDecl || !d->file || !d->file->isImported || !d->file->tokens)
+        return false;
+      auto* v = static_cast<VariableDecl*>(d);
+      if (!v->type || v->type->kind != NodeKind::ConstType || !static_cast<ConstType*>(v->type)->isConst)
+        return false;
+      in = d->file;
+      for (e = v->init; e && e->kind == NodeKind::ParenExpr;)
+        e = static_cast<ParenExpr*>(e)->inner;
+    }
+    if (!e || e->kind != NodeKind::LiteralExpr || static_cast<LiteralExpr*>(e)->literalKind != TokenKind::Number)
+      return false;
+    auto* literal = static_cast<LiteralExpr*>(e);
+    if (!in)
+      return isZeroLiteral(spelling(literal));
+    if (literal->token >= in->tokens->size())
+      return false;
+    const Token& t = (*in->tokens)[literal->token];
+    return isZeroLiteral(in->text.substr(t.offset, t.length));
+  };
+  bool numbers = l->isArithmetic() && r && r->isArithmetic();
+  // C++'s rule that a binary operator o does not meet with these operands, or empty where it does.
+  auto binaryRule = [&](P o) -> std::string {
+    std::string os(punctuatorSpelling(o));
+    bool lp = pointee(l) != nullptr;
+    bool rp = pointee(r) != nullptr;
+    switch (o)
+    {
+      case P::Star: case P::Slash:
+        return numbers ? std::string() : "C++'s " + os + " takes two numbers ([expr.mul] 2)";
+      case P::Percent:
+        if (integral(l) && integral(r))
+          return {};
+        return numbers ? "C++'s % takes two integers ([expr.mul] 2): std::fmod takes floating values" : "C++'s % takes two integers ([expr.mul] 2)";
+      case P::Amp: case P::Pipe: case P::Caret:
+        return integral(l) && integral(r) ? std::string() : "C++'s " + os + " takes two integers (" +
+               (o == P::Amp ? "[expr.bit.and] 1" : o == P::Caret ? "[expr.xor] 1" : "[expr.or] 1") + ")";
+      case P::Shl: case P::Shr:
+        return integral(l) && integral(r) ? std::string() : "C++'s shift takes two integers ([expr.shift] 1)";
+      case P::Plus:
+        if (numbers || (objectPointer(l) && integral(r)) || (integral(l) && objectPointer(r)))
+          return {};
+        return "C++'s + takes two numbers, or a pointer to an object and an integer ([expr.add] 1)";
+      case P::Minus:
+        if (numbers || (objectPointer(l) && integral(r)) || (objectPointer(l) && objectPointer(r) && pointee(l) == pointee(r)))
+          return {};
+        return "C++'s - takes two numbers, a pointer to an object and an integer, or two pointers to one type ([expr.add] 2)";
+      case P::Less: case P::Greater: case P::LessEq: case P::GreaterEq:
+        if (numbers || (lp && rp && composite(l, r)))
+          return {};
+        return "C++'s " + os + " orders two numbers, or two pointers of a common pointer type: no std::nullptr_t and no pointer to "
+                               "a member ([expr.rel] 2)";
+      case P::Spaceship:
+        if (numbers && (l->kind == TyKind::Bool) == (r->kind == TyKind::Bool))
+        {
+          // Each integer operand converts to the usual arithmetic conversions' type without narrowing, but to a floating
+          // one ([expr.spaceship] 4): not `a <=> b` of an i32 a and a u32 b, as `a <=> 1u` of a constant a that fits is.
+          const Ty* common = arithmetic(l, r);
+          std::string why;
+          if (common && integral(common) && ((integral(l) && narrows(le, l, common, why)) || (integral(r) && narrows(re, r, common, why))))
+            return "C++'s <=> converts no operand narrowing to their common type, " + why + " ([expr.spaceship] 4)";
+          return {};
+        }
+        if (lp && rp && !functionPointer(l) && composite(l, r))
+          return {};
+        return "C++'s <=> orders two numbers (a bool only with a bool), or two pointers to objects of a common pointer type "
+               "([expr.spaceship] 2, 7, 8)";
+      case P::EqEq: case P::NotEq:
+      {
+        bool lnull = l->kind == TyKind::Nullptr || (l->isArithmetic() && zero(le));
+        bool rnull = r->kind == TyKind::Nullptr || (r->isArithmetic() && zero(re));
+        bool laddress = lp || l->kind == TyKind::MemberPointer || l->kind == TyKind::Nullptr;
+        bool raddress = rp || r->kind == TyKind::MemberPointer || r->kind == TyKind::Nullptr;
+        if (numbers || (lp && rp && composite(l, r)) || (l->kind == TyKind::MemberPointer && r->kind == TyKind::MemberPointer) ||
+            (laddress && rnull) || (lnull && raddress))
+          return {};
+        // A pointer to a function and a void*, which have no composite pointer type ([expr.type] 4: void* takes pointers
+        // to objects): clang and GCC compare them in a body as their extension (-Wpedantic's warning alone) and refuse them in
+        // a requirement, and kpp's code generation converts neither to the other without a cast (Blender's
+        // `rdc.draw == draw_fn` of a void* draw_fn).
+        auto voidPointer = [&](const Ty* t) {
+          const Ty* p = pointee(t);
+          return t->kind == TyKind::Pointer && p && p->kind == TyKind::Void;
+        };
+        if ((functionPointer(l) && voidPointer(r)) || (voidPointer(l) && functionPointer(r)))
+          return "a pointer to a function and a void* have no common pointer type in C++ ([expr.type] 4): cast the void* to "
+                 "the function's pointer type";
+        return "C++'s " + os + " compares two numbers, two pointers of a common pointer type, two pointers to members, or one of "
+                               "them with nullptr ([expr.eq] 2)";
+      }
+      default:
+        return {};
+    }
+  };
+  std::string spelled(punctuatorSpelling(op));
+  auto refused = [&](const std::string& rule) {
+    return "no built-in " + spelled + " takes " + types.toString(l, &symbols) + (r ? " and " + types.toString(r, &symbols) : std::string()) +
+           ": " + rule;
+  };
+  if (!r)
+    switch (op)
+    {
+      case P::Plus:
+        return l->isArithmetic() || pointee(l) ? std::string() : refused("C++'s unary + takes a number or a pointer ([expr.unary.op] 7)");
+      case P::Minus:
+        return l->isArithmetic() ? std::string() : refused("C++'s unary - takes a number ([expr.unary.op] 8)");
+      case P::Tilde:
+        return integral(l) ? std::string() : refused("C++'s ~ takes an integer ([expr.unary.op] 10)");
+      case P::Star:
+        if (const Ty* p = pointee(l); p && p->kind == TyKind::Void)
+          return refused("a void* points to no object in C++: convert it to the pointer it holds first ([expr.unary.op] 1)");
+        return pointee(l) ? std::string() : refused("C++'s unary * takes a pointer ([expr.unary.op] 1)");
+      case P::PlusPlus: case P::MinusMinus:
+        if ((l->isArithmetic() && l->kind != TyKind::Bool) || (l->kind == TyKind::Pointer && objectPointer(l)))
+          return {};
+        return refused("C++'s " + spelled + " takes a number other than bool, or a pointer to an object ([expr.pre.incr] 1, [expr.post.incr] 1)");
+      default:
+        return {};
+    }
+  switch (op)
+  {
+    case P::PlusAssign: case P::MinusAssign: case P::StarAssign: case P::SlashAssign: case P::PercentAssign: case P::AmpAssign:
+    case P::PipeAssign: case P::CaretAssign: case P::ShlAssign: case P::ShrAssign:
+    {
+      // `a op= b` of a number a is `a = a op b`, of a pointer to an object `+=` or `-=` of an integer ([expr.ass] 6); and
+      // `b += p` of a bool b and a pointer to an object p, whose sum converts to bool.
+      if (l->kind == TyKind::Pointer && objectPointer(l) && (op == P::PlusAssign || op == P::MinusAssign) && integral(r))
+        return {};
+      if (l->kind == TyKind::Bool && op == P::PlusAssign && objectPointer(r))
+        return {};
+      if (!numbers)
+        return refused("C++'s " + spelled + " changes a number by a number" +
+                       std::string(op == P::PlusAssign || op == P::MinusAssign ? ", or a pointer to an object by an integer" : "") + " ([expr.ass] 6)");
+      static const std::pair<P, P> plain[] = {{P::PlusAssign, P::Plus},   {P::MinusAssign, P::Minus}, {P::StarAssign, P::Star},
+                                              {P::SlashAssign, P::Slash}, {P::PercentAssign, P::Percent}, {P::AmpAssign, P::Amp},
+                                              {P::PipeAssign, P::Pipe},   {P::CaretAssign, P::Caret}, {P::ShlAssign, P::Shl},
+                                              {P::ShrAssign, P::Shr}};
+      P binary = std::find_if(std::begin(plain), std::end(plain), [&](const std::pair<P, P>& p) { return p.first == op; })->second;
+      std::string rule = binaryRule(binary);
+      return rule.empty() ? rule : refused(spelled + " is " + std::string(punctuatorSpelling(binary)) + " and an assignment, and " + rule);
+    }
+    case P::Assign:
+    {
+      // (A requirement's probe of `a = b`: what conversionRank does not decide, of a null pointer, a pointer to a member
+      // or to a function ([conv.ptr], [conv.mem], [conv.bool], [conv.fctptr]); an array or a function is no modifiable
+      // lvalue ([expr.ass] 1).)
+      bool rnull = r->kind == TyKind::Nullptr || (r->isArithmetic() && zero(re));
+      bool fine = true;
+      if (l->kind == TyKind::Array || l->kind == TyKind::Function)
+        fine = false;
+      else if (l->kind == TyKind::Bool)
+        fine = r->kind != TyKind::Nullptr;
+      else if (l->isArithmetic())
+        fine = r->isArithmetic();
+      else if (l->kind == TyKind::Nullptr)
+        fine = rnull;
+      else if (l->kind == TyKind::MemberPointer)
+        fine = rnull || r->kind == TyKind::MemberPointer;
+      else if (functionPointer(l))
+        fine = rnull || (functionPointer(r) && (pointee(r) == pointee(l) || (sameFunction(pointee(r), pointee(l)) && !pointee(l)->isNoexcept())));
+      else
+        fine = rnull || (pointee(r) && !functionPointer(r));
+      return fine ? std::string() : refused("the value does not convert to the operand's type in C++ ([expr.ass] 3)");
+    }
+    default:
+    {
+      std::string rule = binaryRule(op);
+      return rule.empty() ? rule : refused(rule);
+    }
   }
 }
 
