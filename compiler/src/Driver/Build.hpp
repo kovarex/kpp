@@ -102,6 +102,10 @@
     // its file): the names in the code carry the numbers (`f::Local@6c1f0e2a_3`), so codegen runs in full (its session keeps
     // the types' names). See remapKeptFile.
     bool positionalCodegenInFull = false;
+    // An incremental build took out a closure that instances were made for (its lambda in a replaced body, or in a declaration
+    // taken out): their records go (dropUnusedInstances), also when no request of an old walk is gone, as when codegen made the
+    // only one (a generic lambda converted to a pointer to function). See remapKeptFile.
+    bool closureInstancesGone = false;
     // --debug-info: the kept functions whose lines an edit moved (emitted again for their line tables, not for their code).
     std::vector<FunctionDecl*> movedLines;
     // The files whose lines an edit moved, with their lines before and after (remapKeptFile): the kept objects of the modules

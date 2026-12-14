@@ -1,0 +1,221 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives, each from the kept program (docs/compile-speed.md, "What an edit builds again"): a function's generic lambdas (one called, one converted to a pointer to function, one holding another) and a function template's, edited inside, the functions holding them made i64s from i32s and i32s again, taken out and added again: the lambdas of a changed or removed body are new ones, and the instances made for the old ones go with them (the pointer's, which codegen made, too)
+// found by the edit fuzzer's gaps (2026-12-14, after seed 127): an edit inside a generic lambda, or a function holding one taken out, was "not incremental: a kept node's token has no place in the new version" (a build from scratch), and a function holding one made an i64 was "codegen in full: a lambda or a local type was renumbered"
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  std::println(called(), " ", pointer(), " ", nested(), " ", scaled(7), " ", kept());
+  return 0;
+}
+// expect: 100 100 14 14 7
+//--- file: lambdas.kpp
+using Twice = i32(i32);
+
+i32 kept() { return 7; }
+
+i32 called()
+{
+  auto generic = [](auto x) { return x * 2; };
+  return generic(50);
+}
+
+i32 pointer()
+{
+  Twice* generic = [](auto x) { return x * 2; };
+  return generic(50);
+}
+
+i32 nested()
+{
+  auto outer = [](auto x)
+  {
+    auto inner = [x](auto y) { return x * y + 2; };
+    return inner(3);
+  };
+  return outer(4);
+}
+//--- file: scaled.kpp
+template<typename T>
+T scaled(T v)
+{
+  auto by = [](auto x) { return x * 2; };
+  return by(v);
+}
+//--- step: the lambdas edited inside
+i32 main()
+{
+  std::println(called(), " ", pointer(), " ", nested(), " ", scaled(7), " ", kept());
+  return 0;
+}
+// expect: 150 150 15 21 7
+//--- file: lambdas.kpp
+using Twice = i32(i32);
+
+i32 kept() { return 7; }
+
+i32 called()
+{
+  auto generic = [](auto x) { return x * 3; };
+  return generic(50);
+}
+
+i32 pointer()
+{
+  Twice* generic = [](auto x) { return x * 3; };
+  return generic(50);
+}
+
+i32 nested()
+{
+  auto outer = [](auto x)
+  {
+    auto inner = [x](auto y) { return x * y + 3; };
+    return inner(3);
+  };
+  return outer(4);
+}
+//--- file: scaled.kpp
+template<typename T>
+T scaled(T v)
+{
+  auto by = [](auto x) { return x * 3; };
+  return by(v);
+}
+//--- step: the functions holding them made i64s
+i32 main()
+{
+  std::println(called(), " ", pointer(), " ", nested(), " ", scaled(7), " ", kept());
+  return 0;
+}
+// expect: 150 150 15 21 7
+//--- file: lambdas.kpp
+using Twice = i32(i32);
+
+i32 kept() { return 7; }
+
+i64 called()
+{
+  auto generic = [](auto x) { return x * 3; };
+  return generic(50);
+}
+
+i64 pointer()
+{
+  Twice* generic = [](auto x) { return x * 3; };
+  return generic(50);
+}
+
+i64 nested()
+{
+  auto outer = [](auto x)
+  {
+    auto inner = [x](auto y) { return x * y + 3; };
+    return inner(3);
+  };
+  return outer(4);
+}
+//--- file: scaled.kpp
+template<typename T>
+T scaled(T v)
+{
+  auto by = [](auto x) { return x * 3; };
+  return by(v);
+}
+//--- step: i32s again
+i32 main()
+{
+  std::println(called(), " ", pointer(), " ", nested(), " ", scaled(7), " ", kept());
+  return 0;
+}
+// expect: 150 150 15 21 7
+//--- file: lambdas.kpp
+using Twice = i32(i32);
+
+i32 kept() { return 7; }
+
+i32 called()
+{
+  auto generic = [](auto x) { return x * 3; };
+  return generic(50);
+}
+
+i32 pointer()
+{
+  Twice* generic = [](auto x) { return x * 3; };
+  return generic(50);
+}
+
+i32 nested()
+{
+  auto outer = [](auto x)
+  {
+    auto inner = [x](auto y) { return x * y + 3; };
+    return inner(3);
+  };
+  return outer(4);
+}
+//--- file: scaled.kpp
+template<typename T>
+T scaled(T v)
+{
+  auto by = [](auto x) { return x * 3; };
+  return by(v);
+}
+//--- step: the functions taken out
+i32 main()
+{
+  std::println(scaled(7), " ", kept());
+  return 0;
+}
+// expect: 21 7
+//--- file: lambdas.kpp
+using Twice = i32(i32);
+
+i32 kept() { return 7; }
+//--- file: scaled.kpp
+template<typename T>
+T scaled(T v)
+{
+  auto by = [](auto x) { return x * 3; };
+  return by(v);
+}
+//--- step: added again
+i32 main()
+{
+  std::println(called(), " ", pointer(), " ", nested(), " ", scaled(7), " ", kept());
+  return 0;
+}
+// expect: 100 100 14 21 7
+//--- file: lambdas.kpp
+using Twice = i32(i32);
+
+i32 kept() { return 7; }
+
+i32 called()
+{
+  auto generic = [](auto x) { return x * 2; };
+  return generic(50);
+}
+
+i32 pointer()
+{
+  Twice* generic = [](auto x) { return x * 2; };
+  return generic(50);
+}
+
+i32 nested()
+{
+  auto outer = [](auto x)
+  {
+    auto inner = [x](auto y) { return x * y + 2; };
+    return inner(3);
+  };
+  return outer(4);
+}
+//--- file: scaled.kpp
+template<typename T>
+T scaled(T v)
+{
+  auto by = [](auto x) { return x * 3; };
+  return by(v);
+}

@@ -5221,7 +5221,7 @@ bool GlobalScope::hasClassInstance(const Ty* classTy) const
 }
 
 void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances, const std::vector<const ParsedFile*>& files,
-                                      InstantiationStats& dropped, std::vector<const Decl*>& templates,
+                                      bool closuresGone, InstantiationStats& dropped, std::vector<const Decl*>& templates,
                                       std::vector<const Ty*>& droppedClasses)
 {
   // The instances the old walks asked for that no one asks for now, and what only they asked for: a
@@ -5254,86 +5254,93 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
         deps->tidied = true;
       }
   }
-  if (staleUses.empty())
+  // (The instances of a closure the edit took out are looked for below also when no old request is gone: codegen alone made
+  // the instance of a generic lambda converted to a pointer to function. Until 2026-12-14 it stayed when the old walks' requests
+  // were all asked for again, its copy holding the tokens of the version before, and the next edit of its file was a build from
+  // scratch, "a kept node's token has no place in the new version".)
+  if (staleUses.empty() && !closuresGone)
     return; // nothing the old walks or their declarations asked for is gone (and no pass over every unit's uses: kovarex, 2026-11-18)
-  {
-    // (the stale ones' lists are empty now: what is left are the roots)
-    std::lock_guard lock(impl->typeDependenciesMutex);
-    for (auto& [owner, deps] : impl->typeDependencyOwners)
-    {
-      std::lock_guard l(deps->mutex);
-      for (auto& [kind, what] : deps->list.uses)
-        if (isInstance(kind))
-          rootParts.back().push_back(what);
-    }
-  }
-  forEachParallel(std::size(impl->declDependencies), [&](size_t s)
-  {
-    Impl::DeclDependencyShard& shard = impl->declDependencies[s];
-    std::lock_guard lock(shard.mutex);
-    for (auto& [key, deps] : shard.map)
-    {
-      std::lock_guard l(deps->mutex);
-      for (auto& [kind, what] : deps->list.uses)
-        if (isInstance(kind))
-          rootParts[s].push_back(what);
-    }
-  });
-  using Edges = std::vector<std::pair<const void*, std::vector<const void*>>>;
-  std::vector<Edges> edgeParts(std::size(impl->instanceShards) + std::size(impl->instShards));
-  forEachParallel(edgeParts.size(), [&](size_t s)
-  {
-    auto add = [&](const void* owner, Dependencies& d)
-    {
-      std::lock_guard l(d.mutex);
-      std::vector<const void*> asked;
-      for (auto& [kind, what] : d.list.uses)
-        if (isInstance(kind))
-          asked.push_back(what);
-      if (!asked.empty())
-        edgeParts[s].push_back({owner, std::move(asked)});
-    };
-    if (s < std::size(impl->instanceShards))
-    {
-      Impl::InstanceShard& shard = impl->instanceShards[s];
-      std::lock_guard lock(shard.mutex);
-      for (auto& [key, record] : shard.map)
-        add(record.get(), record->deps);
-    }
-    else
-    {
-      Impl::InstShard& shard = impl->instShards[s - std::size(impl->instanceShards)];
-      std::lock_guard lock(shard.mutex);
-      for (auto& [classTy, inst] : shard.classes)
-        add(inst.get(), inst->deps);
-    }
-  });
-  std::unordered_map<const void*, const std::vector<const void*>*> asks;
-  for (const Edges& part : edgeParts)
-    for (const auto& [owner, asked] : part)
-      asks[owner] = &asked;
-  auto spread = [&](std::vector<const void*> pending, std::unordered_set<const void*>& into)
-  {
-    for (const void* p : pending)
-      into.insert(p);
-    while (!pending.empty())
-    {
-      const void* p = pending.back();
-      pending.pop_back();
-      if (auto it = asks.find(p); it != asks.end())
-        for (const void* q : *it->second)
-          if (into.insert(q).second)
-            pending.push_back(q);
-    }
-  };
-  std::unordered_set<const void*> reached, candidates;
-  for (const std::vector<const void*>& part : rootParts)
-    spread(part, reached);
-  spread(staleUses, candidates);
   std::unordered_set<const void*> unused;
-  for (const void* p : candidates)
-    if (!reached.count(p))
-      unused.insert(p);
+  if (!staleUses.empty())
+  {
+    {
+      // (the stale ones' lists are empty now: what is left are the roots)
+      std::lock_guard lock(impl->typeDependenciesMutex);
+      for (auto& [owner, deps] : impl->typeDependencyOwners)
+      {
+        std::lock_guard l(deps->mutex);
+        for (auto& [kind, what] : deps->list.uses)
+          if (isInstance(kind))
+            rootParts.back().push_back(what);
+      }
+    }
+    forEachParallel(std::size(impl->declDependencies), [&](size_t s)
+    {
+      Impl::DeclDependencyShard& shard = impl->declDependencies[s];
+      std::lock_guard lock(shard.mutex);
+      for (auto& [key, deps] : shard.map)
+      {
+        std::lock_guard l(deps->mutex);
+        for (auto& [kind, what] : deps->list.uses)
+          if (isInstance(kind))
+            rootParts[s].push_back(what);
+      }
+    });
+    using Edges = std::vector<std::pair<const void*, std::vector<const void*>>>;
+    std::vector<Edges> edgeParts(std::size(impl->instanceShards) + std::size(impl->instShards));
+    forEachParallel(edgeParts.size(), [&](size_t s)
+    {
+      auto add = [&](const void* owner, Dependencies& d)
+      {
+        std::lock_guard l(d.mutex);
+        std::vector<const void*> asked;
+        for (auto& [kind, what] : d.list.uses)
+          if (isInstance(kind))
+            asked.push_back(what);
+        if (!asked.empty())
+          edgeParts[s].push_back({owner, std::move(asked)});
+      };
+      if (s < std::size(impl->instanceShards))
+      {
+        Impl::InstanceShard& shard = impl->instanceShards[s];
+        std::lock_guard lock(shard.mutex);
+        for (auto& [key, record] : shard.map)
+          add(record.get(), record->deps);
+      }
+      else
+      {
+        Impl::InstShard& shard = impl->instShards[s - std::size(impl->instanceShards)];
+        std::lock_guard lock(shard.mutex);
+        for (auto& [classTy, inst] : shard.classes)
+          add(inst.get(), inst->deps);
+      }
+    });
+    std::unordered_map<const void*, const std::vector<const void*>*> asks;
+    for (const Edges& part : edgeParts)
+      for (const auto& [owner, asked] : part)
+        asks[owner] = &asked;
+    auto spread = [&](std::vector<const void*> pending, std::unordered_set<const void*>& into)
+    {
+      for (const void* p : pending)
+        into.insert(p);
+      while (!pending.empty())
+      {
+        const void* p = pending.back();
+        pending.pop_back();
+        if (auto it = asks.find(p); it != asks.end())
+          for (const void* q : *it->second)
+            if (into.insert(q).second)
+              pending.push_back(q);
+      }
+    };
+    std::unordered_set<const void*> reached, candidates;
+    for (const std::vector<const void*>& part : rootParts)
+      spread(part, reached);
+    spread(staleUses, candidates);
+    for (const void* p : candidates)
+      if (!reached.count(p))
+        unused.insert(p);
+  }
   // And every instance made for a closure whose lambda its file no longer has (the edit replaced its
   // body): nothing can name that closure, whether or not a recorded request led to the instance (a
   // class instance's, `Hold<Hold<...<closure>>>` ten deep, is no one's recorded request).

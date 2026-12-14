@@ -505,9 +505,10 @@ public:
   // scratch never makes them): what the report counted of them added to dropped, their templates to
   // templates. (One codegen still asks for, through a use the recorded dependencies do not hold, it
   // makes again from its template: the same code, made after the resolve.) One call for all the files: each call
-  // goes over every unit's recorded uses.
+  // goes over every unit's recorded uses. And every instance made for a closure the files no longer have, with closuresGone
+  // also when no instance is given (an edit took out a closure that codegen alone made an instance for).
   void dropUnusedInstances(const std::vector<const void*>& instances, const std::vector<const ParsedFile*>& files,
-                           InstantiationStats& dropped, std::vector<const Decl*>& templates,
+                           bool closuresGone, InstantiationStats& dropped, std::vector<const Decl*>& templates,
                            std::vector<const Ty*>& droppedClasses);
   // What the instances a rewalk made (beginRewalk to endRewalk) added to the report's counts.
   InstantiationStats rewalkCounts() const;

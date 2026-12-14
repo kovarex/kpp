@@ -430,6 +430,59 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
     setNumber(d, it->second.number);
     return true;
   };
+  // The instances' copies of the file's nodes, and which are of what the edit replaced or took out (old): not the new
+  // version's, their tokens are not mapped. A template's instance whose body is copied anew (staleSources), one of a declaration
+  // taken out (skip), and a generic lambda's call operator whose closure is a node of a replaced body or of a declaration taken
+  // out, or of an old copy (a generic lambda in a function template's instance, or in a generic lambda): its record goes once
+  // nothing asks for it (dropUnusedInstances; the new version's lambda is another closure, with records of its own). Until
+  // 2026-12-14 such a lambda's copy was mapped as a kept node: an edit inside a generic lambda (`x * 2` -> `x * 3`), or a
+  // function holding one taken out, was "a kept node's token has no place in the new version", a build from scratch, and a
+  // function holding one whose result type changed was "a lambda or a local type was renumbered" (the old closure took the name
+  // of the new function's), codegen in full.
+  std::vector<std::pair<Node*, const Decl*>> copies;
+  kept.global->forEachInstanceCopy(file, [&](Node* copy, const Decl* source) { copies.push_back({copy, source}); });
+  std::vector<bool> old(copies.size(), false);
+  {
+    auto closureOf = [](Node* copy) -> Decl*
+    {
+      return copy->kind == NodeKind::LambdaExpr ? static_cast<LambdaExpr*>(copy)->closure : nullptr;
+    };
+    std::vector<size_t> found;
+    for (size_t c = 0; c < copies.size(); ++c)
+    {
+      auto [copy, source] = copies[c];
+      if (Decl* closure = closureOf(copy); closure && skip.count(closure))
+        kept.closureInstancesGone = true;
+      else if (!staleSources.count(source) && !(source && skip.count(const_cast<Decl*>(source))))
+        continue;
+      old[c] = true;
+      found.push_back(c);
+    }
+    // (then the lambdas' copies whose closures the old copies hold, until no more are found)
+    std::unordered_set<const Decl*> oldClosures;
+    while (!found.empty())
+    {
+      bool lambdasLeft = false;
+      for (size_t c = 0; c < copies.size() && !lambdasLeft; ++c)
+        lambdasLeft = !old[c] && closureOf(copies[c].first);
+      if (!lambdasLeft)
+        break;
+      for (size_t c : found)
+        forEachNode(copies[c].first, [&](Node* n)
+        {
+          if (Decl* closure = closureOf(n))
+            oldClosures.insert(closure);
+        });
+      found.clear();
+      for (size_t c = 0; c < copies.size(); ++c)
+        if (Decl* closure = closureOf(copies[c].first); !old[c] && closure && oldClosures.count(closure))
+        {
+          kept.closureInstancesGone = true;
+          old[c] = true;
+          found.push_back(c);
+        }
+    }
+  }
   bool renumbered = false;
   auto followNumbers = [&](Node* n, std::unordered_map<uint32_t, uint32_t>& occurrences)
   {
@@ -449,13 +502,12 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
         followNumbers(n, occurrences);
     });
   }
-  kept.global->forEachInstanceCopy(file, [&](Node* copy, const Decl* source)
-  {
-    if (staleSources.count(source))
-      return;
-    std::unordered_map<uint32_t, uint32_t> occurrences;
-    forEachNode(copy, [&](Node* n) { followNumbers(n, occurrences); });
-  });
+  for (size_t c = 0; c < copies.size(); ++c)
+    if (!old[c])
+    {
+      std::unordered_map<uint32_t, uint32_t> occurrences;
+      forEachNode(copies[c].first, [&](Node* n) { followNumbers(n, occurrences); });
+    }
   if (renamed)
     return why = "an anonymous class or enumeration was renumbered (its name is its number in the file)", false;
   if (renumbered)
@@ -580,13 +632,12 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
       for (Decl* m : static_cast<ClassDecl*>(n)->absentMembers)
         forEachNode(m, remap);
   });
-  kept.global->forEachInstanceCopy(file, [&](Node* copy, const Decl* source)
-  {
-    if (staleSources.count(source))
-      return;
-    forEachNode(copy, remap);
-    forEachNode(copy, remapHidden);
-  });
+  for (size_t c = 0; c < copies.size(); ++c)
+    if (!old[c])
+    {
+      forEachNode(copies[c].first, remap);
+      forEachNode(copies[c].first, remapHidden);
+    }
   // A kept closure's parent is the declaration its lambda is written in, and once its function is emitted from a private copy
   // (privateInstance, whose copy keeps the closures: InstanceCopier::keepClosures), that copy's, which no walk of the file
   // reaches. Its tokens move with the file's too: the next copy finds the declaration it copies at the place of the parent
@@ -1715,6 +1766,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   kept.changedGlobals.clear();
   kept.droppedClasses.clear();
   kept.positionalCodegenInFull = false;
+  kept.closureInstancesGone = false;
   bool codegenCanFollow = true; // what changed is functions' code only (rebuildLLVM's input)
   std::string codegenInFullBecause; // the first reason it is not (the server's log names it)
   size_t codegenInFullOthers = 0;   // and how many more there are
@@ -2236,7 +2288,8 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   }
   staleUses.insert(staleUses.end(), unasked.begin(), unasked.end());
   if (same)
-    global.dropUnusedInstances(staleUses, walkedFiles, droppedCounts, droppedTemplates, kept.droppedClasses);
+    global.dropUnusedInstances(staleUses, walkedFiles, kept.closureInstancesGone, droppedCounts, droppedTemplates,
+                               kept.droppedClasses);
   GlobalScope::InstantiationStats made = global.rewalkCounts();
   if (same && (made.classes || made.functions || made.bodies || !droppedTemplates.empty()))
   {

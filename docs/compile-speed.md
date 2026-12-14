@@ -244,7 +244,10 @@ elsewhere it lists every root each build. Then, by what changed:
   and each changed function takes its new body, so the declarations the rest of the program points at stay. The
   errors and warnings found in the file move with its tokens, so those of a unit not done again (an instance kept
   with its warning) say their lines now; one in a replaced body is found again by its unit, done again, or the build
-  is one from scratch. The changed files are walked again, nothing else.
+  is one from scratch. The changed files are walked again, nothing else. A lambda in a changed body is a new one, of
+  another closure type: what was made for the old one (a generic lambda's call operators, the one codegen made for a
+  pointer to function, a template's instance it was an argument of) is taken out once the changed files are walked
+  again, as when a declaration holding the lambda is taken out.
 - **Whole declarations:** a plain function (not a template, virtual, special, constexpr or a friend) added,
   removed, changed in its signature or made private to its file or global, a data member of a plain class added or
   removed, and a plain class added or removed whole (a test with a fixture is one) are taken out of the index and
