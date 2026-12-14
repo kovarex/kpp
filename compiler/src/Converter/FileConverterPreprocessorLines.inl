@@ -572,6 +572,12 @@
         // whose constants were two of one name), nor in a string, whose `:` makes no constant as before.
         size_t bodyStart = checked.find_first_not_of(' '), bodyEnd = checked.find_last_not_of(' ');
         bool qualifiedName = bodyStart != std::string::npos && isQualifiedName(checked.substr(bodyStart, bodyEnd + 1 - bodyStart));
+        // In C++ a choice in parentheses too (Blender's MEM_guardedalloc.h: MEM_MIN_CPP_ALIGNMENT,
+        // `(__STDCPP_DEFAULT_NEW_ALIGNMENT__ < alignof(void *) ? __STDCPP_DEFAULT_NEW_ALIGNMENT__ : alignof(void *))`, which
+        // its allocators' static_asserts name; until 2026-12-14 a TODO line, and each use "not declared"): a `:` that
+        // closes a `?` of its parentheses, not a label's or an access specifier's (`public:`). One outside parentheses is
+        // written out at its uses (isOperationBody); C's macros are all written out.
+        std::vector<int> choices; // the parentheses' depth at each `?` whose `:` is to come
         for (size_t k = 0; k < checked.size(); ++k)
         {
           char c = checked[k];
@@ -579,6 +585,10 @@
             ++quotes;
           else if (c == ':' && k + 1 < checked.size() && checked[k + 1] == ':' && !qualifiedName && quotes % 2 == 0)
             ++k;
+          else if (c == '?' && !in.c && quotes % 2 == 0)
+            choices.push_back(depth);
+          else if (c == ':' && !in.c && quotes % 2 == 0 && !choices.empty() && choices.back() == depth)
+            choices.pop_back();
           else if (!(isIdentChar(c) || strchr(" .+-*/()<>|&~!^,'\\xX", c)))
             constant = false;
           else if (quotes % 2 == 0)
@@ -588,6 +598,8 @@
               constant = false; // a list (`2,1,0` for a resource script), not a value
           }
         }
+        if (!choices.empty())
+          constant = false; // (a `?` without its `:`)
         // A body of declaration words (`#define STBDDEF static`) is no value either; its comments' words are none
         // (lz4hc.h's `#define LZ4_STREAMHC_MINSIZE  262200  /* static size, for inter-version compatibility */`,
         // until 2026-11-22 a TODO, "'LZ4_STREAMHC_MINSIZE' is not declared" in Unreal's copy of LZ4).
