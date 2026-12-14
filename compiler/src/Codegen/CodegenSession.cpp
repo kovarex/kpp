@@ -5703,18 +5703,45 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     if (same && !layoutsReplaced)
       continue; // its text would be the one it has
     which.push_back(k);
-    // The module's declarations again: those kept, those a first use added now (kept from here on),
-    // and its functions' own.
-    std::vector<std::string>& kept = sh.keptModuleEntries[k];
-    kept.insert(kept.end(), sh.moduleDecls[k].entries.begin(), sh.moduleDecls[k].entries.end());
-    dropSharedLiterals(sh, kept);
-    forgetConstants(emitters, dropUnusedLiterals(sh, k, kept));
-    dropUnusedTables(sh, k, kept);
-    std::vector<std::string> entries = kept;
-    appendOwnedEntries(sh, k, entries);
-    sh.moduleDecls[k].entries = std::move(entries);
-    sh.moduleDecls[k].text.clear();
-    sh.moduleDecls[k].finish();
+  }
+  // Each of those modules' declarations again: those kept, those a first use added now (kept from here on), and its functions'
+  // own. Each module's on the threads, as a build from scratch finishes them: a module's step touches its own lists, the literals'
+  // shards under their locks; the emitters' constant caches lose the literals dropped once all are done. (Until 2026-12-14 one
+  // module after another: the game's edit that adds a data member to Inserter makes 16 modules' declarations again, and its
+  // codegen took 1.73 s, now 1.22 s, with --check on 4 threads.)
+  {
+    std::vector<std::vector<std::string>> literalsDropped(which.size());
+    std::atomic<size_t> next{0};
+    std::atomic<bool> outOfMemory{false};
+    auto declsAgain = [&](unsigned)
+    {
+      try
+      {
+        for (size_t i; (i = next++) < literalsDropped.size();)
+        {
+          unsigned k = which[i];
+          std::vector<std::string>& kept = sh.keptModuleEntries[k];
+          kept.insert(kept.end(), sh.moduleDecls[k].entries.begin(), sh.moduleDecls[k].entries.end());
+          dropSharedLiterals(sh, kept);
+          literalsDropped[i] = dropUnusedLiterals(sh, k, kept);
+          dropUnusedTables(sh, k, kept);
+          std::vector<std::string> entries = kept;
+          appendOwnedEntries(sh, k, entries);
+          sh.moduleDecls[k].entries = std::move(entries);
+          sh.moduleDecls[k].text.clear();
+          sh.moduleDecls[k].finish();
+        }
+      }
+      catch (const std::bad_alloc&)
+      {
+        outOfMemory = true; // (thrown again below, on this thread, as the loop on one thread threw it)
+      }
+    };
+    onThreads(std::max(1u, std::min(session.threads, unsigned(which.size()))), declsAgain);
+    if (outOfMemory)
+      throw std::bad_alloc();
+    for (const std::vector<std::string>& keys : literalsDropped)
+      forgetConstants(emitters, keys);
   }
   // A destructor helper that went with a type taken out (goneHelpers) and that a module's text names now, nothing having made it
   // again: codegen in full. Asked once the modules are assembled: a removed class's vtable that names its helper goes from them
