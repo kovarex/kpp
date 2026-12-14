@@ -1,0 +1,31 @@
+// spec: an elaborated name as a template's argument (`Box<class Value>`) is the type, as C++ looks it up past what names no
+// type ([basic.lookup.elab]), never a constant of its name that the lookup finds first: in a namespace that declares a
+// constant Value inside the one that declares the struct Value, `Box<class Value>` was Box of the constant (until
+// 2026-12-14, silently: its size 4, where C++'s is the struct's 16)
+template<class T>
+struct Box
+{
+  static const i32 size = i32(sizeof(T));
+};
+
+namespace shapes
+{
+  struct Value
+  {
+    i64 a = 0;
+    i64 b = 0;
+  };
+}
+
+namespace shapes::inner
+{
+  const i32 Value = 3;
+
+  i32 size() { return Box<class Value>::size; }
+}
+
+i32 main()
+{
+  std::println(shapes::inner::size(), " ", shapes::inner::Value, " ", Box<shapes::Value>::size);
+  return 0;
+}
