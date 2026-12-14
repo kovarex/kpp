@@ -1,0 +1,136 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): constant pointers to data members (`constexpr Data toY = &S::y;`, an array of them, a constant struct holding one), which the code generator writes as the members' offsets, are written again when an edit changes their class's layout (a data member before them made an i64, then one added to its base, then both undone): `s.*toY` is 5 after each
+// found by the edit fuzzer (2026-12-14, seed 135, language/null_member_pointer_is_a_constant): the server kept the offsets the constants had, so `s.*toY` read 0 after the first edit where a build from scratch reads 5, silently
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  S s;
+  i32 listed = 0;
+  for (Data d : fields)
+    listed = listed * 10 + s.*d;
+  Data chosen = toY;
+  std::println(s.*chosen, " ", listed, " ", s.*picked.data * picked.times, " ", s.a);
+  return 0;
+}
+// expect: 5 59 18 1
+//--- file: s.kpp
+struct Base
+{
+  i32 a = 1;
+};
+struct S : Base
+{
+  i32 x = 0;
+  i32 y = 5;
+  i32 z = 9;
+};
+//--- file: data.kpp
+using Data = i32 S::*;
+constexpr Data toY = &S::y;
+constexpr Data fields[] = { &S::y, &S::z };
+struct Pick
+{
+  Data data;
+  i32 times = 1;
+};
+constexpr Pick picked = { &S::z, 2 };
+//--- step: a data member before them made an i64
+i32 main()
+{
+  S s;
+  i32 listed = 0;
+  for (Data d : fields)
+    listed = listed * 10 + s.*d;
+  Data chosen = toY;
+  std::println(s.*chosen, " ", listed, " ", s.*picked.data * picked.times, " ", s.a);
+  return 0;
+}
+// expect: 5 59 18 1
+//--- file: s.kpp
+struct Base
+{
+  i32 a = 1;
+};
+struct S : Base
+{
+  i64 x = 0;
+  i32 y = 5;
+  i32 z = 9;
+};
+//--- file: data.kpp
+using Data = i32 S::*;
+constexpr Data toY = &S::y;
+constexpr Data fields[] = { &S::y, &S::z };
+struct Pick
+{
+  Data data;
+  i32 times = 1;
+};
+constexpr Pick picked = { &S::z, 2 };
+//--- step: a data member added to the base
+i32 main()
+{
+  S s;
+  i32 listed = 0;
+  for (Data d : fields)
+    listed = listed * 10 + s.*d;
+  Data chosen = toY;
+  std::println(s.*chosen, " ", listed, " ", s.*picked.data * picked.times, " ", s.a);
+  return 0;
+}
+// expect: 5 59 18 1
+//--- file: s.kpp
+struct Base
+{
+  i64 b = 2;
+  i32 a = 1;
+};
+struct S : Base
+{
+  i64 x = 0;
+  i32 y = 5;
+  i32 z = 9;
+};
+//--- file: data.kpp
+using Data = i32 S::*;
+constexpr Data toY = &S::y;
+constexpr Data fields[] = { &S::y, &S::z };
+struct Pick
+{
+  Data data;
+  i32 times = 1;
+};
+constexpr Pick picked = { &S::z, 2 };
+//--- step: both undone
+i32 main()
+{
+  S s;
+  i32 listed = 0;
+  for (Data d : fields)
+    listed = listed * 10 + s.*d;
+  Data chosen = toY;
+  std::println(s.*chosen, " ", listed, " ", s.*picked.data * picked.times, " ", s.a);
+  return 0;
+}
+// expect: 5 59 18 1
+//--- file: s.kpp
+struct Base
+{
+  i32 a = 1;
+};
+struct S : Base
+{
+  i32 x = 0;
+  i32 y = 5;
+  i32 z = 9;
+};
+//--- file: data.kpp
+using Data = i32 S::*;
+constexpr Data toY = &S::y;
+constexpr Data fields[] = { &S::y, &S::z };
+struct Pick
+{
+  Data data;
+  i32 times = 1;
+};
+constexpr Pick picked = { &S::z, 2 };

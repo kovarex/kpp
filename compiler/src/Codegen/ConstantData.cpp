@@ -391,6 +391,13 @@ auto codegen::Emitter::constantText(const ConstValue& v, const Ty* t, Node* at, 
       if (v.kind != ConstValue::Kind::MemberPointer || !v.target || !v.target->decl || v.target->decl->kind != NodeKind::VariableDecl || !cls ||
           !v.target->path.empty())
         return std::nullopt;
+      // The offset is the class's layout measured, as one the evaluator asks for is (foldHooks' offset): kept with the global
+      // whose data this is (Shared::ConstantGlobal::layouts), so that a server's build that changes the layout makes the data
+      // again. Until 2026-12-14 none was kept: after an edit made a data member before y an i64, `constexpr Data toY = &S::y;`
+      // kept the offset 4 and `s.*toY` read 0 where a build from scratch reads 5, silently (the edit fuzzer, seed 135; spec
+      // kpp/server_constant_pointer_to_a_data_member_follows_its_class_s_layout).
+      if (globalLayouts)
+        globalLayouts->push_back(types.stripRef(cls));
       std::optional<uint64_t> offset = memberOffset(cls, v.target->decl, at);
       return offset ? std::optional<std::string>(std::to_string(*offset)) : std::nullopt;
     }
