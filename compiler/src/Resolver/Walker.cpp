@@ -2667,6 +2667,7 @@ auto GlobalScope::Impl::Walker::checkMemberBody(Walker& sub, FunctionDecl* f, co
   member.rootToken = sub.rootToken;
   member.current = sub.current;
   member.locals.items = sub.locals.items;
+  member.locals.classFrames = sub.locals.classFrames; // (a class a function's body declares: Impl::pushEnclosingLocals)
   if (f->parent != cls)
     for (Decl* p : f->templateParams)
       member.locals.push(static_cast<TemplateParamDecl*>(p)->name, p);
@@ -2679,6 +2680,7 @@ auto GlobalScope::Impl::Walker::checkMemberBody(Walker& sub, FunctionDecl* f, co
     r->thisType = member.thisType;
     r->subst = merged;
     r->locals = member.locals.items;
+    r->classFrames = member.locals.classFrames;
     r->file = member.file;
     r->depth = member.instantiationDepth;
     r->requestFile = member.requestFile;
@@ -19678,8 +19680,12 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       auto* l = static_cast<LambdaExpr*>(e);
       bool generic = !l->templateParams.empty(); // a template: its call operator is typed per call
       std::vector<LocalStack::Item> environment;
+      std::vector<LocalStack::ClassFrame> environmentFrames;
       if (generic)
+      {
         environment = locals.items; // what the body can see, kept for typing it for each call
+        environmentFrames = locals.classFrames;
+      }
       size_t mark = locals.mark();
       NamesScope names(*this, "the lambda's parameters and captures");
       for (const LambdaCapture& cap : l->captures)
@@ -19905,6 +19911,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         Impl::LambdaEnv env;
         env.lambda = l;
         env.locals = std::move(environment);
+        env.classFrames = std::move(environmentFrames);
         env.scope = scope;
         env.thisType = thisType;
         if (activeSubst)

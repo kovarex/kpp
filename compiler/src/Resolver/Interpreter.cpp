@@ -1892,6 +1892,19 @@ auto GlobalScope::Impl::constName(NameExpr* n, const TypeContext& ctx) -> std::o
     return b ? std::optional<ConstValue>(ConstValue::integer(*b, types.boolType())) : std::nullopt;
   };
   Lookup l = lookupQualified(n->name, ctx.scope, ctx.locals, 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+  // A constant a function's body declares (a local constant, an enumerator of a local enumeration, a static member of a local
+  // class), which the walk bound the name to where it is written, is what the name reads, whatever this context's lookup
+  // finds instead: the context of a body run here has none of the locals of the functions around it (a member function of a
+  // class the function declares, its data member's initializer, a lambda's body), so its lookup finds the program's
+  // declaration of the name where there is one. (Until 2026-12-14 that one's value, silently: `i32(Step::One)` in a local
+  // class's member function was the program's Step::One, 10 where the function's own enumeration has 1.)
+  // (A name with template arguments or a decltype qualifier is the instance's they name: the reads below.)
+  if (Decl* r = n->resolved; r && r != l.decl && l.found != Found::Local && !n->name.typeQualifier &&
+                             std::none_of(n->name.parts.begin(), n->name.parts.end(), [](const NamePart& p) { return p.hasTemplateArgs; }) &&
+                             declaredInFunction(r) &&
+                             (r->kind == NodeKind::EnumeratorDecl ||
+                              (r->kind == NodeKind::VariableDecl && !(r->parent && r->parent->kind == NodeKind::ClassDecl && !(r->flags & DF_Static)))))
+    return constValueOfDecl(r, ctx, 0);
   if (const NamePart* trait = l.found == Found::No && !n->resolved ? boolTraitPart(n->name, ctx.scope, ctx.locals, 1) : nullptr)
   {
     // `isSame<T, int>` as a constant (an if constexpr condition under the substitution).

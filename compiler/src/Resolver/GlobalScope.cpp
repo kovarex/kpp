@@ -2588,6 +2588,7 @@ const Ty* GlobalScope::typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, con
     for (Decl* tp : p->templateParams)
       w.locals.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
   pushLoopVariables(w.locals, subst);
+  impl.pushEnclosingLocals(f, w.locals); // (a member function of a class a function's body declares)
   // The qualifier of an out-of-line definition (`ScrollBar<Policy>::ScrollBar`) is looked up
   // from the definition's own namespace, where the class is visible.
   w.scope = impl.lexicalScopeOf(f);
@@ -2870,6 +2871,7 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
       for (Decl* tp : p->templateParams)
         w.locals.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
     pushLoopVariables(w.locals, subst);
+    impl.pushEnclosingLocals(v, w.locals); // (a data member's of a class a function template's body declares)
     w.scope = impl.lexicalScopeOf(v);
     if (v->name.parts.size() > 1)
     {
@@ -4071,6 +4073,7 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
       member.rootFile = rc.rootFile;
       member.rootToken = rc.rootToken;
       member.locals.items = rc.locals;
+      member.locals.classFrames = rc.classFrames;
       member.returnFrames.push_back(nullptr);
       member.walkDecl(copy);
       const Ty* deduced = member.returnFrames.back();

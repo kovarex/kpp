@@ -580,7 +580,7 @@ auto GlobalScope::Impl::pushVisibleLocalAlias(Decl* d, LocalStack& out) -> void
     out.push(LocalStack::usingDirective, d); // `using namespace Verse;`, as the walk has it
 }
 
-auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalStack& out, int depth, uint32_t element) -> void
+auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalStack& out, int depth, uint32_t element, bool variables) -> void
 {
   if (!s || s->token > at || depth > 64)
     return;
@@ -589,7 +589,12 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
     if (st && st->kind == NodeKind::DeclStmt)
       for (Decl* d : static_cast<DeclStmt*>(st)->decls)
         if (d->endToken && d->endToken <= at)
-          pushVisibleLocalAlias(d, out);
+        {
+          if (variables && d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef) && !static_cast<VariableDecl*>(d)->name.empty())
+            out.push(static_cast<VariableDecl*>(d)->name.last().symbol, d);
+          else
+            pushVisibleLocalAlias(d, out);
+        }
   };
   // Of statements in source order, the one `at` is in: the last that starts at or before it.
   auto enclosing = [&](std::initializer_list<Stmt*> candidates)
@@ -600,7 +605,7 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
         found = c;
     return found;
   };
-  auto inner = [&](Stmt* st) { collectVisibleLocalAliases(st, at, out, depth + 1, element); };
+  auto inner = [&](Stmt* st) { collectVisibleLocalAliases(st, at, out, depth + 1, element, variables); };
   // The body of a lambda in the statement's own expressions (an initializer, an argument, a condition) that `at` is in:
   // what it declares before `at` is seen there too, after what is declared around the lambda, as a function's body
   // declares it (its classes indexed with the body: indexLocalTypes). Until 2026-12-01 none was, so `Box box;` in a
@@ -768,6 +773,43 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
     default:
       break;
   }
+}
+
+auto GlobalScope::Impl::pushEnclosingLocals(const Decl* d, LocalStack& out) -> void
+{
+  if (!d)
+    return;
+  std::vector<Decl*> chain; // the declarations around d, the innermost first
+  for (Decl* p = d->parent; p && p->kind != NodeKind::NamespaceDecl; p = p->parent)
+    chain.push_back(p);
+  uint32_t element = elementMarkAround(d);
+  // (a class the walk of a body enters: its members find the class's own before the locals below its frame; a lambda's
+  // closure is none, its body sees the function's locals first, Walker::walkDecl)
+  auto frame = [&](const Decl* c)
+  {
+    if (c->kind == NodeKind::ClassDecl && c->ownScope && !static_cast<const ClassDecl*>(c)->isClosure)
+      out.classFrames.push_back({out.mark(), c->ownScope});
+  };
+  bool inBody = false;
+  for (size_t i = chain.size(); i-- > 0;)
+  {
+    // (a lambda's body declares for the function it is written in, LambdaExpr::ownFunction)
+    if (chain[i]->kind != NodeKind::FunctionDecl)
+      continue;
+    auto* f = static_cast<FunctionDecl*>(chain[i]);
+    const Decl* nested = i > 0 ? chain[i - 1] : d; // the declaration in f's body that holds d
+    if (!f->body || f->body->token > nested->token || (f->endToken && nested->token >= f->endToken))
+      continue; // (not in the body: a lambda's in a constructor's initializers, a default argument's)
+    inBody = true;
+    for (Decl* p : f->params)
+      if (p && p->kind == NodeKind::ParamDecl)
+        out.push(static_cast<ParamDecl*>(p)->name, p);
+    collectVisibleLocalAliases(f->body, nested->token, out, 0, element, true);
+    for (size_t j = i; j-- > 0 && chain[j]->kind != NodeKind::FunctionDecl;)
+      frame(chain[j]);
+  }
+  if (inBody)
+    frame(d); // (d a class of the body itself, whose members a walk of it reaches)
 }
 
 auto GlobalScope::Impl::indexLocalTypes(Stmt* s, Scope* scope, FunctionDecl* f, std::unordered_map<uint32_t, std::vector<ClassDecl*>>* forward) -> void

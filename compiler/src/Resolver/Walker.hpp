@@ -536,6 +536,7 @@
       sub.rootToken = activeSubst ? rootToken : current ? current->token : UINT32_MAX;
       for (Decl* p : templ->templateParams)
         sub.locals.push(static_cast<TemplateParamDecl*>(p)->name, p);
+      impl.pushEnclosingLocals(templ, sub.locals); // (a member function of a class a function's body declares, a lambda's)
       body(sub);
       local.instExprsTyped += local.exprsTyped;
       local.instExprsDependent += local.exprsDependent;
@@ -2071,6 +2072,7 @@
     sub.lambdaCopy = l; // (its errors l's: until 2026-12-01 none was reported, `[](auto x) { Number n = x; }(1)` ran silently)
     sub.instantiationDepth = env.depth + 1;
     sub.locals.items = env.locals;
+    sub.locals.classFrames = env.classFrames;
     for (const LambdaCapture& cap : l->captures)
       if (cap.decl)
         sub.walkLocalDecl(cap.decl);
@@ -2133,6 +2135,7 @@
     sub.activeSubst = &full;
     sub.instantiationDepth = env.depth + 1;
     sub.locals.items = env.locals;
+    sub.locals.classFrames = env.classFrames;
     if (element)
     {
       sub.retypingElements = true;
@@ -2299,6 +2302,7 @@
     for (Decl* p = paramsOf; p; p = p->parent)
       for (Decl* tp : p->templateParams)
         w.locals.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
+    pushEnclosingLocals(key, w.locals); // (a data member's of a class a function's body declares, an enumerator's there)
     if (key->kind == NodeKind::EnumeratorDecl)
       w.locals.enumeratorValuesOf = scope; // (`This` in a value: the class around, design.md 23c)
     w.scope = scope;

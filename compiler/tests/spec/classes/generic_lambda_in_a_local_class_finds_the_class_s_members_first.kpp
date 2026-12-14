@@ -1,0 +1,30 @@
+// spec: in a member function of a class a function's body declares, a lambda's body finds a name among the class's members before the function's locals ([basic.lookup.unqual]), a generic lambda's for each call as a lambda's: `777271`, as clang++ prints
+// found beside classes/local_class_members_name_the_function_s_local_types_and_constants (2026-12-14): a generic lambda's call operator, typed for each call with the locals its walk saw, lost where the class's members come among them, and its `v` was the function's local 3: `773231`
+constexpr i32 v = 300;
+
+i32 outer()
+{
+  constexpr i32 v = 3;
+  struct Local
+  {
+    enum Values { v = 7 };
+    static i32 direct() { return v; }
+    static i32 plainLambda()
+    {
+      auto get = []() { return v; };
+      return get();
+    }
+    static i32 genericLambda()
+    {
+      auto add = [](auto x) { return v * 10 + x; };
+      return add(1) + add(i64(2)) * 100;
+    }
+  };
+  return Local::direct() * 100000 + Local::plainLambda() * 10000 + Local::genericLambda() + v * 0;
+}
+
+i32 main()
+{
+  std::println(outer());
+  return 0;
+}

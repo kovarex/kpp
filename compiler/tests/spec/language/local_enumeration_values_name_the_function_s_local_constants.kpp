@@ -1,0 +1,26 @@
+// spec: the values of a function's enumerators, and a local constant's initializer, name the constants the function declares above them, also where the program declares constants of those names; a local class's member reads them too: `15046 15046`, as clang++ prints
+// found beside classes/local_class_members_name_the_function_s_local_types_and_constants (2026-12-14): an enumerator's value and a local constant's initializer were typed for constant evaluation by walks without the function's locals, so `base` and `twice` there were the program's: `630610 309046`
+constexpr i32 base = 30;
+constexpr i32 twice = 300;
+
+constexpr i32 enumerators()
+{
+  constexpr i32 base = 3;
+  constexpr i32 twice = base * 2;
+  enum class Kind : i32 { A = base, B };
+  enum Plain { P = twice, Q = P + base };
+  struct Reader
+  {
+    static constexpr i32 read() { return twice * 100; }
+  };
+  return i32(Kind::B) * 10 + P + Q * 1000 + Reader::read() * 10;
+}
+
+constexpr i32 value = enumerators();
+static_assert(enumerators() == 15046);
+
+i32 main()
+{
+  std::println(value, " ", enumerators());
+  return 0;
+}

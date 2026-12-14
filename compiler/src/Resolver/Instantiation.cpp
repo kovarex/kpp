@@ -2728,6 +2728,26 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       // Under an instantiation the qualifier's arguments are known: `Pick<1, A, B>::Type` with
       // A = int finds the member in the specialisation those arguments pick.
       Lookup l = lookupTypeName(n, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
+      // The class or enumeration a function's body declares, which the walk found where the name is written (n->resolved).
+      auto localTypeDecl = [&](Decl* r)
+      {
+        Lookup found;
+        found.found = Found::Local;
+        found.decl = r;
+        found.scope = r->ownScope;
+        if (!found.scope)
+        {
+          Entry e{r, nullptr};
+          found.scope = scopeOfEntry(e, depth + 1); // `struct ExtendedSupportData;` before its definition
+        }
+        return typeOfTypeDecl(r, found, n->name.parts[0], ctx, depth + 1);
+      };
+      // That one is what the name names, whatever a lookup in a context without the function's locals finds instead: the
+      // program's class or enumeration of the name, where the evaluator runs a body of a class the function declares, or a
+      // lambda's (until 2026-12-14 `sizeof(Inner)` there was the size of the program's Inner, silently).
+      if (Decl* r = n->resolved; r && r != l.decl && l.found != Found::Local && (r->kind == NodeKind::ClassDecl || r->kind == NodeKind::EnumDecl) &&
+          n->name.parts.size() == 1 && !n->name.parts[0].hasTemplateArgs && r->templateParams.empty() && declaredInFunction(r) && !wasTakenOut(r))
+        return localTypeDecl(r);
       // `Lock Lock(&x);`: the initializer the parser makes, `Lock(&x)`, shares the declaration's type, and from there the
       // name finds the local, declared before its initializer ([basic.scope.pdecl] 1): the type is the declaration's
       // (until 2026-11-29 a variable's name read as its type, which came out the same).
@@ -2820,18 +2840,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
           // with errors, and the class put back was a second class of its name, `%struct.00709ad4416afcf3.2`.)
           if (n->resolved && (n->resolved->kind == NodeKind::ClassDecl || n->resolved->kind == NodeKind::EnumDecl) &&
               n->name.parts.size() == 1 && !first.hasTemplateArgs && n->resolved->templateParams.empty() && !wasTakenOut(n->resolved))
-          {
-            Lookup found;
-            found.found = Found::Local;
-            found.decl = n->resolved;
-            found.scope = n->resolved->ownScope;
-            if (!found.scope)
-            {
-              Entry e{n->resolved, nullptr};
-              found.scope = scopeOfEntry(e, depth + 1); // `struct ExtendedSupportData;` before its definition
-            }
-            return typeOfTypeDecl(n->resolved, found, first, ctx, depth + 1);
-          }
+            return localTypeDecl(n->resolved);
           uint32_t sym = first.symbol;
           if (sym != UINT32_MAX && !templateParamNames.count(sym))
           {

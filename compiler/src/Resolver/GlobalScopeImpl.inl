@@ -578,6 +578,7 @@
       const Ty* thisType = nullptr;
       Subst subst;
       std::vector<LocalStack::Item> locals;
+      std::vector<LocalStack::ClassFrame> classFrames;
       const ParsedFile* file = nullptr; // the template's: walked in its tokens and text as they are now (a graft replaces them)
       int depth = 0;
       const ParsedFile* requestFile = nullptr;
@@ -1130,6 +1131,9 @@
   {
     LambdaExpr* lambda = nullptr;
     std::vector<LocalStack::Item> locals; // the enclosing locals, template parameters included
+    // and the frames of the classes a function's body declares around the lambda (a member function's of one): a name in
+    // the body finds the class's members before the function's locals below a frame, as the walk of the lambda has it
+    std::vector<LocalStack::ClassFrame> classFrames;
     Scope* scope = nullptr;
     const Ty* thisType = nullptr;
     Subst subst;                          // the enclosing instantiation's arguments

@@ -1,0 +1,45 @@
+// spec: a lambda's body names the enumerations, classes and constants of the function it is written in, as the function's own code does, also where the program declares others of those names: run at compile time and at run time, a generic lambda's for each call, a function template instance's: `21210121 21210121 123`, as clang++ prints
+// found beside classes/local_class_members_name_the_function_s_local_types_and_constants (2026-12-14): the evaluator, and the walks of a lambda's body on its own, looked its names up without the function's locals, and took the program's Step, Inner and sizeof(Inner): `30361036` at compile time
+enum class Step : i32 { One = 10 };
+
+struct Inner
+{
+  static constexpr i32 one() { return 20; }
+  i64 a = 0;
+  i64 b = 0;
+};
+
+constexpr i32 lambdas()
+{
+  enum class Step : i32 { One = 1 };
+  struct Inner
+  {
+    static constexpr i32 one() { return 2; }
+    i8 a = 0;
+  };
+  auto read = []() { return i32(Step::One) * 100 + Inner::one() * 10 + i32(sizeof(Inner)); };
+  auto generic = [](auto x) { return i32(Step::One) * 100 + Inner::one() * 10 + i32(sizeof(Inner)) + i32(sizeof(x)) * 1000; };
+  return read() + generic(i16(0)) * 10000;
+}
+
+template <typename T>
+i32 lambdasIn()
+{
+  enum class Step : i32 { One = 1 };
+  struct Inner
+  {
+    static constexpr i32 one() { return 2; }
+    i8 a = 0;
+  };
+  auto read = []() { return i32(Step::One) * 100 + Inner::one() * 10 + i32(sizeof(Inner)) + i32(sizeof(T)); };
+  return read();
+}
+
+constexpr i32 value = lambdas();
+static_assert(lambdas() == 21210121);
+
+i32 main()
+{
+  std::println(value, " ", lambdas(), " ", lambdasIn<i16>());
+  return 0;
+}
