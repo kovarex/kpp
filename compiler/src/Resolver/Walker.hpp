@@ -604,6 +604,24 @@
     void checkValueArgumentsFit(NamedType* t, const Lookup& found);
     // The message of such an argument of the parameter p of owner (a template's name, or empty).
     std::string valueNarrowingMessage(const std::string& narrows, const TemplateParamDecl* p, const std::string& owner);
+    // The template whose parameters the arguments of t's last part meet, as these checks have it (an alias's own name in
+    // its type is what is around the alias; a class template's parameters are its primary's, an enclosing class template's
+    // first, first of them, which the name does not write): null where t names no class or alias template.
+    Decl* argumentsTemplate(NamedType* t, const Lookup& found, Span<Decl*>& params, size_t& first);
+
+    // `Box<5>` of `template<typename T>`, `Pick<i32>` of `template<bool B>`: a written argument of the other kind than its
+    // parameter, a value for a type parameter ([temp.arg.type] 1), a type for a constant one ([temp.arg.nontype] 2), an
+    // error where it is written, as C++'s (until 2026-12-14 the class was made of it: `Box<5>::size` was Box's 4).
+    bool checkArgumentKinds(NamedType* t, const Lookup& found); // (whether it reported one)
+    // What a written template argument is, as C++ reads it ([temp.arg] 2: one that reads as a type and as an expression is
+    // the type where the type forms): a type, a value, or not known here (a name that depends on a parameter or that
+    // nothing declares, a template named alone, an expansion). named: the value's name, or the name in a function type or
+    // an array type that is no type, which leaves it a call, a cast or an index.
+    enum class ArgumentKind : uint8_t { Unsure, Type, Value };
+    struct ValueName { Decl* decl = nullptr; uint32_t symbol = UINT32_MAX; };
+    ArgumentKind writtenArgumentKind(Node* arg, ValueName& named);
+    ArgumentKind typeReadingKind(Type* t, ValueName& named);
+    ArgumentKind nameKind(const NamedType* t, ValueName& named);
 
     // `InfiniteRectangle<double>` with `template<ConvertibleToBool T> class InfiniteRectangle`: a
     // class template's constrained parameter checked for the arguments written, as C++ checks it
