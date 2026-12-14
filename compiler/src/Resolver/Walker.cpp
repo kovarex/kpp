@@ -3562,6 +3562,7 @@ auto GlobalScope::Impl::Walker::checkQualifierTies(const QualifiedName& name, ui
     qualifier.name = name;
     qualifier.name.parts.count = uint32_t(i + 1);
     Lookup l = lookupHere(qualifier.name);
+    checkTemplateArgumentCount(&qualifier, l); // `Box<i32, i32>::size`
     if (checkArgumentKinds(&qualifier, l)) // `Box<5>::size`
       continue;
     checkValueArgumentsFit(&qualifier, l); // `Small<300>::value()`
@@ -3783,6 +3784,17 @@ auto GlobalScope::Impl::Walker::argumentsTemplate(NamedType* t, const Lookup& fo
   if (def->kind == NodeKind::ClassDecl && l.overloads)
     if (Decl* primary = impl.primaryOf(*l.overloads))
       def = primary; // the primary's parameters, not a partial specialisation's (`FallbackValueHolder<T, true>`)
+  if (def->kind == NodeKind::VariableDecl && !(def->flags & DF_Typedef))
+  {
+    // A variable template's, its primary's (`constVar<300>`; also of a name the lookup found a partial specialisation of).
+    // Not a concept's, which a type-constraint names with one argument fewer (`ConvertibleTo<int> auto x`).
+    VariableDecl* primary = impl.primaryVariableTemplate(l);
+    if (!primary || Impl::conceptOf(primary))
+      return nullptr;
+    params = primary->templateParams;
+    first = 0;
+    return primary;
+  }
   if (def->kind != NodeKind::ClassDecl && def->kind != NodeKind::UsingAliasDecl)
     return nullptr;
   params = def->kind == NodeKind::ClassDecl ? impl.effectiveParams(def) : def->templateParams;
@@ -4238,6 +4250,19 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
                                                 "would follow one (design.md 22): write the comparison in parentheses, `(a < b)`");
     return unknown(Why::Name);
   }
+  // A variable template's arguments meet its parameters as a class template's in a type do (`typeVar<i32, i32>`,
+  // `typeVar<5>`, `constVar<300>`): until 2026-12-14 none was checked, and its value was taken for them (30, 40),
+  // or code generation's "not supported" said what the front end had not.
+  if (!e->name.parts.empty() && e->name.last().hasTemplateArgs && l.decl && l.decl->kind == NodeKind::VariableDecl && !(l.decl->flags & DF_Typedef))
+  {
+    NamedType named{};
+    named.kind = NodeKind::NamedType;
+    named.token = e->token;
+    named.name = e->name;
+    checkTemplateArgumentCount(&named, l);
+    if (!checkArgumentKinds(&named, l))
+      checkValueArgumentsFit(&named, l);
+  }
   if (!whenLookup(l, e))
     return types.unknown(); // (design.md 19: reported, or the instances' to tell)
   noteImplicitMember(e, e->name, l, false);
@@ -4265,6 +4290,11 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
   }
   if (l.found == Found::Dependent)
     return l.decl ? dependentNameType(l.decl) : types.unknown();
+  // A qualifier's arguments meet their parameters wherever its member is: a class template's (`S<Box<int>, int>::v`, its
+  // specialization's tie too), and a member of a class that is no template, an explicit specialization's (`Pick<300>::value`
+  // of Pick<true>'s; until 2026-12-14 only a class template's member's qualifier was checked, and 300 was taken as true)
+  if (e->name.parts.size() > 1)
+    checkQualifierTies(e->name, e->token);
   // Members of the current class template keep their dependent types; members reached
   // through a qualified name on an instantiation get substituted: of a class nested in one too (`Outer<i32>::C::check<U>`,
   // the nested class's own parameters being its outer class's; until 2026-11-30 such a member's type kept Outer's T unbound).
@@ -4280,7 +4310,6 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
     tmp.kind = NodeKind::NamedType;
     tmp.name = qualifier;
     tmp.token = e->token;
-    checkQualifierTies(e->name, e->token); // `S<Box<int>, int>::v`: its specialization's tie too
     const Ty* q = qualifier.parts.empty() ? typeOf(e->name.typeQualifier) : typeOf(&tmp);
     q = q ? types.unqualified(types.stripRef(q)) : types.unknown();
     // `IsSmall::value` with `struct IsSmall : Constant<bool, true> {}`: a member of a template

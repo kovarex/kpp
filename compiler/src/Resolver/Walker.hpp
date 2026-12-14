@@ -606,7 +606,8 @@
     std::string valueNarrowingMessage(const std::string& narrows, const TemplateParamDecl* p, const std::string& owner);
     // The template whose parameters the arguments of t's last part meet, as these checks have it (an alias's own name in
     // its type is what is around the alias; a class template's parameters are its primary's, an enclosing class template's
-    // first, first of them, which the name does not write): null where t names no class or alias template.
+    // first, first of them, which the name does not write; a variable template's its primary's): null where t names no
+    // class, alias or variable template.
     Decl* argumentsTemplate(NamedType* t, const Lookup& found, Span<Decl*>& params, size_t& first);
 
     // `Box<5>` of `template<typename T>`, `Pick<i32>` of `template<bool B>`: a written argument of the other kind than its
@@ -634,8 +635,9 @@
     // declared was taken.
     void checkSpecializationTie(NamedType* t, const Lookup& l);
     // Each part of a name's qualifier that names a class template's specialization (`S<const int,
-    // int*>::v()`, `S<A, B>::Inner::f`): its partial specializations' tie, as checkSpecializationTie
-    // checks a type name. A call's callee reached none: it was taken silently, the first declared.
+    // int*>::v()`, `S<A, B>::Inner::f`): its arguments' count, kinds and values and its partial
+    // specializations' tie, as a type name's are checked. A call's callee reached none: it was taken
+    // silently, the first declared.
     void checkQualifierTies(const QualifiedName& name, uint32_t token);
     // `CallTraits<Owner>::Param` whose alias is `typename ParamHelper<T, ByValue>::Param` with ByValue no constant the
     // checker could evaluate: which of ParamHelper's classes has the member is not known (convertType's dependent member of

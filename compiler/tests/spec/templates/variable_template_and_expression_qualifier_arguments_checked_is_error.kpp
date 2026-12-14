@@ -1,0 +1,59 @@
+// spec: a template's written arguments meet its parameters wherever its name is written: in an expression's qualifier whatever class has the member, their count (`Box<i32, i32>::size`, `Box<i32, i32>::make()`) and, where an explicit specialization has it, their values (`Pick<300>::value` of a bool B, which Pick<true> answers); and a variable template's, their count (`typeVar<i32, i32>`), kinds (`typeVar<5>`, `constVar<i32>`) and values (`constVar<300>`, `small<256>` of a u8 N), here and inside another template's argument (`Box<typeVar<5>>`): each an error where it is written, as a class template's in a type are. clang and g++ refuse the same
+// found 2026-12-14 beside templates/template_argument_of_the_other_kind_than_its_parameter_is_error: each was taken without a word (`Box<i32, i32>::size` 4, `Pick<300>::value` 2, `constVar<300>` 40, `typeVar<5>` 30), or code generation's "not supported" said what the front end had not (`typeVar<i32, i32>`, `constVar<i32>`)
+// error: variable_template_and_expression_qualifier_arguments_checked_is_error.kpp:48: error: Box takes 1 template argument, 2 given
+// error: variable_template_and_expression_qualifier_arguments_checked_is_error.kpp:49: error: Box takes 1 template argument, 2 given
+// error: variable_template_and_expression_qualifier_arguments_checked_is_error.kpp:50: error: a template argument narrows 300 to bool, Pick's B ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: variable_template_and_expression_qualifier_arguments_checked_is_error.kpp:51: error: typeVar takes 1 template argument, 2 given
+// error: variable_template_and_expression_qualifier_arguments_checked_is_error.kpp:52: error: a template argument for typeVar's T, a type parameter, is a value ([temp.arg.type] 1): C++ refuses it
+// error: variable_template_and_expression_qualifier_arguments_checked_is_error.kpp:53: error: a template argument for constVar's B, a constant parameter, is a type, int32 ([temp.arg.nontype] 2): C++ refuses it
+// error: variable_template_and_expression_qualifier_arguments_checked_is_error.kpp:54: error: a template argument narrows 300 to bool, constVar's B ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: variable_template_and_expression_qualifier_arguments_checked_is_error.kpp:55: error: a template argument narrows 256 to uint8, small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: variable_template_and_expression_qualifier_arguments_checked_is_error.kpp:56: error: a template argument for Box's T, a type parameter, is 'typeVar', a variable template ([temp.arg.type] 1): C++ refuses it
+// error: variable_template_and_expression_qualifier_arguments_checked_is_error.kpp:56: error: a template argument for typeVar's T, a type parameter, is a value ([temp.arg.type] 1): C++ refuses it
+template <typename T>
+struct Box
+{
+  static constexpr i32 size = 4;
+
+  static i32 make() { return 5; }
+};
+
+template <bool B>
+struct Pick
+{
+  static constexpr i32 value = 1;
+};
+
+template <>
+struct Pick<true>
+{
+  static constexpr i32 value = 2;
+};
+
+template <typename T>
+constexpr i32 typeVar = 30;
+
+template <bool B>
+constexpr i32 constVar = B ? 40 : 41;
+
+template <u8 N>
+constexpr i32 small = N;
+
+i32 main()
+{
+  i32 fine = Box<i32>::size + Box<i32>::make() + Pick<true>::value;
+  i32 type = typeVar<i32>;
+  i32 constant = constVar<true>;
+  i32 holds = small<255>;
+  i32 a = Box<i32, i32>::size;
+  i32 b = Box<i32, i32>::make();
+  i32 c = Pick<300>::value;
+  i32 d = typeVar<i32, i32>;
+  i32 e = typeVar<5>;
+  i32 f = constVar<i32>;
+  i32 g = constVar<300>;
+  i32 h = small<256>;
+  usize k = sizeof(Box<typeVar<5>>);
+  std::println(fine, type, constant, holds, a, b, c, d, e, f, g, h, k);
+  return 0;
+}
