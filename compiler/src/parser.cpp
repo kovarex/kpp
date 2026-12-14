@@ -6663,6 +6663,10 @@ namespace
       alias->name = kwSuper;
       alias->type = c->bases[0].type;
       pushDecl(alias);
+      // (its token is its base's: pushDecl ended it at the class's `}`, so that a compile server, which maps a kept node's tokens
+      // to their places in a file's new version, found the token before that `}` gone once the class's last member was taken out,
+      // and built the program from scratch: BodyGraft.cpp, remapKeptFile)
+      alias->endToken = alias->token + 1;
     }
 
     bool parseClassOrElaborated(Scope scope, uint32_t flags, TemplateHeader templ)
