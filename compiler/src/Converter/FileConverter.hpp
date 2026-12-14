@@ -3899,6 +3899,15 @@
       bool writtenOut = false; // its #define line is "written out at its uses" (macroToKppText), no constant
     };
     std::map<std::string, std::vector<OwnMacroDefinition>> ownMacroDefinitions;
+    // C++: the object-like macros that the lines of this file which the configuration keeps define with more than one
+    // text, one of them outside a function's body (convertPreprocessor), each #define of them written out at its uses
+    // (macroToKppText): a constant of each would be another declaration of the name (Cycles' bvh.h, `#define
+    // BVH_FUNCTION_NAME bvh_intersect` and 11 others), or one that the code after a function which redefines the macro
+    // does not see.
+    std::set<std::string> objectMacrosOfSeveralTexts;
+    // varyingNames and objectMacrosOfSeveralTexts, which varyingNames points to where the file has such macros: a macro
+    // whose text names one of them is no constant either, its value at each use the one that holds there.
+    std::set<std::string> varyingNamesAndSeveralTexts;
     // Set by macroToKppText where the #define line it converts is written out at its uses (OwnMacroDefinition::writtenOut).
     bool definitionWrittenOut = false;
     // Which lines the configuration keeps (null: the file's own lines decide, without its includes).

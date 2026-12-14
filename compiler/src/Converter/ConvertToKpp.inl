@@ -2145,6 +2145,24 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   std::map<size_t, std::vector<MacroDirective>> macroDirectives;     // and its #define and #undef lines, in order
   std::map<size_t, std::map<std::string, std::string>> nameMacros;    // and a C++ file's that are another macro's name
   std::map<size_t, std::map<std::string, std::string>> definedNames;  // (all it defines, one it #undefs after its uses too)
+  std::map<size_t, std::set<std::string>> severalTextsOf;             // a C++ file's object-like macros of several texts
+  // The names whose values may vary in a file's macros: varyingNames, and in the file that defines a macro of several
+  // texts (severalTextsOf) that macro's name, whose text at each use is the one that holds there, so that a macro whose
+  // text names it varies too (in its includers that one has the text the file leaves them).
+  std::map<size_t, std::set<std::string>> varyingNamesIn;
+  auto varyingOf = [&](size_t h) -> const std::set<std::string>*
+  {
+    auto several = severalTextsOf.find(h);
+    if (several == severalTextsOf.end() || several->second.empty())
+      return &varyingNames;
+    auto [it, added] = varyingNamesIn.try_emplace(h);
+    if (added)
+    {
+      it->second = varyingNames;
+      it->second.insert(several->second.begin(), several->second.end());
+    }
+    return &it->second;
+  };
   auto macrosOf = [&](size_t k) -> const MacroMap&
   {
     auto it = ownMacros.find(k);
@@ -2153,7 +2171,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       it = ownMacros.emplace(k, readHeaderMacros({inputs[k].path}, configuration, nullptr, &ownObjects[k], &definedObjects[k], &functionMacroNames,
                                                  cWrittenOutMacros.empty() ? nullptr : &cWrittenOutMacros, &ownValues[k], &definedValues[k], nullptr,
                                                  &varyingNames, &macroDirectives[k], inputs[k].c ? nullptr : &nameMacros[k],
-                                                 inputs[k].c ? nullptr : &definedNames[k]))
+                                                 inputs[k].c ? nullptr : &definedNames[k], inputs[k].c ? nullptr : &severalTextsOf[k]))
              .first;
       if (inputs[k].c)
         eraseMacrosOfNothing(it->second);
@@ -2258,10 +2276,11 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         {
           if (out.count(name))
             continue;
+          const std::set<std::string>* varying = varyingOf(h);
           if (!isPlainName(target))
           {
-            if (namesMacroOfNoConstant(target, name, out, &functionMacroNames, &varyingNames, 0, &functions) ||
-                callsMacroOfNoConstant(target, functions, out, &functionMacroNames, &varyingNames))
+            if (namesMacroOfNoConstant(target, name, out, &functionMacroNames, varying, 0, &functions) ||
+                callsMacroOfNoConstant(target, functions, out, &functionMacroNames, varying))
             {
               out.emplace(name, target);
               more = true;
@@ -2269,7 +2288,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           }
           else if (auto text = out.find(target);
                    text != out.end() && (isSplicedMacroBody(text->second) || isStreamInsertionBody(text->second) ||
-                                         textCanBeNoConstant(text->second, out, &functionMacroNames, &varyingNames, 0, &functions)))
+                                         textCanBeNoConstant(text->second, out, &functionMacroNames, varying, 0, &functions)))
           {
             out.emplace(name, std::string(text->second));
             more = true;

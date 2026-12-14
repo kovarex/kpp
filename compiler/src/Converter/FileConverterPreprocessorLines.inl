@@ -495,6 +495,7 @@
                             (functionMacroNames && callsFunction(body, *functionMacroNames)) || (!in.c && readsMemberOrElement(body)) ||
                             (!in.c && varyingNames && !isStringLiterals(body) && namesVaryingValue(body, *varyingNames)) ||
                             (!in.c && !isStringLiterals(body) && namesVaryingValue(body, std::set<std::string>{name})) ||
+                            (!in.c && objectMacrosOfSeveralTexts.count(name)) ||
                             (!in.c && !isStringLiterals(body) &&
                              (namesMacroOfNoConstant(body, name, objectMacros, functionMacroNames, varyingNames, 0, functions) ||
                               (functions && callsMacroOfNoConstant(body, *functions, objectMacros, functionMacroNames, varyingNames))))))
@@ -515,7 +516,12 @@
         // can be no constant (callsMacroOfNoConstant: libmv's `#define LG VLOG(1)`), wherever the file sees that one
         // (functionMacrosSeen). And in C++ an operation, an operator between two operands outside any brackets, whose
         // operands the operators around each use take apart (isOperationBody: `#define SUM 1 + 2`, whose `SUM * 3` is 7;
-        // until 2026-12-14 `const auto SUM = 1 + 2;`, 9, silently; C's macros are all written out at their uses).
+        // until 2026-12-14 `const auto SUM = 1 + 2;`, 9, silently; C's macros are all written out at their uses). And in
+        // C++ one that the lines the configuration keeps define with more than one text, whose uses read the definition
+        // that holds there (objectMacrosOfSeveralTexts: Cycles' bvh.h writes its traversal functions from shadow_all.h and
+        // traversal.h in place, each named by the `#define BVH_FUNCTION_NAME bvh_intersect` before it, 12 such texts; until
+        // 2026-12-14 each was `const auto BVH_FUNCTION_NAME = bvh_intersect;`, another declaration of the name, and every
+        // such function was named BVH_FUNCTION_NAME).
         counts.add("spliced macros");
         definitionWrittenOut = true;
         // (its name alone: the text, the body, may be another on another platform, FileOperations'
@@ -897,6 +903,67 @@
       if (!preprocessed)
         own = preprocessText(text, nullptr);
       const Preprocessed& decided = preprocessed ? *preprocessed : own;
+      // C++: the object-like macros that the lines the configuration keeps define with more than one text, one of them
+      // outside a function's body, whose value varies over the file as the preprocessor replaces each use by the definition
+      // that holds there (objectMacrosOfSeveralTexts, written out at their uses). Texts each in a function's body of its
+      // own are that function's constants (bmesh_region_match.cc's PRIME_VERT_SMALL, 7 in one function and 11 in the next,
+      // each #undef'd at the function's end).
+      if (!in.c)
+      {
+        struct Texts
+        {
+          std::string first;
+          bool several = false, outsideFunction = false;
+        };
+        std::map<std::string, Texts> texts;
+        size_t drop = 0;
+        bool comment = false;
+        for (auto [offset, length] : lines)
+        {
+          while (drop < decided.dropped.size() && decided.dropped[drop].second <= offset)
+            ++drop;
+          bool kept = !(drop < decided.dropped.size() && decided.dropped[drop].first <= offset);
+          std::string line(text.substr(offset, length));
+          bool commentAtStart = comment;
+          comment = blockCommentOpenAfter(line, comment);
+          size_t p = offset == 0 ? byteOrderMarkLength(text) : 0;
+          while (p < line.size() && isspace((unsigned char)line[p]))
+            ++p;
+          if (!kept || commentAtStart || p >= line.size() || line[p] != '#')
+            continue;
+          ++p;
+          while (p < line.size() && isspace((unsigned char)line[p]))
+            ++p;
+          if (line.compare(p, 6, "define") != 0)
+            continue;
+          size_t n = p + 6;
+          while (n < line.size() && isspace((unsigned char)line[n]))
+            ++n;
+          size_t e = n;
+          while (e < line.size() && isIdentChar(line[e]))
+            ++e;
+          if (n == p + 6 || e == n || (e < line.size() && line[e] == '('))
+            continue;
+          std::string body = objectMacroBody(line);
+          const FunctionRange* function = functionRangeAt(offset);
+          auto at = texts.emplace(line.substr(n, e - n), Texts{body}).first;
+          at->second.several = at->second.several || at->second.first != body;
+          at->second.outsideFunction = at->second.outsideFunction || !function || offset < function->body;
+        }
+        for (const auto& [name, t] : texts)
+          if (t.several && t.outsideFunction)
+            objectMacrosOfSeveralTexts.insert(name);
+        // (a macro whose text names one of them, `#define TOTAL (LIMIT * 2)`, varies as a variable's value would: written
+        // out at its uses, where the preprocessor rescans it, LIMIT's text there the one that holds there; a constant
+        // would have one of LIMIT's texts for every use)
+        if (!objectMacrosOfSeveralTexts.empty())
+        {
+          if (varyingNames)
+            varyingNamesAndSeveralTexts = *varyingNames;
+          varyingNamesAndSeveralTexts.insert(objectMacrosOfSeveralTexts.begin(), objectMacrosOfSeveralTexts.end());
+          varyingNames = &varyingNamesAndSeveralTexts;
+        }
+      }
       size_t nextDrop = 0, nextNote = 0;
       bool inComment = false; // as in preprocessText: a line starting inside a block comment is no directive
       // An #if group whose directive is indented, as the code around it (`  #ifdef DEBUG`), with its

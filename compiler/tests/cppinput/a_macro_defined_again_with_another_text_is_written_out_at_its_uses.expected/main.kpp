@@ -1,0 +1,82 @@
+// cppinput: an object-like macro that its file defines again with another text, one of them outside a function's body,
+// has the text of the definition that holds at each use, where it is written out: a constant of each definition would
+// be another declaration of its name (Cycles' bvh.h, whose BVH_FUNCTION_NAME names each traversal function that
+// shadow_all.h and traversal.h define in it, 12 texts; Blender's list sort, SORT_IMPL_FUNC), and a function's own
+// constant would hide its text from the code after the function (LIMIT, which limit_after() read as 4, silently). Texts
+// each in a function's body of its own are that function's constants (PRIME, as bmesh_region_match.cc's
+// PRIME_VERT_SMALL, and the header's STEP in two methods); one whose other definition the configuration drops is a
+// constant. A macro whose text names such a macro is written out too, with the other's text at each use the one that
+// holds there, as the preprocessor rescans it (AREA, AREA_PLUS, AREA_WITH, the header's SQUARE, and HEADING
+// `"title " TITLE`, whose literals are not joined where it is defined): a constant, or one joined literal, would have
+// one of the other's texts at every use.
+
+// macro written out at its uses: SORT_FUNC
+private i32 sort_ints(i32 x) { return x + 1; }
+
+// macro written out at its uses: SORT_FUNC
+private i32 sort_ints_reversed(i32 x) { return x + 2; }
+
+private const auto SLOTS = 4;
+
+namespace ccl {
+i32 node_intersect(i32 a) { return a * 2; }
+i32 aligned_node_intersect(i32 a) { return a * 3; }
+
+// macro written out at its uses: NODE_INTERSECT
+// macro written out at its uses: FEATURES
+i32 first() { return node_intersect(1); }
+
+// macro written out at its uses: NODE_INTERSECT
+// macro written out at its uses: FEATURES
+i32 second() { return aligned_node_intersect(4); }
+}  // namespace ccl
+
+// macro written out at its uses: WIDTH
+// macro written out at its uses: AREA
+// macro written out at its uses: AREA_PLUS
+// macro written out at its uses: TITLE
+// macro written out at its uses: HEADING
+private i32 area_first() { return (4 * 2) + ((4 * 2) + 1) + ((4 * 2) + (1)); }
+private const char* heading_first() { return "title " "a"; }
+// macro written out at its uses: WIDTH
+// macro written out at its uses: TITLE
+private i32 area_second() { return (5 * 2) + ((5 * 2) + 1) + ((5 * 2) + (1)); }
+private const char* heading_second() { return "title " "b"; }
+
+i32 layer_base() { return 10; }
+i32 layer_top() { return 20; }
+
+// macro written out at its uses: LIMIT
+private i32 first_limit() { return 4; }
+
+private i32 resized_limit()
+{
+// macro written out at its uses: LIMIT
+  return 8;
+}
+
+private i32 limit_after() { return 8; }
+
+private i32 vertex_hash(i32 v)
+{
+const auto PRIME = 7;
+  return v * PRIME;
+}
+
+private i32 face_hash(i32 f)
+{
+const auto PRIME = 11;
+  return f * PRIME;
+}
+
+i32 main()
+{
+  bool sorts = sort_ints(1) == 2 && sort_ints_reversed(1) == 3;
+  bool nodes = ccl::first() == 2 && ccl::second() == 12;
+  bool layers = layer_top() == 20 && 3 == 3 && layer_base() == 10;
+  bool limits = first_limit() == 4 && resized_limit() == 8 && limit_after() == 8;
+  bool hashes = vertex_hash(2) == 14 && face_hash(2) == 22 && Layer{5}.scaled() == 10 && Layer{5}.shifted() == 8;
+  bool areas = area_first() == 8 + 9 + 9 && area_second() == 10 + 11 + 11 && small_square() == 4 && (3 * 3) == 9;
+  bool headings = heading_first()[6] == 'a' && heading_second()[6] == 'b';
+  return sorts && nodes && layers && limits && hashes && areas && headings && SLOTS == 4 ? 0 : 1;
+}

@@ -2119,6 +2119,16 @@ by one, again at every upstream update.
   such a macro, with that macro's text in it. A sign or another prefix operator before an operand (`-1`, `~0u`), a
   type's `*` or `&` (`Node *`), a template's angle brackets (`Limits<int>::value`) and a parenthesized operation are no
   operation: such a macro is a constant as any other, also one whose parentheses hold a choice (`(a < b ? a : b)`).
+- C++: an object-like macro that the lines of its file which the configuration keeps define with more than one text,
+  one of them outside a function's body (`#define SORT_FUNC sort_ints`, `#undef SORT_FUNC`, `#define SORT_FUNC
+  sort_ints_reversed`), is written out at each use with the text of the definition that holds there, as the
+  preprocessor writes it, a declaration's name too (`static int SORT_FUNC(int x)` defines sort_ints), and so are its
+  includers' uses of the text it leaves them: a constant of each text would be another declaration of the name, and a
+  function's own would hide the redefinition from the code after the function. A macro whose text names such a macro
+  (`#define TOTAL (LIMIT * 2)`, `#define HEADING "title " TITLE`) is written out at its uses too, that name kept in its
+  text, so that each use has the text of that macro which holds there: a constant, or literals joined where it is
+  defined, would have one of them at every use. Texts each in a function's body of its own are that function's
+  constants; one whose other definitions are in #if groups the configuration drops is a constant as any other.
 - C++: a macro constant (`const auto NAME = value;`, `private` in a source file) is the rest of its file's and its
   includers', as the preprocessor makes it every later line's, not its scope's alone. One defined in a namespace or
   among a function's statements, whose value is literals (numbers, strings, `true`, `false`, `nullptr`, `NULL` and the
