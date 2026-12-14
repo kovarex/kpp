@@ -2939,6 +2939,7 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
   probe.scope = lexicalScopeOf(owner);
   probe.activeSubst = &s;
   probe.probing = true;
+  probe.probedBody = owner->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(owner) : nullptr;
   ProbedOperatorCalls operatorCalls; // (the operator functions it chooses, for their access)
   probe.probedOperatorCalls = &operatorCalls;
   pushEnclosingTemplateParams(owner, probe.locals);

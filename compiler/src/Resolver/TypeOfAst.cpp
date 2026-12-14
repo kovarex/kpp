@@ -1039,10 +1039,26 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
       // arguments as well as it does (chooseConstructor's rule): none of the declared ones, nor a deleted one
       // (`Pos(int, int) = delete;` turns it off).
       bool memberwise = memberwiseBesideConstructors(static_cast<ClassDecl*>(def));
+      // A parameter the chosen one takes by value, which its argument is copied or moved into by a constructor C++ refuses
+      // there (byValueCopyRefused): `Wrap(NoCopy)` takes no NoCopy lvalue. (An argument that is no reference is taken as a
+      // prvalue, which needs none: the walk's argument types say so, a requirement's `Wrap(NoCopy())`.)
+      auto copiesRefused = [&](FunctionDecl* f) {
+        if (!f->templateParams.empty())
+          return false; // (a template's parameters, as its deduction makes them: not here)
+        for (size_t i = 0; i < args.size() && i < f->params.size(); ++i)
+        {
+          auto* p = static_cast<ParamDecl*>(f->params[i]);
+          if (p->isPack)
+            return false;
+          if (byValueCopyRefused(declaredTypeOf(p, s.pairs.empty() ? nullptr : &s, 0), args[i]))
+            return true;
+        }
+        return false;
+      };
       // (two that take them equally well construct nothing: isConstructible<Number, i32> of implicit Number(i64) and Number(f64)
       // was true until 2026-12-01, silently, the first of them taken)
       if ((taken || ambiguous) && !(memberwise && memberwiseOutranks(t, static_cast<ClassDecl*>(def), args, taken, tied, s)))
-        return taken != nullptr && !ambiguous && outside(taken);
+        return taken != nullptr && !ambiguous && outside(taken) && !copiesRefused(taken);
       if (!memberwise)
         return false;
       std::vector<FunctionDecl*> deleted;
@@ -1764,7 +1780,8 @@ auto GlobalScope::Impl::declaredSpecial(FunctionDecl* f, TraitForm form, const T
   return true;
 }
 
-auto GlobalScope::Impl::constructibleFromSelf(const Ty* t, bool move, TraitForm form, int depth, ClassDecl* from) -> std::optional<bool>
+auto GlobalScope::Impl::constructibleFromSelf(const Ty* t, bool move, TraitForm form, int depth, ClassDecl* from, FunctionDecl* fn,
+                                               const std::vector<Scope*>* context) -> std::optional<bool>
 {
   if (!t || !t->isKnown() || types.isDependent(t) || depth > maxNestedLevels)
     return std::nullopt;
@@ -1843,8 +1860,18 @@ auto GlobalScope::Impl::constructibleFromSelf(const Ty* t, bool move, TraitForm 
     // private is out of reach of both, protected of the first, unless the class declares the class
     // whose implicit or defaulted one builds it its friend: Unreal's FArchiveState and FArchive.
     // Until 2026-12-01 a friend's too, and std::isConstructible of any archive false.)
+    // At depth 0, the code that copies t (byValueCopyRefused: a call's argument) reaches them in t's class, a class nested
+    // in it, or a friend class or function of t's class.
+    auto callerReaches = [&] {
+      if (depth != 0 || !context)
+        return false;
+      for (Scope* s : *context)
+        if (s == def->ownScope)
+          return true;
+      return grantingFriend(def, fn, *context) != nullptr;
+    };
     if (chosen->access == Access::Private || (depth == 0 && chosen->access == Access::Protected))
-      if (!from || !from->ownScope || !grantingFriend(def, nullptr, {from->ownScope}))
+      if (!callerReaches() && (!from || !from->ownScope || !grantingFriend(def, nullptr, {from->ownScope})))
         return false;
     if (std::optional<bool> d = declaredSpecial(chosen, form, u))
       return d;
@@ -1861,6 +1888,78 @@ auto GlobalScope::Impl::constructibleFromSelf(const Ty* t, bool move, TraitForm 
   // ([class.copy.ctor] 10).
   TraitForm parts = def->keyword == Kw::union_ && !def->isTypedUnion ? TraitForm::Trivially : form;
   return membersAllow(u, def, form, [&](const Ty* m, int d) { return constructibleFromSelf(m, move, parts, d, def); }, false, depth);
+}
+
+auto GlobalScope::Impl::byValueCopyRefused(const Ty* param, const Ty* arg, FunctionDecl* fn, const std::vector<Scope*>* context) -> bool
+{
+  // Until 2026-12-14 nothing asked this where a requirement or a trait takes a call: `requires (NoCopy n) { take(n); }` of a
+  // take(NoCopy) held, and so did std::isConstructible<Wrap, NoCopy&> of a Wrap(NoCopy), where clang's are false, silently
+  // (in a function's body the code generator's "copying NoCopy, whose copy constructor is deleted" was the error).
+  if (!param || !arg || param->isReference() || !param->isKnown() || !arg->isKnown() || types.isDependent(param) || types.isDependent(arg) ||
+      mentionsUnknown(param) || mentionsUnknown(arg) || arg->kind == TyKind::Pack)
+    return false;
+  const Ty* p = types.unqualified(param);
+  const Ty* a = types.stripRef(arg);
+  const Ty* c = types.unqualified(a);
+  if (p->kind != TyKind::Class || p->isBraceList() || c->kind != TyKind::Class || c->isBraceList())
+    return false;
+  if (c != p && !isBaseClass(p, c))
+    return false; // (another class: its converting constructor or conversion function)
+  if (c == p && !arg->isReference())
+    return false; // a prvalue of the class is the parameter's object itself, no constructor runs
+  ClassDecl* def = classDefinition(p);
+  if (!def)
+    return false;
+  // Another constructor may take the argument better than the copy or move constructor, which alone are weighed below
+  // ([over.match.best] 2.1; a template only where it is the better, 2.4): `template<class U> Box(U&&)` (or a pack, or a
+  // `U&`) takes a non-const lvalue as a Box& where the copy constructor takes a const Box&, `U&&` an xvalue where no move
+  // constructor is declared (or a const one), a one-argument template any value of a derived class without a conversion
+  // to the base, and a declared Box(Box&) a non-const lvalue. Not decided here: such a call holds, as before. A template
+  // that its deduction from the argument or its constraints leave out is no candidate (`template<class U> requires
+  // (!isSame<RemoveCvRef<U>, Box>) Box(U&&)`), and the copy is the copy constructor's.
+  bool lvalue = arg->kind == TyKind::LRef;
+  bool nonConstLvalue = lvalue && !a->isConst;
+  SpecialMembers special = specialMembersOf(def, p);
+  if (nonConstLvalue && special.copyCtorNonConst && !(special.copyCtorNonConst->flags & DF_Delete))
+    return false;
+  for (Decl* m : membersRead(def))
+  {
+    auto* f = m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) && !(m->flags & DF_Delete) ? static_cast<FunctionDecl*>(m) : nullptr;
+    if (!f || f->templateParams.empty() || f->params.empty())
+      continue;
+    bool oneArgument = true;
+    for (size_t i = 1; i < f->params.size(); ++i)
+      oneArgument = oneArgument && (static_cast<ParamDecl*>(f->params[i])->defaultValue || static_cast<ParamDecl*>(f->params[i])->isPack);
+    if (!oneArgument)
+      continue;
+    auto* first = static_cast<ParamDecl*>(f->params[0]);
+    const Ty* ft = first->isPack ? nullptr : declaredTypeOf(first, nullptr, 0);
+    auto ownParameter = [&](const Ty* x)
+    {
+      return x && x->kind == TyKind::Param && std::find(f->templateParams.begin(), f->templateParams.end(), x->decl) != f->templateParams.end();
+    };
+    bool forwarding = first->isPack || (ft && ft->kind == TyKind::RRef && ownParameter(types.unqualified(ft->inner)));
+    bool lvalueReference = ft && ft->kind == TyKind::LRef && ownParameter(ft->inner) && !ft->inner->isConst && !ft->inner->isVolatile;
+    bool takesLvalue = first->isPack || (forwarding && !ft->inner->isConst && !ft->inner->isVolatile) || lvalueReference;
+    if (c == p && !(nonConstLvalue && takesLvalue) && !(!lvalue && forwarding && (a->isConst || !special.moveCtor)))
+      continue;
+    Subst deduced = substFor(p);
+    const Ty* fnTy = declaredTypeOf(f, deduced.pairs.empty() ? nullptr : &deduced, 0);
+    if (!fnTy || fnTy->kind != TyKind::Function)
+      return false;
+    deduceCall(f, fnTy, {arg}, deduced);
+    fillDefaultTemplateArgs(f, deduced);
+    bool all = true;
+    for (Decl* tp : f->templateParams)
+      all = all && deduced.find(tp) != nullptr;
+    if (all && constraintsHold(f, deduced))
+      return false;
+  }
+  // An rvalue's move constructor, or its copy constructor where none is declared ([over.match.ctor]); a derived class's
+  // prvalue is an xvalue of it once materialized.
+  bool move = arg->kind != TyKind::LRef && !a->isConst;
+  std::optional<bool> builds = constructibleFromSelf(types.qualified(p, a->isConst, false), move, TraitForm::Plain, 0, nullptr, fn, context);
+  return builds && !*builds;
 }
 
 auto GlobalScope::Impl::memberwiseBesideConstructors(const ClassDecl* def) -> bool

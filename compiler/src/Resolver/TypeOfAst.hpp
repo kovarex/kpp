@@ -301,8 +301,20 @@
   // forms: whether T is built from an rvalue (from a const lvalue) of itself by the constructor
   // C++ chooses, the implicit or defaulted ones by the class's bases and members. from: the class
   // whose implicit or defaulted one builds t as a base or member (deeper than depth 0), which t's
-  // private one serves where t's class declares it a friend.
-  std::optional<bool> constructibleFromSelf(const Ty* t, bool move, TraitForm form, int depth = 0, ClassDecl* from = nullptr);
+  // private one serves where t's class declares it a friend. fn and context, at depth 0: the code
+  // that copies t (a call's argument, byValueCopyRefused), as accessOf takes it, which reaches t's
+  // private or protected one from t's class, a class nested in it or a friend; none: from outside.
+  std::optional<bool> constructibleFromSelf(const Ty* t, bool move, TraitForm form, int depth = 0, ClassDecl* from = nullptr,
+                                            FunctionDecl* fn = nullptr, const std::vector<Scope*>* context = nullptr);
+
+  // A by-value parameter of class type param whose argument, of type arg (an lvalue reference for an lvalue, an rvalue
+  // reference for an xvalue, the class for a prvalue), is copied or moved into it by a constructor C++ refuses there:
+  // deleted, or out of reach of the calling code, fn and context as accessOf takes them (none: from outside)
+  // ([dcl.init.general] 16.6.2, [dcl.fct.def.delete] 2, [class.access] 1). False where that is not known, where the
+  // parameter is no class or a reference, where the argument is a prvalue of the class itself (it initializes the
+  // parameter, [dcl.init.general] 16.6.1), and where it is of another class than the parameter's or one derived from it
+  // (a conversion's, not decided here).
+  bool byValueCopyRefused(const Ty* param, const Ty* arg, FunctionDecl* fn = nullptr, const std::vector<Scope*>* context = nullptr);
 
   // isMoveAssignable (move) and isCopyAssignable, likewise.
   std::optional<bool> assignableFromSelf(const Ty* t, bool move, TraitForm form, int depth = 0, ClassDecl* from = nullptr);
