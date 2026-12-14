@@ -1,0 +1,19 @@
+// (Blender's mallocn_lockfree_impl.cc: a MemHead and MemHeadAligned of its own)
+typedef struct HeadOfsecond {
+  i32 flags;
+  usize size;
+  HeadOfsecond *next;
+} HeadOfsecond;
+typedef HeadOfsecond HeadAlignedOfsecond;
+
+private const auto HEAD_SIZE = sizeof(HeadOfsecond);
+// macro written out at its uses: BOTH_SIZES
+
+usize second_padding(usize alignment) { return ((usize)alignment - (sizeof(HeadAlignedOfsecond) % (usize)alignment)); }
+usize second_both_sizes() { return sizeof(HeadOfsecond) + sizeof(HeadAlignedOfsecond); }
+
+usize second_size_through_next(usize size)
+{
+  HeadOfsecond head = {1, size, nullptr};
+  return ((HeadOfsecond *)(((char *)&head.next) - offsetof(HeadOfsecond, next)))->size + HEAD_SIZE;
+}

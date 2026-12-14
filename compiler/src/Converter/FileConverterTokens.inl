@@ -4615,7 +4615,7 @@
             // a system header's `((void*)0)`, was written `\x04(nullptr)\x05` until 2026-12-08, which no lexer reads.)
             std::string expanded = withoutProtection(rescanMacros(cExpandedObject(*own, t.offset), t.offset, std::string(spelling(i))));
             nameFunctionAsWritten(t.offset, expanded);
-            std::string written = cStaticRenamesIn(expanded, t.offset);
+            std::string written = fileRenamesIn(expanded, t.offset);
             written = qualifyScopedNames(withFileAndLine(written, t.offset));
             if (convertMarks && !isStringLiterals(*own))
             {
@@ -4655,9 +4655,11 @@
             std::string expanded = in.c ? withoutProtection(rescanMacros(cExpandedObject(*body, t.offset), t.offset, name)) : std::string();
             if (in.c)
               nameFunctionAsWritten(t.offset, expanded);
-            std::string written = in.c                        ? cStaticRenamesIn(expanded, t.offset)
-                                  : readsMember || callsMacro ? cppWrittenOutObject(*body, t.offset, {name})
-                                                              : *body;
+            // (this file's renamed names renamed in it, as in its code: in C++ its aliases, fileRenamesIn)
+            std::string written = fileRenamesIn(in.c                        ? expanded
+                                                : readsMember || callsMacro ? cppWrittenOutObject(*body, t.offset, {name})
+                                                                            : *body,
+                                                t.offset);
             written = withFileAndLine(written, t.offset);
             // (in C++ the {fmt} calls in its text, rewritten as a function-like macro's expansion has them: Blender's
             // rna_color.cc COLRAMP_GETPATH, a block whose `path = fmt::format("{}.elements[{}]", texture_path, index);`
