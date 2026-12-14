@@ -4931,7 +4931,8 @@ The converter writes C++'s switches by these rules (FileConverterBodies.inl's wa
   break;` becomes the empty `case A:`), and so does one a macro's expansion writes where the text proves it ends a
   case (dropTrailingBreaksInExpansion).
 - C++'s running on into the next case is written `fallthrough;`, after the brace of a block that ends the case; none
-  follows a macro's use whose expansion ends its case.
+  follows a macro's use whose expansion ends its case, nor declarations before the first label that run nothing (a
+  using-declaration, `using enum`, an alias, a class).
 - A `case` label directly followed by another (comments between too, and C++'s `[[fallthrough]];` as its only
   statement) is one label with it (shareLabels): the text from its `:` to the next one's value is `, `, the comments
   in it go on lines of their own above the label, and in a macro's expansion `case a: case b:` is `case a, b:`. Two
