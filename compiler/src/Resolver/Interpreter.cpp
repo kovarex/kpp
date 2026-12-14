@@ -12842,6 +12842,23 @@ auto GlobalScope::Impl::constStatement(Stmt* s, const TypeContext& ctx, std::vec
   return flow;
 }
 
+auto GlobalScope::Impl::constDeclaredNames(Stmt* s, const TypeContext& base, std::optional<LocalStack>& names, TypeContext& inner) -> void
+{
+  if (!s || s->kind != NodeKind::DeclStmt)
+    return;
+  for (Decl* d : static_cast<DeclStmt*>(s)->decls)
+  {
+    if (d->kind != NodeKind::UsingAliasDecl && d->kind != NodeKind::ClassDecl && d->kind != NodeKind::EnumDecl &&
+        d->kind != NodeKind::UsingNameDecl && d->kind != NodeKind::UsingDirectiveDecl &&
+        (d->kind != NodeKind::VariableDecl || !(d->flags & DF_Typedef)))
+      continue;
+    if (!names)
+      names = base.locals ? *base.locals : LocalStack{};
+    pushVisibleLocalAlias(d, *names);
+    inner.locals = &*names;
+  }
+}
+
 auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::vector<ConstBinding>& env, std::optional<ConstValue>& result, int depth) -> ConstFlow
 {
   if (depth > 512)
@@ -12879,20 +12896,15 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
     {
       // A `using namespace Verse;` among them: the statements after it run with its namespace's names found too, as the
       // walk has them (`Vst::Box<i64, 3>::twice()`, whose class's arguments the qualifier gives; until 2026-12-02 none,
-      // no constant: spec language/using_directive_in_a_body_names_a_class_template_qualifier).
-      std::optional<LocalStack> withUsings;
+      // no constant: spec language/using_directive_in_a_body_names_a_class_template_qualifier). So with what a local
+      // class, enumeration, alias, `using enum Kind;` or `using sp::Level;` names: until 2026-12-14 only a directive's,
+      // and `i32(Scroll)` after `using enum Kind;` was a global `Scroll` of that name where one was declared, `K::B` of a
+      // local `enum class K` the global K's, silently (spec language/block_declarations_name_at_compile_time_as_at_run_time).
+      std::optional<LocalStack> declared;
       TypeContext inner = ctx;
       for (Stmt* statement : static_cast<BlockStmt*>(s)->stmts)
       {
-        if (statement && statement->kind == NodeKind::DeclStmt)
-          for (Decl* d : static_cast<DeclStmt*>(statement)->decls)
-            if (d->kind == NodeKind::UsingDirectiveDecl)
-            {
-              if (!withUsings)
-                withUsings = ctx.locals ? *ctx.locals : LocalStack{};
-              withUsings->push(LocalStack::usingDirective, d);
-              inner.locals = &*withUsings;
-            }
+        constDeclaredNames(statement, ctx, declared, inner);
         if (ConstFlow flow = constStatement(statement, inner, env, result, depth + 1); flow != ConstFlow::Next)
           return flow;
       }
@@ -13135,9 +13147,31 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
       if (!value || value->isFloat())
         return ConstFlow::Failed;
       Span<Stmt*> stmts = static_cast<BlockStmt*>(sw->body)->stmts;
+      // Under --no-implicit-fallthrough each label begins a group of its own, and a group whose end is reached breaks
+      // unless it ends with `fallthrough;` (design.md "No implicit fallthrough"): `case A: case B: x();` runs
+      // nothing for A.
+      // (Not a C header's: C's switch is C's, SwitchStmt::cRules.)
+      bool implicitBreaks = noImplicitFallthroughOn() && !sw->cRules;
+      auto isLabel = [&](size_t i) { return stmts[i] && (stmts[i]->kind == NodeKind::CaseStmt || stmts[i]->kind == NodeKind::DefaultStmt); };
+      // What the body declares before a statement is in scope there, a label's value included, as the walk has it
+      // (walkSwitchBody): in C++'s one block every declaration before it, those the jump to its label passes too; in kpp's
+      // groups what the body declares before its first label (`using enum Kind;` before `case Motion:`), and a group's
+      // own declarations before it. Until 2026-12-14 none (constDeclaredNames): `case Scroll:` after `using enum Kind;`
+      // beside a global `Scroll` compared with that one, no constant.
+      auto declaredBefore = [&](size_t end, std::optional<LocalStack>& names, TypeContext& seen)
+      {
+        for (size_t i = 0; i < end && !(implicitBreaks && isLabel(i)); ++i)
+          constDeclaredNames(stmts[i], ctx, names, seen);
+      };
       size_t start = stmts.size(), fallback = stmts.size();
+      std::optional<LocalStack> labelNames; // (what the labels' values see, gathered as the search goes)
+      TypeContext seen = ctx;
+      bool labelled = false;
       for (size_t i = 0; i < stmts.size() && start == stmts.size(); ++i)
       {
+        labelled = labelled || isLabel(i);
+        if (!labelled || !implicitBreaks)
+          constDeclaredNames(stmts[i], ctx, labelNames, seen);
         if (stmts[i] && stmts[i]->kind == NodeKind::DefaultStmt)
           fallback = i;
         if (!stmts[i] || stmts[i]->kind != NodeKind::CaseStmt)
@@ -13148,7 +13182,7 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
         // (`case A, B, C:`: any of its values picks it)
         for (size_t k = 0; k <= label->moreValues.size() && start == stmts.size(); ++k)
         {
-          std::optional<ConstValue> v = constValue(k == 0 ? label->value : label->moreValues[k - 1], ctx, depth + 1);
+          std::optional<ConstValue> v = constValue(k == 0 ? label->value : label->moreValues[k - 1], seen, depth + 1);
           std::optional<ConstValue> same = v ? constArith().binary(P::EqEq, *value, *v) : std::nullopt;
           if (!same)
             return ConstFlow::Failed;
@@ -13158,18 +13192,23 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
       }
       if (start == stmts.size())
         start = fallback;
-      // Under --no-implicit-fallthrough each label begins a group of its own, and a group whose end is reached breaks
-      // unless it ends with `fallthrough;` (design.md "No implicit fallthrough"): `case A: case B: x();` runs
-      // nothing for A.
-      // (Not a C header's: C's switch is C's, SwitchStmt::cRules.)
-      bool implicitBreaks = noImplicitFallthroughOn() && !sw->cRules;
+      std::optional<LocalStack> headNames, groupNames;
+      TypeContext head = ctx;
+      declaredBefore(start, headNames, head);
+      TypeContext inner = head;
       enum class Last { Label, Fallthrough, Statement } last = Last::Label;
       for (size_t i = start; i < stmts.size(); ++i)
       {
-        bool label = stmts[i] && (stmts[i]->kind == NodeKind::CaseStmt || stmts[i]->kind == NodeKind::DefaultStmt);
+        bool label = isLabel(i);
         if (implicitBreaks && label && i != start && last != Last::Fallthrough)
           break;
-        ConstFlow flow = constStatement(stmts[i], ctx, env, result, depth + 1);
+        if (implicitBreaks && label)
+        {
+          groupNames.reset(); // (a group's names end with it)
+          inner = head;
+        }
+        constDeclaredNames(stmts[i], head, groupNames, inner);
+        ConstFlow flow = constStatement(stmts[i], inner, env, result, depth + 1);
         if (flow == ConstFlow::Break)
           break;
         if (flow != ConstFlow::Next)

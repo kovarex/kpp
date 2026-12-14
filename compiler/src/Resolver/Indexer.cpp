@@ -559,6 +559,27 @@ auto GlobalScope::Impl::elementMarkAround(const Decl* d) -> uint32_t
   return 0;
 }
 
+auto GlobalScope::Impl::pushVisibleLocalAlias(Decl* d, LocalStack& out) -> void
+{
+  if (d->kind == NodeKind::UsingAliasDecl)
+    out.push(static_cast<UsingAliasDecl*>(d)->name, d);
+  else if (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef) && !static_cast<VariableDecl*>(d)->name.empty())
+    out.push(static_cast<VariableDecl*>(d)->name.last().symbol, d);
+  else if (d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->name.parts.size() == 1)
+    out.push(static_cast<ClassDecl*>(d)->name.parts[0].symbol, d); // `struct Point { float x, y; };` then `sizeof(Point)`
+  else if (d->kind == NodeKind::EnumDecl && static_cast<EnumDecl*>(d)->name.parts.size() == 1)
+    out.push(static_cast<EnumDecl*>(d)->name.parts[0].symbol, d);
+  else if (d->kind == NodeKind::UsingNameDecl && static_cast<UsingNameDecl*>(d)->isEnum)
+    pushLocalUsingEnum(static_cast<UsingNameDecl*>(d), lexicalScopeOf(d), out); // `using enum Desc::Type;`
+  else if (d->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(d)->isEnum && !static_cast<UsingNameDecl*>(d)->name.empty())
+  {
+    if (Decl* target = localUsingTarget(static_cast<UsingNameDecl*>(d), lexicalScopeOf(d), &out))
+      out.push(static_cast<UsingNameDecl*>(d)->name.last().symbol, target); // `using Graphics::Architecture;`
+  }
+  else if (d->kind == NodeKind::UsingDirectiveDecl)
+    out.push(LocalStack::usingDirective, d); // `using namespace Verse;`, as the walk has it
+}
+
 auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalStack& out, int depth, uint32_t element) -> void
 {
   if (!s || s->token > at || depth > 64)
@@ -568,25 +589,7 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
     if (st && st->kind == NodeKind::DeclStmt)
       for (Decl* d : static_cast<DeclStmt*>(st)->decls)
         if (d->endToken && d->endToken <= at)
-        {
-          if (d->kind == NodeKind::UsingAliasDecl)
-            out.push(static_cast<UsingAliasDecl*>(d)->name, d);
-          else if (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef) && !static_cast<VariableDecl*>(d)->name.empty())
-            out.push(static_cast<VariableDecl*>(d)->name.last().symbol, d);
-          else if (d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->name.parts.size() == 1)
-            out.push(static_cast<ClassDecl*>(d)->name.parts[0].symbol, d); // `struct Point { float x, y; };` then `sizeof(Point)`
-          else if (d->kind == NodeKind::EnumDecl && static_cast<EnumDecl*>(d)->name.parts.size() == 1)
-            out.push(static_cast<EnumDecl*>(d)->name.parts[0].symbol, d);
-          else if (d->kind == NodeKind::UsingNameDecl && static_cast<UsingNameDecl*>(d)->isEnum)
-            pushLocalUsingEnum(static_cast<UsingNameDecl*>(d), lexicalScopeOf(d), out); // `using enum Desc::Type;`
-          else if (d->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(d)->isEnum && !static_cast<UsingNameDecl*>(d)->name.empty())
-          {
-            if (Decl* target = localUsingTarget(static_cast<UsingNameDecl*>(d), lexicalScopeOf(d), &out))
-              out.push(static_cast<UsingNameDecl*>(d)->name.last().symbol, target); // `using Graphics::Architecture;`
-          }
-          else if (d->kind == NodeKind::UsingDirectiveDecl)
-            out.push(LocalStack::usingDirective, d); // `using namespace Verse;`, as the walk has it
-        }
+          pushVisibleLocalAlias(d, out);
   };
   // Of statements in source order, the one `at` is in: the last that starts at or before it.
   auto enclosing = [&](std::initializer_list<Stmt*> candidates)

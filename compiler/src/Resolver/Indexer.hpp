@@ -67,6 +67,11 @@
   // `Vst::Ptr<i32, true>::made` after it without it, an instance's static member as one object shared by every instance,
   // silently (spec language/using_directive_in_a_body_names_a_class_template_qualifier).
   void collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalStack& out, int depth = 0, uint32_t element = 0);
+  // What block-scope declaration d names for the statements after it, as the walk has it (Walker::declareLocal): an alias
+  // or typedef, a local class or enumeration, a `using enum`'s enumerators, the declaration a using-declaration names (but
+  // a function's), a using-directive. Nothing for any other declaration: a variable is a local of the walk or the
+  // evaluation itself.
+  void pushVisibleLocalAlias(Decl* d, LocalStack& out);
   // The mark of the element's copy of a `for constexpr` body that d is in (Decl::elementMark of d or the classes and
   // enums around it), 0 for none.
   static uint32_t elementMarkAround(const Decl* d);
