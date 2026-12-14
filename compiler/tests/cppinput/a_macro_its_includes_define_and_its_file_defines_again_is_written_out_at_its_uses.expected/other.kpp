@@ -1,0 +1,3 @@
+// A file that sees limits.h's WIDTH.
+
+i32 other_width() { return WIDTH; }

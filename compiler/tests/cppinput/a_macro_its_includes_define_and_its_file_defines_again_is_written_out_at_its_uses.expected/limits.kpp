@@ -1,0 +1,6 @@
+// A header whose LIMIT and STEP the file that includes it defines again, and WIDTH, which wide.h defines again in a
+// function's body: wide.h's includers see its text, other.cpp, which includes only this header, this one.
+
+const auto LIMIT = 4;
+const auto STEP = 2;
+const auto WIDTH = 10;

@@ -904,10 +904,13 @@
         own = preprocessText(text, nullptr);
       const Preprocessed& decided = preprocessed ? *preprocessed : own;
       // C++: the object-like macros that the lines the configuration keeps define with more than one text, one of them
-      // outside a function's body, whose value varies over the file as the preprocessor replaces each use by the definition
-      // that holds there (objectMacrosOfSeveralTexts, written out at their uses). Texts each in a function's body of its
-      // own are that function's constants (bmesh_region_match.cc's PRIME_VERT_SMALL, 7 in one function and 11 in the next,
-      // each #undef'd at the function's end).
+      // outside a function's body, whose value varies over the file as the preprocessor replaces each use by the
+      // definition that holds there (objectMacrosOfSeveralTexts, written out at their uses). Texts each in a function's
+      // body of its own are that function's constants (bmesh_region_match.cc's PRIME_VERT_SMALL, 7 in one function and
+      // 11 in the next, each #undef'd at the function's end). A name the file #undefs before its first #define of it
+      // has another text before that, its includes', outside any function's body: a header's `#define LIMIT 4`, which a
+      // function's `#undef LIMIT` and `#define LIMIT 8` replace for the code after it, where a constant of the
+      // function's text, the rest of the file's, would be the file's LIMIT before it too.
       if (!in.c)
       {
         struct Texts
@@ -916,6 +919,8 @@
           bool several = false, outsideFunction = false;
         };
         std::map<std::string, Texts> texts;
+        // (and the names the file #undefs before it defines them: their includes' text, outside any function's body)
+        std::set<std::string> undefinedFirst;
         size_t drop = 0;
         bool comment = false;
         for (auto [offset, length] : lines)
@@ -934,21 +939,31 @@
           ++p;
           while (p < line.size() && isspace((unsigned char)line[p]))
             ++p;
-          if (line.compare(p, 6, "define") != 0)
+          bool undef = line.compare(p, 5, "undef") == 0;
+          if (!undef && line.compare(p, 6, "define") != 0)
             continue;
-          size_t n = p + 6;
+          size_t n = p + (undef ? 5 : 6);
           while (n < line.size() && isspace((unsigned char)line[n]))
             ++n;
           size_t e = n;
           while (e < line.size() && isIdentChar(line[e]))
             ++e;
-          if (n == p + 6 || e == n || (e < line.size() && line[e] == '('))
+          if (n == p + (undef ? 5 : 6) || e == n)
+            continue;
+          if (undef)
+          {
+            if (!texts.count(line.substr(n, e - n)))
+              undefinedFirst.insert(line.substr(n, e - n));
+            continue;
+          }
+          if (e < line.size() && line[e] == '(')
             continue;
           std::string body = objectMacroBody(line);
           const FunctionRange* function = functionRangeAt(offset);
-          auto at = texts.emplace(line.substr(n, e - n), Texts{body}).first;
-          at->second.several = at->second.several || at->second.first != body;
-          at->second.outsideFunction = at->second.outsideFunction || !function || offset < function->body;
+          auto [at, added] = texts.emplace(line.substr(n, e - n), Texts{body});
+          bool includes = added && undefinedFirst.count(at->first);
+          at->second.several = at->second.several || includes || at->second.first != body;
+          at->second.outsideFunction = at->second.outsideFunction || includes || !function || offset < function->body;
         }
         for (const auto& [name, t] : texts)
           if (t.several && t.outsideFunction)

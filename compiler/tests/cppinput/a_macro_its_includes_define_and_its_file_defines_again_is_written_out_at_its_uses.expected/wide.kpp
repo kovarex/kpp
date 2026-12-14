@@ -1,0 +1,7 @@
+// A header that defines its include's WIDTH again in a function's body, the text its includers see after it.
+
+inline i32 wide_width()
+{
+// macro written out at its uses: WIDTH
+  return 20;
+}

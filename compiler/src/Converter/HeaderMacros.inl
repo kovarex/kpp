@@ -119,12 +119,13 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
         if (!joined.count(k))
           lineAt.push_back(k + 1);
     }
-    // The object-like macros its kept lines define with more than one text, one of them outside a function's body, which
-    // the file's conversion writes out at their uses (FileConverter's objectMacrosOfSeveralTexts), as its includers do
-    // with the text it leaves them. With no parse here, a brace opens a function's body where the code before it, since
-    // the last `;`, `{` or `}`, has a `(` before any class key (`int f(int x)`, `S::S() : a(1)`, `[](int x)`; not
-    // `struct alignas(16) S`, `namespace ccl`, `extern "C"`, `= {`), a template's head aside (`template <class T> T f(T)`);
-    // a function's braces that a macro writes are not seen.
+    // The object-like macros its kept lines define with more than one text, one of them outside a function's body,
+    // which the file's conversion writes out at their uses (FileConverter's objectMacrosOfSeveralTexts), as its
+    // includers do with the text it leaves them; one it #undefs before it defines it has its includes' text before
+    // that. With no parse here, a brace opens a function's body where the code before it, since the last `;`, `{` or
+    // `}`, has a `(` before any class key (`int f(int x)`, `S::S() : a(1)`, `[](int x)`; not `struct alignas(16) S`,
+    // `namespace ccl`, `extern "C"`, `= {`), a template's head aside (`template <class T> T f(T)`); a function's braces
+    // that a macro writes are not seen.
     std::set<std::string> severalTexts;
     {
       auto opensFunction = [](const std::string& h) -> bool
@@ -183,6 +184,8 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
         bool several = false, outsideFunction = false;
       };
       std::map<std::string, Texts> texts;
+      // (and the names it #undefs before it defines them: their includes' text, outside any function's body)
+      std::set<std::string> undefinedFirst;
       std::vector<bool> inFunction; // for each brace open: whether the code in it is in a function's body
       std::string head;             // the code since the last `;`, `{` or `}`
       std::string line;
@@ -213,9 +216,19 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
             std::string body = line.substr(e);
             size_t a = body.find_first_not_of(" \t\r"), b = body.find_last_not_of(" \t\r");
             body = a == std::string::npos ? std::string() : collapsedSpaces(body.substr(a, b - a + 1));
-            auto at = texts.emplace(line.substr(n, e - n), Texts{body}).first;
-            at->second.several = at->second.several || at->second.first != body;
-            at->second.outsideFunction = at->second.outsideFunction || inFunction.empty() || !inFunction.back();
+            auto [at, added] = texts.emplace(line.substr(n, e - n), Texts{body});
+            bool includes = added && undefinedFirst.count(at->first);
+            at->second.several = at->second.several || includes || at->second.first != body;
+            at->second.outsideFunction =
+              at->second.outsideFunction || includes || inFunction.empty() || !inFunction.back();
+          }
+          else if (p != std::string::npos && line.compare(p, 5, "undef") == 0)
+          {
+            size_t u = line.find_first_not_of(" \t", p + 5), v = u;
+            while (v < line.size() && isIdentChar(line[v]))
+              ++v;
+            if (u != std::string::npos && u > p + 5 && v > u && !texts.count(line.substr(u, v - u)))
+              undefinedFirst.insert(line.substr(u, v - u));
           }
         }
         else
