@@ -415,12 +415,13 @@
     // the macros in it expanded and the result rescanned. This file's object-like macros (cOwnObjectAt, also those the
     // conversion writes as constants: `#define VERSION 3`), the headers' it writes out (objectMacros), a C library's
     // system headers' and its build's (systemObjectMacros: SDL3's `SDL_assert_release(viewport != NULL)` reports
-    // "viewport != ((void*)0)", clang's NULL), __FILE__, __FILE_NAME__ and __LINE__ (withFileAndLine's values: a macro
-    // that stringizes what another passed on to it has them in its text, BLI_assert's of an expression that holds
-    // another BLI_assert `_BLI_assert_print_pos( \"bmesh_interp.cc\", 1157, __func__, ...)`, where __func__, no macro,
-    // stays); its function-like ones (localMacroAt), their own arguments put in so (substitutedSpelling). A macro's
-    // name inside its own expansion stays (hidden), as C leaves it; a name the conversion knows no macro of stays as
-    // written.
+    // "viewport != ((void*)0)", clang's NULL), a converted header's of any other text, a constant's in the conversion,
+    // as the file's #include lines give it there (includedObjectTextAt), __FILE__, __FILE_NAME__ and __LINE__
+    // (withFileAndLine's values: a macro that stringizes what another passed on to it has them in its text, BLI_assert's
+    // of an expression that holds another BLI_assert `_BLI_assert_print_pos( \"bmesh_interp.cc\", 1157, __func__,
+    // ...)`, where __func__, no macro, stays); its function-like ones (localMacroAt), their own arguments put in so
+    // (substitutedSpelling). A macro's name inside its own expansion stays (hidden), as C leaves it; a name the
+    // conversion knows no macro of stays as written.
     std::string preExpandedSpelling(const std::string& text, uint32_t useOffset, std::vector<std::string>* hiddenNames = nullptr, int depth = 0)
     {
       std::vector<std::string> none;
@@ -498,6 +499,19 @@
         if (!body && !ownMacroRanges.count(name))
           if (auto macro = systemObjectMacros.find(name); macro != systemObjectMacros.end())
             body = &macro->second;
+        // (and a converted header's of any text, a number's too, as the file's #include lines give it there: Blender's
+        // bpy_props.cc reports `"(size=%d) must be between 1 and " STRINGIFY(PYRNA_STACK_ARRAY)`, bpy_props.hh's
+        // RNA_STACK_ARRAY, RNA_types.hh's 32, which until 2026-12-14 said "between 1 and PYRNA_STACK_ARRAY", and
+        // `XCAT(v, VER)` stayed vVER where C pastes v2), without the white space around it, which C leaves out of the
+        // replacement list (C11 6.10.3p7) and a #define whose text starts on the line after its name's has (Blender's
+        // text_format.hh `#define FMT_CONT_ALL \`: `BLI_assert((FMT_CONT_ALL & cont) == cont)` reports
+        // "((FMT_CONT_QUOTESINGLE | ...", not "( (FMT_CONT_QUOTESINGLE | ...")
+        std::optional<std::string> included;
+        if (!body && includedObjectTextAt && includedObjectTextAt(in.parsed, name, useOffset, &included) && included)
+        {
+          included = trimmed(*included);
+          body = &*included;
+        }
         if (!body)
         {
           out += name;

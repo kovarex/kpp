@@ -3801,6 +3801,12 @@
     // virtualByMacro reads another file's class by it: Bullet's btDbvt.h #undefs DBVT_VIRTUAL at its end, after ICollide's
     // functions, so no file that includes it sees the macro.
     std::function<bool(const ParsedFile*, const std::string&, uint32_t, std::optional<std::string>*)> objectMacroOfFileAt;
+    // The text of an object-like macro of any text that a converted header this file includes gives it where its text
+    // names it, as C reads the file to there (convertToKpp's includedObjectTextAt): true, with *text the text (nullopt:
+    // none there), where the file's #include lines and its own #define and #undef lines before there say anything of the
+    // name; false where they say nothing of it, or unset. preExpandedSpelling expands such a macro in an argument passed
+    // on to be stringized or pasted, as C does.
+    std::function<bool(const ParsedFile*, const std::string&, uint32_t, std::optional<std::string>*)> includedObjectTextAt;
     // The includes of this file that name a converted file beside it (siblingIncludes): removed.
     const std::set<std::string>* siblingIncludes = nullptr;
     // C: its includes of an interface header that the import spells otherwise (ConvertToKpp's importSpellings)

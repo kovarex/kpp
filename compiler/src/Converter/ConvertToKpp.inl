@@ -4369,6 +4369,62 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     *text = answer->second.second;
     return answer->second.first;
   };
+  // The text of an object-like macro of any text (a number's too: Blender's `#define RNA_STACK_ARRAY 32`) that a file's
+  // text has where it names it from a converted header (FileConverter::includedObjectTextAt): that of the last #include
+  // line before there whose header leaves the name defined or undefined, as the header's run has it (Preprocessed's
+  // `defined` and `undefined`: what it and the headers it includes leave), unless the file's own #define or #undef of
+  // the name comes after that line (whose text is the file's, cOwnObjectAt's), and before any line those a file reads
+  // before its text (the headers it includes with no line, its includer's provider). True, with *text the text
+  // (nullopt: undefined there, a function-like macro or the file's own), where any of those says anything of the name.
+  auto includedObjectTextAt = [&](const ParsedFile* file, const std::string& name, uint32_t offset, std::optional<std::string>* text)
+  {
+    auto k = inputOfParsed.find(file);
+    if (k == inputOfParsed.end() || !configuration)
+      return false;
+    size_t i = k->second;
+    auto says = [&](size_t h)
+    {
+      const Preprocessed* p = configuration->impl->find(inputs[h].path);
+      if (!p)
+        return false;
+      if (auto d = p->defined.find(name); d != p->defined.end())
+      {
+        *text = isFunctionMacroEntry(d->second) ? std::nullopt : std::optional<std::string>(d->second);
+        return true;
+      }
+      if (!p->undefined.count(name))
+        return false;
+      *text = std::nullopt;
+      return true;
+    };
+    macrosOf(i);
+    std::optional<size_t> ownAt; // (the file's last #define or #undef of the name before there)
+    for (const MacroDirective& directive : macroDirectives[i])
+    {
+      if (directive.at >= offset)
+        break;
+      if (directive.name == name)
+        ownAt = directive.at;
+    }
+    std::vector<std::pair<size_t, size_t>> lines; // (where each #include line before there starts, its header)
+    for (size_t inc : includedInputs[i])
+      if (auto at = includedAt[i].find(inc); at != includedAt[i].end() && at->second < offset && (!ownAt || at->second > *ownAt))
+        lines.emplace_back(at->second, inc);
+    std::sort(lines.begin(), lines.end());
+    for (auto line = lines.rbegin(); line != lines.rend(); ++line)
+      if (says(line->second))
+        return true;
+    if (ownAt)
+    {
+      *text = std::nullopt;
+      return true;
+    }
+    for (auto inc = includedInputs[i].rbegin(); inc != includedInputs[i].rend(); ++inc)
+      if (!includedAt[i].count(*inc) && says(*inc))
+        return true;
+    size_t provider = includerProvider(i);
+    return provider != SIZE_MAX && says(provider);
+  };
   // The files left out below, for the classes defined only there (FileConverter::leftOutFiles).
   std::set<const ParsedFile*> leftOutFiles;
   for (const ConvertInput& in : inputs)
@@ -4604,6 +4660,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         fc.includedMacros.insert(fc.includedMacros.begin(), configured);
       fc.objectMacros = visibleObjectMacros(ip->second, &fc.functionMacrosSeen);
       fc.objectMacroOfFileAt = objectMacroOfFileAt;
+      fc.includedObjectTextAt = includedObjectTextAt;
       // (the library headers' own macros of the names the conversion writes, of this file and those it reaches)
       {
         std::set<size_t> seen;
