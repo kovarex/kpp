@@ -1,0 +1,4 @@
+// The library's logging, its severities and verbosity included inside its namespace (glog's logging.h).
+// macro written out at its uses: LOGGING_H
+
+  // namespace logs

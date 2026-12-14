@@ -1,0 +1,5 @@
+// The library's verbosity, which includes the severities in turn (glog's vlog_is_on.h).
+// macro written out at its uses: VERBOSITY_H
+namespace logs {
+inline bool severe(LogSeverity severity) { return severity >= WARNING; }
+}  // namespace logs

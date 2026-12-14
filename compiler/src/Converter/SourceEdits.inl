@@ -2384,12 +2384,36 @@ int writeOutNamespaceMacros(const std::vector<std::string*>& texts)
     int externNext = 0;         // (`extern` read, 1, and its string literal, 2: `extern "C" {`)
     char previous = ';'; // (the last token read but a directive: its character, a name's first; `;` at the text's start)
     std::vector<std::pair<std::pair<size_t, size_t>, std::string>> uses;
+    // (the #if groups open: the braces open at each one's #if, and those where its first branch ends once it has another;
+    // each branch is read from the braces open at the #if, and the group leaves those its first branch leaves, as C++
+    // reads one branch of it. Until 2026-12-14 the branches were read one after another: glog's symbolize.cc opens a
+    // block in both branches of `#if defined(PRINT_UNSYMBOLIZED_STACK_TRACES)`, read as two, so that its
+    // _END_GOOGLE_NAMESPACE_ after them closed a block, not written out, while its _START_GOOGLE_NAMESPACE_ was)
+    std::vector<std::pair<std::vector<bool>, std::optional<std::vector<bool>>>> groups;
     bool lineStart = true;
     CToken token;
     for (size_t i = 0; cppNextTextToken(*text, i, lineStart, token);)
     {
       if (token.kind == CToken::Kind::Directive)
+      {
+        size_t end = token.begin, after = 0;
+        std::string word = cDirectiveWord(cMacroLogicalLine(*text, token.begin, end), after);
+        if (word == "if" || word == "ifdef" || word == "ifndef")
+          groups.push_back({braces, std::nullopt});
+        else if ((word == "elif" || word == "else" || word == "elifdef" || word == "elifndef") && !groups.empty())
+        {
+          if (!groups.back().second)
+            groups.back().second = braces;
+          braces = groups.back().first;
+        }
+        else if (word == "endif" && !groups.empty())
+        {
+          if (groups.back().second)
+            braces = *groups.back().second;
+          groups.pop_back();
+        }
         continue;
+      }
       bool firstOnLine = token.begin == 0 || text->find_last_not_of(" \t", token.begin - 1) == std::string::npos ||
                          (*text)[text->find_last_not_of(" \t", token.begin - 1)] == '\n';
       char c = (*text)[token.begin];
@@ -2980,6 +3004,381 @@ int writeOutStatementHeadMacros(const std::vector<std::string*>& texts)
     for (auto it = uses.rbegin(); it != uses.rend(); ++it)
       text->replace(it->first.first, it->first.second - it->first.first, it->second);
     written += int(uses.size());
+  }
+  return written;
+}
+
+namespace
+{
+  // An #include line of a C++ text and the namespaces open around it as the text reads (namespacedIncludes): the header
+  // as written and whether it is written <header>; the namespaces' names, outermost first (an inline one's after
+  // `inline `); not known (known false) in a function's or a class's braces, in an unnamed namespace, in a linkage
+  // block inside a namespace, or in a text whose braces do not add up, each #if group's branches leaving them alike.
+  struct NamespacedInclude
+  {
+    std::string name;
+    bool angled = false;
+    std::vector<std::string> namespaces;
+    bool known = true;
+  };
+
+  std::vector<NamespacedInclude> namespacedIncludes(const std::string& text)
+  {
+    // (the braces open: a namespace's, with its names, a linkage block's, `extern "C" {`, another block's, an unnamed
+    // namespace's)
+    enum class Brace
+    {
+      Namespace,
+      Linkage,
+      Block,
+      Unnamed
+    };
+    struct Open
+    {
+      Brace brace = Brace::Block;
+      std::vector<std::string> names;
+      bool operator==(const Open&) const = default;
+    };
+    struct Group
+    {
+      std::vector<Open> atIf;
+      std::optional<std::vector<Open>> firstBranch; // (the braces where its first branch ends)
+    };
+    std::vector<Open> open;
+    std::vector<Group> groups;
+    std::vector<NamespacedInclude> includes;
+    bool balanced = true;
+    bool namespaceNext = false, inlineNext = false, previousInline = false;
+    std::vector<std::string> names; // (a namespace's, read after `namespace`)
+    int externNext = 0;             // (`extern` read, 1, and its string literal, 2)
+    bool lineStart = true;
+    CToken token;
+    for (size_t i = 0; cppNextTextToken(text, i, lineStart, token);)
+    {
+      if (token.kind == CToken::Kind::Directive)
+      {
+        size_t end = token.begin, after = 0;
+        std::string line = cMacroLogicalLine(text, token.begin, end);
+        std::string word = cDirectiveWord(line, after);
+        if (word == "if" || word == "ifdef" || word == "ifndef")
+          groups.push_back({open, std::nullopt});
+        else if ((word == "elif" || word == "else" || word == "elifdef" || word == "elifndef") && !groups.empty())
+        {
+          Group& group = groups.back();
+          if (!group.firstBranch)
+            group.firstBranch = open;
+          else if (*group.firstBranch != open)
+            balanced = false;
+          open = group.atIf;
+        }
+        else if (word == "endif" && !groups.empty())
+        {
+          if (const std::optional<std::vector<Open>>& first = groups.back().firstBranch)
+          {
+            if (*first != open)
+              balanced = false;
+            open = *first;
+          }
+          groups.pop_back();
+        }
+        else if (word == "include" || word == "include_next" || word == "import")
+        {
+          size_t start = line.find_first_not_of(' ', after);
+          size_t close = start == std::string::npos || (line[start] != '"' && line[start] != '<')
+                           ? std::string::npos
+                           : line.find(line[start] == '<' ? '>' : '"', start + 1);
+          if (close != std::string::npos)
+          {
+            NamespacedInclude include;
+            include.name = line.substr(start + 1, close - start - 1);
+            include.angled = line[start] == '<';
+            bool linkage = false;
+            for (const Open& o : open)
+              if (o.brace == Brace::Namespace)
+                include.namespaces.insert(include.namespaces.end(), o.names.begin(), o.names.end());
+              else if (o.brace == Brace::Linkage)
+                linkage = true;
+              else
+                include.known = false;
+            if (linkage && !include.namespaces.empty())
+              include.known = false;
+            includes.push_back(std::move(include));
+          }
+        }
+        continue;
+      }
+      char c = text[token.begin];
+      std::string word = token.kind == CToken::Kind::Word ? text.substr(token.begin, token.end - token.begin) : std::string();
+      if (namespaceNext && c == '{')
+      {
+        open.push_back({names.empty() ? Brace::Unnamed : Brace::Namespace, names});
+        namespaceNext = false;
+        externNext = 0;
+        previousInline = false;
+        continue;
+      }
+      if (namespaceNext && !word.empty())
+      {
+        // (`namespace a::b {`, C++20's `namespace a::inline b {`)
+        if (word == "inline")
+          inlineNext = true;
+        else
+        {
+          names.push_back(inlineNext ? "inline " + word : word);
+          inlineNext = false;
+        }
+        continue;
+      }
+      if (namespaceNext && c == ':')
+        continue;
+      namespaceNext = false; // (an alias's `=`, `using namespace x;`, an attribute: no namespace's block)
+      if (word == "namespace")
+      {
+        namespaceNext = true;
+        names.clear();
+        inlineNext = previousInline;
+      }
+      previousInline = word == "inline";
+      if (word == "extern")
+        externNext = 1;
+      else if (externNext == 1 && token.kind == CToken::Kind::Literal)
+        externNext = 2;
+      else if (c == '{')
+      {
+        open.push_back({externNext == 2 ? Brace::Linkage : Brace::Block, {}});
+        externNext = 0;
+      }
+      else
+      {
+        externNext = 0;
+        if (c == '}')
+        {
+          if (open.empty())
+            balanced = false;
+          else
+            open.pop_back();
+        }
+      }
+    }
+    if (!balanced || !open.empty() || !groups.empty())
+      for (NamespacedInclude& include : includes)
+        include.known = false;
+    return includes;
+  }
+
+  // Where a header's text holds its code: after its include guard's #define (an `#ifndef G` or `#if !defined(G)`
+  // first, its next directive `#define G`, its #endif the text's last, only comments after it) and its `#pragma once`
+  // where that comes first, to the guard's #endif or the text's end; the offsets of the lines' starts (from, to).
+  std::pair<size_t, size_t> headerCodeLines(const std::string& text)
+  {
+    std::vector<CToken> tokens;
+    bool lineStart = true;
+    CToken token;
+    for (size_t i = 0; cppNextTextToken(text, i, lineStart, token);)
+      tokens.push_back(token);
+    auto lineAfter = [&](const CToken& directive)
+    {
+      size_t end = directive.begin;
+      cMacroLogicalLine(text, directive.begin, end);
+      return end < text.size() ? end + 1 : text.size();
+    };
+    auto directiveWord = [&](const CToken& directive, std::string& rest)
+    {
+      size_t end = directive.begin, after = 0;
+      std::string line = cMacroLogicalLine(text, directive.begin, end);
+      std::string word = cDirectiveWord(line, after);
+      rest = cMacroCollapsed(cMacroWithoutComments(line.substr(after)));
+      while (!rest.empty() && rest.front() == ' ')
+        rest.erase(rest.begin());
+      while (!rest.empty() && rest.back() == ' ')
+        rest.pop_back();
+      return word;
+    };
+    std::string rest;
+    size_t first = 0; // (the guard's #if: after a `#pragma once` that comes first)
+    size_t whole = 0; // (where the code starts without a guard: after that `#pragma once`)
+    if (!tokens.empty() && tokens[0].kind == CToken::Kind::Directive && directiveWord(tokens[0], rest) == "pragma" && rest == "once")
+    {
+      first = 1;
+      whole = lineAfter(tokens[0]);
+    }
+    if (tokens.size() <= first || tokens[first].kind != CToken::Kind::Directive)
+      return {whole, text.size()};
+    std::string word = directiveWord(tokens[first], rest);
+    std::string guard;
+    if (word == "ifndef")
+      guard = rest;
+    else if (word == "if" && rest.rfind("!defined", 0) == 0)
+    {
+      guard = rest.substr(8);
+      guard.erase(std::remove_if(guard.begin(), guard.end(), [](char ch) { return ch == '(' || ch == ')' || ch == ' '; }), guard.end());
+    }
+    std::string defined;
+    if (guard.empty() || tokens.size() < first + 3 || tokens[first + 1].kind != CToken::Kind::Directive ||
+        directiveWord(tokens[first + 1], defined) != "define" || cMacroIdentifierAt(defined, 0) != guard ||
+        tokens.back().kind != CToken::Kind::Directive || directiveWord(tokens.back(), rest) != "endif")
+      return {whole, text.size()};
+    int depth = 0;
+    for (size_t k = first; k < tokens.size(); ++k)
+      if (tokens[k].kind == CToken::Kind::Directive)
+      {
+        std::string w = directiveWord(tokens[k], rest);
+        depth += w == "if" || w == "ifdef" || w == "ifndef" ? 1 : w == "endif" ? -1 : 0;
+        if (depth == 0 && k + 1 < tokens.size())
+          return {whole, text.size()}; // (the guard's #if ends before the text does)
+      }
+    size_t endifLine = text.rfind('\n', tokens.back().begin);
+    return {lineAfter(tokens[first + 1]), endifLine == std::string::npos ? 0 : endifLine + 1};
+  }
+}
+
+// C++: the headers that every #include line of them reads inside one namespace (glog's log_severity.h and vlog_is_on.h,
+// which logging.h and raw_logging.h include inside `namespace google {`, vlog_is_on.h including log_severity.h in turn),
+// written inside that namespace in their texts before anything reads them, so that the conversion declares their names
+// in the namespace where C++ declares them: until 2026-12-14 they were global, `google::GLOG_ERROR` "not declared" in
+// Blender's libmv (21 errors of its check, 35 in all). An #include line's namespace is the one its text has open there
+// (namespacedIncludes), inside the namespace of its text where that is such a header too; a header is written inside one
+// where each of its #include lines in the texts, one at least, has that one: not where one is at the top level of a text
+// that no text includes, or not known (namespacedIncludes), or names the header ambiguously (by its spelling, from its
+// text's directory, or the one text whose path ends with it; a line that names several texts is each one's, not known).
+// The namespace opens on a line of its own where the header's code starts (after its include guard's #define or its
+// `#pragma once`) and closes on one where the code ends (before its guard's #endif). Returns how many headers it wrote
+// so.
+int writeHeadersInTheirIncludersNamespace(const std::vector<std::filesystem::path>& paths, const std::vector<std::string*>& texts)
+{
+  size_t count = texts.size();
+  // (the texts' #include lines: first those of the texts that name a namespace, and the others' only where one of
+  // those is inside one)
+  std::vector<std::vector<NamespacedInclude>> includes(count);
+  bool anyInside = false;
+  for (size_t k = 0; k < count; ++k)
+    if (texts[k]->find("namespace") != std::string::npos && texts[k]->find("include") != std::string::npos)
+    {
+      includes[k] = namespacedIncludes(*texts[k]);
+      for (const NamespacedInclude& include : includes[k])
+        anyInside = anyInside || !include.namespaces.empty();
+    }
+  if (!anyInside)
+    return 0;
+  for (size_t k = 0; k < count; ++k)
+    if (texts[k]->find("namespace") == std::string::npos &&
+        (texts[k]->find("include") != std::string::npos || texts[k]->find("import") != std::string::npos))
+      includes[k] = namespacedIncludes(*texts[k]);
+  // (each #include line's texts: from its text's directory, else those whose path ends with it)
+  std::map<std::string, size_t> byKey;
+  std::map<std::string, std::vector<size_t>> byName;
+  std::vector<std::string> keys(count);
+  for (size_t k = 0; k < count; ++k)
+  {
+    keys[k] = pathKeyOf(paths[k]);
+    byKey[keys[k]] = k;
+    std::string name = paths[k].filename().generic_string();
+    for (char& c : name)
+      c = (char)tolower((unsigned char)c);
+    byName[name].push_back(k);
+  }
+  struct Site
+  {
+    size_t includer;
+    const NamespacedInclude* include;
+    bool known;
+  };
+  std::vector<std::vector<Site>> sites(count);
+  for (size_t k = 0; k < count; ++k)
+    for (const NamespacedInclude& include : includes[k])
+    {
+      if (!include.angled)
+        if (auto own = byKey.find(pathKeyOf(paths[k].parent_path() / include.name)); own != byKey.end())
+        {
+          if (own->second != k)
+            sites[own->second].push_back({k, &include, include.known});
+          continue;
+        }
+      std::string spelled = std::filesystem::path(include.name).lexically_normal().generic_string();
+      for (char& c : spelled)
+        c = (char)tolower((unsigned char)c);
+      if (spelled.find("..") != std::string::npos)
+        continue;
+      auto named = byName.find(std::filesystem::path(spelled).filename().generic_string());
+      if (named == byName.end())
+        continue;
+      std::vector<size_t> found;
+      for (size_t j : named->second)
+        if (keys[j].size() > spelled.size() && keys[j].compare(keys[j].size() - spelled.size(), spelled.size(), spelled) == 0 &&
+            keys[j][keys[j].size() - spelled.size() - 1] == '/')
+          found.push_back(j);
+      for (size_t j : found)
+        if (j != k)
+          sites[j].push_back({k, &include, include.known && found.size() == 1});
+    }
+  // (each text's namespace, as its #include lines give it: none where no text includes it; not known, nullopt, where
+  // they differ or one is not known, or where an include cycle reaches it again)
+  std::vector<int> state(count, 0); // (0 not yet, 1 being found, 2 found)
+  std::vector<std::optional<std::vector<std::string>>> namespaceOf(count);
+  std::function<const std::optional<std::vector<std::string>>&(size_t)> find = [&](size_t h) -> const std::optional<std::vector<std::string>>&
+  {
+    if (state[h] == 2)
+      return namespaceOf[h];
+    if (state[h] == 1)
+    {
+      static const std::optional<std::vector<std::string>> cycle;
+      return cycle;
+    }
+    state[h] = 1;
+    std::optional<std::vector<std::string>> found = std::vector<std::string>();
+    bool first = true;
+    for (const Site& site : sites[h])
+    {
+      if (!site.known)
+      {
+        found.reset();
+        break;
+      }
+      const std::optional<std::vector<std::string>>& around = find(site.includer);
+      if (!around)
+      {
+        found.reset();
+        break;
+      }
+      std::vector<std::string> here = *around;
+      here.insert(here.end(), site.include->namespaces.begin(), site.include->namespaces.end());
+      if (first)
+        found = std::move(here);
+      else if (*found != here)
+      {
+        found.reset();
+        break;
+      }
+      first = false;
+    }
+    namespaceOf[h] = std::move(found);
+    state[h] = 2;
+    return namespaceOf[h];
+  };
+  int written = 0;
+  for (size_t h = 0; h < count; ++h)
+  {
+    if (sites[h].empty())
+      continue;
+    const std::optional<std::vector<std::string>>& names = find(h);
+    if (!names || names->empty())
+      continue;
+    std::string& text = *texts[h];
+    std::string lineEnd = text.find("\r\n") != std::string::npos ? "\r\n" : "\n";
+    std::string opening, closing, qualified;
+    for (const std::string& name : *names)
+    {
+      opening += (opening.empty() ? "" : " ") + std::string(name.rfind("inline ", 0) == 0 ? "inline namespace " + name.substr(7) : "namespace " + name) + " {";
+      closing += closing.empty() ? "}" : " }";
+      qualified += (qualified.empty() ? "" : "::") + (name.rfind("inline ", 0) == 0 ? name.substr(7) : name);
+    }
+    auto [from, to] = headerCodeLines(text);
+    std::string closeLine = closing + "  // namespace " + qualified + lineEnd;
+    if (to > 0 && to == text.size() && text[to - 1] != '\n')
+      closeLine = lineEnd + closeLine;
+    text.insert(to, closeLine);
+    text.insert(from, opening + lineEnd);
+    ++written;
   }
   return written;
 }

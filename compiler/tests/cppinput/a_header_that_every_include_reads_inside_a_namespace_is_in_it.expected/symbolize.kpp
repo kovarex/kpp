@@ -1,0 +1,16 @@
+// The library's symbolizer, which includes raw_logging.h at its top level and opens its namespace by config.h's macros,
+// a block opened in each branch of an #if group inside it (glog's symbolize.cc): the braces it opens and closes are
+// read as C++ reads one branch of the group, so that the namespace closes where it does in C++ and the #include lines
+// above it read at the top level.
+
+namespace logs {
+i32 symbolized(i32 pc)
+{
+  i32 found = 0;
+  if (pc >= 0)
+  {
+    found = pc + raw_logged(LOG_WARNING);
+  }
+  return found;
+}
+}

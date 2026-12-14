@@ -2169,6 +2169,14 @@ by one, again at every upstream update.
   otherwise, so that its conversion would differ there (a line of a class, a function or an initializer, a macro its
   code uses), is an error; one that only drops top-level declarations is none, kpp having them for every file, unless
   every #include of it drops them: C++ compiles them in no file, and that is an error.
+- A header that every #include of it in the program reads inside one namespace (glog's log_severity.h, which logging.h
+  and raw_logging.h include inside `namespace google {`) is written inside that namespace, from after its include
+  guard's `#define` or its `#pragma once` to before the guard's `#endif`: C++ compiles its text there, and kpp converts
+  it once, as a file of its own, whose top level would be the global namespace. An #include in a header so written
+  reads inside its namespace too. A header that an #include reads elsewhere (at the global namespace's scope, in another
+  namespace, in a function or a class, in an unnamed namespace or in an `extern "C"` block inside a namespace), or where
+  the conversion cannot tell (a text whose #if groups' branches leave its braces differently, an #include whose name the
+  paths of two of the program's files end with), stays as it is written.
 - C++: an object-like macro that is written out at its uses, no constant (its body names something the program may
   vary: Blender's `#define _BMESH_DUMMY_ABORT abort`, beside its variables named abort), is written out wherever the
   preprocessor writes it, before a `(` in another macro's expansion too (BMESH_ASSERT's text calls

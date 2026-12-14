@@ -1,0 +1,5 @@
+// The library's configuration: the macros that open and close its namespace (glog's config.h).
+// macro written out at its uses: CONFIG_H
+
+// macro written out at its uses: _START_LOGS_NAMESPACE_
+// macro written out at its uses: _END_LOGS_NAMESPACE_

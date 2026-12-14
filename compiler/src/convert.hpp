@@ -141,6 +141,10 @@ std::set<std::string> cppBraceMacroNames(const std::vector<std::string*>& texts)
 // And the uses of the object-like macros that are a statement's heads (Blender's `#define LOOP_POINTS for (p = 0, ...)`,
 // used as `LOOP_POINTS { ... }`), written out in the texts before anything reads them. Returns how many it wrote out.
 int writeOutStatementHeadMacros(const std::vector<std::string*>& texts);
+// And the headers that every #include line of them reads inside one namespace (glog's log_severity.h, which logging.h
+// and raw_logging.h include inside `namespace google {`), written inside it in their texts (paths[i]'s text is
+// *texts[i]), so that the conversion declares their names there, as C++ does. Returns how many headers it wrote so.
+int writeHeadersInTheirIncludersNamespace(const std::vector<std::filesystem::path>& paths, const std::vector<std::string*>& texts);
 // The macros of the headers overridesDir's expand-macros.txt names `written-out HEADER` (the conversion's own: Blender's
 // fork's Python macros, `PyObject_HEAD`, `Py_RETURN_NONE`), written out in the texts (paths[i]'s text is *texts[i])
 // wherever they use them, as the preprocessor writes them, before anything reads them, so that the conversion's parse
