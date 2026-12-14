@@ -1341,6 +1341,26 @@ auto GlobalScope::Impl::initializerListDecl() -> Decl*
   return nullptr;
 }
 
+auto GlobalScope::Impl::braceListDecl() -> Decl*
+{
+  if (Decl* library = initializerListDecl())
+    return library;
+  std::lock_guard lock(draftStorageMutex);
+  if (!braceListStandIn_)
+  {
+    // (a class as getOrCreateTag makes one, with no scope: no lookup finds it, and a parameter never has its type)
+    auto cd = std::make_unique<ClassDecl>();
+    cd->kind = NodeKind::ClassDecl;
+    cd->keyword = Kw::class_;
+    NamePart& part = tagNames.emplace_back();
+    part.symbol = symbols.intern("InitializerList");
+    cd->name.parts = Span<NamePart>{&part, 1};
+    braceListStandIn_ = cd.get();
+    draftClasses.push_back(std::move(cd));
+  }
+  return braceListStandIn_;
+}
+
 auto GlobalScope::Impl::isInitializerList(const Ty* t) -> bool
 {
   return t && t->kind == TyKind::Class && t->decl && t->decl == initializerListDecl();

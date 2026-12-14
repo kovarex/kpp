@@ -103,7 +103,7 @@ auto codegen::Emitter::argTypesOf(Span<Expr*> args) -> std::vector<const Ty*>
     }
     if (a && a->kind == NodeKind::BraceInitExpr)
     {
-      out.push_back(braceListType(a, global.initializerListDecl(), types));
+      out.push_back(braceListType(a, global.braceListDecl(), types));
       continue;
     }
     out.push_back(a ? argumentType(a, a->ty, types) : nullptr);

@@ -211,7 +211,10 @@ inline const Expr* expansionPattern(const Expr* e)
 
 // The type a brace list `{a, b, c}` presents to overload resolution: the brace list type
 // (TypeTable::braceList) of the first element's type, the first of a pack's for `{args...}` (null
-// when the elements are untyped or there is no such class); for `{}`, and `{args...}` of an empty pack, the empty brace list.
+// when the elements are untyped or no class is given: the walk and the code generator give braceListDecl(), the
+// library's InitializerList or the stand-in of a program without the standard library, the evaluator, which makes
+// no value of a list without the library, the library's); for `{}`, and `{args...}` of an empty pack, the empty
+// brace list.
 // Only for ranking and deduction: the expression itself stays untyped, since a brace list also initialises aggregates and calls
 // constructors. Each element initialises one of the list's from what it is, so when every
 // element is an lvalue the element type is an lvalue reference: a converting constructor taking
@@ -704,6 +707,7 @@ public:
   // part of a longer name, is left as it is. Not for IR names, which TypeTable::toString's text keeps.
   std::string withAliasNames(const std::string& message);
   Decl* initializerListDecl();                   // The library's InitializerList class, or null.
+  Decl* braceListDecl();                         // The class a brace list's type names (braceListType): that one, or a stand-in.
   const Ty* textType();                          // The library's Text class (design.md 14), or null.
   // Which of the library's compiler intrinsics f is (Text.kpp: 1 kppEnumeratorName, 2
   // kppEnumTypeName), 0 for none: code generation computes their calls.
