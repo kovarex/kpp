@@ -3962,8 +3962,9 @@ namespace
           at(Kw::true_, 1) || at(Kw::false_, 1) || at(Kw::nullptr_, 1) || at(Kw::this_, 1) || at(Kw::static_cast_, 1) ||
           at(Kw::reinterpret_cast_, 1) || at(Kw::const_cast_, 1) || at(Kw::dynamic_cast_, 1) || (at(P::LBracket, 1) && !at(P::LBracket, 2)))
         return false;
-      if (scope != Scope::Local)
-        return !laterArgumentIsLiteral() && !firstParameterIsExpression(); // At namespace/class scope `name(...)` is a function.
+      if (scope != Scope::Local) // At namespace/class scope `name(...)` is a function.
+        return !laterArgumentIsLiteral() && !firstParameterIsExpression() &&
+               !(scope == Scope::Namespace && !isC() && laterArgumentIsCall());
       // A block-scope extern takes no initializer ([dcl.init]; C's constraint too), so its `name(...)` is a function, whatever
       // its parameters' types: strings.cpp's `extern void Win32SetCurrentLocaleName(std::string iso_code);` in OpenTTD's
       // Windows code, which was a variable and "expected ')' (at 'iso_code')".
@@ -4009,6 +4010,44 @@ namespace
                   (at(P::LBracket, i + 1) && !at(P::LBracket, i + 2)))) // (a lambda, not a parameter's `[[attribute]]`: `Helper registered(Phase::Ready, []{ ... });`, Unreal's IMPLEMENT_TYPE_LAYOUT)
           return true;
       }
+    }
+
+    // At the `(` after a declarator's name at namespace scope, in the C++ the converter reads, where the list ends the
+    // declaration (a `;` or a `,` after it, no function's body): whether the arguments are names and then a call,
+    // `NAME(...)` or `a::NAME(...)` that the `,` or `)` after it ends, which makes the list a variable's initializer (C has
+    // no such initializer, and a member's is written with `=` or braces). As parameters, the names would be unnamed
+    // parameters' types and the call a parenthesized parameter name or an unnamed function type, which C++ code rarely
+    // writes: Blender's text_format_pov.cc `static const Span<const char *> text_format_pov_literals_reserved(
+    // text_format_pov_literals_reserved_data, ARRAY_SIZE(text_format_pov_literals_reserved_data));`, a macro the parse
+    // leaves unexpanded, was a function's parameters until 2026-12-14, and "expected ')' after parameters". `R (*name)(int)`,
+    // `T (&name)[2]` and `R (C::*name)()` stay parameters: a `*`, `&` or `&&` starts what their parentheses hold; so does
+    // a list whose first parameter has a name (`void f(Handle h, Result(i32));`).
+    bool laterArgumentIsCall()
+    {
+      int end = afterBalanced(0);
+      if (!end || !(at(P::Semi, end) || at(P::Comma, end)))
+        return false;
+      for (int i = 1; i < end - 1;)
+      {
+        int k = i;
+        if (at(P::ColonColon, k))
+          ++k;
+        if (!atIdent(k))
+          return false;
+        while (at(P::ColonColon, k + 1) && atIdent(k + 2))
+          k += 2;
+        if (at(P::Comma, k + 1))
+        {
+          i = k + 2;
+          continue;
+        }
+        if (i == 1 || !at(P::LParen, k + 1) || at(P::Star, k + 2) || at(P::Amp, k + 2) || at(P::AndAnd, k + 2) ||
+            at(P::RParen, k + 2))
+          return false;
+        int close = afterBalanced(k + 1);
+        return close && (at(P::Comma, close) || close == end - 1);
+      }
+      return false;
     }
 
     // At the `(` after a declarator's name: whether what starts inside is an expression, so that

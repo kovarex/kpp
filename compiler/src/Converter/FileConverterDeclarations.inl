@@ -1138,7 +1138,19 @@
         typeText.pop_back();
       if (typeText.size() > 6 && typeText.compare(typeText.size() - 6, 6, " const") == 0)
         typeText.resize(typeText.size() - 6);
-      if (typeText.empty() || typeText.find_first_of("&*(") != std::string::npos)
+      // (a pointer, a reference or a function of its own is no type written so, one among its template's arguments is:
+      // Blender's text_format_*.cc `static const Span<const char *> words(words_data, ARRAY_SIZE(words_data));`, a Span,
+      // which has an InitializerList constructor, of pointers, which until 2026-12-14 stayed as C++ wrote it)
+      int angles = 0;
+      bool ownDeclarator = false;
+      for (char ch : typeText)
+        if (ch == '<')
+          ++angles;
+        else if (ch == '>')
+          --angles;
+        else if (angles == 0 && (ch == '&' || ch == '*' || ch == '('))
+          ownDeclarator = true;
+      if (typeText.empty() || ownDeclarator)
       {
         todo(toks[open].offset, "a namespace- or class-scope object initialized by parentheses whose type could not be written again: written as it was");
         return;
