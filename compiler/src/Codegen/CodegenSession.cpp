@@ -3588,6 +3588,44 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         return true;
     return false;
   };
+  // A function of a class instance the resolver took out, or one made of such an instance (droppedClasses' instances:
+  // `Reader<&A::w>` once an edit of A made `&A::w` a member of the new A, and so `Reader<&A::w>` a new instance of the same
+  // name), that would be emitted again (a layout it used changed, a body it inlined was edited, its template's): a build from
+  // scratch has none, and a function of the new instance, of the same name, is made by its first use. So it goes as one of a
+  // class an edit took out does, its name released, never emitted again from how it was emitted, whose types are the old
+  // instance's. One that is not emitted again stays, as a build with errors keeps what was made for the instances it took out
+  // (below). Until 2026-12-14 it was emitted again, and in a build with errors (main failed, so it named the new instance
+  // nowhere) it named the old instance's type again once its name had gone: the next build named the new instance's type
+  // with `.2` after it (--verify-incremental: "what it wrote differs"; found by the edit fuzzer, seed 117; spec
+  // kpp/server_instance_of_a_member_pointer_argument_keeps_its_name_after_a_build_with_errors).
+  std::unordered_set<const Ty*> goneInstances;
+  for (const Ty* t : droppedClasses)
+    if (t && !t->args.empty())
+      goneInstances.insert(e.types.unqualified(t));
+  std::unordered_map<const Ty*, bool> goneInstanceIn;
+  std::function<bool(const Ty*)> madeOfGoneInstance = [&](const Ty* t)
+  {
+    if (!t)
+      return false;
+    if (auto known = goneInstanceIn.find(t); known != goneInstanceIn.end())
+      return known->second;
+    goneInstanceIn[t] = false;
+    bool found = goneInstances.count(e.types.unqualified(t)) || madeOfGoneInstance(t->inner);
+    for (const Ty* a : t->args)
+      found = found || madeOfGoneInstance(a);
+    return goneInstanceIn[t] = found;
+  };
+  auto forGoneInstance = [&](const Instantiation& inst)
+  {
+    if (goneInstances.empty())
+      return false;
+    if (madeOfGoneInstance(inst.classTy))
+      return true;
+    for (const auto& pair : inst.args.pairs)
+      if (madeOfGoneInstance(pair.second))
+        return true;
+    return false;
+  };
   // An instance made for the closure of a lambda whose writer is emitted again for its moved lines alone (the same closure,
   // sameClosures): it owns the instances of the lambda's generic call operator it asked for (`f::__lambda_..._0::operator()<int32>`,
   // asked for by `applyAll<closure>`'s calls), whose lines are the writer's: emitted again with them, as their owner's emission
@@ -3767,8 +3805,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       bool forOld = (local && ((oldWriters && d.asked.hasLambda) || goneIn(d)) && forOldClosure(*d.emitted)) || forGoneClass(*d.emitted);
       bool inlinesEdited = std::any_of(d.inlined.begin(), d.inlined.end(), [&](const Decl* body) { return edited.count(body) != 0 || rechecked.count(body) != 0; });
       bool layoutDropped = !droppedLayouts.empty() && usesDropped(d);
-      if (forOld || inlinesEdited || instanceOfEdited(d) || layoutDropped || (local && d.asked.hasLambda && forMovedClosure(*d.emitted)) ||
-          positionsMovedIn.holdsOwnerOf(d))
+      bool again = forOld || inlinesEdited || instanceOfEdited(d) || layoutDropped || (local && d.asked.hasLambda && forMovedClosure(*d.emitted)) ||
+                   positionsMovedIn.holdsOwnerOf(d);
+      forOld = forOld || (again && forGoneInstance(*d.emitted)); // (dropped, not emitted again: see forGoneInstance)
+      if (again)
       {
         // Its own definition, emitted again with the body it had (a layout it used changed, a body it inlined was edited, a
         // position it holds moved, an instance made for a moved closure): its lambdas' closures are the types they were, as a reader
@@ -3948,7 +3988,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         out.declined = "the instance with an error " + name + " is of a template removed (or declared in a replaced body)";
         return out;
       }
-      if (forGoneClass(inst))
+      if (forGoneClass(inst) || forGoneInstance(inst))
       {
         releaseName(name); // (made for the new class by its first use)
         continue;

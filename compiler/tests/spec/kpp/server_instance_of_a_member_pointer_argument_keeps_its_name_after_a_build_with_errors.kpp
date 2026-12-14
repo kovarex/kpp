@@ -1,0 +1,47 @@
+// spec: a compile server's builds after a build with errors are what a build from scratch gives: `Reader<&A::w>`, whose argument is a member of A, is a new instance of the same name once an edit of A makes `&A::w` a member of the new A, and the resolver takes the old one out. In the build with errors (main fails, so it names the new instance nowhere) the old instance's `read`, which a layout it used (A's) would have emitted again, goes instead, and once main builds again the new instance's `read` is made by its first use, its class's type named as a build from scratch names it
+// found by the edit fuzzer (2026-12-14, seed 117, templates/data_member_pointer_template_argument): the old instance's `read` was emitted again for A's new layout and named the old instance's type again after its name had gone, so the next build named the new instance's type with `.2` after it (--verify-incremental: "what it wrote differs")
+// steps: incremental
+//--- step: the program
+struct A { i32 v = 1; i32 w = 2; };
+template<i32 A::*F> struct Reader { i32 read(const A& a) const { return a.*F; } };
+
+i32 main()
+{
+  A a;
+  B b;
+  Reader<&A::w> rw;
+  std::println(rw.read(a), " ", b.v);
+  return 0;
+}
+// expect: 2 30
+//--- file: b.kpp
+struct B { i32 v = 30; };
+//--- step: A's members swapped, B taken out: an error
+struct A { i32 w = 2; i32 v = 1; };
+template<i32 A::*F> struct Reader { i32 read(const A& a) const { return a.*F; } };
+
+i32 main()
+{
+  A a;
+  B b;
+  Reader<&A::w> rw;
+  std::println(rw.read(a), " ", b.v);
+  return 0;
+}
+// error: 'B' is not declared
+//--- file: b.kpp
+//--- step: B back
+struct A { i32 w = 2; i32 v = 1; };
+template<i32 A::*F> struct Reader { i32 read(const A& a) const { return a.*F; } };
+
+i32 main()
+{
+  A a;
+  B b;
+  Reader<&A::w> rw;
+  std::println(rw.read(a), " ", b.v);
+  return 0;
+}
+// expect: 2 30
+//--- file: b.kpp
+struct B { i32 v = 30; };

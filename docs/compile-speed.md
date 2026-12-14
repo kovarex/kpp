@@ -412,7 +412,9 @@ Limited<LABEL_SIZE>;`) has the table of aliases made again, and the code holding
 again (the old instance's `Limited<7>`, the new one's `Label`); the messages name the instances by the new table. A
 class that only what an edit took out laid out goes, and its bases' and members' classes stay only while a layout that
 stays holds them: `Pair<i8, u16>`, which no function constructs any more, takes its base `PairBase<i8, u16>` and that
-one's elements with it.
+one's elements with it. A function of a class instance that the resolver took out, which a changed layout or an edited body
+would emit again, goes instead: once an edit of A makes `&A::w` a member of the new A, `Reader<&A::w>` is a new instance
+of the same name, and its `read` is made by its first use.
 
 ## Release builds
 
