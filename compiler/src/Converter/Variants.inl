@@ -19,6 +19,11 @@
     // A member's whose alternatives an anonymous variant has too: that union is its type, and it declares none
     // (collectAnonymousVariants).
     bool shared = false;
+    // An anonymous variant's union: whether a use outside functions' bodies names it, and the files (ConvertInput) whose
+    // bodies name it (collectAnonymousVariants). One that only other files' bodies name is the type of nothing that a
+    // file's code reads (variantSeenHere).
+    bool outsideBodies = false;
+    std::set<const void*> bodyFiles;
   };
   // A `std::variant<...>` written as a type of no alias, typedef or member of its own (OpenTTD's `const
   // std::variant<PixelColour, PaletteID> &colour`, a parameter's): collectAnonymousVariants.
@@ -375,12 +380,14 @@
     }
   }
 
-  // Where a file's anonymous variants are not looked for: function bodies and the declarations collectVariants
-  // records (skipped), and templates, by the names of their parameters (a variant of one is left as written).
+  // Where a file's anonymous variants are not looked for: the declarations collectVariants records (skipped), templates,
+  // by the names of their parameters (a variant of one is left as written), and in functions' bodies (bodies, from the
+  // body's `{` to the function's end), by the names the body declares (bodyDeclaredNames).
   struct VariantScan
   {
     std::vector<std::pair<uint32_t, uint32_t>> skipped;
     std::vector<std::pair<std::pair<uint32_t, uint32_t>, std::set<std::string>>> templates;
+    std::vector<std::pair<uint32_t, uint32_t>> bodies;
   };
   void scanVariantRanges(Span<Decl*> decls, const SymbolTable& symbols, const Variants& variants, VariantScan& out)
   {
@@ -403,8 +410,49 @@
       else if (d->kind == NodeKind::ClassDecl)
         scanVariantRanges(static_cast<ClassDecl*>(d)->members, symbols, variants, out);
       else if (d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->body)
-        out.skipped.push_back({static_cast<FunctionDecl*>(d)->body->token, d->endToken});
+        out.bodies.push_back({static_cast<FunctionDecl*>(d)->body->token, d->endToken});
     }
+  }
+
+  // The names that a function body's tokens from..to declare, which the global namespace, where an anonymous variant's
+  // union is declared, does not see: its classes', enumerations' and unions' (an elaborated `struct Name *p` too), its
+  // aliases' and typedefs', and what its using-declarations name; "*" where it has a using-directive, whose names are
+  // any. An anonymous variant there whose alternatives name one is left as written.
+  std::set<std::string> bodyDeclaredNames(const std::vector<Token>& tk, std::string_view text, uint32_t from, uint32_t to)
+  {
+    std::set<std::string> names;
+    auto spelled = [&](uint32_t k) { return std::string(text.substr(tk[k].offset, tk[k].length)); };
+    auto isName = [&](uint32_t k) { return k < to && tk[k].getKind() == TokenKind::Identifier; };
+    // (the last name before the statement's `;` that no `::` or `<` follows: a typedef's or a using-declaration's)
+    auto lastName = [&](uint32_t k)
+    {
+      uint32_t last = UINT32_MAX;
+      for (; k < to && !tk[k].is(P::Semi); ++k)
+        if (isName(k) && !(k + 1 < to && (tk[k + 1].is(P::ColonColon) || tk[k + 1].is(P::Less))))
+        {
+          last = k;
+          if (k >= 2 && tk[k - 1].is(P::Star) && tk[k - 2].is(P::LParen))
+            names.insert(spelled(k)); // (a typedef of a function pointer's `(*Name)`)
+        }
+      if (last != UINT32_MAX)
+        names.insert(spelled(last));
+    };
+    for (uint32_t k = from; k < to; ++k)
+      if (tk[k].is(Kw::struct_) || tk[k].is(Kw::class_) || tk[k].is(Kw::union_) || tk[k].is(Kw::enum_))
+      {
+        uint32_t n = k + 1;
+        if (tk[k].is(Kw::enum_) && n < to && (tk[n].is(Kw::class_) || tk[n].is(Kw::struct_)))
+          ++n;
+        if (isName(n))
+          names.insert(spelled(n));
+      }
+      else if (tk[k].is(Kw::using_) && k + 1 < to && tk[k + 1].is(Kw::namespace_))
+        names.insert("*");
+      else if (tk[k].is(Kw::using_) && isName(k + 1) && k + 2 < to && tk[k + 2].is(P::Assign))
+        names.insert(spelled(k + 1));
+      else if (tk[k].is(Kw::using_) || tk[k].is(Kw::typedef_))
+        lastName(k + 1);
+    return names;
   }
 
   // The anonymous std::variant types: `std::variant<...>` written as the type of a parameter, a global, an array's
@@ -415,8 +463,8 @@
   // them, or the union of an alias of the program's with the same alternatives as written. A member declared as a
   // variant of such alternatives (engine_type.h's cargo_label, given to `GetActiveCargoLabel(const
   // std::variant<CargoLabel, MixedCargoType> &label)`) has that union as its type and declares none (shared). Left
-  // as written ("'std::Variant' is not declared"): one in a function body, in a template whose alternatives name its
-  // parameters, of a pack, and one inside another.
+  // as written ("'std::Variant' is not declared"): one in a template whose alternatives name its parameters, one in a
+  // function body whose alternatives name what the body declares (bodyDeclaredNames), of a pack, and one inside another.
   void collectAnonymousVariants(const std::vector<ConvertInput>& inputs, const SymbolTable& symbols, const ScopeNames& scopeNames, Variants& out)
   {
     std::map<std::string, size_t> aliases; // the program's aliases and typedefs of variants by their alternatives
@@ -436,6 +484,11 @@
       const std::vector<Token>& tk = *in.tokens;
       VariantScan scan;
       scanVariantRanges(in.parsed->decls, symbols, out, scan);
+      // (the aliases and typedefs of variants that a body declares, which have unions of their own: collectLocalVariants)
+      for (const auto& [d, index] : out.byDecl)
+        if (d && d->file == in.parsed)
+          scan.skipped.push_back({d->token, d->endToken});
+      std::map<size_t, std::set<std::string>> bodyNames; // by the body's index in scan.bodies, once asked
       auto spelled = [&](uint32_t k) { return in.text.substr(tk[k].offset, tk[k].length); };
       for (uint32_t k = 0; k + 3 < tk.size(); ++k)
       {
@@ -459,9 +512,27 @@
         for (const auto& [range, names] : scan.templates)
           if (range.first <= k && k < range.second)
             params.insert(names.begin(), names.end());
+        // One in a function's body is the file's anonymous variant, as one of a parameter is, unless its alternatives
+        // name what the body declares (a local class, an alias: the global namespace, where the union is declared, does
+        // not see them), or a name a using-directive in the body may find, or ask decltype or auto of the body's code.
+        // (Until 2026-12-14 every variant in a body was left as written, "'std::Variant' is not declared": Blender's
+        // `Vector<std::variant<IndexRange, Span<int64_t>>> segments;`, `for (const std::variant<VkImageView,
+        // VkBufferView> &view : ...)`, `std::variant<const void *, GVArray>(data_src)`, 33 of its 41 such errors.)
+        const std::set<std::string>* declared = nullptr;
+        for (size_t b = 0; b < scan.bodies.size() && !leave && !declared; ++b)
+          if (scan.bodies[b].first <= k && k < scan.bodies[b].second)
+          {
+            auto it = bodyNames.find(b);
+            if (it == bodyNames.end())
+              it = bodyNames.emplace(b, bodyDeclaredNames(tk, in.text, scan.bodies[b].first, scan.bodies[b].second)).first;
+            declared = &it->second;
+            leave = declared->count("*") > 0;
+          }
         for (uint32_t j = k + 4; j < close && !leave; ++j)
           leave = tk[j].is(P::Ellipsis) || (tk[j].getKind() == TokenKind::Identifier && params.count(std::string(spelled(j)))) ||
-                  (spelled(j) == "variant" && j >= 2 && tk[j - 1].is(P::ColonColon) && spelled(j - 2) == "std");
+                  (spelled(j) == "variant" && j >= 2 && tk[j - 1].is(P::ColonColon) && spelled(j - 2) == "std") ||
+                  (declared && (tk[j].is(Kw::decltype_) || tk[j].is(Kw::auto_) ||
+                                (tk[j].getKind() == TokenKind::Identifier && declared->count(std::string(spelled(j))))));
         if (leave)
         {
           k = close;
@@ -492,6 +563,10 @@
           use.declares = true;
           out.all.push_back(std::move(info));
         }
+        if (declared)
+          out.all[use.info].bodyFiles.insert(&in);
+        else
+          out.all[use.info].outsideBodies = true;
         out.byToken[{in.parsed, k}] = out.byToken[{in.parsed, start}] = use.info;
         out.anonymous[&in].push_back(std::move(use));
         k = close;
