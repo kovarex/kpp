@@ -255,6 +255,7 @@ namespace codegen
     std::deque<NameExpr> comparedNames;
     std::deque<BinaryExpr> comparisons;
     Span<uint32_t> pendingDesignators;                        // of the brace list constructInto is about to consume
+    bool pendingList = false; // constructInto's next arguments are a brace list's elements (its listElements also marks T(x)'s)
     std::unordered_map<Decl*, int64_t> enumeratorValues;
     std::map<std::pair<Decl*, const Ty*>, int64_t> instanceEnumerators; // (an instance's, enumeratorValue)
     std::unordered_map<Decl*, std::string> qualifiedNames; // qualifiedName() per declaration

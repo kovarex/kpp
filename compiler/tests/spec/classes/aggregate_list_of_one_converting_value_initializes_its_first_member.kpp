@@ -1,0 +1,40 @@
+// spec: an aggregate list-initialized from one value of a class that is neither the aggregate nor derived from it takes the value for its first member, as it takes any other ([dcl.init.list] 3.2, 3.4, [dcl.init.aggr] 4.2), whatever the class converts to: `S s{x};`, `S{x}`, `S v = {x};`, `new S{x}` and a member initializer `s{x}` of an X with `operator S()` and `operator i32()` make S's i32 member from x, where `S u(x);` takes x's S, and so does an aggregate's member of type S (`Pair p{x, 3}`); clang's and gcc's output (until 2026-12-14 the five lists took x's S, silently, and `S s{y};` of a Y that converts to S alone, which C++ refuses, built that S)
+struct S
+{
+  i32 a;
+};
+
+struct X
+{
+  implicit operator S() const { return S{1}; }
+  implicit operator i32() const { return 2; }
+};
+
+struct Pair
+{
+  S s;
+  i32 b;
+};
+
+class Holder
+{
+public:
+  Holder(X x) : s{x} {}
+
+  S s;
+};
+
+i32 main()
+{
+  X x;
+  S s{x};
+  S t = S{x};
+  S v = {x};
+  S* n = new S{x};
+  Holder h(x);
+  S u(x);
+  Pair p{x, 3};
+  std::println(s.a, " ", t.a, " ", v.a, " ", n->a, " ", h.s.a, " ", u.a, " ", p.s.a, " ", p.b);
+  delete n;
+  return 0;
+}
