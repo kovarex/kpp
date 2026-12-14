@@ -1049,6 +1049,23 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
     if (it != globals.end())
       return it->second;
   }
+  // A static member of a class template's instance whose initializer names another instance's is built inside it (the
+  // globals an initializer names are emitted where it names them): `static i32 value = N + Sum<N - 1>::value;` with no
+  // specialization to end it nested one instance in the next until the compiler's stack ran out, a crash, until 2026-12-14.
+  // C++ bounds nested instantiations (clang's "recursive template instantiation exceeded maximum depth of 1024"): past 1024
+  // such globals, one inside the other, the next is an error, and is not built (spec
+  // templates/constant_recursion_with_no_end_is_an_error_in_a_build_too).
+  static thread_local int nestedInstanceGlobals = 0;
+  bool pastNesting = classTy && nestedInstanceGlobals >= 1024;
+  struct Nesting
+  {
+    ~Nesting() { if (counted) --nested; }
+
+    int& nested;
+    bool counted;
+  } nesting{nestedInstanceGlobals, classTy != nullptr};
+  if (classTy)
+    ++nestedInstanceGlobals;
   // The global's initializer under its own arguments and class, not those of the function that
   // happened to use it first.
   ArgsScope argsScope(*this, classTy ? &classArgs : nullptr);
@@ -1225,11 +1242,19 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
       // constant"): one the checker left to the code generator (its value needs exact layouts)
       // and that is no constant here either is an error, never a global built at startup, which
       // a global initialized before it reads as zero.
-      if (!evaluated && requiredConstant && !global.checkerErrorWithin(def->file, def->token, def->token))
-        error(def, std::string(((v->flags | def->flags) & DF_Constexpr) ? "the constexpr variable " : "the static member ") + sym(def->name.last().symbol) +
-                     (classTy ? " of " + types.toString(classTy, &symbols) : std::string()) +
-                     (((v->flags | def->flags) & DF_Constexpr) ? std::string() : std::string(", whose initializer in its class is a constant expression,")) +
-                     " is no constant the compiler could evaluate" + (notConstantWhy.empty() ? std::string() : ": " + notConstantWhy));
+      if (!evaluated && requiredConstant)
+      {
+        if (!global.checkerErrorWithin(def->file, def->token, def->token))
+          error(def, std::string(((v->flags | def->flags) & DF_Constexpr) ? "the constexpr variable " : "the static member ") + sym(def->name.last().symbol) +
+                       (classTy ? " of " + types.toString(classTy, &symbols) : std::string()) +
+                       (((v->flags | def->flags) & DF_Constexpr) ? std::string() : std::string(", whose initializer in its class is a constant expression,")) +
+                       " is no constant the compiler could evaluate" + (notConstantWhy.empty() ? std::string() : ": " + notConstantWhy));
+        // (an error, the checker's or this one, so nothing runs: no constructor either, whose initializer may name the next
+        // instance's global, as `N + Sum<N - 1>::value` with no specialization to end it does, each of them past the nesting
+        // limit again. Until 2026-12-14 the build never ended there, where the check without code stopped at the limit's error
+        // in 0.3 s: spec templates/constant_recursion_with_no_end_is_an_error_in_a_build_too.)
+        constructed = false;
+      }
     }
   }
   else if (needsConstruction(st, at))
@@ -1249,6 +1274,13 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
       constructed = true;
       builtFirst = evaluated && constantHasVptr;
     }
+  }
+  if (pastNesting && constructed)
+  {
+    error(def, "static members of class templates' instances nested more than 1024 deep (each one's initializer naming the next "
+               "one's, as a template recursion with no end does): " + sym(def->name.last().symbol) + " of " +
+               types.toString(classTy, &symbols) + " is not built");
+    constructed = false;
   }
   currentFile = saved;
   // A thread_local that needs destroying is built by each thread at its first use, constant or not:

@@ -3675,7 +3675,13 @@ finding the member before the typedef; a class template's member whose return ty
 computation takes the name's other meaning; a computation a cycle was
 cut through from outside it is not kept (it holds for the way in, not for every asker). Past 4096 levels the
 variable whose type it is gets the error "the type of d: ... nested more than 4096 deep" (clang's bound is 1024
-nested instantiations).
+nested instantiations). The code generator emits a static member of a class template's instance where an
+initializer first names it, inside the startup function of the member being built, so such members nest too: past
+1024, one inside the next, the next is an error, "static members of class templates' instances nested more than 1024
+deep", and is not built (`static i32 value = N + Count<N - 1>::value;` asked from Count<-1>; clang stops at the same
+Count<-1025>). A constexpr variable, or a const integral static member initialized in its class, that is no constant
+(the checker's error or the code generator's) gets no startup function either, whose initializer would name the next
+instance's member: a build ends at a recursion with no end as a check does.
 
 [diffnest]: differences-from-cpp.md#constants-nest-1024-deep-counted-with-nothing-made-before-built
 
