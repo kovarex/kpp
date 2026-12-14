@@ -1,0 +1,78 @@
+// spec: a compile server takes out a nested class defined outside its class (`class First::Resolver { ... };`) as a build from scratch does: the functions of other files that use it report that the class is only declared, where the server took it for a class of the file's namespace, which it may take out alone, and the build linked to its functions, which were gone; put back, it is built again
+//--- step: defined outside its class
+class First
+{
+public:
+  class Resolver;
+  i32 make();
+};
+
+int main()
+{
+  First first;
+  std::println(first.make());
+  return 0;
+}
+// expect: 1
+//--- file: resolver.kpp
+class First::Resolver
+{
+public:
+  i32 id() { return 1; }
+};
+//--- file: make.kpp
+i32 First::make()
+{
+  First::Resolver r;
+  return r.id();
+}
+//--- step: its definition taken out
+class First
+{
+public:
+  class Resolver;
+  i32 make();
+};
+
+int main()
+{
+  First first;
+  std::println(first.make());
+  return 0;
+}
+// error: make.kpp:4: error: Resolver is only declared (no definition in the program): it has no member 'id'
+//--- file: resolver.kpp
+// (none)
+//--- file: make.kpp
+i32 First::make()
+{
+  First::Resolver r;
+  return r.id();
+}
+//--- step: put back
+class First
+{
+public:
+  class Resolver;
+  i32 make();
+};
+
+int main()
+{
+  First first;
+  std::println(first.make());
+  return 0;
+}
+// expect: 2
+//--- file: resolver.kpp
+class First::Resolver
+{
+public:
+  i32 id() { return 2; }
+};
+//--- file: make.kpp
+i32 First::make()
+{
+  First::Resolver r;
+  return r.id();
+}

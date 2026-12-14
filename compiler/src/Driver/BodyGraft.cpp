@@ -917,9 +917,10 @@ void collectClasses(Span<Decl*> decls, Decl* container, std::vector<DeclaredClas
       out.push_back({static_cast<ClassDecl*>(d), container});
 }
 
-bool plainClass(const ClassDecl* c, const std::vector<Token>& tokens)
+bool plainClass(const DeclaredClass& d, const std::vector<Token>& tokens)
 {
-  if (!c->isDefinition || c->name.parts.size() != 1 || c->name.last().special || c->name.last().hasTemplateArgs || c->isTemplate ||
+  const ClassDecl* c = d.c;
+  if (!c->isDefinition || c->parent != d.container || c->name.parts.size() != 1 || c->name.last().special || c->name.last().hasTemplateArgs || c->isTemplate ||
       !c->templateParams.empty() || !c->instanceParams.empty() || c->keyword == Kw::union_ || c->isTypedUnion || c->isClosure || c->lambda ||
       c->filePrivate || !c->flagBits.empty() || !c->absentMembers.empty() || c->when || c->builtin ||
       (c->flags & (DF_Friend | DF_ExternC | DF_Specialization)) || (c->attributes & (ATTR_Deprecated | ATTR_ForeignVtable)))
@@ -1193,10 +1194,10 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
         newCovered[k] = true;
     }
   for (const DeclaredClass* d : removedClasses)
-    if (!plainClass(d->c, oldTokens))
+    if (!plainClass(*d, oldTokens))
       return why = "a removed or changed class that only a whole index takes (a template, a union, a nested type, a friend, a static or deprecated member, a member defined elsewhere)", false;
   for (const DeclaredClass* d : addedClasses)
-    if (!plainClass(d->c, out.tokens))
+    if (!plainClass(*d, out.tokens))
       return why = "an added or changed class that only a whole index takes (a template, a union, a nested type, a friend, a static or deprecated member, a member defined elsewhere)", false;
   // (their members come and go with them)
   std::unordered_set<const Decl*> wholeClasses;
