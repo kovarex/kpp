@@ -4968,6 +4968,14 @@ namespace
         advance();
         header.requiresClause = parseRequiresClause();
       }
+      // A template header makes a template of the class, function, variable, alias or concept declared after it: a
+      // namespace after it is none, nor is another header after its specifiers (`template <typename T> constexpr
+      // template <typename T> ...`), and until 2026-12-14 the parse passed over the header there, and its specifiers. The
+      // converter's removal of fast_float's and glog's forward declarations left such headers, before the next declaration
+      // and before `namespace base {` (glog's three `template <>`, of explicit specializations it removed).
+      if (at(Kw::namespace_))
+        errorAt(start, "a namespace is no template: a template header goes before the class, function, variable, alias or "
+                       "concept it makes a template");
       if (at(Kw::template_))
       {
         // Nested template header (member template of a class template).
@@ -4976,6 +4984,17 @@ namespace
         // Attach the outer parameters to the produced declaration.
         if (Decl* d = lastPushedDecl(mark))
         {
+          // (only an out-of-class member of a class template takes two headers, the class's and its own: a declaration
+          // of one name took the outer header's parameters for its first, so that `template <typename T> template
+          // <typename U> U half(U x)` took f64 for the unused T in `half<f64>(3)`, and U was i32, until 2026-12-14)
+          const QualifiedName* name = d->kind == NodeKind::FunctionDecl ? &static_cast<FunctionDecl*>(d)->name
+                                      : d->kind == NodeKind::VariableDecl ? &static_cast<VariableDecl*>(d)->name
+                                      : d->kind == NodeKind::ClassDecl    ? &static_cast<ClassDecl*>(d)->name
+                                                                          : nullptr;
+          if ((name && !name->empty() && name->parts.size() < 2) || d->kind == NodeKind::UsingAliasDecl)
+            errorAt(start, "a template header too many: two are a member of a class template declared outside its class "
+                           "(`template <typename T> template <typename U> void Box<T>::put(U value)`), one makes this "
+                           "declaration a template");
           if (d->templateParams.empty())
             d->templateParams = header.params;
           else if (!header.params.empty())
@@ -4990,8 +5009,12 @@ namespace
         return;
       }
       uint32_t declFlags = flags;
+      uint32_t specifiers = pos;
       parseDeclSpecifiers(declFlags);
-      (void)start;
+      if (pos > specifiers && (at(Kw::template_) || at(Kw::namespace_)))
+        errorAt(start, "this template header and its specifiers declare nothing: a template header and the specifiers after "
+                       "it go before the class, function, variable, alias or concept they declare, not before another "
+                       "template header or a namespace");
       // An explicit instantiation (`template Widget* countsAsButtons<ItemID, double>(...);`,
       // `template class X<int>;`) declares nothing: the whole program is compiled together, so what
       // is used is instantiated. Kept, it was a function of its own without a body that calls chose
