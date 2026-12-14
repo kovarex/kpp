@@ -406,6 +406,20 @@ auto GlobalScope::Impl::traitPart(const QualifiedName& name, bool isTrait, Scope
   return l.decl && !l.decl->templateParams.empty() && !(l.decl->file && l.decl->file->isLibrary) ? nullptr : &name.parts[0];
 }
 
+// A trait's constant argument (Conditional's and EnableIf's condition, VariantAlternative's index) that the parser read as a
+// type and as an expression, not knowing what its names are: `bool(flag)` and `isWide(n)` (FunctionType::asCall),
+// `table[2]` (ArrayType::asIndex). The expression, as templateArgument takes it for a constant parameter: until 2026-12-14
+// the type, no constant, so `std::Conditional<bool(flag), A, B>` was no type (Blender's Eigen: ref_selector's
+// `bool(traits<T>::Flags& NestByRefBit)`, Matrix's Nested).
+static Node* constantReading(Node* arg)
+{
+  if (arg && arg->kind == NodeKind::FunctionType && static_cast<FunctionType*>(arg)->asCall)
+    return static_cast<FunctionType*>(arg)->asCall;
+  if (arg && arg->kind == NodeKind::ArrayType && static_cast<ArrayType*>(arg)->asIndex)
+    return static_cast<ArrayType*>(arg)->asIndex;
+  return arg;
+}
+
 auto GlobalScope::Impl::typeTrait(const NamePart& part, const TypeContext& ctx, int depth) -> const Ty*
 {
   std::string_view name = symbols.name(part.symbol);
@@ -417,7 +431,7 @@ auto GlobalScope::Impl::typeTrait(const NamePart& part, const TypeContext& ctx, 
     // otherwise, which removes an overload the way std::enable_if does).
     if (part.templateArgs.empty())
       return types.unknown();
-    const Ty* c = templateArgument(part.templateArgs[0], nullptr, ctx, depth);
+    const Ty* c = templateArgument(constantReading(part.templateArgs[0]), nullptr, ctx, depth);
     if (!c || c->kind != TyKind::Value)
       return types.unknown(); // dependent still: settled under the instantiation
     if (name == "Conditional")
@@ -438,7 +452,7 @@ auto GlobalScope::Impl::typeTrait(const NamePart& part, const TypeContext& ctx, 
     // as std::variant_alternative_t<I, V> is of a variant.
     if (part.templateArgs.size() != 2 || !isTypeNode(part.templateArgs[1]))
       return types.unknown();
-    const Ty* index = templateArgument(part.templateArgs[0], nullptr, ctx, depth);
+    const Ty* index = templateArgument(constantReading(part.templateArgs[0]), nullptr, ctx, depth);
     const Ty* u = convertType(static_cast<Type*>(part.templateArgs[1]), ctx, depth + 1);
     if (!index || index->kind != TyKind::Value || !u || !u->isKnown() || types.isDependent(u))
       return types.unknown(); // dependent still: settled under the instantiation

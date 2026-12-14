@@ -1,0 +1,76 @@
+// spec: a template argument that is a built-in type's functional cast of a name or of an expression with names, `Pick<bool(flag)>`, `Pick<bool(Traits<T>::Flags & Bit)>`, is that cast where the parameter is a constant, as in C++, where the names are no types ([temp.arg] 2 prefers the type only where both readings are valid); a type trait's condition too (`std::Conditional<bool(flag), A, B>`, `std::EnableIf<isWide(8), T>`)
+// found in Blender's Eigen: ref_selector's `std::conditional_t<bool(traits<T>::Flags& NestByRefBit), T const&, const T>` (Matrix's Nested) had no type, nor then a base of every expression's class (DenseBase's DenseCoeffsBase<Derived, accessors_level<Derived>::value>), so `Matrix m = a - b` found no converting constructor
+// until 2026-12-14 the parser kept such an argument as a function type alone (`bool(flag)`, a function taking a `flag`), which names no constant, and Pick<bool(flag)> was the primary template, silently: `Pick<bool(flag)>::value` was 1 where C++'s is 2
+const u32 flag = 0x100;
+constexpr u32 FLAG = 0x100;
+const u32 Bit = 0x100;
+
+template<bool B>
+struct Pick
+{
+  static constexpr i32 value = 1;
+};
+
+template<>
+struct Pick<true>
+{
+  static constexpr i32 value = 2;
+};
+
+template<typename T>
+struct Traits
+{
+  enum { Flags = 0x300 };
+};
+
+template<typename T>
+struct Selected
+{
+  static constexpr i32 value = Pick<bool(Traits<T>::Flags & Bit)>::value;
+  using Type = std::Conditional<bool(Traits<T>::Flags & Bit), const T&, const T>;
+};
+
+template<bool B, typename T>
+struct Holder
+{
+  static constexpr i32 value = 1;
+};
+
+template<typename T>
+struct Holder<true, T>
+{
+  static constexpr i32 value = 2;
+};
+
+template<bool B>
+constexpr i32 width = B ? 64 : 32;
+
+template<bool B>
+i32 choose() { return B ? 20 : 10; }
+
+template<typename T>
+i32 pickOf()
+{
+  constexpr u32 wide = sizeof(T) > 4 ? 1 : 0;
+  return Pick<bool(wide)>::value;
+}
+
+constexpr bool isWide(i32 bits) { return bits >= 8; }
+
+template<i32 N>
+struct Num
+{
+  static constexpr i32 value = N;
+};
+
+i32 main()
+{
+  std::println(Pick<bool(flag)>::value, " ", Pick<bool(FLAG)>::value, " ", Pick<bool(flag & 0x200)>::value, " ",
+               Selected<f64>::value, " ", choose<bool(flag)>(), " ", Num<i32(flag)>::value, " ", pickOf<i64>(), " ",
+               pickOf<i32>(), " ", Holder<bool(flag), f32>::value, " ", width<bool(flag)>);
+  static_assert(std::isSame<std::Conditional<bool(flag), i64, i32>, i64>);
+  static_assert(std::isSame<std::Conditional<isWide(8), i64, i32>, i64>);
+  static_assert(std::isSame<std::EnableIf<bool(FLAG), f32>, f32>);
+  static_assert(std::isSame<Selected<f64>::Type, const f64&>);
+  return 0;
+}
