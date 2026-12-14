@@ -536,6 +536,22 @@ namespace
     return nullptr;
   }
 
+  // The built-in `super` of the class around a token (the parser's implicit `using super = FirstBase;`, design.md 23f), or
+  // null: go to definition and hover take it to the base (superBase).
+  Decl* implicitSuperAt(GlobalScope* global, const ParsedFile& file, uint32_t token, uint32_t symbol)
+  {
+    Decl* cls = enclosingType(global, file.decls, token, enclosingFunction(file.decls, token));
+    if (global && cls)
+      if (Decl* defined = global->definitionOf(cls))
+        cls = defined;
+    if (!cls || cls->kind != NodeKind::ClassDecl)
+      return nullptr;
+    for (Decl* m : static_cast<ClassDecl*>(cls)->members)
+      if (m->kind == NodeKind::UsingAliasDecl && (m->flags & DF_Implicit) && static_cast<UsingAliasDecl*>(m)->name == symbol)
+        return m;
+    return nullptr;
+  }
+
   // The namespaces, classes, enums and type aliases of a program by name: for a qualifier that names an
   // alias, whose target's parents do not lead back to it.
   using ScopesByName = std::unordered_map<uint32_t, std::vector<Decl*>>;
@@ -563,9 +579,17 @@ namespace
       if (at[i] == UINT32_MAX)
         continue;
       const Token& t = tokens[at[i]];
-      Decl* scope = file.text.substr(t.offset, t.length) == "This"
-                      ? enclosingType(global, file.decls, at[i], enclosingFunction(file.decls, at[i]))
-                      : scopeNamed(start, name.parts[i].symbol);
+      std::string_view spelled = file.text.substr(t.offset, t.length);
+      // (a qualifier `super` is the class's own alias of its first base: each one an occurrence of it, which until 2026-12-14
+      // only the class's first one was, as the alias's name, found in a range that the parser ended at the class's `}`)
+      if (spelled == "super" && i == 0)
+      {
+        if (Decl* alias = implicitSuperAt(global, file, at[i], name.parts[i].symbol))
+          out.push_back({at[i], alias, node, false});
+        break;
+      }
+      Decl* scope = spelled == "This" ? enclosingType(global, file.decls, at[i], enclosingFunction(file.decls, at[i]))
+                                      : scopeNamed(start, name.parts[i].symbol);
       // Through an alias (`Shape::Confirm::yes`, Confirm naming a template's instance) the target's parents
       // do not lead to the qualifier: the one scope of that name, in the scope the next qualifier names.
       if (!scope && scopes)
