@@ -13373,6 +13373,9 @@ auto GlobalScope::Impl::Walker::overloadedOperator(P op, const Ty* lhs, const Ty
       // expression, so the requirement is not met ([expr.prim.req] 5). Elsewhere the checks below say why.
       if (probing && !probedAssignment(l, lhsOperand, rhs))
         return types.unknown();
+      // (a scalar's from a class, by the class's implicit conversion functions: probedScalarConversion)
+      if (probing && l && l->kind != TyKind::Class && !probedScalarConversion(rhsValue, rhs, l))
+        return types.unknown();
       if (l && l->kind == TyKind::Class)
       {
         const Ty* self = types.lref(types.qualified(l, true, false));
@@ -13565,21 +13568,36 @@ auto GlobalScope::Impl::Walker::probedAssignment(const Ty* l, const Ty* lhsOpera
   return deletedAssignment(own, !copy, 0, {}).empty();
 }
 
-auto GlobalScope::Impl::Walker::probedScalarConversion(Expr* value, const Ty* given, const Ty* target) -> bool
+auto GlobalScope::Impl::Walker::probedScalarConversion(const Expr* value, const Ty* given, const Ty* target) -> bool
 {
   const Ty* to = target ? types.unqualified(types.stripRef(target)) : nullptr;
   const Ty* from = given ? types.unqualified(types.stripRef(given)) : nullptr;
-  Expr* inner = value;
+  const Expr* inner = value;
   while (inner && inner->kind == NodeKind::ParenExpr)
-    inner = static_cast<ParenExpr*>(inner)->inner;
+    inner = static_cast<const ParenExpr*>(inner)->inner;
   if (!to || !from || !inner || !to->isKnown() || !from->isKnown() || types.isDependent(to) || types.isDependent(from) || Impl::mentionsUnknown(to) ||
       Impl::mentionsUnknown(from) || from->isBraceList() || inner->kind == NodeKind::LiteralExpr || inner->kind == NodeKind::BraceInitExpr)
     return true;
-  bool scalarTo = to->isArithmetic() || to->kind == TyKind::Enum || (to->kind == TyKind::Pointer && to->inner && to->inner->kind != TyKind::Function);
-  bool scalarFrom = from->isArithmetic() || from->kind == TyKind::Enum || from->kind == TyKind::Pointer;
-  if (!scalarTo || !scalarFrom)
+  // (a class's target: its assignment operators, probedAssignment)
+  auto noClass = [](const Ty* t) {
+    return t->isArithmetic() || t->kind == TyKind::Enum || t->kind == TyKind::Pointer || t->kind == TyKind::Nullptr || t->kind == TyKind::MemberPointer;
+  };
+  if (!noClass(to))
     return true;
-  return impl.conversionRank(argumentType(value, given, types), to, 0) < NotViable;
+  bool decided = false;
+  if (from->kind == TyKind::Class)
+    // A class's value by its implicit conversion functions alone ([over.match.copy] 1), one of a defined class whose bases
+    // are known: until 2026-12-14 none was decided here, so `requires (i32& n, Empty e) { n = e; }`, and isAssignable of
+    // a number, an enumeration or a pointer from any class held where clang's does not.
+    decided = impl.classDefinition(from) && !hasUnknownBase(impl.classScopeOf(from), 0);
+  else if (from->kind == TyKind::Enum || to->kind == TyKind::Enum)
+    // An enumeration to or from std::nullptr_t, a pointer or a pointer to a member, which convert to none another (until
+    // 2026-12-14 `requires (Scoped& s) { s = nullptr; }` held, and isAssignable<nullptr_t&, Scoped>).
+    decided = noClass(from) && noClass(to);
+  else
+    decided = (to->isArithmetic() || (to->kind == TyKind::Pointer && to->inner && to->inner->kind != TyKind::Function)) &&
+              (from->isArithmetic() || from->kind == TyKind::Pointer);
+  return !decided || impl.conversionRank(argumentType(value, given, types), to, 0) < NotViable;
 }
 
 auto GlobalScope::Impl::Walker::isAssignmentOp(P op) -> bool

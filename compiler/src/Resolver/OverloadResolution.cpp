@@ -1475,8 +1475,12 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
         // it was no candidate, so f(const void*) or f(bool) was called instead, a silent wrong answer)
         if (types.qualificationConverts(types.unqualified(a), p))
           return 1;
+        // A pointer to an object converts to void* ([conv.ptr] 2), a pointer to a function does not: only a cast makes one
+        // of it, as code generation says (until 2026-12-14 it was a pointer conversion here, so isConvertible<void (*)(),
+        // void*> held and `g(&target)` called g(void*) beside g(bool), where C++ calls g(bool), and code generation refused
+        // it).
         if (pi->kind == TyKind::Void)
-          return (ai->isConst && !pi->isConst) || (ai->isVolatile && !pi->isVolatile) ? NotViable : 3; // (`const char*` is no `void*`)
+          return ai->kind == TyKind::Function || (ai->isConst && !pi->isConst) || (ai->isVolatile && !pi->isVolatile) ? NotViable : 3; // (`const char*` is no `void*`)
         if (ai->kind == TyKind::Class && pi->kind == TyKind::Class && isBaseClass(pi, ai))
           return !pi->isConst && ai->isConst ? NotViable : 3;
         return NotViable;

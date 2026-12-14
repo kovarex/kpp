@@ -1068,6 +1068,10 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
     // `explicit operator const NoiseExpression*()` makes a const NoiseExpression* constructible
     // from it (Pair's converting constructor requires that of its members).
     const Ty* from = types.unqualified(types.stripRef(args[0]));
+    // And a bool takes a null pointer, false, as no copy-initialization does ([conv.bool] 1: `bool b(nullptr);`, which
+    // kpp builds as C++ does; until 2026-12-14 isConstructible<bool, nullptr_t> was false, where clang's is true).
+    if (t->kind == TyKind::Bool && from->kind == TyKind::Nullptr)
+      return true;
     return from->kind == TyKind::Class && !types.isDependent(from) && convertsByOperator(from, t, 0, 0, true);
   }
   if (name == "isFundamental")

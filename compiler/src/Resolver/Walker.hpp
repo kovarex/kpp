@@ -1643,10 +1643,11 @@
     // either type is not known.
     bool probedAssignment(const Ty* l, const Ty* lhsOperand, const Ty* rhs);
     // A requirement's probe of `a = b` of a scalar a (target): whether b (value, of type given) converts to a's type
-    // ([expr.ass] 3), as an argument would: `requires(int*& p, int i) { p = i; }` is not met. A literal (`p = 0`, a null
-    // pointer constant), a braced list, a class's value (its conversion operators) and a function pointer target (an
-    // overload set's address) are not decided here: true.
-    bool probedScalarConversion(Expr* value, const Ty* given, const Ty* target);
+    // ([expr.ass] 3), as an argument would: `requires(int*& p, int i) { p = i; }` is not met, nor `n = e` of a class e
+    // without a conversion function to n's type. A literal (`p = 0`, a null pointer constant), a braced list, a class
+    // not defined or with a base not known, and a function pointer target of no class or enumeration (an overload set's
+    // address) are not decided here: true.
+    bool probedScalarConversion(const Expr* value, const Ty* given, const Ty* target);
 
     // C++'s built-in candidates for an operator no function defines: a class operand takes part
     // through its conversion operator to a non-class type (`area < smallBlueprintAreaSize` with a
