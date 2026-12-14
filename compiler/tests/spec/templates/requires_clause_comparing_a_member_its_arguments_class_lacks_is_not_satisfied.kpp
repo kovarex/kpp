@@ -1,0 +1,68 @@
+// spec: an atomic constraint that does not form for a call's arguments is not satisfied ([temp.constr.atomic] 3), also where an operator's result has a type whatever its operands are: `Holder<F>::Value == 7` of an F whose Holder is a partial specialization without Value, `Holder<F>::Extra == 1` of an F whose Holder is the primary, which has no Extra (a member that a specialization declares is declared), in arithmetic, under `!`, in a `?:`, beside a disjunct that holds; another overload is called, as clang has it
+// found beside the edit fuzzer's finding of seed 117 (2026-12-14): kpp reported the calls ("the requires clause of seven cannot be evaluated for F = int32[4]", "names 'Holder::Extra', which is not declared")
+template<typename T>
+struct Holder
+{
+  static constexpr i32 Value = 7;
+};
+
+template<typename T, u32 N>
+struct Holder<T[N]>
+{
+  static constexpr i32 Extra = 1;
+};
+
+template<typename F>
+  requires (Holder<F>::Value == 7)
+i32 seven(const F&) { return 1; }
+
+template<typename F>
+i32 seven(const F&) { return 0; }
+
+template<typename F>
+  requires (Holder<F>::Extra == 1)
+i32 extra(const F&) { return 1; }
+
+template<typename F>
+i32 extra(const F&) { return 0; }
+
+template<typename F>
+  requires ((Holder<F>::Value + 1) * 2 > 10 && sizeof(F) > 0)
+i32 nested(const F&) { return 1; }
+
+template<typename F>
+i32 nested(const F&) { return 0; }
+
+template<typename F>
+  requires (!(Holder<F>::Value == 7))
+i32 negated(const F&) { return 1; }
+
+template<typename F>
+i32 negated(const F&) { return 0; }
+
+template<typename F>
+  requires (Holder<F>::Value == 7 || Holder<F>::Extra == 1)
+i32 either(const F&) { return 1; }
+
+template<typename F>
+i32 either(const F&) { return 0; }
+
+template<typename F>
+  requires (Holder<F>::Value ? true : false)
+i32 chosen(const F&) { return 1; }
+
+template<typename F>
+i32 chosen(const F&) { return 0; }
+
+i32 main()
+{
+  i32 numbers[4] = {1, 2, 3, 4};
+  i32 one = 5;
+  std::println(seven(numbers), " ", seven(one));
+  std::println(extra(numbers), " ", extra(one));
+  std::println(nested(numbers), " ", nested(one));
+  std::println(negated(numbers), " ", negated(one));
+  std::println(either(numbers), " ", either(one));
+  std::println(chosen(numbers), " ", chosen(one));
+  return 0;
+}

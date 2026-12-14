@@ -2528,7 +2528,48 @@ auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int de
       if (const Ty* t = s.find(tp); !t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
         return std::nullopt;
   const Ty* t = typeOfSignatureExpression(e, ctx, nullptr, f->file);
-  if (t && t->isKnown())
+  // An operator has a type whatever its operands are (`Holder<F>::Value == 7` is a bool): an operand that names a member the
+  // class its qualifier is for these arguments does not declare (an F whose Holder is a partial specialization without Value)
+  // does not form, and with it the whole expression ([temp.constr.atomic] 3: not satisfied). Only such a name, in a class
+  // that is known and defined: another operand the compiler cannot type stays unknown, its callers' error, never a guess.
+  // Until 2026-12-14 the expression's bool was taken for one that forms, and the call was an error ("the requires clause of
+  // kind cannot be evaluated"), where C++ takes the overload for not satisfied and calls another.
+  std::function<bool(Expr*, int)> memberMissing = [&](Expr* x, int at) -> bool
+  {
+    if (!x || at > 16)
+      return false;
+    switch (x->kind)
+    {
+      case NodeKind::ParenExpr: return memberMissing(static_cast<ParenExpr*>(x)->inner, at + 1);
+      case NodeKind::UnaryExpr: return memberMissing(static_cast<UnaryExpr*>(x)->operand, at + 1);
+      case NodeKind::BinaryExpr:
+        return memberMissing(static_cast<BinaryExpr*>(x)->lhs, at + 1) || memberMissing(static_cast<BinaryExpr*>(x)->rhs, at + 1);
+      case NodeKind::ConditionalExpr:
+      {
+        auto* c = static_cast<ConditionalExpr*>(x);
+        return memberMissing(c->cond, at + 1) || memberMissing(c->then, at + 1) || memberMissing(c->else_, at + 1);
+      }
+      case NodeKind::NameExpr:
+      {
+        auto* n = static_cast<NameExpr*>(x);
+        if (n->name.parts.size() < 2 || n->name.typeQualifier)
+          return false;
+        if (Lookup l = lookupQualified(n->name, ctx.scope, ctx.locals, depth + 1, ctx.subst); l.found != Found::No || l.decl)
+          return false;
+        NamedType qualifier{};
+        qualifier.kind = NodeKind::NamedType;
+        qualifier.token = n->token;
+        qualifier.name = n->name;
+        qualifier.name.parts.count -= 1;
+        const Ty* q = convertType(&qualifier, ctx, depth + 1);
+        q = q ? types.unqualified(types.stripRef(q)) : nullptr;
+        return q && q->kind == TyKind::Class && q->isKnown() && !types.isDependent(q) && !mentionsUnknown(q) && classDefinition(q);
+      }
+      default:
+        return false;
+    }
+  };
+  if (t && t->isKnown() && !memberMissing(e, 0))
     return std::nullopt;
   return undeclaredNameIn(e, f, own, depth + 1).empty() ? doesNotForm() : std::nullopt;
 }
@@ -3097,6 +3138,19 @@ auto GlobalScope::Impl::undeclaredNameIn(Expr* e, Decl* f, const LocalStack& own
       Lookup l = lookupQualified(n->name, lexicalScopeOf(f), &own, depth + 1);
       if (l.found != Found::No || l.decl)
         return {};
+      // A member of a class template's instance that a specialization of it declares (`Holder<F>::Extra` of a partial
+      // specialization's, for arrays): declared, and an F whose class has none is a substitution failure, as C++ has it.
+      if (n->name.parts.size() > 1 && n->name.parts[n->name.parts.size() - 2].hasTemplateArgs)
+      {
+        QualifiedName prefix = n->name;
+        prefix.parts.count -= 1;
+        Lookup q = lookupQualified(prefix, lexicalScopeOf(f), &own, depth + 1);
+        if (q.overloads)
+          for (const Entry& c : *q.overloads)
+            if (Lookup m; c.decl && c.decl->kind == NodeKind::ClassDecl && c.scope &&
+                          lookupMember(c.scope, n->name.last().symbol, m, depth + 1) && (m.found != Found::No || m.decl))
+              return {};
+      }
       std::string name;
       for (const NamePart& part : n->name.parts)
         name += (name.empty() ? "" : "::") + std::string(part.symbol == UINT32_MAX ? "" : symbols.name(part.symbol));

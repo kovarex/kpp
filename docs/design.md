@@ -92,11 +92,12 @@ Clang's model, one file at a time with every name declared before its use, canno
 - **Constraints.** A requires clause is evaluated for a call's deduced arguments: its `!`, `&&`, `||` and parentheses
   over traits (`isIntegral<T>`), concepts, boolean variable templates (`hasBegin<C>`), requires-expressions (each
   requirement must type-check for the arguments) and any other constant expression (`N1 * D2 <= N2 * D1`). Its names
-  are looked up for those arguments: `Holder<F>::Value` is the Value of the specialization of Holder that F picks, and
-  no constant where that one declares none. A part whose arguments do not form (`decltype(declval<T>().str())` for a
-  T without `str()`) is false, as C++'s substitution failure is, and so is a `!` over it, which C++ takes for one
-  atomic constraint with it. A clause naming something not declared, or one that cannot be evaluated once every
-  argument is known, is an error, never a silent pass; while an argument is still dependent, the clause waits. A call
+  are looked up for those arguments: `Holder<F>::Value` is the Value of the specialization of Holder that F picks. A
+  part that does not form for them (`decltype(declval<T>().str())` for a T without `str()`, `Holder<F>::Value == 7`
+  where that specialization declares no Value) is false, as C++'s substitution failure is, and so is a `!` over it,
+  which C++ takes for one atomic constraint with it. A clause naming something nothing declares (a member that neither
+  the class template nor any of its specializations declares), or one that cannot be evaluated once every argument is
+  known, is an error, never a silent pass; while an argument is still dependent, the clause waits. A call
   of a function nothing declares names one where an argument is a type (`__is_union(T)`, a compiler's built-in kpp has
   none of); a call given values only is looked up again in the instance, as C++'s argument-dependent lookup is, and one
   that finds nothing there is a substitution failure.
