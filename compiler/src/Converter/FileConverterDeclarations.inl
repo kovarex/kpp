@@ -2601,6 +2601,85 @@
       return lineStart;
     }
 
+    // Whether the line [lineStart, lineEnd) is specifiers of the declaration below it and nothing else: words of storage,
+    // linkage and inlining (`constexpr`, `inline`, `static`), macros of the C++ read whose every text is such words or
+    // nothing (ParsedFile::specifierMacros) and attributes, after a template's or an explicit specialization's header or
+    // not. fast_float.h has its macro of `constexpr` alone on the line between a template's header and the return type
+    // (`template <typename T>` / `FASTFLOAT_CONSTEXPR20` / `typename std::enable_if<...>::type` / `integer_times_pow10(...)
+    // noexcept;`), glog's logging.h `template <> GOOGLE_GLOG_DLL_DECL` (a macro of nothing) above an explicit
+    // specialization's `void MakeCheckOpValueString(std::ostream* os, const char& v);`.
+    bool specifierLine(uint32_t lineStart, uint32_t lineEnd) const
+    {
+      static const std::set<std::string_view> words = {"constexpr", "consteval",    "constinit",     "inline",
+                                                       "static",    "extern",       "virtual",       "explicit",
+                                                       "friend",    "thread_local", "__forceinline", "__inline",
+                                                       "__inline__"};
+      auto at = std::lower_bound(toks.begin(), toks.end(), lineStart, [](const Token& t, uint32_t o) { return t.offset < o; });
+      uint32_t k = uint32_t(at - toks.begin());
+      auto onLine = [&](uint32_t i) { return i < toks.size() && toks[i].offset < lineEnd; };
+      // (the parentheses that close at the line's token k: an attribute's)
+      auto skipParens = [&](uint32_t open)
+      {
+        for (int depth = 0; onLine(open); ++open)
+          if (toks[open].is(P::LParen))
+            ++depth;
+          else if (toks[open].is(P::RParen) && --depth == 0)
+            return open + 1;
+        return UINT32_MAX;
+      };
+      if (onLine(k) && toks[k].is(Kw::template_) && onLine(k + 1) && toks[k + 1].is(P::Less))
+      {
+        int angles = 0;
+        for (++k; onLine(k);)
+        {
+          if (toks[k].is(P::LParen))
+          {
+            k = skipParens(k);
+            if (k == UINT32_MAX)
+              return false;
+            continue;
+          }
+          angles += toks[k].is(P::Less) ? 1 : toks[k].is(P::Greater) ? -1 : toks[k].is(P::Shr) ? -2 : 0;
+          ++k;
+          if (angles <= 0)
+            break;
+        }
+        if (angles != 0)
+          return false;
+      }
+      bool any = false;
+      while (onLine(k))
+      {
+        std::string_view word = spelling(k);
+        if (toks[k].is(P::LBracket) && onLine(k + 1) && toks[k + 1].is(P::LBracket))
+        {
+          uint32_t close = k + 2;
+          while (onLine(close + 1) && !(toks[close].is(P::RBracket) && toks[close + 1].is(P::RBracket)))
+            ++close;
+          if (!onLine(close + 1))
+            return false;
+          k = close + 2;
+        }
+        else if ((word == "__attribute__" || word == "__declspec" || word == "alignas") && onLine(k + 1) &&
+                 toks[k + 1].is(P::LParen))
+        {
+          k = skipParens(k + 1);
+          if (k == UINT32_MAX)
+            return false;
+        }
+        else if (toks[k].getKind() == TokenKind::Identifier || toks[k].getKind() == TokenKind::Keyword)
+        {
+          if (!words.count(word) && !(in.parsed && in.parsed->specifierMacros && in.parsed->specifierMacros->count(word)))
+            return false;
+          ++k;
+        }
+        else
+          return false;
+        any = true;
+      }
+      return any;
+    }
+
     // Where a declaration starts: its first token is its name; the type and specifiers before it on
     // the same line belong to it as well (forward declarations are one line).
     uint32_t declStart(Decl* d) const
@@ -2636,6 +2715,11 @@
         while (!prev.empty() && isspace((unsigned char)prev.back()))
           prev.remove_suffix(1);
         bool header = prev.size() > 8 && prev.substr(0, 8) == "template" && prev.back() == '>';
+        // (and a line of its specifiers alone, a header before them or not: until 2026-12-14 the removal of fast_float's
+        // forward declaration of a function template left `template <typename T>` / `constexpr` in front of the next
+        // declaration, which took them, and glog's left `template <>` three times before `namespace base {`, which the
+        // parse passed over)
+        bool specifiers = !header && specifierLine(prevStart, prevEnd);
         bool attribute = prev.size() > 4 && prev.substr(0, 2) == "[[" && prev.substr(prev.size() - 2) == "]]";
         // (`__declspec(noinline) // To help profiling`, Unreal's FORCENOINLINE, with or without a comment after it; GCC's
         // `__attribute__((noinline))`, SDL3's, which stayed before the next declaration when this one was removed)
@@ -2648,7 +2732,7 @@
             spec.remove_suffix(1);
           attribute = attribute || (spec.back() == ')' && spec.find(';') == std::string_view::npos && spec.find('{') == std::string_view::npos);
         }
-        if (!header && !attribute)
+        if (!header && !attribute && !specifiers)
           break;
         start = prevStart;
       }
