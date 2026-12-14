@@ -2139,14 +2139,16 @@ by one, again at every upstream update.
   #define); a header's in a namespace is written so where no file of the conversion gives its name another text, its
   includers naming it in other namespaces. One that only its scope's code names stays there. A `NULL` in a constant's
   value is `nullptr`, as in code.
-- C++: an object-like macro that is a namespace's name (gflags' `#define GFLAGS_NAMESPACE google`; glog's and gflags'
-  MUTEX_NAMESPACE, each its own library's namespace) is written out after `namespace` and before `::`, in the code and
-  in other macros' bodies, as the definition the file reads there gives it: by its own #define, #undef and #include
-  lines, as their #if groups say C++ reads them (`#if 0` never, a condition it does not decide maybe, `#ifndef NAME`
-  `#define NAME body` where the name is undefined), a source file reading every name undefined but the build's -D
-  flags; or, in a header whose includer gives it, as the macro's one definition, where no #if group may give another.
-  The namespace is the one C++ names, and the macro is no constant. A use where none of these says is left as it is
-  written.
+- C++: an object-like macro whose text is a name and that a file names after `namespace` (gflags'
+  `#define GFLAGS_NAMESPACE google`; glog's and gflags' MUTEX_NAMESPACE, each its own library's namespace) or after `::`
+  (Blender's `#define RAYTRACE_RADIANCE_FORMAT UFLOAT_11_11_10`, named `gpu::TextureFormat::RAYTRACE_RADIANCE_FORMAT`)
+  is written out after `namespace`, before `::` and after `::`, in the code and in other macros' bodies, as the
+  definition the file reads there gives it: by its own #define, #undef and #include lines, as their #if groups say C++
+  reads them (`#if 0` never, a condition it does not decide maybe, `#ifndef NAME` `#define NAME body` where the name is
+  undefined), a source file reading every name undefined but the build's -D flags; or, for a namespace's name in a
+  header whose includer gives it, as the macro's one definition, where no #if group may give another. The namespace or
+  the member is the one C++ names, and the macro is no constant: its other uses, in its file and its includers, are
+  written out too. A use where none of these says is left as it is written.
 - C++: a source file's `static` functions, variables and operators at the global namespace's scope and its anonymous
   namespaces at that scope, unwrapped, their declarations each `private`, and its using-declarations there (`using
   libmv::Marker;`, which C++ keeps to its translation unit), but std's, which go, and an operator's or an

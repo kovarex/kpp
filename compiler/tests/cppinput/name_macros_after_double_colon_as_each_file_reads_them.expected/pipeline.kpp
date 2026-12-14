@@ -1,0 +1,1 @@
+inline gpu::TextureFormat radiance_format() { return gpu::TextureFormat::UFLOAT_11_11_10; }

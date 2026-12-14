@@ -501,8 +501,9 @@
                               (functions && callsMacroOfNoConstant(body, *functions, objectMacros, functionMacroNames, varyingNames))))))
       {
         // Written out at its uses (convertTokens, objectMacros): declarations, a type, storage words, another name, a
-        // namespace's name, whose uses the conversion wrote out before it read the texts (writeOutNamespaceNameMacros:
-        // glog's `#define MUTEX_NAMESPACE glog_internal_namespace_`, until 2026-12-13
+        // namespace's name or one after `::` (eevee's `#define RAYTRACE_RADIANCE_FORMAT UFLOAT_11_11_10`, an
+        // enumerator's, until 2026-12-14 a constant), whose uses the conversion wrote out before it read the texts
+        // (writeOutNamespaceNameMacros: glog's `#define MUTEX_NAMESPACE glog_internal_namespace_`, until 2026-12-13
         // `const auto MUTEX_NAMESPACE = glog_internal_namespace_;`), the start of an insertion into a stream, a member
         // or an element read (cppWrittenOutObject), a value that may vary, in C++ the place of its use (each use's
         // file, line and function: namesPlaceOfUse), and in C++ a value that names the macro itself: C does not replace
