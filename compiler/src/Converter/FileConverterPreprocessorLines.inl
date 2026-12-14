@@ -652,6 +652,34 @@
           // (in C++ this file's aliases that another file declares too renamed in it, as in its code: fileRenamesIn)
           if (!in.c)
             body = fileRenamesIn(body, offset);
+          // In C++ a NULL in its value is nullptr, as the conversion writes it in code (knownMacros): kpp's import of the
+          // C library's headers has C's NULL, `((void*)0)`, which converts to no other pointer without a cast (a
+          // header's `#define NO_OVERLAY_TEXT NULL`, passed for a `const char*`).
+          if (!in.c)
+            for (size_t k = 0; k < body.size();)
+            {
+              if (body[k] == '"' || (body[k] == '\'' && !(k > 0 && isalnum((unsigned char)body[k - 1]))))
+              {
+                size_t e = k + 1;
+                while (e < body.size() && body[e] != body[k])
+                  e += body[e] == '\\' ? 2 : 1;
+                k = e + 1;
+              }
+              else if (isalpha((unsigned char)body[k]) || body[k] == '_')
+              {
+                size_t e = k;
+                while (e < body.size() && isIdentChar(body[e]))
+                  ++e;
+                if (body.compare(k, e - k, "NULL") == 0 && e - k == 4)
+                {
+                  body.replace(k, 4, "nullptr");
+                  e += 3;
+                }
+                k = e;
+              }
+              else
+                ++k;
+            }
           std::string declared = (alias ? "using " : "const auto ") + name + " = " + body + ";";
           counts.add(alias ? "macro naming a type to alias" : "macro to constant");
           std::string indent = line.substr(0, line.find('#'));
@@ -682,6 +710,7 @@
             if (braceDepthAt(offset) == 0)
             {
               counts.add("macro constants of a source file written private");
+              fileScopeMacroConstants.insert(name);
               return indent + "private " + declared + trailing;
             }
             // (in an `extern "C" {` block, where no declaration is private: before the block, Codec.cpp's LZ4)
@@ -694,21 +723,13 @@
               else
                 insert(uint32_t(lineStart), "\n" + constant);
               counts.add("macro constants of a source file written private");
+              fileScopeMacroConstants.insert(name);
               return std::string();
             }
             // (in a top-level function's body: the macro is the rest of the file's, not the function's, xxhash's
             // `#define XXH_SECRET_MERGEACCS_START 11` in XXH3_hashLong_64b_internal, which XXH3_hashLong_128b_internal
             // names too: before the function, unless the file defines the name again)
-            size_t definitions = 0;
-            for (size_t at = text.find("define"); at != std::string_view::npos; at = text.find("define", at + 6))
-            {
-              size_t n = at + 6;
-              while (n < text.size() && (text[n] == ' ' || text[n] == '\t'))
-                ++n;
-              definitions += n > at + 6 && text.compare(n, name.size(), name) == 0 &&
-                             (n + name.size() >= text.size() || !isIdentChar(text[n + name.size()]));
-            }
-            if (uint32_t start = definitions == 1 ? topLevelFunctionStartAt(offset) : UINT32_MAX; start != UINT32_MAX)
+            if (uint32_t start = macroDefinitionLines(name) == 1 ? topLevelFunctionStartAt(offset) : UINT32_MAX; start != UINT32_MAX)
             {
               size_t lineStart = text.rfind('\n', start);
               std::string constant = "private " + declared + trailing;
@@ -717,6 +738,7 @@
               else
                 insert(uint32_t(lineStart), "\n" + constant);
               counts.add("macro constants of a source file's function written private before it");
+              fileScopeMacroConstants.insert(name);
               return std::string();
             }
           }
@@ -729,6 +751,12 @@
           // the `extern "C" {` blocks around that scope too, where no declaration is private: TraceLog's Codec.cpp wraps
           // LZ4 in `extern "C++" { namespace Trace {` inside lz4.h's `extern "C" {` (until 2026-12-07 its LZ4_MEMORY_USAGE,
           // LZ4_MAX_INPUT_SIZE and LZ4_DISTANCE_MAX went in the block: "a private declaration declares a name of its file").
+          // Literals are a null pointer's and a truth value's words too, and the names of the file's constants that the
+          // conversion wrote at the file's scope before this one (fileScopeMacroConstants: Blender's ED_transform.hh,
+          // `#define P_MIRROR_DUMMY (P_MIRROR | (1 << 1))` in namespace blender::ed::transform, and UI_interface_icons.hh's
+          // `#define UI_NO_ICON_OVERLAY_TEXT NULL` in namespace blender::ui; until 2026-12-14 they stayed in their
+          // namespaces, "not declared" where editmesh_extrude.cc and file_draw.cc name them in others: 27 errors of kpp's
+          // check of Blender's conversion).
           if (!in.c && innermost && !innermost->classBody)
           {
             bool literals = true;
@@ -742,7 +770,14 @@
                 while (k < checked.size() && (isIdentChar(checked[k]) || checked[k] == '.'))
                   ++k;
               else if (isalpha((unsigned char)checked[k]) || checked[k] == '_')
-                literals = false;
+              {
+                size_t e = k;
+                while (e < checked.size() && isIdentChar(checked[e]))
+                  ++e;
+                std::string word = checked.substr(k, e - k);
+                literals = word == "NULL" || word == "nullptr" || word == "true" || word == "false" || fileScopeMacroConstants.count(word);
+                k = e;
+              }
               else
                 ++k;
             const ScopeRange* outermost = innermost;
@@ -753,6 +788,28 @@
             for (const Token& t : toks)
               if (t.offset >= outermost->end && t.getKind() == TokenKind::Identifier && text.substr(t.offset, t.length) == name)
                 namedAfter = true;
+            // In a function's body, a constant is a local, where the macro is the rest of the file's: one that the code
+            // after the function names goes before its scope too, where the file defines the name once and names it
+            // nowhere before (a use there is no use of the macro in C++, and would become one), private in a source file,
+            // or a header's where no file of the conversion gives the name another text (Blender's
+            // node_shader_bsdf_principled.cc defines `SOCK_BASE_COLOR_ID 0` and the other sockets' indexes among
+            // node_declare's statements, in its namespace blender::nodes::node_shader_bsdf_principled_cc, and its
+            // node_shader_gpu names them: until 2026-12-14 they were node_declare's locals, "not declared" there, 76
+            // errors of kpp's check of Blender's conversion in eight shader nodes and the walk navigation).
+            bool namedAfterFunction = false;
+            if (const FunctionRange* function = functionRangeAt(offset); function && function->body <= offset && !namedAfter)
+            {
+              bool namedBefore = false;
+              for (const Token& t : toks)
+                if (t.getKind() == TokenKind::Identifier && text.substr(t.offset, t.length) == name)
+                {
+                  namedBefore = namedBefore || t.offset < offset;
+                  namedAfterFunction = namedAfterFunction || t.offset >= function->end;
+                }
+              namedAfterFunction = namedAfterFunction && !namedBefore && macroDefinitionLines(name) == 1 &&
+                                   (!(isHeader() || includedElsewhere) ||
+                                    (macroNamesOfSeveralTexts && !macroNamesOfSeveralTexts->count(name)));
+            }
             // A header's is its includers' too, in their namespaces as after them (Blender's BKE_node.hh, `#define
             // NODE_CLASS_INPUT 0` in namespace blender::bke, which material.cc names in namespace blender and the shader
             // nodes in their own; until 2026-12-08 the constant was blender::bke's, "not declared" there, 1,046 errors of
@@ -761,7 +818,7 @@
             // as another file's of the name would clash with it there).
             bool includersOwn = !namedAfter && (isHeader() || includedElsewhere) && innermost->namespaceBlock &&
                                 macroNamesOfSeveralTexts && !macroNamesOfSeveralTexts->count(name);
-            if (literals && (namedAfter || includersOwn) && !outermost->classBody && !alias)
+            if (literals && (namedAfter || includersOwn || namedAfterFunction) && !outermost->classBody && !alias)
             {
               uint32_t before = outermost->begin;
               if (uint32_t externAt = outermostExternCAt(outermost->begin); externAt != UINT32_MAX)
@@ -772,8 +829,10 @@
               size_t lineStart = text.rfind('\n', before);
               std::string constant = (isHeader() || includedElsewhere ? "" : "private ") + declared + trailing;
               insertBefore(lineStart == std::string_view::npos ? 0 : uint32_t(lineStart + 1), constant + "\n");
-              counts.add(namedAfter ? "macro constants of a namespace that the code after it names written before it"
-                                    : "a header's macro constants of a namespace written before it");
+              counts.add(namedAfter           ? "macro constants of a namespace that the code after it names written before it"
+                         : namedAfterFunction ? "macro constants of a function's body that the code after it names written before its scope"
+                                              : "a header's macro constants of a namespace written before it");
+              fileScopeMacroConstants.insert(name);
               return std::string();
             }
           }
