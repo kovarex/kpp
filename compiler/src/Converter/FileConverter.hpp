@@ -297,6 +297,41 @@
           return j;
       return UINT32_MAX;
     }
+    // The `}` that closes the `{` at token open, UINT32_MAX when none does.
+    uint32_t closingBraceOf(uint32_t open) const
+    {
+      for (uint32_t j = open, depth = 0; j < toks.size(); ++j)
+        if (toks[j].is(P::LBrace))
+          ++depth;
+        else if (toks[j].is(P::RBrace) && --depth == 0)
+          return j;
+      return UINT32_MAX;
+    }
+    // The innermost `{` open at offset, UINT32_MAX at the file's top level.
+    uint32_t innermostOpenBraceAt(uint32_t offset) const
+    {
+      uint32_t k = 0;
+      while (k < toks.size() && toks[k].offset < offset)
+        ++k;
+      for (int depth = 0; k-- > 0;)
+        if (toks[k].is(P::RBrace))
+          ++depth;
+        else if (toks[k].is(P::LBrace) && depth-- == 0)
+          return k;
+      return UINT32_MAX;
+    }
+    // The `switch` whose body the `{` at token open begins (`switch (value) {`), UINT32_MAX when it begins none.
+    uint32_t switchOfBody(uint32_t open) const
+    {
+      if (open == UINT32_MAX || open < 3 || !toks[open - 1].is(P::RParen))
+        return UINT32_MAX;
+      for (uint32_t j = open - 1, depth = 0; j-- > 0;)
+        if (toks[j].is(P::RParen))
+          ++depth;
+        else if (toks[j].is(P::LParen) && depth-- == 0)
+          return j > 0 && toks[j - 1].is(Kw::switch_) ? j - 1 : UINT32_MAX;
+      return UINT32_MAX;
+    }
     // The `enum` keyword of the enumeration whose body the `}` at token close ends (enumBodyCloseAt's).
     uint32_t enumHeadAt(uint32_t close) const
     {
@@ -3531,32 +3566,50 @@
     // before the namespace or the function they were defined in, which a later constant's value may name where it goes
     // there too (convertPreprocessor: ED_transform.hh's `#define P_MIRROR_DUMMY (P_MIRROR | (1 << 1))`).
     std::set<std::string> fileScopeMacroConstants;
-    // How many #define lines of the file's text define name (`#define NAME`, `#  define NAME(`): the directives alone, not
-    // a comment that names one.
+    // Whether the line of the file's text that starts at offset line is the directive (`define`, `undef`) of name
+    // (`#define NAME`, `#  define NAME(`, `#undef NAME`): a directive, not a comment that names one.
+    bool macroDirectiveLine(size_t line, std::string_view directive, const std::string& name) const
+    {
+      size_t k = line;
+      while (k < text.size() && (text[k] == ' ' || text[k] == '\t'))
+        ++k;
+      if (k >= text.size() || text[k] != '#')
+        return false;
+      ++k;
+      while (k < text.size() && (text[k] == ' ' || text[k] == '\t'))
+        ++k;
+      if (text.compare(k, directive.size(), directive) != 0)
+        return false;
+      size_t n = k + directive.size();
+      while (n < text.size() && (text[n] == ' ' || text[n] == '\t'))
+        ++n;
+      return n > k + directive.size() && text.compare(n, name.size(), name) == 0 &&
+             (n + name.size() >= text.size() || !isIdentChar(text[n + name.size()]));
+    }
+    // How many #define lines of the file's text define name.
     size_t macroDefinitionLines(const std::string& name) const
     {
       size_t count = 0;
       for (size_t line = 0; line < text.size();)
       {
-        size_t k = line;
-        while (k < text.size() && (text[k] == ' ' || text[k] == '\t'))
-          ++k;
-        if (k < text.size() && text[k] == '#')
-        {
-          ++k;
-          while (k < text.size() && (text[k] == ' ' || text[k] == '\t'))
-            ++k;
-          size_t n = k + 6;
-          if (text.compare(k, 6, "define") == 0)
-            while (n < text.size() && (text[n] == ' ' || text[n] == '\t'))
-              ++n;
-          count += text.compare(k, 6, "define") == 0 && n > k + 6 && text.compare(n, name.size(), name) == 0 &&
-                   (n + name.size() >= text.size() || !isIdentChar(text[n + name.size()]));
-        }
+        count += macroDirectiveLine(line, "define", name);
         size_t end = text.find('\n', line);
         line = end == std::string::npos ? text.size() : end + 1;
       }
       return count;
+    }
+    // The offset of the first #undef line of name that starts after offset, the text's size where none does.
+    size_t macroUndefinitionAfter(const std::string& name, size_t offset) const
+    {
+      size_t end = text.find('\n', offset);
+      for (size_t line = end == std::string::npos ? text.size() : end + 1; line < text.size();)
+      {
+        if (macroDirectiveLine(line, "undef", name))
+          return line;
+        end = text.find('\n', line);
+        line = end == std::string::npos ? text.size() : end + 1;
+      }
+      return text.size();
     }
     // The functions the converted files define at a named namespace's scope with external linkage, by their qualified
     // name (convertToKpp), for a declaration of one through its function type's alias in another file (functionDeclaredByType).

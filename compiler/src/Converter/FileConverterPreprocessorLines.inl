@@ -764,29 +764,29 @@
           // `#define UI_NO_ICON_OVERLAY_TEXT NULL` in namespace blender::ui; until 2026-12-14 they stayed in their
           // namespaces, "not declared" where editmesh_extrude.cc and file_draw.cc name them in others: 27 errors of kpp's
           // check of Blender's conversion).
+          bool literals = true;
+          for (size_t k = 0; k < checked.size() && literals;)
+            if (checked[k] == '"' || checked[k] == '\'')
+            {
+              size_t e = checked.find(checked[k], k + 1);
+              k = e == std::string::npos ? checked.size() : e + 1;
+            }
+            else if (isdigit((unsigned char)checked[k]))
+              while (k < checked.size() && (isIdentChar(checked[k]) || checked[k] == '.'))
+                ++k;
+            else if (isalpha((unsigned char)checked[k]) || checked[k] == '_')
+            {
+              size_t e = k;
+              while (e < checked.size() && isIdentChar(checked[e]))
+                ++e;
+              std::string word = checked.substr(k, e - k);
+              literals = word == "NULL" || word == "nullptr" || word == "true" || word == "false" || fileScopeMacroConstants.count(word);
+              k = e;
+            }
+            else
+              ++k;
           if (!in.c && innermost && !innermost->classBody)
           {
-            bool literals = true;
-            for (size_t k = 0; k < checked.size() && literals;)
-              if (checked[k] == '"' || checked[k] == '\'')
-              {
-                size_t e = checked.find(checked[k], k + 1);
-                k = e == std::string::npos ? checked.size() : e + 1;
-              }
-              else if (isdigit((unsigned char)checked[k]))
-                while (k < checked.size() && (isIdentChar(checked[k]) || checked[k] == '.'))
-                  ++k;
-              else if (isalpha((unsigned char)checked[k]) || checked[k] == '_')
-              {
-                size_t e = k;
-                while (e < checked.size() && isIdentChar(checked[e]))
-                  ++e;
-                std::string word = checked.substr(k, e - k);
-                literals = word == "NULL" || word == "nullptr" || word == "true" || word == "false" || fileScopeMacroConstants.count(word);
-                k = e;
-              }
-              else
-                ++k;
             const ScopeRange* outermost = innermost;
             for (const ScopeRange& r : scopeRanges)
               if (r.begin <= offset && offset < r.end && r.begin < outermost->begin)
@@ -868,6 +868,43 @@
             counts.add(enumClose != UINT32_MAX ? "macro constants among an enumeration's enumerators written after it"
                                                : "macro constants among an initializer's elements written after its declaration");
             return std::string();
+          }
+          // Among a switch's statements in C++, which reads a macro through the switch (libmv's brute_region_tracker.cc
+          // defines `X 0xff` before its switch's first label, Blender's view3d_navigate_walk.cc JUMP_HEIGHT_FACTOR between
+          // two cases, each named by the cases after it): before the switch, a constant in scope through its body. Written
+          // there it was a declaration that the labels after it jump past (an error in C++ as in kpp), or, in a case, that
+          // case's alone, as each of kpp's cases is a scope of its own: until 2026-12-14 it was written there, "not
+          // declared" in the cases after it (23 errors of kpp's check of Blender's conversion). Where its value is literals
+          // (naming nothing the switch declares), the file defines the name once, the switch is a statement of a block
+          // (after `{`, `}` or `;`, the first on its line; a switch whose body holds it is a statement of that body, so the
+          // outermost such), and the block names it nowhere from the switch to the #define nor after the macro's #undef (a
+          // use there is no use of the macro, and would become one).
+          if (uint32_t at = in.c || !literals ? UINT32_MAX : switchOfBody(innermostOpenBraceAt(offset)); at != UINT32_MAX)
+          {
+            uint32_t around = innermostOpenBraceAt(toks[at].offset);
+            for (uint32_t outer = switchOfBody(around); outer != UINT32_MAX; outer = switchOfBody(around))
+            {
+              at = outer;
+              around = innermostOpenBraceAt(toks[at].offset);
+            }
+            size_t lineStart = text.rfind('\n', toks[at].offset);
+            lineStart = lineStart == std::string_view::npos ? 0 : lineStart + 1;
+            bool firstOnLine = text.find_first_not_of(" \t", lineStart) == toks[at].offset;
+            uint32_t blockClose = around == UINT32_MAX ? UINT32_MAX : closingBraceOf(around);
+            size_t undefined = macroUndefinitionAfter(name, offset);
+            bool named = false;
+            for (const Token& t : toks)
+              if (t.getKind() == TokenKind::Identifier && text.substr(t.offset, t.length) == name &&
+                  ((t.offset >= toks[at].offset && t.offset < offset) ||
+                   (blockClose != UINT32_MAX && t.offset >= undefined && t.offset < toks[blockClose].offset)))
+                named = true;
+            if (at > 0 && (toks[at - 1].is(P::LBrace) || toks[at - 1].is(P::RBrace) || toks[at - 1].is(P::Semi)) && firstOnLine &&
+                blockClose != UINT32_MAX && !named && macroDefinitionLines(name) == 1)
+            {
+              insertBefore(uint32_t(lineStart), std::string(text.substr(lineStart, toks[at].offset - lineStart)) + declared + trailing + "\n");
+              counts.add("macro constants among a switch's statements written before the switch");
+              return std::string();
+            }
           }
           return indent + written + trailing;
         }

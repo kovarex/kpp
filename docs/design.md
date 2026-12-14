@@ -2150,8 +2150,11 @@ by one, again at every upstream update.
   file's constants written so before it), is written before its outermost namespace where the code after that
   namespace names it, or the code after the function (one the file defines once and names nowhere before its
   #define); a header's in a namespace is written so where no file of the conversion gives its name another text, its
-  includers naming it in other namespaces. One that only its scope's code names stays there. A `NULL` in a constant's
-  value is `nullptr`, as in code.
+  includers naming it in other namespaces. One that only its scope's code names stays there, unless it is defined
+  among a switch's statements: before the first label a label after it would jump past its initialization, and in a case
+  it would be that case's alone, so it is written before the switch (the outermost one whose body holds it), where its
+  value is literals, the file defines it once and its block names it neither from the switch to the #define nor after
+  the macro's #undef. A `NULL` in a constant's value is `nullptr`, as in code.
 - C++: an object-like macro whose text is a name and that a file names after `namespace` (gflags'
   `#define GFLAGS_NAMESPACE google`; glog's and gflags' MUTEX_NAMESPACE, each its own library's namespace) or after `::`
   (Blender's `#define RAYTRACE_RADIANCE_FORMAT UFLOAT_11_11_10`, named `gpu::TextureFormat::RAYTRACE_RADIANCE_FORMAT`)
