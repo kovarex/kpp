@@ -3199,7 +3199,30 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         auto* p = static_cast<TemplateParamDecl*>(declaration->templateParams[i]);
         if (!p->defaultArg || static_cast<TemplateParamDecl*>(def->templateParams[i])->defaultArg)
           continue;
-        uint32_t from = p->defaultArg->token, k = from;
+        // (from the token after the parameter's `=`, as its file writes the default: the default's node can stand inside
+        // it, a call's at its parenthesis and an operation's at its operator, so that until 2026-12-14 `int Factor =
+        // SCALED(3)` was carried as `(3)` and `int Offset = 2 + 3` as `+ 3`, silently; the `=` is the first at the
+        // parameter's own depth, after a template template parameter's header and its defaults)
+        uint32_t from = UINT32_MAX, brackets = 0, angles = 0;
+        for (uint32_t k = p->token; k < p->defaultArg->token && k < tk.size(); ++k)
+          if (tk[k].is(P::LParen) || tk[k].is(P::LBracket) || tk[k].is(P::LBrace))
+            ++brackets;
+          else if ((tk[k].is(P::RParen) || tk[k].is(P::RBracket) || tk[k].is(P::RBrace)) && brackets > 0)
+            --brackets;
+          else if (brackets == 0 && tk[k].is(P::Less))
+            ++angles;
+          else if (brackets == 0 && tk[k].is(P::Greater) && angles > 0)
+            --angles;
+          else if (brackets == 0 && tk[k].is(P::Shr) && angles > 0)
+            angles -= std::min<uint32_t>(angles, 2);
+          else if (brackets == 0 && angles == 0 && tk[k].is(P::Assign))
+          {
+            from = k + 1;
+            break;
+          }
+        if (from == UINT32_MAX)
+          continue;
+        uint32_t k = from;
         int depth = 0;
         bool splitShr = false;
         for (; k < tk.size(); ++k)
