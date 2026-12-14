@@ -1,0 +1,29 @@
+// spec: an override may return a pointer or a reference to a class derived from the one the function it overrides returns a pointer or reference to, as in C++ (covariant, [class.virtual] 8), and less const, never more: a reference, an rvalue reference, a pointer to const, a pointer for a pointer to const
+class Shape
+{
+public:
+  virtual Shape& self() { return this; }
+  virtual Shape&& moved() { return std::move(this); }
+  virtual const Shape* constant() const { return &this; }
+  virtual const Shape* found() const { return nullptr; }
+  virtual i32 sides() const { return 0; }
+};
+
+class Square : public Shape
+{
+public:
+  Square& self() override { return this; }
+  Square&& moved() override { return std::move(this); }
+  const Square* constant() const override { return &this; }
+  Square* found() const override { return nullptr; }
+  i32 sides() const override { return 4; }
+};
+
+int main()
+{
+  Square s;
+  Shape& shape = s;
+  std::println(shape.self().sides(), " ", shape.constant()->sides(), " ", std::move(shape).moved().sides(), " ", s.self().sides(), " ",
+               shape.found() == nullptr);
+  return 0;
+}

@@ -97,6 +97,82 @@ auto GlobalScope::Impl::finalOverrideMessage(FunctionDecl* f, FunctionDecl* clos
          placeFrom(file, closed->file, closed->token) + "): " + ((f->flags & DF_Destructor) ? "remove that `final`" : "rename it, or remove that `final`");
 }
 
+auto GlobalScope::Impl::overriddenFunctions(const Ty* t, const std::string& key, std::vector<std::pair<FunctionDecl*, const Ty*>>& out, int depth)
+  -> void
+{
+  if (!t || !t->isKnown() || types.isDependent(t) || t->kind != TyKind::Class || depth > maxNestedLevels)
+    return;
+  ClassDecl* def = classDefinition(t);
+  std::vector<const Ty*> bases;
+  if (!def || !directBases(t, def, bases))
+    return;
+  for (const Ty* b : bases)
+  {
+    ClassDecl* bd = b && b->kind == TyKind::Class ? classDefinition(b) : nullptr;
+    if (!bd)
+      continue;
+    FunctionDecl* found = nullptr;
+    for (Decl* m : membersRead(bd))
+      if (m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Virtual | DF_Override | DF_Pure | DF_Final)) &&
+          !(m->flags & (DF_Static | DF_Constructor | DF_Destructor)) && m->templateParams.empty() &&
+          keyNamed(key, overrideName(static_cast<FunctionDecl*>(m))) && overrideKey(static_cast<FunctionDecl*>(m), b) == key)
+      {
+        found = static_cast<FunctionDecl*>(m);
+        break;
+      }
+    if (found)
+      out.emplace_back(found, b);
+    else
+      overriddenFunctions(b, key, out, depth + 1);
+  }
+}
+
+auto GlobalScope::Impl::overrideResultError(FunctionDecl* f, const Ty* self, const std::string& key, const ParsedFile* file, const std::string& instance)
+  -> std::string
+{
+  if (f->flags & DF_Destructor)
+    return {};
+  std::vector<std::pair<FunctionDecl*, const Ty*>> overridden;
+  overriddenFunctions(self, key, overridden);
+  if (overridden.empty())
+    return {};
+  // (a result not known, or one that waits for deduction, is not judged)
+  auto resultOf = [&](FunctionDecl* g, const Ty* cls) -> const Ty*
+  {
+    Subst s = substFor(cls);
+    const Ty* t = declaredTypeOf(g, s.pairs.empty() ? nullptr : &s, 0);
+    const Ty* r = t && t->kind == TyKind::Function ? t->inner : nullptr;
+    return r && r->isKnown() && !types.isDependent(r) && !mentionsUnknown(r) && !containsAuto(r) ? r : nullptr;
+  };
+  const Ty* r = resultOf(f, self);
+  if (!r)
+    return {};
+  for (auto [g, base] : overridden)
+  {
+    const Ty* s = resultOf(g, base);
+    if (!s || s == r)
+      continue;
+    // (covariant: both pointers, both lvalue or both rvalue references, the same cv themselves, to the class or one derived from
+    // it, as cv-qualified or less)
+    if (r->kind == s->kind && (r->kind == TyKind::Pointer || r->isReference()) && r->isConst == s->isConst && r->isVolatile == s->isVolatile &&
+        r->inner && s->inner && r->inner->kind == TyKind::Class && s->inner->kind == TyKind::Class && (!r->inner->isConst || s->inner->isConst) &&
+        (!r->inner->isVolatile || s->inner->isVolatile))
+    {
+      const Ty* rc = types.unqualified(r->inner);
+      const Ty* sc = types.unqualified(s->inner);
+      if (rc == sc || derivesFrom(rc, sc))
+        continue;
+    }
+    const NamePart& n = f->name.last();
+    std::string name = n.special ? std::string("this operator") : debugName(n.symbol);
+    std::string other = types.toString(base, &symbols) + (n.special ? std::string("'s") : "::" + name);
+    return name + (instance.empty() ? std::string() : " in " + instance) + " returns " + types.toString(r, &symbols) + " and overrides " + other +
+           ", which returns " + types.toString(s, &symbols) + " (" + placeFrom(file, g->file, g->token) +
+           "): an override returns the type the function it overrides returns, or a pointer or reference to a class derived from the class that one does";
+  }
+  return {};
+}
+
 auto GlobalScope::Impl::checkFinalBases(const Ty* t, ClassDecl* def, const std::string& instance) -> void
 {
   if (!t || !def || !def->file || def->file->isImported || def->bases.empty())

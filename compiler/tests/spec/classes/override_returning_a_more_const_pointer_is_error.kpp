@@ -1,0 +1,22 @@
+// spec: an override's pointer or reference to a class may be less const than the one of the function it overrides, never more, as in C++ ([class.virtual] 8): a call through the base would take a const object as one it may change
+// error: override_returning_a_more_const_pointer_is_error.kpp:13: error: find returns const Leaf* and overrides Node::find, which returns Node* (line 7): an override returns the type the function it overrides returns, or a pointer or reference to a class derived from the class that one does
+class Node
+{
+public:
+  virtual ~Node() {}
+  virtual Node* find() { return &this; }
+};
+
+class Leaf : public Node
+{
+public:
+  const Leaf* find() override { return &this; }
+};
+
+int main()
+{
+  Leaf leaf;
+  Node& node = leaf;
+  std::println(node.find() == &leaf);
+  return 0;
+}

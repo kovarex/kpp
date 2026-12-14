@@ -23,6 +23,14 @@
   // The error for member f overriding closed, base's final function (finalOverridden), reported in file; instance
   // names a class template's instance f is a member of.
   std::string finalOverrideMessage(FunctionDecl* f, FunctionDecl* closed, const Ty* base, const ParsedFile* file, const std::string& instance = {});
+  // The virtual functions of t's bases that a member with this override key (overrideKey) overrides, each with the base
+  // declaring it: on each path up the bases the nearest one of that key (C++ [class.virtual] 2). A base not known is left out.
+  void overriddenFunctions(const Ty* t, const std::string& key, std::vector<std::pair<FunctionDecl*, const Ty*>>& out, int depth = 0);
+  // The error for member f of class self (key: its overrideKey) returning other than what a function it overrides returns:
+  // the same type, or a pointer or reference of the same kind to that one's class or a class derived from it, cv-qualified as
+  // that one or less ([class.virtual] 8); empty when it does. Reported in file; instance names a class template's instance f
+  // is a member of.
+  std::string overrideResultError(FunctionDecl* f, const Ty* self, const std::string& key, const ParsedFile* file, const std::string& instance = {});
   // No class derives from one said `final`, nor from one whose destructor is (its own, written or not, would override
   // that): an error at each such base of class t, def its definition; instance names a class template's instance.
   void checkFinalBases(const Ty* t, ClassDecl* def, const std::string& instance = {});

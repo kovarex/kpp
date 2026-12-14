@@ -2664,6 +2664,13 @@ that `final`". So is a class deriving from one said `final`, or from one whose d
 written or not, would override that one): "FromSealed derives from Sealed, which is final (line 7): remove that
 `final`, or derive from another class".
 
+An override returns what each function it overrides returns, as in C++ ([class.virtual] 8): the same type, or a
+pointer or reference of the same kind (both pointers, both lvalue or both rvalue references, of the same cv
+themselves) to that one's class or a class derived from it, cv-qualified as that one's or less. Anything else is an
+error, a class template's at its instance: "id returns i64 and overrides Base::id, which returns i32 (line 4): an
+override returns the type the function it overrides returns, or a pointer or reference to a class derived from the
+class that one does".
+
 **A polymorphic class's destructor is virtual.** A class with a virtual function, its own or a base's, has a virtual
 destructor, written or not; `virtual ~X()` stays allowed and says nothing more. A non-virtual destructor has no point
 there: `delete` through a base of such a class is never undefined behaviour, and a destructor needs no `override`. A

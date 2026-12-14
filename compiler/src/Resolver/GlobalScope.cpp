@@ -738,6 +738,15 @@ size_t GlobalScope::checkInstanceStaticAsserts(size_t from)
                                      impl->finalOverrideMessage(static_cast<FunctionDecl*>(m), closed, finalBase, c->file, impl->types.toString(cls, &impl->symbols)));
             continue;
           }
+          // (an override returns what the function it overrides returns, or a covariant pointer or reference, as Walker::checkOverride
+          // says of a class's own)
+          if (m->flags & (DF_Override | DF_Final))
+            if (std::string error = impl->overrideResultError(static_cast<FunctionDecl*>(m), cls, key, c->file, impl->types.toString(cls, &impl->symbols));
+                !error.empty())
+            {
+              impl->reportCheckerError(c->file, m->token, error);
+              continue;
+            }
           if ((m->flags & DF_Destructor) && !(m->flags & DF_Override))
             continue; // (a destructor need not say it, Q5, but one that does overrides)
           bool says = (m->flags & (DF_Override | DF_Final)) != 0;

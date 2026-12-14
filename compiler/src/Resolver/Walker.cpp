@@ -11205,12 +11205,22 @@ auto GlobalScope::Impl::Walker::checkOverride(FunctionDecl* f) -> void
     if (Decl* cls = impl.owningClassOf(f); cls && cls->kind == NodeKind::ClassDecl)
       if (const Ty* self = impl.selfType(cls); self && self->isKnown() && !types.isDependent(self))
       {
+        std::string key = impl.overrideKey(f, self);
         const Ty* base = nullptr;
-        if (FunctionDecl* closed = impl.finalOverridden(self, impl.overrideKey(f, self), &base))
+        if (FunctionDecl* closed = impl.finalOverridden(self, key, &base))
         {
           impl.reportCheckerError(file, f->token, impl.finalOverrideMessage(f, closed, base, file));
           return;
         }
+        // An override returns what the function it overrides returns, or a covariant pointer or reference ([class.virtual] 8):
+        // until 2026-12-14 an `i64 id() override` of an `i32 id()` compiled, and a call through the base read part of the
+        // result (an edit fuzzer's mutation, seed 115).
+        if (f->flags & (DF_Override | DF_Final))
+          if (std::string error = impl.overrideResultError(f, self, key, file); !error.empty())
+          {
+            impl.reportCheckerError(file, f->token, error);
+            return;
+          }
       }
   // (factorio: a stream deriving from OutStream kept `writeBytes(const char*, int) override` when the
   // library's sizes became unsigned, compiled, and writing to it called the base's pure function)
