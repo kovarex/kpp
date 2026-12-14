@@ -956,6 +956,12 @@ auto GlobalScope::Impl::listInitRank(const Ty* list, const Ty* p, int depth) -> 
     auto* f = static_cast<FunctionDecl*>(m);
     if (f->flags & DF_Delete)
       continue;
+    // A constructor that is no template takes the list only where its requires clause holds for the class's arguments
+    // ([over.match.viable] 3; a template's, deduced, constructorTakes): Blender's `VecBase(T x, T y) requires(Size == 2)`
+    // takes no `{0.0f, 0.0f}` for a float3. Until 2026-12-14 it did, so `requires { only({1.0f, 2.0f}); }` held for an
+    // only(float3), silently, and default_value({0.0f, 0.0f}) was ambiguous between float2, float3 and float4.
+    if (f->templateParams.empty() && f->requiresClause && !constraintsHold(f, s))
+      continue;
     if (elems.empty() && takesArgumentCount(f, 0))
       return 4; // `{}`: value-initialized by the default constructor (C++ [dcl.init.list] 3.5)
     if (f->params.empty())
@@ -989,6 +995,8 @@ auto GlobalScope::Impl::listInitRank(const Ty* list, const Ty* p, int depth) -> 
       auto* f = static_cast<FunctionDecl*>(m);
       if (f->flags & DF_Delete)
         continue;
+      if (f->templateParams.empty() && f->requiresClause && !constraintsHold(f, bs))
+        continue; // (as the class's own: of the base's arguments)
       if (elems.empty() && takesArgumentCount(f, 0))
         return 4; // `{}` for a Vector2D: value-initialized by Vector2's default constructor, which it inherits
       if (f->params.empty())
