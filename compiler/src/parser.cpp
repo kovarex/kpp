@@ -1260,7 +1260,8 @@ namespace
         case NodeKind::ConstType: case NodeKind::DecltypeType: case NodeKind::MemberPointerType:
           return true;
         case NodeKind::ArrayType: return !static_cast<ArrayType*>(n)->asIndex; // `table[2]` may be an index
-        case NodeKind::FunctionType: return !static_cast<FunctionType*>(n)->asCall; // `gcd(N, M)` may be a call
+        case NodeKind::FunctionType: // `gcd(N, M)` may be a call (`bool(flag)`, a built-in type's cast, decides as a type did)
+          return !static_cast<FunctionType*>(n)->asCall || static_cast<FunctionType*>(n)->asCall->kind == NodeKind::FunctionalCastExpr;
         case NodeKind::NamedType: return static_cast<NamedType*>(n)->typename_ || static_cast<NamedType*>(n)->elaborated;
         case NodeKind::PackType: return typeOnlyArgument(static_cast<PackType*>(n)->pattern);
         default: return false;
@@ -1400,14 +1401,17 @@ namespace
             f->refQualifier = uint8_t(d.refQualifier);
             f->isVariadic = (d.flags & DF_Variadic) != 0;
             // `Frac<gcd(P1::num, P2::num)>`: also read as a call, which the resolver takes when the
-            // parameter is a constant (the parser cannot tell a function from a type).
+            // parameter is a constant (the parser cannot tell a function from a type), and `Pick<bool(flag)>`,
+            // `Pick<bool(Traits<T>::Flags & Bit)>` as a built-in type's functional cast. Until 2026-12-14 only the
+            // call: the cast was the function type alone (a function taking a `flag`), no constant, and Pick the
+            // primary template, silently (Blender's Eigen: ref_selector's `bool(traits<T>::Flags& NestByRefBit)`).
             uint32_t after = pos;
             size_t savedDiagnostics = out.diagnostics.size();
             std::vector<std::pair<uint32_t, Token>> typeSplits = splitsFrom(save);
             restore(save);
             bool logical = false;
             Expr* call = parseExpressionNoGreater(logical);
-            if (!inRecovery && pos == after && call && call->kind == NodeKind::CallExpr)
+            if (!inRecovery && pos == after && call && (call->kind == NodeKind::CallExpr || call->kind == NodeKind::FunctionalCastExpr))
               f->asCall = call;
             else
               redoSplits(save, typeSplits);
