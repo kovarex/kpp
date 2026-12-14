@@ -467,6 +467,179 @@
     return false;
   }
 
+  // Whether an object-like macro's body is an operation: an operator between two operands outside any brackets (`1 + 2`,
+  // `1 << 4`, Cycles' `BVH_MOTION | BVH_HAIR`, `a ? b : c`), whose operands the operators around a use take apart, as the
+  // preprocessor writes the text there: `SUM * 3` of `#define SUM 1 + 2` is `1 + 2 * 3`, 7, and `~FLAG` of `#define FLAG 1
+  // << 1` is `~1 << 1`, -4. Such a macro is written out at its uses: a constant is one operand there (9, and -3). A sign or
+  // another prefix operator before an operand (`-1`, `~0u`, `*p`), a type's `*` or `&` (`Node *`), a template's angle
+  // brackets (`std::numeric_limits<float>::max()`), a list (`2,1,0`) and an assignment are none.
+  bool isOperationBody(const std::string& body)
+  {
+    auto isLiteralStart = [&](size_t i) { return body[i] == '"' || (body[i] == '\'' && !isDigitSeparator(body, i)); };
+    auto literalEnd = [&](size_t i)
+    {
+      char quote = body[i];
+      for (++i; i < body.size() && body[i] != quote; ++i)
+        if (body[i] == '\\')
+          ++i;
+      return std::min(i + 1, body.size());
+    };
+    // (past spaces, comments and the backslashes that continue the #define's line)
+    auto skipSpaces = [&](size_t i)
+    {
+      for (;;)
+      {
+        while (i < body.size() && (body[i] == ' ' || body[i] == '\t' || body[i] == '\r' || body[i] == '\n' ||
+                                   (body[i] == '\\' && body.find_first_not_of(" \t\r", i + 1) < body.size() &&
+                                    body[body.find_first_not_of(" \t\r", i + 1)] == '\n')))
+          ++i;
+        if (body.compare(i, 2, "/*") != 0)
+          return i;
+        size_t e = body.find("*/", i + 2);
+        i = e == std::string::npos ? body.size() : e + 2;
+      }
+    };
+    auto wordEnd = [&](size_t i)
+    {
+      while (i < body.size() && isIdentChar(body[i]))
+        ++i;
+      return i;
+    };
+    // (C++'s words that start no operand, a declaration's among them, and those that are binary operators)
+    static const std::set<std::string> prefixWords = {"sizeof", "alignof", "new",    "delete", "throw",    "co_await", "not",
+                                                      "compl",  "const",   "volatile", "static", "constexpr", "typename", "struct",
+                                                      "class",  "enum",    "union",  "unsigned", "signed"};
+    static const std::set<std::string> operatorWords = {"and", "or", "xor", "bitand", "bitor", "not_eq"};
+    // Whether an operand starts at i, after any prefix operators (`btScalar **` and `Node &` are types, `a * -b` a product).
+    auto operandAfter = [&](size_t i)
+    {
+      i = skipSpaces(i);
+      while (i < body.size() && strchr("+-!~*&", body[i]))
+        i = skipSpaces(i + 1);
+      if (i >= body.size())
+        return false;
+      if (isLiteralStart(i) || isdigit((unsigned char)body[i]) || body[i] == '(' || body[i] == '.' || body.compare(i, 2, "::") == 0)
+        return true;
+      if (!isIdentChar(body[i]))
+        return false;
+      std::string word = body.substr(i, wordEnd(i) - i);
+      return !(prefixWords.count(word) || operatorWords.count(word)) || word == "sizeof" || word == "alignof" || word == "new" ||
+             word == "not" || word == "compl";
+    };
+    // (where the angle brackets of a template's arguments that open at i, after a name, close; npos where that `<` is an
+    // operator: no `>` closes it before an operator that a template's argument holds only in brackets)
+    auto templateArgumentsEnd = [&](size_t i) -> size_t
+    {
+      int angles = 0, brackets = 0;
+      for (; i < body.size(); ++i)
+      {
+        if (isLiteralStart(i))
+        {
+          i = literalEnd(i) - 1;
+          continue;
+        }
+        char c = body[i];
+        if (c == '(' || c == '[' || c == '{')
+          ++brackets;
+        else if (c == ')' || c == ']' || c == '}')
+        {
+          if (--brackets < 0)
+            return std::string::npos;
+        }
+        else if (brackets == 0)
+        {
+          if (body.compare(i, 2, "&&") == 0 || body.compare(i, 2, "||") == 0 || body.compare(i, 2, "<<") == 0 ||
+              body.compare(i, 2, "<=") == 0 || c == '?' || c == ';')
+            return std::string::npos;
+          if (c == '<')
+            ++angles;
+          else if (c == '>' && --angles == 0)
+            return i + 1;
+        }
+      }
+      return std::string::npos;
+    };
+    static const char* const operators[] = {"<<=", ">>=", "<=>", "->*", "...", "::", "->", "++", "--", "<<", ">>", "<=", ">=",
+                                            "==",  "!=",  "&&",  "||",  "+=",  "-=", "*=", "/=", "%=", "&=", "|=", "^=", ".*"};
+    static const std::set<std::string> binary = {"*", "/", "%", "+", "-", "<<", ">>", "<", ">", "<=", ">=", "==", "!=", "&", "^",
+                                                 "|", "&&", "||", "?", "<=>"};
+    bool operand = false; // whether the last token outside brackets ends an operand
+    int depth = 0;
+    for (size_t i = 0; i < body.size();)
+    {
+      char c = body[i];
+      if (isLiteralStart(i))
+      {
+        i = literalEnd(i);
+        operand = operand || depth == 0;
+      }
+      else if (size_t after = skipSpaces(i); after > i)
+        i = after;
+      else if (body.compare(i, 2, "//") == 0)
+        break;
+      else if (isdigit((unsigned char)c) || (c == '.' && i + 1 < body.size() && isdigit((unsigned char)body[i + 1])))
+      {
+        // (a number: `1.5f`, `0x1p-3`, `1e-5`, `1'000`)
+        for (++i; i < body.size();)
+          if (isIdentChar(body[i]) || body[i] == '.' || (body[i] == '\'' && isDigitSeparator(body, i)) ||
+              ((body[i] == '+' || body[i] == '-') && strchr("eEpP", body[i - 1])))
+            ++i;
+          else
+            break;
+        operand = operand || depth == 0;
+      }
+      else if (isIdentChar(c))
+      {
+        size_t e = wordEnd(i);
+        std::string word = body.substr(i, e - i);
+        i = e;
+        if (depth > 0)
+          continue;
+        if (operatorWords.count(word))
+        {
+          if (operand && operandAfter(i))
+            return true;
+          operand = false;
+          continue;
+        }
+        operand = !prefixWords.count(word);
+        if (size_t open = skipSpaces(i); operand && open < body.size() && body[open] == '<')
+          if (size_t close = templateArgumentsEnd(open); close != std::string::npos)
+            i = close;
+      }
+      else if (c == '(' || c == '[' || c == '{')
+      {
+        ++depth;
+        ++i;
+      }
+      else if (c == ')' || c == ']' || c == '}')
+      {
+        depth = std::max(depth - 1, 0);
+        operand = operand || depth == 0;
+        ++i;
+      }
+      else
+      {
+        // an operator: the longest of C++'s at i
+        std::string op(1, c);
+        for (const char* o : operators)
+          if (body.compare(i, strlen(o), o) == 0)
+          {
+            op = o;
+            break;
+          }
+        i += op.size();
+        if (depth > 0)
+          continue;
+        if (operand && binary.count(op) && operandAfter(i))
+          return true;
+        // (a postfix `++` or `--` leaves an operand; `.`, `->` and `::` a member's or a scope's name to come)
+        operand = operand && (op == "++" || op == "--");
+      }
+    }
+    return false;
+  }
+
   // Whether an object-like macro's body names a value that may differ between its definition and a use, or from one use to
   // the next (varyingNames, the program's names of variables that are no constants, parameters, locals and data members):
   // Squirrel's sqlexer.cpp `#define CUR_CHAR (_currdata)`, the lexer's current character. It is written out at its uses,
@@ -774,8 +947,9 @@
 
   // Whether the text of an object-like macro that the conversion writes out at its uses (objects: those macros' texts,
   // by name) is a value that can be no constant: it reads a member or an element, calls a function, names a value that
-  // may vary or the place of its use (namesPlaceOfUse) or starts an insertion into a stream, or names another of
-  // objects whose text is such a value, or calls a function-like macro (functions, where given) whose text is, in turn.
+  // may vary or the place of its use (namesPlaceOfUse) or starts an insertion into a stream, is an operation whose
+  // operands the operators around each use take apart (isOperationBody), or names another of objects whose text is such
+  // a value, or calls a function-like macro (functions, where given) whose text is, in turn.
   // A string's text, a qualified name and spliced text (a type, storage words: SIMD_T in Bullet's `#define SIMD_T_SIZE
   // sizeof(SIMD_T)`, a constant) are none.
   bool textCanBeNoConstant(const std::string& text, const std::map<std::string, std::string>& objects,
@@ -784,7 +958,7 @@
   {
     if (isStringLiterals(text) || isQualifiedName(text))
       return false;
-    if (readsMemberOrElement(text) || isStreamInsertionBody(text) || namesPlaceOfUse(text) ||
+    if (readsMemberOrElement(text) || isStreamInsertionBody(text) || namesPlaceOfUse(text) || isOperationBody(text) ||
         (functionMacroNames && callsFunction(text, *functionMacroNames)) || (varyingNames && namesVaryingValue(text, *varyingNames)))
       return true;
     return depth < 8 && (namesMacroOfNoConstant(text, std::string(), objects, functionMacroNames, varyingNames, depth + 1, functions) ||

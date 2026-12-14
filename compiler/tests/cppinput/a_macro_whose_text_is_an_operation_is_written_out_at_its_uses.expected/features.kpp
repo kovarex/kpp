@@ -1,0 +1,17 @@
+// (a header's macros, which its includer's code names, in the header's namespace and outside it)
+
+// macro written out at its uses: HEADER_SUM
+// macro written out at its uses: FLAG_SHIFTED
+
+// Cycles' bvh_traversal.h: the features a traversal is made for, which its code tests with `&`
+const auto BVH_MOTION = 1;
+const auto BVH_HAIR = 2;
+const auto BVH_POINTCLOUD = 4;
+// macro written out at its uses: BVH_FUNCTION_FEATURES
+
+const auto TOOLBAR_MARGIN = 3;
+const auto TOOLBAR_COLUMN = 4;
+namespace scene {
+// (Blender's UI_interface_c.hh, in its namespace: UI_TOOLBAR_WIDTH)
+// macro written out at its uses: TOOLBAR_WIDTH
+}  // namespace scene
