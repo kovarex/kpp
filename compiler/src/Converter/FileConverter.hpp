@@ -2375,8 +2375,8 @@
               }
               noteFmtMacroArguments(use.args, args);
               std::string expansion = rewriteVariantText(rewriteFmtText(rewritePrintfText(expandMacro(*use.macro, args, use.begin, &spellings))));
-              if (in.c)
-                expansion = cStaticRenamesIn(cRenameTagsIn(expansion), use.begin);
+              // (this file's renamed names renamed in it, as in the file's code: in C++ its aliases, fileRenamesIn)
+              expansion = fileRenamesIn(in.c ? cRenameTagsIn(expansion) : expansion, use.begin);
               if (level == 0 && !inFunctionBody(use.begin))
                 expansion = unwrapDeclaratorNamesIn(expansion);
               // A statement macro in the do/while form, used as a statement (`blueprintAssert(x);`):
@@ -2472,7 +2472,7 @@
           std::vector<std::string> args;
           for (auto [b, e] : use.args)
             args.push_back(applyEdits(edits, b, e, true));
-          // (the expansion's own text with this file's renamed statics renamed, cStaticRenamesIn, as the arguments' are:
+          // (the expansion's own text with this file's renamed statics renamed, fileRenamesIn, as the arguments' are:
           // OpenSSL's decode_der2key.c's `#define dh_free (free_key_fn *)DH_free` in a use of its MAKE_DECODER; not the
           // part of a word an argument's text is pasted to, `name##_desc`)
           auto renamedPiece = [&](size_t k) -> std::string
@@ -2485,7 +2485,7 @@
             if (k < args.size() && !args[k].empty() && isIdentChar(args[k].front()))
               while (to > from && isIdentChar(piece[to - 1]))
                 --to;
-            return piece.substr(0, from) + cStaticRenamesIn(piece.substr(from, to - from), use.begin) + piece.substr(to);
+            return piece.substr(0, from) + fileRenamesIn(piece.substr(from, to - from), use.begin) + piece.substr(to);
           };
           std::string written = applyEdits(edits, use.begin, use.begin, true);
           for (size_t k = 0; k < use.args.size(); ++k)

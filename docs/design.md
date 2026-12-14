@@ -2095,6 +2095,9 @@ by one, again at every upstream update.
   header-only library's implementation): its statics; its types stay global, since they may be its C interface's.
 - A header's own names stay global: `private` would keep them from the files that include it. A renaming list
   (private-names.txt) stays for those that would clash, renamed with their file's name.
+- A source file's alias at namespace scope whose name another file declares as an alias too (each of two files'
+  `typedef struct MemHead {...} MemHead;`) gets its file's name after it (`MemHeadOfmallocn_guarded_impl`), wherever
+  the file names it: in its code, and in the text its macros write there.
 - A `.c` file's static that the headers it includes name only as a struct's member or a parameter is its file's,
   `private`, as any other; one a header names otherwise stays the program's.
 - C's scopes that kpp has not. The enumerators of an enumeration defined in a struct or a union are the file scope's

@@ -5320,19 +5320,22 @@
       }
       return out;
     }
-    // C: this file's names that another file declares too (cStaticRenames and its aliases, fileAliasRenames, renamed with
+    // This file's names that another file declares too (C's cStaticRenames, and the aliases, fileAliasRenames, renamed with
     // the file's name wherever its code names them) in a macro's expansion written out at offset, which no token of the
     // file's is: OpenSSL's decode_der2key.c and decode_msblob2key.c each `typedef void free_key_fn(void *);`, and
     // decode_der2key.c's `#define dh_free (free_key_fn *)DH_free`, which MAKE_DECODER's expansion names, kept
-    // `free_key_fn`, "not declared" (69 errors of kpp's check of OpenSSL's conversion). Not a member's name, after `.` or
-    // `->`, as the code's tokens, nor an alias a scope around offset declares again (fileAliasHiddenAt). And an enumerator
-    // of an enumeration in a struct, qualified by the struct's name as the code's uses are (cQualifyStructEnumerators):
-    // ec_local.h's SETPRECOMP pastes `PCT_##type`, PCT_ec of struct ec_group_st's `enum { PCT_none, ..., PCT_ec }
-    // pre_comp_type;`, and ssl_local.h's SSL_IS_FIRST_HANDSHAKE names SSL_HRR_PENDING, "not declared" in kpp.
-    std::string cStaticRenamesIn(const std::string& expansion, uint32_t offset)
+    // `free_key_fn`, "not declared" (69 errors of kpp's check of OpenSSL's conversion). In C++ the aliases: Blender's
+    // mallocn_guarded_impl.cc and mallocn_lockfree_impl.cc each define MemHead and MemHeadAligned, and their MEMNEXT and
+    // MEMHEAD_ALIGN_PADDING name them (until 2026-12-14 only C's expansions were renamed: "'MemHead' is not declared", 33
+    // errors of kpp's check of Blender's conversion). Not a member's name, after `.` or `->`, as the code's tokens, nor an
+    // alias a scope around offset declares again (fileAliasHiddenAt). And in C an enumerator of an enumeration in a
+    // struct, qualified by the struct's name as the code's uses are (cQualifyStructEnumerators): ec_local.h's SETPRECOMP
+    // pastes `PCT_##type`, PCT_ec of struct ec_group_st's `enum { PCT_none, ..., PCT_ec } pre_comp_type;`, and
+    // ssl_local.h's SSL_IS_FIRST_HANDSHAKE names SSL_HRR_PENDING, "not declared" in kpp.
+    std::string fileRenamesIn(const std::string& expansion, uint32_t offset)
     {
-      if ((!cStaticRenames || cStaticRenames->empty()) && fileAliasRenames.empty() &&
-          (!cStructEnumerators || cStructEnumerators->empty()))
+      if ((!in.c || !cStaticRenames || cStaticRenames->empty()) && fileAliasRenames.empty() &&
+          (!in.c || !cStructEnumerators || cStructEnumerators->empty()))
         return expansion;
       std::string out;
       out.reserve(expansion.size());
@@ -5376,17 +5379,18 @@
           ++end;
         std::string word = expansion.substr(i, end - i);
         const std::string* renamed = nullptr;
-        if (!member && cStaticRenames)
+        if (!member && in.c && cStaticRenames)
           if (auto found = cStaticRenames->find(word); found != cStaticRenames->end())
             renamed = &found->second;
         if (!member && !renamed)
           if (auto found = fileAliasRenames.find(word); found != fileAliasRenames.end() && !fileAliasHiddenAt(word, offset))
             renamed = &found->second;
-        std::string qualifier = member || renamed ? std::string() : cStructEnumeratorQualifier(word, offset);
+        std::string qualifier = member || renamed || !in.c ? std::string() : cStructEnumeratorQualifier(word, offset);
         if (renamed)
         {
           out += *renamed;
-          counts.add("C statics and aliases another file declares too renamed with their file's name in macros' expansions");
+          counts.add(in.c ? "C statics and aliases another file declares too renamed with their file's name in macros' expansions"
+                          : "aliases another file declares too renamed with their file's name in macros' expansions");
         }
         else if (!qualifier.empty())
         {

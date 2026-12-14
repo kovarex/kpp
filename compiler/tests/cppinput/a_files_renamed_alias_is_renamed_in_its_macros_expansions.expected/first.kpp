@@ -1,0 +1,19 @@
+// (Blender's mallocn_guarded_impl.cc: its MemHead and MemHeadAligned, which mallocn_lockfree_impl.cc defines too, and
+// the macros of the file that name them)
+typedef struct HeadOffirst {
+  usize size;
+  HeadOffirst *next;
+} HeadOffirst;
+typedef HeadOffirst HeadAlignedOffirst;
+
+private const auto HEAD_SIZE = sizeof(HeadOffirst);
+// macro written out at its uses: BOTH_SIZES
+
+usize first_padding(usize alignment) { return ((usize)alignment - (sizeof(HeadAlignedOffirst) % (usize)alignment)); }
+usize first_both_sizes() { return sizeof(HeadOffirst) + sizeof(HeadAlignedOffirst); }
+
+usize first_size_through_next(usize size)
+{
+  HeadOffirst head = {size, nullptr};
+  return ((HeadOffirst *)(((char *)&head.next) - offsetof(HeadOffirst, next)))->size + HEAD_SIZE;
+}

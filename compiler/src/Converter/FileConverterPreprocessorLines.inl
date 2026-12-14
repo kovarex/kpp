@@ -649,6 +649,9 @@
           // objects): an alias, where a constant named a variable as a class's base (until 2026-11-29, `const auto
           // CHAINABLE_OBJ = SQCollectable;`). A name the program declares or names as a type and never as a value.
           bool alias = quotes == 0 && isTypeName(body);
+          // (in C++ this file's aliases that another file declares too renamed in it, as in its code: fileRenamesIn)
+          if (!in.c)
+            body = fileRenamesIn(body, offset);
           std::string declared = (alias ? "using " : "const auto ") + name + " = " + body + ";";
           counts.add(alias ? "macro naming a type to alias" : "macro to constant");
           std::string indent = line.substr(0, line.find('#'));
