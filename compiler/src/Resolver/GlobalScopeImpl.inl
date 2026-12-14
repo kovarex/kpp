@@ -70,6 +70,13 @@
       return;
     LocalStack locals;
     Scope* scope = lexicalScopeOf(where);
+    // The initializer of a variable at a namespace's or a class's scope has the namespace or the class for its place (the
+    // parser's currentParent): its names are visible, as C++ looks the name up from inside it. (Until 2026-12-14 from the
+    // scope around it, so that `(Handler)&target` in a namespace stayed the bitwise and of a type and a function: oneTBB's
+    // MallocLinkTable, `(pointer_to_handler)&scalable_malloc`, code generation's "the type used as a value".)
+    if (where && where->ownScope && (where->kind == NodeKind::NamespaceDecl || where->kind == NodeKind::ClassDecl))
+      scope = where->file && where == where->file->libraryNamespace && where->file->privateScope ? where->file->privateScope
+                                                                                                  : where->ownScope;
     if (where && where->kind == NodeKind::FunctionDecl)
     {
       auto* f = static_cast<FunctionDecl*>(where);

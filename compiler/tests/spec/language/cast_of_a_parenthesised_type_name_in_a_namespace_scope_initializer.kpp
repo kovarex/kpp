@@ -1,0 +1,28 @@
+// spec: `(T)&f`, `(T)-1`, `(T)+3` and `(T)*p`, with T a type of the namespace or the class around a variable's initializer, are casts there too, as C++ reads them: the name is looked up from inside the namespace or the class that declares the variable; until 2026-12-14 from the scope around it, so that `(Handler)&target` in a namespace's table stayed the bitwise and of a type and a function, which the check passed and code generation refused, "the type Handler used as a value" (and `(Count)*where` "taking the address of Count"; `(Count)-1` came out right only as the constant evaluator reads a type minus a number)
+// found in Blender's oneTBB: allocator.cpp's MallocLinkTable, `(pointer_to_handler)&scalable_malloc` (dynamic_link.h's DLD), in namespace tbb::detail::r1
+namespace outer
+{
+  typedef void (*Handler)();
+  using Count = i64;
+  i32 calls = 0;
+  void target() { calls = calls + 1; }
+  const Handler table[] = { (Handler)&target };
+  Handler single = (Handler)&target;
+  Count negative = (Count)-1;
+  Count positive = (Count)+3;
+  i32 five = 5;
+  i32* where = &five;
+  Count deref = (Count)*where;
+  struct Holder
+  {
+    using Small = i8;
+    static constexpr Small small = (Small)-2;
+  };
+}
+i32 main()
+{
+  outer::table[0]();
+  outer::single();
+  std::println(outer::calls, " ", outer::negative, " ", outer::positive, " ", outer::deref, " ", outer::Holder::small);
+  return 0;
+}
