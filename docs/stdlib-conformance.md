@@ -158,8 +158,9 @@ its other arguments not used (cppinput std_bind_is_a_lambda). A bind whose argum
 std::cref (which bind gives as references) or a placeholder inside an expression stays as written, an error.
 
 Any (std::any, any.md) has no constructor of `in_place_type<T>` and no emplace or makeAny of an initializer list:
-`makeAny<T>(args...)` and `emplace<T>(args...)` make the value in place (a converted `std::any(std::in_place_type<T>,
-...)` is an error, "'std::in_place_type' is not declared").
+`makeAny<T>(args...)` and `emplace<T>(args...)` make the value in place (the converter writes
+`std::any(std::in_place_type<T>, args...)` as `std::Any(T(args...))`, which moves the value in, and one in braces is an
+error, "no constructor of std::Any takes (std::InPlaceType<T>, ...)").
 
 std::ranges (algorithms.md, "Over a whole range"): only find, findIf, findIfNot, count, countIf, allOf, anyOf, noneOf,
 forEach, minElement, maxElement, minmax, equal, lowerBound, upperBound, equalRange, binarySearch, sort, stableSort,

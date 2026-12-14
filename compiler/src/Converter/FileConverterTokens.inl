@@ -5322,42 +5322,131 @@
             i = n + 12;
             continue;
           }
-          if ((name == "in_place_type_t" || name == "in_place_type") && i > 0 && toks[i - 1].is(P::LParen) && n + 1 < toks.size() && toks[n + 1].is(P::Less) &&
-              !(i > 1 && toks[i - 2].getKind() == TokenKind::Identifier && isVariantUnionName(spelling(i - 2))))
+          if ((name == "in_place_type_t" || name == "in_place_type") && n + 1 < toks.size() && toks[n + 1].is(P::Less) &&
+              !(i > 1 && (toks[i - 1].is(P::LParen) || toks[i - 1].is(P::LBrace)) && toks[i - 2].getKind() == TokenKind::Identifier &&
+                isVariantUnionName(spelling(i - 2))))
           {
-            // `f(std::in_place_type_t<T>(), a, b)`, a std::variant built in place as its alternative
-            // T (DrawCommandBatch's batches.emplace_back): the alternative's own constructor,
-            // `f(T(a, b))`, which sets the typed union's alternative from the value. (Not in a
-            // construction of the variant itself, `V(std::in_place_type<T>, a)`, which
-            // variantConstruction writes `V(V::T, a)`.)
+            // (the `>` that closes its argument, or the `>>` that closes it and the argument's own last list)
             uint32_t j = n + 2;
-            int depth = 0;
-            for (; j < toks.size(); ++j)
+            for (int depth = 0; j < toks.size(); ++j)
             {
               if (toks[j].is(P::Less))
                 ++depth;
               else if (toks[j].is(P::Greater) && depth-- == 0)
                 break;
+              else if (toks[j].is(P::Shr) && (depth -= 2) < 0)
+              {
+                if (depth < -1)
+                  j = uint32_t(toks.size());
+                break;
+              }
               else if (toks[j].is(P::Semi) || toks[j].getKind() == TokenKind::End)
                 break;
             }
+            bool closed = j < toks.size() && (toks[j].is(P::Greater) || toks[j].is(P::Shr));
+            // std::in_place_type_t<T> is the tag's value only where `()` or `{}` follow it; elsewhere it is the tag's type,
+            // a parameter's (BLI_any.hh's `explicit Any(std::in_place_type_t<T> /*tag*/, Args &&...args)`), which the
+            // library names std::InPlaceType<T> (until 2026-12-14 the construction below took that parameter list for a
+            // call's arguments, and wrote `Any(T(Args &&...args))`, a parse error).
             uint32_t after = j + 1;
-            if (j < toks.size() && toks[j].is(P::Greater) && name == "in_place_type_t" && after + 1 < toks.size() && toks[after].is(P::LParen) && toks[after + 1].is(P::RParen))
-              after += 2;
-            uint32_t close = closingParenToken(i - 1);
-            if (j < toks.size() && toks[j].is(P::Greater) && close != UINT32_MAX && after <= close && (toks[after].is(P::Comma) || after == close))
+            bool value = name == "in_place_type";
+            if (closed && !value && after + 1 < toks.size() &&
+                ((toks[after].is(P::LParen) && toks[after + 1].is(P::RParen)) || (toks[after].is(P::LBrace) && toks[after + 1].is(P::RBrace))))
             {
-              remove(t.offset, endOffset(n + 1) - t.offset); // `std::in_place_type_t<`
-              if (after == close)
-                replace(toks[j].offset, toks[close].offset - toks[j].offset, "()");
-              else
+              value = true;
+              after += 2;
+            }
+            if (closed && value)
+            {
+              // What takes the tag: the name before the `(` or `{` that it opens, a function's, a class's or an alias's,
+              // or where they initialize a variable, the type before the variable's name (`Box b(std::in_place_type<T>,
+              // 1)`), past its template arguments.
+              bool opens = i > 1 && (toks[i - 1].is(P::LParen) || toks[i - 1].is(P::LBrace));
+              std::string_view taker;
+              if (opens)
               {
-                uint32_t next = after + 1;
-                replace(toks[j].offset, toks[next].offset - toks[j].offset, "(");
-                insert(toks[close].offset, ")");
+                uint32_t k = i - 2;
+                if (toks[k].getKind() == TokenKind::Identifier && k > 0 &&
+                    (toks[k - 1].getKind() == TokenKind::Identifier || toks[k - 1].is(P::Greater) || toks[k - 1].is(P::Shr)))
+                  --k;
+                if (toks[k].is(P::Greater) || toks[k].is(P::Shr))
+                {
+                  for (int depth = 0; k > 0; --k)
+                    if (toks[k].is(P::Greater) || toks[k].is(P::Shr))
+                      depth += toks[k].is(P::Shr) ? 2 : 1;
+                    else if (toks[k].is(P::Less) && --depth == 0)
+                    {
+                      --k;
+                      break;
+                    }
+                }
+                if (toks[k].getKind() == TokenKind::Identifier)
+                  taker = spelling(k);
               }
-              counts.add("std::in_place_type to the alternative's constructor");
-              i = j;
+              bool takesTag = !taker.empty() && variants && variants->inPlaceClasses.count(std::string(taker));
+              uint32_t close = opens && toks[i - 1].is(P::LParen) ? closingParenToken(i - 1) : UINT32_MAX;
+              if (!takesTag && close != UINT32_MAX && after <= close && (toks[after].is(P::Comma) || after == close))
+              {
+                // `f(std::in_place_type_t<T>(), a, b)`, a std::variant built in place as its alternative T
+                // (DrawCommandBatch's batches.emplace_back): the alternative's own constructor, `f(T(a, b))`, which sets
+                // the typed union's alternative from the value. (Not in a construction of the variant itself,
+                // `V(std::in_place_type<T>, a)`, which variantConstruction writes `V(V::T, a)`, nor in a call of what
+                // takes the tag itself, below.) An alternative that is a pointer or const, which C++'s grammar does not
+                // take before parentheses, is a cast of its one argument: FN_multi_function_params.hh's
+                // `append_unchecked_as(std::in_place_type<const GVVectorArray *>, &ref)` (until 2026-12-14 `const
+                // GVVectorArray *(&ref)`, a parse error).
+                uint32_t typeEnd = toks[j].is(P::Shr) ? toks[j].offset + 1 : toks[j].offset; // (a `>>`'s first `>` is the argument's)
+                bool cast = false;
+                for (uint32_t k = n + 2, depth = 0; k < j && after < close; ++k)
+                  if (toks[k].is(P::Less))
+                    ++depth;
+                  else if (toks[k].is(P::Greater) && depth > 0)
+                    --depth;
+                  else if (toks[k].is(P::Shr) && depth > 0)
+                    depth -= std::min(depth, 2u);
+                  else if (depth == 0 && (toks[k].is(P::Star) || toks[k].is(P::Amp) || toks[k].is(P::AndAnd) || toks[k].is(Kw::const_) ||
+                                          toks[k].is(Kw::volatile_)))
+                    cast = true;
+                for (uint32_t k = after + 1, depth = 0; k < close && cast; ++k)
+                  if (toks[k].is(P::LParen) || toks[k].is(P::LBracket) || toks[k].is(P::LBrace))
+                    ++depth;
+                  else if ((toks[k].is(P::RParen) || toks[k].is(P::RBracket) || toks[k].is(P::RBrace)) && depth > 0)
+                    --depth;
+                  else if (depth == 0 && toks[k].is(P::Comma))
+                    cast = false; // (more than one argument: C++ refuses it, and so does kpp what is written below)
+                if (cast)
+                {
+                  replace(t.offset, endOffset(n + 1) - t.offset, "static_cast<");
+                  replace(typeEnd + 1, toks[after + 1].offset - (typeEnd + 1), "(");
+                  insert(toks[close].offset, ")");
+                  counts.add("std::in_place_type of a pointer or const alternative to a cast of its argument");
+                  i = j;
+                  continue;
+                }
+                remove(t.offset, endOffset(n + 1) - t.offset); // `std::in_place_type_t<`
+                if (after == close)
+                  replace(typeEnd, toks[close].offset - typeEnd, "()");
+                else
+                {
+                  replace(typeEnd, toks[after + 1].offset - typeEnd, "(");
+                  insert(toks[close].offset, ")");
+                }
+                counts.add("std::in_place_type to the alternative's constructor");
+                i = j;
+                continue;
+              }
+              // The tag itself, the value std::InPlaceType<T>(), where what is called takes it (BLI_any.hh's `Any(T &&value)
+              // : Any(std::in_place_type<T>, std::forward<T>(value))`, its `new (this) Any(std::in_place_type<DecayT>,
+              // ...)`, BLI_task.hh's `ReduceValue(std::in_place_type<Value>, identity)`, ED_anim_filter's
+              // `ChannelArenaMaybeOwner{std::in_place_type<ChannelArena>, std::move(arena)}`), and wherever else the
+              // construction above does not take it. Until 2026-12-14 that construction took a class's tag too:
+              // `Any(T(std::forward<T>(value)))`, which in Any(T &&value) itself is a call of Any(T &&value), and the
+              // tag stayed elsewhere, "'std::in_place_type' is not declared".
+              replace(t.offset, endOffset(n) - t.offset, "std::InPlaceType");
+              if (name == "in_place_type")
+                insert(endOffset(j), "()");
+              counts.add("std::in_place_type where what is called takes the tag written std::InPlaceType<T>()");
+              i = n; // (its template argument's tokens are converted as written)
               continue;
             }
           }
