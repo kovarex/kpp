@@ -1925,6 +1925,21 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
       std::vector<const void*>& into = removedUses[c.index];
       into.insert(into.end(), uses.begin(), uses.end());
     }
+    // The copies of a taken-out variable's initializer that constant evaluation read (a data member's default initializer that
+    // a constant's aggregate initialization ran: Walker's constInitializerOf) go with it, as an edited initializer's do: nothing
+    // asks for them again (a member added in its place is another declaration), and they hold the tokens of the version they
+    // were made from. Until 2026-12-14 they stayed: a data member whose type an edit changed (taken out and added again), then
+    // taken out by the next edit, had the first version's copy mapped as a kept node, and that build was one from scratch ("a
+    // kept node's token has no place in the new version"; the edit fuzzer, seed 131).
+    std::vector<const Decl*> takenVariables;
+    for (const Decl* d : taken)
+      if (d->kind == NodeKind::VariableDecl)
+        takenVariables.push_back(d);
+    if (!takenVariables.empty() && !global.takeOutInitializerCopies(takenVariables, why))
+    {
+      logBuildNote("not incremental: " + why);
+      return false;
+    }
     if (!graftFunctions(kept, c, why))
     {
       logBuildNote("not incremental: " + kept.files[c.index].path.string() + ": " + why);

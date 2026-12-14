@@ -1,0 +1,62 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives, each from the kept program (docs/compile-speed.md, "What an edit builds again"): a data member whose default initializer a global's constant initialization reads (`Base{}`), its type changed, then taken out, then added again
+// found by the edit fuzzer's gaps (2026-12-14, seed 131, classes/value_initialized_data_member_pointer_is_null): the copy of the member's initializer that constant evaluation read stayed when the member was taken out by an edit of its type (taken out and added again), and once the next edit took the member out, it was mapped as a kept node: "not incremental: a kept node's token has no place in the new version" (a build from scratch)
+// steps: incremental
+//--- step: the program
+i32 fromBase = Base{}.b + 1;
+
+i32 main()
+{
+  std::println(fromBase);
+  return 0;
+}
+// expect: 1
+//--- file: base.kpp
+struct Base
+{
+  i32 b = 0;
+  i32 extra = 5;
+};
+//--- step: its type changed
+i32 fromBase = Base{}.b + 1;
+
+i32 main()
+{
+  std::println(fromBase);
+  return 0;
+}
+// expect: 1
+//--- file: base.kpp
+struct Base
+{
+  i32 b = 0;
+  i64 extra = 5;
+};
+//--- step: taken out
+i32 fromBase = Base{}.b + 1;
+
+i32 main()
+{
+  std::println(fromBase);
+  return 0;
+}
+// expect: 1
+//--- file: base.kpp
+struct Base
+{
+  i32 b = 0;
+};
+//--- step: added again
+i32 fromBase = Base{}.b + 1;
+
+i32 main()
+{
+  std::println(fromBase);
+  return 0;
+}
+// expect: 1
+//--- file: base.kpp
+struct Base
+{
+  i32 b = 0;
+  i32 extra = 5;
+};
