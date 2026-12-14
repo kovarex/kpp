@@ -4148,8 +4148,18 @@ namespace
             d.asmLabel = symbols.intern(label);
           }
         }
-        else if (atIdent(0) && spelling() == "override") { advance(); d.flags |= DF_Override; }
-        else if (atIdent(0) && spelling() == "final") { advance(); d.flags |= DF_Final; }
+        else if (atIdent(0) && (spelling() == "override" || spelling() == "final"))
+        {
+          // (each once, as C++'s virt-specifier-seq has them, [class.mem] 5: until 2026-12-14 `i32 f() override override`
+          // passed, as the converter wrote it beside a macro of `override` that it wrote out)
+          bool isOverride = spelling() == "override";
+          uint32_t flag = isOverride ? DF_Override : DF_Final;
+          if (d.flags & flag)
+            out.diagnostics.push_back(
+                {pos, isOverride ? "override is written twice: remove `override`" : "final is written twice: remove `final`"});
+          advance();
+          d.flags |= flag;
+        }
         else if (at(P::Arrow))
         {
           noteRole(pos, FormatTrailingArrow);
