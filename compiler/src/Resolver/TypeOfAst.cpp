@@ -3606,8 +3606,11 @@ auto GlobalScope::Impl::placeFrom(const ParsedFile* from, const ParsedFile* file
 {
   if (!file || file != from || !file->tokens || token >= file->tokens->size())
     return placeOf(file, token);
+  // (In a compile server marked as the other form is: a kept message's place moves with its line. Until 2026-12-14 it was the
+  // bare text, so a kept instance's error said the line its candidate had before lines were added above it, `(line 3)` where a
+  // build from scratch said `(line 8)`: the edit fuzzer, seed 111.)
   size_t offset = std::min<size_t>((*file->tokens)[token].offset, file->text.size());
-  return "line " + std::to_string(1 + std::count(file->text.begin(), file->text.begin() + offset, '\n'));
+  return sourceLine(file->path, size_t(1 + std::count(file->text.begin(), file->text.begin() + offset, '\n')));
 }
 
 auto GlobalScope::Impl::spelledTokens(const ParsedFile* file, uint32_t first, uint32_t last) -> std::string

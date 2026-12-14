@@ -3608,8 +3608,8 @@ void GlobalScope::moveCheckerPlaces(const ParsedFile* file, const std::function<
 
 void GlobalScope::moveMessagePlaces(const std::string& path, const std::function<bool(size_t& line, size_t& column)>& place)
 {
-  // A mark of the file: `\1PATH:LINE\3`, or `\1PATH:LINE\2COLUMN\3` (--diagnostic-columns), each moved; false when one has no
-  // place now (the message keeps it).
+  // A mark of the file: `\1PATH:LINE\3`, `\1PATH:LINE\2COLUMN\3` (--diagnostic-columns) or `\1PATH:LINE\4\3` (a place in the
+  // message's own file, written `line N`: sourceLine), each moved; false when one has no place now (the message keeps it).
   const std::string prefix = '\1' + path + ':';
   auto rewrite = [&](std::string& message)
   {
@@ -3629,6 +3629,9 @@ void GlobalScope::moveMessagePlaces(const std::string& path, const std::function
       if (close == std::string::npos)
         break;
       std::string_view mark(message.data() + start, close - start);
+      bool lineAlone = !mark.empty() && mark.back() == '\4';
+      if (lineAlone)
+        mark.remove_suffix(1);
       size_t columnAt = mark.find('\2');
       size_t line = 0, column = 0;
       bool hasColumn = columnAt != std::string_view::npos;
@@ -3643,6 +3646,8 @@ void GlobalScope::moveMessagePlaces(const std::string& path, const std::function
       out += std::to_string(line);
       if (hasColumn)
         out += '\2' + std::to_string(column);
+      if (lineAlone)
+        out += '\4';
       from = close;
     }
     if (from > 0)

@@ -473,15 +473,21 @@ namespace
 {
   bool markedLocations = false;
 
-  // The mark at text[at] ('\1'): its path, line and column (0: none) and its end (past '\3'); false
-  // when it is not a whole mark.
-  bool readMark(std::string_view text, size_t at, std::string_view& path, std::string_view& line, std::string_view& column, size_t& end)
+  // The mark at text[at] ('\1'): its path, line and column (0: none), whether sourceLine made it (`line N`) and its end
+  // (past '\3'); false when it is not a whole mark.
+  bool readMark(std::string_view text, size_t at, std::string_view& path, std::string_view& line, std::string_view& column,
+                bool& lineAlone, size_t& end)
   {
     size_t close = text.find('\3', at + 1);
     if (close == std::string_view::npos)
       return false;
     std::string_view body = text.substr(at + 1, close - at - 1);
+    lineAlone = !body.empty() && body.back() == '\4';
+    if (lineAlone)
+      body.remove_suffix(1);
     size_t columnAt = body.find('\2');
+    if (lineAlone && columnAt != std::string_view::npos)
+      return false;
     std::string_view place = body.substr(0, columnAt);
     column = columnAt == std::string_view::npos ? std::string_view() : body.substr(columnAt + 1);
     size_t colon = place.rfind(':');
@@ -505,11 +511,15 @@ namespace
     for (size_t at = text.find('\1'); at != std::string_view::npos; at = text.find('\1', at + 1))
     {
       std::string_view path, line, column;
+      bool lineAlone = false;
       size_t end = 0;
-      if (!readMark(text, at, path, line, column, end))
+      if (!readMark(text, at, path, line, column, lineAlone, end))
         continue;
       out.append(text.substr(from, at - from));
-      write(out, path, line, column);
+      if (lineAlone)
+        out.append("line ").append(line);
+      else
+        write(out, path, line, column);
       from = end;
       at = end - 1;
     }
@@ -560,6 +570,13 @@ std::string sourceLocation(const std::string& path, size_t line, size_t column)
     return msvcDiagnostics ? path + "(" + std::to_string(line) + "," + std::to_string(column) + ")"
                            : path + ":" + std::to_string(line) + ":" + std::to_string(column);
   return msvcDiagnostics ? path + "(" + std::to_string(line) + ")" : path + ":" + std::to_string(line);
+}
+
+std::string sourceLine(const std::string& path, size_t line)
+{
+  if (markedLocations)
+    return '\1' + path + ':' + std::to_string(line) + '\4' + '\3';
+  return "line " + std::to_string(line);
 }
 
 namespace

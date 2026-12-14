@@ -69,6 +69,10 @@ std::string overlayKey(const std::filesystem::path& path);
 // `path:line:column` or `path(line,column)`; columns count bytes from 1.
 extern bool msvcDiagnostics, diagnosticColumns;
 std::string sourceLocation(const std::string& path, size_t line, size_t column = 0);
+// A place in the file of the diagnostic that names it: `line N`, in every form. In a compile server it is marked as a place
+// sourceLocation makes is (markDiagnosticLocations), so that it moves where the server moves the places of a kept message
+// (GlobalScope::moveMessagePlaces).
+std::string sourceLine(const std::string& path, size_t line);
 
 // --zero-null-warnings: the literal 0s that would be pointers (an error, design.md, "The core language") are warnings
 // instead, "PATH:LINE[:COL]: warning: the literal 0 is no pointer: write nullptr (design.md, "The core language")", each token
@@ -155,11 +159,11 @@ bool firstZeroNull(const void* file, uint32_t token);
 // it its form (renderDiagnostics): Visual Studio's builds (--msvc-diagnostics) and a terminal's share
 // one server, whose kept errors and replayed output were written for one of them (server.hpp,
 // serverKey). The mark: '\1' path ':' line [ '\2' column ] '\3', the column with --diagnostic-columns
-// alone (which stays in the server's key: it decides which errors are one error). Set once, by the
-// server before its first build.
+// alone (which stays in the server's key: it decides which errors are one error); a place sourceLine
+// makes, `line N`: '\1' path ':' line '\4' '\3'. Set once, by the server before its first build.
 void markDiagnosticLocations();
 // text with each marked place written as sourceLocation writes it for msvc (`path(line)`) or not
-// (`path:line`); what is not a whole mark stays as it is.
+// (`path:line`), and sourceLine's as `line N`; what is not a whole mark stays as it is.
 std::string renderDiagnostics(std::string_view text, bool msvc);
 // A diagnostic as it sorts: a marked place as `path:line[:column]`, as a build outside a server
 // writes it without --msvc-diagnostics, so that a server's diagnostics come in the same order as that
