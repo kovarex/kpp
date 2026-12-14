@@ -3760,6 +3760,16 @@ std::vector<FunctionDecl*> GlobalScope::withBodyCopies(const std::vector<Functio
   return out;
 }
 
+std::vector<FunctionDecl*> GlobalScope::ranFromOwnBodies(const std::vector<FunctionDecl*>& functions)
+{
+  std::vector<FunctionDecl*> out;
+  std::lock_guard lock(impl->ranOutsideMutex);
+  for (FunctionDecl* f : functions)
+    if (impl->ranOwnBodies.count(f))
+      out.push_back(f);
+  return out;
+}
+
 bool GlobalScope::takeOutInitializerCopies(const std::vector<const Decl*>& variables, std::string& why)
 {
   std::unordered_set<const Decl*> of(variables.begin(), variables.end());

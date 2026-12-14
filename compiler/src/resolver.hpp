@@ -635,6 +635,9 @@ public:
   // (the evaluator runs a function from such a copy; an `auto` return typed before its file's walk
   // makes one): a body edit of one has its copy made anew (recheckInstancesOf), as a template's.
   std::vector<FunctionDecl*> withBodyCopies(const std::vector<FunctionDecl*>& functions);
+  // Of functions, those the evaluator ran from their own bodies, of which it makes no copy (an enum's methods): a body edit of
+  // one has what ran it found, as a constexpr one's.
+  std::vector<FunctionDecl*> ranFromOwnBodies(const std::vector<FunctionDecl*>& functions);
   // Constants whose initializers a compile server's graft replaced (BodyGraft): the copies of their old initializers that
   // constant evaluation reads (instance records of the variables, Walker's constInitializerOf) taken out of the table with
   // their errors and statistics, so that the next reader makes one of the new initializer. False when one is unfinished.

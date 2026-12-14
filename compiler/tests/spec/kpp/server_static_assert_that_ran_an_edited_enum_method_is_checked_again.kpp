@@ -1,0 +1,84 @@
+// spec: a compile server's edit of a kpp enum's method body (`Dir next() const`) finds what the constant evaluation computed by running it, as an edit of a constexpr function's does: a constant of another file that calls it on a value (`Dir::East.next()`), one computed by a constexpr function that runs a method changing the value through it (`d.turn()`, whose body is `this = this.next();`), and the static_asserts that read them, which fail after the edit as in a build from scratch; the builds stay incremental. Until 2026-12-14 the constant evaluation noted no enum method it ran, and a compile server kept the static_asserts' answers: the edited program built, silently (found by the edit fuzzer, seed 107)
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  std::println(second, " ", fromNorth, " ", Dir::West.next());
+  return 0;
+}
+// expect: South South North
+//--- file: dir.kpp
+enum class Dir : u8
+{
+  { North, East, South, West }
+
+  Dir next() const { return Dir((u8(this) + 1) & 3); }
+  void turn() { this = this.next(); }
+};
+//--- file: turns.kpp
+constexpr Dir afterTwo(Dir d)
+{
+  d.turn();
+  d.turn();
+  return d;
+}
+//--- file: checks.kpp
+constexpr Dir second = Dir::East.next();
+constexpr Dir fromNorth = afterTwo(Dir::North);
+static_assert(second == Dir::South);
+static_assert(fromNorth == Dir::South);
+//--- step: next() edited: the static_asserts that ran it fail
+i32 main()
+{
+  std::println(second, " ", fromNorth, " ", Dir::West.next());
+  return 0;
+}
+// error: static assertion failed: second == Dir::South
+// error: static assertion failed: fromNorth == Dir::South
+//--- file: dir.kpp
+enum class Dir : u8
+{
+  { North, East, South, West }
+
+  Dir next() const { return Dir((u8(this) + 2) & 3); }
+  void turn() { this = this.next(); }
+};
+//--- file: turns.kpp
+constexpr Dir afterTwo(Dir d)
+{
+  d.turn();
+  d.turn();
+  return d;
+}
+//--- file: checks.kpp
+constexpr Dir second = Dir::East.next();
+constexpr Dir fromNorth = afterTwo(Dir::North);
+static_assert(second == Dir::South);
+static_assert(fromNorth == Dir::South);
+//--- step: back to the first
+i32 main()
+{
+  std::println(second, " ", fromNorth, " ", Dir::West.next());
+  return 0;
+}
+// expect: South South North
+//--- file: dir.kpp
+enum class Dir : u8
+{
+  { North, East, South, West }
+
+  Dir next() const { return Dir((u8(this) + 1) & 3); }
+  void turn() { this = this.next(); }
+};
+//--- file: turns.kpp
+constexpr Dir afterTwo(Dir d)
+{
+  d.turn();
+  d.turn();
+  return d;
+}
+//--- file: checks.kpp
+constexpr Dir second = Dir::East.next();
+constexpr Dir fromNorth = afterTwo(Dir::North);
+static_assert(second == Dir::South);
+static_assert(fromNorth == Dir::South);

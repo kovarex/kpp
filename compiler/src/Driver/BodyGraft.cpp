@@ -1781,6 +1781,10 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     if (std::find(constantBodies.begin(), constantBodies.end(), f) == constantBodies.end())
       constantBodies.push_back(f);
   }
+  // And one the evaluator ran from its own body (an enum's method), of which no copy says so: what it ran it for is found.
+  for (FunctionDecl* f : kept.global->ranFromOwnBodies(plainBodies))
+    if (std::find(constantBodies.begin(), constantBodies.end(), f) == constantBodies.end())
+      constantBodies.push_back(f);
   GlobalScope& global = *kept.global;
   GlobalScope::recordDependencies(true);
   start = Clock::now();

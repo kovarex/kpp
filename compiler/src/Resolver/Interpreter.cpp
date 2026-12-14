@@ -7922,6 +7922,17 @@ auto GlobalScope::Impl::constEnumMethod(FunctionDecl* f, ConstValue& self, const
   FunctionDecl* def = f->body ? f : constDefinition(f);
   if (!def || !def->body || def->params.size() != f->params.size() || !f->templateParams.empty())
     return none("its body is not where the constant evaluation sees it");
+  // What the current unit computes depends on that body now, as on a function's body constRunCall runs (ranBody), and the
+  // edit of it finds what ran it (ranOwnBodies: no copy of it says so). Until 2026-12-14 neither was noted: after an edit of
+  // `Dir next() const`'s body a compile server kept what a static_assert in another file computed by running it, and the
+  // program built where a build from scratch fails the assertion, silently (found by the edit fuzzer, seed 107;
+  // kpp/server_static_assert_that_ran_an_edited_enum_method_is_checked_again).
+  ranBody(def);
+  if (recordingDependencies)
+  {
+    std::lock_guard lock(ranOutsideMutex);
+    ranOwnBodies.insert(def);
+  }
   depth = 0; // as a function's body (constRun): the call guard bounds the chain
   TypeContext fctx{lexicalScopeOf(f), nullptr, nullptr, def->file ? def->file->tokens : nullptr, def->file ? def->file->text : std::string_view()};
   std::vector<ConstBinding> env;

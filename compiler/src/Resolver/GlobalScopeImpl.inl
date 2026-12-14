@@ -1100,6 +1100,9 @@
   std::unordered_set<const Decl*> readByLayouts; // (under ranOutsideMutex)
   std::unordered_map<const Decl*, const Decl*> keptCopySources; // (under ranOutsideMutex) ranForKept's copies, each with its function (or null)
   std::unordered_set<const ParsedFile*> keptCopiesUnplaced; // (under ranOutsideMutex) the files of those whose functions were not found
+  // The functions the evaluator ran from their own bodies while recording, where it makes no copy that would say so (an enum's
+  // methods: constEnumMethod): an edit of one has what ran it found (GlobalScope::ranFromOwnBodies).
+  std::unordered_set<const Decl*> ranOwnBodies; // (under ranOutsideMutex)
   std::unordered_set<const void*> membersReadOutside; // (under membersOutsideMutex) see membersOutsideSink
   // The classes and enumerations a compile server's edit took out of the program (GlobalScope::unindexClass: a class and those
   // declared in it), which the names a walk of a kept file resolved to them still hold (NamedType::resolved): convertType takes
