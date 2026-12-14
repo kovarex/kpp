@@ -668,6 +668,42 @@ SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path
       impl->cSystem->context = &buildDefines();
       // (their string macros, written out at the conversion's uses as a C library's are: glibc's `"%" PRId64`)
       impl->cSystemStrings = systemStringMacros(*impl->cSystem);
+      // (and their function-like macros of a declared name, whose uses the configuration writes out as it does those of
+      // the program's own (cppBraceMacroNames' declaratorNameMacros): glog's symbolize.cc declares `ElfW(Half) sh_num` and
+      // `ElfW(Ehdr) elf_header;` with link.h's `#define ElfW(type) _ElfW (Elf, __ELF_NATIVE_CLASS, type)`, which pastes
+      // Elf64_Half; until 2026-12-14 their uses stayed, the parse lost at the parameters, "expected ')' after parameters",
+      // and kpp has no such macro)
+      if (braceMacros)
+      {
+        std::map<std::string, std::set<std::pair<std::vector<std::string>, std::string>>> definitions;
+        auto add = [&](const MacroTable& macros)
+        {
+          for (const auto& [name, entry] : macros)
+          {
+            if (!isFunctionMacroEntry(entry))
+              continue;
+            size_t mark = entry.find(functionMacroMark, 1);
+            std::vector<std::string> parameters;
+            for (size_t at = 1; at < mark;)
+            {
+              size_t comma = std::min(entry.find(',', at), mark);
+              size_t a = entry.find_first_not_of(" \t", at), b = entry.find_last_not_of(" \t", comma - 1);
+              if (a < comma && b != std::string::npos && b >= a)
+                parameters.push_back(entry.substr(a, b - a + 1));
+              at = comma + 1;
+            }
+            definitions[name].insert({std::move(parameters), entry.substr(mark + 1)});
+          }
+        };
+        for (const auto& [header, found] : impl->cSystem->found)
+        {
+          add(found.macros);
+          for (const SystemHeaders::Context& context : found.contexts)
+            add(context.macros);
+        }
+        for (const std::string& name : declaratorNameMacros(definitions, {}))
+          impl->braceMacros.insert(name);
+      }
       // (and its compiler's feature tests, defined in every file, as the build's predefines are)
       if (!impl->cSystem->featureTests.empty())
       {

@@ -3650,6 +3650,28 @@ namespace
     return k == tokens.size();
   }
 
+  // The function-like macros of a declared name in each of their definitions (declaratorNameMacro) among those given
+  // (each one's definitions: its parameters and its text), but the names of `other`, a call of one of them counting as
+  // such a name: of the program's files (cppBraceMacroNames) and of its system headers (SourceConfiguration's braceMacros).
+  std::set<std::string> declaratorNameMacros(const std::map<std::string, std::set<std::pair<std::vector<std::string>, std::string>>>& definitions,
+                                             const std::set<std::string>& other)
+  {
+    std::set<std::string> declarators;
+    for (bool more = true; more;)
+    {
+      more = false;
+      for (const auto& [name, of] : definitions)
+        if (!declarators.count(name) && !other.count(name) &&
+            std::all_of(of.begin(), of.end(), [&](const auto& definition)
+                        { return declaratorNameMacro(definition.second, definition.first, declarators); }))
+        {
+          declarators.insert(name);
+          more = true;
+        }
+    }
+    return declarators;
+  }
+
   // A use of such a macro (declaratorNameMacro), written out (Preprocessed::BraceUse's text), where it is a name: in
   // parentheses too, after a `*` there, and with GCC's attributes before it; its tokens with a space only between two
   // words and after a `)` before one (`(*wl_display_connect)`). Empty for another text, and for one the preprocessor
@@ -3808,26 +3830,22 @@ namespace
             read(configured, token, false);
           continue;
         }
-        // (a use of a macro of a declared name (cppBraceMacroNames' declaratorNameMacro) before the parameters of a
-        // function or of a pointer to one, or before a call's arguments: written out, so that the parse reads the name,
-        // the line breaks of its arguments after it)
+        // (a use of a macro of a declared name (cppBraceMacroNames' declaratorNameMacro): written out, so that the parse
+        // reads the name, the line breaks of its arguments after it, wherever it is: before the parameters of a function
+        // or of a pointer to one, before a call's arguments, and where it names a type, glog's `ElfW(Half) sh_num` with
+        // link.h's ElfW, which pastes Elf64_Half: written out only before a `(` until 2026-12-14, the parse lost at it in a
+        // function's parameters, "expected ')' after parameters", and a block's `ElfW(Ehdr) elf_header;` was an
+        // expression to it)
         if (std::string name = use.end != token.end ? declaratorNameText(use.text) : std::string(); !name.empty())
         {
-          size_t k = use.end;
-          bool afterLineStart = false;
-          CToken after;
-          if (cppNextTextToken(configured, k, afterLineStart, after) && after.kind == CToken::Kind::Punctuator &&
-              configured[after.begin] == '(')
-          {
-            out.append(text, from, token.begin - from);
-            out += name;
-            out.append(size_t(std::count(text.begin() + token.begin, text.begin() + use.end, '\n')), '\n');
-            from = use.end;
+          out.append(text, from, token.begin - from);
+          out += name;
+          out.append(size_t(std::count(text.begin() + token.begin, text.begin() + use.end, '\n')), '\n');
+          from = use.end;
+          read(configured, token, false);
+          while (i < use.end && cppNextTextToken(configured, i, lineStart, token))
             read(configured, token, false);
-            while (i < use.end && cppNextTextToken(configured, i, lineStart, token))
-              read(configured, token, false);
-            continue;
-          }
+          continue;
         }
         if (use.end != token.end)
         {
@@ -3980,19 +3998,7 @@ std::set<std::string> cppBraceMacroNames(const std::vector<std::string*>& texts)
   // kg, ...)`: their uses there written out, those of the name of a function called too, cppBraceMacrosWrittenOut; and an
   // object-like macro whose text is such a macro's name in each of its definitions, Blender's uv_parametrizer.cc's
   // `#define UNUSED_FUNCTION_NO_SLIM UNUSED_FUNCTION`)
-  std::set<std::string> declarators;
-  for (bool more = true; more;)
-  {
-    more = false;
-    for (const auto& [name, of] : functionBodies)
-      if (!declarators.count(name) && !names.count(name) &&
-          std::all_of(of.begin(), of.end(), [&](const auto& definition)
-                      { return declaratorNameMacro(definition.second, definition.first, declarators); }))
-      {
-        declarators.insert(name);
-        more = true;
-      }
-  }
+  std::set<std::string> declarators = declaratorNameMacros(functionBodies, names);
   for (const std::string& name : declarators)
     if (auto object = bodies.find(name);
         object == bodies.end() || std::all_of(object->second.begin(), object->second.end(), [&](const std::string& body) { return declarators.count(body) != 0; }))

@@ -1,0 +1,9 @@
+// The case's system headers as its build would find them (kpp's SystemHeaders, the format of a C library's
+// system-macros-PLATFORM.txt): what an #include of each defines. fakelink.h's WordW pastes a type's name through two
+// more macros and its word size's, as glibc's link.h's ElfW does (`#define ElfW(type) _ElfW (Elf, __ELF_NATIVE_CLASS,
+// type)`).
+#include <fakelib/fakelink.h>
+#define __FAKE_NATIVE_CLASS 64
+#define _WordW(e,w,t) _WordW_1 (e, w, _##t)
+#define _WordW_1(e,w,t) e##w##t
+#define WordW(type) _WordW (Word, __FAKE_NATIVE_CLASS, type)
