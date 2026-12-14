@@ -3542,6 +3542,17 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   };
   for (const std::string& name : unreached)
     releaseName(name); // (a later use makes it anew)
+  // A program function taken out: its name's claim of a define line goes (Shared::declaredNames), and what each emitter's answers
+  // say of it (Emitter::usedFunctions), so that a use of its declaration that stays, emitted now or later, finds no definition,
+  // declares it and notes it (Shared::undefinedUses, asked below), as a build from scratch does. (Its definition added again
+  // claims the name again with its emission.)
+  for (FunctionDecl* f : removed)
+    if (e.isProgramFunction(f))
+    {
+      std::string name = e.functionName(f, {}, nullptr);
+      sh.declaredNames.release(name);
+      releasedNames.insert(std::move(name));
+    }
   auto forOldClosure = [&](const Instantiation& inst)
   {
     if (goneDecl(inst.f) || oldClosure(inst.classTy))
@@ -4789,6 +4800,20 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       return out;
     }
   }
+  // A program function used where no definition of it is found now (Shared::undefinedUses: noted by the emission that declared
+  // it, this build's or one before, whose function failed on another error): a build from scratch says it "is used, but no
+  // definition of it was found" (generate). Codegen in full gives the error. Until 2026-12-14 a definition taken out (its
+  // declaration kept) while its one caller failed on another error, or with its last call, gave no such error: no text that
+  // stayed named it, and the caller emitted again once fixed, or the call added again, found its name claimed by the definition
+  // that went and noted no use; the build failed with clang's "use of undefined value" (found by the edit fuzzer, seed 127; spec
+  // kpp/server_function_used_with_its_definition_taken_out_while_its_caller_fails_is_reported).
+  if (!sh.stubMissing)
+    for (const auto& [name, f] : sh.undefinedUses)
+      if (!sh.definedIn.count(name))
+      {
+        out.declined = "the function " + name + " is used, but no definition of it was found";
+        return out;
+      }
   // The functions made on demand that the dropped texts named: one that the texts emitted now do not name may be named by no
   // text any more (the edit took out its last call), and a build from scratch does not make such a function. Whether some
   // text still reaches it is asked of every text (unreachedOnDemand: a pass over the program's definitions, so only when a

@@ -1,0 +1,121 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): a function's definition taken out, its declaration kept (`i32 made();`), while its one caller fails on another error, then that error fixed, then the definition added again; and taken out with its last call, then the call added again: each build that uses it says it "is used, but no definition of it was found", as a build from scratch does
+// found by the edit fuzzer (2026-12-14, seed 127, language/most_vexing_parse_by_scope): a definition taken out in a build whose one caller failed on another error gave that error alone, and once it was fixed the build failed with clang's "use of undefined value '@made()'" (the caller emitted again found the name declared by the definition that went, and noted no use without a definition)
+//--- step: the program
+i32 main()
+{
+  std::println(seven());
+  return 0;
+}
+
+i32 seven()
+{
+  i32 a = made();
+  return a + 4;
+}
+// expect: 7
+//--- file: decl.kpp
+i32 made();
+//--- file: def.kpp
+i32 made() { return 3; }
+//--- step: made's definition taken out, and seven given an error after its call
+i32 main()
+{
+  std::println(seven());
+  return 0;
+}
+
+i32 seven()
+{
+  i32 a = made();
+  return a + missing;
+}
+// error: error: 'missing' is not declared
+// error: decl.kpp:1: error: made is used, but no definition of it was found
+//--- file: decl.kpp
+i32 made();
+//--- file: def.kpp
+i32 other() { return 1; }
+//--- step: seven's error fixed
+i32 main()
+{
+  std::println(seven());
+  return 0;
+}
+
+i32 seven()
+{
+  i32 a = made();
+  return a + 4;
+}
+// error: decl.kpp:1: error: made is used, but no definition of it was found
+//--- file: decl.kpp
+i32 made();
+//--- file: def.kpp
+i32 other() { return 1; }
+//--- step: made's definition added again
+i32 main()
+{
+  std::println(seven());
+  return 0;
+}
+
+i32 seven()
+{
+  i32 a = made();
+  return a + 4;
+}
+// expect: 7
+//--- file: decl.kpp
+i32 made();
+//--- file: def.kpp
+i32 made() { return 3; }
+//--- step: made's definition taken out with seven's call of it
+i32 main()
+{
+  std::println(seven());
+  return 0;
+}
+
+i32 seven()
+{
+  return 3 + 4;
+}
+// expect: 7
+//--- file: decl.kpp
+i32 made();
+//--- file: def.kpp
+i32 other() { return 1; }
+//--- step: the call added again
+i32 main()
+{
+  std::println(seven());
+  return 0;
+}
+
+i32 seven()
+{
+  i32 a = made();
+  return a + 4;
+}
+// error: decl.kpp:1: error: made is used, but no definition of it was found
+//--- file: decl.kpp
+i32 made();
+//--- file: def.kpp
+i32 other() { return 1; }
+//--- step: made's definition added again
+i32 main()
+{
+  std::println(seven());
+  return 0;
+}
+
+i32 seven()
+{
+  i32 a = made();
+  return a + 4;
+}
+// expect: 7
+//--- file: decl.kpp
+i32 made();
+//--- file: def.kpp
+i32 made() { return 3; }
