@@ -1064,6 +1064,8 @@ namespace
 {
   // (SourceEdits.inl)
   std::string cppBraceMacrosWrittenOut(const std::string& configured, std::string_view text, const std::vector<Preprocessed::BraceUse>& uses);
+  std::set<std::string> declaratorNameMacros(const std::map<std::string, std::set<std::pair<std::vector<std::string>, std::string>>>& definitions,
+                                             const std::set<std::string>& other);
 }
 
 struct SourceConfiguration::Impl
