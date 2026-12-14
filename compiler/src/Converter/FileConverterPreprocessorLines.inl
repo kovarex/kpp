@@ -489,7 +489,7 @@
                                });
       };
       if (!functionLike && (isSplicedMacroBody(body) || isStreamInsertionBody(body) || isFallthroughAttribute(body) ||
-                            (!in.c && placeOfUse()) ||
+                            (!in.c && placeOfUse()) || (!in.c && isOperationBody(body)) ||
                             (isAliasMacro(name, body) && !localMacroAt(body, offset)) ||
                             (!in.c && namespaceNameMacroNames.count(name) && isPlainName(body)) ||
                             (functionMacroNames && callsFunction(body, *functionMacroNames)) || (!in.c && readsMemberOrElement(body)) ||
@@ -513,7 +513,9 @@
         // text can be no constant (namesMacroOfNoConstant: Blender's UI_TIME_SCRUB_MARGIN_Y, which names UI_SCALE_FAC,
         // the preferences' scale), wherever that one is defined, and one that calls a function-like macro whose text
         // can be no constant (callsMacroOfNoConstant: libmv's `#define LG VLOG(1)`), wherever the file sees that one
-        // (functionMacrosSeen).
+        // (functionMacrosSeen). And in C++ an operation, an operator between two operands outside any brackets, whose
+        // operands the operators around each use take apart (isOperationBody: `#define SUM 1 + 2`, whose `SUM * 3` is 7;
+        // until 2026-12-14 `const auto SUM = 1 + 2;`, 9, silently; C's macros are all written out at their uses).
         counts.add("spliced macros");
         definitionWrittenOut = true;
         // (its name alone: the text, the body, may be another on another platform, FileOperations'

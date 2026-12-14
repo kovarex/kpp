@@ -282,9 +282,11 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
             body = splicedMacroText(body, *objects);
           else if (objects && !isStringLiterals(body) && (readsMemberOrElement(body) || (varyingNames && namesVaryingValue(body, *varyingNames))))
             body = splicedMacroText(body, *objects);
-          // (An alias of a function-like macro, lobject.h's `#define setobj2s setobj`, is that macro, above.)
+          // (An alias of a function-like macro, lobject.h's `#define setobj2s setobj`, is that macro, above.) And one whose
+          // text is an operation, whose operands the operators around each use take apart (isOperationBody: Cycles'
+          // `#define BVH_FUNCTION_FEATURES BVH_MOTION | BVH_HAIR`).
           if (placeOfUse || isStringLiterals(body) || isQualifiedName(body) || isSplicedMacroBody(body) || isStreamInsertionBody(body) ||
-              isFallthroughAttribute(body) ||
+              isFallthroughAttribute(body) || isOperationBody(body) ||
               (writtenOut && (writtenOut->count("*") || writtenOut->count(line.substr(p, nameEnd - p)))) ||
               (isAliasMacro(line.substr(p, nameEnd - p), body) && !macros.count(body)) ||
               (functionMacroNames && callsFunction(body, *functionMacroNames)) || readsMemberOrElement(body) ||
