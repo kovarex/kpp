@@ -1,0 +1,73 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The dependency record"): the class a class template's default template argument names (`typename Allocator = DefaultAllocator`) taken out, then added again: the build without it says "'DefaultAllocator' is not declared" at the default argument, as a build from scratch does, and each build is one from the kept program
+// found by the edit fuzzer (2026-12-14, seed 133, classes/using_declaration_of_a_base_instance_alias_as_qualifier): the build without it said only codegen's "a class not instantiated yet" of the instance that took the default (`Box<int32, ?>`): a class template's parameters were read in no unit of its walk, so taking out what they name did not walk its file again
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  Box<i32> box;
+  std::println(box.get());
+  return 0;
+}
+// expect: 8
+//--- file: box.kpp
+template <typename T, typename Allocator = DefaultAllocator>
+struct Box
+{
+  i32 get() const { return Allocator::Bytes; }
+};
+
+template <i32 N>
+struct SizedAllocator
+{
+  static constexpr i32 Bytes = N;
+};
+//--- file: allocator.kpp
+class DefaultAllocator : public SizedAllocator<8>
+{
+};
+//--- step: the default argument's class taken out
+i32 main()
+{
+  Box<i32> box;
+  std::println(box.get());
+  return 0;
+}
+// error: box.kpp:1: error: 'DefaultAllocator' is not declared
+//--- file: box.kpp
+template <typename T, typename Allocator = DefaultAllocator>
+struct Box
+{
+  i32 get() const { return Allocator::Bytes; }
+};
+
+template <i32 N>
+struct SizedAllocator
+{
+  static constexpr i32 Bytes = N;
+};
+//--- file: allocator.kpp
+i32 unrelated() { return 1; }
+//--- step: added again
+i32 main()
+{
+  Box<i32> box;
+  std::println(box.get());
+  return 0;
+}
+// expect: 8
+//--- file: box.kpp
+template <typename T, typename Allocator = DefaultAllocator>
+struct Box
+{
+  i32 get() const { return Allocator::Bytes; }
+};
+
+template <i32 N>
+struct SizedAllocator
+{
+  static constexpr i32 Bytes = N;
+};
+//--- file: allocator.kpp
+class DefaultAllocator : public SizedAllocator<8>
+{
+};

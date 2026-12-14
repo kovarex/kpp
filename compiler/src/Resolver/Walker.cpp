@@ -17120,7 +17120,17 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
     unit.emplace(recordingDependencies ? impl.dependenciesOf(d, Impl::UNIT_Walk) : nullptr);
   size_t mark = locals.mark();
   if (!d->templateParams.empty())
+  {
+    // A class template's parameters (their types, constraints and default arguments: `typename Allocator = DefaultAllocator`)
+    // are read in the class's own walk, the unit of its checks below: a compile server's edit that takes out or adds what
+    // they name walks the class's file again, which reports what no longer resolves. (Until 2026-12-14 they were read in no
+    // unit: the default argument's class taken out, the server's build said codegen's "a class not instantiated yet" of its
+    // instance alone, where a build from scratch says "'DefaultAllocator' is not declared" first; the edit fuzzer, seed 133.)
+    std::optional<RecordInto> params;
+    if (d->kind == NodeKind::ClassDecl && !recordingInto && !activeSubst)
+      params.emplace(recordingDependencies ? impl.dependenciesOf(d, Impl::UNIT_Walk) : nullptr);
     pushTemplateParams(d->templateParams);
+  }
   switch (d->kind)
   {
     case NodeKind::NamespaceDecl:
