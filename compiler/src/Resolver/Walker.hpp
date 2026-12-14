@@ -1768,6 +1768,16 @@
 
     const Ty* typeOfUnaryOperator(UnaryExpr* u, OperatorCall& call, FunctionDecl*& callee, bool& member);
 
+    // Why C++ has no built-in operator op for operands of the types l and r (r null: a unary operator; ++ and -- prefix or
+    // postfix alike), in an error's words, or empty where it has one ([over.built], [expr.unary.op] to [expr.ass]): `-p`
+    // of a pointer, `f % 2` and `f << 1` of a floating f, `nullptr < nullptr`, `b <=> 1` of a bool b, `p += 1.5`. Empty
+    // too where an operand is of a kind it does not rule on: a class, an enumeration or an explicit type (kpp's own
+    // rules, design.md 8 and 33), a vector, a closure, a dependent or unknown type. le and re, the operands: a literal 0,
+    // and a C header's constant of one (X11's None), is a null pointer constant. `=` only as a requirement's probe asks
+    // it: of a scalar target from a null pointer, a pointer to member or a pointer to function, which conversionRank does
+    // not decide (probedScalarConversion).
+    std::string builtinOperatorRefused(P op, const Ty* l, const Ty* r, Expr* le, Expr* re);
+
     // --- literals ---
 
     const Ty* typeOfLiteral(LiteralExpr* l);

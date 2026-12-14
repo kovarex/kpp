@@ -1,0 +1,14 @@
+// spec: the comparisons of pointers that C++ has stay beside those it lacks (expressions/built_in_operator_cpp_lacks_for_scalar_operands_is_error): of pointers to arrays whose elements differ in const, `f32(*)[4]` and `const f32(*)[4]`, similar types ([conv.qual] 1); of a pointer to a function and a void* cast to the function's pointer type; of a pointer and nullptr
+// found in Blender when the walk began to refuse the built-in operators C++ lacks: blenlib's `R == A` of `float R[4][4]` and `const float A[4][4]` parameters (10 functions of math_matrix_c.cc)
+using Draw = void (*)(i32);
+void draw(i32) {}
+bool same(f32 R[4][4], const f32 A[4][4]) { return R == A; }
+i32 main()
+{
+  f32 m[4][4] = {};
+  f32 n[4][4] = {};
+  Draw d = draw;
+  void* v = (void*)d;
+  std::println(same(m, m), " ", same(m, n), " ", d == (Draw)v, " ", d != nullptr);
+  return 0;
+}

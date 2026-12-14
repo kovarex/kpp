@@ -1,0 +1,42 @@
+// spec: a requirement or a concept that probes a built-in operator on scalar operands is met only where C++ has that operator ([over.built], [expr.unary.op] to [expr.ass]): not `a % a`, `a << 1`, `~a` or `a & a` of a floating a, `-a`, `~a` or `a * 2` of a pointer, `-a`, `a * 2` or `a < b` of std::nullptr_t, `a <=> b` of a bool and an int or of two pointers to functions, `++a` of a bool, a std::nullptr_t or a void*, `a + 1` of a void* or a pointer to a function, `a - b` of pointers to two types or of an int and a pointer, `a == b` of an int and a pointer or of a pointer to a function and a void*, `a += b` of a pointer and a double or of an int and a pointer, `a = b` of an int or a bool from nullptr or of a void* from a pointer to a function; those C++ has stay met (`a < b` of two pointers to objects or to functions, `a - b` of an i32* and a const i32*, `a == nullptr` of a pointer, `b += p` of a bool b and a pointer p, `a == b` and `a < b` of pointers to arrays of f32 and of const f32, similar types); clang's output (until 2026-12-14 each of the first held, and `describe(2.5)` took the overload for integers, a `%` of two doubles let through; found beside templates/default_argument_no_constant_picks_no_specialization_is_error, where kpp took a default of `-nullptr`, D)
+template<typename T> concept Integerish = requires (T a) { a % a; a << 1; ~a; a & a; };
+template<typename T> concept Negatable = requires (T a) { -a; };
+template<typename T> concept Complementable = requires (T a) { ~a; };
+template<typename T> concept Scalable = requires (T a) { a * 2; };
+template<typename T> concept Ordered = requires (T a, T b) { a < b; };
+template<typename T, typename U> concept ThreeWay = requires (T a, U b) { a <=> b; };
+template<typename T> concept Incrementable = requires (T a) { ++a; };
+template<typename T> concept Steppable = requires (T a) { a + 1; };
+template<typename T, typename U> concept Subtractable = requires (T a, U b) { a - b; };
+template<typename T, typename U> concept EqualityComparable = requires (T a, U b) { a == b; };
+template<typename T, typename U> concept AddAssignable = requires (T a, U b) { a += b; };
+template<typename T, typename U> concept Assignable = requires (T a, U b) { a = b; };
+
+template<typename T> requires Integerish<T>
+std::String describe(T) { return "integer"; }
+template<typename T> requires (!Integerish<T>)
+std::String describe(T) { return "other"; }
+
+using Fn = void (*)();
+using Null = decltype(nullptr);
+using Rows = f32 (*)[4];
+using ConstRows = const f32 (*)[4];
+
+i32 main()
+{
+  std::println(Integerish<i32>, " ", Integerish<f64>, " ", Integerish<f32>, " ", Integerish<i32*>);
+  std::println(Negatable<i32*>, " ", Negatable<Null>, " ", Negatable<f64>);
+  std::println(Complementable<f64>, " ", Complementable<i32*>, " ", Complementable<bool>);
+  std::println(Scalable<i32*>, " ", Scalable<Null>, " ", Scalable<char>);
+  std::println(Ordered<Null>, " ", Ordered<i32*>, " ", Ordered<Fn>);
+  std::println(ThreeWay<bool, i32>, " ", ThreeWay<bool, bool>, " ", ThreeWay<Fn, Fn>, " ", ThreeWay<i32*, const i32*>);
+  std::println(Incrementable<bool>, " ", Incrementable<Null>, " ", Incrementable<f64>, " ", Incrementable<void*>);
+  std::println(Steppable<void*>, " ", Steppable<Fn>, " ", Steppable<i32*>);
+  std::println(Subtractable<i32*, i64*>, " ", Subtractable<i32*, const i32*>, " ", Subtractable<i32, i32*>);
+  std::println(EqualityComparable<i32, i32*>, " ", EqualityComparable<i32*, Null>, " ", EqualityComparable<i32*, void*>, " ",
+               EqualityComparable<Fn, void*>, " ", EqualityComparable<Rows, ConstRows>, " ", Ordered<Rows>);
+  std::println(AddAssignable<i32*, f64>, " ", AddAssignable<i32*, i32>, " ", AddAssignable<bool, i32*>, " ", AddAssignable<i32, i32*>);
+  std::println(Assignable<i32, Null>, " ", Assignable<bool, Null>, " ", Assignable<i32*, Null>, " ", Assignable<void*, Fn>);
+  std::println(describe(7), " ", describe(2.5));
+  return 0;
+}
