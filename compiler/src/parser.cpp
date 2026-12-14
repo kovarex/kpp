@@ -9274,6 +9274,15 @@ namespace
             noteRole(pos, FormatTemplateClose);
             if (!acceptTemplateClose())
               error("expected '>' after cast type");
+            // (in the C++ that the converter reads, a name there is an object-like macro whose text brings the
+            // parentheses, which the converter writes: Blender's bpy_app.cc `reinterpret_cast<void *>
+            // G_FLAG_INTERNET_OVERRIDE_PREF_ANY`, until 2026-12-14 "expected '(' in cast", and the rest of the file
+            // written as C++ wrote it)
+            if (dialect == Dialect::Cpp && atIdent() && !at(P::LParen, 1) && !at(P::ColonColon, 1) && !at(P::Less, 1))
+            {
+              c->operand = parseNameExpr(pos);
+              return parsePostfix(c);
+            }
             expect(P::LParen, "expected '(' in cast");
             c->operand = parseExpression();
             expect(P::RParen, "expected ')' in cast");

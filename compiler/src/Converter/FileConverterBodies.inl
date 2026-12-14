@@ -1438,6 +1438,53 @@
       counts.add("comparisons before a conditional that shifts written in parentheses");
     }
 
+    // A named cast of an object-like macro whose text brings the parentheses that C++'s grammar asks for there, which the
+    // parse reads as a name: Blender's bpy_app.cc `reinterpret_cast<void *> G_FLAG_INTERNET_OVERRIDE_PREF_ANY`, BKE_global.hh's
+    // `#define G_FLAG_INTERNET_OVERRIDE_PREF_ANY (G_FLAG_INTERNET_OVERRIDE_PREF_ONLINE | G_FLAG_INTERNET_OVERRIDE_PREF_OFFLINE)`.
+    // Where the text is one parenthesized group, which C++ casts whole, the name is written in parentheses; a text of more,
+    // `(a)[0]`, whose first group alone C++ casts, is a TODO, written as it was (kpp refuses it).
+    void parenthesizeMacroCastOperand(NamedCastExpr* c)
+    {
+      Expr* operand = c->operand;
+      if (!operand || operand->kind != NodeKind::NameExpr || operand->token == 0 || operand->token >= toks.size() ||
+          toks[operand->token - 1].is(P::LParen))
+        return;
+      std::string name(spelling(operand->token));
+      uint32_t offset = toks[operand->token].offset;
+      // (its text where the cast names it, as preExpandedSpelling finds it: the file's own, a header's it sees, a system
+      // header's, a converted header's that the file's #include lines give it there)
+      const std::string* body = cOwnObjectAt(name, offset);
+      if (!body)
+        if (auto macro = objectMacros.find(name); macro != objectMacros.end() && macroHoldsAt(name, offset))
+          body = &macro->second;
+      if (!body && !ownMacroRanges.count(name))
+        if (auto macro = systemObjectMacros.find(name); macro != systemObjectMacros.end())
+          body = &macro->second;
+      std::optional<std::string> included;
+      if (!body && includedObjectTextAt && includedObjectTextAt(in.parsed, name, offset, &included) && included)
+        body = &*included;
+      std::string value = body ? trimmed(collapsedSpaces(*body)) : std::string();
+      size_t close = std::string::npos;
+      for (size_t i = 0, depth = 0; i < value.size() && close == std::string::npos; ++i)
+        if (value[i] == '(')
+          ++depth;
+        else if (value[i] == ')' && depth > 0 && --depth == 0)
+          close = i;
+      if (value.empty() || value[0] != '(' || close + 1 != value.size())
+      {
+        todo(offset, "a named cast of a macro whose text is not one parenthesized group (C++ casts its first group): written as it was");
+        return;
+      }
+      // (the space after the `>` taken, as parenthesizeLessBeforeShiftingConditional takes one: an edit may start at the name)
+      uint32_t after = endOffset(operand->token - 1);
+      if (after < offset && text[after] == ' ')
+        replace(after, 1, "(");
+      else
+        insert(offset, "(");
+      insert(endOffset(operand->token), ")");
+      counts.add("named casts of a macro whose text brings the parentheses written with them");
+    }
+
     // Whether e is a name the front end found a type's declaration for. (C's own, `(size_t)(x).m`, the parse
     // reads as casts of the whole postfix expression, as C++ does.)
     static bool resolvesToType(Expr* e)
@@ -1789,7 +1836,10 @@
           walkExpr(static_cast<ConditionalExpr*>(e)->else_, owner);
           break;
         case NodeKind::CastExpr: walkExpr(static_cast<CastExpr*>(e)->operand, owner); break;
-        case NodeKind::NamedCastExpr: walkExpr(static_cast<NamedCastExpr*>(e)->operand, owner); break;
+        case NodeKind::NamedCastExpr:
+          parenthesizeMacroCastOperand(static_cast<NamedCastExpr*>(e));
+          walkExpr(static_cast<NamedCastExpr*>(e)->operand, owner);
+          break;
         case NodeKind::SizeofExpr:
         {
           auto* s = static_cast<SizeofExpr*>(e);
