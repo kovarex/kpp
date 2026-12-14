@@ -1780,6 +1780,18 @@
     // it: of a scalar target from a null pointer, a pointer to member or a pointer to function, which conversionRank does
     // not decide (probedScalarConversion).
     std::string builtinOperatorRefused(P op, const Ty* l, const Ty* r, Expr* le, Expr* re);
+    // Why C++'s static_cast does not convert the operand, of the type from, to the type to, in an error's words, or empty
+    // where it does ([expr.static.cast]): `static_cast<i32*>(n)` of an integer, `static_cast<i64>(p)` of a pointer, a
+    // pointer to a class to one to an unrelated class, a pointer to a function to a void*, `static_cast<f64>(nullptr)`,
+    // each reinterpret_cast's or no cast's. Rules on scalars (numbers, enumerations, std::nullptr_t, pointers and pointers
+    // to members; an array or a function as its pointer); empty for a reference, a class, a vector, a closure, a dependent
+    // or unknown type, and where classes are not both defined or a base is not known. operand: a literal 0, and a C
+    // header's constant of one, is a null pointer constant. A cast that casts away const is checkCastConst's.
+    std::string staticCastRefused(Expr* operand, const Ty* from, const Ty* to);
+    // Whether e is a literal 0, a null pointer constant ([conv.ptr] 1), or a C header's constant whose value is a literal
+    // 0, as the import makes a constant of such a macro, for C++ reads the macro's literal where it is written: X11's
+    // `#define None 0L` (`context != None`), OpenXR's XR_NULL_HANDLE, which is `0` outside C++.
+    bool nullPointerConstant(Expr* e);
     // Whether e is a name that a function and a variable claim, two top-level entities of one name (the program's error,
     // GlobalScope::topLevelClashes): the walk took one of them, so an operator's error on it would only follow from that
     // error (tests/clashes: `total + measure` in b.kpp, whose `int measure` is a.kpp's `int measure()` too).

@@ -15067,6 +15067,34 @@ auto GlobalScope::Impl::Walker::typeOfUnaryOperator(UnaryExpr* u, OperatorCall& 
   }
 }
 
+auto GlobalScope::Impl::Walker::nullPointerConstant(Expr* e) -> bool
+{
+  while (e && e->kind == NodeKind::ParenExpr)
+    e = static_cast<ParenExpr*>(e)->inner;
+  const ParsedFile* in = nullptr; // the header whose text spells the literal, for a constant of one
+  if (e && e->kind == NodeKind::NameExpr)
+  {
+    Decl* d = static_cast<NameExpr*>(e)->resolved;
+    if (!d || d->kind != NodeKind::VariableDecl || !d->file || !d->file->isImported || !d->file->tokens)
+      return false;
+    auto* v = static_cast<VariableDecl*>(d);
+    if (!v->type || v->type->kind != NodeKind::ConstType || !static_cast<ConstType*>(v->type)->isConst)
+      return false;
+    in = d->file;
+    for (e = v->init; e && e->kind == NodeKind::ParenExpr;)
+      e = static_cast<ParenExpr*>(e)->inner;
+  }
+  if (!e || e->kind != NodeKind::LiteralExpr || static_cast<LiteralExpr*>(e)->literalKind != TokenKind::Number)
+    return false;
+  auto* literal = static_cast<LiteralExpr*>(e);
+  if (!in)
+    return isZeroLiteral(spelling(literal));
+  if (literal->token >= in->tokens->size())
+    return false;
+  const Token& t = (*in->tokens)[literal->token];
+  return isZeroLiteral(in->text.substr(t.offset, t.length));
+}
+
 auto GlobalScope::Impl::Walker::claimedTwice(Expr* e) -> bool
 {
   while (e && e->kind == NodeKind::ParenExpr)
@@ -15084,6 +15112,40 @@ auto GlobalScope::Impl::Walker::claimedTwice(Expr* e) -> bool
     variable = variable || (x.decl && x.decl->kind == NodeKind::VariableDecl && !(x.decl->flags & DF_Typedef));
   }
   return function && variable;
+}
+
+// Two function types alike but for noexcept, whose pointers have a composite pointer type ([expr.type] 4).
+static bool sameFunctionButNoexcept(const Ty* a, const Ty* b)
+{
+  if (a == b)
+    return true;
+  if (a->inner != b->inner || a->variadic != b->variadic || (a->count & ~2u) != (b->count & ~2u) || a->args.size() != b->args.size())
+    return false;
+  for (size_t i = 0; i < a->args.size(); ++i)
+    if (a->args[i] != b->args[i])
+      return false;
+  return true;
+}
+
+// Two types alike but for their qualifiers at each level of pointers and arrays (`i32**` and `const i32* const*`,
+// `f32[4]` and `const f32[4]`, whose const is its elements'), which qualification conversions bring to one ([conv.qual]
+// 1: an array of a bound and one of none are alike too).
+static bool similarTypes(TypeTable& types, const Ty* a, const Ty* b)
+{
+  for (int depth = 0; depth < 16 && a && b; ++depth)
+  {
+    a = types.unqualified(a);
+    b = types.unqualified(b);
+    if (a == b)
+      return true;
+    bool pointers = a->kind == TyKind::Pointer && b->kind == TyKind::Pointer;
+    bool arrays = a->kind == TyKind::Array && b->kind == TyKind::Array && (a->count == b->count || !a->count || !b->count);
+    if (!pointers && !arrays)
+      return false;
+    a = a->inner;
+    b = b->inner;
+  }
+  return false;
 }
 
 auto GlobalScope::Impl::Walker::builtinOperatorRefused(P op, const Ty* l, const Ty* r, Expr* le, Expr* re) -> std::string
@@ -15125,36 +15187,8 @@ auto GlobalScope::Impl::Walker::builtinOperatorRefused(P op, const Ty* l, const 
     const Ty* p = pointee(t);
     return p && p->kind == TyKind::Function;
   };
-  // Two function types alike but for noexcept, whose pointers have a composite pointer type ([expr.type] 4).
-  auto sameFunction = [](const Ty* a, const Ty* b) {
-    if (a == b)
-      return true;
-    if (a->inner != b->inner || a->variadic != b->variadic || (a->count & ~2u) != (b->count & ~2u) || a->args.size() != b->args.size())
-      return false;
-    for (size_t i = 0; i < a->args.size(); ++i)
-      if (a->args[i] != b->args[i])
-        return false;
-    return true;
-  };
-  // Two types alike but for their qualifiers at each level of pointers and arrays (`i32**` and `const i32* const*`,
-  // `f32[4]` and `const f32[4]`, whose const is its elements'), which qualification conversions bring to one ([conv.qual]
-  // 1: an array of a bound and one of none are alike too).
-  auto similar = [&](const Ty* a, const Ty* b) {
-    for (int depth = 0; depth < 16 && a && b; ++depth)
-    {
-      a = types.unqualified(a);
-      b = types.unqualified(b);
-      if (a == b)
-        return true;
-      bool pointers = a->kind == TyKind::Pointer && b->kind == TyKind::Pointer;
-      bool arrays = a->kind == TyKind::Array && b->kind == TyKind::Array && (a->count == b->count || !a->count || !b->count);
-      if (!pointers && !arrays)
-        return false;
-      a = a->inner;
-      b = b->inner;
-    }
-    return false;
-  };
+  auto sameFunction = [](const Ty* a, const Ty* b) { return sameFunctionButNoexcept(a, b); };
+  auto similar = [&](const Ty* a, const Ty* b) { return similarTypes(types, a, b); };
   // Two pointers of a composite pointer type ([expr.type] 4): to similar types, one to void and the other to an object,
   // to a class and a class derived from it (classes not both defined, or with a base not known, are not decided here),
   // or to functions of one type but for noexcept.
@@ -15174,36 +15208,8 @@ auto GlobalScope::Impl::Walker::builtinOperatorRefused(P op, const Ty* l, const 
     return !impl.classDefinition(pa) || !impl.classDefinition(pb) || hasUnknownBase(impl.classScopeOf(pa), 0) ||
            hasUnknownBase(impl.classScopeOf(pb), 0);
   };
-  // A literal 0, a null pointer constant ([conv.ptr] 1): `p == 0` (in a body the literal's own error says to write
-  // nullptr: noteZeroNull). Also a constant of a C header whose value is a literal 0, as the import makes a macro of one,
-  // for C++ reads the macro's literal where it is written: X11's `#define None 0L` (`context != None`), OpenXR's
-  // XR_NULL_HANDLE, which is `0` outside C++.
-  auto zero = [&](Expr* e) {
-    while (e && e->kind == NodeKind::ParenExpr)
-      e = static_cast<ParenExpr*>(e)->inner;
-    const ParsedFile* in = nullptr; // the header whose text spells the literal, for a constant of one
-    if (e && e->kind == NodeKind::NameExpr)
-    {
-      Decl* d = static_cast<NameExpr*>(e)->resolved;
-      if (!d || d->kind != NodeKind::VariableDecl || !d->file || !d->file->isImported || !d->file->tokens)
-        return false;
-      auto* v = static_cast<VariableDecl*>(d);
-      if (!v->type || v->type->kind != NodeKind::ConstType || !static_cast<ConstType*>(v->type)->isConst)
-        return false;
-      in = d->file;
-      for (e = v->init; e && e->kind == NodeKind::ParenExpr;)
-        e = static_cast<ParenExpr*>(e)->inner;
-    }
-    if (!e || e->kind != NodeKind::LiteralExpr || static_cast<LiteralExpr*>(e)->literalKind != TokenKind::Number)
-      return false;
-    auto* literal = static_cast<LiteralExpr*>(e);
-    if (!in)
-      return isZeroLiteral(spelling(literal));
-    if (literal->token >= in->tokens->size())
-      return false;
-    const Token& t = (*in->tokens)[literal->token];
-    return isZeroLiteral(in->text.substr(t.offset, t.length));
-  };
+  // `p == 0` (in a body the literal's own error says to write nullptr: noteZeroNull)
+  auto zero = [&](Expr* e) { return nullPointerConstant(e); };
   bool numbers = l->isArithmetic() && r && r->isArithmetic();
   // C++'s rule that a binary operator o does not meet with these operands, or empty where it does.
   auto binaryRule = [&](P o) -> std::string {
@@ -15353,6 +15359,123 @@ auto GlobalScope::Impl::Walker::builtinOperatorRefused(P op, const Ty* l, const 
       std::string rule = binaryRule(op);
       return rule.empty() ? rule : refused(rule);
     }
+  }
+}
+
+auto GlobalScope::Impl::Walker::staticCastRefused(Expr* operand, const Ty* from, const Ty* to) -> std::string
+{
+  // Until 2026-12-14 a static_cast between scalar types took any pair of them, as a C cast does: `static_cast<i32*>(n)`
+  // of an integer, `static_cast<i64>(p)` of a pointer, `static_cast<B*>(&a)` of a class unrelated to a's, `static_cast<
+  // void*>(f)` of a pointer to a function compiled as reinterpret_cast's, `static_cast<f64>(nullptr)` reached code
+  // generation's "not supported", and a requirement that probes one held where C++'s does not: of a matrix of 9,648
+  // requirements, casts and calls over 20 scalar types and 12 classes, 192 casts held in kpp that clang refuses.
+  auto ruled = [&](const Ty* t) {
+    if (!t || !t->isKnown() || types.isDependent(t) || Impl::mentionsUnknown(t))
+      return false;
+    switch (t->kind)
+    {
+      case TyKind::Bool: case TyKind::Char: case TyKind::Int: case TyKind::Float: case TyKind::Enum: case TyKind::Nullptr:
+      case TyKind::Pointer: case TyKind::Array: case TyKind::Function: case TyKind::MemberPointer:
+        return true;
+      default:
+        return false;
+    }
+  };
+  if (!from || !to || to->isReference())
+    return {};
+  const Ty* f = types.unqualified(types.stripRef(from));
+  const Ty* t = types.unqualified(to);
+  if (!ruled(f) || !ruled(t) || t->kind == TyKind::Array || t->kind == TyKind::Function)
+    return {};
+  // The operand as it decays: an array to a pointer to its element, a function to a pointer to it ([expr.static.cast] 8).
+  if (f->kind == TyKind::Array && f->inner)
+    f = types.pointer(f->inner);
+  else if (f->kind == TyKind::Function)
+    f = types.pointer(f);
+  // (a bool of any scalar: the boolean conversion, std::nullptr_t's in a direct-initialization, [conv.bool] 1)
+  if (f == t || t->kind == TyKind::Bool)
+    return {};
+  auto integral = [](const Ty* x) { return x->kind == TyKind::Bool || x->kind == TyKind::Char || x->kind == TyKind::Int; };
+  auto number = [](const Ty* x) { return x->isArithmetic() || x->kind == TyKind::Enum; };
+  // Classes one of which derives from the other, or classes not both defined, or with a base not known: not decided here.
+  auto related = [&](const Ty* a, const Ty* b) {
+    if (impl.isBaseClass(a, b) || impl.isBaseClass(b, a))
+      return true;
+    return !impl.classDefinition(a) || !impl.classDefinition(b) || hasUnknownBase(impl.classScopeOf(a), 0) ||
+           hasUnknownBase(impl.classScopeOf(b), 0);
+  };
+  bool null = f->kind == TyKind::Nullptr || (integral(f) && nullPointerConstant(operand));
+  std::string head =
+    "static_cast<" + types.toString(to, &impl.symbols) + "> does not convert " + types.toString(f, &impl.symbols) + ": ";
+  switch (t->kind)
+  {
+    case TyKind::Char: case TyKind::Int: case TyKind::Float:
+      if (number(f))
+        return {};
+      if (f->kind == TyKind::Pointer && t->kind == TyKind::Float)
+        return head + "no cast makes a floating value of a pointer ([expr.static.cast], [expr.reinterpret.cast] 4)";
+      if (f->kind == TyKind::Pointer)
+        return head + "a pointer becomes an integer by reinterpret_cast alone ([expr.static.cast], [expr.reinterpret.cast] 4)";
+      if (f->kind == TyKind::Nullptr)
+        return head +
+               "std::nullptr_t converts to a pointer, a pointer to a member or a bool alone ([conv.ptr] 1, [conv.mem] 1, [conv.bool] 1)";
+      return head + "a pointer to a member converts to a bool alone ([conv.bool] 1)";
+    case TyKind::Enum:
+      if (number(f))
+        return {};
+      return head + "an enumeration is made of a number or an enumeration alone ([expr.static.cast] 10)";
+    case TyKind::Nullptr:
+      if (null)
+        return {};
+      return head + "a std::nullptr_t is made of nullptr or a literal 0 alone ([conv.ptr] 1)";
+    case TyKind::MemberPointer:
+    {
+      if (null)
+        return {};
+      if (f->kind != TyKind::MemberPointer)
+        return head +
+               "a pointer to a member is made of nullptr, a literal 0 or a pointer to a member alone ([conv.mem] 1, [expr.static.cast] 12)";
+      // One of the same member type, in a class one of which derives from the other ([conv.mem] 2, [expr.static.cast] 12).
+      const Ty* fm = types.unqualified(f->inner);
+      const Ty* tm = types.unqualified(t->inner);
+      if (fm != tm && !(fm->kind == TyKind::Function && tm->kind == TyKind::Function && sameFunctionButNoexcept(fm, tm)))
+        return head +
+               "pointers to members of two types convert by reinterpret_cast alone ([expr.static.cast] 12, [expr.reinterpret.cast] 10)";
+      const Ty* fc = f->args.empty() ? nullptr : f->args[0];
+      const Ty* tc = t->args.empty() ? nullptr : t->args[0];
+      if (f->decl == t->decl || !fc || !tc || fc->kind != TyKind::Class || tc->kind != TyKind::Class || related(fc, tc))
+        return {};
+      return head + "pointers to members of two unrelated classes convert by reinterpret_cast alone ([expr.static.cast] 12, "
+                    "[expr.reinterpret.cast] 10)";
+    }
+    case TyKind::Pointer:
+    {
+      if (null)
+        return {};
+      if (integral(f) || f->kind == TyKind::Enum)
+        return head + (f->kind == TyKind::Enum ? "an enumeration" : "an integer") +
+               " becomes a pointer by reinterpret_cast alone ([expr.static.cast], [expr.reinterpret.cast] 5)";
+      if (f->kind != TyKind::Pointer)
+        return head + "no cast makes a pointer of it ([expr.static.cast], [expr.reinterpret.cast])";
+      const Ty* pf = types.unqualified(f->inner);
+      const Ty* pt = types.unqualified(t->inner);
+      bool fromFunction = pf->kind == TyKind::Function;
+      bool toFunction = pt->kind == TyKind::Function;
+      if (fromFunction && toFunction && sameFunctionButNoexcept(pf, pt))
+        return {};
+      if (fromFunction && toFunction)
+        return head + "pointers to two function types convert by reinterpret_cast alone ([expr.reinterpret.cast] 6)";
+      if (fromFunction || toFunction)
+        return head +
+               "a pointer to a function and a pointer to an object convert by reinterpret_cast alone ([expr.reinterpret.cast] 8)";
+      if (pf->kind == TyKind::Void || pt->kind == TyKind::Void || similarTypes(types, pf, pt) ||
+          (pf->kind == TyKind::Class && pt->kind == TyKind::Class && related(pf, pt)))
+        return {};
+      return head + "a pointer to one type becomes a pointer to another by reinterpret_cast alone, or through a void*, unless "
+                    "one type is a class derived from the other ([expr.static.cast] 11, 13, [expr.reinterpret.cast] 7)";
+    }
+    default:
+      return {};
   }
 }
 
@@ -19022,6 +19145,15 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         operand = c->operand && c->operand->ty ? c->operand->ty : operand;
         if (!castConstructs(t, c->operand, c->token)) // `static_cast<Number>(1)`
           return unknown(Why::Overload);
+        // `static_cast<i32*>(n)`, `static_cast<void*>(f)` of a pointer to a function: an error, and in a requirement's
+        // probe or a substitution no valid expression.
+        if (std::string refused = staticCastRefused(c->operand, operand, t); !refused.empty())
+        {
+          if (!substituting) // (there a substitution failure)
+            reportHere(c->token, refused);
+          if (probing || substituting)
+            return unknown(Why::Unsupported);
+        }
       }
       checkCastConst(c, operand, t); // `static_cast<S&&>(s)` of a const s
       return record(e, formedOnly(c->castKind == Kw::static_cast_ ? probedCast(t, operand) : t, c->operand));

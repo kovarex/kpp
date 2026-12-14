@@ -1,0 +1,70 @@
+// spec: a static_cast that C++'s static_cast does not make of its scalar operand is an error where it is written ([expr.static.cast], [expr.reinterpret.cast]): an integer to a pointer and a pointer to an integer (reinterpret_cast's), a double to a pointer and a pointer to a double (no cast's), std::nullptr_t to a double or an enumeration, an int to std::nullptr_t, a pointer to a function to a void* and a void* to one, a pointer to a function to another function's, a pointer to a class to one to an unrelated class, an i32* to an i64*, a pointer to a member to an int, an int to a pointer to a member, an enumeration to a pointer and a pointer to an enumeration, the name of a function to a void*; until 2026-12-14 kpp took each as reinterpret_cast takes it or as a C cast does, without a word (`static_cast<f64>(nullptr)` reached code generation's "not supported")
+// error: static_cast_cpp_refuses_for_scalar_operands_is_error.kpp:52: error: static_cast<int32*> does not convert int64: an integer becomes a pointer by reinterpret_cast alone ([expr.static.cast], [expr.reinterpret.cast] 5)
+// error: static_cast_cpp_refuses_for_scalar_operands_is_error.kpp:53: error: static_cast<int64> does not convert int32*: a pointer becomes an integer by reinterpret_cast alone ([expr.static.cast], [expr.reinterpret.cast] 4)
+// error: static_cast_cpp_refuses_for_scalar_operands_is_error.kpp:54: error: static_cast<double> does not convert int32*: no cast makes a floating value of a pointer ([expr.static.cast], [expr.reinterpret.cast] 4)
+// error: static_cast_cpp_refuses_for_scalar_operands_is_error.kpp:55: error: static_cast<int32*> does not convert double: no cast makes a pointer of it ([expr.static.cast], [expr.reinterpret.cast])
+// error: static_cast_cpp_refuses_for_scalar_operands_is_error.kpp:56: error: static_cast<double> does not convert nullptr_t: std::nullptr_t converts to a pointer, a pointer to a member or a bool alone ([conv.ptr] 1, [conv.mem] 1, [conv.bool] 1)
+// error: static_cast_cpp_refuses_for_scalar_operands_is_error.kpp:57: error: static_cast<Mode> does not convert nullptr_t: an enumeration is made of a number or an enumeration alone ([expr.static.cast] 10)
+// error: static_cast_cpp_refuses_for_scalar_operands_is_error.kpp:58: error: static_cast<nullptr_t> does not convert int32: a std::nullptr_t is made of nullptr or a literal 0 alone ([conv.ptr] 1)
+// error: static_cast_cpp_refuses_for_scalar_operands_is_error.kpp:59: error: static_cast<void*> does not convert void()*: a pointer to a function and a pointer to an object convert by reinterpret_cast alone ([expr.reinterpret.cast] 8)
+// error: static_cast_cpp_refuses_for_scalar_operands_is_error.kpp:60: error: static_cast<void()*> does not convert void*: a pointer to a function and a pointer to an object convert by reinterpret_cast alone ([expr.reinterpret.cast] 8)
+// error: static_cast_cpp_refuses_for_scalar_operands_is_error.kpp:61: error: static_cast<void(int32)*> does not convert void()*: pointers to two function types convert by reinterpret_cast alone ([expr.reinterpret.cast] 6)
+// error: static_cast_cpp_refuses_for_scalar_operands_is_error.kpp:62: error: static_cast<B*> does not convert A*: a pointer to one type becomes a pointer to another by reinterpret_cast alone, or through a void*, unless one type is a class derived from the other ([expr.static.cast] 11, 13, [expr.reinterpret.cast] 7)
+// error: static_cast_cpp_refuses_for_scalar_operands_is_error.kpp:63: error: static_cast<int64*> does not convert int32*: a pointer to one type becomes a pointer to another by reinterpret_cast alone, or through a void*, unless one type is a class derived from the other ([expr.static.cast] 11, 13, [expr.reinterpret.cast] 7)
+// error: static_cast_cpp_refuses_for_scalar_operands_is_error.kpp:64: error: static_cast<int32> does not convert int32 Holder::*: a pointer to a member converts to a bool alone ([conv.bool] 1)
+// error: static_cast_cpp_refuses_for_scalar_operands_is_error.kpp:65: error: static_cast<int32 Holder::*> does not convert int64: a pointer to a member is made of nullptr, a literal 0 or a pointer to a member alone ([conv.mem] 1, [expr.static.cast] 12)
+// error: static_cast_cpp_refuses_for_scalar_operands_is_error.kpp:66: error: static_cast<int32*> does not convert Mode: an enumeration becomes a pointer by reinterpret_cast alone ([expr.static.cast], [expr.reinterpret.cast] 5)
+// error: static_cast_cpp_refuses_for_scalar_operands_is_error.kpp:67: error: static_cast<Mode> does not convert int32*: an enumeration is made of a number or an enumeration alone ([expr.static.cast] 10)
+// error: static_cast_cpp_refuses_for_scalar_operands_is_error.kpp:68: error: static_cast<void*> does not convert void()*: a pointer to a function and a pointer to an object convert by reinterpret_cast alone ([expr.reinterpret.cast] 8)
+struct A
+{
+  i32 a = 0;
+};
+
+struct B
+{
+  i32 b = 0;
+};
+
+struct Holder
+{
+  i32 x = 0;
+};
+
+enum class Mode : i32 { On, Off };
+
+void target() {}
+
+using Fn = void (*)();
+using Fn2 = void (*)(i32);
+using Null = decltype(nullptr);
+
+i32 main()
+{
+  i64 n = 5;
+  i32 x = 3;
+  i32* p = &x;
+  f64 d = 2.5;
+  A a;
+  Fn fn = &target;
+  i32 Holder::* m = &Holder::x;
+  Mode mode = Mode::On;
+  (void)static_cast<i32*>(n);
+  (void)static_cast<i64>(p);
+  (void)static_cast<f64>(p);
+  (void)static_cast<i32*>(d);
+  (void)static_cast<f64>(nullptr);
+  (void)static_cast<Mode>(nullptr);
+  (void)static_cast<Null>(x);
+  (void)static_cast<void*>(fn);
+  (void)static_cast<Fn>(static_cast<void*>(p));
+  (void)static_cast<Fn2>(fn);
+  (void)static_cast<B*>(&a);
+  (void)static_cast<i64*>(p);
+  (void)static_cast<i32>(m);
+  (void)static_cast<i32 Holder::*>(n);
+  (void)static_cast<i32*>(mode);
+  (void)static_cast<Mode>(p);
+  (void)static_cast<void*>(target);
+  return 0;
+}
