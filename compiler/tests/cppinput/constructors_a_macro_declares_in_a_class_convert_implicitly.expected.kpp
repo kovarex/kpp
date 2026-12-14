@@ -1,0 +1,78 @@
+// cppinput: the converting constructors and conversion operators that a macro's expansion declares in a class's body,
+// and in a class it defines, convert implicitly, as the class's own unmarked ones do in C++: Blender's shader_tool
+// writes each node's constructors with `#define NODE_COMMON(Type) ... Type(const Node &node) : Node(...) {}` in its
+// struct (`struct Expr : Node { NODE_COMMON(Expr); };`, `Expr e = node;`), and DNA_DEFINE_CXX_METHODS(Mesh) a Mesh's
+// from the dna::internal::ShallowDataConstRef<Mesh> that `Tex tex = dna::shallow_copy(...)` gives. Until 2026-12-14
+// the conversion wrote such an expansion without `implicit`: "copy-initialising Expr from Node by its constructor, which
+// converts only when marked implicit" (257 errors of kpp's check of Blender's conversion). The copy and move
+// constructors stay as they are; an `explicit` one loses the word, and `explicit(false)` is `implicit(!false)`, as the
+// class's own are (until 2026-12-14 kept: "constructors are explicit by default: remove `explicit`").
+
+struct Node
+{
+  i32 kind = 0;
+  i32 type() const { return this->kind; }
+};
+
+struct Expr : Node
+{
+  static constexpr i32 Value = 3; Expr() = default; implicit Expr(const Node &node) : Node(node.type() == 3 ? node : Node{}) {};
+
+  i32 twice() const { return this->type() * 2; }
+};
+
+template<typename T>
+struct ShallowRef
+{
+  const T *pointer;
+};
+
+template<typename T> ShallowRef<T> shallow(const T &other) { return {&other}; }
+
+struct Tally
+{
+  Tally() = default;
+  /* Its copies are made only from a ShallowRef. */
+  Tally(const Tally &other) = delete;
+  Tally(Tally &&other) noexcept = delete;
+  Tally &operator=(const Tally &other) = delete;
+  implicit Tally(const ShallowRef<Tally> ref) : Tally() { copy_from(*ref.pointer); }
+  template<typename Scale> implicit Tally(Scale scale, i32 offset = 0) : Tally() { total = i32(scale) + offset; }
+  Tally(const char *text) : Tally() { total = text[0] - '0'; }
+  implicit operator i32() const { return total; }
+  void copy_from(const Tally &other) { this->total = other.total; }
+  i32 total = 0;
+};
+
+struct Meters { i32 value; implicit Meters(i32 v) : value(v) {} Meters(const Meters &other) : value(other.value + 1) {} implicit(!false) Meters(const char *text) : value(text[0] - '0') {} };
+
+private i32 length(Meters m) { return m.value; }
+
+private Expr asExpr(const Node &node)
+{
+  Expr e = node;
+  return e;
+}
+
+i32 main()
+{
+  Node n;
+  n.kind = 3;
+  Expr e = asExpr(n);
+  if (e.twice() != 6 || Expr::Value != 3)
+    return 1;
+  Tally a;
+  a.total = 5;
+  Tally b = shallow(a);
+  Tally c = 2.5;
+  Tally d("7");
+  i32 total = b;
+  if (total != 5 || i32(c) != 2 || i32(d) != 7)
+    return 2;
+  Meters m = 7;
+  Meters q = "4";
+  if (length(m) != 8 || length(q) != 5)
+    return 3;
+  std::print(total, " ", i32(c), " ", i32(d), " ", length(m), " ", length(q), "\n");
+  return 0;
+}

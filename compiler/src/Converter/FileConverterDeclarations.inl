@@ -2860,6 +2860,14 @@
         return;
       }
       std::string condition(text.substr(endOffset(at + 1), toks[close].offset - endOffset(at + 1)));
+      replace(toks[at].offset, endOffset(close) - toks[at].offset, "implicit(" + explicitConditionTurned(condition) + ")");
+      counts.add("explicit(condition) written as implicit(!condition)");
+    }
+
+    // An `explicit(condition)`'s condition turned round, for kpp's implicit(...): a negation's operand, else `!condition`,
+    // `!(condition)` where it is no operand.
+    static std::string explicitConditionTurned(std::string condition)
+    {
       while (!condition.empty() && isspace((unsigned char)condition.front()))
         condition.erase(0, 1);
       while (!condition.empty() && isspace((unsigned char)condition.back()))
@@ -2881,11 +2889,9 @@
         }
         return depth == 0;
       };
-      std::string turned = condition.size() > 1 && condition[0] == '!' && operand(std::string_view(condition).substr(1)) ? condition.substr(1)
-                         : operand(condition)                                                                     ? "!" + condition
-                                                                                                                   : "!(" + condition + ")";
-      replace(toks[at].offset, endOffset(close) - toks[at].offset, "implicit(" + turned + ")");
-      counts.add("explicit(condition) written as implicit(!condition)");
+      return condition.size() > 1 && condition[0] == '!' && operand(std::string_view(condition).substr(1)) ? condition.substr(1)
+           : operand(condition)                                                                     ? "!" + condition
+                                                                                                     : "!(" + condition + ")";
     }
 
     // Whether a function is virtual by an object macro among its specifiers, which the parse passed over (skipMacroSpecifier)

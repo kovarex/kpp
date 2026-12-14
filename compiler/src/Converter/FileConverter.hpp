@@ -2326,6 +2326,372 @@
       return depth == 0;
     }
 
+    // The name of the class whose body is the innermost brace around offset, or "" where that brace is no class's (a
+    // namespace's, a function's, an initializer's) or there is none (classHeadName).
+    std::string classNameAround(uint32_t offset)
+    {
+      if (openBraceBefore.size() != toks.size())
+      {
+        openBraceBefore.assign(toks.size(), UINT32_MAX);
+        std::vector<uint32_t> open;
+        for (uint32_t k = 0; k < toks.size(); ++k)
+        {
+          if (toks[k].is(P::RBrace) && !open.empty())
+            open.pop_back();
+          openBraceBefore[k] = open.empty() ? UINT32_MAX : open.back();
+          if (toks[k].is(P::LBrace))
+            open.push_back(k);
+        }
+      }
+      uint32_t k = uint32_t(std::lower_bound(toks.begin(), toks.end(), offset, [](const Token& t, uint32_t o) { return t.offset < o; }) - toks.begin());
+      uint32_t brace = k < toks.size() ? openBraceBefore[k] : UINT32_MAX;
+      if (brace == UINT32_MAX)
+        return std::string();
+      std::vector<std::string> head; // (its head's tokens, back to a `;`, `{` or `}`)
+      for (uint32_t j = brace; j-- > 0 && !toks[j].is(P::Semi) && !toks[j].is(P::LBrace) && !toks[j].is(P::RBrace);)
+        head.insert(head.begin(), std::string(spelling(j)));
+      return classHeadName(head);
+    }
+    std::vector<uint32_t> openBraceBefore; // (each token's innermost brace open before it, UINT32_MAX for none: classNameAround)
+
+    // The class a `{` after the tokens of head opens: the name after its last `class`, `struct` or `union` (no
+    // enumeration's), the last before its bases and outside a specialization's arguments (`struct Expr : Node`,
+    // `template<> struct Pick<int>`, `struct BLI_EXPORT Mesh`, `struct alignas(16) [[nodiscard]] Cell final`); "" where
+    // the head is none (a parenthesis but an attribute's or alignas', or an `=`, after it: `struct S *make() {`, `struct
+    // S s = {`).
+    static std::string classHeadName(const std::vector<std::string>& head)
+    {
+      size_t keyword = head.size();
+      for (size_t j = head.size(); j-- > 0;)
+        if ((head[j] == "class" || head[j] == "struct" || head[j] == "union") && !(j > 0 && head[j - 1] == "enum"))
+        {
+          keyword = j;
+          break;
+        }
+      if (keyword == head.size())
+        return std::string();
+      std::string name;
+      int angles = 0;
+      for (size_t j = keyword + 1; j < head.size(); ++j)
+      {
+        const std::string& t = head[j];
+        if (t == "(" || t == "[")
+        {
+          bool attribute = t == "[" || (j > 0 && (head[j - 1] == "alignas" || head[j - 1] == "__attribute__" || head[j - 1] == "__declspec"));
+          if (!attribute || angles > 0)
+            return angles > 0 ? name : std::string();
+          int depth = 0;
+          for (; j < head.size(); ++j)
+          {
+            depth += head[j] == "(" || head[j] == "[" ? 1 : head[j] == ")" || head[j] == "]" ? -1 : 0;
+            if (depth == 0)
+              break;
+          }
+          continue;
+        }
+        if (t == "<")
+          ++angles;
+        else if (t == ">" || t == ">>")
+          angles -= t == ">>" ? 2 : 1;
+        else if (angles > 0)
+          continue;
+        else if (t == ":" || t == "=" || t == ";")
+          return t == ":" ? name : std::string();
+        else if (!t.empty() && (isalpha((unsigned char)t[0]) || t[0] == '_') && t != "final" && t != "__attribute__" &&
+                 t != "__declspec" && t != "alignas")
+          name = t;
+      }
+      return name;
+    }
+
+    // A macro's expansion written in a class's body (className, "" for none) with `implicit` before the converting
+    // constructors and the conversion operators it declares there, and in the classes it defines, as the parse's are
+    // (convertingConstructor): shader_tool's ast.hh writes each node's constructors with `#define NODE_COMMON(Type)
+    // ... Type() = default; Type(const Node &node) : Node(...) {}` in its struct (`struct Expr : Node { NODE_COMMON(Expr);
+    // };`), and Blender's DNA_DEFINE_CXX_METHODS(Mesh) a Mesh's from a dna::internal::ShallowDataConstRef<Mesh>, which C++
+    // takes by a copy-initialization (`Expr e = node;`, `Tex tex = dna::shallow_copy(...)`): until 2026-12-14 left
+    // explicit, as kpp's constructors are unless marked, and "copy-initialising Expr from Node by its constructor, which
+    // converts only when marked implicit" (257 of Blender's errors). A declaration starts the expansion where the use
+    // starts one (atDeclaration), or follows a `;`, a `{`, a `}` or an access specifier's `:` in it, after its specifiers
+    // (`constexpr`, `inline`, attributes, a template's head: `template<typename T> implicit Wrap(T value)`). A constructor
+    // converts where it takes an argument, the rest of its parameters defaults, and is no copy or move constructor (its
+    // first parameter of another type than its class's name, with const and references: `Mesh(const Mesh &other)` is
+    // not, `Mesh(const dna::internal::ShallowDataConstRef<Mesh> ref)` is), or a template or a pack takes it. One marked
+    // `explicit` loses the word, and `explicit(condition)` is implicit(...) of the condition turned round, as the parse's
+    // (writeExplicitByDefault; until 2026-12-14 kept, "constructors are explicit by default: remove `explicit`"). marked
+    // counts those marked `implicit`, unmarked those whose `explicit` went.
+    static std::string implicitInClassExpansion(const std::string& s, const std::string& className, bool atDeclaration, int& marked, int& unmarked)
+    {
+      struct Piece
+      {
+        size_t begin, end;
+        bool word;
+      };
+      std::vector<Piece> pieces;
+      for (size_t i = 0; i < s.size();)
+      {
+        char c = s[i];
+        if (isspace((unsigned char)c))
+          ++i;
+        else if (s.compare(i, 2, "//") == 0)
+          i = std::min(s.find('\n', i), s.size());
+        else if (s.compare(i, 2, "/*") == 0)
+        {
+          size_t e = s.find("*/", i + 2);
+          i = e == std::string::npos ? s.size() : e + 2;
+        }
+        else if (isalpha((unsigned char)c) || c == '_' || isdigit((unsigned char)c))
+        {
+          size_t e = i;
+          while (e < s.size() && (isIdentChar(s[e]) || (isdigit((unsigned char)c) && (s[e] == '.' || (s[e] == '\'' && isDigitSeparator(s, e)) ||
+                                                                                       ((s[e] == '+' || s[e] == '-') && e > i && (s[e - 1] == 'e' || s[e - 1] == 'E'))))))
+            ++e;
+          if (e < s.size() && (s[e] == '"' || s[e] == '\'') && !isdigit((unsigned char)c))
+          {
+            i = e; // (a literal's prefix: L"...", u8'x')
+            continue;
+          }
+          pieces.push_back({i, e, !isdigit((unsigned char)c)});
+          i = e;
+        }
+        else if (c == '"' || c == '\'')
+        {
+          size_t e = i + 1;
+          while (e < s.size() && s[e] != c && s[e] != '\n')
+            e += s[e] == '\\' ? 2 : 1;
+          pieces.push_back({i, std::min(e + 1, s.size()), false});
+          i = std::min(e + 1, s.size());
+        }
+        else
+        {
+          static const char* const multiple[] = {"...", "::", "->", "&&", "||", "==", "!=", "<=", ">=", "<<", ">>", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "++", "--"};
+          size_t length = 1;
+          for (const char* m : multiple)
+            if (s.compare(i, strlen(m), m) == 0)
+            {
+              length = strlen(m);
+              break;
+            }
+          pieces.push_back({i, i + length, false});
+          i += length;
+        }
+      }
+      auto is = [&](size_t k, const char* t) { return k < pieces.size() && s.compare(pieces[k].begin, pieces[k].end - pieces[k].begin, t) == 0 &&
+                                                      strlen(t) == pieces[k].end - pieces[k].begin; };
+      auto text = [&](size_t k) { return s.substr(pieces[k].begin, pieces[k].end - pieces[k].begin); };
+      // (k's matching close, from an open `(`, `[`, `{` or `<` at k; pieces.size() where none)
+      auto closing = [&](size_t k, bool angles)
+      {
+        int depth = 0;
+        for (size_t j = k; j < pieces.size(); ++j)
+        {
+          if (is(j, "(") || is(j, "[") || is(j, "{") || (angles && is(j, "<")))
+            ++depth;
+          else if (is(j, ")") || is(j, "]") || is(j, "}") || (angles && is(j, ">")))
+            --depth;
+          else if (angles && is(j, ">>"))
+            depth -= 2;
+          if (depth <= 0)
+            return j;
+        }
+        return pieces.size();
+      };
+      // (k's matching open, from a close `)`, `]` or `>` at k; pieces.size() where none)
+      auto opening = [&](size_t k)
+      {
+        int depth = 0;
+        for (size_t j = k + 1; j-- > 0;)
+        {
+          if (is(j, ")") || is(j, "]") || is(j, "}") || is(j, ">"))
+            ++depth;
+          else if (is(j, ">>"))
+            depth += 2;
+          else if (is(j, "(") || is(j, "[") || is(j, "{") || is(j, "<"))
+            --depth;
+          if (depth <= 0)
+            return depth == 0 ? j : pieces.size();
+        }
+        return pieces.size();
+      };
+      std::vector<std::string> classes = {className}; // (the class of each open brace, "" for one of no class)
+      struct Edit
+      {
+        size_t begin, end;
+        std::string text;
+      };
+      std::vector<Edit> edits; // (in s, in order: `implicit ` inserted, an `explicit` taken out)
+      for (size_t k = 0; k < pieces.size(); ++k)
+      {
+        if (is(k, "{"))
+        {
+          std::vector<std::string> head;
+          for (size_t j = k; j-- > 0 && !is(j, ";") && !is(j, "{") && !is(j, "}");)
+            head.insert(head.begin(), text(j));
+          classes.push_back(classHeadName(head));
+          continue;
+        }
+        if (is(k, "}"))
+        {
+          if (classes.size() > 1)
+            classes.pop_back();
+          continue;
+        }
+        const std::string& owner = classes.back();
+        bool constructor = !owner.empty() && pieces[k].word && text(k) == owner && is(k + 1, "(");
+        bool conversion = !owner.empty() && is(k, "operator") && k + 1 < pieces.size() && (pieces[k + 1].word || is(k + 1, "::")) &&
+                          !is(k + 1, "new") && !is(k + 1, "delete") && !is(k + 1, "co_await");
+        if (!constructor && !conversion)
+          continue;
+        // (its specifiers before it, back to where its declaration starts)
+        size_t first = k;
+        bool isImplicit = false, isTemplate = false, attributesDone = false;
+        size_t explicitAt = pieces.size(); // (its `explicit`)
+        size_t at = k; // (where `implicit ` goes: after a template's head and attributes, before the other specifiers)
+        while (first > 0)
+        {
+          size_t p = first - 1;
+          if (pieces[p].word && (text(p) == "inline" || text(p) == "constexpr" || text(p) == "consteval" || text(p) == "constinit" ||
+                                 text(p) == "explicit" || text(p) == "implicit" || (conversion && text(p) == "virtual")))
+          {
+            isImplicit = isImplicit || text(p) == "implicit";
+            explicitAt = text(p) == "explicit" ? p : explicitAt;
+            first = p;
+            if (!attributesDone)
+              at = p;
+          }
+          else if (is(p, "]") && p > 0 && is(p - 1, "]"))
+          {
+            size_t open = opening(p);
+            if (open == pieces.size())
+              break;
+            first = open;
+            attributesDone = true;
+          }
+          else if (is(p, ")") && opening(p) != pieces.size() && opening(p) > 0 &&
+                   (is(opening(p) - 1, "explicit") || is(opening(p) - 1, "__attribute__")))
+          {
+            first = opening(p) - 1;
+            if (is(first, "explicit"))
+              explicitAt = first;
+            if (is(first, "explicit") && !attributesDone)
+              at = first;
+            else if (!is(first, "explicit"))
+              attributesDone = true;
+          }
+          else if ((is(p, ">") || is(p, ">>")) && opening(p) != pieces.size() && opening(p) > 0 && is(opening(p) - 1, "template"))
+          {
+            isTemplate = true;
+            first = opening(p) - 1;
+            attributesDone = true;
+          }
+          else
+            break;
+        }
+        bool declarationStart = first == 0 ? atDeclaration
+                                           : is(first - 1, ";") || is(first - 1, "{") || is(first - 1, "}") ||
+                                               (is(first - 1, ":") && first >= 2 && (is(first - 2, "public") || is(first - 2, "protected") || is(first - 2, "private")));
+        if (!declarationStart || isImplicit)
+          continue;
+        size_t close = constructor ? closing(k + 1, false) : pieces.size();
+        // (not a member that a function returns the class from, `Node (*make)(int);`)
+        if (constructor && (close == pieces.size() || is(k + 2, "*") || is(k + 2, "&") || is(close + 1, "(") || is(close + 1, "[")))
+          continue;
+        // (an `explicit` goes, as kpp's constructors and conversion operators are explicit unless marked; `explicit(condition)`
+        // is implicit(...) of the condition turned round: the parse's, writeExplicitByDefault)
+        if (explicitAt != pieces.size())
+        {
+          if (is(explicitAt + 1, "("))
+          {
+            size_t end = closing(explicitAt + 1, false);
+            if (end == pieces.size())
+              continue;
+            std::string condition = s.substr(pieces[explicitAt + 1].end, pieces[end].begin - pieces[explicitAt + 1].end);
+            edits.push_back({pieces[explicitAt].begin, pieces[end].end, "implicit(" + explicitConditionTurned(condition) + ")"});
+          }
+          else
+          {
+            size_t end = pieces[explicitAt].end;
+            while (end < s.size() && isspace((unsigned char)s[end]))
+              ++end;
+            edits.push_back({pieces[explicitAt].begin, end, ""});
+          }
+          ++unmarked;
+          continue;
+        }
+        if (constructor)
+        {
+          // (its parameters: their pieces, split at the commas outside brackets, a type's angle brackets too)
+          std::vector<std::pair<size_t, size_t>> parameters;
+          size_t from = k + 2;
+          int depth = 0;
+          bool inDefault = false;
+          for (size_t j = k + 2; j < close; ++j)
+          {
+            if (is(j, "(") || is(j, "[") || is(j, "{") || (!inDefault && is(j, "<")))
+              ++depth;
+            else if (is(j, ")") || is(j, "]") || is(j, "}") || (!inDefault && is(j, ">")))
+              --depth;
+            else if (!inDefault && is(j, ">>"))
+              depth -= 2;
+            else if (depth == 0 && is(j, "="))
+              inDefault = true;
+            else if (depth == 0 && is(j, ","))
+            {
+              parameters.push_back({from, j});
+              from = j + 1;
+              inDefault = false;
+            }
+          }
+          if (from < close)
+            parameters.push_back({from, close});
+          if (parameters.empty() || (parameters.size() == 1 && parameters[0].second == parameters[0].first + 1 && is(parameters[0].first, "void")))
+            continue;
+          auto has = [&](std::pair<size_t, size_t> parameter, const char* t)
+          {
+            int depth = 0;
+            for (size_t j = parameter.first; j < parameter.second; ++j)
+            {
+              depth += is(j, "(") || is(j, "[") || is(j, "{") ? 1 : is(j, ")") || is(j, "]") || is(j, "}") ? -1 : 0;
+              if (depth == 0 && is(j, t))
+                return true;
+            }
+            return false;
+          };
+          bool converts = true;
+          for (size_t p = 1; p < parameters.size() && converts; ++p)
+            converts = has(parameters[p], "=") || has(parameters[p], "...");
+          if (!converts)
+            continue;
+          if (!isTemplate && !has(parameters[0], "..."))
+          {
+            // (the first parameter's type, without its name, default, const and references: the class's own name, or it
+            // with arguments, is a copy or move constructor's)
+            std::vector<std::string> type;
+            for (size_t j = parameters[0].first; j < parameters[0].second && !is(j, "="); ++j)
+              type.push_back(text(j));
+            if (type.size() >= 2 && pieces[parameters[0].first + type.size() - 1].word &&
+                (pieces[parameters[0].first + type.size() - 2].word || type[type.size() - 2] == "&" || type[type.size() - 2] == "&&" ||
+                 type[type.size() - 2] == "*" || type[type.size() - 2] == ">"))
+              type.pop_back();
+            std::vector<std::string> bare;
+            for (const std::string& t : type)
+              if (t != "const" && t != "volatile" && t != "&" && t != "&&" && t != "typename" && !(bare.empty() && t == "::"))
+                bare.push_back(t);
+            if (!bare.empty() && bare[0] == owner && (bare.size() == 1 || (bare[1] == "<" && (bare.back() == ">" || bare.back() == ">>"))))
+              continue;
+          }
+        }
+        edits.push_back({pieces[at].begin, pieces[at].begin, "implicit "});
+        ++marked;
+      }
+      if (edits.empty())
+        return s;
+      std::string out = s;
+      for (auto it = edits.rbegin(); it != edits.rend(); ++it)
+        out.replace(it->begin, it->end - it->begin, it->text);
+      return out;
+    }
+
 #include "FileConverterPreprocessorLines.inl"
 #include "FileConverterTokens.inl"
 #include "FileConverterFmt.inl"
@@ -2475,6 +2841,21 @@
               expansion = fileRenamesIn(in.c ? cRenameTagsIn(expansion) : expansion, use.begin);
               if (level == 0 && !inFunctionBody(use.begin))
                 expansion = unwrapDeclaratorNamesIn(expansion);
+              // (C++: its converting constructors and conversion operators in a class's body, and in a class it defines,
+              // `implicit` as the parse's are, implicitInClassExpansion)
+              if (level == 0 && !in.c && !inFunctionBody(use.begin))
+              {
+                uint32_t before = uint32_t(std::lower_bound(toks.begin(), toks.end(), use.begin, [](const Token& t, uint32_t o) { return t.offset < o; }) - toks.begin());
+                bool atDeclaration = before == 0 || toks[before - 1].is(P::Semi) || toks[before - 1].is(P::LBrace) || toks[before - 1].is(P::RBrace) ||
+                                     (toks[before - 1].is(P::Colon) && before >= 2 &&
+                                      (toks[before - 2].is(Kw::public_) || toks[before - 2].is(Kw::protected_) || toks[before - 2].is(Kw::private_)));
+                int marked = 0, unmarked = 0;
+                expansion = implicitInClassExpansion(expansion, classNameAround(use.begin), atDeclaration, marked, unmarked);
+                if (marked)
+                  counts.add("implicit added to the converting constructors and conversion operators of a macro's expansion", marked);
+                if (unmarked)
+                  counts.add("explicit removed from the constructors and conversion operators of a macro's expansion", unmarked);
+              }
               // A statement macro in the do/while form, used as a statement (`blueprintAssert(x);`):
               // its body without the wrapper, which only made the use one statement. The use's `;`
               // goes with it; a body of several statements keeps braces, and so does one before an

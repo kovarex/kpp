@@ -5060,7 +5060,9 @@ and insert ask). The errors name their fix, which the converter applies:
   yet.
 
 `--explicit-by-default` is accepted and does nothing. `--convert` reads its C++ as C++, an unmarked constructor
-converting.
+converting: it marks such a constructor or conversion operator `implicit`, drops an `explicit` and writes
+`explicit(condition)` as `implicit(!condition)`, also where a macro's expansion declares one in a class's body, or in a
+class the expansion defines.
 
 `--implicit-uses FILE` lists each `implicit` mark with its uses (the places code generation converted through it)
 and how often whether it converts implicitly was asked (isExplicit: every conversion, overload candidate, requires
