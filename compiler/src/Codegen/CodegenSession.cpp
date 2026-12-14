@@ -379,8 +379,12 @@ static std::vector<std::string> dropUnusedLiterals(Shared& sh, unsigned k, std::
         named.insert(text.substr(at, length));
     });
   };
+  // (a definition's names: every name its text names, once, Shared::definitionOf. Until 2026-12-14 each whole text was scanned
+  // again: the game's codegen after a data member was added, which assembles every module again, took 2.68 s, now 2.43 s)
   for (const Shared::Definition& d : sh.definitions[k])
-    scan(d.text); // (its whole text: Definition::names leaves out what the module defines, its literals)
+    for (auto [at, length] : d.names)
+      if (length > 2 && d.text[at + 1] == '.')
+        named.insert(std::string_view(d.text).substr(at, length));
   for (const Shared::OwnedEntry& o : sh.ownedEntries[k])
     scan(o.text);
   for (const std::string& e : entries)
