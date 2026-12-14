@@ -3111,6 +3111,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // function that inlined one (its body as written is the template's).
   std::unordered_set<const Decl*> rechecked(instancesOf.begin(), instancesOf.end());
   std::unordered_set<const FunctionDecl*> linesMoved(movedLines.begin(), movedLines.end()); // (a template's: its instances again, for their lines)
+  // (and by their places: a class declared in a function template's body is the instance's copy's, whose function is a copy too)
+  std::set<std::pair<const ParsedFile*, uint32_t>> linesMovedAt;
+  for (const FunctionDecl* f : movedLines)
+    linesMovedAt.insert({f->file, f->token});
   // (the three in one: an instance's written function and its own are each looked up once)
   std::unordered_set<const Decl*> editedOrRechecked(rechecked.begin(), rechecked.end());
   editedOrRechecked.insert(edited.begin(), edited.end());
@@ -3149,11 +3153,16 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     if (!editedOrRechecked.empty() && (editedOrRechecked.count(writtenOf(d)) != 0 || editedOrRechecked.count(d.emitted->f) != 0))
       return true;
     // A member function of a class declared in a function: its walk is that function's (the server names the function when the
-    // member read an edited name: one that became trivial is inlined now), and its lines are in that function's.
+    // member read an edited name: one that became trivial is inlined now), and its lines are in that function's. In a function
+    // template's instance the class is the instance's copy's, and the function around it a copy at the template's place: until
+    // 2026-12-14 its lines moved and the member functions of each instance's class kept the lines they had, with --debug-info
+    // (`Inner(F&& g)` and `run()` of a class in makeHelper<F>, after a function was added above it in its file: spec
+    // kpp/server_local_class_of_a_function_template_has_its_debug_lines_after_lines_added_above).
     if (inFunction(d))
       for (const Decl* p = d.emitted->f->parent; p; p = p->parent)
         if (p->kind == NodeKind::FunctionDecl &&
-            (edited.count(static_cast<const FunctionDecl*>(p)) != 0 || linesMoved.count(static_cast<const FunctionDecl*>(p)) != 0))
+            (edited.count(static_cast<const FunctionDecl*>(p)) != 0 || linesMoved.count(static_cast<const FunctionDecl*>(p)) != 0 ||
+             linesMovedAt.count({p->file, p->token}) != 0))
           return true;
     return false;
   };
