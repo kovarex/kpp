@@ -353,6 +353,25 @@ namespace
       return atIdent(ahead) &&
              (isAllCaps(spelling(ahead)) || (out.specifierMacros && out.specifierMacros->count(spelling(ahead))));
     }
+    // A macro the parse of the C++ the converter reads passes over where a specifier or a qualifier stands: one of
+    // specifier words (ParsedFile::specifierMacros), or a function-like one of nothing with its arguments
+    // (ParsedFile::nothingFunctionMacros: Vulkan Memory Allocator's `const VkMemoryRequirements* VMA_NOT_NULL
+    // VMA_LEN_IF_NOT_NULL(allocationCount) pVkMemoryRequirements`).
+    bool atSpecifierMacro(int ahead = 0) const
+    {
+      if (!atIdent(ahead))
+        return false;
+      std::string_view s = spelling(ahead);
+      return (out.specifierMacros && out.specifierMacros->count(s)) ||
+             (out.nothingFunctionMacros && out.nothingFunctionMacros->count(s) && at(P::LParen, ahead + 1));
+    }
+    void skipSpecifierMacro()
+    {
+      bool arguments = out.nothingFunctionMacros && out.nothingFunctionMacros->count(spelling()) && at(P::LParen, 1);
+      advance();
+      if (arguments)
+        skipBalanced();
+    }
     // A name beside a string literal in the C or C++ the converter reads is a macro whatever its case: nothing else
     // stands there (`"read %" SDL_PRIu32 " bytes"`, SDL_stdinc.h's format of a Uint32), and its text is the
     // converter's to write (a string macro's literals).
@@ -942,7 +961,9 @@ namespace
     {
       if (isC() || isKpp())
         return false; // preprocessed C and kpp: there are no macros to guess at (in kpp, `F(x) int y = 2;` is a call without its ';')
-      if (!atMacroName())
+      // (a function-like macro of nothing whatever its case, ParsedFile::nothingFunctionMacros: taken where a declaration
+      // follows its arguments, below)
+      if (!atMacroName() && !(out.nothingFunctionMacros && atIdent() && out.nothingFunctionMacros->count(spelling()) && at(P::LParen, 1)))
         return false;
       // Never the class's own name.
       if (tok().id == currentClassName)
@@ -1518,6 +1539,12 @@ namespace
           isVolatile = true;
         else if (atIdent() && spelling() == "__restrict")
           advance();
+        // (and a macro of specifier words or of nothing after the qualifier, before the type it qualifies: Cycles'
+        // `const ccl_private void *fresnel_` and `const ccl_global KernelFilmConvert *ccl_restrict kfilm_convert`, ccl_private
+        // and ccl_global macros of nothing; until 2026-12-14 the macro was read as the type and the parse lost at the
+        // parameter, "expected parameter type", and the function's body was not converted)
+        else if ((isConst || isVolatile) && atSpecifierMacro())
+          skipSpecifierMacro();
         else
           break;
       }
@@ -1790,9 +1817,10 @@ namespace
         // (a macro of specifier words of the C++ the converter reads where a qualifier stands, after the type or its
         // `*`, ParsedFile::specifierMacros: Cycles' `float *ccl_restrict buffer`, Vulkan Memory Allocator's `VmaAllocator
         // VMA_NULLABLE* VMA_NOT_NULL pAllocator`, macros of nothing once clang's nullability qualifiers go; until
-        // 2026-12-14 the macro was read as the declarator's name, and the parse lost there)
-        else if (out.specifierMacros && atIdent() && out.specifierMacros->count(spelling()))
-          advance();
+        // 2026-12-14 the macro was read as the declarator's name, and the parse lost there; and a function-like macro of
+        // nothing with its arguments, its `VMA_LEN_IF_NOT_NULL(allocationCount)` and `VMA_EXTENDS_VK_STRUCT(s)`)
+        else if (atSpecifierMacro())
+          skipSpecifierMacro();
         else if (at(P::ColonColon) && at(P::Star, 1))
         {
           // T C::* : the qualified name was already consumed into `type`; treat as member pointer.
@@ -3820,9 +3848,9 @@ namespace
       // (and a macro of specifier words of the C++ the converter reads where an attribute stands after the name: Cycles'
       // `Ray ray ccl_optional_struct_init;`, a macro of nothing, ParsedFile::specifierMacros; until 2026-12-08 the parse
       // lost there)
-      while (out.specifierMacros && !d.name.empty() && atIdent() && out.specifierMacros->count(spelling()))
+      while (!d.name.empty() && atSpecifierMacro())
       {
-        advance();
+        skipSpecifierMacro();
         skipAttributes();
       }
       if (at(P::LBracket) && !at(P::LBracket, 1))
@@ -4066,8 +4094,8 @@ namespace
       advance(); // '('
       // (past the macros of specifier words of the C++ the converter reads before the first parameter's type, as its
       // parse passes over them: Cycles' `film_write_pass(ccl_global float *buffer)`, ccl_global a macro of nothing)
-      while (out.specifierMacros && atIdent() && out.specifierMacros->count(spelling()))
-        advance();
+      while (atSpecifierMacro())
+        skipSpecifierMacro();
       bool expression = at(P::Star) || at(P::Amp) || at(P::LParen) || at(P::Bang) || at(P::Tilde) || at(P::Plus) ||
                         at(P::PlusPlus) || at(P::MinusMinus);
       if (!expression && (atIdent() || at(P::ColonColon) || (at(TokenKind::Keyword) && isBuiltinTypeKeyword(Kw(tok().id)))))

@@ -1076,7 +1076,7 @@ int compile(int argc, char** argv)
         // (and the headers that every #include of them reads inside one namespace written inside it: glog's
         // log_severity.h, which logging.h includes inside `namespace google {`)
         writeHeadersInTheirIncludersNamespace(editPaths, editTexts);
-        options.specifierMacros = cppSpecifierMacroNames(editTexts, &options.specializationMacros);
+        options.specifierMacros = cppSpecifierMacroNames(editTexts, &options.specializationMacros, &options.nothingFunctionMacros);
         braceMacros = cppBraceMacroNames(editTexts);
       }
     }

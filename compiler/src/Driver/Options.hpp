@@ -76,6 +76,7 @@
     const SourceConfiguration* configuration = nullptr; // converting: the #if branches the front end and the converter keep
     std::set<std::string, std::less<>> specifierMacros;  // converting C++: its macros of specifier words (cppSpecifierMacroNames)
     std::set<std::string, std::less<>> specializationMacros; // and those of them that begin with `template<>`
+    std::set<std::string, std::less<>> nothingFunctionMacros; // and its function-like macros of nothing (cppSpecifierMacroNames)
     std::string overridesDir;      // --overrides DIR: hand-written files that replace converted ones
     std::string convertBase;       // --convert-base DIR: --convert writes each file at its path below DIR
     std::vector<std::pair<std::string, std::filesystem::path>> convertLibraries; // --convert-library NAME DIR (convert.hpp)

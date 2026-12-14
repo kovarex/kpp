@@ -4300,12 +4300,19 @@ std::string writeOutHeaderMacros(const std::filesystem::path& overridesDir, cons
 // (`#define ccl_private`) or such macros (`#define ccl_ray_data ccl_private`); not one a text defines function-like too,
 // nor C++'s keywords and contextual ones. The parse of the C++ the converter reads takes a name in capitals for a macro
 // (`STBTT_DEF int f()`); these are macros whatever their case (until 2026-12-07 `ccl_device int f()` was "a declaration
-// that declares nothing", 1,259 of the parse errors of Blender's conversion).
+// that declares nothing", 1,259 of the parse errors of Blender's conversion). With nothingFunctions, the function-like
+// macros whose every definition in the texts is nothing, which no text defines object-like, for the parse to pass over
+// with their arguments where it passes over those: Vulkan Memory Allocator's `#define VMA_LEN_IF_NOT_NULL(len)` and
+// `#define VMA_EXTENDS_VK_STRUCT(s)`, which vk_mem_alloc.h writes after a parameter's `*` and a member's, `const
+// VkMemoryRequirements* VMA_NOT_NULL VMA_LEN_IF_NOT_NULL(allocationCount) pVkMemoryRequirements` (until 2026-12-14 the
+// parse lost at the parameter, "expected ')' after parameters", and the function's body was not converted).
 std::set<std::string, std::less<>> cppSpecifierMacroNames(const std::vector<std::string*>& texts,
-                                                          std::set<std::string, std::less<>>* specializations)
+                                                          std::set<std::string, std::less<>>* specializations,
+                                                          std::set<std::string, std::less<>>* nothingFunctions)
 {
   std::map<std::string, std::set<std::string>> bodies;
   std::set<std::string> functionLike;
+  std::map<std::string, bool> functionOfNothing; // (each function-like macro: whether its every body is nothing)
   for (const std::string* text : texts)
   {
     if (text->find("define") == std::string::npos)
@@ -4325,11 +4332,22 @@ std::set<std::string, std::less<>> cppSpecifierMacroNames(const std::vector<std:
       if (name.empty())
         continue;
       if (k + name.size() < line.size() && line[k + name.size()] == '(')
+      {
         functionLike.insert(name);
+        size_t close = line.find(')', k + name.size());
+        bool nothing = close != std::string::npos && cMacroCollapsed(cMacroWithoutComments(line.substr(close + 1))).empty();
+        auto [of, added] = functionOfNothing.try_emplace(name, nothing);
+        if (!added)
+          of->second = of->second && nothing;
+      }
       else
         bodies[name].insert(cMacroCollapsed(cMacroWithoutComments(line.substr(k + name.size()))));
     }
   }
+  if (nothingFunctions)
+    for (const auto& [name, nothing] : functionOfNothing)
+      if (nothing && !bodies.count(name))
+        nothingFunctions->insert(name);
   static const std::set<std::string> words = {"static", "inline", "extern", "constexpr", "consteval", "constinit", "thread_local",
                                               "const", "volatile", "register", "__forceinline", "__inline", "__inline__",
                                               "__restrict", "__restrict__", "__vectorcall", "__cdecl", "__stdcall", "__fastcall",

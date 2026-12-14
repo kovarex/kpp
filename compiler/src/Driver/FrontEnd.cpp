@@ -311,6 +311,8 @@ void runParse(Build& build)
         if (!options.specializationMacros.empty())
           parsed[i]->specializationMacros = &options.specializationMacros;
       }
+      if (!options.nothingFunctionMacros.empty() && dialectOfPath(parsed[i]->path) == Dialect::Cpp)
+        parsed[i]->nothingFunctionMacros = &options.nothingFunctionMacros;
       parseFile(round == 0 ? lexed[i].tokens : tokens[i], files[i].text, symbols, *parsed[i], dialectOfPath(parsed[i]->path), &options.configValues);
     });
     double t = seconds(Clock::now() - start);

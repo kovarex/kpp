@@ -24,6 +24,11 @@ struct ParsedFile
   // And those of them whose text begins with an explicit specialization's `template<>`, which the parse reads as that
   // header (Cycles' `#define ccl_device_template_spec template<> inline __attribute__((always_inline))`), or null.
   const std::set<std::string, std::less<>>* specializationMacros = nullptr;
+  // And its function-like macros whose every definition is nothing, which the parse passes over with their arguments
+  // where a specifier or a qualifier stands, as it does a macro of specifier words (Vulkan Memory Allocator's `#define
+  // VMA_LEN_IF_NOT_NULL(len)`, `const VkMemoryRequirements* VMA_LEN_IF_NOT_NULL(allocationCount) pVkMemoryRequirements`),
+  // or null.
+  const std::set<std::string, std::less<>>* nothingFunctionMacros = nullptr;
   // The namespace-scope declarations a false `when` dropped (design.md 19), each with its parent: not
   // declarations of the program, but names a lookup stops at (the resolver's index, Scope::absent).
   std::vector<Decl*> absentDecls;
