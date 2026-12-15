@@ -3893,7 +3893,13 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
   defined later, `extern` declarations of one variable, an alias repeated with the same type, a class or an
   enumeration beside a variable, an enumerator or a function of its name (which hides the type's name), and `_`, which
   declares a name of its own each time (7.7) but as two parameters. Two `when` declarations of one name clash where
-  both conditions hold (section 19).
+  both conditions hold (section 19). A class's members declare their names once too ([class.mem] 5): two data
+  members of one name, static or not, a data member beside a member function, an alias or an enumerator of an
+  unscoped enumeration the class declares, two aliases of one name (of one type too, as clang and GCC have it in a
+  class) and two definitions of a nested class are errors, "x is declared twice in Point". Member functions of one
+  name are overloads, and a nested class or enumeration beside another member of its name is hidden by it (an alias
+  beside it may name it: `typedef struct Node {...} Node;`). An enum class names each enumerator once, and a typed
+  union each alternative.
 - **Argument-dependent lookup, as in C++.** An unqualified call `f(args)`, and an operator, also finds the functions
   of its name that the namespaces associated with its arguments declare ([basic.lookup.argdep]): the innermost
   enclosing namespace of each argument's class or enumeration (through pointers, references and arrays), of its

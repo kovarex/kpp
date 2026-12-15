@@ -2562,6 +2562,144 @@ namespace
       }
     }
 
+    // The line of a token, counted from 1: another declaration's place, in a message.
+    uint32_t lineOf(uint32_t token) const
+    {
+      return token < toks.size() ? uint32_t(std::count(text, text + toks[token].offset, '\n')) + 1 : 0;
+    }
+
+    // The token of a declaration's name, the first that spells it from the declaration's first token (`f64 x = 2.5;`: x),
+    // where an error about the name points.
+    uint32_t nameTokenOf(const Decl* d, uint32_t symbol) const
+    {
+      for (uint32_t t = d->token; t < toks.size() && t < d->endToken; ++t)
+        if (toks[t].getKind() == TokenKind::Identifier && toks[t].id == symbol)
+          return t;
+      return d->token;
+    }
+
+    // Two declarations of one name among a class's members, which C++ refuses ([class.mem] 5, [basic.scope.scope] 4): two
+    // data members, static or not, a data member beside a member function or an enumerator of an unscoped enumeration the
+    // class declares, two aliases of the name (of one type too, as clang and GCC have it in a class) or an alias beside a
+    // data member or a function, and two definitions of a nested class or enumeration. Functions of one name are overloads,
+    // a nested class or enumeration beside a data member or a function is hidden by it, as in C++ (classes/nested_class_and_
+    // member_function_of_one_name), an alias beside a class of its name may name it (`typedef struct Node {...} Node;`), and
+    // `when` declarations are checkWhenClash's. Not the names the parser writes itself (`__alt_`, `__Alt_`: a typed union's
+    // alternative named twice is checkEnumeratorsDeclaredOnce's). Until 2026-12-15 kpp source had them: both data members
+    // were laid out and the name read the first, an alias's name the first alias, and beside an enumerator a member access
+    // read the enumerator, silently.
+    void checkMembersDeclaredOnce(ClassDecl* c)
+    {
+      if (!isKpp() || roles)
+        return;
+      struct Named
+      {
+        uint32_t symbol;
+        const Decl* decl;
+        char kind; // 'v' a data member or an enumerator, 'f' a member function, 'a' an alias, 't' a nested class's or enumeration's definition
+      };
+      std::vector<Named> named;
+      auto add = [&](uint32_t symbol, const Decl* d, char kind)
+      {
+        if (symbol != UINT32_MAX && !symbols.name(symbol).starts_with("__"))
+          named.push_back({symbol, d, kind});
+      };
+      for (const Decl* m : c->members)
+      {
+        if (m->when || (m->flags & DF_Friend))
+          continue;
+        if (m->kind == NodeKind::VariableDecl)
+        {
+          const QualifiedName& name = static_cast<const VariableDecl*>(m)->name;
+          if (name.parts.size() == 1)
+            add(name.parts[0].symbol, m, (m->flags & DF_Typedef) ? 'a' : 'v');
+        }
+        else if (m->kind == NodeKind::UsingAliasDecl && !(m->flags & DF_Implicit))
+          add(static_cast<const UsingAliasDecl*>(m)->name, m, 'a');
+        else if (m->kind == NodeKind::FunctionDecl && !(m->flags & (DF_Constructor | DF_Destructor)))
+        {
+          const QualifiedName& name = static_cast<const FunctionDecl*>(m)->name;
+          if (name.parts.size() == 1 && name.parts[0].special == 0)
+            add(name.parts[0].symbol, m, 'f');
+        }
+        else if (m->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(m)->isDefinition)
+        {
+          const QualifiedName& name = static_cast<const ClassDecl*>(m)->name;
+          if (name.parts.size() == 1 && !name.parts[0].hasTemplateArgs)
+            add(name.parts[0].symbol, m, 't');
+        }
+        else if (m->kind == NodeKind::EnumDecl && static_cast<const EnumDecl*>(m)->isDefinition)
+        {
+          auto* e = static_cast<const EnumDecl*>(m);
+          if (e->name.parts.size() == 1)
+            add(e->name.parts[0].symbol, m, 't');
+          if (!e->isClass)
+            for (const Decl* en : e->enumerators)
+              if (en->kind == NodeKind::EnumeratorDecl)
+                add(static_cast<const EnumeratorDecl*>(en)->name, en, 'v');
+        }
+      }
+      if (named.size() < 2)
+        return;
+      std::stable_sort(named.begin(), named.end(), [](const Named& a, const Named& b) { return a.symbol < b.symbol; });
+      std::string owner =
+        c->name.empty() || c->name.last().symbol == UINT32_MAX ? std::string("this class") : std::string(symbols.name(c->name.last().symbol));
+      for (size_t g = 0, end = 0; g < named.size(); g = end)
+      {
+        end = g + 1;
+        while (end < named.size() && named[end].symbol == named[g].symbol)
+          ++end;
+        const Named* variable = nullptr; // the first data member or enumerator of the name
+        const Named* function = nullptr; // its first member function
+        const Named* alias = nullptr;    // its first alias
+        const Named* type = nullptr;     // its first nested class or enumeration
+        auto earliest = [](std::initializer_list<const Named*> list)
+        {
+          const Named* first = nullptr;
+          for (const Named* n : list)
+            if (n && (!first || n->decl->token < first->decl->token))
+              first = n;
+          return first;
+        };
+        for (size_t k = g; k < end; ++k)
+        {
+          const Named& n = named[k];
+          const Named* first = n.kind == 't' ? type : n.kind == 'f' ? earliest({variable, alias}) : earliest({variable, function, alias});
+          if (first)
+            errorAt(nameTokenOf(n.decl, n.symbol), keptMessage(std::string(symbols.name(n.symbol)) + " is declared twice in " + owner +
+                                                                " (first at line " + std::to_string(lineOf(first->decl->token)) + ")"));
+          const Named*& firstOfKind = n.kind == 'v' ? variable : n.kind == 'f' ? function : n.kind == 'a' ? alias : type;
+          if (!firstOfKind)
+            firstOfKind = &n;
+        }
+      }
+    }
+
+    // An enumerator named twice in a scoped enumeration, or an alternative in one typed union, which C++ refuses ([basic.
+    // scope.scope] 4). Until 2026-12-15 an enum class had both: its count and values counted the second, and its name was
+    // the first's value, silently. (An unscoped enumeration's enumerators are names of its scope, checked with the others:
+    // checkMembersDeclaredOnce in a class, the program's top-level names in a namespace, the walk's locals in a block.)
+    void checkEnumeratorsDeclaredOnce(const std::vector<Decl*>& enumerators, std::string_view owner)
+    {
+      if (!isKpp() || roles || enumerators.size() < 2)
+        return;
+      std::vector<std::pair<uint32_t, const Decl*>> named; // (name, enumerator), in their order
+      for (const Decl* en : enumerators)
+        if (en->kind == NodeKind::EnumeratorDecl && static_cast<const EnumeratorDecl*>(en)->name != UINT32_MAX)
+          named.push_back({static_cast<const EnumeratorDecl*>(en)->name, en});
+      std::stable_sort(named.begin(), named.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+      for (size_t k = 1, first = 0; k < named.size(); ++k)
+      {
+        if (named[k].first != named[k - 1].first)
+        {
+          first = k;
+          continue;
+        }
+        errorAt(named[k].second->token, keptMessage(std::string(symbols.name(named[k].first)) + " is declared twice in " + std::string(owner) +
+                                                      " (first at line " + std::to_string(lineOf(named[first].second->token)) + ")"));
+      }
+    }
+
     // `if constexpr (condition) { declarations } else { declarations }` at namespace or class
     // scope. The condition is evaluated here, from config constants and literals, and only the
     // declarations of the taken branch are kept; the others are skipped without being parsed.
@@ -5429,6 +5567,8 @@ namespace
         expect(P::RBrace, "expected '}' after the alternatives of the union enum");
       }
       tag->enumerators = makeSpanOf(enumerators);
+      checkEnumeratorsDeclaredOnce(enumerators, c->name.empty() || c->name.last().symbol == UINT32_MAX ? std::string_view("this typed union")
+                                                                                                    : symbols.name(c->name.last().symbol));
       {
         currentParent = tag;
         size_t tagMark = scratch.size();
@@ -5716,6 +5856,7 @@ namespace
       }
       c->members = makeSpan<Decl*>(mark);
       checkWhenClash(c);
+      checkMembersDeclaredOnce(c);
       currentParent = savedParent;
       currentAccess = savedAccess;
       currentClassName = savedClassName;
@@ -6935,6 +7076,7 @@ namespace
       implicitSuper(c, mark);
       c->members = makeSpan<Decl*>(mark);
       checkWhenClash(c);
+      checkMembersDeclaredOnce(c);
       // A friend function defined in its class (a hidden friend) takes no object: a static member,
       // which only argument-dependent lookup finds (the resolver's hiddenFriends). A defaulted
       // friend comparison (`friend bool operator==(const C&, const C&) = default;`) compares as
@@ -7308,6 +7450,9 @@ namespace
       }
       if (isKpp())
         enumDataMembersAreErrors(mark);
+      if (e->isClass) // (an unscoped one's enumerators are its scope's names: checked with them)
+        checkEnumeratorsDeclaredOnce(enumerators, e->name.empty() || e->name.last().symbol == UINT32_MAX ? std::string_view("this enumeration")
+                                                                                                      : symbols.name(e->name.last().symbol));
       if (e->isKpp)
         addEnumBuiltins(e, start, mark);
       if (e->isKpp || e->isClass)

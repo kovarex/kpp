@@ -1,0 +1,31 @@
+// spec: an enumerator named twice in one enum class is an error, as in C++ ([basic.scope.scope] 4): one-line, and in a kpp enumeration's block before its members (`Circle = 5` too), and so is an alternative named twice in a typed union; an unscoped enumeration's enumerators are names of its scope, declared twice there (in a namespace: the program's top-level names, which were checked already). Until 2026-12-15 an enum class had both: its count and values counted the second, and its name was the first's value, silently
+// factorio: none
+// error: enumerator_declared_twice_is_error.kpp:8: error: Red is declared twice in Color (first at line 8) (at 'Red')
+// error: enumerator_declared_twice_is_error.kpp:12: error: Circle is declared twice in Shape (first at line 12) (at 'Circle')
+// error: enumerator_declared_twice_is_error.kpp:19: error: 'Matte' is declared here and at
+// error: enumerator_declared_twice_is_error.kpp:19; top-level names are global
+// error: enumerator_declared_twice_is_error.kpp:24: error: Move is declared twice in Action (first at line 24) (at 'Move')
+enum class Color : u8 { Red, Green, Red };
+
+enum class Shape : u8
+{
+  { Circle, Square, Circle = 5 }
+
+  bool round() const { return this == Circle; }
+};
+
+namespace paint
+{
+  enum Finish { Matte, Gloss, Matte };
+}
+
+union enum class Action : u8
+{
+  { {Move, i32}, {Say, f64}, {Move, i64} }
+};
+
+i32 main()
+{
+  std::println(Color::count, " ", Shape::count, " ", i32(paint::Gloss));
+  return 0;
+}

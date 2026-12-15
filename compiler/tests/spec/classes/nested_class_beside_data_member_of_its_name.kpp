@@ -1,0 +1,27 @@
+// spec: a nested class beside a data member of its name, overloads of a member function, two `when` data members of one name that never exist at once and an alias of a nested class's name that names it are a class's members, as C++ has them (the class hidden by the data member, [basic.scope.scope] 4; design.md 19; C's `typedef struct Node {...} Node;`): beside them classes/member_declared_twice_is_error
+struct Probe
+{
+  struct reading
+  {
+    i32 value = 4;
+  };
+  i32 reading = 7;
+  i32 twice(i32 v) const { return v * 2; }
+  f64 twice(f64 v) const { return v * 2; }
+  when (config::debug) i32 checks = 1;
+  when (!config::debug) i64 checks = 2;
+  struct Node
+  {
+    i32 id = 9;
+  };
+  using Node = Node;
+};
+
+i32 main()
+{
+  Probe p;
+  struct Probe::reading r;
+  Probe::Node n;
+  std::println(p.reading, " ", r.value, " ", p.twice(3), " ", p.twice(1.5), " ", sizeof(p.checks) > 0, " ", n.id);
+  return 0;
+}

@@ -1,0 +1,56 @@
+// spec: two declarations of one name among a class's members are an error, as in C++ ([class.mem] 5, [basic.scope.scope] 4): two data members, a static data member beside a data member, a member function beside a data member (after it or before it), a data member beside an enumerator of an unscoped enumeration the class declares, two aliases of one name, an alias beside a data member, the data members of a class template that no instance uses, and two definitions of a nested class (classes/nested_class_beside_data_member_of_its_name is what stays fine). Until 2026-12-15 kpp laid out both data members and the name read the first, an alias's name read the first alias, and beside an enumerator `w.B` read the enumerator, silently
+// factorio: none
+// error: member_declared_twice_is_error.kpp:15: error: x is declared twice in Point (first at line 14) (at 'x')
+// error: member_declared_twice_is_error.kpp:17: error: y is declared twice in Point (first at line 16) (at 'y')
+// error: member_declared_twice_is_error.kpp:19: error: size is declared twice in Point (first at line 18) (at 'size')
+// error: member_declared_twice_is_error.kpp:21: error: area is declared twice in Point (first at line 20) (at 'area')
+// error: member_declared_twice_is_error.kpp:23: error: TopLeft is declared twice in Point (first at line 22) (at 'TopLeft')
+// error: member_declared_twice_is_error.kpp:25: error: Unit is declared twice in Point (first at line 24) (at 'Unit')
+// error: member_declared_twice_is_error.kpp:27: error: scale is declared twice in Point (first at line 26) (at 'scale')
+// error: member_declared_twice_is_error.kpp:35: error: value is declared twice in Box (first at line 34) (at 'value')
+// error: member_declared_twice_is_error.kpp:45: error: Inner is declared twice in Outer (first at line 41) (at 'Inner')
+struct Point
+{
+  i32 x = 1;
+  f64 x = 2.5;
+  i32 y = 0;
+  static i32 y = 7;
+  i32 size = 0;
+  i32 size() const { return 3; }
+  i32 area() const { return 4; }
+  i32 area = 5;
+  enum Corner { TopLeft, BottomRight };
+  i32 TopLeft = 6;
+  using Unit = i32;
+  using Unit = f64;
+  using scale = f64;
+  f64 scale = 1.5;
+};
+
+template<typename T>
+class Box
+{
+public:
+  T value;
+  T value;
+};
+
+class Outer
+{
+public:
+  struct Inner
+  {
+    i32 a = 1;
+  };
+  struct Inner
+  {
+    f64 b = 2;
+  };
+};
+
+i32 main()
+{
+  Point p;
+  std::println(p.x, " ", p.y);
+  return 0;
+}

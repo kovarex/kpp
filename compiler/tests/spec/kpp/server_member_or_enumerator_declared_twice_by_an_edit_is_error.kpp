@@ -1,0 +1,51 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): a data member declared again under a name the class has (classes/member_declared_twice_is_error) and an enumerator named twice in an enum class (kpp/enumerator_declared_twice_is_error) are errors in the build after the edit that writes them, and the program builds again once they are taken out
+//--- step: the program
+i32 main()
+{
+  Point p;
+  std::println(p.x, " ", p.y, " ", Color::count, " ", Color::Blue);
+  return 0;
+}
+// expect: 1 2 3 Blue
+//--- file: point.kpp
+struct Point
+{
+  i32 x = 1;
+  i32 y = 2;
+};
+//--- file: color.kpp
+enum class Color : u8 { Red, Green, Blue };
+//--- step: a data member and an enumerator declared twice
+i32 main()
+{
+  Point p;
+  std::println(p.x, " ", p.y, " ", Color::count, " ", Color::Blue);
+  return 0;
+}
+// error: point.kpp:4: error: x is declared twice in Point (first at line 3) (at 'x')
+// error: color.kpp:1: error: Blue is declared twice in Color (first at line 1) (at 'Blue')
+//--- file: point.kpp
+struct Point
+{
+  i32 x = 1;
+  f64 x = 2.5;
+  i32 y = 2;
+};
+//--- file: color.kpp
+enum class Color : u8 { Red, Green, Blue, Blue };
+//--- step: both taken out again
+i32 main()
+{
+  Point p;
+  std::println(p.x, " ", p.y, " ", Color::count, " ", Color::Blue);
+  return 0;
+}
+// expect: 1 2 3 Blue
+//--- file: point.kpp
+struct Point
+{
+  i32 x = 1;
+  i32 y = 2;
+};
+//--- file: color.kpp
+enum class Color : u8 { Red, Green, Blue };
