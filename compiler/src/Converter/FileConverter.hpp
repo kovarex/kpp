@@ -465,6 +465,9 @@
           i = j;
         }
       }
+      for (const DirectiveRange& r : directiveRanges)
+        if (r.removed)
+          removedDirectivesIn[namespaceAround(r.begin)].emplace_back(r.begin, r.key);
       // A removed directive in a namespace's block, in the file's later blocks of that namespace or of one inside it
       // (Blender's files reopen theirs: `namespace blender { ... } namespace blender::ed { ... }`).
       for (size_t d = 0, written = directiveRanges.size(); d < written; ++d)
@@ -3643,6 +3646,9 @@
     std::map<uint32_t, const VariantInfo*> callVariant; // a use's callee token -> the variant its argument is declared as
     std::vector<ScopeRange> scopeRanges;
     std::vector<DirectiveRange> directiveRanges;
+    // This file's removed using-directives by the namespace each is written in (its ScopeNames key, "" the global one):
+    // where each is, and the ScopeNames key of the namespace it names (collectDirectiveRanges).
+    std::map<std::string, std::vector<std::pair<uint32_t, std::string>>> removedDirectivesIn;
     // The using-directives of the program's headers in a namespace that no translation unit of this file reads before
     // it (convertToKpp), as the namespace each is written in and the one it names, by their ScopeNames keys, and the
     // file's blocks they reach in kpp (collectLeakedRanges).

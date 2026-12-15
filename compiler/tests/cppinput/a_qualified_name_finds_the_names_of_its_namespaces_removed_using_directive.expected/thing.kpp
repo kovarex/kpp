@@ -1,0 +1,8 @@
+namespace lib::bke::image {
+using TileNumber = i32;
+inline i32 twice(i32 v) { return v * 2; }
+inline i32 halved(i32 v) { return v / 4; }
+struct Tile {
+  static i32 number() { return 1001; }
+};
+}  // namespace lib::bke::image
