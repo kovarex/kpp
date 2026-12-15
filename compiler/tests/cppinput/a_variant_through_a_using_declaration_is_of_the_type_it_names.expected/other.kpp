@@ -1,0 +1,8 @@
+// main.cpp's using-declaration is not this file's: `std::Variant<Thing, char>` in outer is a variant of the global
+// Thing here, as main.cpp's early one.
+
+namespace outer {
+ThingOrChar fourth;
+}  // namespace outer
+
+i32 read_other() { return (outer::fourth)[::ThingOrChar::Thing].v; }

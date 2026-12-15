@@ -371,139 +371,6 @@
       uint32_t typeBegin = 0, typeEnd = 0;             // T, as offsets
       bool noAlternative = false;                      // T is no variant's alternative (a template's parameter)
     };
-    // This file's namespaces and classes (and the class scope of out-of-line member definitions),
-    // by text range: where a name would find something before the global library name.
-    struct ScopeRange
-    {
-      uint32_t begin, end;
-      std::string key; // as ScopeNames has it
-      bool classBody = false; // a class's definition (not a namespace, not an out-of-line member's scope)
-      bool namespaceBlock = false; // a namespace's block
-    };
-    void collectScopeRanges(Span<Decl*> decls, const std::string& prefix)
-    {
-      for (Decl* d : decls)
-      {
-        if (d->endToken <= d->token || d->endToken > toks.size())
-          continue;
-        uint32_t begin = toks[d->token].offset, end = endOffset(d->endToken - 1);
-        if (d->kind == NodeKind::NamespaceDecl)
-        {
-          auto* n = static_cast<NamespaceDecl*>(d);
-          std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
-          // (An unnamed namespace inside a named one is that one's scope, as ScopeNames has it: collectScopeNames.)
-          if (name.empty() && !prefix.empty())
-          {
-            collectScopeRanges(n->decls, prefix);
-            continue;
-          }
-          // (`namespace blender::compositor {` is blender's block too, whose names its code sees: the outer ones first,
-          // with the same bounds. Until 2026-12-12 only the innermost: COM_result.hh's variant alternative `Object *`
-          // of blender::Object was written `::Object *`, and a name of blender that a removed using-directive's
-          // namespace declares in another file was written as that one's, without a word: declaredCloser.)
-          if (!n->nested.empty())
-            for (size_t colon = name.find("::"); colon != std::string::npos; colon = name.find("::", colon + 2))
-              scopeRanges.push_back({begin, end, prefix + name.substr(0, colon) + "::", false, true});
-          scopeRanges.push_back({begin, end, prefix + name + "::", false, true});
-          collectScopeRanges(n->decls, prefix + name + "::");
-        }
-        else if (d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->isDefinition && !static_cast<ClassDecl*>(d)->name.empty())
-        {
-          std::string key = prefix + nameText(static_cast<ClassDecl*>(d)->name, symbols) + "::";
-          scopeRanges.push_back({begin, end, key, true});
-          collectScopeRanges(static_cast<ClassDecl*>(d)->members, key);
-        }
-        else if (d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->name.parts.size() > 1)
-        {
-          // `void NoiseExpressions::String::f(...) {...}`: the parameters and body see the class, from the function's
-          // own name on; its return type before it does not ([basic.lookup.unqual] 8: `EMeshResult
-          // UE::Geometry::FDynamicMesh3::MergeEdges(...)`, Unreal's GeometryCore, after `using namespace UE::Geometry;`).
-          auto* f = static_cast<FunctionDecl*>(d);
-          if (uint32_t own = declaratorOwnName(f); own != UINT32_MAX)
-            begin = toks[own].offset;
-          QualifiedName qualifier = f->name;
-          qualifier.parts.count -= 1;
-          std::string scope = prefix;
-          for (size_t i = 0; i < qualifier.parts.size(); ++i)
-          {
-            if (qualifier.parts[i].symbol == UINT32_MAX)
-              continue; // the leading `::`
-            scope += std::string(symbols.name(qualifier.parts[i].symbol)) + "::";
-            scopeRanges.push_back({begin, end, scope});
-          }
-        }
-      }
-    }
-    // The `>` (or `>>`) closing the template arguments opened at the `<` token open; UINT32_MAX when none does.
-    uint32_t closingAngle(uint32_t open) const
-    {
-      int angle = 0, nested = 0;
-      for (uint32_t k = open; k < toks.size(); ++k)
-      {
-        const Token& t = toks[k];
-        if (t.is(P::LParen) || t.is(P::LBracket) || t.is(P::LBrace))
-          ++nested;
-        else if (t.is(P::RParen) || t.is(P::RBracket) || t.is(P::RBrace))
-        {
-          if (--nested < 0)
-            return UINT32_MAX;
-        }
-        else if (nested == 0 && t.is(P::Less))
-          ++angle;
-        else if (nested == 0 && t.is(P::Greater) && --angle == 0)
-          return k;
-        else if (nested == 0 && t.is(P::Shr) && (angle -= 2) <= 0)
-          return angle < 0 ? UINT32_MAX : k; // (one that closes an enclosing list too is not this one's alone)
-        else if (nested == 0 && t.is(P::Semi))
-          return UINT32_MAX;
-      }
-      return UINT32_MAX;
-    }
-    // The token of the qualified function name f is declared with that follows its qualifier: its own name, the `~` of a
-    // destructor, `operator` (`Collapse` in `EMeshResult UE::Geometry::FMesh::Collapse(int V) const`, not the
-    // `FMesh::FInfo` of `FMesh::FInfo FMesh::GetInfo()`); UINT32_MAX where it is not found.
-    uint32_t declaratorOwnName(FunctionDecl* f) const
-    {
-      const QualifiedName& name = f->name;
-      const NamePart& own = name.last();
-      uint32_t end = std::min<uint32_t>(f->endToken, uint32_t(toks.size()));
-      for (uint32_t k = f->token; k < end; ++k)
-      {
-        if (toks[k].is(P::LBrace))
-          break;
-        uint32_t at = k;
-        bool match = true;
-        for (size_t i = 0; match && i + 1 < name.parts.size(); ++i)
-        {
-          if (name.parts[i].symbol == UINT32_MAX) // the leading `::`
-          {
-            match = at < end && toks[at].is(P::ColonColon);
-            ++at;
-            continue;
-          }
-          match = at < end && toks[at].getKind() == TokenKind::Identifier && toks[at].id == name.parts[i].symbol;
-          if (!match)
-            break;
-          ++at;
-          if (at < end && toks[at].is(P::Less))
-          {
-            uint32_t close = closingAngle(at);
-            match = close != UINT32_MAX;
-            at = close + 1;
-          }
-          match = match && at < end && toks[at].is(P::ColonColon);
-          ++at;
-        }
-        if (!match || at >= end)
-          continue;
-        bool ownThere = own.special == 1                     ? toks[at].is(P::Tilde)
-                        : own.special == 2 || own.special == 3 ? toks[at].is(Kw::operator_)
-                                                               : toks[at].getKind() == TokenKind::Identifier && toks[at].id == own.symbol;
-        if (ownThere)
-          return at;
-      }
-      return UINT32_MAX;
-    }
     // The file's using-directives of the program's namespaces, by text range: from each to the end
     // of the block or namespace it is written in, the names of the namespace it names are found as
     // if declared in the global namespace, beside the library's. So a library name the converter
@@ -544,15 +411,6 @@
         if (sr.namespaceBlock && sr.begin <= offset && offset < sr.end && sr.key.size() > around.size())
           around = sr.key;
       return around;
-    }
-    // The namespace around both of two ScopeNames keys ("a::b::" and "a::c::": "a::"), "" for the global one.
-    static std::string namespaceAroundBoth(const std::string& a, const std::string& b)
-    {
-      size_t same = 0;
-      for (size_t i = 0; i + 1 < a.size() && i + 1 < b.size() && a[i] == b[i]; ++i)
-        if (a[i] == ':' && a[i + 1] == ':' && b[i + 1] == ':')
-          same = ++i + 1;
-      return a.substr(0, same);
     }
     void collectDirectiveRanges()
     {
@@ -943,25 +801,7 @@
       if (files == namespaceNameFiles->end())
         return true;
       if (unitFiles.empty())
-      {
-        unitFiles.assign(includedInputs->size(), 0);
-        std::vector<size_t> reached{inputIndex};
-        unitFiles[inputIndex] = 1;
-        if (readBeforeInEveryUnit && inputIndex < readBeforeInEveryUnit->size())
-          for (uint32_t file : (*readBeforeInEveryUnit)[inputIndex])
-            if (!unitFiles[file])
-            {
-              unitFiles[file] = 1;
-              reached.push_back(file);
-            }
-        for (size_t at = 0; at < reached.size(); ++at)
-          for (size_t header : (*includedInputs)[reached[at]])
-            if (!unitFiles[header])
-            {
-              unitFiles[header] = 1;
-              reached.push_back(header);
-            }
-      }
+        unitFiles = unitFilesOf(inputIndex, *includedInputs, readBeforeInEveryUnit);
       for (uint32_t file : files->second)
         if (unitFiles[file])
           return true;
@@ -2700,7 +2540,7 @@
 #include "FileConverterC.inl"
     std::string run()
     {
-      collectScopeRanges(in.parsed->decls, "");
+      collectScopeRanges(in.parsed->decls, "", toks, symbols, scopeRanges);
       collectLocals(in.parsed->decls);
       collectDirectiveRanges();
       collectStdDirectiveRanges();

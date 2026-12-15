@@ -34,13 +34,26 @@
     size_t info = 0;                                 // its union, in Variants::all
     bool declares = false;                           // the program's first use of its alternatives: its file declares the union
   };
+  // A file's using-directive of a namespace of the program's (`using namespace one;`): from it to the end of the block it
+  // is written in (of the file, at the top), and in the file's later blocks of the namespace it is in, the names of the
+  // namespace it names (key: as ScopeNames has it) are found as if declared in the namespace around both it and scope,
+  // the namespace the directive is written in ("" the global one; variantNameScope).
+  struct VariantDirective
+  {
+    uint32_t begin, end;
+    std::string key;
+    std::string scope;
+  };
   struct Variants
   {
     std::vector<VariantInfo> all;
     std::map<Decl*, size_t> byDecl;
-    std::map<std::string, size_t> byKey;                                // an anonymous variant's alternatives (variantKey) -> its union
+    std::map<std::string, size_t> byKey;                                // an anonymous variant's alternatives (anonymousVariantKey) -> its union
     std::map<const void*, std::vector<AnonymousVariantUse>> anonymous; // by input: its ConvertInput
     std::map<std::pair<const void*, uint32_t>, size_t> byToken;       // an anonymous variant's union by its file (ParsedFile) and token
+    std::map<const void*, std::vector<VariantDirective>> directives;  // the files' (ParsedFile), where they have any (anonymousVariantKey)
+    const NamespaceDirectives* headerDirectives = nullptr;            // the headers' in namespaces (resolveNamespaceDirectives)
+    const UsingDeclarationTargets* usingTargets = nullptr;            // the program's outside functions and classes
     // The classes and functions that take std::in_place_type_t themselves, as a first parameter (a constructor's, the
     // class's: Blender's BLI_any.hh, `template<typename T, typename... Args> explicit Any(std::in_place_type_t<T> /*tag*/,
     // Args &&...args)`), by their names, and the aliases of the classes (BLI_task.hh's `using ReduceValue = Any<void, 64,
@@ -214,12 +227,275 @@
     return alternatives;
   }
 
-  // What tells two variants' alternatives apart: their spellings, in order (`TileIndex,VehicleID`).
-  std::string variantKey(const std::vector<VariantAlternative>& alternatives)
+  // The using-directives of a file (tk, its tokens; ranges, its scopes) that name a namespace of the program's.
+  std::vector<VariantDirective> variantDirectives(const std::vector<Token>& tk, std::string_view text, const std::vector<ScopeRange>& ranges,
+                                                  const ScopeNames& scopeNames)
+  {
+    std::vector<VariantDirective> out;
+    std::vector<std::string> inside; // the namespace each of out is written in, where that is its block ("" the file's)
+    // The blocks open at a token (the file's first): their directives, and whether each is a namespace's (or an
+    // `extern "C"` one's) block.
+    std::vector<std::vector<size_t>> open(1);
+    std::vector<bool> namespaceBlock(1, true);
+    for (uint32_t k = 0; k < tk.size(); ++k)
+    {
+      if (tk[k].is(P::LBrace))
+      {
+        uint32_t j = k;
+        while (j > 0 && (tk[j - 1].getKind() == TokenKind::Identifier || tk[j - 1].is(P::ColonColon)))
+          --j;
+        open.emplace_back();
+        namespaceBlock.push_back((j > 0 && tk[j - 1].is(Kw::namespace_)) || (k > 1 && tk[k - 1].getKind() == TokenKind::String && tk[k - 2].is(Kw::extern_)));
+      }
+      else if (tk[k].is(P::RBrace) && open.size() > 1)
+      {
+        for (size_t d : open.back())
+          out[d].end = tk[k].offset;
+        open.pop_back();
+        namespaceBlock.pop_back();
+      }
+      if (!tk[k].is(Kw::using_) || k + 1 >= tk.size() || !tk[k + 1].is(Kw::namespace_))
+        continue;
+      uint32_t j = k + 2;
+      bool global = j < tk.size() && tk[j].is(P::ColonColon);
+      j += global ? 1 : 0;
+      std::string written;
+      while (j < tk.size() && tk[j].getKind() == TokenKind::Identifier)
+      {
+        written += std::string(text.substr(tk[j].offset, tk[j].length)) + "::";
+        if (++j >= tk.size() || !tk[j].is(P::ColonColon))
+          break;
+        ++j;
+      }
+      if (written.empty() || j >= tk.size() || !tk[j].is(P::Semi))
+        continue;
+      // (the namespace it names, from the one it is in outwards, as C++ finds it: `using namespace b;` in namespace a
+      // names a::b where there is one)
+      std::string around;
+      for (const ScopeRange& r : ranges)
+        if (r.namespaceBlock && r.begin <= tk[k].offset && tk[k].offset < r.end && r.key.size() > around.size())
+          around = r.key;
+      std::string scope = global ? "" : around;
+      while (!scopeNames.count(scope + written) && !scope.empty())
+      {
+        size_t cut = scope.size() > 2 ? scope.rfind("::", scope.size() - 3) : std::string::npos;
+        scope = cut == std::string::npos ? std::string() : scope.substr(0, cut + 2);
+      }
+      if (!scopeNames.count(scope + written))
+        continue; // (a library's namespace: no names of the program's)
+      open.back().push_back(out.size());
+      out.push_back({tk[k].offset, uint32_t(text.size()), scope + written, around});
+      inside.push_back(namespaceBlock.back() ? around : "");
+    }
+    for (size_t d = 0, written = out.size(); d < written; ++d)
+      if (!inside[d].empty())
+        for (const ScopeRange& r : ranges)
+          if (r.namespaceBlock && r.key == inside[d] && r.begin > out[d].end)
+            out.push_back({r.begin, r.end, out[d].key, out[d].scope});
+    return out;
+  }
+
+  // Where a file's anonymous variants' names are looked up (variantNameScope): its scopes, its using-directives, the
+  // program's headers' using-directives in namespaces (resolveNamespaceDirectives) but those that the file's translation
+  // units do not read (leaked: FileConverter::leakedDirectives), what each scope declares, the using-declarations
+  // outside functions and classes, and to tell what the file's translation units read (file, its input; unitFiles,
+  // unitFilesOf's; namespaceNameFiles, the files that declare each name of a namespace's).
+  struct VariantScopes
+  {
+    const std::vector<ScopeRange>* ranges = nullptr;
+    const std::vector<VariantDirective>* directives = nullptr;
+    const NamespaceDirectives* headerDirectives = nullptr;
+    const std::vector<std::pair<std::string, std::string>>* leaked = nullptr;
+    const ScopeNames* scopeNames = nullptr;
+    const UsingDeclarationTargets* usingTargets = nullptr;
+    uint32_t file = UINT32_MAX;
+    const std::vector<char>* unitFiles = nullptr;
+    const std::unordered_map<std::string, std::vector<uint32_t>>* namespaceNameFiles = nullptr;
+  };
+
+  // The scope whose declaration of name C++ finds at offset of a file (scopes), as a ScopeNames key: the innermost scope
+  // around offset that declares it, where a using-directive in force there (the file's own; a header's, written in a
+  // namespace around offset) has the names of the namespace it names found as if declared in the namespace around both
+  // ([namespace.udir] 2), and those that one's directives name too (4): `using namespace b;` in a header's namespace
+  // outer::a has outer::b's Thing found in outer, before a global Thing. A using-declaration declares its name where it
+  // is written, as the scope its qualifier names declares it ([namespace.udecl] 1): `using index_mask::IndexMaskSegment;`
+  // in namespace blender has blender::index_mask's IndexMaskSegment found in blender::multi_eval. A namespace's
+  // declarations count where the file's translation units read them (a file's own using-declaration from where it is
+  // written), and where they read none, the program's (they read it through what the converter does not see). "" where
+  // only the global namespace has it, or none of the program's scopes.
+  std::string variantNameScope(const std::string& name, uint32_t offset, const VariantScopes& scopes)
+  {
+    if (!scopes.scopeNames || !scopes.ranges)
+      return std::string();
+    const ScopeNames& scopeNames = *scopes.scopeNames;
+    const NamespaceDirectives* headerDirectives = scopes.headerDirectives;
+    bool unit = scopes.unitFiles != nullptr; // (false: the program's declarations, every file's)
+    auto reads = [&](uint32_t file) { return !unit || (file < scopes.unitFiles->size() && (*scopes.unitFiles)[file]); };
+    auto declares = [&](const std::string& key)
+    {
+      auto it = scopeNames.find(key);
+      if (it == scopeNames.end() || it->second.count(name) == 0)
+        return false;
+      if (!unit || !scopes.namespaceNameFiles)
+        return true;
+      auto files = scopes.namespaceNameFiles->find(key + name);
+      if (files == scopes.namespaceNameFiles->end())
+        return true; // (a class's member, or one the converter does not place)
+      for (uint32_t file : files->second)
+        if (reads(file))
+          return true;
+      return false;
+    };
+    // What C++ finds for name in the scope key (a ScopeNames key): its declaration there, as that key ("" the global
+    // namespace's), or the scope the qualifier of a using-declaration there names (that key where the program has no
+    // such scope); none where the scope declares no such name.
+    std::function<std::optional<std::string>(const std::string&, int)> foundIn = [&](const std::string& key, int depth)
+      -> std::optional<std::string>
+    {
+      if (declares(key))
+        return key == "(global)" ? std::string() : key;
+      if (!scopes.usingTargets || depth > 8)
+        return std::nullopt;
+      auto in = scopes.usingTargets->find(key);
+      if (in == scopes.usingTargets->end())
+        return std::nullopt;
+      for (auto [u, end] = in->second.equal_range(name); u != end; ++u)
+      {
+        const UsingDeclarationTarget& target = u->second;
+        if (target.file == scopes.file ? target.offset >= offset : !reads(target.file))
+          continue;
+        if (std::string space = usingDeclarationSpace(target, scopeNames); !space.empty())
+          if (std::optional<std::string> found = foundIn(space, depth + 1))
+            return found;
+        return key == "(global)" ? std::string() : key;
+      }
+      return std::nullopt;
+    };
+    auto read = [&](const std::string& space, const std::string& key)
+    {
+      return !scopes.leaked || std::find(scopes.leaked->begin(), scopes.leaked->end(), std::make_pair(space, key)) == scopes.leaked->end();
+    };
+    std::vector<const ScopeRange*> around; // (outermost first)
+    for (const ScopeRange& r : *scopes.ranges)
+      if (r.begin <= offset && offset < r.end)
+        around.push_back(&r);
+    std::vector<std::pair<std::string, std::string>> nominated; // (where its names are found, the namespace)
+    std::set<std::pair<std::string, std::string>> seen;
+    auto nominate = [&](const std::string& from, const std::string& key)
+    {
+      std::vector<std::string> pending{key};
+      while (!pending.empty())
+      {
+        std::string next = std::move(pending.back());
+        pending.pop_back();
+        if (!seen.insert({from, next}).second)
+          continue;
+        nominated.push_back({namespaceAroundBoth(from, next), next});
+        if (headerDirectives)
+          if (auto more = headerDirectives->find(next); more != headerDirectives->end())
+            for (const std::string& further : more->second)
+              if (read(next, further))
+                pending.push_back(further);
+      }
+    };
+    if (headerDirectives)
+      for (const ScopeRange* r : around)
+        if (auto it = headerDirectives->find(r->key); it != headerDirectives->end())
+          for (const std::string& key : it->second)
+            if (read(r->key, key))
+              nominate(r->key, key);
+    if (scopes.directives)
+      for (const VariantDirective& d : *scopes.directives)
+        if (d.begin <= offset && offset < d.end)
+          nominate(d.scope, d.key);
+    auto foundAt = [&](const std::string& level) -> std::optional<std::string>
+    {
+      for (const auto& [at, key] : nominated)
+        if (at == level)
+          if (std::optional<std::string> found = foundIn(key, 0))
+            return found;
+      return std::nullopt;
+    };
+    for (int pass = 0; pass < 2; ++pass, unit = false)
+    {
+      for (size_t i = around.size(); i-- > 0;)
+      {
+        if (std::optional<std::string> found = foundIn(around[i]->key, 0))
+          return *found;
+        if (std::optional<std::string> found = foundAt(around[i]->key))
+          return *found;
+      }
+      if (std::optional<std::string> found = foundIn("(global)", 0))
+        return *found;
+      if (std::optional<std::string> found = foundAt(""))
+        return *found;
+      if (!unit)
+        break;
+    }
+    return std::string();
+  }
+
+  // What tells two anonymous variants apart (Variants::byKey), one written at offset of a file whose tokens are tk, its
+  // alternatives args: the types they name, in order, each name that no `::` qualifies written with the scope C++ finds
+  // it in there (variantNameScope: the union's declaration writes it so, qualifiedAlternativeType), a class's own name
+  // inside it as the class (`Outer::Outer` is Outer), no `::` before a name's first part. `std::variant<Item, char>` in
+  // namespace geo is `geo::Item,char`, one in the global namespace `Item,char`, and `std::variant<geo::Item, char>` there
+  // `geo::Item,char` again.
+  std::string anonymousVariantKey(const std::vector<std::pair<uint32_t, uint32_t>>& args, const std::vector<Token>& tk, std::string_view text,
+                                  const VariantScopes& scopes, uint32_t offset)
   {
     std::string key;
-    for (const VariantAlternative& a : alternatives)
-      key += (key.empty() ? "" : ",") + a.spelling;
+    for (auto [a0, a1] : args)
+    {
+      std::vector<std::string> parts; // the names and `::`s of each name in turn, and the other tokens
+      std::string type;
+      auto flush = [&]()
+      {
+        // (`X::X`: X's injected name)
+        for (size_t i = 2; i < parts.size();)
+          if (parts[i - 1] == "::" && parts[i] == parts[i - 2] && isIdentChar(parts[i][0]))
+            parts.erase(parts.begin() + long(i - 1), parts.begin() + long(i + 1));
+          else
+            ++i;
+        for (const std::string& part : parts)
+        {
+          if (!type.empty() && isIdentChar(type.back()) && isIdentChar(part[0]))
+            type += ' ';
+          type += part;
+        }
+        parts.clear();
+      };
+      for (uint32_t k = a0; k < a1; ++k)
+      {
+        std::string spelled(text.substr(tk[k].offset, tk[k].length));
+        bool name = tk[k].getKind() == TokenKind::Identifier;
+        bool afterColons = k > a0 && tk[k - 1].is(P::ColonColon);
+        if (tk[k].is(P::ColonColon))
+        {
+          // (one before a name's first part names the global namespace: dropped, as unqualified names are written)
+          if (k > a0 && (tk[k - 1].getKind() == TokenKind::Identifier || tk[k - 1].is(P::Greater)))
+            parts.push_back(spelled);
+          continue;
+        }
+        if (!name || !afterColons)
+          flush();
+        if (name && !afterColons)
+        {
+          std::string scope = variantNameScope(spelled, offset, scopes);
+          // (a scope key's parts: `geo::Outer::` -> geo, ::, Outer, ::; an unnamed namespace's at the top, "::", none)
+          for (size_t at = 0; at < scope.size();)
+          {
+            size_t colon = scope.find("::", at);
+            if (colon > at)
+              parts.push_back(scope.substr(at, colon - at)), parts.push_back("::");
+            at = colon + 2;
+          }
+        }
+        parts.push_back(spelled);
+      }
+      flush();
+      key += (key.empty() ? "" : ",") + type;
+    }
     return key;
   }
 
@@ -460,17 +736,83 @@
   // MixedCargoType>, N> accepts_cargo_label`), of no alias, typedef or member of its own. C++ has one type for each
   // list of alternatives, and so does kpp: a union named after them (PixelColourOrPaletteID), declared in the global
   // namespace at the end of the file of the first use (by the inputs' order), its alternatives as that use writes
-  // them, or the union of an alias of the program's with the same alternatives as written. A member declared as a
-  // variant of such alternatives (engine_type.h's cargo_label, given to `GetActiveCargoLabel(const
-  // std::variant<CargoLabel, MixedCargoType> &label)`) has that union as its type and declares none (shared). Left
-  // as written ("'std::Variant' is not declared"): one in a template whose alternatives name its parameters, one in a
-  // function body whose alternatives name what the body declares (bodyDeclaredNames), of a pack, and one inside another.
-  void collectAnonymousVariants(const std::vector<ConvertInput>& inputs, const SymbolTable& symbols, const ScopeNames& scopeNames, Variants& out)
+  // them, or the union of an alias of the program's with the same alternatives. A member declared as a variant of
+  // such alternatives (engine_type.h's cargo_label, given to `GetActiveCargoLabel(const std::variant<CargoLabel,
+  // MixedCargoType> &label)`) has that union as its type and declares none (shared). Alternatives are the same where
+  // they name the same types, from where each is written (anonymousVariantKey): `std::variant<Item, char>` in namespace
+  // geo and in the global namespace are two, where geo declares an Item of its own, and so are two where using-directives
+  // (headerDirectives: the headers' in namespaces; leaked: by input, those its translation units do not read) or
+  // using-declarations (usingTargets) have their names find other types; a namespace's declarations count where the
+  // file's translation units read them (namespaceNameFiles; includedInputs and readBeforeInEveryUnit: unitFilesOf).
+  // (Until 2026-12-14 the same as written: the two were one union, its Item the first use's, and the other's values were
+  // built of that Item, where it was only default-constructed without an error.) Left as written
+  // ("'std::Variant' is not declared"): one in a template whose alternatives name its parameters, one in a function body
+  // whose alternatives name what the body declares (bodyDeclaredNames), of a pack, and one inside another.
+  void collectAnonymousVariants(const std::vector<ConvertInput>& inputs, const SymbolTable& symbols, const ScopeNames& scopeNames,
+                                const NamespaceDirectives& headerDirectives,
+                                const std::map<const ConvertInput*, std::vector<std::pair<std::string, std::string>>>& leaked,
+                                const UsingDeclarationTargets& usingTargets,
+                                const std::unordered_map<std::string, std::vector<uint32_t>>& namespaceNameFiles,
+                                const std::vector<std::vector<size_t>>& includedInputs,
+                                const std::vector<std::vector<uint32_t>>& readBeforeInEveryUnit, Variants& out)
   {
-    std::map<std::string, size_t> aliases; // the program's aliases and typedefs of variants by their alternatives
+    out.headerDirectives = &headerDirectives;
+    out.usingTargets = &usingTargets;
+    // The inputs' scopes, and which input each parsed file is.
+    std::vector<std::vector<ScopeRange>> ranges(inputs.size());
+    std::map<const ParsedFile*, size_t> inputOf;
+    for (size_t i = 0; i < inputs.size(); ++i)
+      if (inputs[i].parsed && !inputs[i].parsed->isImported && !inputs[i].c && inputs[i].tokens)
+      {
+        collectScopeRanges(inputs[i].parsed->decls, "", *inputs[i].tokens, symbols, ranges[i]);
+        inputOf.emplace(inputs[i].parsed, i);
+        if (std::vector<VariantDirective> found = variantDirectives(*inputs[i].tokens, inputs[i].text, ranges[i], scopeNames); !found.empty())
+          out.directives[inputs[i].parsed] = std::move(found);
+      }
+    std::map<size_t, std::vector<char>> unitFiles; // (unitFilesOf, of the inputs asked)
+    auto scopesOf = [&](size_t i)
+    {
+      VariantScopes scopes;
+      scopes.ranges = &ranges[i];
+      if (auto it = out.directives.find(inputs[i].parsed); it != out.directives.end())
+        scopes.directives = &it->second;
+      scopes.headerDirectives = &headerDirectives;
+      if (auto it = leaked.find(&inputs[i]); it != leaked.end())
+        scopes.leaked = &it->second;
+      scopes.scopeNames = &scopeNames;
+      scopes.usingTargets = &usingTargets;
+      if (i < includedInputs.size())
+      {
+        auto unit = unitFiles.find(i);
+        if (unit == unitFiles.end())
+          unit = unitFiles.emplace(i, unitFilesOf(i, includedInputs, &readBeforeInEveryUnit)).first;
+        scopes.file = uint32_t(i);
+        scopes.unitFiles = &unit->second;
+        scopes.namespaceNameFiles = &namespaceNameFiles;
+      }
+      return scopes;
+    };
+    // An alias's, a typedef's or a member's alternatives as an anonymous variant's of the same types would have them
+    // (anonymousVariantKey, where it is declared); "" where they are not found.
+    auto declaredKey = [&](const VariantInfo& v) -> std::string
+    {
+      const Decl* d = v.decl;
+      Type* type = d->kind == NodeKind::UsingAliasDecl ? static_cast<const UsingAliasDecl*>(d)->type
+                   : d->kind == NodeKind::VariableDecl ? static_cast<const VariableDecl*>(d)->type
+                                                       : nullptr;
+      auto input = inputOf.find(d->file);
+      if (!type || input == inputOf.end())
+        return "";
+      const ConvertInput& in = inputs[input->second];
+      uint32_t variantStart = 0, variantClose = 0;
+      std::vector<std::pair<uint32_t, uint32_t>> args = variantArgumentTokens(*in.tokens, in.text, type->token, d->endToken, variantStart, variantClose);
+      return args.empty() ? "" : anonymousVariantKey(args, *in.tokens, in.text, scopesOf(input->second), (*in.tokens)[type->token].offset);
+    };
+    std::map<std::string, size_t> aliases; // the program's aliases and typedefs of variants by their alternatives (declaredKey)
     for (size_t i = 0; i < out.all.size(); ++i)
       if (const Decl* d = out.all[i].decl; d && (d->kind != NodeKind::VariableDecl || (d->flags & DF_Typedef)) && out.all[i].qualified.rfind("::", 0) == 0)
-        aliases.emplace(variantKey(out.all[i].alternatives), i); // (not a block's, unqualified)
+        if (std::string key = declaredKey(out.all[i]); !key.empty())
+          aliases.emplace(key, i); // (not a block's, unqualified)
     std::set<std::string> taken; // the global namespace's names, and the unions' there
     if (auto g = scopeNames.find("(global)"); g != scopeNames.end())
       taken = g->second;
@@ -482,6 +824,7 @@
       if (!in.parsed || in.parsed->isImported || in.c || !in.tokens)
         continue;
       const std::vector<Token>& tk = *in.tokens;
+      const VariantScopes scopes = scopesOf(size_t(&in - inputs.data()));
       VariantScan scan;
       scanVariantRanges(in.parsed->decls, symbols, out, scan);
       // (the aliases and typedefs of variants that a body declares, which have unions of their own: collectLocalVariants)
@@ -539,7 +882,7 @@
           continue;
         }
         std::vector<VariantAlternative> alternatives = variantAlternatives(args, tk, in.text);
-        std::string key = variantKey(alternatives);
+        std::string key = anonymousVariantKey(args, tk, in.text, scopes, tk[k].offset);
         AnonymousVariantUse use;
         use.start = start;
         use.close = close;
@@ -578,7 +921,7 @@
       VariantInfo& member = out.all[i];
       if (d->kind != NodeKind::VariableDecl || (d->flags & DF_Typedef) || member.qualified.rfind("::", 0) != 0)
         continue;
-      auto anonymous = out.byKey.find(variantKey(member.alternatives));
+      auto anonymous = out.byKey.find(declaredKey(member));
       if (anonymous == out.byKey.end() || out.all[anonymous->second].decl)
         continue; // (an alias's union is the alias's)
       member.unionName = out.all[anonymous->second].unionName;

@@ -1,0 +1,23 @@
+// Two namespaces with a Thing each, and two that see one of them through a using-directive written here.
+
+namespace outer {
+namespace b {
+struct Thing {
+  i32 v = 7;
+};
+}  // namespace b
+
+namespace c {
+struct Thing {
+  i32 v = 8;
+};
+}  // namespace c
+
+namespace a {
+using namespace b;
+}  // namespace a
+
+namespace d {
+using namespace c;
+}  // namespace d
+}  // namespace outer

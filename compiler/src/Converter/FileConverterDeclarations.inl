@@ -1294,6 +1294,37 @@
       counts.add("std::variant converting constructions written U(U::Tag, value)");
     }
 
+    // This file's using-directives as the anonymous variants' collection has them (variantDirectives), null where it has
+    // none.
+    const std::vector<VariantDirective>* variantDirectivesHere() const
+    {
+      if (!variants)
+        return nullptr;
+      auto it = variants->directives.find(in.parsed);
+      return it == variants->directives.end() ? nullptr : &it->second;
+    }
+
+    // Where this file's anonymous variants' names are looked up (variantNameScope), as their collection has it.
+    VariantScopes variantScopesHere() const
+    {
+      VariantScopes scopes;
+      scopes.ranges = &scopeRanges;
+      scopes.directives = variantDirectivesHere();
+      scopes.headerDirectives = variants ? variants->headerDirectives : nullptr;
+      scopes.leaked = leakedDirectives;
+      scopes.scopeNames = scopeNames;
+      scopes.usingTargets = variants ? variants->usingTargets : nullptr;
+      if (includedInputs && inputIndex < includedInputs->size())
+      {
+        if (unitFiles.empty())
+          unitFiles = unitFilesOf(inputIndex, *includedInputs, readBeforeInEveryUnit);
+        scopes.file = uint32_t(inputIndex);
+        scopes.unitFiles = &unitFiles;
+        scopes.namespaceNameFiles = namespaceNameFiles;
+      }
+      return scopes;
+    }
+
     // The variant an expression is declared as: a variable, parameter or member whose type is one of
     // the variant aliases (or a variant member itself), or a call of a function returning one.
     // file: the one t is written in (its tokens are that file's), this one when none is given.
@@ -1306,7 +1337,7 @@
       if (t && isStdVariant(t, symbols))
       {
         // An anonymous variant's union: where it is written (Variants::byToken), or for one in this file's function
-        // bodies, which have none of their own, by its alternatives as written (Variants::byKey).
+        // bodies, which have none of their own, by what its alternatives name there (Variants::byKey).
         if (!file)
           file = in.parsed;
         if (auto it = variants->byToken.find({file, t->token}); it != variants->byToken.end())
@@ -1317,7 +1348,7 @@
         std::vector<std::pair<uint32_t, uint32_t>> args = variantArgumentTokens(toks, text, t->token, uint32_t(toks.size()), variantStart, variantClose);
         if (args.empty() || variantStart > t->token + 1) // (the type's own tokens: `std` or the `::` before it)
           return nullptr;
-        auto it = variants->byKey.find(variantKey(variantAlternatives(args, toks, text)));
+        auto it = variants->byKey.find(anonymousVariantKey(args, toks, text, variantScopesHere(), toks[t->token].offset));
         return it == variants->byKey.end() ? nullptr : &variants->all[it->second];
       }
       if (!t || t->kind != NodeKind::NamedType || !static_cast<NamedType*>(t)->resolved)
@@ -1960,9 +1991,11 @@
     // An alternative's type as the union enum lists it. Inside the union, its alternatives' names
     // come first, so a name in the type spelled like one of them (`Patrolling` next to the
     // alternative Patrolling, `EntityWithQualityID` in `Pair<EntityWithQualityID, ...>`) is written
-    // qualified: by the innermost scope at offset that declares it, or as global. global: the union is
+    // qualified: by the scope C++ finds it in at offset (variantNameScope), or as global. global: the union is
     // declared in the global namespace (an anonymous variant's), so is every name a scope around offset
-    // declares (`IndustryTileSpec`'s own types, a namespace's).
+    // declares (`IndustryTileSpec`'s own types, a namespace's), or a namespace a using-directive there names: a header's
+    // `using namespace b;` in namespace outer::a has `std::variant<Thing, char>` there of outer::b's Thing, where a
+    // global Thing is not hidden. (Until 2026-12-14 only the scopes' own: written Thing, the union held the global one.)
     std::string qualifiedAlternativeType(const std::string& type, const VariantInfo& info, uint32_t offset, bool global = false) const
     {
       std::string out;
@@ -1985,11 +2018,8 @@
         for (const VariantAlternative& a : info.alternatives)
           collides = collides || (!laterPart && a.name == id);
         std::string scope;
-        if (collides || (global && !laterPart))
-          for (const ScopeRange& r : scopeRanges)
-            if (r.begin <= offset && offset < r.end && scopeNames)
-              if (auto it = scopeNames->find(r.key); it != scopeNames->end() && it->second.count(id))
-                scope = r.key;
+        if ((collides || (global && !laterPart)) && scopeNames)
+          scope = variantNameScope(id, offset, variantScopesHere());
         if (collides || !scope.empty())
           out += scope == "::" ? scope : "::" + scope; // ("::", an unnamed namespace's at the top: the global one's)
         out += id;
