@@ -3467,6 +3467,11 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           programNames.templateNames.insert(std::string(symbols.name(static_cast<UsingAliasDecl*>(n)->name)));
         if (n->kind == NodeKind::EnumeratorDecl && static_cast<EnumeratorDecl*>(n)->name != UINT32_MAX)
           addValue(static_cast<Decl*>(n), static_cast<EnumeratorDecl*>(n)->name);
+        if (auto* e = static_cast<EnumDecl*>(n); n->kind == NodeKind::EnumDecl && !e->name.empty() && e->name.last().symbol != UINT32_MAX)
+          for (Decl* v : e->enumerators)
+            if (static_cast<EnumeratorDecl*>(v)->name != UINT32_MAX)
+              programNames.enumerators[std::string(symbols.name(e->name.last().symbol))].insert(
+                  std::string(symbols.name(static_cast<EnumeratorDecl*>(v)->name)));
         if (n->kind == NodeKind::NameExpr)
         {
           // (what an expression's name is, a value: a macro body of that name is no type's)

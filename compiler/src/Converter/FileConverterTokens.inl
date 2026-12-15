@@ -5011,7 +5011,7 @@
           if (const DirectiveRange* via = directiveFinding(name, t.offset, i + 1 < toks.size() && toks[i + 1].is(P::ColonColon), true);
               via && (via->removed || (libraryTypes && libraryTypes->count(name)) || globalNamed(name)) &&
               !declaredCloser(name, t.offset, via->at, true) && (!declaredNameAt(i) || elaboratedTypeUseAt(i)) &&
-              !declarationTypeQualifiers.count(i)) // (qualified so above)
+              !declarationTypeQualifiers.count(i) && !enumeratorTokens.count(i)) // (qualified so above; an enumerator's own name)
           {
             insert(t.offset, via->key);
             counts.add(via->removed ? "names of a removed using-directive qualified" : "names clashing with a global one qualified by their namespace");

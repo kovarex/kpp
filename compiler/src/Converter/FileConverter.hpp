@@ -85,6 +85,9 @@
     std::set<std::string> classes;
     std::set<uint32_t> unresolved;
     std::set<std::string> typeNames, valueNames, freeValueNames, templateNames;
+    // Each enumeration's enumerators by the enumeration's name, every enumeration of the name's together: what a
+    // `using enum Kind;` of the name brings (FileConverter::closerEnumerators).
+    std::map<std::string, std::set<std::string>> enumerators;
   };
 
   struct FileConverter
@@ -637,7 +640,7 @@
     // around it inside `at`, any file's, as kpp sees them all.
     bool declaredInside(const std::string& name, uint32_t offset, const std::string& at) const
     {
-      for (const auto* locals : {&localNames, &localTypeNames})
+      for (const auto* locals : {&localNames, &localTypeNames, &closerEnumerators})
         if (auto l = locals->find(name); l != locals->end())
           for (auto [declared, end] : l->second)
             if (declared <= offset && offset < end)
@@ -824,7 +827,7 @@
     // not blender's).
     bool declaredCloser(const std::string& name, uint32_t offset, const std::string& at = std::string(), bool unit = false) const
     {
-      for (const auto* locals : {&localNames, &localTypeNames})
+      for (const auto* locals : {&localNames, &localTypeNames, &closerEnumerators})
         if (auto l = locals->find(name); l != locals->end())
           for (auto [declared, end] : l->second)
             if (declared <= offset && offset < end)
@@ -1203,6 +1206,55 @@
       counts.add("read `_` locals named");
       return true;
     }
+    // An enumerator in closerEnumerators: from the end of its definition (its point of declaration, [basic.scope.pdecl]
+    // 3: `Undef = Undef + 1` is the outer Undef's) to end.
+    void addCloserEnumerator(const EnumeratorDecl* e, uint32_t end)
+    {
+      if (e->name == UINT32_MAX || e->token >= toks.size())
+        return;
+      uint32_t k = e->token + 1;
+      for (int depth = 0; k < toks.size(); ++k)
+        if (toks[k].is(P::LParen) || toks[k].is(P::LBracket) || toks[k].is(P::LBrace))
+          ++depth;
+        else if ((toks[k].is(P::RParen) || toks[k].is(P::RBracket) || toks[k].is(P::RBrace)) && depth-- == 0)
+          break;
+        else if (toks[k].is(P::Comma) && depth == 0)
+          break;
+      if (k < toks.size() && toks[k].offset < end)
+        closerEnumerators[std::string(symbols.name(e->name))].push_back({toks[k].offset, end});
+    }
+    // closerEnumerators' scoped enumerations (each enumerator in the enumeration's braces) and `using enum Kind;`
+    // declarations (Kind's enumerators, every enumeration's of its name: ProgramNames::enumerators, from the declaration to
+    // the end of the braces around it, or of the file); a function body's unscoped enumerations are collectLocalsIn's.
+    void collectCloserEnumerators(Node* n)
+    {
+      if (n->kind == NodeKind::EnumDecl)
+      {
+        auto* e = static_cast<EnumDecl*>(n);
+        if (!e->isClass || e->enumerators.empty())
+          return;
+        uint32_t open = e->token;
+        while (open < toks.size() && !toks[open].is(P::LBrace))
+          ++open;
+        if (uint32_t close = open < toks.size() ? closingBrace(open) : 0; close != 0)
+          for (Decl* v : e->enumerators)
+            addCloserEnumerator(static_cast<EnumeratorDecl*>(v), toks[close].offset);
+        return;
+      }
+      auto* u = static_cast<UsingNameDecl*>(n);
+      if (n->kind != NodeKind::UsingNameDecl || !u->isEnum || u->name.empty() || u->name.last().symbol == UINT32_MAX || !programNames ||
+          u->token >= toks.size())
+        return;
+      auto named = programNames->enumerators.find(std::string(symbols.name(u->name.last().symbol)));
+      if (named == programNames->enumerators.end())
+        return;
+      uint32_t end = uint32_t(in.text.size());
+      if (uint32_t open = openingBraceOf(u->token); open != UINT32_MAX)
+        if (uint32_t close = closingBrace(open); close != 0)
+          end = toks[close].offset;
+      for (const std::string& enumerator : named->second)
+        closerEnumerators[enumerator].push_back({toks[u->token].offset, end});
+    }
     void collectLocalsIn(Stmt* s, uint32_t end)
     {
       if (!s)
@@ -1231,6 +1283,9 @@
                                                                         : UINT32_MAX;
                 if (symbol != UINT32_MAX && d->token < toks.size())
                   localTypeNames[std::string(symbols.name(symbol))].push_back({toks[d->token].offset, blockEnd});
+                if (d->kind == NodeKind::EnumDecl && !static_cast<EnumDecl*>(d)->isClass)
+                  for (Decl* v : static_cast<EnumDecl*>(d)->enumerators)
+                    addCloserEnumerator(static_cast<EnumeratorDecl*>(v), blockEnd);
               }
             collectLocalsIn(inner, end);
           }
@@ -2554,6 +2609,8 @@
           nameExprTokens.insert(n->token);
         else if (n->kind == NodeKind::EnumeratorDecl)
           enumeratorTokens.insert(n->token);
+        else if (n->kind == NodeKind::EnumDecl || n->kind == NodeKind::UsingNameDecl)
+          collectCloserEnumerators(n);
         else if (auto* call = static_cast<const CallExpr*>(n); n->kind == NodeKind::CallExpr && call->callee &&
                  call->callee->kind == NodeKind::NameExpr && static_cast<const NameExpr*>(call->callee)->name.parts.size() == 1 &&
                  !static_cast<const NameExpr*>(call->callee)->name.global)
@@ -3601,6 +3658,15 @@
     // The local classes, enumerations and aliases of the file's functions by name: where each is declared and where
     // its block ends (collectLocalsIn).
     std::map<std::string, std::vector<std::pair<uint32_t, uint32_t>>> localTypeNames;
+    // The enumerators C++ finds before a namespace's name of their spelling, by name: where each is found from and where
+    // that ends. A scoped enumeration's in its own braces (`enum class DirectiveType { Define = TokenType::Define, If =
+    // Define + 5 }`: the second Define the enumeration's, not lexit's, which the file's `using namespace lexit;` finds,
+    // in Blender's gpu_shader_preprocessor.cc), an unscoped enumeration's of a function body in its block, and those of
+    // a `using enum Kind;` in its block, namespace block or class body ([enum.udecl] 2), each from the end of its
+    // definition or the declaration (collectCloserEnumerators). A using-directive's names are qualified only where none
+    // of these is the name (declaredCloser, declaredInside): until 2026-12-15 each was qualified, the enumerator's own
+    // declaration too (`lexit::Define = lexit::TokenType::Define`, a parse error).
+    std::map<std::string, std::vector<std::pair<uint32_t, uint32_t>>> closerEnumerators;
     // The types' names of C++'s declarations that kpp's grammar reads as calls (noteDeclarationReadAsCall), by their
     // token: the qualifier the token pass writes before each.
     std::map<uint32_t, std::string> declarationTypeQualifiers;

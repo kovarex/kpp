@@ -2192,12 +2192,14 @@ by one, again at every upstream update.
   declares a namespace of that name that neither the file nor a header it includes, directly or not, declares: kpp sees
   every file's namespaces, and would find that one.
 - A source file's using-directive at namespace scope goes, and the names it finds are written qualified by its
-  namespace, unless C++ finds a declaration of the name before them: a local, or a member of a namespace or class around
-  the code (a nested namespace definition's block, `namespace a::b {`, is a's too) inside the namespace that the
-  directive's names are found in, the one around both the directive and the namespace it names. A declaration in that
-  namespace itself counts only where the translation unit declares it, the file or a header it includes, directly or
-  not: C++ finds the directive's names beside it, so a translation unit that compiles has one of the two, and kpp sees
-  every file's.
+  namespace, unless C++ finds a declaration of the name before them: a local, an enumerator (a scoped enumeration's in
+  its braces, a function body's enumeration's in its block, a `using enum`'s in its block, namespace or class, each
+  after its definition or the declaration), or a member of a namespace or class around the code (a nested namespace
+  definition's block, `namespace a::b {`, is a's too) inside the namespace that the directive's names are found in, the
+  one around both the directive and the namespace it names. An enumerator's own name where it is declared stays as
+  written. A declaration in that namespace itself counts only where the translation unit declares it, the file or a
+  header it includes, directly or not: C++ finds the directive's names beside it, so a translation unit that compiles
+  has one of the two, and kpp sees every file's.
 - A header's using-directive at namespace scope stays, and kpp finds its names in every file, where C++ finds them in
   the translation units that read the header. In a file that no translation unit reads after the header, a name in an
   expression that the directive finds at the level of the namespace around both it and the namespace it names, where
