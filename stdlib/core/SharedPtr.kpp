@@ -126,6 +126,23 @@ public:
       this.own(object);
   }
 
+  // Holds object and shares other's owners (std::shared_ptr's aliasing constructor), which keep alive and in the end
+  // delete what they own, not object: a member or a base of it, or the object itself cast (staticPointerCast and the
+  // others below). From an empty other it owns nothing but holds object. The moved-from other is left empty.
+  template<typename U>
+  SharedPtr(const SharedPtr<U>& other, T* object) : pointer(object), control(other.control)
+  {
+    if (this.control)
+      this.control->strong.fetchAdd(1);
+  }
+
+  template<typename U>
+  SharedPtr(SharedPtr<U>&& other, T* object) noexcept : pointer(object), control(other.control)
+  {
+    other.pointer = nullptr;
+    other.control = nullptr;
+  }
+
   ~SharedPtr() { this.release(); }
 
   // A SharedPtr sharing control's owners, if the object still lives; empty otherwise.
@@ -243,6 +260,56 @@ SharedPtr<T> makeShared(Args&&... args)
   SharedPtr<T> made;
   made.own(object, &sharedDestroyMade<T>);
   return made;
+}
+
+// std::static_pointer_cast, dynamic_pointer_cast, const_pointer_cast and reinterpret_pointer_cast: a SharedPtr<T> to
+// the object p holds, cast as static_cast, dynamic_cast, const_cast or reinterpret_cast casts its pointer, sharing p's
+// owners (copied from p, or taken from a p moved in, which is left empty); dynamicPointerCast's is empty where the
+// dynamic_cast gives null, and a moved p then keeps its owner.
+template<typename T, typename U>
+SharedPtr<T> staticPointerCast(const SharedPtr<U>& p) { return SharedPtr<T>(p, static_cast<T*>(p.get())); }
+
+template<typename T, typename U>
+SharedPtr<T> staticPointerCast(SharedPtr<U>&& p)
+{
+  T* object = static_cast<T*>(p.get());
+  return SharedPtr<T>(move(p), object);
+}
+
+template<typename T, typename U>
+SharedPtr<T> dynamicPointerCast(const SharedPtr<U>& p)
+{
+  if (T* object = dynamic_cast<T*>(p.get()))
+    return SharedPtr<T>(p, object);
+  return SharedPtr<T>();
+}
+
+template<typename T, typename U>
+SharedPtr<T> dynamicPointerCast(SharedPtr<U>&& p)
+{
+  if (T* object = dynamic_cast<T*>(p.get()))
+    return SharedPtr<T>(move(p), object);
+  return SharedPtr<T>();
+}
+
+template<typename T, typename U>
+SharedPtr<T> constPointerCast(const SharedPtr<U>& p) { return SharedPtr<T>(p, const_cast<T*>(p.get())); }
+
+template<typename T, typename U>
+SharedPtr<T> constPointerCast(SharedPtr<U>&& p)
+{
+  T* object = const_cast<T*>(p.get());
+  return SharedPtr<T>(move(p), object);
+}
+
+template<typename T, typename U>
+SharedPtr<T> reinterpretPointerCast(const SharedPtr<U>& p) { return SharedPtr<T>(p, reinterpret_cast<T*>(p.get())); }
+
+template<typename T, typename U>
+SharedPtr<T> reinterpretPointerCast(SharedPtr<U>&& p)
+{
+  T* object = reinterpret_cast<T*>(p.get());
+  return SharedPtr<T>(move(p), object);
 }
 
 template<typename T>

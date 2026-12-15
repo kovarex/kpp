@@ -1,0 +1,67 @@
+// spec: staticPointerCast, dynamicPointerCast, constPointerCast and reinterpretPointerCast (std::static_pointer_cast ...) give a SharedPtr to the object cast, sharing the owners of the SharedPtr they take, or taking them from one moved in; dynamicPointerCast's is empty where the cast fails, and a moved SharedPtr then keeps its owner; SharedPtr(other, object) holds object and shares other's owners, which delete their own object when the last goes (std::shared_ptr's aliasing constructor). Every line is what clang and g++ print for the same program with std::shared_ptr
+// found 2026-12-15 converting Blender (audaspace's and Cycles' std::dynamic_pointer_cast, 10 errors): the library had none of them
+class Shape
+{
+public:
+  Shape(i32 id) : id(id) {}
+  virtual ~Shape() { std::println("shape ", this.id, " gone"); }
+  virtual i32 sides() const { return 0; }
+
+  i32 id = 0;
+};
+
+class Square : public Shape
+{
+public:
+  Square(i32 id, i32 side) : Shape(id), side(side) {}
+  virtual i32 sides() const override { return 4; }
+
+  i32 side = 0;
+};
+
+class Circle : public Shape
+{
+public:
+  Circle(i32 id) : Shape(id) {}
+};
+
+struct Pair
+{
+  i32 first = 1;
+  i32 second = 2;
+
+  ~Pair() { std::println("pair gone"); }
+};
+
+i32 main()
+{
+  std::SharedPtr<Shape> shape = std::makeShared<Square>(1, 5);
+  std::SharedPtr<Square> square = std::dynamicPointerCast<Square>(shape);
+  std::SharedPtr<Circle> circle = std::dynamicPointerCast<Circle>(shape);
+  std::println(square->side, " ", shape.use_count(), " ", i32(circle != nullptr), " ", circle.use_count());
+  std::SharedPtr<Square> fast = std::staticPointerCast<Square>(shape);
+  std::SharedPtr<const Shape> constant = shape;
+  std::SharedPtr<Shape> unconst = std::constPointerCast<Shape>(constant);
+  std::println(fast->sides(), " ", unconst->id, " ", shape.use_count());
+  std::SharedPtr<Square> moved = std::dynamicPointerCast<Square>(std::move(unconst));
+  std::println(i32(unconst != nullptr), " ", moved->side, " ", shape.use_count());
+  std::SharedPtr<Circle> missed = std::dynamicPointerCast<Circle>(std::move(moved));
+  std::println(i32(missed != nullptr), " ", i32(moved != nullptr), " ", shape.use_count());
+  std::SharedPtr<Square> taken = std::staticPointerCast<Square>(std::move(moved));
+  std::println(i32(moved != nullptr), " ", taken->side, " ", shape.use_count());
+  std::SharedPtr<Pair> pair = std::makeShared<Pair>();
+  std::SharedPtr<i32> second(pair, &pair->second);
+  pair.reset();
+  std::println(*second, " ", second.use_count());
+  std::SharedPtr<char> bytes = std::reinterpretPointerCast<char>(second);
+  std::println(i32((void*)bytes.get() == (void*)second.get()), " ", second.use_count());
+  second.reset();
+  bytes.reset();
+  shape.reset();
+  square.reset();
+  fast.reset();
+  constant.reset();
+  taken.reset();
+  std::println("end");
+  return 0;
+}

@@ -26,6 +26,10 @@ Members:
   the same owners.
 - From `UniquePtr<U>&&` when a U* converts to T*: owns what the UniquePtr owned, which is left
   empty.
+- `SharedPtr(other, object)`, other a `SharedPtr<U>` (copy or move): holds object and shares
+  other's owners (std::shared_ptr's aliasing constructor), which keep alive, and in the end delete,
+  what they own, not object: a member or a base of it, or the object cast. From an empty other it
+  owns nothing but holds object.
 - `operator=` from SharedPtr (copy, move) and nullptr; `reset()`, `release()`: give up this
   owner; `reset(T* object)`: then own object.
 - `get()`, `*`, `->`, `explicit operator bool`, `!`; `==`, `!=`, `<` compare the pointers (and
@@ -39,6 +43,11 @@ Members:
 global placement new (std::make_shared's `::new (pv) T(args...)`), and destroyed and given back the same way: T's own
 operator new and operator delete are never called, not when its constructor throws either
 (library/make_shared_never_calls_the_classs_operator_new). A `SharedPtr(new T(...))` deletes its object with `delete`.
+
+`staticPointerCast<T>(p)`, `dynamicPointerCast<T>(p)`, `constPointerCast<T>(p)` and `reinterpretPointerCast<T>(p)`
+(std::static_pointer_cast ...): a SharedPtr<T> to p's object, its pointer cast as static_cast, dynamic_cast, const_cast or
+reinterpret_cast casts it, sharing p's owners: copied from p, or taken from a p moved in, which is left empty.
+dynamicPointerCast's is empty where the dynamic_cast gives null, and a p moved in then keeps its owner.
 
 ## WeakPtr
 
