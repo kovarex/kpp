@@ -418,6 +418,11 @@
   const Ty* deducedFromInitializer(const Ty* t, VariableDecl* v, const TypeContext& ctx);
 
   const Ty* computeDeclaredType(Decl* d, const Subst* subst, int depth);
+  // `auto operator<=>(...)` as written: its return type a plain `auto` (no constraint, not decltype(auto)).
+  static bool autoThreeWay(const FunctionDecl* f);
+  // A class's defaulted `auto operator<=>` (a member or friend defaulted in it, or a member defaulted after it), whose type
+  // returns the ordering (computeDeclaredType): no body deduces it.
+  static bool defaultedAutoThreeWay(const FunctionDecl* f);
 
   bool containsAuto(const Ty* t) const;
 

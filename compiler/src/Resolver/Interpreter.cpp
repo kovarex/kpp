@@ -4327,7 +4327,13 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
             std::optional<bool> same = constMemberwiseEqual(a, b, ctx, depth + 1);
             return same ? std::optional<ConstValue>(boolean(o == P::EqEq ? *same : !*same)) : std::optional<ConstValue>();
           }
-          return std::optional<ConstValue>(); // a defaulted <=> as a value (a strong_ordering): not here
+          // A defaulted <=> as a value: the member-by-member order as the library's ordering, made by its constructor as
+          // codegen makes it (orderingObject). Until 2026-12-15 no constant: `constexpr bool less = (a <=> b) < 0;`.
+          std::optional<int> order = o == P::Spaceship ? constMemberwiseOrder(a, b, ctx, depth + 1) : std::nullopt;
+          const Ty* ordering = orderingType();
+          if (!order || !ordering || ordering->kind != TyKind::Class)
+            return std::optional<ConstValue>();
+          return constConstruct(ordering, {ConstValue::integer(*order, types.intType(8))}, false, depth + 1);
         }
         if (!f->templateParams.empty())
         {

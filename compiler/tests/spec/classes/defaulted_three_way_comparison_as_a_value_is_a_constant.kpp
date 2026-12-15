@@ -1,0 +1,34 @@
+// spec: `a <=> b` of a class whose `operator<=>` is defaulted is a constant: the member-by-member order as the library's ordering (a written std::strong_ordering's or std::partial_ordering's, unordered for a NaN member, and an `auto` one's), compared with 0 and kept as a constexpr ordering; clang's output
+// found 2026-12-15 beside the deduction of a defaulted `auto operator<=>`: the evaluator refused a defaulted <=> as a value, so `constexpr bool LESS = (Typed{1} <=> Typed{2}) < 0;` was "no constant" (a relation through it, `Typed{1} < Typed{2}`, was one)
+struct Typed
+{
+  i32 v;
+  std::strong_ordering operator<=>(const Typed&) const = default;
+};
+
+struct Measured
+{
+  i32 count;
+  f64 ratio;
+  std::partial_ordering operator<=>(const Measured&) const = default;
+};
+
+struct Nested
+{
+  Typed first;
+  i32 second;
+  auto operator<=>(const Nested&) const = default;
+};
+
+constexpr bool LESS = (Typed{1} <=> Typed{2}) < 0;
+constexpr bool SAME = (Typed{2} <=> Typed{2}) == 0;
+constexpr std::strong_ordering ORDER = Typed{5} <=> Typed{4};
+constexpr bool UNORDERED = (Measured{1, std::Limits<f64>::quiet_NaN()} <=> Measured{1, 1.0}) == std::partial_ordering::unordered;
+constexpr bool DEEPER = (Nested{Typed{1}, 9} <=> Nested{Typed{1}, 3}) > 0;
+static_assert(LESS && SAME && UNORDERED && DEEPER);
+
+i32 main()
+{
+  std::println(LESS, " ", SAME, " ", ORDER > 0, " ", UNORDERED, " ", DEEPER);
+  return 0;
+}

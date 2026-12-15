@@ -7054,8 +7054,8 @@ auto GlobalScope::Impl::Walker::returnTypeOfCall(FunctionDecl* f, const Subst* c
   if (f->body == nullptr && f->returnType == nullptr && !(f->flags & (DF_Constructor | DF_Destructor | DF_Conversion)))
     return unknown(Why::Unsupported);
   bool autoReturn = false;
-  if (f->returnType && Impl::astMentionsAuto(f->returnType) && !f->trailingReturn)
-    autoReturn = true; // `auto`, `auto&`, `const auto*`: the body decides
+  if (f->returnType && Impl::astMentionsAuto(f->returnType) && !f->trailingReturn && !Impl::defaultedAutoThreeWay(f))
+    autoReturn = true; // `auto`, `auto&`, `const auto*`: the body decides (a defaulted `auto operator<=>`: the ordering)
   if (autoReturn)
   {
     if (!f->templateParams.empty())
@@ -12927,8 +12927,8 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       // or not yet: the member access was typed `auto(...)` or deduced, and counted dependent or
       // bound, by the threads' timing (`getScreenPositionFunction()`, the headline at -j 8 and 32).
       const Ty* deducedResult = nullptr;
-      if (f->templateParams.empty() && f->returnType && !f->trailingReturn && Impl::astMentionsAuto(f->returnType) && fnTy &&
-          fnTy->kind == TyKind::Function)
+      if (f->templateParams.empty() && f->returnType && !f->trailingReturn && Impl::astMentionsAuto(f->returnType) &&
+          !Impl::defaultedAutoThreeWay(f) && fnTy && fnTy->kind == TyKind::Function)
       {
         deducedResult = returnTypeOfCall(f, &r.subst, c->args, &last, c);
         const Ty* declared = impl.computeDeclaredType(f, &r.subst, 0); // (the auto one)
@@ -17555,7 +17555,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       if ((f->flags & DF_Constructor) && f->body && !(f->flags & DF_Default))
         demandDefaultConstructed(f, namedMembers, namedBases);
       initializedBy = savedInitializedBy;
-      bool autoReturn = f->returnType && Impl::astMentionsAuto(f->returnType) && !f->trailingReturn;
+      bool autoReturn = f->returnType && Impl::astMentionsAuto(f->returnType) && !f->trailingReturn && !Impl::defaultedAutoThreeWay(f);
       if (autoReturn)
       {
         returnFrames.push_back(nullptr);
@@ -17606,7 +17606,8 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         // deduced as from a `return;` at its closing brace, which `auto`, `const auto` and `decltype(auto)` take as void
         // ([dcl.spec.auto.general], [dcl.type.auto.deduct] 2.1). Until 2026-12-15 it deduced nothing, and code generation
         // was "the type auto of FunctionDecl". (`auto&`, `auto*` and a constrained `auto` take no void: C++ refuses them. A
-        // declaration without a body, a defaulted `auto operator<=>` included, deduces nothing: its definition does.)
+        // declaration without a body deduces nothing: its definition does; a defaulted `auto operator<=>` is no `auto` here,
+        // computeDeclaredType gives it its ordering.)
         if (!deduced && f->body)
         {
           Type* written = f->returnType->kind == NodeKind::ConstType ? static_cast<ConstType*>(f->returnType)->inner : f->returnType;

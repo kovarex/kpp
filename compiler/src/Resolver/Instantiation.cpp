@@ -3986,6 +3986,13 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
         if (!f->trailingReturn && outOfLine)
           rctx.scope = lexicalScopeOf(f);
         result = convertType(f->trailingReturn ? f->trailingReturn : f->returnType, rctx, depth + 1);
+        // A class's defaulted `auto operator<=>` (a member or friend defaulted in it, or a member defaulted after it) returns
+        // the common comparison category of its bases' and members' `<=>` ([class.spaceship] 2), and has no body to deduce it
+        // from: kpp's three orderings are one type, std::strong_ordering (orderingType). Until 2026-12-15 it stayed `auto`, so
+        // `auto r = a <=> b;` was code generation's "a local of unknown type", a function returning `a <=> b` its "the type
+        // auto of FunctionDecl", and a constant of it no constant.
+        if (defaultedAutoThreeWay(f))
+          result = orderingType();
       }
       std::vector<const Ty*> params;
       bool variadic = (f->flags & DF_Variadic) != 0;
@@ -4041,6 +4048,20 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
     default:
       return types.unknown();
   }
+}
+
+auto GlobalScope::Impl::autoThreeWay(const FunctionDecl* f) -> bool
+{
+  if (f->name.empty() || f->name.last().special != 2 || P(f->name.last().opToken) != P::Spaceship)
+    return false;
+  const Type* written = f->trailingReturn ? f->trailingReturn : f->returnType;
+  return written && written->kind == NodeKind::AutoType && !static_cast<const AutoType*>(written)->constraint &&
+         !static_cast<const AutoType*>(written)->isDecltypeAuto;
+}
+
+auto GlobalScope::Impl::defaultedAutoThreeWay(const FunctionDecl* f) -> bool
+{
+  return (f->flags & DF_Default) && autoThreeWay(f) && ((f->parent && f->parent->kind == NodeKind::ClassDecl) || f->name.parts.size() > 1);
 }
 
 auto GlobalScope::Impl::containsAuto(const Ty* t) const -> bool
