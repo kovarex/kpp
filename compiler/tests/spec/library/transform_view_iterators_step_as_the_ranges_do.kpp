@@ -1,0 +1,27 @@
+// spec: a transformView's iterators step as the viewed range's do: over a Vector they are random access iterators (`it + n`, `it - n`, `it[n]`, `+=`, `-=`, the difference, `<`, `<=`, `>`, `>=`), so that a takeView of the view (which ends a random access range at begin + n) and a reverseView of that take compile and give std's elements; over a List, `++` and `--`, postfix too; clang++ and g++ print the same with std::views::transform
+// blender: interface_query.cc's `but->block->buttons() | std::views::take(but->block->but_index(but)) | std::views::reverse` of Block::buttons()'s transform view; until 2026-12-15 "the layout of std::ReverseViewIterator<<unknown>>: the argument for It is a type the compiler could not resolve" (TransformIterator had no `+`)
+i32 main()
+{
+  std::Vector<i32> v = {1, 2, 3, 4, 5};
+  auto tenfold = v | std::transformView([](i32 x) { return x * 10; });
+  auto first = tenfold.begin();
+  auto third = first + 2;
+  std::println(*third, " ", first[3], " ", *(third - 1), " ", third - first, " ", first < third, " ", third <= first, " ",
+               third > first, " ", first >= first);
+  auto it = first;
+  it += 3;
+  it -= 1;
+  auto before = it++;
+  auto after = it--;
+  std::println(*it, " ", *before, " ", *after);
+  for (i32 x : std::reverseView(v | std::transformView([](i32 x) { return x + 1; }) | std::takeView(3)))
+    std::print(x, " ");
+  std::List<i32> list = {7, 8, 9};
+  auto doubled = list | std::transformView([](i32 x) { return x * 2; });
+  auto last = doubled.end();
+  last--;
+  auto second = doubled.begin();
+  second++;
+  std::println(*last, " ", *second);
+  return 0;
+}
