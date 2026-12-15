@@ -1017,8 +1017,8 @@ bool plainOverride(const DeclaredFunction& d, const std::vector<Token>& tokens)
   // (incrementalBuild: its declaration overrides, or the build is one from scratch).
   if (f->name.parts.size() > 1 && (!d.container || d.container->kind != NodeKind::ClassDecl))
     return (f->flags & DF_Virtual) && !(f->flags & DF_Override) && plainFunction(d, tokens, DF_Virtual);
-  if (!(f->flags & DF_Override) || !d.container || d.container->kind != NodeKind::ClassDecl || f->parent != d.container ||
-      f->name.parts.size() != 1)
+  if (!(f->flags & (DF_Override | DF_Virtual)) || !d.container || d.container->kind != NodeKind::ClassDecl ||
+      f->parent != d.container || f->name.parts.size() != 1)
     return false;
   const ClassDecl* c = static_cast<const ClassDecl*>(d.container);
   if (c->isTemplate || !c->templateParams.empty() || c->keyword == Kw::union_ || c->isTypedUnion || c->lambda || c->isClosure || !c->isDefinition ||
@@ -2041,8 +2041,31 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   // the edited names' readers are found: a call through a table reads no body). (Until 2026-12-14 any override added or
   // taken out was a build from scratch: the game's Inserter given an override of updateConnections, 31 s, now 3.4 s.)
   std::vector<FunctionDecl*> overriddenBodies;
+  std::unordered_set<const Decl*> editedFunctions; // (a class polymorphic by these alone: virtualIntroduced)
+  for (FunctionChange& c : functionEdits)
+  {
+    for (auto& [f, container] : c.removed)
+      editedFunctions.insert(f);
+    for (auto& [f, container] : c.added)
+      editedFunctions.insert(f);
+  }
   auto followOverride = [&](FunctionDecl* f, bool takenOut)
   {
+    // A virtual function its class introduces (`virtual`, no `override`) in a class polymorphic before the edit and after
+    // it: a slot of its own among the class's, which moves the slots after it, in the class's table and in the table of
+    // every class derived from it; their layouts, made again with the class's, make their tables anew, and the calls through
+    // them are emitted again with the layouts they used. What it overrides is nothing (else it is an error, a build from
+    // scratch's to report); one taken out, what the evaluator ran of it goes as an edited body's runs do.
+    if ((f->flags & DF_Virtual) && !(f->flags & DF_Override) && f->name.parts.size() == 1)
+    {
+      ClassDecl* owner = nullptr;
+      if (!global.virtualIntroduced(f, editedFunctions, owner, why))
+        return false;
+      kept.changedLayouts.push_back(owner);
+      if (takenOut && std::find(constantBodies.begin(), constantBodies.end(), f) == constantBodies.end())
+        constantBodies.push_back(f);
+      return true;
+    }
     // (a definition outside its class taken out: plainOverride; one added is a plain function, its declaration the override)
     if (!(f->flags & DF_Override) && !(takenOut && (f->flags & DF_Virtual) && f->name.parts.size() > 1))
       return true;
@@ -2063,16 +2086,22 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     }
     return true;
   };
+  // Each reads the classes as the edit leaves them, whichever file holds a base: a function taken out before any file is
+  // grafted (its class and its bases as they were), one added once every file is (an override of a virtual function the edit
+  // adds in another file). (Until 2026-12-15 each file's were followed at its own graft: a virtual function added to a base
+  // and its override in a derived class's file grafted before the base's was "an override that overrides no virtual
+  // function", a build from scratch, and so was one taken out with its override where the base's file came first.)
   for (FunctionChange& c : functionEdits)
-  {
-    rewalk.insert(c.index);
-    std::vector<const Decl*> taken;
     for (auto& [f, container] : c.removed)
       if (!followOverride(f, true))
       {
         logBuildNote("not incremental: " + kept.files[c.index].path.string() + ": " + why);
         return false;
       }
+  for (FunctionChange& c : functionEdits)
+  {
+    rewalk.insert(c.index);
+    std::vector<const Decl*> taken;
     for (auto& [f, container] : c.removed)
     {
       names.push_back(global.changedNameOf(f));
@@ -2150,14 +2179,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     }
     // (once grafted: an added member's class is then the kept one, its lookups' scope)
     for (auto& [f, container] : c.added)
-    {
       names.push_back(global.changedNameOf(f));
-      if (!followOverride(f, false))
-      {
-        logBuildNote("not incremental: " + kept.files[c.index].path.string() + ": " + why);
-        return false;
-      }
-    }
     for (auto& [v, cls] : c.addedMembers)
     {
       names.push_back(global.changedNameOf(v));
@@ -2169,6 +2191,13 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     for (auto& [cls, container] : c.addedClasses)
       names.push_back(global.changedNameOf(cls));
   }
+  for (FunctionChange& c : functionEdits)
+    for (auto& [f, container] : c.added)
+      if (!followOverride(f, false))
+      {
+        logBuildNote("not incremental: " + kept.files[c.index].path.string() + ": " + why);
+        return false;
+      }
   std::sort(kept.changedLayouts.begin(), kept.changedLayouts.end());
   kept.changedLayouts.erase(std::unique(kept.changedLayouts.begin(), kept.changedLayouts.end()), kept.changedLayouts.end());
   // Codegen takes changed layouts (rebuildLLVM lays them out again, or declines); it runs in full

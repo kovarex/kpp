@@ -4684,6 +4684,29 @@ bool GlobalScope::overriddenFunctions(FunctionDecl* f, ClassDecl*& owner, std::v
   return true;
 }
 
+bool GlobalScope::virtualIntroduced(FunctionDecl* f, const std::unordered_set<const Decl*>& edited, ClassDecl*& owner,
+                                     std::string& why)
+{
+  owner = nullptr;
+  Decl* cls = f ? impl->owningClassOf(f) : nullptr;
+  const Ty* self = cls && cls->kind == NodeKind::ClassDecl ? impl->selfType(cls) : nullptr;
+  if (!self || !self->isKnown() || impl->types.isDependent(self))
+    return why = "a virtual function outside a known class", false;
+  owner = static_cast<ClassDecl*>(cls);
+  Impl::TokenScope tokenScope(f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view());
+  std::vector<FunctionDecl*> overridden;
+  if (!impl->collectOverridden(self, impl->overrideKey(f, self), overridden))
+    return why = "a virtual function of a class whose bases are not known here", false;
+  if (!overridden.empty())
+    return why = "a virtual function that overrides a base's without saying so", false;
+  if (impl->polymorphicBaseOf(owner, 0, false))
+    return true;
+  for (Decl* m : owner->members)
+    if (m && m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Virtual | DF_Override | DF_Final | DF_Pure)) && !edited.count(m))
+      return true;
+  return why = "a class's first virtual function or its last (whether the class is polymorphic changes)", false;
+}
+
 void GlobalScope::indexMembers(const std::vector<VariableDecl*>& added)
 {
   ++impl->indexVersion;

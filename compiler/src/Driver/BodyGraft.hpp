@@ -169,11 +169,11 @@
   // the flags among those that it may have (plainOverride's).
   bool plainFunction(const DeclaredFunction& d, const std::vector<Token>& tokens, uint32_t allowed = 0);
 
-  // Whether a function is an override that can come or go as a plain function does, but for its class's tables, which its
-  // class's layout made again makes anew (incrementalBuild): a member function of a plain class said `override` (`virtual`
-  // too, or not), neither pure nor final nor a destructor, and plain otherwise, or such a function's definition outside its
-  // class (one taken out: it has its declaration's `virtual`). What it overrides is checked once grafted
-  // (GlobalScope::overriddenFunctions).
+  // Whether a function is an override, or a virtual function its class introduces, that can come or go as a plain function
+  // does, but for its class's tables, which its class's layout made again makes anew (incrementalBuild): a member function
+  // of a plain class said `override` or `virtual` (or both), neither pure nor final nor a destructor, and plain otherwise, or
+  // such a function's definition outside its class (one taken out: it has its declaration's `virtual`). What it overrides is
+  // checked once grafted (GlobalScope::overriddenFunctions; one it introduces overrides nothing: virtualIntroduced).
   bool plainOverride(const DeclaredFunction& d, const std::vector<Token>& tokens);
 
 

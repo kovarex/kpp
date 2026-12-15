@@ -553,6 +553,13 @@ public:
   // build from scratch: f overrides none, a base is not known here, or one that it overrides is pure (whether a class is
   // abstract changes with it) or a template's.
   bool overriddenFunctions(FunctionDecl* f, ClassDecl*& owner, std::vector<FunctionDecl*>& out, std::string& why);
+  // Member function f, a virtual function its class introduces (written `virtual`, overriding nothing), and its class (owner):
+  // one added or taken out (step 4) gives the class's table a slot more or less, and every derived class's after it. False,
+  // with why, where a compile server's edit leaves it to a build from scratch: f overrides a base's function (it says so
+  // with `override`, or it is an error), its class or a base is not known here, or no base and no virtual function the edit
+  // leaves (edited: the functions it adds and takes out) makes the class polymorphic, so that f is its first or its last:
+  // what the class is changes (a table pointer in its objects, a virtual destructor, its traits).
+  bool virtualIntroduced(FunctionDecl* f, const std::unordered_set<const Decl*>& edited, ClassDecl*& owner, std::string& why);
   // The instances the walks and the declared types of declarations about to be taken out asked for (unindexFunction,
   // unindexMember and unindexClass forget what they read): candidates the rewalk's dropUnusedInstances takes out when nothing
   // else asks for them, as a build from scratch never makes them (a fixture test's __kppRunFixture<its class>).

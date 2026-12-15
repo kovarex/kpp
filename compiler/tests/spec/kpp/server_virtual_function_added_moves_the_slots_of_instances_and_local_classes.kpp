@@ -1,0 +1,147 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives, and incremental (docs/compile-speed.md, "The compile server"): a virtual function added to a class before the one it had moves the slot of that one in the tables of the classes derived from it, an instance of a class template, a class derived from another instance of it and a local class, whose overrides the calls through the class reach; and taken out again, it leaves the program it was
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  Holder<i32> h;
+  const Shape& s = h;
+  Big big;
+  const Shape& sb = big;
+  std::println(s.area(), " ", sb.area(), " ", local(), " ", sides(h));
+  return 0;
+}
+// expect: 5 7 11 0
+//--- file: shape.kpp
+class Shape
+{
+public:
+  virtual i32 area() const { return 1; }
+};
+
+i32 sides(const Shape&)
+{
+  return 0;
+}
+//--- file: holder.kpp
+template<typename T>
+class Holder : public Shape
+{
+public:
+  virtual i32 area() const override { return 5; }
+  T value = T();
+};
+
+class Big : public Holder<i64>
+{
+public:
+  virtual i32 area() const override { return 7; }
+};
+
+i32 local()
+{
+  class Inner : public Shape
+  {
+  public:
+    virtual i32 area() const override { return 11; }
+  };
+  Inner inner;
+  const Shape& s = inner;
+  return s.area();
+}
+//--- step: Shape given a virtual function before area
+i32 main()
+{
+  Holder<i32> h;
+  const Shape& s = h;
+  Big big;
+  const Shape& sb = big;
+  std::println(s.area(), " ", sb.area(), " ", local(), " ", sides(h));
+  return 0;
+}
+// expect: 5 7 11 3
+//--- file: shape.kpp
+class Shape
+{
+public:
+  virtual i32 sides() const { return 3; }
+  virtual i32 area() const { return 1; }
+};
+
+i32 sides(const Shape& s)
+{
+  return s.sides();
+}
+//--- file: holder.kpp
+template<typename T>
+class Holder : public Shape
+{
+public:
+  virtual i32 area() const override { return 5; }
+  T value = T();
+};
+
+class Big : public Holder<i64>
+{
+public:
+  virtual i32 area() const override { return 7; }
+};
+
+i32 local()
+{
+  class Inner : public Shape
+  {
+  public:
+    virtual i32 area() const override { return 11; }
+  };
+  Inner inner;
+  const Shape& s = inner;
+  return s.area();
+}
+//--- step: taken out again
+i32 main()
+{
+  Holder<i32> h;
+  const Shape& s = h;
+  Big big;
+  const Shape& sb = big;
+  std::println(s.area(), " ", sb.area(), " ", local(), " ", sides(h));
+  return 0;
+}
+// expect: 5 7 11 0
+//--- file: shape.kpp
+class Shape
+{
+public:
+  virtual i32 area() const { return 1; }
+};
+
+i32 sides(const Shape&)
+{
+  return 0;
+}
+//--- file: holder.kpp
+template<typename T>
+class Holder : public Shape
+{
+public:
+  virtual i32 area() const override { return 5; }
+  T value = T();
+};
+
+class Big : public Holder<i64>
+{
+public:
+  virtual i32 area() const override { return 7; }
+};
+
+i32 local()
+{
+  class Inner : public Shape
+  {
+  public:
+    virtual i32 area() const override { return 11; }
+  };
+  Inner inner;
+  const Shape& s = inner;
+  return s.area();
+}
