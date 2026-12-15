@@ -28,6 +28,16 @@ auto GlobalScope::Impl::Walker::formedOnly(const Ty* t, const Expr* a, const Exp
   return t;
 }
 
+// Whether a function's body returns a value: a return statement with an operand of its own, not one of a lambda's or of a
+// member function of a class the body declares.
+static bool returnsAValue(Stmt* body)
+{
+  bool found = false;
+  forEachNodeExcept(body, [&](Node* n) { found |= n->kind == NodeKind::ReturnStmt && static_cast<ReturnStmt*>(n)->value; },
+                    [](Node* n) { return n->kind == NodeKind::LambdaExpr || n->kind == NodeKind::ClassDecl; });
+  return found;
+}
+
 // Forgets what an earlier walk of a for constexpr's body decided (IfStmt::constexprSeen, Decl::whenSeen), its own copies
 // of the body and the loops' inside them included, before its elements are walked again.
 static void clearSeen(Stmt* body)
@@ -17540,6 +17550,17 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         const Ty* deduced = returnFrames.back();
         returnFrames.pop_back();
         decltypeReturns.pop_back();
+        // A function that returns no value, `auto f() { ... }` or one whose returns have no operand, returns void: its type is
+        // deduced as from a `return;` at its closing brace, which `auto`, `const auto` and `decltype(auto)` take as void
+        // ([dcl.spec.auto.general], [dcl.type.auto.deduct] 2.1). Until 2026-12-15 it deduced nothing, and code generation
+        // was "the type auto of FunctionDecl". (`auto&`, `auto*` and a constrained `auto` take no void: C++ refuses them. A
+        // declaration without a body, a defaulted `auto operator<=>` included, deduces nothing: its definition does.)
+        if (!deduced && f->body)
+        {
+          Type* written = f->returnType->kind == NodeKind::ConstType ? static_cast<ConstType*>(f->returnType)->inner : f->returnType;
+          if (written && written->kind == NodeKind::AutoType && !static_cast<AutoType*>(written)->constraint && !returnsAValue(f->body))
+            deduced = types.voidType();
+        }
         // An instantiation's frame around the body takes it, where the walk began at f: with a function's or a lambda's body
         // around f being walked (f a member of a class that body declares), the frame on top is that function's or lambda's,
         // which f's returns deduce nothing for. Until 2026-12-15 it took f's: `auto ratio()` around a local `struct Count {
