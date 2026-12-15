@@ -4485,6 +4485,97 @@ auto GlobalScope::Impl::chooseByType(const std::vector<FunctionDecl*>& candidate
   return chosen;
 }
 
+auto GlobalScope::Impl::compareUserDefined(const Ty* arg, const Ty* paramA, int rankA, const Ty* paramB, int rankB) -> int
+{
+  if (rankA < 4 || rankA > 5 || rankB < 4 || rankB > 5 || !paramA || !paramB)
+    return 2;
+  const Ty* pa = types.unqualified(types.stripRef(paramA));
+  const Ty* pb = types.unqualified(types.stripRef(paramB));
+  // Two user-defined conversions through the same conversion function: the standard
+  // conversion after it decides ([over.ics.rank] 3.3). A class whose one conversion to a
+  // non-class type is `operator bool()` takes push(const bool&) over push(uint64_t) and
+  // take(bool) over take(int64_t): bool's identity beats a conversion.
+  if (arg)
+  {
+    const Ty* from = types.unqualified(types.stripRef(arg));
+    // (the conversion function each takes, the object as the argument is, an lvalue or an rvalue: one
+    // conversion function to both, its result's conversions compare; until 2026-11-08 only for a class
+    // converting to one scalar type, so that of `operator int&()` beside `operator double()` A5(int, double
+    // = 0.5) and A5(long) given the int& tied, and A5(long) was called)
+    auto viaFunction = [&](const Ty* param, FunctionDecl*& f) -> const Ty* {
+      Subst opArgs;
+      bool twoOperators = false;
+      f = chooseConversion(conversionObject(arg), param, GlobalScope::ConversionKind::ToType, false, nullptr, &opArgs, false, &twoOperators);
+      const Ty* ft = f && !twoOperators ? declaredTypeOf(f, opArgs.empty() ? nullptr : &opArgs, 0) : nullptr;
+      if (ft && ft->kind == TyKind::Function && ft->inner && !f->templateParams.empty())
+        return substitute(ft->inner, opArgs);
+      return ft && ft->kind == TyKind::Function ? ft->inner : nullptr;
+    };
+    FunctionDecl* fa = nullptr, *fb = nullptr;
+    const Ty* resultA = from->kind == TyKind::Class && !from->isBraceList() && pa != pb && pa->kind != TyKind::Class && pb->kind != TyKind::Class
+                          ? viaFunction(pa, fa) : nullptr;
+    const Ty* resultB = resultA ? viaFunction(pb, fb) : nullptr;
+    if (resultA && resultB && fa == fb && resultA->isKnown() && !types.isDependent(resultA))
+    {
+      const Ty* result = types.unqualified(types.stripRef(resultA));
+      int ra = conversionRank(result, pa), rb = conversionRank(result, pb);
+      if (ra != rb)
+        return ra > rb ? 1 : -1;
+      // Of one rank, the tie-breakers of two standard conversions from one type: a pointer made a bool is the
+      // worse ([over.ics.rank] 4.1), and a pointer to a class made a base's pointer beats one made void*, a
+      // nearer base's a farther's (4.4.2, 4.4.4). `operator int*()` given f(bool) and f(void*) calls f(void*)
+      // (it was ambiguous: thread J's overload battery).
+      if (ra == 3 && (result->kind == TyKind::Pointer || result->kind == TyKind::MemberPointer || result->kind == TyKind::Nullptr))
+      {
+        bool aBool = pa->kind == TyKind::Bool, bBool = pb->kind == TyKind::Bool;
+        if (aBool != bBool)
+          return aBool ? 1 : -1;
+        const Ty* target = result->kind == TyKind::Pointer ? types.unqualified(result->inner) : nullptr;
+        if (target && target->kind == TyKind::Class && pa->kind == TyKind::Pointer && pb->kind == TyKind::Pointer)
+        {
+          const Ty* ua = types.unqualified(pa->inner);
+          const Ty* ub = types.unqualified(pb->inner);
+          int order = ua == ub                                                         ? 0
+                      : ua->kind == TyKind::Class && ub->kind == TyKind::Void          ? 1
+                      : ua->kind == TyKind::Void && ub->kind == TyKind::Class          ? -1
+                      : ua->kind == TyKind::Class && ub->kind == TyKind::Class && isBaseClass(ub, ua) ? 1
+                      : ua->kind == TyKind::Class && ub->kind == TyKind::Class && isBaseClass(ua, ub) ? -1
+                                                                                                     : 0;
+          if (order != 0)
+            return order < 0 ? 1 : -1;
+        }
+      }
+      // Of one rank, an rvalue reference binding the converted value beats an lvalue reference
+      // ([over.ics.rank] 3.2.3 in the second standard conversion, 3.3): `operator bool()` given
+      // f(double&&) and f(const long&) calls f(double&&) (it was ambiguous: thread J's battery).
+      bool aRvalue = paramA->kind == TyKind::RRef, bRvalue = paramB->kind == TyKind::RRef;
+      bool aLvalue = paramA->kind == TyKind::LRef, bLvalue = paramB->kind == TyKind::LRef;
+      if ((aRvalue && bLvalue) || (aLvalue && bRvalue))
+        return aLvalue ? 1 : -1;
+    }
+  }
+  // Two user-defined conversions to different types (a `const char*` made a StringView by
+  // one candidate, a String by the other) are indistinguishable (C++ compares only those
+  // through one conversion function): the other arguments and the object decide.
+  if (pa != pb)
+    return 0;
+  // One user-defined conversion to one class, the object taken by value by one candidate and
+  // bound to a `const T&` by the other: the same sequence (only two reference bindings
+  // compare, `T&&` over `const T&`): `f(FromInt)` beside `f(const FromInt&)` given a float is
+  // ambiguous, as in C++.
+  if (paramA->isReference() != paramB->isReference())
+    return 0;
+  return 2;
+}
+
+auto GlobalScope::Impl::compareOperandConversions(const Ty* operand, int rankA, const Ty* paramA, int rankB, const Ty* paramB) -> int
+{
+  if (rankA >= 3 && rankB >= 3)
+    if (int order = compareUserDefined(operand, paramA, rankA + 1, paramB, rankB + 1); order != 2)
+      return order;
+  return rankA < rankB ? -1 : rankA > rankB ? 1 : 0;
+}
+
 auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates, const std::vector<const Ty*>& argTypes, const Subst* sharedSubst, const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit, const std::vector<bool>* nullConstants, std::vector<FunctionDecl*>* tiedOut, const std::vector<const Ty*>* bitFieldPromotions, const std::vector<const Subst*>* candidateSubsts, size_t* chosenIndex) -> FunctionDecl*
 {
   bool argsConcrete = true, argPack = false;
@@ -4790,106 +4881,18 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
           someBetter = true;
         continue;
       }
-      // Two user-defined conversions through the same conversion function: the standard
-      // conversion after it decides ([over.ics.rank] 3.3). A class whose one conversion to a
-      // non-class type is `operator bool()` takes push(const bool&) over push(uint64_t) and
-      // take(bool) over take(int64_t): bool's identity beats a conversion.
-      if (a.ranks[i] >= 4 && a.ranks[i] <= 5 && b.ranks[i] >= 4 && b.ranks[i] <= 5 && i < argTypes.size() && argTypes[i] && i < a.params.size() &&
-          i < b.params.size() && a.params[i] && b.params[i])
-      {
-        const Ty* from = types.unqualified(types.stripRef(argTypes[i]));
-        const Ty* pa = types.unqualified(types.stripRef(a.params[i]));
-        const Ty* pb = types.unqualified(types.stripRef(b.params[i]));
-        // (the conversion function each takes, the object as the argument is, an lvalue or an rvalue: one
-        // conversion function to both, its result's conversions compare; until 2026-11-08 only for a class
-        // converting to one scalar type, so that of `operator int&()` beside `operator double()` A5(int, double
-        // = 0.5) and A5(long) given the int& tied, and A5(long) was called)
-        auto viaFunction = [&](const Ty* param, FunctionDecl*& f) -> const Ty* {
-          Subst opArgs;
-          bool twoOperators = false;
-          f = chooseConversion(conversionObject(argTypes[i]), param, GlobalScope::ConversionKind::ToType, false, nullptr, &opArgs, false, &twoOperators);
-          const Ty* ft = f && !twoOperators ? declaredTypeOf(f, opArgs.empty() ? nullptr : &opArgs, 0) : nullptr;
-          if (ft && ft->kind == TyKind::Function && ft->inner && !f->templateParams.empty())
-            return substitute(ft->inner, opArgs);
-          return ft && ft->kind == TyKind::Function ? ft->inner : nullptr;
-        };
-        FunctionDecl* fa = nullptr, *fb = nullptr;
-        const Ty* resultA = from->kind == TyKind::Class && !from->isBraceList() && pa != pb && pa->kind != TyKind::Class && pb->kind != TyKind::Class
-                              ? viaFunction(pa, fa) : nullptr;
-        const Ty* resultB = resultA ? viaFunction(pb, fb) : nullptr;
-        if (resultA && resultB && fa == fb && resultA->isKnown() && !types.isDependent(resultA))
-          if (const Ty* result = resultA)
-          {
-            result = types.unqualified(types.stripRef(result));
-            int ra = conversionRank(result, pa), rb = conversionRank(result, pb);
-            if (ra != rb)
-            {
-              if (ra > rb)
-                return false;
-              someBetter = true;
-              continue;
-            }
-            // Of one rank, the tie-breakers of two standard conversions from one type: a pointer made a bool is the
-            // worse ([over.ics.rank] 4.1), and a pointer to a class made a base's pointer beats one made void*, a
-            // nearer base's a farther's (4.4.2, 4.4.4). `operator int*()` given f(bool) and f(void*) calls f(void*)
-            // (it was ambiguous: thread J's overload battery).
-            if (ra == 3 && (result->kind == TyKind::Pointer || result->kind == TyKind::MemberPointer || result->kind == TyKind::Nullptr))
-            {
-              bool aBool = pa->kind == TyKind::Bool, bBool = pb->kind == TyKind::Bool;
-              if (aBool != bBool)
-              {
-                if (aBool)
-                  return false;
-                someBetter = true;
-                continue;
-              }
-              const Ty* target = result->kind == TyKind::Pointer ? types.unqualified(result->inner) : nullptr;
-              if (target && target->kind == TyKind::Class && pa->kind == TyKind::Pointer && pb->kind == TyKind::Pointer)
-              {
-                const Ty* ua = types.unqualified(pa->inner);
-                const Ty* ub = types.unqualified(pb->inner);
-                int order = ua == ub                                                         ? 0
-                            : ua->kind == TyKind::Class && ub->kind == TyKind::Void          ? 1
-                            : ua->kind == TyKind::Void && ub->kind == TyKind::Class          ? -1
-                            : ua->kind == TyKind::Class && ub->kind == TyKind::Class && isBaseClass(ub, ua) ? 1
-                            : ua->kind == TyKind::Class && ub->kind == TyKind::Class && isBaseClass(ua, ub) ? -1
-                                                                                                           : 0;
-                if (order < 0)
-                  return false;
-                if (order > 0)
-                {
-                  someBetter = true;
-                  continue;
-                }
-              }
-            }
-            // Of one rank, an rvalue reference binding the converted value beats an lvalue reference
-            // ([over.ics.rank] 3.2.3 in the second standard conversion, 3.3): `operator bool()` given
-            // f(double&&) and f(const long&) calls f(double&&) (it was ambiguous: thread J's battery).
-            bool aRvalue = a.params[i]->kind == TyKind::RRef, bRvalue = b.params[i]->kind == TyKind::RRef;
-            bool aLvalue = a.params[i]->kind == TyKind::LRef, bLvalue = b.params[i]->kind == TyKind::LRef;
-            if ((aRvalue && bLvalue) || (aLvalue && bRvalue))
-            {
-              if (aLvalue)
-                return false;
-              someBetter = true;
-              continue;
-            }
-          }
-      }
-      // Two user-defined conversions to different types (a `const char*` made a StringView by
-      // one candidate, a String by the other) are indistinguishable (C++ compares only those
-      // through one conversion function): the other arguments and the object decide.
-      if (a.ranks[i] >= 4 && a.ranks[i] <= 5 && b.ranks[i] >= 4 && b.ranks[i] <= 5 && i < a.params.size() && i < b.params.size() &&
-          a.params[i] && b.params[i] && types.unqualified(types.stripRef(a.params[i])) != types.unqualified(types.stripRef(b.params[i])))
-        continue;
-      // One user-defined conversion to one class, the object taken by value by one candidate and
-      // bound to a `const T&` by the other: the same sequence (only two reference bindings
-      // compare, `T&&` over `const T&`): `f(FromInt)` beside `f(const FromInt&)` given a float is
-      // ambiguous, as in C++.
-      if (a.ranks[i] >= 4 && a.ranks[i] <= 5 && b.ranks[i] >= 4 && b.ranks[i] <= 5 && i < a.params.size() && i < b.params.size() &&
-          a.params[i] && b.params[i] && a.params[i]->isReference() != b.params[i]->isReference())
-        continue;
+      // Two user-defined conversions: the same conversion function's second standard conversions decide, or neither is
+      // better (compareUserDefined).
+      if (i < a.params.size() && i < b.params.size())
+        if (int order = compareUserDefined(i < argTypes.size() ? argTypes[i] : nullptr, a.params[i], a.ranks[i], b.params[i], b.ranks[i]);
+            order != 2)
+        {
+          if (order > 0)
+            return false;
+          if (order < 0)
+            someBetter = true;
+          continue;
+        }
       if (a.ranks[i] > b.ranks[i])
         return false;
       if (a.ranks[i] < b.ranks[i])
@@ -5211,11 +5214,14 @@ auto GlobalScope::Impl::addEnumComparisonCandidates(std::vector<EnumComparisonCa
       c.args = classArgs;
     else if (enumOperatorCall(f, which, {first, second}, classArgs.empty() ? nullptr : &classArgs, &c.args) == EnumOperatorCall::NotCandidate)
       continue;
-    c.ranks = binaryOperatorRanks(f, classArgs, member, first, second);
+    c.ranks = binaryOperatorRanks(f, classArgs, member, first, second, &c.params);
     if (c.ranks.size() != 2)
       continue;
     if (reversed)
+    {
       std::swap(c.ranks[0], c.ranks[1]);
+      std::swap(c.params[0], c.params[1]);
+    }
     candidates.push_back(std::move(c));
   }
 }
@@ -5263,14 +5269,20 @@ auto GlobalScope::Impl::chooseEnumComparison(P op, std::vector<EnumComparisonCan
     b.ranks = *builtin;
     candidates.push_back(std::move(b));
   }
-  auto better = [](const EnumComparisonCandidate& a, const EnumComparisonCandidate& b)
+  // (two user-defined conversions of an operand compare as C++ compares them, compareOperandConversions: `First::A ==
+  // Second::B` with operator==(First, const Wide&) beside operator==(Narrow, First) reversed, each converting Second::B by
+  // its class's constructor, calls the first, which takes First::A as it is and is not rewritten; until 2026-12-15 the
+  // Narrow taken by value beat the `const Wide&`, and the second was called)
+  auto better = [&](const EnumComparisonCandidate& a, const EnumComparisonCandidate& b)
   {
     bool lower = false;
     bool higher = false;
     for (size_t i = 0; i < 2; ++i)
     {
-      lower = lower || a.ranks[i] < b.ranks[i];
-      higher = higher || a.ranks[i] > b.ranks[i];
+      int order = compareOperandConversions(i == 0 ? lhs : rhs, a.ranks[i], i < a.params.size() ? a.params[i] : nullptr, b.ranks[i],
+                                            i < b.params.size() ? b.params[i] : nullptr);
+      lower = lower || order < 0;
+      higher = higher || order > 0;
     }
     if (lower || higher)
       return lower && !higher;
@@ -5302,7 +5314,8 @@ auto GlobalScope::Impl::chooseEnumComparison(P op, std::vector<EnumComparisonCan
   return std::nullopt;
 }
 
-auto GlobalScope::Impl::memberOperatorRanks(FunctionDecl* f, const Subst& subst, const Ty* rhs, size_t arity) -> std::vector<int>
+auto GlobalScope::Impl::memberOperatorRanks(FunctionDecl* f, const Subst& subst, const Ty* rhs, size_t arity, std::vector<const Ty*>* params)
+  -> std::vector<int>
 {
   if (!f || !f->templateParams.empty())
     return {};
@@ -5314,12 +5327,19 @@ auto GlobalScope::Impl::memberOperatorRanks(FunctionDecl* f, const Subst& subst,
   // which the free one's first operand has to match to be better. Exact and qualification ranks
   // are one here: their order is C++'s tie-breakers', not ranked against a member.
   std::vector<int> ranks{0};
+  if (params)
+    *params = {nullptr};
   if (arity == 2)
+  {
     ranks.push_back(std::max(1, conversionRank(rhs, ft->args[0])) - 1);
+    if (params)
+      params->push_back(ft->args[0]);
+  }
   return ranks;
 }
 
-auto GlobalScope::Impl::binaryOperatorRanks(FunctionDecl* f, const Subst& subst, bool member, const Ty* lhs, const Ty* rhs) -> std::vector<int>
+auto GlobalScope::Impl::binaryOperatorRanks(FunctionDecl* f, const Subst& subst, bool member, const Ty* lhs, const Ty* rhs,
+                                             std::vector<const Ty*>* params) -> std::vector<int>
 {
   if (!f)
     return {};
@@ -5347,6 +5367,8 @@ auto GlobalScope::Impl::binaryOperatorRanks(FunctionDecl* f, const Subst& subst,
   for (int r : ranks)
     if (r >= NotViable - 1)
       return {};
+  if (params)
+    *params = member ? std::vector<const Ty*>{nullptr, ft->args[0]} : std::vector<const Ty*>{ft->args[0], ft->args[1]};
   return ranks;
 }
 
@@ -5423,13 +5445,15 @@ auto GlobalScope::Impl::compareFreeWithMember(FunctionDecl* free, const Subst& f
   bool memberTemplate = member && !member->templateParams.empty();
   if (arity != 2 || !free || !member || (freeTemplate && memberTemplate))
     return 2;
-  std::vector<int> mine = memberTemplate ? binaryOperatorRanks(member, memberSubst, true, lhs, rhs) : memberOperatorRanks(member, memberSubst, rhs, arity);
+  std::vector<const Ty*> memberParams, freeParams;
+  std::vector<int> mine = memberTemplate ? binaryOperatorRanks(member, memberSubst, true, lhs, rhs, &memberParams)
+                                         : memberOperatorRanks(member, memberSubst, rhs, arity, &memberParams);
   if (mine.size() != 2)
     return 2;
   int first, second;
   if (freeTemplate)
   {
-    std::vector<int> theirs = binaryOperatorRanks(free, freeSubst, false, lhs, rhs);
+    std::vector<int> theirs = binaryOperatorRanks(free, freeSubst, false, lhs, rhs, &freeParams);
     if (theirs.size() != 2)
       return -1; // (the free one does not take them, or is not known to)
     first = theirs[0];
@@ -5444,12 +5468,20 @@ auto GlobalScope::Impl::compareFreeWithMember(FunctionDecl* free, const Subst& f
     second = std::max(1, conversionRank(rhs, ft->args[1])) - 1;
     if (first >= NotViable - 1 || second >= NotViable - 1)
       return -1; // (the free one does not take them)
+    freeParams = {ft->args[0], ft->args[1]};
   }
-  if (first <= mine[0] && second <= mine[1] && (first < mine[0] || second < mine[1]))
+  // Two user-defined conversions of an operand by two functions are alike, whatever binds the value (compareUserDefined):
+  // `s == r` of a String and a RefNull whose `operator String()` the member's `const String&` takes, beside operator==(Ref,
+  // Ref) whose constructors convert both, calls the member, which takes s as it is. Until 2026-12-15 the value taken by
+  // value ranked above the one bound to a `const String&`, so the free one tied with it there ("ambiguous"), and with the
+  // operands reversed won, silently another function than C++'s (classes/operator_conversions_by_two_functions_are_alike).
+  int left = compareOperandConversions(lhs, first, freeParams[0], mine[0], memberParams[0]);
+  int right = compareOperandConversions(rhs, second, freeParams[1], mine[1], memberParams[1]);
+  if (left <= 0 && right <= 0 && (left < 0 || right < 0))
     return 1;
-  if (mine[0] <= first && mine[1] <= second && (mine[0] < first || mine[1] < second))
+  if (left >= 0 && right >= 0 && (left > 0 || right > 0))
     return -1;
-  if (first == mine[0] && second == mine[1] && freeTemplate != memberTemplate)
+  if (left == 0 && right == 0 && freeTemplate != memberTemplate)
     return memberTemplate ? 1 : -1;
   return 0;
 }

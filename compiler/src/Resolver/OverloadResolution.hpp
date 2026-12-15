@@ -139,6 +139,16 @@
   // -1: paramA's conversion is the better, 1: paramB's, 0: neither. Calls (chooseAmong) and deduction guides
   // (deduceFromGuides) both rank by it.
   int relatedTargetsOrder(const Ty* argument, const Ty* paramA, const Ty* paramB);
+  // Of two user-defined conversions of argument arg (conversionRank's 4 or 5, rankA to paramA and rankB to paramB): -1
+  // paramA's is the better, 1 paramB's, 0 neither ([over.ics.rank] 3.3: two by one conversion function compare by their
+  // second standard conversions; by two functions, or by one to a value beside a reference, they are alike), 2 where these
+  // rules do not tell them (two of one type bound by two references, `T&&` and `const T&`: the ranks do). Calls
+  // (chooseAmong) and operators (compareOperandConversions) both rank by it.
+  int compareUserDefined(const Ty* arg, const Ty* paramA, int rankA, const Ty* paramB, int rankB);
+  // How two operator candidates' conversions of an operand compare, as binaryOperatorRanks ranks them (rankA to paramA,
+  // rankB to paramB; a member's object has no parameter): -1 the first is the better, 1 the second, 0 neither; two
+  // user-defined ones as compareUserDefined has them.
+  int compareOperandConversions(const Ty* operand, int rankA, const Ty* paramA, int rankB, const Ty* paramB);
 
   // Whether an object of type t is const: t's own const, an array's its elements' ([basic.type.qualifier]
   // 3: `const int (&)[3]` is a reference to const, a brace list or a temporary binds it).
@@ -613,12 +623,14 @@
   // free one takes the operands strictly better (classes/operator_member_and_free_ranked_together).
   // The ranks of member operator f (of the class subst instantiates): the object's binding to its
   // implicit object parameter as no conversion, then rhs to its parameter (arity 2), exact and
-  // qualification as one rank; empty for a template or a type not known (not ranked then).
-  std::vector<int> memberOperatorRanks(FunctionDecl* f, const Subst& subst, const Ty* rhs, size_t arity);
+  // qualification as one rank; empty for a template or a type not known (not ranked then). params, when given, gets the
+  // parameter each operand converts to (null for the object), as compareOperandConversions takes them.
+  std::vector<int> memberOperatorRanks(FunctionDecl* f, const Subst& subst, const Ty* rhs, size_t arity, std::vector<const Ty*>* params = nullptr);
   // The ranks of binary operator f on lhs and rhs, as memberOperatorRanks has them (a member's object
   // as no conversion), a template's parameters bound in subst; empty where f takes them not or its
-  // type is not known.
-  std::vector<int> binaryOperatorRanks(FunctionDecl* f, const Subst& subst, bool member, const Ty* lhs, const Ty* rhs);
+  // type is not known. params as memberOperatorRanks'.
+  std::vector<int> binaryOperatorRanks(FunctionDecl* f, const Subst& subst, bool member, const Ty* lhs, const Ty* rhs,
+                                       std::vector<const Ty*>* params = nullptr);
   // Whether member operator f takes the operands with no conversion (no free one can be better).
   bool memberOperatorExact(FunctionDecl* f, const Subst& subst, const Ty* rhs, size_t arity);
   // Whether class def's implicit copy or move assignment beats f, the operator= def declares that lookup chose for the right
@@ -672,6 +684,7 @@
     bool rewritten = false;   // a rewritten candidate as [over.match.best] 2.8 ranks it
     bool threeWay = false;    // a relation's operator<=>: `(a <=> b) < 0`
     std::vector<int> ranks;   // (each operand's conversion, in the order the operands are written)
+    std::vector<const Ty*> params; // (the parameter each takes, so ordered: none for an object or the built-in operator)
   };
   // Adds to candidates the operator functions found of which (the comparison's own operator, or the operator== or
   // operator<=> a rewritten candidate calls) that take lhs and rhs, the other way round where reversed: a free one where it

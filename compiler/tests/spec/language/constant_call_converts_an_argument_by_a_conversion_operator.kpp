@@ -1,0 +1,27 @@
+// spec: a constant expression calls a function whose argument a class's conversion operator converts, as a run does: `takes(RefNull(3))` with `constexpr bool takes(const Str& s)` and RefNull's `implicit constexpr operator Str()`, a parameter taken by value and a member function's alike (`true true true`)
+// pending: the evaluator calls no function whose argument converts by a conversion operator: "the constexpr variable a is no constant" (found with classes/operator_conversions_by_two_functions_are_alike; clang and g++ evaluate each, and a converting constructor's conversion is evaluated)
+struct Str
+{
+  i32 v = 0;
+  implicit constexpr Str(i32 x) : v(x) {}
+  constexpr bool same(const Str& o) const { return this.v == o.v; }
+};
+
+struct RefNull
+{
+  i32 v = 0;
+  implicit constexpr operator Str() const { return Str(this.v); }
+};
+
+constexpr bool takes(const Str& s) { return s.v == 3; }
+constexpr bool byValue(Str s) { return s.v == 3; }
+
+constexpr bool a = takes(RefNull(3));
+constexpr bool b = byValue(RefNull(3));
+constexpr bool c = Str(3).same(RefNull(3));
+
+i32 main()
+{
+  std::println(a, " ", b, " ", c);
+  return 0;
+}
