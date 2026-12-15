@@ -1566,12 +1566,15 @@
     // header's `using std::NAME;` around it), written `std::NAME`, which the file's last step renames as the token pass
     // renames it (stdNamesByText): Cycles' graph/node.h NODE_DECLARE, `static unique_ptr<Node> create(...)`, and
     // NODE_DEFINE, `return make_unique<structname>();`, with util/unique_ptr.h's `using std::unique_ptr;` in namespace
-    // ccl, were left bare until 2026-12-08 ("'unique_ptr' is not declared"). Not in the arguments put in (between \x04
-    // and \x05: code, qualified in their context), literals, members (after `.`, `->` or `::`), a destructor's name, nor
-    // a name the text declares (`T name =`, `struct Name {`: one of its own, wherever the text names it).
+    // ccl, were left bare until 2026-12-08 ("'unique_ptr' is not declared"). So is a name of the file's own `using
+    // std::NAME;` before it (stdUsingNames, as the token pass writes the code's): glog's logging.cc says `using
+    // std::string;`, and its DEFINE_CHECK_STROP_IMPL's `string* Check##func##expected##Impl(...)` was left bare in each of
+    // its four functions until 2026-12-15. Not in the arguments put in (between \x04 and \x05: code, qualified in their
+    // context), literals, members (after `.`, `->` or `::`), a destructor's name, nor a name the text declares (`T name
+    // =`, `struct Name {`: one of its own, wherever the text names it).
     std::string qualifyDirectiveNames(const std::string& s, uint32_t offset)
     {
-      if ((directiveRanges.empty() && stdDirectiveRanges.empty() && !headerStdNames) || offset == UINT32_MAX)
+      if ((directiveRanges.empty() && stdDirectiveRanges.empty() && !headerStdNames && stdUsingNames.empty()) || offset == UINT32_MAX)
         return s;
       // (the words outside the arguments and literals: their starts and ends)
       std::vector<std::pair<size_t, size_t>> words;
@@ -1687,6 +1690,15 @@
           qualified = true;
           counts.add("bare std names a using-directive or a header's using-declaration finds qualified in a macro's text");
         }
+        else if (auto used = stdUsingNames.find(name); used != stdUsingNames.end() && used->second.begin <= offset &&
+                                                         (used->second.end >= toks.size() || offset < toks[used->second.end].offset))
+        {
+          out.append(s, written, start - written);
+          out += "std::";
+          written = start;
+          qualified = true;
+          counts.add("bare std names of the file's using-declarations qualified in a macro's text");
+        }
       }
       if (!qualified)
         return s;
@@ -1796,6 +1808,14 @@
       return i > 0 && (toks[i - 1].is(P::Dot) ||
                        (toks[i - 1].is(P::Arrow) && (in.c || (i + 1 < toks.size() && toks[i + 1].is(P::LParen)))));
     }
+    // Whether the token at i follows a `->` as a member's name does (`node->next`), not as the first name of a trailing
+    // return type does (trailingReturnTypes: `auto name() const -> string`, `[&](int i) -> string {`), which is a type's
+    // name in code. Until 2026-12-15 a trailing return type's was taken for a member everywhere: Blender's shader_tool
+    // lambdas `[&](const Member &m) -> string {` under `using namespace std;` stayed `-> string` ("'string' is not
+    // declared"), and so did a name that a removed using-directive finds, silently where kpp finds another of the name:
+    // `auto make() -> Thing` under `using namespace shapes;` took another file's global Thing (cppinput
+    // a_trailing_return_type_names_the_type_cpp_finds).
+    bool afterMemberArrow(uint32_t i) const { return i > 0 && toks[i - 1].is(P::Arrow) && !trailingReturnTypes.count(i); }
     // Whether the bare name at token i is the library's, which C++ finds through a `using namespace std;`
     // (stdDirectiveRanges, or a header's in headerStdNames) or a header's `using std::NAME;` in a namespace around it
     // (headerStdNames): a name std has under a kpp name of the library (stdNames), or one of its namespaces the
@@ -1810,7 +1830,7 @@
       if (stdDirectiveRanges.empty() && !headerStdNames)
         return false;
       if (toks[i].getKind() != TokenKind::Identifier ||
-          (i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Tilde))))
+          (i > 0 && (toks[i - 1].is(P::Dot) || afterMemberArrow(i) || toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Tilde))))
         return false;
       return stdFoundAt(std::string(spelling(i)), toks[i].offset, i + 1 < toks.size() && toks[i + 1].is(P::ColonColon), i);
     }
@@ -1865,7 +1885,7 @@
     uint32_t stdFoundQualified(uint32_t i) const
     {
       if (!headerStdNames || headerStdNames->empty() || toks[i].getKind() != TokenKind::Identifier ||
-          (i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Tilde))))
+          (i > 0 && (toks[i - 1].is(P::Dot) || afterMemberArrow(i) || toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Tilde))))
         return UINT32_MAX;
       std::string qualifier;
       uint32_t n = i;
@@ -1912,7 +1932,7 @@
     std::string namespaceAsTranslationUnitFinds(uint32_t i) const
     {
       if (!nestedNamespaces || !visibleNamespaces || !scopeNames || in.c || toks[i].getKind() != TokenKind::Identifier ||
-          (i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Tilde))))
+          (i > 0 && (toks[i - 1].is(P::Dot) || afterMemberArrow(i) || toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Tilde))))
         return {};
       bool qualifier = i + 1 < toks.size() && toks[i + 1].is(P::ColonColon);
       bool directive = i >= 2 && toks[i - 1].is(Kw::namespace_) && toks[i - 2].is(Kw::using_);
@@ -4332,7 +4352,7 @@
         bool globalQualifier = i > 0 && toks[i - 1].is(P::ColonColon) &&
                                (i < 2 || !(toks[i - 2].getKind() == TokenKind::Identifier || toks[i - 2].is(P::Greater)));
         if (scopedLibraryNames && !scopedLibraryNames->empty() && t.getKind() == TokenKind::Identifier &&
-            !(i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || (toks[i - 1].is(P::ColonColon) && !globalQualifier))))
+            !(i > 0 && (toks[i - 1].is(P::Dot) || afterMemberArrow(i) || (toks[i - 1].is(P::ColonColon) && !globalQualifier))))
           if (auto library = scopedLibraryNames->find(std::string(spelling(i)));
               library != scopedLibraryNames->end() && !shadowedAt(library->first, t.offset, true)) // (a local `compress`, BitmapUtil's)
           {
@@ -4516,7 +4536,7 @@
             counts.add("types' plain names before a declarator that kpp's grammar reads as a call written qualified");
           }
         if (t.getKind() == TokenKind::Identifier && !fileAliasRenames.empty() &&
-            !(i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon))))
+            !(i > 0 && (toks[i - 1].is(P::Dot) || afterMemberArrow(i) || toks[i - 1].is(P::ColonColon))))
           if (auto rename = fileAliasRenames.find(std::string(spelling(i)));
               rename != fileAliasRenames.end() && !fileAliasHiddenAt(rename->first, t.offset, i + 1 < toks.size() && toks[i + 1].is(P::ColonColon)))
           {
@@ -4584,7 +4604,7 @@
         // (OpenTTD's AlternatingIterator<Titer>).
         static const std::set<std::string_view> iteratorMemberTypes = {"value_type", "reference", "pointer", "difference_type", "iterator_category"};
         if (t.getKind() == TokenKind::Identifier && i + 2 < toks.size() && toks[i + 1].is(P::ColonColon) && iteratorMemberTypes.count(spelling(i + 2)) &&
-            !toks[i + 3].is(P::ColonColon) && !(i > 0 && (toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow))) &&
+            !toks[i + 3].is(P::ColonColon) && !(i > 0 && (toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Dot) || afterMemberArrow(i))) &&
             (iteratorClassParameterAt(i) || namesIteratorType(std::string(spelling(i)))))
         {
           insert(t.offset, "std::IteratorTraits<");
@@ -4757,7 +4777,7 @@
             continue;
           }
         if (t.getKind() == TokenKind::Identifier && headerAliases && !headerAliases->empty() &&
-            !(i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon))))
+            !(i > 0 && (toks[i - 1].is(P::Dot) || afterMemberArrow(i) || toks[i - 1].is(P::ColonColon))))
           // (a known macro's spelling stands for every platform's: SDL_stdinc.h's alloca is
           // `__builtin_alloca` on Linux and `_alloca` on Windows, `__builtin_alloca` on both)
           if (auto alias = headerAliases->find(std::string(spelling(i)));
@@ -4931,6 +4951,7 @@
                 break;
             StdUsingName& used = stdUsingNames[name];
             used.kppName = known->second;
+            used.begin = std::min(used.begin, t.offset);
             used.end = std::max(used.end, end);
             removeWholeLine(t.offset, endOffset(i + 4));
             counts.add("using-declarations of std names removed");
@@ -4940,7 +4961,7 @@
           todo(t.offset, "using std::" + name + ": a std name the converter has no kpp name for");
         }
         if (i < chronoUsingEnd && t.getKind() == TokenKind::Identifier &&
-            !(i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon))))
+            !(i > 0 && (toks[i - 1].is(P::Dot) || afterMemberArrow(i) || toks[i - 1].is(P::ColonColon))))
           if (auto c = chronoNames().find(spelling(i)); c != chronoNames().end())
           {
             // A name `using namespace std::chrono;` finds: std::chrono's, unless the block declares one of its own
@@ -4959,7 +4980,7 @@
             }
           }
         if (t.getKind() == TokenKind::Identifier && !stdUsingNames.empty() &&
-            !(i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon))))
+            !(i > 0 && (toks[i - 1].is(P::Dot) || afterMemberArrow(i) || toks[i - 1].is(P::ColonColon))))
           if (auto used = stdUsingNames.find(std::string(spelling(i)));
               used != stdUsingNames.end() && i < used->second.end && !declaredNameAt(i))
           {
@@ -4998,7 +5019,7 @@
             continue;
           }
         }
-        if (t.getKind() == TokenKind::Identifier && !directiveRanges.empty() && !(i > 0 && (toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Arrow))) &&
+        if (t.getKind() == TokenKind::Identifier && !directiveRanges.empty() && !(i > 0 && (toks[i - 1].is(P::ColonColon) || afterMemberArrow(i))) &&
             !memberAccessAt(i) && !offsetofMemberAt(i) &&
             !(i > 1 && toks[i - 1].is(P::Tilde) && (toks[i - 2].is(P::ColonColon) || toks[i - 2].is(P::Dot) || toks[i - 2].is(P::Arrow))))
         {
@@ -5019,7 +5040,7 @@
           }
         }
         if (t.getKind() == TokenKind::Identifier && !readRanges.empty() &&
-            !(i > 0 && (toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::Dot) || toks[i - 1].is(Kw::template_))) &&
+            !(i > 0 && (toks[i - 1].is(P::ColonColon) || afterMemberArrow(i) || toks[i - 1].is(P::Dot) || toks[i - 1].is(Kw::template_))) &&
             !memberAccessAt(i) && !offsetofMemberAt(i) && (!declaredNameAt(i) || elaboratedTypeUseAt(i)) && !declarationTypeQualifiers.count(i) &&
             !enumeratorTokens.count(i) &&
             !(i > 1 && toks[i - 1].is(P::Tilde) && (toks[i - 2].is(P::ColonColon) || toks[i - 2].is(P::Dot) || toks[i - 2].is(P::Arrow))))

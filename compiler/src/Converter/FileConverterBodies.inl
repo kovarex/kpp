@@ -1392,6 +1392,24 @@
       }
     }
 
+    // The leftmost token of a type as written: of a pointer, a reference, a const or volatile type or an array, the one
+    // of the type it holds where that comes first (`Thing *`, `Thing &`, `Thing const`, `const Thing &`).
+    static uint32_t leftmostTypeToken(const Type* t)
+    {
+      uint32_t first = t->token;
+      while (t)
+      {
+        first = std::min(first, t->token);
+        t = t->kind == NodeKind::PointerType ? static_cast<const PointerType*>(t)->pointee
+          : t->kind == NodeKind::LRefType    ? static_cast<const LRefType*>(t)->referenced
+          : t->kind == NodeKind::RRefType    ? static_cast<const RRefType*>(t)->referenced
+          : t->kind == NodeKind::ConstType   ? static_cast<const ConstType*>(t)->inner
+          : t->kind == NodeKind::ArrayType   ? static_cast<const ArrayType*>(t)->element
+                                             : nullptr;
+      }
+      return first;
+    }
+
     // A conditional whose condition is a `<` comparison and whose operands shift at its level (OpenTTD's landscape.cpp:
     // `return x + y < (int)TILE_SIZE ? (TILE_SIZE - x - y) >> 1 : (1 + x + y - TILE_SIZE) >> 1;`): kpp's parse, which
     // knows no template's name, reads `y<...` to the `>>` as a template-id's arguments, the conditional one of them, and

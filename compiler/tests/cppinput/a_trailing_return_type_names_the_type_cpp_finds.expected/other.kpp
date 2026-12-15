@@ -1,0 +1,6 @@
+struct Thing
+{
+  i32 sides = 9;
+};
+
+i32 otherSides() { return Thing().sides; }
