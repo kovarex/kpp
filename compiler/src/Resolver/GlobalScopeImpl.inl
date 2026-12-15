@@ -962,6 +962,10 @@
   // Step 3b (the compile server's fast path): the resolve is over (what is made from now on is
   // codegen's), and a changed file's walk is being redone (what it makes or reuses of codegen's).
   std::atomic<bool> afterResolve{false}, rewalking{false}, rewalkTouchedLate{false};
+  // A rewalk's `for constexpr` whose copies of its body (copyElementBodies: one with a local class or a static) were made for
+  // another number of elements than its list has now (members(T) of a class an edit gave a data member): a build from
+  // scratch makes them anew (endRewalk).
+  std::atomic<bool> rewalkCopiesStale{false};
   // The instances a rewalk made (a build from scratch makes them too; the report counts them in):
   // GlobalScope::rewalkCounts.
   std::mutex rewalkMadeMutex;

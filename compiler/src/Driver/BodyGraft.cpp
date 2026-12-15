@@ -2637,7 +2637,8 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   bool typesSame = true;
   for (size_t n = 0; n < typedByWalk.size(); ++n)
     typesSame = typesSame && global.typeOfDecl(const_cast<Decl*>(typedByWalk[n])) == typesBefore[n];
-  bool walkedSame = global.endRewalk();
+  std::string rewalkWhy;
+  bool walkedSame = global.endRewalk(rewalkWhy);
   // A walk's or an instance check's decision made anew that a declared type or the evaluator's run read without a lookup of
   // its own (GlobalScope::Decisions): what read it may hold the old one's answer.
   std::string decidedWhy;
@@ -2650,7 +2651,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   if ((!templateBodies.empty() || !readingInstances.empty()) && rechecked)
     kept.instanceStats = global.instanceStatsAtResolveEnd();
   if (!walkedSame)
-    why = "the new code instantiates what the old did not (or what only codegen had)";
+    why = rewalkWhy;
   // What the old walks asked for and no one asks for now (an old lambda's closure in a template's
   // instance): taken out, as a build from scratch never makes it; the instances the rewalk made
   // counted in. The report's counts and the instances' statistics follow.

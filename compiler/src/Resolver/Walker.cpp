@@ -57,7 +57,15 @@ static void clearSeen(Stmt* body)
 auto GlobalScope::Impl::copyElementBodies(ForConstexprStmt* f, const std::vector<const Ty*>& elements, const Subst* around, Scope* scope, FunctionDecl* function) -> void
 {
   size_t count = elements.size();
-  if (!f->elementBodies.empty() || count == 0)
+  // (copies made for another number of elements than the list has now: a compile server's edit changed the list, under a walk
+  // of the body again, which walks the elements past them from the body; the build is one from scratch, rewalkCopiesStale)
+  if (!f->elementBodies.empty())
+  {
+    if (f->elementBodies.size() != count && rewalking.load(std::memory_order_relaxed))
+      rewalkCopiesStale = true;
+    return;
+  }
+  if (count == 0)
     return;
   // The body is instantiated once per element (design.md 8.2). What it declares that names can reach apart from the
   // walk (a local class or enum, a static or thread_local variable) needs nodes of each element's own; the rest is
@@ -18810,7 +18818,7 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
             auto it = impl.instanceNameErrors.find(bodyOf);
             errorsBefore = it == impl.instanceNameErrors.end() ? 0 : it->second.size();
           }
-          names.body(f->elementBodies.empty() ? f->body : f->elementBodies[i]);
+          names.body(i < f->elementBodies.size() ? f->elementBodies[i] : f->body); // (fewer copies: copyElementBodies)
           locals.pop(inner);
           if (everyAlternative)
           {

@@ -290,8 +290,10 @@ elsewhere it lists every root each build. Then, by what changed:
 Anything else is built from scratch in the server, and the log says why: another kind of declaration changed (a
 class template's or a member template's, an enumeration's, a virtual function's other than those above), a file was
 added or removed, a C header or a `config::` value changed, a unit that read the change cannot be checked again on
-its own, or a walk done again found another declaration for a name whose old answer a declared type or the
-compile-time evaluator had taken (the dependency record, below). Another option is another server's build.
+its own, a walk done again found another declaration for a name whose old answer a declared type or the
+compile-time evaluator had taken (the dependency record, below), or a `for constexpr` whose body declares a class or a
+static (a copy of the body for each element) loops over a list the edit made longer or shorter. Another option is
+another server's build.
 
 ### The dependency record
 

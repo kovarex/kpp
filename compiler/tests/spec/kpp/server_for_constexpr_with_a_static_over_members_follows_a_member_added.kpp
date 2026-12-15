@@ -1,0 +1,79 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "What an edit builds again"): a `for constexpr` over members(T) whose body declares a static has a copy of its body for each member, each with its own static; a data member added to T or taken out, which walks the loop again, leaves the list with another number of members than the loop has copies, and the build is one from scratch, which makes them anew (until 2026-12-15 the walk went on past the copies, and the server crashed)
+//--- step: the program
+i32 main()
+{
+  std::println(fieldCount());
+  return 0;
+}
+// expect: 2
+//--- file: point.kpp
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+//--- file: use.kpp
+i32 fieldCount()
+{
+  i32 n = 0;
+  for constexpr (auto m : members(Point))
+  {
+    static i32 seen = 0;
+    ++seen;
+    n += seen;
+  }
+  return n;
+}
+//--- step: a data member added
+i32 main()
+{
+  std::println(fieldCount());
+  return 0;
+}
+// expect: 3
+// log: not incremental: a for constexpr's copies of its body are of another number of elements
+//--- file: point.kpp
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+  i32 z = 0;
+};
+//--- file: use.kpp
+i32 fieldCount()
+{
+  i32 n = 0;
+  for constexpr (auto m : members(Point))
+  {
+    static i32 seen = 0;
+    ++seen;
+    n += seen;
+  }
+  return n;
+}
+//--- step: taken out again
+i32 main()
+{
+  std::println(fieldCount());
+  return 0;
+}
+// expect: 2
+// log: not incremental: a for constexpr's copies of its body are of another number of elements
+//--- file: point.kpp
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+//--- file: use.kpp
+i32 fieldCount()
+{
+  i32 n = 0;
+  for constexpr (auto m : members(Point))
+  {
+    static i32 seen = 0;
+    ++seen;
+    n += seen;
+  }
+  return n;
+}

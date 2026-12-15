@@ -3245,11 +3245,12 @@ void GlobalScope::beginRewalk()
     impl->rewalkClasses.clear();
   }
   impl->rewalkTouchedLate = false;
+  impl->rewalkCopiesStale = false;
   impl->rewalking = true;
   impl->forgetDeclaredAnswers(); // (what an edit's walks may change, computed before them)
 }
 
-bool GlobalScope::endRewalk()
+bool GlobalScope::endRewalk(std::string& why)
 {
   {
     std::lock_guard lock(membersOutsideMutex);
@@ -3257,7 +3258,11 @@ bool GlobalScope::endRewalk()
       membersOutsideSink = nullptr;
   }
   impl->rewalking = false;
-  return !impl->rewalkTouchedLate;
+  if (impl->rewalkCopiesStale)
+    why = "a for constexpr's copies of its body are of another number of elements (its list changed: members(T))";
+  else if (impl->rewalkTouchedLate)
+    why = "the new code instantiates what the old did not (or what only codegen had)";
+  return !impl->rewalkTouchedLate && !impl->rewalkCopiesStale;
 }
 
 namespace

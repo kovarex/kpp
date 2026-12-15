@@ -487,16 +487,17 @@ public:
 
   // The compile server's body edit (docs/compile-speed.md, "What an edit builds again"): a file whose function bodies
   // alone changed is walked again in the kept program. resolveDone: what is instantiated from now
-  // on is codegen's. beginRewalk/endRewalk around the new walk: endRewalk is false when the walk
-  // reused an instance codegen made (a resolve from scratch would differ; the instances it made
-  // itself are counted, rewalkCounts). forgetWalks: the file's walks' recorded reads, before they
+  // on is codegen's. beginRewalk/endRewalk around the new walk: endRewalk is false, with why, when
+  // the walk reused an instance codegen made (a resolve from scratch would differ; the instances it
+  // made itself are counted, rewalkCounts), or a `for constexpr`'s copies of its body are for another
+  // number of elements than its list has now. forgetWalks: the file's walks' recorded reads, before they
   // are walked again. instancesWalksUse: the instances the file's walks requested.
   void resolveDone();
   // --unused-field-checks: after a build's walks (a compile server's walk of an edit too), a private data member of a
   // class definition that no walk unit named (Walker::recordFieldNames) is an error; the last report's errors go first.
   void reportUnusedFields(const std::vector<std::unique_ptr<ParsedFile>>& files);
   void beginRewalk();
-  bool endRewalk();
+  bool endRewalk(std::string& why);
   void forgetWalks(const ParsedFile& file);
   std::vector<const void*> instancesWalksUse(const ParsedFile& file);
   // Those of the instances (the old walks' of the files walked again, and those that the old checks of instances checked
