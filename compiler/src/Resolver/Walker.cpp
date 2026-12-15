@@ -13569,7 +13569,8 @@ auto GlobalScope::Impl::Walker::deletedDefaultedEquality(const Ty* cls, uint32_t
   return {};
 }
 
-auto GlobalScope::Impl::Walker::rewrittenBeats(P op, FunctionDecl* f, const Subst& subst, bool member, const Ty* lhs, const Ty* rhs, uint32_t token) -> bool
+auto GlobalScope::Impl::Walker::rewrittenBeats(P op, FunctionDecl* f, const Subst& subst, bool member, const Ty* lhs, const Ty* rhs, uint32_t token,
+                                              Subst* chosenArgs) -> bool
 {
   std::vector<const Ty*> myParams;
   std::vector<int> mine = impl.binaryOperatorRanks(f, subst, member, lhs, rhs, &myParams);
@@ -13593,11 +13594,13 @@ auto GlobalScope::Impl::Walker::rewrittenBeats(P op, FunctionDecl* f, const Subs
   };
   P with = op == P::EqEq || op == P::NotEq ? P::EqEq : P::Spaceship;
   // (the winner, for a requirement's access check: rewrittenChosen)
-  auto wins = [&](FunctionDecl* g, bool member, bool reversed)
+  auto wins = [&](FunctionDecl* g, const Subst& args, bool member, bool reversed)
   {
     rewrittenChosen = g;
     rewrittenMember = member;
     rewrittenReversed = reversed;
+    if (chosenArgs)
+      *chosenArgs = args;
     return true;
   };
   // (each candidate's tie among the operators that take the operands is said only if it is called)
@@ -13611,7 +13614,7 @@ auto GlobalScope::Impl::Walker::rewrittenBeats(P op, FunctionDecl* f, const Subs
       if (std::vector<int> theirs = impl.binaryOperatorRanks(g, forward, forwardMember, lhs, rhs, &params); beats(g, theirs, params, false))
       {
         sayOperatorTie(forwardTie);
-        return wins(g, forwardMember, false);
+        return wins(g, forward, forwardMember, false);
       }
   }
   Subst reversed;
@@ -13622,7 +13625,7 @@ auto GlobalScope::Impl::Walker::rewrittenBeats(P op, FunctionDecl* f, const Subs
     if (std::vector<int> theirs = impl.binaryOperatorRanks(g, reversed, reversedMember, rhs, lhs, &params); beats(g, theirs, params, true))
     {
       sayOperatorTie(reversedTie);
-      return wins(g, reversedMember, true);
+      return wins(g, reversed, reversedMember, true);
     }
   return false;
 }
@@ -13643,7 +13646,8 @@ auto GlobalScope::Impl::Walker::overloadedOperator(P op, const Ty* lhs, const Ty
   rewrittenReversed = false;
   // A left operand no reference is a prvalue (an lvalue came as T&, an xvalue as T&&): a member's object, for `&` beside `&&`.
   const Ty* prvalue = lhsOperand && lhsOperand->kind == TyKind::Class ? types.rref(lhsOperand) : nullptr;
-  bool comparison = arity == 2 && (op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq || op == P::EqEq || op == P::NotEq);
+  bool comparison = arity == 2 && (op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq || op == P::EqEq || op == P::NotEq ||
+                                    op == P::Spaceship);
   // (a comparison's tie among the operators that take the operands, said once its rewritten candidates are ranked:
   // `id == n` with Id's operator==s tied on n's conversions calls Number's reversed, and nothing is ambiguous)
   OperatorTie tie;
@@ -13653,10 +13657,22 @@ auto GlobalScope::Impl::Walker::overloadedOperator(P op, const Ty* lhs, const Ty
     // operator<=> template taking it as it is: the rewritten `(one <=> 1.5) < 0`, a better match
     // (classes/rewritten_three_way_beats_operator_needing_a_conversion; it compared 1 with 1);
     // `w != x` with an operator!= template beside an operator== taking x as well: `!(w == x)`.
-    if (comparison && rewrittenBeats(op, f, subst, isMember, lhsOperand ? lhsOperand : lhs, rhs, token))
+    // `a <=> b` with A's operator<=>(const A&), which takes b by B's conversion, and B's operator<=>(const A&), which takes
+    // both as they are: the reversed `0 <=> (b <=> a)`, of that call's type turned, as below where nothing takes them as
+    // written. Until 2026-12-15 the forward one wherever there was one, silently (and code generation refused the reversed
+    // one of two classes): classes/three_way_comparison_ranks_the_reversed_candidate.
+    Subst rewrittenArgs;
+    if (comparison && rewrittenBeats(op, f, subst, isMember, lhsOperand ? lhsOperand : lhs, rhs, token, &rewrittenArgs))
     {
       operatorCall = OperatorCall::Rewritten;
-      return types.boolType();
+      if (op != P::Spaceship)
+        return types.boolType();
+      std::vector<const Ty*> operands;
+      if (!rewrittenMember)
+        operands.push_back(rhs);
+      operands.push_back(lhsOperand ? lhsOperand : lhs);
+      return turnedOrderType(
+        returnTypeOfCall(rewrittenChosen, rewrittenMember || !rewrittenArgs.empty() ? &rewrittenArgs : nullptr, none, nullptr, nullptr, &operands));
     }
     sayOperatorTie(tie);
     // A member that takes the right operand by a user-defined conversion against the built-in

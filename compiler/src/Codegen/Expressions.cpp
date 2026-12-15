@@ -3250,11 +3250,11 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
       member = nullptr;
       implicitAssignment = true;
     }
-    // `one < 1.5` that the checker rewrote as `(one <=> 1.5) < 0`, `w != x` as `!(w == x)`, each a
-    // better match than the class's own operator (Walker::rewrittenBeats): neither the member nor a
-    // free operator of its own.
+    // `one < 1.5` that the checker rewrote as `(one <=> 1.5) < 0`, `w != x` as `!(w == x)`, `a <=> b` as `0 <=> (b <=> a)`,
+    // each a better match than the class's own operator (Walker::rewrittenBeats): neither the member nor a free operator of
+    // its own.
     bool rewrittenRelation = b->call == OperatorCall::Rewritten && (op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq ||
-                                                                    op == P::EqEq || op == P::NotEq);
+                                                                    op == P::EqEq || op == P::NotEq || op == P::Spaceship);
     if (rewrittenRelation)
       member = nullptr;
     // A free operator taking the operands strictly better than the member is called: C++ ranks
@@ -3872,8 +3872,9 @@ auto codegen::Emitter::rewrittenComparison(BinaryExpr* b, P op, const Ty* lt, co
     case P::Spaceship:
     {
       // `minimum <=> scale`: the reversed `0 <=> (scale <=> minimum)`, its order turned (threeWayResultTurned), of the
-      // type the resolver gives it (Walker::turnedOrderType).
-      if (!rt || !isClass(rt) || (lt && isClass(lt)))
+      // type the resolver gives it (Walker::turnedOrderType). With a class on the left too where the checker chose the
+      // reversed one (`a <=> b` through B's operator<=>(const A&); until 2026-12-15 "A has no operator<=>").
+      if (!rt || !isClass(rt) || (lt && isClass(lt) && !reversedChosen))
         return std::nullopt;
       Expr* lhsExpr = b->lhs;
       Span<Expr*> left{&lhsExpr, 1};

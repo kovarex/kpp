@@ -1,0 +1,59 @@
+// spec: `a <=> b` ranks the reversed candidate `0 <=> (b <=> a)` beside the operators that take the operands as written, as C++20 does ([over.match.oper] 3.4, [over.match.best] 2.1, 2.9): B's operator<=>(const A&), which takes a and b as they are, over A's operator<=>(const A&), which takes b by B's conversion; C's operator<=>(const D&) over D's operator<=>(const C&), which take the operands equally well (a tie goes to the operands' written order); and F's operator<=>(const E&) where E, a class, has none; at run time and in a constant expression alike (clang's and gcc's output: `true true true`)
+// found making String's comparisons templates that take no conversion, as C++'s basic_string's: the game's `name <=> view` of a String and a StringView is StringView's operator<=>(StringView) reversed, which code generation refused ("E has no operator<=>" here, where the checker took F's); and `a <=> b` took A's operator<=> wherever it takes the operands (`false`, silently; its constant could not be evaluated, the forward call converting b by a conversion operator)
+// A compares with an A; B converts to the A of its value less 100 and compares with an A by its own value, so which
+// operator `a <=> b` calls shows in its result. D compares with a C by its value plus 10, C with a D by its own.
+struct A
+{
+  std::strong_ordering operator<=>(const A& other) const { return this.v <=> other.v; }
+
+  i32 v = 0;
+};
+
+struct B
+{
+  implicit operator A() const { return A(this.v - 100); }
+  std::strong_ordering operator<=>(const A& a) const { return this.v <=> a.v; }
+
+  i32 v = 0;
+};
+
+struct C
+{
+  std::strong_ordering operator<=>(const D& d) const { return this.v <=> d.v; }
+
+  i32 v = 0;
+};
+
+struct D
+{
+  std::strong_ordering operator<=>(const C& c) const { return this.v + 10 <=> c.v; }
+
+  i32 v = 0;
+};
+
+struct E
+{
+  i32 v = 0;
+};
+
+struct F
+{
+  std::strong_ordering operator<=>(const E& e) const { return this.v <=> e.v; }
+
+  i32 v = 0;
+};
+
+i32 main()
+{
+  A a(1);
+  B b(2);
+  C c(5);
+  D d(1);
+  E e(1);
+  F f(2);
+  std::println((a <=> b) < 0, " ", (c <=> d) > 0, " ", (e <=> f) < 0);
+  static_assert((A(1) <=> B(2)) < 0);
+  static_assert((C(5) <=> D(1)) > 0);
+  static_assert((E(1) <=> F(2)) < 0);
+  return 0;
+}

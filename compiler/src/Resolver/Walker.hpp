@@ -1618,8 +1618,10 @@
     // specialization and it is not (2.4, before the non-rewritten candidate's tie-breaker, 2.8). op ==
     // (or <=>): f is the forward operator== (operator<=>) itself, a rewritten candidate of `!=` (of a
     // relation) where no operator!= (operator<) is declared, and the reversed one is ranked against it
-    // (2.9: on a tie the forward one). The winner's tie among operators taking the operands is said.
-    bool rewrittenBeats(P op, FunctionDecl* f, const Subst& subst, bool member, const Ty* lhs, const Ty* rhs, uint32_t token);
+    // (2.9: on a tie the forward one). The winner's tie among operators taking the operands is said, and its arguments
+    // (a member's class's, a template's) kept in chosenArgs.
+    bool rewrittenBeats(P op, FunctionDecl* f, const Subst& subst, bool member, const Ty* lhs, const Ty* rhs, uint32_t token,
+                        Subst* chosenArgs = nullptr);
 
     // The type of `lhs op rhs` (or `op lhs`) through an operator function, or for what every class
     // has; null when there is none (counted as unknown here only when countFailure). lhsOperand:
