@@ -3898,7 +3898,7 @@ namespace
 
 bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, const std::vector<const void*>& readers, std::string& why, size_t* dropped,
                                      std::vector<const Decl*>* instancesOf, std::vector<const Ty*>* droppedClasses,
-                                     std::vector<const void*>* unasked)
+                                     std::vector<const void*>* unasked, const std::unordered_set<const Decl*>& removed)
 {
   // The classes and enumerations of the old copies of the instances checked again or taken out go with them (localTypesOfCopy).
   // Until 2026-12-13 the polymorphic local class of a function template's instances, checked again as they read a class that a
@@ -3910,6 +3910,12 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
       localTypesOfCopy(impl->types, r->body, r->lambda, *droppedClasses);
   };
   std::unordered_set<const void*> changed(sources.begin(), sources.end());
+  // (an instance of a function template taken out: its record's template, or the declaration it was copied from)
+  auto ofRemoved = [&](const Impl::InstanceRecord* r)
+  {
+    return !removed.empty() && (removed.count(r->of) || (r->recheck && removed.count(r->recheck->source)));
+  };
+  std::vector<const void*> askedByRemoved; // what the instances of removed templates asked for (unasked, below)
   std::vector<Impl::InstanceRecord*> stale;
   // An instance codegen made (late) is taken out of the table instead of checked again, with the
   // instances codegen made whose checks used it: codegen asks for them again and they are made anew
@@ -3920,11 +3926,19 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
   std::unordered_set<const Impl::InstanceRecord*> drop;
   for (Impl::InstanceShard& shard : impl->instanceShards)
   {
-    if (changed.empty())
+    if (changed.empty() && removed.empty())
       break; // (the readers alone, below: no instance is of a changed function, and no shard is read for one)
     std::lock_guard lock(shard.mutex);
     for (auto& [key, record] : shard.map)
-      if ((record->recheck && changed.count(record->recheck->source)) || changed.count(record->of))
+      if (ofRemoved(record.get()))
+      {
+        drop.insert(record.get());
+        std::lock_guard l(record->deps.mutex);
+        for (auto& [kind, what] : record->deps.list.uses)
+          if (kind == USE_Instance || kind == USE_ClassInstance)
+            askedByRemoved.push_back(what);
+      }
+      else if ((record->recheck && changed.count(record->recheck->source)) || changed.count(record->of))
       {
         if (record->state.load() != 2)
           return why = "an instance of a changed function not finished" +
@@ -3947,6 +3961,8 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
   for (const void* r : readers)
   {
     auto* record = static_cast<Impl::InstanceRecord*>(const_cast<void*>(r));
+    if (ofRemoved(record))
+      continue; // (taken out with its template, above or by an earlier call)
     if (record->state.load() != 2)
       ++unfinished;
     else if (record->late)
@@ -4053,7 +4069,7 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
   }
   impl->rechecking = true;
   Restore<bool> done(impl->rechecking, false);
-  std::unordered_set<const void*> requestedBefore; // the instances the old checks asked for
+  std::unordered_set<const void*> requestedBefore(askedByRemoved.begin(), askedByRemoved.end()); // the instances the old checks asked for
   for (Impl::InstanceRecord* r : stale)
   {
     oldCopyTypes(r);
@@ -4752,6 +4768,14 @@ bool GlobalScope::indexFunctions(const std::vector<FunctionDecl*>& added)
     }
     impl->indexDecl(f, scope);
   }
+  // A function template's parameters, as finishIndex tells a parsed file's once every name is indexed: `template<Kind K>` a
+  // constant of the type Kind, or a type constrained by the concept Kind (classifyTemplateParam), with their names.
+  for (FunctionDecl* f : added)
+    for (Decl* p : f->templateParams)
+    {
+      impl->templateParamNames.insert(static_cast<TemplateParamDecl*>(p)->name);
+      impl->classifyTemplateParam(static_cast<TemplateParamDecl*>(p), impl->lexicalScopeOf(f), f->templateParams);
+    }
   std::vector<FunctionDecl*> attached;
   impl->attachOutOfLine(attached);
   for (FunctionDecl* f : added)

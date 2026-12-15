@@ -1,0 +1,210 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives, and each is one from the kept program (docs/compile-speed.md, "What an edit builds again"): function templates whose instances hold a lambda, a static local (each instance's own variable), recursion through `if constexpr` (`fact<N - 1>`), or whose instance's address a function takes, added and taken out with their lambdas' closures, their static locals and the instances they asked for
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  std::println(first(), " ", second(), " ", LIMIT);
+  return 0;
+}
+// expect: 1 2 5
+//--- file: a.kpp
+i32 plus(i32 x)
+{
+  return x + 1;
+}
+
+constexpr i32 LIMIT = plus(4);
+
+i32 first()
+{
+  return 1;
+}
+//--- file: b.kpp
+i32 second()
+{
+  return 2;
+}
+//--- step: templates with a lambda, a static local, recursion, an address taken
+i32 main()
+{
+  std::println(first(), " ", second(), " ", LIMIT);
+  return 0;
+}
+// expect: 9 129 5
+//--- file: a.kpp
+i32 plus(i32 x)
+{
+  return x + 1;
+}
+
+template<typename T>
+T applyTwice(T x)
+{
+  auto g = [](T y) { return T(y + 1); };
+  return g(g(x));
+}
+
+template<typename T>
+T counter()
+{
+  static T n = 0;
+  return ++n;
+}
+
+constexpr i32 LIMIT = plus(4);
+
+i32 first()
+{
+  counter<i32>();
+  return applyTwice(i32(5)) + counter<i32>();
+}
+//--- file: b.kpp
+template<i32 N>
+i64 fact()
+{
+  if constexpr (N == 0)
+    return 1;
+  return N * fact<N - 1>();
+}
+
+template<typename T>
+T square(T x)
+{
+  return T(x * x);
+}
+
+i32 second()
+{
+  i32 (*p)(i32) = &square<i32>;
+  return p(3) + i32(fact<5>());
+}
+//--- step: the lambda's and the static local's templates taken out
+i32 main()
+{
+  std::println(first(), " ", second(), " ", LIMIT);
+  return 0;
+}
+// expect: 1 129 5
+//--- file: a.kpp
+i32 plus(i32 x)
+{
+  return x + 1;
+}
+
+constexpr i32 LIMIT = plus(4);
+
+i32 first()
+{
+  return 1;
+}
+//--- file: b.kpp
+template<i32 N>
+i64 fact()
+{
+  if constexpr (N == 0)
+    return 1;
+  return N * fact<N - 1>();
+}
+
+template<typename T>
+T square(T x)
+{
+  return T(x * x);
+}
+
+i32 second()
+{
+  i32 (*p)(i32) = &square<i32>;
+  return p(3) + i32(fact<5>());
+}
+//--- step: put back, the static local's template called once
+i32 main()
+{
+  std::println(first(), " ", second(), " ", LIMIT);
+  return 0;
+}
+// expect: 8 129 5
+//--- file: a.kpp
+i32 plus(i32 x)
+{
+  return x + 1;
+}
+
+template<typename T>
+T applyTwice(T x)
+{
+  auto g = [](T y) { return T(y + 1); };
+  return g(g(x));
+}
+
+template<typename T>
+T counter()
+{
+  static T n = 0;
+  return ++n;
+}
+
+constexpr i32 LIMIT = plus(4);
+
+i32 first()
+{
+  return applyTwice(i32(5)) + counter<i32>();
+}
+//--- file: b.kpp
+template<i32 N>
+i64 fact()
+{
+  if constexpr (N == 0)
+    return 1;
+  return N * fact<N - 1>();
+}
+
+template<typename T>
+T square(T x)
+{
+  return T(x * x);
+}
+
+i32 second()
+{
+  i32 (*p)(i32) = &square<i32>;
+  return p(3) + i32(fact<5>());
+}
+//--- step: the recursive and the address-taken templates taken out
+i32 main()
+{
+  std::println(first(), " ", second(), " ", LIMIT);
+  return 0;
+}
+// expect: 8 2 5
+//--- file: a.kpp
+i32 plus(i32 x)
+{
+  return x + 1;
+}
+
+template<typename T>
+T applyTwice(T x)
+{
+  auto g = [](T y) { return T(y + 1); };
+  return g(g(x));
+}
+
+template<typename T>
+T counter()
+{
+  static T n = 0;
+  return ++n;
+}
+
+constexpr i32 LIMIT = plus(4);
+
+i32 first()
+{
+  return applyTwice(i32(5)) + counter<i32>();
+}
+//--- file: b.kpp
+i32 second()
+{
+  return 2;
+}

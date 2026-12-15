@@ -1,0 +1,361 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives, and each is one from the kept program (docs/compile-speed.md, "What an edit builds again"): function templates added and taken out with an enumeration's value as a parameter (`template<Kind K>`, which only the index tells from a constrained type), a pack (`template<typename... Ts>`), a concept (`template<std::Integral T>`), in a namespace, and one beside a function of its name that main's kept call `f(i16(1))` takes now; a template that another template's instance calls taken out (the instance's error, as from scratch) and put back
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  std::println(f(i16(1)), " ", first(), " ", second(), " ", third());
+  return 0;
+}
+// expect: 1 1 1 3
+//--- file: a.kpp
+enum class Kind : u8
+{
+  A, B, C
+};
+
+i32 f(i32 x)
+{
+  return x;
+}
+
+i32 first()
+{
+  return 1;
+}
+//--- file: b.kpp
+namespace util
+{
+  i32 one()
+  {
+    return 1;
+  }
+}
+
+i32 second()
+{
+  return util::one();
+}
+
+i32 third()
+{
+  return 3;
+}
+//--- step: a template of a function's name that a kept call takes now; an enum value parameter; a variadic one; a constrained one
+i32 main()
+{
+  std::println(f(i16(1)), " ", first(), " ", second(), " ", third());
+  return 0;
+}
+// expect: 101 15 5 3
+//--- file: a.kpp
+enum class Kind : u8
+{
+  A, B, C
+};
+
+i32 f(i32 x)
+{
+  return x;
+}
+
+template<typename T>
+i32 f(T x)
+{
+  return i32(x) + 100;
+}
+
+template<Kind K>
+i32 kindValue()
+{
+  return i32(u8(K)) + 10;
+}
+
+i32 first()
+{
+  return kindValue<Kind::C>() + countOf(1, 2.0, 'c');
+}
+//--- file: b.kpp
+namespace util
+{
+  i32 one()
+  {
+    return 1;
+  }
+}
+
+template<typename... Ts>
+i32 countOf(Ts... xs)
+{
+  (void)(xs, ...);
+  return i32(sizeof...(Ts));
+}
+
+template<std::Integral T>
+T half(T x)
+{
+  return T(x / 2);
+}
+
+i32 second()
+{
+  return util::one() + half(i32(9));
+}
+
+i32 third()
+{
+  return 3;
+}
+//--- step: a template in a namespace
+i32 main()
+{
+  std::println(f(i16(1)), " ", first(), " ", second(), " ", third());
+  return 0;
+}
+// expect: 101 15 6 3
+//--- file: a.kpp
+enum class Kind : u8
+{
+  A, B, C
+};
+
+i32 f(i32 x)
+{
+  return x;
+}
+
+template<typename T>
+i32 f(T x)
+{
+  return i32(x) + 100;
+}
+
+template<Kind K>
+i32 kindValue()
+{
+  return i32(u8(K)) + 10;
+}
+
+i32 first()
+{
+  return kindValue<Kind::C>() + countOf(1, 2.0, 'c');
+}
+//--- file: b.kpp
+namespace util
+{
+  i32 one()
+  {
+    return 1;
+  }
+
+  template<typename T>
+  T twice(T x)
+  {
+    return T(x + x);
+  }
+}
+
+template<typename... Ts>
+i32 countOf(Ts... xs)
+{
+  (void)(xs, ...);
+  return i32(sizeof...(Ts));
+}
+
+template<std::Integral T>
+T half(T x)
+{
+  return T(x / 2);
+}
+
+i32 second()
+{
+  return util::twice(util::one()) + half(i32(9));
+}
+
+i32 third()
+{
+  return 3;
+}
+//--- step: a template another template's instance calls taken out (an error)
+i32 main()
+{
+  std::println(f(i16(1)), " ", first(), " ", second(), " ", third());
+  return 0;
+}
+// error: a.kpp:14: error: 'half' is not declared (in T = int16)
+//--- file: a.kpp
+enum class Kind : u8
+{
+  A, B, C
+};
+
+i32 f(i32 x)
+{
+  return x;
+}
+
+template<typename T>
+i32 f(T x)
+{
+  return i32(x) + half(x);
+}
+
+i32 first()
+{
+  return countOf(1, 2.0, 'c');
+}
+//--- file: b.kpp
+namespace util
+{
+  i32 one()
+  {
+    return 1;
+  }
+
+  template<typename T>
+  T twice(T x)
+  {
+    return T(x + x);
+  }
+}
+
+template<typename... Ts>
+i32 countOf(Ts... xs)
+{
+  (void)(xs, ...);
+  return i32(sizeof...(Ts));
+}
+
+i32 second()
+{
+  return util::twice(util::one());
+}
+
+i32 third()
+{
+  return 3;
+}
+//--- step: put back
+i32 main()
+{
+  std::println(f(i16(1)), " ", first(), " ", second(), " ", third());
+  return 0;
+}
+// expect: 1 3 2 3
+//--- file: a.kpp
+enum class Kind : u8
+{
+  A, B, C
+};
+
+i32 f(i32 x)
+{
+  return x;
+}
+
+template<typename T>
+i32 f(T x)
+{
+  return i32(x) + half(x);
+}
+
+i32 first()
+{
+  return countOf(1, 2.0, 'c');
+}
+//--- file: b.kpp
+namespace util
+{
+  i32 one()
+  {
+    return 1;
+  }
+
+  template<typename T>
+  T twice(T x)
+  {
+    return T(x + x);
+  }
+}
+
+template<typename... Ts>
+i32 countOf(Ts... xs)
+{
+  (void)(xs, ...);
+  return i32(sizeof...(Ts));
+}
+
+template<std::Integral T>
+T half(T x)
+{
+  return T(x / 2);
+}
+
+i32 second()
+{
+  return util::twice(util::one());
+}
+
+i32 third()
+{
+  return 3;
+}
+//--- step: the template a kept call took taken out: the call goes back to the function
+i32 main()
+{
+  std::println(f(i16(1)), " ", first(), " ", second(), " ", third());
+  return 0;
+}
+// expect: 1 3 2 3
+//--- file: a.kpp
+enum class Kind : u8
+{
+  A, B, C
+};
+
+i32 f(i32 x)
+{
+  return x;
+}
+
+i32 first()
+{
+  return countOf(1, 2.0, 'c');
+}
+//--- file: b.kpp
+namespace util
+{
+  i32 one()
+  {
+    return 1;
+  }
+
+  template<typename T>
+  T twice(T x)
+  {
+    return T(x + x);
+  }
+}
+
+template<typename... Ts>
+i32 countOf(Ts... xs)
+{
+  (void)(xs, ...);
+  return i32(sizeof...(Ts));
+}
+
+template<std::Integral T>
+T half(T x)
+{
+  return T(x / 2);
+}
+
+i32 second()
+{
+  return util::twice(util::one());
+}
+
+i32 third()
+{
+  return 3;
+}

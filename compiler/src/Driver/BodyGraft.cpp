@@ -985,17 +985,31 @@ uint32_t withAttributes(const std::vector<Token>& tokens, uint32_t start)
   return start;
 }
 
-bool plainFunction(const DeclaredFunction& d, const std::vector<Token>& tokens, uint32_t allowed)
+// A function's first token: withAttributes', or the `template` of its own template header (`template <typename T> T twice(T x)`,
+// whose node's token is its result type's), with what withAttributes takes before that.
+uint32_t declarationStart(const std::vector<Token>& tokens, const FunctionDecl* f)
 {
-  FunctionDecl* f = d.f;
+  uint32_t start = withAttributes(tokens, f->token);
+  if (f->templateParams.empty() || !f->templateParams[0])
+    return start;
+  uint32_t first = f->templateParams[0]->token;
+  if (first < 2 || first > start || first > tokens.size() || !tokens[first - 1].is(P::Less) || !tokens[first - 2].is(Kw::template_))
+    return start;
+  return withAttributes(tokens, first - 2);
+}
+
+// What a plain function and a plain function template are: none of the kinds whose readers need not name it (the flags but
+// those allowed), a name of its own, no `auto` or `decltype` from its first token to its body (a type its body gives), and no
+// class or enumeration declared in its body (a lambda's closure is none).
+bool plainShape(const FunctionDecl* f, const std::vector<Token>& tokens, uint32_t from, uint32_t allowed)
+{
   const uint32_t excluded = (DF_Virtual | DF_Override | DF_Pure | DF_Constructor | DF_Destructor | DF_Conversion | DF_Friend | DF_Constexpr |
                              DF_Consteval | DF_Specialization | DF_ExternC) &
                             ~allowed;
-  if (d.templated || f->isTemplate || !f->templateParams.empty() || (f->flags & excluded) || f->name.empty() || f->name.last().special ||
-      !f->objectArgs.empty())
+  if ((f->flags & excluded) || f->name.empty() || f->name.last().special || !f->objectArgs.empty())
     return false;
   uint32_t end = f->body ? f->body->token : f->endToken;
-  for (uint32_t k = f->token; k < end && k < tokens.size(); ++k)
+  for (uint32_t k = from; k < end && k < tokens.size(); ++k)
     if (tokens[k].is(Kw::auto_) || tokens[k].is(Kw::decltype_))
       return false;
   bool localType = false;
@@ -1005,6 +1019,19 @@ bool plainFunction(const DeclaredFunction& d, const std::vector<Token>& tokens, 
       localType = true;
   });
   return !localType;
+}
+
+bool plainFunction(const DeclaredFunction& d, const std::vector<Token>& tokens, uint32_t allowed)
+{
+  const FunctionDecl* f = d.f;
+  return !d.templated && !f->isTemplate && f->templateParams.empty() && plainShape(f, tokens, f->token, allowed);
+}
+
+bool plainFunctionTemplate(const DeclaredFunction& d, const std::vector<Token>& tokens)
+{
+  const FunctionDecl* f = d.f;
+  return (!d.container || d.container->kind == NodeKind::NamespaceDecl) && !f->templateParams.empty() && f->name.parts.size() == 1 &&
+         !f->name.last().hasTemplateArgs && f->body && plainShape(f, tokens, declarationStart(tokens, f), 0);
 }
 
 bool plainOverride(const DeclaredFunction& d, const std::vector<Token>& tokens)
@@ -1225,7 +1252,7 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
         bounds[end] = true;
     };
     for (const DeclaredFunction& d : functions)
-      mark(withAttributes(tokens, d.f->token), d.f->endToken);
+      mark(declarationStart(tokens, d.f), d.f->endToken);
     for (const DeclaredMember& d : members)
       mark(d.v->token, memberEnd(d.v, tokens));
     for (const Decl* c : containers)
@@ -1348,12 +1375,12 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
   };
   std::unordered_map<uint32_t, std::vector<const DeclaredFunction*>> newByToken; // a first token -> the new functions there
   for (const DeclaredFunction& d : newFunctions)
-    newByToken[d.f->token].push_back(&d);
+    newByToken[declarationStart(out.tokens, d.f)].push_back(&d);
   std::unordered_set<const FunctionDecl*> pairedNew;
   std::vector<const DeclaredFunction*> removed;
   for (const DeclaredFunction& d : oldFunctions)
   {
-    uint32_t s = d.f->token, e = d.f->endToken;
+    uint32_t s = declarationStart(oldTokens, d.f), e = d.f->endToken;
     bool same = e > s && e <= out.map.size() && out.map[s] != UINT32_MAX;
     for (uint32_t k = s; same && k < e; ++k)
       same = out.map[k] == out.map[s] + (k - s);
@@ -1369,7 +1396,7 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
       continue;
     }
     removed.push_back(&d);
-    for (uint32_t k = withAttributes(oldTokens, s); k < e && k < oldCovered.size(); ++k)
+    for (uint32_t k = s; k < e && k < oldCovered.size(); ++k)
       oldCovered[k] = true;
   }
   std::vector<const DeclaredFunction*> added;
@@ -1377,7 +1404,7 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
     if (!pairedNew.count(d.f))
     {
       added.push_back(&d);
-      for (uint32_t k = withAttributes(out.tokens, d.f->token); k < d.f->endToken && k < newCovered.size(); ++k)
+      for (uint32_t k = declarationStart(out.tokens, d.f); k < d.f->endToken && k < newCovered.size(); ++k)
         newCovered[k] = true;
     }
   // Data members likewise (a class's layout edit), a declaration at a time: its declarators all
@@ -1457,11 +1484,11 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
       if (d->f->builtin)
         return why = "an enumeration changed (its underlying type, an enumerator or a member)", false;
   for (const DeclaredFunction* d : removed)
-    if (!plainFunction(*d, oldTokens) && !plainOverride(*d, oldTokens))
-      return why = "a removed or changed function others may read without its name (a template, virtual, special, constexpr, a friend)", false;
+    if (!plainFunction(*d, oldTokens) && !plainOverride(*d, oldTokens) && !plainFunctionTemplate(*d, oldTokens))
+      return why = "a removed or changed function others may read without its name (a member template, virtual, special, constexpr, a friend)", false;
   for (const DeclaredFunction* d : added)
-    if (!plainFunction(*d, out.tokens) && !plainOverride(*d, out.tokens))
-      return why = "an added or changed function others may read without its name (a template, virtual, special, constexpr, a friend)", false;
+    if (!plainFunction(*d, out.tokens) && !plainOverride(*d, out.tokens) && !plainFunctionTemplate(*d, out.tokens))
+      return why = "an added or changed function others may read without its name (a member template, virtual, special, constexpr, a friend)", false;
   // A declaration taken out while its out-of-line definition stays: a build from scratch reports it.
   for (const DeclaredFunction* d : removed)
     if (!d->f->body && d->container && d->container->kind == NodeKind::ClassDecl && d->container->ownScope)
@@ -2465,9 +2492,17 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   size_t droppedInstances = 0; // codegen's, taken out (codegen makes them anew)
   std::vector<const Decl*> instancesOfBodies, instancesOfReaders;
   std::vector<const void*> unasked; // what the old checks asked for and no unit asks for now (taken out after the walks)
-  bool rechecked = templateBodies.empty() ||
+  // The function templates the edit took out (plainFunctionTemplate; one whose declaration changed is taken out and added): their
+  // instances go, none checked again (what asked for one walks again, as it read the template's name, and asks for an instance of
+  // what it finds now), and what they asked for goes once nothing asks for it (unasked).
+  std::unordered_set<const Decl*> removedTemplates;
+  for (FunctionChange& c : functionEdits)
+    for (auto& [f, container] : c.removed)
+      if (!f->templateParams.empty())
+        removedTemplates.insert(f);
+  bool rechecked = (templateBodies.empty() && removedTemplates.empty()) ||
                    global.recheckInstancesOf(templateBodies, {}, why, &droppedInstances, &instancesOfBodies,
-                                             &kept.droppedClasses, &unasked);
+                                             &kept.droppedClasses, &unasked, removedTemplates);
   // So are the instances that read a change (invalidateReaders), for the same reason: the copy of a plain function that the
   // evaluator runs (constInstanceBody) is one, and a walk that runs the function (a static_assert, a constant) runs the copy as
   // it reads now. Until 2026-12-13 they were checked again after the walks: a struct moved below a constexpr function that
@@ -2476,7 +2511,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   // (kpp/server_class_moved_below_a_function_a_static_assert_runs).
   rechecked = rechecked && (readingInstances.empty() ||
                             global.recheckInstancesOf({}, readingInstances, why, &droppedInstances, &instancesOfReaders,
-                                                      &kept.droppedClasses, &unasked));
+                                                      &kept.droppedClasses, &unasked, removedTemplates));
   // The files walked again on the build's threads, as a build from scratch walks them (resolveAll): a walk's statistics are
   // its file's own, which the tasks it queued add to once every walk is done. (Until 2026-12-14 one file after another: the
   // game's edit that adds a data member to Inserter walks 9 files again, 0.52 s, now 0.19 s on 4 threads.)

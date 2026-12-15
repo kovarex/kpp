@@ -649,7 +649,8 @@ public:
   // (codegen drops their names and layouts, as a replaced body's). unasked: the instances the old checks asked for that no
   // unit asks for now, the walks of the files walked again aside (forgotten: walked after this), which a build from scratch
   // may not make (dropUnusedInstances takes out those that no walk reaches once the files are walked); without it such an
-  // instance makes it false.
+  // instance makes it false. removed: function templates an edit took out, whose instances are taken out of the table (none is
+  // checked again: what asks for one now finds no template), what they asked for left to the walks as unasked.
   // Of functions, those with an instance record that copied their body, though they are no template
   // (the evaluator runs a function from such a copy; an `auto` return typed before its file's walk
   // makes one): a body edit of one has its copy made anew (recheckInstancesOf), as a template's.
@@ -690,7 +691,8 @@ public:
   bool layoutHoldsAny(const Ty* t, const std::vector<const Decl*>& classes);
   bool recheckInstancesOf(const std::vector<FunctionDecl*>& sources, const std::vector<const void*>& readers, std::string& why,
                           size_t* dropped = nullptr, std::vector<const Decl*>* instancesOf = nullptr,
-                          std::vector<const Ty*>* droppedClasses = nullptr, std::vector<const void*>* unasked = nullptr);
+                          std::vector<const Ty*>* droppedClasses = nullptr, std::vector<const void*>* unasked = nullptr,
+                          const std::unordered_set<const Decl*>& removed = {});
   // The instance statistics as the resolve counts them: every instance walk's but codegen's.
   ResolveStats instanceStatsAtResolveEnd();
 

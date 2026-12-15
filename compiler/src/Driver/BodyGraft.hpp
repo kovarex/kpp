@@ -169,6 +169,13 @@
   // the flags among those that it may have (plainOverride's).
   bool plainFunction(const DeclaredFunction& d, const std::vector<Token>& tokens, uint32_t allowed = 0);
 
+  // Whether a function template can come or go as a plain function does: one of a namespace (its top level too), defined
+  // where it is declared, with a name of its own (no member template, explicit specialization or out-of-line definition),
+  // and plain otherwise (its template header counts as its declaration's, so an edit of it takes it out and adds it). What
+  // reads it names it: a call's overload set, which an added template may take, and what asked for an instance of one taken
+  // out, whose instances go with it (GlobalScope::recheckInstancesOf's removed; codegen's definitions of them, rebuildLLVM).
+  bool plainFunctionTemplate(const DeclaredFunction& d, const std::vector<Token>& tokens);
+
   // Whether a function is an override, or a virtual function its class introduces, that can come or go as a plain function
   // does, but for its class's tables, which its class's layout made again makes anew (incrementalBuild): a member function
   // of a plain class said `override` or `virtual` (or both), neither pure nor final nor a destructor, and plain otherwise, or

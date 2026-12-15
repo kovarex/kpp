@@ -1,0 +1,143 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives, and each is one from the kept program (docs/compile-speed.md, "What an edit builds again"): a function template added in another file beside a function of its name, which the calls in a kept template's instances take now (`h(x)` of `viaTemplate<int16>`: the template's exact match over the function's conversion), a constrained one beside it that takes the int64 call, then each taken out, the calls going back to the function
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  std::println(viaTemplate(i16(2)), " ", viaTemplate(i64(3)), " ", other());
+  return 0;
+}
+// expect: 3 4 7
+//--- file: a.kpp
+i32 h(i32 x)
+{
+  return x + 1;
+}
+
+template<typename T>
+i32 viaTemplate(T x)
+{
+  return h(x);
+}
+//--- file: b.kpp
+i32 other()
+{
+  return 7;
+}
+//--- step: a template of h's name in another file, which the kept instances' calls take now
+i32 main()
+{
+  std::println(viaTemplate(i16(2)), " ", viaTemplate(i64(3)), " ", other());
+  return 0;
+}
+// expect: 1002 1003 7
+//--- file: a.kpp
+i32 h(i32 x)
+{
+  return x + 1;
+}
+
+template<typename T>
+i32 viaTemplate(T x)
+{
+  return h(x);
+}
+//--- file: b.kpp
+template<typename T>
+i32 h(T x)
+{
+  return i32(x) + 1000;
+}
+
+i32 other()
+{
+  return 7;
+}
+//--- step: a constrained template beside it, which takes the i64 call
+i32 main()
+{
+  std::println(viaTemplate(i16(2)), " ", viaTemplate(i64(3)), " ", other());
+  return 0;
+}
+// expect: 1002 2003 7
+//--- file: a.kpp
+i32 h(i32 x)
+{
+  return x + 1;
+}
+
+template<typename T>
+i32 viaTemplate(T x)
+{
+  return h(x);
+}
+//--- file: b.kpp
+template<typename T>
+i32 h(T x)
+{
+  return i32(x) + 1000;
+}
+
+template<typename T>
+  requires (sizeof(T) == 8)
+i32 h(T x)
+{
+  return i32(x) + 2000;
+}
+
+i32 other()
+{
+  return 7;
+}
+//--- step: the unconstrained one taken out: i16 back to the function
+i32 main()
+{
+  std::println(viaTemplate(i16(2)), " ", viaTemplate(i64(3)), " ", other());
+  return 0;
+}
+// expect: 3 2003 7
+//--- file: a.kpp
+i32 h(i32 x)
+{
+  return x + 1;
+}
+
+template<typename T>
+i32 viaTemplate(T x)
+{
+  return h(x);
+}
+//--- file: b.kpp
+template<typename T>
+  requires (sizeof(T) == 8)
+i32 h(T x)
+{
+  return i32(x) + 2000;
+}
+
+i32 other()
+{
+  return 7;
+}
+//--- step: both taken out: the i64 call is an error (no implicit narrowing)
+i32 main()
+{
+  std::println(viaTemplate(i16(2)), " ", viaTemplate(i64(3)), " ", other());
+  return 0;
+}
+// expect: 3 4 7
+//--- file: a.kpp
+i32 h(i32 x)
+{
+  return x + 1;
+}
+
+template<typename T>
+i32 viaTemplate(T x)
+{
+  return h(x);
+}
+//--- file: b.kpp
+i32 other()
+{
+  return 7;
+}

@@ -3584,6 +3584,14 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       sh.declaredNames.release(name);
       releasedNames.insert(std::move(name));
     }
+  // An instance of a function template the edit took out (BodyGraft's plainFunctionTemplate; the resolver took its instances out of
+  // its table): a build from scratch has none, and what called it is walked again and emitted again, asking for what it finds now.
+  // It goes as one made for an old closure does, never emitted again from how it was emitted.
+  std::unordered_set<const Decl*> removedTemplates;
+  for (FunctionDecl* f : removed)
+    if (!f->templateParams.empty())
+      removedTemplates.insert(f);
+  auto ofRemovedTemplate = [&](const Instantiation& inst) { return !removedTemplates.empty() && removedTemplates.count(inst.f) != 0; };
   auto forOldClosure = [&](const Instantiation& inst)
   {
     if (goneDecl(inst.f) || oldClosure(inst.classTy))
@@ -3853,7 +3861,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (owners.holdsOwnerOf(d))
         continue;
       bool local = madeOfLocals(d);
-      bool forOld = (local && ((oldWriters && d.asked.hasLambda) || goneIn(d)) && forOldClosure(*d.emitted)) || forGoneClass(*d.emitted);
+      bool forOld = (local && ((oldWriters && d.asked.hasLambda) || goneIn(d)) && forOldClosure(*d.emitted)) || forGoneClass(*d.emitted) ||
+                    ofRemovedTemplate(*d.emitted);
       bool inlinesEdited = std::any_of(d.inlined.begin(), d.inlined.end(), [&](const Decl* body) { return edited.count(body) != 0 || rechecked.count(body) != 0; });
       bool layoutDropped = !droppedLayouts.empty() && usesDropped(d);
       bool again = forOld || inlinesEdited || instanceOfEdited(d) || layoutDropped || (local && d.asked.hasLambda && forMovedClosure(*d.emitted)) ||
@@ -4189,8 +4198,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         droppedNames.insert(defs[i].name);
         droppedUses.insert(droppedUses.end(), defs[i].layouts.begin(), defs[i].layouts.end());
         droppedFunctions += defs[i].counted;
-        if (defs[i].emitted && (forOldClosure(*defs[i].emitted) || forGoneClass(*defs[i].emitted)))
-          releaseName(defs[i].name); // (an instance for the old lambda's closure, or of a class taken out)
+        if (defs[i].emitted && (forOldClosure(*defs[i].emitted) || forGoneClass(*defs[i].emitted) || ofRemovedTemplate(*defs[i].emitted)))
+          releaseName(defs[i].name); // (an instance for the old lambda's closure, of a class taken out, or of a template taken out)
         if (defs[i].closure && !removedNames.count(defs[i].owner))
         {
           // (not the old lambda's of a writer emitted again: the new lambda's operator is emitted by its first use)
