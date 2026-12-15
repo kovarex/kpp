@@ -43,20 +43,6 @@ MemFnWrapper<R, C> memFn(R C::*pmf) { return MemFnWrapper<R, C>(pmf); }
 // NulloptType: what std::nullopt_t converts to; nullopt itself is in Optional.kpp.
 using NulloptType = NullOpt;
 
-// GreaterEqual comparator.
-template<typename T = void>
-struct GreaterEqual
-{
-  bool operator()(const T& a, const T& b) const { return !(a < b); }
-};
-
-template<>
-struct GreaterEqual<void>
-{
-  template<typename A, typename B>
-  bool operator()(const A& a, const B& b) const { return !(a < b); }
-};
-
 // Variant helpers: InPlaceIndex and InPlaceType tags used in Variant construction.
 template<i32 I>
 struct InPlaceIndex {};

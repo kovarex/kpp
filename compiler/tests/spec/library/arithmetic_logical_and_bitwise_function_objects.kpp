@@ -1,0 +1,31 @@
+// spec: the function objects of std::plus ... std::bit_not are std::Plus, Minus, Multiplies, Divides, Modulus, Negate, LogicalAnd, LogicalOr, LogicalNot, BitAnd, BitOr, BitXor and BitNot, and std::less_equal and std::greater_equal std::LessEqual and std::GreaterEqual: `Plus<T>` gives a T (`Plus<i8>()(100, 100)` is -56), the logical ones a bool, `Plus<>` (or `Plus()`) takes operands of any types, gives what the operator gives and is transparent; LessEqual and GreaterEqual are `a <= b` and `a >= b`, false for a NaN; clang and g++ print the same
+// found 2026-12-15 converting Blender (array_utils' `std::plus<>()`, `std::logical_or()`, Eigen's StlFunctors), which had none of them; and GreaterEqual was `!(a < b)`, true for a NaN where C++'s greater_equal is false, silently
+struct Meters
+{
+  i32 value = 0;
+
+  Meters operator+(const Meters& other) const { return Meters(this.value + other.value); }
+  bool operator<=(const Meters& other) const { return this.value <= other.value; }
+  bool operator>=(const Meters& other) const { return this.value >= other.value; }
+};
+
+i32 main()
+{
+  f64 nan = std::Limits<f64>::quiet_NaN();
+  std::println(std::GreaterEqual<f64>()(nan, 1.0), " ", std::LessEqual<f64>()(nan, 1.0), " ", std::GreaterEqual<>()(1.0, nan),
+               " ", std::LessEqual<>()(2, 2), " ", std::GreaterEqual<i32>()(1, 2));
+  std::println(std::Plus<i8>()(100, 100), " ", std::Plus<>()(i8(100), i8(100)), " ", std::Minus<u32>()(1, 2), " ",
+               std::Multiplies<i32>()(6, 7), " ", std::Divides<f64>()(1, 4), " ", std::Divides<>()(7, 2), " ",
+               std::Modulus<i32>()(-7, 3), " ", std::Negate<u32>()(5), " ", std::Negate<>()(2.5));
+  std::println(std::LogicalAnd<i32>()(2, 3), " ", std::LogicalOr<bool>()(false, false), " ", std::LogicalNot<i32>()(0), " ",
+               std::LogicalAnd<>()(true, false), " ", std::LogicalOr()(false, true), " ", std::LogicalNot<>()(true));
+  std::println(std::BitAnd<u8>()(12, 10), " ", std::BitOr<u8>()(12, 10), " ", std::BitXor<u8>()(12, 10), " ",
+               std::BitNot<u8>()(1), " ", std::BitNot<>()(u8(1)), " ", std::BitAnd<>()(12, 10));
+  std::Vector<i32> values = {1, 2, 3, 4};
+  std::println(std::accumulate(values.begin(), values.end(), 0, std::Plus<>()), " ",
+               std::accumulate(values.begin(), values.end(), 1, std::Multiplies<i32>()), " ",
+               std::Plus<Meters>()(Meters(2), Meters(3)).value, " ", std::LessEqual<Meters>()(Meters(2), Meters(3)), " ",
+               std::GreaterEqual<>()(Meters(2), Meters(3)), " ", std::isTransparent<std::Plus<>>, " ",
+               std::isTransparent<std::GreaterEqual<>>, " ", std::isTransparent<std::Plus<i32>>);
+  return 0;
+}
