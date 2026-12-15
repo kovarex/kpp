@@ -1,0 +1,32 @@
+// spec: std::ranges::lexicographicalCompare(range1, range2 [, less [, projection1 [, projection2]]]) is whether the first range comes before the second in dictionary order, the first pair of elements that differ deciding, and a proper prefix before the longer range: over Spans, Vectors, a List and a temporary, with a comparator (a function object, a lambda) and with projections, one for each range or the first's alone; clang++ and g++ print the same with std::ranges::lexicographical_compare
+// blender: mesh_validate.cc's `std::ranges::lexicographical_compare(verts_a, verts_b)` of two Span<int> in a sort's comparator; until 2026-12-15 "'ranges' is not declared; did you mean std::ranges?"
+struct Face
+{
+  i32 corners = 0;
+  std::String name;
+};
+
+i32 main()
+{
+  std::Vector<i32> a = {1, 2, 3};
+  std::Vector<i32> b = {1, 2, 4};
+  std::Vector<i32> prefix = {1, 2};
+  std::List<i32> list = {1, 3};
+  std::Span<const i32> spanA(a.data(), a.size());
+  std::Span<const i32> spanB(b.data(), b.size());
+  std::println(std::ranges::lexicographicalCompare(spanA, spanB), " ", std::ranges::lexicographicalCompare(spanB, spanA), " ",
+               std::ranges::lexicographicalCompare(prefix, a), " ", std::ranges::lexicographicalCompare(a, prefix), " ",
+               std::ranges::lexicographicalCompare(a, a), " ", std::ranges::lexicographicalCompare(a, list), " ",
+               std::ranges::lexicographicalCompare(std::Vector<i32>(), prefix));
+  std::println(std::ranges::lexicographicalCompare(a, b, std::Greater<>()), " ",
+               std::ranges::lexicographicalCompare(b, a, std::Greater<>()), " ",
+               std::ranges::lexicographicalCompare(list, a, [](i32 x, i32 y) { return x % 3 < y % 3; }));
+  std::Vector<Face> faces = {Face{4, "quad"}, Face{3, "tri"}};
+  std::Vector<Face> others = {Face{4, "quad"}, Face{5, "ngon"}};
+  std::Vector<i32> counts = {4, 4};
+  std::println(std::ranges::lexicographicalCompare(faces, others, std::Less<>(), &Face::corners, &Face::corners), " ",
+               std::ranges::lexicographicalCompare(faces, others, std::Less<>(), &Face::name, &Face::name), " ",
+               std::ranges::lexicographicalCompare(faces, counts, std::Less<>(), &Face::corners), " ",
+               std::ranges::lexicographicalCompare(counts, faces, std::Less<>(), std::Identity(), &Face::corners));
+  return 0;
+}

@@ -1,4 +1,4 @@
-# Views: Subrange, iotaView, transformView, reverseView, takeView, filterView, ViewInterface
+# Views: Subrange, iotaView, transformView, reverseView, takeView, dropView, filterView, ViewInterface
 
 A view is a range computed when it is read, from what it views (what std::views and
 std::ranges::subrange convert to). It has `begin()`, `end()`, `empty()` and `size()`, so a
@@ -28,10 +28,20 @@ access; a reverse view's bidirectional).
   `range | takeView(n)` is the same. Over a random access range its iterators are the range's own (an
   element can be written through them); over another its iterators count down what is left to take
   (forward iterators). n is not negative.
+- `dropView(range, n)`: the elements after the first n, none of a shorter range (std::views::drop(range,
+  n)); `range | dropView(n)` is the same. Its iterators are the range's own; over a range that is not
+  random access, begin() walks n elements each time it is called. n is not negative.
 - `filterView(range, f)`: the elements of range that f accepts, in order (std::views::filter(range,
   f)), f called as invoke calls it; `range | filterView(f)` is the same. Its iterators are forward
   iterators, with `*` and `->` of the element; it has `empty()` but no `size()` (std::ranges::distance,
   `distance(view)`, counts them).
+
+The views are of the classes `IotaView<T>`, `TransformView<Range, F>`, `ReverseView<Range>`,
+`TakeView<Range>`, `DropView<Range>` and `FilterView<Range, F>`, Range the viewed range without its
+reference and const: a container, which the view refers to, or a view, which it holds. A type that C++
+writes out converts to them, a ref_view of a container to the container
+(`std::ranges::transform_view<std::ranges::ref_view<const Vector<T>>, F>` is `TransformView<Vector<T>,
+F>`, the type of `items | transformView(f)`) (library/drop_view_skips_the_first_elements).
 
 A program's own view derives from `ViewInterface<D>`, naming itself (std::ranges::view_interface: `class Lines :
 public ViewInterface<Lines>` with `begin()` and `end()`), which gives it what std's gives, from its own begin() and
@@ -57,10 +67,12 @@ parameter takes a container (library/viewable_range_and_a_view_of_another_class)
 random access (std::counted_iterator's), is the viewed range's iterator at the same element; of a
 reverseView's, the viewed range's iterator one past the element, as std::reverse_iterator's base().
 
-*Differences from C++*: only these six views and ViewInterface, and the `|` form of transformView,
-takeView and filterView; ViewInterface gives no `data()` (of contiguous elements) and no C++23
-`cbegin()` and `cend()`, and its `view[n]` takes an i64; a view's end is an iterator of its begin's
-type (no sentinels); no owning_view (a view of a temporary container is an error). The algorithms
-over a whole range, std::ranges' algorithms, are in algorithms.md. An element of a transformView is
-f's result with the reference f returns (`&territories.front()` of a view returning `Territory&` is
-the territory's address).
+*Differences from C++*: only these seven views and ViewInterface, and the `|` form of transformView,
+takeView, dropView and filterView; a filterView's begin() and a dropView's over a range that is not
+random access find their first element each time, where C++'s keep it after the first call;
+ViewInterface gives no `data()` (of contiguous elements) and no C++23 `cbegin()` and `cend()`, and
+its `view[n]` takes an i64; a view's end is an iterator of its begin's type (no sentinels); no
+owning_view (a view of a temporary container is an error). The algorithms over a whole range,
+std::ranges' algorithms, are in algorithms.md. An element of a transformView is f's result with the
+reference f returns (`&territories.front()` of a view returning `Territory&` is the territory's
+address).

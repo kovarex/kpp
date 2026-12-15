@@ -558,6 +558,70 @@ TakeView<RemoveCvRef<Range>> operator|(Range&& range, TakeAdaptor adaptor)
   return TakeView<RemoveCvRef<Range>>(range, adaptor.count);
 }
 
+// --- dropView ---
+
+// The elements of a range after its first count, none of a shorter range (std::views::drop(range, count)). Its iterators
+// are the range's own; over a range that is not random access, begin() walks to the first element it gives each time it
+// is called.
+template<typename Range>
+class DropView : public ViewBase
+{
+public:
+  DropView(const Range& range, i64 count) : base(range), count(count) { assert(count >= 0, "dropView of ", count, " elements"); }
+
+  auto begin() const
+  {
+    auto first = this.base.get().begin();
+    auto last = this.base.get().end();
+    if constexpr (isRandomAccessIterator<decltype(first)>)
+    {
+      i64 all = last - first;
+      advance(first, all < this.count ? all : this.count);
+      return first;
+    }
+    for (i64 left = this.count; left > 0 && first != last; --left)
+      ++first;
+    return first;
+  }
+
+  auto end() const { return this.base.get().end(); }
+  bool empty() const { return this.begin() == this.end(); }
+
+  i64 size() const
+  {
+    i64 all = distance(this.base.get().begin(), this.base.get().end());
+    return all < this.count ? 0 : all - this.count;
+  }
+
+private:
+  ViewedRange<Range> base;
+  i64 count = 0;
+};
+
+template<typename Range>
+DropView<RemoveCvRef<Range>> dropView(Range&& range, i64 count)
+{
+  static_assert(isViewable<Range>,
+                "dropView of a temporary container would refer to it after the statement: keep it in a variable");
+  return DropView<RemoveCvRef<Range>>(range, count);
+}
+
+// `range | dropView(count)`.
+struct DropAdaptor
+{
+  i64 count = 0;
+};
+
+DropAdaptor dropView(i64 count) { return DropAdaptor{count}; }
+
+template<typename Range>
+DropView<RemoveCvRef<Range>> operator|(Range&& range, DropAdaptor adaptor)
+{
+  static_assert(isViewable<Range>,
+                "a temporary container | dropView(count) would refer to it after the statement: keep it in a variable");
+  return DropView<RemoveCvRef<Range>>(range, adaptor.count);
+}
+
 // --- filterView ---
 
 template<typename It, typename F>

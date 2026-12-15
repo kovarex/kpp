@@ -298,12 +298,15 @@ replace and replaceIf write, what copyIf copies and what minmax gives are elemen
 findIfNot, count, countIf, allOf, anyOf, noneOf and forEach take it after their value, predicate or
 function; minElement, maxElement, minmax, the sorted ranges' four, sort and stableSort after their
 comparator, which a call that gives a projection writes too (`Less<>()`), as in C++; replace,
-replaceIf, copyIf and transform last; and equal one for each range after `same` (with one, the
-second range's elements are compared as they are) (library/ranges_algorithms_take_a_projection).
+replaceIf, copyIf and transform last; and equal and lexicographicalCompare one for each range after
+`same` or `less` (with one, the second range's elements are compared as they are)
+(library/ranges_algorithms_take_a_projection, library/ranges_lexicographical_compare_orders_two_ranges).
 
 - Scans: `ranges::find(range, value)`, `findIf`, `findIfNot`, `count`, `countIf`, `allOf`, `anyOf`,
   `noneOf`, `minElement(range [, less])`, `maxElement(range [, less])`, `equal(range1, range2 [,
-  same])` (the same elements in the same order, as many of them). `forEach(range, f)` gives
+  same])` (the same elements in the same order, as many of them), `lexicographicalCompare(range1,
+  range2 [, less])` (whether the first range comes before the second in dictionary order: the first
+  pair that differs decides, and a proper prefix comes before the longer range). `forEach(range, f)` gives
   `InFunResult{in, fun}`: the end and f. `minmax(range [, less])` gives `MinMaxResult{min, max}`:
   copies of the first least and the last greatest element of a range that is not empty, read by a
   structured binding or by name (`std::minmax(a, b)` is still the two values').

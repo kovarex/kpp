@@ -1,0 +1,58 @@
+// spec: dropView(range, n) and `range | dropView(n)` are the elements after the first n, none of a shorter range, by the range's own iterators (written through, for `i32&`), over a random access range and over a List; of a temporary view that a call returns, its type written out (`block.buttons() | std::dropView(2)` of a transformView, which writes the buttons through it); a dropView piped into a takeView and a takeView into a dropView; size() and empty(); clang++ and g++ print the same with std::views::drop and std::ranges::transform_view<std::ranges::ref_view<...>, ...>
+// blender: interface_query.cc's `but->block->buttons() | std::views::drop(but->block->but_index(but) + 1)` and five more in editors/interface; until 2026-12-15 "'views' is not declared"
+struct Button
+{
+  i32 id = 0;
+};
+
+class Block
+{
+public:
+  static Button& dereference(const std::UniquePtr<Button>& button) { return *button; }
+
+  std::TransformView<std::Vector<std::UniquePtr<Button>>, Button& (*)(const std::UniquePtr<Button>&)> buttons() const
+  {
+    return this.pointers | std::transformView(Block::dereference);
+  }
+
+  std::Vector<std::UniquePtr<Button>> pointers;
+};
+
+i32 main()
+{
+  std::Vector<i32> v = {5, 6, 7, 8, 9};
+  std::String text;
+  for (i32 x : v | std::dropView(3))
+    text << x << " ";
+  text << "| ";
+  for (i32 x : std::dropView(v, 10))
+    text << x << " ";
+  text << "| ";
+  std::List<i32> list = {1, 2, 3, 4};
+  for (i32 x : list | std::dropView(2))
+    text << x << " ";
+  text << "| ";
+  for (i32& x : v | std::dropView(3))
+    x *= 10;
+  text << v[2] << " " << v[3] << " " << v[4];
+  std::println(text);
+  Block block;
+  for (i32 i = 1; i <= 4; ++i)
+    block.pointers.push_back(std::makeUnique<Button>(i));
+  for (Button& button : block.buttons() | std::dropView(2))
+    button.id *= 10;
+  for (const Button& button : block.buttons())
+    std::print(button.id, " ");
+  std::println(block.buttons().size());
+  auto middle = v | std::dropView(1) | std::takeView(3);
+  for (i32 x : middle)
+    std::print(x, " ");
+  std::println(middle.size());
+  auto tail = v | std::takeView(4) | std::dropView(2);
+  for (i32 x : tail)
+    std::print(x, " ");
+  std::println(tail.size(), " ", tail.empty());
+  auto none = list | std::dropView(9);
+  std::println(none.empty(), " ", none.size(), " ", (v | std::dropView(0)).size(), " ", (list | std::dropView(1)).size());
+  return 0;
+}

@@ -1816,6 +1816,37 @@
     // `auto make() -> Thing` under `using namespace shapes;` took another file's global Thing (cppinput
     // a_trailing_return_type_names_the_type_cpp_finds).
     bool afterMemberArrow(uint32_t i) const { return i > 0 && toks[i - 1].is(P::Arrow) && !trailingReturnTypes.count(i); }
+    // A view class's first template argument from token j, written out by C++ as `std::ranges::ref_view<R>` (the view of
+    // a container R by reference, which std::views::all makes of one): R without its const, which the library's view
+    // class takes for its range and refers to (Views.kpp's ViewedRange), the type that `items | transformView(f)` has.
+    // The `std::ranges::ref_view<` and its `>` are removed; gives the last token removed before R (or UINT32_MAX when the
+    // argument is no ref_view). A ref_view anywhere else stays as written, undeclared: a container in its place would be
+    // a copy of the container.
+    uint32_t unwrapRefViewArgument(uint32_t j)
+    {
+      if (!(j + 6 < toks.size() && spelling(j) == "std" && toks[j + 1].is(P::ColonColon) && spelling(j + 2) == "ranges" &&
+            toks[j + 3].is(P::ColonColon) && spelling(j + 4) == "ref_view" && toks[j + 5].is(P::Less)))
+        return UINT32_MAX;
+      // (the `>` that closes it, or the `>>` of which one `>` does: closing its argument's own list, or the view class's)
+      uint32_t k = j + 6;
+      for (int depth = 0; k < toks.size(); ++k)
+      {
+        if (toks[k].is(P::Less))
+          ++depth;
+        else if ((toks[k].is(P::Greater) && depth-- == 0) || (toks[k].is(P::Shr) && (depth -= 2) < 0))
+          break;
+        else if (toks[k].is(P::Semi) || toks[k].is(P::LBrace) || toks[k].is(P::RParen) || toks[k].getKind() == TokenKind::End)
+          return UINT32_MAX;
+      }
+      uint32_t first = toks[j + 6].is(Kw::const_) ? j + 7 : j + 6;
+      if (k >= toks.size() || first >= k)
+        return UINT32_MAX;
+      remove(toks[j].offset, toks[first].offset - toks[j].offset);
+      // (one `>`, with a const written after the type: `ref_view<Vector<int> const>`)
+      uint32_t from = toks[k - 1].is(Kw::const_) && k - 1 > first ? endOffset(k - 2) : toks[k].offset;
+      remove(from, toks[k].offset + 1 - from);
+      return first - 1;
+    }
     // Whether the bare name at token i is the library's, which C++ finds through a `using namespace std;`
     // (stdDirectiveRanges, or a header's in headerStdNames) or a header's `using std::NAME;` in a namespace around it
     // (headerStdNames): a name std has under a kpp name of the library (stdNames), or one of its namespaces the
@@ -5396,6 +5427,29 @@
           }
           if ((name == "views" || name == "ranges") && n + 2 < toks.size() && toks[n + 1].is(P::ColonColon) && toks[n + 2].getKind() == TokenKind::Identifier)
           {
+            // A view's class that C++ writes out with its template arguments (Blender's Block::buttons() returns
+            // `std::ranges::transform_view<std::ranges::ref_view<const Vector<std::unique_ptr<Button>>>, Button
+            // &(*)(const std::unique_ptr<Button> &)>`) is the library's class of the view, whose range is the container
+            // itself where C++ names a ref_view of it (unwrapRefViewArgument). Until 2026-12-15 it stayed as written,
+            // "'ranges' is not declared", and Blender's loops over buttons() were checked against no type. Without
+            // template arguments, the class's name constructs its view, `std::ranges::take_view(range, 3)`: the
+            // library's function of the view (viewNames).
+            static const std::map<std::string, std::string> viewClasses = {
+              {"transform_view", "std::TransformView"}, {"take_view", "std::TakeView"}, {"drop_view", "std::DropView"},
+              {"filter_view", "std::FilterView"}, {"reverse_view", "std::ReverseView"}};
+            auto c = viewClasses.end();
+            if (name == "ranges" && n + 3 < toks.size() && toks[n + 3].is(P::Less))
+              c = viewClasses.find(std::string(spelling(n + 2)));
+            if (c != viewClasses.end())
+            {
+              replace(t.offset, endOffset(n + 2) - t.offset, c->second);
+              counts.add("std::ranges view classes written as the library's");
+              uint32_t unwrapped = unwrapRefViewArgument(n + 4);
+              if (unwrapped != UINT32_MAX)
+                counts.add("std::ranges::ref_view of a view class's container written as the container");
+              i = unwrapped != UINT32_MAX ? unwrapped : n + 3;
+              continue;
+            }
             // std::views and std::ranges::subrange are the library's views, and std::ranges::view_interface and
             // viewable_range what a program's own view derives from and takes (Views.kpp, docs/stdlib/views.md);
             // std::ranges' algorithms over a whole range, their results and dangling are the library's std::ranges
@@ -5404,13 +5458,16 @@
             // argument, as the library takes it. Its range access is std's.
             static const std::map<std::string, std::string> viewNames = {
               {"views::iota", "std::iotaView"}, {"views::transform", "std::transformView"}, {"views::reverse", "std::reverseView"},
-              {"views::take", "std::takeView"}, {"views::filter", "std::filterView"}, {"ranges::reverse_view", "std::reverseView"},
+              {"views::take", "std::takeView"}, {"views::drop", "std::dropView"}, {"views::filter", "std::filterView"},
+              {"ranges::reverse_view", "std::reverseView"}, {"ranges::transform_view", "std::transformView"},
+              {"ranges::take_view", "std::takeView"}, {"ranges::drop_view", "std::dropView"}, {"ranges::filter_view", "std::filterView"},
               {"ranges::subrange", "std::Subrange"}, {"ranges::find", "std::ranges::find"}, {"ranges::find_if", "std::ranges::findIf"},
               {"ranges::find_if_not", "std::ranges::findIfNot"}, {"ranges::count", "std::ranges::count"},
               {"ranges::count_if", "std::ranges::countIf"}, {"ranges::all_of", "std::ranges::allOf"}, {"ranges::any_of", "std::ranges::anyOf"},
               {"ranges::none_of", "std::ranges::noneOf"}, {"ranges::for_each", "std::ranges::forEach"},
               {"ranges::min_element", "std::ranges::minElement"}, {"ranges::max_element", "std::ranges::maxElement"},
               {"ranges::minmax", "std::ranges::minmax"}, {"ranges::equal", "std::ranges::equal"},
+              {"ranges::lexicographical_compare", "std::ranges::lexicographicalCompare"},
               {"ranges::lower_bound", "std::ranges::lowerBound"}, {"ranges::upper_bound", "std::ranges::upperBound"},
               {"ranges::equal_range", "std::ranges::equalRange"}, {"ranges::binary_search", "std::ranges::binarySearch"},
               {"ranges::sort", "std::ranges::sort"}, {"ranges::stable_sort", "std::ranges::stableSort"}, {"ranges::reverse", "std::ranges::reverse"},
@@ -5425,8 +5482,9 @@
             if (v != viewNames.end())
             {
               replace(t.offset, endOffset(n + 2) - t.offset, v->second);
-              bool view = name == "views" || v->second == "std::Subrange" || v->second == "std::reverseView" || v->second == "std::ViewInterface" ||
-                          v->second == "std::ViewableRange";
+              bool view = name == "views" || v->second == "std::Subrange" || v->second == "std::reverseView" || v->second == "std::transformView" ||
+                          v->second == "std::takeView" || v->second == "std::dropView" || v->second == "std::filterView" ||
+                          v->second == "std::ViewInterface" || v->second == "std::ViewableRange";
               counts.add(view ? "std::views renamed" : "std::ranges algorithms renamed");
               i = n + 2;
               continue;
