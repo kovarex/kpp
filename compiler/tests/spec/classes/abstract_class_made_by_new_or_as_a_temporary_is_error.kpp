@@ -1,0 +1,54 @@
+// spec: an object of an abstract class made by an expression is an error, as a variable of one is (classes/abstract_class_object_is_error) and as in C++: `new Plain()`, `new Plain[2]`, the temporaries `Plain()` and `Plain{}`, a function template's local class made by its instance, and std::makeUnique<Plain>(), whose instance's new makes it (reported there, with its arguments); a class that overrides the pure function is made as before
+// found by the edit fuzzer (2026-12-14, an override of a pure function taken out of the local class of a function template in classes/polymorphic_local_class_of_a_template_made_for_a_lambda): only a variable of an abstract class was an error, and each object these made had a vtable whose slot of the pure function nothing overrode, so that its call crashed
+// error: abstract_class_made_by_new_or_as_a_temporary_is_error.kpp:40: error: an object of the abstract class Inner (a pure virtual function of it or of a base that nothing overrides) (in F = int32)
+// error: abstract_class_made_by_new_or_as_a_temporary_is_error.kpp:46: error: an object of the abstract class Plain (a pure virtual function of it or of a base that nothing overrides)
+// error: abstract_class_made_by_new_or_as_a_temporary_is_error.kpp:47: error: an object of the abstract class Plain (a pure virtual function of it or of a base that nothing overrides)
+// error: abstract_class_made_by_new_or_as_a_temporary_is_error.kpp:48: error: an object of the abstract class Plain (a pure virtual function of it or of a base that nothing overrides)
+// error: abstract_class_made_by_new_or_as_a_temporary_is_error.kpp:49: error: an object of the abstract class Plain (a pure virtual function of it or of a base that nothing overrides)
+// error: error: an object of the abstract class Plain (a pure virtual function of it or of a base that nothing overrides) (in T = Plain, Args = )
+class Helper
+{
+public:
+  virtual ~Helper() {}
+  virtual i32 run() const = 0;
+};
+
+class Plain : public Helper
+{
+public:
+  i32 x = 1;
+};
+
+class Done : public Helper
+{
+public:
+  virtual i32 run() const override { return 7; }
+};
+
+i32 use(const Helper& h) { return h.run(); }
+
+template<typename F>
+Helper* makeHelper(F f)
+{
+  class Inner : public Helper
+  {
+  public:
+    Inner(F g) : g(g) {}
+
+    F g;
+  };
+  return new Inner(f);
+}
+
+i32 main()
+{
+  Helper* local = makeHelper(5);
+  Helper* a = new Plain();
+  Plain* many = new Plain[2];
+  i32 b = use(Plain());
+  i32 c = use(Plain{});
+  std::UniquePtr<Helper> d = std::makeUnique<Plain>();
+  Helper* fine = new Done();
+  std::println(local->run(), " ", a->run(), " ", many[0].x, " ", b, " ", c, " ", d->run(), " ", fine->run(), " ", use(Done()));
+  return 0;
+}

@@ -11410,6 +11410,26 @@ auto GlobalScope::Impl::Walker::checkAbstractObject(VariableDecl* v, const Ty* d
                                                 " (a pure virtual function of it or of a base that nothing overrides)");
 }
 
+auto GlobalScope::Impl::Walker::abstractMadeHere(const Ty* t, uint32_t token) -> bool
+{
+  // (Until 2026-12-14 only a variable was checked (checkAbstractObject): `Helper* h = new Plain();`, `use(Plain())` and
+  // std::makeUnique<Plain>() made the object, with a vtable whose slot of the pure function nothing overrode, and its call
+  // crashed; found by the edit fuzzer, an override of a pure function taken out of a class a function template makes.)
+  if (!t || !file || file->isImported)
+    return false;
+  t = types.unqualified(t);
+  while (t->kind == TyKind::Array)
+    t = types.unqualified(t->inner);
+  if (t->kind != TyKind::Class || !t->isKnown() || types.isDependent(t) || impl.containsAuto(t) || Impl::mentionsUnknown(t) || Impl::lambdaOf(t))
+    return false;
+  std::optional<bool> abstract = impl.abstractClass(t, {});
+  if (!abstract || !*abstract)
+    return false;
+  if (!probing && !substituting) // (an instance's error with the place that made it: reportCheck)
+    reportCheck(token, "an object of the abstract class " + types.toString(t, &impl.symbols) + " (a pure virtual function of it or of a base that nothing overrides)");
+  return true;
+}
+
 auto GlobalScope::Impl::Walker::checkTextSignature(FunctionDecl* f) -> void
 {
   if (probing || !impl.textDecl() || activeSubst)
@@ -12027,6 +12047,8 @@ auto GlobalScope::Impl::Walker::typeOfCall(CallExpr* c) -> const Ty*
     }
     // And in an instance, its construction is checked as a class's named so is (`T(x)` of T = Number beside implicit
     // Number(i64) and Number(f64) ran Number(i64) until 2026-12-01, silently, where C++ finds it ambiguous).
+    if (abstractMadeHere(t, c->token) && (probing || substituting))
+      return unknown(Why::Overload);
     checkConstruction(t, c->args, c->token);
   }
   else if (d && t && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::UsingAliasDecl || (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))))
@@ -12050,6 +12072,8 @@ auto GlobalScope::Impl::Walker::typeOfCall(CallExpr* c) -> const Ty*
       if (known && !initializesItself(t, given) && impl.traitValue("isConstructible", traitArgs) == false)
         return unknown(Why::Overload);
     }
+    if (abstractMadeHere(t, c->token) && (probing || substituting))
+      return unknown(Why::Overload);
     arrangeConstructionByType(t, c->args, c->token); // `Build(position, BuildMode::Forced)` (design.md 32)
     checkConstruction(t, c->args, c->token);
     packText(c->args, textConstructor(t, c->args), c->token); // `Problem("bad ", point)`
@@ -19608,6 +19632,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         else if (const Ty* aggregate = n->braced ? impl.deduceAggregateArgs(t, argTypes) : nullptr)
           t = aggregate;
       }
+      if (abstractMadeHere(t, n->token) && (probing || substituting))
+        return record(e, unknown(Why::Overload));
       if (!n->braced && !n->args.empty())
         bindOverloadSetsOfConstruction(t, n->args);
       if (impl.holdsText(t) && !inGenericTemplate())
@@ -19947,6 +19973,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
     case NodeKind::FunctionalCastExpr:
     {
       auto* c = static_cast<FunctionalCastExpr*>(e);
+      const bool declarations = c->type == initTypeWalked; // (its variable checked as one: checkAbstractObject)
       if (c->type != std::exchange(initTypeWalked, nullptr)) // (a declaration's `T x(args)`: walked as its type, walkDecl)
         walkType(c->type);
       const Ty* operand = nullptr;
@@ -19974,6 +20001,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         else if (const Ty* aggregate = c->braced ? impl.deduceAggregateArgs(t, argTypes) : nullptr)
           t = aggregate;
       }
+      if (!declarations && abstractMadeHere(t, c->token) && (probing || substituting))
+        return record(e, unknown(Why::Overload));
       if (!c->args.empty())
       {
         // (`NamedFunction{set}`: the list's elements, for the aggregate's members or the constructor.)

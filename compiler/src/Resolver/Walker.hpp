@@ -1466,6 +1466,9 @@
     void checkPrivateOperatorBypassed(FunctionDecl* f);
     // A variable whose type is an abstract class (or an array of one): an error, as in C++.
     void checkAbstractObject(VariableDecl* v, const Ty* declared);
+    // Whether an expression makes an object of an abstract class (or an array of them): `new Plain()`, `Plain()`, `Plain{}`.
+    // An error, as in C++, reported here; while probing or substituting, the caller makes the expression not well formed.
+    bool abstractMadeHere(const Ty* t, uint32_t token);
     // A variable holding a Text: a parameter's local copy only, never a data member or a global.
     void checkTextVariable(VariableDecl* v, const Ty* declared);
 
