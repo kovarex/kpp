@@ -6429,6 +6429,25 @@ auto GlobalScope::Impl::constConstruct(const Ty* t, const std::vector<ConstValue
   if (!ctor && !ambiguous && !inheritedFrom && args.size() == 1 && args[0].isObject() && args[0].type && !args[0].type->isBraceList())
     if (std::optional<std::vector<size_t>> base = constBasePath(args[0].type, t, depth + 1); base && !base->empty())
       return constPart(args[0], *base);
+  // A value of another class that converts to t by a conversion function ([over.match.copy] 1.2): that function, as codegen
+  // runs it (constructInto's `converts`), unless the constructor the value chooses takes the value's class, or a base of it,
+  // as it is; the copy or move constructor, which would take the function's t, and a constructor that needs another
+  // conversion of the value lose to it (a copy-initialization's takes no explicit function, a direct one's does). Until
+  // 2026-12-15 no constant: `takes(RefNull(3))` of a `const Str&` parameter, `Str s = ref;`, `return ref;`
+  // (language/constant_call_converts_an_argument_by_a_conversion_operator).
+  if (!ambiguous && !inheritedFrom && args.size() == 1 && args[0].isObject() && args[0].type && !args[0].type->isBraceList())
+    if (const Ty* from = types.unqualified(types.stripRef(args[0].type)); from->kind == TyKind::Class && from != t && !constBasePath(from, t, depth + 1))
+    {
+      const Ty* owner = nullptr;
+      Subst opArgs;
+      if (chooseConversion(from, t, GlobalScope::ConversionKind::ToType, !implicitOnly, &owner, &opArgs, false))
+      {
+        const Ty* taken = ctor && !ctor->params.empty() ? declaredTypeOf(ctor->params[0], layout->subst.empty() ? nullptr : &layout->subst, 0) : nullptr;
+        taken = taken ? types.unqualified(types.stripRef(taken)) : nullptr;
+        if (!taken || taken->kind != TyKind::Class || taken == t || !(taken == from || constBasePath(from, taken, depth + 1)))
+          return constByConversionOperator(args[0], t, depth + 1, !implicitOnly);
+      }
+    }
   if (!ctor && !ambiguous && !inheritedFrom && memberwiseBesideConstructors(layout->decl) && !args.empty() &&
       memberwiseTakes(t, layout->decl, chosenTypes))
     return memberwise(); // a struct's members take what no constructor it declares does (design.md 30)
