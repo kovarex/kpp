@@ -1985,6 +1985,96 @@
       }
       return fromGlobal ? "::" + written : written;
     }
+    // The namespace that C++ finds the name of a qualified name `ns::NAME` (`a::ns::NAME`) starting at token i in, where
+    // ns, as this file's translation unit has it, declares no NAME, so that C++ looks the name up in the namespaces that
+    // ns's using-directives before it nominate ([namespace.qual] 2), and one of them is this file's, which the conversion
+    // removes: written (its ScopeNames key, `::` before it where a namespace around the code declares its first name) to
+    // replace the qualifier up to NAME's token, which n is set to; empty where kpp finds what C++ finds, where two of the
+    // directives find the name (C++'s lookup is ambiguous) or one that stays (a header's) finds it too, and where ns
+    // declares the name with a using-declaration. The qualifier is looked up as C++ does, from the namespace the code is
+    // in outwards, a class around the code or a local type that declares its first name ending the search. Blender's
+    // paint_image_3d.cc says `using namespace blender::bke::image;` in namespace blender::ed::sculpt_paint::image and
+    // names bke::image's `image::TileNumber` there. (Until 2026-12-15 written as it was: kpp found another file's NAME of
+    // ns where one declares it, silently, and none otherwise: 10 "'image::TileNumber' is not declared" of kpp's check of
+    // Blender's conversion.)
+    std::string removedDirectiveFindsQualified(uint32_t i, uint32_t& n) const
+    {
+      if (removedDirectivesIn.empty() || !scopeNames || toks[i].getKind() != TokenKind::Identifier || i + 2 >= toks.size() ||
+          !toks[i + 1].is(P::ColonColon) || toks[i + 2].getKind() != TokenKind::Identifier || spelling(i) == "std" ||
+          (i > 0 && (toks[i - 1].is(P::Dot) || afterMemberArrow(i) || toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Tilde) ||
+                     toks[i - 1].is(Kw::namespace_) || toks[i - 1].is(Kw::template_))))
+        return {};
+      const uint32_t offset = toks[i].offset;
+      const std::string first(spelling(i));
+      if (auto l = localTypeNames.find(first); l != localTypeNames.end())
+        for (auto [declared, end] : l->second)
+          if (declared <= offset && offset < end)
+            return {};
+      for (const ScopeRange& r : scopeRanges)
+        if (!r.namespaceBlock && r.begin <= offset && offset < r.end)
+          if (auto it = scopeNames->find(r.key); it != scopeNames->end() && it->second.count(first))
+            return {};
+      std::string space;
+      for (std::string around = namespaceAround(offset);;)
+      {
+        if (around.empty())
+        {
+          if (!globalNamed(first))
+            space = first + "::";
+          break;
+        }
+        if (auto declared = scopeNames->find(around); declared != scopeNames->end() && declared->second.count(first))
+        {
+          space = around + first + "::";
+          break;
+        }
+        size_t cut = around.size() < 3 ? std::string::npos : around.rfind("::", around.size() - 3);
+        around = cut == std::string::npos ? std::string() : around.substr(0, cut + 2);
+      }
+      if (space.empty())
+        return {};
+      n = i + 2;
+      while (n + 2 < toks.size() && toks[n + 1].is(P::ColonColon) && toks[n + 2].getKind() == TokenKind::Identifier &&
+             scopeNames->count(space + std::string(spelling(n)) + "::"))
+      {
+        space += std::string(spelling(n)) + "::";
+        n += 2;
+      }
+      auto directives = removedDirectivesIn.find(space);
+      if (directives == removedDirectivesIn.end())
+        return {};
+      const std::string name(spelling(n));
+      const bool beforeColons = n + 1 < toks.size() && toks[n + 1].is(P::ColonColon);
+      if (auto own = scopeNames->find(space); own != scopeNames->end() && own->second.count(name) && unitDeclares(space, name))
+        return {};
+      if (usingDeclarationNames)
+        if (auto declared = usingDeclarationNames->find(space); declared != usingDeclarationNames->end() && declared->second.count(name))
+          return {};
+      std::string found;
+      for (const auto& [at, key] : directives->second)
+        if (at < offset && key != found && namespaceFinds(key, name, beforeColons, true))
+        {
+          if (!found.empty())
+            return {};
+          found = key;
+        }
+      if (found.empty())
+        return {};
+      if (namespaceDirectives)
+        if (auto kept = namespaceDirectives->find(space); kept != namespaceDirectives->end())
+          for (const std::string& key : kept->second)
+          {
+            bool removed = std::any_of(directives->second.begin(), directives->second.end(), [&](const auto& d) { return d.second == key; });
+            if (!removed && key != found && namespaceFinds(key, name, beforeColons, true))
+              return {};
+          }
+      const std::string foundFirst = found.substr(0, found.find("::"));
+      for (const ScopeRange& r : scopeRanges)
+        if (r.begin <= offset && offset < r.end)
+          if (auto it = scopeNames->find(r.key); it != scopeNames->end() && it->second.count(foundFirst))
+            return "::" + found;
+      return found;
+    }
     // Whether the name at token i after its class-key is a use of the class (`struct Brush *brush`, `sizeof(struct
     // Brush)`), not a declaration of one (`struct Brush {`, `struct Brush;`, `struct Brush : Base`, `struct Brush<T>`).
     bool elaboratedTypeUseAt(uint32_t i) const
@@ -5223,6 +5313,17 @@
           counts.add("namespaces kpp finds elsewhere in the whole program written as C++'s translation unit finds them");
           continue;
         }
+        // A qualified name that C++ finds through a using-directive of its namespace that this file writes and the
+        // conversion removes, written with the directive's namespace (removedDirectiveFindsQualified); not one that a
+        // header's `using std::NAME;` in the namespace makes the library's (stdFoundQualified, below).
+        if (uint32_t named = 0; !declarationTypeQualifiers.count(i))
+          if (std::string found = removedDirectiveFindsQualified(i, named); !found.empty() && stdFoundQualified(i) == UINT32_MAX)
+          {
+            replace(t.offset, toks[named].offset - t.offset, found);
+            counts.add("qualified names that a removed using-directive of their namespace finds written with its namespace");
+            i = named - 1;
+            continue;
+          }
         if (!leakedRanges.empty() && t.getKind() == TokenKind::Identifier && nameExprTokens.count(i) &&
             !(i > 0 && (toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::Dot) || toks[i - 1].is(Kw::template_))) &&
             !(i + 1 < toks.size() && toks[i + 1].is(P::ColonColon)) && !memberAccessAt(i) && !offsetofMemberAt(i))
