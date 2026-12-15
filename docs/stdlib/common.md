@@ -75,14 +75,20 @@ equal values must have equal hashes. A container keeps a copy of its comparator 
 key equality), made when the container is constructed and copied along with it, so comparators
 that carry state work.
 
-The function objects: `Less<T>` (`a < b`), `Greater<T>` (`b < a`), `EqualTo<T>` (`a == b`),
-`NotEqualTo<T>` (`a != b`), `Hash<T>` (`hashOf(a)`) and `Identity` (std::identity: its argument as it is, as the same
-reference). `Less<>`, `Greater<>`, `EqualTo<>` and `NotEqualTo<>` (T left at its default, void)
-take operands of any two types and are **transparent**: they declare a member type
-`is_transparent`. When an ordered container's comparator is transparent (any comparator that
+The function objects: `Less<T>` (`a < b`), `Greater<T>` (`b < a`), `LessEqual<T>` (`a <= b`), `GreaterEqual<T>`
+(`a >= b`), `EqualTo<T>` (`a == b`), `NotEqualTo<T>` (`a != b`), `Hash<T>` (`hashOf(a)`) and `Identity` (std::identity:
+its argument as it is, as the same reference). `Less<>`, `Greater<>`, `LessEqual<>`, `GreaterEqual<>`, `EqualTo<>` and
+`NotEqualTo<>` (T left at its default, void) take operands of any two types and are **transparent**: they declare a
+member type `is_transparent`. When an ordered container's comparator is transparent (any comparator that
 declares `is_transparent`; `isTransparent<C>` tells), its lookups (find, contains, count,
 lowerBound, upperBound, equal_range) take a key of any type the comparator accepts and compare it
 as it is; otherwise a key of another type is converted to the key type once, before the search.
+
+The arithmetic, logical and bitwise function objects (std::plus ... std::bit_not): `Plus<T>` (`a + b`), `Minus<T>`,
+`Multiplies<T>`, `Divides<T>`, `Modulus<T>` (`a % b`), `Negate<T>` (`-a`), `BitAnd<T>` (`a & b`), `BitOr<T>`,
+`BitXor<T>` and `BitNot<T>` (`~a`) give a T, the result converted to T (`Plus<i8>()(100, 100)` is -56); `LogicalAnd<T>`
+(`a && b`), `LogicalOr<T>` and `LogicalNot<T>` (`!a`) give a bool. With T left at void each takes operands of any types,
+gives what its operator gives for them, as it is, and is transparent.
 
 ## Member types
 

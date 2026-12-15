@@ -2830,7 +2830,11 @@
     {"is_heap", "std::isHeap"}, {"is_heap_until", "std::isHeapUntil"}, {"to_array", "std::toArray"}, {"erase", "std::erase"},
     {"not_equal_to", "std::NotEqualTo"}, {"integer_sequence", "std::IntegerSequence"}, {"make_integer_sequence", "std::MakeIntegerSequence"},
     // misc
-    {"greater", "std::Greater"}, {"greater_equal", "std::GreaterEqual"},
+    {"greater", "std::Greater"}, {"greater_equal", "std::GreaterEqual"}, {"less_equal", "std::LessEqual"},
+    {"plus", "std::Plus"}, {"minus", "std::Minus"}, {"multiplies", "std::Multiplies"}, {"divides", "std::Divides"},
+    {"modulus", "std::Modulus"}, {"negate", "std::Negate"}, {"logical_and", "std::LogicalAnd"}, {"logical_or", "std::LogicalOr"},
+    {"logical_not", "std::LogicalNot"}, {"bit_and", "std::BitAnd"}, {"bit_or", "std::BitOr"}, {"bit_xor", "std::BitXor"},
+    {"bit_not", "std::BitNot"},
     {"as_const", "std::asConst"}, {"to_address", "std::toAddress"},
     {"mem_fn", "std::memFn"}, {"move_iterator", "std::MoveIterator"},
     {"inserter", "std::inserter"}, {"back_inserter", "std::backInserter"},
