@@ -3048,9 +3048,13 @@
     // arguments make them, each type parameter written as its argument is (writtenTemplateArguments).
     bool overridesBaseVirtual(FunctionDecl* f, Decl* cls)
     {
-      if (f->name.parts.size() != 1 || f->name.parts[0].special != 0)
+      // (a name or an operator's: freestyle's `int operator()(Interface0DIterator &iter);` in each class derived from
+      // UnaryFunction0D<T>, whose operator() is virtual, was left without override until 2026-12-15, "this operator
+      // overrides a virtual function", 79 errors of kpp's check of Blender's conversion)
+      if (f->name.parts.size() != 1 || (f->name.parts[0].special != 0 && f->name.parts[0].special != 2))
         return false;
-      uint32_t name = f->name.parts[0].symbol;
+      const NamePart& own = f->name.parts[0];
+      uint32_t name = own.symbol;
       std::function<bool(Decl*, int)> inBases = [&](Decl* d, int depth)
       {
         Decl* def = global.definitionOf(d);
@@ -3070,7 +3074,7 @@
                                                              "length_error", "domain_error", "range_error", "overflow_error", "underflow_error", "bad_alloc"};
             const QualifiedName& bn = static_cast<NamedType*>(b.type)->name;
             if (bn.parts.size() == 2 && symbols.name(bn.parts[0].symbol) == "std" && exceptions.count(std::string(symbols.name(bn.parts[1].symbol))) &&
-                symbols.name(name) == "what" && f->params.empty() && (f->flags & DF_Const))
+                own.special == 0 && symbols.name(name) == "what" && f->params.empty() && (f->flags & DF_Const))
               return true;
             continue;
           }
@@ -3082,7 +3086,8 @@
               if (m->kind == NodeKind::FunctionDecl && ((m->flags & (DF_Virtual | DF_Override)) || virtualByMacro(m)))
               {
                 auto* v = static_cast<FunctionDecl*>(m);
-                if (v->name.parts.size() == 1 && v->name.parts[0].special == 0 && v->name.parts[0].symbol == name &&
+                if (v->name.parts.size() == 1 && v->name.parts[0].special == own.special && v->name.parts[0].symbol == name &&
+                    v->name.parts[0].opToken == own.opToken &&
                     v->params.size() == f->params.size() && (v->flags & DF_Const) == (f->flags & DF_Const) &&
                     sameParameters(v, f, arguments.empty() ? nullptr : &arguments))
                   return true;
@@ -3236,11 +3241,25 @@
     uint32_t overrideToken(FunctionDecl* f)
     {
       uint32_t name = f->name.last().symbol;
+      bool op = f->name.last().special == 2;
       uint32_t end = std::min<uint32_t>(f->endToken, uint32_t(toks.size()));
       for (uint32_t k = f->token; k + 1 < end; ++k)
-        if (toks[k].getKind() == TokenKind::Identifier && toks[k].id == name && toks[k + 1].is(P::LParen))
+      {
+        uint32_t open = UINT32_MAX;
+        if (!op && toks[k].getKind() == TokenKind::Identifier && toks[k].id == name && toks[k + 1].is(P::LParen))
+          open = k + 1;
+        // (an operator's parameters, after its punctuation: `operator()(`, `operator*(`, `operator[](`)
+        else if (op && toks[k].is(Kw::operator_))
         {
-          uint32_t close = closingParenToken(k + 1);
+          open = k + 1 + (k + 2 < end && toks[k + 1].is(P::LParen) && toks[k + 2].is(P::RParen) ? 2 : 0);
+          while (open < end && !toks[open].is(P::LParen))
+            ++open;
+          if (open >= end)
+            return UINT32_MAX;
+        }
+        if (open != UINT32_MAX)
+        {
+          uint32_t close = closingParenToken(open);
           if (close == UINT32_MAX)
             return UINT32_MAX;
           int depth = 0;
@@ -3256,6 +3275,7 @@
           }
           return end < toks.size() && toks[end].is(P::Semi) ? end : UINT32_MAX;
         }
+      }
       return UINT32_MAX;
     }
 
