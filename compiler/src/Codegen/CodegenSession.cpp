@@ -2770,7 +2770,16 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
   if (rebuilt && session.shared)
   {
     if (!session.emitters.empty())
+    {
       publishClassLayouts(*session.shared, session.emitters[0]->global);
+      // The classes whose debugValue() the driver checks (debugValueErrors), as the layouts are now: a class an edit took out
+      // and made again (its head edited) is the new one, as a build from scratch has it. Until 2026-12-15 a rebuild that rewrote
+      // no type line kept the list as the last build that did made it, and the old class's debugValue was checked, its literal
+      // read at a token of the new text: "a string literal with a prefix or an escape" failed the build where a build from
+      // scratch builds (found by the edit fuzzer, seed 159, `final` added to a class with a debugValue;
+      // kpp/server_debug_value_of_a_class_whose_head_an_edit_changed_is_its_own).
+      session.emitters[0]->findDebugValueClasses();
+    }
     out.debugClasses = session.shared->debugClasses;
     out.debugValueClasses = session.shared->debugValueClasses;
     out.folded = session.shared->folded.size(); // (the program's, the modules kept from before included)

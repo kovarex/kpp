@@ -1,0 +1,62 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): a class whose head an edit changes (made final, or not), which the server takes out and makes again under its name, has its own debugValue() checked for the debugger (docs/debugging.md, "debugValue"), as a build from scratch checks it, not the old class's
+// found by the edit fuzzer (2026-12-15, seed 159, kpp/debugvalue_reads_a_union_enum_alternative): the list of the classes whose debugValue the driver checks was the one the last build that rewrote the type lines made, and kept the old class, whose literal was read at a token of the new text: "debugValue of Quality cannot be shown by the debugger: a string literal with a prefix or an escape" failed the server's build where a build from scratch built
+//--- step: the program
+i32 main()
+{
+  Quality q;
+  std::println(q.debugValue());
+  return 0;
+}
+// expect: quality 3
+//--- file: quality.kpp
+struct Quality
+{
+  std::String debugValue() const { return std::toString("quality ", this.level); }
+
+  i32 level = 3;
+};
+//--- step: Quality made final
+i32 main()
+{
+  Quality q;
+  std::println(q.debugValue());
+  return 0;
+}
+// expect: quality 3
+//--- file: quality.kpp
+struct Quality final
+{
+  std::String debugValue() const { return std::toString("quality ", this.level); }
+
+  i32 level = 3;
+};
+//--- step: final taken out and debugValue's text changed
+i32 main()
+{
+  Quality q;
+  std::println(q.debugValue());
+  return 0;
+}
+// expect: level 3
+//--- file: quality.kpp
+struct Quality
+{
+  std::String debugValue() const { return std::toString("level ", this.level); }
+
+  i32 level = 3;
+};
+//--- step: Quality made final again
+i32 main()
+{
+  Quality q;
+  std::println(q.debugValue());
+  return 0;
+}
+// expect: level 3
+//--- file: quality.kpp
+struct Quality final
+{
+  std::String debugValue() const { return std::toString("level ", this.level); }
+
+  i32 level = 3;
+};
