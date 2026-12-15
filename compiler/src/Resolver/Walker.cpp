@@ -4268,6 +4268,47 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
   }
   Impl::preferValue(l); // (`&stat`: the function, not the struct)
   reportAmbiguity(l, e->name, e->token);
+  // The class that declares a data member, or the enum of an enumerator, which the member lookup found in an instance: where
+  // the name is found, whose arguments its type takes.
+  auto declaringClass = [](Decl* d) -> Scope*
+  {
+    Decl* owner = !d ? nullptr
+                     : d->kind == NodeKind::VariableDecl ? d->parent
+                     : d->kind == NodeKind::EnumeratorDecl && d->parent && d->parent->kind == NodeKind::EnumDecl ? d->parent->parent
+                                                                                                                 : nullptr;
+    return owner && owner->kind == NodeKind::ClassDecl ? owner->ownScope : nullptr;
+  };
+  // A class's using-declaration of an enumerator of a base's enum (`using Base<T>::Value;` of Base's `enum { Value = 7 };`),
+  // which the lookup gives as the enumerator it names without the arguments, the primary's, found in the class of the
+  // using-declaration: named through a class template's instance (`Derived<i32>::Value`), the member of the base the
+  // instance's arguments make, a partial specialization's where they pick one (an enumerator, or a data member there), found in
+  // that base, as the member lookup has it (usingQualifierIn), so that its type is that base's. Until 2026-12-15 it was typed
+  // with the deriving class's arguments, which leave Base's T unbound, so a call taking `Derived<i32>::Value` and `auto a =
+  // Derived<i32>::Value;` were code generation's "not supported".
+  if (l.decl && l.decl->kind == NodeKind::EnumeratorDecl && !l.ambiguousWith && l.foundIn && l.foundIn->kind == ScopeKind::Class &&
+      e->name.parts.size() > 1 && !e->name.typeQualifier && !e->name.last().hasTemplateArgs &&
+      impl.usingDeclarationOf(l.foundIn, e->name.last().symbol))
+  {
+    QualifiedName qualifier = e->name;
+    qualifier.parts.count -= 1;
+    NamedType written{};
+    written.kind = NodeKind::NamedType;
+    written.token = e->token;
+    written.name = qualifier;
+    const Ty* q = typeOf(&written);
+    q = q ? types.unqualified(types.stripRef(q)) : nullptr;
+    if (q && q->kind == TyKind::Class && q->isKnown() && !types.isDependent(q) && !Impl::mentionsUnknown(q))
+    {
+      MemberResult r = memberOf(q, e->name.last().symbol, nullptr, e->token, false);
+      if (Scope* in = declaringClass(r.decl))
+      {
+        l = Lookup{};
+        l.found = Found::Member;
+        l.decl = r.decl;
+        l.foundIn = in;
+      }
+    }
+  }
   // `using Colors::shade;` in a namespace: the name is the variable it names (functions stay the
   // using-declaration's overload set, which a call takes through withNamespaceUsings).
   if (l.decl && l.decl->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(l.decl)->isEnum && !l.ambiguousWith && l.foundIn &&
@@ -4275,6 +4316,7 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
   {
     Lookup target = impl.lookupQualified(static_cast<UsingNameDecl*>(l.decl)->name, impl.lexicalScopeOf(l.decl), nullptr, 0);
     bool noneInInstance = false;
+    bool enumeratorInInstance = false;
     // Named through a class template's instance (`Holder<i32[4]>::counter`, `This::counter` in its code), a class's
     // using-declaration names its qualifier's member under the instance's arguments, as the member lookup has it
     // (usingQualifierIn): `using Base<T>::counter;` is the counter of Base<i32[4]>, a partial specialization's where one
@@ -4294,12 +4336,14 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
       if (q && q->kind == TyKind::Class && q->isKnown() && !types.isDependent(q) && !Impl::mentionsUnknown(q))
       {
         MemberResult r = memberOf(q, e->name.last().symbol, nullptr, e->token, false);
-        if (r.decl && r.decl->kind == NodeKind::VariableDecl && r.decl->parent && r.decl->parent->kind == NodeKind::ClassDecl && r.decl->parent->ownScope)
+        if (Scope* in = declaringClass(r.decl))
         {
+          // (an enumerator where the arguments pick a specialization that declares one: that enumerator, of its enum)
           target = Lookup{};
           target.found = Found::Member;
           target.decl = r.decl;
-          target.foundIn = r.decl->parent->ownScope;
+          target.foundIn = in;
+          enumeratorInInstance = r.decl->kind == NodeKind::EnumeratorDecl;
         }
         else
         {
@@ -4310,7 +4354,7 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
         }
       }
     }
-    if (target.decl && target.decl->kind == NodeKind::VariableDecl)
+    if (target.decl && (target.decl->kind == NodeKind::VariableDecl || enumeratorInInstance))
       l = target;
     else if (noneInInstance)
       l = Lookup{};

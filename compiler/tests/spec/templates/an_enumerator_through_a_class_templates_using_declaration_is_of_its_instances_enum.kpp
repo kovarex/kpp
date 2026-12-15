@@ -1,0 +1,85 @@
+// spec: an enumerator a class's using-declaration names (`using Base<T>::Value;` of Base's `enum { Value = 7 };`), named through a class template's instance (`Derived<i32>::Value`, also through a class derived from that one) or through a class that derives from one instance, is the member of the base the arguments make, a partial specialization's where they pick one (its data member where it declares one in the enumerator's place, and its enumerator in a data member's), of that base's type: an argument that promotes to i32 (f(i32) over f(f64) and f(i64)), an `auto` local of that enum; clang's output
+// found 2026-12-15 beside the fix of a template argument through a using-declaration (Eigen's MatrixBase, `using Base::SizeAtCompileTime;` of DenseBase's enumerators): the enumerator's type kept Base's T unbound, so `f(Derived<i32>::Value)` was code generation's "a call that did not resolve yet", `auto a = Derived<i32>::Value;` its "a local of unknown type" and `std::println(Derived<i32*>::Value)` its "passing ?<T>", and so were `f(Concrete::First)` and a specialization's member of the other kind
+template<typename T>
+struct Base
+{
+  enum { Value = 7 };
+  enum Kind { First = 3, Second = 4 };
+};
+
+template<typename T>
+struct Base<T*>
+{
+  enum { Value = 9 };
+  enum Kind { First = 5, Second = 6 };
+};
+
+template<typename T>
+struct Derived : Base<T>
+{
+  using Base<T>::Value;
+  using Base<T>::First;
+
+  static i32 twice() { return This::Value * 2; }
+};
+
+template<typename T>
+struct Further : Derived<T>
+{
+};
+
+template<typename T>
+struct Mixed
+{
+  enum { Value = 7 };
+  static constexpr i32 Count = 1;
+};
+
+template<typename T>
+struct Mixed<T*>
+{
+  static constexpr i64 Value = 9;
+  enum { Count = 2 };
+};
+
+template<typename T>
+struct FromMixed : Mixed<T>
+{
+  using Mixed<T>::Value;
+  using Mixed<T>::Count;
+};
+
+struct Concrete : Base<i32*>
+{
+  using Base<i32*>::First;
+};
+
+void f(f64 x) { std::println("double ", x); }
+void f(i32 x) { std::println("int ", x); }
+void f(i64 x) { std::println("long ", x); }
+
+template<typename T>
+i32 valueOf()
+{
+  return Derived<T>::Value;
+}
+
+i32 main()
+{
+  f(Derived<i32>::Value);
+  auto a = Derived<i32>::Value;
+  f(a);
+  f(Derived<i32>::Value + 1);
+  f(Derived<i32*>::Value);
+  f(Further<i32*>::Value);
+  f(Derived<i32>::First);
+  f(Derived<i32*>::First);
+  std::println(Derived<i32>::twice(), " ", Derived<i32*>::twice());
+  std::println(valueOf<i32>(), " ", valueOf<char*>());
+  f(FromMixed<i32>::Value);
+  f(FromMixed<i32*>::Value);
+  f(FromMixed<i32>::Count);
+  f(FromMixed<i32*>::Count);
+  f(Concrete::First);
+  return 0;
+}
