@@ -285,14 +285,43 @@ public:
     return this;
   }
 
+  TransformIterator<It, F> operator++(i32)
+  {
+    TransformIterator<It, F> before = this;
+    ++this.position;
+    return before;
+  }
+
+  TransformIterator<It, F> operator--(i32)
+  {
+    TransformIterator<It, F> before = this;
+    --this.position;
+    return before;
+  }
+
+  // The steps of a random access iterator, which the view's are where the range's are (a takeView of the view ends at
+  // begin + n): each the viewed range's iterator's.
   TransformIterator<It, F>& operator+=(i64 n)
   {
     advance(this.position, n);
     return this;
   }
 
+  TransformIterator<It, F>& operator-=(i64 n)
+  {
+    advance(this.position, -n);
+    return this;
+  }
+
+  TransformIterator<It, F> operator+(i64 n) const { return TransformIterator<It, F>(next(this.position, n), this.f); }
+  TransformIterator<It, F> operator-(i64 n) const { return TransformIterator<It, F>(next(this.position, -n), this.f); }
+  decltype(auto) operator[](i64 n) const { return *(this + n); }
   i64 operator-(const TransformIterator<It, F>& other) const { return distance(other.position, this.position); }
   bool operator==(const TransformIterator<It, F>& other) const { return this.position == other.position; }
+  bool operator<(const TransformIterator<It, F>& other) const { return this.position < other.position; }
+  bool operator<=(const TransformIterator<It, F>& other) const { return this.position <= other.position; }
+  bool operator>(const TransformIterator<It, F>& other) const { return this.position > other.position; }
+  bool operator>=(const TransformIterator<It, F>& other) const { return this.position >= other.position; }
 
   // The viewed range's iterator at the same element.
   It base() const { return this.position; }
