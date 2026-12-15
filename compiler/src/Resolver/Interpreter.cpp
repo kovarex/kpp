@@ -301,7 +301,7 @@ auto GlobalScope::Impl::enumValueRange(const Ty* t) -> std::optional<std::pair<i
     return std::nullopt;
   using Range = std::optional<std::pair<int64_t, int64_t>>;
   static thread_local ThreadCopy<Range> copy;
-  std::unordered_map<const Ty*, Range>& mine = copy.of(cacheOwner);
+  std::unordered_map<const Ty*, Range>& mine = copy.of(cacheOwner.load(std::memory_order_relaxed));
   if (auto it = mine.find(t); it != mine.end())
     return it->second;
   // (this call's answer; a later one's the shared map's, another thread's when it kept one first)
@@ -381,7 +381,7 @@ auto GlobalScope::Impl::enumValueRange(const Ty* t) -> std::optional<std::pair<i
 auto GlobalScope::Impl::keptEnumerators(const Ty* enumType) -> std::shared_ptr<const EnumeratorTable>
 {
   static thread_local ThreadCopy<std::shared_ptr<const EnumeratorTable>> copy;
-  std::unordered_map<const Ty*, std::shared_ptr<const EnumeratorTable>>& mine = copy.of(cacheOwner);
+  std::unordered_map<const Ty*, std::shared_ptr<const EnumeratorTable>>& mine = copy.of(cacheOwner.load(std::memory_order_relaxed));
   if (auto it = mine.find(enumType); it != mine.end())
     return it->second;
   std::lock_guard lock(enumeratorTablesMutex);
@@ -395,7 +395,7 @@ auto GlobalScope::Impl::keptEnumerators(const Ty* enumType) -> std::shared_ptr<c
 auto GlobalScope::Impl::declaredUnderlying(const Ty* t, const Subst* local) -> const Ty*
 {
   static thread_local ThreadCopy<const Ty*> copy;
-  std::unordered_map<const Ty*, const Ty*>& mine = copy.of(cacheOwner);
+  std::unordered_map<const Ty*, const Ty*>& mine = copy.of(cacheOwner.load(std::memory_order_relaxed));
   if (auto it = mine.find(t); it != mine.end())
     return it->second;
   {
@@ -7985,7 +7985,7 @@ auto GlobalScope::Impl::constEnumMethod(FunctionDecl* f, ConstValue& self, const
     TypeContext ctx{e->ownScope ? e->ownScope : lexicalScopeOf(e), nullptr, nullptr, e->file ? e->file->tokens : nullptr,
                     e->file ? e->file->text : std::string_view()};
     bool valid = false;
-    for (Decl* m : e->enumerators)
+    for (Decl* m : enumeratorsRead(e))
       if (m->kind == NodeKind::EnumeratorDecl)
       {
         std::optional<ConstValue> v = constValueOfDecl(m, ctx, depth + 1);
@@ -12315,7 +12315,7 @@ auto GlobalScope::Impl::enumeratorDescriptorsOf(const Ty* enumType, std::vector<
   TypeContext ctx{e->ownScope ? e->ownScope : lexicalScopeOf(e), nullptr, nullptr, e->file ? e->file->tokens : nullptr,
                   e->file ? e->file->text : std::string_view()};
   std::vector<int64_t> seen;
-  for (Decl* m : e->enumerators)
+  for (Decl* m : enumeratorsRead(e))
   {
     if (m->kind != NodeKind::EnumeratorDecl)
       continue;

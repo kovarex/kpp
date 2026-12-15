@@ -10,10 +10,10 @@ auto GlobalScope::Impl::enclosingClassDecl(Scope* s) -> Decl*
   return nullptr;
 }
 
-auto GlobalScope::Impl::enumeratorCount(Decl* e) -> size_t
+auto GlobalScope::Impl::enumeratorCount(Decl* e, bool recorded) -> size_t
 {
   size_t n = 0;
-  for (Decl* d : static_cast<EnumDecl*>(e)->enumerators)
+  for (Decl* d : recorded ? enumeratorsRead(static_cast<EnumDecl*>(e)) : static_cast<EnumDecl*>(e)->enumerators)
     n += d->kind == NodeKind::EnumeratorDecl;
   return n;
 }
@@ -1472,7 +1472,7 @@ auto GlobalScope::Impl::constIntrinsic(int which, FunctionDecl* f, const std::ve
   const Ty* e = types.unqualified(types.stripRef(args[0].type));
   if (e->kind != TyKind::Enum || !e->decl || e->decl->kind != NodeKind::EnumDecl)
     return std::nullopt;
-  for (Decl* d : static_cast<EnumDecl*>(e->decl)->enumerators)
+  for (Decl* d : enumeratorsRead(static_cast<EnumDecl*>(e->decl)))
     if (d->kind == NodeKind::EnumeratorDecl)
       if (std::optional<ConstValue> v = constValueOfDecl(d, TypeContext{lexicalScopeOf(e->decl), nullptr, nullptr}, depth + 1);
           v && v->kind == ConstValue::Kind::Int && v->i == args[0].i)
@@ -3796,7 +3796,10 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
     {
       auto* v = static_cast<VariableDecl*>(d);
       if (v->builtin == BUILTIN_EnumValues && v->parent && v->parent->kind == NodeKind::EnumDecl)
-        return types.array(enumTypeIn(v->parent, subst), uint32_t(enumeratorCount(v->parent))); // E::values
+        // E::values (an edit of the enumerators forgets this type, and what read it is found as a changed declaration's type
+        // is: GlobalScope::forgetEnumerators; recorded here, every edit of an enumeration would find E::values' declared type
+        // reading a changed list, which declines it)
+        return types.array(enumTypeIn(v->parent, subst), uint32_t(enumeratorCount(v->parent, false)));
       // An explicit specialization's static member defined outside its class (`template<> const char
       // Helper<char>::tabs[This::MAX_TABS + 1] = ...;`, Unreal's TCStringSpcHelper<ANSICHAR>::TabArray): its type under the
       // arguments its name gives the class, which the class's members it names need (until 2026-11-22 none: no constant bound).

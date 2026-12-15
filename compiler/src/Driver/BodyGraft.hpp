@@ -107,6 +107,16 @@
     std::vector<std::pair<VariableDecl*, Decl*>> addedConstants;   // new constants of namespaces, with the kept namespace they go into
     std::vector<std::pair<ClassDecl*, Decl*>> removedClasses; // kept classes taken out whole, with the kept namespace they are in (null: the file's top level)
     std::vector<std::pair<ClassDecl*, Decl*>> addedClasses;   // new classes put in whole, with the kept namespace they go into
+    // An enumeration whose enumerators changed (plainEnum), kept: its first `kept` enumerators are as they were, the ones after
+    // them taken out, and the new parse's after them put in.
+    struct EnumEdit
+    {
+      EnumDecl* enumeration;
+      size_t kept;
+      std::vector<EnumeratorDecl*> removed; // the kept enumeration's
+      std::vector<EnumeratorDecl*> added;   // the new parse's
+    };
+    std::vector<EnumEdit> enumEdits;
   };
 
 

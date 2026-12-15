@@ -1191,7 +1191,7 @@ auto GlobalScope::Impl::Walker::statementEnds(Stmt* s, EndFlow& flow) -> bool
       if (ct && ct->kind == TyKind::Class)
         if (ClassDecl* u = impl.classDefinition(ct); u && u->isTypedUnion)
           switched = u->tagEnum; // (a typed union's switch names its alternatives: its tag's enumerators)
-      if (!switched || switched->kind != NodeKind::EnumDecl || static_cast<EnumDecl*>(switched)->enumerators.empty())
+      if (!switched || switched->kind != NodeKind::EnumDecl || enumeratorsRead(static_cast<EnumDecl*>(switched)).empty())
         return false;
       if (undeclaredLabel)
         return true;
@@ -1200,7 +1200,7 @@ auto GlobalScope::Impl::Walker::statementEnds(Stmt* s, EndFlow& flow) -> bool
       for (Decl* d : named)
         if (d->parent && d->parent != switched && d->parent->kind == NodeKind::EnumDecl && (scoped(switched) || scoped(d->parent)))
           return true;
-      for (Decl* d : static_cast<EnumDecl*>(switched)->enumerators)
+      for (Decl* d : enumeratorsRead(static_cast<EnumDecl*>(switched)))
       {
         if (d->kind != NodeKind::EnumeratorDecl || named.count(d))
           continue;

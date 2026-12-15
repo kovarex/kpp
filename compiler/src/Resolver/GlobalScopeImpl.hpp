@@ -449,6 +449,22 @@ inline Span<Decl*> membersRead(C* c)
   return c->members;
 }
 
+// An enumeration's enumerators read by position, not through a name (whether a switch names them all, count, isValid() and
+// an enumerator's name of a value evaluated, enumerators(E), `using enum E;` in a function): recorded as a class's member list
+// is (USE_ClassMembers), so that a compile server's edit of the enumerators finds what read them.
+inline Span<Decl*> enumeratorsRead(EnumDecl* e)
+{
+  if (!recordingDependencies)
+    return e->enumerators;
+  recordUse(USE_ClassMembers, e);
+  if (!recordingInto && membersOutsideSink)
+  {
+    std::lock_guard lock(membersOutsideMutex);
+    membersOutsideSink->insert(e);
+  }
+  return e->enumerators;
+}
+
 #include "Scope.hpp"
 
 namespace resolver_detail

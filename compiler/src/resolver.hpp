@@ -548,6 +548,12 @@ public:
   // only a whole index gives. Both forget the cached overload sets.
   void unindexClass(ClassDecl* c);
   bool indexClasses(const std::vector<ClassDecl*>& added);
+  // An enumeration's enumerators edited (step 4: BodyGraft's plainEnum, kept whole): unindexEnumerator takes one out of its
+  // scope (with what its value's walk read), indexEnumerators puts the new ones in it, and forgetEnumerators forgets what was
+  // kept of them (their values, the declared type of its values, `E[count]`), as a build from scratch never computed it.
+  void unindexEnumerator(EnumDecl* e, EnumeratorDecl* en);
+  void indexEnumerators(EnumDecl* e, const std::vector<EnumeratorDecl*>& added);
+  void forgetEnumerators(EnumDecl* e);
   // The virtual functions of the bases of member function f's class (directly or deeper) that f overrides, by its override key,
   // and f's class (owner; f may be its definition outside it): an override added or taken out (step 4) changes its class's
   // tables, and what the evaluator ran of those it overrides. False, with why, where a compile server's edit leaves it to a
@@ -582,7 +588,8 @@ public:
   // an enumeration's values or a class's layout read one, or a declared type ran one (an array bound, a
   // constant template argument: what it typed may be a layout; a constant read by a declared type whose
   // change is followed, a function's or an alias's, is followed as a changed name is). classes: the
-  // classes whose member lists changed, for what read them by position (USE_ClassMembers). why: the
+  // classes whose member lists changed, and the enumerations whose enumerators did, for what read them
+  // by position (USE_ClassMembers; a function's declared type that read an enumeration's is followed). why: the
   // reason it is false. instances: the function and member instances that read them, to be checked
   // again (recheckInstancesOf); without it such an instance makes it false. typedByWalk: the
   // declarations among the reading walks whose type the walk gives (decltype, a deduced auto), to be

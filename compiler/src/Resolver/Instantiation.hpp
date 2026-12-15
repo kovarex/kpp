@@ -3,7 +3,8 @@
 // a change; docs/design.md, "Compilation model").
   static Decl* enclosingClassDecl(Scope* s);
 
-  static size_t enumeratorCount(Decl* e);
+  // How many enumerators an enumeration has (recorded: a read of its list, enumeratorsRead).
+  static size_t enumeratorCount(Decl* e, bool recorded = true);
 
   // Type of a class or enum declaration as written inside it: template parameters stay dependent.
   // The template parameters a class is instantiated with: its own, or, for a class nested in a

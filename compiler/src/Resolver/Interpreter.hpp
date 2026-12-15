@@ -70,8 +70,14 @@
   std::unordered_map<const Ty*, std::optional<std::pair<int64_t, int64_t>>> enumRanges;
   std::optional<std::pair<int64_t, int64_t>> enumValueRange(const Ty* t);
   // This GlobalScope among those of the process, for the threads' copies of its caches: an id, never
-  // its address, which a later one may be given.
-  const uint64_t cacheOwner = []() { static std::atomic<uint64_t> next{1}; return next.fetch_add(1, std::memory_order_relaxed); }();
+  // its address, which a later one may be given. A compile server's edit that takes back a kept answer (an
+  // enumeration's values: GlobalScope::forgetEnumerators) gives it a new one, and each thread's copy is made again.
+  static uint64_t nextCacheOwner()
+  {
+    static std::atomic<uint64_t> next{1};
+    return next.fetch_add(1, std::memory_order_relaxed);
+  }
+  std::atomic<uint64_t> cacheOwner{nextCacheOwner()};
 
   // depth: nesting of the evaluation, calls included (`ratioGcd(b, a % b)` recursing a few times
   // inside a static member's initializer inside a requires clause).

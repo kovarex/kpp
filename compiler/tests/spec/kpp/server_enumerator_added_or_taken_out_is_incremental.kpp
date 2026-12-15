@@ -1,0 +1,484 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives, and each is one from the kept program's front end, codegen in full (docs/compile-speed.md, "What an edit builds again"): an enumeration's enumerators edited, one added at its end, one inserted before others, the first taken out, one given a value, a fifth added, and back, while the file that reads them stays as it is: what named the enumerators taken out and put in is walked again, and so is what read the list itself: a constant made of its count, isValid() evaluated, a static_assert on the count, a function's `using enum`, the values in a loop, a template's instance, a function's declared type made of the count, enumerators(E) (until 2026-12-15 an edit of an enumerator was a build from scratch, "an enumeration changed")
+//--- step: the program
+i32 main()
+{
+  std::println(summary());
+  return 0;
+}
+// expect: 2 false 1 1 2 2 Red=Red Green=Green Green false 1
+//--- file: color.kpp
+enum class Color : u8
+{
+  Red,
+  Green,
+};
+//--- file: use.kpp
+constexpr i32 COLORS = Color::count;
+constexpr bool TWO_VALID = Color(2).isValid();
+static_assert(Color::count < 5, "a palette of four colors at most");
+
+i32 code(Color c)
+{
+  using enum Color;
+  return c == Green ? 1 : 0;
+}
+
+i32 sumOfValues()
+{
+  i32 sum = 0;
+  for (Color c : Color::values)
+    sum += u8(c);
+  return sum;
+}
+
+i32 total(const std::Array<i32, Color::count>& weights)
+{
+  i32 sum = 0;
+  for (i32 w : weights)
+    sum += w;
+  return sum;
+}
+
+i32 totalOfOnes()
+{
+  std::Array<i32, Color::count> ones;
+  for (i32& w : ones)
+    w = 1;
+  return total(ones);
+}
+
+template<typename E>
+i32 countOf()
+{
+  return E::count;
+}
+
+std::String names()
+{
+  std::String out;
+  for constexpr (auto e : enumerators(Color))
+    out << e.name << "=" << e.value << " ";
+  return out;
+}
+
+std::String summary()
+{
+  return std::toString(COLORS, " ", TWO_VALID, " ", code(Color::Green), " ", sumOfValues(), " ", countOf<Color>(), " ", totalOfOnes(), " ", names(),
+                       Color::Green.str(), " ", Color::fromStr("Blue").hasValue(), " ", u8(Color::Green));
+}
+//--- step: an enumerator added at the end
+i32 main()
+{
+  std::println(summary());
+  return 0;
+}
+// expect: 3 true 1 3 3 3 Red=Red Green=Green Blue=Blue Green true 1
+// log: codegen in full: the enumerators of Color changed
+//--- file: color.kpp
+enum class Color : u8
+{
+  Red,
+  Green,
+  Blue,
+};
+//--- file: use.kpp
+constexpr i32 COLORS = Color::count;
+constexpr bool TWO_VALID = Color(2).isValid();
+static_assert(Color::count < 5, "a palette of four colors at most");
+
+i32 code(Color c)
+{
+  using enum Color;
+  return c == Green ? 1 : 0;
+}
+
+i32 sumOfValues()
+{
+  i32 sum = 0;
+  for (Color c : Color::values)
+    sum += u8(c);
+  return sum;
+}
+
+i32 total(const std::Array<i32, Color::count>& weights)
+{
+  i32 sum = 0;
+  for (i32 w : weights)
+    sum += w;
+  return sum;
+}
+
+i32 totalOfOnes()
+{
+  std::Array<i32, Color::count> ones;
+  for (i32& w : ones)
+    w = 1;
+  return total(ones);
+}
+
+template<typename E>
+i32 countOf()
+{
+  return E::count;
+}
+
+std::String names()
+{
+  std::String out;
+  for constexpr (auto e : enumerators(Color))
+    out << e.name << "=" << e.value << " ";
+  return out;
+}
+
+std::String summary()
+{
+  return std::toString(COLORS, " ", TWO_VALID, " ", code(Color::Green), " ", sumOfValues(), " ", countOf<Color>(), " ", totalOfOnes(), " ", names(),
+                       Color::Green.str(), " ", Color::fromStr("Blue").hasValue(), " ", u8(Color::Green));
+}
+//--- step: one inserted before others
+i32 main()
+{
+  std::println(summary());
+  return 0;
+}
+// expect: 4 true 1 6 4 4 Red=Red Cyan=Cyan Green=Green Blue=Blue Green true 2
+// log: codegen in full: the enumerators of Color changed
+//--- file: color.kpp
+enum class Color : u8
+{
+  Red,
+  Cyan,
+  Green,
+  Blue,
+};
+//--- file: use.kpp
+constexpr i32 COLORS = Color::count;
+constexpr bool TWO_VALID = Color(2).isValid();
+static_assert(Color::count < 5, "a palette of four colors at most");
+
+i32 code(Color c)
+{
+  using enum Color;
+  return c == Green ? 1 : 0;
+}
+
+i32 sumOfValues()
+{
+  i32 sum = 0;
+  for (Color c : Color::values)
+    sum += u8(c);
+  return sum;
+}
+
+i32 total(const std::Array<i32, Color::count>& weights)
+{
+  i32 sum = 0;
+  for (i32 w : weights)
+    sum += w;
+  return sum;
+}
+
+i32 totalOfOnes()
+{
+  std::Array<i32, Color::count> ones;
+  for (i32& w : ones)
+    w = 1;
+  return total(ones);
+}
+
+template<typename E>
+i32 countOf()
+{
+  return E::count;
+}
+
+std::String names()
+{
+  std::String out;
+  for constexpr (auto e : enumerators(Color))
+    out << e.name << "=" << e.value << " ";
+  return out;
+}
+
+std::String summary()
+{
+  return std::toString(COLORS, " ", TWO_VALID, " ", code(Color::Green), " ", sumOfValues(), " ", countOf<Color>(), " ", totalOfOnes(), " ", names(),
+                       Color::Green.str(), " ", Color::fromStr("Blue").hasValue(), " ", u8(Color::Green));
+}
+//--- step: the first taken out
+i32 main()
+{
+  std::println(summary());
+  return 0;
+}
+// expect: 3 true 1 3 3 3 Cyan=Cyan Green=Green Blue=Blue Green true 1
+// log: codegen in full: the enumerators of Color changed
+//--- file: color.kpp
+enum class Color : u8
+{
+  Cyan,
+  Green,
+  Blue,
+};
+//--- file: use.kpp
+constexpr i32 COLORS = Color::count;
+constexpr bool TWO_VALID = Color(2).isValid();
+static_assert(Color::count < 5, "a palette of four colors at most");
+
+i32 code(Color c)
+{
+  using enum Color;
+  return c == Green ? 1 : 0;
+}
+
+i32 sumOfValues()
+{
+  i32 sum = 0;
+  for (Color c : Color::values)
+    sum += u8(c);
+  return sum;
+}
+
+i32 total(const std::Array<i32, Color::count>& weights)
+{
+  i32 sum = 0;
+  for (i32 w : weights)
+    sum += w;
+  return sum;
+}
+
+i32 totalOfOnes()
+{
+  std::Array<i32, Color::count> ones;
+  for (i32& w : ones)
+    w = 1;
+  return total(ones);
+}
+
+template<typename E>
+i32 countOf()
+{
+  return E::count;
+}
+
+std::String names()
+{
+  std::String out;
+  for constexpr (auto e : enumerators(Color))
+    out << e.name << "=" << e.value << " ";
+  return out;
+}
+
+std::String summary()
+{
+  return std::toString(COLORS, " ", TWO_VALID, " ", code(Color::Green), " ", sumOfValues(), " ", countOf<Color>(), " ", totalOfOnes(), " ", names(),
+                       Color::Green.str(), " ", Color::fromStr("Blue").hasValue(), " ", u8(Color::Green));
+}
+//--- step: one given a value
+i32 main()
+{
+  std::println(summary());
+  return 0;
+}
+// expect: 3 false 1 21 3 3 Cyan=Cyan Green=Green Blue=Blue Green true 10
+// log: codegen in full: the enumerators of Color changed
+//--- file: color.kpp
+enum class Color : u8
+{
+  Cyan,
+  Green = 10,
+  Blue,
+};
+//--- file: use.kpp
+constexpr i32 COLORS = Color::count;
+constexpr bool TWO_VALID = Color(2).isValid();
+static_assert(Color::count < 5, "a palette of four colors at most");
+
+i32 code(Color c)
+{
+  using enum Color;
+  return c == Green ? 1 : 0;
+}
+
+i32 sumOfValues()
+{
+  i32 sum = 0;
+  for (Color c : Color::values)
+    sum += u8(c);
+  return sum;
+}
+
+i32 total(const std::Array<i32, Color::count>& weights)
+{
+  i32 sum = 0;
+  for (i32 w : weights)
+    sum += w;
+  return sum;
+}
+
+i32 totalOfOnes()
+{
+  std::Array<i32, Color::count> ones;
+  for (i32& w : ones)
+    w = 1;
+  return total(ones);
+}
+
+template<typename E>
+i32 countOf()
+{
+  return E::count;
+}
+
+std::String names()
+{
+  std::String out;
+  for constexpr (auto e : enumerators(Color))
+    out << e.name << "=" << e.value << " ";
+  return out;
+}
+
+std::String summary()
+{
+  return std::toString(COLORS, " ", TWO_VALID, " ", code(Color::Green), " ", sumOfValues(), " ", countOf<Color>(), " ", totalOfOnes(), " ", names(),
+                       Color::Green.str(), " ", Color::fromStr("Blue").hasValue(), " ", u8(Color::Green));
+}
+//--- step: a fifth, which a static_assert counts
+i32 main()
+{
+  std::println(summary());
+  return 0;
+}
+// error: use.kpp:3: error: static assertion failed: "a palette of four colors at most" (5 < 5)
+// log: codegen in full: the enumerators of Color changed
+//--- file: color.kpp
+enum class Color : u8
+{
+  Cyan,
+  Green = 10,
+  Blue,
+  Yellow,
+  Black,
+};
+//--- file: use.kpp
+constexpr i32 COLORS = Color::count;
+constexpr bool TWO_VALID = Color(2).isValid();
+static_assert(Color::count < 5, "a palette of four colors at most");
+
+i32 code(Color c)
+{
+  using enum Color;
+  return c == Green ? 1 : 0;
+}
+
+i32 sumOfValues()
+{
+  i32 sum = 0;
+  for (Color c : Color::values)
+    sum += u8(c);
+  return sum;
+}
+
+i32 total(const std::Array<i32, Color::count>& weights)
+{
+  i32 sum = 0;
+  for (i32 w : weights)
+    sum += w;
+  return sum;
+}
+
+i32 totalOfOnes()
+{
+  std::Array<i32, Color::count> ones;
+  for (i32& w : ones)
+    w = 1;
+  return total(ones);
+}
+
+template<typename E>
+i32 countOf()
+{
+  return E::count;
+}
+
+std::String names()
+{
+  std::String out;
+  for constexpr (auto e : enumerators(Color))
+    out << e.name << "=" << e.value << " ";
+  return out;
+}
+
+std::String summary()
+{
+  return std::toString(COLORS, " ", TWO_VALID, " ", code(Color::Green), " ", sumOfValues(), " ", countOf<Color>(), " ", totalOfOnes(), " ", names(),
+                       Color::Green.str(), " ", Color::fromStr("Blue").hasValue(), " ", u8(Color::Green));
+}
+//--- step: back to the first
+i32 main()
+{
+  std::println(summary());
+  return 0;
+}
+// expect: 2 false 1 1 2 2 Red=Red Green=Green Green false 1
+// log: codegen in full: the enumerators of Color changed
+//--- file: color.kpp
+enum class Color : u8
+{
+  Red,
+  Green,
+};
+//--- file: use.kpp
+constexpr i32 COLORS = Color::count;
+constexpr bool TWO_VALID = Color(2).isValid();
+static_assert(Color::count < 5, "a palette of four colors at most");
+
+i32 code(Color c)
+{
+  using enum Color;
+  return c == Green ? 1 : 0;
+}
+
+i32 sumOfValues()
+{
+  i32 sum = 0;
+  for (Color c : Color::values)
+    sum += u8(c);
+  return sum;
+}
+
+i32 total(const std::Array<i32, Color::count>& weights)
+{
+  i32 sum = 0;
+  for (i32 w : weights)
+    sum += w;
+  return sum;
+}
+
+i32 totalOfOnes()
+{
+  std::Array<i32, Color::count> ones;
+  for (i32& w : ones)
+    w = 1;
+  return total(ones);
+}
+
+template<typename E>
+i32 countOf()
+{
+  return E::count;
+}
+
+std::String names()
+{
+  std::String out;
+  for constexpr (auto e : enumerators(Color))
+    out << e.name << "=" << e.value << " ";
+  return out;
+}
+
+std::String summary()
+{
+  return std::toString(COLORS, " ", TWO_VALID, " ", code(Color::Green), " ", sumOfValues(), " ", countOf<Color>(), " ", totalOfOnes(), " ", names(),
+                       Color::Green.str(), " ", Color::fromStr("Blue").hasValue(), " ", u8(Color::Green));
+}

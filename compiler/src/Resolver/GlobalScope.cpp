@@ -3259,7 +3259,7 @@ bool GlobalScope::endRewalk(std::string& why)
   }
   impl->rewalking = false;
   if (impl->rewalkCopiesStale)
-    why = "a for constexpr's copies of its body are of another number of elements (its list changed: members(T))";
+    why = "a for constexpr's copies of its body are of another number of elements (members(T) or enumerators(E) changed)";
   else if (impl->rewalkTouchedLate)
     why = "the new code instantiates what the old did not (or what only codegen had)";
   return !impl->rewalkTouchedLate && !impl->rewalkCopiesStale;
@@ -4523,6 +4523,68 @@ void GlobalScope::unindexMember(VariableDecl* v)
   impl->forgetUnitsOf(v); // (its initializer's walk)
 }
 
+void GlobalScope::unindexEnumerator(EnumDecl* e, EnumeratorDecl* en)
+{
+  ++impl->indexVersion;
+  impl->forgetKeptAnswers(); // (an answer may hold an entry this changes)
+  if (Scope* own = e->ownScope)
+  {
+    Scope::Shard& shard = own->shardFor(en->name);
+    std::lock_guard lock(shard.mutex);
+    if (auto it = shard.map.find(en->name); it != shard.map.end())
+    {
+      size_t before = it->second.size();
+      it->second.erase(std::remove_if(it->second.begin(), it->second.end(), [&](const Entry& x) { return x.decl == en; }), it->second.end());
+      impl->entries -= before - it->second.size();
+      if (it->second.empty())
+        shard.map.erase(it);
+    }
+  }
+  impl->forgetUnitsOf(en); // (its declared type's record)
+}
+
+void GlobalScope::indexEnumerators(EnumDecl* e, const std::vector<EnumeratorDecl*>& added)
+{
+  ++impl->indexVersion;
+  impl->forgetKeptAnswers(); // (an answer may hold an entry this changes)
+  if (!e->ownScope)
+    return;
+  for (EnumeratorDecl* en : added)
+  {
+    e->ownScope->add(en->name, en, nullptr); // (as indexDecl indexes an enumeration's: an enum class's stay in its scope)
+    ++impl->entries;
+  }
+  std::unordered_set<Scope*> seen;
+  impl->sortEntries(e->ownScope, seen); // in declaration order, as finishIndex leaves them
+  impl->forgetMergedOverloads();
+}
+
+void GlobalScope::forgetEnumerators(EnumDecl* e)
+{
+  // Their values, kept by the enumeration's type for the GlobalScope's life (keptEnumerators), and each thread's copy of them.
+  {
+    std::lock_guard lock(impl->enumeratorTablesMutex);
+    impl->enumeratorTables.erase(impl->types.enumType(e));
+  }
+  impl->cacheOwner.store(Impl::nextCacheOwner(), std::memory_order_relaxed);
+  // E::values, an array of count elements: its declared type made again (what read it is found as a changed declaration's type
+  // is: invalidateReaders).
+  for (Decl* m : e->members)
+    if (m->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(m)->builtin == BUILTIN_EnumValues)
+    {
+      m->cachedType.store(nullptr, std::memory_order_release);
+      if (Dependencies* deps = m->typeDependencies.load(std::memory_order_acquire))
+      {
+        {
+          std::lock_guard l(deps->mutex);
+          deps->putBackRewrites();
+          deps->list = DependencyList{};
+        }
+        impl->forgetErrorsOf({deps});
+      }
+    }
+}
+
 void GlobalScope::unindexClass(ClassDecl* c)
 {
   ++impl->indexVersion;
@@ -4897,7 +4959,8 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
   };
   for (const Decl* c : classes)
     if (membersReadOutsideUnits(c))
-      return fail("a changed class's member list was read outside any recorded unit");
+      return fail(c->kind == NodeKind::EnumDecl ? "a changed enumeration's enumerators were read outside any recorded unit"
+                                                : "a changed class's member list was read outside any recorded unit");
   // The declared types that read them, and what read those: one pass for the direct readers, then
   // (only when there are some to follow) one for who reads what, followed from them.
   {
@@ -4930,7 +4993,16 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
                 failed[c] = "a declared type ran a changed body or read a changed constant (an array bound, a constant template argument)";
             }
             else if (kind == USE_ClassMembers && lists.count(what))
-              failed[c] = "a declared type read a changed class's member list";
+            {
+              // An edited enumeration's enumerators read (its count: `std::Array<i32, Color::count>`): followed where a
+              // changed name's would be (a function's declared type), as a changed constant's value is.
+              if (static_cast<const Decl*>(what)->kind == NodeKind::EnumDecl && typeChangeFollowed(owner))
+                reads = true;
+              else
+                failed[c] = static_cast<const Decl*>(what)->kind == NodeKind::EnumDecl
+                              ? "a declared type read a changed enumeration's enumerators (its count: a layout may change)"
+                              : "a declared type read a changed class's member list";
+            }
           if (reads)
             direct[c].push_back({owner, deps});
         }

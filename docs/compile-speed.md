@@ -270,6 +270,14 @@ elsewhere it lists every root each build. Then, by what changed:
   class). A class in a class is kept when its head and its `}` are at one new class's places. An anonymous class
   (`struct { ... } inner;`) is named by its number in its file, which an edit elsewhere in the file does not change;
   an edit that gives a kept one another number is a build from scratch.
+- **Enumerators:** an `enum class` of a namespace (not a template's, an explicit type, or under a `when`) whose
+  enumerators an edit adds, takes out or gives other values, its head and its `}` where they were, is kept, with what
+  the compiler generates for it (count, values, str(), isValid() ...): its enumerators up to the first that changed
+  stay, the ones after it are taken out and the new ones put in. What named those is walked again, and so is what read
+  the list itself: a switch that names every value, count and isValid() evaluated, enumerators(E), a function's `using
+  enum`, the values (`E[count]`) and a function's declared type made of the count; a data member's (an array of count
+  elements) changes a layout and is built from scratch, and so is an enumeration whose value names an enumerator after
+  it (`A = C, B, C = 5`). Codegen runs in full.
 - **A template's body:** its instances are copied from the new body and checked again, each with its own
   arguments. An instance that their old checks asked for and nothing asks for now (the edit took out the call that
   made it) is taken out, with what only it asked for, once the edited files are walked again.
@@ -288,7 +296,7 @@ elsewhere it lists every root each build. Then, by what changed:
   argument): the server keeps those as they were made.
 
 Anything else is built from scratch in the server, and the log says why: another kind of declaration changed (a
-class template's or a member template's, an enumeration's, a virtual function's other than those above), a file was
+class template's or a member template's, an enumeration's head, a virtual function's other than those above), a file was
 added or removed, a C header or a `config::` value changed, a unit that read the change cannot be checked again on
 its own, a walk done again found another declaration for a name whose old answer a declared type or the
 compile-time evaluator had taken (the dependency record, below), or a `for constexpr` whose body declares a class or a
@@ -399,7 +407,8 @@ is the one codegen kept: it stays as it was, its layout and debug definition wit
 
 Codegen runs again in full on the kept program when it cannot follow a change by itself, and the log says why: a
 lambda or a local type was renumbered (one added or removed above another in its file: its name is its number in the
-file), a constant global (no constructor to emit again) of a class template, or whose new definition names what the
+file), an enumeration's enumerators changed (the switches on it, what the compiler generates for it and its debug type
+hold its values), a constant global (no constructor to emit again) of a class template, or whose new definition names what the
 old one did not (a new string literal) or is built at startup now (the function its initializer calls reads a global
 that is), read an edited function or constant, a global built at startup whose initializer is a constant now (its
 readers fold it), an enumeration with a value computed

@@ -546,7 +546,7 @@ auto GlobalScope::Impl::pushLocalUsingEnum(UsingNameDecl* u, Scope* scope, Local
   Decl* e = l.scope && l.scope->owner && l.scope->owner->kind == NodeKind::EnumDecl ? l.scope->owner : l.decl;
   if (!e || e->kind != NodeKind::EnumDecl)
     return;
-  for (Decl* en : static_cast<EnumDecl*>(e)->enumerators)
+  for (Decl* en : enumeratorsRead(static_cast<EnumDecl*>(e))) // (what its names find is no lookup that records them)
     if (en->kind == NodeKind::EnumeratorDecl)
       locals.push(static_cast<EnumeratorDecl*>(en)->name, en);
 }

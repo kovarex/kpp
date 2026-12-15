@@ -1207,13 +1207,46 @@ void alignToDeclarations(const std::vector<Token>& a, std::string_view ta, const
   }
 }
 
-// A namespace's or a class's end (its `}`, and a class's `;`) that the diff kept at another place, or at none, where its head
-// (its first token to its `{`) is kept at a new container's of its kind: kept at that container's end instead, where the
-// places stay in order. An old token the diff kept there (a function's `}`) then has none. A function added at a namespace's
-// end, beside functions added after the namespace, has a `}` of its own beside the namespace's, and the diff kept the
-// namespace's at the last added function's (one run added between the two, the new namespace's `}` in it); taken out again,
-// the namespace's `}` was one of the run taken out, and the last function's kept at the namespace's. Until 2026-12-15 either
-// left a `}` with no place: "a change outside whole functions", a build from scratch.
+// An enumeration whose enumerators an edit may change, kept whole (graftFunctions takes the changed ones out and puts the new
+// ones in): an enum class of kpp source in a namespace (or at the top level), not a template's, an explicit type, private to its
+// file, under a `when` or local, each enumerator written as one (no macro's).
+bool plainEnum(const EnumDecl* e)
+{
+  if (!e->isKpp || !e->isClass || !e->isDefinition || e->isExplicitType || (e->parent && e->parent->kind != NodeKind::NamespaceDecl) ||
+      e->name.parts.size() != 1 || e->name.last().hasTemplateArgs || e->isTemplate || !e->templateParams.empty() || e->number != UINT32_MAX ||
+      e->when || e->filePrivate || e->builtin || (e->flags & (DF_Friend | DF_ExternC | DF_Specialization)) || e->enumerators.empty())
+    return false;
+  for (const Decl* d : e->enumerators)
+    if (!d || d->kind != NodeKind::EnumeratorDecl || d->when)
+      return false;
+  return true;
+}
+
+// An enumerator's tokens: its attributes, its name and its value, to the `,`, `}` or `;` after them (one past its last).
+std::pair<uint32_t, uint32_t> enumeratorSpan(const EnumeratorDecl* en, const std::vector<Token>& tokens)
+{
+  uint32_t k = en->token + 1;
+  for (int depth = 0; k < tokens.size(); ++k)
+    if (tokens[k].is(P::LParen) || tokens[k].is(P::LBracket) || tokens[k].is(P::LBrace))
+      ++depth;
+    else if (tokens[k].is(P::RParen) || tokens[k].is(P::RBracket) || tokens[k].is(P::RBrace))
+    {
+      if (depth == 0)
+        break;
+      --depth;
+    }
+    else if (depth == 0 && (tokens[k].is(P::Comma) || tokens[k].is(P::Semi)))
+      break;
+  return {withAttributes(tokens, en->token), k};
+}
+
+// A namespace's, a class's or an enumeration's end (its `}`, and a class's `;`) that the diff kept at another place, or at none,
+// where its head (its first token to its `{`) is kept at a new container's of its kind: kept at that container's end instead,
+// where the places stay in order. An old token the diff kept there (a function's `}`) then has none. A function added at a
+// namespace's end, beside functions added after the namespace, has a `}` of its own beside the namespace's, and the diff kept the
+// namespace's at the last added function's (one run added between the two, the new namespace's `}` in it); taken out again, the
+// namespace's `}` was one of the run taken out, and the last function's kept at the namespace's. Until 2026-12-15 either left a
+// `}` with no place: "a change outside whole functions", a build from scratch.
 void keepContainerEnds(const std::vector<Token>& a, const std::vector<Token>& b, const std::vector<Decl*>& oldContainers,
                        const std::vector<Decl*>& newContainers, std::vector<uint32_t>& map)
 {
@@ -1241,9 +1274,13 @@ void keepContainerEnds(const std::vector<Token>& a, const std::vector<Token>& b,
     braces.end = c->endToken < tokens.size() && tokens[c->endToken].is(P::Semi) ? c->endToken + 1 : c->endToken;
     return braces;
   };
+  auto kept = [](const Decl* c)
+  {
+    return c->kind == NodeKind::NamespaceDecl || c->kind == NodeKind::ClassDecl || c->kind == NodeKind::EnumDecl;
+  };
   std::unordered_map<uint32_t, const Decl*> newAt; // a new container's first token -> it
   for (const Decl* c : newContainers)
-    if (c->kind == NodeKind::NamespaceDecl || c->kind == NodeKind::ClassDecl)
+    if (kept(c))
       newAt[c->token] = c;
   std::vector<uint32_t> from(b.size(), none); // a new token -> the old token kept there
   for (uint32_t k = 0; k < map.size(); ++k)
@@ -1252,7 +1289,7 @@ void keepContainerEnds(const std::vector<Token>& a, const std::vector<Token>& b,
   // (the inner ones first: an outer container's end then has the inner one's at its place before it)
   for (auto c = oldContainers.rbegin(); c != oldContainers.rend(); ++c)
   {
-    if (((*c)->kind != NodeKind::NamespaceDecl && (*c)->kind != NodeKind::ClassDecl) || (*c)->token >= map.size() || map[(*c)->token] == none)
+    if (!kept(*c) || (*c)->token >= map.size() || map[(*c)->token] == none)
       continue;
     auto it = newAt.find(map[(*c)->token]);
     if (it == newAt.end() || it->second->kind != (*c)->kind)
@@ -1444,6 +1481,93 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
   std::erase_if(newFunctions, [&](const DeclaredFunction& d) { return wholeClasses.count(d.container) != 0; });
   std::erase_if(oldMembers, [&](const DeclaredMember& d) { return wholeClasses.count(d.container) != 0; });
   std::erase_if(newMembers, [&](const DeclaredMember& d) { return wholeClasses.count(d.container) != 0; });
+  // Enumerations whose enumerators the edit changed (plainEnum, with its head, to its `{`, and its `}` kept at a new one's): kept
+  // whole. Its enumerators are kept as far as each is at a new one's place, side by side, with its name and value, so that
+  // each value is as it was; those after are taken out and the new ones after them put in (graftFunctions). The members the
+  // parser generates (str(), fromStr(), isValid() ...: Decl::builtin), which span the enumeration from its first token to its
+  // `}`, are kept with it: they are made of the enumerators, and what reads them is walked again (incrementalBuild). (Until
+  // 2026-12-15 an enumerator added, taken out or given another value took the generated members out and added them, "an
+  // enumeration changed", a build from scratch.)
+  std::unordered_map<const Decl*, const Decl*> keptEnums; // an old enumeration -> the new one it is kept as
+  {
+    auto braceOf = [](const Decl* d, const std::vector<Token>& tokens)
+    {
+      for (uint32_t k = d->token; k < d->endToken && k < tokens.size(); ++k)
+        if (tokens[k].is(P::LBrace))
+          return k;
+      return UINT32_MAX;
+    };
+    std::unordered_map<uint32_t, EnumDecl*> newEnumAt; // a new enumeration's first token -> it
+    for (Decl* c : newContainers)
+      if (c->kind == NodeKind::EnumDecl)
+        newEnumAt[c->token] = static_cast<EnumDecl*>(c);
+    for (Decl* c : oldContainers)
+    {
+      if (c->kind != NodeKind::EnumDecl || c->token >= out.map.size() || out.map[c->token] == UINT32_MAX)
+        continue;
+      auto it = newEnumAt.find(out.map[c->token]);
+      auto* e = static_cast<EnumDecl*>(c);
+      if (it == newEnumAt.end() || !plainEnum(e) || !plainEnum(it->second))
+        continue;
+      EnumDecl* now = it->second;
+      uint32_t open = braceOf(e, oldTokens), newOpen = braceOf(now, out.tokens);
+      if (open == UINT32_MAX || newOpen == UINT32_MAX || open - e->token != newOpen - now->token || !contiguous(e->token, open + 1) ||
+          e->endToken == 0 || now->endToken == 0 || e->endToken > out.map.size() || out.map[e->endToken - 1] != now->endToken - 1)
+        continue;
+      std::vector<std::pair<uint32_t, uint32_t>> was, is;
+      for (const Decl* d : e->enumerators)
+        was.push_back(enumeratorSpan(static_cast<const EnumeratorDecl*>(d), oldTokens));
+      for (const Decl* d : now->enumerators)
+        is.push_back(enumeratorSpan(static_cast<const EnumeratorDecl*>(d), out.tokens));
+      // (not one whose value names an enumerator after it, `A = C, B, C = 5`: kept, its value would stay as an edit of the
+      // ones after it leaves it)
+      auto namesLater = [](const EnumDecl* x, const std::vector<std::pair<uint32_t, uint32_t>>& spans, const std::vector<Token>& tokens)
+      {
+        std::unordered_map<uint32_t, size_t> at; // an enumerator's name -> its place
+        for (size_t k = 0; k < x->enumerators.size(); ++k)
+          at.emplace(static_cast<const EnumeratorDecl*>(x->enumerators[k])->name, k);
+        for (size_t k = 0; k < spans.size(); ++k)
+          for (uint32_t t = spans[k].first; t < spans[k].second && t < tokens.size(); ++t)
+            if (tokens[t].getKind() == TokenKind::Identifier && t != x->enumerators[k]->token)
+              if (auto it = at.find(tokens[t].id); it != at.end() && it->second >= k)
+                return true;
+        return false;
+      };
+      if (namesLater(e, was, oldTokens) || namesLater(now, is, out.tokens))
+        continue;
+      keptEnums[e] = now;
+      size_t same = 0;
+      while (same < was.size() && same < is.size() && was[same].second - was[same].first == is[same].second - is[same].first &&
+             contiguous(was[same].first, was[same].second) && out.map[was[same].first] == is[same].first)
+        ++same;
+      // (the `,` after each, which the enumerators added or taken out leave or bring: `Red, Green` -> `Red, Green, Blue`)
+      for (auto [from, to] : was)
+        if (to < oldTokens.size() && oldTokens[to].is(P::Comma))
+          oldCovered[to] = true;
+      for (auto [from, to] : is)
+        if (to < out.tokens.size() && out.tokens[to].is(P::Comma))
+          newCovered[to] = true;
+      if (same == was.size() && same == is.size())
+        continue;
+      FunctionChange::EnumEdit edit{e, same, {}, {}};
+      for (size_t k = same; k < was.size(); ++k)
+      {
+        edit.removed.push_back(static_cast<EnumeratorDecl*>(e->enumerators[k]));
+        for (uint32_t t = was[k].first; t < was[k].second; ++t)
+          oldCovered[t] = true;
+      }
+      for (size_t k = same; k < is.size(); ++k)
+      {
+        edit.added.push_back(static_cast<EnumeratorDecl*>(now->enumerators[k]));
+        for (uint32_t t = is[k].first; t < is[k].second; ++t)
+          newCovered[t] = true;
+      }
+      out.enumEdits.push_back(std::move(edit));
+    }
+  }
+  std::unordered_set<const Decl*> keptNewEnums;
+  for (auto [from, to] : keptEnums)
+    keptNewEnums.insert(to);
   // A kept function whose tokens all have places, side by side, at a new function's: the same. Several functions the parser
   // declares share their tokens: an enumeration's generated members (str(), fromStr(), isValid() ...: Decl::builtin) all span
   // it from its first token, and the operator== a defaulted operator<=> implies is at the <=>'s place. So a kept function is
@@ -1470,6 +1594,8 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
   std::vector<const DeclaredFunction*> removed;
   for (const DeclaredFunction& d : oldFunctions)
   {
+    if (d.f->builtin && keptEnums.count(d.container))
+      continue; // (kept with its enumeration)
     uint32_t s = declarationStart(oldTokens, d.f), e = d.f->endToken;
     bool same = e > s && e <= out.map.size() && out.map[s] != UINT32_MAX;
     for (uint32_t k = s; same && k < e; ++k)
@@ -1491,7 +1617,7 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
   }
   std::vector<const DeclaredFunction*> added;
   for (const DeclaredFunction& d : newFunctions)
-    if (!pairedNew.count(d.f))
+    if (!pairedNew.count(d.f) && !(d.f->builtin && keptNewEnums.count(d.container)))
     {
       added.push_back(&d);
       for (uint32_t k = declarationStart(out.tokens, d.f); k < d.f->endToken && k < newCovered.size(); ++k)
@@ -1543,8 +1669,9 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
       for (uint32_t k = s; k < m.end && k < newCovered.size(); ++k)
         newCovered[k] = true;
     }
-  if (removed.empty() && added.empty() && removedMembers.empty() && addedMembers.empty() && removedClasses.empty() && addedClasses.empty())
-    return why = "no function, data member or class changed", false;
+  if (removed.empty() && added.empty() && removedMembers.empty() && addedMembers.empty() && removedClasses.empty() && addedClasses.empty() &&
+      out.enumEdits.empty())
+    return why = "no function, data member, class or enumerator changed", false;
   // Everything else the same: every token gone is a removed function's, every new one an added one's.
   std::vector<bool> reached(out.tokens.size(), false);
   for (size_t k = 0; k < out.map.size(); ++k)
@@ -1843,6 +1970,12 @@ bool graftFunctions(Build& kept, FunctionChange& c, std::string& why)
     global.unindexClass(cls);
     forEachNode(cls, [&](Node* n) { dropped.insert(n); });
   }
+  for (const FunctionChange::EnumEdit& edit : c.enumEdits)
+    for (EnumeratorDecl* en : edit.removed)
+    {
+      global.unindexEnumerator(edit.enumeration, en);
+      forEachNode(en, [&](Node* n) { dropped.insert(n); });
+    }
   if (!remapKeptFile(kept, file, c.map, dropped, {}, *c.parsed, why))
     return false;
   // The added functions: the kept file's, members of the kept declarations.
@@ -1887,6 +2020,21 @@ bool graftFunctions(Build& kept, FunctionChange& c, std::string& why)
     cls->parent = container;
     into[container].push_back(cls);
     addedClasses.push_back(cls);
+  }
+  // An edited enumeration's enumerators: the ones it keeps, then the new parse's after them.
+  for (const FunctionChange::EnumEdit& edit : c.enumEdits)
+  {
+    EnumDecl* e = edit.enumeration;
+    std::vector<Decl*> enumerators(e->enumerators.begin(), e->enumerators.begin() + edit.kept);
+    for (EnumeratorDecl* en : edit.added)
+    {
+      ownNodes(en);
+      en->parent = e;
+      enumerators.push_back(en);
+    }
+    e->enumerators.count = uint32_t(enumerators.size());
+    e->enumerators.data = static_cast<Decl**>(file.arena.allocate(sizeof(Decl*) * std::max<size_t>(1, enumerators.size()), alignof(Decl*)));
+    std::copy(enumerators.begin(), enumerators.end(), e->enumerators.data);
   }
   std::unordered_set<Decl*> touched;
   for (auto& [f, container] : c.removed)
@@ -1936,6 +2084,8 @@ bool graftFunctions(Build& kept, FunctionChange& c, std::string& why)
     if (where.file == i)
       return why = "an instance's statistic names a place in the file", false;
   global.indexMembers(addedMembers);
+  for (const FunctionChange::EnumEdit& edit : c.enumEdits)
+    global.indexEnumerators(edit.enumeration, edit.added);
   if (!addedClasses.empty() && !global.indexClasses(addedClasses))
     return why = "an added class needs the whole index (an out-of-line definition to attach, an object declaration)", false;
   if (!global.indexFunctions(added))
@@ -2160,6 +2310,9 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   // taken out was a build from scratch: the game's Inserter given an override of updateConnections, 31 s, now 3.4 s.)
   std::vector<FunctionDecl*> overriddenBodies;
   std::unordered_set<const Decl*> editedFunctions; // (a class polymorphic by these alone: virtualIntroduced)
+  // The enumerations whose enumerators an edit changed (plainEnum), with the classes whose member lists changed: what read their
+  // lists by position is found (USE_ClassMembers, enumeratorsRead).
+  std::vector<const Decl*> memberLists;
   for (FunctionChange& c : functionEdits)
   {
     for (auto& [f, container] : c.removed)
@@ -2274,6 +2427,18 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
       for (Decl* m : cls->members)
         if (m->kind == NodeKind::FunctionDecl)
           kept.addedFunctions.push_back(static_cast<FunctionDecl*>(m));
+    // An enumeration's enumerators edited (plainEnum: the enumeration kept, the enumerators after those kept as they were
+    // taken out, the new ones put in after them): the ones taken out and put in are what readers named, its list what read
+    // it by position (a switch that names them all, count, isValid() and enumerators(E) evaluated: enumeratorsRead), and
+    // E::values' declared type, `E[count]`, what read that. Codegen runs in full: the switches on it, its generated members
+    // (str(), fromStr() ...) and its debug type are made of its enumerators.
+    for (const FunctionChange::EnumEdit& edit : c.enumEdits)
+      for (EnumeratorDecl* en : edit.removed)
+      {
+        names.push_back(GlobalScope::ChangedName{en->name, nullptr});
+        gone.push_back(en);
+        taken.push_back(en);
+      }
     if (!taken.empty())
     {
       std::vector<const void*> uses = global.instancesUsedBy(taken);
@@ -2313,6 +2478,17 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
       names.push_back(global.changedNameOf(v));
     for (auto& [cls, container] : c.addedClasses)
       names.push_back(global.changedNameOf(cls));
+    for (const FunctionChange::EnumEdit& edit : c.enumEdits)
+    {
+      for (EnumeratorDecl* en : edit.added)
+        names.push_back(GlobalScope::ChangedName{en->name, nullptr});
+      memberLists.push_back(edit.enumeration);
+      global.forgetEnumerators(edit.enumeration);
+      for (Decl* m : edit.enumeration->members)
+        if (m->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(m)->builtin == BUILTIN_EnumValues)
+          gone.push_back(m);
+      inFull("the enumerators of " + global.qualifiedName(edit.enumeration) + " changed");
+    }
   }
   for (FunctionChange& c : functionEdits)
     for (auto& [f, container] : c.added)
@@ -2323,6 +2499,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
       }
   std::sort(kept.changedLayouts.begin(), kept.changedLayouts.end());
   kept.changedLayouts.erase(std::unique(kept.changedLayouts.begin(), kept.changedLayouts.end()), kept.changedLayouts.end());
+  memberLists.insert(memberLists.end(), kept.changedLayouts.begin(), kept.changedLayouts.end());
   // Codegen takes changed layouts (rebuildLLVM lays them out again, or declines); it runs in full
   // for a lambda or a local type renumbered (remapKeptFile).
   if (kept.positionalCodegenInFull)
@@ -2429,8 +2606,9 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   // Whether f's checked default arguments are the constants they were, once its walk is done again: it decided the same in
   // each, the literal's parameter is of an arithmetic or pointer type, the enumerator's of an arithmetic or enumeration type,
   // and the enumerator's enumeration has values written as literals, or following on, up to it (a value computed by code
-  // changes with an edit of that code's body; an edit of the enumeration is no incremental build). Its callers that leave it
-  // out hold the value, converted to the parameter's type: a new type of the parameter is a new name of f (namesStand).
+  // changes with an edit of that code's body; an edit of its enumerators up to it takes it out and puts a new one in, which
+  // the walk decides). Its callers that leave it out hold the value, converted to the parameter's type: a new type of the
+  // parameter is a new name of f (namesStand).
   auto defaultsStand = [&](FunctionDecl* f, const std::vector<std::vector<const void*>>& before)
   {
     auto strip = [](const Expr* e) -> const Expr*
@@ -2487,7 +2665,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   {
     std::vector<const ParsedFile*> readers;
     std::vector<const Decl*> readingWalks;
-    if (!global.invalidateReaders(names, gone, readers, &readingWalks, constantBodies, &why, &readingInstances, &typedByWalk, kept.changedLayouts,
+    if (!global.invalidateReaders(names, gone, readers, &readingWalks, constantBodies, &why, &readingInstances, &typedByWalk, memberLists,
                                   &retyped))
     {
       logBuildNote("not incremental: " + why);
