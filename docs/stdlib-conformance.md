@@ -163,19 +163,21 @@ Any (std::any, any.md) has no constructor of `in_place_type<T>` and no emplace o
 error, "no constructor of std::Any takes (std::InPlaceType<T>, ...)").
 
 std::ranges (algorithms.md, "Over a whole range"): only find, findIf, findIfNot, count, countIf, allOf, anyOf, noneOf,
-forEach, minElement, maxElement, minmax, equal, lowerBound, upperBound, equalRange, binarySearch, sort, stableSort,
-reverse, fill, replace, replaceIf, copy, copyIf, transform, distance and next are in it, each over a whole range (but
-distance(first, last) and next(it, n, bound)): another std::ranges name is undeclared, and an iterator form
-(`std::ranges::find(first, last, value)`) fits no overload. They are functions, not C++'s function objects. A range
-may end in a sentinel, but std's iterator forms take two iterators of one type, and a program's own type is never a
-borrowed range (std::ranges::enable_borrowed_range is not asked: an algorithm gives Dangling for a temporary of it).
-Of std::views, iota, transform, reverse, take and filter (views.md). std::ranges::view_interface and viewable_range
-are ViewInterface and ViewableRange (views.md): ViewInterface gives no data() and no C++23 cbegin() and cend(), its
-view[n] takes an i64 (C++'s the range's difference type), and its size() is the difference of the view's end and
-begin, signed, as C++20 has it (C++23's LWG 3646, which MSVC's library applies to C++20 too, makes it unsigned). A
-range's kind (ForwardRange and the others, algorithms.md) is its iterator's iterator_category: C++20's
-iterator_concept is not asked. SizedSentinelFor does not check that the two differences are of the iterator's
-difference type, and C++'s disable_sized_sentinel_for is not in the library.
+forEach, minElement, maxElement, minmax, equal, lexicographicalCompare, lowerBound, upperBound, equalRange,
+binarySearch, sort, stableSort, reverse, fill, replace, replaceIf, copy, copyIf, transform, distance and next are in it,
+each over a whole range (but distance(first, last) and next(it, n, bound)): another std::ranges name is undeclared, and
+an iterator form (`std::ranges::find(first, last, value)`) fits no overload. They are functions, not C++'s function
+objects. A range may end in a sentinel, but std's iterator forms take two iterators of one type, and a program's own
+type is never a borrowed range (std::ranges::enable_borrowed_range is not asked: an algorithm gives Dangling for a
+temporary of it). Of std::views, iota, transform, reverse, take, drop and filter (views.md); a filterView's begin() and
+a dropView's over a range that is not random access find their first element each time they are called, where C++'s are
+amortized constant time ([range.range] 3: they keep it after the first call). std::ranges::view_interface and
+viewable_range are ViewInterface and ViewableRange (views.md): ViewInterface gives no data() and no C++23 cbegin() and
+cend(), its view[n] takes an i64 (C++'s the range's difference type), and its size() is the difference of the view's end
+and begin, signed, as C++20 has it (C++23's LWG 3646, which MSVC's library applies to C++20 too, makes it unsigned). A
+range's kind (ForwardRange and the others, algorithms.md) is its iterator's iterator_category: C++20's iterator_concept
+is not asked. SizedSentinelFor does not check that the two differences are of the iterator's difference type, and C++'s
+disable_sized_sentinel_for is not in the library.
 
 No owning_view (C++20's, P2415; views.md): a view of a temporary container (`transformView(f())`, `f() |
 transformView(g)`, `reverseView(f())` of a Vector f returns) is an error, where C++ moves the container into the view.
