@@ -443,6 +443,119 @@
       }
   }
 
+  // A using-declaration outside functions and classes (`using index_mask::IndexMaskSegment;` in namespace blender): the
+  // names of the qualifier it is written with ("" first for a leading `::`), the ScopeNames key of the namespace it is
+  // written in, where the qualifier is looked up from, and the input it is in, with the offset of its first token.
+  struct UsingDeclarationTarget
+  {
+    std::vector<std::string> qualifier;
+    std::string scope;
+    uint32_t file = UINT32_MAX;
+    uint32_t offset = 0;
+  };
+  // The program's, by the ScopeNames key of the namespace each declares its name in, as collectUsingDeclarationNames
+  // has them, and the name.
+  using UsingDeclarationTargets = std::map<std::string, std::multimap<std::string, UsingDeclarationTarget>>;
+  void collectUsingDeclarationTargets(Span<Decl*> decls, const std::string& prefix, const SymbolTable& symbols, const std::vector<Token>& toks,
+                                      uint32_t file, UsingDeclarationTargets& out, const std::string& visible = "")
+  {
+    for (Decl* d : decls)
+      if (d->kind == NodeKind::NamespaceDecl)
+      {
+        auto* n = static_cast<NamespaceDecl*>(d);
+        std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
+        collectUsingDeclarationTargets(n->decls, namespaceKey(prefix, name), symbols, toks, file, out,
+                                       n->isInline ? visible : namespaceKey(visible, name));
+      }
+      else if (d->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(d)->isEnum && d->token < toks.size())
+      {
+        const QualifiedName& name = static_cast<UsingNameDecl*>(d)->name;
+        if (name.parts.size() < 2 || name.last().special != 0 || name.last().symbol == UINT32_MAX)
+          continue;
+        UsingDeclarationTarget target;
+        size_t first = 0;
+        if (name.global || (name.parts[0].symbol == UINT32_MAX && name.parts[0].special == 0))
+        {
+          target.qualifier.push_back("");
+          first = name.parts[0].symbol == UINT32_MAX ? 1 : 0;
+        }
+        bool plain = true; // (a qualifier of namespaces' names: no template's arguments)
+        for (size_t i = first; i + 1 < name.parts.size() && plain; ++i)
+        {
+          plain = name.parts[i].symbol != UINT32_MAX && name.parts[i].special == 0 && !name.parts[i].hasTemplateArgs;
+          if (plain)
+            target.qualifier.push_back(std::string(symbols.name(name.parts[i].symbol)));
+        }
+        if (!plain || target.qualifier.empty())
+          continue;
+        target.scope = prefix.empty() ? "(global)" : prefix;
+        target.file = file;
+        target.offset = toks[d->token].offset;
+        std::string declared(symbols.name(name.last().symbol));
+        out[target.scope].emplace(declared, target);
+        if (visible != prefix)
+          out[visible.empty() ? "(global)" : visible].emplace(declared, target);
+      }
+  }
+
+  // The ScopeNames key of the namespace a using-declaration's qualifier names (UsingDeclarationTarget): its first name
+  // looked up from the namespace the declaration is written in outwards, or the global namespace's ("(global)") after a
+  // leading `::`, and each next name in the one before. "" where the program declares no such namespace (`std`, a
+  // library's that is not converted).
+  std::string usingDeclarationSpace(const UsingDeclarationTarget& target, const ScopeNames& scopeNames)
+  {
+    std::string space;
+    size_t next = 1;
+    if (!target.qualifier[0].empty())
+      for (std::string at = target.scope == "(global)" ? std::string() : target.scope;;)
+      {
+        if (scopeNames.count(at + target.qualifier[0] + "::"))
+        {
+          space = at + target.qualifier[0] + "::";
+          break;
+        }
+        if (at.empty())
+          return std::string();
+        size_t cut = at.size() < 3 ? std::string::npos : at.rfind("::", at.size() - 3); // ("a::b::" -> "a::" -> "")
+        at = cut == std::string::npos ? std::string() : at.substr(0, cut + 2);
+      }
+    for (; next < target.qualifier.size(); ++next)
+    {
+      space += target.qualifier[next] + "::";
+      if (!scopeNames.count(space))
+        return std::string();
+    }
+    return space.empty() ? std::string("(global)") : space;
+  }
+
+  // The inputs that a translation unit of the input `file` reads (FileConverter::unitDeclares), a flag each: the file,
+  // those that every translation unit reading it reads in full before it (readBefore: a header's), and those these
+  // include, directly or not (includedInputs).
+  std::vector<char> unitFilesOf(size_t file, const std::vector<std::vector<size_t>>& includedInputs,
+                                const std::vector<std::vector<uint32_t>>* readBefore)
+  {
+    std::vector<char> unit(includedInputs.size(), 0);
+    if (file >= unit.size())
+      return unit;
+    std::vector<size_t> reached{file};
+    unit[file] = 1;
+    if (readBefore && file < readBefore->size())
+      for (uint32_t before : (*readBefore)[file])
+        if (before < unit.size() && !unit[before])
+        {
+          unit[before] = 1;
+          reached.push_back(before);
+        }
+    for (size_t at = 0; at < reached.size(); ++at)
+      for (size_t header : includedInputs[reached[at]])
+        if (!unit[header])
+        {
+          unit[header] = 1;
+          reached.push_back(header);
+        }
+    return unit;
+  }
+
   // The bases of the classes, as written (`ControllerProperties`, `agui::Widget`), by the class's
   // ScopeNames key, with the scope the class is declared in (where a base's name is looked up).
   struct ClassBases
@@ -534,6 +647,151 @@
     }
     for (auto& [key, extra] : inherited)
       names[key].insert(extra.begin(), extra.end());
+  }
+
+  // A file's namespaces and classes (and the class scope of out-of-line member definitions), by text range: where a name
+  // would find something before the global library name (FileConverter's, and an anonymous variant's: anonymousVariantKey).
+  struct ScopeRange
+  {
+    uint32_t begin, end;
+    std::string key; // as ScopeNames has it
+    bool classBody = false; // a class's definition (not a namespace, not an out-of-line member's scope)
+    bool namespaceBlock = false; // a namespace's block
+  };
+  // The namespace around both of two ScopeNames keys ("a::b::" and "a::c::": "a::"), "" for the global one.
+  std::string namespaceAroundBoth(const std::string& a, const std::string& b)
+  {
+    size_t same = 0;
+    for (size_t i = 0; i + 1 < a.size() && i + 1 < b.size() && a[i] == b[i]; ++i)
+      if (a[i] == ':' && a[i + 1] == ':' && b[i + 1] == ':')
+        same = ++i + 1;
+    return a.substr(0, same);
+  }
+  // The `>` (or `>>`) closing the template arguments opened at the `<` token open; UINT32_MAX when none does.
+  uint32_t closingAngle(const std::vector<Token>& toks, uint32_t open)
+  {
+    int angle = 0, nested = 0;
+    for (uint32_t k = open; k < toks.size(); ++k)
+    {
+      const Token& t = toks[k];
+      if (t.is(P::LParen) || t.is(P::LBracket) || t.is(P::LBrace))
+        ++nested;
+      else if (t.is(P::RParen) || t.is(P::RBracket) || t.is(P::RBrace))
+      {
+        if (--nested < 0)
+          return UINT32_MAX;
+      }
+      else if (nested == 0 && t.is(P::Less))
+        ++angle;
+      else if (nested == 0 && t.is(P::Greater) && --angle == 0)
+        return k;
+      else if (nested == 0 && t.is(P::Shr) && (angle -= 2) <= 0)
+        return angle < 0 ? UINT32_MAX : k; // (one that closes an enclosing list too is not this one's alone)
+      else if (nested == 0 && t.is(P::Semi))
+        return UINT32_MAX;
+    }
+    return UINT32_MAX;
+  }
+  // The token of the qualified function name f is declared with that follows its qualifier: its own name, the `~` of a
+  // destructor, `operator` (`Collapse` in `EMeshResult UE::Geometry::FMesh::Collapse(int V) const`, not the
+  // `FMesh::FInfo` of `FMesh::FInfo FMesh::GetInfo()`); UINT32_MAX where it is not found.
+  uint32_t declaratorOwnName(const std::vector<Token>& toks, FunctionDecl* f)
+  {
+    const QualifiedName& name = f->name;
+    const NamePart& own = name.last();
+    uint32_t end = std::min<uint32_t>(f->endToken, uint32_t(toks.size()));
+    for (uint32_t k = f->token; k < end; ++k)
+    {
+      if (toks[k].is(P::LBrace))
+        break;
+      uint32_t at = k;
+      bool match = true;
+      for (size_t i = 0; match && i + 1 < name.parts.size(); ++i)
+      {
+        if (name.parts[i].symbol == UINT32_MAX) // the leading `::`
+        {
+          match = at < end && toks[at].is(P::ColonColon);
+          ++at;
+          continue;
+        }
+        match = at < end && toks[at].getKind() == TokenKind::Identifier && toks[at].id == name.parts[i].symbol;
+        if (!match)
+          break;
+        ++at;
+        if (at < end && toks[at].is(P::Less))
+        {
+          uint32_t close = closingAngle(toks, at);
+          match = close != UINT32_MAX;
+          at = close + 1;
+        }
+        match = match && at < end && toks[at].is(P::ColonColon);
+        ++at;
+      }
+      if (!match || at >= end)
+        continue;
+      bool ownThere = own.special == 1                     ? toks[at].is(P::Tilde)
+                      : own.special == 2 || own.special == 3 ? toks[at].is(Kw::operator_)
+                                                             : toks[at].getKind() == TokenKind::Identifier && toks[at].id == own.symbol;
+      if (ownThere)
+        return at;
+    }
+    return UINT32_MAX;
+  }
+  // decls' scopes (a file's, toks its tokens), the outer ones before those inside them.
+  void collectScopeRanges(Span<Decl*> decls, const std::string& prefix, const std::vector<Token>& toks, const SymbolTable& symbols,
+                          std::vector<ScopeRange>& out)
+  {
+    for (Decl* d : decls)
+    {
+      if (d->endToken <= d->token || d->endToken > toks.size())
+        continue;
+      uint32_t begin = toks[d->token].offset, end = toks[d->endToken - 1].offset + toks[d->endToken - 1].length;
+      if (d->kind == NodeKind::NamespaceDecl)
+      {
+        auto* n = static_cast<NamespaceDecl*>(d);
+        std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
+        // (An unnamed namespace inside a named one is that one's scope, as ScopeNames has it: collectScopeNames.)
+        if (name.empty() && !prefix.empty())
+        {
+          collectScopeRanges(n->decls, prefix, toks, symbols, out);
+          continue;
+        }
+        // (`namespace blender::compositor {` is blender's block too, whose names its code sees: the outer ones first,
+        // with the same bounds. Until 2026-12-12 only the innermost: COM_result.hh's variant alternative `Object *`
+        // of blender::Object was written `::Object *`, and a name of blender that a removed using-directive's
+        // namespace declares in another file was written as that one's, without a word: declaredCloser.)
+        if (!n->nested.empty())
+          for (size_t colon = name.find("::"); colon != std::string::npos; colon = name.find("::", colon + 2))
+            out.push_back({begin, end, prefix + name.substr(0, colon) + "::", false, true});
+        out.push_back({begin, end, prefix + name + "::", false, true});
+        collectScopeRanges(n->decls, prefix + name + "::", toks, symbols, out);
+      }
+      else if (d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->isDefinition && !static_cast<ClassDecl*>(d)->name.empty())
+      {
+        std::string key = prefix + nameText(static_cast<ClassDecl*>(d)->name, symbols) + "::";
+        out.push_back({begin, end, key, true});
+        collectScopeRanges(static_cast<ClassDecl*>(d)->members, key, toks, symbols, out);
+      }
+      else if (d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->name.parts.size() > 1)
+      {
+        // `void NoiseExpressions::String::f(...) {...}`: the parameters and body see the class, from the function's
+        // own name on; its return type before it does not ([basic.lookup.unqual] 8: `EMeshResult
+        // UE::Geometry::FDynamicMesh3::MergeEdges(...)`, Unreal's GeometryCore, after `using namespace UE::Geometry;`).
+        auto* f = static_cast<FunctionDecl*>(d);
+        if (uint32_t own = declaratorOwnName(toks, f); own != UINT32_MAX)
+          begin = toks[own].offset;
+        QualifiedName qualifier = f->name;
+        qualifier.parts.count -= 1;
+        std::string scope = prefix;
+        for (size_t i = 0; i < qualifier.parts.size(); ++i)
+        {
+          if (qualifier.parts[i].symbol == UINT32_MAX)
+            continue; // the leading `::`
+          scope += std::string(symbols.name(qualifier.parts[i].symbol)) + "::";
+          out.push_back({begin, end, scope});
+        }
+      }
+    }
   }
 
   // --- std::variant: typed unions (`union enum`, design.md 8.5) ---

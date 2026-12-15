@@ -3415,6 +3415,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   ScopeNames scopeNames;
   ScopeNames scopeTypeNames; // (each scope's names of namespaces and types, what a name before `::` finds)
   ScopeNames usingDeclarationNames; // (each namespace's names of using-declarations: FileConverter::usingDeclaredAt)
+  UsingDeclarationTargets usingDeclarationTargets; // (and what they name: the anonymous variants', variantNameScope)
   std::set<std::string> opaqueKept;
   // The classes the program names, by the resolver's reading of each type (a template's argument too), and the
   // last names of the types it did not resolve (a template's dependent code), which keep a class of the name.
@@ -3532,6 +3533,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       collectClassBases(in.parsed->decls, "", symbols, classBases);
       if (!in.c)
         collectUsingDeclarationNames(in.parsed->decls, "", symbols, usingDeclarationNames);
+      if (!in.c && in.tokens)
+        collectUsingDeclarationTargets(in.parsed->decls, "", symbols, *in.tokens, uint32_t(&in - inputs.data()), usingDeclarationTargets);
       if (in.tokens)
         collectVariants(in.parsed->decls, "", *in.tokens, in.text, symbols, variants);
     }
@@ -3647,7 +3650,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           for (const std::string& key : keys)
           {
             reach.all.push_back({scope, key});
-            if (!FileConverter::namespaceAroundBoth(scope, key).empty())
+            if (!namespaceAroundBoth(scope, key).empty())
               reach.directives.push_back({scope, key});
           }
       if (reach.found.empty() && reach.all.empty())
@@ -3824,7 +3827,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       }
     }
   }
-  collectAnonymousVariants(inputs, symbols, scopeNames, variants);
+  collectAnonymousVariants(inputs, symbols, scopeNames, namespaceDirectives, leakedDirectives, usingDeclarationTargets, namespaceNameFiles,
+                           includedInputs, readBeforeInEveryUnit, variants);
   // The .cpp files' namespace-scope aliases whose names another file declares as an alias too
   // (Cliff.cpp's and CliffPrototype.cpp's `using CO = CliffOrientation;`, EntityPrototypeFlags'
   // and ItemPrototypeFlags' different FlagPairTypes, the rocket silo's MyBinder beside 140

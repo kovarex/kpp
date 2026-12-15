@@ -1,0 +1,8 @@
+// No translation unit of this file reads things.h: `std::Variant<Thing, char>` in outer::a is a variant of the global
+// Thing here, as the global namespace's.
+
+namespace outer::a {
+ThingOrCharVariant2 fourth;
+}  // namespace outer::a
+
+i32 read_other() { return (outer::a::fourth)[::ThingOrCharVariant2::Thing].v; }

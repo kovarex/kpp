@@ -1,10 +1,10 @@
 // Anonymous std::variant types, written where a type is and not as an alias or a member of their own (OpenTTD's
 // `void GfxFillRect(..., const std::variant<PixelColour, PaletteID> &colour)`, `std::variant<TileIndex, VehicleID>
 // focus`, `std::array<std::variant<CargoLabel, MixedCargoType>, N> accepts_cargo_label`): one union for each list of
-// alternatives as written, named after them and declared once, in the global namespace at the end of the file of the
-// first use; a member declared as a variant of the same alternatives has that union too (engine_type.h's cargo_label,
-// given to `GetActiveCargoLabel(const std::variant<CargoLabel, MixedCargoType> &label)`): 13 errors in converted
-// OpenTTD, "'std::Variant' is not declared".
+// alternatives (of the types they name), named after them and declared once, in the global namespace at the end of
+// the file of the first use; a member declared as a variant of the same alternatives has that union too
+// (engine_type.h's cargo_label, given to `GetActiveCargoLabel(const std::variant<CargoLabel, MixedCargoType>
+// &label)`): 13 errors in converted OpenTTD, "'std::Variant' is not declared".
 #include <array>
 #include <variant>
 
