@@ -16,6 +16,10 @@
     std::string qualified; // ::SegmentedUnitAI::AIState
     std::vector<VariantAlternative> alternatives;
     std::set<std::string> localTypes; // a block's union: the classes declared in its blocks, which it names as written
+    // A local class's member's union (collectLocalVariants): the local classes around the member, outermost first, each
+    // as its function's body names it (`AddResult::`, `Outer::Inner::`) with the names that its members declare. An
+    // alternative's name that one of them declares is written through the innermost (qualifiedAlternativeType).
+    std::vector<std::pair<std::string, std::set<std::string>>> classesAround;
     // A member's whose alternatives an anonymous variant has too: that union is its type, and it declares none
     // (collectAnonymousVariants).
     bool shared = false;
@@ -499,11 +503,44 @@
     return key;
   }
 
+  // The local classes around a member of one (collectLocalVariants), outermost first: each as its function's body names
+  // it (`Outer::Inner::`), with the names that its members declare (classes, enumerations, aliases and typedefs).
+  std::vector<std::pair<std::string, std::set<std::string>>> localClassesAround(const Decl* d, const SymbolTable& symbols)
+  {
+    std::vector<const ClassDecl*> classes; // (innermost first)
+    for (const Decl* p = d ? d->parent : nullptr; p && p->kind == NodeKind::ClassDecl && !static_cast<const ClassDecl*>(p)->name.empty(); p = p->parent)
+      classes.push_back(static_cast<const ClassDecl*>(p));
+    std::vector<std::pair<std::string, std::set<std::string>>> out;
+    std::string path;
+    for (size_t c = classes.size(); c-- > 0;)
+    {
+      path += nameText(classes[c]->name, symbols) + "::";
+      std::set<std::string> names;
+      for (const Decl* m : classes[c]->members)
+      {
+        uint32_t name = UINT32_MAX;
+        if (m->kind == NodeKind::ClassDecl && !static_cast<const ClassDecl*>(m)->name.empty())
+          name = static_cast<const ClassDecl*>(m)->name.last().symbol;
+        else if (m->kind == NodeKind::EnumDecl && !static_cast<const EnumDecl*>(m)->name.empty())
+          name = static_cast<const EnumDecl*>(m)->name.last().symbol;
+        else if (m->kind == NodeKind::UsingAliasDecl)
+          name = static_cast<const UsingAliasDecl*>(m)->name;
+        else if (m->kind == NodeKind::VariableDecl && (m->flags & DF_Typedef) && !static_cast<const VariableDecl*>(m)->name.empty())
+          name = static_cast<const VariableDecl*>(m)->name.last().symbol;
+        if (name != UINT32_MAX)
+          names.insert(std::string(symbols.name(name)));
+      }
+      out.push_back({path, std::move(names)});
+    }
+    return out;
+  }
+
   void collectVariants(Span<Decl*> decls, const std::string& prefix, const std::vector<Token>& tk, std::string_view text,
                        const SymbolTable& symbols, Variants& out, const std::set<std::string>& templateNames = {});
   // A function body's block-local aliases (`using VariantType = std::variant<...>;` in a test):
-  // the union is declared in the block, named as written, unqualified. (templateNames: the parameters of the templates
-  // around the body, collectVariants')
+  // the union is declared in the block, named as written, unqualified; and its local classes' members, whose unions are
+  // named through the classes (`AddResult::New_dataVariant`). (templateNames: the parameters of the templates around the
+  // body, collectVariants')
   void collectLocalVariants(Stmt* s, const std::vector<Token>& tk, std::string_view text, const SymbolTable& symbols, Variants& out,
                             std::set<std::string> localClasses, const std::set<std::string>& templateNames)
   {
@@ -528,8 +565,14 @@
         collectVariants(static_cast<DeclStmt*>(s)->decls, "", tk, text, symbols, out, templateNames);
         for (size_t i = before; i < out.all.size(); ++i)
         {
-          out.all[i].qualified = out.all[i].unionName;
-          out.all[i].localTypes = localClasses;
+          // (a block's alias's union is named by its name, a local class's member's through the local classes around it,
+          // `AddResult::New_dataVariant`, as the body names them. Until 2026-12-15 a member's by its name too, which
+          // nothing declares where the class is used: "'New_dataVariant' is not declared".)
+          VariantInfo& info = out.all[i];
+          if (info.qualified.rfind("::", 0) == 0)
+            info.qualified = info.qualified.substr(2);
+          info.localTypes = localClasses;
+          info.classesAround = localClassesAround(info.decl, symbols);
         }
         break;
       }

@@ -2930,8 +2930,9 @@
           {
             std::string type = applyEdits(edits, v.args[a].first, v.args[a].second);
             // A block's union names its blocks' classes as written (they have no qualified name),
-            // the others qualified as any union's (an alternative named String hides the type).
-            if (!v.info->localTypes.count(normalizedSpelling(type)))
+            // the others qualified as any union's (an alternative named String hides the type); a local class's member's
+            // those of the local classes around it through them (qualifiedAlternativeType).
+            if (!v.info->localTypes.count(normalizedSpelling(type)) || !v.info->classesAround.empty())
               type = v.anonymous ? qualifiedAlternativeType(type, *v.info, v.begin, true) : qualifiedAlternativeType(type, *v.info, v.memberStart);
             list += std::string(list.empty() ? "" : ", ") + "{" + v.info->alternatives[a].name + ", " + type + "}";
           }

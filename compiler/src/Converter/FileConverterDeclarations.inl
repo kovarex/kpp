@@ -2017,6 +2017,21 @@
         bool collides = false;
         for (const VariantAlternative& a : info.alternatives)
           collides = collides || (!laterPart && a.name == id);
+        // (a local class's member's union: a name that a local class around it declares is written through the innermost
+        // that does, one that a class of the function's body is, as written: neither has a qualified name. Until
+        // 2026-12-15 the first was found as a namespace's: Blender's geometry_fields.cc's local `struct AddResult { struct
+        // Single {...}; struct Array {...}; std::variant<Single, Array> new_data; }` had `{Single, ::Single}, {Array,
+        // ::blender::Array}`, and where a namespace has a class of the name, the union held it, without an error.)
+        if (collides && !info.classesAround.empty())
+        {
+          auto around = std::find_if(info.classesAround.rbegin(), info.classesAround.rend(), [&](const auto& c) { return c.second.count(id) != 0; });
+          if (around != info.classesAround.rend() || info.localTypes.count(id))
+          {
+            out += (around != info.classesAround.rend() ? around->first : std::string()) + id;
+            i = e;
+            continue;
+          }
+        }
         std::string scope;
         if ((collides || (global && !laterPart)) && scopeNames)
           scope = variantNameScope(id, offset, variantScopesHere());
