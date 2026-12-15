@@ -1738,7 +1738,15 @@ auto codegen::Emitter::memberFunctionThunk(const Ty* cls, const Ty* owner, const
   if (s.variadic)
     unsupported(at, "a pointer to the variadic member function " + qualifiedName(f) + " (its thunk cannot pass the arguments on)");
   std::string target = slot < 0 ? useFunction(f, global.classArgsOf(owner), owner) : std::string();
-  return sharedThunk("@\"pmf." + irString(cls) + "." + irString(owner) + "::" + key + "\"", s, pathAtNull(path), target, slot);
+  std::string name = sharedThunk("@\"pmf." + irString(cls) + "." + irString(owner) + "::" + key + "\"", s, pathAtNull(path),
+                                 target, slot);
+  if (slot >= 0)
+  {
+    const Ty* slotClass = canonicalClass(owner, at); // (slotOf's: its layout's table gave the slot)
+    auto lock = sharedLock();
+    sh.slotThunks[name] = slotClass;
+  }
+  return name;
 }
 
 auto codegen::Emitter::pathAtNull(const std::vector<std::pair<std::string, uint32_t>>& path) -> std::string

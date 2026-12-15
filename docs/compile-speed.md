@@ -319,7 +319,9 @@ now, a class template's static member's under its instance's arguments), what ho
 layouts that changed and what used them. A layout holding a changed one is laid out again, and so is one whose members' types
 measured one without holding it (`Bytes<sizeof(T)> storage;` of a `Storage<Big>`, `u8 raw[sizeof(T)]`, an
 `alignas(alignof(T))`): each layout keeps the types it measured, and one that codegen has not laid out counts as changed when
-the front end's layout of it is or holds a changed class. A constant it defined as data (its address taken, a const global) whose value changed
+the front end's layout of it is or holds a changed class. A polymorphic class laid out again makes its tables anew, and
+the thunk of a pointer to one of its virtual member functions, made once for the program to call through a slot of its
+table, is made anew with them. A constant it defined as data (its address taken, a const global) whose value changed
 has its definition made again in the shared declarations, and the modules are assembled again with it; such a constant
 keeps the types whose layouts its evaluation measured (a size, an alignment, a member's offset), and is evaluated again
 when one of those layouts changed, as when a body it ran was edited. Once everything is emitted, every static_assert on

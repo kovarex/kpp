@@ -3437,6 +3437,16 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
           }
           return decline("a changed layout that " + name + " was made for");
         }
+    // A pointer to a virtual member function's thunk reads a slot of a table laid out again here, which may have moved (a
+    // virtual function added before it, an override of another base's function given a slot of its own in the class's
+    // table): it goes as a dropped layout's destructor helper does, and the code emitted again that takes the function's
+    // address (slotOf noted the layout) writes it anew. (Until 2026-12-15 it stayed with its old slot, silently: `&Both::more`
+    // called Both's `own`, the function before it, once an override of Second's `twice` was added to Both before them;
+    // kpp/server_pointer_to_a_virtual_member_function_follows_its_slot.)
+    for (auto& [name, slotClass] : sh.slotThunks)
+      if (auto it = sh.structs.find(slotClass); it != sh.structs.end() && droppedLayouts.count(&it->second))
+        if (auto done = sh.emittedShared.find(name); done != sh.emittedShared.end() && done->second)
+          droppedHelpers.push_back(name);
     if (std::string named = namesOne(sh.decls.text, false); !named.empty())
       return decline("a changed layout that the shared declarations name: " + named);
     if (std::string named = namesOne(sh.shared.text, true); !named.empty())
@@ -4271,7 +4281,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // A class's destructor helper (`@kpp.dtor.X`, homed in one module: destructorThunk's, the vtable's destructor of a class that
   // declares none) goes with its layout, below (a class taken out whole, an instance no one asks for now): a build from scratch
   // has none, and a later use writes it again (Shared::emittedShared). Its home module is assembled again without it. False when
-  // it is in every module's shared definitions (a build of one module: codegen in full).
+  // it is in every module's shared definitions (a build of one module: codegen in full). So does a pointer to a virtual member
+  // function's thunk whose slot's table is laid out again (Shared::slotThunks).
   auto dropDestructorHelper = [&](const std::string& helper)
   {
     auto home = sh.definedIn.find(helper);
@@ -4301,12 +4312,13 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     sh.declareLines.erase(helper);
     sh.emittedShared.erase(helper);
     sh.describedDestructors.erase(helper);
+    sh.slotThunks.erase(helper);
     return true;
   };
   for (const std::string& helper : droppedHelpers)
     if (!dropDestructorHelper(helper))
     {
-      out.declined = "a changed layout's destructor helper " + helper + ", which is in every module's shared definitions";
+      out.declined = "a changed layout's helper " + helper + ", which is in every module's shared definitions";
       return out;
     }
   // The destructor helpers that went with the layouts of the types below (goneKeys) and were defined: whether one that nothing
@@ -5406,7 +5418,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     sh.typeIndex.clear();
     e.prepareModuleTexts();
   }
-  // Whether code the build keeps names a destructor helper that went (droppedHelpers, goneHelpers) and that nothing made again:
+  // Whether code the build keeps names a helper that went (droppedHelpers, goneHelpers) and that nothing made again:
   // a build from scratch defines it, and the link would find it undefined.
   auto keptNamesGone = [&](const std::string& helper)
   {
@@ -5466,7 +5478,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     for (const std::string& helper : droppedHelpers)
       if (keptNamesGone(helper))
       {
-        out.declined = "a changed layout's destructor helper " + helper + ", which kept code names and nothing made again";
+        out.declined = "a changed layout's helper " + helper + ", which kept code names and nothing made again";
         return out;
       }
   }
