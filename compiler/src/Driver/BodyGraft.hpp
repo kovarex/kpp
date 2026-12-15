@@ -55,11 +55,12 @@
   };
 
 
-  // A class's data member (step 4's layout edits), with its class and whether a template encloses it.
+  // A class's data member (step 4's layout edits), with its class and whether a template encloses it; or a variable of a
+  // namespace (its top level: no container), which collectFunctions collects too.
   struct DeclaredMember
   {
     VariableDecl* v;
-    ClassDecl* container;
+    Decl* container;
     bool templated;
   };
 
@@ -102,6 +103,8 @@
     std::vector<std::pair<FunctionDecl*, Decl*>> added; // new functions, with the kept declaration they belong to
     std::vector<std::pair<VariableDecl*, ClassDecl*>> removedMembers; // kept data members, with their kept class
     std::vector<std::pair<VariableDecl*, ClassDecl*>> addedMembers;   // new data members, with the kept class they go into
+    std::vector<std::pair<VariableDecl*, Decl*>> removedConstants; // kept constants of namespaces, with their kept namespace (null: the top level)
+    std::vector<std::pair<VariableDecl*, Decl*>> addedConstants;   // new constants of namespaces, with the kept namespace they go into
     std::vector<std::pair<ClassDecl*, Decl*>> removedClasses; // kept classes taken out whole, with the kept namespace they are in (null: the file's top level)
     std::vector<std::pair<ClassDecl*, Decl*>> addedClasses;   // new classes put in whole, with the kept namespace they go into
   };
@@ -145,6 +148,19 @@
   // typed union, no lambda's closure), not static (a global), no alias or friend. (A declaration of
   // several declarators comes or goes whole: functionsOnly pairs them a declaration at a time.)
   bool plainDataMember(const DeclaredMember& d);
+
+
+  // Whether a static data member can come or go with what reads its name found: a constant of a plain class (as
+  // plainDataMember's), `static constexpr` with a type written out and an initializer that declares nothing (as an edited
+  // initializer's, initializerEligible), one to its declaration (same: the declarators of the edit's list at its first token).
+  // No class's layout holds it; --debug-info's class type lists it.
+  bool plainStaticConstant(const DeclaredMember& d, const std::vector<Token>& tokens, const std::vector<const DeclaredMember*>& same);
+
+
+  // Whether a variable of a namespace (its top level too) can come or go with what reads its name found: a `constexpr` one
+  // that no template declares, not private to its file, with a type written out and an initializer that declares nothing, one
+  // to its declaration (as plainStaticConstant's). Constant data: codegen defines it where code that is emitted names it.
+  bool plainConstant(const DeclaredMember& d, const std::vector<Token>& tokens, const std::vector<const DeclaredMember*>& same);
 
 
   // Whether a function can come or go without anything but its name's readers seeing it: no

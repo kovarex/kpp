@@ -250,9 +250,10 @@ elsewhere it lists every root each build. Then, by what changed:
   again, as when a declaration holding the lambda is taken out.
 - **Whole declarations:** a plain function (not a template, virtual, special, constexpr or a friend) added,
   removed, changed in its signature or made private to its file or global, a data member of a plain class added or
-  removed, and a plain class added or removed whole (a test with a fixture is one) are taken out of the index and
-  put in (a file's private function: its file's private scope), and what read their names is walked again (the
-  dependency record). So is an override in a plain class (not pure, final or a destructor, of virtual functions none
+  removed, a constant added or removed (a plain class's `static constexpr` member or a namespace's `constexpr`
+  variable, its type written out, one to its declaration, and an initializer that declares nothing), and a plain
+  class added or removed whole (a test with a fixture is one) are taken out of the index and put in (a file's
+  private function: its file's private scope), and what read their names is walked again (the dependency record). So is an override in a plain class (not pure, final or a destructor, of virtual functions none
   of which is pure or a template's), defined in its class or outside it in the class's file, which also changes its
   class's tables as a layout edit does: the class and every class holding it are laid out again and their tables
   made anew, and what the compile-time evaluator ran of the functions it overrides, or of it, is walked again, with

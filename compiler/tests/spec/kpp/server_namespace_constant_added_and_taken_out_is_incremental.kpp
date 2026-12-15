@@ -1,0 +1,55 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"), and a constexpr constant added to a namespace or the top level, or taken out of it, is built from the program the server kept: a function of the namespace that read the program's LIMIT reads the namespace's once it is added, which hides the other (`20`), and the program's again once it is taken out (`10`); a top-level constant added with its reader is read (`3`)
+// found making a constant added or taken out incremental (2026-12-14): until then any constant of a namespace or the top level added or taken out was a build from scratch ("a change outside whole functions and data members")
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  std::println(ui::limit(), " ", LIMIT * 1);
+  return 0;
+}
+// expect: 10 10
+//--- file: limits.kpp
+constexpr i32 LIMIT = 10;
+
+i32 unrelated() { return 1; }
+//--- file: ui.kpp
+namespace ui
+{
+  i32 limit() { return LIMIT * 1; }
+}
+//--- step: a constant of the namespace added, which hides the program's, and a top-level one with its reader
+i32 main()
+{
+  std::println(ui::limit(), " ", LIMIT * 1, " ", margin());
+  return 0;
+}
+// expect: 20 10 3
+//--- file: limits.kpp
+constexpr i32 LIMIT = 10;
+constexpr i32 MARGIN = 3;
+
+i32 unrelated() { return 1; }
+i32 margin() { return MARGIN * 1; }
+//--- file: ui.kpp
+namespace ui
+{
+  constexpr i32 LIMIT = 20;
+
+  i32 limit() { return LIMIT * 1; }
+}
+//--- step: both taken out
+i32 main()
+{
+  std::println(ui::limit(), " ", LIMIT * 1);
+  return 0;
+}
+// expect: 10 10
+//--- file: limits.kpp
+constexpr i32 LIMIT = 10;
+
+i32 unrelated() { return 1; }
+//--- file: ui.kpp
+namespace ui
+{
+  i32 limit() { return LIMIT * 1; }
+}
