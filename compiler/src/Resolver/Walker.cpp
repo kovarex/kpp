@@ -17540,8 +17540,13 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         const Ty* deduced = returnFrames.back();
         returnFrames.pop_back();
         decltypeReturns.pop_back();
-        if (deduced && !returnFrames.empty() && !returnFrames.back())
-          returnFrames.back() = deduced; // an instantiation's frame around the body takes it
+        // An instantiation's frame around the body takes it, where the walk began at f: with a function's or a lambda's body
+        // around f being walked (f a member of a class that body declares), the frame on top is that function's or lambda's,
+        // which f's returns deduce nothing for. Until 2026-12-15 it took f's: `auto ratio()` around a local `struct Count {
+        // auto operator()() const { return 3; } };` returned an i32, silently, where C++ returns its own `Count()() + 0.5`.
+        bool aroundLambda = !lambdaReturns.empty() && lambdaReturns.back().frames == returnFrames.size();
+        if (deduced && !returnFrames.empty() && !returnFrames.back() && !bodyOf && !aroundLambda)
+          returnFrames.back() = deduced;
         // Not from a template's own (generic) walk: what its body deduces there is no
         // instance's type (a closure of the generic body), and callers read it or not by which
         // file was walked first.
@@ -18962,7 +18967,13 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
       // Inside a for constexpr body of an instantiation, before the loop binds its variable,
       // a return that depends on it gives no type (the per-element walk does).
       bool open = forConstexprDepth > 0 && activeSubst && t && (types.isDependent(t) || impl.containsAuto(t));
-      if (!returnFrames.empty() && !returnFrames.back() && t && t->isKnown() && !open)
+      // The frame on top is the deduction of the return type of the function or lambda this return is in, unless that
+      // function declares its return type (returnFrames.size() == declaredReturnFrames): the frame is then that of the
+      // function or lambda whose body declares the function's class, or an instantiation's, which this return deduces
+      // nothing for ([stmt.return] 1: it returns from the innermost function). Until 2026-12-15 the first return took it:
+      // `auto ratio()` around a local `struct Twice { i32 operator()(i32 v) const { return v * 2; } };` returned an i32 (4
+      // where C++ returns 4.5), silently, and Blender's `auto& get_menu_type_map()` the StringRef of its local getter.
+      if (!returnFrames.empty() && !returnFrames.back() && t && t->isKnown() && !open && returnFrames.size() != declaredReturnFrames)
         returnFrames.back() = t;
       break;
     }
