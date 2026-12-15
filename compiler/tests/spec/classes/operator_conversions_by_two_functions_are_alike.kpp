@@ -1,0 +1,57 @@
+// spec: two user-defined conversions of an operand by two functions are alike when a class's member operator, the free operators and the rewritten candidates are ranked, as in C++ ([over.ics.rank] 3.3), whatever binds the converted value, a `const T&` or a parameter taken by value: `r == s` of a RefNull (which Str's constructor converts) and a Str calls Str's own operator== with the operands reversed, which takes s as its object, over operator==(Ref, Ref), whose constructors convert both operands; `s == r` calls the member; and `First::A == Second::B` calls operator==(First, const Wide&), which takes First::A as it is, over operator==(Narrow, First) reversed; at run time and at compile time alike (`true true true` twice: each operator that C++ calls gives true, the others false)
+// blender: found probing the ranking behind Blender's `std::String == StringRef` (45 "is ambiguous": library/string_compares_through_no_conversion): kpp ranked a conversion's value taken by value above another function's value bound to a `const T&`, so `r == s` called operator==(Ref, Ref) and `First::A == Second::B` operator==(Narrow, First), each false, and `s == r` was "ambiguous" (clang and g++: 1 1 1 twice)
+struct RefNull
+{
+  i32 v = 0;
+};
+
+struct Str
+{
+  i32 v = 0;
+  implicit constexpr Str(i32 x) : v(x) {}
+  implicit constexpr Str(const RefNull& r) : v(r.v) {}
+  constexpr bool operator==(const Str& o) const { return this.v == o.v; }
+};
+
+struct Ref
+{
+  i32 v = 0;
+  implicit constexpr Ref(const Str& s) : v(s.v) {}
+  implicit constexpr Ref(const RefNull& r) : v(r.v) {}
+};
+
+constexpr bool operator==(Ref a, Ref b) { return a.v != b.v; }
+
+enum class First { A = 1 };
+enum class Second { B = 1 };
+
+struct Wide
+{
+  i32 v = 0;
+  implicit constexpr Wide(Second s) : v(i32(s)) {}
+};
+
+struct Narrow
+{
+  i32 v = 0;
+  implicit constexpr Narrow(Second s) : v(i32(s)) {}
+};
+
+constexpr bool operator==(First f, const Wide& w) { return i32(f) == w.v; }
+constexpr bool operator==(Narrow n, First f) { return i32(f) != n.v; }
+
+constexpr bool reversedMember = RefNull(3) == Str(3);
+constexpr bool member = Str(3) == RefNull(3);
+constexpr bool enumForward = First::A == Second::B;
+
+i32 main()
+{
+  Str s(3);
+  RefNull r(3);
+  bool a = r == s;
+  bool b = s == r;
+  bool c = First::A == Second::B;
+  std::println(a, " ", b, " ", c);
+  std::println(reversedMember, " ", member, " ", enumForward);
+  return 0;
+}
