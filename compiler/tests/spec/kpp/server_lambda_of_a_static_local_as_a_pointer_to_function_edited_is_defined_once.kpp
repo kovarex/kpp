@@ -1,0 +1,141 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): a lambda that a function's static local holds as a pointer to function (a constexpr one's and a constant-initialized one's) is a new one when an edit replaces the function's body, its own or a statement beside it, and its call operator is defined once, the new lambda's, under the name the old one had; a function whose body an edit leaves as it was, emitted again for a function it calls, keeps its lambda's
+// found by the edit fuzzer (2026-12-15, seed 159, language/lambda_as_function_pointer_in_a_constant): the old lambda's call operator, which the static local's constant data asked for (no code makes its closure), was emitted again on its own beside the new one, which the function's emission asked for: clang refused the module ("invalid redefinition of function 'local::__lambda_8d40fd33_0::operator()()'") where a build from scratch builds
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  std::println(local(), " ", counted());
+  return 0;
+}
+// expect: 12 25
+//--- file: local.kpp
+using Make = i32();
+
+i32 local()
+{
+  static constexpr Make* inFunction = [] { return 12; };
+  return inFunction();
+}
+//--- file: counted.kpp
+i32 base() { return 5; }
+
+i32 counted()
+{
+  static Make* once = [] { return 20; };
+  return once() + base();
+}
+//--- step: the constexpr local's lambda edited
+i32 main()
+{
+  std::println(local(), " ", counted());
+  return 0;
+}
+// expect: 13 25
+//--- file: local.kpp
+using Make = i32();
+
+i32 local()
+{
+  static constexpr Make* inFunction = [] { return 13; };
+  return inFunction();
+}
+//--- file: counted.kpp
+i32 base() { return 5; }
+
+i32 counted()
+{
+  static Make* once = [] { return 20; };
+  return once() + base();
+}
+//--- step: a statement beside it edited
+i32 main()
+{
+  std::println(local(), " ", counted());
+  return 0;
+}
+// expect: 113 25
+//--- file: local.kpp
+using Make = i32();
+
+i32 local()
+{
+  static constexpr Make* inFunction = [] { return 13; };
+  return inFunction() + 100;
+}
+//--- file: counted.kpp
+i32 base() { return 5; }
+
+i32 counted()
+{
+  static Make* once = [] { return 20; };
+  return once() + base();
+}
+//--- step: the constant-initialized local's lambda edited
+i32 main()
+{
+  std::println(local(), " ", counted());
+  return 0;
+}
+// expect: 113 26
+//--- file: local.kpp
+using Make = i32();
+
+i32 local()
+{
+  static constexpr Make* inFunction = [] { return 13; };
+  return inFunction() + 100;
+}
+//--- file: counted.kpp
+i32 base() { return 5; }
+
+i32 counted()
+{
+  static Make* once = [] { return 21; };
+  return once() + base();
+}
+//--- step: a function the other calls edited
+i32 main()
+{
+  std::println(local(), " ", counted());
+  return 0;
+}
+// expect: 113 27
+//--- file: local.kpp
+using Make = i32();
+
+i32 local()
+{
+  static constexpr Make* inFunction = [] { return 13; };
+  return inFunction() + 100;
+}
+//--- file: counted.kpp
+i32 base() { return 6; }
+
+i32 counted()
+{
+  static Make* once = [] { return 21; };
+  return once() + base();
+}
+//--- step: the first lambda edited back
+i32 main()
+{
+  std::println(local(), " ", counted());
+  return 0;
+}
+// expect: 112 27
+//--- file: local.kpp
+using Make = i32();
+
+i32 local()
+{
+  static constexpr Make* inFunction = [] { return 12; };
+  return inFunction() + 100;
+}
+//--- file: counted.kpp
+i32 base() { return 6; }
+
+i32 counted()
+{
+  static Make* once = [] { return 21; };
+  return once() + base();
+}

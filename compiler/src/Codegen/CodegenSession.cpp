@@ -4181,7 +4181,13 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
             if (ownOperatorClosures.insert(defs[i].closure).second)
               ownOperators.push_back(defs[i].closure);
           }
-          else if (writer == sh.closureWriters.end() || !owners.count(writer->second.writtenIn))
+          // Nor one whose lambda an edit replaced, which no code made (oldClosure: written in a body replaced): a static local's
+          // lambda as a pointer to function, whose operator the constant's data asked for (the writer's emission asks for the new
+          // lambda's, under the same name). Until 2026-12-15 the old one was emitted again beside it, and clang refused the
+          // module ("invalid redefinition of function 'local::__lambda_8d40fd33_0::operator()()'") where a build from scratch
+          // builds (found by the edit fuzzer, seed 159; kpp/server_lambda_of_a_static_local_as_a_pointer_to_function_edited_is_
+          // defined_once).
+          else if ((writer == sh.closureWriters.end() || !owners.count(writer->second.writtenIn)) && !oldClosure(defs[i].closure))
             operators.push_back({defs[i].name, defs[i].closure, defs[i].callType});
         }
         was.definitions.push_back(std::move(defs[i].text));
