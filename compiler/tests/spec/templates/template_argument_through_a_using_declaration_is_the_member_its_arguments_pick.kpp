@@ -1,0 +1,91 @@
+// spec: a template argument, written or a default one (of a class template or a function template), that names a base's static member through a class template's using-declaration (`Derived<T>::Value` with `using Base<T>::Value;`, `MatrixBase<D>::Size` with `typedef DenseBase<D> Base; using Base::Size;`), also through a class derived from that one and in a template's body, is the member of the class the using-declaration names under the arguments the qualifier gives it, a partial specialization's where they pick one, as in an expression, and picks among a class template's specializations by it; clang's output
+// found 2026-12-15 checking Blender's converted Eigen: cross_impl's default argument `int Size = MatrixBase<Derived>::SizeAtCompileTime` was "a constant the compiler could not evaluate" (29 errors), and through a base whose arguments pick a specialization the argument was the primary's member under the deriving class's arguments: `Pick<i32*>` took Pick's primary with 7 where C++ takes Pick<T, 9>, `Box<Derived<i32*>::Value>` was Box<7>, silently
+template <typename T>
+struct Base
+{
+  enum { Value = 7 };
+  static constexpr i32 Width = i32(sizeof(T)) * 2;
+};
+
+template <typename T>
+struct Base<T*>
+{
+  enum { Value = 9 };
+  static constexpr i32 Width = 1;
+};
+
+template <typename T>
+struct Derived : Base<T>
+{
+  using Base<T>::Value;
+  using Base<T>::Width;
+};
+
+template <typename T>
+struct Derived2 : Derived<T>
+{
+};
+
+template <typename T>
+struct Traits
+{
+  enum { Rows = 3 };
+};
+
+template <typename D>
+struct DenseBase
+{
+  enum { Size = Traits<D>::Rows };
+};
+
+template <typename D>
+struct MatrixBase : DenseBase<D>
+{
+  typedef DenseBase<D> Base;
+  using Base::Size;
+};
+
+template <typename T, i32 N = Derived<T>::Value>
+struct Pick
+{
+  static i32 run() { return N; }
+};
+
+template <typename T>
+struct Pick<T, 9>
+{
+  static i32 run() { return 90; }
+};
+
+template <typename D, i32 Size = MatrixBase<D>::Size>
+struct Cross
+{
+  static i32 run() { return Size; }
+};
+
+template <typename D>
+struct Cross<D, 3>
+{
+  static i32 run() { return 30; }
+};
+
+template <i32 N>
+struct Box
+{
+  static constexpr i32 value = N;
+};
+
+template <typename T, i32 N = Derived<T>::Value>
+i32 viaFunctionDefault() { return N; }
+
+template <typename T>
+i32 viaBody() { return Box<Derived2<T>::Value>::value; }
+
+i32 main()
+{
+  std::println(Pick<i32*>::run(), " ", Pick<i32>::run(), " ", Cross<f32>::run());
+  std::println(Box<Derived<i32*>::Value>::value, " ", Box<Derived<i32>::Value>::value, " ", Box<Derived<i64>::Width>::value, " ",
+               Box<Derived<i8*>::Width>::value);
+  std::println(viaFunctionDefault<i32*>(), " ", viaFunctionDefault<i32>(), " ", viaBody<i32*>(), " ", viaBody<i32>());
+  return 0;
+}

@@ -1846,6 +1846,54 @@ auto GlobalScope::Impl::constFold(FoldExpr* f, const TypeContext& ctx, int depth
   return value;
 }
 
+auto GlobalScope::Impl::constOfUsingDeclaredMember(const QualifiedName& name, const Lookup& l, const TypeContext& ctx, int depth,
+                                                   std::optional<ConstValue>& out) -> bool
+{
+  // `This::Degree` through the class's `using Base::Degree;` (`using Base = TBSpline<ValueType, 3>;`): the base's static
+  // member under the arguments of the instance that the using-declaration's qualifier names for the qualifier's, as
+  // `Base::Degree` is (Unreal's TPolyBezierSpline, `constexpr int32 EndMult = Degree + 1;`, written This::Degree: until
+  // 2026-12-02 no constant, the base template's parameters unbound), in an expression (constName) and in a template
+  // argument (templateArgument).
+  if (name.parts.size() < 2 || !l.decl || !l.foundIn || l.foundIn->kind != ScopeKind::Class || !l.foundIn->owner)
+    return false;
+  UsingNameDecl* u = l.decl->kind == NodeKind::UsingNameDecl ? static_cast<UsingNameDecl*>(l.decl) : usingDeclarationOf(l.foundIn, name.last().symbol);
+  if (!u || u->isEnum)
+    return false;
+  Lookup target = usingTarget(u, depth);
+  const Ty* qualifier = nullptr;
+  qualifierSubst(name, ctx, depth, nullptr, &qualifier);
+  Scope* qualifierScope = qualifier && qualifier->kind == TyKind::Class && !types.isDependent(qualifier) ? classScopeOf(qualifier) : nullptr;
+  const Ty* self = !qualifierScope ? nullptr : qualifierScope == l.foundIn ? qualifier : instantiationOfBase(qualifier, qualifierScope, l.foundIn, depth);
+  const Ty* named = self && self->kind == TyKind::Class && !types.isDependent(self) ? usingQualifierOf(u, self, l.foundIn, depth) : nullptr;
+  if (!named || types.isDependent(named) || !target.decl || !target.foundIn ||
+      (target.decl->kind != NodeKind::VariableDecl && target.decl->kind != NodeKind::EnumeratorDecl))
+    return false;
+  // The member of the class the qualifier names under these arguments, a specialization's where they pick one:
+  // `using Base<T>::Value;` of Holder<i32[4]>, with a partial specialization Base<T[N]>, is that one's Value, and no
+  // constant where it declares none. (Until 2026-12-14 the using-declaration's target without the arguments, the
+  // primary's Value under the specialization's arguments: 7 where the specialization's is 9, silently.)
+  Lookup member;
+  if (Scope* namedScope = named->kind == TyKind::Class ? classScopeOf(named) : nullptr)
+  {
+    lookupInScopeOrPrivate(namedScope, ctx.scope, name.last().symbol, member, depth);
+    lookupThroughBaseInstances(named, name.last().symbol, member, depth);
+  }
+  out = std::nullopt;
+  if (!member.decl || !member.foundIn || (member.decl->kind != NodeKind::VariableDecl && member.decl->kind != NodeKind::EnumeratorDecl))
+    return true;
+  if (Subst ms = memberSubst(named, member.foundIn, depth); !ms.pairs.empty())
+  {
+    out = memberConstant(member.decl, ctx, ms);
+    return true;
+  }
+  if (member.foundIn->owner && (member.foundIn->owner->flags & DF_Specialization) && member.foundIn->owner->templateParams.empty())
+  {
+    out = memberConstant(member.decl, ctx, Subst{}); // (an explicit specialization's: no parameters to bind)
+    return true;
+  }
+  return false;
+}
+
 auto GlobalScope::Impl::constName(NameExpr* n, const TypeContext& ctx) -> std::optional<ConstValue>
 {
   if (n->name.empty())
@@ -1938,41 +1986,11 @@ auto GlobalScope::Impl::constName(NameExpr* n, const TypeContext& ctx) -> std::o
     if (const Ty* q = convertType(n->name.typeQualifier, ctx, 1); q && types.unqualified(types.stripRef(q))->kind == TyKind::Class)
       if (Subst qs = memberSubst(types.unqualified(types.stripRef(q)), l.foundIn, 1); !qs.pairs.empty())
         return memberConstant(l.decl, ctx, qs);
-  // `This::Degree` through the class's `using Base::Degree;` (`using Base = TBSpline<ValueType, 3>;`): the base's static
-  // member under the arguments of the instance that the using-declaration's qualifier names for the qualifier's, as
-  // `Base::Degree` is (Unreal's TPolyBezierSpline, `constexpr int32 EndMult = Degree + 1;`, written This::Degree: until
-  // 2026-12-02 no constant, the base template's parameters unbound).
-  if (n->name.parts.size() > 1 && l.decl && l.foundIn && l.foundIn->kind == ScopeKind::Class && l.foundIn->owner)
-    if (UsingNameDecl* u = l.decl->kind == NodeKind::UsingNameDecl ? static_cast<UsingNameDecl*>(l.decl) : usingDeclarationOf(l.foundIn, n->name.last().symbol);
-        u && !u->isEnum)
-    {
-      Lookup target = usingTarget(u, 1);
-      const Ty* qualifier = nullptr;
-      qualifierSubst(n->name, ctx, 1, nullptr, &qualifier);
-      Scope* qualifierScope = qualifier && qualifier->kind == TyKind::Class && !types.isDependent(qualifier) ? classScopeOf(qualifier) : nullptr;
-      const Ty* self = !qualifierScope ? nullptr : qualifierScope == l.foundIn ? qualifier : instantiationOfBase(qualifier, qualifierScope, l.foundIn, 1);
-      const Ty* named = self && self->kind == TyKind::Class && !types.isDependent(self) ? usingQualifierOf(u, self, l.foundIn, 1) : nullptr;
-      if (named && !types.isDependent(named) && target.decl && target.foundIn &&
-          (target.decl->kind == NodeKind::VariableDecl || target.decl->kind == NodeKind::EnumeratorDecl))
-      {
-        // The member of the class the qualifier names under these arguments, a specialization's where they pick one:
-        // `using Base<T>::Value;` of Holder<i32[4]>, with a partial specialization Base<T[N]>, is that one's Value, and no
-        // constant where it declares none. (Until 2026-12-14 the using-declaration's target without the arguments, the
-        // primary's Value under the specialization's arguments: 7 where the specialization's is 9, silently.)
-        Lookup member;
-        if (Scope* namedScope = named->kind == TyKind::Class ? classScopeOf(named) : nullptr)
-        {
-          lookupInScopeOrPrivate(namedScope, ctx.scope, n->name.last().symbol, member, 1);
-          lookupThroughBaseInstances(named, n->name.last().symbol, member, 1);
-        }
-        if (!member.decl || !member.foundIn || (member.decl->kind != NodeKind::VariableDecl && member.decl->kind != NodeKind::EnumeratorDecl))
-          return std::nullopt;
-        if (Subst ms = memberSubst(named, member.foundIn, 1); !ms.pairs.empty())
-          return memberConstant(member.decl, ctx, ms);
-        if (member.foundIn->owner && (member.foundIn->owner->flags & DF_Specialization) && member.foundIn->owner->templateParams.empty())
-          return memberConstant(member.decl, ctx, Subst{}); // (an explicit specialization's: no parameters to bind)
-      }
-    }
+  {
+    std::optional<ConstValue> member;
+    if (constOfUsingDeclaredMember(n->name, l, ctx, 1, member))
+      return member;
+  }
   // `Bits<uint64_t>::count`: a static member of a class template, under that instantiation's
   // arguments.
   if (n->name.parts.size() > 1 && l.decl && (l.decl->kind == NodeKind::VariableDecl || l.decl->kind == NodeKind::EnumeratorDecl))

@@ -976,7 +976,17 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
     if (constant && l.decl->kind == NodeKind::TemplateParamDecl && ctx.subst)
       if (const Ty* bound = ctx.subst->find(l.decl); bound && bound->kind == TyKind::Value && bound->decl)
         return bound; // a function passed on (`Op<func>` inside a template given one)
-    if (constant)
+    // `MatrixBase<Derived>::SizeAtCompileTime` through MatrixBase's `using Base::SizeAtCompileTime;`: the member of the class
+    // the using-declaration names, under the arguments the qualifier gives it, a specialization's where they pick one, as an
+    // expression reads it (constOfUsingDeclaredMember). Until 2026-12-15 the using-declaration's target under the arguments
+    // of the class that declares the using-declaration: no constant where it names the base's parameters (Eigen's
+    // cross_impl), the primary's member where the base's arguments pick a specialization, silently.
+    if (l.decl && (constant || l.decl->kind == NodeKind::UsingNameDecl) && constOfUsingDeclaredMember(an, l, ctx, depth + 1, v))
+    {
+      if (!v)
+        return types.unknown(); // (the class names no such member, or its value is no constant)
+    }
+    else if (constant)
     {
       Subst qs; // `Array<int, Bits<int16_t>::valueBits>`: the member under the instantiation's arguments
       const Ty* qualifier = nullptr;

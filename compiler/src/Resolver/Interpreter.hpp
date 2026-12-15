@@ -290,6 +290,13 @@
 
   std::optional<ConstValue> constName(NameExpr* n, const TypeContext& ctx);
 
+  // A qualified name of a class's member that the class's using-declaration names (`MatrixBase<D>::Size` with MatrixBase's
+  // `using Base::Size;`, `Derived<T>::Value` with `using Base<T>::Value;`): whether it is one whose classes the arguments
+  // here name, and then in out the member of the class the using-declaration's qualifier names under the arguments of the
+  // instance the name's qualifier names, a specialization's where they pick one, or none where that class declares none.
+  // Read so by every constant of the name, an expression's (constName) and a template argument's (templateArgument).
+  bool constOfUsingDeclaredMember(const QualifiedName& name, const Lookup& l, const TypeContext& ctx, int depth, std::optional<ConstValue>& out);
+
   // `args...`, `forward<Args>(args)...`: a pack expansion (the parser's postfix `...`).
   static bool constIsExpansion(const Expr* e);
 
