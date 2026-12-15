@@ -1,0 +1,87 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): an `if constexpr` whose condition calls a function or reads a constant of another file is decided again when an edit takes that function or constant out, so that the build says its condition is no constant, as a build from scratch does, and again when it comes back with another value
+// found by the edit fuzzer (2026-12-15, seed 159, language/consteval_floats): the walk of a function that read what an edit took out kept the branch its old walk took of each `if constexpr` whose condition it could no longer evaluate, and codegen took that branch, where a build from scratch says the condition is no constant
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  if constexpr (wide())
+    std::println("wide");
+  else
+    std::println("narrow");
+  if constexpr (LIMIT > 2)
+    std::println("over two");
+  return 0;
+}
+// expect: wide
+// expect: over two
+//--- file: probe.kpp
+bool wide() { return true; }
+//--- file: limit.kpp
+constexpr i32 LIMIT = 3;
+//--- step: wide taken out
+i32 main()
+{
+  if constexpr (wide())
+    std::println("wide");
+  else
+    std::println("narrow");
+  if constexpr (LIMIT > 2)
+    std::println("over two");
+  return 0;
+}
+// error: error: 'wide' is not declared
+// error: error: the condition of an if constexpr is not a constant expression (in main())
+//--- file: probe.kpp
+bool other() { return true; }
+//--- file: limit.kpp
+constexpr i32 LIMIT = 3;
+//--- step: wide added again, false
+i32 main()
+{
+  if constexpr (wide())
+    std::println("wide");
+  else
+    std::println("narrow");
+  if constexpr (LIMIT > 2)
+    std::println("over two");
+  return 0;
+}
+// expect: narrow
+// expect: over two
+//--- file: probe.kpp
+bool wide() { return false; }
+//--- file: limit.kpp
+constexpr i32 LIMIT = 3;
+//--- step: LIMIT taken out
+i32 main()
+{
+  if constexpr (wide())
+    std::println("wide");
+  else
+    std::println("narrow");
+  if constexpr (LIMIT > 2)
+    std::println("over two");
+  return 0;
+}
+// error: error: 'LIMIT' is not declared
+// error: error: the condition of an if constexpr is not a constant expression (in main())
+//--- file: probe.kpp
+bool wide() { return false; }
+//--- file: limit.kpp
+constexpr i32 OTHER = 3;
+//--- step: LIMIT added again, 1
+i32 main()
+{
+  if constexpr (wide())
+    std::println("wide");
+  else
+    std::println("narrow");
+  if constexpr (LIMIT > 2)
+    std::println("over two");
+  return 0;
+}
+// expect: narrow
+//--- file: probe.kpp
+bool wide() { return false; }
+//--- file: limit.kpp
+constexpr i32 LIMIT = 1;

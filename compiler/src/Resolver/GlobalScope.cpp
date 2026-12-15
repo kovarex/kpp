@@ -3265,6 +3265,20 @@ namespace
   // The walk unit's declaration, from its key in Impl::declDependencies (its address and the
   // unit's kind in the low bits a declaration's alignment leaves free).
   const Decl* walkUnitDecl(uintptr_t key) { return reinterpret_cast<const Decl*>(key & ~uintptr_t(7)); }
+
+  // What the walks decided of an `if constexpr` (IfStmt::constexprKnown, constexprSeen), and of those in the copies of a
+  // `for constexpr`'s body for its elements: undecided, as a build from scratch parses them.
+  void forgetConstexprDecision(Node* n)
+  {
+    if (n->kind == NodeKind::IfStmt)
+    {
+      static_cast<IfStmt*>(n)->constexprKnown = -1;
+      static_cast<IfStmt*>(n)->constexprSeen = 0;
+    }
+    else if (n->kind == NodeKind::ForConstexprStmt)
+      for (Stmt* copy : static_cast<ForConstexprStmt*>(n)->elementBodies)
+        forEachNode(copy, forgetConstexprDecision);
+  }
 }
 
 void GlobalScope::forgetWalks(const ParsedFile& file)
@@ -3302,8 +3316,13 @@ void GlobalScope::forgetWalks(const ParsedFile& file)
   // arguments from its initializer): kept, the walk again took them for the answer instead of
   // deducing them from what they read now (a return type edited: `Boxed b(unitDepth())` kept
   // Boxed<int>, its initializer Boxed<long long>).
+  // So are the branches it took of each `if constexpr`, which codegen and the flow checks read: a condition the walk no longer
+  // evaluates kept the old walk's. (Until 2026-12-15 a constant that a function's `if constexpr` read, taken out, left the
+  // function the branch it took, where a build from scratch has codegen evaluate the condition, which says it is no
+  // constant: kpp/server_if_constexpr_reading_a_name_taken_out_is_decided_again; found by the edit fuzzer, seed 159.)
   forEachNode(file.decls, [](Node* n)
   {
+    forgetConstexprDecision(n);
     if (n->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(n)->body)
       forEachNode(static_cast<FunctionDecl*>(n)->body, [](Node* m)
       {
