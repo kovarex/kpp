@@ -1,0 +1,7 @@
+namespace shapes
+{
+struct Thing
+{
+  i32 sides = 7;
+};
+}

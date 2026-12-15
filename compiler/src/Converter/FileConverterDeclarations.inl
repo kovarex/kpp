@@ -1144,8 +1144,11 @@
         counts.add("namespace- and class-scope objects initialized by a brace list in parentheses written `= {...}`");
         return;
       }
-      // `T x = T(args)`: the type written again (its C++ text, mapped as the token pass maps it),
-      // without the declaration's own const.
+      // `T x = T(args)`: the type written again (its C++ text, mapped as the token pass maps it, its names that a
+      // using-directive or a using-declaration of std finds qualified as there: qualifyDirectiveNames), without the
+      // declaration's own const. (Until 2026-12-15 written as C++ spelled it: freestyle's AppConfig.h `static const string
+      // APPLICATION_NAME("APPNAME");` under `using namespace std;` was `const std::String APPLICATION_NAME =
+      // string("APPNAME");`, "'string' is not declared", 14 times in Blender's conversion, gflags' `argv0` too.)
       uint32_t nameStart = open;
       if (nameStart > 0 && toks[nameStart - 1].getKind() == TokenKind::Identifier)
         --nameStart;
@@ -1174,7 +1177,7 @@
         todo(toks[open].offset, "a namespace- or class-scope object initialized by parentheses whose type could not be written again: written as it was");
         return;
       }
-      insert(toks[open].offset, " = " + mapStdText(typeText));
+      insert(toks[open].offset, " = " + mapStdText(qualifyDirectiveNames(typeText, toks[typeStart].offset)));
       counts.add("namespace- and class-scope objects initialized by parentheses written `= T(args)` (a library class, an alias, a class with an InitializerList constructor)");
     }
 

@@ -1,0 +1,3 @@
+std::String* firstJoin(const std::String& a, const std::String& b);
+
+std::String* firstJoin(const std::String& a, const std::String& b) { return new std::String(a + b); }

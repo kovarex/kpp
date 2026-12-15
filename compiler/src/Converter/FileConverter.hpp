@@ -2617,8 +2617,17 @@
           bareCallAt.emplace(call->callee->token, call);
         else if (auto* b = static_cast<BinaryExpr*>(n); n->kind == NodeKind::BinaryExpr && !in.c && !b->isKeyword &&
                  P(b->op) == P::Pipe && b->lhs && b->rhs && b->rhs->kind == NodeKind::NameExpr)
+        {
           if (uint32_t name = reverseAdaptorAt(b->token); name != UINT32_MAX)
             reversePipes[name] = {leftmostTokenOf(b->lhs), b->token, name + 4};
+        }
+        else if (const Type* trailing = n->kind == NodeKind::FunctionDecl ? static_cast<const FunctionDecl*>(n)->trailingReturn
+                                        : n->kind == NodeKind::LambdaExpr ? static_cast<const LambdaExpr*>(n)->returnType
+                                                                          : nullptr)
+        {
+          if (uint32_t first = leftmostTypeToken(trailing); first > 0 && first < toks.size() && toks[first - 1].is(P::Arrow))
+            trailingReturnTypes.insert(first);
+        }
       });
       seedHeaderMacros();
       collectIteratorClassParameters();
@@ -3596,6 +3605,10 @@
     // `Scalar * PerpCW(V)` and `DistanceSquared` in `Valid && DistanceSquared(A, B) < K`, which declaredNameAt's tokens
     // alone take for `T* f(...)` and `T&& f(...)`.
     std::unordered_set<uint32_t> nameExprTokens;
+    // The first token of each trailing return type, a function's (`auto name() const -> string`) or a lambda's (`[&](int
+    // i) -> string {`), where it follows the `->`: a type's name, which the token pass converts as a name in code, where a
+    // name after `->` is otherwise a member's (afterMemberArrow).
+    std::unordered_set<uint32_t> trailingReturnTypes;
     // The names of the file's enumerators where each is declared (`enum class Shape { Number, Word };`).
     std::set<uint32_t> enumeratorTokens;
     // The bare calls (`f(x)`, the callee a name of one part) by their callee's token, for the program's functions C++
@@ -3785,11 +3798,13 @@
     const std::set<std::string>* scopedHeaders = nullptr; // their interface headers' names (zlib.h), included as "zlib.h" too
     const std::map<std::string, std::vector<std::string>>* scopedHeaderImports = nullptr; // what an include of one still imports
     // The std names this file brought in with a using-declaration (XmlTestReporter.cpp's `using
-    // std::ostream;`), by their kpp names, and the `}` that ends the block it is in (the file's end at file scope; the
-    // farthest, when there are several): the name's unqualified uses before it are the library's, but a declaration of it.
+    // std::ostream;`), by their kpp names, where the first is written (an offset) and the `}` that ends the block it is in
+    // (the file's end at file scope; the farthest, when there are several): the name's unqualified uses between are the
+    // library's, but a declaration of it.
     struct StdUsingName
     {
       std::string kppName;
+      uint32_t begin = UINT32_MAX;
       uint32_t end = 0;
     };
     std::map<std::string, StdUsingName> stdUsingNames;
