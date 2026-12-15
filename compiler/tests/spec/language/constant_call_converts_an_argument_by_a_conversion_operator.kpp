@@ -1,5 +1,5 @@
-// spec: a constant expression calls a function whose argument a class's conversion operator converts, as a run does: `takes(RefNull(3))` with `constexpr bool takes(const Str& s)` and RefNull's `implicit constexpr operator Str()`, a parameter taken by value and a member function's alike (`true true true`)
-// pending: the evaluator calls no function whose argument converts by a conversion operator: "the constexpr variable a is no constant" (found with classes/operator_conversions_by_two_functions_are_alike; clang and g++ evaluate each, and a converting constructor's conversion is evaluated)
+// spec: a constant expression converts an object of a class to another class by its conversion operator, as a run does: an argument (`takes(RefNull(3))` with `constexpr bool takes(const Str& s)` and RefNull's `implicit constexpr operator Str()`, a parameter taken by value, a member function's: `true true true`), a copy-initialization (`Str s = RefNull(104);`), a direct one (`Str s(RefNull(105));`, and by an operator not marked implicit) and a return (`return RefNull(103);`): `104 105 103 206`, as clang and g++ give them
+// found with classes/operator_conversions_by_two_functions_are_alike: until 2026-12-15 each was "the constexpr variable a is no constant", the evaluator constructing the class from the object by its constructors alone (a converting constructor's conversion was evaluated)
 struct Str
 {
   i32 v = 0;
@@ -13,15 +13,46 @@ struct RefNull
   implicit constexpr operator Str() const { return Str(this.v); }
 };
 
+// (not marked implicit: a direct-initialization's alone)
+struct Plain
+{
+  i32 v = 0;
+  constexpr operator Str() const { return Str(this.v + 200); }
+};
+
 constexpr bool takes(const Str& s) { return s.v == 3; }
 constexpr bool byValue(Str s) { return s.v == 3; }
+constexpr Str make() { return RefNull(103); }
+
+constexpr i32 copyInit()
+{
+  Str s = RefNull(104);
+  return s.v;
+}
+
+constexpr i32 directInit()
+{
+  Str s(RefNull(105));
+  return s.v;
+}
+
+constexpr i32 explicitDirect()
+{
+  Str s(Plain(6));
+  return s.v;
+}
 
 constexpr bool a = takes(RefNull(3));
 constexpr bool b = byValue(RefNull(3));
 constexpr bool c = Str(3).same(RefNull(3));
+constexpr i32 d = copyInit();
+constexpr i32 e = directInit();
+constexpr i32 f = make().v;
+constexpr i32 g = explicitDirect();
 
 i32 main()
 {
   std::println(a, " ", b, " ", c);
+  std::println(d, " ", e, " ", f, " ", g);
   return 0;
 }
