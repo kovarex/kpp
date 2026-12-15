@@ -3293,6 +3293,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   {
     const Ty* key;
     std::string vtableText, descriptorText;
+    std::string vtableName, typeInfoName; // (a class made again under its name takes them out of the modules: below)
   };
   std::vector<KeptTables> keptTables;
   // A dropped layout's destructor helper (`@kpp.dtor.X`): its code is the layout's (the members it destroys), so it goes
@@ -3405,7 +3406,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     {
       const StructInfo& info = sh.structs[key];
       if (!info.vtableText.empty() || !info.descriptorText.empty())
-        keptTables.push_back({key, info.vtableText, info.descriptorText});
+        keptTables.push_back({key, info.vtableText, info.descriptorText, info.vtableName, info.typeInfoName});
       droppedNames.push_back(info.name);
     }
     // A text other than a function's that names one of them.
@@ -4343,6 +4344,24 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // Per module: the tables of those layouts (their vtables, their descriptors) taken out of it before the emission (below), by
   // their names.
   std::vector<std::vector<std::string>> tablesTakenOut(sh.moduleCount);
+  auto takeTableOut = [&](const std::string& name, const std::string& text)
+  {
+    if (name.empty() || text.empty())
+      return;
+    for (unsigned k = 0; k < sh.moduleCount; ++k)
+    {
+      if (!sh.vtablesIn[k].count(name))
+        continue;
+      std::vector<std::string>& entries = sh.keptModuleEntries[k];
+      auto at = std::find(entries.begin(), entries.end(), text);
+      if (at == entries.end())
+        continue;
+      entries.erase(at);
+      sh.vtablesIn[k].erase(name);
+      sh.tableUsers[k].erase(name);
+      tablesTakenOut[k].push_back(name);
+    }
+  };
   for (auto& [t, info] : sh.closures)
     if (auto writer = sh.closureWriters.find(t);
         droppedNames.count(info.functionName) ||
@@ -4582,22 +4601,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       // kpp/server_override_added_to_a_class_a_function_template_declares_is_called).
       for (const Ty* key : goneKeys)
       {
-        const StructInfo& info = sh.structs[key];
-        for (auto [name, text] : {std::pair{&info.vtableName, &info.vtableText}, std::pair{&info.typeInfoName, &info.descriptorText}})
-          if (!name->empty() && !text->empty())
-            for (unsigned k = 0; k < sh.moduleCount; ++k)
-            {
-              if (!sh.vtablesIn[k].count(*name))
-                continue;
-              std::vector<std::string>& entries = sh.keptModuleEntries[k];
-              auto at = std::find(entries.begin(), entries.end(), *text);
-              if (at == entries.end())
-                continue;
-              entries.erase(at);
-              sh.vtablesIn[k].erase(*name);
-              sh.tableUsers[k].erase(*name);
-              tablesTakenOut[k].push_back(*name);
-            }
+        takeTableOut(sh.structs[key].vtableName, sh.structs[key].vtableText);
+        takeTableOut(sh.structs[key].typeInfoName, sh.structs[key].descriptorText);
       }
       for (auto it = sh.structsByType.begin(); it != sh.structsByType.end();)
         it = goneLayouts.count(it->second) ? sh.structsByType.erase(it) : std::next(it);
@@ -4623,6 +4628,17 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       sh.finalDestruction.clear();
     }
   }
+  // So do those of a changed layout's class made again under its name (dropped, its layout held as it was by keptTables, and
+  // gone: a local class of an instance checked again as it read the changed class), whose new class's table differs (a
+  // function its base overrides now, a slot its base adds). Until 2026-12-15 they stayed, the module's record of their names
+  // keeping the new class's out, SILENT: a function template's local class went on calling its base's base's function through
+  // its table once an override of it was added to its base (kpp/server_local_class_of_an_instance_follows_its_base_s_table).
+  for (const KeptTables& kept : keptTables)
+    if (layoutsGone.count(kept.key))
+    {
+      takeTableOut(kept.vtableName, kept.vtableText);
+      takeTableOut(kept.typeInfoName, kept.descriptorText);
+    }
   for (const std::string& name : droppedNames.names)
   {
     sh.lambdaInstances.erase(name);

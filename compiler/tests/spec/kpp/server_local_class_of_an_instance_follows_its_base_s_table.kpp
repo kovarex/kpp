@@ -1,0 +1,109 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives, and incremental (docs/compile-speed.md, "The compile server"): a class that a function template declares, derived from a class an edit gives an override of its base's virtual function, is made again with the instance checked again, and its table calls the override, through the base's base too; the override taken out again, it calls the base's base's function (until 2026-12-15 the class made again kept the old class's table, whose name it has, silently: `r.f()` printed 1 where a build from scratch printed 2)
+// found by the edit fuzzer (seed 204, its virtual functions added: classes/polymorphic_local_class_of_a_template_made_for_a_lambda)
+// steps: incremental
+//--- step: the program
+class Root
+{
+public:
+  virtual i32 f() const { return 1; }
+};
+
+template<typename F>
+Helper* makeHelper(F f)
+{
+  class Inner : public Helper
+  {
+  public:
+    Inner(F g) : g(g) {}
+    virtual i32 run() const override { return this.g(); }
+    F g;
+  };
+  return new Inner(f);
+}
+
+i32 main()
+{
+  Helper* h = makeHelper([]() { return 7; });
+  const Root& r = *h;
+  std::println(h->run(), " ", r.f());
+  delete h;
+  return 0;
+}
+// expect: 7 1
+//--- file: helper.kpp
+class Helper : public Root
+{
+public:
+  virtual i32 run() const { return 0; }
+};
+//--- step: an override of Root's f added to Helper
+class Root
+{
+public:
+  virtual i32 f() const { return 1; }
+};
+
+template<typename F>
+Helper* makeHelper(F f)
+{
+  class Inner : public Helper
+  {
+  public:
+    Inner(F g) : g(g) {}
+    virtual i32 run() const override { return this.g(); }
+    F g;
+  };
+  return new Inner(f);
+}
+
+i32 main()
+{
+  Helper* h = makeHelper([]() { return 7; });
+  const Root& r = *h;
+  std::println(h->run(), " ", r.f());
+  delete h;
+  return 0;
+}
+// expect: 7 2
+//--- file: helper.kpp
+class Helper : public Root
+{
+public:
+  virtual i32 run() const { return 0; }
+  virtual i32 f() const override { return 2; }
+};
+//--- step: taken out again
+class Root
+{
+public:
+  virtual i32 f() const { return 1; }
+};
+
+template<typename F>
+Helper* makeHelper(F f)
+{
+  class Inner : public Helper
+  {
+  public:
+    Inner(F g) : g(g) {}
+    virtual i32 run() const override { return this.g(); }
+    F g;
+  };
+  return new Inner(f);
+}
+
+i32 main()
+{
+  Helper* h = makeHelper([]() { return 7; });
+  const Root& r = *h;
+  std::println(h->run(), " ", r.f());
+  delete h;
+  return 0;
+}
+// expect: 7 1
+//--- file: helper.kpp
+class Helper : public Root
+{
+public:
+  virtual i32 run() const { return 0; }
+};
