@@ -1207,6 +1207,95 @@ void alignToDeclarations(const std::vector<Token>& a, std::string_view ta, const
   }
 }
 
+// A namespace's or a class's end (its `}`, and a class's `;`) that the diff kept at another place, or at none, where its head
+// (its first token to its `{`) is kept at a new container's of its kind: kept at that container's end instead, where the
+// places stay in order. An old token the diff kept there (a function's `}`) then has none. A function added at a namespace's
+// end, beside functions added after the namespace, has a `}` of its own beside the namespace's, and the diff kept the
+// namespace's at the last added function's (one run added between the two, the new namespace's `}` in it); taken out again,
+// the namespace's `}` was one of the run taken out, and the last function's kept at the namespace's. Until 2026-12-15 either
+// left a `}` with no place: "a change outside whole functions", a build from scratch.
+void keepContainerEnds(const std::vector<Token>& a, const std::vector<Token>& b, const std::vector<Decl*>& oldContainers,
+                       const std::vector<Decl*>& newContainers, std::vector<uint32_t>& map)
+{
+  const uint32_t none = UINT32_MAX;
+  struct Braces
+  {
+    uint32_t open = UINT32_MAX, close = UINT32_MAX, end = UINT32_MAX; // its `{`, its `}`, one past its end (a class's `;`)
+  };
+  auto bracesOf = [](const Decl* c, const std::vector<Token>& tokens)
+  {
+    Braces braces;
+    if (c->endToken == 0 || c->endToken > tokens.size() || !tokens[c->endToken - 1].is(P::RBrace))
+      return braces;
+    int depth = 0;
+    for (uint32_t k = c->token; k + 1 < c->endToken && braces.open == UINT32_MAX; ++k)
+      if (tokens[k].is(P::LParen) || tokens[k].is(P::LBracket))
+        ++depth;
+      else if (tokens[k].is(P::RParen) || tokens[k].is(P::RBracket))
+        --depth;
+      else if (depth == 0 && tokens[k].is(P::LBrace))
+        braces.open = k;
+    if (braces.open == UINT32_MAX)
+      return braces;
+    braces.close = c->endToken - 1;
+    braces.end = c->endToken < tokens.size() && tokens[c->endToken].is(P::Semi) ? c->endToken + 1 : c->endToken;
+    return braces;
+  };
+  std::unordered_map<uint32_t, const Decl*> newAt; // a new container's first token -> it
+  for (const Decl* c : newContainers)
+    if (c->kind == NodeKind::NamespaceDecl || c->kind == NodeKind::ClassDecl)
+      newAt[c->token] = c;
+  std::vector<uint32_t> from(b.size(), none); // a new token -> the old token kept there
+  for (uint32_t k = 0; k < map.size(); ++k)
+    if (map[k] != none)
+      from[map[k]] = k;
+  // (the inner ones first: an outer container's end then has the inner one's at its place before it)
+  for (auto c = oldContainers.rbegin(); c != oldContainers.rend(); ++c)
+  {
+    if (((*c)->kind != NodeKind::NamespaceDecl && (*c)->kind != NodeKind::ClassDecl) || (*c)->token >= map.size() || map[(*c)->token] == none)
+      continue;
+    auto it = newAt.find(map[(*c)->token]);
+    if (it == newAt.end() || it->second->kind != (*c)->kind)
+      continue;
+    Braces was = bracesOf(*c, a), now = bracesOf(it->second, b);
+    if (was.open == none || now.open == none || was.end > map.size() || was.open - (*c)->token != now.open - it->second->token ||
+        was.end - was.close != now.end - now.close)
+      continue;
+    bool head = true, there = true;
+    for (uint32_t k = (*c)->token; head && k <= was.open; ++k)
+      head = map[k] == map[(*c)->token] + (k - (*c)->token);
+    for (uint32_t k = 0; k < was.end - was.close; ++k)
+      there = there && map[was.close + k] == now.close + k;
+    if (!head || there)
+      continue;
+    std::vector<std::pair<uint32_t, uint32_t>> taken; // (an old token kept at the new end, its place)
+    for (uint32_t k = 0; k < was.end - was.close; ++k)
+      if (uint32_t s = from[now.close + k]; s != none && s != was.close + k)
+      {
+        taken.push_back({s, map[s]});
+        map[s] = none;
+      }
+    uint32_t before = was.close, after = was.end;
+    while (before > 0 && map[before - 1] == none)
+      --before;
+    while (after < map.size() && map[after] == none)
+      ++after;
+    if ((before > 0 && map[before - 1] >= now.close) || (after < map.size() && map[after] < now.end))
+    {
+      for (auto [s, place] : taken)
+        map[s] = place;
+      continue;
+    }
+    for (uint32_t k = 0; k < was.end - was.close; ++k)
+    {
+      if (map[was.close + k] != none)
+        from[map[was.close + k]] = none;
+      map[was.close + k] = now.close + k;
+      from[now.close + k] = was.close + k;
+    }
+  }
+}
+
 bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out, std::string& why)
 {
   const ParsedFile& old = *kept.parsed[i];
@@ -1261,6 +1350,7 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
   };
   alignToDeclarations(oldTokens, oldText, out.tokens, out.text, boundsOf(oldTokens, oldFunctions, oldContainers, oldMembers),
                       boundsOf(out.tokens, newFunctions, newContainers, newMembers), out.map);
+  keepContainerEnds(oldTokens, out.tokens, oldContainers, newContainers, out.map);
   std::vector<bool> oldCovered(oldTokens.size(), false), newCovered(out.tokens.size(), false);
   // Classes of namespaces added or removed whole (plainClass): a fixture test's, which the parser declares beside the test's
   // function (parseTest), or one written. A kept class is one whose head (its first token, its attributes included, to its `{`)
