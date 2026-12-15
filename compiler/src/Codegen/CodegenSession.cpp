@@ -4516,6 +4516,34 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
             }
     if (!goneKeys.empty())
     {
+      // What the emitters write once for the program and made for one of them, under its name (Shared::emittedShared): the
+      // exception runtime's type information of a class thrown or caught, or of a pointer to it (Emitter::typeinfoFor,
+      // handlerTypeinfo), in the shared definitions, listing the class's public bases. A class made again under the name (a
+      // base made private, a base renamed) finds it made, and the handlers' search reads the old class's bases: codegen in
+      // full, as for a changed layout's (its destructor helper goes below: dropDestructorHelper). Until 2026-12-15 it stayed,
+      // SILENT: a Boom whose base std::Exception was made private was still caught by `catch (std::Exception&)`, and a
+      // pointer to it by `catch (std::Exception*)` (found by the edit fuzzer, seed 159;
+      // kpp/server_thrown_class_whose_base_is_made_private_is_caught_as_from_scratch).
+      // (named by its layout's name, or by the class's own where it is a pointer's: `@"kpp.ti.Boom*"`)
+      auto names = [](const std::string& name, const std::string& what)
+      {
+        auto part = [](char c) { return std::isalnum((unsigned char)c) || c == '_'; };
+        for (size_t at = what.empty() ? std::string::npos : name.find(what); at != std::string::npos; at = name.find(what, at + 1))
+          if ((at == 0 || (!part(name[at - 1]) && name[at - 1] != ':')) && (at + what.size() == name.size() || !part(name[at + what.size()])))
+            return true;
+        return false;
+      };
+      for (const Ty* key : goneKeys)
+      {
+        const std::string& structName = sh.structs[key].name;
+        std::string own = structName.substr(std::min<size_t>(8, structName.size())), shown = e.types.toString(key, &e.symbols);
+        for (auto& [name, done] : sh.emittedShared)
+          if (done && name != "@kpp.dtor." + own && (names(name, own) || names(name, shown)))
+          {
+            out.declined = "the class " + shown + ", which an edit took out, has " + name + " made for it";
+            return out;
+          }
+      }
       // Their tables go from the modules that stored them, with each module's record of them (Shared::vtablesIn, tableUsers):
       // what stored a vtable or named a descriptor named the class, and is emitted again or went, so that a class of the same
       // name gives a module its own tables where its code asks for them, as a build from scratch does: a class whose head an
