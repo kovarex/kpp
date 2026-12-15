@@ -628,7 +628,12 @@ public:
   bool ends_with(StringView suffix) const { return StringView(this).endsWith(suffix); }
   bool ends_with(char c) const { return !this.empty() && this.back() == c; }
 
-  bool operator==(const String& other) const noexcept
+  // A String compares with a String (or an object of a class derived from String) as it is, as C++'s comparisons of a
+  // basic_string, function templates that deduce it, do: no user-defined conversion to a String makes ==, < or <=> a
+  // candidate, so a class that converts to a String compares by its own operators (Blender's `name == ref` by its
+  // operator==(StringRef, StringRef), which a member taking `const String&` made ambiguous), a StringView by StringView's.
+  template<typename S>
+  bool operator==(const S& other) const noexcept requires(isBaseOf<String, S>)
   {
     ContainerSize length = this.size();
     return length == other.size() && memcmp(this.data(), other.data(), length) == 0;
@@ -640,7 +645,8 @@ public:
     return strlen(other) == (usize)length && memcmp(this.data(), other, length) == 0;
   }
 
-  bool operator<(const String& other) const
+  template<typename S>
+  bool operator<(const S& other) const requires(isBaseOf<String, S>)
   {
     ContainerSize length = this.size(), otherLength = other.size();
     i32 c = memcmp(this.data(), other.data(), length < otherLength ? length : otherLength);
@@ -648,7 +654,12 @@ public:
   }
 
   // Byte-wise as <: gives >, <= and >= with a String or a const char* (and `"x" < s` below).
-  strong_ordering operator<=>(const String& other) const { return strong_ordering(This::signOf(this.compare(other))); }
+  template<typename S>
+  strong_ordering operator<=>(const S& other) const requires(isBaseOf<String, S>)
+  {
+    return strong_ordering(This::signOf(this.compare(other)));
+  }
+
   strong_ordering operator<=>(const char* other) const { return strong_ordering(This::signOf(this.compare(other))); }
   static i8 signOf(i32 compared) { return compared < 0 ? -1 : compared > 0 ? 1 : 0; }
 

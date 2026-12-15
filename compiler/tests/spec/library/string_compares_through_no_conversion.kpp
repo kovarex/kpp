@@ -1,0 +1,27 @@
+// spec: a String's ==, < and <=> take a String (or an object of a class derived from String) as it is, and a const char*, as C++'s comparisons of a basic_string, function templates that deduce it: a class that converts to a String is compared by its own operators, so `name == other` and `name < other` of a String and a Ref, which converts to a String and has operator==(Ref, Ref) and operator<(Ref, Ref) comparing first letters, call Ref's (`true true false false`), and a String still compares with a String, a literal and a StringView (`true true true true true`)
+// blender: BLI_string_ref.hh's StringRef converts to a std::string and compares by its free operator==(StringRef, StringRef); kpp's String compared by a member taking `const String&`, which that conversion made a candidate: 31 "the operator == on std::String and StringRef is ambiguous", and the 14 `std::String == StringRefNull` called the member, where C++ calls Blender's operator (clang and g++: 1 1 0 0)
+extern "C" import "string.h";
+
+struct Ref
+{
+  const char* text = nullptr;
+  implicit Ref(const std::String& s) : text(s.c_str()) {}
+  implicit Ref(const char* t) : text(t) {}
+  implicit operator std::String() const { return std::String(this.text); }
+};
+
+// (equal where the first letters are, which the strings' own equality is not)
+bool operator==(Ref a, Ref b) { return a.text[0] == b.text[0]; }
+bool operator<(Ref a, Ref b) { return a.text[0] < b.text[0]; }
+
+i32 main()
+{
+  std::String name = "abc";
+  Ref other("axe");
+  std::StringView view = "abc";
+  std::println(name == other, " ", other == name, " ", name < other, " ", other < name);
+  std::String same = "abc";
+  std::String after = "abd";
+  std::println(name == same, " ", name == "abc", " ", name == view, " ", name < after, " ", (name <=> same) == 0);
+  return 0;
+}
