@@ -4313,6 +4313,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // same name) was laid out again after the emission, the new class having its name: `.2` after it (spec
   // kpp/server_local_class_of_an_instance_checked_again_keeps_its_name).
   std::unordered_set<const Ty*> layoutsGone;
+  // Per module: the tables of those layouts (their vtables, their descriptors) taken out of it before the emission (below), by
+  // their names.
+  std::vector<std::vector<std::string>> tablesTakenOut(sh.moduleCount);
   for (auto& [t, info] : sh.closures)
     if (auto writer = sh.closureWriters.find(t);
         droppedNames.count(info.functionName) ||
@@ -4513,6 +4516,34 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
             }
     if (!goneKeys.empty())
     {
+      // Their tables go from the modules that stored them, with each module's record of them (Shared::vtablesIn, tableUsers):
+      // what stored a vtable or named a descriptor named the class, and is emitted again or went, so that a class of the same
+      // name gives a module its own tables where its code asks for them, as a build from scratch does: a class whose head an
+      // edit changed (a base made private, a base renamed), which the graft takes out and puts in again, or a class a function
+      // template declares, made again with the instance's edited body. Until 2026-12-15 they stayed, and the module's record
+      // of their names kept the new class's out, SILENT: dynamic_cast<Named*> of a Both whose base Named was made private
+      // went on finding it, and a call through the base of the template's class given an override ran the base's function
+      // (found by the edit fuzzer, seed 149; kpp/server_dynamic_cast_follows_a_class_whose_base_is_made_private_or_renamed,
+      // kpp/server_override_added_to_a_class_a_function_template_declares_is_called).
+      for (const Ty* key : goneKeys)
+      {
+        const StructInfo& info = sh.structs[key];
+        for (auto [name, text] : {std::pair{&info.vtableName, &info.vtableText}, std::pair{&info.typeInfoName, &info.descriptorText}})
+          if (!name->empty() && !text->empty())
+            for (unsigned k = 0; k < sh.moduleCount; ++k)
+            {
+              if (!sh.vtablesIn[k].count(*name))
+                continue;
+              std::vector<std::string>& entries = sh.keptModuleEntries[k];
+              auto at = std::find(entries.begin(), entries.end(), *text);
+              if (at == entries.end())
+                continue;
+              entries.erase(at);
+              sh.vtablesIn[k].erase(*name);
+              sh.tableUsers[k].erase(*name);
+              tablesTakenOut[k].push_back(*name);
+            }
+      }
       for (auto it = sh.structsByType.begin(); it != sh.structsByType.end();)
         it = goneLayouts.count(it->second) ? sh.structsByType.erase(it) : std::next(it);
       for (const Ty* key : goneKeys)
@@ -5676,7 +5707,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     Dropped& was = dropped[k];
     std::vector<Shared::Definition>& defs = sh.definitions[k];
     std::vector<Shared::OwnedEntry>& owned = sh.ownedEntries[k];
-    bool declared = !sh.moduleDecls[k].entries.empty(); // a first use declared something in this module
+    // (a first use declared something in this module, or a table of a class taken out went from it)
+    bool declared = !sh.moduleDecls[k].entries.empty() || !tablesTakenOut[k].empty();
     if (was.definitions.empty() && was.owned.empty() && defs.size() == was.keptDefinitions && owned.size() == was.keptOwned && !declared &&
         !layoutsReplaced)
       continue;
@@ -5746,6 +5778,31 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     for (const std::vector<std::string>& keys : literalsDropped)
       forgetConstants(emitters, keys);
   }
+  // A table of a class taken out (tablesTakenOut, above) that a text the module keeps names, and that no emission gave it again:
+  // codegen in full (none is expected: what stored or named the tables named the class).
+  for (unsigned k = 0; k < sh.moduleCount; ++k)
+    for (const std::string& name : tablesTakenOut[k])
+    {
+      if (sh.vtablesIn[k].count(name))
+        continue;
+      bool named = false;
+      auto names = [&](std::string_view text)
+      {
+        irNamesIn(text, [&](size_t at, size_t length) { named = named || text.substr(at, length) == name; });
+      };
+      for (const Shared::Definition& d : sh.definitions[k])
+        for (auto [at, length] : d.names)
+          named = named || std::string_view(d.text).substr(at, length) == name;
+      for (const Shared::OwnedEntry& o : sh.ownedEntries[k])
+        names(o.text);
+      for (const std::string& entry : sh.keptModuleEntries[k])
+        names(entry);
+      if (named)
+      {
+        out.declined = "the table " + name + " of a class an edit took out, which module " + std::to_string(k) + "'s kept code names";
+        return out;
+      }
+    }
   // A destructor helper that went with a type taken out (goneHelpers) and that a module's text names now, nothing having made it
   // again: codegen in full. Asked once the modules are assembled: a removed class's vtable that names its helper goes from them
   // there (dropUnusedTables). Such a text: a class instance taken out whose static member is destroyed at exit,

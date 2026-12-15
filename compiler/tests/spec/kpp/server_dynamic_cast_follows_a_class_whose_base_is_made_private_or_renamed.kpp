@@ -1,0 +1,151 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): a class whose head an edit changes (a base made private, made public again, a base class renamed where it is declared and where it is named), which the server takes out and puts in again, gives the modules that held its type information its new one, so that a dynamic_cast across its bases, in code the edit left as it was, finds the bases it has now
+// found by the edit fuzzer (2026-12-15, seed 149, a class renamed in classes/pointer_to_virtual_member_function): the modules kept the old class's vtable and descriptor, whose names are the new class's, and a cast to a base made private went on finding it, silently, as one to a base renamed found none
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  Both both;
+  std::println(asNamed(&both), " ", both.power());
+  return 0;
+}
+// expect: 4 17
+//--- file: classes.kpp
+class Prototype
+{
+public:
+  virtual ~Prototype() {}
+  virtual i32 power() const { return 17; }
+};
+
+class Both : public Prototype, public Named
+{
+};
+//--- file: named.kpp
+class Named
+{
+public:
+  i32 id = 4;
+};
+
+struct Holder
+{
+  Named* last = nullptr;
+};
+
+i32 asNamed(Prototype* p)
+{
+  Holder h;
+  h.last = dynamic_cast<Named*>(p);
+  return h.last ? h.last->id : -1;
+}
+//--- step: Both's base Named made private: a cast to it finds none
+i32 main()
+{
+  Both both;
+  std::println(asNamed(&both), " ", both.power());
+  return 0;
+}
+// expect: -1 17
+//--- file: classes.kpp
+class Prototype
+{
+public:
+  virtual ~Prototype() {}
+  virtual i32 power() const { return 17; }
+};
+
+class Both : public Prototype, private Named
+{
+};
+//--- file: named.kpp
+class Named
+{
+public:
+  i32 id = 4;
+};
+
+struct Holder
+{
+  Named* last = nullptr;
+};
+
+i32 asNamed(Prototype* p)
+{
+  Holder h;
+  h.last = dynamic_cast<Named*>(p);
+  return h.last ? h.last->id : -1;
+}
+//--- step: made public again
+i32 main()
+{
+  Both both;
+  std::println(asNamed(&both), " ", both.power());
+  return 0;
+}
+// expect: 4 17
+//--- file: classes.kpp
+class Prototype
+{
+public:
+  virtual ~Prototype() {}
+  virtual i32 power() const { return 17; }
+};
+
+class Both : public Prototype, public Named
+{
+};
+//--- file: named.kpp
+class Named
+{
+public:
+  i32 id = 4;
+};
+
+struct Holder
+{
+  Named* last = nullptr;
+};
+
+i32 asNamed(Prototype* p)
+{
+  Holder h;
+  h.last = dynamic_cast<Named*>(p);
+  return h.last ? h.last->id : -1;
+}
+//--- step: Named renamed Label where it is declared, and where it is named
+i32 main()
+{
+  Both both;
+  std::println(asNamed(&both), " ", both.power());
+  return 0;
+}
+// expect: 4 17
+//--- file: classes.kpp
+class Prototype
+{
+public:
+  virtual ~Prototype() {}
+  virtual i32 power() const { return 17; }
+};
+
+class Both : public Prototype, public Label
+{
+};
+//--- file: named.kpp
+class Label
+{
+public:
+  i32 id = 4;
+};
+
+struct Holder
+{
+  Label* last = nullptr;
+};
+
+i32 asNamed(Prototype* p)
+{
+  Holder h;
+  h.last = dynamic_cast<Label*>(p);
+  return h.last ? h.last->id : -1;
+}
