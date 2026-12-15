@@ -682,10 +682,28 @@ size_t GlobalScope::checkInstanceStaticAsserts(size_t from)
   // game's again, 0.15 s).
   from = std::max(from, impl->instanceChecksStanding.load());
   std::vector<const Ty*> instances = impl->types.classInstances(from);
+  // An instance made of a class a compile server's edit took out (`Box<Small>` of the Small that the edit adding a base to it
+  // made again: Impl::takenOut), which the type table keeps and a build from scratch never makes: none of it is checked.
+  std::unordered_set<const Decl*> takenOut;
+  {
+    std::lock_guard lock(impl->takenOutMutex);
+    takenOut = impl->takenOut;
+  }
+  auto madeOfTakenOut = [&](auto& self, const Ty* t, int depth) -> bool
+  {
+    if (!t || depth > 64)
+      return false;
+    if ((t->decl && takenOut.count(t->decl)) || self(self, t->inner, depth + 1))
+      return true;
+    for (const Ty* a : t->args)
+      if (self(self, a, depth + 1))
+        return true;
+    return false;
+  };
   auto checkOne = [&](const Ty* cls)
   {
     if (!cls->decl || cls->decl->kind != NodeKind::ClassDecl || cls->isConst || cls->isVolatile || !cls->isKnown() ||
-        impl->types.isDependent(cls) || Impl::mentionsUnknown(cls))
+        impl->types.isDependent(cls) || Impl::mentionsUnknown(cls) || (!takenOut.empty() && madeOfTakenOut(madeOfTakenOut, cls, 0)))
       return;
     // The primary's arguments that pick a specialisation (`Atomic<SharedPtr<Config>>`) instantiate
     // the specialisation's body, not the primary's: its own instance is walked by itself.
@@ -755,9 +773,11 @@ size_t GlobalScope::checkInstanceStaticAsserts(size_t from)
       params.push(static_cast<TemplateParamDecl*>(p)->name, p);
     Impl::TypeContext ctx{c->ownScope ? c->ownScope : impl->lexicalScopeOf(c), &params, subst.empty() ? nullptr : &subst,
                           c->file ? c->file->tokens : nullptr, c->file ? c->file->text : std::string_view()};
+    checkingInstanceAsserts = true;
     for (Decl* m : membersRead(c))
       if (m->kind == NodeKind::StaticAssertDecl)
         impl->checkStaticAssert(static_cast<StaticAssertDecl*>(m), ctx, impl->types.toString(cls, &impl->symbols));
+    checkingInstanceAsserts = false;
   };
   // On every thread (the code generator's levels are done when it runs: 87,252 instances in the game, 1.7 s on
   // one thread, B's profile 2026-11-07): what an instance reports goes into sets and layoutAsserts, which
@@ -779,7 +799,18 @@ size_t GlobalScope::checkInstanceStaticAsserts(size_t from)
   return from + instances.size();
 }
 
-void GlobalScope::forgetInstanceChecks() { impl->instanceChecksStanding = 0; }
+void GlobalScope::forgetInstanceChecks()
+{
+  impl->instanceChecksStanding = 0;
+  // So are the asserts they left to the code generator's layouts (`static_assert(sizeof(T) <= 8)` of a class): the checks
+  // leave them again, for the instances there are now. Until 2026-12-15 they stayed, and of an instance's two the code
+  // generator took the first, the old one: a class whose head an edit changed, made again under its name, was checked as the
+  // old class, SILENTLY: `Box<Small>` built, its assert of 8 bytes at most passed, after a base of 16 bytes was added to
+  // Small, where a build from scratch fails (found by the edit fuzzer, seed 159, library/atomic_ref, as a missing error:
+  // kpp/server_class_instance_s_static_assert_follows_its_argument_s_new_base).
+  std::lock_guard lock(impl->checkerErrorsMutex);
+  std::erase_if(impl->layoutAsserts, [](const Impl::LayoutAssert& a) { return a.ofInstanceCheck; });
+}
 
 std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked)
 {

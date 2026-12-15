@@ -323,16 +323,18 @@ has its definition made again in the shared declarations, and the modules are as
 keeps the types whose layouts its evaluation measured (a size, an alignment, a member's offset), and is evaluated again
 when one of those layouts changed, as when a body it ran was edited. Once everything is emitted, every static_assert on
 a class's size or alignment, which the checker leaves to codegen's layouts, is checked again, as a build from scratch
-checks them: a layout may have changed, and a walk done again may have met a new one. A concept and a
-using-declaration have no code: one whose walk read a changed name or an edited function's name changes nothing in
-codegen. A declaration without a body whose walk read a changed name (a member function's reads its bases' members)
-has its definition emitted again, and none when it is never defined. Its default arguments are held by the callers
-that leave them out: a literal, or an enumerator whose enumeration's values up to it are literals, is compared once
-the walks are done, and when its walk decided what it decided before, of a parameter of an arithmetic, pointer or
-enumeration type, it is the constant it was. A function made on demand (an instance, a defaulted function) that no
-text reaches any more, its last call edited out, is dropped with what only it named, since a build from scratch would
-not make it; so is a helper written once for the program (Windows' `kpp_destroy_unwinding`, which destroys an object
-whose destructor may throw while an exception unwinds) that no text names any more. Then it assembles again only the modules whose definitions changed, and the back end compiles only those
+checks them: a layout may have changed, and a walk done again may have met a new one. The class instances' own (an
+assert in a class template's body on its argument's size) are met again first, by the instances there are now, none of a
+class an edit took out and made again under its name. A concept and a using-declaration have no code: one whose walk
+read a changed name or an edited function's name changes nothing in codegen. A declaration without a body whose walk
+read a changed name (a member function's reads its bases' members) has its definition emitted again, and none when it is
+never defined. Its default arguments are held by the callers that leave them out: a literal, or an enumerator whose
+enumeration's values up to it are literals, is compared once the walks are done, and when its walk decided what it
+decided before, of a parameter of an arithmetic, pointer or enumeration type, it is the constant it was. A function made
+on demand (an instance, a defaulted function) that no text reaches any more, its last call edited out, is dropped with
+what only it named, since a build from scratch would not make it; so is a helper written once for the program (Windows'
+`kpp_destroy_unwinding`, which destroys an object whose destructor may throw while an exception unwinds) that no text
+names any more. Then it assembles again only the modules whose definitions changed, and the back end compiles only those
 whose text is new. A field's address is its offset in bytes (`getelementptr inbounds i8, ptr %p, i64 16`), not its
 number in its class's struct type, so code names a class's type to reach its fields no more (`StructInfo::fieldOffsets`):
 after a data member is added, the code that reaches only fields that kept their offsets is the text it was, and so is

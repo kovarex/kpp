@@ -213,6 +213,7 @@
     std::string instance;
     const FunctionDecl* inFunction = nullptr;                      // the instance's function body it is in: counts if emitted
     const void* unit = nullptr;                                    // the unit that met it (reportingUnit)
+    bool ofInstanceCheck = false;                                  // met by checkInstanceStaticAsserts (forgetInstanceChecks)
   };
   std::vector<LayoutAssert> layoutAsserts;                          // (under checkerErrorsMutex) for the code generator
   // The code generator's class layouts of the last build (size, alignment): GlobalScope::setClassLayouts.

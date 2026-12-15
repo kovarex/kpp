@@ -4666,6 +4666,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       // changed, and a walk done again may have met a new one. Until 2026-12-12 no rebuild checked them, and a body edit or a
       // data member added that made one fail built, silently (kpp/server_static_assert_on_a_class_size_is_checked_again). A
       // layout one builds can ask for functions, which go on; a failed one is an error of no function's (codegen in full).
+      // So are the class instances' (those of every instance after an edit that may change them: forgetInstanceChecks), whose
+      // checks leave theirs to the layouts, before the layouts are asked, as a build from scratch checks them (until 2026-12-15
+      // after codegen, by the driver's report of the checker's errors: an instance's assert that an edit made fail was left
+      // to no layout but the one an earlier build left, kpp/server_class_instance_s_static_assert_follows_its_argument_s_new_base).
+      out.instanceAssertsChecked = e.global.checkInstanceStaticAsserts(out.instanceAssertsChecked);
       bool checked = false;
       for (const GlobalScope::LayoutStaticAssert& a : e.global.layoutStaticAsserts())
         if (assertsChecked.insert({a.decl, a.instance}).second)

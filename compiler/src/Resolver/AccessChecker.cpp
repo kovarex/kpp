@@ -1097,6 +1097,7 @@ auto GlobalScope::Impl::checkStaticAssert(StaticAssertDecl* s, const TypeContext
     a.instance = instance;
     a.inFunction = inFunction;
     a.unit = reportingUnit;
+    a.ofInstanceCheck = checkingInstanceAsserts;
     return;
   }
   if (v && *v)
