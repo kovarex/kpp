@@ -2433,7 +2433,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     session->usable = true;
     auto start = std::chrono::steady_clock::now();
     bool rebuilt = false;
-    CodegenResult again = rebuildLLVM(*session, picked, {}, {}, {}, {}, {}, {}, {}, {}, {}, rebuilt);
+    CodegenResult again = rebuildLLVM(*session, picked, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, rebuilt);
     double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     shared = std::move(session->shared);
     emitters = std::move(session->emitters);
@@ -2684,8 +2684,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
                                     const std::vector<MovedPositions>& movedPositions, const std::vector<FunctionDecl*>& replaced,
                                     const std::vector<FunctionDecl*>& added, const std::vector<FunctionDecl*>& removed,
                                     const std::vector<const Decl*>& changedLayouts, const std::vector<const Decl*>& instancesOf,
-                                    const std::vector<const Decl*>& changedGlobals, const std::vector<const Ty*>& droppedClasses, bool& rebuilt,
-                                    bool assembleModules, const std::vector<std::string>& unreached, std::vector<std::string>& unreachedNow);
+                                    const std::vector<const Decl*>& changedGlobals, const std::vector<const Decl*>& removedConstants,
+                                    const std::vector<const Ty*>& droppedClasses, bool& rebuilt, bool assembleModules,
+                                    const std::vector<std::string>& unreached, std::vector<std::string>& unreachedNow);
 
 // Whether a global built at startup, whose constructor a rebuild emits again (Shared::globalInits), is constant data now in a
 // build from scratch: its initializer evaluated as globalFor evaluates it before the shared lock (preEvaluateGlobal), what that
@@ -2733,12 +2734,12 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
                           const std::vector<MovedPositions>& movedPositions, const std::vector<FunctionDecl*>& replaced,
                           const std::vector<FunctionDecl*>& added, const std::vector<FunctionDecl*>& removed,
                           const std::vector<const Decl*>& changedLayouts, const std::vector<const Decl*>& instancesOf,
-                          const std::vector<const Decl*>& changedGlobals, const std::vector<const Ty*>& droppedClasses, bool& rebuilt,
-                          bool assembleModules)
+                          const std::vector<const Decl*>& changedGlobals, const std::vector<const Decl*>& removedConstants,
+                          const std::vector<const Ty*>& droppedClasses, bool& rebuilt, bool assembleModules)
 {
   std::vector<std::string> unreached;
   CodegenResult out = rebuildModules(session, changedBodies, movedLines, movedPositions, replaced, added, removed, changedLayouts, instancesOf,
-                                     changedGlobals, droppedClasses, rebuilt, assembleModules, {}, unreached);
+                                     changedGlobals, removedConstants, droppedClasses, rebuilt, assembleModules, {}, unreached);
   // The functions made on demand that no text reaches once the edit's functions are emitted again (unreachedOnDemand; rebuildModules
   // found some and assembled no module): dropped by a rebuild of their own, as a removed function is, each with its lambdas, its
   // static locals and the instances made for its closures, and its name released, so that a later use makes it anew. That rebuild
@@ -2751,7 +2752,7 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
     const size_t emittedAgain = out.emittedAgain;
     const double asked = out.unreachedAsked;
     dropped += unreachedBefore.size();
-    out = rebuildModules(session, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, rebuilt, assembleModules, unreachedBefore, unreached);
+    out = rebuildModules(session, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, rebuilt, assembleModules, unreachedBefore, unreached);
     out.emittedAgain += emittedAgain;
     out.unreachedAsked += asked;
   }
@@ -2860,8 +2861,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
                                     const std::vector<MovedPositions>& movedPositions, const std::vector<FunctionDecl*>& replaced,
                                     const std::vector<FunctionDecl*>& added, const std::vector<FunctionDecl*>& removed,
                                     const std::vector<const Decl*>& changedLayouts, const std::vector<const Decl*>& instancesOf,
-                                    const std::vector<const Decl*>& changedGlobals, const std::vector<const Ty*>& droppedClasses, bool& rebuilt,
-                                    bool assembleModules, const std::vector<std::string>& unreached, std::vector<std::string>& unreachedNow)
+                                    const std::vector<const Decl*>& changedGlobals, const std::vector<const Decl*>& removedConstants,
+                                    const std::vector<const Ty*>& droppedClasses, bool& rebuilt, bool assembleModules,
+                                    const std::vector<std::string>& unreached, std::vector<std::string>& unreachedNow)
 {
   KeptThreadsScope keptThreadsScope;
   rebuilt = false;
@@ -3115,6 +3117,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     edited.insert(taken.source);
   edited.insert(traitSourcesChanged.begin(), traitSourcesChanged.end());
   edited.insert(nameSourcesChanged.begin(), nameSourcesChanged.end());
+  // A constant taken out, as an edited one: what read its value is made again (the constant globals whose evaluation read it,
+  // remakeRanEdited); the walks that named it, the resolver walks again. Until 2026-12-15 an evaluation that read it through a
+  // template's instance kept its value: Yes::size taken out, `Total<Yes, No>::value`, whose class template's member is
+  // `(0 + ... + B::size)`, kept 7 where a build from scratch has the error that it is no constant, and the server's build
+  // gave none (found by the edit fuzzer, seed 167; kpp/server_constant_read_through_an_instance_taken_out_is_an_error).
+  edited.insert(removedConstants.begin(), removedConstants.end());
   // An instance whose template's body (the definition it is emitted from, as written: an
   // out-of-line one, an explicit specialisation) changed is emitted again too, from the copy the
   // resolver checked again.

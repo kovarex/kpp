@@ -1907,8 +1907,8 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     carriedReplaced = kept.replacedBodies;
     carriedGlobals = kept.changedGlobals;
     carriedDropped = kept.droppedClasses;
-    carriedInFull = !kept.rebuildCodegen || !kept.addedFunctions.empty() || !kept.removedFunctions.empty() || !kept.changedLayouts.empty() ||
-                    !kept.instancesOf.empty() || kept.positionalCodegenInFull;
+    carriedInFull = !kept.rebuildCodegen || !kept.addedFunctions.empty() || !kept.removedFunctions.empty() || !kept.removedConstants.empty() ||
+                    !kept.changedLayouts.empty() || !kept.instancesOf.empty() || kept.positionalCodegenInFull;
   }
   kept.changedBodies.clear();
   kept.movedLines.clear();
@@ -1921,6 +1921,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   kept.changedLayouts.clear();
   kept.instancesOf.clear();
   kept.changedGlobals.clear();
+  kept.removedConstants.clear();
   kept.droppedClasses.clear();
   kept.positionalCodegenInFull = false;
   kept.closureInstancesGone = false;
@@ -2115,21 +2116,26 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     // member list (read by position) are what readers read.
     // (a static constant, plainStaticConstant: in no layout; --debug-info's type of its class lists it, made again with a
     // changed layout's)
+    // (a static constant's value, which codegen's evaluations read where no walk named it: through a template's instance,
+    // `B::size` of `Total<Yes, No>`, removedConstants)
     for (auto& [v, cls] : c.removedMembers)
     {
       names.push_back(global.changedNameOf(v));
       gone.push_back(v);
       if (!(v->flags & DF_Static) || kept.options.debugInfo)
         kept.changedLayouts.push_back(cls);
+      if (v->flags & DF_Static)
+        kept.removedConstants.push_back(v);
       taken.push_back(v);
     }
     // A constant of a namespace taken out: its name is what readers read (plainConstant: what the evaluator read of it, it
-    // read by its name).
+    // read by its name), its value what codegen's evaluations read.
     for (auto& [v, container] : c.removedConstants)
     {
       names.push_back(global.changedNameOf(v));
       gone.push_back(v);
       taken.push_back(v);
+      kept.removedConstants.push_back(v);
     }
     // A class taken out whole: its name and its declared type are what readers read (what names a member reached the class
     // first, or is an instance made for it, dropped when nothing asks for it); its member functions go as removed ones, its

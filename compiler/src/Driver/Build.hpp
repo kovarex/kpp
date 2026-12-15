@@ -79,6 +79,9 @@
     // The globals whose initializers read a changed or edited name: codegen emits their constructors
     // again (rebuildLLVM).
     std::vector<const Decl*> changedGlobals;
+    // The constants an incremental build took out (a class's static constexpr member, a namespace's constexpr constant):
+    // codegen makes again the constant globals whose evaluation read one (rebuildLLVM), which no walk records.
+    std::vector<const Decl*> removedConstants;
     // The class instances an incremental build took out (no one asks for them now): codegen drops
     // their layouts (rebuildLLVM).
     std::vector<const Ty*> droppedClasses;
