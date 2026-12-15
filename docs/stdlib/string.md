@@ -94,7 +94,9 @@ the n bytes at text, `compare(pos, count, other, pos2, n)` with up to n bytes of
 Comparison: `==`, `!=` byte-wise with the same length; `<` byte-wise lexicographic (as unsigned
 bytes), a proper prefix before the longer string; `<=>` orders the same way and gives `>`, `<=`
 and `>=` (common.md). Comparison with a `const char*` treats it as its zero-terminated text, on
-either side. A StringView compares the same way.
+either side. A StringView compares the same way. String's own comparisons take a String (or an object of a class
+derived from String) as it is, as C++'s function templates do: an object of another class that converts to a String
+is compared by that class's own operators, and a StringView by StringView's.
 
 Hashing: `hashOf(string)` depends on every byte.
 
