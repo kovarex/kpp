@@ -886,6 +886,25 @@
     return nullptr;
   }
 
+  // `auto C::operator<=>(const C&) const = default;` of its class's `auto operator<=>(const C&) const;`: the definition
+  // returns the ordering (computeDeclaredType), the declaration `auto` until the definition defaults it too
+  // (GlobalScope::settleDefaulted, which finds it here), so their parameters and qualifiers decide.
+  bool defaultedThreeWayOf(FunctionDecl* def, FunctionDecl* decl)
+  {
+    if (!(def->flags & DF_Default) || !autoThreeWay(def) || !autoThreeWay(decl) ||
+        (def->flags & (DF_Const | DF_Volatile)) != (decl->flags & (DF_Const | DF_Volatile)))
+      return false;
+    const Ty* dt = typeAs(def, decl);
+    const Ty* mt = matchedType(decl);
+    if (!dt || !mt || dt->kind != TyKind::Function || mt->kind != TyKind::Function || dt->args.size() != mt->args.size() ||
+        dt->variadic != mt->variadic)
+      return false;
+    for (size_t i = 0; i < dt->args.size(); ++i)
+      if (dt->args[i] != mt->args[i])
+        return false;
+    return true;
+  }
+
   // The in-class declaration of an out-of-line member definition, whose `static` and `virtual`
   // def takes (GlobalScope::declarationOf); null when there is none.
   FunctionDecl* declarationOfDefinition(FunctionDecl* def)
@@ -904,7 +923,8 @@
         auto* decl = static_cast<FunctionDecl*>(e.decl);
         if (decl->body)
           continue;
-        if (decl->refQualifier == def->refQualifier && typeAs(def, decl) == matchedType(decl)) // (`f() &` and `f() &&`: two)
+        // (`f() &` and `f() &&`: two)
+        if (decl->refQualifier == def->refQualifier && (typeAs(def, decl) == matchedType(decl) || defaultedThreeWayOf(def, decl)))
         {
           uint32_t taken = decl->flags & (DF_Static | DF_Virtual);
           if ((def->flags & taken) != taken)
