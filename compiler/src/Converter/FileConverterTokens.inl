@@ -5271,6 +5271,47 @@
             counts.add("std renamed");
           }
         }
+        if (t.is(Kw::using_) && i + 4 < toks.size() && toks[i + 1].getKind() == TokenKind::Identifier && spelling(i + 1) != "std" &&
+            toks[i + 2].is(P::ColonColon) && toks[i + 3].getKind() == TokenKind::Identifier && toks[i + 4].is(P::Semi))
+        {
+          // `using BaseClass::vector;` with `using BaseClass = std::vector<T, A>;` (Cycles' ccl::vector): the constructors
+          // of the alias's std class by the class's name, which the library's class has under its kpp name: `using
+          // BaseClass::Vector;`. The alias is the nearest declaration of its name before it in the file, `using BaseClass =
+          // std::...` or `typedef std::... BaseClass;`. (Until 2026-12-15 kept as C++ wrote it, a name the class has no
+          // member of, which kpp's check then let pass: ccl::vector inherited no constructor.)
+          auto it = stdNames.find(std::string(spelling(i + 3)));
+          auto aliasedStdName = [&]() -> std::string_view
+          {
+            std::string_view alias = spelling(i + 1);
+            for (uint32_t k = i; k-- > 0;)
+            {
+              if (toks[k].is(Kw::using_) && k + 5 < i && spelling(k + 1) == alias && toks[k + 2].is(P::Assign))
+              {
+                uint32_t s = toks[k + 3].is(Kw::typename_) ? k + 4 : k + 3;
+                return s + 2 < i && spelling(s) == "std" && toks[s + 1].is(P::ColonColon) ? spelling(s + 2) : std::string_view();
+              }
+              if (toks[k].is(P::Semi) && k > 0 && toks[k - 1].getKind() == TokenKind::Identifier && spelling(k - 1) == alias)
+              {
+                // (the statement's `typedef`, after an access specifier's `public:` too)
+                uint32_t s = k - 1;
+                while (s > 0 && !toks[s].is(Kw::typedef_) && !toks[s - 1].is(P::Semi) && !toks[s - 1].is(P::LBrace) && !toks[s - 1].is(P::RBrace))
+                  --s;
+                if (toks[s].is(Kw::typedef_))
+                {
+                  uint32_t q = toks[s + 1].is(Kw::typename_) ? s + 2 : s + 1;
+                  return q + 2 < k && spelling(q) == "std" && toks[q + 1].is(P::ColonColon) ? spelling(q + 2) : std::string_view();
+                }
+              }
+            }
+            return {};
+          };
+          if (it != stdNames.end() && it->second.compare(0, 5, "std::") == 0 && isupper((unsigned char)lastComponent(it->second)[0]) &&
+              aliasedStdName() == spelling(i + 3))
+          {
+            replace(toks[i + 3].offset, toks[i + 3].length, lastComponent(it->second));
+            counts.add("std constructor name renamed");
+          }
+        }
         if (t.getKind() == TokenKind::Identifier && spelling(i) == "std" && i + 5 < toks.size() && toks[i + 1].is(P::ColonColon) &&
             spelling(i + 2) == "pair" && toks[i + 3].is(P::Less) && toks[i + 4].is(Kw::const_))
         {
@@ -5835,6 +5876,34 @@
             counts.add("std constructor name renamed");
             i = n + 2;
             continue;
+          }
+          if (it != stdNames.end() && i > 0 && toks[i - 1].is(Kw::using_) && n + 1 < toks.size() && toks[n + 1].is(P::Less) &&
+              isupper((unsigned char)lastComponent(to)[0]))
+          {
+            // `using std::unique_ptr<T>::unique_ptr;`, the constructors of the base's class by its name after its arguments
+            // (Freestyle's AutoPtr), as above: `using std::UniquePtr<T>::UniquePtr;`. (Until 2026-12-15 kept as C++ wrote
+            // it, a name the class has no member of, which kpp's check then let pass.)
+            uint32_t close = n + 2;
+            for (int depth = 0; close < toks.size(); ++close)
+            {
+              if (toks[close].is(P::Less))
+                ++depth;
+              else if (toks[close].is(P::Greater) || toks[close].is(P::Shr))
+              {
+                depth -= toks[close].is(P::Shr) ? 2 : 1;
+                if (depth < 0)
+                  break;
+              }
+              else if (toks[close].is(P::Semi) || toks[close].is(P::LBrace) || toks[close].getKind() == TokenKind::End)
+                break;
+            }
+            // (a `>>` that closes an argument's arguments and the class's: depth -2)
+            if (close + 3 < toks.size() && (toks[close].is(P::Greater) || toks[close].is(P::Shr)) && toks[close + 1].is(P::ColonColon) &&
+                spelling(close + 2) == name && toks[close + 3].is(P::Semi))
+            {
+              replace(toks[close + 2].offset, toks[close + 2].length, lastComponent(to));
+              counts.add("std constructor name renamed");
+            }
           }
           i = n;
           continue;

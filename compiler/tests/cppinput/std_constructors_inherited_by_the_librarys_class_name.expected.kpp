@@ -1,0 +1,33 @@
+// The constructors of a library class that a class inherits by the library class's name, written after its template
+// arguments (Freestyle's AutoPtr) or through an alias of it (Cycles' ccl::vector, and one through a typedef), are
+// named as kpp's library names the class.
+
+namespace ccl {
+template<typename value_type>
+class vector : public std::Vector<value_type> {
+ public:
+  using BaseClass = std::Vector<value_type>;
+  using BaseClass::Vector;
+};
+}  // namespace ccl
+
+namespace listed {
+template<typename T> class vector : public std::Vector<T> {
+ public:
+  typedef std::Vector<T> Base;
+  using Base::Vector;
+};
+}  // namespace listed
+
+template<typename T> class AutoPtr : public std::UniquePtr<T> {
+ public:
+  using std::UniquePtr<T>::UniquePtr;
+};
+
+i32 main()
+{
+  ccl::vector<i32> v(3, 7);
+  listed::vector<i32> l(2, 1);
+  AutoPtr<i32> p(new i32(4));
+  return v[2] + l[1] + *p == 12 ? 0 : 1;
+}
