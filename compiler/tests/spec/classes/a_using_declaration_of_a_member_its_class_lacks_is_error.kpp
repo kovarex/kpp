@@ -1,0 +1,79 @@
+// spec: a class's using-declaration of a member names one that the class its qualifier names has, as in C++ ([namespace.udecl] 1): `using Base::missing;` in a class, `using T::missing;` in an instance of a template derived from its parameter, `using BaseClass::missing;` through a member alias and `using Picked<T>::value;` where the instance's arguments pick a specialization that declares none are errors, as clang's "no member named 'missing' in 'Base'"; so is `using BaseClass::vector;` of a std::Vector, std::vector's name of its constructors, which kpp's class names Vector; the base's constructors by its name (`using Base::Base;`, `using T::T;`, `using BaseClass::BaseClass;`, `using BaseClass::Vector;`) and a member the base has are not
+// error: a_using_declaration_of_a_member_its_class_lacks_is_error.kpp:23: error: Base has no member 'missing'
+// error: a_using_declaration_of_a_member_its_class_lacks_is_error.kpp:32: error: Base has no member 'missing' (in T = Base)
+// error: a_using_declaration_of_a_member_its_class_lacks_is_error.kpp:41: error: Base has no member 'missing' (in T = int32)
+// error: a_using_declaration_of_a_member_its_class_lacks_is_error.kpp:59: error: Picked<int32*> has no member 'value' (in T = int32*)
+// error: a_using_declaration_of_a_member_its_class_lacks_is_error.kpp:68: error: std::Vector<int32> has no member 'vector' (in T = int32)
+// found converting Blender (2026-12-15): Cycles' `class vector : public std::vector<value_type, allocator_type>` declares `using BaseClass::vector;`, its base's constructors, which kpp's std::Vector names Vector: the class inherited none, silently, and `vector<float3>(n, value)` was "2 values for vector<float3, GuardedAllocator<float3>>, which has a base and no members"
+struct Base
+{
+  Base() {}
+  Base(i32 start) : start(start) {}
+
+  i32 value(i32 x) const { return this.start + x; }
+
+  i32 start = 0;
+};
+
+class Plain : public Base
+{
+public:
+  using Base::Base;
+  using Base::value;
+  using Base::missing;
+};
+
+template<typename T>
+class Dependent : public T
+{
+public:
+  using T::T;
+  using T::value;
+  using T::missing;
+};
+
+template<typename T>
+class Aliased : public Base
+{
+public:
+  using BaseClass = Base;
+  using BaseClass::BaseClass;
+  using BaseClass::missing;
+};
+
+template<typename T>
+struct Picked
+{
+  static constexpr i32 value = 7;
+};
+
+template<typename T>
+struct Picked<T*>
+{
+  static constexpr i32 other = 9;
+};
+
+template<typename T>
+struct Holder : Picked<T>
+{
+  using Picked<T>::value;
+};
+
+template<typename T>
+class Lower : public std::Vector<T>
+{
+public:
+  using BaseClass = std::Vector<T>;
+  using BaseClass::Vector;
+  using BaseClass::vector;
+};
+
+i32 main()
+{
+  Plain p(1);
+  Dependent<Base> d(2);
+  Aliased<i32> a(3);
+  Lower<i32> l(2, 5);
+  std::println(p.value(1), " ", d.value(2), " ", a.value(3), " ", Holder<i32>::value, " ", Holder<i32*>::other, " ", l[1]);
+  return 0;
+}

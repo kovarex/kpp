@@ -447,6 +447,11 @@
     // `using enum Base<T>::Kind;` in a template's own walk: an error where the enum depends on the template's parameters
     // and is no class's around the declaration (l: the declaration's lookup).
     void checkUsingEnumOfDependentType(const UsingNameDecl* u, const Lookup& l);
+    // A class's `using Base::name;` of a name the class its qualifier names has no member of is an error, as in C++; a class
+    // template's are judged in each instance (Impl::checkInstanceUsingDeclarations). namesBaseMember: one such, not of the
+    // base's constructors, nor an operator's.
+    void checkUsingDeclaredMember(const UsingNameDecl* u);
+    static bool namesBaseMember(const UsingNameDecl* u);
     // An explicit specialisation (`template<> Hash hashName<Case::Ignore>(i32 name) {...}`) that no function template of
     // its scope's name has the type of is an error, as in C++ ("no function template matches", [temp.expl.spec]).
     void checkSpecializesTemplate(FunctionDecl* f);
@@ -1491,6 +1496,9 @@
     // code uses it (GlobalScope::instanceInitializer): its errors are the instance's once that uses it, reported as walked
     // (reportInInstance), the walk being made only then.
     bool usedMemberInitializer = false;
+    // A class template instance's own declarations (Impl::checkInstanceUsingDeclarations, once per instance, outside any
+    // walk): their errors are the instance's, reported as found (reportInInstance).
+    bool instanceDeclarations = false;
     // A walk of a copy that keeps another walk's closures (InstanceCopier::keepClosures): a generic lambda's environment, which
     // types its call operator for each call, stays that walk's (GlobalScope::instanceInitializer's check of one holding a lambda).
     bool closuresKept = false;

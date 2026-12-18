@@ -765,6 +765,11 @@ size_t GlobalScope::checkInstanceStaticAsserts(size_t from)
       for (Decl* m : membersRead(c))
         if (m->kind == NodeKind::EnumDecl && static_cast<EnumDecl*>(m)->underlying && !static_cast<EnumDecl*>(m)->isClass)
           impl->checkInstanceEnumerators(static_cast<EnumDecl*>(m), cls, impl->types.toString(cls, &impl->symbols));
+    // Its using-declarations of its bases' members, under its arguments (`using T::value;`, `using Base<T>::value;`).
+    if (c->file && !c->file->isImported &&
+        std::any_of(membersRead(c).begin(), membersRead(c).end(),
+                    [](Decl* m) { return m->kind == NodeKind::UsingNameDecl && Impl::Walker::namesBaseMember(static_cast<UsingNameDecl*>(m)); }))
+      impl->checkInstanceUsingDeclarations(cls, c);
     if (std::none_of(membersRead(c).begin(), membersRead(c).end(), [](Decl* m) { return m->kind == NodeKind::StaticAssertDecl; }))
       return; // (most have none: no substitution and context to build for them)
     Subst subst = impl->substFor(cls);

@@ -861,7 +861,7 @@ auto GlobalScope::Impl::Walker::reportInInstance(uint32_t token, std::string mes
   // (a constructor's member initializers are its instance's as its body is: until 2026-12-01 none was reported, `: held(x)`
   // of a `T held` that two constructors take equally well, or `: small{y}` narrowing, ran silently)
   FunctionDecl* owner = bodyOf ? bodyOf : initializedBy;
-  if ((!owner && !usedMemberInitializer && !lambdaCopy && !defaultArgumentOf) || undecidedBranches > 0)
+  if ((!owner && !usedMemberInitializer && !lambdaCopy && !defaultArgumentOf && !instanceDeclarations) || undecidedBranches > 0)
     return;
   // (not where the instance was asked for: the first request to claim it, which varies with the
   // threads' order, and the error is to be the same at every thread count)
@@ -17897,6 +17897,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       }
       else
         ++stats.typesResolved;
+      checkUsingDeclaredMember(u);
       break;
     }
     case NodeKind::UsingDirectiveDecl:
@@ -18103,6 +18104,67 @@ auto GlobalScope::Impl::Walker::declareLocal(Decl* d) -> void
     }
     default: break;
   }
+}
+
+auto GlobalScope::Impl::Walker::namesBaseMember(const UsingNameDecl* u) -> bool
+{
+  if (u->isEnum || u->isPack || u->name.parts.size() < 2 || u->name.typeQualifier || !u->parent || u->parent->kind != NodeKind::ClassDecl)
+    return false;
+  const NamePart& last = u->name.last();
+  return last.special == 0 && last.symbol != UINT32_MAX && !last.hasTemplateArgs && !inheritsConstructors(u, static_cast<ClassDecl*>(u->parent));
+}
+
+auto GlobalScope::Impl::Walker::checkUsingDeclaredMember(const UsingNameDecl* u) -> void
+{
+  // A class's using-declaration of a member (`using Base::value;`, `using T::value;`, `using BaseClass::value;`) names one
+  // that the class its qualifier names has, as in C++ ([namespace.udecl] 1, [class.qual] 1): a name that class has no member
+  // of is an error, judged where the class is known, in a plain class's walk and in each instance of a class template under
+  // its arguments, a specialization's members where they pick one (Impl::checkInstanceUsingDeclarations). Until 2026-12-15
+  // nothing was said, and the declaration named nothing: Cycles' `class vector : public std::Vector<value_type>` wrote
+  // std::vector's name of its constructors, `using BaseClass::vector;`, which std::Vector calls Vector, so the class
+  // inherited no constructor, and Blender's conversion said only that `vector<float3>(n, value)` gave 2 values to a class
+  // with a base and no members. A name of the base's constructors (`using Base::Base;`, the base's name as written) is no
+  // member, and an operator's is left as it was.
+  if (!namesBaseMember(u) || probing || !file || file->isImported || (inGenericTemplate() && !activeSubst))
+    return;
+  NamedType written{};
+  written.kind = NodeKind::NamedType;
+  written.token = u->token;
+  written.name = u->name;
+  written.name.parts.count -= 1;
+  const Ty* cls = typeOf(&written);
+  cls = cls ? types.unqualified(types.stripRef(cls)) : nullptr;
+  if (cls && cls->kind == TyKind::Class && cls->isKnown() && !types.isDependent(cls) && !Impl::mentionsUnknown(cls))
+    (void)memberOf(cls, u->name.last().symbol, nullptr, u->token);
+}
+
+auto GlobalScope::Impl::checkInstanceUsingDeclarations(const Ty* cls, ClassDecl* c) -> void
+{
+  // (each instance's: the walk of a class template's own body leaves them to its instances, and no instance's walk comes to
+  // its class's declarations, as checkInstanceEnumerators has it)
+  Subst subst = substFor(cls);
+  if (subst.empty() || !c->file || !c->file->tokens)
+    return;
+  for (const Subst::Pair& p : subst.pairs)
+    if (!p.type || mentionsUnknown(p.type))
+      return; // (an instance whose arguments the checker does not know decides nothing)
+  ResolveStats scratch;
+  Walker w(*this, scratch, *c->file->tokens, c->file->text);
+  FileOfLookups walkedFile(c->file);
+  for (Decl* p : effectiveParams(c))
+    if (p->kind == NodeKind::TemplateParamDecl)
+      w.locals.push(static_cast<TemplateParamDecl*>(p)->name, p);
+  if (effectiveParams(c).empty())
+    for (const Subst::Pair& p : subst.pairs)
+      if (p.param->kind == NodeKind::TemplateParamDecl)
+        w.locals.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
+  w.scope = c->ownScope ? c->ownScope : lexicalScopeOf(c);
+  w.file = c->file;
+  w.activeSubst = &subst;
+  w.instanceDeclarations = true;
+  for (Decl* m : membersRead(c))
+    if (m->kind == NodeKind::UsingNameDecl)
+      w.checkUsingDeclaredMember(static_cast<UsingNameDecl*>(m));
 }
 
 auto GlobalScope::Impl::Walker::checkUsingEnumOfDependentType(const UsingNameDecl* u, const Lookup& l) -> void

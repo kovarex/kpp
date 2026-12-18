@@ -172,6 +172,10 @@
   // values the instance's (`enum Index : u8 { At = V }` of Table<300>): an error where one is no value of that type
   // ([dcl.enum] 5), as Walker::checkEnumeratorFits has it of an enumeration outside a class template.
   void checkInstanceEnumerators(EnumDecl* e, const Ty* cls, const std::string& instance);
+  // The using-declarations of members in c, a class template's class, in its instance cls (`using T::value;`, `using
+  // Base<T>::value;`): an error where the class the qualifier names under cls's arguments has no such member
+  // (Walker::checkUsingDeclaredMember).
+  void checkInstanceUsingDeclarations(const Ty* cls, ClassDecl* c);
   // Whether the enumerator after one of value before (as type u holds it) with no value written, before plus one, is
   // past u's greatest value; shown: that value.
   static bool enumeratorPastType(const Ty* u, int64_t before, std::string& shown);
