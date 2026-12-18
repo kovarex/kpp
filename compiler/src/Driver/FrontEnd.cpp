@@ -2,6 +2,7 @@
 // (Driver.hpp). A translation unit of its own since 2026-11-05 (main.cpp split, stage 2), moved
 // without a change.
 #include "Driver.hpp"
+void kppChainStats(const char* when); // TEMPORARY
 #include <fstream>
 #include <random>
 
@@ -529,6 +530,7 @@ void reportResolve(Build& build)
   uint64_t names = total.namesLocal + total.namesMember + total.namesGlobal + total.namesDependent + total.namesUnresolved;
   uint64_t project = total.typesUnresolved + total.namesUnresolved - total.qualifiedUnresolvedStd - total.unresolvedMacroLike;
   report("resolve: %.3f s\n", resolveTime);
+  ::kppChainStats("after resolve");
   report("  type names:  %llu  (%.1f%% resolved, %.1f%% dependent on template parameters, %.1f%% unresolved)\n",
          (unsigned long long)types, 100.0 * total.typesResolved / std::max<uint64_t>(1, types),
          100.0 * total.typesDependent / std::max<uint64_t>(1, types), 100.0 * total.typesUnresolved / std::max<uint64_t>(1, types));

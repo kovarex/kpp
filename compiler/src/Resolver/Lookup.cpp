@@ -1062,6 +1062,11 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
         frames = locals->classFrames.size();
   if (locals && inLocals(locals->items.size(), frames ? locals->classFrames[frames - 1].floor : 0))
     return out;
+  chainStat(0);
+  if (chainAsked) chainStat(10);
+  else if (frames) chainStat(8);
+  else if (!chainsKept.load(std::memory_order_relaxed)) chainStat(11);
+  else if (locals && std::any_of(locals->items.begin(), locals->items.end(), [](const LocalStack::Item& i) { return i.symbol == LocalStack::usingDirective; })) chainStat(9);
   // Past the locals, the scope chain's answer, kept for the name, the context and the file (keptChain), unless the
   // locals take part in it: a local class's frames past whose scope the search comes, a block's using-directive.
   if (!chainAsked && !frames && chainsKept.load(std::memory_order_relaxed) &&
@@ -1207,11 +1212,13 @@ auto GlobalScope::Impl::keptChain(uint32_t symbol, Scope* context, const LocalSt
   ChainKey key{symbol, qualifierOnly, context, lookupFile, locals ? locals->writtenIn : nullptr};
   size_t hash = ChainKeyHash()(key);
   ChainShard& shard = chainShards[(hash >> 52) % std::size(chainShards)];
+  chainStat(1);
   if (const ChainAnswer* hit = chainAnswer(shard, key, hash))
   {
+    chainStat(2);
     replayUses(hit->uses);
     if (!cachedNestingFits(hit->needed))
-      return Lookup{};
+      return chainStat(3), Lookup{};
     return hit->found;
   }
   CollectUses collected;
@@ -1224,11 +1231,13 @@ auto GlobalScope::Impl::keptChain(uint32_t symbol, Scope* context, const LocalSt
   writtenIn.writtenIn = key.writtenIn;
   computingChain = true;
   Lookup found = lookupUnqualified(symbol, context, &writtenIn, 0, qualifierOnly);
+  chainStat(4);
   if (evaluation.tripped() || evaluation.cutFromOutside() || lookupCuts != cuts)
-    return found;
+    return chainStat(5), found;
   std::lock_guard lock(shard.mutex);
   if (chainAnswer(shard, key, hash))
-    return found; // (another thread kept it first: the same answer)
+    return chainStat(7), found; // (another thread kept it first: the same answer)
+  chainStat(6);
   shard.answers.push_back(std::make_unique<ChainAnswer>(ChainAnswer{key, hash, found, collected.uses, evaluation.needed()}));
   const ChainAnswer* kept = shard.answers.back().get();
   auto place = [](const ChainTable& t, const ChainAnswer* a)
@@ -1245,6 +1254,7 @@ auto GlobalScope::Impl::keptChain(uint32_t symbol, Scope* context, const LocalSt
     return found;
   }
   // (a bigger table, all of them in it, then published: a reader in the old one finds what it held)
+  chainStat(12);
   auto bigger = std::make_unique<ChainTable>(t ? (t->mask + 1) * 2 : 256);
   for (const std::unique_ptr<ChainAnswer>& a : shard.answers)
     place(*bigger, a.get());
@@ -1255,6 +1265,7 @@ auto GlobalScope::Impl::keptChain(uint32_t symbol, Scope* context, const LocalSt
 
 auto GlobalScope::Impl::forgetChains() -> void
 {
+  if (getenv("KPP_TEST_KEEP_CHAINS")) return; // TEMPORARY: the bug the snippet must catch
   for (ChainShard& shard : chainShards)
   {
     std::lock_guard lock(shard.mutex);
@@ -2881,3 +2892,6 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
   }
   return out;
 }
+
+void kppChainStats(const char* when) { chainStatsPrint(when); } // TEMPORARY
+void kppChainStat(int i) { chainStat(i); } // TEMPORARY

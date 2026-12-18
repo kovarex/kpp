@@ -158,6 +158,39 @@ inline thread_local const ParsedFile* lookupFile = nullptr;
 inline thread_local uint64_t lookupCuts = 0;
 // Set by Impl::keptChain for the lookup that computes a scope chain's answer, which takes it at once.
 inline thread_local bool computingChain = false;
+// TEMPORARY chain stats
+struct alignas(64) ChainStatSlot { std::atomic<uint64_t> v[32]; };
+inline ChainStatSlot chainStatSlots[64];
+inline std::atomic<unsigned> chainStatNext{0};
+inline thread_local int chainStatSlot = -1;
+inline const bool kppStatsOn = getenv("KPP_CHAIN_STATS") != nullptr;
+inline void chainStat(int i, uint64_t n = 1)
+{
+  if (chainStatSlot < 0)
+    chainStatSlot = int(chainStatNext.fetch_add(1) % 64);
+  chainStatSlots[chainStatSlot].v[i].fetch_add(n, std::memory_order_relaxed);
+}
+inline void chainStatsPrint(const char* when)
+{
+  if (!getenv("KPP_CHAIN_STATS"))
+    return;
+  static const char* names[] = {"past locals", "kept-chain calls", "hits", "hit nesting fail", "miss computed", "miss not kept",
+                                "miss kept", "miss raced", "bypass frames", "bypass using", "bypass chainAsked", "bypass off", "table grows", "intern calls", "intern plain class", "intern front hits",
+                                "declared subst calls", "declared subst outermost", "declared subst distinct", "declared subst outer Mticks",
+                                "declared subst distinct+file", "declared plain calls", "declared plain hits", "convertType calls", "convertType named",
+                                "typeOfTypeDecl calls", "typeOfTypeDecl class", "declared subst all Mticks", "s30", "s31"};
+  fprintf(stderr, "chain stats %s:", when);
+  for (int i = 0; i < 32; ++i)
+  {
+    uint64_t t = 0;
+    for (auto& slot : chainStatSlots)
+      t += slot.v[i].load();
+    if (i == 19 || i == 29)
+      t /= 1000000;
+    fprintf(stderr, " %s %llu;", names[i], (unsigned long long)t);
+  }
+  fprintf(stderr, "\n");
+}
 
 namespace resolver_detail
 {

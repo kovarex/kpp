@@ -108,12 +108,15 @@ TypeTable::TypeTable() : impl(new Impl)
 
 TypeTable::~TypeTable() { delete impl; }
 
+void kppChainStat(int i); // TEMPORARY
 const Ty* TypeTable::intern(const Ty& t)
 {
+  kppChainStat(13);
+  if (t.kind == TyKind::Class && t.args.empty()) kppChainStat(14);
   uint64_t h = hashTy(t);
   InternCache::Slot& slot = internCache.slots[(h >> 6) % InternCache::slotCount]; // (the shard is picked by the low bits)
   if (slot.ty && slot.table == impl->id && slot.hash == h && sameTy(*slot.ty, t))
-    return slot.ty;
+    return kppChainStat(15), slot.ty;
   auto found = [&](const Ty* ty)
   {
     slot = {impl->id, h, ty};

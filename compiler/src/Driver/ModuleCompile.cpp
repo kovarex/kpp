@@ -2,6 +2,7 @@
 // and linked: runCodegen; its declarations in ModuleCompile.hpp (Driver.hpp). A translation unit of
 // its own since 2026-11-05 (main.cpp split, stage 2), moved without a change.
 #include "Driver.hpp"
+void kppChainStats(const char* when); // TEMPORARY
 #include "NameHash.hpp"
 #include <filesystem>
 
@@ -947,6 +948,7 @@ void runCodegen(Build& build)
       build.moduleBytes[k] = cg.modules[k].size();
     irBytes += build.moduleBytes[k];
   }
+  ::kppChainStats("after codegen");
   report("codegen: %.3f s, %zu functions, %zu structs, %zu bytes of IR in %zu module(s)\n", t, cg.functions, cg.structs, irBytes,
          std::max<size_t>(1, cg.modules.size()));
   if (cg.folded)

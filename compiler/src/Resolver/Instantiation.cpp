@@ -2123,6 +2123,12 @@ auto GlobalScope::Impl::deduceAggregateArgs(const Ty* primary, const std::vector
 auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart& lastPart, const TypeContext& ctx, int depth,
                                        const TypeContext* writtenIn) -> const Ty*
 {
+  if (kppStatsOn)
+  {
+    chainStat(25);
+    if (d && d->kind == NodeKind::ClassDecl)
+      chainStat(26);
+  }
   // The arguments written in lastPart are the naming code's: its names, its arguments (writtenIn), never the qualifier's
   // that ctx binds first for d's own type (spec templates/member_template_named_through_another_instance).
   const TypeContext& argsCtx = writtenIn ? *writtenIn : ctx;
@@ -2558,6 +2564,12 @@ auto GlobalScope::Impl::sizeofOperandDecl(NamedType* n, const TypeContext& ctx, 
 // its innermost class 'not declared'.
 auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) -> const Ty*
 {
+  if (kppStatsOn)
+  {
+    chainStat(23);
+    if (t && t->kind == NodeKind::NamedType)
+      chainStat(24);
+  }
   if (!t || depth > 40)
     return types.unknown();
   switch (t->kind)
@@ -3312,6 +3324,28 @@ auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out) -> void
     }
 }
 
+// TEMPORARY stats
+#include <x86intrin.h>
+#include <set>
+namespace
+{
+  struct KeySetShard
+  {
+    std::mutex m;
+    std::set<std::vector<const void*>> keys;
+  };
+  KeySetShard keySets[64], keySetsFile[64];
+  bool noteKey(KeySetShard* sets, std::vector<const void*> key)
+  {
+    size_t h = 0;
+    for (const void* p : key)
+      h = h * 1000003 + reinterpret_cast<uintptr_t>(p);
+    KeySetShard& s = sets[(h >> 4) % 64];
+    std::lock_guard l(s.m);
+    return s.keys.insert(std::move(key)).second;
+  }
+}
+
 auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*/) -> const Ty*
 {
   if (!d)
@@ -3324,9 +3358,36 @@ auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*
       return c->signature;
   recordUse(USE_DeclaredType, d);
   bool useCache = !subst || subst->empty();
+  bool statOuter = false;
+  if (kppStatsOn)
+  {
+    if (useCache)
+      chainStat(21);
+    else
+    {
+      chainStat(16);
+      if (!substTypeMemo)
+      {
+        chainStat(17);
+        statOuter = true;
+      }
+      std::vector<const void*> key{d};
+      for (const Subst::Pair& p : subst->pairs)
+      {
+        key.push_back(p.param);
+        key.push_back(p.type);
+      }
+      key.push_back(reinterpret_cast<const void*>(uintptr_t(subst->failed)));
+      if (noteKey(keySets, key))
+        chainStat(18);
+      key.push_back(lookupFile);
+      if (noteKey(keySetsFile, key))
+        chainStat(20);
+    }
+  }
   if (useCache)
     if (const Ty* cached = d->cachedType.load(std::memory_order_acquire))
-      return cachedNestingFits(unpackNesting(d->typeNeeded.load(std::memory_order_relaxed))) ? cached : types.unknown();
+      return kppStatsOn ? chainStat(22) : void(), cachedNestingFits(unpackNesting(d->typeNeeded.load(std::memory_order_relaxed))) ? cached : types.unknown();
   // What computing it reads belongs to the declaration's type, which any later asker shares;
   // seen through a substitution it is the asker's own (and not cached).
   std::optional<RecordInto> into;
@@ -3405,7 +3466,15 @@ auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*
 
     bool own;
   } inProgress(d, useCache);
+  uint64_t statT0 = kppStatsOn && !useCache ? __rdtsc() : 0;
   const Ty* result = computeDeclaredType(d, subst, 0);
+  if (statT0)
+  {
+    uint64_t dt = __rdtsc() - statT0;
+    chainStat(29, dt);
+    if (statOuter)
+      chainStat(19, dt);
+  }
   // A cycle cut through an outer computation's declaration: this answer holds for the way in this
   // asker came, not for every asker (kept, it would answer by which came first).
   bool cutFromOutside = level.cutFromOutside();

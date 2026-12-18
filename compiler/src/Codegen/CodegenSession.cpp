@@ -2,6 +2,7 @@
 // modules (generateLLVM, rebuildLLVM). A translation unit of its own since 2026-11-05: what
 // codegen.cpp held after the emitters, and its prologue (codegen.cpp split, stage 2), moved without
 // a change.
+#include <chrono>
 #include "Emitter.hpp"
 #include "host.hpp"
 #include <condition_variable>
@@ -1481,9 +1482,21 @@ static void publishClassLayouts(Shared& sh, GlobalScope& global)
   global.setClassLayouts(std::move(layouts));
 }
 
+// TEMPORARY phase marks (KPP_LEVEL_STATS)
+static void phaseMark(const char* what)
+{
+  static const bool on = getenv("KPP_LEVEL_STATS") != nullptr;
+  static thread_local std::chrono::steady_clock::time_point last;
+  auto now = std::chrono::steady_clock::now();
+  if (on && what)
+    fprintf(stderr, "phase %s: %.1f ms\n", what, std::chrono::duration<double, std::milli>(now - last).count());
+  last = now;
+}
+
 static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, GlobalScope& global, const SymbolTable& symbols,
                               const CodegenOptions& options, CodegenSessionPtr* keep, PieceStream* stream)
 {
+  phaseMark(nullptr);
   KeptThreadsScope keptThreadsScope;
   bool debug = options.debug, despiteErrors = options.despiteErrors, stubMissing = options.stubMissing;
   bool inlineTrivial = options.inlineTrivial, debugInfo = options.debugInfo, optimize = options.optimize;
@@ -1682,23 +1695,48 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
       std::atomic<size_t> next{0};
       size_t head = startupCount; // the startup globals, before level 0's functions (once)
       startupCount = 0;
+      // TEMPORARY level stats (KPP_LEVEL_STATS)
+      static const bool levelStats = getenv("KPP_LEVEL_STATS") != nullptr;
+      std::atomic<uint64_t> workNs{0}, maxNs{0};
       auto work = [&](unsigned i) {
         try
         {
           for (size_t k; !outOfMemory && (k = next++) < head + level.size();)
+          {
+            auto t0 = std::chrono::steady_clock::now();
             if (k < head)
               emitStartup(*emitters[i], k);
             else
               emitOne(*emitters[i], level[k - head]);
+            if (levelStats)
+            {
+              uint64_t ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+              workNs += ns;
+              for (uint64_t m = maxNs.load(); ns > m && !maxNs.compare_exchange_weak(m, ns);)
+                ;
+            }
+          }
         }
         catch (const std::bad_alloc&)
         {
           outOfMemory = true;
         }
       };
-      onThreads(head + level.size() < 64 ? 1 : threads, work);
+      auto l0 = std::chrono::steady_clock::now();
+      unsigned levelThreads = head + level.size() < 64 ? 1 : threads;
+      onThreads(levelThreads, work);
+      auto l1 = std::chrono::steady_clock::now();
       emitted += level.size();
+      size_t levelItems = head + level.size();
       nextLevel();
+      auto l2 = std::chrono::steady_clock::now();
+      if (levelStats)
+      {
+        static int levelIndex = 0;
+        auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+        fprintf(stderr, "level %d: %zu items on %u threads, wall %.1f ms, work %.1f ms, longest %.2f ms, next level %.1f ms\n", levelIndex++,
+                levelItems, levelThreads, ms(l0, l1), workNs.load() / 1e6, maxNs.load() / 1e6, ms(l1, l2));
+      }
       if (!sh.barrierTaken && sh.moduleCount > 1 && sh.importableModules == 0 && !outOfMemory)
       {
         // Level 0's barrier (Shared::requestDeclarations): what is defined at it, by name and per
@@ -1785,7 +1823,9 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
       }
     }
   };
+  phaseMark("before levels");
   emitLevels();
+  phaseMark("levels");
   e.checkFrontLayouts(); // (the layouts the front end's constants took, against those emitted: before the runtime's)
   publishClassLayouts(sh, global);
   e.finishAssertRuntime();
@@ -2030,7 +2070,9 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
       sh.erroringInstances.insert(em->erroringInstances.begin(), em->erroringInstances.end());
     }
   bool keepTexts = ((checkRebuild && !failed) || (keep && (!failed || keptAcrossErrors))) && sh.moduleCount > 1;
+  phaseMark("after levels to gather");
   gatherProgramFunctions(sh, emitters);
+  phaseMark("gatherProgramFunctions");
   // Each module's own texts finished, on the emitters' threads: a module's step touches only its own data, and
   // reads the program's functions and the shared literals. On one thread this was 130 ms of the game's codegen,
   // on the threads 12 ms.
@@ -2068,6 +2110,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     }
   };
   onThreads(std::max(1u, std::min(unsigned(emitters.size()), sh.moduleCount)), finishModules);
+  phaseMark("finishModules");
   if (finishOutOfMemory)
     throw std::bad_alloc();
   // With the barrier check (Shared::checkBarrier: the specification's runs): every function this build made on demand is reached
@@ -2141,8 +2184,11 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   // The modules are independent once the texts are finished: assembled on all the emitters'
   // threads at once (on one thread this was 4.5 s of the game's codegen), each module's own texts
   // freed as soon as it is assembled.
+  phaseMark("to placeShortDefinitions");
   e.placeShortDefinitions(threads);
+  phaseMark("placeShortDefinitions");
   e.prepareModuleTexts();
+  phaseMark("prepareModuleTexts");
   if (sh.foldInstances)
   {
     auto foldStart = std::chrono::steady_clock::now();
@@ -2188,7 +2234,9 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
         asStreamed[k] = result.modules[k].size() == sh.streamedPieces[k].size && textHash(result.modules[k]) == sh.streamedPieces[k].hash;
     }
   };
+  phaseMark("to assemble");
   onThreads(unsigned(emitters.size()), assemble);
+  phaseMark("assemble");
   // Step 4's P2: the build links the stream's object of a program piece handed over at the barrier when
   // its text is the end's (CodegenResult::streamed). Otherwise the driver compiles the end's: as it may
   // differ (--keep-going's declarations of what failed, a program function's lambda emitted at a later
@@ -2331,6 +2379,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
             result.functions, first.empty() ? "" : "; first: ", first.c_str());
   }
   session->usable = keep && keepTexts && !checkRebuild && result.errors.empty();
+  phaseMark("to the end");
   return std::move(result);
 }
 
