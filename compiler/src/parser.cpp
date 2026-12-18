@@ -562,6 +562,61 @@ namespace
       ++out.nodeCount;
       return n;
     }
+    // The text of `__func__` in the body of f, the function whose body the parse is in (currentParent), as a symbol: its
+    // own name, unqualified, as clang and g++ give it ([dcl.fct.def.general] 8 leaves it to the implementation). In a
+    // lambda's body (lambdaBodyOf is f) the closure's function call operator's, `operator()`; an operator function's
+    // `operator` and its operator (`operator<=`, `operator()`, `operator[]`; an allocation function's and a literal
+    // operator's are their names), a destructor's `~` and its class's name, and a conversion function's `operator` and its
+    // type as the declaration writes it (`operator i32`, `operator Box<T*>`: g++'s; clang's spells the type as it
+    // prints types). Until 2026-12-15 a lambda's was the enclosing function's name (`outer` where C++ gives `operator()`),
+    // and in an operator function, a destructor or a conversion function `__func__` was not declared.
+    uint32_t functionNameText(const FunctionDecl* f)
+    {
+      if (lambdaBodyOf == f)
+        return symbols.intern("operator()");
+      const NamePart& own = f->name.last();
+      if (own.special == 0)
+        return own.symbol;
+      if (own.special == 1)
+        return own.symbol == UINT32_MAX ? UINT32_MAX : symbols.intern("~" + std::string(symbols.name(own.symbol)));
+      if (own.special == 2)
+      {
+        if (own.opToken == uint32_t(P::LParen) || own.opToken == uint32_t(P::LBracket))
+          return symbols.intern(own.opToken == uint32_t(P::LParen) ? "operator()" : "operator[]");
+        return own.opToken ? symbols.intern("operator" + std::string(punctuatorSpelling(P(own.opToken)))) : UINT32_MAX;
+      }
+      if (own.special != 3 || !own.convType)
+        return UINT32_MAX;
+      // (the type's tokens, from the one after `operator` to the `(` of the parameters, at no depth of brackets:
+      // `decltype(x)`'s and a template argument's parentheses are inside one; words apart by a space, as `const char*`
+      // writes them. A type's node has the token that makes it, a pointer's its `*`: the type starts before it.)
+      uint32_t first = own.convType->token;
+      while (first > 0 && !toks[first - 1].is(Kw::operator_))
+        --first;
+      if (first == 0)
+        return UINT32_MAX;
+      std::string name = "operator ";
+      int depth = 0;
+      for (uint32_t t = first; t < toks.size() && toks[t].getKind() != TokenKind::End; ++t)
+      {
+        const Token& k = toks[t];
+        if (depth == 0 && k.is(P::LParen) && !(t > 0 && toks[t - 1].is(Kw::decltype_)))
+          break;
+        if (k.is(P::LParen) || k.is(P::LBracket) || k.is(P::Less))
+          ++depth;
+        else if (k.is(P::RParen) || k.is(P::RBracket) || k.is(P::Greater))
+          --depth;
+        else if (k.is(P::Shr))
+          depth -= 2;
+        bool wordLike = k.getKind() == TokenKind::Identifier || k.getKind() == TokenKind::Keyword || k.getKind() == TokenKind::Number;
+        if (wordLike && name.size() > 9 && (isalnum((unsigned char)name.back()) || name.back() == '_'))
+          name += ' ';
+        name += spelling(k);
+        if (depth < 0)
+          return UINT32_MAX;
+      }
+      return symbols.intern(name);
+    }
     // In a function body: a function among the declarations around (a lambda's body and a local class's members are in one).
     bool insideFunction() const
     {
@@ -9892,15 +9947,15 @@ namespace
       if (atDescriptorType() && (at(P::LParen, 3) || at(P::LBrace, 3) || (at(P::ColonColon, 3) && atIdent(4))))
         return parseTypeAsExpr(start); // `a.type()`: a value of the descriptor's type; `a.type::baseID`, a member of it
       // `__func__` (and MSVC's `__FUNCTION__`) in a function body: its name as a string, nameof of
-      // the function (C++'s [dcl.fct.def.general] 8; a constructor's is its class's name).
+      // the function (C++'s [dcl.fct.def.general] 8; a constructor's is its class's name, functionNameText).
       if (atIdent() && (spelling() == "__func__" || spelling() == "__FUNCTION__") && currentParent && currentParent->kind == NodeKind::FunctionDecl)
       {
-        const NamePart& own = static_cast<FunctionDecl*>(currentParent)->name.last();
-        if (own.special == 0 && own.symbol != UINT32_MAX)
+        uint32_t text = functionNameText(static_cast<FunctionDecl*>(currentParent));
+        if (text != UINT32_MAX)
         {
           NameofExpr* n = node<NameofExpr>(start);
           n->operand = nullptr;
-          n->text = own.symbol;
+          n->text = text;
           advance();
           return n;
         }
@@ -10563,7 +10618,11 @@ namespace
         if (defaultArgumentOf)
           defaultArgumentFunctions.push_back({defaultArgumentOf, own}); // (its function its parent, finishFunction)
       }
+      // (its `__func__` is its call operator's name, functionNameText, but a local class's member's in it is its own)
+      const Decl* aroundLambda = lambdaBodyOf;
+      lambdaBodyOf = currentParent;
       l->body = parseBlock();
+      lambdaBodyOf = aroundLambda;
       if (own)
       {
         own->body = l->body;
@@ -10714,6 +10773,9 @@ namespace
     uint32_t lambdaCount = 0;        // Lambdas parsed so far in this file outside the bodies of functions at file or class level.
     uint32_t numberedTypes = 0;      // Classes and enumerations given a number so far in this file outside those (ClassDecl::number).
     FunctionDecl* numberingFunction = nullptr; // The function at file or class level whose body is parsed now (beginNumbering).
+    // The function a lambda's body that the parse is in belongs to (its currentParent there): `__func__` there names the
+    // lambda's call operator (functionNameText). None outside a lambda's body.
+    const Decl* lambdaBodyOf = nullptr;
     uint32_t unitLambdas = 0, unitTypes = 0;   // Its lambdas and its numbered classes and enumerations so far.
     std::unordered_set<uint32_t> numberingTags; // The tags this file's functions have (FunctionDecl::numberingTag).
     uint32_t numberedLocals = 0;     // Static locals and `_` locals numbered so far in the function at file or class level parsed now.

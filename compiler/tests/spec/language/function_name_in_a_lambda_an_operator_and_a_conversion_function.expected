@@ -1,0 +1,15 @@
+operator i32
+operator Box<T*>
+operator const char*
+operator[]
+operator()
+operator++
+operator<=
+~Noisy
+operator() 5
+operator()
+run
+outer
+operator() 3
+operator() 3
+1 2 true 5 3
