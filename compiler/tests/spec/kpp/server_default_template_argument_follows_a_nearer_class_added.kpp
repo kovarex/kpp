@@ -1,0 +1,117 @@
+// spec: a function template's default template argument (measure's S = Cell, its candidates' in calls of functions in two files the edits leave alone) names the class its name finds after a compile server's edit adds a class of that name nearer to it in another file, and its size after a member is added to it, as a build from scratch, each step built from the program the server kept: a default template argument under the arguments before it is kept by the parameter, those arguments and the file its lookups are made for (GlobalScope::Impl::defaultTemplateArgument), and forgotten when the index changes: each call the edit walks again finds the class now nearest
+// steps: incremental
+//--- step: the global Cell
+struct Cell
+{
+  u8 a = 0;
+};
+
+int main()
+{
+  std::println(tools::length(), " ", tools::width(), " ", tools::height(), " ", tools::depth());
+  return 0;
+}
+// expect: 1 1 2 3
+//--- file: measure.kpp
+namespace tools
+{
+  template<typename T, typename S = Cell> usize measure(T) { return sizeof(S); }
+}
+//--- file: c.kpp
+namespace tools
+{
+  usize width() { return measure(1); }
+  usize height() { return measure(2) * 2; }
+}
+//--- file: d.kpp
+namespace tools
+{
+  i32 third() { return 0; }
+}
+//--- file: e.kpp
+namespace tools
+{
+  usize length() { return measure(u8(1)); }
+  usize depth() { return measure(3) * 3; }
+}
+//--- step: a Cell of the namespace added in another file
+struct Cell
+{
+  u8 a = 0;
+};
+
+int main()
+{
+  std::println(tools::length(), " ", tools::width(), " ", tools::height(), " ", tools::depth());
+  return 0;
+}
+// expect: 16 16 32 48
+//--- file: measure.kpp
+namespace tools
+{
+  template<typename T, typename S = Cell> usize measure(T) { return sizeof(S); }
+}
+//--- file: c.kpp
+namespace tools
+{
+  usize width() { return measure(1); }
+  usize height() { return measure(2) * 2; }
+}
+//--- file: d.kpp
+namespace tools
+{
+  i32 third() { return 0; }
+
+  struct Cell
+  {
+    u64 a = 0;
+    u64 b = 0;
+  };
+}
+//--- file: e.kpp
+namespace tools
+{
+  usize length() { return measure(u8(1)); }
+  usize depth() { return measure(3) * 3; }
+}
+//--- step: a member added to it
+struct Cell
+{
+  u8 a = 0;
+};
+
+int main()
+{
+  std::println(tools::length(), " ", tools::width(), " ", tools::height(), " ", tools::depth());
+  return 0;
+}
+// expect: 24 24 48 72
+//--- file: measure.kpp
+namespace tools
+{
+  template<typename T, typename S = Cell> usize measure(T) { return sizeof(S); }
+}
+//--- file: c.kpp
+namespace tools
+{
+  usize width() { return measure(1); }
+  usize height() { return measure(2) * 2; }
+}
+//--- file: d.kpp
+namespace tools
+{
+  i32 third() { return 0; }
+
+  struct Cell
+  {
+    u64 a = 0;
+    u64 b = 0;
+    u64 c = 0;
+  };
+}
+//--- file: e.kpp
+namespace tools
+{
+  usize length() { return measure(u8(1)); }
+  usize depth() { return measure(3) * 3; }
+}

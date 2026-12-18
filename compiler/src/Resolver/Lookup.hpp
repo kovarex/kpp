@@ -352,9 +352,10 @@
   // Answers are kept from the end of finishIndex.
   std::atomic<bool> answersKept{false};
   Lookup keptChain(uint32_t symbol, Scope* context, const LocalStack* locals, bool qualifierOnly);
-  // Every kept answer, the scope chains' and the declared types' (an index change).
+  // Every kept answer, the scope chains', the declared types' and the default template arguments' (an index change).
   void forgetKeptAnswers();
-  // The declared types kept under a substitution (DeclaredAnswer): an edit's walks or declared types forgotten.
+  // The declared types kept under a substitution and the default template arguments (DeclaredAnswer): an edit's walks or
+  // declared types forgotten.
   void forgetDeclaredAnswers();
 
   // Two lookups' function overloads as one set (kept for the run: a lookup's overloads outlive it);

@@ -2,6 +2,7 @@
 // (Driver.hpp). A translation unit of its own since 2026-11-05 (main.cpp split, stage 2), moved
 // without a change.
 #include "Driver.hpp"
+void probePrintReplays(); // PROBE
 #include <fstream>
 #include <random>
 
@@ -567,6 +568,8 @@ void reportResolve(Build& build)
   uint64_t instExprs = total.instExprsTyped + total.instExprsDependent + total.instExprsUnknown;
   report("instantiate: %zu class and %zu function template instantiations checked once each (%zu requests, %zu waits), %.3f s of CPU\n",
          inst.classes, inst.functions, inst.requests, inst.waits, inst.seconds);
+  if (getenv("KPP_PROBE_REPLAYS"))
+    ::probePrintReplays();
   report("  %zu member bodies checked inside instantiations; %llu expressions there (%.1f%% typed, %.1f%% dependent, %.1f%% unknown)\n",
          inst.bodies, (unsigned long long)instExprs, 100.0 * total.instExprsTyped / std::max<uint64_t>(1, instExprs),
          100.0 * total.instExprsDependent / std::max<uint64_t>(1, instExprs), 100.0 * total.instExprsUnknown / std::max<uint64_t>(1, instExprs));

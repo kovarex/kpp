@@ -371,6 +371,7 @@ struct CollectUses
 // A cached answer's collected reads, replayed into the asker's unit (and an outer collection).
 // (Impl::replayUses: a body run tells the code generator's hooks too.)
 // (Once into a unit and a collection: an answer asked again replays nothing new, recentLists.)
+inline std::atomic<uint64_t> probeReplays{0}, probeReplayedUses{0}, probeSkippedLists{0}; // PROBE
 inline void replayCollected(const std::vector<CollectedUse>& uses)
 {
   if ((!recordingInto && !usesCollector) || uses.empty())
@@ -378,7 +379,12 @@ inline void replayCollected(const std::vector<CollectedUse>& uses)
   if (!recentLists)
     recentLists = std::make_unique<Recent<const void*>>();
   if (recentLists->taken(uses.data(), size_t(reinterpret_cast<uintptr_t>(uses.data()) >> 4)))
+  {
+    probeSkippedLists.fetch_add(1, std::memory_order_relaxed);
     return;
+  }
+  probeReplays.fetch_add(1, std::memory_order_relaxed);
+  probeReplayedUses.fetch_add(uses.size(), std::memory_order_relaxed);
   for (const auto& [kind, what] : uses)
     if (kind == 0)
       takeName(RecordedName(reinterpret_cast<uintptr_t>(what)));

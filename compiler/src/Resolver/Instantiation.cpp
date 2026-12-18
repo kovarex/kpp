@@ -4875,7 +4875,7 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s) -> bo
     if (s.find(d) || !p->defaultArg || p->isPack)
       continue;
     TypeContext ctx{lexicalScopeOf(f), &own, &s, f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view()};
-    const Ty* t = templateArgument(p->defaultArg, d, ctx, 0);
+    const Ty* t = defaultTemplateArgument(d, ctx, s);
     // (`class = EnableIfT<SameT<U, int>::value>` for a char names EnableIf<false>'s missing type: a substitution failure,
     // until 2026-11-10 a candidate, so two such member templates were "ambiguous" and one alone was called)
     if (!t || !t->isKnown() || namesMissingMember(t))
@@ -4943,6 +4943,55 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s) -> bo
         s.pairs.push_back({last, types.pack({})});
     }
   return true;
+}
+
+void probePrintReplays() // PROBE
+{
+  fprintf(stderr, "PROBE replays %llu uses %llu skipped lists %llu\n", (unsigned long long)probeReplays.load(),
+          (unsigned long long)probeReplayedUses.load(), (unsigned long long)probeSkippedLists.load());
+}
+
+auto GlobalScope::Impl::defaultTemplateArgument(Decl* d, const TypeContext& ctx, const Subst& s) -> const Ty*
+{
+  // Kept as a declared type under a substitution is (DeclaredAnswer): by the parameter, the arguments before it and the
+  // file its lookups are made for, computed as if asked from the top and its reads replayed to each asker.
+  const ParsedFile* keptFile = lookupFile;
+  bool keep = !exactLayoutOnly && answersKept.load(std::memory_order_relaxed) && !declaredInFunction(d);
+  size_t keptHash = keep ? declaredHash(d, keptFile, s) : 0;
+  KeptShard<DeclaredAnswer>& keptShard = defaultShards[(keptHash >> 52) % std::size(defaultShards)];
+  auto same = [&](const DeclaredAnswer& a) { return a.same(d, keptFile, s); };
+  auto* p = static_cast<TemplateParamDecl*>(d);
+  static const bool noCache = getenv("KPP_NO_DEFAULT_CACHE") != nullptr; // PROBE
+  if (!keep || noCache)
+    return templateArgument(p->defaultArg, d, ctx, 0);
+  if (const DeclaredAnswer* hit = keptShard.find(keptHash, same))
+  {
+    replayUses(hit->uses);
+    return cachedNestingFits(hit->needed) ? hit->type : types.unknown();
+  }
+  CollectUses collected;
+  CachedEvaluation level;
+  if (!level.ok)
+    return types.unknown();
+  uint64_t cuts = lookupCuts;
+  const Ty* t = templateArgument(p->defaultArg, d, ctx, 0);
+  static const size_t maxUses = getenv("KPP_DEFAULT_MAX_USES") ? size_t(atoll(getenv("KPP_DEFAULT_MAX_USES"))) : SIZE_MAX; // EXPERIMENT
+  if (t && t->isKnown() && !containsAuto(t) && !mentionsUnknown(t) && !level.tripped() && !level.cutFromOutside() && lookupCuts == cuts &&
+      collected.uses.size() <= maxUses)
+    keptShard.keep(std::make_unique<DeclaredAnswer>(DeclaredAnswer{d, keptFile, s, keptHash, t, collected.uses, level.needed()}), same);
+  static FILE* probe = getenv("KPP_PROBE_DEFAULT_USES") ? fopen(getenv("KPP_PROBE_DEFAULT_USES"), "w") : nullptr; // PROBE
+  if (probe)
+  {
+    size_t kinds[64] = {};
+    for (const CollectedUse& u : collected.uses)
+      ++kinds[size_t(u.first) % 64];
+    std::string k;
+    for (size_t i = 0; i < 64; ++i)
+      if (kinds[i])
+        k += std::to_string(i) + ":" + std::to_string(kinds[i]) + " ";
+    fprintf(probe, "%p\t%zu\t%s\n", (const void*)d, collected.uses.size(), k.c_str());
+  }
+  return t;
 }
 
 auto GlobalScope::Impl::isMemberSpecialization(const FunctionDecl* f) -> bool

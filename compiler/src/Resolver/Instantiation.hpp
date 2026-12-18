@@ -370,6 +370,13 @@
   static size_t declaredHash(const Decl* d, const ParsedFile* file, const Subst& s);
   static bool declaredInFunction(const Decl* d);
   KeptShard<DeclaredAnswer> declaredShards[64];
+  // A function template's default template argument (d's) under the arguments before it, which fillDefaultTemplateArgs
+  // gives a candidate of each call: kept as a declared type under a substitution is, by the parameter, the substitution
+  // and the file, in defaultShards (the answer's type the argument). The same candidates for the same arguments come back
+  // in every call: Unreal's BlankProgram made 139,600 of them, 9,613 different (`typename TEnableIf<...>::Type = 0` of 139
+  // parameters), 11% of its resolve's CPU.
+  const Ty* defaultTemplateArgument(Decl* d, const TypeContext& ctx, const Subst& s);
+  KeptShard<DeclaredAnswer> defaultShards[64];
 
   // t with C's calling convention on each function type in it (through pointers, references and
   // arrays; nested: in a function type's parameters and result too) that takes or returns a class

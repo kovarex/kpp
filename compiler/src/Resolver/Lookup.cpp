@@ -1227,6 +1227,8 @@ auto GlobalScope::Impl::forgetDeclaredAnswers() -> void
 {
   for (KeptShard<DeclaredAnswer>& shard : declaredShards)
     shard.forget();
+  for (KeptShard<DeclaredAnswer>& shard : defaultShards)
+    shard.forget();
 }
 
 auto GlobalScope::Impl::enclosingBoth(Scope* a, Scope* b) -> Scope*
