@@ -89,6 +89,11 @@
     // name of the enumerator a value is, through a switch emitted once per enumeration (null for a
     // value that is none), and the enumeration's name.
     Value enumIntrinsic(int which, CallExpr* c);
+    // The function of enumeration e (its declaration en) that enumIntrinsic's name of an enumerator calls, `kpp.enumName.E`:
+    // its IR name, written into the shared text by the first use that claims it (a compile server's build writes it again for
+    // an enumeration whose enumerators an edit changed: rebuildLLVM's changedEnums).
+    std::string enumNameFunction(EnumDecl* en, const Ty* e, Node* at);
+    std::string enumNameFunctionName(EnumDecl* en, const Ty* e); // (its IR name alone)
 
     // The generated `const char* str() const` of a kpp enum: a switch over the enumerators.
     void emitEnumStr(FunctionDecl* f, const std::string& name, const Ty* classTy);

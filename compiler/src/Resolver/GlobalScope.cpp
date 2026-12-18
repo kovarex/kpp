@@ -7,6 +7,7 @@ GlobalScope::GlobalScope(SymbolTable& symbols) : impl(new Impl(symbols))
   impl->outer = this;
   std::lock_guard lock(membersOutsideMutex);
   membersOutsideSink = &impl->membersReadOutside;
+  enumsLaidOutSink = &impl->enumsReadByLayouts;
 }
 
 GlobalScope::~GlobalScope()
@@ -16,6 +17,8 @@ GlobalScope::~GlobalScope()
     std::lock_guard lock(membersOutsideMutex);
     if (membersOutsideSink == &impl->membersReadOutside)
       membersOutsideSink = nullptr;
+    if (enumsLaidOutSink == &impl->enumsReadByLayouts)
+      enumsLaidOutSink = nullptr;
   }
   delete impl;
 }
@@ -3259,6 +3262,7 @@ void GlobalScope::beginRewalk()
   {
     std::lock_guard lock(membersOutsideMutex);
     membersOutsideSink = &impl->membersReadOutside;
+    enumsLaidOutSink = &impl->enumsReadByLayouts; // (another GlobalScope's, a build from scratch beside it, may have taken it)
   }
   {
     // (what the last build's constants took: a type it named may be gone, and another at its address)
@@ -5003,6 +5007,12 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
         return true;
     return false;
   };
+  {
+    std::lock_guard lock(membersOutsideMutex);
+    for (const Decl* c : classes)
+      if (c->kind == NodeKind::EnumDecl && impl->enumsReadByLayouts.count(c))
+        return fail("a class's layout read a changed enumeration's enumerators (its count: layouts are kept as they were made)");
+  }
   for (const Decl* c : classes)
     if (membersReadOutsideUnits(c))
       return fail(c->kind == NodeKind::EnumDecl ? "a changed enumeration's enumerators were read outside any recorded unit"

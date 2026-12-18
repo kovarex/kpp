@@ -1,0 +1,77 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md): an enumerator added to an enumeration whose count a class template's instance lays out (`std::Array<i32, E::count>` in `Table<Color>`) gives a constant that the evaluator computes from its size (`constexpr i32 SIZE = i32(sizeof(Table<Color>))`) its new value: layouts are kept as they were made, so the edit is built from scratch
+//--- step: the program
+i32 main()
+{
+  std::println(size());
+  return 0;
+}
+// expect: 8
+//--- file: color.kpp
+enum class Color : u8
+{
+  Red,
+  Green,
+};
+
+//--- file: use.kpp
+template<typename E>
+struct Table
+{
+  std::Array<i32, E::count> cells;
+};
+
+constexpr i32 SIZE = i32(sizeof(Table<Color>));
+
+i32 size() { return SIZE; }
+
+//--- step: an enumerator added
+i32 main()
+{
+  std::println(size());
+  return 0;
+}
+// expect: 12
+// log: a class's layout read a changed enumeration's enumerators
+//--- file: color.kpp
+enum class Color : u8
+{
+  Red,
+  Green,
+  Blue,
+};
+
+//--- file: use.kpp
+template<typename E>
+struct Table
+{
+  std::Array<i32, E::count> cells;
+};
+
+constexpr i32 SIZE = i32(sizeof(Table<Color>));
+
+i32 size() { return SIZE; }
+
+//--- step: taken out again
+i32 main()
+{
+  std::println(size());
+  return 0;
+}
+// expect: 8
+//--- file: color.kpp
+enum class Color : u8
+{
+  Red,
+  Green,
+};
+
+//--- file: use.kpp
+template<typename E>
+struct Table
+{
+  std::Array<i32, E::count> cells;
+};
+
+constexpr i32 SIZE = i32(sizeof(Table<Color>));
+
+i32 size() { return SIZE; }

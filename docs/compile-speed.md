@@ -321,9 +321,17 @@ elsewhere it lists every root each build. Then, by what changed:
   the compiler generates for it (count, values, str(), isValid() ...): its enumerators up to the first that changed
   stay, the ones after it are taken out and the new ones put in. What named those is walked again, and so is what read
   the list itself: a switch that names every value, count and isValid() evaluated, enumerators(E), a function's `using
-  enum`, the values (`E[count]`) and a function's declared type made of the count; a data member's (an array of count
-  elements) changes a layout and is built from scratch, and so is an enumeration whose value names an enumerator after
-  it (`A = C, B, C = 5`). Codegen runs in full.
+  enum`, the values (`E[count]`) and a function's declared type made of the count; where the count changes, what names
+  it (a function's `i32(E::count)`, which codegen folds to the number) is emitted again. A layout made of the count (a
+  data member's array of count elements, a class template instance's `std::Array<i32, E::count>` too) is built from
+  scratch, and so is an enumeration whose value names an enumerator after it (`A = C, B, C = 5`). Codegen makes again
+  what it generated for the enumeration, as a build from scratch makes it: the functions that switch on its values
+  (str(), isValid(), enumeratorName(), the name a value prints as), each written once for the program, in its home
+  module or in the shared definitions every module carries (a release build's); its own methods, emitted again; its
+  values and its count where code took their addresses, constant data in every module; its debug type in the modules
+  whose pieces hold it. A string of an enumerator's name that those functions name first goes into the shared
+  declarations, homed in one module as a build from scratch homes it; one they name no more leaves them, unless other
+  code names it (its module's own string in a build from scratch: codegen in full).
 - **A template's body:** its instances are copied from the new body and checked again, each with its own
   arguments. An instance that their old checks asked for and nothing asks for now (the edit took out the call that
   made it) is taken out, with what only it asked for, once the edited files are walked again.
@@ -453,8 +461,7 @@ is the one codegen kept: it stays as it was, its layout and debug definition wit
 
 Codegen runs again in full on the kept program when it cannot follow a change by itself, and the log says why: a
 lambda or a local type was renumbered (one added or removed above another in its file: its name is its number in the
-file), an enumeration's enumerators changed (the switches on it, what the compiler generates for it and its debug type
-hold its values), a constant global (no constructor to emit again) of a class template, or whose new definition names what the
+file), an enumerator's name taken out of an enumeration that other code names as a string, a constant global (no constructor to emit again) of a class template, or whose new definition names what the
 old one did not (a new string literal) or is built at startup now (the function its initializer calls reads a global
 that is), read an edited function or constant, a global built at startup whose initializer is a constant now (its
 readers fold it), an enumeration with a value computed

@@ -56,9 +56,6 @@ auto GlobalScope::Impl::constHooks() -> const ConstHooks*&
   return hooks;
 }
 
-// (this thread's classes being laid out: GlobalScope::LayoutReads)
-static thread_local int layoutsUnderWay = 0;
-
 auto GlobalScope::Impl::ranBody(const FunctionDecl* def) -> void
 {
   if (const ConstHooks* h = constHooks(); h && h->ran)
@@ -261,6 +258,13 @@ auto GlobalScope::Impl::replayUses(const std::vector<CollectedUse>& uses) -> voi
   for (const auto& [kind, what] : uses)
     if (kind == USE_RanBody)
       ran(what);
+    else if (kind == USE_ClassMembers && layoutsUnderWay && static_cast<const Decl*>(what)->kind == NodeKind::EnumDecl)
+    {
+      // (a cached declared type that read an enumeration's enumerators, asked by a layout: enumeratorsRead's note)
+      std::lock_guard lock(membersOutsideMutex);
+      if (enumsLaidOutSink)
+        enumsLaidOutSink->insert(what);
+    }
     else if (kind == USE_ReportedError)
       reportCheckerError(*static_cast<const CheckerError*>(what));
     else if (kind == USE_MeasuredLayout)

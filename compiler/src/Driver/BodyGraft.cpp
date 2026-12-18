@@ -2175,7 +2175,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     carriedGlobals = kept.changedGlobals;
     carriedDropped = kept.droppedClasses;
     carriedInFull = !kept.rebuildCodegen || !kept.addedFunctions.empty() || !kept.removedFunctions.empty() || !kept.removedConstants.empty() ||
-                    !kept.changedLayouts.empty() || !kept.instancesOf.empty() || kept.positionalCodegenInFull;
+                    !kept.changedLayouts.empty() || !kept.instancesOf.empty() || !kept.changedEnums.empty() || kept.positionalCodegenInFull;
   }
   kept.changedBodies.clear();
   kept.movedLines.clear();
@@ -2189,6 +2189,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   kept.instancesOf.clear();
   kept.changedGlobals.clear();
   kept.removedConstants.clear();
+  kept.changedEnums.clear();
   kept.droppedClasses.clear();
   kept.positionalCodegenInFull = false;
   kept.closureInstancesGone = false;
@@ -2313,6 +2314,8 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   // The enumerations whose enumerators an edit changed (plainEnum), with the classes whose member lists changed: what read their
   // lists by position is found (USE_ClassMembers, enumeratorsRead).
   std::vector<const Decl*> memberLists;
+  std::unordered_set<const Decl*> editedEnums; // (those enumerations: their own walks are what codegen makes again, changedEnums)
+  std::vector<FunctionDecl*> editedEnumMethods; // (their methods, emitted again as overriddenBodies are: their bodies are as they were)
   for (FunctionChange& c : functionEdits)
   {
     for (auto& [f, container] : c.removed)
@@ -2483,11 +2486,20 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
       for (EnumeratorDecl* en : edit.added)
         names.push_back(GlobalScope::ChangedName{en->name, nullptr});
       memberLists.push_back(edit.enumeration);
+      editedEnums.insert(edit.enumeration);
       global.forgetEnumerators(edit.enumeration);
+      // E::values, whose declared type is `E[count]`, and E::count when the edit changes it: a function's read of it is no read
+      // of the list (the walk does not evaluate it), which codegen folds to the number, so its readers are found as its
+      // declared type's and emitted again. Until 2026-12-18 they were not: `i32 sum() { return i32(Color::count); }` in a file the
+      // edit left kept the old number, silently (kpp/server_enumerator_count_read_by_a_function_of_another_file_is_emitted_again).
+      const bool countChanged = edit.added.size() != edit.removed.size();
       for (Decl* m : edit.enumeration->members)
-        if (m->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(m)->builtin == BUILTIN_EnumValues)
+        if (m->kind == NodeKind::VariableDecl && (static_cast<VariableDecl*>(m)->builtin == BUILTIN_EnumValues ||
+                                                  (static_cast<VariableDecl*>(m)->builtin == BUILTIN_EnumCount && countChanged)))
           gone.push_back(m);
-      inFull("the enumerators of " + global.qualifiedName(edit.enumeration) + " changed");
+      // What codegen generated for it holds its enumerators: made again (rebuildLLVM), what read its list or its enumerators
+      // emitted again with the readers the walks find (below).
+      kept.changedEnums.push_back(edit.enumeration);
     }
   }
   for (FunctionChange& c : functionEdits)
@@ -2689,6 +2701,17 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
       auto* f = d->kind == NodeKind::FunctionDecl ? const_cast<FunctionDecl*>(static_cast<const FunctionDecl*>(d)) : nullptr;
       if (removedSet.count(d))
         continue;
+      // An edited enumeration's own walk, of its enumerators' values and its methods: what codegen makes of the values is made
+      // again (changedEnums), and its methods are emitted again (editedEnumMethods), as they may compare with an enumerator whose value the edit
+      // changed (`this == North` after an enumerator inserted before North). Until 2026-12-18 they were not, silently (the edit
+      // fuzzer, seed 306: kpp/server_enumerator_read_by_a_method_of_its_enumeration_is_emitted_again).
+      if (editedEnums.count(d))
+      {
+        for (Decl* m : static_cast<const EnumDecl*>(d)->members)
+          if (m->kind == NodeKind::FunctionDecl && !m->builtin && static_cast<FunctionDecl*>(m)->body)
+            editedEnumMethods.push_back(static_cast<FunctionDecl*>(m));
+        continue;
+      }
       if (f && f->body)
         kept.changedBodies.push_back(f);
       else if (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef) && !isConcept(d))
@@ -3078,6 +3101,9 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     // (not one taken out by this edit too: an override of an override taken out with it)
     std::unordered_set<const FunctionDecl*> removed(kept.removedFunctions.begin(), kept.removedFunctions.end());
     for (FunctionDecl* f : overriddenBodies)
+      if (!removed.count(f))
+        kept.changedBodies.push_back(f);
+    for (FunctionDecl* f : editedEnumMethods)
       if (!removed.count(f))
         kept.changedBodies.push_back(f);
   }

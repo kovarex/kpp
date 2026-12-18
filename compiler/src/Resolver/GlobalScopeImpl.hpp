@@ -434,6 +434,12 @@ inline void replayCollected(const std::vector<CollectedUse>& uses)
 // its resolve runs, else none. An edit of one of their data members is built from scratch.
 inline std::unordered_set<const void*>* membersOutsideSink = nullptr;
 inline std::mutex membersOutsideMutex;
+// This thread's classes being laid out (GlobalScope::LayoutReads), and the enumerations whose enumerators a layout read (a
+// member's `std::Array<i32, E::count>`, in a class template's instance too, whose member type records it in no unit): the
+// GlobalScope's own set (Impl::enumsReadByLayouts, under membersOutsideMutex). Layouts are kept, codegen's and the evaluator's,
+// so an edit of those enumerators is built from scratch.
+inline thread_local int layoutsUnderWay = 0;
+inline std::unordered_set<const void*>* enumsLaidOutSink = nullptr;
 
 template<typename C>
 inline Span<Decl*> membersRead(C* c)
@@ -457,10 +463,13 @@ inline Span<Decl*> enumeratorsRead(EnumDecl* e)
   if (!recordingDependencies)
     return e->enumerators;
   recordUse(USE_ClassMembers, e);
-  if (!recordingInto && membersOutsideSink)
+  if ((!recordingInto && membersOutsideSink) || (layoutsUnderWay && enumsLaidOutSink))
   {
     std::lock_guard lock(membersOutsideMutex);
-    membersOutsideSink->insert(e);
+    if (!recordingInto && membersOutsideSink)
+      membersOutsideSink->insert(e);
+    if (layoutsUnderWay && enumsLaidOutSink)
+      enumsLaidOutSink->insert(e);
   }
   return e->enumerators;
 }

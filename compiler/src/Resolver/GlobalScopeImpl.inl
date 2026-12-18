@@ -1187,6 +1187,7 @@
   // methods: constEnumMethod): an edit of one has what ran it found (GlobalScope::ranFromOwnBodies).
   std::unordered_set<const Decl*> ranOwnBodies; // (under ranOutsideMutex)
   std::unordered_set<const void*> membersReadOutside; // (under membersOutsideMutex) see membersOutsideSink
+  std::unordered_set<const void*> enumsReadByLayouts; // (under membersOutsideMutex) see enumsLaidOutSink
   // The classes and enumerations a compile server's edit took out of the program (GlobalScope::unindexClass: a class and those
   // declared in it), which the names a walk of a kept file resolved to them still hold (NamedType::resolved): convertType takes
   // none of them for a name that finds nothing (wasTakenOut).
