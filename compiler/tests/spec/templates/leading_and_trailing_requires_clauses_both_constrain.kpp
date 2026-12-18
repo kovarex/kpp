@@ -1,0 +1,42 @@
+// spec: a function template's requires clause after its template parameters and the one after its declarator both constrain it, as their conjunction ([temp.constr.decl] 3): `template<typename T> requires Wide<T> i32 g(T) requires true` is not viable for g(1), which takes the unconstrained g, and is for g(1.5); `requires Wide<T>` with `requires Floating<T>` after the declarator is more constrained than `requires Wide<T>` alone (clang and g++ print the same)
+// found beside Blender's parallel_for_each (2026-12-15): the parser kept the trailing clause alone, so g(1) took the first g, silently, and h(2.5) was ambiguous
+template<typename T>
+concept Wide = sizeof(T) > 4;
+
+template<typename T>
+concept Floating = std::isFloatingPoint<T>;
+
+template<typename T>
+  requires Wide<T>
+i32 g(T)
+  requires true
+{
+  return 1;
+}
+
+template<typename T>
+i32 g(T)
+{
+  return 2;
+}
+
+template<typename T>
+  requires Wide<T>
+i32 h(T)
+  requires Floating<T>
+{
+  return 3;
+}
+
+template<typename T>
+  requires Wide<T>
+i32 h(T)
+{
+  return 4;
+}
+
+i32 main()
+{
+  std::println(g(1), " ", g(1.5), " ", h(i64(7)), " ", h(2.5));
+  return 0;
+}

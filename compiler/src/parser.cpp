@@ -4531,6 +4531,19 @@ namespace
       f->flags |= flags | d.flags;
       f->trailingReturn = d.trailingReturn;
       f->requiresClause = d.requiresClause ? d.requiresClause : templ.requiresClause;
+      if (d.requiresClause && templ.requiresClause)
+      {
+        // A requires clause after the template's parameters and one after the declarator are both the function's
+        // constraint, their conjunction ([temp.constr.decl] 3). Until 2026-12-15 the second alone was kept: a call whose
+        // arguments the first refused took the function, silently (`template<class T> requires (sizeof(T) > 4) i32 g(T)
+        // requires true` was g(1)'s, where C++ takes another overload of g).
+        BinaryExpr* both = node<BinaryExpr>(templ.requiresClause->token);
+        both->lhs = templ.requiresClause;
+        both->rhs = d.requiresClause;
+        both->op = uint32_t(P::AndAnd);
+        both->isKeyword = false;
+        f->requiresClause = both;
+      }
       adoptRequiresParams(f->requiresClause, f);
       f->condition = pendingCondition;
       pendingCondition = nullptr;
