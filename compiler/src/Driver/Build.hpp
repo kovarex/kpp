@@ -82,6 +82,10 @@
     // The constants an incremental build took out (a class's static constexpr member, a namespace's constexpr constant):
     // codegen makes again the constant globals whose evaluation read one (rebuildLLVM), which no walk records.
     std::vector<const Decl*> removedConstants;
+    // The enumerations whose enumerators an incremental build changed (added, taken out, given other values; the enumeration
+    // kept): codegen makes again what it generated for them, their values, their count and the functions that switch on them
+    // (rebuildLLVM).
+    std::vector<const Decl*> changedEnums;
     // The class instances an incremental build took out (no one asks for them now): codegen drops
     // their layouts (rebuildLLVM).
     std::vector<const Ty*> droppedClasses;

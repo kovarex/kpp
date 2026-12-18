@@ -1,4 +1,4 @@
-// spec: a compile server's builds after each edit are what a build from scratch gives, and each is one from the kept program's front end, codegen in full (docs/compile-speed.md, "What an edit builds again"): an enumerator added that a switch in a file the edit leaves does not name, the switch's own enumerator taken out, and an enumeration of a namespace with methods given enumerators before and after one a method names: the switch is checked again (control reaches its end, and codegen's check names the enumerator it misses), as is what named an enumerator that moved (until 2026-12-15 an edit of an enumerator was a build from scratch, "an enumeration changed")
+// spec: a compile server's builds after each edit are what a build from scratch gives, and each is one from the kept program, front end and codegen alike (docs/compile-speed.md, "What an edit builds again"): an enumerator added that a switch in a file the edit leaves does not name, the switch's own enumerator taken out, and an enumeration of a namespace with methods given enumerators before and after one a method names: the switch is checked again (control reaches its end, and codegen's check names the enumerator it misses), as is what named an enumerator that moved (until 2026-12-15 an edit of an enumerator was a build from scratch, "an enumeration changed")
 //--- step: the program
 i32 main()
 {
@@ -52,7 +52,6 @@ i32 main()
 }
 // error: paint.kpp:10: error: control can reach the end of weight, which returns int32
 // error: paint.kpp:3: error: switch on Color does not handle Blue
-// log: codegen in full: the enumerators of Color changed
 //--- file: color.kpp
 enum class Color : u8
 {
@@ -99,7 +98,6 @@ i32 main()
   return 0;
 }
 // error: paint.kpp:5: error: 'Color::Red' is not declared
-// log: codegen in full: the enumerators of Color changed
 //--- file: color.kpp
 enum class Color : u8
 {
@@ -145,7 +143,6 @@ i32 main()
   return 0;
 }
 // expect: 2 true 1
-// log: codegen in full: the enumerators of Color changed
 //--- file: color.kpp
 enum class Color : u8
 {

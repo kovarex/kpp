@@ -200,6 +200,12 @@ void addEditPieces(CodegenSession& session, const std::vector<std::string>& path
 // movedPositions (every build): the files whose kept tokens an edit moved, with each kept line's place now: what holds a
 // position whose line or column moved (Shared::Definition::positions: an assert's, a test call's, a caller location's, an
 // inlined callee's) is emitted again.
+// changedEnums: the enumerations whose enumerators an edit changed (added, taken out, given other values; the enumeration kept):
+// what codegen generated for each is made again as a build from scratch makes it, its values and its count (constant data in the
+// shared declarations) and the functions that switch on its values (str(), isValid(), enumeratorName(), the enum-name
+// intrinsic's), homed in one module each; with --debug-info its debug type, in the modules that hold it. What read its list or
+// its enumerators comes in changedBodies and instancesOf. (Declined: a build of one module, a release build, and an enumerator's
+// name that the functions name no more.)
 // A build that assembled modules and compiled none of them (it stopped at an error outside codegen: the
 // checker's): those modules (changedModules, a build's result; empty: all of them, a build in full)
 // are assembled again by the next build, whose own changes may leave their texts as this build had
@@ -229,5 +235,5 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
                           const std::vector<MovedPositions>& movedPositions, const std::vector<FunctionDecl*>& replaced,
                           const std::vector<FunctionDecl*>& added, const std::vector<FunctionDecl*>& removed, const std::vector<const Decl*>& changedLayouts,
                           const std::vector<const Decl*>& instancesOf, const std::vector<const Decl*>& changedGlobals,
-                          const std::vector<const Decl*>& removedConstants, const std::vector<const Ty*>& droppedClasses, bool& rebuilt,
-                          bool assembleModules = true);
+                          const std::vector<const Decl*>& removedConstants, const std::vector<const Decl*>& changedEnums,
+                          const std::vector<const Ty*>& droppedClasses, bool& rebuilt, bool assembleModules = true);

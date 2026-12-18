@@ -2175,7 +2175,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     carriedGlobals = kept.changedGlobals;
     carriedDropped = kept.droppedClasses;
     carriedInFull = !kept.rebuildCodegen || !kept.addedFunctions.empty() || !kept.removedFunctions.empty() || !kept.removedConstants.empty() ||
-                    !kept.changedLayouts.empty() || !kept.instancesOf.empty() || kept.positionalCodegenInFull;
+                    !kept.changedLayouts.empty() || !kept.instancesOf.empty() || !kept.changedEnums.empty() || kept.positionalCodegenInFull;
   }
   kept.changedBodies.clear();
   kept.movedLines.clear();
@@ -2189,6 +2189,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   kept.instancesOf.clear();
   kept.changedGlobals.clear();
   kept.removedConstants.clear();
+  kept.changedEnums.clear();
   kept.droppedClasses.clear();
   kept.positionalCodegenInFull = false;
   kept.closureInstancesGone = false;
@@ -2313,6 +2314,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   // The enumerations whose enumerators an edit changed (plainEnum), with the classes whose member lists changed: what read their
   // lists by position is found (USE_ClassMembers, enumeratorsRead).
   std::vector<const Decl*> memberLists;
+  std::unordered_set<const Decl*> editedEnums; // (those enumerations: their own walks are what codegen makes again, changedEnums)
   for (FunctionChange& c : functionEdits)
   {
     for (auto& [f, container] : c.removed)
@@ -2483,11 +2485,14 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
       for (EnumeratorDecl* en : edit.added)
         names.push_back(GlobalScope::ChangedName{en->name, nullptr});
       memberLists.push_back(edit.enumeration);
+      editedEnums.insert(edit.enumeration);
       global.forgetEnumerators(edit.enumeration);
       for (Decl* m : edit.enumeration->members)
         if (m->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(m)->builtin == BUILTIN_EnumValues)
           gone.push_back(m);
-      inFull("the enumerators of " + global.qualifiedName(edit.enumeration) + " changed");
+      // What codegen generated for it holds its enumerators: made again (rebuildLLVM), what read its list or its enumerators
+      // emitted again with the readers the walks find (below).
+      kept.changedEnums.push_back(edit.enumeration);
     }
   }
   for (FunctionChange& c : functionEdits)
@@ -2688,6 +2693,9 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
       }
       auto* f = d->kind == NodeKind::FunctionDecl ? const_cast<FunctionDecl*>(static_cast<const FunctionDecl*>(d)) : nullptr;
       if (removedSet.count(d))
+        continue;
+      // (an edited enumeration's own walk, of its enumerators' values: what codegen makes of those is made again, changedEnums)
+      if (editedEnums.count(d))
         continue;
       if (f && f->body)
         kept.changedBodies.push_back(f);

@@ -1,0 +1,71 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md): an enumerator added to an enumeration whose count an instance of a class template lays out (`std::Array<i32, E::count> cells` in `Table<Color>`) gives the instance its new size, in the code that reads it (`sizeof(table)`) and in the global's layout
+//--- step: the program
+i32 main()
+{
+  std::println(size());
+  return 0;
+}
+// expect: 8
+//--- file: color.kpp
+enum class Color : u8
+{
+  Red,
+  Green,
+};
+//--- file: use.kpp
+template<typename E>
+struct Table
+{
+  std::Array<i32, E::count> cells;
+};
+
+Table<Color> table;
+
+i32 size() { return i32(sizeof(table)); }
+//--- step: an enumerator added
+i32 main()
+{
+  std::println(size());
+  return 0;
+}
+// expect: 12
+//--- file: color.kpp
+enum class Color : u8
+{
+  Red,
+  Green,
+  Blue,
+};
+//--- file: use.kpp
+template<typename E>
+struct Table
+{
+  std::Array<i32, E::count> cells;
+};
+
+Table<Color> table;
+
+i32 size() { return i32(sizeof(table)); }
+//--- step: taken out again
+i32 main()
+{
+  std::println(size());
+  return 0;
+}
+// expect: 8
+//--- file: color.kpp
+enum class Color : u8
+{
+  Red,
+  Green,
+};
+//--- file: use.kpp
+template<typename E>
+struct Table
+{
+  std::Array<i32, E::count> cells;
+};
+
+Table<Color> table;
+
+i32 size() { return i32(sizeof(table)); }

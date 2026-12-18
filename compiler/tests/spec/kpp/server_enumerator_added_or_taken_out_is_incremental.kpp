@@ -1,4 +1,4 @@
-// spec: a compile server's builds after each edit are what a build from scratch gives, and each is one from the kept program's front end, codegen in full (docs/compile-speed.md, "What an edit builds again"): an enumeration's enumerators edited, one added at its end, one inserted before others, the first taken out, one given a value, a fifth added, and back, while the file that reads them stays as it is: what named the enumerators taken out and put in is walked again, and so is what read the list itself: a constant made of its count, isValid() evaluated, a static_assert on the count, a function's `using enum`, the values in a loop, a template's instance, a function's declared type made of the count, enumerators(E) (until 2026-12-15 an edit of an enumerator was a build from scratch, "an enumeration changed")
+// spec: a compile server's builds after each edit are what a build from scratch gives, and each is one from the kept program's front end (docs/compile-speed.md, "What an edit builds again"): an enumeration's enumerators edited, one added at its end, one inserted before others, the first taken out, one given a value, a fifth added, and back, while the file that reads them stays as it is: what named the enumerators taken out and put in is walked again, and so is what read the list itself: a constant made of its count, isValid() evaluated, a static_assert on the count, a function's `using enum`, the values in a loop, a template's instance, a function's declared type made of the count, enumerators(E) (until 2026-12-15 an edit of an enumerator was a build from scratch, "an enumeration changed"); codegen is in full where the count changes, as a function's declared type is made of it (`total(const std::Array<i32, Color::count>&)`, whose name in the IR holds the count), and made again where it stays (kpp/server_enumerator_edit_is_incremental_in_codegen)
 //--- step: the program
 i32 main()
 {
@@ -73,7 +73,7 @@ i32 main()
   return 0;
 }
 // expect: 3 true 1 3 3 3 Red=Red Green=Green Blue=Blue Green true 1
-// log: codegen in full: the enumerators of Color changed
+// log: is another function's now: its declared type changed
 //--- file: color.kpp
 enum class Color : u8
 {
@@ -142,7 +142,7 @@ i32 main()
   return 0;
 }
 // expect: 4 true 1 6 4 4 Red=Red Cyan=Cyan Green=Green Blue=Blue Green true 2
-// log: codegen in full: the enumerators of Color changed
+// log: is another function's now: its declared type changed
 //--- file: color.kpp
 enum class Color : u8
 {
@@ -212,7 +212,7 @@ i32 main()
   return 0;
 }
 // expect: 3 true 1 3 3 3 Cyan=Cyan Green=Green Blue=Blue Green true 1
-// log: codegen in full: the enumerators of Color changed
+// log: is another function's now: its declared type changed
 //--- file: color.kpp
 enum class Color : u8
 {
@@ -281,7 +281,6 @@ i32 main()
   return 0;
 }
 // expect: 3 false 1 21 3 3 Cyan=Cyan Green=Green Blue=Blue Green true 10
-// log: codegen in full: the enumerators of Color changed
 //--- file: color.kpp
 enum class Color : u8
 {
@@ -350,7 +349,7 @@ i32 main()
   return 0;
 }
 // error: use.kpp:3: error: static assertion failed: "a palette of four colors at most" (5 < 5)
-// log: codegen in full: the enumerators of Color changed
+// log: is another function's now: its declared type changed
 //--- file: color.kpp
 enum class Color : u8
 {
@@ -421,7 +420,7 @@ i32 main()
   return 0;
 }
 // expect: 2 false 1 1 2 2 Red=Red Green=Green Green false 1
-// log: codegen in full: the enumerators of Color changed
+// log: is another function's now: its declared type changed
 //--- file: color.kpp
 enum class Color : u8
 {

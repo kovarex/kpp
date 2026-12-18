@@ -343,6 +343,45 @@ static std::string declareUndefined(const std::string& text, const NameKeyMap<st
 
 // A module's own definitions of string literals the shared declarations (which every module carries)
 // came to define too, after the module's: dropped (Emitter::constantName).
+// The place in the shared declarations' text (SharedText::finish's: its entries sorted) where a string's definition goes, the
+// entry `$.str.X = comdat any` and its line as Emitter::literalDefinition writes it: before the first string's that sorts after
+// it, else after the last string's. npos where the text has no string, or one not of those two lines.
+static size_t literalPlace(std::string_view text, std::string_view entry)
+{
+  size_t after = std::string_view::npos;
+  for (size_t at = text.starts_with("$.str.") ? 0 : text.find("\n$.str."); at != std::string_view::npos; at = text.find("\n$.str.", at))
+  {
+    size_t line = at == 0 && text.starts_with("$.str.") ? 0 : at + 1;
+    if (text.substr(line, entry.size()) > entry)
+      return line;
+    size_t second = text.find('\n', line);
+    if (second == std::string_view::npos || !text.substr(second + 1).starts_with("@.str."))
+      return std::string_view::npos;
+    size_t end = text.find('\n', second + 1);
+    if (end == std::string_view::npos)
+      return std::string_view::npos;
+    after = end + 1;
+    at = end;
+  }
+  return after;
+}
+
+// The entry of the shared definitions' text (SharedText::finish's) that defines function `name` in its own comdat, its
+// `$name = comdat any` line and its definition (Emitter::emitEnumStr's), or empty.
+static std::string sharedEntryOf(std::string_view text, const std::string& name)
+{
+  const std::string comdat = "$" + name.substr(1) + " = comdat any\n";
+  size_t at = text.starts_with(comdat) ? 0 : text.find("\n" + comdat);
+  if (at == std::string_view::npos)
+    return {};
+  at += at ? 1 : 0;
+  size_t define = at + comdat.size(), end = text.find("\n}\n", define);
+  if (!text.substr(define).starts_with("define ") || text.substr(define, text.find('\n', define) - define).find(" " + name + "(") == std::string_view::npos ||
+      end == std::string_view::npos)
+    return {};
+  return std::string(text.substr(at, end + 3 - at));
+}
+
 static void dropSharedLiterals(Shared& sh, std::vector<std::string>& entries)
 {
   std::erase_if(entries, [&](const std::string& e) {
@@ -2433,7 +2472,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     session->usable = true;
     auto start = std::chrono::steady_clock::now();
     bool rebuilt = false;
-    CodegenResult again = rebuildLLVM(*session, picked, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, rebuilt);
+    CodegenResult again = rebuildLLVM(*session, picked, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, rebuilt);
     double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     shared = std::move(session->shared);
     emitters = std::move(session->emitters);
@@ -2685,8 +2724,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
                                     const std::vector<FunctionDecl*>& added, const std::vector<FunctionDecl*>& removed,
                                     const std::vector<const Decl*>& changedLayouts, const std::vector<const Decl*>& instancesOf,
                                     const std::vector<const Decl*>& changedGlobals, const std::vector<const Decl*>& removedConstants,
-                                    const std::vector<const Ty*>& droppedClasses, bool& rebuilt, bool assembleModules,
-                                    const std::vector<std::string>& unreached, std::vector<std::string>& unreachedNow);
+                                    const std::vector<const Decl*>& changedEnums, const std::vector<const Ty*>& droppedClasses, bool& rebuilt,
+                                    bool assembleModules, const std::vector<std::string>& unreached, std::vector<std::string>& unreachedNow);
 
 // Whether a global built at startup, whose constructor a rebuild emits again (Shared::globalInits), is constant data now in a
 // build from scratch: its initializer evaluated as globalFor evaluates it before the shared lock (preEvaluateGlobal), what that
@@ -2735,11 +2774,12 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
                           const std::vector<FunctionDecl*>& added, const std::vector<FunctionDecl*>& removed,
                           const std::vector<const Decl*>& changedLayouts, const std::vector<const Decl*>& instancesOf,
                           const std::vector<const Decl*>& changedGlobals, const std::vector<const Decl*>& removedConstants,
-                          const std::vector<const Ty*>& droppedClasses, bool& rebuilt, bool assembleModules)
+                          const std::vector<const Decl*>& changedEnums, const std::vector<const Ty*>& droppedClasses, bool& rebuilt,
+                          bool assembleModules)
 {
   std::vector<std::string> unreached;
   CodegenResult out = rebuildModules(session, changedBodies, movedLines, movedPositions, replaced, added, removed, changedLayouts, instancesOf,
-                                     changedGlobals, removedConstants, droppedClasses, rebuilt, assembleModules, {}, unreached);
+                                     changedGlobals, removedConstants, changedEnums, droppedClasses, rebuilt, assembleModules, {}, unreached);
   // The functions made on demand that no text reaches once the edit's functions are emitted again (unreachedOnDemand; rebuildModules
   // found some and assembled no module): dropped by a rebuild of their own, as a removed function is, each with its lambdas, its
   // static locals and the instances made for its closures, and its name released, so that a later use makes it anew. That rebuild
@@ -2752,7 +2792,7 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
     const size_t emittedAgain = out.emittedAgain;
     const double asked = out.unreachedAsked;
     dropped += unreachedBefore.size();
-    out = rebuildModules(session, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, rebuilt, assembleModules, unreachedBefore, unreached);
+    out = rebuildModules(session, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, rebuilt, assembleModules, unreachedBefore, unreached);
     out.emittedAgain += emittedAgain;
     out.unreachedAsked += asked;
   }
@@ -2862,8 +2902,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
                                     const std::vector<FunctionDecl*>& added, const std::vector<FunctionDecl*>& removed,
                                     const std::vector<const Decl*>& changedLayouts, const std::vector<const Decl*>& instancesOf,
                                     const std::vector<const Decl*>& changedGlobals, const std::vector<const Decl*>& removedConstants,
-                                    const std::vector<const Ty*>& droppedClasses, bool& rebuilt, bool assembleModules,
-                                    const std::vector<std::string>& unreached, std::vector<std::string>& unreachedNow)
+                                    const std::vector<const Decl*>& changedEnums, const std::vector<const Ty*>& droppedClasses, bool& rebuilt,
+                                    bool assembleModules, const std::vector<std::string>& unreached, std::vector<std::string>& unreachedNow)
 {
   KeptThreadsScope keptThreadsScope;
   rebuilt = false;
@@ -4300,8 +4340,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // declares none) goes with its layout, below (a class taken out whole, an instance no one asks for now): a build from scratch
   // has none, and a later use writes it again (Shared::emittedShared). Its home module is assembled again without it. False when
   // it is in every module's shared definitions (a build of one module: codegen in full). So does a pointer to a virtual member
-  // function's thunk whose slot's table is laid out again (Shared::slotThunks).
-  auto dropDestructorHelper = [&](const std::string& helper)
+  // function's thunk whose slot's table is laid out again (Shared::slotThunks), and an edited enumeration's generated function
+  // (changedEnums, below; its text dropped goes to droppedText).
+  auto dropDestructorHelper = [&](const std::string& helper, std::string* droppedText = nullptr)
   {
     auto home = sh.definedIn.find(helper);
     if (home == sh.definedIn.end())
@@ -4321,6 +4362,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       std::string_view header = text.substr(at, text.find('\n', at + 1) - at);
       if (header.find(" " + helper + "(") == std::string_view::npos)
         continue;
+      if (droppedText)
+        *droppedText = defs[i].text;
       was.definitions.insert(std::upper_bound(was.definitions.begin(), was.definitions.end(), defs[i].text), defs[i].text);
       defs.erase(defs.begin() + ptrdiff_t(i));
       --was.keptDefinitions;
@@ -4693,6 +4736,152 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     em->unattributedErrors = false;
     em->hiddenErrors = 0;
     em->notePlaceLost = false;
+  }
+  // An enumeration whose enumerators an edit changed (changedEnums): what codegen generated for it is made again as a build from
+  // scratch makes it from its enumerators now. The functions that switch on its values, str(), isValid(), enumeratorName() and
+  // the enum-name intrinsic's `kpp.enumName.E`, are written once for the program and homed in one module (in a debug build of
+  // several modules: the one this rebuild takes): each one written goes from its home and is written again here, a first use
+  // of this build, homed below as those are, in the module its name hashes to. A string of an enumerator's name that they name
+  // first goes into the shared declarations with them (below); one they named and name no more would stay there, where a build
+  // from scratch has none: codegen in full (an enumerator taken out or renamed). Its values and its count, where code took their
+  // addresses (`@"E::values" = internal constant [3 x i8] [...]`), are constant data in the shared declarations, in every module:
+  // their new definitions take the kept ones' places (constantLines), every module assembled again. With --debug-info its debug
+  // type lists its enumerators, in each module piece that holds it (Shared::PieceTrace): made again for this build, and those
+  // modules assembled again (enumDebugModules). What read its list or its enumerators the resolver walked again, emitted again
+  // here (changedBodies, instancesOf).
+  std::vector<unsigned> enumDebugModules;
+  std::map<std::string, std::string> sharedEntriesAgain; // (a kept entry of the shared definitions -> its text now)
+  std::map<std::string, std::string> lostStrings;        // (a string they named and name no more -> the first function that did)
+  if (!changedEnums.empty())
+  {
+    auto stringsIn = [](std::string_view text)
+    {
+      std::set<std::string> names;
+      irNamesIn(text, [&](size_t at, size_t length)
+      {
+        if (text.substr(at, length).starts_with("@.str."))
+          names.insert(std::string(text.substr(at, length)));
+      });
+      return names;
+    };
+    for (const Decl* d : changedEnums)
+    {
+      auto* en = static_cast<EnumDecl*>(const_cast<Decl*>(d));
+      const Ty* t = e.types.enumType(en);
+      // (one never written is written by its first use, if any)
+      auto writtenAgain = [&](const std::string& name, const std::function<void()>& write)
+      {
+        if (!sh.declaredNames.contains(name))
+          return true;
+        std::string before;
+        const bool homed = sh.definedIn.count(name) != 0;
+        if (homed && (!dropDestructorHelper(name, &before) || before.empty()))
+        {
+          out.declined = "the function " + name + " of an edited enumeration, which its home module does not define";
+          return false;
+        }
+        if (!homed)
+        {
+          // (in the shared definitions every module carries: `$name = comdat any` and its definition, one entry of them)
+          before = sharedEntryOf(sh.shared.text, name);
+          if (before.empty())
+          {
+            out.declined = "the function " + name + " of an edited enumeration, which the shared definitions do not have";
+            return false;
+          }
+        }
+        sh.declaredNames.release(name);
+        const size_t from = sh.shared.entries.size();
+        write();
+        std::set<std::string> now;
+        for (size_t i = from; i < sh.shared.entries.size(); ++i)
+          for (const std::string& s : stringsIn(sh.shared.entries[i]))
+            now.insert(s);
+        if (!homed)
+        {
+          // (its definition now takes the kept one's place, where it sorts the same: its first two lines are the kept one's)
+          const std::string head = before.substr(0, before.find('\n', before.find('\n') + 1) + 1);
+          if (sh.shared.entries.size() != from + 1 || !sh.shared.entries[from].starts_with(head))
+          {
+            out.declined = "the function " + name + " of an edited enumeration, which is written again otherwise";
+            return false;
+          }
+          if (sh.shared.entries[from] != before)
+            sharedEntriesAgain[before] = std::move(sh.shared.entries[from]);
+          sh.shared.entries.resize(from);
+        }
+        for (const std::string& s : stringsIn(before))
+          if (!now.count(s))
+            lostStrings.emplace(s, name);
+        return true;
+      };
+      for (Decl* m : en->members)
+        if (m->kind == NodeKind::FunctionDecl &&
+            (m->builtin == BUILTIN_EnumStr || m->builtin == BUILTIN_EnumEnumeratorName || m->builtin == BUILTIN_EnumIsValid))
+        {
+          auto* f = static_cast<FunctionDecl*>(m);
+          const std::string name = e.functionName(f, {}, nullptr);
+          if (!writtenAgain(name, [&] { if (sh.declaredNames.claim(name)) e.emitEnumStr(f, name, nullptr); }))
+            return out;
+        }
+      if (!writtenAgain(e.enumNameFunctionName(en, t), [&] { e.enumNameFunction(en, t, en); }))
+        return out;
+      for (Decl* m : en->members)
+      {
+        if (m->kind != NodeKind::VariableDecl || (m->builtin != BUILTIN_EnumValues && m->builtin != BUILTIN_EnumCount))
+          continue;
+        auto* v = static_cast<VariableDecl*>(m);
+        auto it = sh.globals.find(v);
+        if (it == sh.globals.end())
+          continue; // (no code took its address: its reads are folded, emitted again with their readers)
+        const std::string name = it->second;
+        const std::string head = name + " = internal constant ";
+        std::string_view text = sh.decls.text, kept;
+        for (size_t at = text.find(head); at != std::string_view::npos && kept.empty(); at = text.find(head, at + 1))
+          if (at == 0 || text[at - 1] == '\n')
+            kept = text.substr(at, text.find('\n', at) - at + 1);
+        const size_t entriesBefore = sh.decls.entries.size();
+        std::string line;
+        sh.globals.erase(it);
+        try
+        {
+          e.globalForOnce(v, v, nullptr);
+        }
+        catch (Emitter::Unsupported&)
+        {
+        }
+        if (sh.decls.entries.size() == entriesBefore + 1)
+          line = sh.decls.entries.back();
+        sh.decls.entries.resize(std::min(sh.decls.entries.size(), entriesBefore));
+        sh.globals[v] = name;
+        if (kept.empty() || !line.starts_with(head) || !line.ends_with('\n') || std::count(line.begin(), line.end(), '\n') != 1)
+        {
+          out.declined = "the constant data " + name + " of an edited enumeration, which cannot be made again";
+          return out;
+        }
+        if (line != kept)
+          constantLines[std::string(kept)] = line;
+      }
+      if (sh.fullDebugInfo)
+      {
+        (void)e.debugType(t); // (made again with this build's generation: Emitter::debugType)
+        uint64_t key = 14695981039346656037ull;
+        for (unsigned char c : e.irString(t))
+          key = (key ^ c) * 1099511628211ull;
+        // (a piece with no trace, or one not complete, may hold it: its module assembled again too; a piece given to an edited
+        // file now has none, its module assembled again anyway)
+        const unsigned outputs = sh.outputModules();
+        for (unsigned piece = 0; piece < outputs; ++piece)
+        {
+          bool holds = piece >= sh.pieceTraces.size() || !sh.pieceTraces[piece].complete;
+          if (!holds)
+            for (const Shared::TakenDebugType& taken : sh.pieceTraces[piece].debugTypes)
+              holds = holds || taken.key == key;
+          if (holds)
+            enumDebugModules.push_back(piece < 2 * sh.moduleCount ? piece % sh.moduleCount : sh.editModule(piece - 2 * sh.moduleCount));
+        }
+      }
+    }
   }
   // Level by level as the build emitted them: the functions of depth d with the first uses those of
   // depth d - 1 asked for, after all of those (a closure's call operator goes to the function that
@@ -5403,6 +5592,18 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     sh.decls.text.replace(at + (at ? 1 : 0), old.size(), now);
     layoutsReplaced = true;
   }
+  // (and an edited enumeration's function in the shared definitions every module carries: changedEnums, above)
+  for (const auto& [old, now] : sharedEntriesAgain)
+  {
+    size_t at = sh.shared.text.starts_with(old) ? 0 : sh.shared.text.find("\n" + old);
+    if (at == std::string::npos)
+    {
+      out.declined = "a function of an edited enumeration, which the shared definitions do not have (" + cut(old) + ")";
+      return out;
+    }
+    sh.shared.text.replace(at + (at ? 1 : 0), old.size(), now);
+    layoutsReplaced = true;
+  }
   if (!droppedKeys.empty())
   {
     for (const Ty* key : droppedKeys)
@@ -5752,6 +5953,139 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     }
     sh.shared.entries = std::move(left);
   }
+  // The strings an edited enumeration's functions name first (changedEnums, above: an enumerator's name that no shared text
+  // named), each a definition of its own in the shared declarations (Emitter::literalDefinition's two lines): put into their text
+  // where a build from scratch sorts them (SharedText::finish), each homed in one module as that build homes it
+  // (prepareModuleTexts, Shared::homedGlobals), its home assembled again to define it. A module whose own declarations held the
+  // string (a literal of a function there, before a shared text named it) is assembled again too, without its own
+  // (dropSharedLiterals), as a build from scratch's is.
+  std::vector<unsigned> literalModules;
+  if (!changedEnums.empty())
+  {
+    // And a string they named and name no more (an enumerator taken out or renamed: lostStrings, above): out of the shared
+    // declarations where no other text names it, as a build from scratch has none, its home assembled again without it. One
+    // that another text names: codegen in full (a build from scratch defines it among the shared declarations where shared
+    // code names it, else in each module whose code names it).
+    auto isNameCharacter = [](char c) { return std::isalnum((unsigned char)c) || c == '.' || c == '_' || c == '$' || c == '-'; };
+    std::vector<std::string> forgotten;
+    std::vector<std::pair<size_t, size_t>> lostLines; // (each one's two lines in the shared declarations' text)
+    for (const auto& [name, function] : lostStrings)
+    {
+      // (named in a text, its own definition's line aside)
+      auto namedIn = [&](std::string_view text, bool definitions)
+      {
+        for (size_t at = text.find(name); at != std::string_view::npos; at = text.find(name, at + 1))
+        {
+          size_t end = at + name.size();
+          if (end < text.size() && isNameCharacter(text[end]))
+            continue; // (a longer name, `@.str.X.2`)
+          if (definitions && (at == 0 || text[at - 1] == '\n') && text.substr(end).starts_with(" = "))
+            continue;
+          return true;
+        }
+        return false;
+      };
+      bool named = namedIn(sh.decls.text, true) || namedIn(sh.shared.text, true);
+      for (const std::vector<std::string>* entries : {&sh.decls.entries, &sh.shared.entries})
+        for (size_t i = 0; i < entries->size() && !named; ++i)
+          named = namedIn((*entries)[i], true);
+      for (unsigned k = 0; k < sh.moduleCount && !named; ++k)
+      {
+        for (const Shared::Definition& d : sh.definitions[k])
+          for (auto [at, length] : d.names)
+            named = named || (length == name.size() && d.text.compare(at, length, name) == 0);
+        for (const Shared::OwnedEntry& o : sh.ownedEntries[k])
+          named = named || namedIn(o.text, true);
+        if (k < sh.keptModuleEntries.size())
+          for (const std::string& entry : sh.keptModuleEntries[k])
+            named = named || namedIn(entry, true);
+        for (const std::string& entry : sh.moduleDecls[k].entries)
+          named = named || namedIn(entry, true);
+      }
+      const std::string comdatLine = "$" + name.substr(1) + " = comdat any\n";
+      size_t at = sh.decls.text.starts_with(comdatLine) ? 0 : sh.decls.text.find("\n" + comdatLine);
+      at += at != std::string::npos && at ? 1 : 0;
+      size_t second = at == std::string::npos ? at : at + comdatLine.size();
+      size_t end = second == std::string::npos ? second : sh.decls.text.find('\n', second);
+      if (named || end == std::string::npos || sh.decls.text.compare(second, name.size() + 3, name + " = ") != 0)
+      {
+        out.declined = "the function " + function + " of an edited enumeration names the string " + name + " no more, which " +
+                       (named ? "other code names" : "the shared declarations do not define");
+        return out;
+      }
+      lostLines.emplace_back(at, end + 1);
+      if (auto home = sh.homedGlobals.find(name); home != sh.homedGlobals.end())
+        literalModules.push_back(home->second.home);
+      else
+        for (unsigned k = 0; k < sh.moduleCount; ++k)
+          literalModules.push_back(k);
+      Shared::LiteralShard& shard = sh.literalShard(name);
+      std::lock_guard lock(shard.mutex);
+      shard.shared.erase(name);
+      if (auto it = shard.contents.find(name); it != shard.contents.end())
+        forgotten.push_back("*|" + name.substr(0, name.find('.', 2) + 1) + "|" + it->second);
+    }
+    // (from the last, the places before it stay)
+    std::sort(lostLines.begin(), lostLines.end());
+    for (size_t i = lostLines.size(); i-- > 0;)
+      sh.decls.text.erase(lostLines[i].first, lostLines[i].second - lostLines[i].first);
+    forgetConstants(emitters, forgotten);
+    std::vector<std::string> literals;
+    std::erase_if(sh.decls.entries, [&](std::string& entry)
+    {
+      if (!entry.starts_with("$.str.") || std::binary_search(declsBefore.begin(), declsBefore.end(), entry))
+        return false;
+      size_t comdat = entry.find(" = comdat any\n");
+      if (comdat == std::string::npos)
+        return false;
+      std::string name = "@" + entry.substr(1, comdat - 1);
+      size_t second = comdat + std::string_view(" = comdat any\n").size();
+      if (entry.compare(second, name.size() + 3, name + " = ") != 0 || entry.find('\n', second) + 1 != entry.size())
+        return false;
+      literals.push_back(std::move(entry));
+      return true;
+    });
+    std::sort(literals.begin(), literals.end());
+    std::vector<std::string> names;
+    for (const std::string& literal : literals)
+    {
+      size_t at = literalPlace(sh.decls.text, literal);
+      if (at == std::string_view::npos)
+      {
+        out.declined = "a string an edited enumeration's function names first, which has no place among the shared declarations' strings";
+        return out;
+      }
+      sh.decls.text.insert(at, literal);
+      names.push_back("@" + literal.substr(1, literal.find(" = comdat") - 1));
+    }
+    if (!literals.empty() || !lostLines.empty())
+    {
+      sh.typeLines.clear();
+      sh.typeIndex.clear();
+      e.prepareModuleTexts();
+      for (const std::string& name : names)
+      {
+        // (a build of one module, a release build: in the shared declarations every module carries, a release build's by reach)
+        if (!sh.homeGlobals)
+        {
+          for (unsigned k = 0; k < sh.moduleCount; ++k)
+            literalModules.push_back(k);
+          continue;
+        }
+        auto home = sh.homedGlobals.find(name);
+        if (home == sh.homedGlobals.end())
+        {
+          out.declined = "a string an edited enumeration's function names first, which no module defines (" + name + ")";
+          return out;
+        }
+        literalModules.push_back(home->second.home);
+        const Shared::LiteralShard& shard = sh.literalShard(name);
+        for (unsigned k = 0; k < shard.modules.size() && k < sh.moduleCount; ++k)
+          if (shard.modules[k].count(name))
+            literalModules.push_back(k);
+      }
+    }
+  }
   // A first use this build added to the shared declarations, which their text lacks: the entries that were not there before
   // its emission. (Until 2026-12-12 their count against the count before: a type line held over from the last build and taken
   // above made it smaller, and the first of no first use crashed the server.)
@@ -5832,6 +6166,14 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       continue; // its text would be the one it has
     which.push_back(k);
   }
+  // (the modules an edited enumeration's strings or debug type change, whatever their definitions: above)
+  for (const std::vector<unsigned>* more : {&literalModules, &enumDebugModules})
+    for (unsigned k : *more)
+      if (k < sh.moduleCount && std::find(which.begin(), which.end(), k) == which.end())
+      {
+        which.push_back(k);
+        linesOnly[k] = false;
+      }
   // Each of those modules' declarations again: those kept, those a first use added now (kept from here on), and its functions'
   // own. Each module's on the threads, as a build from scratch finishes them: a module's step touches its own lists, the literals'
   // shards under their locks; the emitters' constant caches lose the literals dropped once all are done. (Until 2026-12-14 one

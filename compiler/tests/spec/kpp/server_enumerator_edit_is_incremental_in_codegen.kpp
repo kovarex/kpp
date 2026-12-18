@@ -1,0 +1,437 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives, each from the kept program, front end and codegen alike (docs/compile-speed.md, "What an edit builds again"): an enumeration's enumerators edited, one added at its end, one inserted before others, one given a value, two swapped, one taken out, one renamed, and back: what codegen generated for the enumeration is made again as a build from scratch makes it, the functions that switch on its values (str(), isValid(), enumeratorName(), the name a value prints as), its values, its count and, with --debug-info, its debug type; a string of an enumerator's name that it names first goes into the program, one that it names no more out of it; and what read its enumerators is emitted again, a loop over its values, a switch edited along, the instances of a function template and of a class template on an enumerator (until 2026-12-15 codegen was in full, "the enumerators of Color changed")
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  std::println(summary());
+  return 0;
+}
+// expect: Red/Red=0/true/Red Green/Green=1/true/Green 2 Color(9) false 10 100 2 true 1
+//--- file: color.kpp
+enum class Color : u8
+{
+  Red,
+  Green,
+};
+//--- file: use.kpp
+template<Color C>
+i32 weight()
+{
+  return i32(C) * 10;
+}
+
+template<Color C>
+struct Tagged
+{
+  static i32 id() { return i32(C) + 100; }
+};
+
+std::String listed()
+{
+  std::String out;
+  for (Color c : Color::values)
+    out << c << "/" << c.str() << "=" << u8(c) << "/" << c.isValid() << "/" << std::StringView(c.enumeratorName()) << " ";
+  return out;
+}
+
+std::String summary()
+{
+  return std::toString(listed(), Color::count, " ", Color(9), " ", Color(9).isValid(), " ", weight<Color::Green>(), " ",
+                       Tagged<Color::Red>::id(), " ", pick(Color::Green), " ", Color::fromStr("Red").hasValue(), " ",
+                       u8(Color::Green));
+}
+//--- file: pick.kpp
+i32 pick(Color c)
+{
+  switch (c)
+  {
+    case Color::Red:
+      return 1;
+    case Color::Green:
+      return 2;
+  }
+}
+//--- step: an enumerator added at the end
+i32 main()
+{
+  std::println(summary());
+  return 0;
+}
+// expect: Red/Red=0/true/Red Green/Green=1/true/Green Blue/Blue=2/true/Blue 3 Color(9) false 10 100 2 true 1
+//--- file: color.kpp
+enum class Color : u8
+{
+  Red,
+  Green,
+  Blue,
+};
+//--- file: use.kpp
+template<Color C>
+i32 weight()
+{
+  return i32(C) * 10;
+}
+
+template<Color C>
+struct Tagged
+{
+  static i32 id() { return i32(C) + 100; }
+};
+
+std::String listed()
+{
+  std::String out;
+  for (Color c : Color::values)
+    out << c << "/" << c.str() << "=" << u8(c) << "/" << c.isValid() << "/" << std::StringView(c.enumeratorName()) << " ";
+  return out;
+}
+
+std::String summary()
+{
+  return std::toString(listed(), Color::count, " ", Color(9), " ", Color(9).isValid(), " ", weight<Color::Green>(), " ",
+                       Tagged<Color::Red>::id(), " ", pick(Color::Green), " ", Color::fromStr("Red").hasValue(), " ",
+                       u8(Color::Green));
+}
+//--- file: pick.kpp
+i32 pick(Color c)
+{
+  switch (c)
+  {
+    case Color::Red:
+      return 1;
+    case Color::Green:
+      return 2;
+    case Color::Blue:
+      return 3;
+  }
+}
+//--- step: one inserted before others
+i32 main()
+{
+  std::println(summary());
+  return 0;
+}
+// expect: Red/Red=0/true/Red Amber/Amber=1/true/Amber Green/Green=2/true/Green Blue/Blue=3/true/Blue 4 Color(9) false 20 100 3 true 2
+//--- file: color.kpp
+enum class Color : u8
+{
+  Red,
+  Amber,
+  Green,
+  Blue,
+};
+//--- file: use.kpp
+template<Color C>
+i32 weight()
+{
+  return i32(C) * 10;
+}
+
+template<Color C>
+struct Tagged
+{
+  static i32 id() { return i32(C) + 100; }
+};
+
+std::String listed()
+{
+  std::String out;
+  for (Color c : Color::values)
+    out << c << "/" << c.str() << "=" << u8(c) << "/" << c.isValid() << "/" << std::StringView(c.enumeratorName()) << " ";
+  return out;
+}
+
+std::String summary()
+{
+  return std::toString(listed(), Color::count, " ", Color(9), " ", Color(9).isValid(), " ", weight<Color::Green>(), " ",
+                       Tagged<Color::Red>::id(), " ", pick(Color::Green), " ", Color::fromStr("Red").hasValue(), " ",
+                       u8(Color::Green));
+}
+//--- file: pick.kpp
+i32 pick(Color c)
+{
+  switch (c)
+  {
+    case Color::Red:
+      return 1;
+    case Color::Amber:
+      return 2;
+    case Color::Green:
+      return 3;
+    case Color::Blue:
+      return 4;
+  }
+}
+//--- step: one given a value
+i32 main()
+{
+  std::println(summary());
+  return 0;
+}
+// expect: Red/Red=0/true/Red Amber/Amber=1/true/Amber Green/Green=2/true/Green Blue/Blue=9/true/Blue 4 Blue true 20 100 3 true 2
+//--- file: color.kpp
+enum class Color : u8
+{
+  Red,
+  Amber,
+  Green,
+  Blue = 9,
+};
+//--- file: use.kpp
+template<Color C>
+i32 weight()
+{
+  return i32(C) * 10;
+}
+
+template<Color C>
+struct Tagged
+{
+  static i32 id() { return i32(C) + 100; }
+};
+
+std::String listed()
+{
+  std::String out;
+  for (Color c : Color::values)
+    out << c << "/" << c.str() << "=" << u8(c) << "/" << c.isValid() << "/" << std::StringView(c.enumeratorName()) << " ";
+  return out;
+}
+
+std::String summary()
+{
+  return std::toString(listed(), Color::count, " ", Color(9), " ", Color(9).isValid(), " ", weight<Color::Green>(), " ",
+                       Tagged<Color::Red>::id(), " ", pick(Color::Green), " ", Color::fromStr("Red").hasValue(), " ",
+                       u8(Color::Green));
+}
+//--- file: pick.kpp
+i32 pick(Color c)
+{
+  switch (c)
+  {
+    case Color::Red:
+      return 1;
+    case Color::Amber:
+      return 2;
+    case Color::Green:
+      return 3;
+    case Color::Blue:
+      return 4;
+  }
+}
+//--- step: two swapped
+i32 main()
+{
+  std::println(summary());
+  return 0;
+}
+// expect: Red/Red=0/true/Red Green/Green=1/true/Green Amber/Amber=2/true/Amber Blue/Blue=9/true/Blue 4 Blue true 10 100 2 true 1
+//--- file: color.kpp
+enum class Color : u8
+{
+  Red,
+  Green,
+  Amber,
+  Blue = 9,
+};
+//--- file: use.kpp
+template<Color C>
+i32 weight()
+{
+  return i32(C) * 10;
+}
+
+template<Color C>
+struct Tagged
+{
+  static i32 id() { return i32(C) + 100; }
+};
+
+std::String listed()
+{
+  std::String out;
+  for (Color c : Color::values)
+    out << c << "/" << c.str() << "=" << u8(c) << "/" << c.isValid() << "/" << std::StringView(c.enumeratorName()) << " ";
+  return out;
+}
+
+std::String summary()
+{
+  return std::toString(listed(), Color::count, " ", Color(9), " ", Color(9).isValid(), " ", weight<Color::Green>(), " ",
+                       Tagged<Color::Red>::id(), " ", pick(Color::Green), " ", Color::fromStr("Red").hasValue(), " ",
+                       u8(Color::Green));
+}
+//--- file: pick.kpp
+i32 pick(Color c)
+{
+  switch (c)
+  {
+    case Color::Red:
+      return 1;
+    case Color::Green:
+      return 2;
+    case Color::Amber:
+      return 3;
+    case Color::Blue:
+      return 4;
+  }
+}
+//--- step: one taken out, whose name no other code names
+i32 main()
+{
+  std::println(summary());
+  return 0;
+}
+// expect: Red/Red=0/true/Red Green/Green=1/true/Green Blue/Blue=9/true/Blue 3 Blue true 10 100 2 true 1
+//--- file: color.kpp
+enum class Color : u8
+{
+  Red,
+  Green,
+  Blue = 9,
+};
+//--- file: use.kpp
+template<Color C>
+i32 weight()
+{
+  return i32(C) * 10;
+}
+
+template<Color C>
+struct Tagged
+{
+  static i32 id() { return i32(C) + 100; }
+};
+
+std::String listed()
+{
+  std::String out;
+  for (Color c : Color::values)
+    out << c << "/" << c.str() << "=" << u8(c) << "/" << c.isValid() << "/" << std::StringView(c.enumeratorName()) << " ";
+  return out;
+}
+
+std::String summary()
+{
+  return std::toString(listed(), Color::count, " ", Color(9), " ", Color(9).isValid(), " ", weight<Color::Green>(), " ",
+                       Tagged<Color::Red>::id(), " ", pick(Color::Green), " ", Color::fromStr("Red").hasValue(), " ",
+                       u8(Color::Green));
+}
+//--- file: pick.kpp
+i32 pick(Color c)
+{
+  switch (c)
+  {
+    case Color::Red:
+      return 1;
+    case Color::Green:
+      return 2;
+    case Color::Blue:
+      return 3;
+  }
+}
+//--- step: one renamed
+i32 main()
+{
+  std::println(summary());
+  return 0;
+}
+// expect: Red/Red=0/true/Red Green/Green=1/true/Green Cyan/Cyan=9/true/Cyan 3 Cyan true 10 100 2 true 1
+//--- file: color.kpp
+enum class Color : u8
+{
+  Red,
+  Green,
+  Cyan = 9,
+};
+//--- file: use.kpp
+template<Color C>
+i32 weight()
+{
+  return i32(C) * 10;
+}
+
+template<Color C>
+struct Tagged
+{
+  static i32 id() { return i32(C) + 100; }
+};
+
+std::String listed()
+{
+  std::String out;
+  for (Color c : Color::values)
+    out << c << "/" << c.str() << "=" << u8(c) << "/" << c.isValid() << "/" << std::StringView(c.enumeratorName()) << " ";
+  return out;
+}
+
+std::String summary()
+{
+  return std::toString(listed(), Color::count, " ", Color(9), " ", Color(9).isValid(), " ", weight<Color::Green>(), " ",
+                       Tagged<Color::Red>::id(), " ", pick(Color::Green), " ", Color::fromStr("Red").hasValue(), " ",
+                       u8(Color::Green));
+}
+//--- file: pick.kpp
+i32 pick(Color c)
+{
+  switch (c)
+  {
+    case Color::Red:
+      return 1;
+    case Color::Green:
+      return 2;
+    case Color::Cyan:
+      return 3;
+  }
+}
+//--- step: back to the program
+i32 main()
+{
+  std::println(summary());
+  return 0;
+}
+// expect: Red/Red=0/true/Red Green/Green=1/true/Green 2 Color(9) false 10 100 2 true 1
+//--- file: color.kpp
+enum class Color : u8
+{
+  Red,
+  Green,
+};
+//--- file: use.kpp
+template<Color C>
+i32 weight()
+{
+  return i32(C) * 10;
+}
+
+template<Color C>
+struct Tagged
+{
+  static i32 id() { return i32(C) + 100; }
+};
+
+std::String listed()
+{
+  std::String out;
+  for (Color c : Color::values)
+    out << c << "/" << c.str() << "=" << u8(c) << "/" << c.isValid() << "/" << std::StringView(c.enumeratorName()) << " ";
+  return out;
+}
+
+std::String summary()
+{
+  return std::toString(listed(), Color::count, " ", Color(9), " ", Color(9).isValid(), " ", weight<Color::Green>(), " ",
+                       Tagged<Color::Red>::id(), " ", pick(Color::Green), " ", Color::fromStr("Red").hasValue(), " ",
+                       u8(Color::Green));
+}
+//--- file: pick.kpp
+i32 pick(Color c)
+{
+  switch (c)
+  {
+    case Color::Red:
+      return 1;
+    case Color::Green:
+      return 2;
+  }
+}

@@ -443,9 +443,23 @@ auto codegen::Emitter::enumIntrinsic(int which, CallExpr* c) -> Value
   Decl* def = global.definitionOf(e->decl);
   auto* en = static_cast<EnumDecl*>(def ? def : e->decl);
   std::string k = llType(enumUnderlying(e), c);
+  std::string name = enumNameFunction(en, e, c);
+  std::string r = newTemp();
+  emitCall(r + " = ", "ptr " + name + "(" + k + " " + v.text + ")", false);
+  return {r, charPointer};
+}
+
+auto codegen::Emitter::enumNameFunctionName(EnumDecl* en, const Ty* e) -> std::string
+{
   // (An enumeration of a class template's: each instance has its values, and a function of its own. One in a specialisation:
   // the specialisation's arguments, `Box<T*>::Kind` beside Box's own, withSpecialisationArgs.)
-  std::string name = "@\"kpp.enumName." + withSpecialisationArgs(qualifiedName(en), en) + (e->args.empty() ? "" : "." + types.toString(e, &symbols)) + "\"";
+  return "@\"kpp.enumName." + withSpecialisationArgs(qualifiedName(en), en) + (e->args.empty() ? "" : "." + types.toString(e, &symbols)) + "\"";
+}
+
+auto codegen::Emitter::enumNameFunction(EnumDecl* en, const Ty* e, Node* at) -> std::string
+{
+  std::string k = llType(enumUnderlying(e), at);
+  std::string name = enumNameFunctionName(en, e);
   if (declaredNames.claim(name))
   {
     emittingShared = true;
@@ -468,9 +482,7 @@ auto codegen::Emitter::enumIntrinsic(int which, CallExpr* c) -> Value
               "  ]\n" + blocks + "other:\n  ret ptr null\n}\n";
     emittingShared = false;
   }
-  std::string r = newTemp();
-  emitCall(r + " = ", "ptr " + name + "(" + k + " " + v.text + ")", false);
-  return {r, charPointer};
+  return name;
 }
 
 auto codegen::Emitter::emitEnumStr(FunctionDecl* f, const std::string& name, const Ty* classTy) -> void
