@@ -2132,9 +2132,29 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     std::sort(different.begin(), different.end());
     result.errors.insert(result.errors.end(), different.begin(), different.end());
   }
-  sh.decls.finish();
-  sh.shared.finish();
-  sh.body.finish();
+  // The three shared texts finished at once, each sorting and joining its own entries (one after another, 13 ms of the game's
+  // debug build on one thread).
+  {
+    std::atomic<bool> textsOutOfMemory{false};
+    auto finishing = [&](SharedText& text)
+    {
+      try
+      {
+        text.finish();
+      }
+      catch (const std::bad_alloc&)
+      {
+        textsOutOfMemory = true; // (thrown again below, on this thread, as the calls one after another threw it)
+      }
+    };
+    std::thread shared([&] { finishing(sh.shared); });
+    std::thread body([&] { finishing(sh.body); });
+    finishing(sh.decls);
+    shared.join();
+    body.join();
+    if (textsOutOfMemory)
+      throw std::bad_alloc();
+  }
   // KPP_CHECK_REBUILD=n, a check of the incremental path (docs/compile-speed.md, "Codegen's kept session"): every
   // n-th function of the program is emitted again in the kept state, as an edit of its body would
   // be, and the modules assembled again must be byte for byte the ones just built.

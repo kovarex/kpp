@@ -101,6 +101,10 @@ level 0 is the functions the program writes and its globals' initializers, and e
 instances the one before asked for, until none is asked for. Its threads are kept from one step to the next
 while a build's code is generated. Names come from contents and every list is sorted, so the IR does not depend
 on which thread emitted what.
+After the last level, the parts that prepare the modules' texts run side by side: the three shared texts are sorted at
+once, the scans of the shared declarations and of the constants homed in one module run on threads of their own beside
+the classes' debug definitions, and the debugger's names of the classes and the classes that have a `debugValue` are
+worked out on every thread, each from its class alone.
 
 The program is split into modules that the back end compiles in parallel: four per thread in a debug build, two
 in a release build (`--modules N`). Each definition has one home, decided by the definition alone:

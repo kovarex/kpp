@@ -1374,41 +1374,110 @@ static bool reachableUnit(std::string_view unit)
 
 auto codegen::Emitter::prepareModuleTexts() -> void
 {
-  declaredIn(decls.text, sharedDeclared);
-  // The program functions the shared declarations name (a function's address in a shared global's
-  // constant data), which every module but the defining one declares (moduleText): a kpp function's
-  // quoted name and a C function's bare one alike. Until 2026-11-05 only the quoted names were
-  // looked for, so `@"regs" = weak_odr global [...] [... ptr @specAddOne ...]` named an extern "C"
-  // function no other module declared ("use of undefined value '@specAddOne'", thread D's find).
-  const std::string& shared = decls.text;
-  irNamesIn(shared, [&](size_t at, size_t length)
+  // A debug build's homed globals (Shared::homeGlobals), with debug info too: its line tables
+  // (DICompileUnit's LineTablesOnly) put no metadata on a global's line. (A release build's ThinLTO
+  // imports constants into the modules that read them: not changed here.)
+  sh.homeGlobals = moduleCount > 1 && sh.importableModules == 0;
+  // (Again after a server's layout edit rewrote type lines in decls: the views below are into it.)
+  sh.homedGlobals.clear();
+  sh.homedComdats.clear();
+  sh.namedByShared.clear();
+  sh.homeNames.clear();
+  // Three parts that share nothing, at once: the shared declarations' scans (the functions they declare and name, the type
+  // lines) and the homed globals' on a thread each, beside the debug classes' definitions here, which take the emitters'
+  // threads. Each part reads `decls`' text, finished before, and writes its own tables. (One after another, the scans were
+  // about 25 ms of the game's debug build on one thread, every other core idle.) An exception of a scan's is thrown here
+  // once both are joined, after this thread's own.
+  std::exception_ptr scanFailed[2];
+  auto scanning = [&](std::exception_ptr& failed, auto scan)
   {
-    if (length < 2 || shared[at + 1] == '.')
-      return; // (`@.str`, `@.data.`: the constants, never a function)
-    std::string name = shared.substr(at, length);
-    if (definedIn.count(name) && !sharedDeclared.count(name))
-      sh.sharedReferences.insert(name);
-  });
-  std::string_view text = decls.text;
-  for (size_t pos = 0; pos < text.size();)
-  {
-    size_t end = text.find('\n', pos);
-    if (end == std::string_view::npos)
-      end = text.size();
-    std::string_view line = text.substr(pos, end - pos);
-    if (isTypeLine(line))
+    return std::thread([&failed, scan]() mutable
     {
-      sh.typeIndex.emplace(line.substr(0, line.find(" = type ")), uint32_t(sh.typeLines.size()));
-      sh.typeLines.push_back({line, {}});
-    }
-    pos = end + 1;
-  }
-  for (Shared::TypeLine& t : sh.typeLines)
-    typeNamesIn(t.line.substr(t.line.find(" = type ")), [&](std::string_view name)
-    {
-      if (auto it = sh.typeIndex.find(name); it != sh.typeIndex.end())
-        t.uses.push_back(it->second);
+      try
+      {
+        scan();
+      }
+      catch (...)
+      {
+        failed = std::current_exception();
+      }
     });
+  };
+  struct Joined
+  {
+    ~Joined()
+    {
+      for (std::thread& t : threads)
+        if (t.joinable())
+          t.join();
+    }
+
+    std::vector<std::thread> threads;
+  } scans;
+  scans.threads.reserve(2);
+  scans.threads.push_back(scanning(scanFailed[0], [this]
+  {
+    declaredIn(decls.text, sharedDeclared);
+    // The program functions the shared declarations name (a function's address in a shared global's
+    // constant data), which every module but the defining one declares (moduleText): a kpp function's
+    // quoted name and a C function's bare one alike. Until 2026-11-05 only the quoted names were
+    // looked for, so `@"regs" = weak_odr global [...] [... ptr @specAddOne ...]` named an extern "C"
+    // function no other module declared ("use of undefined value '@specAddOne'", thread D's find).
+    const std::string& shared = decls.text;
+    irNamesIn(shared, [&](size_t at, size_t length)
+    {
+      if (length < 2 || shared[at + 1] == '.')
+        return; // (`@.str`, `@.data.`: the constants, never a function)
+      std::string name = shared.substr(at, length);
+      if (definedIn.count(name) && !sharedDeclared.count(name))
+        sh.sharedReferences.insert(name);
+    });
+    std::string_view text = decls.text;
+    for (size_t pos = 0; pos < text.size();)
+    {
+      size_t end = text.find('\n', pos);
+      if (end == std::string_view::npos)
+        end = text.size();
+      std::string_view line = text.substr(pos, end - pos);
+      if (isTypeLine(line))
+      {
+        sh.typeIndex.emplace(line.substr(0, line.find(" = type ")), uint32_t(sh.typeLines.size()));
+        sh.typeLines.push_back({line, {}});
+      }
+      pos = end + 1;
+    }
+    for (Shared::TypeLine& t : sh.typeLines)
+      typeNamesIn(t.line.substr(t.line.find(" = type ")), [&](std::string_view name)
+      {
+        if (auto it = sh.typeIndex.find(name); it != sh.typeIndex.end())
+          t.uses.push_back(it->second);
+      });
+  }));
+  if (sh.homeGlobals)
+    scans.threads.push_back(scanning(scanFailed[1], [this]
+    {
+      sh.homeNames.assign(moduleCount, {});
+      std::string_view text = decls.text;
+      for (size_t pos = 0; pos < text.size();)
+      {
+        size_t end = text.find('\n', pos);
+        if (end == std::string_view::npos)
+          end = text.size();
+        std::string_view line = text.substr(pos, end - pos);
+        pos = end + 1;
+        std::string_view name;
+        if (std::string declaration = externalDeclarationOf(line, name); !declaration.empty())
+        {
+          unsigned home = homeOf(name, moduleCount);
+          sh.homedGlobals.emplace(name, Shared::HomedGlobal{home, std::move(declaration)});
+          sh.homedComdats.emplace(name.substr(1), home); // (its `$` line names it without the `@`)
+          std::string_view initializer = line.substr(name.size());
+          irNamesIn(initializer, [&](size_t at, size_t length) { sh.homeNames[home].push_back(initializer.substr(at, length)); });
+        }
+        else if (!line.empty() && line[0] != '$' && line[0] != '%')
+          irNamesIn(line, [&](size_t at, size_t length) { sh.namedByShared.push_back(line.substr(at, length)); });
+      }
+    }));
   // A release build's shared units by the names that define them and the names they use (Shared::reachShared), and the
   // names the lines every module keeps use.
   sh.reachShared = moduleCount > 1 && sh.importableModules != 0;
@@ -1441,40 +1510,14 @@ auto codegen::Emitter::prepareModuleTexts() -> void
   // assembly), calls kpp_missing, which no module's own text names)
   if (sh.reachShared && sh.stubMissing)
     sh.reachRoots.push_back("kpp_missing");
-  // A debug build's homed globals (Shared::homeGlobals), with debug info too: its line tables
-  // (DICompileUnit's LineTablesOnly) put no metadata on a global's line. (A release build's ThinLTO
-  // imports constants into the modules that read them: not changed here.)
-  sh.homeGlobals = moduleCount > 1 && sh.importableModules == 0;
-  // (Again after a server's layout edit rewrote type lines in decls: the views below are into it.)
-  sh.homedGlobals.clear();
-  sh.homedComdats.clear();
-  sh.namedByShared.clear();
-  sh.homeNames.clear();
   if (sh.fullDebugInfo)
     homeDebugClasses();
   findDebugValueClasses(); // (every build: the driver checks their debugValue)
-  if (!sh.homeGlobals)
-    return;
-  sh.homeNames.assign(moduleCount, {});
-  for (size_t pos = 0; pos < text.size();)
-  {
-    size_t end = text.find('\n', pos);
-    if (end == std::string_view::npos)
-      end = text.size();
-    std::string_view line = text.substr(pos, end - pos);
-    pos = end + 1;
-    std::string_view name;
-    if (std::string declaration = externalDeclarationOf(line, name); !declaration.empty())
-    {
-      unsigned home = homeOf(name, moduleCount);
-      sh.homedGlobals.emplace(name, Shared::HomedGlobal{home, std::move(declaration)});
-      sh.homedComdats.emplace(name.substr(1), home); // (its `$` line names it without the `@`)
-      std::string_view initializer = line.substr(name.size());
-      irNamesIn(initializer, [&](size_t at, size_t length) { sh.homeNames[home].push_back(initializer.substr(at, length)); });
-    }
-    else if (!line.empty() && line[0] != '$' && line[0] != '%')
-      irNamesIn(line, [&](size_t at, size_t length) { sh.namedByShared.push_back(line.substr(at, length)); });
-  }
+  for (std::thread& t : scans.threads)
+    t.join();
+  for (const std::exception_ptr& failed : scanFailed)
+    if (failed)
+      std::rethrow_exception(failed);
 }
 
 auto codegen::Emitter::homedDeclsFor(unsigned k, const NameViewKeySet* programNames, const NameKeySet& seen)
