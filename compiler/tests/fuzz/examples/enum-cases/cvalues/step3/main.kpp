@@ -1,0 +1,5 @@
+i32 main()
+{
+  std::println(last());
+  return 0;
+}

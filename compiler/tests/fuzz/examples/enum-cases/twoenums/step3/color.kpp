@@ -1,0 +1,12 @@
+enum class Color : u8
+{
+  Red,
+  Green,
+};
+
+enum class Size : u8
+{
+  Small,
+};
+
+i32 helper() { return 1; }

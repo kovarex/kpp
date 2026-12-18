@@ -1,0 +1,5 @@
+i32 main()
+{
+  std::println(sum(), " ", helper());
+  return 0;
+}

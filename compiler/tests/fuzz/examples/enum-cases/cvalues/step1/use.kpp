@@ -1,0 +1,2 @@
+constexpr Color LAST = Color::values[Color::count - 1];
+i32 last() { return u8(LAST); }

@@ -1,0 +1,5 @@
+i32 main()
+{
+  std::println(two());
+  return 0;
+}

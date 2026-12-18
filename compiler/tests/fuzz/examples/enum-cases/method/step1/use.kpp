@@ -1,0 +1,1 @@
+i32 warm() { return Color::Red.isWarm() ? 1 : 0; }

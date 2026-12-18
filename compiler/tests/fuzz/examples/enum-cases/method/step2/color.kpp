@@ -1,0 +1,7 @@
+enum class Color : u8
+{
+  { Red, Green, Orange }
+
+  bool isWarm() const { return this == Red || this == Orange; }
+  bool isCold() const { return this == Green; }
+};

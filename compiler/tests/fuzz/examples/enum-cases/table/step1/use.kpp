@@ -1,0 +1,9 @@
+template<typename E>
+struct Table
+{
+  std::Array<i32, E::count> cells;
+};
+
+Table<Color> table;
+
+i32 size() { return i32(sizeof(table)); }

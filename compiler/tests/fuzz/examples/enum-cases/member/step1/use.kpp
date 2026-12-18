@@ -1,0 +1,6 @@
+struct Palette
+{
+  std::Array<i32, Color::count> weights;
+};
+
+i32 size() { return i32(sizeof(Palette)); }

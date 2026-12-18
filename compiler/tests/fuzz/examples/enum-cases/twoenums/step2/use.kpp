@@ -1,0 +1,1 @@
+i32 sum() { return i32(Color::count) * 10 + i32(Size::count); }
