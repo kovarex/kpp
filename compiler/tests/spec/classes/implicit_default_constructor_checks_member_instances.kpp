@@ -1,0 +1,74 @@
+// spec: a class's implicit default constructor default-constructs each member without a default member initializer and each base, so a class template instance's default constructor that it runs is checked in that instance, as C++ instantiates it ([class.default.ctor] 4, [temp.inst] 11): beside implicit Number(i64) and Number(f64), `Owner owner;` of a class declaring no constructor runs Box<Number>'s `Box() : held(2)`, and `Pallet pallet;`, through its base Shelf<Number>'s implicit one, Crate<Number>'s `Crate() : held(3)`, each an error; Tin<Number>'s `Tin() : held(4)`, which Kept's default member initializer leaves unused, is not (as clang and g++ have it for its C++ transliteration with a Number() beside, which a kpp class keeps)
+// found after the previous commit (2026-12-01): an implicit default constructor's members were not default-constructed by the checker, so kpp ran Number(i64) for each, silently, where clang and g++ give the two errors
+// error: implicit_default_constructor_checks_member_instances.kpp:19: error: the construction of Number from (int32) is ambiguous: more than one constructor takes it as well (in T = Number)
+// error: implicit_default_constructor_checks_member_instances.kpp:28: error: the construction of Number from (int32) is ambiguous: more than one constructor takes it as well (in T = Number)
+// no-warning: implicit_default_constructor_checks_member_instances.kpp:37:
+class Number
+{
+public:
+  implicit Number(i64) : kind(1) {}
+  implicit Number(f64) : kind(2) {}
+
+  i32 kind = 0;
+};
+
+template<typename T>
+class Box
+{
+public:
+  Box() : held(2) {}
+
+  T held;
+};
+
+template<typename T>
+class Crate
+{
+public:
+  Crate() : held(3) {}
+
+  T held;
+};
+
+template<typename T>
+class Tin
+{
+public:
+  Tin() : held(4) {}
+  Tin(i64 x) : held(x) {}
+
+  T held;
+};
+
+class Owner
+{
+public:
+  Box<Number> box;
+  i32 count = 0;
+};
+
+template<typename T>
+class Shelf
+{
+public:
+  Crate<T> crate;
+};
+
+struct Pallet : Shelf<Number>
+{
+  i32 slots = 2;
+};
+
+class Kept
+{
+public:
+  Tin<Number> tin = Tin<Number>(i64(5));
+};
+
+int main()
+{
+  Owner owner;
+  Pallet pallet;
+  Kept kept;
+  return owner.count + pallet.slots + kept.tin.held.kind;
+}

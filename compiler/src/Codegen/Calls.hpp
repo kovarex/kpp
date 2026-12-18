@@ -99,6 +99,7 @@
 
     std::unordered_map<FunctionDecl*, FunctionDecl*> trivialDefinitions; // a function's typed definition -> it, when trivial (or null)
     std::unordered_set<FunctionDecl*> inlining;                            // the definitions being emitted in a caller now
+    std::unordered_set<const FunctionDecl*> inlinedInstances;              // the instances inlineCall inlined, counted as emitted
 
     // Whether a value of type t is a scalar, a pointer or a reference: what a trivial function
     // takes and gives (a class by value needs a copy and a destruction; a class result a slot).
@@ -145,6 +146,10 @@
       if (s.hasSret)
         unsupported(at, "an inlined call whose result is returned in memory");
       noteInlined(written);
+      // Its instance's errors count, as an emitted function's do (GlobalScope::functionEmitted): until 2026-12-01 an instance
+      // inlined at each call was never emitted, so `: small{y}` narrowing in Small<i32>'s constructor built silently.
+      if (def != written && inlinedInstances.insert(def).second)
+        global.functionEmitted(def);
       size_t first = s.hasThis ? 1 : 0;
       std::vector<std::string> texts;
       for (size_t i = 0; i < callArgs.size(); ++i)

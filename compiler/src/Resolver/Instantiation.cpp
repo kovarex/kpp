@@ -3233,8 +3233,13 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
         // An out-of-line member definition's leading return type is written before its class's name, and is looked up
         // where the definition is, not in the class (only what follows the name is: [basic.lookup.unqual]; the walk
         // reads it there too): `B A<B>::first()` returns the parameter B where A has a member B, which hides the
-        // parameter in the definition's parameters and body ([temp.local] 7).
-        if (!f->trailingReturn && outOfLineScope.count(f))
+        // parameter in the definition's parameters and body ([temp.local] 7). An instance's copy of such a definition
+        // too, which outOfLineScope does not hold (its class found from its name, declContextFor): the copy's result was
+        // A's B, a struct, where the instance returns its argument, so the check of each instance's return statements
+        // took `return 7;` for a conversion of 7 to A<u8>::B.
+        bool outOfLine = outOfLineScope.count(f) || ((f->attributes & ATTR_InstanceCopy) && f->name.parts.size() > 1 && dc.scope &&
+                                                     dc.scope->kind == ScopeKind::Class);
+        if (!f->trailingReturn && outOfLine)
           rctx.scope = lexicalScopeOf(f);
         result = convertType(f->trailingReturn ? f->trailingReturn : f->returnType, rctx, depth + 1);
       }

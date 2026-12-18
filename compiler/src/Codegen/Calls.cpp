@@ -1140,6 +1140,8 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
     Expr* value = i < instance->params.size() ? static_cast<ParamDecl*>(instance->params[i])->defaultValue : nullptr;
     if (!value)
       unsupported(at, "the default argument of " + qualifiedName(f) + " missing from its instantiation");
+    if (instance != f)
+      global.defaultArgumentUsed(static_cast<ParamDecl*>(instance->params[i])); // (its errors, which the instance's walk found, count)
     if (value->kind == NodeKind::CallerExpr)
       return "ptr " + (callerSiteAt ? callerSiteLocation(pt) : callerLocation(pt, at)); // (in another call's default: that call's)
     // `caller` in it (`u32 line = caller.line()`), and in the defaults of calls in it, is this call's location.

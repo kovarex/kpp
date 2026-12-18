@@ -1,0 +1,29 @@
+// spec: a template instance that only a constant evaluation runs (a namespace-scope variable's initializer, which code generation folds into the variable's value) keeps its errors, as one emitted does, as C++ instantiates a function a constant evaluation calls ([temp.inst], [expr.const]): Small<i32>'s constructor `Small(T y) : small{y} {}` and narrowed<i32>'s `i8 s{y};`, run only where `Small<i32> g = Small<i32>(7);` and `i32 h = narrowed<i32>(5);` are folded, are errors, a narrowing of an int32 that is no constant, once each; Small<i8>'s and narrowed<i8>'s are not (as clang has it for its C++ transliteration, and g++ with -pedantic-errors: without, a warning in a template's instance)
+// found beside templates/instance_inlined_at_each_call_keeps_its_errors (2026-12-01): an instance's errors counted once code generation emitted or inlined it, and one whose every use a constant evaluation folded was neither, so kpp built both silently
+// error: instance_only_a_constant_evaluation_runs_keeps_its_errors.kpp:9: error: a brace initialization narrows int32, which is no constant, to int8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in T = int32)
+// error: instance_only_a_constant_evaluation_runs_keeps_its_errors.kpp:17: error: a brace initialization narrows int32, which is no constant, to int8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in T = int32)
+// no-warning: (in T = int8)
+template<typename T>
+struct Small
+{
+  Small(T y) : small{y} {}
+
+  i8 small = 0;
+};
+
+template<typename T>
+i32 narrowed(T y)
+{
+  i8 s{y};
+  return s;
+}
+
+Small<i32> g = Small<i32>(7);
+i32 h = narrowed<i32>(5);
+Small<i8> fine = Small<i8>(3);
+i32 alsoFine = narrowed<i8>(2);
+
+int main()
+{
+  return g.small + h + fine.small + alsoFine;
+}

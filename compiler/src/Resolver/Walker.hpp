@@ -84,6 +84,15 @@
     // to deduce): its returns give no type that frame waits for, so a `for constexpr` in it walks no element's body to
     // find one. SIZE_MAX outside such a body. (A lambda's body pushes a frame of its own: deducing again.)
     size_t declaredReturnFrames = SIZE_MAX;
+    // The lambdas whose bodies are being walked, the innermost last: returnFrames' size once the frame of each was pushed,
+    // and the return type written for it (`[]() -> Number { ... }`), null where it is deduced. A return in its body
+    // copy-initialises that type, checked as a function's result is.
+    struct LambdaReturn
+    {
+      size_t frames = 0;
+      const Ty* declared = nullptr;
+    };
+    std::vector<LambdaReturn> lambdaReturns;
     // Set on the scratch walkers that probe a requires-expression's requirements: an explicit
     // conversion of a class to a type that is no class (`bool(instance)`) is typed only when
     // the class has an operator for it, since a requirement holds exactly when it is valid.
@@ -948,6 +957,9 @@
     // `Strict s = {5};`, `return {5};`: copy-list-initialisation whose chosen constructor is explicit
     // ([over.match.list]).
     void checkExplicitListCopy(BraceInitExpr* b, const Ty* to);
+    // A variable's initializer init (v's, or a copy of a class template's default member initializer an instance uses) checked
+    // against the type it initializes, declared (initTy: init's type, as the walk gave it): walkDecl's checks of it.
+    void checkInitialization(VariableDecl* v, Expr* init, const Ty* initTy, const Ty* declared);
     // `switch (flag)` on a class: it converts implicitly to an integer or an enum ([stmt.switch] 2, the conversion
     // codegen's chooseConversion takes; explicit by default, a marked one, design.md "Explicit by default",
     // rule 4). A typed union switches on its tag.
@@ -1102,6 +1114,25 @@
     // that function (its parameters are constants there).
     FunctionDecl* initializersOf = nullptr; // the constructor whose member initializers are walked
     FunctionDecl* initializedBy = nullptr;  // the same, through their checks: an instance's errors there are its own
+    // A class template's default member initializer, static member's or variable template's initializer in an instance whose
+    // code uses it (GlobalScope::instanceInitializer): its errors are the instance's once that uses it, reported as walked
+    // (reportInInstance), the walk being made only then.
+    bool usedMemberInitializer = false;
+    // A walk of a copy that keeps another walk's closures (InstanceCopier::keepClosures): a generic lambda's environment, which
+    // types its call operator for each call, stays that walk's (GlobalScope::instanceInitializer's check of one holding a lambda).
+    bool closuresKept = false;
+    // A generic lambda's call operator for one call's arguments (runLambdaInstance): the copy of its body, whose errors are
+    // that instance's, counting once code generation emits it (reportInInstance; GlobalScope::lambdaInstance).
+    LambdaExpr* lambdaCopy = nullptr;
+    // A walk with no file of its own, whose errors go nowhere (GlobalScope::instanceInitializer's typing of an instance's
+    // copy): the file its generic lambdas' call operators are walked in for each call, where their errors count once code
+    // generation emits them (lambdaCopy).
+    const ParsedFile* lambdaFile = nullptr;
+    // A template instance's own parameter whose default argument is walked (walkParam, from walkDecl): the argument's errors,
+    // counting where a call of the instance uses it (reportInInstance; GlobalScope::defaultArgumentUsed), as C++ instantiates a
+    // default argument there alone, not with its function.
+    const ParamDecl* defaultArgumentOf = nullptr;
+    std::unordered_set<const Ty*> implicitDefaults; // the classes whose implicit default constructor's members were demanded
     bool insideConsteval() const;
     // Whether an immediate evaluation fails here (why: the evaluator's reason); not when it needs a
     // class layout, which is code generation's to know: not decided here.
@@ -1435,7 +1466,7 @@
     // alias's or a function's result (null: a declaration's, how `a * b;` reads).
     void checkTypeNamesNoVariable(Node* base, uint32_t token, const char* why = nullptr);
 
-    void walkParam(ParamDecl* p);
+    void walkParam(ParamDecl* p, bool instanceDefault = false);
 
     void pushTemplateParams(Span<Decl*> params);
 
@@ -1603,6 +1634,7 @@
     sub.scope = env.scope;
     sub.thisType = env.thisType;
     sub.activeSubst = &full;
+    sub.lambdaCopy = l; // (its errors l's: until 2026-12-01 none was reported, `[](auto x) { Number n = x; }(1)` ran silently)
     sub.instantiationDepth = env.depth + 1;
     sub.locals.items = env.locals;
     for (const LambdaCapture& cap : l->captures)
@@ -1622,10 +1654,12 @@
     if (l->returnType)
       result = sub.typeOf(l->returnType);
     sub.returnFrames.push_back(nullptr);
+    sub.lambdaReturns.push_back({sub.returnFrames.size(), result && !containsAuto(result) ? result : nullptr});
     sub.decltypeReturns.push_back(l->returnType && l->returnType->kind == NodeKind::AutoType && static_cast<AutoType*>(l->returnType)->isDecltypeAuto);
     sub.walkStmt(l->body);
     const Ty* deduced = sub.returnFrames.back();
     sub.returnFrames.pop_back();
+    sub.lambdaReturns.pop_back();
     sub.decltypeReturns.pop_back();
     if (!result)
       result = deduced ? types.decay(deduced) : types.voidType();

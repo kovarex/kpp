@@ -213,6 +213,21 @@
   // (under checkerErrorsMutex) Names a template instance's function body uses that its arguments'
   // lookup does not find either, by that body: errors once the code generator emits it.
   std::unordered_map<const FunctionDecl*, std::vector<CheckerError>> instanceNameErrors;
+  // (under checkerErrorsMutex) A generic lambda's call operator's errors for one call's arguments (runLambdaInstance), by
+  // its copy for them: errors once the code generator emits that copy (GlobalScope::lambdaInstance, emittedLambdas), as a
+  // function template's instance's are.
+  std::unordered_map<const LambdaExpr*, std::vector<CheckerError>> instanceLambdaErrors;
+  std::unordered_set<const LambdaExpr*> emittedLambdas;
+  // (under checkerErrorsMutex) A default argument's errors in a template instance's function, by the instance's parameter (the
+  // copy's, instanceBody's): errors once code generation evaluates it for a call (GlobalScope::defaultArgumentUsed,
+  // usedDefaults), as C++ instantiates a default argument only where a call uses it ([temp.inst] 12).
+  std::unordered_map<const ParamDecl*, std::vector<CheckerError>> instanceDefaultErrors;
+  std::unordered_set<const ParamDecl*> usedDefaults;
+  void forgetDefaultErrors(const FunctionDecl* body) // (an instance's copy dropped or typed again: under checkerErrorsMutex)
+  {
+    for (Decl* p : body->params)
+      instanceDefaultErrors.erase(static_cast<const ParamDecl*>(p));
+  }
   // (under checkerErrorsMutex) Where a template instance's `u[]` was reported as not valid for some alternatives
   // (design.md 8.5): the code generator's error on the same statement repeats it (checkerErrorWithin).
   std::set<std::pair<const ParsedFile*, uint32_t>> everyAlternativeErrors;
@@ -233,6 +248,8 @@
   std::unordered_map<const Ty*, std::pair<int64_t, int64_t>> frontLayouts;                     // size, alignment
   std::map<std::pair<const Ty*, const Decl*>, int64_t> frontOffsets;                          // a data member's offset
   bool emitted(const FunctionDecl* f) const { return codeGenerated && emittedFunctions.count(f); }
+  bool emitted(const LambdaExpr* l) const { return codeGenerated && emittedLambdas.count(l); }
+  bool used(const ParamDecl* p) const { return codeGenerated && usedDefaults.count(p); }
   std::atomic<size_t> scopes{1};
   // Draft types: created during Phase 2 for unresolved type names, stored separately from the
   // scope tree so Phase 2 lookups remain lock-free. Keyed by (scope*, symbol).

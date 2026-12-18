@@ -1,0 +1,24 @@
+// spec: a template instance's function inlined at each of its calls is checked as one emitted is, as C++ instantiates it where it is used ([temp.inst] 4): Small<i32>'s constructor `Small(T y) : small{y} {}`, which narrows a non-constant int32 to the i8 small, inlined where `Small<i32> s(x);` constructs one, is an error, once; Small<i8>'s, inlined as well, is not (as clang has it for its C++ transliteration, and g++ with -pedantic-errors: without, a warning in a template's instance)
+// found after the previous commit (2026-12-01): a template instance's errors counted once code generation emitted its function, which one inlined at each call (a trivial constructor or function, Emitter::inlineCall) never was, so kpp built Small<i32>'s narrowing silently
+// error: instance_inlined_at_each_call_keeps_its_errors.kpp:10: error: a brace initialization narrows int32, which is no constant, to int8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in T = int32)
+// no-warning: (in T = int8)
+template<typename T>
+class Small
+{
+public:
+  Small(T y)
+    : small{y}
+  {
+  }
+
+  i8 small = 0;
+};
+
+int main()
+{
+  i32 x = 5;
+  i8 y = 6;
+  Small<i32> s(x);
+  Small<i8> t(y);
+  return s.small + t.small;
+}

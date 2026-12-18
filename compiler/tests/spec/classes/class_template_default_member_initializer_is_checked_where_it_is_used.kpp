@@ -1,0 +1,79 @@
+// spec: a class template's default member initializer is checked in each instance whose construction uses it, as C++ instantiates it there ([class.base.init] 9, [temp.inst] 3): beside implicit Number(i64) and Number(f64), Init<Number>'s `T held = 5;` (`Init<Number> a;`, a global's, `new Init<Number>()` and a derived class's implicit constructor), Braced<Number>'s `T held{6};`, which its `Braced() {}` leaves to it, Cast<Number>'s `T held = T(7);` and Pair<Number>'s `T second = 9;`, which `Pair<Number> p(12);` leaves to it, are errors, once each; Unused<Number>'s `T held = 8;`, which the constructor its construction runs initializes, is not (as clang and g++ have it for its C++ transliteration with a Number() beside, which a kpp class keeps)
+// found after the previous commit (2026-12-01): an instance's default member initializer was typed for code generation alone, so kpp ran Number(i64) for each, silently, where clang and g++ give the four errors
+// error: class_template_default_member_initializer_is_checked_where_it_is_used.kpp:21: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well (in T = Number)
+// error: class_template_default_member_initializer_is_checked_where_it_is_used.kpp:32: error: the construction of Number from (int32) is ambiguous: more than one constructor takes it as well (in T = Number)
+// error: class_template_default_member_initializer_is_checked_where_it_is_used.kpp:39: error: the construction of Number from (int32) is ambiguous: more than one constructor takes it as well (in T = Number)
+// no-warning: class_template_default_member_initializer_is_checked_where_it_is_used.kpp:48:
+// error: class_template_default_member_initializer_is_checked_where_it_is_used.kpp:55: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well (in T = Number)
+class Number
+{
+public:
+  implicit Number(i64) : kind(1) {}
+  implicit Number(f64) : kind(2) {}
+
+  i32 kind = 0;
+};
+
+template<typename T>
+class Init
+{
+public:
+  T held = 5;
+  i32 count = 1;
+};
+
+template<typename T>
+class Braced
+{
+public:
+  Braced() {}
+  Braced(i64 x) : held(x) {}
+
+  T held{6};
+};
+
+template<typename T>
+class Cast
+{
+public:
+  T held = T(7);
+};
+
+template<typename T>
+class Unused
+{
+public:
+  Unused(i64 x) : held(x) {}
+
+  T held = 8;
+};
+
+template<typename T>
+struct Pair
+{
+  i32 first = 0;
+  T second = 9;
+};
+
+class Derived : public Init<Number>
+{
+public:
+  i32 extra = 2;
+};
+
+Init<Number> global;
+
+int main()
+{
+  Init<Number> a;
+  Init<Number>* made = new Init<Number>();
+  Derived d;
+  Braced<Number> b;
+  Braced<Number> b2(i64(10));
+  Cast<Number> c;
+  Unused<Number> u(i64(11));
+  Pair<Number> p(12);
+  i32 sum = a.count + global.count + made->count + d.extra + b.held.kind + b2.held.kind + c.held.kind + u.held.kind + p.second.kind;
+  delete made;
+  return sum;
+}

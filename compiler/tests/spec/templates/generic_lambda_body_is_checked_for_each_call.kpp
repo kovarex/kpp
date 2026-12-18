@@ -1,0 +1,97 @@
+// spec: a generic lambda's body is checked for each call's argument types, as C++ instantiates its call operator for them ([expr.prim.lambda.closure] 4, [temp.inst] 4): beside implicit Number(i64) and Number(f64), `Number inner = x;` of an i32 x is an error in plain()'s lambda called with 9, in inTemplate<i32>'s called with its i32 parameter and in pointer()'s converted to an `i32 (*)(i32)`, and `T inner = x;` in the lambda of Held<Number>'s default member initializer called with 8, each once; fine()'s, called with 2.5, is not, nor unused()'s, never called; and once<Number>'s `T fixed = 5;`, which no argument of the call changes, is its instance's error, once (as g++ has it for its C++ transliteration, with a Number() beside, which a kpp class keeps, and clang beside a sixth error, pointer()'s conversion failing for the first)
+// found after the previous commit (2026-12-01): the walk of a generic lambda's call operator for a call's arguments reported its errors into no function, so they went nowhere, and kpp ran Number(i64) for each, silently, where clang and g++ give the four errors
+// error: generic_lambda_body_is_checked_for_each_call.kpp:23: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well (in __auto_0 = int32)
+// error: generic_lambda_body_is_checked_for_each_call.kpp:34: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well (in T = int32, __auto_1 = int32)
+// no-warning: generic_lambda_body_is_checked_for_each_call.kpp:44:
+// no-warning: generic_lambda_body_is_checked_for_each_call.kpp:54:
+// error: generic_lambda_body_is_checked_for_each_call.kpp:65: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well (in __auto_4 = int32)
+// error: generic_lambda_body_is_checked_for_each_call.kpp:76: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well (in T = Number)
+// error: generic_lambda_body_is_checked_for_each_call.kpp:88: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well (in T = Number, __auto_6 = int32)
+class Number
+{
+public:
+  implicit Number(i64) : kind(1) {}
+  implicit Number(f64) : kind(2) {}
+
+  i32 kind = 0;
+};
+
+i32 plain()
+{
+  auto f = [](auto x)
+  {
+    Number inner = x;
+    return inner.kind;
+  };
+  return f(9);
+}
+
+template<typename T>
+i32 inTemplate(T t)
+{
+  auto g = [](auto x)
+  {
+    Number inner = x;
+    return inner.kind;
+  };
+  return g(t);
+}
+
+i32 fine()
+{
+  auto h = [](auto x)
+  {
+    Number inner = x;
+    return inner.kind;
+  };
+  return h(2.5);
+}
+
+i32 unused()
+{
+  auto u = [](auto x)
+  {
+    Number inner = x;
+    return inner.kind;
+  };
+  (void)u;
+  return 0;
+}
+
+i32 pointer()
+{
+  i32 (*p)(i32) = [](auto x)
+  {
+    Number inner = x;
+    return inner.kind;
+  };
+  return p(4);
+}
+
+template<typename T>
+i32 once(T t)
+{
+  auto k = [](auto x)
+  {
+    T fixed = 5;
+    return fixed.kind + i32(x);
+  };
+  return k(1) + t.kind;
+}
+
+template<typename T>
+class Held
+{
+public:
+  T held = [](auto x)
+  {
+    T inner = x;
+    return inner;
+  }(8);
+};
+
+int main()
+{
+  Held<Number> h;
+  return plain() + inTemplate(3) + fine() + unused() + pointer() + once(Number(2.5)) + h.held.kind;
+}

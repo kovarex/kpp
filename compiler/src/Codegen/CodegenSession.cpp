@@ -2651,7 +2651,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // taken again. (A changed body that is trivial now is inlined by callers that only called it
   // before, which codegen does not know: the server passes an edited function's callers too.)
   for (auto& em : emitters)
+  {
     em->trivialDefinitions.clear();
+    em->inlinedInstances.clear(); // (an instance's copy made again is another)
+  }
   // The functions whose emission inlined a changed or removed body, or ran it in a constant fold
   // (Shared::Definition::inlined), hold it: emitted again too, each as it was emitted (an instance
   // in the module that asked for it).

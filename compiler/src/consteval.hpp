@@ -65,8 +65,10 @@ struct ConstHooks
   // The byte offset of data member m (a VariableDecl) in an object of class t, which may declare it
   // in a base; nullopt when t has no such member.
   std::function<std::optional<int64_t>(const Ty* t, Decl* m)> offset;
-  // Each function body the evaluation runs (the definition it is written in): the code generator's
-  // text then depends on that body, and an incremental build emits it again after an edit of it.
+  // Each function body the evaluation runs (the definition it is written in, and a template instance's
+  // copy it runs: GlobalScope's constInstanceBody): the code generator's text then depends on that body,
+  // and an incremental build emits it again after an edit of it; an instance's errors count as an
+  // emitted function's do, as C++ instantiates a function a constant evaluation calls.
   std::function<void(const FunctionDecl*)> ran;
 };
 

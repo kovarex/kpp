@@ -1,0 +1,41 @@
+// spec: a class template's static member's initializer is checked in each instance whose code uses the member, as C++ instantiates it there ([temp.inst] 3, 7): beside implicit Number(i64) and Number(f64), Statics<Number>'s `static T shared = 5;`, `static T braced{6};` and `static T cast = T(7);`, and Outside<Number>'s `static T defined;`, defined outside its class as `T Outside<T>::defined = 9;`, are errors, each once; Statics<Number>'s `static T unused = 8;`, which nothing uses, is not (as clang and g++ have it for its C++ transliteration, the members inline, with a Number() beside, which a kpp class keeps)
+// found after the previous commit (2026-12-01): an instance's static member's initializer was typed for code generation alone, so kpp ran Number(i64) for each, silently, where clang and g++ give the four errors
+// error: class_template_static_member_initializer_is_checked_where_it_is_used.kpp:21: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well (in T = Number)
+// error: class_template_static_member_initializer_is_checked_where_it_is_used.kpp:22: error: the construction of Number from (int32) is ambiguous: more than one constructor takes it as well (in T = Number)
+// error: class_template_static_member_initializer_is_checked_where_it_is_used.kpp:23: error: the construction of Number from (int32) is ambiguous: more than one constructor takes it as well (in T = Number)
+// no-warning: class_template_static_member_initializer_is_checked_where_it_is_used.kpp:24:
+// error: class_template_static_member_initializer_is_checked_where_it_is_used.kpp:36: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well (in T = Number)
+class Number
+{
+public:
+  implicit Number(i64) : kind(1) {}
+  implicit Number(f64) : kind(2) {}
+
+  i32 kind = 0;
+};
+
+template<typename T>
+class Statics
+{
+public:
+  static T shared = 5;
+  static T braced{6};
+  static T cast = T(7);
+  static T unused = 8;
+  static i32 count = 1;
+};
+
+template<typename T>
+class Outside
+{
+public:
+  static T defined;
+};
+
+template<typename T>
+T Outside<T>::defined = 9;
+
+int main()
+{
+  return Statics<Number>::shared.kind + Statics<Number>::braced.kind + Statics<Number>::cast.kind + Statics<Number>::count + Outside<Number>::defined.kind;
+}

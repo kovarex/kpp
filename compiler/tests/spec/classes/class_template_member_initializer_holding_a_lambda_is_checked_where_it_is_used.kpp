@@ -1,0 +1,74 @@
+// spec: a class template's default member initializer or static member's initializer holding a lambda is checked in each instance whose code uses it, as one without is: beside implicit Number(i64) and Number(f64), Held<Number>'s `T held = [] { return 6; }();`, Shared<Number>'s `static T shared = [] { return 7; }();`, Generic<Number>'s `T held = [](auto x) { return x; }(8);` and the `T inner = 9;` of Body<Number>'s lambda are errors, each once; Fine<Number>'s `T held = [] { return T(1.5); }();` is not, nor Unused<Number>'s, which its constructor leaves unused (as clang and g++ have it for its C++ transliteration, the static member inline, with a Number() beside, which a kpp class keeps)
+// found after the previous commit (2026-12-01): one holding a lambda was typed for code generation alone, so kpp ran Number(i64) for each, silently, where clang and g++ give the four errors
+// error: class_template_member_initializer_holding_a_lambda_is_checked_where_it_is_used.kpp:22: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well (in T = Number)
+// error: class_template_member_initializer_holding_a_lambda_is_checked_where_it_is_used.kpp:29: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well (in T = Number)
+// error: class_template_member_initializer_holding_a_lambda_is_checked_where_it_is_used.kpp:36: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well (in T = Number)
+// error: class_template_member_initializer_holding_a_lambda_is_checked_where_it_is_used.kpp:45: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well (in T = Number)
+// no-warning: class_template_member_initializer_holding_a_lambda_is_checked_where_it_is_used.kpp:54:
+// no-warning: class_template_member_initializer_holding_a_lambda_is_checked_where_it_is_used.kpp:63:
+class Number
+{
+public:
+  implicit Number(i64) : kind(1) {}
+  implicit Number(f64) : kind(2) {}
+
+  i32 kind = 0;
+};
+
+template<typename T>
+class Held
+{
+public:
+  T held = [] { return 6; }();
+};
+
+template<typename T>
+class Shared
+{
+public:
+  static T shared = [] { return 7; }();
+};
+
+template<typename T>
+class Generic
+{
+public:
+  T held = [](auto x) { return x; }(8);
+};
+
+template<typename T>
+class Body
+{
+public:
+  T held = []
+  {
+    T inner = 9;
+    return inner;
+  }();
+};
+
+template<typename T>
+class Fine
+{
+public:
+  T held = [] { return T(1.5); }();
+};
+
+template<typename T>
+class Unused
+{
+public:
+  Unused() : held(2.5) {}
+
+  T held = [] { return 10; }();
+};
+
+int main()
+{
+  Held<Number> a;
+  Generic<Number> g;
+  Body<Number> b;
+  Fine<Number> f;
+  Unused<Number> u;
+  return a.held.kind + Shared<Number>::shared.kind + g.held.kind + b.held.kind + f.held.kind + u.held.kind;
+}

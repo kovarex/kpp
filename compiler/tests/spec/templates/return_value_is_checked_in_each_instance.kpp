@@ -1,0 +1,69 @@
+// spec: a return statement of a template's instance is checked as one of a plain function, its value copy-initialising the result its arguments make ([stmt.return] 2, [temp.inst] 4): beside implicit Number(i64) and Number(f64), made<Number>'s `return 13;` and Box<Number>'s `T get() { return 6; }` are errors, ambiguous, as are narrowed<i32>'s `return {1.5};`, a narrowing, bound<i32>'s `return 5;` from a `T&`, a temporary bound to a non-const reference, and Box<Number>'s `T& self() const { return this.held; }`, a const object bound to one, each once; fine<Number>'s `return 2.5;`, Box<Number>'s `const T& view() const`, the `return 8;` of inLambda<Number>'s lambda, which is the lambda's own, and Box<Number>'s `T unused() { return 7; }`, which nothing calls, are not (as clang and g++ have it for its C++ transliteration, with a Number() beside, which a kpp class keeps)
+// found after the generic lambda fix (2026-12-01): a return statement's value was checked only where no frame for a deduced return type was open, which each instance's walk opens, so kpp built the five silently: Number(i64) for the two ambiguous ones, 1 for {1.5}, a reference to a temporary for bound<i32>'s and a writable reference to the const held for self's
+// error: return_value_is_checked_in_each_instance.kpp:24: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well (in T = Number)
+// error: return_value_is_checked_in_each_instance.kpp:36: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in T = int32)
+// error: return_value_is_checked_in_each_instance.kpp:42: error: the result of bound (int32&) is bound to a value (int32), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5) (in T = int32)
+// error: return_value_is_checked_in_each_instance.kpp:49: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well (in T = Number)
+// error: return_value_is_checked_in_each_instance.kpp:51: error: the result of self (Number&) is bound to a const object (const Number): a non-const reference binds no const object, only a const reference does ([dcl.init.ref] 5) (in T = Number)
+// no-warning: return_value_is_checked_in_each_instance.kpp:30:
+// no-warning: return_value_is_checked_in_each_instance.kpp:50:
+// no-warning: return_value_is_checked_in_each_instance.kpp:52:
+// no-warning: return_value_is_checked_in_each_instance.kpp:60:
+class Number
+{
+public:
+  implicit Number(i64) : kind(1) {}
+  implicit Number(f64) : kind(2) {}
+
+  i32 kind = 0;
+};
+
+template<typename T>
+T made()
+{
+  return 13;
+}
+
+template<typename T>
+T fine()
+{
+  return 2.5;
+}
+
+template<typename T>
+T narrowed()
+{
+  return {1.5};
+}
+
+template<typename T>
+T& bound()
+{
+  return 5;
+}
+
+template<typename T>
+class Box
+{
+public:
+  T get() { return 6; }
+  T unused() { return 7; }
+  T& self() const { return this.held; }
+  const T& view() const { return this.held; }
+
+  T held;
+};
+
+template<typename T>
+T inLambda()
+{
+  auto f = [] { return 8; };
+  return T(f() * 1.0);
+}
+
+int main()
+{
+  Box<Number> b;
+  return made<Number>().kind + fine<Number>().kind + narrowed<i32>() + bound<i32>() + b.get().kind + b.self().kind + b.view().kind +
+         inLambda<Number>().kind;
+}

@@ -1,0 +1,49 @@
+// spec: a lambda's return statement, its return type written, is checked in each instance of the template around it and for each call of a generic lambda, as a function's is in its instances ([temp.inst] 4, [expr.prim.lambda.closure] 4): beside implicit Number(i64) and Number(f64), `[]() -> T { return 7; }` in inTemplate<Number>, `[](auto x) -> Number { return x; }` called with 8 and `[]() -> T { return 9; }()` in Held<Number>'s default member initializer are errors, ambiguous, each once; fine<Number>'s, given 2.5 and called with 1.5, are not (as clang and g++ have it for its C++ transliteration, with a Number() beside, which a kpp class keeps)
+// found beside templates/return_value_is_checked_in_each_instance (2026-12-01): a lambda's return statement was never checked against its written return type, so kpp ran Number(i64) for each, silently
+// error: lambda_return_with_a_written_type_is_checked_in_each_instance.kpp:20: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well (in T = Number)
+// error: lambda_return_with_a_written_type_is_checked_in_each_instance.kpp:26: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well (in __auto_0 = int32)
+// error: lambda_return_with_a_written_type_is_checked_in_each_instance.kpp:42: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well (in T = Number)
+// no-warning: lambda_return_with_a_written_type_is_checked_in_each_instance.kpp:33:
+// no-warning: lambda_return_with_a_written_type_is_checked_in_each_instance.kpp:34:
+class Number
+{
+public:
+  implicit Number(i64) : kind(1) {}
+  implicit Number(f64) : kind(2) {}
+
+  i32 kind = 0;
+};
+
+template<typename T>
+i32 inTemplate()
+{
+  auto k = []() -> T { return 7; };
+  return k().kind;
+}
+
+i32 generic()
+{
+  auto m = [](auto x) -> Number { return x; };
+  return m(8).kind;
+}
+
+template<typename T>
+i32 fine()
+{
+  auto n = []() -> T { return 2.5; };
+  auto p = [](auto x) -> Number { return x; };
+  return n().kind + p(1.5).kind;
+}
+
+template<typename T>
+class Held
+{
+public:
+  T held = []() -> T { return 9; }();
+};
+
+int main()
+{
+  Held<Number> h;
+  return inTemplate<Number>() + generic() + fine<Number>() + h.held.kind;
+}

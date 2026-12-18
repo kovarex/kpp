@@ -1,0 +1,57 @@
+// spec: a lambda's return statement, its return type written, is checked as a function's is, its value copy-initialising that type ([expr.prim.lambda.closure] 5, [stmt.return] 2): beside implicit Number(i64) and Number(f64), `[]() -> Number { return 5; }` is an error, ambiguous, as are `[]() -> i32 { return {1.5}; }`, a narrowing, `[]() -> i32& { return 5; }`, a temporary bound to a non-const reference, and `[&]() -> i32& { return held; }` of a `const i32 held`, a const object bound to one, each once; `[]() -> Number { return 2.5; }` is not, nor the `return 5;` of a lambda without a written type inside a lambda returning Number, which is the inner lambda's own (as clang and g++ have it for its C++ transliteration)
+// found beside templates/return_value_is_checked_in_each_instance (2026-12-01): a return statement's value was checked against the result of the function around it only, never in a lambda's body, so kpp built the four silently: Number(i64) for the ambiguous one, 1 for {1.5}, a reference to a temporary and a writable reference to the const held
+// error: lambda_return_with_a_written_type_is_checked.kpp:20: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well
+// error: lambda_return_with_a_written_type_is_checked.kpp:26: error: a brace initialization narrows double to int32 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: lambda_return_with_a_written_type_is_checked.kpp:32: error: the result of the lambda (int32&) is bound to a value (int32), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: lambda_return_with_a_written_type_is_checked.kpp:39: error: the result of the lambda (int32&) is bound to a const object (const int32): a non-const reference binds no const object, only a const reference does ([dcl.init.ref] 5)
+// no-warning: lambda_return_with_a_written_type_is_checked.kpp:45:
+// no-warning: lambda_return_with_a_written_type_is_checked.kpp:48:
+class Number
+{
+public:
+  implicit Number(i64) : kind(1) {}
+  implicit Number(f64) : kind(2) {}
+
+  i32 kind = 0;
+};
+
+i32 plain()
+{
+  auto f = []() -> Number { return 5; };
+  return f().kind;
+}
+
+i32 narrowed()
+{
+  auto g = []() -> i32 { return {1.5}; };
+  return g();
+}
+
+i32 bound()
+{
+  auto h = []() -> i32& { return 5; };
+  return h();
+}
+
+i32 constant()
+{
+  const i32 held = 3;
+  auto c = [&]() -> i32& { return held; };
+  return c();
+}
+
+i32 fine()
+{
+  auto n = []() -> Number { return 2.5; };
+  auto outer = []() -> Number
+  {
+    auto inner = [] { return 5; };
+    return Number(f64(inner()));
+  };
+  return n().kind + outer().kind;
+}
+
+int main()
+{
+  return plain() + narrowed() + bound() + constant() + fine();
+}

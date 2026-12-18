@@ -417,7 +417,7 @@ auto codegen::Emitter::staticConstant(VariableDecl* v, const Ty* t, const Templa
   if (!((v->flags & DF_Constexpr) || (t->isConst && v->init)) || !(t->kind == TyKind::Int || t->kind == TyKind::Char || t->kind == TyKind::Enum))
     return {};
   VariableDecl* def = variableDefinition(v);
-  Expr* init = def ? global.instanceInitializer(def, args) : nullptr;
+  Expr* init = def ? global.instanceInitializer(def, args, false) : nullptr; // (no use of it: not checked in the instance)
   if (!init)
     return {};
   // No layouts, and no function run: a value that needs neither is the same in every build of the

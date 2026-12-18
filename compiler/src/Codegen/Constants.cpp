@@ -165,7 +165,15 @@ auto codegen::Emitter::foldHooks(Node* at, bool& layoutFailed) -> ConstHooks
       return std::nullopt;
     }
   };
-  hooks.ran = [this](const FunctionDecl* f) { noteInlined(f); }; // its body is in the folded value
+  // Its body is in the folded value; an instance's errors count, as an emitted function's do (until 2026-12-01 an instance
+  // only a folded initializer ran, `Small<i32> g = Small<i32>(7);`, was never emitted, and `: small{y}` narrowing built
+  // silently).
+  hooks.ran = [this](const FunctionDecl* f)
+  {
+    noteInlined(f);
+    if (f->instanceMark) // (an instance's copy)
+      global.functionEmitted(f);
+  };
   return hooks;
 }
 

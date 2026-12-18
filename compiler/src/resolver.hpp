@@ -354,6 +354,9 @@ public:
   // checkerErrors() has those functions' failed asserts. unusedFailedAsserts(): how many failed in
   // functions it never emitted (all of them, when no code is generated).
   void functionEmitted(const FunctionDecl* f);
+  // A default argument of a template instance's function (its copy's parameter, instanceBody's) that code generation evaluates
+  // for a call: its errors count from then (checkerErrors), as C++ instantiates a default argument only where a call uses it.
+  void defaultArgumentUsed(const ParamDecl* p);
   size_t unusedFailedAsserts();
   // Whether this build generated code (a compile server's kept program: the last build's code
   // generator emitted functions): when not, none counts as emitted, as in a build from scratch.
@@ -663,8 +666,10 @@ public:
   bool hasForeignVtable(const Ty* t);
   // The initializer of v (a data member's default initializer, a static member's or a variable
   // template's) for one instantiation: a copy typed under args once and kept, as instanceBody's
-  // copies of function bodies are; v's own initializer when args is empty. Thread-safe.
-  Expr* instanceInitializer(VariableDecl* v, const TemplateArgs& args);
+  // copies of function bodies are; v's own initializer when args is empty. Thread-safe. used: code
+  // generation uses it (a construction, the variable's value), where C++ instantiates it, and it is
+  // checked in the instance then; false for a class's constant described in debug information.
+  Expr* instanceInitializer(VariableDecl* v, const TemplateArgs& args, bool used = true);
   // The declaration a variable template takes its value from for these arguments (the
   // primary's parameters bound, defaults included): the most specialised matching partial or
   // full specialisation, its own parameters bound in specArgs, or the primary (specArgs = args).

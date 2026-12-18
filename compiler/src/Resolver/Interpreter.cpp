@@ -9517,7 +9517,14 @@ auto GlobalScope::Impl::constRun(FunctionDecl* f, const std::vector<ConstValue>&
   if (!def || def->params.size() != f->params.size())
     return std::nullopt;
   ranBody(def);
-  def = constInstanceBody(def, fctx.subst); // a template's function: its instance's
+  // A template's function: its instance's, which runs too (ranBody: code generation's folding counts it as emitted, its
+  // errors with it, as a constructor's instance's are in constRunBody; until 2026-12-01 a namespace-scope
+  // `i32 g = narrowed<i32>(7);` folded built silently, `i8 s{y};` in its body unreported).
+  if (FunctionDecl* instance = constInstanceBody(def, fctx.subst); instance != def)
+  {
+    ranBody(instance);
+    def = instance;
+  }
   std::vector<ConstBinding> env;
   ConstFrame frame(&env);
   ConstRunning running(def->file);

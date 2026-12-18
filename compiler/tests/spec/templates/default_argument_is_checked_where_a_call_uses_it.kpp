@@ -1,0 +1,70 @@
+// spec: a default argument of a function template, of a class template's member or of a member template is checked in each instance where a call uses it, as C++ instantiates it there alone ([temp.inst] 12; [dcl.fct.default] 5): beside implicit Number(i64) and Number(f64), take<Number>'s `T u = 5` (`take<Number>()`), Box<Number>'s `put(T u = 6)` (`b.put()`), Pair<Number>'s constructor's `T second = 9` (`Pair<Number> p(Number(1.0));`), Plain's `template<typename T> i32 f(T u = 5)` (`s.f<Number>()`) and nested<Number>'s `T u = T(3)` are errors, ambiguous, each once; Box<Number>'s `fine(T u = 2.5)`, given<Number>'s `T u = 8` and Box<Number>'s `unused(T u = 7)`, which their calls give an argument, are not (as clang and g++ have it for its C++ transliteration, with a Number() beside, which a kpp class keeps)
+// found beside templates/lambda_return_with_a_written_type_is_checked_in_each_instance (2026-12-01): an instance's default arguments were walked with no function to own their errors, which went nowhere, so kpp ran Number(i64) for each, silently
+// error: default_argument_is_checked_where_a_call_uses_it.kpp:21: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well (in T = Number)
+// error: default_argument_is_checked_where_a_call_uses_it.kpp:30: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well (in T = Number)
+// error: default_argument_is_checked_where_a_call_uses_it.kpp:39: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well (in T = Number)
+// error: default_argument_is_checked_where_a_call_uses_it.kpp:48: error: copy-initialising Number from int32 is ambiguous: more than one of its constructors takes it as well (in T = Number)
+// error: default_argument_is_checked_where_a_call_uses_it.kpp:58: error: the construction of Number from (int32) is ambiguous: more than one constructor takes it as well (in T = Number)
+// no-warning: default_argument_is_checked_where_a_call_uses_it.kpp:31:
+// no-warning: default_argument_is_checked_where_a_call_uses_it.kpp:32:
+// no-warning: default_argument_is_checked_where_a_call_uses_it.kpp:52:
+class Number
+{
+public:
+  implicit Number(i64) : kind(1) {}
+  implicit Number(f64) : kind(2) {}
+
+  i32 kind = 0;
+};
+
+template<typename T>
+i32 take(T u = 5)
+{
+  return u.kind;
+}
+
+template<typename T>
+class Box
+{
+public:
+  i32 put(T u = 6) { return u.kind; }
+  i32 fine(T u = 2.5) { return u.kind; }
+  i32 unused(T u = 7) { return u.kind; }
+};
+
+template<typename T>
+class Pair
+{
+public:
+  Pair(T first, T second = 9) : first(first), second(second) {}
+
+  T first;
+  T second;
+};
+
+struct Plain
+{
+  template<typename T>
+  i32 f(T u = 5) { return u.kind; }
+};
+
+template<typename T>
+i32 given(T u = 8)
+{
+  return u.kind;
+}
+
+template<typename T>
+i32 nested(T u = T(3))
+{
+  return u.kind;
+}
+
+int main()
+{
+  Box<Number> b;
+  Pair<Number> p(Number(1.0));
+  Plain s;
+  return take<Number>() + b.put() + b.fine() + b.unused(Number(2.0)) + p.second.kind + s.f<Number>() + given<Number>(Number(1.0)) +
+         nested<Number>();
+}
