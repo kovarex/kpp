@@ -1711,10 +1711,17 @@ kpp's version is MAJOR.MINOR.PATCH (design.md 18).
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs kpp's tests on every push to master, on every pull request, nightly at 03:17 UTC
-(outside 06:00 to 09:00 Pacific) and when started by hand (Actions > ci > Run workflow). Every run runs every job. The
+(outside 06:00 to 09:00 Pacific) and when started by hand (Actions > ci > Run workflow). Every run runs every job,
+but a push to master of a commit that a pull request's run already tested (below, **tested**). The
 Windows jobs run on windows-2022 runners, or on the runner the repository variable `KPP_CI_RUNNER` names. What only
 a developer's machine runs is `programs\factorio\convert.cmd` and the rest of programs/factorio, which need the
 game's source.
+- **tested:** first, on a Linux runner: on a push to master, the green ci run of a pull request into master of the
+  same commit, found through the forge's API. Master moves to a pull request's commits only by a fast-forward, so
+  that run tested this tree. If there is one, the run only builds, packages and publishes (build, package,
+  linux_build, linux_host, linux_arm64, macos_host, publish), every other job is skipped, and the release's notes and
+  the run's summary link the run that tested it. Any other run, a push without such a run, and a failed look-up run
+  every job.
 - **build:** kpp, once, with `compiler\build.cmd` through ccache (below) and with LLVM's libraries for the back end
   inside kpp, handed to the other Windows jobs as the artifact `kpp` (compiler\build\kpp.exe, kept 3 days).
 - **run_tests:** two jobs, `compiler\tests\run_tests.cmd --full --part 1` and `--part 2`: part 2 is determinism,
@@ -1797,7 +1804,8 @@ game's source.
   ("Installing" above). It publishes nothing. A pull request packages nothing.
 - **publish:** on master only, and only when the jobs it needs are green (run_tests' halves, every spec shard,
   differential, package, linux_spec, linux_backends, linux_host, linux_arm64, linux_arm64_spec, macos_host,
-  macos_spec): the release and kpp.net (below). If one of them is red or cancelled it publishes nothing: no release,
+  macos_spec; on a push that **tested** found, only package, linux_host, linux_arm64 and macos_host, the others
+  being skipped): the release and kpp.net (below). If one of them is red or cancelled it publishes nothing: no release,
   no tag, no upload, and Latest stays where it was. It does not wait for the FreeBSD jobs or macos_build, so a red one
   of those alone does not stop a release.
   It checks the artifacts it downloads against the SHA-256 their jobs wrote (`tools\release\check-files.ps1`),
@@ -1931,6 +1939,7 @@ More about the runs:
   request's group then, and master's push run tests the commits it lands. The nightly and hand-started runs have
   groups of their own, so a push does not cancel them. GitHub runs a limited number of the account's jobs at a time
   (20 on its Free plan, 40 on Pro, 5 macOS on either), and one run has more than 40: the rest wait in GitHub's queue.
+  A landed pull request's push takes 7 jobs (**tested** above), not a second full run.
 
 ### GitHub Actions and Forgejo Actions
 
