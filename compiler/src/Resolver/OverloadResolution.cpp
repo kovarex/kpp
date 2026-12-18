@@ -3043,6 +3043,12 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
   ProbedOperatorCalls operatorCalls; // (the operator functions it chooses, for their access)
   probe.probedOperatorCalls = &operatorCalls;
   pushEnclosingTemplateParams(owner, probe.locals);
+  // A function's own parameters, which its requires clause names (`requires requires { range.size(); }` of `f(R&& range)`:
+  // a trailing requires clause is in their scope, [dcl.decl] 4), as constraintValue has them for its other atomic
+  // constraints. Until 2026-12-15 the probe did not know them, and such a requirement did not hold: a call took another
+  // overload of the function, silently, or none (Blender's threading::parallel_for_each: "its constraints are not
+  // satisfied").
+  pushFunctionParams(owner, probe.locals);
   for (Decl* p : r->params)
     probe.locals.push(static_cast<ParamDecl*>(p)->name, p);
   // Each requirement probed on a copy of its own (the template's nodes, which other probes share,

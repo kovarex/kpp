@@ -1,0 +1,54 @@
+// spec: a requires-expression in a function's trailing requires clause names the function's parameters ([dcl.decl] 4): `requires requires { range.size(); }` holds for a range with size() and not for a class without it, which takes the unconstrained overload; the same for an abbreviated template's `auto&&` parameter and a member function template's (clang and g++ print the same)
+// found in Blender's conversion (2026-12-15): threading::parallel_for_each's `requires requires { std::end(range) - std::begin(range); ... }` was false for every range (46 errors "its constraints are not satisfied"); beside an unconstrained overload kpp called that one, silently
+struct Bag
+{
+  i32 count = 3;
+};
+
+template<typename R>
+i32 measure(R&& range)
+  requires requires { range.size(); }
+{
+  return i32(range.size());
+}
+
+template<typename R>
+i32 measure(R&&)
+{
+  return -1;
+}
+
+i32 total(auto&& range)
+  requires requires { std::end(range) - std::begin(range); *(std::begin(range) + i64(0)); }
+{
+  i32 sum = 0;
+  for (auto v : range)
+    sum += v;
+  return sum;
+}
+
+i32 total(auto&&)
+{
+  return -2;
+}
+
+struct Sink
+{
+  i32 put(auto&& item)
+    requires requires { item.count; }
+  {
+    return item.count;
+  }
+
+  i32 put(auto&&) { return 0; }
+};
+
+i32 main()
+{
+  std::Vector<i32> values = {4, 5, 6};
+  Bag bag;
+  Sink sink;
+  std::println(measure(values), " ", measure(bag), " ", total(values), " ", total(bag), " ", sink.put(bag), " ",
+               sink.put(values));
+  return 0;
+}
