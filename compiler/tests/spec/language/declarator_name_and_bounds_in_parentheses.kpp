@@ -1,0 +1,25 @@
+// spec: a declarator's name and bounds in parentheses are its name and bounds, as in C++, where the parentheses change nothing ([dcl.decl.general] 4): `BoundVert *(found[3])` is an array of three pointers, as a parameter, a local and a global (clang and g++ print the same)
+// found in Blender's conversion (2026-12-15): bmesh_bevel.cc's `find_face_internal_boundverts(const BevVert *bv, const BMFace *f, BoundVert *(r_internal[3]))` was "expected ')' after parameters (at '(')"
+struct BoundVert
+{
+  i32 index = 0;
+};
+
+BoundVert *(spare[2]);
+
+i32 findInternal(const BoundVert* bv, BoundVert *(internal[3]))
+{
+  internal[0] = const_cast<BoundVert*>(bv);
+  internal[1] = nullptr;
+  return 1;
+}
+
+i32 main()
+{
+  BoundVert v(3);
+  BoundVert *(found[3]) = {nullptr, nullptr, nullptr};
+  i32 n = findInternal(&v, found);
+  spare[1] = found[0];
+  std::println(n, " ", found[0]->index, " ", found[1] == nullptr, " ", spare[1]->index, " ", spare[0] == nullptr);
+  return 0;
+}
