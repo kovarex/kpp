@@ -240,6 +240,82 @@ static void onThreads(unsigned n, F& work)
     host::joinThread(t);
 }
 
+// SharedText::finish on `threads` threads, the same text: the entries sorted in parts at once and the parts merged pairwise,
+// level by level (equal entries are the same text, so the order of the merges does not show), then each part copied to its
+// place in the text and freed at once. (On one thread the shared declarations' finish was 12 ms of the game's debug build,
+// with every other core idle.) A bad_alloc on any thread is thrown here, as finish threw it.
+static void finishOnThreads(SharedText& shared, unsigned threads)
+{
+  std::vector<std::string>& entries = shared.entries;
+  const size_t n = entries.size();
+  const unsigned parts = std::min<unsigned>(threads, unsigned(std::min<size_t>(32, n / 4096)));
+  if (parts < 2)
+  {
+    shared.finish();
+    return;
+  }
+  std::vector<size_t> bounds(parts + 1);
+  for (unsigned i = 0; i <= parts; ++i)
+    bounds[i] = n * i / parts;
+  std::atomic<bool> outOfMemory{false};
+  auto sortPart = [&](unsigned i)
+  {
+    try
+    {
+      std::sort(entries.begin() + bounds[i], entries.begin() + bounds[i + 1]);
+    }
+    catch (const std::bad_alloc&)
+    {
+      outOfMemory = true;
+    }
+  };
+  onThreads(parts, sortPart);
+  if (outOfMemory)
+    throw std::bad_alloc();
+  for (unsigned width = 1; width < parts; width *= 2)
+  {
+    std::vector<unsigned> firsts; // the merges of this level, by their first part
+    for (unsigned i = 0; i + width < parts; i += 2 * width)
+      firsts.push_back(i);
+    auto merge = [&](unsigned k)
+    {
+      unsigned i = firsts[k];
+      try
+      {
+        std::inplace_merge(entries.begin() + bounds[i], entries.begin() + bounds[i + width], entries.begin() + bounds[std::min(i + 2 * width, parts)]);
+      }
+      catch (const std::bad_alloc&)
+      {
+        outOfMemory = true;
+      }
+    };
+    onThreads(unsigned(firsts.size()), merge);
+    if (outOfMemory)
+      throw std::bad_alloc();
+  }
+  std::vector<size_t> at(parts + 1);
+  at[0] = shared.text.size();
+  for (unsigned i = 0; i < parts; ++i)
+  {
+    at[i + 1] = at[i];
+    for (size_t e = bounds[i]; e < bounds[i + 1]; ++e)
+      at[i + 1] += entries[e].size();
+  }
+  shared.text.resize(at[parts]);
+  auto copyPart = [&](unsigned i)
+  {
+    char* to = shared.text.data() + at[i];
+    for (size_t e = bounds[i]; e < bounds[i + 1]; ++e)
+    {
+      memcpy(to, entries[e].data(), entries[e].size());
+      to += entries[e].size();
+      std::string().swap(entries[e]);
+    }
+  };
+  onThreads(parts, copyPart);
+  entries.clear();
+}
+
 // --stub-missing: the definition of a function that was left out, which reports it and aborts when
 // called (ret and params as its declaration has them, or `void` and `()` for one known by name only:
 // a call names it with its own type). In every module that uses it: linkonce_odr.
@@ -2132,8 +2208,8 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     std::sort(different.begin(), different.end());
     result.errors.insert(result.errors.end(), different.begin(), different.end());
   }
-  // The three shared texts finished at once, each sorting and joining its own entries (one after another, 13 ms of the game's
-  // debug build on one thread).
+  // The three shared texts finished at once, each sorting and joining its own entries, the shared declarations' on the
+  // emitters' threads (finishOnThreads).
   {
     std::atomic<bool> textsOutOfMemory{false};
     auto finishing = [&](SharedText& text)
@@ -2149,7 +2225,14 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     };
     std::thread shared([&] { finishing(sh.shared); });
     std::thread body([&] { finishing(sh.body); });
-    finishing(sh.decls);
+    try
+    {
+      finishOnThreads(sh.decls, threads); // (the largest of the three by far)
+    }
+    catch (const std::bad_alloc&)
+    {
+      textsOutOfMemory = true;
+    }
     shared.join();
     body.join();
     if (textsOutOfMemory)
