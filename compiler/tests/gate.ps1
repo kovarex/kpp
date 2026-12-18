@@ -26,6 +26,29 @@ if ($newest.LastWriteTime -gt (Get-Item $kpp).LastWriteTime)
   "gate: FAILED (build\kpp.exe, $((Get-Item $kpp).LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss')), is older than $($newest.FullName.Substring($compiler.Length + 1)), $($newest.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss')): run compiler\build.cmd first)"
   exit 1
 }
+# Where this machine is not CI's, the checks that then fail on an unchanged master, named beside the result (printed
+# last, before it): CI's checkout is D:\a\kpp\kpp, its clang Visual Studio 2022's 19, its SDL3 headers KPP_SDL_INCLUDE.
+$envNotes = @()
+# (cppinput's and project's deepest files, a registry's archive in the library cache, are 180 characters below
+# compiler\, and kpp writes no path of MAX_PATH or more)
+if ($compiler.Length -gt 78)
+{
+  $envNotes += "gate: note: this checkout's compiler\ is $($compiler.Length) characters, CI's 21: over 78, project's https section writes paths past MAX_PATH and fails (a checkout at a shorter path, or ``subst``)"
+}
+$toolchainLine = "$(& $kpp --version 2>$null | Where-Object { $_ -match '^toolchain: ' })"
+if ($toolchainLine -match '^toolchain: (.+?clang\.exe) \(' -and $toolchainLine -notmatch '\(bundled')
+{
+  $clangVersion = "$(& $Matches[1] --version 2>$null | Select-Object -First 1)"
+  if ($clangVersion -match 'clang version (\d+)\.' -and $Matches[1] -ne '19')
+  {
+    $envNotes += "gate: note: kpp builds with clang $($Matches[1]) ($toolchainLine), CI with Visual Studio 2022's clang 19: the sanitizer checks can fail on it (KPP_CLANG names another)"
+  }
+}
+$sdl = if ($env:KPP_SDL_INCLUDE) { $env:KPP_SDL_INCLUDE } else { 'C:\Factorio\libraries\SDL3\include' }
+if (-not (Test-Path (Join-Path $sdl 'SDL3\SDL.h')))
+{
+  $envNotes += "gate: note: no SDL3\SDL.h in $sdl`: the spec's interop/sdl_header and interop/c_constant_through_function_macro fail (KPP_SDL_INCLUDE names SDL 3.4.18's include directory, as CI's)"
+}
 # Each run's log is deleted before it starts: a run that never started (a command line over cmd's 8191
 # characters) left the previous gate's log, read as this one's (D's gate, 2026-11-08).
 function Start-Logged([string]$command, [string]$log)
@@ -185,6 +208,7 @@ if ($lnx)
   }
 }
 $lnxLast
+$envNotes
 $seconds = [int]((Get-Date) - $started).TotalSeconds
 $passed = $rt.ExitCode -eq 0 -and $spec.ExitCode -eq 0 -and $rtLast -match '^run_tests: ALL PASSED' -and $specLast -match '^spec: ALL PASSED' -and $bsdOk -and $dbgOk -and $lnxOk
 $kind = if ($Full) { 'full' } else { 'quick' }

@@ -831,10 +831,12 @@ namespace
       hash = (hash ^ c) * 1099511628211ull;
     char hex[32];
     snprintf(hex, sizeof hex, "%016llx", (unsigned long long)hash);
-    std::filesystem::path cached = std::filesystem::temp_directory_path(ec) / "kpp-clang-versions" / (std::string(hex) + ".txt");
+    // (no temporary folder, TMP naming one that does not exist: no cache, never one under the current folder)
+    std::filesystem::path temp = std::filesystem::temp_directory_path(ec);
+    std::filesystem::path cached = ec || temp.empty() ? std::filesystem::path() : temp / "kpp-clang-versions" / (std::string(hex) + ".txt");
     int major = 0;
     std::string text;
-    if (readFile(cached, text) && !text.empty())
+    if (!cached.empty() && readFile(cached, text) && !text.empty())
       major = atoi(text.c_str());
     else if (FILE* pipe = host::openPipe("\"" + clang + "\" --version 2>&1", "r"))
     {
@@ -843,7 +845,7 @@ namespace
         if (const char* at = strstr(line, "clang version "); at && !major)
           major = atoi(at + strlen("clang version "));
       host::closePipe(pipe);
-      if (major)
+      if (major && !cached.empty())
       {
         std::filesystem::create_directories(cached.parent_path(), ec);
         if (FILE* f = fopen(cached.string().c_str(), "wb"))
