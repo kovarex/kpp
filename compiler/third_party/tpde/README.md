@@ -3,7 +3,7 @@
 The back end of a debug build for Linux x86-64 in a kpp built with LLVM (docs/compile-speed.md): TPDE compiles an LLVM
 module's functions in one pass over the IR, LLVM the functions TPDE does not take, and kpp merges the two objects
 (src/backend.cpp, src/elfmerge.cpp) and writes the DWARF of TPDE's functions (src/tpdedwarf.cpp). tpde.cmake builds it
-into a Linux x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR).
+into an x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR), on Linux (clang) or Windows (clang-cl, the static C runtime).
 
 - Source: https://github.com/tpde2/tpde, commit 050927ee81dc11a9e599fa2524ff0eef16daf51a (2026-11-13), with LLVM 19
   taken again: upstream's cf320d04 (2026-11-04) dropped LLVM 19 to 21, and here it is reverted (but for its patches
@@ -33,6 +33,8 @@ into a Linux x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR).
     function with any other inline assembly goes to LLVM (src/backend.cpp's beyondTpde).
   - x86-64 alone: tpde-llvm/src/LLVMCompiler.cpp includes an architecture's compiler under its TPDE_ARCH_ macro,
     tpde/src/ElfMapper.cpp uses disarm only on AArch64.
+  - A Windows host: tpde/src/ElfMapper.cpp includes unistd.h only where it maps an object (`__unix__`); elsewhere its
+    mapper is TPDE's own stand-in, which maps nothing (kpp uses no JIT).
 - tpde-kir/ is kpp's: tpde-llvm (src, include) compiling kpp's own IR (src/Kir/, kir) instead of an LLVM module, its
   `llvm::` IR classes `kir::`'s of the same names and members, LLVM 19's branches alone. Where it does what tpde-llvm
   does another way, the code is marked `kpp`: a value's number kept in kir's instruction (no lookup tables), a global's

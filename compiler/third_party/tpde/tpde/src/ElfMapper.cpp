@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <compare>
-#include <unistd.h>
+#if defined(__unix__) // kpp: a POSIX header only where it is used (a Windows host has no unistd.h)
+  #include <unistd.h>
+#endif
 
 #include "tpde/AssemblerElf.hpp"
 #include "tpde/ELF.hpp"

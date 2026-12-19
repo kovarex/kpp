@@ -309,6 +309,7 @@ function WslPath([string]$path) { if (-not $hasWsl) { return '' } (Wsl "wslpath 
 if (-not $hasWsl) { "targets: linux built and linked, not run ($wslSkip)" }
 # (the sysroot: linux.ps1's, which returns at once when its stamp is its own and makes it again
 # otherwise; KPP_SYSROOT_LINUX's as it is)
+$tpde = [bool]((& $KppExe --version) -match '^back end: .*TPDE')
 $sysroot = if ($env:KPP_SYSROOT_LINUX) { $env:KPP_SYSROOT_LINUX } else { [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\build\sysroots\linux-x86_64')) }
 $sysrootMade = $true
 if (-not $env:KPP_SYSROOT_LINUX)
@@ -331,6 +332,27 @@ if ($sysrootMade)
     $r = Wsl "hello ($name)" @((WslPath $elf), 'a', 'b')
     if (-not $r -or $r.timedOut) { continue }
     if ($r.out -ne 'hello, world! 2 argument(s), sum 30, posix' -or $r.exit -ne 3) { Fail "linux hello ($name): '$($r.out)', exit $($r.exit) $($r.err)" }
+  }
+  # A kpp with TPDE in it (kpp --version; one built with LLVM on Windows too) compiles linux's debug build with TPDE
+  # (compile-speed.md, "The back end"): its report counts the functions TPDE compiled, in a directory of its own (a
+  # module compiled before is not compiled again). KPP_KIR=check with --debug-info has each module compiled both from
+  # kir and from LLVM's module (tpde-llvm), their objects and DWARF compared byte for byte.
+  if ($tpde)
+  {
+    foreach ($case in @(@('tpde'), @('kir-check', '--debug-info')))
+    {
+      $dir = Join-Path $work "hello-$($case[0])"
+      if (Test-Path $dir) { cmd /c rd /s /q $dir }
+      New-Item -ItemType Directory $dir | Out-Null
+      $elf = Join-Path $dir 'hello.elf'
+      $env:KPP_BACKEND = 'tpde'
+      if ($case[0] -eq 'kir-check') { $env:KPP_KIR = 'check' }
+      $r = Run $KppExe (@('--target', 'linux', '--sysroot', $sysroot, '--exe', $elf) + $case[1..9] + @((Join-Path $src 'hello.kpp')))
+      Remove-Item Env:KPP_BACKEND, Env:KPP_KIR -ErrorAction SilentlyContinue
+      if ($r.exit -ne 0 -or "$($r.out)`n$($r.err)" -notmatch 'TPDE [1-9][0-9]* functions') { Fail "linux hello with TPDE ($($case[0])): exit $($r.exit), no function compiled by TPDE: $($r.err) $($r.out)"; continue }
+      $r = Wsl "hello (TPDE, $($case[0]))" @((WslPath $elf), 'a', 'b')
+      if ($r -and -not $r.timedOut -and ($r.out -ne 'hello, world! 2 argument(s), sum 30, posix' -or $r.exit -ne 3)) { Fail "linux hello (TPDE, $($case[0])): '$($r.out)', exit $($r.exit) $($r.err)" }
+    }
   }
   # The target's own headers (glibc's, from the sysroot): C's long 64 bits.
   $elf = Join-Path $work 'imports.elf'
@@ -370,7 +392,7 @@ if ($sysrootMade)
 }
 
 if ($failed) { exit 1 }
-"ok   targets (windows, freebsd's IR and object$(if ($hasFreeBSD) { ', freebsd linked statically' }), linux linked against glibc 2.31$(if ($hasWsl) { ' and run under WSL' } else { ", not run: $wslSkip" }); a project's C library (C and C++) for each)"
+"ok   targets (windows, freebsd's IR and object$(if ($hasFreeBSD) { ', freebsd linked statically' }), linux linked against glibc 2.31$(if ($tpde) { ' (debug with TPDE too)' })$(if ($hasWsl) { ' and run under WSL' } else { ", not run: $wslSkip" }); a project's C library (C and C++) for each)"
 if ($NoLinux) { exit 5 }
 if ($wslSkip -eq 'no WSL') { exit 3 }
 if ($wslSkip) { exit 4 }

@@ -189,9 +189,9 @@ none). Every other build (another target, a release build, `--clang-flags`, a kp
 each module's `.N.ll` file; `KPP_BACKEND=clang` asks for that path, to compare. Another value of `KPP_BACKEND` than
 `clang`, `llvm` and `tpde` is an error.
 
-In a Linux x86-64 kpp built with LLVM, TPDE (compiler/third_party/tpde) compiles a debug build's functions for Linux
-x86-64, in one pass over each module, and LLVM only the functions TPDE does not take (vector types, LLVM's x86
-intrinsics, inline assembly but an empty one, `nop`, `pause` and `int3`, and a call of a function that returns twice,
+In an x86-64 kpp built with LLVM, on Linux or Windows, TPDE (compiler/third_party/tpde) compiles a debug build's
+functions for Linux x86-64, in one pass over each module, and LLVM only the functions TPDE does not take (vector types,
+LLVM's x86 intrinsics, inline assembly but an empty one, `nop`, `pause` and `int3`, and a call of a function that returns twice,
 as setjmp, whose second return reads values TPDE may have given another value's stack slot), a module's functions and
 global variables in one section, as its link keeps every section (docs/debugging.md, "The edit's link"). TPDE
 compiles from kir (src/Kir): kpp's own reading of the module's text into a module shaped as LLVM's, its types, values

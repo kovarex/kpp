@@ -128,6 +128,10 @@ function CopyTree([string]$from, [string]$to)
 Copy-Item "$repository\compiler\build\kpp.exe" "$kpp\kpp.exe"
 # Apache 2.0's section 4(a): every copy carries the license (LICENSE, with its third-party section).
 Copy-Item "$repository\LICENSE" "$kpp\LICENSE.txt"
+# A kpp built with LLVM on x86-64 (compiler\CMakeLists.txt; CI's) has TPDE in it, and with TPDE its x86-64 encoder,
+# fadec, whose BSD 3-Clause License asks that a binary carry its notice.
+$tpde = [bool]($printed | Where-Object { $_ -match '^back end: .*TPDE' })
+if ($tpde) { Copy-Item "$repository\compiler\third_party\tpde\deps\fadec\LICENSE" "$kpp\LICENSE-fadec.txt" }
 # The .kpp file icon (tools/vs/vsix/make-icons.ps1), which the installer gives .kpp files when asked (kpp.iss).
 Copy-Item "$repository\tools\vs\vsix\Images\kpp-file.ico" "$kpp\kpp-file.ico"
 
@@ -259,7 +263,10 @@ project's build.kpp says project.use("json") and kpp finds them there, unless th
 own copy (libraries\json in the project, or use("json", local("..."))).
 
 kpp and its libraries are licensed under the Apache License 2.0 with LLVM Exceptions: LICENSE.txt.
-Third-party code keeps its own licence, its text beside it (libraries\markdown: commonmark.js's
+$(if ($tpde) { "kpp.exe has LLVM 19's back end (https://llvm.org) and TPDE (https://github.com/tpde2/tpde) built into it,
+both under Apache-2.0 WITH LLVM-exception, as kpp; TPDE's x86-64 encoder fadec
+(https://github.com/aengelke/fadec) is under the BSD 3-Clause License: LICENSE-fadec.txt.
+" })Third-party code keeps its own licence, its text beside it (libraries\markdown: commonmark.js's
 and mdurl's; libraries\json\tests: JSONTestSuite's).
 
 Editors:

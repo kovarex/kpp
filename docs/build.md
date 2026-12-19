@@ -1471,7 +1471,8 @@ A release is unpacked or installed anywhere, and `kpp` run in a project's root b
 project files for an editor ("Project files for an IDE" above).
 - **The Windows release** is `kpp-<version>-setup.exe`, the installer, and `kpp-<version>.zip`, the same files to
   unpack anywhere: `kpp.exe`, `LICENSE.txt`, `stdlib\`, `projectlib\`, `libraries\`, `docs\`, `sysroots\freebsd-x86_64`, the
-  bundled toolchain (below), the TextMate grammar, kpp-vscode.vsix, kpp-visualstudio.vsix, kpp-file.ico and a README.
+  bundled toolchain (below), the TextMate grammar, kpp-vscode.vsix, kpp-visualstudio.vsix, kpp-file.ico and a README,
+  and `LICENSE-fadec.txt`, the licence of TPDE's x86-64 encoder, when kpp.exe has TPDE in it (CI's has).
   kpp finds `stdlib\`, `projectlib\`, `bin\` and `sysroots\` next to itself. An installation needs nothing else: no
   Visual Studio, Build Tools or Windows SDK (design.md 17). `--toolchain msvc` takes an installed Visual Studio's
   clang on request ("The toolchain" below).
@@ -1726,7 +1727,8 @@ Windows jobs run on windows-2022 runners, or on the runner the repository variab
 a developer's machine runs is `programs\factorio\convert.cmd` and the rest of programs/factorio, which need the
 game's source.
 - **build:** kpp, once, with `compiler\build.cmd` through ccache (below) and with LLVM's libraries for the back end
-  inside kpp, handed to the other Windows jobs as the artifact `kpp` (compiler\build\kpp.exe, kept 3 days).
+  inside kpp, so with TPDE in it too (compile-speed.md, "The back end"), handed to the other Windows jobs as the
+  artifact `kpp` (compiler\build\kpp.exe, kept 3 days).
 - **run_tests:** two jobs, `compiler\tests\run_tests.cmd --full --part 1` and `--part 2`: part 2 is determinism,
   concurrency, generate, project and format ours, part 1 everything else. Each ends with its own line, as
   `run_tests: ALL PASSED (part 2/2: checks 4/4)`; without `--part` it runs both, as by hand. run_tests runs its checks
@@ -1916,7 +1918,8 @@ More about the runs:
     everything. `compiler\build.cmd` takes a launcher from `KPP_CCACHE` when it configures build\. version.cpp is
     compiled again on every commit (its header names the commit).
   - **LLVM** (compiler\llvm.ps1's unpacked libraries and headers of the pinned clang+llvm release, for the back end
-    inside kpp), keyed on the release's SHA-256, which the build job reads from llvm.ps1.
+    inside kpp, and its clang.exe, which compiles TPDE's encoder templates), keyed on the release's SHA-256, which the
+    build job reads from llvm.ps1, and `-clang`, what it unpacks.
   - **LLVM for the macOS release** (build/llvm-macos, macos_host's: the part of LLVM's macOS arm64 release that the
     release bundles), keyed on tools/sysroot/llvm-macos-toolchain.sh, which pins the archive and each file and checks
     them in the cache too.
