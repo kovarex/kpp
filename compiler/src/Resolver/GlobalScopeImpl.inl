@@ -660,6 +660,7 @@
     LambdaExpr* lambda = nullptr;      // for a generic lambda's call operator: the copy of its body (checkLambdaInstance)
     Dependencies deps;                 // what its walk read (step 2 of the persistent compiler)
     uint8_t counted = 0;               // the report's counters it added to: 1 instBodies, 2 instFunctions (a server's edit that drops it takes them off)
+    uint8_t shard = 0;                 // its place in instanceShards (dropUnusedInstances takes it out of that one alone)
   };
   struct InstanceShard
   {
@@ -752,6 +753,8 @@
     slot = std::make_unique<InstanceRecord>();
     slot->late = afterResolve.load(std::memory_order_relaxed) && !rewalking.load(std::memory_order_relaxed);
     slot->of = f;
+    slot->shard = uint8_t(&shard - instanceShards);
+    noteInstanceMade(slot.get(), USE_Instance, &slot->deps);
     // (Made by a rewalk: a build from scratch makes it too; what the old walks asked for and no one
     // uses now goes, GlobalScope::dropUnusedInstances.)
     if (rewalking.load(std::memory_order_relaxed))
@@ -1072,6 +1075,65 @@
       instanceContributions.push_back({owner, std::move(kept), afterResolve.load() && !rechecking && !rewalking.load()}); // (a rewalk is the resolve's)
   }
 
+  // This program's number for its units (Dependencies::program), and the index of who asks for each instance (InstanceAskers),
+  // made by GlobalScope::dropUnusedInstances at the first edit that needs it, with what it keeps beside it: every class and
+  // function instance in the tables (live) and by its unit (liveByUnit), the instances made since the closures and classes they
+  // name were noted (madeSinceNoted: closureUsers, memberUsers), and the walks taken out with their declarations
+  // (forgottenUnits: an asker the index holds is never freed).
+  uint8_t program = 0;
+  std::unique_ptr<InstanceAskers> askers;
+  struct LiveInstance
+  {
+    uint8_t kind; // USE_Instance (an InstanceRecord) or USE_ClassInstance (an Instantiation of a class)
+    Dependencies* deps;
+  };
+  std::mutex liveMutex;
+  std::unordered_map<const void*, LiveInstance> live;
+  std::unordered_map<const Dependencies*, const void*> liveByUnit;
+  std::vector<const void*> madeSinceNoted;
+  // The instances made for each closure (a generic lambda's call operator, an instance whose arguments or `this` name the closure's
+  // type: Hold<Hold<closure>>), by the lambda's class, and those classes by their files; and the instances of the member functions
+  // of each class instance, by its type: what goes with a closure an edit took out, or with a class instance dropped.
+  std::unordered_map<const Decl*, std::vector<const void*>> closureUsers;
+  std::unordered_map<const ParsedFile*, std::unordered_set<const Decl*>> closuresByFile;
+  std::unordered_map<const Ty*, std::vector<const void*>> memberUsers;
+  std::vector<std::unique_ptr<Dependencies>> forgottenUnits;
+  size_t askersLookedAt = 0, instancesTakenOut = 0; // (the last dropUnusedInstances': GlobalScope::lastDrop)
+  struct InstanceNames;
+  void indexAskers();
+  void forgetAskers();
+  bool askedFromARoot(const void* instance, std::unordered_map<const void*, bool>& known);
+  void noteInstanceMade(const void* instance, uint8_t kind, Dependencies* deps)
+  {
+    deps->program = program;
+    if (!askers)
+      return;
+    std::lock_guard lock(liveMutex);
+    live[instance] = LiveInstance{kind, deps};
+    liveByUnit[deps] = instance;
+    madeSinceNoted.push_back(instance);
+  }
+  // One whose check started (InstanceRecord::recheck: what its arguments and `this` are, which closures they name).
+  void noteInstanceChecked(const void* instance)
+  {
+    if (!askers)
+      return;
+    std::lock_guard lock(liveMutex);
+    madeSinceNoted.push_back(instance);
+  }
+  // One taken out of the tables (kept in droppedInstances or droppedClasses: its address stays its own).
+  void noteInstanceDropped(const void* instance)
+  {
+    if (!askers)
+      return;
+    std::lock_guard lock(liveMutex);
+    if (auto it = live.find(instance); it != live.end())
+    {
+      liveByUnit.erase(it->second.deps);
+      live.erase(it);
+    }
+  }
+
   // The dependencies of the units that are declarations: a function's or a variable's walk (its
   // body, its initializer) and a declaration's declared type, keyed by the declaration and the
   // kind. Instances keep theirs in their records, scopes theirs in the scope.
@@ -1095,6 +1157,8 @@
     if (!slot)
     {
       slot = std::make_unique<Dependencies>();
+      slot->program = program;
+      slot->root = true;
       shard.byFile[d->file].push_back(key);
     }
     return slot.get();
@@ -1123,6 +1187,7 @@
   std::mutex typeDependenciesMutex;
   std::vector<std::unique_ptr<Dependencies>> typeDependencies;
   std::vector<std::pair<const Decl*, Dependencies*>> typeDependencyOwners; // the same, with their declarations
+  std::unordered_map<const ParsedFile*, std::vector<size_t>> typeOwnersByFile; // their places in it, by their declarations' files
   Dependencies* typeDependenciesOf(Decl* d)
   {
     if (Dependencies* own = d->typeDependencies.load(std::memory_order_acquire))
@@ -1131,7 +1196,10 @@
     if (Dependencies* own = d->typeDependencies.load(std::memory_order_acquire))
       return own;
     typeDependencies.push_back(std::make_unique<Dependencies>());
+    typeDependencies.back()->program = program;
+    typeDependencies.back()->root = true;
     typeDependencyOwners.push_back({d, typeDependencies.back().get()});
+    typeOwnersByFile[d->file].push_back(typeDependencyOwners.size() - 1);
     d->typeDependencies.store(typeDependencies.back().get(), std::memory_order_release);
     return typeDependencies.back().get();
   }
@@ -1305,6 +1373,7 @@
     inst->classTy = classTy;
     inst->counted = true;
     Instantiation* result = inst.get();
+    noteInstanceMade(result, USE_ClassInstance, &result->deps);
     if (rewalking.load(std::memory_order_relaxed))
     {
       std::lock_guard made(rewalkMadeMutex);

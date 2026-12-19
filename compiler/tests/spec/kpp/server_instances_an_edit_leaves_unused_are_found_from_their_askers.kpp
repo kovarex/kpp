@@ -1,0 +1,69 @@
+// spec: a compile server's edit of one function finds the instances its old walk asked for that nothing asks for now by following their askers back, not every walk's requests forward: the instances of Wrap<i16> and Inner<i16> with their member functions, and the old lambda's count<closure>, go, Wrap<i32> stays, asked for by functions the edit did not touch, and the log counts the askers looked at, a handful whatever the program's size (issue #523: every edit of a game test followed the requests of the whole program, 0.5 to 0.65 s on 4 threads)
+// steps: incremental
+//--- step: the program
+template<class T> struct Inner
+{
+  T value;
+  T get() const { return this.value + T(1); }
+};
+template<class T> struct Wrap
+{
+  Inner<T> inner;
+  T twice() const { return this.inner.get() * T(2); }
+};
+template<class F> i32 count(F f)
+{
+  i32 n = 0;
+  for (i32 i = 0; i < 3; ++i)
+    n += f(i);
+  return n;
+}
+i32 first() { return Wrap<i32>{Inner<i32>{1}}.twice(); }
+i32 second() { return Wrap<i32>{Inner<i32>{2}}.twice(); }
+i32 third() { return Wrap<i32>{Inner<i32>{3}}.twice(); }
+i32 edited()
+{
+  i32 sum = count([](i32 i) { return i * 2; });
+  sum += i32(Wrap<i16>{Inner<i16>{4}}.twice());
+  return sum;
+}
+int main()
+{
+  std::println(first(), " ", second(), " ", third(), " ", edited());
+  return 0;
+}
+// expect: 4 6 8 16
+//--- step: the edited function no longer asks for Wrap<i16>, and its lambda is another
+template<class T> struct Inner
+{
+  T value;
+  T get() const { return this.value + T(1); }
+};
+template<class T> struct Wrap
+{
+  Inner<T> inner;
+  T twice() const { return this.inner.get() * T(2); }
+};
+template<class F> i32 count(F f)
+{
+  i32 n = 0;
+  for (i32 i = 0; i < 3; ++i)
+    n += f(i);
+  return n;
+}
+i32 first() { return Wrap<i32>{Inner<i32>{1}}.twice(); }
+i32 second() { return Wrap<i32>{Inner<i32>{2}}.twice(); }
+i32 third() { return Wrap<i32>{Inner<i32>{3}}.twice(); }
+i32 edited()
+{
+  i32 sum = count([](i32 i) { return i * 3; });
+  sum += Wrap<i32>{Inner<i32>{4}}.twice();
+  return sum;
+}
+int main()
+{
+  std::println(first(), " ", second(), " ", third(), " ", edited());
+  return 0;
+}
+// expect: 4 6 8 19
+// log: incremental: 5 instance(s) no one asks for taken out, 4 asker(s) looked at

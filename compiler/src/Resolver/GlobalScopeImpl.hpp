@@ -133,6 +133,10 @@ struct Rewrite
   alignas(8) unsigned char was[16];
 };
 
+struct Dependencies;
+// Gives InstanceAskers the instances part asks for, unit their asker, when program's index is made (GlobalScope.cpp).
+void noteAskers(uint8_t program, Dependencies* unit, const DependencyList& part);
+
 // A unit's dependencies. Several threads may record into one (a declared type two threads compute
 // at once): each records into a list of its own, merged when its part of the work ends.
 struct Dependencies
@@ -146,14 +150,22 @@ struct Dependencies
     std::atomic<bool> held{false};
   } mutex;
   bool tidied = true; // (beside the lock: the record stays 64 bytes)
+  // The program whose index of instances' askers this unit's requests go into (InstanceAskers: 0, none), and whether the unit
+  // is a root of the instances' reach (a walk or a declared type: GlobalScope::dropUnusedInstances).
+  uint8_t program = 0;
+  bool root = false;
   void add(DependencyList& part)
   {
     if (part.names.empty() && part.uses.empty())
       return;
-    std::lock_guard lock(mutex);
-    list.names.insert(list.names.end(), part.names.begin(), part.names.end());
-    list.uses.insert(list.uses.end(), part.uses.begin(), part.uses.end());
-    tidied = false; // tidied when read (a declared type nobody caches is computed, and merged, again and again)
+    {
+      std::lock_guard lock(mutex);
+      list.names.insert(list.names.end(), part.names.begin(), part.names.end());
+      list.uses.insert(list.uses.end(), part.uses.begin(), part.uses.end());
+      tidied = false; // tidied when read (a declared type nobody caches is computed, and merged, again and again)
+    }
+    if (program && !part.uses.empty())
+      noteAskers(program, this, part);
   }
   DependencyList& read()
   {
@@ -188,6 +200,48 @@ struct Dependencies
   // a call's arguments arranged by type, ...), in a compile server's build; null: nothing.
   std::unique_ptr<std::vector<Rewrite>> rewrites;
 };
+
+// A compile server's index of who asks for each class and function instance, made at its first edit that may leave an instance
+// no one asks for (GlobalScope::dropUnusedInstances), and kept from then on by every unit's merge (Dependencies::add): an edit
+// finds whether its candidates are still asked for by following the askers back to a walk or a declared type, instead of
+// following every unit's requests forward from every walk (kovarex, 2026-12-19: 0.5 to 0.65 s of each edit of a game test on 4
+// threads). An asker is kept until its target is pruned, and checked against its list as it is now: one that no longer asks for
+// it, or is no instance in the tables (dropped) and no root, leads nowhere. Units taken out are kept (GlobalScope's
+// forgottenUnits), so that an asker is never freed memory.
+struct InstanceAskers
+{
+  struct Askers
+  {
+    uint8_t kind = 0; // USE_Instance or USE_ClassInstance
+    uint32_t pruned = 0; // units' size after the last pruning: duplicates sorted out once it doubles
+    std::vector<Dependencies*> units;
+  };
+  struct Shard
+  {
+    std::mutex mutex;
+    std::unordered_map<const void*, Askers> map;
+  };
+  Shard shards[64];
+  Shard& shardOf(const void* target) { return shards[(reinterpret_cast<uintptr_t>(target) >> 6) % std::size(shards)]; }
+  void note(Dependencies* unit, uint8_t kind, const void* target)
+  {
+    Shard& shard = shardOf(target);
+    std::lock_guard lock(shard.mutex);
+    Askers& a = shard.map[target];
+    a.kind = kind;
+    if (!a.units.empty() && a.units.back() == unit)
+      return;
+    a.units.push_back(unit);
+    if (a.units.size() > 2 * size_t(a.pruned) + 16)
+    {
+      std::sort(a.units.begin(), a.units.end());
+      a.units.erase(std::unique(a.units.begin(), a.units.end()), a.units.end());
+      a.pruned = uint32_t(a.units.size());
+    }
+  }
+};
+// Each program's index, by its number (Dependencies::program; GlobalScope gives each a number of its own, 1 to 255 in turn).
+inline std::atomic<InstanceAskers*> instanceAskers[256];
 
 // Whether this build records dependencies: a compile server's builds do (the incremental builds
 // after them use them), a build in its own process does not (it would only pay for them: 10 to 17%
