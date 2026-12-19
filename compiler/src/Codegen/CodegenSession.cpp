@@ -1898,6 +1898,12 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   // initializers (a few take a second each). The order they run in at startup is ctorsText's (where
   // each is defined), not the order they are defined in here.
   size_t startupCount = startupGlobals.size() + instanceStartupGlobals.size();
+  // (by their keys as globalFor takes them, for the evaluation of those a global's value names: Emitter::preEvaluateNamed)
+  sh.startupKeys.reserve(startupCount);
+  for (VariableDecl* v : startupGlobals)
+    sh.startupKeys.insert({(v->flags & DF_Extern) ? e.variableDefinition(v) : v, nullptr});
+  for (auto& [v, cls] : instanceStartupGlobals)
+    sh.startupKeys.insert({v, cls});
   auto emitStartup = [&](Emitter& em, size_t k)
   {
     if (k < startupGlobals.size())
@@ -2069,6 +2075,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     }
   };
   emitLevels();
+  sh.startupKeys.clear();
   e.checkFrontLayouts(); // (the layouts the front end's constants took, against those emitted: before the runtime's)
   publishClassLayouts(sh, global);
   e.finishAssertRuntime();

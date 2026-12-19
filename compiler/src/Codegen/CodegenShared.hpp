@@ -604,6 +604,9 @@ namespace codegen
     std::mutex lineStartsMutex;
     std::unordered_map<const ParsedFile*, std::unique_ptr<LineStarts>> lineStarts;
     std::set<std::pair<Decl*, const Ty*>> evaluating;
+    // The globals built at startup (level 0's first items), while a build from scratch emits its levels: a global's value that
+    // names one has its initializer evaluated before the global's lock (Emitter::preEvaluateNamed). Read only meanwhile.
+    std::unordered_set<std::pair<Decl*, const Ty*>, GlobalKeyHash> startupKeys;
     std::atomic<size_t> failuresRemembered{0}; // failed layouts, closures and globals, whose uses fail with them (no session kept)
     bool dyncastEmitted = false;                        // the @kpp.dyncast helper is in `decls`
     NameKeyMap<std::string> instanceGlobals; // static members of class template instantiations, by name

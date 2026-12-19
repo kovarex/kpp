@@ -101,7 +101,10 @@ level 0 is the functions the program writes and its globals' initializers, and e
 instances the one before asked for, until none is asked for. Its threads are kept from one step to the next
 while a build's code is generated. Names come from contents and every list is sorted, so the IR does not depend
 on which thread emitted what. A thread writes a function's lines into buffers it keeps from one function to the next,
-the parts of a line copied to their places at once (Codegen/AppendText.hpp), with no string made for a part.
+the parts of a line copied to their places at once (Codegen/AppendText.hpp), with no string made for a part. A global
+is defined once, by the first thread that uses it, under a lock the threads share (level 0 starts with the globals built
+at startup); its initializer is evaluated before that lock, and so are those of the globals built at startup whose
+addresses its constant holds, which its definition defines under the lock when no thread has yet.
 After the last level, the parts that prepare the modules' texts run side by side: the three shared texts are sorted at
 once, the scans of the shared declarations and of the constants homed in one module run on threads of their own beside
 the classes' debug definitions, and the debugger's names of the classes and the classes that have a `debugValue` are

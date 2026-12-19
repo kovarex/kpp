@@ -724,6 +724,109 @@ auto codegen::Emitter::takePreEvaluated(PreEvaluated& pre) -> void
     return;
   pre.used = true;
   errors.insert(errors.end(), pre.errors.begin(), pre.errors.end());
+  if (!pre.captured)
+    return;
+  inlinedNow.insert(inlinedNow.end(), pre.inlined.begin(), pre.inlined.end());
+  layoutsNow.insert(layoutsNow.end(), pre.layouts.begin(), pre.layouts.end());
+  positionsNow.insert(positionsNow.end(), pre.positions.begin(), pre.positions.end());
+  if (globalRan)
+    globalRan->insert(globalRan->end(), pre.ran.begin(), pre.ran.end());
+  if (globalLayouts)
+    globalLayouts->insert(globalLayouts->end(), pre.measured.begin(), pre.measured.end());
+}
+
+auto codegen::Emitter::preEvaluateNamed(const ConstValue& data, Node* at) -> void
+{
+  // The globals the value names, then those their values name, each once (as the definitions under the lock nest).
+  std::vector<std::pair<Decl*, const Ty*>> named;
+  std::unordered_set<const void*> seen;
+  size_t budget = size_t(1) << 16; // values looked at
+  auto collect = [&](auto& self, const ConstValue& c) -> void
+  {
+    if (budget == 0)
+      return;
+    --budget;
+    // (addressConstant's: a variable's address that is no static local's)
+    if (c.kind == ConstValue::Kind::Address && c.target && c.target->decl && c.target->decl->kind == NodeKind::VariableDecl &&
+        !(c.target->decl->parent && c.target->decl->parent->kind == NodeKind::FunctionDecl))
+    {
+      auto* var = static_cast<VariableDecl*>(c.target->decl);
+      if (!c.target->owner && (var->flags & DF_Extern))
+        var = variableDefinition(var); // (globalFor's key)
+      named.push_back({var, c.target->owner});
+    }
+    if (!c.parts || c.parts->empty() || !seen.insert(c.parts.get()).second)
+      return;
+    // (an array of numbers, a string's characters: no address in it)
+    bool elements = c.kind == ConstValue::Kind::Pointer || (c.type && types.unqualified(c.type)->kind == TyKind::Array);
+    if (elements && c.parts->front().isScalar())
+      return;
+    for (const ConstValue& part : *c.parts)
+      self(self, part);
+  };
+  collect(collect, data);
+  std::set<std::pair<Decl*, const Ty*>> tried;
+  for (size_t i = 0; i < named.size() && tried.size() < 256; ++i)
+  {
+    auto [var, classTy] = named[i];
+    std::pair<Decl*, const Ty*> key{var, classTy};
+    if (!sh.startupKeys.count(key) || !tried.insert(key).second || namedPre.count(key) || globalCache.count(key) ||
+        (var->flags & DF_ThreadLocal))
+      continue;
+    if (GlobalAnswer known; sh.finalGlobals.find(key, known))
+      continue;
+    // Evaluated as globalFor evaluates a global before its lock, what that notes kept apart (taken with the values); dropped if
+    // it recorded an error (its definition under the lock evaluates it again and reports it, as before).
+    PreEvaluated pre;
+    pre.captured = true;
+    size_t errorsBefore = errors.size(), hiddenBefore = hiddenErrors;
+    bool unattributedBefore = unattributedErrors, shownBefore = lastFailureShown, askedBefore = lastFailureAsked;
+    std::string failureBefore = lastFailure;
+    uint32_t tempBefore = temp;
+    size_t fnBefore = fn.size(), allocasBefore = allocas.size();
+    std::vector<const Decl*> inlined = std::move(inlinedNow);
+    std::vector<const Ty*> layouts = std::move(layoutsNow);
+    std::vector<std::pair<const ParsedFile*, uint32_t>> positions = std::move(positionsNow);
+    inlinedNow.clear();
+    layoutsNow.clear();
+    positionsNow.clear();
+    std::vector<const Decl*>* ranAround = globalRan;
+    std::vector<const Ty*>* measuredAround = globalLayouts;
+    globalRan = &pre.ran;
+    globalLayouts = &pre.measured;
+    bool failed = false;
+    try
+    {
+      preEvaluateGlobal(static_cast<VariableDecl*>(var), at, classTy, pre);
+    }
+    catch (Unsupported&)
+    {
+      failed = true;
+    }
+    globalRan = ranAround;
+    globalLayouts = measuredAround;
+    pre.inlined = std::move(inlinedNow);
+    pre.layouts = std::move(layoutsNow);
+    pre.positions = std::move(positionsNow);
+    inlinedNow = std::move(inlined);
+    layoutsNow = std::move(layouts);
+    positionsNow = std::move(positions);
+    if (fn.size() == fnBefore && allocas.size() == allocasBefore)
+      temp = tempBefore;
+    lastFailure = std::move(failureBefore);
+    lastFailureShown = shownBefore;
+    lastFailureAsked = askedBefore;
+    if (failed || errors.size() != errorsBefore || hiddenErrors != hiddenBefore || !(pre.value || pre.evaluated))
+    {
+      errors.resize(errorsBefore);
+      hiddenErrors = hiddenBefore;
+      unattributedErrors = unattributedBefore;
+      continue;
+    }
+    PreEvaluated& kept = namedPre.emplace(key, std::move(pre)).first->second;
+    if (kept.data && !kept.text)
+      collect(collect, *kept.data);
+  }
 }
 
 auto codegen::Emitter::integerAddress(Expr* value) -> std::optional<int64_t>
@@ -922,6 +1025,18 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
   PreEvaluated pre;
   std::optional<GlobalClaim> claim; // (until it is defined: after the lock below)
   size_t inlinedBefore = inlinedNow.size();
+  // The evaluations of what its value names (preEvaluateNamed), for the definitions under its lock; those none took go.
+  struct NamedScope
+  {
+    ~NamedScope()
+    {
+      if (outermost)
+        named.clear();
+    }
+
+    std::map<std::pair<Decl*, const Ty*>, PreEvaluated>& named;
+    bool outermost;
+  } namedScope{namedPre, sharedDepth == 0};
   if (sharedDepth == 0)
   {
     bool known;
@@ -965,6 +1080,17 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
       errors.resize(errorsBefore);
       if (fn.size() == fnBefore && allocas.size() == allocasBefore)
         temp = tempBefore;
+      if (pre.evaluated && pre.data && !pre.text && !sh.startupKeys.empty())
+        preEvaluateNamed(*pre.data, at);
+    }
+  }
+  else if (!namedPre.empty())
+  {
+    // Named by the value of the global whose definition holds the lock: its evaluation made before that lock, if made.
+    if (auto named = namedPre.find({v, classTy}); named != namedPre.end())
+    {
+      pre = std::move(named->second);
+      namedPre.erase(named);
     }
   }
   Restore<PreEvaluated*> preRestore(preEvaluated);
@@ -998,7 +1124,7 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
       sh.failedGlobals[key] = why;
       ++sh.failuresRemembered;
       errors.resize(errorsBefore);
-      if (!pre.used && inlinedNow.size() > inlinedBefore)
+      if ((!pre.used || pre.captured) && inlinedNow.size() > inlinedBefore)
         inlinedNow.resize(inlinedBefore);
       fail(at, why);
     }
@@ -1011,7 +1137,7 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
     }
   }
   claim.reset(); // defined (or failed): another emitter waiting for it goes on
-  if (!pre.used && inlinedNow.size() > inlinedBefore && (pre.value || pre.evaluated))
+  if (!pre.used && !pre.captured && inlinedNow.size() > inlinedBefore && (pre.value || pre.evaluated))
     inlinedNow.resize(inlinedBefore); // (another emitter defined it meanwhile: nothing of it is this function's)
   globalCache.emplace(std::pair<Decl*, const Ty*>{v, classTy}, name);
   buildThreadLocal(name);

@@ -103,6 +103,12 @@
       // catches the throw, the error stays): reported when globalForOnce takes a value, as if it
       // had evaluated it there, else dropped with the values.
       std::vector<std::string> errors;
+      // One of namedPre's, evaluated before another global's lock: what its evaluation noted, kept here, not in the emitter's
+      // lists, and added to them when globalForOnce takes the values, where its evaluation under the lock notes them.
+      bool captured = false;
+      std::vector<const Decl*> inlined, ran;
+      std::vector<const Ty*> layouts, measured;
+      std::vector<std::pair<const ParsedFile*, uint32_t>> positions;
     };
     PreEvaluated* preEvaluated = nullptr;
     // globalForOnce takes a pre-evaluated value: the evaluation's errors are its now.
@@ -111,6 +117,14 @@
     // The values globalForOnce computes from v's initializer, computed as it does (its arguments,
     // class, file and declaration context), without the shared lock.
     void preEvaluateGlobal(VariableDecl* v, Node* at, const Ty* classTy, PreEvaluated& pre);
+    // The globals built at startup that a global's value names (its data's addresses, which its constant's text names under
+    // the shared lock: addressConstant, a definition of each not defined yet), evaluated before that lock, as each one's
+    // definition there would evaluate it, and kept for it (namedPre): a definition under the lock evaluated their
+    // initializers there, 42 of the 146 CPU-ms the game's startup globals ran under it. Only those built at startup
+    // (Shared::startupKeys), whose initializers a build evaluates whatever names them, and only an evaluation that reported
+    // nothing, so an evaluation that no definition takes changes nothing.
+    void preEvaluateNamed(const ConstValue& data, Node* at);
+    std::map<std::pair<Decl*, const Ty*>, PreEvaluated> namedPre;
     // Whether a constant of type t is numbers alone (an integer, a floating value, an enumeration,
     // a bool; an array or a class without virtual functions of them; no union): its text names no
     // global, function, vtable or string, and constantText makes it from the value and the layouts
