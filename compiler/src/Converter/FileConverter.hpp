@@ -2772,8 +2772,14 @@
         collectUsingDeclarations();
       forEachNode(in.parsed->decls, [&](Node* n)
       {
+        if (auto* f = static_cast<FunctionDecl*>(n); n->kind == NodeKind::FunctionDecl && f->body && !in.c &&
+            f->body->token < toks.size() && f->endToken > 0 && f->endToken <= toks.size())
+          if (Decl* cls = global.owningClass(f))
+            memberBodies.push_back({toks[f->body->token].offset, endOffset(f->endToken - 1), cls});
         if (n->kind == NodeKind::NameExpr)
           nameExprTokens.insert(n->token);
+        else if (n->kind == NodeKind::LabelStmt)
+          labelTokens.insert(n->token);
         else if (n->kind == NodeKind::EnumeratorDecl)
           enumeratorTokens.insert(n->token);
         else if (n->kind == NodeKind::EnumDecl || n->kind == NodeKind::UsingNameDecl)
@@ -3776,6 +3782,94 @@
     // `Scalar * PerpCW(V)` and `DistanceSquared` in `Valid && DistanceSquared(A, B) < K`, which declaredNameAt's tokens
     // alone take for `T* f(...)` and `T&& f(...)`.
     std::unordered_set<uint32_t> nameExprTokens;
+    // The labels' names (`end:` of a `goto end;`): a label's name is no use of a name, the library's or any other.
+    std::unordered_set<uint32_t> labelTokens;
+    // The bodies of the file's member functions, in their class or out of line, and the class each is a member of
+    // (Resolver::owningClass): where an unqualified name finds the class's members before a namespace's, the global one's
+    // and those a using-directive brings ([basic.lookup.unqual] 8, classMemberNamedAt).
+    struct MemberBody
+    {
+      uint32_t begin, end;
+      Decl* cls;
+    };
+    std::vector<MemberBody> memberBodies;
+    // Whether the unqualified name at offset is a member of the class of the member function whose body holds it: one
+    // of its own or of a base, a static one or a type or an enumerator too, or one of an anonymous union's or struct's in
+    // it (whose members are the class's). C++ finds it before the library's that a `using namespace std;` brings.
+    // ThorVG's tvgRender.cpp defines `void RenderRegion::intersect(...)` at the global namespace, its class in namespace
+    // tvg found through its tvgCommon.h's `using namespace tvg;`: its members min and max were written std::min and
+    // std::max, and a member function of the class named as one of the library's, called bare there, was the library's,
+    // silently (cppinput/bare_names_a_class_declares_are_its_members_beside_using_namespace_std).
+    bool classMemberNamedAt(const std::string& name, uint32_t offset) const
+    {
+      const MemberBody* innermost = nullptr;
+      for (const MemberBody& b : memberBodies)
+        if (b.begin <= offset && offset < b.end && (!innermost || b.end - b.begin < innermost->end - innermost->begin))
+          innermost = &b;
+      return innermost && classDeclares(innermost->cls, name, 0);
+    }
+    bool classDeclares(Decl* cls, const std::string& name, int depth) const
+    {
+      Decl* def = cls ? global.definitionOf(cls) : nullptr;
+      if (!def || def->kind != NodeKind::ClassDecl || depth > 8)
+        return false;
+      auto* c = static_cast<ClassDecl*>(def);
+      auto named = [&](const QualifiedName& q)
+      {
+        return q.parts.size() == 1 && q.parts[0].special == 0 && q.parts[0].symbol != UINT32_MAX && symbols.name(q.parts[0].symbol) == name;
+      };
+      std::function<bool(Span<Decl*>)> members = [&](Span<Decl*> ms)
+      {
+        for (Decl* m : ms)
+          switch (m->kind)
+          {
+            case NodeKind::VariableDecl:
+              if (named(static_cast<VariableDecl*>(m)->name))
+                return true;
+              break;
+            case NodeKind::FunctionDecl:
+              if (named(static_cast<FunctionDecl*>(m)->name))
+                return true;
+              break;
+            case NodeKind::UsingAliasDecl:
+              if (static_cast<UsingAliasDecl*>(m)->name != UINT32_MAX && symbols.name(static_cast<UsingAliasDecl*>(m)->name) == name)
+                return true;
+              break;
+            case NodeKind::UsingNameDecl:
+              if (const QualifiedName& q = static_cast<UsingNameDecl*>(m)->name;
+                  !q.parts.empty() && q.last().symbol != UINT32_MAX && q.last().special == 0 && symbols.name(q.last().symbol) == name)
+                return true;
+              break;
+            case NodeKind::ClassDecl:
+            {
+              auto* inner = static_cast<ClassDecl*>(m);
+              if (inner->name.parts.empty() ? members(inner->members) : named(inner->name))
+                return true;
+              break;
+            }
+            case NodeKind::EnumDecl:
+            {
+              auto* e = static_cast<EnumDecl*>(m);
+              if (named(e->name))
+                return true;
+              if (!e->isClass)
+                for (Decl* v : e->enumerators)
+                  if (static_cast<EnumeratorDecl*>(v)->name != UINT32_MAX && symbols.name(static_cast<EnumeratorDecl*>(v)->name) == name)
+                    return true;
+              break;
+            }
+            default: break;
+          }
+        return false;
+      };
+      if (members(c->members))
+        return true;
+      for (const ClassDecl::Base& b : c->bases)
+        if (b.type && b.type->kind == NodeKind::NamedType)
+          if (const Ty* bt = global.typeOfAst(b.type, c); bt && bt->decl && classDeclares(bt->decl, name, depth + 1))
+            return true;
+      return false;
+    }
     // The first token of each trailing return type, a function's (`auto name() const -> string`) or a lambda's (`[&](int
     // i) -> string {`), where it follows the `->`: a type's name, which the token pass converts as a name in code, where a
     // name after `->` is otherwise a member's (afterMemberArrow).

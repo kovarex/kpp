@@ -1,0 +1,60 @@
+namespace shapes
+{
+struct Node
+{
+    Node* prev; Node* next;
+    i32 value = 0;
+};
+
+struct Region
+{
+    struct {
+        i32 x, y;
+    } min;
+
+    struct {
+        i32 x, y;
+    } max;
+
+    void intersect(const Region& rhs)
+    {
+        if (this->min.x < rhs.min.x) this->min.x = rhs.min.x;
+        if (this->min.y < rhs.min.y) this->min.y = rhs.min.y;
+        if (this->max.x > rhs.max.x) this->max.x = rhs.max.x;
+        if (this->max.y > rhs.max.y) this->max.y = rhs.max.y;
+    }
+    i32 width() const { return this->max.x - this->min.x; }
+};
+
+struct Surface
+{
+    union {
+        i32* data = nullptr;
+        u32* words;
+    };
+    void copy(const Surface& rhs) { this->data = rhs.data; }
+};
+
+struct Trim
+{
+    f32 begin = 0.0f;
+    f32 end = 1.0f;
+    bool valid() const { return this->begin < this->end; }
+};
+
+// Its own min, which returns the larger: a call of it that became std::min's would return the smaller, silently.
+struct Range
+{
+    i32 lo = 0, hi = 0;
+    i32 min(i32 a, i32 b) const { return a > b ? a : b; }
+    i32 pick() const { return this->min(this->lo, this->hi); }
+};
+}
+
+i32 clampToTen(i32 value)
+{
+    if (value <= 10) goto end;
+    value = 10;
+end:
+    return value;
+}

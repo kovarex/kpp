@@ -1834,7 +1834,9 @@
           "co_yield", "else", "do", "not", "and", "or", "xor", "bitand", "bitor", "compl", "operator", "goto", "this",
           "using", "namespace", "typename", "template", "public", "private", "protected", "const", "volatile"};
       // (a name the text declares: after a class-key where a block, a `;` or a base list follows, after `using` or
-      // `namespace`, or after a type, a pointer or a reference and before what follows a declarator)
+      // `namespace`, or after a type, a pointer or a reference and before what follows a declarator or at the text's end,
+      // where the use's `;` follows: ThorVG's tvgInlist.h `#define INLIST_ITEM(T) T* prev; T* next`, whose next was
+      // written std::next in each list item's class)
       std::set<std::string> declared;
       for (auto [start, end] : words)
       {
@@ -1850,7 +1852,7 @@
         else if ((!previous.empty() && !notTypes.count(previous) && !isdigit((unsigned char)previous[0])) ||
                  (b > 0 && (s[b - 1] == '>' || s[b - 1] == '*' || s[b - 1] == '&')))
           declares = next == '(' || next == ';' || next == '=' || next == '{' || next == '[' || next == ',' || next == ')' ||
-                     (next == ':' && !colons);
+                     (next == ':' && !colons) || next == '\0';
         if (declares)
           declared.insert(s.substr(start, end - start));
       }
@@ -2134,7 +2136,10 @@
       // (nor a member's name in offsetof's designator, which C++ looks up in the class alone: Mantaflow's pvec3.cpp
       // `offsetof(PbVec3, data)` after its headers' `using namespace std;` was written `offsetof(PbVec3, std::data)`
       // until 2026-12-08, where no global of the program was named data)
-      if (token != UINT32_MAX && (declaredNameAt(token) || memberAccessAt(token) || offsetofMemberAt(token)))
+      if (token != UINT32_MAX && (declaredNameAt(token) || memberAccessAt(token) || offsetofMemberAt(token) || labelTokens.count(token)))
+        return false;
+      // (nor a member of the class whose member function the name is in, which C++ finds first: classMemberNamedAt)
+      if (classMemberNamedAt(name, offset))
         return false;
       // (nor a call of a function of the program C++ finds by an argument: argumentFoundFunction)
       if (shadowedAt(name, offset, true) || programFunctionFoundAt(name, offset) || (token != UINT32_MAX && argumentFoundFunction(name, token)))
