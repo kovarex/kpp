@@ -1075,8 +1075,10 @@ bool compileModule(std::string_view ir, const BackendOptions& options, std::stri
 #ifdef KPP_WITH_TPDE
   // KPP_KIR, for KPP_BACKEND=tpde: not set, TPDE compiles from kir's module of the text (compileFromKir); "off", from LLVM's
   // (compileFromLLVM); "check", from both, the module failing where the two objects differ (written beside the module's
-  // path then, as .kir.o and .llvm.o) or where kir's reader does not read the text. A text kir's reader does not read
-  // (KirReader.cpp: what kpp's code generation writes) is LLVM's to compile, which a warning says.
+  // path then, as .kir.o and .llvm.o) or where kir's reader does not read the text; and with the module's pieces
+  // (options.pieces), from kir's module of them too, the module failing where its object is not the text's (.pieces.o and
+  // .kir.o) or where kir's reader does not read them. A text kir's reader does not read (KirReader.cpp: what kpp's code
+  // generation writes) is LLVM's to compile, which a warning says.
   if (options.tpde)
   {
     const char* choice = std::getenv("KPP_KIR");
@@ -1101,6 +1103,34 @@ bool compileModule(std::string_view ir, const BackendOptions& options, std::stri
         module.reset();
         BackendOptions alone = options; // (counted once)
         alone.counts = nullptr;
+        // (the module's pieces, where the driver has them: kir's module of them gives the object of its text, ModulePieces.hpp)
+        if (options.pieces)
+        {
+          std::unique_ptr<kir::Module> fromPieces = kir::readModule(*options.pieces, options.attributes, unread);
+          if (!fromPieces)
+          {
+            error = "KPP_KIR=check: kir's reader does not read the module's pieces, which it reads in their text: " + unread;
+            return false;
+          }
+          std::string piecesObject;
+          if (!compileFromKir(*fromPieces, ir, alone, true, piecesObject, error))
+          {
+            error = "KPP_KIR=check: of the module's pieces: " + error;
+            return false;
+          }
+          if (piecesObject != kirObject)
+          {
+            size_t at = 0;
+            while (at < piecesObject.size() && at < kirObject.size() && piecesObject[at] == kirObject[at])
+              at++;
+            std::ofstream(options.path + ".kir.o", std::ios::binary).write(kirObject.data(), std::streamsize(kirObject.size()));
+            std::ofstream(options.path + ".pieces.o", std::ios::binary).write(piecesObject.data(), std::streamsize(piecesObject.size()));
+            error = "KPP_KIR=check: TPDE's object of the module from kir's module of its pieces (" + std::to_string(piecesObject.size()) +
+                    " bytes) is not its object from kir's module of its text (" + std::to_string(kirObject.size()) + " bytes), from byte " +
+                    std::to_string(at) + " on: " + options.path + ".pieces.o, " + options.path + ".kir.o";
+            return false;
+          }
+        }
         if (!compileFromLLVM(ir, alone, object, error))
           return false;
         if (object == kirObject)

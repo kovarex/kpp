@@ -60,11 +60,14 @@ namespace kir
     };
 
     // What a global variable's or alias's line holds past its type, read in the second pass.
+    constexpr uint32_t NONE = ~0u; // (no node: an attachment left out)
+
     struct Deferred
     {
       GlobalValue* value;
       const char* at;
       bool initializer; // (a variable's: one follows)
+      uint32_t part;    // (the piece at is in: Reader::Part)
     };
 
     struct Personality
@@ -99,6 +102,7 @@ namespace kir
         : module(module), arena(module.arena), types(module.types), start(text.data()), p(text.data()),
           end(text.data() + text.size())
       {
+        parts.push_back({start, end, 0});
         voidTy = types.voidType();
         ptrTy = types.pointerType();
         i1 = types.integerType(1);
@@ -107,11 +111,39 @@ namespace kir
         i64 = types.integerType(64);
       }
 
+      // A module's pieces (ModulePieces), read in the order of its text, each where it is: a definition's own metadata ids
+      // numbered from its base, the placeholders through the pieces' tables, and attributes (the driver's: forTarget) given
+      // to every function defined, as the text has them after its parameters.
+      void fromPieces(const ModulePieces& pieces, std::string_view attributes)
+      {
+        parts.clear();
+        auto add = [&](std::string_view text, uint32_t base)
+        {
+          if (!text.empty())
+            parts.push_back({text.data(), text.data() + text.size(), base});
+        };
+        add(pieces.head, 0);
+        add(pieces.metadata, 0);
+        for (const ModulePieces::Definition& d : pieces.definitions)
+          add(d.text, d.base);
+        add(pieces.tail, 0);
+        placeholders = pieces.placeholders ? &pieces : nullptr;
+        definedAttributes = attributes;
+      }
+
       void read()
       {
-        readDeclarations();
+        for (uint32_t i = 0; i < parts.size(); ++i)
+        {
+          enter(i);
+          p = start;
+          readDeclarations();
+        }
         for (const Deferred& deferred : deferredGlobals)
+        {
+          enter(deferred.part);
           readDeferred(deferred);
+        }
         for (const Personality& personality : personalities)
         {
           GlobalValue* value = global(personality.name, personality.at);
@@ -119,18 +151,26 @@ namespace kir
         }
         for (Function* function : module.functions)
           if (function->defined)
+          {
+            enter(functionParts[function->index]);
             readBody(*function);
+          }
       }
 
       std::string where(const char* at) const
       {
-        if (at < start || at > end)
+        const Part* in = nullptr;
+        for (const Part& part : parts)
+          if (at >= part.start && at <= part.end)
+            in = &part;
+        if (!in)
           return "?";
-        size_t line = 1 + size_t(std::count(start, at, '\n'));
+        size_t line = 1 + size_t(std::count(in->start, at, '\n'));
         const char* lineStart = at;
-        while (lineStart > start && lineStart[-1] != '\n')
+        while (lineStart > in->start && lineStart[-1] != '\n')
           lineStart--;
-        return std::to_string(line) + ":" + std::to_string(at - lineStart + 1);
+        std::string place = std::to_string(line) + ":" + std::to_string(at - lineStart + 1);
+        return parts.size() > 1 ? "piece " + std::to_string(in - parts.data()) + ", " + place : place;
       }
 
     private:
@@ -999,9 +1039,10 @@ namespace kir
           alias->index = uint32_t(module.aliases.size());
           module.aliases.push_back(alias);
           defineGlobal(name, alias, at);
-          deferredGlobals.push_back({alias, p, true});
+          deferredGlobals.push_back({alias, p, true, part});
           skipLine();
           alias->line = lineFrom(at);
+          alias->textBase = base;
           return;
         }
         if (kind != "global" && kind != "constant")
@@ -1019,9 +1060,10 @@ namespace kir
         defineGlobal(name, variable, at);
         bool hasInitializer =
           !(linkage.hasLinkage && (linkage.linkage == GlobalValue::ExternalLinkage || linkage.linkage == GlobalValue::ExternalWeakLinkage));
-        deferredGlobals.push_back({variable, p, hasInitializer});
+        deferredGlobals.push_back({variable, p, hasInitializer, part});
         skipLine();
         variable->line = lineFrom(at);
+        variable->textBase = base;
       }
 
       // The line that starts at `at`, after it has been read (p after its end).
@@ -1068,8 +1110,8 @@ namespace kir
           if (*p == '!')
           {
             std::string_view kind = readMetadataName();
-            uint32_t node = readMetadataReference();
-            if (kind == "dbg")
+            uint32_t node = readMetadataReference(kind == "dbg");
+            if (kind == "dbg" && node != NONE)
               attachments.push_back(node);
             continue;
           }
@@ -1170,6 +1212,19 @@ namespace kir
         if (peekWord() == "addrspace")
           fail(p, "an address space other than 0");
         readAttributes(sets.function, true);
+        if (isDefine && !definedAttributes.empty())
+        {
+          const char* at = p;
+          const char* atEnd = end;
+          p = definedAttributes.data();
+          end = p + definedAttributes.size();
+          readAttributes(sets.function, true);
+          skip();
+          if (p != end)
+            fail(p, "an attribute the driver gives definitions that kir does not read");
+          p = at;
+          end = atEnd;
+        }
         for (;;)
         {
           std::string_view word = peekWord();
@@ -1223,6 +1278,8 @@ namespace kir
         function->intrinsic = Intrinsic::lookup(name.text);
         function->index = uint32_t(module.functions.size());
         module.functions.push_back(function);
+        functionParts.push_back(part);
+        function->textBase = base;
         defineGlobal(name, function, nameAt);
         function->afterParameters = uint32_t(afterParameters - lineStart);
         if (!isDefine)
@@ -1264,15 +1321,34 @@ namespace kir
         return std::string_view(from, size_t(p - from));
       }
 
-      uint32_t readMetadataReference()
+      // A node's number: a definition's own id (pieces::ownIdAt) numbered from its piece's base, a placeholder (`!T`, `!G`)
+      // its node's (the pieces' tables). dropAbsent: a global's `, !dbg` placeholder none describes is NONE, the attachment
+      // none, as the module's text blanks it out (pieces::resolve).
+      uint32_t readMetadataReference(bool dropAbsent = false)
       {
         skip();
+        const char* at = p;
+        if (*p == '!' && placeholders && (p[1] == 'T' || p[1] == 'G'))
+          if (std::optional<uint64_t> key = pieces::placeholderAt(start, size_t(end - start), size_t(p - start), p[1]))
+          {
+            bool global = p[1] == 'G';
+            uint32_t id = pieces::idIn(global ? placeholders->globals : placeholders->types, *key);
+            p += 18;
+            if (id)
+              return id;
+            if (global && dropAbsent && at - start >= 7 && memcmp(at - 7, ", !dbg ", 7) == 0)
+              return NONE;
+            fail(at, global ? "a debug global's placeholder that names none" : "a debug type's placeholder that names none");
+          }
         if (*p != '!' || !isDigit(p[1]))
           fail(p, "expected a metadata node's number");
         p++;
         uint64_t number = readUnsigned();
         if (number >= UINT32_MAX)
           fail(p, "a metadata node's number too large");
+        uint32_t local = 0;
+        if (base && pieces::ownIdAt(at, start, end, local))
+          number += base;
         return uint32_t(number);
       }
 
@@ -1281,8 +1357,12 @@ namespace kir
         if (isDigit(p[1]))
         {
           // !N = [distinct] !...
+          const char* at = p;
           p++;
           uint64_t number = readUnsigned();
+          uint32_t local = 0;
+          if (base && pieces::ownIdAt(at, start, end, local))
+            number += base;
           need('=', "'=' after a metadata node's number");
           skip();
           const char* from = p;
@@ -1294,6 +1374,7 @@ namespace kir
             fail(from, "redefinition of metadata node !" + std::to_string(number));
           module.metadata[number].at = from;
           module.metadata[number].length = uint32_t(to - from);
+          module.metadata[number].base = base;
           p = to;
           return;
         }
@@ -3570,6 +3651,28 @@ namespace kir
       const char* start;
       const char* p;
       const char* end;
+      // The texts read, in order: the module's text, or its pieces (fromPieces), each with the base its own metadata ids
+      // are numbered from (0: its ids are the module's).
+      struct Part
+      {
+        const char* start;
+        const char* end;
+        uint32_t base;
+      };
+      std::vector<Part> parts;
+      uint32_t part = 0;
+      uint32_t base = 0;
+      const ModulePieces* placeholders = nullptr; // (pieces with placeholders: their tables)
+      std::string definedAttributes;
+      std::vector<uint32_t> functionParts; // (each function's part, by its index)
+
+      void enter(uint32_t i)
+      {
+        part = i;
+        start = parts[i].start;
+        end = parts[i].end;
+        base = parts[i].base;
+      }
       Type* voidTy;
       Type* ptrTy;
       Type* i1;
@@ -3597,6 +3700,26 @@ namespace kir
       std::vector<Value*> operands;
       std::vector<BasicBlock*> blocksScratch;
     };
+  }
+
+  std::unique_ptr<Module> readModule(const ModulePieces& pieces, std::string_view attributes, std::string& error)
+  {
+    auto module = std::make_unique<Module>();
+    module->text = pieces.head;
+    module->pieces = &pieces;
+    module->definedAttributes = attributes;
+    Reader reader(*module, pieces.head);
+    reader.fromPieces(pieces, attributes);
+    try
+    {
+      reader.read();
+    }
+    catch (const Failure& failure)
+    {
+      error = reader.where(failure.at) + ": " + failure.message;
+      return nullptr;
+    }
+    return module;
   }
 
   std::unique_ptr<Module> readModule(std::string_view text, std::string& error)

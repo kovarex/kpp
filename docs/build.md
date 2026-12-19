@@ -1775,7 +1775,8 @@ game's source.
   Linux, and a hello world for glibc 2.31, linked against Debian 11's sysroot, run and checked to need no newer glibc)
   and packages kpp's Linux x86-64 release ("Installing" above). Their tools are .github/actions/linux-tools.
 - **linux_backends:** after linux_build, with its kpp, the spec with `--debug-info` (the DWARF kpp writes for TPDE's
-  functions) and `KPP_KIR=check` (TPDE's object of each module from kir compared with its object from LLVM's module),
+  functions) and `KPP_KIR=check` (TPDE's object of each module from kir compared with its object from LLVM's module,
+  and with its object from kir's module of the module's pieces),
   and with `KPP_BACKEND=clang` (clang on each module's text, as a kpp built without LLVM compiles), each in 2 shards:
   four jobs at once.
 - **linux_arm64, linux_arm64_spec:** kpp on a Linux arm64 host (ubuntu-24.04-arm). linux_arm64 builds kpp natively
