@@ -311,12 +311,60 @@ private:
     std::optional<int64_t> dividend = d ? this->valueOf(d->lhs) : std::nullopt, divisor = d ? this->valueOf(d->rhs) : std::nullopt;
     if (d && dividend && divisor && *divisor != 0 && *dividend % *divisor == 0)
       d = nullptr; // (`3600 / 2`: nothing truncated)
+    if (this->w.impl.convertedDivisionNotes)
+      this->noteConvertedDivision(d ? d : this->unknownDivision(value), target);
     if (d)
     {
-      std::string type = this->w.types.toString(this->w.types.unqualified(this->w.types.stripRef(target)), &this->w.symbols);
+      const Ty* to = this->w.types.unqualified(this->w.types.stripRef(target));
+      std::string type = this->w.types.toString(to, &this->w.symbols);
       this->report(d, "an integer division converted to " + type + ": it truncates first; divide in floating point (`" + type + "(a) / b`), or say the " +
                         "truncation is meant (`" + type + "(a / b)`)");
     }
+  }
+
+  // A conversion's C++ (GlobalScope::noteConvertedDivisions): a value converted to the floating type target that the
+  // converter writes as C++'s conversion, `float(a / b)` (FileConverter's writeConvertedDivisions): an integer division,
+  // or a value of a type the walk does not know where it may be one (unknownDivision). With the type as C++ spells it;
+  // none where two walks name two types.
+  void noteConvertedDivision(Expr* value, const Ty* target)
+  {
+    if (!value)
+      return;
+    std::string spelled = this->w.types.unqualified(this->w.types.stripRef(target))->bits == 32 ? "float" : "double";
+    std::lock_guard lock(this->w.impl.checkerErrorsMutex);
+    auto [at, added] = this->w.impl.convertedDivisions.insert({{this->w.file, value}, spelled});
+    if (!added && at->second != spelled)
+      at->second.clear();
+  }
+
+  // A value of the C++ a conversion reads whose type the walk does not know, where it may be an integer division (a
+  // macro's name stands for its text, which the walk does not read: Blender's `UI_UNIT_Y * 1 / 3`, UI_UNIT_Y
+  // `((void)0, U.widget_unit)`): a `/` of an operand of an integer type and none of a floating or class type, or a name
+  // that resolves to nothing (a macro: the converter reads its text). Writing the conversion C++ makes there, to the
+  // type C++ converts it to, changes no result whatever the value's type is.
+  Expr* unknownDivision(Expr* value)
+  {
+    value = strip(value);
+    if (!value || (value->ty && value->ty->isKnown()))
+      return nullptr;
+    if (value->kind == NodeKind::NameExpr)
+      return static_cast<NameExpr*>(value)->resolved ? nullptr : value;
+    if (value->kind != NodeKind::BinaryExpr)
+      return nullptr;
+    auto* b = static_cast<BinaryExpr*>(value);
+    if (b->isKeyword || P(b->op) != P::Slash || b->call == OperatorCall::Function || b->call == OperatorCall::Rewritten)
+      return nullptr;
+    bool integral = false;
+    for (Expr* operand : {b->lhs, b->rhs})
+    {
+      const Ty* t = operand && operand->ty && operand->ty->isKnown() ? this->w.types.unqualified(this->w.types.stripRef(operand->ty)) : nullptr;
+      if (!t)
+        continue;
+      if (t->kind != TyKind::Int && t->kind != TyKind::Char && t->kind != TyKind::Bool && t->kind != TyKind::Enum)
+        return nullptr; // (a floating operand, a class's: no integer division, or one the walk would know)
+      integral = true;
+    }
+    return integral ? b : nullptr;
   }
 
   // The floating type a class takes one value as, where an integer would be converted to it: a class with a constructor

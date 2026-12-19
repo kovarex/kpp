@@ -1110,6 +1110,13 @@ public:
   // Registry<int>;`, ParsedFile::explicitInstantiations), in order, each with the token it is
   // written at; one naming no instance of a class template is left out.
   std::vector<std::pair<const Ty*, uint32_t>> explicitInstantiationsOf(ParsedFile& file);
+  // A conversion's C++ (kpp --convert): each integer division that C++ converts to a floating type implicitly
+  // (`float s = a / b;`, its quotient truncated first), which kpp refuses ("an integer division converted to float"),
+  // noted by the walks, so that the converter writes the conversion C++ makes (`float(a / b)`). Before the resolve.
+  void noteConvertedDivisions();
+  // Those of file, by their `/` tokens in order, each with the floating type it converts to as C++ spells it (`float`,
+  // `double`): none where two walks of it named two types.
+  std::vector<std::pair<Expr*, std::string>> convertedDivisionsOf(const ParsedFile& file);
   // The user's free operator for `lhs op rhs` with an enumeration operand (`Flags operator|(Flags,
   // Flags)`), which wins over the built-in one; null when the built-in applies. The resolver types
   // the expression by the same rule.

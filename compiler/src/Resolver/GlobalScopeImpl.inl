@@ -205,6 +205,11 @@
   // The warnings it reported likewise ([[nodiscard]] discarded, [[deprecated]] called): no error,
   // forgotten with their units as errors are (forgetErrorsOf), rendered by checkerWarnings.
   std::unordered_map<CheckerError, std::vector<const void*>, CheckerError::Hash> checkerWarningSet;
+  // A conversion's C++ (GlobalScope::noteConvertedDivisions): each integer division its C++ converts to a floating type
+  // implicitly, which the slip check refuses (FlowChecks' floatContext), with that type as C++ spells it (`float`,
+  // `double`; "" where two walks of it name two types). Under checkerErrorsMutex.
+  bool convertedDivisionNotes = false;
+  std::map<std::pair<const ParsedFile*, Expr*>, std::string> convertedDivisions;
   std::unordered_set<CheckerError, CheckerError::Hash> reportedErrors; // what a collected USE_ReportedError points at (never erased)
   // Those a compile server's edit moved to the place of another (GlobalScope::moveCheckerPlaces): their pointers stay.
   std::vector<std::unordered_set<CheckerError, CheckerError::Hash>::node_type> reportedErrorsMerged;

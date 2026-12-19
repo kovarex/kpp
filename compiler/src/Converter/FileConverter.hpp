@@ -2596,6 +2596,129 @@
 #include "FileConverterDeclarations.inl"
 #include "FileConverterBodies.inl"
 #include "FileConverterC.inl"
+    // C++: an integer division whose quotient C++ converts to a floating type implicitly (Blender's versioning_290.cc
+    // `float s_x = scene->r.xsch / image_size_x;`), which kpp refuses ("an integer division converted to float: it
+    // truncates first"), is written as the conversion C++ makes, `float(scene->r.xsch / image_size_x)`: each the walks
+    // noted (GlobalScope::convertedDivisionsOf, FlowChecks' floatContext), with the type converted to (`float`,
+    // `double`). The division is the whole value there (through parentheses), so the conversion closes where the value
+    // ends. The walks note too a division whose type they do not know, of an integer and a macro's name (`UI_UNIT_Y * 1 /
+    // 3`), and a macro's name alone, written out here where its text is a division by an integer (node_intern.hh's
+    // `#define NODE_DYS (U.widget_unit / 2)`): C++'s conversion to the type it converts the value to anyway changes no
+    // result, whatever the value's type. C's are cIntegerDivisionToFloating's.
+    void writeConvertedDivisions()
+    {
+      std::vector<std::pair<Expr*, std::string>> divisions = global.convertedDivisionsOf(*in.parsed);
+      // (an argument of C's math functions where the walk does not know them, a conversion without the library's:
+      // Blender's image_gen.cc `floorf(y / checker_size)`, `f` ones float, the others double)
+      forEachNode(in.parsed->decls, [&](Node* n)
+      {
+        auto* call = static_cast<CallExpr*>(n);
+        if (n->kind != NodeKind::CallExpr || !call->callee || call->callee->kind != NodeKind::NameExpr ||
+            static_cast<NameExpr*>(call->callee)->resolved || static_cast<NameExpr*>(call->callee)->name.parts.size() != 1 ||
+            call->callee->token >= toks.size())
+          return;
+        std::string name(spelling(call->callee->token));
+        bool single = name.size() > 1 && name.back() == 'f' && cMathDoubleParameters(name.substr(0, name.size() - 1));
+        const std::vector<int>* parameters = single ? cMathDoubleParameters(name.substr(0, name.size() - 1)) : cMathDoubleParameters(name);
+        if (!parameters)
+          return;
+        for (int index : *parameters)
+          if (size_t(index) < call->args.size())
+            if (Expr* division = integerDivisionOf(call->args[index]))
+              divisions.push_back({division, single ? "float" : "double"});
+      });
+      for (auto& [value, type] : divisions)
+      {
+        if (value->token >= toks.size())
+          continue;
+        if (value->kind == NodeKind::NameExpr)
+        {
+          std::string name(spelling(value->token));
+          auto macro = objectMacros.find(name);
+          if (macro == objectMacros.end() || !macroHoldsAt(name, toks[value->token].offset) || !textDividesByInteger(macro->second))
+            continue;
+          insertBefore(toks[value->token].offset, type + "(");
+          insert(endOffset(value->token), ")");
+          counts.add("integer divisions converted to a floating type, as C++ converts them");
+          continue;
+        }
+        uint32_t first = cFirstToken(value);
+        if (value->kind != NodeKind::BinaryExpr || first >= toks.size() || !toks[value->token].is(P::Slash) || first > value->token)
+          continue;
+        insertBefore(toks[first].offset, type + "(");
+        insert(cExpressionEnd(first), ")");
+        counts.add("integer divisions converted to a floating type, as C++ converts them");
+      }
+    }
+    // An integer `/` (through parentheses) as the walk typed it: null for any other.
+    static Expr* integerDivisionOf(Expr* e)
+    {
+      while (e && e->kind == NodeKind::ParenExpr)
+        e = static_cast<ParenExpr*>(e)->inner;
+      if (!e || e->kind != NodeKind::BinaryExpr || static_cast<BinaryExpr*>(e)->isKeyword || P(static_cast<BinaryExpr*>(e)->op) != P::Slash ||
+          static_cast<BinaryExpr*>(e)->call != OperatorCall::Builtin || !e->ty)
+        return nullptr;
+      const Ty* t = e->ty->isReference() ? e->ty->inner : e->ty;
+      return t && (t->kind == TyKind::Int || t->kind == TyKind::Char || t->kind == TyKind::Bool) ? e : nullptr;
+    }
+    // Whether a macro's text is a division by an integer literal, as a whole (`(U.widget_unit / 2)`, `a * b / 2`): no
+    // operator of lower precedence than `/` outside parentheses, and no floating literal in it.
+    static bool textDividesByInteger(std::string_view text)
+    {
+      while (!text.empty() && isspace((unsigned char)text.front()))
+        text.remove_prefix(1);
+      while (!text.empty() && isspace((unsigned char)text.back()))
+        text.remove_suffix(1);
+      if (text.size() >= 2 && text.front() == '(' && text.back() == ')')
+      {
+        int depth = 0;
+        size_t close = 0;
+        for (; close < text.size(); ++close)
+          if (text[close] == '(')
+            ++depth;
+          else if (text[close] == ')' && --depth == 0)
+            break;
+        if (close + 1 == text.size())
+          return textDividesByInteger(text.substr(1, text.size() - 2));
+      }
+      for (size_t i = 0; i < text.size(); ++i)
+        if (text[i] == '.' && ((i > 0 && isdigit((unsigned char)text[i - 1])) || (i + 1 < text.size() && isdigit((unsigned char)text[i + 1]))))
+          return false; // (a floating literal)
+      if (text.find("float") != std::string_view::npos || text.find("double") != std::string_view::npos)
+        return false;
+      int depth = 0;
+      size_t slash = std::string_view::npos;
+      for (size_t i = 0; i < text.size(); ++i)
+      {
+        char c = text[i];
+        if (c == '(' || c == '[' || c == '{')
+          ++depth;
+        else if (c == ')' || c == ']' || c == '}')
+          --depth;
+        else if (depth > 0)
+          continue;
+        else if (c == '/')
+        {
+          if (i + 1 < text.size() && (text[i + 1] == '/' || text[i + 1] == '*' || text[i + 1] == '='))
+            return false;
+          slash = i;
+        }
+        else if (std::string_view("+-?:,<>=|&^!~\"'").find(c) != std::string_view::npos)
+          return false;
+      }
+      if (slash == std::string_view::npos)
+        return false;
+      std::string_view divisor = text.substr(slash + 1);
+      while (!divisor.empty() && isspace((unsigned char)divisor.front()))
+        divisor.remove_prefix(1);
+      if (divisor.empty() || !isdigit((unsigned char)divisor.front()))
+        return false;
+      for (char c : divisor)
+        if (!isdigit((unsigned char)c) && std::string_view("uUlL").find(c) == std::string_view::npos && !isspace((unsigned char)c))
+          return false;
+      return true;
+    }
+
     std::string run()
     {
       collectScopeRanges(in.parsed->decls, "", toks, symbols, scopeRanges);
@@ -2640,6 +2763,8 @@
       convertBlanked();
       convertTokens();
       convertDecls(in.parsed->decls, true);
+      if (!in.c)
+        writeConvertedDivisions();
       fmtOwnCallsByTokens();
       dropExplicitInstantiationsWithoutEffect();
       if (in.c)
