@@ -443,6 +443,14 @@ auto codegen::Emitter::structFor(const Ty* classTy, Node* at) -> StructInfo&
 {
   if (auto mine = layoutCache.find(classTy); mine != layoutCache.end())
     return checkedLayout(*mine->second, classTy, at);
+  // While this emitter builds a class, its own copy is that class's layout, even after another emitter published one: a
+  // layout remembered (layoutByName) makes the code written for the class address its members by offset (gep), so what
+  // this emitter writes meanwhile (its vtable's destructor, emitted without the shared lock) would depend on which finished
+  // first.
+  const Ty* key = privateLayouts.empty() ? nullptr : canonicalClass(classTy, at);
+  if (key)
+    if (auto own = privateLayouts.find(key); own != privateLayouts.end())
+      return checkedLayout(own->second, classTy, at);
   if (StructInfo* known; sh.finalLayouts.find(classTy, known))
     return checkedLayout(rememberLayout(classTy, known), classTy, at);
   StructInfo* info = nullptr;
@@ -453,9 +461,8 @@ auto codegen::Emitter::structFor(const Ty* classTy, Node* at) -> StructInfo&
   }
   if (!info)
   {
-    const Ty* key = canonicalClass(classTy, at);
-    if (auto own = privateLayouts.find(key); own != privateLayouts.end())
-      return checkedLayout(own->second, classTy, at); // (this emitter's copy, being built)
+    if (!key)
+      key = canonicalClass(classTy, at);
     {
       std::lock_guard lock(sh.structsMutex);
       if (auto it = structs.find(key); it != structs.end())

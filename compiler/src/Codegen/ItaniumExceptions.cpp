@@ -257,7 +257,7 @@ auto codegen::Emitter::claimSharedHelper(const std::string& name, SharedLock& lo
 {
   bool claimed = !emittedShared[name];
   emittedShared[name] = true;
-  if (claimed && privateLayouts.empty())
+  if (claimed)
     lock.unlock();
   return claimed;
 }
