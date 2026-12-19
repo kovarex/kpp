@@ -1,0 +1,11 @@
+// A global class of the name private_alias_beside_another_files_class_names_its_own.kpp's alias has, of another layout.
+struct LaplacianSystem
+{
+  i64 numVerts = 3;
+  i64 extra = 0;
+};
+i32 meshVerts()
+{
+  LaplacianSystem system;
+  return i32(system.numVerts) + i32(sizeof(LaplacianSystem));
+}
