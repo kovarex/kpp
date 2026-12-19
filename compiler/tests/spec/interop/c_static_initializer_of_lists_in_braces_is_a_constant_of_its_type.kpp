@@ -1,0 +1,22 @@
+// spec: a C header's static initializer in braces whose values are lists in braces of their own (glibc's PTHREAD_MUTEX_INITIALIZER, `{ { __PTHREAD_MUTEX_INITIALIZER (PTHREAD_MUTEX_TIMED_NP) } }`, a union's first member; macOS's `{0x32AAABA7, {0}}`), named for its type as POSIX names pthread.h's, is a constant of that type with C's values, NULL from a function-like macro's expansion kpp's nullptr, also through a `const auto` alias (`-1 true 3 true true`, `7 7 1 2 0.5`)
+// factorio: none; Blender's blenlib threads.cc `static pthread_mutex_t _image_lock = PTHREAD_MUTEX_INITIALIZER;` and BLI_threads.h's `#define BLI_MUTEX_INITIALIZER PTHREAD_MUTEX_INITIALIZER`, converted `const auto BLI_MUTEX_INITIALIZER = PTHREAD_MUTEX_INITIALIZER;`: "'PTHREAD_MUTEX_INITIALIZER' is not declared", 10 times in its conversion for Linux
+extern "C" import "c_static_initializer_of_lists_in_braces_is_a_constant_of_its_type.h";
+
+spec_mutex_t lock = SPEC_MUTEX_INITIALIZER;
+const auto LOCK_INITIALIZER = SPEC_MUTEX_INITIALIZER;
+
+int main()
+{
+  const spec_mutex_s& data = lock.data;
+  std::println(data.owner, " ", data.kind == SPEC_MUTEX_RECURSIVE, " ", data.spins, " ", data.list.prev == nullptr, " ",
+               data.list.next == nullptr);
+  spec_mutex_t other = LOCK_INITIALIZER;
+  std::println(other.data.owner, " ", other.data.kind, " ", other.data.spins, " ", other.data.elision);
+  spec_cond_t cond = SPEC_COND_INITIALIZER;
+  std::println(std::hex(cond.sig), " ", i32(cond.opaque[0]), " ", i32(cond.opaque[7]));
+  spec_rwlock_t rwlock = SPEC_RWLOCK_INITIALIZER;
+  std::println(rwlock.wseq, " ", rwlock.wseq32.low, " ", rwlock.refs[0], " ", rwlock.refs[1], " ", rwlock.weight);
+  spec_barrier_t barrier = SPEC_BARRIER_INITIALIZER;
+  std::println(barrier.pair[0], " ", barrier.pair[1], " ", barrier.last);
+  return 0;
+}

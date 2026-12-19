@@ -304,6 +304,11 @@ re2, a vendor's SDK) gets a thin C interface or a port.
   makes no constant, so a use of the name is an error. A choice's or a comma expression's type is that of the operands
   that give its value. A character literal is a number, C's int (`('f')<<8`); one of two to four characters is the int C
   compilers make of it (`'PSOC'`, 0x50534F43). A list (values with commas between them outside parentheses) is no
+  constant. A list in braces named for a type as POSIX names pthread.h's static initializers (the name in lower case,
+  its `_INIT` or `_INITIALIZER` made `_t`: PTHREAD_ONCE_INIT pthread_once_t's, PTHREAD_MUTEX_INITIALIZER
+  pthread_mutex_t's) is a constant of that type, where the headers declare it and each value is a number, a constant,
+  NULL or a list of such values in braces of its own (glibc's `{ { 0, 0, 0, 0, PTHREAD_MUTEX_TIMED_NP, 0, 0, { 0, 0 } }
+  }`): its value is what C's initializer makes, braces kept where C has them. Any other list in braces is no
   constant. A body whose value is the place of its use (`__LINE__`, `__FILE__`, `__COUNTER__`, through a function-like
   macro) is no constant, as kpp has no use of a macro to expand it at: the import expands each such body twice, on other
   lines of another file, and keeps the ones that come out the same.
