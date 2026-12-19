@@ -1,0 +1,30 @@
+// spec: a class template's static_assert reading an enumerator its using-declaration brings in from a base that depends on its parameters (`using DenseBase<D>::Rows;`, then `static_assert(Rows == 3)`) reads the base instance's, a partial specialization's where the arguments pick one: Plain<i8*> fails (clang: "static assertion failed due to requirement 'Rows == 3'"), Plain<i8> does not
+// error: static_assert_reading_an_enumerator_through_a_using_declaration_checks_the_instances_is_error.kpp:20: error: static assertion failed: "three" (in Plain<int8*>)
+// found 2026-12-19 with Blender's Eigen: the primary's Rows (3) whatever the arguments, so Plain<i8*>'s assertion passed, silently
+template <typename D>
+struct DenseBase
+{
+  enum { Rows = 3 };
+};
+
+template <typename D>
+struct DenseBase<D*>
+{
+  enum { Rows = 9 };
+};
+
+template <typename D>
+struct Plain : DenseBase<D>
+{
+  using DenseBase<D>::Rows;
+  static_assert(Rows == 3, "three");
+  i32 x = 0;
+};
+
+i32 main()
+{
+  Plain<i8> fine;
+  Plain<i8*> wrong;
+  std::println(fine.x, " ", wrong.x);
+  return 0;
+}
