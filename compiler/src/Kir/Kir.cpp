@@ -257,9 +257,7 @@ namespace kir
     }
   }
 
-  // Data layout: x86-64 SysV's, as LLVM 19's DataLayout has it for kpp's layout string.
-
-  const char* DataLayout::text() { return "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"; }
+  // Data layout: x86-64's, as LLVM 19's DataLayout has it for kpp's layout strings.
 
   namespace
   {

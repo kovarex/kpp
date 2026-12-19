@@ -39,6 +39,15 @@ into an x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR), on Linux (clang) or W
     tpde-llvm and tpde-kir includes, includes the ones they use, and the few files that do not include it and
     tpde-encodegen's include theirs. tpde-encodegen/src/encode_gen.cpp gives APInt its value as uint64_t (clang-cl
     takes `false` for a null pointer too, so the constructor of words fit as well).
+  - COFF, Windows' objects: tpde/include/tpde/COFF.hpp (the format's structures and constants) and AssemblerCoff
+    (tpde/include/tpde/AssemblerCoff.hpp, tpde/src/AssemblerCoff.cpp), an assembler writing them as LLVM 19 lays out
+    its objects for x86_64-pc-windows-msvc and x86_64-w64-windows-gnu: a COMDAT for each function or global of a comdat
+    (associative to its key's section) and, with function sections, for every other one (MinGW's named `.text$name`),
+    the big object's header past 65,279 sections, a relocation's addend written in its field, a weak external with a
+    default of 0 for an undefined weak symbol, the constructor lists' sections (`.CRT$XCU` and its priorities' names,
+    MinGW's `.ctors`), no `.eh_frame` (Windows' unwinding reads `.pdata` and `.xdata`). x64/CompilerX64.hpp takes the
+    relocations of a constant's and of a call's address from its assembler (`R_X64_PC32`, `R_X64_CALL`:
+    AssemblerElfX64's are ELF's), and DataSection befriends AssemblerCoff.
 - tpde-kir/ is kpp's: tpde-llvm (src, include) compiling kpp's own IR (src/Kir/, kir) instead of an LLVM module, its
   `llvm::` IR classes `kir::`'s of the same names and members, LLVM 19's branches alone. Where it does what tpde-llvm
   does another way, the code is marked `kpp`: a value's number kept in kir's instruction (no lookup tables), a global's
@@ -46,7 +55,14 @@ into an x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR), on Linux (clang) or W
   of a global initializer folded as LLVM's ConstantFoldConstant folds them, a thread-local global found where it is
   used, two constants compared by their values where tpde-llvm compares LLVM's one object of each (a funnel shift of a
   value with itself is a rotate), no JIT. A change to tpde-llvm is made to tpde-kir too: both compile a module to the
-  same object, byte for byte.
+  same ELF object, byte for byte. tpde-kir also writes COFF: `KirCompiler::create` takes the target (x86-64 Linux,
+  Windows' MSVC or MinGW-w64) and `compile_to_object` writes its object; src/x64/KirCompilerX64.cpp is compiled a
+  second time with AssemblerCoff (src/x64/KirCompilerX64Coff.cpp), where KirCompilerBase's `is_coff` branches choose
+  COFF's sections (`coff_select_section`) and constructor lists (`coff_structors`), load the address of a dllimport, an
+  extern_weak and a MinGW declared variable from the pointer that holds it (`coff_indirect_sym`: `__imp_name`, a
+  `.refptr.name` stub), and leave to LLVM the global TPDE writes no COFF of (llvm.used, dllexport, a weak definition
+  outside a comdat) and the function with a personality or a thread-local access. Its x86-64 code is SysV's on
+  Windows too: kpp's back end does not give TPDE Windows' modules yet.
 
 To update: take TPDE's new commit and fadec's commit its deps/fadec names, copy the files listed above over these
 (keeping kpp's changes, found by `kpp` in the code), bring tpde.cmake's source lists in line with TPDE's

@@ -44,6 +44,7 @@ target_compile_options(kpp_fadec PRIVATE ${kpp_tpde_options})
 add_library(kpp_tpde STATIC
   "${kpp_tpde}/tpde/src/Assembler.cpp"
   "${kpp_tpde}/tpde/src/AssemblerElf.cpp"
+  "${kpp_tpde}/tpde/src/AssemblerCoff.cpp"
   "${kpp_tpde}/tpde/src/base.cpp"
   "${kpp_tpde}/tpde/src/ElfMapper.cpp"
   "${kpp_tpde}/tpde/src/FunctionWriter.cpp"
@@ -103,6 +104,7 @@ add_library(kpp_tpde_kir STATIC
   "${kpp_tpde}/tpde-kir/src/KirAdaptor.cpp"
   "${kpp_tpde}/tpde-kir/src/KirCompiler.cpp"
   "${kpp_tpde}/tpde-kir/src/x64/KirCompilerX64.cpp"
+  "${kpp_tpde}/tpde-kir/src/x64/KirCompilerX64Coff.cpp"
   "${kpp_tpde_generated}/encode_template_x64.hpp")
 target_include_directories(kpp_tpde_kir SYSTEM PUBLIC "${kpp_tpde}/tpde-kir/include")
 target_include_directories(kpp_tpde_kir PRIVATE "${kpp_tpde}/tpde-kir/src" "${kpp_tpde_generated}" "${CMAKE_CURRENT_SOURCE_DIR}/src")

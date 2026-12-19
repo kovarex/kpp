@@ -1303,7 +1303,7 @@ void CompilerX64<Adaptor, Derived, BaseTy, Config>::materialize_constant(
     TPDE_FATAL("unable to materialize constant");
   }
 
-  this->reloc_text(sym, elf::R_X86_64_PC32, this->text_writer.offset() - 4, -4);
+  this->reloc_text(sym, Config::Assembler::R_X64_PC32, this->text_writer.offset() - 4, -4); // kpp: the assembler's
 }
 
 template <IRAdaptor Adaptor,
@@ -1776,8 +1776,10 @@ void CompilerX64<Adaptor, Derived, BaseTy, Config>::CallBuilder::call_impl(
     // Call offset should be zero for compatibility with GNU ld before 2.37 and
     // other consumers that don't properly handle rela relocations.
     ASMC(&this->compiler, CALL, this->compiler.text_writer.cur_ptr() + 5);
-    this->compiler.reloc_text(
-        *sym, elf::R_X86_64_PLT32, this->compiler.text_writer.offset() - 4, -4);
+    this->compiler.reloc_text(*sym,
+                              Config::Assembler::R_X64_CALL, // kpp: the assembler's
+                              this->compiler.text_writer.offset() - 4,
+                              -4);
   } else {
     ValuePart &tvp = std::get<ValuePart>(target);
     if (tvp.has_assignment() && !tvp.assignment().register_valid()) {

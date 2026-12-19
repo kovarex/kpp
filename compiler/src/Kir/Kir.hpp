@@ -376,8 +376,9 @@ namespace kir
     unsigned getElementContainingOffset(uint64_t offset) const;
   };
 
-  // x86-64 SysV's data layout ("e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"), the
-  // one kpp's modules for TPDE give: sizes and alignments as LLVM's DataLayout has them.
+  // x86-64's data layout ("e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128", SysV's, or
+  // Windows' with "m:w", its names COFF's), the ones kpp's modules for TPDE give: sizes and alignments as LLVM's
+  // DataLayout has them, the same for both.
   class DataLayout
   {
   public:
@@ -406,7 +407,10 @@ namespace kir
     bool isLittleEndian() const { return true; }
     bool isBigEndian() const { return false; }
     // The text of the layout, as kpp's modules write it.
-    static const char* text();
+    const char* text() const { return coffNames ? windowsText : elfText; }
+    static constexpr const char* elfText = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128";
+    static constexpr const char* windowsText = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128";
+    bool coffNames = false; // Windows' (windowsText)
 
   private:
     static Type* laid(Type* type)

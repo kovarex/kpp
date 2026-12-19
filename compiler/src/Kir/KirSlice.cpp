@@ -496,7 +496,7 @@ namespace kir
       slice += "\"\n";
     }
     slice += "target datalayout = \"";
-    slice += DataLayout::text();
+    slice += module.layout.text();
     slice += "\"\ntarget triple = \"";
     appendEscaped(slice, module.triple);
     slice += "\"\n";

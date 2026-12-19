@@ -2,12 +2,20 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// kpp: compiled twice: as itself, the compiler writing ELF, and in
+// KirCompilerX64Coff.cpp, which sets TPDE_KIR_COFF, the one writing COFF
+// (Windows'), each in a namespace of its own.
+#ifndef TPDE_KIR_COFF
+  #define TPDE_KIR_COFF 0
+#endif
+
 #include "Kir/Kir.hpp"
 #include <llvm/IR/InlineAsm.h>
 
 #include "KirAdaptor.hpp"
 #include "KirCompilerBase.hpp"
 #include "encode_template_x64.hpp"
+#include "tpde/AssemblerCoff.hpp"
 #include "tpde/ELF.hpp"
 #include "tpde/base.hpp"
 #include "tpde/util/misc.hpp"
@@ -15,9 +23,17 @@
 #include "tpde/x64/FunctionWriterX64.hpp"
 
 namespace tpde_kir::x64 {
+#if TPDE_KIR_COFF
+namespace as_coff { // kpp
+#else
+namespace as_elf {
+#endif
 
 struct CompilerConfig : tpde::x64::PlatformConfig {
   static constexpr bool DEFAULT_VAR_REF_HANDLING = false;
+#if TPDE_KIR_COFF
+  using Assembler = tpde::coff::AssemblerCoffX64; // kpp
+#endif
 };
 
 struct KirCompilerX64 : tpde::x64::CompilerX64<KirAdaptor,
@@ -50,7 +66,7 @@ struct KirCompilerX64 : tpde::x64::CompilerX64<KirAdaptor,
 
   explicit KirCompilerX64(std::unique_ptr<KirAdaptor> &&adaptor)
       : Base{adaptor.get()}, adaptor(std::move(adaptor)) {
-    static_assert(tpde::Compiler<KirCompilerX64, tpde::x64::PlatformConfig>);
+    static_assert(tpde::Compiler<KirCompilerX64, CompilerConfig>);
   }
 
   void reset() {
@@ -212,6 +228,18 @@ void KirCompilerX64::load_address_of_var_reference(
     // only support access to thread-local variables through the intrinsic.
     TPDE_FATAL("thread-local variable access without intrinsic");
   }
+#if TPDE_KIR_COFF // kpp
+  // COFF: where code cannot reach the global itself (a dllimport, an
+  // extern_weak, MinGW's declared variable), its address is read from the
+  // pointer that holds it (coff_indirect_sym).
+  if (SymRef indirect = coff_indirect_sym(global); indirect.valid()) {
+    ASM(MOV64rm, dst, FE_MEM(FE_IP, 0, FE_NOREG, -1));
+    reloc_text(indirect, CompilerConfig::Assembler::R_X64_PC32, text_writer.offset() - 4, -4);
+  } else {
+    ASM(LEA64rm, dst, FE_MEM(FE_IP, 0, FE_NOREG, -1));
+    reloc_text(sym, CompilerConfig::Assembler::R_X64_PC32, text_writer.offset() - 4, -4);
+  }
+#else
   if (!use_local_access(global)) {
     // mov the ptr from the GOT
     ASM(MOV64rm, dst, FE_MEM(FE_IP, 0, FE_NOREG, -1));
@@ -219,8 +247,9 @@ void KirCompilerX64::load_address_of_var_reference(
   } else {
     // emit lea with relocation
     ASM(LEA64rm, dst, FE_MEM(FE_IP, 0, FE_NOREG, -1));
-    reloc_text(sym, tpde::elf::R_X86_64_PC32, text_writer.offset() - 4, -4);
+    reloc_text(sym, CompilerConfig::Assembler::R_X64_PC32, text_writer.offset() - 4, -4);
   }
+#endif
 }
 
 tpde::CCAssigner *KirCompilerX64::get_ccassigner(kir::CallingConv::ID cc,
@@ -724,7 +753,7 @@ void KirCompilerX64::fp80_push(ValuePart &&value) {
           rodata, "", raw, 16, tpde::Assembler::SymBinding::LOCAL);
       ASM(FLDm80, FE_MEM(FE_IP, 0, FE_NOREG, -1));
       this->reloc_text(
-          sym, tpde::elf::R_X86_64_PC32, this->text_writer.offset() - 4, -4);
+          sym, CompilerConfig::Assembler::R_X64_PC32, this->text_writer.offset() - 4, -4);
     }
   }
   value.reset(this);
@@ -816,7 +845,7 @@ void KirCompilerX64::fp80_from_int(bool sign,
     tpde::SymRef sym = this->assembler.sym_def_data(
         rodata, "", raw, 8, tpde::Assembler::SymBinding::LOCAL);
     this->reloc_text(
-        sym, tpde::elf::R_X86_64_PC32, this->text_writer.offset() - 4, -4);
+        sym, CompilerConfig::Assembler::R_X64_PC32, this->text_writer.offset() - 4, -4);
     ASM(FADDm32, FE_MEM(tmp_reg, 4, src.cur_reg(), 0));
   }
   fp80_pop(dst);
@@ -837,7 +866,7 @@ void KirCompilerX64::fp80_to_int(bool sign,
     tpde::SymRef sym = this->assembler.sym_def_data(
         rodata, "", raw, 4, tpde::Assembler::SymBinding::LOCAL);
     this->reloc_text(
-        sym, tpde::elf::R_X86_64_PC32, this->text_writer.offset() - 4, -4);
+        sym, CompilerConfig::Assembler::R_X64_PC32, this->text_writer.offset() - 4, -4);
     AsmReg dst_reg = dst.alloc_reg(this);
     ASM(XOR32rr, dst_reg, dst_reg);
     ASM(FUCOMIr, FE_ST(1));
@@ -877,10 +906,25 @@ void KirCompilerX64::fp80_to_int(bool sign,
   free_stack_slot(stcw_slot, 2);
 }
 
+#if TPDE_KIR_COFF
+} // namespace as_coff
+
+std::unique_ptr<KirCompiler> create_compiler_coff(bool mingw) {
+  // (kir's modules for Windows have x86-64's data layout too, kir::DataLayout)
+  auto adaptor = std::make_unique<KirAdaptor>();
+  auto compiler = std::make_unique<as_coff::KirCompilerX64>(std::move(adaptor));
+  compiler->assembler.mingw = mingw;
+  compiler->assembler.time_stamp = !mingw; // (as LLVM's objects for link.exe /INCREMENTAL, kpp's backend.cpp)
+  return compiler;
+}
+#else
+} // namespace as_elf
+
 std::unique_ptr<KirCompiler> create_compiler() {
   // (kpp: kir's modules have x86-64 Linux's data layout, kir::DataLayout)
   auto adaptor = std::make_unique<KirAdaptor>();
-  return std::make_unique<KirCompilerX64>(std::move(adaptor));
+  return std::make_unique<as_elf::KirCompilerX64>(std::move(adaptor));
 }
+#endif
 
 } // namespace tpde_kir::x64

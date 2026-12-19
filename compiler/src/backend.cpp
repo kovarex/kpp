@@ -1074,7 +1074,7 @@ namespace
       std::unique_ptr<tpde_kir::DebugWriter> debug = kirDebugWriter(module); // (TPDE writes no DWARF of its own)
       compiler->debug_writer = debug.get();
       compiler->function_sections = options.functionSections;
-      bool compiled = compiler->compile_to_elf(module, tpdeObject);
+      bool compiled = compiler->compile_to_object(module, tpdeObject);
       compiler->debug_writer = nullptr;
       if (compiled)
         break;

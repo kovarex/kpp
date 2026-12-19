@@ -29,7 +29,7 @@ class AssemblerElf;
 
 namespace tpde_kir {
 
-/// kpp: a function compile_to_elf compiled, as a debug information writer
+/// kpp: a function compile_to_object compiled, as a debug information writer
 /// (kpp's tpdedwarf.cpp) is told of it.
 struct DebugFunction {
   const kir::Function *function;
@@ -67,22 +67,31 @@ public:
   KirCompiler(const KirCompiler &) = delete;
   KirCompiler &operator=(const KirCompiler &) = delete;
 
-  /// Create a compiler for x86-64 ELF (Linux), the one target kir's modules
-  /// have. The only supported code model is small, the only supported
-  /// relocation model is PIC.
-  static std::unique_ptr<KirCompiler> create();
+  /// kpp: the targets kir's modules have: x86-64 Linux (ELF) and Windows
+  /// (COFF), MSVC's or MinGW-w64's.
+  enum class Target {
+    x86_64_linux,
+    x86_64_windows_msvc,
+    x86_64_windows_gnu,
+  };
 
-  /// Compile the module to an object file and emit it into the buffer. The
-  /// module might be modified during compilation.
+  /// Create a compiler for the target (kpp: its object format, ELF or COFF;
+  /// the code is SysV's for each). The only supported code model is small,
+  /// the only supported relocation model is PIC.
+  static std::unique_ptr<KirCompiler> create(Target target = Target::x86_64_linux);
+
+  /// Compile the module to an object file (the target's: ELF or COFF) and
+  /// emit it into the buffer. The module might be modified during compilation.
   /// \returns true on success.
-  virtual bool compile_to_elf(kir::Module &mod, std::vector<uint8_t> &buf) = 0;
+  virtual bool compile_to_object(kir::Module &mod, std::vector<uint8_t> &buf) = 0;
 
-  /// kpp: the functions the last compile_to_elf could not compile, by name
+  /// kpp: the functions the last compile_to_object could not compile, by name
   /// (empty when it failed for the module as a whole).
   std::vector<std::string> failed_functions;
 
-  /// kpp: told of each function compile_to_elf compiles, when set, and asked
-  /// to finish before the object is written.
+  /// kpp: told of each function compile_to_object compiles, when set, and
+  /// asked to finish before the object is written; ELF's alone (a COFF
+  /// object's compile fails with one).
   DebugWriter *debug_writer = nullptr;
 
   /// kpp: a section of its own for each function and global variable, as

@@ -5,6 +5,7 @@
 
 #include <cstring>
 #include <optional>
+#include <type_traits>
 #include <llvm/ADT/DenseMap.h>
 #include <llvm/ADT/SmallPtrSet.h>
 #include <llvm/ADT/SmallString.h>
@@ -16,6 +17,7 @@
 #include <llvm/Support/raw_ostream.h>
 
 #include "tpde/Assembler.hpp"
+#include "tpde/AssemblerCoff.hpp"
 #include "tpde/AssemblerElf.hpp"
 #include "tpde/CompilerBase.hpp"
 #include "tpde/ELF.hpp"
@@ -54,6 +56,10 @@ struct KirCompilerBase : public KirCompiler,
   using AsmReg = typename Base::AsmReg;
 
   using ValInfo = typename Adaptor::ValInfo;
+
+  /// kpp: whether the objects written are COFF (Windows'), not ELF.
+  static constexpr bool is_coff =
+      std::is_base_of_v<tpde::coff::AssemblerCoff, typename Config::Assembler>;
 
   struct ValRefSpecial {
     uint8_t mode = 4;
@@ -160,6 +166,8 @@ struct KirCompilerBase : public KirCompiler,
   llvm::DenseMap<const kir::GlobalValue *, SymRef> global_syms;
   /// Map from LLVM Comdat to the corresponding group section.
   llvm::DenseMap<const kir::Comdat *, SecRef> group_secs;
+  /// kpp: COFF: coff_indirect_sym's symbols, by the global.
+  llvm::DenseMap<const kir::GlobalValue *, SymRef> coff_indirect_syms;
 
   tpde::util::SmallVector<std::pair<IRValueRef, SymRef>, 16> type_info_syms;
 
@@ -400,6 +408,16 @@ public:
     return true;
   }
 
+  /// kpp: COFF: where code cannot reach a global itself, the symbol of the
+  /// pointer holding its address, which code loads instead, as LLVM 19's
+  /// (TargetMachine::shouldAssumeDSOLocal, X86Subtarget::
+  /// classifyGlobalReference): a dllimport's `__imp_` pointer, which its
+  /// import library defines; an extern_weak's and, on MinGW, a declared
+  /// variable's (which the linker may import from a DLL) `.refptr.` stub,
+  /// written in a COMDAT of its own (the first use writes it). Invalid where
+  /// code reaches the global itself.
+  SymRef coff_indirect_sym(const kir::GlobalValue *gv);
+
   void define_func_idx(IRFuncRef func, const u32 idx);
 
   /// Get comdat section group. sym_hint, if present, is the symbol associated
@@ -410,6 +428,27 @@ public:
   SecRef select_section(SymRef sym,
                         const kir::GlobalObject *go,
                         bool needs_relocs);
+
+  /// kpp: COFF's select_section, as LLVM 19's
+  /// (TargetLoweringObjectFileCOFF): a COMDAT of its own for a global of a
+  /// comdat (associative where the comdat's key is another global) and, with
+  /// function_sections, for every other one (NODUPLICATES), named `.text`,
+  /// `.rdata`, ... (MinGW: `.text$name`, after the comdat's key); an explicit
+  /// section is one of that name, a COMDAT where the global is in a comdat.
+  /// Invalid (the global is not compiled) where TPDE writes no such global:
+  /// llvm.used, dllexport, a weak definition outside a comdat, an alignment
+  /// above COFF's 8192, a comdat whose key is not defined here.
+  SecRef coff_select_section(SymRef sym,
+                             const kir::GlobalObject *go,
+                             tpde::SectionKind kind);
+
+  /// kpp: COFF's llvm.global_ctors or llvm.global_dtors (init), as LLVM 19's
+  /// (AsmPrinter::emitXXStructorList): the entries by priority, in the
+  /// list's order (MinGW, whose runtime runs .ctors from its end: reversed),
+  /// each a pointer in its priority's section, AssemblerCoff::
+  /// create_structor_section (associative to its comdat key's section, an
+  /// entry whose key is not defined here left out).
+  bool coff_structors(const kir::Constant *init, bool is_ctor);
 
   bool hook_post_func_sym_init();
   [[nodiscard]] bool
@@ -443,6 +482,17 @@ public:
 
     // Reuse/release memory for stored constants from previous function
     const_allocator.reset();
+
+    if constexpr (is_coff) {
+      // kpp: COFF: no exception tables are written (Windows' unwinding reads
+      // .pdata and .xdata), so a function with a personality is not compiled.
+      if (func->hasPersonalityFn()) {
+        TPDE_LOG_ERR("COFF: exception handling is not written ({})",
+                     std::string_view(func->getName()));
+        this->failed_functions.push_back(func->getName().str());
+        return false;
+      }
+    }
 
     SecRef sec = this->select_section(this->func_syms[idx], func, true);
     if (!sec.valid()) [[unlikely]] {
@@ -603,7 +653,7 @@ public:
 
   bool handle_intrin(const kir::IntrinsicInst *) { return false; }
 
-  bool compile_to_elf(kir::Module &mod, std::vector<uint8_t> &buf) override;
+  bool compile_to_object(kir::Module &mod, std::vector<uint8_t> &buf) override;
 
 };
 
@@ -819,8 +869,10 @@ void KirCompilerBase<Adaptor, Derived, Config>::define_func_idx(
     IRFuncRef func, const u32 idx) {
   SymRef fn_sym = this->func_syms[idx];
   global_syms[func] = fn_sym;
-  if (!func->hasDefaultVisibility()) {
-    this->assembler.sym_set_visibility(fn_sym, convert_visibility(func));
+  if constexpr (!is_coff) { // kpp: (COFF's symbols have no visibility)
+    if (!func->hasDefaultVisibility()) {
+      this->assembler.sym_set_visibility(fn_sym, convert_visibility(func));
+    }
   }
 }
 
@@ -902,36 +954,226 @@ KirCompilerBase<Adaptor, Derived, Config>::SecRef
     }
   }
 
-  bool retain = used_globals.contains(go);
-  llvm::StringRef sec_name = go->getSection();
-  const kir::Comdat *comdat = go->getComdat();
+  if constexpr (is_coff) { // kpp
+    return coff_select_section(sym, go, kind);
+  } else {
+    bool retain = used_globals.contains(go);
+    llvm::StringRef sec_name = go->getSection();
+    const kir::Comdat *comdat = go->getComdat();
 
-  // If the section name is empty, use the default section.
-  if (!retain && !comdat && sec_name.empty() &&
-      !this->function_sections) [[likely]] { // kpp: function_sections
+    // If the section name is empty, use the default section.
+    if (!retain && !comdat && sec_name.empty() &&
+        !this->function_sections) [[likely]] { // kpp: function_sections
+      return this->assembler.get_default_section(kind);
+    }
+
+    // Group section must be created before the group contents.
+    SecRef group_sec = get_group_section(go, sym);
+
+    // TODO: is it *required* that we merge sections here? For now, don't.
+    SecRef sec = this->assembler.create_section(kind);
+    if (!sec_name.empty()) {
+      this->assembler.rename_section(sec, sec_name);
+    }
+
+    if (group_sec.valid()) {
+      // TODO: ELF only
+      this->assembler.add_to_group(group_sec, sec);
+    }
+
+    if (retain) {
+      // TODO: ELF only
+      this->assembler.get_section(sec).flags |= tpde::elf::SHF_GNU_RETAIN;
+    }
+
+    return sec;
+  }
+}
+
+template <typename Adaptor, typename Derived, typename Config>
+KirCompilerBase<Adaptor, Derived, Config>::SecRef
+    KirCompilerBase<Adaptor, Derived, Config>::coff_select_section(
+        SymRef sym, const kir::GlobalObject *go, tpde::SectionKind kind) {
+  namespace coff = tpde::coff;
+  auto refuse = [go](const char *why) {
+    TPDE_LOG_ERR("COFF: {} is not written ({})",
+                 why,
+                 std::string_view(go->getName()));
+    return SecRef();
+  };
+  if (used_globals.contains(go)) {
+    return refuse("llvm.used");
+  }
+  if (go->dllStorage == kir::GlobalValue::DLLExportStorageClass) {
+    return refuse("dllexport");
+  }
+  if (go->getAlign().valueOrOne().value() > coff::MAX_SECTION_ALIGN) {
+    return refuse("an alignment above 8192");
+  }
+  const kir::Comdat *comdat = go->getComdat();
+  if (go->isWeakForLinker() && !comdat) {
+    // (LLVM's is a weak external with a default of its own)
+    return refuse("a weak definition outside a comdat");
+  }
+
+  // The global that names the comdat leads it (its key, which may be an alias
+  // of go); a global that is not the key is associative to the key's section.
+  const kir::GlobalValue *key = go;
+  u8 selection = 0;
+  if (comdat) {
+    key = this->adaptor->mod->getNamedValue(
+        std::string_view(comdat->getName()));
+    if (!key || key->getComdat() != comdat) {
+      return refuse("a comdat without its key");
+    }
+    const kir::GlobalValue *key_object = key;
+    if (const auto *ga = llvm::dyn_cast<kir::GlobalAlias>(key)) {
+      key_object = ga->getAliaseeObject();
+    }
+    if (key_object != go) {
+      if (!key_object || key_object->isDeclarationForLinker()) {
+        return refuse("a comdat whose key is not defined here");
+      }
+      selection = coff::IMAGE_COMDAT_SELECT_ASSOCIATIVE;
+    } else {
+      switch (comdat->getSelectionKind()) {
+      case kir::Comdat::Any: selection = coff::IMAGE_COMDAT_SELECT_ANY; break;
+      case kir::Comdat::ExactMatch:
+        selection = coff::IMAGE_COMDAT_SELECT_EXACT_MATCH;
+        break;
+      case kir::Comdat::Largest:
+        selection = coff::IMAGE_COMDAT_SELECT_LARGEST;
+        break;
+      case kir::Comdat::NoDeduplicate:
+        selection = coff::IMAGE_COMDAT_SELECT_NODUPLICATES;
+        break;
+      case kir::Comdat::SameSize:
+        selection = coff::IMAGE_COMDAT_SELECT_SAME_SIZE;
+        break;
+      }
+    }
+  }
+  SymRef key_sym = key == go ? sym : global_sym(key);
+
+  llvm::StringRef sec_name = go->getSection();
+  if (!sec_name.empty()) {
+    // (one section per global, as ELF's here; the linker joins those of a
+    // name. A private key leads no COMDAT: it is a plain section.)
+    SecRef sec = this->assembler.create_section(kind);
+    this->assembler.rename_section(sec, sec_name);
+    if (comdat && !key->hasPrivateLinkage()) {
+      if (selection == coff::IMAGE_COMDAT_SELECT_ASSOCIATIVE) {
+        this->assembler.make_associative(sec, key_sym);
+      } else {
+        this->assembler.make_comdat(sec, key_sym, selection);
+      }
+    }
+    return sec;
+  }
+  if (!comdat && !this->function_sections) [[likely]] {
     return this->assembler.get_default_section(kind);
   }
-
-  // Group section must be created before the group contents.
-  SecRef group_sec = get_group_section(go, sym);
-
-  // TODO: is it *required* that we merge sections here? For now, don't.
   SecRef sec = this->assembler.create_section(kind);
-  if (!sec_name.empty()) {
-    this->assembler.rename_section(sec, sec_name);
+  if (this->assembler.mingw && !key->hasPrivateLinkage()) {
+    this->assembler.name_section_after(sec, std::string_view(key->getName()));
   }
-
-  if (group_sec.valid()) {
-    // TODO: ELF only
-    this->assembler.add_to_group(group_sec, sec);
+  if (selection == coff::IMAGE_COMDAT_SELECT_ASSOCIATIVE) {
+    this->assembler.make_associative(sec, key_sym);
+  } else {
+    this->assembler.make_comdat(
+        sec,
+        key_sym,
+        comdat ? selection : coff::IMAGE_COMDAT_SELECT_NODUPLICATES);
   }
-
-  if (retain) {
-    // TODO: ELF only
-    this->assembler.get_section(sec).flags |= tpde::elf::SHF_GNU_RETAIN;
-  }
-
   return sec;
+}
+
+template <typename Adaptor, typename Derived, typename Config>
+bool KirCompilerBase<Adaptor, Derived, Config>::coff_structors(
+    const kir::Constant *init, bool is_ctor) {
+  struct Structor {
+    u32 priority;
+    SymRef func;
+    SymRef key;
+  };
+  tpde::util::SmallVector<Structor, 16> structors;
+  for (auto &entry : llvm::cast<kir::ConstantArray>(init)->operands()) {
+    const auto *str = llvm::cast<kir::ConstantStruct>(entry);
+    auto *prio = llvm::cast<kir::ConstantInt>(str->getOperand(0));
+    auto *ptr = llvm::cast<kir::GlobalValue>(str->getOperand(1));
+    SymRef key;
+    if (auto *comdat = str->getOperand(2); !comdat->isNullValue()) {
+      auto *key_gv = llvm::dyn_cast<kir::GlobalValue>(comdat->stripPointerCasts());
+      if (!key_gv || !key_gv->getComdat()) {
+        TPDE_LOG_ERR("COFF: a ctor/dtor's key is not a global of a comdat");
+        return false;
+      }
+      if (key_gv->isDeclarationForLinker()) {
+        continue;
+      }
+      key = global_sym(key_gv);
+    }
+    structors.push_back(Structor{u32(prio->getLimitedValue(65535)),
+                                 global_sym(ptr),
+                                 key});
+  }
+  std::stable_sort(structors.begin(),
+                   structors.end(),
+                   [](const Structor &a, const Structor &b) {
+                     return a.priority < b.priority;
+                   });
+  if (this->assembler.mingw) {
+    std::reverse(structors.begin(), structors.end());
+  }
+  SecRef sec;
+  for (size_t i = 0; i < structors.size(); ++i) {
+    const Structor &s = structors[i];
+    if (i == 0 || s.priority != structors[i - 1].priority ||
+        s.key.id() != structors[i - 1].key.id()) {
+      sec = this->assembler.create_structor_section(is_ctor, s.priority, s.key);
+    }
+    auto &data = this->assembler.get_section(sec).data;
+    data.resize(data.size() + 8);
+    this->assembler.reloc_abs(sec, s.func, data.size() - 8, 0);
+  }
+  return true;
+}
+
+template <typename Adaptor, typename Derived, typename Config>
+typename KirCompilerBase<Adaptor, Derived, Config>::SymRef
+    KirCompilerBase<Adaptor, Derived, Config>::coff_indirect_sym(
+        const kir::GlobalValue *gv) {
+  if (gv->isDSOLocal()) {
+    return SymRef();
+  }
+  const bool dllimport =
+      gv->dllStorage == kir::GlobalValue::DLLImportStorageClass;
+  if (!dllimport && !gv->hasExternalWeakLinkage() &&
+      !(this->assembler.mingw && gv->isDeclarationForLinker() &&
+        llvm::isa<kir::GlobalVariable>(gv))) {
+    return SymRef();
+  }
+  if (SymRef known = coff_indirect_syms.lookup(gv); known.valid()) {
+    return known;
+  }
+  std::string name = dllimport ? "__imp_" : ".refptr.";
+  name += std::string_view(gv->getName());
+  SymRef sym;
+  if (dllimport) {
+    sym = this->assembler.sym_add_undef(name,
+                                        tpde::Assembler::SymBinding::GLOBAL);
+  } else {
+    // (as LLVM's: `.rdata$.refptr.name`, a COMDAT any object may have)
+    sym = this->assembler.sym_predef_data(name,
+                                          tpde::Assembler::SymBinding::GLOBAL);
+    SecRef sec = this->assembler.create_section(tpde::SectionKind::ReadOnly);
+    this->assembler.rename_section(sec, ".rdata$" + name);
+    this->assembler.make_comdat(sec, sym, tpde::coff::IMAGE_COMDAT_SELECT_ANY);
+    u32 off = this->assembler.sym_def_predef_data(sec, sym, 8, 8);
+    this->assembler.reloc_abs(sec, global_sym(gv), off, 0);
+  }
+  coff_indirect_syms[gv] = sym;
+  return sym;
 }
 
 template <typename Adaptor, typename Derived, typename Config>
@@ -992,8 +1234,10 @@ bool KirCompilerBase<Adaptor, Derived, Config>::hook_post_func_sym_init() {
       sym = this->assembler.sym_add_undef(name, binding);
     }
     global_syms[&gv] = sym;
-    if (!gv.hasDefaultVisibility()) {
-      this->assembler.sym_set_visibility(sym, convert_visibility(&gv));
+    if constexpr (!is_coff) { // kpp: (COFF's symbols have no visibility)
+      if (!gv.hasDefaultVisibility()) {
+        this->assembler.sym_set_visibility(sym, convert_visibility(&gv));
+      }
     }
     return true;
   };
@@ -1036,65 +1280,71 @@ bool KirCompilerBase<Adaptor, Derived, Config>::hook_post_func_sym_init() {
       if (llvm::isa<kir::ConstantAggregateZero>(init)) {
         continue;
       }
-
-      struct Structor {
-        SymRef func;
-        SecRef group;
-        unsigned priority;
-
-        bool operator<(const Structor &rhs) const {
-          return std::pair(group.id(), priority) <
-                 std::pair(rhs.group.id(), rhs.priority);
-        }
-      };
-      tpde::util::SmallVector<Structor, 16> structors;
-
-      // see
-      // https://llvm.org/docs/LangRef.html#the-llvm-global-ctors-global-variable
-      for (auto &entry : llvm::cast<kir::ConstantArray>(init)->operands()) {
-        const auto *str = llvm::cast<kir::ConstantStruct>(entry);
-        auto *prio = llvm::cast<kir::ConstantInt>(str->getOperand(0));
-        auto *ptr = llvm::cast<kir::GlobalValue>(str->getOperand(1));
-        SecRef group = SecRef();
-        if (auto *comdat = str->getOperand(2); !comdat->isNullValue()) {
-          comdat = comdat->stripPointerCasts();
-          if (auto *comdat_gv = llvm::dyn_cast<kir::GlobalObject>(comdat)) {
-            if (comdat_gv->isDeclarationForLinker()) {
-              // Cf. AsmPrinter::emitXXStructorList
-              continue;
-            }
-            group = get_group_section(comdat_gv);
-          } else {
-            TPDE_LOG_ERR("non-GlobalObject ctor/dtor comdat not implemented");
-            return false;
-          }
-        }
-        unsigned prio_val = prio->getLimitedValue(65535);
-        if (prio_val != 65535) {
-          TPDE_LOG_ERR("ctor/dtor priorities not implemented");
+      if constexpr (is_coff) { // kpp
+        if (!coff_structors(init, name == "llvm.global_ctors")) {
           return false;
         }
-        structors.emplace_back(global_sym(ptr), group, prio_val);
-      }
+        continue;
+      } else {
+        struct Structor {
+          SymRef func;
+          SecRef group;
+          unsigned priority;
 
-      const auto is_ctor = (name == "llvm.global_ctors");
+          bool operator<(const Structor &rhs) const {
+            return std::pair(group.id(), priority) <
+                   std::pair(rhs.group.id(), rhs.priority);
+          }
+        };
+        tpde::util::SmallVector<Structor, 16> structors;
 
-      // We need to create one array section per comdat group per priority.
-      // Therefore, sort so that structors for the same section are together.
-      // kpp: stable, so that they run in the list's order, as LLVM's do.
-      std::stable_sort(structors.begin(), structors.end());
-
-      SecRef secref = SecRef();
-      for (size_t i = 0; i < structors.size(); ++i) {
-        const auto &s = structors[i];
-        if (i == 0 || structors[i - 1] < s) {
-          secref = this->assembler.create_structor_section(is_ctor, s.group);
+        // see
+        // https://llvm.org/docs/LangRef.html#the-llvm-global-ctors-global-variable
+        for (auto &entry : llvm::cast<kir::ConstantArray>(init)->operands()) {
+          const auto *str = llvm::cast<kir::ConstantStruct>(entry);
+          auto *prio = llvm::cast<kir::ConstantInt>(str->getOperand(0));
+          auto *ptr = llvm::cast<kir::GlobalValue>(str->getOperand(1));
+          SecRef group = SecRef();
+          if (auto *comdat = str->getOperand(2); !comdat->isNullValue()) {
+            comdat = comdat->stripPointerCasts();
+            if (auto *comdat_gv = llvm::dyn_cast<kir::GlobalObject>(comdat)) {
+              if (comdat_gv->isDeclarationForLinker()) {
+                // Cf. AsmPrinter::emitXXStructorList
+                continue;
+              }
+              group = get_group_section(comdat_gv);
+            } else {
+              TPDE_LOG_ERR("non-GlobalObject ctor/dtor comdat not implemented");
+              return false;
+            }
+          }
+          unsigned prio_val = prio->getLimitedValue(65535);
+          if (prio_val != 65535) {
+            TPDE_LOG_ERR("ctor/dtor priorities not implemented");
+            return false;
+          }
+          structors.emplace_back(global_sym(ptr), group, prio_val);
         }
-        auto &sec = this->assembler.get_section(secref);
-        sec.data.resize(sec.data.size() + 8);
-        this->assembler.reloc_abs(secref, s.func, sec.data.size() - 8, 0);
-      }
-      continue;
+
+        const auto is_ctor = (name == "llvm.global_ctors");
+
+        // We need to create one array section per comdat group per priority.
+        // Therefore, sort so that structors for the same section are together.
+        // kpp: stable, so that they run in the list's order, as LLVM's do.
+        std::stable_sort(structors.begin(), structors.end());
+
+        SecRef secref = SecRef();
+        for (size_t i = 0; i < structors.size(); ++i) {
+          const auto &s = structors[i];
+          if (i == 0 || structors[i - 1] < s) {
+            secref = this->assembler.create_structor_section(is_ctor, s.group);
+          }
+          auto &sec = this->assembler.get_section(secref);
+          sec.data.resize(sec.data.size() + 8);
+          this->assembler.reloc_abs(secref, s.func, sec.data.size() - 8, 0);
+        }
+        continue;
+      } // kpp: (if constexpr (is_coff))
     }
 
     auto size = data_layout.getTypeAllocSize(init->getType());
@@ -1503,6 +1753,7 @@ bool KirCompilerBase<Adaptor, Derived, Config>::compile(kir::Module &mod) {
   type_info_syms.clear();
   global_syms.clear();
   group_secs.clear();
+  coff_indirect_syms.clear(); // kpp
   libfunc_syms.fill({});
 
   if (!Base::compile()) {
@@ -4188,7 +4439,15 @@ bool KirCompilerBase<Adaptor, Derived, Config>::handle_call(
     cb.call(override_sym);
   } else {
     kir::Value *target = call->getCalledOperand();
-    if (auto *global = llvm::dyn_cast<kir::GlobalValue>(target)) {
+    auto *global = llvm::dyn_cast<kir::GlobalValue>(target);
+    if constexpr (is_coff) {
+      // kpp: COFF: a callee reached through a pointer is called as any
+      // pointer is, load_address_of_var_reference loading it.
+      if (global && coff_indirect_sym(global).valid()) {
+        global = nullptr;
+      }
+    }
+    if (global) {
       cb.call(global_sym(global));
     } else {
       auto [_, tgt_vp] = this->val_ref_single(target);
@@ -4956,13 +5215,20 @@ bool KirCompilerBase<Adaptor, Derived, Config>::compile_intrin(
     return true;
   }
   case kir::Intrinsic::threadlocal_address: {
-    auto gv = llvm::cast<kir::GlobalValue>(inst->getOperand(0));
-    auto [res_vr, res_ref] = this->result_ref_single(inst);
-    // TODO: optimize for different TLS access models
-    ScratchReg res =
-        derived()->tls_get_addr(global_sym(gv), tpde::TLSModel::GlobalDynamic);
-    res_ref.set_value(std::move(res));
-    return true;
+    if constexpr (is_coff) {
+      // kpp: COFF's thread-local access (_tls_index, SECREL) is not written:
+      // the function is not compiled.
+      TPDE_LOG_ERR("COFF: thread-local access is not written");
+      return false;
+    } else {
+      auto gv = llvm::cast<kir::GlobalValue>(inst->getOperand(0));
+      auto [res_vr, res_ref] = this->result_ref_single(inst);
+      // TODO: optimize for different TLS access models
+      ScratchReg res = derived()->tls_get_addr(global_sym(gv),
+                                               tpde::TLSModel::GlobalDynamic);
+      res_ref.set_value(std::move(res));
+      return true;
+    }
   }
   case kir::Intrinsic::vaend: {
     // no-op
@@ -6072,21 +6338,29 @@ bool KirCompilerBase<Adaptor, Derived, Config>::compile_vector_reduce(
 }
 
 template <typename Adaptor, typename Derived, typename Config>
-bool KirCompilerBase<Adaptor, Derived, Config>::compile_to_elf(
+bool KirCompilerBase<Adaptor, Derived, Config>::compile_to_object(
     kir::Module &mod, std::vector<uint8_t> &buf) {
   this->failed_functions.clear(); // kpp
+  if constexpr (is_coff) { // kpp: (debug_writer writes DWARF into ELF)
+    if (this->debug_writer) {
+      TPDE_LOG_ERR("COFF: no debug information is written");
+      return false;
+    }
+  }
   if (this->adaptor->mod) {
     derived()->reset();
   }
   if (!compile(mod)) {
     return false;
   }
-  if (this->debug_writer) { // kpp
-    this->debug_writer->finish(
-        this->assembler, [&](const kir::GlobalValue *global) -> uint32_t {
-          auto it = global_syms.find(global);
-          return it == global_syms.end() ? 0 : it->second.id();
-        });
+  if constexpr (!is_coff) {
+    if (this->debug_writer) { // kpp
+      this->debug_writer->finish(
+          this->assembler, [&](const kir::GlobalValue *global) -> uint32_t {
+            auto it = global_syms.find(global);
+            return it == global_syms.end() ? 0 : it->second.id();
+          });
+    }
   }
 
   llvm::TimeTraceScope time_scope("TPDE_EmitObj");

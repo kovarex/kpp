@@ -70,9 +70,14 @@ namespace elf {
 class AssemblerElf;
 } // namespace elf
 
+namespace coff {
+class AssemblerCoff;
+} // namespace coff
+
 struct DataSection {
   friend class Assembler;
   friend class elf::AssemblerElf;
+  friend class coff::AssemblerCoff; // kpp
 
   /// 256 bytes inline storage is enough for 10 relocations, which is a typical
   /// number for a single function (relevant for COMDAT sections with one

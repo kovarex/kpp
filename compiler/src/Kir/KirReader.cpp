@@ -1476,7 +1476,9 @@ namespace kir
                   module.triple = value;
                 else if (what == "datalayout")
                 {
-                  if (value != DataLayout::text())
+                  if (value == DataLayout::windowsText)
+                    module.layout.coffNames = true;
+                  else if (value != DataLayout::elfText)
                     fail(p, "a data layout other than x86-64's");
                 }
                 else
