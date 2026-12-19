@@ -54,7 +54,7 @@
         labels.push_back(newLabel("alt"));
         cases += "    " + k + " " + std::to_string(i) + ", label %" + labels.back() + "\n";
       }
-      fn += "  switch " + k + " " + tag + ", label %" + endL + " [\n" + cases + "  ]\n";
+      append(fn, "  switch ", k, " ", tag, ", label %", endL, " [\n", cases, "  ]\n");
       blockTerminated = true;
       for (size_t n = 0; n < indices.size(); ++n)
       {
@@ -165,7 +165,7 @@
         labels.push_back(newLabel("union.alternative"));
         sw += " " + type + " " + std::to_string(tags[k]) + ", label %" + labels.back();
       }
-      fn += sw + " ]\n";
+      append(fn, sw, " ]\n");
       blockTerminated = true;
       for (size_t k = 0; k < labels.size(); ++k)
       {

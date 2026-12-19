@@ -197,7 +197,7 @@ auto codegen::Emitter::callersFrame() -> std::string
   if (declaredNames.claim("@llvm.frameaddress.p0"))
     decls += "declare ptr @llvm.frameaddress.p0(i32 immarg)\n";
   std::string r = newTemp();
-  fn += "  " + r + " = call ptr @llvm.frameaddress.p0(i32 0)\n";
+  append(fn, "  ", r, " = call ptr @llvm.frameaddress.p0(i32 0)\n");
   return r;
 }
 
@@ -411,7 +411,7 @@ auto codegen::Emitter::useFunctionOnce(FunctionDecl* f, const TemplateArgs& args
   const char* twice = isCFunction(f) && cReturnsTwice(f) ? " returns_twice" : "";
   if (takesCallersFrame(f))
     params += ", ptr";
-  decls += "declare" + std::string(s.resultExtension) + " " + returnType + " " + name + "(" + params + ")" + twice + "\n";
+  append(decls, "declare", std::string(s.resultExtension), " ", returnType, " ", name, "(", params, ")", twice, "\n");
   return name;
 }
 
@@ -460,12 +460,12 @@ auto codegen::Emitter::enumIntrinsic(int which, CallExpr* c) -> Value
         if (!seen.insert(value).second)
           continue;
         std::string l = "e" + std::to_string(i++);
-        cases += "    " + k + " " + value + ", label %" + l + "\n";
-        blocks += l + ":\n  ret ptr " + cStringConstant(sym(x->name)) + "\n";
+        append(cases, "    ", k, " ", value, ", label %", l, "\n");
+        append(blocks, l, ":\n  ret ptr ", cStringConstant(sym(x->name)), "\n");
       }
-    shared += "$" + name.substr(1) + " = comdat any\n"
-              "define linkonce_odr ptr " + name + "(" + k + " %v) comdat {\nentry:\n  switch " + k + " %v, label %other [\n" + cases +
-              "  ]\n" + blocks + "other:\n  ret ptr null\n}\n";
+    append(shared, "$", name.substr(1), " = comdat any\n"
+              "define linkonce_odr ptr ", name, "(", k, " %v) comdat {\nentry:\n  switch ", k, " %v, label %other [\n", cases,
+              "  ]\n", blocks, "other:\n  ret ptr null\n}\n");
     emittingShared = false;
   }
   std::string r = newTemp();
@@ -490,7 +490,7 @@ auto codegen::Emitter::emitEnumStr(FunctionDecl* f, const std::string& name, con
       {
         std::string value = std::to_string(enumeratorValue(static_cast<EnumeratorDecl*>(d), et));
         if (seen.insert(value).second)
-          cases += "    " + k + " " + value + ", label %valid\n";
+          append(cases, "    ", k, " ", value, ", label %valid\n");
       }
     shared += "$" + name.substr(1) + " = comdat any\n"
               "define linkonce_odr" + std::string(narrowExtension(types.boolType())) + " i1 " + name + "(ptr %this) comdat {\nentry:\n  %v = load " + k +
@@ -506,8 +506,8 @@ auto codegen::Emitter::emitEnumStr(FunctionDecl* f, const std::string& name, con
       if (!seen.insert(value).second)
         continue;
       std::string l = "e" + std::to_string(i++);
-      cases += "    " + k + " " + value + ", label %" + l + "\n";
-      blocks += l + ":\n  ret ptr " + cStringConstant(sym(en->name)) + "\n";
+      append(cases, "    ", k, " ", value, ", label %", l, "\n");
+      append(blocks, l, ":\n  ret ptr ", cStringConstant(sym(en->name)), "\n");
     }
   shared += "$" + name.substr(1) + " = comdat any\n"
             "define linkonce_odr ptr " + name + "(ptr %this) comdat {\nentry:\n  %v = load " + k + ", ptr %this\n  switch " + k +
@@ -683,25 +683,25 @@ auto codegen::Emitter::atomicBuiltin(FunctionDecl* f, Span<Expr*> callArgs, Node
     if (fence)
     {
       if (!o[0].empty())
-        fn += std::string("  fence ") + (op == "signal_fence" ? "syncscope(\"singlethread\") " : "") + o[0] + "\n";
+        append(fn, std::string("  fence "), (op == "signal_fence" ? "syncscope(\"singlethread\") " : ""), o[0], "\n");
       return "";
     }
     std::string r = newTemp();
     if (op == "load")
-      fn += "  " + r + " = load atomic " + ty + ", ptr " + p + " " + o[0] + align + "\n";
+      append(fn, "  ", r, " = load atomic ", ty, ", ptr ", p, " ", o[0], align, "\n");
     else if (op == "store")
     {
-      fn += "  store atomic " + ty + " " + operands[0] + ", ptr " + p + " " + o[0] + align + "\n";
+      append(fn, "  store atomic ", ty, " ", operands[0], ", ptr ", p, " ", o[0], align, "\n");
       return "";
     }
     else if (op == "cas")
     {
       std::string pair = newTemp();
-      fn += "  " + pair + " = cmpxchg ptr " + p + ", " + ty + " " + operands[1] + ", " + ty + " " + operands[0] + " " + o[0] + " " + o[1] + align + "\n";
-      fn += "  " + r + " = extractvalue { " + ty + ", i1 } " + pair + ", 0\n";
+      append(fn, "  ", pair, " = cmpxchg ptr ", p, ", ", ty, " ", operands[1], ", ", ty, " ", operands[0], " ", o[0], " ", o[1], align, "\n");
+      append(fn, "  ", r, " = extractvalue { ", ty, ", i1 } ", pair, ", 0\n");
     }
     else
-      fn += "  " + r + " = atomicrmw " + rmw.at(op) + " ptr " + p + ", " + ty + " " + operands[0] + " " + o[0] + align + "\n";
+      append(fn, "  ", r, " = atomicrmw ", rmw.at(op), " ptr ", p, ", ", ty, " ", operands[0], " ", o[0], align, "\n");
     return r;
   };
 
@@ -716,7 +716,7 @@ auto codegen::Emitter::atomicBuiltin(FunctionDecl* f, Span<Expr*> callArgs, Node
       std::string v = emit(chosen);
       results.push_back({v, currentBlock});
       if (anyRuntime)
-        fn += "  br label %" + endL + "\n";
+        append(fn, "  br label %", endL, "\n");
       return;
     }
     const Names& names = *tables[k];
@@ -739,10 +739,10 @@ auto codegen::Emitter::atomicBuiltin(FunctionDecl* f, Span<Expr*> callArgs, Node
         blocks.push_back({llvm, newLabel("atomic.order")});
         found = blocks.end() - 1;
       }
-      cases += " i32 " + std::to_string(v) + ", label %" + found->second;
+      append(cases, " i32 ", decimal(v), ", label %", found->second);
     }
     auto seqCst = std::find_if(blocks.begin(), blocks.end(), [](const auto& b) { return b.first == "seq_cst"; });
-    fn += "  switch i32 " + runtime[k] + ", label %" + seqCst->second + " [" + cases + " ]\n";
+    append(fn, "  switch i32 ", runtime[k], ", label %", seqCst->second, " [", cases, " ]\n");
     for (const auto& [llvm, label] : blocks)
     {
       startBlock(label);
@@ -763,8 +763,8 @@ auto codegen::Emitter::atomicBuiltin(FunctionDecl* f, Span<Expr*> callArgs, Node
   startBlock(endL);
   std::string r = newTemp(), incoming;
   for (const auto& [v, block] : results)
-    incoming += std::string(incoming.empty() ? "" : ", ") + "[ " + v + ", %" + block + " ]";
-  fn += "  " + r + " = phi " + ty + " " + incoming + "\n";
+    append(incoming, std::string(incoming.empty() ? "" : ", "), "[ ", v, ", %", block, " ]");
+  append(fn, "  ", r, " = phi ", ty, " ", incoming, "\n");
   return Value{r, valueTy};
 }
 
@@ -1034,7 +1034,7 @@ auto codegen::Emitter::inlineSlot(const std::string& key, const std::string& typ
   if (slot.empty())
   {
     slot = "%inl" + std::to_string(temp++);
-    allocas += "  " + slot + " = alloca " + type + "\n";
+    append(allocas, "  ", slot, " = alloca ", type, "\n");
   }
   return slot;
 }
@@ -1086,7 +1086,7 @@ auto codegen::Emitter::inlinedBody(FunctionDecl* f, const TemplateArgs& args, co
   if ((ret->isReference() || types.unqualified(ret)->kind == TyKind::Pointer) && std::find(bound.begin(), bound.end(), result.text) != bound.end())
   {
     std::string fresh = newTemp();
-    fn += "  " + fresh + " = getelementptr i8, ptr " + result.text + ", i64 0\n";
+    append(fn, "  ", fresh, " = getelementptr i8, ptr ", result.text, ", i64 0\n");
     result.text = fresh;
   }
   return result;
@@ -1144,7 +1144,7 @@ auto codegen::Emitter::holdTestCall(const FunctionDecl* f) -> std::string
   if (f->testCode != 2)
     return {};
   std::string held = newTemp();
-  allocas += "  " + held + " = alloca { ptr, i32, i32 }\n";
+  append(allocas, "  ", held, " = alloca { ptr, i32, i32 }\n");
   emitCall("", "void @kpp_test_hold(ptr " + held + ")", false);
   return held;
 }
@@ -1222,7 +1222,7 @@ auto codegen::Emitter::showCheckedArguments(const std::string& cond, Node* at) -
   if (checkedArguments.empty())
     return;
   std::string showL = newLabel("check.values"), goL = newLabel("check.go");
-  fn += "  br i1 " + cond + ", label %" + goL + ", label %" + showL + "\n";
+  append(fn, "  br i1 ", cond, ", label %", goL, ", label %", showL, "\n");
   startBlock(showL);
   for (const CheckedArgument& kept : checkedArguments)
   {
@@ -1236,8 +1236,8 @@ auto codegen::Emitter::showCheckedArguments(const std::string& cond, Node* at) -
     if (!kept.scalar.empty())
     {
       value = newTemp();
-      allocas += "  " + value + " = alloca " + kept.scalar + "\n";
-      fn += "  store " + kept.scalar + " " + kept.value + ", ptr " + value + "\n";
+      append(allocas, "  ", value, " = alloca ", kept.scalar, "\n");
+      append(fn, "  store ", kept.scalar, " ", kept.value, ", ptr ", value, "\n");
     }
     emitCall("", "void " + useFunction(show, args, nullptr, at) + "(" + (kept.type ? "ptr " + value : std::string()) + ")", true);
   }
@@ -1312,7 +1312,7 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
   {
     if (thisArg.empty())
       unsupported(at, "a method call without an object");
-    argText += "ptr " + thisArg;
+    append(argText, "ptr ", thisArg);
     ++slot;
   }
   std::string resultAddr = sret;
@@ -1331,7 +1331,7 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
       resultTemp = true;
     }
     if (cResult.inMemory)
-      argText += std::string(argText.empty() ? "" : ", ") + cSlotArgument(cFunction ? ret : nullptr, at) + resultAddr;
+      append(argText, std::string(argText.empty() ? "" : ", "), cSlotArgument(cFunction ? ret : nullptr, at), resultAddr);
     ++slot;
   }
   // The arguments with their types (a variadic one's its own), each as argumentText gives it; a C
@@ -1437,9 +1437,9 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
   if (cFunction)
     lowerCArguments(argList, s.hasSret && cResult.inMemory, at);
   for (auto& [t, text] : argList)
-    argText += std::string(argText.empty() ? "" : ", ") + text;
+    append(argText, std::string(argText.empty() ? "" : ", "), text);
   if (cFunction && indirect.empty() && takesCallersFrame(f))
-    argText += ", ptr " + callersFrame(); // (a setjmp on Windows: useFunction's comment)
+    append(argText, ", ptr ", callersFrame()); // (a setjmp on Windows: useFunction's comment)
   size_t provided = position - slot; // argument values emitted (pack expansions counted element by element)
   // Parameters the call left out take their default arguments (defaultArgument), at their places among the instance's
   // parameters, where a pack has one per element: a pack before other parameters may have any number (`d(5)` of
@@ -1460,7 +1460,7 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
     {
       const Ty* pt = position < s.paramTys.size() ? s.paramTys[position] : nullptr;
       std::string text = defaultArgument(i, pt);
-      argText += std::string(argText.empty() ? "" : ", ") + text;
+      append(argText, std::string(argText.empty() ? "" : ", "), text);
       passed.push_back(text);
       ++position;
     }
@@ -1486,7 +1486,7 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
         if (cResult.parts.size() > 1)
         {
           part = newTemp();
-          fn += "  " + part + " = extractvalue " + returnType + " " + r + ", " + std::to_string(i) + "\n";
+          append(fn, "  ", part, " = extractvalue ", returnType, " ", r, ", ", decimal(i), "\n");
         }
         // (each part's type covers exactly the struct's bytes it holds: i32 for the last four; AAPCS64's
         // wider ones are stored narrowed)
@@ -1637,7 +1637,7 @@ auto codegen::Emitter::defaultedOperation(FunctionDecl* f, const Ty* t, const st
       if (op == P::EqEq)
         return eq;
       std::string r = newTemp();
-      fn += "  " + r + " = xor i1 " + eq.text + ", true\n";
+      append(fn, "  ", r, " = xor i1 ", eq.text, ", true\n");
       return {r, types.boolType(), false};
     }
     if (op == P::Spaceship)
@@ -1662,7 +1662,7 @@ auto codegen::Emitter::memberwiseEqual(const std::string& a, const std::string& 
       return;
     }
     std::string r = newTemp();
-    fn += "  " + r + " = and i1 " + result + ", " + v + "\n";
+    append(fn, "  ", r, " = and i1 ", result, ", ", v, "\n");
     result = r;
   };
   for (auto& [baseDef, index] : info.bases)
@@ -1717,28 +1717,28 @@ auto codegen::Emitter::arraysEqual(const std::string& a, const std::string& b, c
   if (!t->count || !t->inner)
     unsupported(at, "a defaulted comparison of an array member without its length");
   std::string slot = "%equal" + std::to_string(temp++), index = "%index" + std::to_string(temp++);
-  allocas += "  " + slot + " = alloca i1\n  " + index + " = alloca i64\n";
-  fn += "  store i1 true, ptr " + slot + "\n  store i64 0, ptr " + index + "\n";
+  append(allocas, "  ", slot, " = alloca i1\n  ", index, " = alloca i64\n");
+  append(fn, "  store i1 true, ptr ", slot, "\n  store i64 0, ptr ", index, "\n");
   std::string arrayType = llType(t, at);
   std::string cond = newLabel("arrayequal.cond"), body = newLabel("arrayequal.body"), next = newLabel("arrayequal.next"), done = newLabel("arrayequal.done");
   emitBranch(cond);
   startBlock(cond);
   std::string i = newTemp(), more = newTemp();
-  fn += "  " + i + " = load i64, ptr " + index + "\n";
-  fn += "  " + more + " = icmp ult i64 " + i + ", " + std::to_string(t->count) + "\n";
-  fn += "  br i1 " + more + ", label %" + body + ", label %" + done + "\n";
+  append(fn, "  ", i, " = load i64, ptr ", index, "\n");
+  append(fn, "  ", more, " = icmp ult i64 ", i, ", ", decimal(t->count), "\n");
+  append(fn, "  br i1 ", more, ", label %", body, ", label %", done, "\n");
   blockTerminated = true;
   startBlock(body);
   std::string ea = newTemp(), eb = newTemp();
-  fn += "  " + ea + " = getelementptr inbounds " + arrayType + ", ptr " + a + ", i64 0, i64 " + i + "\n";
-  fn += "  " + eb + " = getelementptr inbounds " + arrayType + ", ptr " + b + ", i64 0, i64 " + i + "\n";
+  append(fn, "  ", ea, " = getelementptr inbounds ", arrayType, ", ptr ", a, ", i64 0, i64 ", i, "\n");
+  append(fn, "  ", eb, " = getelementptr inbounds ", arrayType, ", ptr ", b, ", i64 0, i64 ", i, "\n");
   Value same = partsEqual(ea, eb, t->inner, at);
-  fn += "  store i1 " + same.text + ", ptr " + slot + "\n";
-  fn += "  br i1 " + same.text + ", label %" + next + ", label %" + done + "\n";
+  append(fn, "  store i1 ", same.text, ", ptr ", slot, "\n");
+  append(fn, "  br i1 ", same.text, ", label %", next, ", label %", done, "\n");
   blockTerminated = true;
   startBlock(next);
   std::string i2 = newTemp();
-  fn += "  " + i2 + " = add i64 " + i + ", 1\n  store i64 " + i2 + ", ptr " + index + "\n";
+  append(fn, "  ", i2, " = add i64 ", i, ", 1\n  store i64 ", i2, ", ptr ", index, "\n");
   emitBranch(cond);
   startBlock(done);
   return load(slot, types.boolType(), at);
@@ -1862,8 +1862,8 @@ auto codegen::Emitter::vectorFromList(Span<Expr*> values, const Ty* t, Node* at)
     Value lane = values[i]->kind == NodeKind::BraceInitExpr ? braceScalar(static_cast<BraceInitExpr*>(values[i]), t->inner, at)
                                                             : convert(rvalue(values[i]), t->inner, at);
     std::string next = newTemp();
-    fn += "  " + next + " = insertelement " + llType(t, at) + " " + vector + ", " + llType(t->inner, at) + " " + lane.text + ", i32 " +
-          std::to_string(i) + "\n";
+    append(fn, "  ", next, " = insertelement ", llType(t, at), " ", vector, ", ", llType(t->inner, at), " ", lane.text, ", i32 ",
+          decimal(i), "\n");
     vector = next;
   }
   return {vector, t};
@@ -2076,8 +2076,8 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
       // the reference can bind to.
       Value fp = convert(rvalue(arg), referenced, at);
       std::string slot = "%v" + std::to_string(temp++);
-      allocas += "  " + slot + " = alloca ptr\n";
-      fn += "  store ptr " + fp.text + ", ptr " + slot + "\n";
+      append(allocas, "  ", slot, " = alloca ptr\n");
+      append(fn, "  store ptr ", fp.text, ", ptr ", slot, "\n");
       return "ptr " + slot;
     }
     // `const double&` given an int (`Constant(const double&)` built from 2): the reference
@@ -2091,8 +2091,8 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
       const Ty* to = types.unqualified(referenced);
       Value v = convert(rvalue(arg), to, at);
       std::string slot = "%v" + std::to_string(temp++);
-      allocas += "  " + slot + " = alloca " + llType(to, at) + "\n";
-      fn += "  store " + llType(to, at) + " " + v.text + ", ptr " + slot + "\n";
+      append(allocas, "  ", slot, " = alloca ", llType(to, at), "\n");
+      append(fn, "  store ", llType(to, at), " ", v.text, ", ptr ", slot, "\n");
       return "ptr " + slot;
     }
     // A class whose conversion operator gives an lvalue of T (ValueComparePointer's `operator T*&()`
@@ -2280,7 +2280,7 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
     if (sh.target.windows() && (size == 1 || size == 2 || size == 4 || size == 8))
     {
       std::string bits = newTemp(), ty = "i" + std::to_string(size * 8);
-      fn += "  " + bits + " = load " + ty + ", ptr " + copy + "\n";
+      append(fn, "  ", bits, " = load ", ty, ", ptr ", copy, "\n");
       return ty + " " + bits;
     }
     return "ptr " + copy;
@@ -2413,7 +2413,7 @@ auto codegen::Emitter::scalarReferenceTarget(const Ty* refTy, Expr* value, Node*
   {
     Value converted = convert(rvalue(value), want, at, explicitToo);
     std::string slot = makeSlot ? makeSlot(want) : newObjectSlot(want, at);
-    fn += "  store " + llType(want, at) + " " + converted.text + ", ptr " + slot + "\n";
+    append(fn, "  store ", llType(want, at), " ", converted.text, ", ptr ", slot, "\n");
     return slot;
   };
   // `const uint8_t& bound = data.progress;`: a temporary holding the bit-field's value, as C++
@@ -2438,7 +2438,7 @@ auto codegen::Emitter::scalarReferenceTarget(const Ty* refTy, Expr* value, Node*
       {
         Value converted = convert(callConversion(op, object, owner, rvalue(value).text, at, &opArgs), want, at);
         std::string slot = makeSlot ? makeSlot(want) : newObjectSlot(want, at);
-        fn += "  store " + llType(want, at) + " " + converted.text + ", ptr " + slot + "\n";
+        append(fn, "  store ", llType(want, at), " ", converted.text, ", ptr ", slot, "\n");
         return slot;
       }
     }

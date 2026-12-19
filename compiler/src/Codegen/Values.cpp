@@ -187,8 +187,8 @@ auto codegen::Emitter::subscriptIndex(IndexExpr* i, Node* at) -> Value
   if (debug && baseTy->count)
   {
     std::string inside = newTemp(), okL = newLabel("index.ok"), failL = newLabel("index.fail");
-    fn += "  " + inside + " = icmp ult i64 " + index.text + ", " + std::to_string(baseTy->count) + "\n";
-    fn += "  br i1 " + inside + ", label %" + okL + ", label %" + failL + "\n";
+    append(fn, "  ", inside, " = icmp ult i64 ", index.text, ", ", decimal(baseTy->count), "\n");
+    append(fn, "  br i1 ", inside, ", label %", okL, ", label %", failL, "\n");
     startBlock(failL);
     auto [line, column] = lineColumnOf(at->token);
     callAssertFailed(line, column, cStringConstant("the enum index is outside the array"));
@@ -275,7 +275,7 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
     {
       const Ty* et = types.unqualified(from);
       std::string slot = newObjectSlot(et, at);
-      fn += "  store " + llType(et, at) + " " + v.text + ", ptr " + slot + "\n";
+      append(fn, "  store ", llType(et, at), " ", v.text, ", ptr ", slot, "\n");
       const Ty* instance = enumInstance(et);
       Value result = callFunction(op, instance ? global.classArgsOf(instance) : TemplateArgs{}, instance, slot, "", {}, at);
       return convert(callRvalue(result, at), to, at);
@@ -358,7 +358,7 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
   {
     bool function = from->inner && from->inner->kind == TyKind::Function;
     std::string tested = function && memberFunctionPointerAdjusts(from, at) ? memberFunctionParts(v.text).first : v.text; // (null: its function is)
-    fn += "  " + result() + " = icmp ne " + (function ? "ptr " + tested + ", null" : memberOffsetType() + " " + tested + ", -1") + "\n";
+    append(fn, "  ", result(), " = icmp ne ", (function ? "ptr " + tested + ", null" : memberOffsetType() + " " + tested + ", -1"), "\n");
     return {r, to};
   }
   // A pointer to a member function of one class as one of another, a base's as a derived class's
@@ -434,17 +434,17 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
                           "inttoptr (i64 " + std::to_string(moved) + " to ptr)", function, -1), to};
     }
     std::string isNull = newTemp(), sum = newTemp(), kept = newTemp();
-    fn += "  " + isNull + " = icmp eq ptr " + function + ", null\n";
-    fn += "  " + sum + " = add i32 " + adjustment + ", " + std::to_string(delta) + "\n";
-    fn += "  " + kept + " = select i1 " + isNull + ", i32 0, i32 " + sum + "\n";
+    append(fn, "  ", isNull, " = icmp eq ptr ", function, ", null\n");
+    append(fn, "  ", sum, " = add i32 ", adjustment, ", ", decimal(delta), "\n");
+    append(fn, "  ", kept, " = select i1 ", isNull, ", i32 0, i32 ", sum, "\n");
     if (toAdjusts)
       return {memberFunctionValue(function, kept), to};
     // To the single model at run time: only a value that needs no adjustment there is one.
     if (declaredNames.claim("@llvm.trap"))
       decls += "declare void @llvm.trap()\n";
     std::string bad = newTemp(), okL = newLabel("pmf.ok"), badL = newLabel("pmf.unrepresentable");
-    fn += "  " + bad + " = icmp ne i32 " + kept + ", 0\n";
-    fn += "  br i1 " + bad + ", label %" + badL + ", label %" + okL + "\n";
+    append(fn, "  ", bad, " = icmp ne i32 ", kept, ", 0\n");
+    append(fn, "  br i1 ", bad, ", label %", badL, ", label %", okL, "\n");
     startBlock(badL);
     fn += "  call void @llvm.trap()\n  unreachable\n";
     blockTerminated = true;
@@ -479,9 +479,9 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
       std::string offset = newTemp(), sum = newTemp(), isNull = newTemp();
       std::string it = memberOffsetType();
       fn += "  " + offset + " = ptrtoint ptr " + pathAtNull(path) + " to " + it + "\n";
-      fn += "  " + sum + " = add " + it + " " + v.text + ", " + offset + "\n";
-      fn += "  " + isNull + " = icmp eq " + it + " " + v.text + ", -1\n";
-      fn += "  " + result() + " = select i1 " + isNull + ", " + it + " -1, " + it + " " + sum + "\n";
+      append(fn, "  ", sum, " = add ", it, " ", v.text, ", ", offset, "\n");
+      append(fn, "  ", isNull, " = icmp eq ", it, " ", v.text, ", -1\n");
+      append(fn, "  ", result(), " = select i1 ", isNull, ", ", it, " -1, ", it, " ", sum, "\n");
       return {r, to};
     }
     // The other way (a derived class's member as one of its base, or an unrelated class's) is no
@@ -518,24 +518,24 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
     // language/integer_literal_converted_where_it_is_used).
     if (std::optional<std::string> literal = convertedIntegerLiteral(v.text, fb, tb, unsignedOf(from)))
       return {*literal, to};
-    fn += "  " + result() + " = " + (fb > tb ? "trunc" : unsignedOf(from) ? "zext" : "sext") + " " + fromT + " " + v.text + " to " + toT + "\n";
+    append(fn, "  ", result(), " = ", (fb > tb ? "trunc" : unsignedOf(from) ? "zext" : "sext"), " ", fromT, " ", v.text, " to ", toT, "\n");
     return {r, to};
   }
   if (fk == TyKind::Bool && (tk == TyKind::Int || tk == TyKind::Char))
   {
-    fn += "  " + result() + " = zext i1 " + v.text + " to " + toT + "\n";
+    append(fn, "  ", result(), " = zext i1 ", v.text, " to ", toT, "\n");
     return {r, to};
   }
   if ((fk == TyKind::Int || fk == TyKind::Char) && tk == TyKind::Bool)
   {
-    fn += "  " + result() + " = icmp ne " + fromT + " " + v.text + ", 0\n";
+    append(fn, "  ", result(), " = icmp ne ", fromT, " ", v.text, ", 0\n");
     return {r, to};
   }
   if ((fk == TyKind::Pointer || fk == TyKind::Nullptr) && tk == TyKind::Bool)
   {
     if (fk == TyKind::Nullptr && !explicitCast) // ([conv.bool]: only `bool(nullptr)`, a direct initialisation)
       fail(at, "nullptr does not convert to bool without a cast");
-    fn += "  " + result() + " = icmp ne ptr " + v.text + ", null\n";
+    append(fn, "  ", result(), " = icmp ne ptr ", v.text, ", null\n");
     return {r, to};
   }
   if (fk == TyKind::Float && tk == TyKind::Bool && to->kind == TyKind::Enum)
@@ -545,30 +545,30 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
     // nonzero is true, until 2026-11-16). A value that truncates to neither 0 nor 1 is undefined.
     if (checksUndefined(at))
       checkFloatToInteger(v.text, from, to, at);
-    fn += "  " + result() + " = fptoui " + fromT + " " + v.text + " to i1\n";
+    append(fn, "  ", result(), " = fptoui ", fromT, " ", v.text, " to i1\n");
     return {r, to};
   }
   if (fk == TyKind::Float && tk == TyKind::Bool)
   {
-    fn += "  " + result() + " = fcmp une " + fromT + " " + v.text + ", 0.0\n";
+    append(fn, "  ", result(), " = fcmp une ", fromT, " ", v.text, ", 0.0\n");
     return {r, to};
   }
   if (fk == TyKind::Float && (tk == TyKind::Int || tk == TyKind::Char))
   {
     if (checksUndefined(at))
       checkFloatToInteger(v.text, from, to, at);
-    fn += "  " + result() + " = " + (unsignedOf(to) ? "fptoui" : "fptosi") + " " + fromT + " " + v.text + " to " + toT + "\n";
+    append(fn, "  ", result(), " = ", (unsignedOf(to) ? "fptoui" : "fptosi"), " ", fromT, " ", v.text, " to ", toT, "\n");
     return {r, to};
   }
   if ((fk == TyKind::Int || fk == TyKind::Char || fk == TyKind::Bool) && tk == TyKind::Float)
   {
     bool u = fk == TyKind::Bool || unsignedOf(from);
-    fn += "  " + result() + " = " + (u ? "uitofp" : "sitofp") + " " + fromT + " " + v.text + " to " + toT + "\n";
+    append(fn, "  ", result(), " = ", (u ? "uitofp" : "sitofp"), " ", fromT, " ", v.text, " to ", toT, "\n");
     return {r, to};
   }
   if (fk == TyKind::Float && tk == TyKind::Float)
   {
-    fn += "  " + result() + " = " + (from->bits > to->bits ? "fptrunc" : "fpext") + " " + fromT + " " + v.text + " to " + toT + "\n";
+    append(fn, "  ", result(), " = ", (from->bits > to->bits ? "fptrunc" : "fpext"), " ", fromT, " ", v.text, " to ", toT, "\n");
     return {r, to};
   }
   if (tk == TyKind::Pointer && (fk == TyKind::Pointer || fk == TyKind::Nullptr || fk == TyKind::Function || fk == TyKind::Array))
@@ -598,10 +598,10 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
     if (!unsignedOf(from) && bitsOf(from) < 64)
     {
       value = newTemp();
-      fn += "  " + value + " = sext " + fromT + " " + v.text + " to i64\n";
+      append(fn, "  ", value, " = sext ", fromT, " ", v.text, " to i64\n");
       valueT = "i64";
     }
-    fn += "  " + result() + " = inttoptr " + valueT + " " + value + " to ptr\n";
+    append(fn, "  ", result(), " = inttoptr ", valueT, " ", value, " to ptr\n");
     return {r, to};
   }
   if (tk == TyKind::Pointer && fk == TyKind::Bool)
@@ -613,8 +613,8 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
     if (!explicitCast && !(currentFile && currentFile->isImported))
       fail(at, "a bool does not convert to " + types.toString(to, &symbols) + " without a cast");
     std::string wide = newTemp();
-    fn += "  " + wide + " = zext i1 " + v.text + " to i64\n";
-    fn += "  " + result() + " = inttoptr i64 " + wide + " to ptr\n";
+    append(fn, "  ", wide, " = zext i1 ", v.text, " to i64\n");
+    append(fn, "  ", result(), " = inttoptr i64 ", wide, " to ptr\n");
     return {r, to};
   }
   if ((fk == TyKind::Pointer || fk == TyKind::Nullptr) && tk == TyKind::Int)
@@ -624,7 +624,7 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
     // (void*)0 does ([expr.reinterpret.cast]/4): stb_image's `(size_t)(cond ? NULL : NULL)`.
     if (!explicitCast)
       fail(at, "a pointer (" + types.toString(from, &symbols) + ") does not convert to " + types.toString(to, &symbols) + " without a cast");
-    fn += "  " + result() + " = ptrtoint ptr " + (fk == TyKind::Nullptr ? std::string("null") : v.text) + " to " + toT + "\n";
+    append(fn, "  ", result(), " = ptrtoint ptr ", (fk == TyKind::Nullptr ? std::string("null") : v.text), " to ", toT, "\n");
     return {r, to};
   }
   // An SSE vector converts to a vector of its size, by its bits (clang's lax vector conversion, and its cast), to none of
@@ -639,19 +639,19 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
       fail(at, "a vector (" + types.toString(from, &symbols) + ") does not convert to " + types.toString(to, &symbols) +
                    ", a vector of another size, nor by a cast (clang refuses both): an intrinsic widens or narrows it (_mm256_castps128_ps256, "
                    "_mm256_castps256_ps128 ...)");
-    fn += "  " + result() + " = bitcast " + fromT + " " + v.text + " to " + toT + "\n";
+    append(fn, "  ", result(), " = bitcast ", fromT, " ", v.text, " to ", toT, "\n");
     return {r, to};
   }
   if (fk == TyKind::Vector && from->count == 1)
   {
     oneLaneVectorScalar(to, from, at); // MMX's __m64 as a 64-bit integer: its one lane
-    fn += "  " + result() + " = extractelement " + fromT + " " + v.text + ", i32 0\n";
+    append(fn, "  ", result(), " = extractelement ", fromT, " ", v.text, ", i32 0\n");
     return {r, to};
   }
   if (tk == TyKind::Vector && to->count == 1)
   {
     oneLaneVectorScalar(from, to, at); // MMX's __m64 of a 64-bit integer, its bits
-    fn += "  " + result() + " = bitcast " + fromT + " " + v.text + " to " + toT + "\n";
+    append(fn, "  ", result(), " = bitcast ", fromT, " ", v.text, " to ", toT, "\n");
     return {r, to};
   }
   auto number = [](TyKind k) { return k == TyKind::Float || k == TyKind::Int || k == TyKind::Char; };
@@ -732,8 +732,8 @@ auto codegen::Emitter::keepNull(const std::string& original, const std::string& 
   if (adjusted == original)
     return adjusted;
   std::string isNull = newTemp(), r = newTemp();
-  fn += "  " + isNull + " = icmp eq ptr " + original + ", null\n";
-  fn += "  " + r + " = select i1 " + isNull + ", ptr null, ptr " + adjusted + "\n";
+  append(fn, "  ", isNull, " = icmp eq ptr ", original, ", null\n");
+  append(fn, "  ", r, " = select i1 ", isNull, ", ptr null, ptr ", adjusted, "\n");
   return r;
 }
 
@@ -836,16 +836,16 @@ auto codegen::Emitter::derivedAddress(const std::vector<std::pair<std::string, u
   if (known)
   {
     std::string r = newTemp();
-    fn += "  " + r + " = getelementptr i8, ptr " + baseAddr + ", i64 " + (back ? "-" + std::to_string(back) : std::string("0")) + "\n";
+    append(fn, "  ", r, " = getelementptr i8, ptr ", baseAddr, ", i64 ", (back ? "-" + std::to_string(back) : std::string("0")), "\n");
     return r;
   }
   std::string offset = "ptr null";
   for (auto& [name, index] : path)
     offset = "ptr getelementptr (" + name + ", " + offset + ", i32 0, i32 " + std::to_string(index) + ")";
   std::string off = newTemp(), neg = newTemp(), r = newTemp();
-  fn += "  " + off + " = ptrtoint " + offset + " to i64\n";
-  fn += "  " + neg + " = sub i64 0, " + off + "\n";
-  fn += "  " + r + " = getelementptr i8, ptr " + baseAddr + ", i64 " + neg + "\n";
+  append(fn, "  ", off, " = ptrtoint ", offset, " to i64\n");
+  append(fn, "  ", neg, " = sub i64 0, ", off, "\n");
+  append(fn, "  ", r, " = getelementptr i8, ptr ", baseAddr, ", i64 ", neg, "\n");
   return r;
 }
 
@@ -936,7 +936,7 @@ auto codegen::Emitter::load(const std::string& addr, const Ty* ty, Node* at) -> 
   if (ty->kind == TyKind::Array)
   {
     std::string r = newTemp();
-    fn += "  " + r + " = getelementptr inbounds " + llType(ty, at) + ", ptr " + addr + ", i64 0, i64 0\n";
+    append(fn, "  ", r, " = getelementptr inbounds ", llType(ty, at), ", ptr ", addr, ", i64 0, i64 0\n");
     noteElementAlignment(addr, r, ty->inner, at);
     return {r, types.pointer(ty->inner)};
   }
@@ -970,7 +970,7 @@ auto codegen::Emitter::store(Value v, const std::string& addr, const Ty* ty, Nod
     {
       Value elem = convert(v, ty->inner, at);
       std::string elemAddr = newTemp();
-      fn += "  " + elemAddr + " = getelementptr inbounds " + llType(ty, at) + ", ptr " + addr + ", i64 0, i64 0\n";
+      append(fn, "  ", elemAddr, " = getelementptr inbounds ", llType(ty, at), ", ptr ", addr, ", i64 0, i64 0\n");
       noteElementAlignment(addr, elemAddr, ty->inner, at);
       fn += "  store " + llType(ty->inner, at) + " " + elem.text + ", ptr " + elemAddr + alignedAccess(elemAddr, ty->inner, at) + "\n";
     }
@@ -1007,13 +1007,13 @@ auto codegen::Emitter::thisPointer(Node* at) -> std::string
       else
       {
         self.addr = "%v" + std::to_string(temp++);
-        allocas += "  " + self.addr + " = alloca ptr\n";
+        append(allocas, "  ", self.addr, " = alloca ptr\n");
       }
     }
-    fn += "  store ptr " + self.pendingThis + ", ptr " + self.addr + "\n";
+    append(fn, "  store ptr ", self.pendingThis, ", ptr ", self.addr, "\n");
   }
   std::string r = newTemp();
-  fn += "  " + r + " = load ptr, ptr " + it->second.addr + "\n";
+  append(fn, "  ", r, " = load ptr, ptr ", it->second.addr, "\n");
   return r;
 }
 
@@ -1032,7 +1032,7 @@ auto codegen::Emitter::inlineParameterAddress(const Local& local) -> std::string
   if (local.inlineKey.empty())
     return localAddress(local); // (a parameter of the function's own code that it only reads: its slot holds its value)
   std::string slot = inlineSlot(local.inlineKey, local.inlineType);
-  fn += "  store " + local.inlineType + " " + local.inlineValue + ", ptr " + slot + "\n";
+  append(fn, "  store ", local.inlineType, " ", local.inlineValue, ", ptr ", slot, "\n");
   return slot;
 }
 
@@ -1046,7 +1046,7 @@ auto codegen::Emitter::resultAddress(const Value& v, Node* at) -> std::string
   if (isClass(v.ty) || isLambda(v.ty) || (v.ty && v.ty->isReference()))
     return v.text;
   std::string slot = newObjectSlot(v.ty, at);
-  fn += "  store " + llType(v.ty, at) + " " + v.text + ", ptr " + slot + "\n";
+  append(fn, "  store ", llType(v.ty, at), " ", v.text, ", ptr ", slot, "\n");
   return slot;
 }
 
@@ -1086,7 +1086,7 @@ auto codegen::Emitter::variableTemplateObject(NameExpr* n, VariableDecl* v, Node
 {
   std::string spelled;
   for (const auto& pair : variableTemplateArgs(n, v, at).pairs)
-    spelled += (spelled.empty() ? "" : ", ") + irString(pair.second);
+    append(spelled, (spelled.empty() ? "" : ", "), irString(pair.second));
   // A member variable template of a class template: an object for each instance of the class too, named by the instance
   // as a static member of one is (globalForOnce). Until 2026-12-01 `Wrapper<1>::val<2>` and `Wrapper<2>::val<2>` were one
   // object, "Wrapper::val<2>", holding the value of whichever module named it first: `*&Wrapper<2>::val<2>` read 3 for 4.
@@ -1118,7 +1118,7 @@ auto codegen::Emitter::variableTemplateObject(NameExpr* n, VariableDecl* v, Node
       unsupported(at, "a variable template built at startup (" + qualifiedName(v) + ")");
     if (declaredNames.claim(name))
     {
-      decls += "$" + name.substr(1) + " = comdat any\n";
+      append(decls, "$", name.substr(1), " = comdat any\n");
       decls += name + " = linkonce_odr global " + llType(t, at) + " " + (value ? value->text : zeroImage(t, at)) + ", comdat\n";
       if (value)
         record(Shared::VariableObject::Kind::Global, t, value->ty);
@@ -1136,7 +1136,7 @@ auto codegen::Emitter::variableTemplateObject(NameExpr* n, VariableDecl* v, Node
       unsupported(at, "a variable template whose value is not a constant (" + qualifiedName(v) + ", an object of " + types.toString(t, &symbols) + ")");
     if (declaredNames.claim(name))
     {
-      decls += "$" + name.substr(1) + " = comdat any\n";
+      append(decls, "$", name.substr(1), " = comdat any\n");
       decls += name + " = linkonce_odr constant " + llType(t, at) + " " + *text + ", comdat" + alignSuffix(t, variableAlignment(v, v, at), at) + "\n";
       record(Shared::VariableObject::Kind::Object, t, t);
     }
@@ -1145,8 +1145,8 @@ auto codegen::Emitter::variableTemplateObject(NameExpr* n, VariableDecl* v, Node
   Value value = rvalue(n);
   if (declaredNames.claim(name))
   {
-    decls += "$" + name.substr(1) + " = comdat any\n";
-    decls += name + " = linkonce_odr constant " + llType(value.ty, at) + " " + value.text + ", comdat\n";
+    append(decls, "$", name.substr(1), " = comdat any\n");
+    append(decls, name, " = linkonce_odr constant ", llType(value.ty, at), " ", value.text, ", comdat\n");
     record(Shared::VariableObject::Kind::Scalar, value.ty, value.ty);
   }
   return name;
@@ -1203,7 +1203,7 @@ auto codegen::Emitter::lvalue(Expr* e) -> std::string
         if (it->second.isRef)
         {
           std::string r = newTemp();
-          fn += "  " + r + " = load ptr, ptr " + localAddress(it->second) + "\n";
+          append(fn, "  ", r, " = load ptr, ptr ", localAddress(it->second), "\n");
           return r;
         }
         return localAddress(it->second);
@@ -1399,7 +1399,7 @@ auto codegen::Emitter::lvalue(Expr* e) -> std::string
       if (base.ty->kind != TyKind::Pointer)
         unsupported(e, "indexing a non-pointer");
       std::string r = newTemp();
-      fn += "  " + r + " = getelementptr inbounds " + llType(base.ty->inner, e) + ", ptr " + base.text + ", i64 " + index.text + "\n";
+      append(fn, "  ", r, " = getelementptr inbounds ", llType(base.ty->inner, e), ", ptr ", base.text, ", i64 ", index.text, "\n");
       noteElementAlignment(base.text, r, base.ty->inner, e);
       return r;
     }
@@ -1486,7 +1486,7 @@ auto codegen::Emitter::lvalue(Expr* e) -> std::string
         // `first ? a : b` with two lvalues is an lvalue: the address of the chosen one.
         Value cond = convert(rvalue(c->cond), types.boolType(), e, false, ConversionContext::Direct);
         std::string tL = newLabel("cond.then"), eL = newLabel("cond.else"), jL = newLabel("cond.end");
-        fn += "  br i1 " + cond.text + ", label %" + tL + ", label %" + eL + "\n";
+        append(fn, "  br i1 ", cond.text, ", label %", tL, ", label %", eL, "\n");
         size_t temps = statementTemps.size();
         startBlock(tL);
         std::string a = conditionalAddress(c->then, thenObject, t, e);
@@ -1500,7 +1500,7 @@ auto codegen::Emitter::lvalue(Expr* e) -> std::string
         emitBranch(jL);
         startBlock(jL);
         std::string r = newTemp();
-        fn += "  " + r + " = phi ptr [ " + a + ", %" + aEnd + " ], [ " + b + ", %" + bEnd + " ]\n";
+        append(fn, "  ", r, " = phi ptr [ ", a, ", %", aEnd, " ], [ ", b, ", %", bEnd, " ]\n");
         return r;
       }
       break;
@@ -1525,7 +1525,7 @@ auto codegen::Emitter::lvalue(Expr* e) -> std::string
   if (isClass(v.ty) || isLambda(v.ty))
     return v.text; // an object in memory already (a closure too: `auto&& add = [&](int x) {...};`)
   std::string slot = newObjectSlot(v.ty, e);
-  fn += "  store " + llType(v.ty, e) + " " + v.text + ", ptr " + slot + "\n";
+  append(fn, "  store ", llType(v.ty, e), " ", v.text, ", ptr ", slot, "\n");
   return slot;
 }
 
@@ -1615,18 +1615,18 @@ auto codegen::Emitter::emitGlobalConstructor(VariableDecl* v, const std::string&
       {
         auto lock = sharedLock();
         if (declaredNames.claim(guard))
-          decls += "$" + guard.substr(1) + " = comdat any\n" + guard + " = linkonce_odr thread_local global i1 false, comdat\n";
+          append(decls, "$", guard.substr(1), " = comdat any\n", guard, " = linkonce_odr thread_local global i1 false, comdat\n");
       }
       std::string guardHere = threadLocalAddress(guard);
-      fn += "  %tls.built = load i1, ptr " + guardHere + "\n  br i1 %tls.built, label %tls.done, label %tls.build\ntls.build:\n";
-      fn += "  store i1 true, ptr " + guardHere + "\n";
+      append(fn, "  %tls.built = load i1, ptr ", guardHere, "\n  br i1 %tls.built, label %tls.done, label %tls.build\ntls.build:\n");
+      append(fn, "  store i1 true, ptr ", guardHere, "\n");
       object = threadLocalAddress(name);
     }
     pushScope();
     if (builds && t->isReference() && init)
     {
       // (temporaries of static storage, never destroyed: staticReferenceTarget)
-      fn += "  store ptr " + staticReferenceTarget(v, name, t, init, at, perThread) + ", ptr " + object + "\n";
+      append(fn, "  store ptr ", staticReferenceTarget(v, name, t, init, at, perThread), ", ptr ", object, "\n");
     }
     else if (builds && init && (isClass(t) || (t->kind == TyKind::Array && init->kind == NodeKind::BraceInitExpr)))
       initializeExtending(object, t, v, init, name, perThread);
@@ -1684,7 +1684,7 @@ auto codegen::Emitter::ctorsText(unsigned k) -> std::string
   });
   std::string s = "@llvm.global_ctors = appending global [" + std::to_string(order.size()) + " x { i32, ptr, ptr }] [";
   for (size_t i = 0; i < order.size(); ++i)
-    s += std::string(i ? ", " : "") + "{ i32, ptr, ptr } { i32 65535, ptr " + order[i].function + ", ptr null }";
+    append(s, std::string(i ? ", " : ""), "{ i32, ptr, ptr } { i32 65535, ptr ", order[i].function, ", ptr null }");
   return table + s + "]\n";
 }
 
@@ -1973,7 +1973,7 @@ auto codegen::Emitter::threadLocalAddress(const std::string& global) -> std::str
   if (declaredNames.claim("@llvm.threadlocal.address.p0"))
     decls += "declare ptr @llvm.threadlocal.address.p0(ptr)\n";
   std::string address = newTemp();
-  fn += "  " + address + " = call ptr @llvm.threadlocal.address.p0(ptr " + global + ")\n";
+  append(fn, "  ", address, " = call ptr @llvm.threadlocal.address.p0(ptr ", global, ")\n");
   return address;
 }
 
@@ -2009,6 +2009,6 @@ auto codegen::Emitter::globalAddress(VariableDecl* v, Node* at, const Ty* classT
   if (!t || !t->isReference())
     return g;
   std::string p = newTemp();
-  fn += "  " + p + " = load ptr, ptr " + g + "\n";
+  append(fn, "  ", p, " = load ptr, ptr ", g, "\n");
   return p;
 }

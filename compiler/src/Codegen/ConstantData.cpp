@@ -294,7 +294,7 @@ auto codegen::Emitter::unionConstant(const ConstValue& v, const Ty* t, StructInf
         digits += hex[byte & 15];
       }
     }
-    out += (i ? ", " : "") + element + " " + digits;
+    append(out, (i ? ", " : ""), element, " ", digits);
   }
   return out + "] }";
 }
@@ -413,7 +413,7 @@ auto codegen::Emitter::constantText(const ConstValue& v, const Ty* t, Node* at, 
           return std::nullopt;
         std::string element = llType(t->inner, at), out = "[";
         for (uint32_t i = 0; i < t->count; ++i)
-          out += (i ? ", " : "") + element + " " + *e;
+          append(out, (i ? ", " : ""), element, " ", *e);
         return out + "]";
       }
       if (v.kind != ConstValue::Kind::Object || !v.parts || v.parts->size() != t->count)
@@ -426,7 +426,7 @@ auto codegen::Emitter::constantText(const ConstValue& v, const Ty* t, Node* at, 
         if (!e)
           return std::nullopt;
         allZero = allZero && zeroText(*e);
-        out += (i ? ", " : "") + element + " " + *e;
+        append(out, (i ? ", " : ""), element, " ", *e);
       }
       return allZero ? std::string("zeroinitializer") : out + "]";
     }
@@ -445,7 +445,7 @@ auto codegen::Emitter::constantText(const ConstValue& v, const Ty* t, Node* at, 
         if (!e)
           return std::nullopt;
         allZero = allZero && zeroText(*e);
-        out += (i ? ", " : "") + lane + " " + *e;
+        append(out, (i ? ", " : ""), lane, " ", *e);
       }
       return allZero ? std::string("zeroinitializer") : out + ">";
     }
@@ -541,16 +541,16 @@ auto codegen::Emitter::classConstant(const ConstValue& v, const Ty* t, Node* at,
       // A byte array's unit (SysV's, off Windows): its bytes, little-endian.
       value = "[";
       for (uint32_t b = 0; b < fieldTypes[i]->count; ++b)
-        value += (b ? ", i8 " : "i8 ") + std::to_string(int((units[i] >> (8 * b)) & 0xff));
+        append(value, (b ? ", i8 " : "i8 "), decimal(int((units[i] >> (8 * b)) & 0xff)));
       value += "]";
     }
     allZero = allZero && zeroText(value);
-    out += (i ? ", " : "") + (zeroSize[i] ? std::string("[0 x i8]") : llType(fieldTypes[i], at)) + " " + value;
+    append(out, (i ? ", " : ""), (zeroSize[i] ? std::string("[0 x i8]") : llType(fieldTypes[i], at)), " ", value);
   }
   if (info.empty)
-    out += std::string(fieldTypes.empty() ? "" : ", ") + "i8 0"; // its byte of its own
+    append(out, std::string(fieldTypes.empty() ? "" : ", "), "i8 0"); // its byte of its own
   if (info.tailPadding)
-    out += ", [" + std::to_string(info.tailPadding) + " x i8] zeroinitializer";
+    append(out, ", [", decimal(info.tailPadding), " x i8] zeroinitializer");
   out += info.packed ? " }>" : " }";
   return allZero ? std::string("zeroinitializer") : out;
 }
@@ -604,7 +604,7 @@ auto codegen::Emitter::addressConstant(const ConstTarget& target, Node* at) -> s
     type = types.unqualified(types.stripRef(type));
     if (type->kind == TyKind::Array)
     {
-      gep += ", i64 " + std::to_string(step);
+      append(gep, ", i64 ", decimal(step));
       type = type->inner;
       continue;
     }
@@ -624,7 +624,7 @@ auto codegen::Emitter::addressConstant(const ConstTarget& target, Node* at) -> s
         return std::nullopt;
       index = info.fieldIndex[members[k]];
     }
-    gep += ", i32 " + std::to_string(index);
+    append(gep, ", i32 ", decimal(index));
     type = info.fieldTypes[index];
   }
   return gep + ")";
@@ -1032,7 +1032,7 @@ auto codegen::Emitter::buildThreadLocal(const std::string& name) -> void
       threadLocalCache.emplace(name, init);
   }
   if (!init.empty() && !currentFunctionName.empty() && currentFunctionName != init)
-    fn += "  call void " + init + "()" + bundle() + "\n";
+    append(fn, "  call void ", init, "()", bundle(), "\n");
 }
 
 auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classTy) -> std::string
@@ -1124,7 +1124,7 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
     for (Decl* d : e->enumerators)
       if (d->kind == NodeKind::EnumeratorDecl)
         elements += std::string(elements.empty() ? "" : ", ") + element + " " + std::to_string(enumeratorValue(static_cast<EnumeratorDecl*>(d), enumeration));
-    decls += name + " = internal constant " + llType(t, at) + " [" + elements + "]\n";
+    append(decls, name, " = internal constant ", llType(t, at), " [", elements, "]\n");
     return name;
   }
   if (v->builtin == BUILTIN_EnumCount && v->parent && v->parent->kind == NodeKind::EnumDecl)
@@ -1150,7 +1150,7 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
     // (a duplicate in the link) or, where the library's is not linked, a zero read as its value.
     // Declared once, however many declarations name it.
     if (declaredNames.claim(name))
-      decls += name + " = external global " + llType(st, at) + "\n";
+      append(decls, name, " = external global ", llType(st, at), "\n");
     return name;
   }
   // `static constexpr T ValuesPerOne = T(1) << Bits`: the initializer typed for this instantiation.
@@ -1312,7 +1312,7 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
   // Defined in every module, merged by the linker (one instance per program). Two entries: the
   // shared text is sorted, and the definition (an `@` line) has to come after the struct types
   // (`%` lines) a constant initializer names; the comdat line (`$`) would sort first.
-  decls += "$" + name.substr(1) + " = comdat any\n";
+  append(decls, "$", name.substr(1), " = comdat any\n");
   // (A destructor may write: `const Lock lock;`'s, a const object's as any other's.)
   bool destroyed = !threadLocal && needsDestruction(st, at);
   decls += name + " = linkonce_odr " + (threadLocal ? "thread_local " : "") +

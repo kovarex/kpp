@@ -48,7 +48,7 @@ auto codegen::Emitter::instantiationNotes() -> std::string
     if (total > shownFirst + shownLast && i >= shownFirst && i < total - shownLast)
     {
       if (i == shownFirst)
-        notes += "\nnote: (" + std::to_string(total - shownFirst - shownLast) + " more instantiations)";
+        append(notes, "\nnote: (", decimal(total - shownFirst - shownLast), " more instantiations)");
       what = std::move(by);
       continue;
     }
@@ -59,10 +59,10 @@ auto codegen::Emitter::instantiationNotes() -> std::string
       if (offset == UINT32_MAX)
         notePlaceLost = true, offset = step->offset;
       size_t line = linesOf(step->file).line(offset);
-      notes += "\n" + sourceLocation(step->file->path, line) + ": note: in instantiation of " + what + " requested here";
+      append(notes, "\n", sourceLocation(step->file->path, line), ": note: in instantiation of ", what, " requested here");
     }
     else
-      notes += "\nnote: in instantiation of " + what + " requested by " + by;
+      append(notes, "\nnote: in instantiation of ", what, " requested by ", by);
     what = std::move(by);
   }
   return notes;

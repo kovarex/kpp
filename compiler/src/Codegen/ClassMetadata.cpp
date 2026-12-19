@@ -155,7 +155,7 @@ auto codegen::Emitter::initializerListTemporary(const Ty* listTy, BraceInitExpr*
     auto initializeElement = [&](Expr* value)
     {
       std::string slot = newTemp();
-      fn += "  " + slot + " = getelementptr inbounds " + llType(arrayTy, at) + ", ptr " + array + ", i64 0, i64 " + std::to_string(i++) + "\n";
+      append(fn, "  ", slot, " = getelementptr inbounds ", llType(arrayTy, at), ", ptr ", array, ", i64 0, i64 ", decimal(i++), "\n");
       initializeFrom(slot, element, value, at);
       parts.built(slot, element);
     };
@@ -183,10 +183,10 @@ auto codegen::Emitter::initializerListTemporary(const Ty* listTy, BraceInitExpr*
   const StructInfo& info = structFor(listTy, at);
   if (info.fieldDecls.size() < 2)
     unsupported(at, "an InitializerList class without its two fields");
-  fn += "  store ptr " + array + ", ptr " + gep(info.name, list, fieldIndexOf(info, info.fieldDecls[0])) + "\n";
+  append(fn, "  store ptr ", array, ", ptr ", gep(info.name, list, fieldIndexOf(info, info.fieldDecls[0])), "\n");
   // The count in its field's own type (the library's ContainerSize).
   uint32_t countField = fieldIndexOf(info, info.fieldDecls[1]);
-  fn += "  store " + llType(info.fieldTypes[countField], at) + " " + std::to_string(n) + ", ptr " + gep(info.name, list, countField) + "\n";
+  append(fn, "  store ", llType(info.fieldTypes[countField], at), " ", decimal(n), ", ptr ", gep(info.name, list, countField), "\n");
   return list;
 }
 
@@ -263,7 +263,7 @@ auto codegen::Emitter::textTemporary(BraceInitExpr* b, Node* at) -> std::string
       fargs.pairs.push_back({kind.thunk->templateParams[0], kind.type});
     std::string function = useFunction(kind.thunk, fargs, nullptr, at);
     std::string slot = newTemp();
-    fn += "  " + slot + " = getelementptr inbounds " + llType(arrayTy, at) + ", ptr " + array + ", i64 0, i64 " + std::to_string(i++) + "\n";
+    append(fn, "  ", slot, " = getelementptr inbounds ", llType(arrayTy, at), ", ptr ", array, ", i64 0, i64 ", decimal(i++), "\n");
     fn += "  store ptr " + address + ", ptr " + gep(pieceInfo.name, slot, fieldIndexOf(pieceInfo, pieceInfo.fieldDecls[0])) + "\n";
     fn += "  store ptr " + function + ", ptr " + gep(pieceInfo.name, slot, fieldIndexOf(pieceInfo, pieceInfo.fieldDecls[1])) + "\n";
   };
@@ -278,8 +278,8 @@ auto codegen::Emitter::textTemporary(BraceInitExpr* b, Node* at) -> std::string
       piece(a);
   }
   std::string text = newObjectSlot(textTy, at);
-  fn += "  store ptr " + array + ", ptr " + gep(info.name, text, piecesField) + "\n";
-  fn += "  store " + llType(info.fieldTypes[countField], at) + " " + std::to_string(n) + ", ptr " + gep(info.name, text, countField) + "\n";
+  append(fn, "  store ptr ", array, ", ptr ", gep(info.name, text, piecesField), "\n");
+  append(fn, "  store ", llType(info.fieldTypes[countField], at), " ", decimal(n), ", ptr ", gep(info.name, text, countField), "\n");
   return text;
 }
 
@@ -324,7 +324,7 @@ auto codegen::Emitter::constructArray(const std::string& addr, const Ty* t, Node
   auto constructAt = [&](const std::string& index)
   {
     std::string element = newTemp();
-    fn += "  " + element + " = getelementptr inbounds " + llType(t, at) + ", ptr " + addr + ", i64 0, i64 " + index + "\n";
+    append(fn, "  ", element, " = getelementptr inbounds ", llType(t, at), ", ptr ", addr, ", i64 0, i64 ", index, "\n");
     if (isClass(t->inner))
       defaultConstruct(element, t->inner, at);
     else if (t->inner->kind == TyKind::Array)
@@ -340,21 +340,21 @@ auto codegen::Emitter::constructArray(const std::string& addr, const Ty* t, Node
     return;
   }
   std::string slot = "%v" + std::to_string(temp++);
-  allocas += "  " + slot + " = alloca i64\n";
-  fn += "  store i64 0, ptr " + slot + "\n";
+  append(allocas, "  ", slot, " = alloca i64\n");
+  append(fn, "  store i64 0, ptr ", slot, "\n");
   parts.builtCounted(addr, t, slot); // (the loop's count: the elements built before the one under way)
   std::string loopL = newLabel("array.loop"), bodyL = newLabel("array.body"), endL = newLabel("array.end");
   emitBranch(loopL);
   startBlock(loopL);
   std::string index = newTemp(), done = newTemp();
-  fn += "  " + index + " = load i64, ptr " + slot + "\n";
-  fn += "  " + done + " = icmp eq i64 " + index + ", " + std::to_string(t->count) + "\n";
-  fn += "  br i1 " + done + ", label %" + endL + ", label %" + bodyL + "\n";
+  append(fn, "  ", index, " = load i64, ptr ", slot, "\n");
+  append(fn, "  ", done, " = icmp eq i64 ", index, ", ", decimal(t->count), "\n");
+  append(fn, "  br i1 ", done, ", label %", endL, ", label %", bodyL, "\n");
   startBlock(bodyL);
   constructAt(index);
   std::string next = newTemp();
-  fn += "  " + next + " = add i64 " + index + ", 1\n";
-  fn += "  store i64 " + next + ", ptr " + slot + "\n";
+  append(fn, "  ", next, " = add i64 ", index, ", 1\n");
+  append(fn, "  store i64 ", next, ", ptr ", slot, "\n");
   emitBranch(loopL);
   startBlock(endL);
 }
@@ -537,7 +537,7 @@ auto codegen::Emitter::destroy(const std::string& addr, const Ty* t, Node* at, b
       for (uint32_t i = 0; i < t->count; ++i)
       {
         std::string e = newTemp();
-        fn += "  " + e + " = getelementptr inbounds " + llType(t, at) + ", ptr " + addr + ", i64 0, i64 " + std::to_string(i) + "\n";
+        append(fn, "  ", e, " = getelementptr inbounds ", llType(t, at), ", ptr ", addr, ", i64 0, i64 ", decimal(i), "\n");
         scopes.back().push_back({e, t->inner});
       }
       popScope();
@@ -546,7 +546,7 @@ auto codegen::Emitter::destroy(const std::string& addr, const Ty* t, Node* at, b
     for (uint32_t i = t->count; i-- > 0;)
     {
       std::string e = newTemp();
-      fn += "  " + e + " = getelementptr inbounds " + llType(t, at) + ", ptr " + addr + ", i64 0, i64 " + std::to_string(i) + "\n";
+      append(fn, "  ", e, " = getelementptr inbounds ", llType(t, at), ", ptr ", addr, ", i64 0, i64 ", decimal(i), "\n");
       destroy(e, t->inner, at);
     }
     return;
@@ -674,14 +674,14 @@ auto codegen::Emitter::callDestructor(const std::string& dtor, const std::string
     if (!emittedShared["@kpp_destroy_unwinding"])
     {
       emittedShared["@kpp_destroy_unwinding"] = true;
-      shared += sharedComdat("@kpp_destroy_unwinding") +
+      append(shared, sharedComdat("@kpp_destroy_unwinding"),
                 "define linkonce_odr void @kpp_destroy_unwinding(ptr %dtor, ptr %object) comdat personality ptr @__C_specific_handler {\nentry:\n"
                 "  invoke void %dtor(ptr %object) to label %done unwind label %terminate\n"
                 "done:\n  call void asm sideeffect \"nop\", \"\"()\n  ret void\n"
-                "terminate:\n  %pad = cleanuppad within none []\n  call void @abort() [ \"funclet\"(token %pad) ]\n  unreachable\n}\n";
+                "terminate:\n  %pad = cleanuppad within none []\n  call void @abort() [ \"funclet\"(token %pad) ]\n  unreachable\n}\n");
     }
   }
-  fn += "  call void @kpp_destroy_unwinding(ptr " + dtor + ", ptr " + object + ")" + bundle() + "\n";
+  append(fn, "  call void @kpp_destroy_unwinding(ptr ", dtor, ", ptr ", object, ")", bundle(), "\n");
 }
 
 auto codegen::Emitter::destructionCalls(const Ty* t, Node* at, int depth) -> size_t
@@ -838,7 +838,7 @@ auto codegen::Emitter::constructEnum(const std::string& addr, const Ty* t, Span<
     // No default constructor declared: the implicit one stays beside the others, as a class's does (design.md 29,
     // kovarex 2026-11-21 for enums: RailLayer with `RailLayer(Deserialiser&, bool load = true)` had no default value),
     // and makes the zero value, as an enum without constructors does. A deleted one is chosen, and refused, above.
-    fn += "  store " + llType(e, at) + " 0, ptr " + addr + "\n"; // (not storeZero, which constructs an enum with constructors)
+    append(fn, "  store ", llType(e, at), " 0, ptr ", addr, "\n"); // (not storeZero, which constructs an enum with constructors)
     return;
   }
   if (ctor && (ctor->flags & DF_Delete) && argTypes.empty())
@@ -847,7 +847,7 @@ auto codegen::Emitter::constructEnum(const std::string& addr, const Ty* t, Span<
   {
     std::string list;
     for (const Ty* a : argTypes)
-      list += (list.empty() ? "" : ", ") + (a ? types.toString(a, &symbols) : std::string("?"));
+      append(list, (list.empty() ? "" : ", "), (a ? types.toString(a, &symbols) : std::string("?")));
     fail(at, argTypes.empty() ? "a value of " + types.toString(e, &symbols) + " is made without an initializer, and no constructor of it takes none"
                               : "no constructor of " + types.toString(e, &symbols) + " takes (" + list + ")");
   }
@@ -861,7 +861,7 @@ auto codegen::Emitter::constructedEnum(const Ty* t, Span<Expr*> args, Node* at) 
   std::string slot = newObjectSlot(e, at);
   constructEnum(slot, e, args, at);
   std::string v = newTemp();
-  fn += "  " + v + " = load " + llType(e, at) + ", ptr " + slot + "\n";
+  append(fn, "  ", v, " = load ", llType(e, at), ", ptr ", slot, "\n");
   return {v, e};
 }
 
@@ -1037,7 +1037,7 @@ auto codegen::Emitter::bindReferenceMember(const std::string& fieldAddr, const T
       }
       if (listed && extendingStatic.empty())
         extendedTemporaries.push_back(target);
-      fn += "  store ptr " + target + ", ptr " + fieldAddr + "\n";
+      append(fn, "  store ptr ", target, ", ptr ", fieldAddr, "\n");
       return;
     }
     if (isClass(types.stripRef(one->ty)))
@@ -1084,7 +1084,7 @@ auto codegen::Emitter::bindReferenceMember(const std::string& fieldAddr, const T
       else
         target = lvalue(one);
     }
-    fn += "  store ptr " + target + ", ptr " + fieldAddr + "\n";
+    append(fn, "  store ptr ", target, ", ptr ", fieldAddr, "\n");
   });
 }
 
@@ -1106,7 +1106,7 @@ auto codegen::Emitter::loadVptrs(const std::string& addr, const StructInfo& info
   for (const std::string& at : vptrAddresses(addr, info))
   {
     saved.push_back(newTemp());
-    fn += "  " + saved.back() + " = load ptr, ptr " + at + "\n";
+    append(fn, "  ", saved.back(), " = load ptr, ptr ", at, "\n");
     saved.push_back(at);
   }
   return saved;
@@ -1115,7 +1115,7 @@ auto codegen::Emitter::loadVptrs(const std::string& addr, const StructInfo& info
 auto codegen::Emitter::restoreVptrs(const std::vector<std::string>& saved) -> void
 {
   for (size_t i = 0; i + 1 < saved.size(); i += 2)
-    fn += "  store ptr " + saved[i] + ", ptr " + saved[i + 1] + "\n";
+    append(fn, "  store ptr ", saved[i], ", ptr ", saved[i + 1], "\n");
 }
 
 auto codegen::Emitter::vptrAddresses(const std::string& addr, const StructInfo& info) -> std::vector<std::string>
@@ -2358,7 +2358,7 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
   // arguments; until 2026-11-20 this read "codegen does not support a constructor of T taking 1 arguments yet")
   std::string list;
   for (Expr* a : args)
-    list += (list.empty() ? "" : ", ") + (a && a->ty ? types.toString(a->ty, &symbols) : std::string("?"));
+    append(list, (list.empty() ? "" : ", "), (a && a->ty ? types.toString(a->ty, &symbols) : std::string("?")));
   // (shown once: the checker's error from the construction's start to its last argument is that one, `Target t(input);`)
   uint32_t first = at ? at->token : 0, last = first;
   for (Expr* a : args)
@@ -2623,7 +2623,7 @@ auto codegen::Emitter::initializeArrayElements(const std::string& addr, const Ty
       if (!initializesWhole(et, one, at))
         unsupported(at, "an element of an array initialized from a pack expansion with its braces elided");
       std::string element = newTemp();
-      fn += "  " + element + " = getelementptr inbounds " + llType(t, at) + ", ptr " + addr + ", i64 0, i64 " + std::to_string(e) + "\n";
+      append(fn, "  ", element, " = getelementptr inbounds ", llType(t, at), ", ptr ", addr, ", i64 0, i64 ", decimal(e), "\n");
       initializeFrom(element, et, one, at);
       parts.built(element, et);
       ++e;
@@ -2633,7 +2633,7 @@ auto codegen::Emitter::initializeArrayElements(const std::string& addr, const Ty
   for (; e < t->count && next < values.size(); ++e)
   {
     std::string element = newTemp();
-    fn += "  " + element + " = getelementptr inbounds " + llType(t, at) + ", ptr " + addr + ", i64 0, i64 " + std::to_string(e) + "\n";
+    append(fn, "  ", element, " = getelementptr inbounds ", llType(t, at), ", ptr ", addr, ", i64 0, i64 ", decimal(e), "\n");
     if (initializesWhole(et, values[next], at))
       initializeFrom(element, et, values[next++], at);
     else
@@ -2652,7 +2652,7 @@ auto codegen::Emitter::initializeArrayElements(const std::string& addr, const Ty
     // The elements the values leave out, value-initialized as from `{}`: their default constructor
     // or default member initializers (D, 2026-11-05: they stayed zero), in one loop for many.
     std::string rest = newTemp();
-    fn += "  " + rest + " = getelementptr inbounds " + llType(t, at) + ", ptr " + addr + ", i64 0, i64 " + std::to_string(e) + "\n";
+    append(fn, "  ", rest, " = getelementptr inbounds ", llType(t, at), ", ptr ", addr, ", i64 0, i64 ", decimal(e), "\n");
     constructArray(rest, types.array(et, t->count - e), at);
   }
 }
@@ -2677,14 +2677,14 @@ auto codegen::Emitter::bindingAddress(VariableDecl* v, Node* e, std::string& out
   else if (it->second.isRef)
   {
     std::string r = newTemp();
-    fn += "  " + r + " = load ptr, ptr " + base + "\n";
+    append(fn, "  ", r, " = load ptr, ptr ", base, "\n");
     base = r;
   }
   const Ty* object = types.unqualified(types.stripRef(it->second.ty));
   if (object->kind == TyKind::Array)
   {
     std::string r = newTemp();
-    fn += "  " + r + " = getelementptr inbounds " + llType(object->inner, e) + ", ptr " + base + ", i64 " + std::to_string(index) + "\n";
+    append(fn, "  ", r, " = getelementptr inbounds ", llType(object->inner, e), ", ptr ", base, ", i64 ", decimal(index), "\n");
     out = r;
     return true;
   }
@@ -2729,7 +2729,7 @@ auto codegen::Emitter::bindingAddress(VariableDecl* v, Node* e, std::string& out
   if (const Ty* ft = fieldTypeIn(owner, member, e); ft && ft->isReference())
   {
     std::string referenced = newTemp();
-    fn += "  " + referenced + " = load ptr, ptr " + out + "\n";
+    append(fn, "  ", referenced, " = load ptr, ptr ", out, "\n");
     out = referenced;
   }
   return true;
@@ -2842,7 +2842,7 @@ auto codegen::Emitter::elementAs(const std::string& addr, const Ty* elementTy, c
     }
     Value converted = convert(load(addr, et, at), target, at);
     std::string slot = newObjectSlot(target, at);
-    fn += "  store " + llType(target, at) + " " + converted.text + ", ptr " + slot + "\n";
+    append(fn, "  store ", llType(target, at), " ", converted.text, ", ptr ", slot, "\n");
     return slot;
   }
   if (!elementOfOtherClass(elementTy, vt, at))
@@ -2911,7 +2911,7 @@ auto codegen::Emitter::constructFromVector(const std::string& addr, const Ty* cl
   if (copyInit && global.isExplicit(ctor, global.classArgsOf(canonicalClass(cls, at))))
     fail(at, "copy-initialising " + types.toString(cls, &symbols) + " from a vector (" + types.toString(v.ty, &symbols) + ") by its explicit constructor");
   std::string slot = newObjectSlot(v.ty, at);
-  fn += "  store " + llType(v.ty, at) + " " + v.text + ", ptr " + slot + "\n";
+  append(fn, "  store ", llType(v.ty, at), " ", v.text, ", ptr ", slot, "\n");
   VariableDecl vector{};
   vector.kind = NodeKind::VariableDecl;
   vector.token = at->token;
@@ -3064,17 +3064,17 @@ auto codegen::Emitter::loadBitfield(const std::string& addr, const BitfieldInfo&
   if (isSigned)
   {
     std::string left = newTemp();
-    fn += "  " + left + " = shl " + unitLl + " " + unit + ", " + std::to_string(unitBits - bits.shift - bits.width) + "\n";
+    append(fn, "  ", left, " = shl ", unitLl, " ", unit, ", ", decimal(unitBits - bits.shift - bits.width), "\n");
     r = newTemp();
-    fn += "  " + r + " = ashr " + unitLl + " " + left + ", " + std::to_string(unitBits - bits.width) + "\n";
+    append(fn, "  ", r, " = ashr ", unitLl, " ", left, ", ", decimal(unitBits - bits.width), "\n");
   }
   else
   {
     std::string shifted = newTemp();
-    fn += "  " + shifted + " = lshr " + unitLl + " " + unit + ", " + std::to_string(bits.shift) + "\n";
+    append(fn, "  ", shifted, " = lshr ", unitLl, " ", unit, ", ", decimal(bits.shift), "\n");
     r = newTemp();
     uint64_t mask = bits.width >= 64 ? ~0ull : ((1ull << bits.width) - 1);
-    fn += "  " + r + " = and " + unitLl + " " + shifted + ", " + std::to_string(mask) + "\n";
+    append(fn, "  ", r, " = and ", unitLl, " ", shifted, ", ", decimal(mask), "\n");
   }
   // (a byte array's unit is no integer type of the member's: the value converts with the
   // member's own signedness, sign-extended by the shifts above)
@@ -3082,7 +3082,7 @@ auto codegen::Emitter::loadBitfield(const std::string& addr, const BitfieldInfo&
   if (valueTy->kind == TyKind::Bool)
   {
     std::string b = newTemp();
-    fn += "  " + b + " = icmp ne " + unitLl + " " + r + ", 0\n";
+    append(fn, "  ", b, " = icmp ne ", unitLl, " ", r, ", 0\n");
     return {b, valueTy};
   }
   // (as a cast: the unit's bits are the field's value, an enumeration's too; the program's own
@@ -3097,10 +3097,10 @@ auto codegen::Emitter::storeBitfield(Value v, const std::string& addr, const Bit
   uint64_t mask = bits.width >= 64 ? ~0ull : ((1ull << bits.width) - 1);
   std::string old = newTemp(), cleared = newTemp(), masked = newTemp(), shifted = newTemp(), merged = newTemp();
   fn += "  " + old + " = load " + unitLl + ", ptr " + addr + (bits.bytes ? ", align 1" : alignedAccess(addr, bits.unit, at)) + "\n";
-  fn += "  " + cleared + " = and " + unitLl + " " + old + ", " + std::to_string(~(mask << bits.shift)) + "\n";
-  fn += "  " + masked + " = and " + unitLl + " " + asUnit.text + ", " + std::to_string(mask) + "\n";
-  fn += "  " + shifted + " = shl " + unitLl + " " + masked + ", " + std::to_string(bits.shift) + "\n";
-  fn += "  " + merged + " = or " + unitLl + " " + cleared + ", " + shifted + "\n";
+  append(fn, "  ", cleared, " = and ", unitLl, " ", old, ", ", decimal(~(mask << bits.shift)), "\n");
+  append(fn, "  ", masked, " = and ", unitLl, " ", asUnit.text, ", ", decimal(mask), "\n");
+  append(fn, "  ", shifted, " = shl ", unitLl, " ", masked, ", ", decimal(bits.shift), "\n");
+  append(fn, "  ", merged, " = or ", unitLl, " ", cleared, ", ", shifted, "\n");
   fn += "  store " + unitLl + " " + merged + ", ptr " + addr + (bits.bytes ? ", align 1" : alignedAccess(addr, bits.unit, at)) + "\n";
 }
 
@@ -3158,7 +3158,7 @@ auto codegen::Emitter::addressOfDecl(Decl* d, Node* e) -> std::string
     if (it->second.isRef)
     {
       std::string r = newTemp();
-      fn += "  " + r + " = load ptr, ptr " + localAddress(it->second) + "\n";
+      append(fn, "  ", r, " = load ptr, ptr ", localAddress(it->second), "\n");
       return r;
     }
     return localAddress(it->second);
@@ -3658,8 +3658,8 @@ auto codegen::Emitter::transferArray(const std::string& dst, const std::string& 
   auto transferAt = [&](const std::string& index)
   {
     std::string to = newTemp(), from = newTemp();
-    fn += "  " + to + " = getelementptr inbounds " + llType(t, at) + ", ptr " + dst + ", i64 0, i64 " + index + "\n";
-    fn += "  " + from + " = getelementptr inbounds " + llType(t, at) + ", ptr " + src + ", i64 0, i64 " + index + "\n";
+    append(fn, "  ", to, " = getelementptr inbounds ", llType(t, at), ", ptr ", dst, ", i64 0, i64 ", index, "\n");
+    append(fn, "  ", from, " = getelementptr inbounds ", llType(t, at), ", ptr ", src, ", i64 0, i64 ", index, "\n");
     const Ty* element = types.unqualified(t->inner);
     if (element->kind == TyKind::Array)
       transferArray(to, from, element, at, move, assign);
@@ -3682,22 +3682,22 @@ auto codegen::Emitter::transferArray(const std::string& dst, const std::string& 
     return;
   }
   std::string slot = "%v" + std::to_string(temp++);
-  allocas += "  " + slot + " = alloca i64\n";
-  fn += "  store i64 0, ptr " + slot + "\n";
+  append(allocas, "  ", slot, " = alloca i64\n");
+  append(fn, "  store i64 0, ptr ", slot, "\n");
   if (!assign)
     parts.builtCounted(dst, t, slot);
   std::string loopL = newLabel("array.loop"), bodyL = newLabel("array.body"), endL = newLabel("array.end");
   emitBranch(loopL);
   startBlock(loopL);
   std::string index = newTemp(), done = newTemp();
-  fn += "  " + index + " = load i64, ptr " + slot + "\n";
-  fn += "  " + done + " = icmp eq i64 " + index + ", " + std::to_string(t->count) + "\n";
-  fn += "  br i1 " + done + ", label %" + endL + ", label %" + bodyL + "\n";
+  append(fn, "  ", index, " = load i64, ptr ", slot, "\n");
+  append(fn, "  ", done, " = icmp eq i64 ", index, ", ", decimal(t->count), "\n");
+  append(fn, "  br i1 ", done, ", label %", endL, ", label %", bodyL, "\n");
   startBlock(bodyL);
   transferAt(index);
   std::string next = newTemp();
-  fn += "  " + next + " = add i64 " + index + ", 1\n";
-  fn += "  store i64 " + next + ", ptr " + slot + "\n";
+  append(fn, "  ", next, " = add i64 ", index, ", 1\n");
+  append(fn, "  store i64 ", next, ", ptr ", slot, "\n");
   emitBranch(loopL);
   startBlock(endL);
 }
@@ -4014,7 +4014,7 @@ auto codegen::Emitter::initializeFrom(const std::string& addr, const Ty* t, Expr
     auto* c = static_cast<ConditionalExpr*>(init);
     Value cond = convert(rvalue(c->cond), types.boolType(), at, false, ConversionContext::Direct);
     std::string tL = newLabel("cond.then"), eL = newLabel("cond.else"), jL = newLabel("cond.end");
-    fn += "  br i1 " + cond.text + ", label %" + tL + ", label %" + eL + "\n";
+    append(fn, "  br i1 ", cond.text, ", label %", tL, ", label %", eL, "\n");
     for (int branch = 0; branch < 2; ++branch)
     {
       startBlock(branch == 0 ? tL : eL);

@@ -10,6 +10,7 @@
 #include "source.hpp"
 #include "Restore.hpp"
 #include "LineStarts.hpp"
+#include "AppendText.hpp"
 #include <map>
 #include <memory>
 #include <set>

@@ -1006,7 +1006,7 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
       auto parameter = [&](const std::string& type)
       {
         std::string pn = "%p" + std::to_string(next++);
-        params += (params.empty() ? "" : ", ") + type + " " + pn;
+        append(params, (params.empty() ? "" : ", "), type, " ", pn);
         return pn;
       };
       for (size_t i = 0; i < s.paramTypes.size(); ++i)
@@ -1083,8 +1083,8 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
       if (currentClassTy && sh.fullDebugInfo)
       {
         self.addr = "%v" + std::to_string(temp++);
-        allocas += "  " + self.addr + " = alloca ptr\n";
-        fn += "  store ptr " + paramNames[slot] + ", ptr " + self.addr + "\n";
+        append(allocas, "  ", self.addr, " = alloca ptr\n");
+        append(fn, "  store ptr ", paramNames[slot], ", ptr ", self.addr, "\n");
         debugVariable("this", f, self.addr, types.pointer(types.qualified(currentClassTy, f->flags & DF_Const, f->flags & DF_Volatile)), 1, true); // (a const one's points to const, as clang's)
       }
       locals[nullptr] = self;
@@ -1125,8 +1125,8 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
         {
           bool isRef = pt->isReference();
           std::string ps = "%v" + std::to_string(temp++);
-          allocas += "  " + ps + " = alloca " + (isRef ? std::string("ptr") : parameterType(pt, f)) + "\n";
-          fn += "  store " + (isRef ? std::string("ptr") : parameterType(pt, f)) + " " + paramNames[slot] + ", ptr " + ps + "\n";
+          append(allocas, "  ", ps, " = alloca ", (isRef ? std::string("ptr") : parameterType(pt, f)), "\n");
+          append(fn, "  store ", (isRef ? std::string("ptr") : parameterType(pt, f)), " ", paramNames[slot], ", ptr ", ps, "\n");
           local = {ps, pt, isRef};
           referenceByValue(local, paramNames[slot]);
           if (!isRef && !pd->isPack && onlyRead.count(pd) && ParameterReads::scalar(pt))
@@ -1146,8 +1146,8 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
           if (isAggregate(pt) && sh.fullDebugInfo && debugFile && debugFile == currentFile && inlining.empty())
           {
             address = "%v" + std::to_string(temp++);
-            allocas += "  " + address + " = alloca ptr\n";
-            fn += "  store ptr " + paramNames[slot] + ", ptr " + address + "\n";
+            append(allocas, "  ", address, " = alloca ptr\n");
+            append(fn, "  store ptr ", paramNames[slot], ", ptr ", address, "\n");
             indirect = true;
           }
           debugVariable(sym(pd->name) + (pd->isPack ? "#" + std::to_string(k) : std::string()), pd, address, pt,
@@ -1172,15 +1172,15 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
       {
         // A class result (a defaulted operator<=>'s strong_ordering): into the result slot.
         if (!sretAddr.empty() && r.ty && isClass(r.ty))
-          fn += "  store i8 " + orderOf(r, f).text + ", ptr " + gep(structFor(currentReturn, f).name, sretAddr, 0) + "\n";
+          append(fn, "  store i8 ", orderOf(r, f).text, ", ptr ", gep(structFor(currentReturn, f).name, sretAddr, 0), "\n");
         fn += "  ret void\n";
       }
       else if (currentReturn->kind == TyKind::Void)
         fn += "  ret void\n";
       else if (currentReturn->isReference())
-        fn += "  ret ptr " + r.text + "\n";
+        append(fn, "  ret ptr ", r.text, "\n");
       else
-        fn += "  ret " + llType(currentReturn, f) + " " + r.text + "\n";
+        append(fn, "  ret ", llType(currentReturn, f), " ", r.text, "\n");
       addFunction(name, functionText(header));
       currentArgs = nullptr;
       currentClassTy = nullptr;
@@ -1194,7 +1194,7 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
     // assigns `this` on some paths only (`ActivationType(input, key) { if (auto t = input.findp(key)) this = ...; }`) left
     // the storage's garbage on the others (coordinator 2026-11-23, a later switch on it aborted).
     if ((f->flags & DF_Constructor) && !isClass(currentClassTy) && currentClassTy && currentClassTy->kind == TyKind::Enum)
-      fn += "  store " + llType(currentClassTy, f) + " 0, ptr " + thisPointer(f) + "\n";
+      append(fn, "  store ", llType(currentClassTy, f), " 0, ptr ", thisPointer(f), "\n");
     if ((f->flags & DF_Constructor) && isClass(currentClassTy) && !constructorTryOf(f))
     {
       std::string held = holdTestCall(f);
@@ -1255,7 +1255,7 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
       else // falling off the end (after a throw, usually): a zero rather than `unreachable`, see emitThrow
       {
         endReached(f->body);
-        fn += "  ret " + (currentReturn->isReference() ? std::string("ptr null") : llType(currentReturn, f) + " zeroinitializer") + "\n";
+        append(fn, "  ret ", (currentReturn->isReference() ? std::string("ptr null") : llType(currentReturn, f) + " zeroinitializer"), "\n");
       }
     }
     coverFinish();
@@ -1312,10 +1312,10 @@ auto codegen::Emitter::checkLayoutAssert(const GlobalScope::LayoutStaticAssert& 
   else if (s->message && s->message->kind == NodeKind::LiteralExpr && s->file && s->file->tokens && !s->file->tokens->empty())
   {
     const Token& t = (*s->file->tokens)[std::min<size_t>(s->message->token, s->file->tokens->size() - 1)];
-    message += ": " + std::string(s->file->text.substr(t.offset, t.length));
+    append(message, ": ", std::string(s->file->text.substr(t.offset, t.length)));
   }
   if (v && !a.instance.empty())
-    message += " (in " + a.instance + ")";
+    append(message, " (in ", a.instance, ")");
   error(s, message);
 }
 

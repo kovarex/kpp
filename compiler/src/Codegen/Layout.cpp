@@ -1136,7 +1136,7 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
     info.requiredAlign = std::max(info.requiredAlign, requiredAlignment(field, at));
   std::string line = info.name + " = type " + (info.packed ? "<{ " : "{ ");
   for (size_t i = 0; i < info.fieldTypes.size(); ++i)
-    line += (i ? ", " : "") + (info.zeroSize[i] ? std::string("[0 x i8]") : llType(info.fieldTypes[i], c));
+    append(line, (i ? ", " : ""), (info.zeroSize[i] ? std::string("[0 x i8]") : llType(info.fieldTypes[i], c)));
   for (Decl* m : info.fieldDecls)
   {
     const Ty* held = types.unqualified(info.fieldTypes[fieldIndexOf(info, m)]);
@@ -1149,7 +1149,7 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
   if (info.empty)
     line += info.fieldTypes.empty() ? "i8" : ", i8"; // one byte of its own as an object
   if (tailPadding)
-    line += ", [" + std::to_string(tailPadding) + " x i8]";
+    append(line, ", [", decimal(tailPadding), " x i8]");
   line += info.packed ? " }>\n" : " }\n";
   typeLine = line;
   // Its size and alignment, final with the layout (classSizeAndAlign reads them; alignPadding
@@ -1453,7 +1453,7 @@ auto codegen::Emitter::classIrName(const Ty* key, const StructInfo& info) -> std
   std::string name = irString(key);
   const size_t hashed = std::string("%struct.").size() + 16; // "%struct." and 16 hex digits
   if (info.name.size() > hashed && info.name[hashed] == '.')
-    name += "#" + info.name.substr(hashed + 1);
+    append(name, "#", info.name.substr(hashed + 1));
   return name;
 }
 
@@ -1499,7 +1499,7 @@ auto codegen::Emitter::emitVtables(const Ty* key, StructInfo& info, Node* at) ->
         thunks += adjustingThunk(thunk, target, slot, subobjectAtNull(key, table.path, at), subobjectAtNull(key, slot.ownerPath, at), at, move);
         target = thunk;
       }
-      entries += ", ptr " + target;
+      append(entries, ", ptr ", target);
     }
     std::string tableType = "[" + std::to_string(table.slots.size() + 3) + " x ptr]";
     // On Windows, the name MSVC gives the table at its address point (`??_7Square@@6B@`, one of
@@ -1524,12 +1524,12 @@ auto codegen::Emitter::emitVtables(const Ty* key, StructInfo& info, Node* at) ->
     table.vptrValue = "getelementptr inbounds (" + tableType + ", ptr " + table.name + ", i64 0, i64 3)";
     if (!symbol.empty() && msvcTableNames.insert(symbol).second)
     {
-      text += "$\"" + symbol + "\" = comdat any\n" + table.name + " = private unnamed_addr constant " + tableType + " [" + entries + "], comdat($\"" + symbol +
-              "\")\n@\"" + symbol + "\" = unnamed_addr alias i8, " + table.vptrValue + "\n";
+      append(text, "$\"", symbol, "\" = comdat any\n", table.name, " = private unnamed_addr constant ", tableType, " [", entries, "], comdat($\"", symbol,
+              "\")\n@\"", symbol, "\" = unnamed_addr alias i8, ", table.vptrValue, "\n");
       table.vptrValue = "@\"" + symbol + "\"";
     }
     else
-      text += "$" + table.name.substr(1) + " = comdat any\n" + table.name + " = linkonce_odr constant " + tableType + " [" + entries + "], comdat\n";
+      append(text, "$", table.name.substr(1), " = comdat any\n", table.name, " = linkonce_odr constant ", tableType, " [", entries, "], comdat\n");
   }
   msvcTableNames.clear();
   info.vtables = std::move(tables);
@@ -1579,7 +1579,7 @@ auto codegen::Emitter::msvcClassName(const Ty* cls) -> std::string
     for (char ch : name)
       if (!(isalnum((unsigned char)ch) || ch == '_'))
         return {};
-    out += name + "@";
+    append(out, name, "@");
   }
   return out + "@";
 }
@@ -1635,8 +1635,8 @@ auto codegen::Emitter::memberFunctionParts(const std::string& value) -> std::pai
     if (size_t comma = value.rfind(", i32 "); comma != std::string::npos && value.size() > 2 && value.compare(value.size() - 2, 2, " }") == 0)
       return {value.substr(6, comma - 6), value.substr(comma + 6, value.size() - 2 - comma - 6)};
   std::string function = newTemp(), adjustment = newTemp();
-  fn += "  " + function + " = extractvalue { ptr, i32 } " + value + ", 0\n";
-  fn += "  " + adjustment + " = extractvalue { ptr, i32 } " + value + ", 1\n";
+  append(fn, "  ", function, " = extractvalue { ptr, i32 } ", value, ", 0\n");
+  append(fn, "  ", adjustment, " = extractvalue { ptr, i32 } ", value, ", 1\n");
   return {function, adjustment};
 }
 
@@ -1646,8 +1646,8 @@ auto codegen::Emitter::memberFunctionValue(const std::string& function, const st
   if ((function == "null" || (!function.empty() && function[0] == '@')) && constantNumber(adjustment))
     return function == "null" && adjustment == "0" ? std::string("zeroinitializer") : "{ ptr " + function + ", i32 " + adjustment + " }";
   std::string first = newTemp(), whole = newTemp();
-  fn += "  " + first + " = insertvalue { ptr, i32 } poison, ptr " + function + ", 0\n";
-  fn += "  " + whole + " = insertvalue { ptr, i32 } " + first + ", i32 " + adjustment + ", 1\n";
+  append(fn, "  ", first, " = insertvalue { ptr, i32 } poison, ptr ", function, ", 0\n");
+  append(fn, "  ", whole, " = insertvalue { ptr, i32 } ", first, ", i32 ", adjustment, ", 1\n");
   return whole;
 }
 
@@ -1707,19 +1707,19 @@ auto codegen::Emitter::adjustingThunk(const std::string& name, const std::string
   std::string params, args;
   for (size_t i = 1; i < s.paramTypes.size(); ++i)
   {
-    params += ", " + s.paramTypes[i] + " %p" + std::to_string(i);
-    args += ", " + s.paramTypes[i] + " %p" + std::to_string(i);
+    append(params, ", ", s.paramTypes[i], " %p", decimal(i));
+    append(args, ", ", s.paramTypes[i], " %p", decimal(i));
   }
   std::string body = "  %to = ptrtoint ptr " + to + " to i64\n  %from = ptrtoint ptr " + from + " to i64\n  %d = sub i64 %to, %from\n"
                      "  %this1 = getelementptr i8, ptr %this, i64 %d\n";
   if (s.returnType == "void")
-    body += "  tail call void " + target + "(ptr %this1" + args + ")\n  ret void\n";
+    append(body, "  tail call void ", target, "(ptr %this1", args, ")\n  ret void\n");
   else if (!move.bytes)
-    body += "  %r = tail call " + s.returnType + " " + target + "(ptr %this1" + args + ")\n  ret " + s.returnType + " %r\n";
+    append(body, "  %r = tail call ", s.returnType, " ", target, "(ptr %this1", args, ")\n  ret ", s.returnType, " %r\n");
   else
   {
     // The override's result moved to the base its callers here expect; a null pointer stays null.
-    body += "  %r = call ptr " + target + "(ptr %this1" + args + ")\n  %moved = getelementptr i8, ptr %r, i64 " + std::to_string(move.bytes) + "\n";
+    append(body, "  %r = call ptr ", target, "(ptr %this1", args, ")\n  %moved = getelementptr i8, ptr %r, i64 ", decimal(move.bytes), "\n");
     body += move.pointer ? "  %null = icmp eq ptr %r, null\n  %result = select i1 %null, ptr null, ptr %moved\n  ret ptr %result\n" : "  ret ptr %moved\n";
   }
   return "$" + name.substr(1) + " = comdat any\ndefine linkonce_odr " + s.returnType + " " + name + "(ptr %this" + params + ") comdat {\nentry:\n" + body + "}\n";
@@ -1833,8 +1833,8 @@ auto codegen::Emitter::descriptorFor(const Ty* cls, Node* at) -> std::string
     std::string offset = index < info.fieldOffsets.size()
                            ? std::to_string(info.fieldOffsets[index])
                            : "ptrtoint (ptr getelementptr (" + structName + ", ptr null, i32 0, i32 " + std::to_string(index) + ") to i64)";
-    list += (list.empty() ? "" : ", ") + std::string("{ ptr, i64, i64 } { ptr ") + descriptorFor(info.fieldTypes[index], at) + ", i64 " + offset +
-            ", i64 " + (info.basePublic[i] ? "1" : "0") + " }";
+    append(list, (list.empty() ? "" : ", "), std::string("{ ptr, i64, i64 } { ptr "), descriptorFor(info.fieldTypes[index], at), ", i64 ", offset,
+            ", i64 ", (info.basePublic[i] ? "1" : "0"), " }");
   }
   std::vector<BaseSubobject> subobjects = baseSubobjects(key, at);
   std::unordered_set<const Ty*> distinct;
@@ -1888,7 +1888,7 @@ auto codegen::Emitter::methodKey(FunctionDecl* f) -> std::string
   const Ty* ft = declType(f);
   k += "(";
   for (size_t i = 0; ft && ft->kind == TyKind::Function && i < ft->args.size(); ++i)
-    k += (i ? ", " : "") + types.toString(ft->args[i], &symbols);
+    append(k, (i ? ", " : ""), types.toString(ft->args[i], &symbols));
   k += ")";
   if (f->flags & DF_Const)
     k += " const";
@@ -1947,9 +1947,9 @@ auto codegen::Emitter::loadSlot(const std::string& addr, int slot) -> std::strin
   std::string vptr = newTemp();
   fn += "  " + vptr + " = load ptr, ptr " + addr + vptrAccess(sh.sanitizeThread) + "\n";
   std::string entry = newTemp();
-  fn += "  " + entry + " = getelementptr inbounds ptr, ptr " + vptr + ", i64 " + std::to_string(slot) + "\n";
+  append(fn, "  ", entry, " = getelementptr inbounds ptr, ptr ", vptr, ", i64 ", decimal(slot), "\n");
   std::string fp = newTemp();
-  fn += "  " + fp + " = load ptr, ptr " + entry + "\n";
+  append(fn, "  ", fp, " = load ptr, ptr ", entry, "\n");
   return fp;
 }
 
@@ -1979,11 +1979,11 @@ auto codegen::Emitter::gep(const std::string& structName, const std::string& add
   if (!capture)
     if (auto layout = layoutByName.find(structName); layout != layoutByName.end() && index < layout->second->fieldOffsets.size())
     {
-      fn += "  " + r + " = getelementptr inbounds i8, ptr " + addr + ", i64 " + std::to_string(layout->second->fieldOffsets[index]) + "\n";
+      append(fn, "  ", r, " = getelementptr inbounds i8, ptr ", addr, ", i64 ", decimal(layout->second->fieldOffsets[index]), "\n");
       noteFieldAlignment(structName, index, addr, r);
       return r;
     }
-  fn += "  " + r + " = getelementptr inbounds " + structName + ", ptr " + addr + ", i32 0, i32 " + std::to_string(index) + "\n";
+  append(fn, "  ", r, " = getelementptr inbounds ", structName, ", ptr ", addr, ", i32 0, i32 ", decimal(index), "\n");
   if (!capture) // (its alignment its type's, as for every closure: noteFieldAlignment)
     noteFieldAlignment(structName, index, addr, r);
   return r;

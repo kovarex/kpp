@@ -132,31 +132,31 @@
     void forEachElement(const std::string& base, const Ty* t, const std::string& first, const std::string& count, bool backwards, Node* at, F&& body)
     {
       std::string slot = "%v" + std::to_string(temp++);
-      allocas += "  " + slot + " = alloca i64\n";
-      fn += "  store i64 " + (backwards ? count : first) + ", ptr " + slot + "\n";
+      append(allocas, "  ", slot, " = alloca i64\n");
+      append(fn, "  store i64 ", (backwards ? count : first), ", ptr ", slot, "\n");
       std::string loopL = newLabel("array.loop"), bodyL = newLabel("array.body"), endL = newLabel("array.end");
       emitBranch(loopL);
       startBlock(loopL);
       std::string index = newTemp(), done = newTemp();
-      fn += "  " + index + " = load i64, ptr " + slot + "\n";
-      fn += "  " + done + " = icmp " + (backwards ? "eq i64 " + index + ", 0" : "uge i64 " + index + ", " + count) + "\n";
-      fn += "  br i1 " + done + ", label %" + endL + ", label %" + bodyL + "\n";
+      append(fn, "  ", index, " = load i64, ptr ", slot, "\n");
+      append(fn, "  ", done, " = icmp ", (backwards ? "eq i64 " + index + ", 0" : "uge i64 " + index + ", " + count), "\n");
+      append(fn, "  br i1 ", done, ", label %", endL, ", label %", bodyL, "\n");
       startBlock(bodyL);
       std::string i = index;
       if (backwards)
       {
         i = newTemp();
-        fn += "  " + i + " = sub i64 " + index + ", 1\n";
-        fn += "  store i64 " + i + ", ptr " + slot + "\n";
+        append(fn, "  ", i, " = sub i64 ", index, ", 1\n");
+        append(fn, "  store i64 ", i, ", ptr ", slot, "\n");
       }
       std::string element = newTemp();
-      fn += "  " + element + " = getelementptr inbounds " + llType(t, at) + ", ptr " + base + ", i64 " + i + "\n";
+      append(fn, "  ", element, " = getelementptr inbounds ", llType(t, at), ", ptr ", base, ", i64 ", i, "\n");
       body(element);
       if (!backwards)
       {
         std::string next = newTemp();
-        fn += "  " + next + " = add i64 " + index + ", 1\n";
-        fn += "  store i64 " + next + ", ptr " + slot + "\n";
+        append(fn, "  ", next, " = add i64 ", index, ", 1\n");
+        append(fn, "  store i64 ", next, ", ptr ", slot, "\n");
       }
       emitBranch(loopL);
       startBlock(endL);

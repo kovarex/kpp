@@ -100,7 +100,8 @@ Codegen writes LLVM IR as text on every thread (`--codegen-threads N`, `-j`'s by
 level 0 is the functions the program writes and its globals' initializers, and each level after it the
 instances the one before asked for, until none is asked for. Its threads are kept from one step to the next
 while a build's code is generated. Names come from contents and every list is sorted, so the IR does not depend
-on which thread emitted what.
+on which thread emitted what. A thread writes a function's lines into buffers it keeps from one function to the next,
+the parts of a line copied to their places at once (Codegen/AppendText.hpp), with no string made for a part.
 After the last level, the parts that prepare the modules' texts run side by side: the three shared texts are sorted at
 once, the scans of the shared declarations and of the constants homed in one module run on threads of their own beside
 the classes' debug definitions, and the debugger's names of the classes and the classes that have a `debugValue` are

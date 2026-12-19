@@ -230,7 +230,7 @@
           continue;
         }
         std::string slot = inlineSlot(key, type);
-        fn += "  store " + type + " " + texts[i].substr(space + 1) + ", ptr " + slot + "\n";
+        append(fn, "  store ", type, " ", texts[i].substr(space + 1), ", ptr ", slot, "\n");
         bind(def->params[i], Local{slot, pt, isRef});
       }
       inlining.insert(def);

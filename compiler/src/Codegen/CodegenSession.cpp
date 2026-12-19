@@ -413,7 +413,7 @@ static std::string declareUndefined(const std::string& text, const NameKeyMap<st
         stubbed->insert(name);
     }
     else
-      out += "declare void " + name + "()\n";
+      append(out, "declare void ", name, "()\n");
   return out;
 }
 
@@ -663,7 +663,7 @@ static void pieceInputsOf(Emitter& e, const Shared& sh, unsigned k, uint64_t sha
     {
       aliases = d.name; // (its aliases in their order, as its piece's text writes them)
       for (const std::string& name : it->second)
-        aliases += " " + name;
+        append(aliases, " ", name);
       add(slot, 8, aliases);
     }
   }
@@ -2103,7 +2103,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
           e.currentFile = t->decl->file;
           e.error(t->decl, "the closure of " + e.irString(t) + " is used, but its lambda was never emitted");
         }
-        sh.decls += info.structName + " = type { i8 } ; left out by codegen errors\n";
+        append(sh.decls, info.structName, " = type { i8 } ; left out by codegen errors\n");
         placeholders = true;
       }
   }

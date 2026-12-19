@@ -538,7 +538,7 @@ auto codegen::Emitter::wideStringConstant(const std::string& utf8, int bits) -> 
   units.push_back(0);
   std::string unit = bits == 16 ? "i16" : "i32", elements;
   for (size_t i = 0; i < units.size(); ++i)
-    elements += std::string(i ? ", " : "") + unit + " " + std::to_string(units[i]);
+    append(elements, std::string(i ? ", " : ""), unit, " ", decimal(units[i]));
   std::string contents = "[" + std::to_string(units.size()) + " x " + unit + "] [" + elements + "]";
   auto [name, isNew] = constantName("@.wstr.", contents);
   if (isNew)
@@ -626,7 +626,7 @@ auto codegen::Emitter::parameterNamesConstant(FunctionDecl* function) -> std::st
   for (Decl* d : function->params)
   {
     auto* p = static_cast<ParamDecl*>(d);
-    contents += "ptr " + cStringConstant(p->name == UINT32_MAX ? std::string() : sym(p->name)) + ", ";
+    append(contents, "ptr ", cStringConstant(p->name == UINT32_MAX ? std::string() : sym(p->name)), ", ");
   }
   contents += "ptr null]";
   auto [name, isNew] = constantName("@.params.", contents);
@@ -661,7 +661,7 @@ auto codegen::Emitter::noteTableUser(const std::string& table) -> void
 auto codegen::Emitter::descriptorName(const std::string& descriptor) -> std::string
 {
   std::string n = newTemp();
-  fn += "  " + n + " = load ptr, ptr " + descriptor + "\n";
+  append(fn, "  ", n, " = load ptr, ptr ", descriptor, "\n");
   return n;
 }
 
@@ -716,7 +716,7 @@ auto codegen::Emitter::dynamicCast(NamedCastExpr* c, Expr* e) -> std::optional<V
                "null:\n  ret ptr null\n}\n";
     }
     std::string r = newTemp();
-    fn += "  " + r + " = call ptr @kpp.mostderived(ptr " + p.text + ")" + bundle() + "\n";
+    append(fn, "  ", r, " = call ptr @kpp.mostderived(ptr ", p.text, ")", bundle(), "\n");
     return Value{r, target, false};
   }
   if (!isClass(tcls))
@@ -741,14 +741,14 @@ auto codegen::Emitter::dynamicCast(NamedCastExpr* c, Expr* e) -> std::optional<V
     decls += dynamicCastFunctions();
   }
   std::string r = newTemp();
-  fn += "  " + r + " = call ptr @kpp.dyncast(ptr " + o.text + ", ptr " + source + ", ptr " + descriptor + ")" + bundle() + "\n";
+  append(fn, "  ", r, " = call ptr @kpp.dyncast(ptr ", o.text, ", ptr ", source, ", ptr ", descriptor, ")", bundle(), "\n");
   if (pointer)
     return Value{r, e->ty, false};
   // `dynamic_cast<const T&>(x)`: the T object itself (its members are called on it); an x that
   // is no T throws BadCast.
   std::string bad = newTemp(), okL = newLabel("dyncast.ok"), badL = newLabel("dyncast.bad");
-  fn += "  " + bad + " = icmp eq ptr " + r + ", null\n";
-  fn += "  br i1 " + bad + ", label %" + badL + ", label %" + okL + "\n";
+  append(fn, "  ", bad, " = icmp eq ptr ", r, ", null\n");
+  append(fn, "  br i1 ", bad, ", label %", badL, ", label %", okL, "\n");
   startBlock(badL);
   throwFromLibrary("throwBadCast", e, "dynamic_cast to a reference of an object that is none");
   blockTerminated = true;
@@ -870,7 +870,7 @@ auto codegen::Emitter::lineOperand(uint32_t line) -> std::string
   std::string name = "@\"" + function + ".line." + std::to_string(lineSlots++) + "\"";
   addOwnedEntry(name + " = private constant i32 " + std::to_string(line) + ", section \"" + section + "\", align 4\n");
   std::string value = newTemp();
-  fn += "  " + value + " = load i32, ptr " + name + "\n";
+  append(fn, "  ", value, " = load i32, ptr ", name, "\n");
   return value;
 }
 
@@ -904,7 +904,7 @@ auto codegen::Emitter::checksOverflow(Node* at) const -> bool
 auto codegen::Emitter::undefinedCheck(const std::string& failed, const std::string& what, Node* at) -> void
 {
   std::string bad = newLabel("ub.fail"), ok = newLabel("ub.ok");
-  fn += "  br i1 " + failed + ", label %" + bad + ", label %" + ok + "\n";
+  append(fn, "  br i1 ", failed, ", label %", bad, ", label %", ok, "\n");
   startBlock(bad);
   auto [line, column] = lineColumnOf(at->token);
   callAssertFailed(line, column, cStringConstant(what));
@@ -925,15 +925,15 @@ auto codegen::Emitter::checkFloatToInteger(const std::string& value, const Ty* f
   if (sizeOf(from, at) == 4)
   {
     v = newTemp();
-    fn += "  " + v + " = fpext float " + value + " to double\n";
+    append(fn, "  ", v, " = fpext float ", value, " to double\n");
   }
   double high = std::ldexp(1.0, int(isUnsigned ? bits : bits - 1));
   double low = isUnsigned ? -1.0 : -std::ldexp(1.0, int(bits - 1)) - (bits <= 52 ? 1.0 : 0.0);
   std::string above = newTemp(), below = newTemp(), inRange = newTemp(), out = newTemp();
-  fn += "  " + above + " = fcmp " + (!isUnsigned && bits > 52 ? "oge" : "ogt") + " double " + v + ", " + floatConstant(low, 64) + "\n";
-  fn += "  " + below + " = fcmp olt double " + v + ", " + floatConstant(high, 64) + "\n";
-  fn += "  " + inRange + " = and i1 " + above + ", " + below + "\n";
-  fn += "  " + out + " = xor i1 " + inRange + ", true\n";
+  append(fn, "  ", above, " = fcmp ", (!isUnsigned && bits > 52 ? "oge" : "ogt"), " double ", v, ", ", floatConstant(low, 64), "\n");
+  append(fn, "  ", below, " = fcmp olt double ", v, ", ", floatConstant(high, 64), "\n");
+  append(fn, "  ", inRange, " = and i1 ", above, ", ", below, "\n");
+  append(fn, "  ", out, " = xor i1 ", inRange, ", true\n");
   undefinedCheck(out, std::string("a floating value out of the range of ") + (toBool ? std::string("bool") : (isUnsigned ? "uint" : "int") + std::to_string(bits)), at);
 }
 
@@ -976,11 +976,11 @@ auto codegen::Emitter::callerLocation(const Ty* pt, Node* at) -> std::string
   Decl* writtenIn = lambdaContext ? lambdaContext->parent : nullptr;
   FunctionDecl* named = writtenIn && writtenIn->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(writtenIn) : currentFunction;
   std::string function = named ? qualifiedName(named) : std::string();
-  fn += "  store ptr " + cStringConstant(programPathOf(currentFile)) + ", ptr " + gep(info.name, addr, 0) + "\n";
+  append(fn, "  store ptr ", cStringConstant(programPathOf(currentFile)), ", ptr ", gep(info.name, addr, 0), "\n");
   std::string lineValue = lineOperand(line); // (its load first)
-  fn += "  store i32 " + lineValue + ", ptr " + gep(info.name, addr, 1) + "\n";
-  fn += "  store i32 " + std::to_string(column) + ", ptr " + gep(info.name, addr, 2) + "\n";
-  fn += "  store ptr " + cStringConstant(function) + ", ptr " + gep(info.name, addr, 3) + "\n";
+  append(fn, "  store i32 ", lineValue, ", ptr ", gep(info.name, addr, 1), "\n");
+  append(fn, "  store i32 ", decimal(column), ", ptr ", gep(info.name, addr, 2), "\n");
+  append(fn, "  store ptr ", cStringConstant(function), ", ptr ", gep(info.name, addr, 3), "\n");
   return addr;
 }
 
@@ -1179,7 +1179,7 @@ auto codegen::Emitter::declareFromHeader(const std::string& text) -> std::string
     size_t pct = one.rfind(" %");
     if (pct != std::string::npos)
       one = one.substr(0, pct);
-    params += (params.empty() ? "" : ", ") + one;
+    append(params, (params.empty() ? "" : ", "), one);
     p = comma + 2;
   }
   std::string head = text.substr(7, nameEnd - 7);
@@ -1211,11 +1211,11 @@ auto codegen::Emitter::finishStubRuntime() -> void
     decls += "declare void @abort()\n";
   // (Windows: the report in a windowed program's error dialog too, without its line's end)
   std::string dialog = sh.target.windows() ? failureDialogText(line, "ptr %what") + failureDialog() : "";
-  shared += sharedComdat("@kpp_missing") +
-            std::string(kppMissingHeader) + "\nentry:\n" + failureDialogBuffer() +
-            "  %f = call i32 @fflush(ptr null)\n" + // (every stream first: the program's own output comes before the message)
-            err + "  %r = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr " + format + ", ptr %what)\n"
-            "  %f2 = call i32 @fflush(ptr %err)\n" + dialog + "  call void @abort()\n  unreachable\n}\n";
+  append(shared, sharedComdat("@kpp_missing"),
+            std::string(kppMissingHeader), "\nentry:\n", failureDialogBuffer(),
+            "  %f = call i32 @fflush(ptr null)\n", // (every stream first: the program's own output comes before the message)
+            err, "  %r = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr ", format, ", ptr %what)\n"
+            "  %f2 = call i32 @fflush(ptr %err)\n", dialog, "  call void @abort()\n  unreachable\n}\n");
 }
 
 auto codegen::Emitter::declarationLeftOut(unsigned k, std::string_view line, const NameViewKeySet* programNames, std::string& out) -> bool
@@ -2317,7 +2317,7 @@ auto codegen::Emitter::modulePieces(unsigned k, const std::string& prefix, bool 
         {
           if (uint32_t n = numbers.numberOf(sh, name); n != none)
             marks[n] |= Aliased;
-          aliases += name + " = alias i8, ptr " + d->name + "\n";
+          append(aliases, name, " = alias i8, ptr ", d->name, "\n");
         }
   scan(ownDecls);
   scan(sh.placedDecls[k]);
@@ -2446,7 +2446,7 @@ auto codegen::Emitter::stderrStream() -> std::string
   // (quoted, as a C variable the program declares is named: one declaration for both)
   std::string stream = sh.target.os == Target::Os::FreeBSD || sh.target.mac() ? "@\"__stderrp\"" : "@\"stderr\""; // (FreeBSD's and macOS's)
   if (declaredNames.claim(stream))
-    decls += stream + " = external global ptr\n";
+    append(decls, stream, " = external global ptr\n");
   return "  %err = load ptr, ptr " + stream + "\n";
 }
 
@@ -2471,7 +2471,7 @@ auto codegen::Emitter::registerThreadExits(const std::string& addr, const Ty* t,
   for (const auto& [dtor, object] : staticExits(addr, t, at))
   {
     usesThreadExit = true;
-    fn += "  call void @kpp_thread_atexit(ptr " + dtor + ", ptr " + object + ")" + bundle() + "\n";
+    append(fn, "  call void @kpp_thread_atexit(ptr ", dtor, ", ptr ", object, ")", bundle(), "\n");
   }
 }
 
@@ -2480,7 +2480,7 @@ auto codegen::Emitter::registerProgramExits(const std::string& addr, const Ty* t
   for (const auto& [dtor, object] : staticExits(addr, t, at))
   {
     usesProgramExit = true;
-    fn += "  call void @kpp_atexit(ptr " + dtor + ", ptr " + object + ")" + bundle() + "\n";
+    append(fn, "  call void @kpp_atexit(ptr ", dtor, ", ptr ", object, ")", bundle(), "\n");
   }
 }
 
@@ -2495,16 +2495,16 @@ auto codegen::Emitter::finishProgramExitRuntime() -> void
       decls += "declare i32 @__cxa_atexit(ptr, ptr, ptr)\n";
     if (declaredNames.claim("@__dso_handle"))
       decls += "@__dso_handle = external hidden global i8\n";
-    shared += sharedComdat("@kpp_atexit") + std::string(kppAtExitHeader) + "\nentry:\n  %r = call i32 @__cxa_atexit(ptr %dtor, ptr %object, ptr @__dso_handle)\n  ret void\n}\n";
+    append(shared, sharedComdat("@kpp_atexit"), std::string(kppAtExitHeader), "\nentry:\n  %r = call i32 @__cxa_atexit(ptr %dtor, ptr %object, ptr @__dso_handle)\n  ret void\n}\n");
     emittingShared = false;
     return;
   }
   ensureMalloc();
   if (declaredNames.claim("@atexit"))
     decls += "declare i32 @atexit(ptr)\n";
-  shared += sharedComdat("@kpp.exit.list") + "@kpp.exit.list = linkonce_odr global ptr null, comdat\n";
-  shared += sharedComdat("@kpp_exit_one") +
-            "define linkonce_odr void @kpp_exit_one() comdat personality ptr " + personality() + " {\nentry:\n  br label %pop\n"
+  append(shared, sharedComdat("@kpp.exit.list"), "@kpp.exit.list = linkonce_odr global ptr null, comdat\n");
+  append(shared, sharedComdat("@kpp_exit_one"),
+            "define linkonce_odr void @kpp_exit_one() comdat personality ptr ", personality(), " {\nentry:\n  br label %pop\n"
             "pop:\n  %node = load atomic ptr, ptr @kpp.exit.list acquire, align 8\n  %none = icmp eq ptr %node, null\n  br i1 %none, label %end, label %take\n"
             "take:\n  %rest = load ptr, ptr %node\n  %pair = cmpxchg ptr @kpp.exit.list, ptr %node, ptr %rest acq_rel acquire, align 8\n"
             "  %won = extractvalue { ptr, i1 } %pair, 1\n  br i1 %won, label %run, label %pop\n"
@@ -2513,18 +2513,18 @@ auto codegen::Emitter::finishProgramExitRuntime() -> void
             "  call void @free(ptr %node)\n  invoke void %dtor(ptr %object)\n    to label %end unwind label %dispatch\n"
             "end:\n  ret void\n"
             // (a destructor that throws ends the program, as out of a noexcept function; the C library has no frame that would)
-            // (through kpp's C++ back end, the Itanium model's pad of a noexcept function: the empty filter)
-            + (sh.target.seh() ? std::string("dispatch:\n  %cs = catchswitch within none [label %handler] unwind to caller\n"
+            // (through kpp's C++ back end, the Itanium model's pad of a noexcept function: the empty filter),
+            (sh.target.seh() ? std::string("dispatch:\n  %cs = catchswitch within none [label %handler] unwind to caller\n"
                                              "handler:\n  %pad = catchpad within %cs [ptr @kpp.eh.filter.noexcept]\n  unreachable\n}\n")
-                               : std::string("dispatch:\n  %lp = landingpad { ptr, i32 } filter [0 x ptr] zeroinitializer\n  unreachable\n}\n"));
+                               : std::string("dispatch:\n  %lp = landingpad { ptr, i32 } filter [0 x ptr] zeroinitializer\n  unreachable\n}\n")));
   usesNoexceptFilter = usesNoexceptFilter || sh.target.seh();
-  shared += sharedComdat("@kpp_atexit") + std::string(kppAtExitHeader) +
+  append(shared, sharedComdat("@kpp_atexit"), std::string(kppAtExitHeader),
             "\nentry:\n  %node = call ptr @malloc(i64 24)\n  %dp = getelementptr inbounds i8, ptr %node, i64 8\n  store ptr %dtor, ptr %dp\n"
             "  %op = getelementptr inbounds i8, ptr %node, i64 16\n  store ptr %object, ptr %op\n  br label %push\n"
             "push:\n  %head = load atomic ptr, ptr @kpp.exit.list acquire, align 8\n  store ptr %head, ptr %node\n"
             "  %pair = cmpxchg ptr @kpp.exit.list, ptr %head, ptr %node acq_rel acquire, align 8\n"
             "  %won = extractvalue { ptr, i1 } %pair, 1\n  br i1 %won, label %done, label %push\n"
-            "done:\n  %r = call i32 @atexit(ptr @kpp_exit_one)\n  ret void\n}\n";
+            "done:\n  %r = call i32 @atexit(ptr @kpp_exit_one)\n  ret void\n}\n");
   emittingShared = false;
 }
 
@@ -2538,7 +2538,7 @@ auto codegen::Emitter::finishThreadExitRuntime() -> void
     // macOS's: libSystem's _tlv_atexit, which runs a thread's destructors as its thread_locals go.
     if (declaredNames.claim("@_tlv_atexit"))
       decls += "declare void @_tlv_atexit(ptr, ptr)\n";
-    shared += sharedComdat("@kpp_thread_atexit") + std::string(kppThreadAtExitHeader) + "\nentry:\n  call void @_tlv_atexit(ptr %dtor, ptr %object)\n  ret void\n}\n";
+    append(shared, sharedComdat("@kpp_thread_atexit"), std::string(kppThreadAtExitHeader), "\nentry:\n  call void @_tlv_atexit(ptr %dtor, ptr %object)\n  ret void\n}\n");
     emittingShared = false;
     return;
   }
@@ -2548,11 +2548,11 @@ auto codegen::Emitter::finishThreadExitRuntime() -> void
     // program's __dso_handle.
     std::string impl = sh.target.os == Target::Os::FreeBSD ? "@__cxa_thread_atexit" : "@__cxa_thread_atexit_impl";
     if (declaredNames.claim(impl))
-      decls += "declare i32 " + impl + "(ptr, ptr, ptr)\n";
+      append(decls, "declare i32 ", impl, "(ptr, ptr, ptr)\n");
     if (declaredNames.claim("@__dso_handle"))
       decls += "@__dso_handle = external hidden global i8\n"; // (crtbegin's: glibc finds the program's link map by it; null crashed a static program)
-    shared += sharedComdat("@kpp_thread_atexit") + std::string(kppThreadAtExitHeader) + "\nentry:\n  %r = call i32 " + impl +
-              "(ptr %dtor, ptr %object, ptr @__dso_handle)\n  ret void\n}\n";
+    append(shared, sharedComdat("@kpp_thread_atexit"), std::string(kppThreadAtExitHeader), "\nentry:\n  %r = call i32 ", impl,
+              "(ptr %dtor, ptr %object, ptr @__dso_handle)\n  ret void\n}\n");
     emittingShared = false;
     return;
   }
@@ -2568,22 +2568,22 @@ auto codegen::Emitter::finishThreadExitRuntime() -> void
     // on the main thread only after the statics were gone.
     if (declaredNames.claim("@__tlregdtor"))
       decls += "declare i32 @__tlregdtor(ptr)\n";
-    shared += sharedComdat("@kpp.thread.exits") + "@kpp.thread.exits = linkonce_odr thread_local global ptr null, comdat\n";
-    shared += sharedComdat("@kpp_thread_exit") +
+    append(shared, sharedComdat("@kpp.thread.exits"), "@kpp.thread.exits = linkonce_odr thread_local global ptr null, comdat\n");
+    append(shared, sharedComdat("@kpp_thread_exit"),
               "define linkonce_odr void @kpp_thread_exit() comdat {\nentry:\n  %exits = call ptr @llvm.threadlocal.address.p0(ptr @kpp.thread.exits)\n  br label %next\n"
               "next:\n  %node = load ptr, ptr %exits\n  %done = icmp eq ptr %node, null\n  br i1 %done, label %end, label %run\n"
               "run:\n  %rest = load ptr, ptr %node\n  store ptr %rest, ptr %exits\n"
               "  %dp = getelementptr inbounds i8, ptr %node, i64 8\n  %dtor = load ptr, ptr %dp\n"
               "  %op = getelementptr inbounds i8, ptr %node, i64 16\n  %object = load ptr, ptr %op\n"
               "  call void @free(ptr %node)\n  call void %dtor(ptr %object)\n  br label %next\n"
-              "end:\n  ret void\n}\n";
-    shared += sharedComdat("@kpp_thread_atexit") + std::string(kppThreadAtExitHeader) +
+              "end:\n  ret void\n}\n");
+    append(shared, sharedComdat("@kpp_thread_atexit"), std::string(kppThreadAtExitHeader),
               "\nentry:\n  %exits = call ptr @llvm.threadlocal.address.p0(ptr @kpp.thread.exits)\n  %head = load ptr, ptr %exits\n  %first = icmp eq ptr %head, null\n  br i1 %first, label %register, label %push\n"
               "register:\n  %r = call i32 @__tlregdtor(ptr @kpp_thread_exit)\n  br label %push\n"
               "push:\n  %node = call ptr @malloc(i64 24)\n  store ptr %head, ptr %node\n"
               "  %dp = getelementptr inbounds i8, ptr %node, i64 8\n  store ptr %dtor, ptr %dp\n"
               "  %op = getelementptr inbounds i8, ptr %node, i64 16\n  store ptr %object, ptr %op\n"
-              "  store ptr %node, ptr %exits\n  ret void\n}\n";
+              "  store ptr %node, ptr %exits\n  ret void\n}\n");
     emittingShared = false;
     return;
   }
@@ -2593,17 +2593,17 @@ auto codegen::Emitter::finishThreadExitRuntime() -> void
     decls += "declare dllimport i32 @FlsFree(i32)\n";
   if (declaredNames.claim("@FlsSetValue"))
     decls += "declare dllimport i32 @FlsSetValue(i32, ptr)\n";
-  shared += sharedComdat("@kpp.thread.slot") + "@kpp.thread.slot = linkonce_odr global i32 -1, comdat\n";
-  shared += sharedComdat("@kpp.thread.exits") + "@kpp.thread.exits = linkonce_odr thread_local global ptr null, comdat\n";
-  shared += sharedComdat("@kpp_thread_exit") +
+  append(shared, sharedComdat("@kpp.thread.slot"), "@kpp.thread.slot = linkonce_odr global i32 -1, comdat\n");
+  append(shared, sharedComdat("@kpp.thread.exits"), "@kpp.thread.exits = linkonce_odr thread_local global ptr null, comdat\n");
+  append(shared, sharedComdat("@kpp_thread_exit"),
             "define linkonce_odr void @kpp_thread_exit(ptr %unused) comdat {\nentry:\n  %exits = call ptr @llvm.threadlocal.address.p0(ptr @kpp.thread.exits)\n  br label %next\n"
             "next:\n  %node = load ptr, ptr %exits\n  %done = icmp eq ptr %node, null\n  br i1 %done, label %end, label %run\n"
             "run:\n  %rest = load ptr, ptr %node\n  store ptr %rest, ptr %exits\n"
             "  %dp = getelementptr inbounds i8, ptr %node, i64 8\n  %dtor = load ptr, ptr %dp\n"
             "  %op = getelementptr inbounds i8, ptr %node, i64 16\n  %object = load ptr, ptr %op\n"
             "  call void @free(ptr %node)\n  call void %dtor(ptr %object)\n  br label %next\n"
-            "end:\n  ret void\n}\n";
-  shared += sharedComdat("@kpp_thread_atexit") + std::string(kppThreadAtExitHeader) +
+            "end:\n  ret void\n}\n");
+  append(shared, sharedComdat("@kpp_thread_atexit"), std::string(kppThreadAtExitHeader),
             "\nentry:\n  %slot = load atomic i32, ptr @kpp.thread.slot acquire, align 4\n  %none = icmp eq i32 %slot, -1\n"
             "  br i1 %none, label %alloc, label %push\n"
             "alloc:\n  %new = call i32 @FlsAlloc(ptr @kpp_thread_exit)\n"
@@ -2616,7 +2616,7 @@ auto codegen::Emitter::finishThreadExitRuntime() -> void
             "  %dp = getelementptr inbounds i8, ptr %node, i64 8\n  store ptr %dtor, ptr %dp\n"
             "  %op = getelementptr inbounds i8, ptr %node, i64 16\n  store ptr %object, ptr %op\n"
             "  store ptr %node, ptr @kpp.thread.exits\n"
-            "  %set = call i32 @FlsSetValue(i32 %index, ptr inttoptr (i64 1 to ptr))\n  ret void\n}\n";
+            "  %set = call i32 @FlsSetValue(i32 %index, ptr inttoptr (i64 1 to ptr))\n  ret void\n}\n");
   emittingShared = false;
 }
 
@@ -2635,10 +2635,10 @@ auto codegen::Emitter::finishAssertRuntime() -> void
   std::string dialog = sh.target.windows() ? failureDialogText(cStringConstant("%s:%u:%u: assertion failed: %s"),
                                                                "ptr %file, i32 %line, i32 %column, ptr %expression") + failureDialog()
                                            : "";
-  shared += "$kpp_assert_failed = comdat any\n" + std::string(kppAssertFailedHeader) + "\nentry:\n" + failureDialogBuffer() +
-          err +
-          "  %0 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr " + format + ", ptr %file, i32 %line, i32 %column, ptr %expression)\n" + dialog +
-          "  call void @abort()\n  unreachable\n}\n";
+  append(shared, "$kpp_assert_failed = comdat any\n", std::string(kppAssertFailedHeader), "\nentry:\n", failureDialogBuffer(),
+          err,
+          "  %0 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr ", format, ", ptr %file, i32 %line, i32 %column, ptr %expression)\n", dialog,
+          "  call void @abort()\n  unreachable\n}\n");
   emittingShared = false;
 }
 
@@ -2657,9 +2657,9 @@ auto codegen::Emitter::failureDialogText(const std::string& format, const std::s
   std::string text = "  %written = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %dialog, i64 " + size + ", ptr " + format +
                      (arguments.empty() ? "" : ", " + arguments) + ")\n";
   if (measured) // (snprintf's count is what the whole text would take; negative on an encoding error)
-    text += "  %writtenNone = icmp slt i32 %written, 0\n  %writtenSome = select i1 %writtenNone, i32 0, i32 %written\n"
-            "  %writtenLong = icmp sgt i32 %writtenSome, " + last + "\n  %writtenKept = select i1 %writtenLong, i32 " + last + ", i32 %writtenSome\n"
-            "  %used = zext i32 %writtenKept to i64\n";
+    append(text, "  %writtenNone = icmp slt i32 %written, 0\n  %writtenSome = select i1 %writtenNone, i32 0, i32 %written\n"
+            "  %writtenLong = icmp sgt i32 %writtenSome, ", last, "\n  %writtenKept = select i1 %writtenLong, i32 ", last, ", i32 %writtenSome\n"
+            "  %used = zext i32 %writtenKept to i64\n");
   return text;
 }
 
@@ -2680,11 +2680,11 @@ auto codegen::Emitter::failureDialog() -> std::string
     {
       size_t at = declaration.find('@');
       if (declaredNames.claim(declaration.substr(at, declaration.find('(') - at)))
-        decls += declaration + "\n";
+        append(decls, declaration, "\n");
     }
     std::string size = std::to_string(failureDialogSize);
-    shared += sharedComdat("@kpp_failure_dialog") + std::string(kppFailureDialogHeader) + "\nentry:\n"
-              "  %wide = alloca [" + size + " x i16]\n  %path = alloca [1024 x i16]\n"
+    append(shared, sharedComdat("@kpp_failure_dialog"), std::string(kppFailureDialogHeader), "\nentry:\n"
+              "  %wide = alloca [", size, " x i16]\n  %path = alloca [1024 x i16]\n"
               // A windowed program: its own PE header's subsystem (e_lfanew at 0x3C, the optional header's
               // Subsystem 0x5C after the signature) is 2, IMAGE_SUBSYSTEM_WINDOWS_GUI.
               "  %image = call ptr @GetModuleHandleW(ptr null)\n  %headerAt = getelementptr inbounds i8, ptr %image, i64 60\n"
@@ -2700,7 +2700,7 @@ auto codegen::Emitter::failureDialog() -> std::string
               "  %kept = or i1 %disk, %pipe\n  br i1 %kept, label %done, label %show\n"
               // The text as UTF-16 (CP_UTF8, 65001; its NUL too), and the caption the program's file name, after
               // the last backslash of its path.
-              "show:\n  %converted = call i32 @MultiByteToWideChar(i32 65001, i32 0, ptr %text, i32 -1, ptr %wide, i32 " + size + ")\n"
+              "show:\n  %converted = call i32 @MultiByteToWideChar(i32 65001, i32 0, ptr %text, i32 -1, ptr %wide, i32 ", size, ")\n"
               "  %unconverted = icmp eq i32 %converted, 0\n  br i1 %unconverted, label %done, label %named\n"
               "named:\n  store i16 0, ptr %path\n  %length = call i32 @GetModuleFileNameW(ptr null, ptr %path, i32 1024)\n  br label %scan\n"
               "scan:\n  %i = phi i32 [ 0, %named ], [ %next, %step ]\n  %start = phi i32 [ 0, %named ], [ %nextStart, %step ]\n"
@@ -2709,14 +2709,14 @@ auto codegen::Emitter::failureDialog() -> std::string
               "  %slash = icmp eq i16 %char, 92\n  %nextStart = select i1 %slash, i32 %next, i32 %start\n  br label %scan\n"
               "scanned:\n  %caption = getelementptr inbounds i16, ptr %path, i32 %start\n"
               // user32 from the system's folder (LOAD_LIBRARY_SEARCH_SYSTEM32, 0x800), loaded only now.
-              "  %user32 = call ptr @LoadLibraryExA(ptr " + user32 + ", ptr null, i32 2048)\n  %noUser32 = icmp eq ptr %user32, null\n"
+              "  %user32 = call ptr @LoadLibraryExA(ptr ", user32, ", ptr null, i32 2048)\n  %noUser32 = icmp eq ptr %user32, null\n"
               "  br i1 %noUser32, label %done, label %find\n"
-              "find:\n  %messageBox = call ptr @GetProcAddress(ptr %user32, ptr " + messageBox + ")\n"
+              "find:\n  %messageBox = call ptr @GetProcAddress(ptr %user32, ptr ", messageBox, ")\n"
               "  %noMessageBox = icmp eq ptr %messageBox, null\n  br i1 %noMessageBox, label %done, label %ask\n"
               // MB_OK | MB_ICONERROR (0x10) | MB_TASKMODAL (0x2000: the thread's windows take no input while it is
               // shown) | MB_SETFOREGROUND (0x10000) | MB_TOPMOST (0x40000, over a full-screen game).
               "ask:\n  %pressed = call i32 %messageBox(ptr null, ptr %wide, ptr %caption, i32 335888)\n  br label %done\n"
-              "done:\n  ret void\n}\n";
+              "done:\n  ret void\n}\n");
   }
   return "  call void @kpp_failure_dialog(ptr %dialog)\n";
 }

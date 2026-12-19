@@ -54,7 +54,7 @@ auto codegen::Emitter::coverProbe(char kind, const std::string& place) -> size_t
   size_t probe = coverCount++;
   coverMap += kind;
   if (!place.empty())
-    coverMap += " " + place;
+    append(coverMap, " ", place);
   coverMap += "\n";
   coverSet(coverProbeAt(probe));
   return probe;
@@ -66,12 +66,12 @@ auto codegen::Emitter::coverSet(const std::string& address) -> void
   // byte's cache line again and again (the game's tests took three times as long: thread contention
   // on the probes of the code all its threads run).
   std::string old = newTemp(), unset = newTemp(), setL = newLabel("cov.set"), doneL = newLabel("cov.done");
-  fn += "  " + old + " = load i8, ptr " + address + "\n";
-  fn += "  " + unset + " = icmp eq i8 " + old + ", 0\n";
-  fn += "  br i1 " + unset + ", label %" + setL + ", label %" + doneL + "\n";
+  append(fn, "  ", old, " = load i8, ptr ", address, "\n");
+  append(fn, "  ", unset, " = icmp eq i8 ", old, ", 0\n");
+  append(fn, "  br i1 ", unset, ", label %", setL, ", label %", doneL, "\n");
   int region = coverRegion; // (the blocks are the probe's own: the statements around it stay one region)
   startBlock(setL);
-  fn += "  store i8 1, ptr " + address + "\n";
+  append(fn, "  store i8 1, ptr ", address, "\n");
   emitBranch(doneL);
   startBlock(doneL);
   coverRegion = region;
@@ -197,7 +197,7 @@ auto codegen::Emitter::coverStatement(Stmt* s) -> void
   if (coverRegion < 0)
     coverRegion = int(coverProbe('R', ""));
   auto [first, last] = coverStatementTokens(s);
-  coverMap += "S " + std::to_string(coverRegion) + " " + coverPlace(first, last) + "\n";
+  append(coverMap, "S ", decimal(coverRegion), " ", coverPlace(first, last), "\n");
 }
 
 auto codegen::Emitter::coverAfter(size_t from) -> void
@@ -217,7 +217,7 @@ auto codegen::Emitter::coverCondition(Node* e, const std::string& value) -> void
   auto [first, last] = coverTokens(e);
   size_t probe = coverCount;
   coverCount += 2;
-  coverMap += "C " + coverPlace(first, last) + "\n";
+  append(coverMap, "C ", coverPlace(first, last), "\n");
   std::string chosen = newTemp();
   fn += "  " + chosen + " = select i1 " + value + ", ptr " + coverProbeAt(probe) + ", ptr " + coverProbeAt(probe + 1) + "\n";
   coverSet(chosen);
@@ -254,7 +254,7 @@ auto codegen::Emitter::coverageTableText() -> std::string
     return "";
   std::string entries;
   for (const auto& [array, entry] : sh.coverageEntries)
-    entries += std::string(entries.empty() ? "" : ", ") + "{ ptr, i64, ptr } { ptr " + array + ", i64 " + std::to_string(entry.count) + ", ptr " + entry.map + " }";
+    append(entries, std::string(entries.empty() ? "" : ", "), "{ ptr, i64, ptr } { ptr ", array, ", i64 ", decimal(entry.count), ", ptr ", entry.map, " }");
   std::string count = std::to_string(sh.coverageEntries.size());
   return "@\"kpp.coverage.entries\" = internal constant [" + count + " x { ptr, i64, ptr }] [" + entries + "]\n" +
          "define ptr @kpp_coverage_entries(ptr %count) {\nentry:\n  store i64 " + count + ", ptr %count\n  ret ptr @\"kpp.coverage.entries\"\n}\n";

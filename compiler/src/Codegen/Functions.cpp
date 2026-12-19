@@ -81,7 +81,7 @@ auto codegen::Emitter::specialisationArgs(ClassDecl* spec) -> std::string
         one = std::string(spec->file->text.substr(tok.offset, tok.length));
       }
     }
-    spelled += (spelled.empty() ? "" : ", ") + one;
+    append(spelled, (spelled.empty() ? "" : ", "), one);
   }
   return "<" + spelled + ">" + (numbered ? "/spec" + numberInFile(spec) : std::string());
 }
@@ -118,7 +118,7 @@ auto codegen::Emitter::computeFunctionName(FunctionDecl* f, const TemplateArgs& 
       std::string prefix;
       for (size_t i = 0; i + 1 < f->name.parts.size(); ++i)
         if (f->name.parts[i].symbol != UINT32_MAX)
-          prefix += sym(f->name.parts[i].symbol) + "::";
+          append(prefix, sym(f->name.parts[i].symbol), "::");
       size_t pos = q.rfind("::");
       std::string head = pos == std::string::npos ? "" : q.substr(0, pos + 2), tail = pos == std::string::npos ? q : q.substr(pos + 2);
       if (!prefix.empty() && head.find(prefix) == std::string::npos)
@@ -137,7 +137,7 @@ auto codegen::Emitter::computeFunctionName(FunctionDecl* f, const TemplateArgs& 
           printed.push_back(sym(static_cast<TemplateParamDecl*>(d)->name) + "=" + (ty ? irString(ty) : std::string("?")));
       std::sort(printed.begin(), printed.end());
       for (const std::string& p : printed)
-        instance += (instance.empty() ? "<" : ", ") + p;
+        append(instance, (instance.empty() ? "<" : ", "), p);
       if (!instance.empty())
         instance += ">";
       size_t pos = q.rfind("::");
@@ -156,7 +156,7 @@ auto codegen::Emitter::computeFunctionName(FunctionDecl* f, const TemplateArgs& 
       std::string one = t ? irString(t) : std::string("?");
       if (one.empty() && debuggerNamesNow)
         continue; // (a debugger's name, debuggerFunctionName: an empty pack is nothing, with no comma before it)
-      q += (written++ ? ", " : "") + one;
+      append(q, (written++ ? ", " : ""), one);
     }
     q += ">";
   }
@@ -168,17 +168,17 @@ auto codegen::Emitter::computeFunctionName(FunctionDecl* f, const TemplateArgs& 
     for (Node* a : f->name.last().templateArgs)
     {
       const Ty* t = uint8_t(a->kind) <= uint8_t(NodeKind::PackType) ? global.typeOfAst(static_cast<Type*>(a), f) : nullptr;
-      spelled += (spelled.empty() ? "" : ", ") + (t && t->isKnown() ? irString(t) : std::string("?"));
+      append(spelled, (spelled.empty() ? "" : ", "), (t && t->isKnown() ? irString(t) : std::string("?")));
     }
     if (spelled.empty())
       if (const Ty* ft = declType(f); ft && ft->kind == TyKind::Function && ft->inner)
         spelled = irString(ft->inner);
-    q += "<" + spelled + ">";
+    append(q, "<", spelled, ">");
   }
   const Ty* ft = declType(f);
   std::string params;
   for (size_t i = 0; ft && i < ft->args.size(); ++i)
-    params += (i ? ", " : "") + irString(ft->args[i]);
+    append(params, (i ? ", " : ""), irString(ft->args[i]));
   // A const method is a different function from its non-const overload, and one qualified && from
   // its overload qualified & (`which() &` beside `which() &&`; & and none never meet: [over.load] 2.3).
   // (a literal operator's name, `operator""_km`, has quotes, which an LLVM name escapes)
@@ -235,7 +235,7 @@ auto codegen::Emitter::displayFunctionName(FunctionDecl* f, const TemplateArgs& 
       std::string prefix;
       for (size_t i = 0; i + 1 < f->name.parts.size(); ++i)
         if (f->name.parts[i].symbol != UINT32_MAX)
-          prefix += sym(f->name.parts[i].symbol) + "::";
+          append(prefix, sym(f->name.parts[i].symbol), "::");
       size_t pos = q.rfind("::");
       std::string head = pos == std::string::npos ? "" : q.substr(0, pos + 2), tail = pos == std::string::npos ? q : q.substr(pos + 2);
       if (!prefix.empty() && head.find(prefix) == std::string::npos)
@@ -252,7 +252,7 @@ auto codegen::Emitter::displayFunctionName(FunctionDecl* f, const TemplateArgs& 
       for (auto& [d, ty] : args.pairs)
         if (d == f->templateParams[i])
           t = ty;
-      q += (i ? ", " : "") + spell(t);
+      append(q, (i ? ", " : ""), spell(t));
     }
     q += ">";
   }
@@ -263,17 +263,17 @@ auto codegen::Emitter::displayFunctionName(FunctionDecl* f, const TemplateArgs& 
     for (Node* a : f->name.last().templateArgs)
     {
       const Ty* t = uint8_t(a->kind) <= uint8_t(NodeKind::PackType) ? global.typeOfAst(static_cast<Type*>(a), f) : nullptr;
-      spelled += (spelled.empty() ? "" : ", ") + (t && t->isKnown() ? spell(t) : std::string("?"));
+      append(spelled, (spelled.empty() ? "" : ", "), (t && t->isKnown() ? spell(t) : std::string("?")));
     }
     if (spelled.empty())
       if (const Ty* ft = declType(f); ft && ft->kind == TyKind::Function && ft->inner)
         spelled = spell(ft->inner);
-    q += "<" + spelled + ">";
+    append(q, "<", spelled, ">");
   }
   const Ty* ft = declType(f);
   std::string params;
   for (size_t i = 0; ft && i < ft->args.size(); ++i)
-    params += (i ? ", " : "") + spell(ft->args[i]);
+    append(params, (i ? ", " : ""), spell(ft->args[i]));
   return q + "(" + params + ")" + ((f->flags & DF_Const) && !(f->flags & DF_Static) ? " const" : "") + ((f->flags & DF_Volatile) && !(f->flags & DF_Static) ? " volatile" : "") +
          (f->refQualifier == FunctionDecl::RefQualifier::RValue && !(f->flags & DF_Static) ? " &&" : "");
 }

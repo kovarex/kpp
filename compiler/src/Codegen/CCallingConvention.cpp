@@ -177,10 +177,10 @@ auto codegen::Emitter::cArgumentTypes(const Ty* t, CRegisters& left, CPassing& p
     {
       uint64_t bytes = (i + 1 < p.offsets.size() ? p.offsets[i + 1] : size) - p.offsets[i];
       const std::string& part = p.parts[i];
-      members += (members.empty() ? "" : ", ") +
+      append(members, (members.empty() ? "" : ", "),
                  (part == "double" ? std::string("double")
                   : part == "<2 x float>" || (part == "float" && bytes == 8) ? std::string("float, float")
-                  : part == "float" ? std::string("float") : "[" + std::to_string(bytes) + " x i8]");
+                  : part == "float" ? std::string("float") : "[" + std::to_string(bytes) + " x i8]"));
     }
     return {"ptr byval(<{ " + members + " }>) align " + std::to_string(align)};
   }
@@ -228,7 +228,7 @@ auto codegen::Emitter::lowerCArguments(std::vector<std::pair<const Ty*, std::str
     for (size_t i = 0; i < p.parts.size(); ++i)
     {
       std::string v = loadCPart(addr, p.offsets[i], p.parts[i], p.size - p.offsets[i]);
-      text += (i ? ", " : "") + passed[i] + " " + v;
+      append(text, (i ? ", " : ""), passed[i], " ", v);
     }
   }
 }
@@ -239,25 +239,25 @@ auto codegen::Emitter::loadCPart(const std::string& addr, uint64_t offset, const
   {
     std::string low = loadCPart(addr, offset, "i64", 8), high = loadCPart(addr, offset + 8, "i64", bytes - 8);
     std::string half = newTemp(), whole = newTemp();
-    fn += "  " + half + " = insertvalue [2 x i64] undef, i64 " + low + ", 0\n";
-    fn += "  " + whole + " = insertvalue [2 x i64] " + half + ", i64 " + high + ", 1\n";
+    append(fn, "  ", half, " = insertvalue [2 x i64] undef, i64 ", low, ", 0\n");
+    append(fn, "  ", whole, " = insertvalue [2 x i64] ", half, ", i64 ", high, ", 1\n");
     return whole;
   }
   std::string from = addr;
   if (offset)
   {
     from = newTemp();
-    fn += "  " + from + " = getelementptr inbounds i8, ptr " + addr + ", i64 " + std::to_string(offset) + "\n";
+    append(fn, "  ", from, " = getelementptr inbounds i8, ptr ", addr, ", i64 ", decimal(offset), "\n");
   }
   std::string v = newTemp();
   if (type == "i64" && bytes < 8)
   {
     std::string narrow = "i" + std::to_string(bytes * 8), n = newTemp();
-    fn += "  " + n + " = load " + narrow + ", ptr " + from + "\n";
-    fn += "  " + v + " = zext " + narrow + " " + n + " to i64\n";
+    append(fn, "  ", n, " = load ", narrow, ", ptr ", from, "\n");
+    append(fn, "  ", v, " = zext ", narrow, " ", n, " to i64\n");
     return v;
   }
-  fn += "  " + v + " = load " + type + ", ptr " + from + "\n";
+  append(fn, "  ", v, " = load ", type, ", ptr ", from, "\n");
   return v;
 }
 
@@ -266,8 +266,8 @@ auto codegen::Emitter::storeCPart(const std::string& addr, uint64_t offset, cons
   if (type == "[2 x i64]" && bytes < 16)
   {
     std::string low = newTemp(), high = newTemp();
-    fn += "  " + low + " = extractvalue [2 x i64] " + value + ", 0\n";
-    fn += "  " + high + " = extractvalue [2 x i64] " + value + ", 1\n";
+    append(fn, "  ", low, " = extractvalue [2 x i64] ", value, ", 0\n");
+    append(fn, "  ", high, " = extractvalue [2 x i64] ", value, ", 1\n");
     storeCPart(addr, offset, "i64", low, 8, gepAtZero);
     storeCPart(addr, offset + 8, "i64", high, bytes - 8, gepAtZero);
     return;
@@ -276,16 +276,16 @@ auto codegen::Emitter::storeCPart(const std::string& addr, uint64_t offset, cons
   if (offset || gepAtZero) // (a call's result: every part's address made, as it always was)
   {
     to = newTemp();
-    fn += "  " + to + " = getelementptr inbounds i8, ptr " + addr + ", i64 " + std::to_string(offset) + "\n";
+    append(fn, "  ", to, " = getelementptr inbounds i8, ptr ", addr, ", i64 ", decimal(offset), "\n");
   }
   if (type == "i64" && bytes < 8)
   {
     std::string narrow = "i" + std::to_string(bytes * 8), n = newTemp();
-    fn += "  " + n + " = trunc i64 " + value + " to " + narrow + "\n";
-    fn += "  store " + narrow + " " + n + ", ptr " + to + "\n";
+    append(fn, "  ", n, " = trunc i64 ", value, " to ", narrow, "\n");
+    append(fn, "  store ", narrow, " ", n, ", ptr ", to, "\n");
     return;
   }
-  fn += "  store " + type + " " + value + ", ptr " + to + "\n";
+  append(fn, "  store ", type, " ", value, ", ptr ", to, "\n");
 }
 
 auto codegen::Emitter::cReturnType(const CPassing& p) -> std::string
@@ -294,7 +294,7 @@ auto codegen::Emitter::cReturnType(const CPassing& p) -> std::string
     return p.parts[0];
   std::string t = "{ ";
   for (size_t i = 0; i < p.parts.size(); ++i)
-    t += (i ? ", " : "") + p.parts[i];
+    append(t, (i ? ", " : ""), p.parts[i]);
   return t + " }";
 }
 
@@ -330,7 +330,7 @@ auto codegen::Emitter::cDeclarationOf(const Ty* ret, const Signature& s, Node* f
       texts = {s.paramTypes[i] + narrowExtension(pt)};
     }
     for (const std::string& t : texts)
-      params += (params.empty() ? "" : ", ") + t;
+      append(params, (params.empty() ? "" : ", "), t);
   }
   if (s.variadic)
     params += params.empty() ? "..." : ", ...";
@@ -412,10 +412,10 @@ auto codegen::Emitter::emitReturnVoid() -> void
       break;
     }
     std::string whole = newTemp();
-    fn += "  " + whole + " = insertvalue " + type + " " + value + ", " + cReturnParts[i] + " " + part + ", " + std::to_string(i) + "\n";
+    append(fn, "  ", whole, " = insertvalue ", type, " ", value, ", ", cReturnParts[i], " ", part, ", ", decimal(i), "\n");
     value = whole;
   }
-  fn += "  ret " + type + " " + value + "\n";
+  append(fn, "  ret ", type, " ", value, "\n");
 }
 
 auto codegen::Emitter::objectParameterAttributes(const Ty* t, bool copy, Node* at) -> std::string
@@ -505,7 +505,7 @@ auto codegen::Emitter::callIndirectC(const std::string& fnText, const Ty* ft, Sp
       text = withNarrowExtension(t, text);
   std::string argText = slot ? cSlotArgument(ret, c) + resultAddr : std::string();
   for (auto& [t, text] : argList)
-    argText += std::string(argText.empty() ? "" : ", ") + text;
+    append(argText, std::string(argText.empty() ? "" : ", "), text);
   auto [returnType, params] = cDeclarationOf(ret, s, c);
   // (the call's function type takes no parameter attributes: a byval copy's are its argument's)
   params = withoutParameterAttributes(params);
@@ -521,7 +521,7 @@ auto codegen::Emitter::callIndirectC(const std::string& fnText, const Ty* ft, Sp
       if (cResult.parts.size() > 1)
       {
         part = newTemp();
-        fn += "  " + part + " = extractvalue " + returnType + " " + r + ", " + std::to_string(i) + "\n";
+        append(fn, "  ", part, " = extractvalue ", returnType, " ", r, ", ", decimal(i), "\n");
       }
       storeCPart(resultAddr, cResult.offsets[i], cResult.parts[i], part, cResult.size - cResult.offsets[i], true);
     }
@@ -552,21 +552,21 @@ auto codegen::Emitter::sharedThunk(const std::string& name, const Signature& s, 
   std::string params, args;
   for (size_t i = 1; i < s.paramTypes.size(); ++i)
   {
-    params += ", " + s.paramTypes[i] + " %p" + std::to_string(i);
-    args += ", " + s.paramTypes[i] + " %p" + std::to_string(i);
+    append(params, ", ", s.paramTypes[i], " %p", decimal(i));
+    append(args, ", ", s.paramTypes[i], " %p", decimal(i));
   }
   std::string body = "  %off = ptrtoint ptr " + at + " to i64\n  %self = getelementptr i8, ptr %this, i64 %off\n";
   std::string target = callee;
   if (slot >= 0)
   {
-    body += "  %vt = load ptr, ptr %self" + vptrAccess(sh.sanitizeThread) + "\n  %sp = getelementptr inbounds ptr, ptr %vt, i64 " + std::to_string(slot) + "\n  %fp = load ptr, ptr %sp\n";
+    append(body, "  %vt = load ptr, ptr %self", vptrAccess(sh.sanitizeThread), "\n  %sp = getelementptr inbounds ptr, ptr %vt, i64 ", decimal(slot), "\n  %fp = load ptr, ptr %sp\n");
     target = "%fp";
   }
   if (s.returnType == "void")
-    body += "  tail call void " + target + "(ptr %self" + args + ")\n  ret void\n";
+    append(body, "  tail call void ", target, "(ptr %self", args, ")\n  ret void\n");
   else
-    body += "  %r = tail call " + s.returnType + " " + target + "(ptr %self" + args + ")\n  ret " + s.returnType + " %r\n";
-  shared += sharedComdat(name) + "define linkonce_odr " + s.returnType + " " + name + "(ptr %this" + params + ") comdat {\nentry:\n" + body + "}\n";
+    append(body, "  %r = tail call ", s.returnType, " ", target, "(ptr %self", args, ")\n  ret ", s.returnType, " %r\n");
+  append(shared, sharedComdat(name), "define linkonce_odr ", s.returnType, " ", name, "(ptr %this", params, ") comdat {\nentry:\n", body, "}\n");
   return name;
 }
 
@@ -658,7 +658,7 @@ auto codegen::Emitter::signatureText(const Signature& s) -> std::string
 {
   std::string t = s.returnType + " (";
   for (size_t i = 0; i < s.paramTypes.size(); ++i)
-    t += (i ? ", " : "") + s.paramTypes[i];
+    append(t, (i ? ", " : ""), s.paramTypes[i]);
   if (s.variadic)
     t += s.paramTypes.empty() ? "..." : ", ...";
   t += ")";

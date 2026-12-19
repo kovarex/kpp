@@ -378,7 +378,7 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
       for (size_t i = 0; i < b->args.size(); ++i)
       {
         std::string slot = newTemp();
-        fn += "  " + slot + " = getelementptr inbounds " + llType(rt, f) + ", ptr " + base + ", i64 0, i64 " + std::to_string(i) + "\n";
+        append(fn, "  ", slot, " = getelementptr inbounds ", llType(rt, f), ", ptr ", base, ", i64 0, i64 ", decimal(i), "\n");
         initializeFrom(slot, rt->inner, b->args[i], f);
         if (destroyed)
           scopes.back().push_back({slot, rt->inner});
@@ -402,9 +402,9 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
     if (temporaryBase)
       extendRangeTemporary(temporaryBase, tempsBefore, f);
     beginV = newTemp();
-    fn += "  " + beginV + " = getelementptr inbounds " + llType(rt, f) + ", ptr " + base + ", i64 0, i64 0\n";
+    append(fn, "  ", beginV, " = getelementptr inbounds ", llType(rt, f), ", ptr ", base, ", i64 0, i64 0\n");
     endV = newTemp();
-    fn += "  " + endV + " = getelementptr inbounds " + llType(rt, f) + ", ptr " + base + ", i64 0, i64 " + std::to_string(rt->count) + "\n";
+    append(fn, "  ", endV, " = getelementptr inbounds ", llType(rt, f), ", ptr ", base, ", i64 0, i64 ", decimal(rt->count), "\n");
     elementTy = rt->inner;
   }
   else if (isClass(rt))
@@ -479,8 +479,8 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
       var.token = f->range->token;
       var.file = currentFile;
       std::string slot = "%v" + std::to_string(temp++);
-      allocas += "  " + slot + " = alloca ptr\n";
-      fn += "  store ptr " + range.text + ", ptr " + slot + "\n";
+      append(allocas, "  ", slot, " = alloca ptr\n");
+      append(fn, "  store ptr ", range.text, ", ptr ", slot, "\n");
       locals[&var] = {slot, rangeRef, true};
       referenceByValue(locals[&var], range.text);
       NameExpr& name = rangeNames.emplace_back();
@@ -541,23 +541,23 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
     size_t units = stringLiteralUnits(text, unitBytes) + 1;
     beginV = stringConstant(text);
     endV = newTemp();
-    fn += "  " + endV + " = getelementptr inbounds i" + std::to_string(unitBytes * 8) + ", ptr " + beginV + ", i64 " + std::to_string(units) + "\n";
+    append(fn, "  ", endV, " = getelementptr inbounds i", decimal(unitBytes * 8), ", ptr ", beginV, ", i64 ", decimal(units), "\n");
     elementTy = rt->inner;
   }
   else
     unsupported(f, "this kind of range");
   std::string itSlot = "%v" + std::to_string(temp++);
-  allocas += "  " + itSlot + " = alloca ptr\n";
-  fn += "  store ptr " + beginV + ", ptr " + itSlot + "\n";
+  append(allocas, "  ", itSlot, " = alloca ptr\n");
+  append(fn, "  store ptr ", beginV, ", ptr ", itSlot, "\n");
   destroyTemps();
   std::string cL = newLabel("range.cond"), bL = newLabel("range.body"), sL = newLabel("range.step"), eL = newLabel("range.end");
   emitBranch(cL);
   startBlock(cL);
   std::string it = newTemp();
-  fn += "  " + it + " = load ptr, ptr " + itSlot + "\n";
+  append(fn, "  ", it, " = load ptr, ptr ", itSlot, "\n");
   std::string done = newTemp();
-  fn += "  " + done + " = icmp eq ptr " + it + ", " + endV + "\n";
-  fn += "  br i1 " + done + ", label %" + eL + ", label %" + bL + "\n";
+  append(fn, "  ", done, " = icmp eq ptr ", it, ", ", endV, "\n");
+  append(fn, "  br i1 ", done, ", label %", eL, ", label %", bL, "\n");
   startBlock(bL);
   // The iteration's scope, the loop variable's: break and continue leave it too (iteratorLoop's).
   size_t outside = scopes.size();
@@ -568,7 +568,7 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
   if (!vt || !vt->isKnown() || types.isDependent(vt))
     unsupported(v, "a loop variable of unknown type");
   std::string element = newTemp();
-  fn += "  " + element + " = load ptr, ptr " + itSlot + "\n";
+  append(fn, "  ", element, " = load ptr, ptr ", itSlot, "\n");
   std::string slot = "%v" + std::to_string(temp++);
   if (vt->isReference())
   {
@@ -589,8 +589,8 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
       if (needsDestruction(cls, v))
         scopes.back().push_back({target, cls});
     }
-    allocas += "  " + slot + " = alloca ptr\n";
-    fn += "  store ptr " + target + ", ptr " + slot + "\n";
+    append(allocas, "  ", slot, " = alloca ptr\n");
+    append(fn, "  store ptr ", target, ", ptr ", slot, "\n");
     locals[v] = {slot, vt, true, scopes.size()};
     referenceByValue(locals[v], target); // (each iteration's: the body follows it)
     if (!v->name.empty())
@@ -601,7 +601,7 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
     if (v == namedReturn)
       slot = sretAddr; // built in the caller's result, each iteration (builtInResult)
     else
-      allocas += "  " + slot + " = alloca " + llType(vt, v) + "\n";
+      append(allocas, "  ", slot, " = alloca ", llType(vt, v), "\n");
     // (`for (Span<i32> shard : vectors)`: by Span's constructor; `for (W w : ws)` by a constructor template that takes the
     // element, an lvalue, better than the copy constructor, templateTakesObject)
     if (elementMadeInto(elementTy, vt) || elementConstructsInto(elementTy, vt, v) || templateTakesObjectOf(vt, types.lref(types.stripRef(elementTy)), v, true))
@@ -634,10 +634,10 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
   startBlock(sL);
   debugLine(f);
   std::string cur = newTemp();
-  fn += "  " + cur + " = load ptr, ptr " + itSlot + "\n";
+  append(fn, "  ", cur, " = load ptr, ptr ", itSlot, "\n");
   std::string next = newTemp();
-  fn += "  " + next + " = getelementptr inbounds " + llType(elementTy, f) + ", ptr " + cur + ", i64 1\n";
-  fn += "  store ptr " + next + ", ptr " + itSlot + "\n";
+  append(fn, "  ", next, " = getelementptr inbounds ", llType(elementTy, f), ", ptr ", cur, ", i64 1\n");
+  append(fn, "  store ptr ", next, ", ptr ", itSlot, "\n");
   emitBranch(cL);
   startBlock(eL);
   popScope();
@@ -668,7 +668,7 @@ auto codegen::Emitter::conditionValue(Node* cond, Node* at) -> Value
       // `if (const IDConnector<ItemID>& spoilResultID = itemID->spoilResult)`: the object the
       // reference names is the condition (its operator bool), not the reference's address.
       std::string object = newTemp();
-      fn += "  " + object + " = load ptr, ptr " + l.addr + "\n";
+      append(fn, "  ", object, " = load ptr, ptr ", l.addr, "\n");
       const Ty* objectTy = types.stripRef(l.ty);
       return convert(isAggregate(objectTy) ? Value{object, objectTy, false, Value::Category::Lvalue} : load(object, objectTy, at), types.boolType(), at, false,
                      ConversionContext::Direct);
@@ -771,7 +771,7 @@ auto codegen::Emitter::switchStatement(SwitchStmt* sw) -> void
           unsupported(value, "a case label that is not a constant");
         if (!covered.insert(*v).second)
           fail(value, "the case value " + std::to_string(*v) + " is a label of this switch twice");
-        cases += "    " + llType(ct, sw) + " " + std::to_string(*v) + ", label %" + l + "\n";
+        append(cases, "    ", llType(ct, sw), " ", decimal(*v), ", label %", l, "\n");
       };
       addValue(c->value);
       for (Expr* value : c->moreValues)
@@ -810,7 +810,7 @@ auto codegen::Emitter::switchStatement(SwitchStmt* sw) -> void
       std::string missing;
       for (Decl* d : e->enumerators)
         if (d->kind == NodeKind::EnumeratorDecl && !covered.count(enumeratorValue(static_cast<EnumeratorDecl*>(d), condTy)))
-          missing += (missing.empty() ? "" : ", ") + sym(static_cast<EnumeratorDecl*>(d)->name);
+          append(missing, (missing.empty() ? "" : ", "), sym(static_cast<EnumeratorDecl*>(d)->name));
       if (!missing.empty())
         error(sw, "switch on " + qualifiedName(e) + " does not handle " + missing);
       invalidL = newLabel("switch.invalid");
@@ -819,7 +819,7 @@ auto codegen::Emitter::switchStatement(SwitchStmt* sw) -> void
   // --coverage: a switch without a default goes to a block of its own for the values no case has.
   std::string noDefaultL = coverActive && invalidL.empty() && defaultL.empty() ? newLabel("switch.nodefault") : "";
   std::string otherL = !invalidL.empty() ? invalidL : !defaultL.empty() ? defaultL : !noDefaultL.empty() ? noDefaultL : endL;
-  fn += "  switch " + llType(ct, sw) + " " + cond.text + ", label %" + otherL + " [\n" + cases + "  ]\n";
+  append(fn, "  switch ", llType(ct, sw), " ", cond.text, ", label %", otherL, " [\n", cases, "  ]\n");
   blockTerminated = true;
   if (!noDefaultL.empty())
   {

@@ -660,7 +660,7 @@ auto codegen::Emitter::asmStatement(AsmStmt* s) -> void
         fail(l, "asm-specifier for input or output variable conflicts with asm clobber list");
       written = r->first;
     }
-    clobbers += ",~{" + written + "}";
+    append(clobbers, ",~{", written, "}");
   }
   if (!arm64)
     clobbers += ",~{dirflag},~{fpsr},~{flags}";
@@ -686,7 +686,7 @@ auto codegen::Emitter::asmStatement(AsmStmt* s) -> void
     separate(constraints);
     if (!c.allowsMemory)
     {
-      constraints += "=" + simplified;
+      append(constraints, "=", simplified);
       std::string type = memoryType(outTypes[i]), result = type;
       // (tied to a larger input: the larger, which the store truncates)
       for (size_t j = 0; j < ins.size(); ++j)
@@ -701,7 +701,7 @@ auto codegen::Emitter::asmStatement(AsmStmt* s) -> void
     }
     else
     {
-      constraints += "=*" + simplified;
+      append(constraints, "=*", simplified);
       args.push_back("ptr elementtype(" + memoryType(outTypes[i]) + ") " + address);
       readOnly = readNone = false;
     }
@@ -758,7 +758,7 @@ auto codegen::Emitter::asmStatement(AsmStmt* s) -> void
         // (extended to the output's size: clang's zext, the top bits GCC leaves undefined)
         const Ty* out = plain(outTypes[size_t(c.tied)]);
         std::string to = out->kind == TyKind::Pointer ? "i64" : llType(out, s), wide = newTemp();
-        fn += "  " + wide + " = " + (floating(out) ? "fpext " : "zext ") + type + " " + arg + " to " + to + "\n";
+        append(fn, "  ", wide, " = ", (floating(out) ? "fpext " : "zext "), type, " ", arg, " to ", to, "\n");
         type = to;
         arg = wide;
       }
@@ -771,7 +771,7 @@ auto codegen::Emitter::asmStatement(AsmStmt* s) -> void
     }
     constraints += simplified;
   }
-  constraints += inOutConstraints + clobbers;
+  append(constraints, inOutConstraints, clobbers);
   if (constraints.starts_with(","))
     constraints.erase(0, 1); // (no operands: the clobbers alone)
   args.insert(args.end(), inOutArgs.begin(), inOutArgs.end());
@@ -785,22 +785,22 @@ auto codegen::Emitter::asmStatement(AsmStmt* s) -> void
                             : "$" + std::to_string(p.operand);
   std::string resultType = resultTypes.empty() ? "void" : resultTypes.size() == 1 ? resultTypes[0] : "{ ";
   for (size_t k = 0; resultTypes.size() > 1 && k < resultTypes.size(); ++k)
-    resultType += resultTypes[k] + (k + 1 < resultTypes.size() ? ", " : " }");
+    append(resultType, resultTypes[k], (k + 1 < resultTypes.size() ? ", " : " }"));
   bool sideEffect = s->isVolatile || outs.empty();
   std::string call = "call " + resultType + " asm " + (sideEffect ? "sideeffect " : "") + "\"" + irStringText(asmText) +
                      "\", \"" + irStringText(constraints) + "\"(";
   for (size_t k = 0; k < args.size(); ++k)
-    call += (k ? ", " : "") + args[k];
+    append(call, (k ? ", " : ""), args[k]);
   call += ") nounwind";
   if (!sideEffect && (readNone || readOnly))
     call += readNone ? " memory(none)" : " memory(read)";
   std::string result;
   if (resultTypes.empty())
-    fn += "  " + call + "\n";
+    append(fn, "  ", call, "\n");
   else
   {
     result = newTemp();
-    fn += "  " + result + " = " + call + "\n";
+    append(fn, "  ", result, " = ", call, "\n");
   }
 
   // The register outputs stored, each converted from the asm's result to its type (clang's EmitAsmStores).
@@ -811,13 +811,13 @@ auto codegen::Emitter::asmStatement(AsmStmt* s) -> void
     if (resultTypes.size() > 1)
     {
       value = newTemp();
-      fn += "  " + value + " = extractvalue " + resultType + " " + result + ", " + std::to_string(k) + "\n";
+      append(fn, "  ", value, " = extractvalue ", resultType, " ", result, ", ", decimal(k), "\n");
     }
     std::string from = resultTypes[k];
     auto step = [&](const std::string& op, const std::string& to)
     {
       std::string next = newTemp();
-      fn += "  " + next + " = " + op + " " + from + " " + value + " to " + to + "\n";
+      append(fn, "  ", next, " = ", op, " ", from, " ", value, " to ", to, "\n");
       value = next;
       from = to;
     };

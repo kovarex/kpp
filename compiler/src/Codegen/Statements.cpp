@@ -272,28 +272,28 @@ auto codegen::Emitter::staticLocal(VariableDecl* v, const Ty* t) -> void
   }
   std::string done = newLabel("static.done"), init = newLabel("static.init");
   std::string state = newTemp(), built = newTemp();
-  fn += "  " + state + " = load atomic i8, ptr " + guard + " acquire, align 1\n";
-  fn += "  " + built + " = icmp eq i8 " + state + ", " + (perThread ? "1" : "2") + "\n";
+  append(fn, "  ", state, " = load atomic i8, ptr ", guard, " acquire, align 1\n");
+  append(fn, "  ", built, " = icmp eq i8 ", state, ", ", (perThread ? "1" : "2"), "\n");
   if (perThread)
-    fn += "  br i1 " + built + ", label %" + done + ", label %" + init + "\n";
+    append(fn, "  br i1 ", built, ", label %", done, ", label %", init, "\n");
   else
   {
     std::string claim = newLabel("static.claim"), wait = newLabel("static.wait"), spin = newLabel("static.spin");
-    fn += "  br i1 " + built + ", label %" + done + ", label %" + claim + "\n";
+    append(fn, "  br i1 ", built, ", label %", done, ", label %", claim, "\n");
     startBlock(claim);
     std::string pair = newTemp(), won = newTemp();
-    fn += "  " + pair + " = cmpxchg ptr " + guard + ", i8 0, i8 1 acq_rel acquire, align 1\n";
-    fn += "  " + won + " = extractvalue { i8, i1 } " + pair + ", 1\n";
-    fn += "  br i1 " + won + ", label %" + init + ", label %" + wait + "\n";
+    append(fn, "  ", pair, " = cmpxchg ptr ", guard, ", i8 0, i8 1 acq_rel acquire, align 1\n");
+    append(fn, "  ", won, " = extractvalue { i8, i1 } ", pair, ", 1\n");
+    append(fn, "  br i1 ", won, ", label %", init, ", label %", wait, "\n");
     startBlock(wait);
     std::string seen = newTemp(), finished = newTemp();
-    fn += "  " + seen + " = load atomic i8, ptr " + guard + " acquire, align 1\n";
-    fn += "  " + finished + " = icmp eq i8 " + seen + ", 2\n";
-    fn += "  br i1 " + finished + ", label %" + done + ", label %" + spin + "\n";
+    append(fn, "  ", seen, " = load atomic i8, ptr ", guard, " acquire, align 1\n");
+    append(fn, "  ", finished, " = icmp eq i8 ", seen, ", 2\n");
+    append(fn, "  br i1 ", finished, ", label %", done, ", label %", spin, "\n");
     startBlock(spin);
     // (another thread builds it, or gave it back: claim again; x86's pause, AArch64's yield)
-    fn += std::string("  call void asm sideeffect \"") + (sh.target.arm64() ? "yield" : "pause") + "\", \"~{memory}\"()" + bundle() + "\n";
-    fn += "  br label %" + claim + "\n";
+    append(fn, std::string("  call void asm sideeffect \""), (sh.target.arm64() ? "yield" : "pause"), "\", \"~{memory}\"()", bundle(), "\n");
+    append(fn, "  br label %", claim, "\n");
   }
   startBlock(init);
   if (!perThread)
@@ -308,7 +308,7 @@ auto codegen::Emitter::staticLocal(VariableDecl* v, const Ty* t) -> void
   if (constantValue)
     ; // (its value is there)
   else if (isRef)
-    fn += "  store ptr " + staticReferenceTarget(v, name, t, v->init, v, perThread) + ", ptr " + object + "\n";
+    append(fn, "  store ptr ", staticReferenceTarget(v, name, t, v->init, v, perThread), ", ptr ", object, "\n");
   else if (v->init && (isClass(t) || (t->kind == TyKind::Array && v->init->kind == NodeKind::BraceInitExpr)))
     initializeExtending(object, t, v, v->init, name, (v->flags & DF_ThreadLocal) != 0);
   else if (v->init)
@@ -325,7 +325,7 @@ auto codegen::Emitter::staticLocal(VariableDecl* v, const Ty* t) -> void
   else if (!perThread)
     registerProgramExits(name, isRef ? types.voidType() : t, v); // destroyed at the program's end, as a global ([basic.start.term] 3)
   staticTemporaries = std::move(outerTemporaries);
-  fn += "  store atomic i8 " + std::string(perThread ? "1" : "2") + ", ptr " + guard + " release, align 1\n";
+  append(fn, "  store atomic i8 ", std::string(perThread ? "1" : "2"), ", ptr ", guard, " release, align 1\n");
   emitBranch(done);
   startBlock(done);
 }
@@ -623,10 +623,10 @@ auto codegen::Emitter::debugAggregateBindings(VariableDecl* v) -> void
     if (through && offset)
     {
       std::string object = newTemp(), member = newTemp(), slot = "%v" + std::to_string(temp++);
-      allocas += "  " + slot + " = alloca ptr\n";
-      fn += "  " + object + " = load ptr, ptr " + hidden.addr + "\n";
-      fn += "  " + member + " = getelementptr inbounds i8, ptr " + object + ", i64 " + std::to_string(offset) + "\n";
-      fn += "  store ptr " + member + ", ptr " + slot + "\n";
+      append(allocas, "  ", slot, " = alloca ptr\n");
+      append(fn, "  ", object, " = load ptr, ptr ", hidden.addr, "\n");
+      append(fn, "  ", member, " = getelementptr inbounds i8, ptr ", object, ", i64 ", decimal(offset), "\n");
+      append(fn, "  store ptr ", member, ", ptr ", slot, "\n");
       debugVariable(name, b, slot, t, 0, false, false, true);
       return;
     }
@@ -704,8 +704,8 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
       if (std::optional<Value> value = sseBuiltin(static_cast<NameExpr*>(call->callee), call); value && value->ty && value->ty->kind == TyKind::Vector)
       {
         std::string slot = "%v" + std::to_string(temp++);
-        allocas += "  " + slot + " = alloca " + llType(value->ty, v) + "\n";
-        fn += "  store " + llType(value->ty, v) + " " + value->text + ", ptr " + slot + "\n";
+        append(allocas, "  ", slot, " = alloca ", llType(value->ty, v), "\n");
+        append(fn, "  store ", llType(value->ty, v), " ", value->text, ", ptr ", slot, "\n");
         locals[v] = {slot, value->ty, false};
         return;
       }
@@ -792,7 +792,7 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
         }
         if (needsDestruction(target, v))
           scopes.back().push_back({tmp, target});
-        fn += "  store ptr " + tmp + ", ptr " + slot + "\n";
+        append(fn, "  store ptr ", tmp, ", ptr ", slot, "\n");
         referenceByValue(locals[v], tmp);
         return;
       }
@@ -818,7 +818,7 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
           constructInto(tmp, target, Span<Expr*>{&one, 1}, v, false, true); // (`const P& r = 5;` copy-initializes the temporary)
           if (needsDestruction(target, v))
             scopes.back().push_back({tmp, target});
-          fn += "  store ptr " + tmp + ", ptr " + slot + "\n";
+          append(fn, "  store ptr ", tmp, ", ptr ", slot, "\n");
           referenceByValue(locals[v], tmp);
           return;
         }
@@ -888,7 +888,7 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
       addr = scalarReferenceTarget(t, init, v, {}, v->init && v->init->kind == NodeKind::BraceInitExpr && init != v->init,
                                    v->bracedInit || (v->init && v->init->kind == NodeKind::FunctionalCastExpr && init != v->init));
     extendTemporaryBase();
-    fn += "  store ptr " + addr + ", ptr " + slot + "\n";
+    append(fn, "  store ptr ", addr, ", ptr ", slot, "\n");
     // Each use reads it as this address, as a reference parameter's: a reference is never bound again, and its use
     // comes after its declaration, on every path (a goto past it is an error). The slot stays for the debugger.
     referenceByValue(locals[v], addr);
@@ -901,7 +901,7 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
   if ((v->flags & DF_Constexpr) && v->init && !isClass(t) && t->kind != TyKind::Array && !t->isReference())
     constant = staticConstant(v, t);
   if (constant)
-    fn += "  store " + llType(t, v) + " " + *constant + ", ptr " + slot + "\n";
+    append(fn, "  store ", llType(t, v), " ", *constant, ", ptr ", slot, "\n");
   else if (v->init && (isClass(t) || (t->kind == TyKind::Array && v->init->kind == NodeKind::BraceInitExpr))) // (`Holder hs[2] = {{T(1)}, {T(2)}}` keeps its T's too, as clang and g++ do; until 2026-11-08 they died with the declaration)
     initializeExtending(slot, t, v, v->init, "", false, v->bracedInit ? ConversionContext::Direct : ConversionContext::Copy);
   else if (v->init)
@@ -920,7 +920,7 @@ auto codegen::Emitter::debugLine(Node* at) -> void
 {
   if (debugFile && debugFile == currentFile && inlining.empty())
     if (size_t line = lineOf(at, currentFile))
-      fn += "  ;@" + std::to_string(line) + (debugBlock ? ":" + std::to_string(debugBlock) : std::string()) + "\n";
+      append(fn, "  ;@", decimal(line), (debugBlock ? ":" + std::to_string(debugBlock) : std::string()), "\n");
 }
 
 auto codegen::Emitter::debugLineAt(uint32_t token) -> void
@@ -1012,7 +1012,7 @@ auto codegen::Emitter::ifChain(IfStmt* first) -> void
     Value cond = condition(i->cond, i);
     destroyTemps();
     std::string tL = newLabel("if.then"), eL = newLabel("if.else"), jL = newLabel("if.end");
-    fn += "  br i1 " + cond.text + ", label %" + tL + ", label %" + (i->else_ ? eL : jL) + "\n";
+    append(fn, "  br i1 ", cond.text, ", label %", tL, ", label %", (i->else_ ? eL : jL), "\n");
     startBlock(tL);
     subStatement(i->then);
     emitBranch(jL);
@@ -1118,7 +1118,7 @@ auto codegen::Emitter::statement(Stmt* s) -> void
         while (common < place->second.ids.size() && common < scopeIds.size() && place->second.ids[common] == scopeIds[common])
           ++common;
         leaveScopes(common, common > 0 && common - 1 < place->second.counts.size() ? place->second.counts[common - 1] : size_t(-1));
-        fn += "  br label %" + labelBlocks[symbol] + "\n";
+        append(fn, "  br label %", labelBlocks[symbol], "\n");
       }
       else
       {
@@ -1326,22 +1326,22 @@ auto codegen::Emitter::statement(Stmt* s) -> void
       {
         // Leaving a catch handler: the value crosses a funclet boundary through memory.
         std::string slot = "%v" + std::to_string(temp++);
-        allocas += "  " + slot + " = alloca " + retLl + "\n";
-        fn += "  store " + retLl + " " + retText + ", ptr " + slot + "\n";
+        append(allocas, "  ", slot, " = alloca ", retLl, "\n");
+        append(fn, "  store ", retLl, " ", retText, ", ptr ", slot, "\n");
         leaveScopes(0);
         retText = newTemp();
-        fn += "  " + retText + " = load " + retLl + ", ptr " + slot + "\n";
+        append(fn, "  ", retText, " = load ", retLl, ", ptr ", slot, "\n");
       }
       else
         leaveScopes(0);
       statementTemps.clear();
       keptOnReturn.clear();
       if (retLl.empty() && !returnLabel.empty())
-        fn += "  br label %" + returnLabel + "\n"; // a destructor's: its members and bases are destroyed there
+        append(fn, "  br label %", returnLabel, "\n"); // a destructor's: its members and bases are destroyed there
       else if (retLl.empty())
         emitReturnVoid(); // (a C-callable function's struct result in registers: from its slot)
       else
-        fn += "  ret " + retLl + " " + retText + "\n";
+        append(fn, "  ret ", retLl, " ", retText, "\n");
       blockTerminated = true;
       break;
     }
@@ -1399,7 +1399,7 @@ auto codegen::Emitter::statement(Stmt* s) -> void
       showCheckedArguments(cond.text, s); // (while the statement's temporaries live)
       destroyTemps();
       std::string okL = newLabel("assert.ok"), failL = newLabel("assert.fail");
-      fn += "  br i1 " + cond.text + ", label %" + okL + ", label %" + failL + "\n";
+      append(fn, "  br i1 ", cond.text, ", label %", okL, ", label %", failL, "\n");
       startBlock(failL);
       auto [line, column] = lineColumnOf(a->token);
       if (a->testKind)
@@ -1445,7 +1445,7 @@ auto codegen::Emitter::statement(Stmt* s) -> void
       Value cond = condition(w->cond, s);
       destroyTemps();
       std::string fL = declares && !scopes.back().empty() ? newLabel("while.false") : eL;
-      fn += "  br i1 " + cond.text + ", label %" + bL + ", label %" + fL + "\n";
+      append(fn, "  br i1 ", cond.text, ", label %", bL, ", label %", fL, "\n");
       startBlock(bL);
       loops.push_back({eL, cL, outside});
       subStatement(w->body);
@@ -1469,7 +1469,7 @@ auto codegen::Emitter::statement(Stmt* s) -> void
       Value cond = convert(rvalue(d->cond), types.boolType(), s, false, ConversionContext::Direct);
       coverCondition(d->cond, cond.text);
       destroyTemps();
-      fn += "  br i1 " + cond.text + ", label %" + bL + ", label %" + eL + "\n";
+      append(fn, "  br i1 ", cond.text, ", label %", bL, ", label %", eL, "\n");
       startBlock(eL);
       break;
     }
@@ -1496,10 +1496,10 @@ auto codegen::Emitter::statement(Stmt* s) -> void
         destroyTemps();
         if (declares && !scopes.back().empty())
           fL = newLabel("for.false");
-        fn += "  br i1 " + cond.text + ", label %" + bL + ", label %" + fL + "\n";
+        append(fn, "  br i1 ", cond.text, ", label %", bL, ", label %", fL, "\n");
       }
       else
-        fn += "  br label %" + bL + "\n";
+        append(fn, "  br label %", bL, "\n");
       startBlock(bL);
       loops.push_back({eL, sL, outside, scopes.size()});
       subStatement(f->body);
@@ -1616,7 +1616,7 @@ auto codegen::Emitter::iteratorLoop(RangeForStmt* f, Value begin, Value end) -> 
       cond = convert(comparedAt(P::NotEq, begin.text, begin.ty, endObject, endTy, false, f), types.boolType(), f, false, ConversionContext::Direct);
     }
     destroyTemps(); // (the comparison's temporaries, a by-value parameter's copy: at the end of its full-expression)
-    fn += "  br i1 " + cond.text + ", label %" + bL + ", label %" + eL + "\n";
+    append(fn, "  br i1 ", cond.text, ", label %", bL, ", label %", eL, "\n");
   }
   else
   {
@@ -1654,10 +1654,10 @@ auto codegen::Emitter::iteratorLoop(RangeForStmt* f, Value begin, Value end) -> 
     if (negate)
     {
       std::string flipped = newTemp();
-      fn += "  " + flipped + " = xor i1 " + cond + ", true\n";
+      append(fn, "  ", flipped, " = xor i1 ", cond, ", true\n");
       cond = flipped;
     }
-    fn += "  br i1 " + cond + ", label %" + bL + ", label %" + eL + "\n";
+    append(fn, "  br i1 ", cond, ", label %", bL, ", label %", eL, "\n");
   }
   startBlock(bL);
   // The iteration's scope, the loop variable's: break and continue leave it too, destroying the
@@ -1678,7 +1678,7 @@ auto codegen::Emitter::iteratorLoop(RangeForStmt* f, Value begin, Value end) -> 
     if (!element.ty->isReference() && !isClass(element.ty))
     {
       addr = newObjectSlot(element.ty, v);
-      fn += "  store " + llType(element.ty, v) + " " + element.text + ", ptr " + addr + "\n";
+      append(fn, "  store ", llType(element.ty, v), " ", element.text, ", ptr ", addr, "\n");
     }
     bool constructs = elementConstructsInto(element.ty, vt, v); // (an element of another class a constructor takes)
     if (constructs && vt->kind == TyKind::LRef && !types.stripRef(vt)->isConst)
@@ -1697,8 +1697,8 @@ auto codegen::Emitter::iteratorLoop(RangeForStmt* f, Value begin, Value end) -> 
     }
     else
       addr = elementAs(addr, element.ty, vt, v);
-    allocas += "  " + slot + " = alloca ptr\n";
-    fn += "  store ptr " + addr + ", ptr " + slot + "\n";
+    append(allocas, "  ", slot, " = alloca ptr\n");
+    append(fn, "  store ptr ", addr, ", ptr ", slot, "\n");
     locals[v] = {slot, vt, true};
     referenceByValue(locals[v], addr); // (each iteration's: the body follows it)
     if (!v->name.empty())
@@ -1709,7 +1709,7 @@ auto codegen::Emitter::iteratorLoop(RangeForStmt* f, Value begin, Value end) -> 
     if (v == namedReturn)
       slot = sretAddr; // built in the caller's result, each iteration (builtInResult)
     else
-      allocas += "  " + slot + " = alloca " + llType(vt, v) + "\n";
+      append(allocas, "  ", slot, " = alloca ", llType(vt, v), "\n");
     if (elementMadeInto(element.ty, vt) || elementConstructsInto(element.ty, vt, v) || templateTakesObjectOf(vt, element.ty, v, true))
     {
       // `for (String name : names)` over a Vector<const char*>: made from the element (`for (Span<i32> shard : vectors)`

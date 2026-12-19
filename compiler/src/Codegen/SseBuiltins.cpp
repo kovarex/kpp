@@ -25,7 +25,7 @@ auto codegen::Emitter::sseArg(Expr* arg, const Ty* vecTy, Node* at) -> std::stri
     if (info.fieldDecls.empty())
       unsupported(at, "an SSE operation on " + types.toString(vt, &symbols) + ", a class without a vector member");
     std::string r = newTemp();
-    fn += "  " + r + " = load " + llType(vecTy, at) + ", ptr " + gep(info.name, v.text, 0) + "\n"; // the __m128/__m128d/__m128i member
+    append(fn, "  ", r, " = load ", llType(vecTy, at), ", ptr ", gep(info.name, v.text, 0), "\n"); // the __m128/__m128d/__m128i member
     return r;
   }
   if (!vt || vt->kind != TyKind::Vector)
@@ -33,7 +33,7 @@ auto codegen::Emitter::sseArg(Expr* arg, const Ty* vecTy, Node* at) -> std::stri
   if (llType(vt, at) == llType(vecTy, at))
     return v.text;
   std::string r = newTemp();
-  fn += "  " + r + " = bitcast " + llType(vt, at) + " " + v.text + " to " + llType(vecTy, at) + "\n";
+  append(fn, "  ", r, " = bitcast ", llType(vt, at), " ", v.text, " to ", llType(vecTy, at), "\n");
   return r;
 }
 
@@ -47,21 +47,21 @@ auto codegen::Emitter::sseIntrinsic(const std::string& name, const std::string& 
 {
   std::string full = "@" + name;
   if (declaredNames.claim(full))
-    decls += "declare " + retTy + " " + full + "(" + paramTys + ")\n";
+    append(decls, "declare ", retTy, " ", full, "(", paramTys, ")\n");
   return full;
 }
 
 auto codegen::Emitter::sseBinOp(const std::string& op, const std::string& tyStr, const std::string& a, const std::string& b) -> std::string
 {
   std::string r = newTemp();
-  fn += "  " + r + " = " + op + " " + tyStr + " " + a + ", " + b + "\n";
+  append(fn, "  ", r, " = ", op, " ", tyStr, " ", a, ", ", b, "\n");
   return r;
 }
 
 auto codegen::Emitter::sseCall(const std::string& intrinsic, const std::string& retTy, const std::string& args) -> std::string
 {
   std::string r = newTemp();
-  fn += "  " + r + " = call " + retTy + " " + intrinsic + "(" + args + ")\n";
+  append(fn, "  ", r, " = call ", retTy, " ", intrinsic, "(", args, ")\n");
   return r;
 }
 
@@ -277,7 +277,7 @@ auto codegen::Emitter::sseX86(NameExpr* n, CallExpr* c) -> std::optional<Value>
   {
     std::optional<Value> csr = sseMore("_mm_getcsr", c);
     std::string r = newTemp();
-    fn += "  " + r + " = and i32 " + csr->text + ", 24576\n"; // 0x6000
+    append(fn, "  ", r, " = and i32 ", csr->text, ", 24576\n"); // 0x6000
     return Value{r, types.intType(32, true)};
   }
 
@@ -291,9 +291,9 @@ auto codegen::Emitter::sseX86(NameExpr* n, CallExpr* c) -> std::optional<Value>
     std::string control = sseScalar(c->args[0], types.intType(32, true), c);
     std::string counter = sseScalar(c->args[1], types.intType(64, true), c);
     std::string high = newTemp(), high32 = newTemp(), low = newTemp();
-    fn += "  " + high + " = lshr i64 " + counter + ", 32\n";
-    fn += "  " + high32 + " = trunc i64 " + high + " to i32\n";
-    fn += "  " + low + " = trunc i64 " + counter + " to i32\n";
+    append(fn, "  ", high, " = lshr i64 ", counter, ", 32\n");
+    append(fn, "  ", high32, " = trunc i64 ", high, " to i32\n");
+    append(fn, "  ", low, " = trunc i64 ", counter, " to i32\n");
     std::string i = sseIntrinsic("llvm.x86.tpause", "i8", "i32, i32, i32");
     return Value{sseCall(i, "i8", "i32 " + control + ", i32 " + high32 + ", i32 " + low), types.intType(8, true)};
   }
@@ -360,14 +360,14 @@ auto codegen::Emitter::sseX86(NameExpr* n, CallExpr* c) -> std::optional<Value>
     std::string ai = a, bi = b;
     if (needsCast)
     {
-      ai = newTemp(); fn += "  " + ai + " = bitcast " + ll(vt) + " " + a + " to " + ll(intVt) + "\n";
-      bi = newTemp(); fn += "  " + bi + " = bitcast " + ll(vt) + " " + b + " to " + ll(intVt) + "\n";
+      ai = newTemp(); append(fn, "  ", ai, " = bitcast ", ll(vt), " ", a, " to ", ll(intVt), "\n");
+      bi = newTemp(); append(fn, "  ", bi, " = bitcast ", ll(vt), " ", b, " to ", ll(intVt), "\n");
     }
     std::string ri = sseBinOp(op, ll(intVt), ai, bi);
     std::string res = ri;
     if (needsCast)
     {
-      res = newTemp(); fn += "  " + res + " = bitcast " + ll(intVt) + " " + ri + " to " + ll(vt) + "\n";
+      res = newTemp(); append(fn, "  ", res, " = bitcast ", ll(intVt), " ", ri, " to ", ll(vt), "\n");
     }
     return sseResult(res, vt, c);
   };
@@ -393,19 +393,19 @@ auto codegen::Emitter::sseX86(NameExpr* n, CallExpr* c) -> std::optional<Value>
     std::string ai = a, bi = b;
     if (needsCast)
     {
-      ai = newTemp(); fn += "  " + ai + " = bitcast " + ll(vt) + " " + a + " to " + ll(intVt) + "\n";
-      bi = newTemp(); fn += "  " + bi + " = bitcast " + ll(vt) + " " + b + " to " + ll(intVt) + "\n";
+      ai = newTemp(); append(fn, "  ", ai, " = bitcast ", ll(vt), " ", a, " to ", ll(intVt), "\n");
+      bi = newTemp(); append(fn, "  ", bi, " = bitcast ", ll(vt), " ", b, " to ", ll(intVt), "\n");
     }
     // NOT a
     std::string notA = newTemp();
-    fn += "  " + notA + " = xor " + ll(intVt) + " " + ai + ", <";
-    for (uint32_t i = 0; i < intVt->count; ++i) fn += (i ? ", " : "") + std::string(intVt->inner->bits == 64 ? "i64 -1" : "i32 -1");
+    append(fn, "  ", notA, " = xor ", ll(intVt), " ", ai, ", <");
+    for (uint32_t i = 0; i < intVt->count; ++i) append(fn, (i ? ", " : ""), std::string(intVt->inner->bits == 64 ? "i64 -1" : "i32 -1"));
     fn += ">\n";
     std::string ri = sseBinOp("and", ll(intVt), notA, bi);
     std::string res = ri;
     if (needsCast)
     {
-      res = newTemp(); fn += "  " + res + " = bitcast " + ll(intVt) + " " + ri + " to " + ll(vt) + "\n";
+      res = newTemp(); append(fn, "  ", res, " = bitcast ", ll(intVt), " ", ri, " to ", ll(vt), "\n");
     }
     return sseResult(res, vt, c);
   };
@@ -422,16 +422,16 @@ auto codegen::Emitter::sseX86(NameExpr* n, CallExpr* c) -> std::optional<Value>
     std::string b = sseArg(c->args[1], vt, c);
     std::string cmp = newTemp();
     std::string boolVt = "<" + std::to_string(vt->count) + " x i1>";
-    fn += "  " + cmp + " = fcmp " + pred + " " + ll(vt) + " " + a + ", " + b + "\n";
+    append(fn, "  ", cmp, " = fcmp ", pred, " ", ll(vt), " ", a, ", ", b, "\n");
     // Select: true → all-ones, false → all-zeros (as float bit pattern)
     const Ty* intVt = (vt == v2d) ? v2i64 : v4i;
     std::string allOnes = "<";
-    for (uint32_t i = 0; i < intVt->count; ++i) allOnes += (i ? ", " : "") + std::string(intVt->inner->bits == 64 ? "i64 -1" : "i32 -1");
+    for (uint32_t i = 0; i < intVt->count; ++i) append(allOnes, (i ? ", " : ""), std::string(intVt->inner->bits == 64 ? "i64 -1" : "i32 -1"));
     allOnes += ">";
     std::string sel = newTemp();
-    fn += "  " + sel + " = select " + boolVt + " " + cmp + ", " + ll(intVt) + " " + allOnes + ", " + ll(intVt) + " zeroinitializer\n";
+    append(fn, "  ", sel, " = select ", boolVt, " ", cmp, ", ", ll(intVt), " ", allOnes, ", ", ll(intVt), " zeroinitializer\n");
     std::string res = newTemp();
-    fn += "  " + res + " = bitcast " + ll(intVt) + " " + sel + " to " + ll(vt) + "\n";
+    append(fn, "  ", res, " = bitcast ", ll(intVt), " ", sel, " to ", ll(vt), "\n");
     return sseResult(res, vt, c);
   };
 
@@ -460,12 +460,12 @@ auto codegen::Emitter::sseX86(NameExpr* n, CallExpr* c) -> std::optional<Value>
     std::string b = sseArg(c->args[1], vt, c);
     std::string cmp = newTemp();
     std::string boolVt = "<" + std::to_string(vt->count) + " x i1>";
-    fn += "  " + cmp + " = icmp " + pred + " " + ll(vt) + " " + a + ", " + b + "\n";
+    append(fn, "  ", cmp, " = icmp ", pred, " ", ll(vt), " ", a, ", ", b, "\n");
     std::string sel = newTemp();
     std::string allOnes = "<";
-    for (uint32_t i = 0; i < vt->count; ++i) allOnes += (i ? ", " : "") + std::string(vt->inner->bits == 64 ? "i64 -1" : "i32 -1");
+    for (uint32_t i = 0; i < vt->count; ++i) append(allOnes, (i ? ", " : ""), std::string(vt->inner->bits == 64 ? "i64 -1" : "i32 -1"));
     allOnes += ">";
-    fn += "  " + sel + " = select " + boolVt + " " + cmp + ", " + ll(vt) + " " + allOnes + ", " + ll(vt) + " zeroinitializer\n";
+    append(fn, "  ", sel, " = select ", boolVt, " ", cmp, ", ", ll(vt), " ", allOnes, ", ", ll(vt), " zeroinitializer\n");
     return sseResult(sel, vt, c);
   };
 
@@ -478,27 +478,27 @@ auto codegen::Emitter::sseX86(NameExpr* n, CallExpr* c) -> std::optional<Value>
   {
     std::string s = sseScalar(c->args[0], types.floatType(32), c);
     std::string v = newTemp();
-    fn += "  " + v + " = insertelement " + ll(v4f) + " undef, float " + s + ", i32 0\n";
+    append(fn, "  ", v, " = insertelement ", ll(v4f), " undef, float ", s, ", i32 0\n");
     std::string splat = newTemp();
-    fn += "  " + splat + " = shufflevector " + ll(v4f) + " " + v + ", " + ll(v4f) + " undef, <4 x i32> zeroinitializer\n";
+    append(fn, "  ", splat, " = shufflevector ", ll(v4f), " ", v, ", ", ll(v4f), " undef, <4 x i32> zeroinitializer\n");
     return sseResult(splat, v4f, c);
   }
   if (name == "_mm_set1_pd" && c->args.size() >= 1)
   {
     std::string s = sseScalar(c->args[0], types.floatType(64), c);
     std::string v = newTemp();
-    fn += "  " + v + " = insertelement " + ll(v2d) + " undef, double " + s + ", i32 0\n";
+    append(fn, "  ", v, " = insertelement ", ll(v2d), " undef, double ", s, ", i32 0\n");
     std::string splat = newTemp();
-    fn += "  " + splat + " = shufflevector " + ll(v2d) + " " + v + ", " + ll(v2d) + " undef, <2 x i32> zeroinitializer\n";
+    append(fn, "  ", splat, " = shufflevector ", ll(v2d), " ", v, ", ", ll(v2d), " undef, <2 x i32> zeroinitializer\n");
     return sseResult(splat, v2d, c);
   }
   if (name == "_mm_set1_epi32" && c->args.size() >= 1)
   {
     std::string s = sseScalar(c->args[0], types.intType(32), c);
     std::string v = newTemp();
-    fn += "  " + v + " = insertelement " + ll(v4i) + " undef, i32 " + s + ", i32 0\n";
+    append(fn, "  ", v, " = insertelement ", ll(v4i), " undef, i32 ", s, ", i32 0\n");
     std::string splat = newTemp();
-    fn += "  " + splat + " = shufflevector " + ll(v4i) + " " + v + ", " + ll(v4i) + " undef, <4 x i32> zeroinitializer\n";
+    append(fn, "  ", splat, " = shufflevector ", ll(v4i), " ", v, ", ", ll(v4i), " undef, <4 x i32> zeroinitializer\n");
     return sseResult(splat, v4i, c);
   }
   // _mm_set_ps(d, c, b, a) builds <a, b, c, d> — note reversed order
@@ -509,7 +509,7 @@ auto codegen::Emitter::sseX86(NameExpr* n, CallExpr* c) -> std::optional<Value>
     {
       std::string s = sseScalar(c->args[i], types.floatType(32), c);
       std::string next = newTemp();
-      fn += "  " + next + " = insertelement " + ll(v4f) + " " + vec + ", float " + s + ", i32 " + std::to_string(3 - i) + "\n";
+      append(fn, "  ", next, " = insertelement ", ll(v4f), " ", vec, ", float ", s, ", i32 ", decimal(3 - i), "\n");
       vec = next;
     }
     return sseResult(vec, v4f, c);
@@ -519,9 +519,9 @@ auto codegen::Emitter::sseX86(NameExpr* n, CallExpr* c) -> std::optional<Value>
     std::string s0 = sseScalar(c->args[1], types.floatType(64), c);
     std::string s1 = sseScalar(c->args[0], types.floatType(64), c);
     std::string v = newTemp();
-    fn += "  " + v + " = insertelement " + ll(v2d) + " undef, double " + s0 + ", i32 0\n";
+    append(fn, "  ", v, " = insertelement ", ll(v2d), " undef, double ", s0, ", i32 0\n");
     std::string v2 = newTemp();
-    fn += "  " + v2 + " = insertelement " + ll(v2d) + " " + v + ", double " + s1 + ", i32 1\n";
+    append(fn, "  ", v2, " = insertelement ", ll(v2d), " ", v, ", double ", s1, ", i32 1\n");
     return sseResult(v2, v2d, c);
   }
   if (name == "_mm_set_epi32" && c->args.size() >= 4)
@@ -531,7 +531,7 @@ auto codegen::Emitter::sseX86(NameExpr* n, CallExpr* c) -> std::optional<Value>
     {
       std::string s = sseScalar(c->args[i], types.intType(32), c);
       std::string next = newTemp();
-      fn += "  " + next + " = insertelement " + ll(v4i) + " " + vec + ", i32 " + s + ", i32 " + std::to_string(3 - i) + "\n";
+      append(fn, "  ", next, " = insertelement ", ll(v4i), " ", vec, ", i32 ", s, ", i32 ", decimal(3 - i), "\n");
       vec = next;
     }
     return sseResult(vec, v4i, c);
@@ -542,21 +542,21 @@ auto codegen::Emitter::sseX86(NameExpr* n, CallExpr* c) -> std::optional<Value>
   {
     std::string p = rvalue(c->args[0]).text;
     std::string r = newTemp();
-    fn += "  " + r + " = load " + ll(v4f) + ", ptr " + p + ", align 1\n";
+    append(fn, "  ", r, " = load ", ll(v4f), ", ptr ", p, ", align 1\n");
     return sseResult(r, v4f, c);
   }
   if (name == "_mm_loadu_pd" && c->args.size() >= 1)
   {
     std::string p = rvalue(c->args[0]).text;
     std::string r = newTemp();
-    fn += "  " + r + " = load " + ll(v2d) + ", ptr " + p + ", align 1\n";
+    append(fn, "  ", r, " = load ", ll(v2d), ", ptr ", p, ", align 1\n");
     return sseResult(r, v2d, c);
   }
   if (name == "_mm_loadu_si128" && c->args.size() >= 1)
   {
     std::string p = rvalue(c->args[0]).text;
     std::string r = newTemp();
-    fn += "  " + r + " = load " + ll(v4i) + ", ptr " + p + ", align 1\n";
+    append(fn, "  ", r, " = load ", ll(v4i), ", ptr ", p, ", align 1\n");
     return sseResult(r, v4i, c);
   }
 
@@ -565,14 +565,14 @@ auto codegen::Emitter::sseX86(NameExpr* n, CallExpr* c) -> std::optional<Value>
   {
     std::string p = rvalue(c->args[0]).text;
     std::string v = sseArg(c->args[1], v4f, c);
-    fn += "  store " + ll(v4f) + " " + v + ", ptr " + p + ", align 1\n";
+    append(fn, "  store ", ll(v4f), " ", v, ", ptr ", p, ", align 1\n");
     return Value{"", types.voidType(), false};
   }
   if (name == "_mm_storeu_pd" && c->args.size() >= 2)
   {
     std::string p = rvalue(c->args[0]).text;
     std::string v = sseArg(c->args[1], v2d, c);
-    fn += "  store " + ll(v2d) + " " + v + ", ptr " + p + ", align 1\n";
+    append(fn, "  store ", ll(v2d), " ", v, ", ptr ", p, ", align 1\n");
     return Value{"", types.voidType(), false};
   }
 
@@ -582,7 +582,7 @@ auto codegen::Emitter::sseX86(NameExpr* n, CallExpr* c) -> std::optional<Value>
     if (c->args.size() < 1) return std::nullopt;
     std::string a = sseArg(c->args[0], from, c);
     std::string r = newTemp();
-    fn += "  " + r + " = bitcast " + ll(from) + " " + a + " to " + ll(to) + "\n";
+    append(fn, "  ", r, " = bitcast ", ll(from), " ", a, " to ", ll(to), "\n");
     return sseResult(r, to, c);
   };
 
@@ -598,7 +598,7 @@ auto codegen::Emitter::sseX86(NameExpr* n, CallExpr* c) -> std::optional<Value>
   {
     std::string a = sseArg(c->args[0], v4i, c);
     std::string r = newTemp();
-    fn += "  " + r + " = sitofp " + ll(v4i) + " " + a + " to " + ll(v4f) + "\n";
+    append(fn, "  ", r, " = sitofp ", ll(v4i), " ", a, " to ", ll(v4f), "\n");
     return sseResult(r, v4f, c);
   }
   if (name == "_mm_cvtps_epi32" && c->args.size() >= 1)
@@ -613,9 +613,9 @@ auto codegen::Emitter::sseX86(NameExpr* n, CallExpr* c) -> std::optional<Value>
     std::string a = sseArg(c->args[0], v4f, c);
     const Ty* v2f = types.vectorType(types.floatType(32), 2);
     std::string lo = newTemp();
-    fn += "  " + lo + " = shufflevector " + ll(v4f) + " " + a + ", " + ll(v4f) + " undef, <2 x i32> <i32 0, i32 1>\n";
+    append(fn, "  ", lo, " = shufflevector ", ll(v4f), " ", a, ", ", ll(v4f), " undef, <2 x i32> <i32 0, i32 1>\n");
     std::string r = newTemp();
-    fn += "  " + r + " = fpext " + ll(v2f) + " " + lo + " to " + ll(v2d) + "\n";
+    append(fn, "  ", r, " = fpext ", ll(v2f), " ", lo, " to ", ll(v2d), "\n");
     return sseResult(r, v2d, c);
   }
   if (name == "_mm_cvtpd_ps" && c->args.size() >= 1)
@@ -623,9 +623,9 @@ auto codegen::Emitter::sseX86(NameExpr* n, CallExpr* c) -> std::optional<Value>
     std::string a = sseArg(c->args[0], v2d, c);
     const Ty* v2f = types.vectorType(types.floatType(32), 2);
     std::string lo = newTemp();
-    fn += "  " + lo + " = fptrunc " + ll(v2d) + " " + a + " to " + ll(v2f) + "\n";
+    append(fn, "  ", lo, " = fptrunc ", ll(v2d), " ", a, " to ", ll(v2f), "\n");
     std::string r = newTemp();
-    fn += "  " + r + " = shufflevector " + ll(v2f) + " " + lo + ", " + ll(v2f) + " zeroinitializer, <4 x i32> <i32 0, i32 1, i32 2, i32 3>\n";
+    append(fn, "  ", r, " = shufflevector ", ll(v2f), " ", lo, ", ", ll(v2f), " zeroinitializer, <4 x i32> <i32 0, i32 1, i32 2, i32 3>\n");
     return sseResult(r, v4f, c);
   }
 
@@ -672,7 +672,7 @@ auto codegen::Emitter::sseX86(NameExpr* n, CallExpr* c) -> std::optional<Value>
   {
     std::string a = sseArg(c->args[0], v4i, c);
     std::string ab = newTemp();
-    fn += "  " + ab + " = bitcast " + ll(v4i) + " " + a + " to " + ll(v16i8) + "\n";
+    append(fn, "  ", ab, " = bitcast ", ll(v4i), " ", a, " to ", ll(v16i8), "\n");
     std::string i = sseIntrinsic("llvm.x86.sse2.pmovmskb.128", "i32", ll(v16i8));
     return Value{sseCall(i, "i32", ll(v16i8) + " " + ab), types.intType(32)};
   }
@@ -687,8 +687,8 @@ auto codegen::Emitter::sseX86(NameExpr* n, CallExpr* c) -> std::optional<Value>
     int m = int(*imm);
     int i0 = m & 3, i1 = (m >> 2) & 3, i2 = ((m >> 4) & 3) + 4, i3 = ((m >> 6) & 3) + 4;
     std::string r = newTemp();
-    fn += "  " + r + " = shufflevector " + ll(v4f) + " " + a + ", " + ll(v4f) + " " + b +
-          ", <4 x i32> <i32 " + std::to_string(i0) + ", i32 " + std::to_string(i1) + ", i32 " + std::to_string(i2) + ", i32 " + std::to_string(i3) + ">\n";
+    append(fn, "  ", r, " = shufflevector ", ll(v4f), " ", a, ", ", ll(v4f), " ", b,
+          ", <4 x i32> <i32 ", decimal(i0), ", i32 ", decimal(i1), ", i32 ", decimal(i2), ", i32 ", decimal(i3), ">\n");
     return sseResult(r, v4f, c);
   }
   if (name == "_mm_shuffle_pd" && c->args.size() >= 3)
@@ -700,8 +700,8 @@ auto codegen::Emitter::sseX86(NameExpr* n, CallExpr* c) -> std::optional<Value>
     int m = int(*imm);
     int i0 = m & 1, i1 = ((m >> 1) & 1) + 2;
     std::string r = newTemp();
-    fn += "  " + r + " = shufflevector " + ll(v2d) + " " + a + ", " + ll(v2d) + " " + b +
-          ", <2 x i32> <i32 " + std::to_string(i0) + ", i32 " + std::to_string(i1) + ">\n";
+    append(fn, "  ", r, " = shufflevector ", ll(v2d), " ", a, ", ", ll(v2d), " ", b,
+          ", <2 x i32> <i32 ", decimal(i0), ", i32 ", decimal(i1), ">\n");
     return sseResult(r, v2d, c);
   }
   if (name == "_mm_shuffle_epi32" && c->args.size() >= 2)
@@ -712,8 +712,8 @@ auto codegen::Emitter::sseX86(NameExpr* n, CallExpr* c) -> std::optional<Value>
     int m = int(*imm);
     int i0 = m & 3, i1 = (m >> 2) & 3, i2 = (m >> 4) & 3, i3 = (m >> 6) & 3;
     std::string r = newTemp();
-    fn += "  " + r + " = shufflevector " + ll(v4i) + " " + a + ", " + ll(v4i) + " undef, <4 x i32> <i32 " +
-          std::to_string(i0) + ", i32 " + std::to_string(i1) + ", i32 " + std::to_string(i2) + ", i32 " + std::to_string(i3) + ">\n";
+    append(fn, "  ", r, " = shufflevector ", ll(v4i), " ", a, ", ", ll(v4i), " undef, <4 x i32> <i32 ",
+          decimal(i0), ", i32 ", decimal(i1), ", i32 ", decimal(i2), ", i32 ", decimal(i3), ">\n");
     return sseResult(r, v4i, c);
   }
 
@@ -729,11 +729,11 @@ auto codegen::Emitter::sseX86(NameExpr* n, CallExpr* c) -> std::optional<Value>
     for (uint32_t i = 0; i < half; ++i)
     {
       if (i) mask += ", ";
-      mask += "i32 " + std::to_string(start + i) + ", i32 " + std::to_string(vt->count + start + i);
+      append(mask, "i32 ", decimal(start + i), ", i32 ", decimal(vt->count + start + i));
     }
     mask += ">";
     std::string r = newTemp();
-    fn += "  " + r + " = shufflevector " + ll(vt) + " " + a + ", " + ll(vt) + " " + b + ", " + mask + "\n";
+    append(fn, "  ", r, " = shufflevector ", ll(vt), " ", a, ", ", ll(vt), " ", b, ", ", mask, "\n");
     return sseResult(r, vt, c);
   };
 
@@ -790,14 +790,14 @@ auto codegen::Emitter::sseX86(NameExpr* n, CallExpr* c) -> std::optional<Value>
     {
       if (i) mask += ", ";
       int src = i + shift;
-      mask += "i32 " + std::to_string(src < 16 ? src : 16); // 16+ maps to the zero vector
+      append(mask, "i32 ", decimal(src < 16 ? src : 16)); // 16+ maps to the zero vector
     }
     mask += ">";
     std::string r = newTemp();
-    fn += "  " + r + " = shufflevector " + ll(v16i8) + " " + a + ", " + ll(v16i8) + " zeroinitializer, " + mask + "\n";
+    append(fn, "  ", r, " = shufflevector ", ll(v16i8), " ", a, ", ", ll(v16i8), " zeroinitializer, ", mask, "\n");
     // Bitcast back to v4i
     std::string res = newTemp();
-    fn += "  " + res + " = bitcast " + ll(v16i8) + " " + r + " to " + ll(v4i) + "\n";
+    append(fn, "  ", res, " = bitcast ", ll(v16i8), " ", r, " to ", ll(v4i), "\n");
     return sseResult(res, v4i, c);
   }
 
@@ -835,7 +835,7 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     if (lanes == v4i)
       return sseResult(r, v4i, c);
     std::string b = newTemp();
-    fn += "  " + b + " = bitcast " + ll(lanes) + " " + r + " to " + ll(v4i) + "\n";
+    append(fn, "  ", b, " = bitcast ", ll(lanes), " ", r, " to ", ll(v4i), "\n");
     return sseResult(b, v4i, c);
   };
   auto vecName = [&](const Ty* vt) { return "v" + std::to_string(vt->count) + (vt->inner->kind == TyKind::Float ? "f" : "i") + std::to_string(vt->inner->bits); };
@@ -868,20 +868,20 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
   {
     std::string s = sseScalar(c->args[0], laneScalar(vt), c);
     std::string one = newTemp(), all = newTemp();
-    fn += "  " + one + " = insertelement " + ll(vt) + " undef, " + ll(laneScalar(vt)) + " " + s + ", i32 0\n";
-    fn += "  " + all + " = shufflevector " + ll(vt) + " " + one + ", " + ll(vt) + " undef, <" + std::to_string(vt->count) + " x i32> zeroinitializer\n";
+    append(fn, "  ", one, " = insertelement ", ll(vt), " undef, ", ll(laneScalar(vt)), " ", s, ", i32 0\n");
+    append(fn, "  ", all, " = shufflevector ", ll(vt), " ", one, ", ", ll(vt), " undef, <", decimal(vt->count), " x i32> zeroinitializer\n");
     return all;
   };
   auto lowLane = [&](const Ty* vt, const std::string& scalar) // `scalar` in lane 0, the other lanes zero
   {
     std::string r = newTemp();
-    fn += "  " + r + " = insertelement " + ll(vt) + " zeroinitializer, " + ll(laneScalar(vt)) + " " + scalar + ", i32 0\n";
+    append(fn, "  ", r, " = insertelement ", ll(vt), " zeroinitializer, ", ll(laneScalar(vt)), " ", scalar, ", i32 0\n");
     return r;
   };
   auto extract = [&](const Ty* vt, const std::string& v, int lane)
   {
     std::string r = newTemp();
-    fn += "  " + r + " = extractelement " + ll(vt) + " " + v + ", i32 " + std::to_string(lane) + "\n";
+    append(fn, "  ", r, " = extractelement ", ll(vt), " ", v, ", i32 ", decimal(lane), "\n");
     return r;
   };
   std::string suffix = name.substr(name.rfind('_') + 1);
@@ -966,8 +966,8 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     need(2);
     std::string pred = name.starts_with("_mm_cmpeq") ? "eq" : name.starts_with("_mm_cmpgt") ? "sgt" : "slt";
     std::string cmp = newTemp(), r = newTemp();
-    fn += "  " + cmp + " = icmp " + pred + " " + ll(lanes) + " " + arg(0, lanes) + ", " + arg(1, lanes) + "\n";
-    fn += "  " + r + " = sext <" + std::to_string(lanes->count) + " x i1> " + cmp + " to " + ll(lanes) + "\n";
+    append(fn, "  ", cmp, " = icmp ", pred, " ", ll(lanes), " ", arg(0, lanes), ", ", arg(1, lanes), "\n");
+    append(fn, "  ", r, " = sext <", decimal(lanes->count), " x i1> ", cmp, " to ", ll(lanes), "\n");
     return asInt(r, lanes);
   }
 
@@ -986,10 +986,10 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     int64_t shift = constArg(1) & 0xFF; // (the instruction's byte; from 16 on all zero, as clang's)
     std::string mask = "<16 x i32> <";
     for (int i = 0; i < 16; ++i)
-      mask += (i ? ", i32 " : "i32 ") + std::to_string(i - shift >= 0 && shift <= 15 ? 16 + (i - shift) : 0); // zero vector first, then the bytes moved up
+      append(mask, (i ? ", i32 " : "i32 "), decimal(i - shift >= 0 && shift <= 15 ? 16 + (i - shift) : 0)); // zero vector first, then the bytes moved up
     mask += ">";
     std::string r = newTemp();
-    fn += "  " + r + " = shufflevector " + ll(v16i8) + " zeroinitializer, " + ll(v16i8) + " " + arg(0, v16i8) + ", " + mask + "\n";
+    append(fn, "  ", r, " = shufflevector ", ll(v16i8), " zeroinitializer, ", ll(v16i8), " ", arg(0, v16i8), ", ", mask, "\n");
     return asInt(r, v16i8);
   }
 
@@ -1005,11 +1005,11 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
       int lane = i;
       if (high == (i >= 4))
         lane = (high ? 4 : 0) + int((imm >> (2 * (i % 4))) & 3);
-      mask += (i ? ", i32 " : "i32 ") + std::to_string(lane);
+      append(mask, (i ? ", i32 " : "i32 "), decimal(lane));
     }
     mask += ">";
     std::string r = newTemp();
-    fn += "  " + r + " = shufflevector " + ll(v8i16) + " " + arg(0, v8i16) + ", " + ll(v8i16) + " undef, " + mask + "\n";
+    append(fn, "  ", r, " = shufflevector ", ll(v8i16), " ", arg(0, v8i16), ", ", ll(v8i16), " undef, ", mask, "\n");
     return asInt(r, v8i16);
   }
   if ((name.starts_with("_mm_unpacklo_ep") || name.starts_with("_mm_unpackhi_ep")) && (lanes == v16i8 || lanes == v8i16))
@@ -1019,25 +1019,25 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     uint32_t n = lanes->count, start = high ? n / 2 : 0;
     std::string mask = "<" + std::to_string(n) + " x i32> <";
     for (uint32_t i = 0; i < n / 2; ++i)
-      mask += (i ? ", i32 " : "i32 ") + std::to_string(start + i) + ", i32 " + std::to_string(n + start + i);
+      append(mask, (i ? ", i32 " : "i32 "), decimal(start + i), ", i32 ", decimal(n + start + i));
     mask += ">";
     std::string r = newTemp();
-    fn += "  " + r + " = shufflevector " + ll(lanes) + " " + arg(0, lanes) + ", " + ll(lanes) + " " + arg(1, lanes) + ", " + mask + "\n";
+    append(fn, "  ", r, " = shufflevector ", ll(lanes), " ", arg(0, lanes), ", ", ll(lanes), " ", arg(1, lanes), ", ", mask, "\n");
     return asInt(r, lanes);
   }
   if (name == "_mm_insert_epi16")
   {
     need(3);
     std::string r = newTemp();
-    fn += "  " + r + " = insertelement " + ll(v8i16) + " " + arg(0, v8i16) + ", i16 " + sseScalar(c->args[1], types.intType(16), c) + ", i32 " +
-          std::to_string(constArg(2) & 7) + "\n";
+    append(fn, "  ", r, " = insertelement ", ll(v8i16), " ", arg(0, v8i16), ", i16 ", sseScalar(c->args[1], types.intType(16), c), ", i32 ",
+          decimal(constArg(2) & 7), "\n");
     return asInt(r, v8i16);
   }
   if (name == "_mm_extract_epi16")
   {
     need(2);
     std::string lane = extract(v8i16, arg(0, v8i16), int(constArg(1) & 7)), r = newTemp();
-    fn += "  " + r + " = zext i16 " + lane + " to i32\n";
+    append(fn, "  ", r, " = zext i16 ", lane, " to i32\n");
     return Value{r, types.intType(32)};
   }
 
@@ -1098,8 +1098,8 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
   {
     need(1);
     std::string low = newTemp(), r = newTemp();
-    fn += "  " + low + " = shufflevector " + ll(v4i) + " " + arg(0, v4i) + ", " + ll(v4i) + " undef, <2 x i32> <i32 0, i32 1>\n";
-    fn += "  " + r + " = sitofp <2 x i32> " + low + " to " + ll(v2d) + "\n";
+    append(fn, "  ", low, " = shufflevector ", ll(v4i), " ", arg(0, v4i), ", ", ll(v4i), " undef, <2 x i32> <i32 0, i32 1>\n");
+    append(fn, "  ", r, " = sitofp <2 x i32> ", low, " to ", ll(v2d), "\n");
     return sseResult(r, v2d, c);
   }
 
@@ -1142,7 +1142,7 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     need(1);
     const Ty* vt = name == "_mm_load_ps" ? v4f : name == "_mm_load_pd" ? v2d : v4i;
     std::string r = newTemp();
-    fn += "  " + r + " = load " + ll(vt) + ", ptr " + rvalue(c->args[0]).text + ", align 16\n";
+    append(fn, "  ", r, " = load ", ll(vt), ", ptr ", rvalue(c->args[0]).text, ", align 16\n");
     return sseResult(r, vt, c);
   }
   if (name == "_mm_load_ss" || name == "_mm_load_sd" || name == "_mm_loadl_epi64" || name == "_mm_loadu_si32" || name == "_mm_loadu_si64")
@@ -1150,7 +1150,7 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     need(1);
     const Ty* vt = name == "_mm_load_ss" ? v4f : name == "_mm_load_sd" ? v2d : name == "_mm_loadu_si32" ? v4i : v2i64;
     std::string s = newTemp();
-    fn += "  " + s + " = load " + ll(laneScalar(vt)) + ", ptr " + rvalue(c->args[0]).text + ", align 1\n";
+    append(fn, "  ", s, " = load ", ll(laneScalar(vt)), ", ptr ", rvalue(c->args[0]).text, ", align 1\n");
     std::string v = lowLane(vt, s);
     return vt->inner->kind == TyKind::Float ? sseResult(v, vt, c) : asInt(v, vt);
   }
@@ -1159,7 +1159,7 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     need(2);
     const Ty* vt = name == "_mm_store_ps" ? v4f : name == "_mm_store_pd" ? v2d : v4i;
     std::string p = rvalue(c->args[0]).text, v = arg(1, vt);
-    fn += "  store " + ll(vt) + " " + v + ", ptr " + p + (name == "_mm_storeu_si128" ? ", align 1\n" : ", align 16\n");
+    append(fn, "  store ", ll(vt), " ", v, ", ptr ", p, (name == "_mm_storeu_si128" ? ", align 1\n" : ", align 16\n"));
     return Value{"", types.voidType(), false};
   }
   if (name == "_mm_store_ss" || name == "_mm_store_sd" || name == "_mm_storel_epi64" || name == "_mm_storeu_si32" || name == "_mm_storeu_si64")
@@ -1167,7 +1167,7 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     need(2);
     const Ty* vt = name == "_mm_store_ss" ? v4f : name == "_mm_store_sd" ? v2d : name == "_mm_storeu_si32" ? v4i : v2i64;
     std::string p = rvalue(c->args[0]).text, lane = extract(vt, arg(1, vt), 0);
-    fn += "  store " + ll(laneScalar(vt)) + " " + lane + ", ptr " + p + ", align 1\n";
+    append(fn, "  store ", ll(laneScalar(vt)), " ", lane, ", ptr ", p, ", align 1\n");
     return Value{"", types.voidType(), false};
   }
   // Half a register at an __m64 pointer (MMX's type, here the place of two floats), unaligned as clang's packed struct
@@ -1177,19 +1177,19 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
   {
     need(2);
     std::string a = arg(0, v4f), pair = newTemp(), wide = newTemp(), r = newTemp();
-    fn += "  " + pair + " = load <2 x float>, ptr " + rvalue(c->args[1]).text + ", align 1\n";
-    fn += "  " + wide + " = shufflevector <2 x float> " + pair + ", <2 x float> undef, <4 x i32> <i32 0, i32 1, i32 0, i32 1>\n";
-    fn += "  " + r + " = shufflevector " + ll(v4f) + " " + a + ", " + ll(v4f) + " " + wide +
-          (name == "_mm_loadh_pi" ? ", <4 x i32> <i32 0, i32 1, i32 4, i32 5>\n" : ", <4 x i32> <i32 4, i32 5, i32 2, i32 3>\n");
+    append(fn, "  ", pair, " = load <2 x float>, ptr ", rvalue(c->args[1]).text, ", align 1\n");
+    append(fn, "  ", wide, " = shufflevector <2 x float> ", pair, ", <2 x float> undef, <4 x i32> <i32 0, i32 1, i32 0, i32 1>\n");
+    append(fn, "  ", r, " = shufflevector ", ll(v4f), " ", a, ", ", ll(v4f), " ", wide,
+          (name == "_mm_loadh_pi" ? ", <4 x i32> <i32 0, i32 1, i32 4, i32 5>\n" : ", <4 x i32> <i32 4, i32 5, i32 2, i32 3>\n"));
     return sseResult(r, v4f, c);
   }
   if (name == "_mm_storeh_pi" || name == "_mm_storel_pi")
   {
     need(2);
     std::string p = rvalue(c->args[0]).text, a = arg(1, v4f), half = newTemp();
-    fn += "  " + half + " = shufflevector " + ll(v4f) + " " + a + ", " + ll(v4f) + " undef" +
-          (name == "_mm_storeh_pi" ? ", <2 x i32> <i32 2, i32 3>\n" : ", <2 x i32> <i32 0, i32 1>\n");
-    fn += "  store <2 x float> " + half + ", ptr " + p + ", align 1\n";
+    append(fn, "  ", half, " = shufflevector ", ll(v4f), " ", a, ", ", ll(v4f), " undef",
+          (name == "_mm_storeh_pi" ? ", <2 x i32> <i32 2, i32 3>\n" : ", <2 x i32> <i32 0, i32 1>\n"));
+    append(fn, "  store <2 x float> ", half, ", ptr ", p, ", align 1\n");
     return Value{"", types.voidType(), false};
   }
 
@@ -1203,7 +1203,7 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     std::string x = extract(vt, a, 0), y = extract(vt, b, 0);
     std::string op = name.substr(4, 3) == "add" ? "fadd" : name.substr(4, 3) == "sub" ? "fsub" : name.substr(4, 3) == "mul" ? "fmul" : "fdiv";
     std::string v = sseBinOp(op, ll(laneScalar(vt)), x, y), r = newTemp();
-    fn += "  " + r + " = insertelement " + ll(vt) + " " + a + ", " + ll(laneScalar(vt)) + " " + v + ", i32 0\n";
+    append(fn, "  ", r, " = insertelement ", ll(vt), " ", a, ", ", ll(laneScalar(vt)), " ", v, ", i32 0\n");
     return sseResult(r, vt, c);
   }
   if (name == "_mm_max_ss" || name == "_mm_min_ss" || name == "_mm_max_sd" || name == "_mm_min_sd")
@@ -1243,16 +1243,16 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
       if (suffix == "ss" || suffix == "sd")
       {
         std::string x = extract(vt, a, 0), y = extract(vt, b, 0), lane = newTemp(), iN = single ? "i32" : "i64";
-        fn += "  " + cmp + " = fcmp " + predicate + " " + ll(laneScalar(vt)) + " " + x + ", " + y + "\n";
-        fn += "  " + mask + " = sext i1 " + cmp + " to " + iN + "\n";
-        fn += "  " + lane + " = bitcast " + iN + " " + mask + " to " + ll(laneScalar(vt)) + "\n";
-        fn += "  " + r + " = insertelement " + ll(vt) + " " + a + ", " + ll(laneScalar(vt)) + " " + lane + ", i32 0\n";
+        append(fn, "  ", cmp, " = fcmp ", predicate, " ", ll(laneScalar(vt)), " ", x, ", ", y, "\n");
+        append(fn, "  ", mask, " = sext i1 ", cmp, " to ", iN, "\n");
+        append(fn, "  ", lane, " = bitcast ", iN, " ", mask, " to ", ll(laneScalar(vt)), "\n");
+        append(fn, "  ", r, " = insertelement ", ll(vt), " ", a, ", ", ll(laneScalar(vt)), " ", lane, ", i32 0\n");
         return sseResult(r, vt, c);
       }
       const Ty* masks = single ? v4i : v2i64;
-      fn += "  " + cmp + " = fcmp " + predicate + " " + ll(vt) + " " + a + ", " + b + "\n";
-      fn += "  " + mask + " = sext <" + std::to_string(vt->count) + " x i1> " + cmp + " to " + ll(masks) + "\n";
-      fn += "  " + r + " = bitcast " + ll(masks) + " " + mask + " to " + ll(vt) + "\n";
+      append(fn, "  ", cmp, " = fcmp ", predicate, " ", ll(vt), " ", a, ", ", b, "\n");
+      append(fn, "  ", mask, " = sext <", decimal(vt->count), " x i1> ", cmp, " to ", ll(masks), "\n");
+      append(fn, "  ", r, " = bitcast ", ll(masks), " ", mask, " to ", ll(vt), "\n");
       return sseResult(r, vt, c);
     }
   }
@@ -1268,15 +1268,15 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     bool wide = name.find("64") != std::string::npos;
     std::string a = arg(0, vt), i = sseScalar(c->args[1], types.intType(wide ? 64 : 32), c), f = newTemp(), r = newTemp();
     fn += "  " + f + " = sitofp " + (wide ? "i64 " : "i32 ") + i + " to " + ll(laneScalar(vt)) + "\n";
-    fn += "  " + r + " = insertelement " + ll(vt) + " " + a + ", " + ll(laneScalar(vt)) + " " + f + ", i32 0\n";
+    append(fn, "  ", r, " = insertelement ", ll(vt), " ", a, ", ", ll(laneScalar(vt)), " ", f, ", i32 0\n");
     return sseResult(r, vt, c);
   }
   if (name == "_mm_cvtss_sd")
   {
     need(2);
     std::string a = arg(0, v2d), x = extract(v4f, arg(1, v4f), 0), f = newTemp(), r = newTemp();
-    fn += "  " + f + " = fpext float " + x + " to double\n";
-    fn += "  " + r + " = insertelement " + ll(v2d) + " " + a + ", double " + f + ", i32 0\n";
+    append(fn, "  ", f, " = fpext float ", x, " to double\n");
+    append(fn, "  ", r, " = insertelement ", ll(v2d), " ", a, ", double ", f, ", i32 0\n");
     return sseResult(r, v2d, c);
   }
   if (name == "_mm_cvtsd_ss")
@@ -1298,21 +1298,21 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     {
       int bits = suffix == "si32" ? 32 : 64;
       std::string v = sseScalar(c->args[1], types.intType(bits), c);
-      fn += "  store i" + std::to_string(bits) + " " + v + ", ptr " + p + ", align 1, !nontemporal !{i32 1}\n";
+      append(fn, "  store i", decimal(bits), " ", v, ", ptr ", p, ", align 1, !nontemporal !{i32 1}\n");
       return Value{"", types.voidType(), false};
     }
     const Ty* vt = suffix == "ps" ? v4f : suffix == "pd" ? v2d : v4i;
     std::string v = arg(1, vt);
-    fn += "  store " + ll(vt) + " " + v + ", ptr " + p + ", align 16, !nontemporal !{i32 1}\n";
+    append(fn, "  store ", ll(vt), " ", v, ", ptr ", p, ", align 16, !nontemporal !{i32 1}\n");
     return Value{"", types.voidType(), false};
   }
   // --- the control register and cache hints ---
   if (name == "_mm_getcsr")
   {
     std::string slot = "%v" + std::to_string(temp++), r = newTemp();
-    allocas += "  " + slot + " = alloca i32\n";
-    fn += "  call void " + sseIntrinsic("llvm.x86.sse.stmxcsr", "void", "ptr") + "(ptr " + slot + ")\n";
-    fn += "  " + r + " = load i32, ptr " + slot + "\n";
+    append(allocas, "  ", slot, " = alloca i32\n");
+    append(fn, "  call void ", sseIntrinsic("llvm.x86.sse.stmxcsr", "void", "ptr"), "(ptr ", slot, ")\n");
+    append(fn, "  ", r, " = load i32, ptr ", slot, "\n");
     return Value{r, types.intType(32, true)};
   }
   if (name == "_mm_prefetch")
@@ -1329,16 +1329,16 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     // The control register from an integer through memory, as _mm_getcsr reads it
     need(1);
     std::string slot = "%v" + std::to_string(temp++);
-    allocas += "  " + slot + " = alloca i32\n";
-    fn += "  store i32 " + sseScalar(c->args[0], types.intType(32, true), c) + ", ptr " + slot + "\n";
-    fn += "  call void " + sseIntrinsic("llvm.x86.sse.ldmxcsr", "void", "ptr") + "(ptr " + slot + ")\n";
+    append(allocas, "  ", slot, " = alloca i32\n");
+    append(fn, "  store i32 ", sseScalar(c->args[0], types.intType(32, true), c), ", ptr ", slot, "\n");
+    append(fn, "  call void ", sseIntrinsic("llvm.x86.sse.ldmxcsr", "void", "ptr"), "(ptr ", slot, ")\n");
     return Value{"", types.voidType(), false};
   }
   if (name == "_mm_sfence" || name == "_mm_lfence" || name == "_mm_mfence" || name == "_mm_pause")
   {
     // The fences and the spin-loop hint, each its instruction (clang's headers and MSVC's declare them for the compiler)
     std::string intrinsic = name == "_mm_sfence" ? "llvm.x86.sse.sfence" : "llvm.x86.sse2." + name.substr(4);
-    fn += "  call void " + sseIntrinsic(intrinsic, "void", "") + "()\n";
+    append(fn, "  call void ", sseIntrinsic(intrinsic, "void", ""), "()\n");
     return Value{"", types.voidType(), false};
   }
 
@@ -1351,7 +1351,7 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     std::string a = arg(0, vt), b = arg(1, vt), r = newTemp();
     const char* mask = name == "_mm_movehl_ps" ? "<4 x i32> <i32 6, i32 7, i32 2, i32 3>" : name == "_mm_movelh_ps" ? "<4 x i32> <i32 0, i32 1, i32 4, i32 5>"
                      : name == "_mm_move_ss" ? "<4 x i32> <i32 4, i32 1, i32 2, i32 3>" : "<2 x i32> <i32 2, i32 1>";
-    fn += "  " + r + " = shufflevector " + ll(vt) + " " + a + ", " + ll(vt) + " " + b + ", " + mask + "\n";
+    append(fn, "  ", r, " = shufflevector ", ll(vt), " ", a, ", ", ll(vt), " ", b, ", ", mask, "\n");
     return sseResult(r, vt, c);
   }
   if (name == "_mm_movehdup_ps" || name == "_mm_moveldup_ps" || name == "_mm_movedup_pd")
@@ -1362,7 +1362,7 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     std::string a = arg(0, vt), r = newTemp();
     const char* mask = name == "_mm_movehdup_ps" ? "<4 x i32> <i32 1, i32 1, i32 3, i32 3>" : name == "_mm_moveldup_ps" ? "<4 x i32> <i32 0, i32 0, i32 2, i32 2>"
                                                                                        : "<2 x i32> zeroinitializer";
-    fn += "  " + r + " = shufflevector " + ll(vt) + " " + a + ", " + ll(vt) + " undef, " + mask + "\n";
+    append(fn, "  ", r, " = shufflevector ", ll(vt), " ", a, ", ", ll(vt), " undef, ", mask, "\n");
     return sseResult(r, vt, c);
   }
   if (name == "_mm_sqrt_ss" || name == "_mm_sqrt_sd")
@@ -1373,7 +1373,7 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     std::string a = arg(0, vt), from = vt == v4f ? a : arg(1, vt);
     std::string x = extract(vt, from, 0), scalar = ll(laneScalar(vt));
     std::string root = sseCall(sseIntrinsic("llvm.sqrt." + std::string(vt == v4f ? "f32" : "f64"), scalar, scalar), scalar, scalar + " " + x), r = newTemp();
-    fn += "  " + r + " = insertelement " + ll(vt) + " " + a + ", " + scalar + " " + root + ", i32 0\n";
+    append(fn, "  ", r, " = insertelement ", ll(vt), " ", a, ", ", scalar, " ", root, ", i32 0\n");
     return sseResult(r, vt, c);
   }
   if (name == "_mm_load1_ps" || name == "_mm_load_ps1" || name == "_mm_load1_pd" || name == "_mm_load_pd1" || name == "_mm_loaddup_pd")
@@ -1382,9 +1382,9 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     need(1);
     const Ty* vt = name.ends_with("ps") || name.ends_with("ps1") ? v4f : v2d;
     std::string s = newTemp(), one = newTemp(), all = newTemp();
-    fn += "  " + s + " = load " + ll(laneScalar(vt)) + ", ptr " + rvalue(c->args[0]).text + ", align 1\n";
-    fn += "  " + one + " = insertelement " + ll(vt) + " undef, " + ll(laneScalar(vt)) + " " + s + ", i32 0\n";
-    fn += "  " + all + " = shufflevector " + ll(vt) + " " + one + ", " + ll(vt) + " undef, <" + std::to_string(vt->count) + " x i32> zeroinitializer\n";
+    append(fn, "  ", s, " = load ", ll(laneScalar(vt)), ", ptr ", rvalue(c->args[0]).text, ", align 1\n");
+    append(fn, "  ", one, " = insertelement ", ll(vt), " undef, ", ll(laneScalar(vt)), " ", s, ", i32 0\n");
+    append(fn, "  ", all, " = shufflevector ", ll(vt), " ", one, ", ", ll(vt), " undef, <", decimal(vt->count), " x i32> zeroinitializer\n");
     return sseResult(all, vt, c);
   }
 
@@ -1420,10 +1420,10 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
       std::string count = std::to_string(out->count), narrow = "<" + count + " x i" + std::to_string(from) + ">";
       std::string mask = "<" + count + " x i32> <";
       for (uint32_t k = 0; k < out->count; ++k)
-        mask += (k ? ", i32 " : "i32 ") + std::to_string(k);
+        append(mask, (k ? ", i32 " : "i32 "), decimal(k));
       std::string a = arg(0, in), low = newTemp(), r = newTemp();
-      fn += "  " + low + " = shufflevector " + ll(in) + " " + a + ", " + ll(in) + " undef, " + mask + ">\n";
-      fn += "  " + r + " = " + (name[9] == 'i' ? "sext " : "zext ") + narrow + " " + low + " to " + ll(out) + "\n";
+      append(fn, "  ", low, " = shufflevector ", ll(in), " ", a, ", ", ll(in), " undef, ", mask, ">\n");
+      append(fn, "  ", r, " = ", (name[9] == 'i' ? "sext " : "zext "), narrow, " ", low, " to ", ll(out), "\n");
       return asInt(r, out);
     }
   }
@@ -1450,8 +1450,8 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     int64_t bits = constArg(2);
     std::string mask = "<" + std::to_string(vt->count) + " x i32> <", r = newTemp();
     for (uint32_t k = 0; k < vt->count; ++k)
-      mask += (k ? ", i32 " : "i32 ") + std::to_string((bits >> k) & 1 ? vt->count + k : k);
-    fn += "  " + r + " = shufflevector " + ll(vt) + " " + a + ", " + ll(vt) + " " + b + ", " + mask + ">\n";
+      append(mask, (k ? ", i32 " : "i32 "), decimal((bits >> k) & 1 ? vt->count + k : k));
+    append(fn, "  ", r, " = shufflevector ", ll(vt), " ", a, ", ", ll(vt), " ", b, ", ", mask, ">\n");
     return sseResult(r, vt, c);
   }
   if (name == "_mm_insert_ps")
@@ -1461,11 +1461,11 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     std::string a = arg(0, v4f), b = arg(1, v4f);
     int64_t imm = constArg(2);
     std::string lane = extract(v4f, b, int((imm >> 6) & 3)), placed = newTemp(), r = newTemp();
-    fn += "  " + placed + " = insertelement " + ll(v4f) + " " + a + ", float " + lane + ", i32 " + std::to_string((imm >> 4) & 3) + "\n";
+    append(fn, "  ", placed, " = insertelement ", ll(v4f), " ", a, ", float ", lane, ", i32 ", decimal((imm >> 4) & 3), "\n");
     std::string mask = "<4 x i32> <";
     for (int k = 0; k < 4; ++k)
-      mask += (k ? ", i32 " : "i32 ") + std::to_string((imm >> k) & 1 ? 4 : k); // (4: the zero vector's)
-    fn += "  " + r + " = shufflevector " + ll(v4f) + " " + placed + ", " + ll(v4f) + " zeroinitializer, " + mask + ">\n";
+      append(mask, (k ? ", i32 " : "i32 "), decimal((imm >> k) & 1 ? 4 : k)); // (4: the zero vector's)
+    append(fn, "  ", r, " = shufflevector ", ll(v4f), " ", placed, ", ", ll(v4f), " zeroinitializer, ", mask, ">\n");
     return sseResult(r, v4f, c);
   }
   if (name == "_mm_extract_epi8" || name == "_mm_extract_epi32" || name == "_mm_extract_epi64" || name == "_mm_extract_ps")
@@ -1477,7 +1477,7 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     if (name == "_mm_extract_epi64" || name == "_mm_extract_epi32")
       return Value{v, types.intType(name == "_mm_extract_epi64" ? 64 : 32)};
     std::string r = newTemp();
-    fn += "  " + r + " = " + (name == "_mm_extract_epi8" ? "zext i8 " + v + " to i32\n" : "bitcast float " + v + " to i32\n");
+    append(fn, "  ", r, " = ", (name == "_mm_extract_epi8" ? "zext i8 " + v + " to i32\n" : "bitcast float " + v + " to i32\n"));
     return Value{r, types.intType(32)};
   }
   if (name == "_mm_insert_epi8" || name == "_mm_insert_epi32" || name == "_mm_insert_epi64")
@@ -1624,14 +1624,14 @@ auto codegen::Emitter::mmx(const std::string& name, CallExpr* c) -> std::optiona
     if (vt == m64)
       return sseResult(r, m64, c);
     std::string b = newTemp();
-    fn += "  " + b + " = bitcast " + ll(vt) + " " + r + " to " + ll(m64) + "\n";
+    append(fn, "  ", b, " = bitcast ", ll(vt), " ", r, " to ", ll(m64), "\n");
     return sseResult(b, m64, c);
   };
   auto indices = [](uint32_t from, uint32_t n)
   {
     std::string mask = "<" + std::to_string(n) + " x i32> <";
     for (uint32_t i = 0; i < n; ++i)
-      mask += (i ? ", i32 " : "i32 ") + std::to_string(from + i);
+      append(mask, (i ? ", i32 " : "i32 "), decimal(from + i));
     return mask + ">";
   };
   // The 64 bits of vt's lanes as the low half of a 128-bit vector of them, `high` the high half, and that low half
@@ -1640,15 +1640,15 @@ auto codegen::Emitter::mmx(const std::string& name, CallExpr* c) -> std::optiona
   auto widen = [&](const Ty* vt, const std::string& v, const std::string& high)
   {
     std::string r = newTemp();
-    fn += "  " + r + " = shufflevector " + ll(vt) + " " + v + ", " + ll(vt) + " " + high + ", " + indices(0, vt->count * 2) +
-          "\n";
+    append(fn, "  ", r, " = shufflevector ", ll(vt), " ", v, ", ", ll(vt), " ", high, ", ", indices(0, vt->count * 2),
+          "\n");
     return r;
   };
   auto narrow = [&](const Ty* vt, const std::string& v)
   {
     std::string r = newTemp();
-    fn += "  " + r + " = shufflevector " + ll(wide(vt)) + " " + v + ", " + ll(wide(vt)) + " undef, " + indices(0, vt->count) +
-          "\n";
+    append(fn, "  ", r, " = shufflevector ", ll(wide(vt)), " ", v, ", ", ll(wide(vt)), " undef, ", indices(0, vt->count),
+          "\n");
     return r;
   };
   auto binary = [&](const std::string& op)
@@ -1671,8 +1671,8 @@ auto codegen::Emitter::mmx(const std::string& name, CallExpr* c) -> std::optiona
     for (uint32_t i = 0; i < lanes->count; ++i)
     {
       std::string next = newTemp();
-      fn += "  " + next + " = insertelement " + ll(lanes) + " " + vec + ", " + ll(lanes->inner) + " " +
-            values[reversed ? lanes->count - 1 - i : i] + ", i32 " + std::to_string(i) + "\n";
+      append(fn, "  ", next, " = insertelement ", ll(lanes), " ", vec, ", ", ll(lanes->inner), " ",
+            values[reversed ? lanes->count - 1 - i : i], ", i32 ", decimal(i), "\n");
       vec = next;
     }
     return result(vec, lanes);
@@ -1681,9 +1681,9 @@ auto codegen::Emitter::mmx(const std::string& name, CallExpr* c) -> std::optiona
   {
     need(1);
     std::string s = sseScalar(c->args[0], lanes->inner, c), one = newTemp(), all = newTemp();
-    fn += "  " + one + " = insertelement " + ll(lanes) + " undef, " + ll(lanes->inner) + " " + s + ", i32 0\n";
+    append(fn, "  ", one, " = insertelement ", ll(lanes), " undef, ", ll(lanes->inner), " ", s, ", i32 0\n");
     std::string everyLane = "<" + std::to_string(lanes->count) + " x i32> zeroinitializer";
-    fn += "  " + all + " = shufflevector " + ll(lanes) + " " + one + ", " + ll(lanes) + " undef, " + everyLane + "\n";
+    append(fn, "  ", all, " = shufflevector ", ll(lanes), " ", one, ", ", ll(lanes), " undef, ", everyLane, "\n");
     return result(all, lanes);
   }
   if (name == "_mm_setzero_si64")
@@ -1692,28 +1692,28 @@ auto codegen::Emitter::mmx(const std::string& name, CallExpr* c) -> std::optiona
   {
     need(1);
     std::string s = sseScalar(c->args[0], types.intType(32), c), r = newTemp();
-    fn += "  " + r + " = insertelement " + ll(v2i32) + " zeroinitializer, i32 " + s + ", i32 0\n";
+    append(fn, "  ", r, " = insertelement ", ll(v2i32), " zeroinitializer, i32 ", s, ", i32 0\n");
     return result(r, v2i32);
   }
   if (name == "_mm_cvtsi64_si32")
   {
     need(1);
     std::string v = arg(0, v2i32), r = newTemp();
-    fn += "  " + r + " = extractelement " + ll(v2i32) + " " + v + ", i32 0\n";
+    append(fn, "  ", r, " = extractelement ", ll(v2i32), " ", v, ", i32 0\n");
     return Value{r, types.intType(32), false};
   }
   if (name == "_mm_cvtm64_si64")
   {
     need(1);
     std::string v = arg(0, m64), r = newTemp();
-    fn += "  " + r + " = bitcast " + ll(m64) + " " + v + " to i64\n";
+    append(fn, "  ", r, " = bitcast ", ll(m64), " ", v, " to i64\n");
     return Value{r, types.intType(64), false};
   }
   if (name == "_mm_cvtsi64_m64")
   {
     need(1);
     std::string s = sseScalar(c->args[0], types.intType(64), c), r = newTemp();
-    fn += "  " + r + " = bitcast i64 " + s + " to " + ll(m64) + "\n";
+    append(fn, "  ", r, " = bitcast i64 ", s, " to ", ll(m64), "\n");
     return sseResult(r, m64, c);
   }
 
@@ -1734,7 +1734,7 @@ auto codegen::Emitter::mmx(const std::string& name, CallExpr* c) -> std::optiona
   {
     need(2);
     std::string a = arg(0, lanes), b = arg(1, lanes), inverted = newTemp();
-    fn += "  " + inverted + " = xor " + ll(lanes) + " " + a + ", <i64 -1>\n";
+    append(fn, "  ", inverted, " = xor ", ll(lanes), " ", a, ", <i64 -1>\n");
     return result(sseBinOp("and", ll(lanes), inverted, b), lanes);
   }
   if (name == "_mm_adds_pi8" || name == "_mm_adds_pi16" || name == "_mm_adds_pu8" || name == "_mm_adds_pu16" ||
@@ -1777,8 +1777,8 @@ auto codegen::Emitter::mmx(const std::string& name, CallExpr* c) -> std::optiona
     uint32_t n = lanes->count, from = name.starts_with("_mm_unpackhi") ? n / 2 : 0;
     std::string mask = "<" + std::to_string(n) + " x i32> <";
     for (uint32_t i = 0; i < n / 2; ++i)
-      mask += (i ? ", i32 " : "i32 ") + std::to_string(from + i) + ", i32 " + std::to_string(n + from + i);
-    fn += "  " + r + " = shufflevector " + ll(lanes) + " " + a + ", " + ll(lanes) + " " + b + ", " + mask + ">\n";
+      append(mask, (i ? ", i32 " : "i32 "), decimal(from + i), ", i32 ", decimal(n + from + i));
+    append(fn, "  ", r, " = shufflevector ", ll(lanes), " ", a, ", ", ll(lanes), " ", b, ", ", mask, ">\n");
     return result(r, lanes);
   }
   if (name == "_mm_packs_pi16" || name == "_mm_packs_pu16" || name == "_mm_packs_pi32")
@@ -1799,8 +1799,8 @@ auto codegen::Emitter::mmx(const std::string& name, CallExpr* c) -> std::optiona
     need(2);
     std::string a = arg(0, lanes), b = arg(1, lanes), compared = newTemp(), r = newTemp();
     std::string predicate = name.starts_with("_mm_cmpeq") ? "eq " : "sgt ";
-    fn += "  " + compared + " = icmp " + predicate + ll(lanes) + " " + a + ", " + b + "\n";
-    fn += "  " + r + " = sext <" + std::to_string(lanes->count) + " x i1> " + compared + " to " + ll(lanes) + "\n";
+    append(fn, "  ", compared, " = icmp ", predicate, ll(lanes), " ", a, ", ", b, "\n");
+    append(fn, "  ", r, " = sext <", decimal(lanes->count), " x i1> ", compared, " to ", ll(lanes), "\n");
     return result(r, lanes);
   }
   if (name == "_mm_empty")
@@ -1812,7 +1812,7 @@ auto codegen::Emitter::mmx(const std::string& name, CallExpr* c) -> std::optiona
     // %llvm.x86.mmx.emms" (#168's CI), Linux's, whose link the clang driver gives x86-64, did not.
     sseExtension("mmx");
     std::string i = sseIntrinsic("llvm.x86.mmx.emms", "void", "");
-    fn += "  call void " + i + "()\n";
+    append(fn, "  call void ", i, "()\n");
     return Value{"", types.voidType(), false};
   }
   return std::nullopt;
@@ -1846,7 +1846,7 @@ auto codegen::Emitter::avx(const std::string& name, CallExpr* c) -> std::optiona
     if (vt == v8i32)
       return sseResult(r, v8i32, c);
     std::string b = newTemp();
-    fn += "  " + b + " = bitcast " + ll(vt) + " " + r + " to " + ll(v8i32) + "\n";
+    append(fn, "  ", b, " = bitcast ", ll(vt), " ", r, " to ", ll(v8i32), "\n");
     return sseResult(b, v8i32, c);
   };
   auto call2 = [&](const std::string& intrinsic, const Ty* ret, const Ty* in)
@@ -1872,15 +1872,15 @@ auto codegen::Emitter::avx(const std::string& name, CallExpr* c) -> std::optiona
     for (uint32_t i = 0; i < (one ? 1 : lanes->count); ++i)
     {
       std::string s = sseScalar(c->args[reversed ? lanes->count - 1 - i : i], lanes->inner, c), next = newTemp();
-      fn += "  " + next + " = insertelement " + ll(lanes) + " " + v + ", " + ll(lanes->inner) + " " + s + ", i32 " +
-            std::to_string(i) + "\n";
+      append(fn, "  ", next, " = insertelement ", ll(lanes), " ", v, ", ", ll(lanes->inner), " ", s, ", i32 ",
+            decimal(i), "\n");
       v = next;
     }
     if (one)
     {
       std::string all = newTemp();
-      fn += "  " + all + " = shufflevector " + ll(lanes) + " " + v + ", " + ll(lanes) + " undef, <" +
-            std::to_string(lanes->count) + " x i32> zeroinitializer\n";
+      append(fn, "  ", all, " = shufflevector ", ll(lanes), " ", v, ", ", ll(lanes), " undef, <",
+            decimal(lanes->count), " x i32> zeroinitializer\n");
       v = all;
     }
     return result(v, lanes);
@@ -1890,7 +1890,7 @@ auto codegen::Emitter::avx(const std::string& name, CallExpr* c) -> std::optiona
     need(1);
     requireX86(7, name, c);
     std::string p = rvalue(c->args[0]).text, r = newTemp();
-    fn += "  " + r + " = load " + ll(v8i32) + ", ptr " + p + (name == "_mm256_load_si256" ? ", align 32\n" : ", align 1\n");
+    append(fn, "  ", r, " = load ", ll(v8i32), ", ptr ", p, (name == "_mm256_load_si256" ? ", align 32\n" : ", align 1\n"));
     return sseResult(r, v8i32, c);
   }
   if (name == "_mm256_store_si256" || name == "_mm256_storeu_si256")
@@ -1898,7 +1898,7 @@ auto codegen::Emitter::avx(const std::string& name, CallExpr* c) -> std::optiona
     need(2);
     requireX86(7, name, c);
     std::string p = rvalue(c->args[0]).text, v = arg(1, v8i32);
-    fn += "  store " + ll(v8i32) + " " + v + ", ptr " + p + (name == "_mm256_store_si256" ? ", align 32\n" : ", align 1\n");
+    append(fn, "  store ", ll(v8i32), " ", v, ", ptr ", p, (name == "_mm256_store_si256" ? ", align 32\n" : ", align 1\n"));
     return Value{"", types.voidType(), false};
   }
 
@@ -1955,11 +1955,11 @@ auto codegen::Emitter::avx(const std::string& name, CallExpr* c) -> std::optiona
     std::string mask;
     for (uint32_t h = 0; h < 2; ++h)
       for (uint32_t i = 0; i < half / 2; ++i)
-        mask += (mask.empty() ? "i32 " : ", i32 ") + std::to_string(h * half + from + i) + ", i32 " +
-                std::to_string(n + h * half + from + i);
+        append(mask, (mask.empty() ? "i32 " : ", i32 "), decimal(h * half + from + i), ", i32 ",
+                decimal(n + h * half + from + i));
     std::string a = arg(0, lanes), b = arg(1, lanes), r = newTemp();
-    fn += "  " + r + " = shufflevector " + ll(lanes) + " " + a + ", " + ll(lanes) + " " + b + ", <" + std::to_string(n) +
-          " x i32> <" + mask + ">\n";
+    append(fn, "  ", r, " = shufflevector ", ll(lanes), " ", a, ", ", ll(lanes), " ", b, ", <", decimal(n),
+          " x i32> <", mask, ">\n");
     return result(r, lanes);
   }
   unsupported(c, "the AVX operation " + name);
@@ -1998,7 +1998,7 @@ auto codegen::Emitter::msvcBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Va
     if (bits == 64 || bits == 16)
     {
       std::string wide = newTemp();
-      fn += "  " + wide + " = " + (bits == 64 ? "sext i32 " : "zext i8 ") + count + " to " + iN + "\n";
+      append(fn, "  ", wide, " = ", (bits == 64 ? "sext i32 " : "zext i8 "), count, " to ", iN, "\n");
       count = wide;
     }
     return Value{sseCall(sseIntrinsic(op, iN, iN + ", " + iN + ", " + iN), iN, iN + " " + v + ", " + iN + " " + v + ", " + iN + " " + count),
@@ -2011,7 +2011,7 @@ auto codegen::Emitter::msvcBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Va
     if (c->args.size() != 1)
       unsupported(c, name + " with " + std::to_string(c->args.size()) + " arguments");
     std::string size = convert(rvalue(c->args[0]), types.intType(64, true), c).text, r = newTemp();
-    fn += "  " + r + " = alloca i8, i64 " + size + ", align 16\n";
+    append(fn, "  ", r, " = alloca i8, i64 ", size, ", align 16\n");
     return Value{r, types.pointer(types.voidType()), false};
   }
   if (name == "_BitScanReverse" || name == "_BitScanForward" || name == "_BitScanReverse64" || name == "_BitScanForward64")
@@ -2024,22 +2024,22 @@ auto codegen::Emitter::msvcBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Va
     std::string mask = convert(rvalue(c->args[1]), types.intType(wide ? 64 : 32, true), c).text;
     std::string count = reverse ? "llvm.ctlz." + iN : "llvm.cttz." + iN;
     if (declaredNames.claim("@" + count))
-      decls += "declare " + iN + " @" + count + "(" + iN + ", i1)\n";
+      append(decls, "declare ", iN, " @", count, "(", iN, ", i1)\n");
     std::string zero = newTemp(), bits = newTemp(), at = newTemp(), at32 = newTemp(), found = newTemp(), r = newTemp();
-    fn += "  " + zero + " = icmp eq " + iN + " " + mask + ", 0\n";
-    fn += "  " + bits + " = call " + iN + " @" + count + "(" + iN + " " + mask + ", i1 false)\n";
+    append(fn, "  ", zero, " = icmp eq ", iN, " ", mask, ", 0\n");
+    append(fn, "  ", bits, " = call ", iN, " @", count, "(", iN, " ", mask, ", i1 false)\n");
     if (reverse)
-      fn += "  " + at + " = sub " + iN + " " + (wide ? "63" : "31") + ", " + bits + "\n";
+      append(fn, "  ", at, " = sub ", iN, " ", (wide ? "63" : "31"), ", ", bits, "\n");
     else
-      fn += "  " + at + " = add " + iN + " " + bits + ", 0\n";
-    fn += "  " + at32 + " = " + (wide ? "trunc i64 " : "add i32 ") + at + (wide ? " to i32\n" : ", 0\n");
+      append(fn, "  ", at, " = add ", iN, " ", bits, ", 0\n");
+    append(fn, "  ", at32, " = ", (wide ? "trunc i64 " : "add i32 "), at, (wide ? " to i32\n" : ", 0\n"));
     // With mask 0 *index is left as it was (MSVC calls it undefined; the instruction leaves it).
     std::string old = newTemp(), kept = newTemp();
-    fn += "  " + old + " = load i32, ptr " + index + "\n";
-    fn += "  " + kept + " = select i1 " + zero + ", i32 " + old + ", i32 " + at32 + "\n";
-    fn += "  store i32 " + kept + ", ptr " + index + "\n";
-    fn += "  " + found + " = xor i1 " + zero + ", true\n";
-    fn += "  " + r + " = zext i1 " + found + " to i8\n";
+    append(fn, "  ", old, " = load i32, ptr ", index, "\n");
+    append(fn, "  ", kept, " = select i1 ", zero, ", i32 ", old, ", i32 ", at32, "\n");
+    append(fn, "  store i32 ", kept, ", ptr ", index, "\n");
+    append(fn, "  ", found, " = xor i1 ", zero, ", true\n");
+    append(fn, "  ", r, " = zext i1 ", found, " to i8\n");
     return Value{r, types.intType(8, true)};
   }
   // (a result as the function's declaration types it, where a header declares it)
@@ -2060,16 +2060,16 @@ auto codegen::Emitter::msvcBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Va
     std::string a = convert(rvalue(c->args[0]), i64, c).text, b = convert(rvalue(c->args[1]), i64, c).text;
     std::string extend = isSigned ? "sext" : "zext", wa = newTemp(), wb = newTemp(), product = newTemp();
     std::string shifted = newTemp(), high = newTemp();
-    fn += "  " + wa + " = " + extend + " i64 " + a + " to i128\n";
-    fn += "  " + wb + " = " + extend + " i64 " + b + " to i128\n";
-    fn += "  " + product + " = mul " + (isSigned ? "nsw" : "nuw") + " i128 " + wa + ", " + wb + "\n";
-    fn += "  " + shifted + " = " + (isSigned ? "ashr" : "lshr") + " i128 " + product + ", 64\n";
-    fn += "  " + high + " = trunc i128 " + shifted + " to i64\n";
+    append(fn, "  ", wa, " = ", extend, " i64 ", a, " to i128\n");
+    append(fn, "  ", wb, " = ", extend, " i64 ", b, " to i128\n");
+    append(fn, "  ", product, " = mul ", (isSigned ? "nsw" : "nuw"), " i128 ", wa, ", ", wb, "\n");
+    append(fn, "  ", shifted, " = ", (isSigned ? "ashr" : "lshr"), " i128 ", product, ", 64\n");
+    append(fn, "  ", high, " = trunc i128 ", shifted, " to i64\n");
     if (!full)
       return declared(Value{high, i64});
     std::string place = convert(rvalue(c->args[2]), types.pointer(types.voidType()), c, true).text, low = newTemp();
-    fn += "  store i64 " + high + ", ptr " + place + "\n";
-    fn += "  " + low + " = trunc i128 " + product + " to i64\n";
+    append(fn, "  store i64 ", high, ", ptr ", place, "\n");
+    append(fn, "  ", low, " = trunc i128 ", product, " to i64\n");
     return declared(Value{low, i64});
   }
   if ((name.starts_with("__readgs") || name.starts_with("__readfs")) && sh.target.arm64())
@@ -2085,9 +2085,9 @@ auto codegen::Emitter::msvcBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Va
     std::string space = name[6] == 'g' ? "256" : "257", iN = "i" + std::to_string(bits);
     std::string offset = convert(rvalue(c->args[0]), types.intType(32, true), c).text, wide = newTemp(), at = newTemp();
     std::string r = newTemp();
-    fn += "  " + wide + " = zext i32 " + offset + " to i64\n";
-    fn += "  " + at + " = inttoptr i64 " + wide + " to ptr addrspace(" + space + ")\n";
-    fn += "  " + r + " = load volatile " + iN + ", ptr addrspace(" + space + ") " + at + ", align " + std::to_string(bits / 8) + "\n";
+    append(fn, "  ", wide, " = zext i32 ", offset, " to i64\n");
+    append(fn, "  ", at, " = inttoptr i64 ", wide, " to ptr addrspace(", space, ")\n");
+    append(fn, "  ", r, " = load volatile ", iN, ", ptr addrspace(", space, ") ", at, ", align ", decimal(bits / 8), "\n");
     return declared(Value{r, types.intType(bits, true)});
   }
   if (name == "_InterlockedCompareExchange128")
@@ -2107,16 +2107,16 @@ auto codegen::Emitter::msvcBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Va
     std::string comparand = convert(rvalue(c->args[3]), types.pointer(types.voidType()), c, true).text;
     std::string wideHigh = newTemp(), shifted = newTemp(), wideLow = newTemp(), exchange = newTemp(), expected = newTemp();
     std::string pair = newTemp(), held = newTemp(), replaced = newTemp(), r = newTemp();
-    fn += "  " + wideHigh + " = zext i64 " + high + " to i128\n";
-    fn += "  " + shifted + " = shl i128 " + wideHigh + ", 64\n";
-    fn += "  " + wideLow + " = zext i64 " + low + " to i128\n";
-    fn += "  " + exchange + " = or i128 " + shifted + ", " + wideLow + "\n";
-    fn += "  " + expected + " = load i128, ptr " + comparand + ", align 8\n";
-    fn += "  " + pair + " = cmpxchg ptr " + place + ", i128 " + expected + ", i128 " + exchange + " seq_cst seq_cst, align 16\n";
-    fn += "  " + held + " = extractvalue { i128, i1 } " + pair + ", 0\n";
-    fn += "  store i128 " + held + ", ptr " + comparand + ", align 8\n";
-    fn += "  " + replaced + " = extractvalue { i128, i1 } " + pair + ", 1\n";
-    fn += "  " + r + " = zext i1 " + replaced + " to i8\n";
+    append(fn, "  ", wideHigh, " = zext i64 ", high, " to i128\n");
+    append(fn, "  ", shifted, " = shl i128 ", wideHigh, ", 64\n");
+    append(fn, "  ", wideLow, " = zext i64 ", low, " to i128\n");
+    append(fn, "  ", exchange, " = or i128 ", shifted, ", ", wideLow, "\n");
+    append(fn, "  ", expected, " = load i128, ptr ", comparand, ", align 8\n");
+    append(fn, "  ", pair, " = cmpxchg ptr ", place, ", i128 ", expected, ", i128 ", exchange, " seq_cst seq_cst, align 16\n");
+    append(fn, "  ", held, " = extractvalue { i128, i1 } ", pair, ", 0\n");
+    append(fn, "  store i128 ", held, ", ptr ", comparand, ", align 8\n");
+    append(fn, "  ", replaced, " = extractvalue { i128, i1 } ", pair, ", 1\n");
+    append(fn, "  ", r, " = zext i1 ", replaced, " to i8\n");
     return declared(Value{r, types.intType(8, true)});
   }
   if ((name == "__rdtsc" || name == "_xgetbv") && sh.target.arm64())
@@ -2173,18 +2173,18 @@ auto codegen::Emitter::msvcBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Va
     {
       // (destination, exchange, comparand): the value it held
       std::string exchange = arg(1), comparand = arg(2), pair = newTemp();
-      fn += "  " + pair + " = cmpxchg ptr " + place + ", " + ty + " " + comparand + ", " + ty + " " + exchange + " seq_cst seq_cst, align " + align + "\n";
-      fn += "  " + r + " = extractvalue { " + ty + ", i1 } " + pair + ", 0\n";
+      append(fn, "  ", pair, " = cmpxchg ptr ", place, ", ", ty, " ", comparand, ", ", ty, " ", exchange, " seq_cst seq_cst, align ", align, "\n");
+      append(fn, "  ", r, " = extractvalue { ", ty, ", i1 } ", pair, ", 0\n");
     }
     else if (op->second.second == 1)
     {
       // Increment and Decrement give the new value
       std::string old = newTemp();
-      fn += "  " + old + " = atomicrmw " + op->second.first + " ptr " + place + ", " + ty + " 1 seq_cst, align " + align + "\n";
-      fn += "  " + r + " = " + op->second.first + " " + ty + " " + old + ", 1\n";
+      append(fn, "  ", old, " = atomicrmw ", op->second.first, " ptr ", place, ", ", ty, " 1 seq_cst, align ", align, "\n");
+      append(fn, "  ", r, " = ", op->second.first, " ", ty, " ", old, ", 1\n");
     }
     else
-      fn += "  " + r + " = atomicrmw " + op->second.first + " ptr " + place + ", " + ty + " " + arg(1) + " seq_cst, align " + align + "\n";
+      append(fn, "  ", r, " = atomicrmw ", op->second.first, " ptr ", place, ", ", ty, " ", arg(1), " seq_cst, align ", align, "\n");
     return convert(Value{r, valueTy}, declType(f)->inner, c);
   }
   if (name == "_ReadWriteBarrier")
@@ -2223,7 +2223,7 @@ auto codegen::Emitter::msvcBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Va
     if (declaredNames.claim("@llvm.returnaddress"))
       decls += "declare ptr @llvm.returnaddress(i32 immarg)\n";
     std::string r = newTemp();
-    fn += "  " + r + " = call ptr @llvm.returnaddress(i32 0)\n";
+    append(fn, "  ", r, " = call ptr @llvm.returnaddress(i32 0)\n");
     return Value{r, types.pointer(types.voidType()), false};
   }
   if ((name == "__cpuid" || name == "__cpuidex") && sh.target.arm64())
@@ -2236,14 +2236,14 @@ auto codegen::Emitter::msvcBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Va
     std::string leaf = convert(rvalue(c->args[1]), types.intType(32), c).text;
     std::string sub = name == "__cpuidex" ? convert(rvalue(c->args[2]), types.intType(32), c).text : "0";
     std::string regs = newTemp();
-    fn += "  " + regs + " = call { i32, i32, i32, i32 } asm sideeffect \"cpuid\", \"={ax},={bx},={cx},={dx},{ax},{cx},~{dirflag},~{fpsr},~{flags}\"(i32 " +
-          leaf + ", i32 " + sub + ")\n";
+    append(fn, "  ", regs, " = call { i32, i32, i32, i32 } asm sideeffect \"cpuid\", \"={ax},={bx},={cx},={dx},{ax},{cx},~{dirflag},~{fpsr},~{flags}\"(i32 ",
+          leaf, ", i32 ", sub, ")\n");
     for (int i = 0; i < 4; ++i)
     {
       std::string v = newTemp(), slot = newTemp();
-      fn += "  " + v + " = extractvalue { i32, i32, i32, i32 } " + regs + ", " + std::to_string(i) + "\n";
-      fn += "  " + slot + " = getelementptr inbounds i32, ptr " + info + ", i64 " + std::to_string(i) + "\n";
-      fn += "  store i32 " + v + ", ptr " + slot + "\n";
+      append(fn, "  ", v, " = extractvalue { i32, i32, i32, i32 } ", regs, ", ", decimal(i), "\n");
+      append(fn, "  ", slot, " = getelementptr inbounds i32, ptr ", info, ", i64 ", decimal(i), "\n");
+      append(fn, "  store i32 ", v, ", ptr ", slot, "\n");
     }
     return Value{"", types.voidType(), false};
   }
@@ -2275,13 +2275,13 @@ auto codegen::Emitter::gccBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Val
     auto cpuid = [&](const std::string& leaf, const std::string& subleaf)
     {
       std::string regs = newTemp();
-      fn += "  " + regs + " = call { i32, i32, i32, i32 } asm sideeffect \"cpuid\", \"={ax},={bx},={cx},={dx},{ax},{cx},~{dirflag},~{fpsr},~{flags}\"(i32 " +
-            leaf + ", i32 " + subleaf + ")\n";
+      append(fn, "  ", regs, " = call { i32, i32, i32, i32 } asm sideeffect \"cpuid\", \"={ax},={bx},={cx},={dx},{ax},{cx},~{dirflag},~{fpsr},~{flags}\"(i32 ",
+            leaf, ", i32 ", subleaf, ")\n");
       std::vector<std::string> out;
       for (int i = 0; i < 4; ++i)
       {
         out.push_back(newTemp());
-        fn += "  " + out.back() + " = extractvalue { i32, i32, i32, i32 } " + regs + ", " + std::to_string(i) + "\n";
+        append(fn, "  ", out.back(), " = extractvalue { i32, i32, i32, i32 } ", regs, ", ", decimal(i), "\n");
       }
       return out;
     };
@@ -2293,10 +2293,10 @@ auto codegen::Emitter::gccBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Val
       std::string sig = convert(rvalue(c->args[1]), types.pointer(u32), c).text;
       std::vector<std::string> regs = cpuid(leaf, "0");
       std::string slot = "%v" + std::to_string(temp++), isNull = newTemp(), to = newTemp();
-      allocas += "  " + slot + " = alloca i32\n";
-      fn += "  " + isNull + " = icmp eq ptr " + sig + ", null\n";
-      fn += "  " + to + " = select i1 " + isNull + ", ptr " + slot + ", ptr " + sig + "\n";
-      fn += "  store i32 " + regs[1] + ", ptr " + to + "\n";
+      append(allocas, "  ", slot, " = alloca i32\n");
+      append(fn, "  ", isNull, " = icmp eq ptr ", sig, ", null\n");
+      append(fn, "  ", to, " = select i1 ", isNull, ", ptr ", slot, ", ptr ", sig, "\n");
+      append(fn, "  store i32 ", regs[1], ", ptr ", to, "\n");
       return Value{regs[0], u32};
     }
     std::string subleaf = withSubleaf ? convert(rvalue(c->args[1]), u32, c).text : "0";
@@ -2304,22 +2304,22 @@ auto codegen::Emitter::gccBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Val
     for (size_t i = withSubleaf ? 2 : 1; i < c->args.size(); ++i)
       outs.push_back(convert(rvalue(c->args[i]), types.pointer(u32), c).text);
     std::string range = newTemp(), none = newTemp(), below = newTemp(), refused = newTemp();
-    fn += "  " + range + " = and i32 " + leaf + ", -2147483648\n";
+    append(fn, "  ", range, " = and i32 ", leaf, ", -2147483648\n");
     std::vector<std::string> highest = cpuid(range, "0");
-    fn += "  " + none + " = icmp eq i32 " + highest[0] + ", 0\n";
-    fn += "  " + below + " = icmp ult i32 " + highest[0] + ", " + leaf + "\n";
-    fn += "  " + refused + " = or i1 " + none + ", " + below + "\n";
+    append(fn, "  ", none, " = icmp eq i32 ", highest[0], ", 0\n");
+    append(fn, "  ", below, " = icmp ult i32 ", highest[0], ", ", leaf, "\n");
+    append(fn, "  ", refused, " = or i1 ", none, ", ", below, "\n");
     std::vector<std::string> regs = cpuid(leaf, subleaf);
     for (int i = 0; i < 4; ++i)
     {
       std::string old = newTemp(), kept = newTemp();
-      fn += "  " + old + " = load i32, ptr " + outs[size_t(i)] + "\n";
-      fn += "  " + kept + " = select i1 " + refused + ", i32 " + old + ", i32 " + regs[size_t(i)] + "\n";
-      fn += "  store i32 " + kept + ", ptr " + outs[size_t(i)] + "\n";
+      append(fn, "  ", old, " = load i32, ptr ", outs[size_t(i)], "\n");
+      append(fn, "  ", kept, " = select i1 ", refused, ", i32 ", old, ", i32 ", regs[size_t(i)], "\n");
+      append(fn, "  store i32 ", kept, ", ptr ", outs[size_t(i)], "\n");
     }
     std::string answered = newTemp(), r = newTemp();
-    fn += "  " + answered + " = xor i1 " + refused + ", true\n";
-    fn += "  " + r + " = zext i1 " + answered + " to i32\n";
+    append(fn, "  ", answered, " = xor i1 ", refused, ", true\n");
+    append(fn, "  ", r, " = zext i1 ", answered, " to i32\n");
     return Value{r, types.intType(32)};
   }
   if (!name.starts_with("__builtin_"))
@@ -2347,7 +2347,7 @@ auto codegen::Emitter::gccBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Val
     if (operand->bits != 32)
     {
       std::string narrow = newTemp();
-      fn += "  " + narrow + " = trunc " + iN + " " + r + " to i32\n";
+      append(fn, "  ", narrow, " = trunc ", iN, " ", r, " to i32\n");
       r = narrow;
     }
     return Value{r, types.intType(32)};
@@ -2362,13 +2362,13 @@ auto codegen::Emitter::gccBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Val
     std::string v = convert(rvalue(c->args[0]), operand, c).text;
     std::string trailing = sseCall(sseIntrinsic("llvm.cttz." + iN, iN, iN + ", i1"), iN, iN + " " + v + ", i1 true");
     std::string plus = newTemp(), zero = newTemp(), r = newTemp();
-    fn += "  " + plus + " = add " + iN + " " + trailing + ", 1\n";
-    fn += "  " + zero + " = icmp eq " + iN + " " + v + ", 0\n";
-    fn += "  " + r + " = select i1 " + zero + ", " + iN + " 0, " + iN + " " + plus + "\n";
+    append(fn, "  ", plus, " = add ", iN, " ", trailing, ", 1\n");
+    append(fn, "  ", zero, " = icmp eq ", iN, " ", v, ", 0\n");
+    append(fn, "  ", r, " = select i1 ", zero, ", ", iN, " 0, ", iN, " ", plus, "\n");
     if (operand->bits != 32)
     {
       std::string narrow = newTemp();
-      fn += "  " + narrow + " = trunc " + iN + " " + r + " to i32\n";
+      append(fn, "  ", narrow, " = trunc ", iN, " ", r, " to i32\n");
       r = narrow;
     }
     return Value{r, types.intType(32)};
@@ -2383,9 +2383,9 @@ auto codegen::Emitter::gccBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Val
       unsupported(c, name + " of a level that is no constant");
     std::string intrinsic = base == "return_address" ? "@llvm.returnaddress" : "@llvm.frameaddress.p0";
     if (declaredNames.claim(intrinsic))
-      decls += "declare ptr " + intrinsic + "(i32 immarg)\n";
+      append(decls, "declare ptr ", intrinsic, "(i32 immarg)\n");
     std::string r = newTemp();
-    fn += "  " + r + " = call ptr " + intrinsic + "(i32 " + std::to_string(*level) + ")\n";
+    append(fn, "  ", r, " = call ptr ", intrinsic, "(i32 ", decimal(*level), ")\n");
     return Value{r, types.pointer(types.voidType()), false};
   }
   if (base == "trap" || base == "unreachable")
@@ -2406,7 +2406,7 @@ auto codegen::Emitter::gccBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Val
     if (declaredNames.claim("@llvm.readcyclecounter"))
       decls += "declare i64 @llvm.readcyclecounter()\n";
     std::string r = newTemp();
-    fn += "  " + r + " = call i64 @llvm.readcyclecounter()\n";
+    append(fn, "  ", r, " = call i64 @llvm.readcyclecounter()\n");
     return Value{r, types.intType(64, true), false};
   }
   if (base == "ia32_tzcnt_u16" || base == "ia32_tzcnt_u32" || base == "ia32_tzcnt_u64")
@@ -2528,8 +2528,8 @@ auto codegen::Emitter::gccBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Val
     };
     int64_t write = constant(1, 0), locality = constant(2, 3);
     std::string address = convert(rvalue(c->args[0]), types.pointer(types.voidType()), c, true).text;
-    fn += "  call void " + sseIntrinsic("llvm.prefetch.p0", "void", "ptr, i32, i32, i32") + "(ptr " + address + ", i32 " + std::to_string(write & 1) +
-          ", i32 " + std::to_string(locality & 3) + ", i32 1)\n";
+    append(fn, "  call void ", sseIntrinsic("llvm.prefetch.p0", "void", "ptr, i32, i32, i32"), "(ptr ", address, ", i32 ", decimal(write & 1),
+          ", i32 ", decimal(locality & 3), ", i32 1)\n");
     return Value{"", types.voidType(), false};
   }
   if (base == "debugtrap")
@@ -2555,14 +2555,14 @@ auto codegen::Emitter::gccBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Val
     if (base == "memset")
     {
       std::string byte = newTemp();
-      fn += "  " + byte + " = trunc i32 " + from + " to i8\n";
+      append(fn, "  ", byte, " = trunc i32 ", from, " to i8\n");
       std::string set = sseIntrinsic("llvm.memset.p0.i64", "void", "ptr, i8, i64, i1");
-      fn += "  call void " + set + "(ptr " + to + ", i8 " + byte + ", i64 " + size + ", i1 false)\n";
+      append(fn, "  call void ", set, "(ptr ", to, ", i8 ", byte, ", i64 ", size, ", i1 false)\n");
     }
     else
     {
       std::string copy = sseIntrinsic("llvm." + base + ".p0.p0.i64", "void", "ptr, ptr, i64, i1");
-      fn += "  call void " + copy + "(ptr " + to + ", ptr " + from + ", i64 " + size + ", i1 false)\n";
+      append(fn, "  call void ", copy, "(ptr ", to, ", ptr ", from, ", i64 ", size, ", i1 false)\n");
     }
     return Value{to, voidPointer, false};
   }
@@ -2571,7 +2571,7 @@ auto codegen::Emitter::gccBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Val
     // Stack memory for the rest of the function, as _alloca's (aligned to 16 bytes, as clang's).
     arguments(1, 1);
     std::string size = convert(rvalue(c->args[0]), types.intType(64, true), c).text, r = newTemp();
-    fn += "  " + r + " = alloca i8, i64 " + size + ", align 16\n";
+    append(fn, "  ", r, " = alloca i8, i64 ", size, ", align 16\n");
     return Value{r, types.pointer(types.voidType()), false};
   }
   if (base == "alloca_with_align")
@@ -2586,7 +2586,7 @@ auto codegen::Emitter::gccBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Val
                            (bits ? std::to_string(*bits) + " bits" : std::string("no constant")) +
                            ": clang takes a constant power of two from 8 bits to 2^30 (GCC to 2^31)");
     std::string size = convert(rvalue(c->args[0]), types.intType(64, true), c).text, r = newTemp();
-    fn += "  " + r + " = alloca i8, i64 " + size + ", align " + std::to_string(std::max<int64_t>(*bits / 8, 16)) + "\n";
+    append(fn, "  ", r, " = alloca i8, i64 ", size, ", align ", decimal(std::max<int64_t>(*bits / 8, 16)), "\n");
     return Value{r, types.pointer(types.voidType()), false};
   }
   return std::nullopt;
@@ -2639,7 +2639,7 @@ auto codegen::Emitter::atomicBuiltin(NameExpr* n, CallExpr* c) -> std::optional<
     arguments(sync ? 0 : 1);
     std::string o = sync ? "seq_cst" : order(0, {});
     if (o != "monotonic") // (a relaxed fence orders nothing)
-      fn += std::string("  fence ") + (name == "__atomic_signal_fence" ? "syncscope(\"singlethread\") " : "") + o + "\n";
+      append(fn, std::string("  fence "), (name == "__atomic_signal_fence" ? "syncscope(\"singlethread\") " : ""), o, "\n");
     return Value{"", types.voidType(), false};
   }
   if (name == "__atomic_always_lock_free" || name == "__atomic_is_lock_free")
@@ -2660,12 +2660,12 @@ auto codegen::Emitter::atomicBuiltin(NameExpr* n, CallExpr* c) -> std::optional<
     std::string place = convert(rvalue(c->args[0]), types.pointer(types.voidType()), c, true).text;
     if (name == "__atomic_clear")
     {
-      fn += "  store atomic i8 0, ptr " + place + " " + order(1, {1, 2, 4}) + ", align 1\n";
+      append(fn, "  store atomic i8 0, ptr ", place, " ", order(1, {1, 2, 4}), ", align 1\n");
       return Value{"", types.voidType(), false};
     }
     std::string old = newTemp(), r = newTemp();
-    fn += "  " + old + " = atomicrmw xchg ptr " + place + ", i8 1 " + order(1, {}) + ", align 1\n";
-    fn += "  " + r + " = icmp ne i8 " + old + ", 0\n";
+    append(fn, "  ", old, " = atomicrmw xchg ptr ", place, ", i8 1 ", order(1, {}), ", align 1\n");
+    append(fn, "  ", r, " = icmp ne i8 ", old, ", 0\n");
     return Value{r, types.boolType(), false};
   }
   // The others act on the object the first argument points to: an integer or a pointer of 1, 2, 4 or 8 bytes, at its
@@ -2703,28 +2703,28 @@ auto codegen::Emitter::atomicBuiltin(NameExpr* n, CallExpr* c) -> std::optional<
     arguments(sync ? 2 : 3);
     std::string v = value(1), old = newTemp();
     std::string o = sync ? "seq_cst" : order(2, {});
-    fn += "  " + old + " = atomicrmw " + op + " ptr " + at + ", " + ty + " " + v + " " + o + align + "\n";
+    append(fn, "  ", old, " = atomicrmw ", op, " ptr ", at, ", ", ty, " ", v, " ", o, align, "\n");
     if (!after)
       return Value{old, t, false};
     std::string r = newTemp();
     if (op == "nand")
     {
       std::string both = newTemp();
-      fn += "  " + both + " = and " + ty + " " + old + ", " + v + "\n";
-      fn += "  " + r + " = xor " + ty + " " + both + ", -1\n";
+      append(fn, "  ", both, " = and ", ty, " ", old, ", ", v, "\n");
+      append(fn, "  ", r, " = xor ", ty, " ", both, ", -1\n");
     }
     else
-      fn += "  " + r + " = " + op + " " + ty + " " + old + ", " + v + "\n";
+      append(fn, "  ", r, " = ", op, " ", ty, " ", old, ", ", v, "\n");
     return Value{r, t, false};
   }
   if (name == "__sync_bool_compare_and_swap" || name == "__sync_val_compare_and_swap")
   {
     arguments(3);
     std::string expected = value(1), desired = value(2), pair = newTemp(), r = newTemp();
-    fn += "  " + pair + " = cmpxchg ptr " + at + ", " + ty + " " + expected + ", " + ty + " " + desired + " seq_cst seq_cst" +
-          align + "\n";
+    append(fn, "  ", pair, " = cmpxchg ptr ", at, ", ", ty, " ", expected, ", ", ty, " ", desired, " seq_cst seq_cst",
+          align, "\n");
     bool success = name == "__sync_bool_compare_and_swap";
-    fn += "  " + r + " = extractvalue { " + ty + ", i1 } " + pair + (success ? ", 1\n" : ", 0\n");
+    append(fn, "  ", r, " = extractvalue { ", ty, ", i1 } ", pair, (success ? ", 1\n" : ", 0\n"));
     return Value{r, success ? types.boolType() : t, false};
   }
   if (name == "__sync_lock_test_and_set" || name == "__atomic_exchange_n")
@@ -2732,27 +2732,27 @@ auto codegen::Emitter::atomicBuiltin(NameExpr* n, CallExpr* c) -> std::optional<
     bool sync = name == "__sync_lock_test_and_set";
     arguments(sync ? 2 : 3);
     std::string v = value(1), r = newTemp();
-    fn += "  " + r + " = atomicrmw xchg ptr " + at + ", " + ty + " " + v + " " + (sync ? "acquire" : order(2, {})) + align + "\n";
+    append(fn, "  ", r, " = atomicrmw xchg ptr ", at, ", ", ty, " ", v, " ", (sync ? "acquire" : order(2, {})), align, "\n");
     return Value{r, t, false};
   }
   if (name == "__sync_lock_release")
   {
     arguments(1);
-    fn += "  store atomic " + ty + " " + (pointer ? "null" : "0") + ", ptr " + at + " release" + align + "\n";
+    append(fn, "  store atomic ", ty, " ", (pointer ? "null" : "0"), ", ptr ", at, " release", align, "\n");
     return Value{"", types.voidType(), false};
   }
   if (name == "__atomic_load_n")
   {
     arguments(2);
     std::string r = newTemp();
-    fn += "  " + r + " = load atomic " + ty + ", ptr " + at + " " + order(1, {3, 4}) + align + "\n";
+    append(fn, "  ", r, " = load atomic ", ty, ", ptr ", at, " ", order(1, {3, 4}), align, "\n");
     return Value{r, t, false};
   }
   if (name == "__atomic_store_n")
   {
     arguments(3);
     std::string v = value(1);
-    fn += "  store atomic " + ty + " " + v + ", ptr " + at + " " + order(2, {1, 2, 4}) + align + "\n";
+    append(fn, "  store atomic ", ty, " ", v, ", ptr ", at, " ", order(2, {1, 2, 4}), align, "\n");
     return Value{"", types.voidType(), false};
   }
   // The generic forms take the addresses of their values, of the type the place points to: __atomic_load(place, ret,
@@ -2764,25 +2764,25 @@ auto codegen::Emitter::atomicBuiltin(NameExpr* n, CallExpr* c) -> std::optional<
   {
     arguments(3);
     std::string ret = address(1), r = newTemp();
-    fn += "  " + r + " = load atomic " + ty + ", ptr " + at + " " + order(2, {3, 4}) + align + "\n";
-    fn += "  store " + ty + " " + r + ", ptr " + ret + align + "\n";
+    append(fn, "  ", r, " = load atomic ", ty, ", ptr ", at, " ", order(2, {3, 4}), align, "\n");
+    append(fn, "  store ", ty, " ", r, ", ptr ", ret, align, "\n");
     return Value{"", types.voidType(), false};
   }
   if (name == "__atomic_store")
   {
     arguments(3);
     std::string val = address(1), v = newTemp();
-    fn += "  " + v + " = load " + ty + ", ptr " + val + align + "\n";
-    fn += "  store atomic " + ty + " " + v + ", ptr " + at + " " + order(2, {1, 2, 4}) + align + "\n";
+    append(fn, "  ", v, " = load ", ty, ", ptr ", val, align, "\n");
+    append(fn, "  store atomic ", ty, " ", v, ", ptr ", at, " ", order(2, {1, 2, 4}), align, "\n");
     return Value{"", types.voidType(), false};
   }
   if (name == "__atomic_exchange")
   {
     arguments(4);
     std::string val = address(1), ret = address(2), v = newTemp(), old = newTemp();
-    fn += "  " + v + " = load " + ty + ", ptr " + val + align + "\n";
-    fn += "  " + old + " = atomicrmw xchg ptr " + at + ", " + ty + " " + v + " " + order(3, {}) + align + "\n";
-    fn += "  store " + ty + " " + old + ", ptr " + ret + align + "\n";
+    append(fn, "  ", v, " = load ", ty, ", ptr ", val, align, "\n");
+    append(fn, "  ", old, " = atomicrmw xchg ptr ", at, ", ", ty, " ", v, " ", order(3, {}), align, "\n");
+    append(fn, "  store ", ty, " ", old, ", ptr ", ret, align, "\n");
     return Value{"", types.voidType(), false};
   }
   if (name == "__atomic_compare_exchange_n" || name == "__atomic_compare_exchange")
@@ -2797,7 +2797,7 @@ auto codegen::Emitter::atomicBuiltin(NameExpr* n, CallExpr* c) -> std::optional<
     {
       std::string desiredAt = address(2);
       desired = newTemp();
-      fn += "  " + desired + " = load " + ty + ", ptr " + desiredAt + align + "\n";
+      append(fn, "  ", desired, " = load ", ty, ", ptr ", desiredAt, align, "\n");
     }
     else
       desired = value(2);
@@ -2806,15 +2806,15 @@ auto codegen::Emitter::atomicBuiltin(NameExpr* n, CallExpr* c) -> std::optional<
       rvalue(c->args[3]); // (a strong one where it is no constant: it does what a weak one may)
     std::string success = order(4, {}), failure = order(5, {3, 4});
     std::string expected = newTemp(), pair = newTemp(), old = newTemp(), held = newTemp();
-    fn += "  " + expected + " = load " + ty + ", ptr " + expectedAt + align + "\n";
-    fn += "  " + pair + " = cmpxchg " + (weak && *weak ? "weak " : "") + "ptr " + at + ", " + ty + " " + expected + ", " + ty +
-          " " + desired + " " + success + " " + failure + align + "\n";
-    fn += "  " + old + " = extractvalue { " + ty + ", i1 } " + pair + ", 0\n";
-    fn += "  " + held + " = extractvalue { " + ty + ", i1 } " + pair + ", 1\n";
+    append(fn, "  ", expected, " = load ", ty, ", ptr ", expectedAt, align, "\n");
+    append(fn, "  ", pair, " = cmpxchg ", (weak && *weak ? "weak " : ""), "ptr ", at, ", ", ty, " ", expected, ", ", ty,
+          " ", desired, " ", success, " ", failure, align, "\n");
+    append(fn, "  ", old, " = extractvalue { ", ty, ", i1 } ", pair, ", 0\n");
+    append(fn, "  ", held, " = extractvalue { ", ty, ", i1 } ", pair, ", 1\n");
     std::string storeL = newLabel("cmpxchg.store"), doneL = newLabel("cmpxchg.done");
-    fn += "  br i1 " + held + ", label %" + doneL + ", label %" + storeL + "\n";
+    append(fn, "  br i1 ", held, ", label %", doneL, ", label %", storeL, "\n");
     startBlock(storeL);
-    fn += "  store " + ty + " " + old + ", ptr " + expectedAt + align + "\n";
+    append(fn, "  store ", ty, " ", old, ", ptr ", expectedAt, align, "\n");
     emitBranch(doneL);
     startBlock(doneL);
     return Value{held, types.boolType(), false};
@@ -2868,7 +2868,7 @@ auto codegen::Emitter::overflowBuiltin(NameExpr* n, CallExpr* c) -> std::optiona
     if (t->bits == width)
       return v;
     std::string x = newTemp();
-    fn += "  " + x + " = " + (t->isUnsigned ? "zext " : "sext ") + llType(t, c) + " " + v + " to " + e + "\n";
+    append(fn, "  ", x, " = ", (t->isUnsigned ? "zext " : "sext "), llType(t, c), " ", v, " to ", e, "\n");
     return x;
   };
   std::string a = operand(0, left);
@@ -2876,19 +2876,19 @@ auto codegen::Emitter::overflowBuiltin(NameExpr* n, CallExpr* c) -> std::optiona
   std::string at = convert(rvalue(c->args[2]), types.pointer(types.voidType()), c, true).text;
   std::string intrinsic = "@llvm." + std::string(isSigned ? "s" : "u") + op + ".with.overflow." + e;
   if (declaredNames.claim(intrinsic))
-    decls += "declare {" + e + ", i1} " + intrinsic + "(" + e + ", " + e + ")\n";
+    append(decls, "declare {", e, ", i1} ", intrinsic, "(", e, ", ", e, ")\n");
   std::string pair = newTemp(), value = newTemp(), over = newTemp();
-  fn += "  " + pair + " = call {" + e + ", i1} " + intrinsic + "(" + e + " " + a + ", " + e + " " + b + ")\n";
-  fn += "  " + value + " = extractvalue {" + e + ", i1} " + pair + ", 0\n";
-  fn += "  " + over + " = extractvalue {" + e + ", i1} " + pair + ", 1\n";
+  append(fn, "  ", pair, " = call {", e, ", i1} ", intrinsic, "(", e, " ", a, ", ", e, " ", b, ")\n");
+  append(fn, "  ", value, " = extractvalue {", e, ", i1} ", pair, ", 0\n");
+  append(fn, "  ", over, " = extractvalue {", e, ", i1} ", pair, ", 1\n");
   std::string ty = llType(result, c);
   if (result->bits < width)
   {
     std::string cut = newTemp(), back = newTemp(), lost = newTemp(), either = newTemp();
-    fn += "  " + cut + " = trunc " + e + " " + value + " to " + ty + "\n";
-    fn += "  " + back + " = " + (result->isUnsigned ? "zext " : "sext ") + ty + " " + cut + " to " + e + "\n";
-    fn += "  " + lost + " = icmp ne " + e + " " + value + ", " + back + "\n";
-    fn += "  " + either + " = or i1 " + over + ", " + lost + "\n";
+    append(fn, "  ", cut, " = trunc ", e, " ", value, " to ", ty, "\n");
+    append(fn, "  ", back, " = ", (result->isUnsigned ? "zext " : "sext "), ty, " ", cut, " to ", e, "\n");
+    append(fn, "  ", lost, " = icmp ne ", e, " ", value, ", ", back, "\n");
+    append(fn, "  ", either, " = or i1 ", over, ", ", lost, "\n");
     value = cut;
     over = either;
   }
@@ -2927,13 +2927,13 @@ auto codegen::Emitter::cpuidMacro(NameExpr* n, CallExpr* c) -> std::optional<Val
     isVolatile.push_back(t->isVolatile);
   }
   std::string regs = newTemp();
-  fn += "  " + regs + " = call { i32, i32, i32, i32 } asm sideeffect \"cpuid\", \"={ax},={bx},={cx},={dx},{ax},{cx},~{dirflag},~{fpsr},~{flags}\"(i32 " +
-        leaf + ", i32 " + subleaf + ")\n";
+  append(fn, "  ", regs, " = call { i32, i32, i32, i32 } asm sideeffect \"cpuid\", \"={ax},={bx},={cx},={dx},{ax},{cx},~{dirflag},~{fpsr},~{flags}\"(i32 ",
+        leaf, ", i32 ", subleaf, ")\n");
   for (size_t i = 0; i < 4; ++i)
   {
     std::string v = newTemp();
-    fn += "  " + v + " = extractvalue { i32, i32, i32, i32 } " + regs + ", " + std::to_string(i) + "\n";
-    fn += std::string("  store ") + (isVolatile[i] ? "volatile " : "") + "i32 " + v + ", ptr " + places[i] + ", align 4\n";
+    append(fn, "  ", v, " = extractvalue { i32, i32, i32, i32 } ", regs, ", ", decimal(i), "\n");
+    append(fn, std::string("  store "), (isVolatile[i] ? "volatile " : ""), "i32 ", v, ", ptr ", places[i], ", align 4\n");
   }
   return Value{"", types.voidType(), false};
 }

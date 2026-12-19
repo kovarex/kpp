@@ -234,7 +234,7 @@ auto codegen::Emitter::bindingPlace(VariableDecl* v, uint32_t name, Node* at, co
     if (!it->second.isRef)
       return it->second.addr;
     std::string r = newTemp();
-    fn += "  " + r + " = load ptr, ptr " + it->second.addr + "\n";
+    append(fn, "  ", r, " = load ptr, ptr ", it->second.addr, "\n");
     return r;
   }
   Expr* declared = nullptr;
@@ -477,7 +477,7 @@ auto codegen::Emitter::layOutClosure(const Ty* t, Node* at) -> ClosureInfo&
       {
         std::string s;
         for (const Ty* p : v)
-          s += (s.empty() ? "" : ", ") + types.toString(p, &symbols);
+          append(s, (s.empty() ? "" : ", "), types.toString(p, &symbols));
         return s.empty() ? std::string("nothing") : s;
       };
       fail(l, "the checker sees this lambda holding " + list(told) + " by value, and its closure is laid out holding " + list(built));
@@ -485,12 +485,12 @@ auto codegen::Emitter::layOutClosure(const Ty* t, Node* at) -> ClosureInfo&
   }
   std::string line = info.structName + " = type { ";
   for (size_t i = 0; i < info.fieldTypes.size(); ++i)
-    line += (i ? ", " : "") + (info.byRef[i] ? std::string("ptr") : llType(info.fieldTypes[i], at));
+    append(line, (i ? ", " : ""), (info.byRef[i] ? std::string("ptr") : llType(info.fieldTypes[i], at)));
   line += info.fieldTypes.empty() ? "i8 }\n" : " }\n";
   const Ty* ft = t;
   std::string params;
   for (size_t i = 0; i < ft->args.size(); ++i)
-    params += (i ? ", " : "") + irString(ft->args[i]);
+    append(params, (i ? ", " : ""), irString(ft->args[i]));
   info.functionName = "@\"" + irString(t) + "::operator()(" + params + ")\"";
   info.laidOut = true;
   decls += line;
@@ -599,8 +599,8 @@ auto codegen::Emitter::copyClosure(const std::string& dst, const std::string& sr
       continue;
     }
     std::string v = newTemp(); // a pointer: by reference, `this`
-    fn += "  " + v + " = load ptr, ptr " + from + "\n";
-    fn += "  store ptr " + v + ", ptr " + to + "\n";
+    append(fn, "  ", v, " = load ptr, ptr ", from, "\n");
+    append(fn, "  store ptr ", v, ", ptr ", to, "\n");
   }
 }
 
@@ -637,7 +637,7 @@ auto codegen::Emitter::initializeClosure(const std::string& addr, const Ty* t, E
     // initializeFrom does for a class (conditionalOfPrvalues); an lvalue branch is copied into it.
     Value cond = convert(rvalue(c->cond), types.boolType(), at, false, ConversionContext::Direct);
     std::string tL = newLabel("cond.then"), eL = newLabel("cond.else"), jL = newLabel("cond.end");
-    fn += "  br i1 " + cond.text + ", label %" + tL + ", label %" + eL + "\n";
+    append(fn, "  br i1 ", cond.text, ", label %", tL, ", label %", eL, "\n");
     for (int branch = 0; branch < 2; ++branch)
     {
       startBlock(branch == 0 ? tL : eL);
@@ -720,7 +720,7 @@ auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Va
     Decl* d = slots[i].decl;
     if (!d)
     {
-      fn += "  store ptr " + thisPointer(l) + ", ptr " + field + "\n";
+      append(fn, "  store ptr ", thisPointer(l), ", ptr ", field, "\n");
       continue;
     }
     if (slots[i].init && slots[i].element >= 0)
@@ -736,7 +736,7 @@ auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Va
           unsupported(l, "an init-capture pack whose elements are not the closure's");
         std::string elementField = gep(info.structName, slot, uint32_t(at));
         if (slots[at].byRef)
-          fn += "  store ptr " + lvalue(slots[at].init) + ", ptr " + elementField + "\n";
+          append(fn, "  store ptr ", lvalue(slots[at].init), ", ptr ", elementField, "\n");
         else
         {
           initializeFrom(elementField, info.fieldTypes[at], slots[at].init, l);
@@ -750,7 +750,7 @@ auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Va
       // `[&entities = this->entities]`: the field points at what the initializer names.
       Expr* init = slots[i].init;
       std::string target = isClass(types.stripRef(init->ty)) ? rvalue(init).text : lvalue(init);
-      fn += "  store ptr " + target + ", ptr " + field + "\n";
+      append(fn, "  store ptr ", target, ", ptr ", field, "\n");
       continue;
     }
     if (slots[i].init)
@@ -770,7 +770,7 @@ auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Va
       {
         if (bits)
           fail(l, "the structured binding " + sym(slots[i].binding) + " of a bit-field captured by reference: a bit-field cannot be ([expr.prim.lambda.capture] 12)");
-        fn += "  store ptr " + place + ", ptr " + field + "\n";
+        append(fn, "  store ptr ", place, ", ptr ", field, "\n");
       }
       else if (bits)
         store(loadBitfield(place, *bits, ft, l), field, ft, l);
@@ -818,10 +818,10 @@ auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Va
     else if (local.isRef)
     {
       addr = newTemp();
-      fn += "  " + addr + " = load ptr, ptr " + local.addr + "\n";
+      append(fn, "  ", addr, " = load ptr, ptr ", local.addr, "\n");
     }
     if (info.byRef[i])
-      fn += "  store ptr " + addr + ", ptr " + field + "\n";
+      append(fn, "  store ptr ", addr, ", ptr ", field, "\n");
     else if (const Ty* object = types.stripRef(local.ty);
              isClass(info.fieldTypes[i]) && object && templateTakesObjectOf(info.fieldTypes[i], types.lref(object), l, false))
     {
@@ -868,7 +868,15 @@ auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Va
 
 auto codegen::Emitter::resetFunctionState() -> void
 {
+  // (fn's, allocas' and ehBlocks' buffers kept: a function's text grows in them without allocating again)
+  std::string keptFn = std::move(fn), keptAllocas = std::move(allocas), keptEhBlocks = std::move(ehBlocks);
   static_cast<FunctionBody&>(*this) = FunctionBody{};
+  keptFn.clear();
+  keptAllocas.clear();
+  keptEhBlocks.clear();
+  fn = std::move(keptFn);
+  allocas = std::move(keptAllocas);
+  ehBlocks = std::move(keptEhBlocks);
   recursionDepth = 0;
 }
 
@@ -886,14 +894,15 @@ auto codegen::Emitter::functionText(std::string header) -> std::string
       header.erase(at + 1, std::string_view("alwaysinline ").size());
     std::string features; // (and a target attribute's, targetAttribute; one it takes away kept as "-evex512")
     for (const std::string& feature : targetFeatures)
-      features += (features.empty() ? "" : ",") + (feature[0] == '-' ? feature : "+" + feature);
+      append(features, (features.empty() ? "" : ","), (feature[0] == '-' ? feature : "+" + feature));
     header.insert(header.rfind("{\nentry:"), "\"target-features\"=\"" + features + "\" ");
   }
   if (usesEH)
     header.insert(header.rfind("{\nentry:"), "personality ptr " + personality() + " ");
   if (size_t line = debugFile ? lineOf(debugAt, debugFile) : 0)
     return debugLines(header, line);
-  return header + allocas + fn + ehBlocks + "}\n\n";
+  append(header, allocas, fn, ehBlocks, "}\n\n");
+  return header;
 }
 
 auto codegen::Emitter::closureWriterOf(const Ty* t) -> ClosureWriter
@@ -992,7 +1001,7 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
     debuggerNamesNow = true;
     std::string params;
     for (size_t i = 0; i < t->args.size(); ++i)
-      params += (i ? ", " : "") + irString(t->args[i]);
+      append(params, (i ? ", " : ""), irString(t->args[i]));
     spelledName = "@\"" + irString(t) + "::operator()(" + params + ")\"";
   }
   else if (sh.debugInfo && debuggerSpellingDiffers(name) && !l->templateParams.empty() && args && callTy)
@@ -1077,7 +1086,7 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
     bool hasSret = s.hasSret;
     if (hasSret)
     {
-      params += ", ptr" + s.attributesOf(1) + " %sret"; // (the result slot's and a copy's attributes: noalias, ...)
+      append(params, ", ptr", s.attributesOf(1), " %sret"); // (the result slot's and a copy's attributes: noalias, ...)
       sretAddr = "%sret";
     }
     std::vector<std::string> paramNames;
@@ -1108,12 +1117,12 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
         // for the debugger alone.
         Local self{std::string(), nullptr, false};
         self.inlineValue = newTemp();
-        fn += "  " + self.inlineValue + " = load ptr, ptr " + field + "\n";
+        append(fn, "  ", self.inlineValue, " = load ptr, ptr ", field, "\n");
         if (currentClassTy && sh.fullDebugInfo)
         {
           self.addr = "%v" + std::to_string(temp++);
-          allocas += "  " + self.addr + " = alloca ptr\n";
-          fn += "  store ptr " + self.inlineValue + ", ptr " + self.addr + "\n";
+          append(allocas, "  ", self.addr, " = alloca ptr\n");
+          append(fn, "  store ptr ", self.inlineValue, ", ptr ", self.addr, "\n");
           // (const in a const member function's lambda, as that function's own `this`)
           debugVariable("this", l, self.addr, types.pointer(currentFunction ? types.qualified(currentClassTy, currentFunction->flags & DF_Const, currentFunction->flags & DF_Volatile) : currentClassTy));
         }
@@ -1179,8 +1188,8 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
         {
           bool isRef = pt->isReference();
           std::string ps = "%v" + std::to_string(temp++);
-          allocas += "  " + ps + " = alloca " + (isRef ? std::string("ptr") : parameterType(pt, l)) + "\n";
-          fn += "  store " + (isRef ? std::string("ptr") : parameterType(pt, l)) + " " + paramNames[slot] + ", ptr " + ps + "\n";
+          append(allocas, "  ", ps, " = alloca ", (isRef ? std::string("ptr") : parameterType(pt, l)), "\n");
+          append(fn, "  store ", (isRef ? std::string("ptr") : parameterType(pt, l)), " ", paramNames[slot], ", ptr ", ps, "\n");
           local = {ps, pt, isRef};
           referenceByValue(local, paramNames[slot]);
           if (!name.empty())
@@ -1209,7 +1218,7 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
       else
       {
         endReached(l->body);
-        fn += "  ret " + (currentReturn->isReference() ? std::string("ptr null") : llType(currentReturn, l) + " zeroinitializer") + "\n";
+        append(fn, "  ret ", (currentReturn->isReference() ? std::string("ptr null") : llType(currentReturn, l) + " zeroinitializer"), "\n");
       }
     }
     coverFinish();
@@ -1346,7 +1355,7 @@ auto codegen::Emitter::lambdaThunk(const Ty* t, const Ty* fnTy, Node* at) -> std
       unsupported(at, "a generic lambda whose body could not be typed for the pointer's parameters");
     std::string params;
     for (size_t i = 0; i < callTy->args.size(); ++i)
-      params += (i ? ", " : "") + irString(callTy->args[i]);
+      append(params, (i ? ", " : ""), irString(callTy->args[i]));
     functionName = genericOperatorName(t, own, callTy);
     suffix = "(" + params + ")";
     bool firstUse;
@@ -1397,14 +1406,14 @@ auto codegen::Emitter::lambdaThunk(const Ty* t, const Ty* fnTy, Node* at) -> std
   {
     const Ty* pt = fnTy->args[i];
     std::string ty = parameterType(pt, at);
-    params += (params.empty() ? "" : ", ") + ty + " %a" + std::to_string(i);
-    args += ", " + ty + " %a" + std::to_string(i);
+    append(params, (params.empty() ? "" : ", "), ty, " %a", decimal(i));
+    append(args, ", ", ty, " %a", decimal(i));
   }
   std::string text = "define " + retType + " " + name + "(" + params + ") {\nentry:\n";
   if (hasSret || ret->kind == TyKind::Void)
-    text += "  call void " + functionName + "(" + args + ")\n  ret void\n";
+    append(text, "  call void ", functionName, "(", args, ")\n  ret void\n");
   else
-    text += "  %r = call " + retType + " " + functionName + "(" + args + ")\n  ret " + retType + " %r\n";
+    append(text, "  %r = call ", retType, " ", functionName, "(", args, ")\n  ret ", retType, " %r\n");
   text += "}\n\n";
   NameHome home(*this, name);
   addFunction(name, text, true); // emitted once, at its first use: its own, not the user's
@@ -1515,10 +1524,10 @@ auto codegen::Emitter::genericOperatorName(const Ty* t, const TemplateArgs& own,
     std::string one = irString(own.pairs[i].second);
     if (one.empty() && debuggerNamesNow)
       continue; // (a debugger's name: an empty pack is nothing, with no comma before it)
-    args += (written++ ? ", " : "") + one;
+    append(args, (written++ ? ", " : ""), one);
   }
   for (size_t i = 0; i < callTy->args.size(); ++i)
-    params += (i ? ", " : "") + irString(callTy->args[i]);
+    append(params, (i ? ", " : ""), irString(callTy->args[i]));
   return "@\"" + irString(t) + "::operator()<" + args + ">(" + params + ")\"";
 }
 
@@ -1573,14 +1582,14 @@ auto codegen::Emitter::callClosure(Value closure, Span<Expr*> callArgs, const st
       resultAddr = newObjectSlot(ret, at);
       resultTemp = true;
     }
-    argText += ", ptr " + resultAddr;
+    append(argText, ", ptr ", resultAddr);
   }
   std::string sig = (hasSret ? "void" : ret->isReference() ? "ptr" : llType(ret, at)) + std::string(" (ptr") + (hasSret ? ", ptr" : "");
   std::vector<std::string> passed; // (handOverArguments)
   auto argument = [&](const Ty* pt, Expr* e, Node* where)
   {
     passed.push_back(argumentText(pt, e, where));
-    argText += ", " + passed.back();
+    append(argText, ", ", passed.back());
   };
   size_t position = 0;
   for (Expr* arg : callArgs)
@@ -1593,7 +1602,7 @@ auto codegen::Emitter::callClosure(Value closure, Span<Expr*> callArgs, const st
         const Ty* pt = position < callTy->args.size() ? callTy->args[position] : nullptr;
         if (!pt)
           unsupported(at, "too many arguments to a lambda");
-        sig += ", " + parameterType(pt, at);
+        append(sig, ", ", parameterType(pt, at));
         argument(pt, pattern, at);
         ++position;
       });
@@ -1602,7 +1611,7 @@ auto codegen::Emitter::callClosure(Value closure, Span<Expr*> callArgs, const st
     const Ty* pt = position < callTy->args.size() ? callTy->args[position] : nullptr;
     if (!pt)
       unsupported(at, "too many arguments to a lambda");
-    sig += ", " + parameterType(pt, at);
+    append(sig, ", ", parameterType(pt, at));
     argument(pt, arg, at);
     ++position;
   }
@@ -1618,9 +1627,9 @@ auto codegen::Emitter::callClosure(Value closure, Span<Expr*> callArgs, const st
     if (!pd->defaultValue)
       unsupported(at, "a call to a lambda without an argument for its parameter " + (pd->name != UINT32_MAX ? sym(pd->name) : std::to_string(position + 1)));
     const Ty* pt = callTy->args[position];
-    sig += ", " + parameterType(pt, at);
+    append(sig, ", ", parameterType(pt, at));
     if (pd->defaultValue->kind == NodeKind::CallerExpr)
-      argText += ", ptr " + callerLocation(pt, at); // `CallerLocation here = caller`: this call's location, as for a function
+      append(argText, ", ptr ", callerLocation(pt, at)); // `CallerLocation here = caller`: this call's location, as for a function
     else
       argument(pt, pd->defaultValue, pd->defaultValue);
   }

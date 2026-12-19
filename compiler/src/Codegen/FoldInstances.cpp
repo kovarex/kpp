@@ -9,6 +9,8 @@
 #include <mutex>
 #include <thread>
 
+using codegen::append; // (functions outside namespace codegen)
+
 namespace
 {
 constexpr uint32_t NoSlot = UINT32_MAX;
@@ -1301,7 +1303,7 @@ std::vector<std::string> foundBy(const Shared& sh)
   {
     std::string line = "kept " + kept + ":";
     for (const std::string& alias : aliases)
-      line += " " + alias;
+      append(line, " ", alias);
     found.push_back(std::move(line));
   }
   std::sort(found.begin(), found.end());
