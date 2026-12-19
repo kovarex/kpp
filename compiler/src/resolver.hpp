@@ -322,9 +322,12 @@ public:
   // discarded, a [[deprecated]] function called (no error: code is generated).
   std::vector<std::string> checkerWarnings();
   // Whether the checker has reported an error in the program (checkerErrors' own, before any
-  // instance codegen emits is checked): kpp --check stops before codegen then, when codegen has no
-  // session to follow the edit (main.cpp, reportResolve).
+  // instance codegen emits is checked).
   bool hasCheckerErrors();
+  // Whether it has reported one codegen fails at too: any but a name declared and never used (CheckerError::unused). kpp
+  // --check runs codegen beside only such errors, which keeps its session, so that codegen's own errors show beside them (a
+  // new local is never used while it is typed).
+  bool hasCheckerErrorsCodegenFails();
   // Access checking, warnings only, after enableAccessWarnings() before the resolve (kpp
   // --access-warnings; design.md, "struct and class"): the uses of private and protected members
   // outside their class, its derived classes (protected) and its friends, and the structs with a

@@ -1000,6 +1000,12 @@ bool GlobalScope::hasCheckerErrors()
   return !impl->checkerErrorSet.empty();
 }
 
+bool GlobalScope::hasCheckerErrorsCodegenFails()
+{
+  std::lock_guard lock(impl->checkerErrorsMutex);
+  return std::any_of(impl->checkerErrorSet.begin(), impl->checkerErrorSet.end(), [](const auto& entry) { return !entry.first.unused; });
+}
+
 void GlobalScope::functionEmitted(const FunctionDecl* f)
 {
   if (impl->emittedFunctions.insert(f)) // (its shard's lock alone: Impl::EmittedSet)
@@ -3253,7 +3259,8 @@ void GlobalScope::reportUnusedFields(const std::vector<std::unique_ptr<ParsedFil
       impl.reportCheckerError(v->file ? v->file : c->file, v->token,
                               "the private field " + std::string(impl.symbols.name(v->name.parts[0].symbol)) + " of " +
                                   std::string(impl.symbols.name(c->name.last().symbol)) +
-                                  " is never used: remove it, or keep it with [[maybe_unused]]");
+                                  " is never used: remove it, or keep it with [[maybe_unused]]",
+                              true);
     }
   };
   std::function<void(Span<Decl*>)> visit = [&](Span<Decl*> decls)

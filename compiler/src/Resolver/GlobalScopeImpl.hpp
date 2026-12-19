@@ -71,6 +71,9 @@ struct CheckerError
   const ParsedFile* file;
   uint32_t token;
   std::string message;
+  // A name declared and never used (a local, a parameter, a capture, a private field): codegen emits the code as written,
+  // so it fails at nothing of it (GlobalScope::hasCheckerErrorsCodegenFails).
+  bool unused = false;
 };
 
 struct Entry

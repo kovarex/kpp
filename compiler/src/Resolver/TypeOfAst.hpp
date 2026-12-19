@@ -485,7 +485,7 @@
   // `;`, `= 0` or `= default` (`g() const`, `f() noexcept`), and the token `override` among them if any.
   static uint32_t declaratorEnd(const ParsedFile* file, uint32_t name, uint32_t* overrideToken = nullptr);
 
-  void reportCheckerError(const ParsedFile* file, uint32_t token, const std::string& message);
+  void reportCheckerError(const ParsedFile* file, uint32_t token, const std::string& message, bool unused = false);
 
   void reportCheckerError(const CheckerError& error);
   // A warning of the checker's (no error: code is generated), kept by its unit as an error is.
