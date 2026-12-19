@@ -1626,7 +1626,8 @@ static ModulePieces programPieces(const Shared& sh, unsigned k, const std::strin
   return modulePiecesOf(sh, std::move(out), std::move(texts), std::string(), nullptr, trace);
 }
 
-// A text's FNV-1a hash: step 4's P2 checks that a program piece handed to the stream is the end's text.
+// A text's FNV-1a hash: step 4's P2 checks that a program piece handed to the stream is the end's text (a module handed
+// over as pieces: their identity, ModulePieces::identity).
 static uint64_t textHash(std::string_view text)
 {
   uint64_t h = 1469598103934665603ull;
@@ -1655,19 +1656,32 @@ static std::string outputText(Emitter& em, unsigned i, const std::string& prefix
   return outputPieces(em, i, prefix, sources, errors, trace).text();
 }
 
-// Output module i's text into text, and with Shared::keepPieces its pieces into pieces (a build without errors: the end
-// declares what failed in the text alone).
+// Output module i as Shared::form asks: its text into text, its pieces into pieces, or both. A build with errors has its
+// text alone (the end declares what failed in it).
 static void outputModule(Emitter& em, unsigned i, const std::string& prefix, const PieceSources* sources, std::string* errors,
                          Shared::PieceTrace* trace, bool failed, std::string& text, ModulePieces* pieces)
 {
   ModulePieces made = outputPieces(em, i, prefix, sources, errors, trace);
-  if (em.sh.keepPieces && !failed && pieces)
+  if (em.sh.form == ModuleForm::Text || failed || !pieces)
   {
-    text = made.text();
-    *pieces = std::move(made);
-  }
-  else
     text = std::move(made).text();
+    return;
+  }
+  text.clear();
+  if (em.sh.form == ModuleForm::Both)
+    text = made.text();
+  *pieces = std::move(made);
+}
+
+// A module handed over (its text, or its pieces where it has them): its size and its hash, as step 4's P2 compares the
+// barrier's with the end's and KPP_CHECK_PIECES a rebuild's with the last.
+static size_t handedSize(const std::string& text, const ModulePieces* pieces)
+{
+  return pieces && !pieces->head.empty() ? pieces->size() : text.size();
+}
+static uint64_t handedHash(const std::string& text, const ModulePieces* pieces)
+{
+  return pieces && !pieces->head.empty() ? pieces->identity() : textHash(text);
 }
 
 // The classes laid out, for the language server's hover of sizeof and alignof (GlobalScope::classLayouts).
@@ -1722,7 +1736,8 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   sh.patchableLines = !optimize && sh.target.windows() && !sh.importableModules;
   // A debug build of several modules, not optimized, has each in two pieces (Shared::splitPieces).
   sh.splitPieces = codegenOutputModules(sh.moduleCount, debug, optimize) != sh.moduleCount;
-  sh.keepPieces = options.pieces;
+  // (KPP_CHECK_REBUILD compares the texts it assembles again with the build's: a build in pieces has both under it)
+  sh.form = options.form == ModuleForm::Pieces && getenv("KPP_CHECK_REBUILD") ? ModuleForm::Both : options.form;
   // (a debug build of several modules not optimized, and a release build, which ThinLTO would otherwise optimize every
   // instance of: an optimized debug build's instances are each optimized on their own, a build of one module writes each
   // definition straight into its text (addDefinition), and coverage's probes are each function's own)
@@ -1971,14 +1986,15 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
               bool complete = true;
               std::string errors; // (the end assembles the piece again and reports them)
               ModulePieces made = programPieces(sh, k, prefix, sources, &errors, &complete);
-              std::string text = sh.keepPieces ? made.text() : std::move(made).text();
+              const bool pieces = sh.form != ModuleForm::Text;
+              std::string text = sh.form == ModuleForm::Both || sh.checkBarrier ? made.text() : pieces ? std::string() : std::move(made).text();
               sh.latePieces[k] = !complete;
               if (sh.checkBarrier)
                 sh.barrierPieces[k] = text;
               if (streaming && complete && errors.empty())
               {
-                sh.streamedPieces[k] = {true, textHash(text), text.size()};
-                stream->piece(k, std::move(text), sh.keepPieces ? &made : nullptr);
+                sh.streamedPieces[k] = {true, handedHash(text, pieces ? &made : nullptr), handedSize(text, pieces ? &made : nullptr)};
+                stream->piece(k, sh.form == ModuleForm::Pieces ? std::string() : std::move(text), pieces ? &made : nullptr);
               }
             }
           };
@@ -2401,7 +2417,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   e.placeShortDefinitions(threads);
   const unsigned outputs = sh.outputModules();
   result.modules.resize(outputs);
-  if (sh.keepPieces)
+  if (sh.form != ModuleForm::Text)
     result.pieces.resize(outputs);
   std::vector<NameKeySet> stubbedIn(outputs);
   std::vector<std::string> pieceErrors(e.moduleCount);
@@ -2444,15 +2460,26 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
           if (i < outputs)
             result.modules[i] += declareUndefined(result.modules[i], sh.stubMissing ? &sh.stubMessages : nullptr, &stubbedIn[i]);
       if (k < sh.streamedPieces.size() && sh.streamedPieces[k].handed)
-        asStreamed[k] = result.modules[k].size() == sh.streamedPieces[k].size && textHash(result.modules[k]) == sh.streamedPieces[k].hash;
+      {
+        const ModulePieces* pieces = result.pieces.empty() ? nullptr : &result.pieces[k];
+        asStreamed[k] = handedSize(result.modules[k], pieces) == sh.streamedPieces[k].size && handedHash(result.modules[k], pieces) == sh.streamedPieces[k].hash;
+      }
     }
   };
   onThreads(unsigned(emitters.size()), assemble);
+  // KPP_CHECK_BARRIER: each program piece's text at the end, for the checks below (of a piece handed over as its pieces,
+  // written out of them).
+  const bool checkingBarrier = sh.splitPieces && !sh.barrierPieces.empty() && !failed;
+  std::vector<std::string> endTexts(checkingBarrier && !result.pieces.empty() ? e.moduleCount : 0);
+  for (unsigned k = 0; k < endTexts.size(); ++k)
+    if (!sh.latePieces[k] && result.modules[k].empty() && !result.pieces[k].head.empty())
+      endTexts[k] = result.pieces[k].text();
+  auto endText = [&](unsigned k) -> const std::string& { return k < endTexts.size() && !endTexts[k].empty() ? endTexts[k] : result.modules[k]; };
   // Step 4's P2: the build links the stream's object of a program piece handed over at the barrier when
-  // its text is the end's (CodegenResult::streamed). Otherwise the driver compiles the end's: as it may
-  // differ (--keep-going's declarations of what failed, a program function's lambda emitted at a later
-  // level), or, in a build without errors, as kpp's error, never silently (KPP_CHECK_BARRIER shows the
-  // first difference).
+  // its text is the end's (CodegenResult::streamed; of a piece handed over as its pieces, its identity). Otherwise the
+  // driver compiles the end's: as it may differ (--keep-going's declarations of what failed, a program function's
+  // lambda emitted at a later level), or, in a build without errors, as kpp's error, never silently
+  // (KPP_CHECK_BARRIER shows the first difference, and that the identities differ where the texts do and only there).
   if (!sh.streamedPieces.empty())
   {
     result.streamed.assign(outputs, false);
@@ -2462,16 +2489,19 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
       if (sh.streamedPieces[k].handed && !asStreamed[k] && !failed && !sh.latePieces[k] && sh.barrierPieces.empty())
         pieceErrors[k] += "codegen: module " + std::to_string(k) + "'s program piece handed to the back end at level 0's barrier is not the end's "
                           "(step 4's pieces; KPP_CHECK_BARRIER=1 shows the first difference)\n";
+      if (checkingBarrier && sh.streamedPieces[k].handed && !sh.latePieces[k] && (sh.barrierPieces[k] == endText(k)) != (asStreamed[k] != 0))
+        pieceErrors[k] += "codegen: module " + std::to_string(k) + "'s program piece at level 0's barrier and at the end has " +
+                          (asStreamed[k] ? "one identity and two texts" : "two identities and one text") + " (ModulePieces::identity)\n";
     }
     sh.streamedPieces.clear();
   }
   // KPP_CHECK_BARRIER: each program piece is the one level 0's barrier assembled, unless it is late.
-  if (sh.splitPieces && !sh.barrierPieces.empty() && !failed)
+  if (checkingBarrier)
     for (unsigned k = 0; k < e.moduleCount; ++k)
-      if (!sh.latePieces[k] && sh.barrierPieces[k] != result.modules[k])
+      if (!sh.latePieces[k] && sh.barrierPieces[k] != endText(k))
       {
         const std::string& early = sh.barrierPieces[k];
-        const std::string& end = result.modules[k];
+        const std::string& end = endText(k);
         size_t at = std::mismatch(early.begin(), early.end(), end.begin(), end.end()).first - early.begin();
         auto lineAt = [&](const std::string& text)
         {
@@ -2517,7 +2547,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     {
       sh.pieceTexts.assign(outputs, 0);
       for (unsigned i = 0; i < outputs; ++i)
-        sh.pieceTexts[i] = NameHash::hash(result.modules[i].data(), result.modules[i].size());
+        sh.pieceTexts[i] = handedHash(result.modules[i], result.pieces.empty() ? nullptr : &result.pieces[i]);
     }
   }
   if (placed && !keepTexts)
@@ -2844,9 +2874,9 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
                           const std::vector<FunctionDecl*>& added, const std::vector<FunctionDecl*>& removed,
                           const std::vector<const Decl*>& changedLayouts, const std::vector<const Decl*>& instancesOf,
                           const std::vector<const Decl*>& changedGlobals, const std::vector<const Decl*>& removedConstants,
-                          const std::vector<const Ty*>& droppedClasses, bool& rebuilt, bool assembleModules, bool pieces)
+                          const std::vector<const Ty*>& droppedClasses, bool& rebuilt, bool assembleModules, ModuleForm form)
 {
-  session.shared->keepPieces = pieces;
+  session.shared->form = form;
   std::vector<std::string> unreached;
   CodegenResult out = rebuildModules(session, changedBodies, movedLines, movedPositions, replaced, added, removed, changedLayouts, instancesOf,
                                      changedGlobals, removedConstants, droppedClasses, rebuilt, assembleModules, {}, unreached);
@@ -6280,7 +6310,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   std::vector<std::string> pieceErrors(assembled.size());
   std::vector<Shared::PieceTrace> traces(byInputs ? outputs : 0);
   std::atomic<size_t> nextModule{0};
-  if (sh.keepPieces)
+  if (sh.form != ModuleForm::Text)
     out.pieces.resize(outputs);
   auto assemble = [&](unsigned t)
   {
@@ -6298,15 +6328,22 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   if (checkPieces)
   {
     sh.pieceTexts.resize(outputs, 0);
+    std::vector<char> same(outputs, 0);
     for (size_t n = toAssemble; n < assembled.size(); ++n)
     {
       unsigned i = assembled[n];
-      if (uint64_t h = NameHash::hash(out.modules[i].data(), out.modules[i].size()); sh.pieceTexts[i] && h != sh.pieceTexts[i])
+      const ModulePieces* pieces = out.pieces.empty() ? nullptr : &out.pieces[i];
+      if (uint64_t h = handedHash(out.modules[i], pieces); sh.pieceTexts[i] && h != sh.pieceTexts[i])
         fprintf(stderr, "kpp: KPP_CHECK_PIECES: output module %u's text changed, yet what it is assembled from is what it was\n", i);
       else
-        out.modules[i].clear(); // (the same: it keeps its object, as a piece not assembled does)
+      {
+        same[i] = 1; // (the same: it keeps its object, as a piece not assembled does)
+        out.modules[i].clear();
+        if (pieces)
+          out.pieces[i] = {};
+      }
     }
-    std::erase_if(assembled, [&](unsigned i) { return out.modules[i].empty(); });
+    std::erase_if(assembled, [&](unsigned i) { return same[i] != 0; });
   }
   out.foldSeconds = foldSeconds;
   for (unsigned i : assembled)
@@ -6320,7 +6357,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     else if (i < sh.pieceInputs.size())
       sh.pieceInputs[i] = 0; // (assembled otherwise: its next assembly by its inputs takes it again)
     if (checkPieces)
-      sh.pieceTexts[i] = NameHash::hash(out.modules[i].data(), out.modules[i].size());
+      sh.pieceTexts[i] = handedHash(out.modules[i], out.pieces.empty() ? nullptr : &out.pieces[i]);
   }
   out.linesOnlyModules.assign(outputs, false);
   for (unsigned k : which)

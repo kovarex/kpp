@@ -12,7 +12,8 @@ continuous integration.
 default, `--modules N`), compiles each module whose IR changed (the `.N.hash` and `.N.o` files next to the executable
 are the object cache) and links. A module compiled again loses its hash file first and gets the new one once its new
 object is whole, so that a build cut short (Ctrl+C, a crash, a compile server that died) leaves no object under
-another text's hash (CI's linux_host "an interrupted build"). The object a module's new text replaces is kept, under
+another text's hash (CI's linux_host "an interrupted build"; a module TPDE compiles from its pieces is hashed by their
+identity, [compile-speed.md](compile-speed.md), "The back end"). The object a module's new text replaces is kept, under
 its text's hash, in `EXE.versions` beside the executable, so that an edit taken back, or made again, takes its
 modules' objects from there instead of compiling them (each module keeps its last four, all of them together no more
 than the build's own objects take; CI's linux_host "an edit taken back takes its earlier objects"). A debug build for

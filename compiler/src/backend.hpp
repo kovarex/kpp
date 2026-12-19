@@ -6,6 +6,7 @@
 // and the driver runs clang per module as before.
 #include <atomic>
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <string_view>
 #include "ModulePieces.hpp"
@@ -31,11 +32,14 @@ struct BackendOptions
   // take, and the two objects are one (backend.cpp, elfmerge.cpp); counts, where given, adds up what each compiled.
   bool tpde = false;
   TpdeCounts* counts = nullptr;
-  // With tpde, KPP_KIR=check: the module's pieces (codegen's ModulePieces, whose text is the one compiled), which kir's
-  // reader reads too, its object compared with the text's; attributes, what the driver gives each function definition
-  // after its parameter list in the text (driver::forTarget's " uwtable"), which the pieces do not have.
+  // With tpde: the module's pieces (codegen's ModulePieces), which kir's reader reads where they are, the module's text
+  // being empty (or, KPP_KIR=check, theirs: compiled both ways and compared); attributes, what the driver gives each
+  // function definition after its parameter list in the text (driver::forTarget's " uwtable"), which the pieces do not
+  // have; wholeText, their text as the driver gives it (forTarget's), for what is compiled from LLVM's module of the
+  // whole text (a module TPDE fails on as a whole, one kir's reader does not read) and a failure's report.
   const ModulePieces* pieces = nullptr;
   std::string attributes;
+  std::function<std::string()> wholeText;
 };
 
 // Whether this kpp was built with LLVM's back end in it.
@@ -45,7 +49,8 @@ bool inProcessBackend();
 bool tpdeBackend();
 
 // The object file for module text ir (textual LLVM IR, followed by a 0 byte as a std::string's text
-// is: kpp's reader of its IR reads up to it), in object; false with error set when the IR is rejected
+// is: kpp's reader of its IR reads up to it; empty with options.pieces, the module's pieces), in object; false with error
+// set when the IR is rejected
 // (by kpp's reader, LLVM's parser or the verifier), the target is, or what the back end makes of it
 // (its diagnostics' errors; its warnings go to stderr). A fatal error of LLVM's ends the process after
 // naming the module. Thread-safe: each call has an LLVMContext and a TargetMachine of its own.

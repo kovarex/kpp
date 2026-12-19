@@ -130,14 +130,17 @@ definition numbers its metadata from 0, and with variables it names debug types 
 module its numbers start at its base (the definitions' bases one after another), and the placeholders' nodes are
 the module's tables. The module's text writes the pieces in that order, each definition's metadata before its body
 (LLVM's parser reads a node before what names it), its numbers and placeholders written in; kir's reader reads the
-pieces where they are, by the same rules (below).
+pieces where they are, by the same rules (below). Where TPDE compiles a module from kir (below), codegen hands it over
+as its pieces and writes no text of it, unless a back end's fallback asks for it (LLVM's module of the whole text) or a
+failure's report writes it; every other build, `KPP_KIR=off`, `--emit-llvm` and `--emit-asm` get its text.
 
 A debug build writes each module as two pieces: its program piece, what the program's own functions hold (their
 definitions, their lambdas' call operators, catch filters and static locals), and its instance piece, the rest.
 The program pieces are whole once level 0 ends (its barrier). Where kpp's own back end compiles the objects
 (below), codegen hands them over there, and they are compiled while codegen emits the instances: on half of the
 build's threads until codegen ends, on all of them after (BackEndPool). The end assembles each program piece
-again and links the object compiled at the barrier only when the two texts are the same. A build that fails (an error
+again and links the object compiled at the barrier only when the two texts are the same (of a piece handed over as
+its pieces, the two identities: below). A build that fails (an error
 codegen or an instance's check finds) leaves the objects as it found them: an object compiled at the barrier goes to
 `EXE.versions` (below), where the next build of its text takes it, and the object and hash file it replaced come back,
 as a compile server's build that keeps its session across the errors compiles nothing.
@@ -173,19 +176,27 @@ it compiles, and then only the part of it they need (src/Kir/KirSlice.cpp: those
 types and debug nodes they name). kpp merges the two objects of a module (src/elfmerge.cpp) and writes the DWARF of
 TPDE's functions itself (src/Kir/KirDwarf.cpp: lines, lexical blocks, parameters and locals, types, global
 variables), which gdb reads as it reads LLVM's. The build's report counts the functions each compiled (`TPDE N
-functions, LLVM M`). A text kir's reader does not read (it reads what kpp writes) is compiled from LLVM's module, which
-a warning says. `KPP_KIR=off` has TPDE compile every module from LLVM's module of its whole text (the DWARF then
-src/tpdedwarf.cpp's), and `KPP_KIR=check` each module both ways, failing it where the two objects differ (written
-beside the module as `.kir.o` and `.llvm.o`) or kir's reader does not read the text. With `KPP_KIR=check` codegen
-keeps each module's pieces too (above, "Codegen"), which kir's reader reads where they are, and the module fails
-where TPDE's object of that module is not its object of the text (`.pieces.o` and `.kir.o`) or the reader does not
-read them. `KPP_BACKEND=llvm` leaves every
+functions, LLVM M`). kir's reader reads a module's pieces where they are (above, "Codegen"): each definition's
+metadata numbers from its base, its placeholders through the module's tables, and the attributes the driver gives each
+definition after its parameters (` uwtable`) beside the text; LLVM's slice is cut from the pieces too. A module kir's
+reader does not read (it reads what kpp writes) is compiled from LLVM's module of its text, which a warning says.
+`KPP_KIR=off` has TPDE compile every module from LLVM's module of its whole text (the DWARF then src/tpdedwarf.cpp's),
+and `KPP_KIR=check` each module both ways, failing it where the two objects differ (written beside the module as
+`.kir.o` and `.llvm.o`) or kir's reader does not read the text; codegen then hands each module over as both its text
+and its pieces, and the module fails where TPDE's object of its pieces is not its object of the text (`.pieces.o` and
+`.kir.o`) or the reader does not read them. `KPP_BACKEND=llvm` leaves every
 function to LLVM, to compare; `KPP_BACKEND=tpde` asks for TPDE, an error in a kpp without it. CI's linux_build builds
 such a kpp, and linux_spec and linux_backends run the specification with it ([build.md](build.md), "Continuous
 integration").
 
-A module whose text is the last build's (its hash file) keeps its object, and the report counts it unchanged.
-`KPP_OBJECT_CACHE=DIR` shares objects between builds and checkouts, keyed by the text, the compiler and the
+A module whose text is the last build's (its hash file) keeps its object, and the report counts it unchanged. A
+module handed over as its pieces is hashed by its identity (ModulePieces::identity), not by reading its text: each
+definition's hash, taken once when codegen makes it, with its size and base, the hashes of the head, the metadata and
+the aliases, the tables and the attributes the driver gives its definitions; whatever changes its text changes one
+of them. `KPP_CHECK_BARRIER=1` checks that a program piece's identities at the barrier and at the end differ where its
+texts do and only there, and `--verify-incremental` writes each module's text hash beside its identity, so that a
+compile server's build is compared with a build from scratch by their texts, and fails where a module's identity is
+the last build's and its text is not. `KPP_OBJECT_CACHE=DIR` shares objects between builds and checkouts, keyed by the text, the compiler and the
 flags.
 
 ### kpp's reader of its IR
@@ -398,7 +409,7 @@ its type line nor its debug type, nor a function emitted again, are not assemble
 replaces is kept beside the executable under its text's hash (`EXE.versions`: each module's last four, together no
 more bytes than the build's own objects), so an edit taken back, or made again, takes its earlier object instead of
 compiling it. `KPP_CHECK_PIECES=1` in a server's environment assembles the kept pieces too and says so where a text
-differs (on in the specification's runs).
+differs, or the identity of a module handed over as its pieces (on in the specification's runs).
 
 In a debug build a file edited in a server gets a program piece of its own (an edit piece: up to 64, in the order
 the files are first edited), so each later edit of the file compiles that small piece alone. In an unoptimized

@@ -16,6 +16,7 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include "NameHash.hpp"
 
 namespace pieces
 {
@@ -153,8 +154,8 @@ namespace pieces
 // A definition's text as codegen keeps it (Shared::Definition): made once, on the thread that emits it, and never changed
 // after. Codegen and the module pieces that hold it share it, so that replacing or freeing a definition in codegen (a compile
 // server's next build, the end freeing what it assembled) leaves a piece's text as it was until the back end is done with
-// it. What module assembly needs of it is found when it is made: how many metadata ids of its own it has and the keys
-// of the placeholders it names.
+// it. What module assembly needs of it is found when it is made: how many metadata ids of its own it has, the keys of the
+// placeholders it names and its hash (a module's identity: ModulePieces::identity).
 class KeptText
 {
 public:
@@ -194,6 +195,8 @@ public:
 
   // Its own metadata ids: how many (the highest + 1), which the next definition's base is past.
   uint32_t debugIds() const { return kept ? kept->debugIds : 0; }
+  // Its text's hash (NameHash).
+  uint64_t hash() const { return kept ? kept->hash : NameHash::hash("", 0); }
   // The keys of the `!T` it names, sorted, each once; of the `!G`, in the order of its text with its metadata first.
   const uint64_t* typeKeys() const { return kept ? kept->keys.data() : nullptr; }
   size_t typeKeyCount() const { return kept ? kept->typeCount : 0; }
@@ -204,12 +207,14 @@ private:
   struct Data
   {
     std::string text;
+    uint64_t hash = 0;
     uint32_t debugIds = 0;
     uint32_t typeCount = 0;
     std::vector<uint64_t> keys; // the types', then the globals'
 
     void scan()
     {
+      hash = NameHash::hash(text.data(), text.size());
       const char* begin = text.data();
       const char* end = begin + text.size();
       size_t metadataAt = pieces::bodyEnd(text);
@@ -276,6 +281,38 @@ struct ModulePieces
     for (const Definition& d : definitions)
       size += d.text.size();
     return size;
+  }
+
+  // What the module is, as its text's hash would say (the driver's hash file, codegen's check that the end's piece is the
+  // one handed over at the barrier), without reading its definitions again: their hashes (KeptText::hash, taken when
+  // each was made) and bases with the hashes of the head, the metadata and the tail, the tables and the flags. Whatever
+  // changes the text changes one of those.
+  uint64_t identity() const
+  {
+    std::vector<uint64_t> parts;
+    parts.reserve(8 + 3 * definitions.size() + 2 * (types.size() + globals.size()));
+    parts.push_back(0x6b70707069656365ull); // ("kpppiece")
+    parts.push_back((numbered ? 1 : 0) | (placeholders ? 2 : 0));
+    parts.push_back(NameHash::hash(head.data(), head.size()));
+    parts.push_back(NameHash::hash(metadata.data(), metadata.size()));
+    parts.push_back(NameHash::hash(tail.data(), tail.size()));
+    parts.push_back(definitions.size());
+    for (const Definition& d : definitions)
+    {
+      parts.push_back(d.text.hash());
+      parts.push_back(d.text.size());
+      parts.push_back(d.base);
+    }
+    for (const auto* table : {&types, &globals})
+    {
+      parts.push_back(table->size());
+      for (const auto& [key, id] : *table)
+      {
+        parts.push_back(key);
+        parts.push_back(id);
+      }
+    }
+    return NameHash::hash(reinterpret_cast<const char*>(parts.data()), parts.size() * sizeof(uint64_t));
   }
 
   // Definition d as the module's text has it, appended to out: its metadata first, its own ids from its base, its

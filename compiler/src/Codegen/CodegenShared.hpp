@@ -602,8 +602,8 @@ namespace codegen
     // the end that every name level 0 uses and only a later text defines has a barrier declaration,
     // and that it is its definition's (B's review: test-only until the pieces rely on it).
     bool checkBarrier = getenv("KPP_CHECK_BARRIER") != nullptr;
-    // The build keeps each module's pieces beside its text (CodegenOptions::pieces, CodegenResult::pieces).
-    bool keepPieces = false;
+    // How the build hands its modules over (CodegenOptions::form; with KPP_CHECK_REBUILD, Both where it would be Pieces).
+    ModuleForm form = ModuleForm::Text;
     // The pieces: a debug build of several modules (the builds that home their globals) has each
     // module's text in two, the output's modules being the program pieces (0..M-1), then the instance
     // pieces (M..2M-1). A module's program piece holds what the functions the program writes (level

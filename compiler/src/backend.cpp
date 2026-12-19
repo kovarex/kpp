@@ -86,7 +86,10 @@ namespace
   {
     if (compiling)
     {
-      std::ofstream(compiling->options->path, std::ios::binary).write(compiling->ir.data(), std::streamsize(compiling->ir.size()));
+      // (a module handed over as pieces: their text, BackendOptions::wholeText)
+      std::string written = compiling->ir.empty() && compiling->options->wholeText ? compiling->options->wholeText() : std::string();
+      std::string_view text = compiling->ir.empty() ? std::string_view(written) : compiling->ir;
+      std::ofstream(compiling->options->path, std::ios::binary).write(text.data(), std::streamsize(text.size()));
       fprintf(stderr, "%s: error: LLVM's back end failed on module %u, which ends kpp: %s\n", compiling->options->path.c_str(),
               compiling->options->module, reason);
     }
@@ -904,11 +907,34 @@ namespace
     return true;
   }
 
-  // compileWithTpde, of kir's module of text ir: where TPDE leaves functions to LLVM, LLVM compiles them from its own
-  // reading of the part of the text they need (kir::sliceFor; readWithLLVM, which verifies it), the module where TPDE
-  // fails on it from the whole text. Where LLVM's reader or verifier rejects a slice (a mistake of the slice's, unless
-  // the whole text is rejected too), the whole text is LLVM's, which a warning says (strict: an error).
-  bool compileFromKir(kir::Module& module, std::string_view ir, const BackendOptions& options, bool strict, std::string& object,
+  // A module's whole text where the back end needs it: the text it was given, or its pieces' (BackendOptions::wholeText),
+  // written out the first time it is asked for.
+  struct WholeText
+  {
+    std::string_view given;
+    const BackendOptions& options;
+    std::string made;
+    bool asked = false;
+
+    std::string_view get()
+    {
+      if (!given.empty() || !options.wholeText)
+        return given;
+      if (!asked)
+      {
+        made = options.wholeText();
+        asked = true;
+      }
+      return made;
+    }
+  };
+
+  // compileWithTpde, of kir's module of text ir (or of its pieces): where TPDE leaves functions to LLVM, LLVM compiles them
+  // from its own reading of the part of the text they need (kir::sliceFor, of the pieces as of the text; readWithLLVM,
+  // which verifies it), the module where TPDE fails on it from the whole text. Where LLVM's reader or verifier rejects a
+  // slice (a mistake of the slice's, unless the whole text is rejected too), the whole text is LLVM's, which a warning says
+  // (strict: an error).
+  bool compileFromKir(kir::Module& module, WholeText& ir, const BackendOptions& options, bool strict, std::string& object,
                       std::string& error)
   {
     llvm::Triple triple(module.getTargetTriple());
@@ -937,7 +963,7 @@ namespace
     std::string slice, unsliced;
     if (!llvmHalf.empty() && !kir::sliceFor(module, std::vector<const kir::Function*>(llvmHalf.begin(), llvmHalf.end()), slice, unsliced))
       slice.clear();
-    const size_t sliced = llvmHalf.size();
+    size_t sliced = llvmHalf.size();
     if (!prepareForTpde(module, error))
       return false;
     std::vector<std::string_view> localNames;
@@ -980,7 +1006,7 @@ namespace
           options.counts->llvmFunctions += functions;
         }
         LLVMModule read;
-        if (!readWithLLVM(ir, options, read, error) || !prepareForTpde(*read.module, error))
+        if (!readWithLLVM(ir.get(), options, read, error) || !prepareForTpde(*read.module, error))
           return false;
         return emitWithLLVM(*read.module, *read.machine, read.triple, read.diagnostics, object, error);
       }
@@ -997,13 +1023,35 @@ namespace
       object.assign(reinterpret_cast<const char*>(tpdeObject.data()), tpdeObject.size());
       return true;
     }
-    // (a function TPDE failed on is not in the slice)
+    // (a function TPDE failed on is not in the slice: of a module read from its pieces, the slice of all of LLVM's, of its
+    // pieces read again as they were, so that its whole text is never written for them)
+    if (llvmHalf.size() != sliced && options.pieces)
+    {
+      std::string unread, why;
+      slice.clear();
+      if (std::unique_ptr<kir::Module> again = kir::readModule(*options.pieces, options.attributes, unread))
+      {
+        std::vector<const kir::Function*> all;
+        for (const kir::Function* function : llvmHalf)
+        {
+          const kir::Function* same = again->getFunction(function->name);
+          if (!same)
+            same = again->getFunction("\1" + std::string(function->name)); // (prepareForTpde took its label's mark off)
+          if (same)
+            all.push_back(same);
+        }
+        if (all.size() == llvmHalf.size() && kir::sliceFor(*again, all, slice, why))
+          sliced = llvmHalf.size();
+        else
+          slice.clear();
+      }
+    }
     std::unique_ptr<LLVMModule> read = std::make_unique<LLVMModule>();
     if (!slice.empty() && llvmHalf.size() == sliced && !readWithLLVM(slice, options, *read, error))
     {
       std::string sliceError = error;
       read = std::make_unique<LLVMModule>();
-      if (!readWithLLVM(ir, options, *read, error))
+      if (!readWithLLVM(ir.get(), options, *read, error))
         return false;
       if (strict)
       {
@@ -1013,7 +1061,7 @@ namespace
       fprintf(stderr, "%s: warning: LLVM's reading of the slice of module %u that kir made failed (%s); LLVM read the whole text\n",
               options.path.c_str(), options.module, sliceError.c_str());
     }
-    else if (!read->module && !readWithLLVM(ir, options, *read, error))
+    else if (!read->module && !readWithLLVM(ir.get(), options, *read, error))
       return false;
     if (!prepareForTpde(*read->module, error))
       return false;
@@ -1073,12 +1121,13 @@ bool compileModule(std::string_view ir, const BackendOptions& options, std::stri
     ~Done() { compiling = nullptr; }
   } done;
 #ifdef KPP_WITH_TPDE
-  // KPP_KIR, for KPP_BACKEND=tpde: not set, TPDE compiles from kir's module of the text (compileFromKir); "off", from LLVM's
-  // (compileFromLLVM); "check", from both, the module failing where the two objects differ (written beside the module's
-  // path then, as .kir.o and .llvm.o) or where kir's reader does not read the text; and with the module's pieces
-  // (options.pieces), from kir's module of them too, the module failing where its object is not the text's (.pieces.o and
-  // .kir.o) or where kir's reader does not read them. A text kir's reader does not read (KirReader.cpp: what kpp's code
-  // generation writes) is LLVM's to compile, which a warning says.
+  // KPP_KIR, for KPP_BACKEND=tpde: not set, TPDE compiles from kir's module of the module's pieces (options.pieces, its text
+  // empty: the driver hands them over, ModulePieces.hpp) or of its text (compileFromKir); "off", from LLVM's module of the
+  // text (compileFromLLVM); "check", from both, the module failing where the two objects differ (written beside the
+  // module's path then, as .kir.o and .llvm.o) or where kir's reader does not read the text; and with the module's pieces,
+  // from kir's module of them too, the module failing where its object is not the text's (.pieces.o and .kir.o) or where
+  // kir's reader does not read them. A module kir's reader does not read (KirReader.cpp: what kpp's code generation
+  // writes) is LLVM's to compile from its text, which a warning says.
   if (options.tpde)
   {
     const char* choice = std::getenv("KPP_KIR");
@@ -1092,13 +1141,26 @@ bool compileModule(std::string_view ir, const BackendOptions& options, std::stri
     if (kir != "off")
     {
       std::string unread;
+      WholeText whole{ir, options};
+      // (the module's pieces alone, read where they are: ModulePieces.hpp)
+      if (ir.empty() && options.pieces)
+      {
+        std::unique_ptr<kir::Module> module = kir::readModule(*options.pieces, options.attributes, unread);
+        if (module)
+          return compileFromKir(*module, whole, options, false, object, error);
+        if (!compileFromLLVM(whole.get(), options, object, error))
+          return false;
+        fprintf(stderr, "%s: warning: kir's reader does not read module %u's pieces (%s); TPDE compiled it from LLVM's module\n",
+                options.path.c_str(), options.module, unread.c_str());
+        return true;
+      }
       std::unique_ptr<kir::Module> module = kir::readModule(ir, unread);
       if (module && kir.empty())
-        return compileFromKir(*module, ir, options, false, object, error);
+        return compileFromKir(*module, whole, options, false, object, error);
       if (module)
       {
         std::string kirObject;
-        if (!compileFromKir(*module, ir, options, true, kirObject, error))
+        if (!compileFromKir(*module, whole, options, true, kirObject, error))
           return false;
         module.reset();
         BackendOptions alone = options; // (counted once)
@@ -1113,7 +1175,7 @@ bool compileModule(std::string_view ir, const BackendOptions& options, std::stri
             return false;
           }
           std::string piecesObject;
-          if (!compileFromKir(*fromPieces, ir, alone, true, piecesObject, error))
+          if (!compileFromKir(*fromPieces, whole, alone, true, piecesObject, error))
           {
             error = "KPP_KIR=check: of the module's pieces: " + error;
             return false;
@@ -1158,6 +1220,8 @@ bool compileModule(std::string_view ir, const BackendOptions& options, std::stri
     }
   }
 #endif
+  if (ir.empty() && options.wholeText)
+    return compileFromLLVM(options.wholeText(), options, object, error);
   return compileFromLLVM(ir, options, object, error);
 }
 

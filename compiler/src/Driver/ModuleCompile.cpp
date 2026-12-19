@@ -98,6 +98,15 @@ void forTarget(std::string& text, const Options& options)
     text += vptrAccessMetadata;
 }
 
+// The text of a module handed over as pieces, as its target takes it: what the back end reads where kir's module of the
+// pieces is not compiled (backend.cpp's fallbacks) and the report's file of a module it rejects.
+static std::string wholeTextOf(const ModulePieces& pieces, const Options& options)
+{
+  std::string text = pieces.text();
+  forTarget(text, options);
+  return text;
+}
+
 // The attributes go in where each definition's parameter list closes: the text grows by them once, and its parts move
 // back from its end inside the block it has, which a module's text reserves past its definitions for its debug
 // metadata (codegen::debugMetadataRoom). A text with no room is copied, as every text was until 2026-12-07: a second
@@ -514,14 +523,28 @@ static std::vector<std::string>& serverEditPieces()
 }
 constexpr size_t maxEditPieces = 64;
 
-// KPP_KIR=check in a build TPDE may compile (a debug build for Linux x86-64): codegen keeps each module's pieces beside its
-// text (CodegenOptions::pieces), and the back end compiles both, the module failing where kir's module of its pieces gives
-// another object than kir's of its text (backend.cpp).
-static bool kirChecksPieces(const Options& options)
+// How codegen hands a build's modules to the back end (ModuleForm): as pieces where TPDE compiles them from kir (tpde: a
+// debug build for Linux x86-64 in a kpp with TPDE, below), whose reader reads them where they are; both under
+// KPP_KIR=check, which compiles each way and compares (backend.cpp); as texts everywhere else (KPP_KIR=off, --emit-asm,
+// which compiles each module's text again, a check that writes nothing).
+static ModuleForm moduleFormFor(const Options& options, bool tpde)
 {
   const char* kir = getenv("KPP_KIR");
-  return kir && std::string_view(kir) == "check" && tpdeBackend() && !options.optimize && options.target.os == Target::Os::Linux &&
-         !options.target.arm64();
+  std::string_view choice = kir ? kir : "";
+  if (!tpde || choice == "off" || !options.emitAsm.empty() || !options.emitLLVM.empty() || options.check)
+    return ModuleForm::Text;
+  return choice == "check" ? ModuleForm::Both : ModuleForm::Pieces;
+}
+
+// Whether TPDE compiles the build's modules (runCodegen's tpde, for a server's rebuild before that is known): KPP_BACKEND's
+// choice and the build's kind, as there.
+static bool tpdeCompiles(const Options& options)
+{
+  const char* backendChoice = getenv("KPP_BACKEND");
+  std::string choice = backendChoice ? backendChoice : "";
+  bool inProcess = inProcessBackend() && !options.optimize && (options.target.windows() || options.target.os == Target::Os::Linux) &&
+                   options.clangFlags.empty() && !options.viaCpp && choice != "clang";
+  return tpdeBackend() && choice != "llvm" && inProcess && options.target.os == Target::Os::Linux && !options.target.arm64();
 }
 
 void runCodegen(Build& build)
@@ -585,7 +608,7 @@ void runCodegen(Build& build)
     }
     cg = rebuildLLVM(*build.codegen, build.changedBodies, build.movedLines, build.movedPositions, build.replacedBodies, build.addedFunctions, build.removedFunctions,
                      build.changedLayouts, build.instancesOf, build.changedGlobals, build.removedConstants, build.droppedClasses, rebuilt,
-                     !options.check, kirChecksPieces(options));
+                     !options.check, moduleFormFor(options, tpdeCompiles(options)));
     logBuildNote(!rebuilt              ? "codegen: rebuildLLVM declined (" + cg.declined + "), the program generated in full"
                  : cg.failed()        ? "codegen: the session kept across " + std::to_string(cg.errors.size() + cg.hiddenErrors) + " error(s), " +
                                             std::to_string(cg.emittedAgain) + " function(s) emitted again"
@@ -656,7 +679,8 @@ void runCodegen(Build& build)
   struct ModuleFailure
   {
     unsigned module;
-    int rc; // clang's exit code; 0: LLVM's back end in this process; -1: kpp's C++ back end (--via-cpp)
+    int rc; // clang's exit code; 0: LLVM's back end in this process; -1: kpp's C++ back end (--via-cpp); -2: --verify-incremental's
+            // check of a module's identity (unchangedObject)
     std::string path, output;
   };
   std::vector<ModuleFailure> moduleFailures;
@@ -704,6 +728,7 @@ void runCodegen(Build& build)
   // passes and only the back end finds (LLVM's diagnostics, not its verifier).
   const char* brokenModule = getenv("KPP_TEST_BROKEN_MODULE");
   const char* brokenAsm = getenv("KPP_TEST_BROKEN_ASM");
+  const std::string attributes = textForTarget ? targetAttributes(options) : std::string(); // (forTarget's, which pieces have not)
   // KPP_TEST_STOP_AFTER_OBJECT=1 (linux_host's "an interrupted build" in CI): the process ends at once when a module's new
   // object is written, before its hash file, as a build cut short there (Ctrl+C, a crash, a killed server) ends.
   const char* stopAfterObject = getenv("KPP_TEST_STOP_AFTER_OBJECT");
@@ -746,16 +771,22 @@ void runCodegen(Build& build)
   }
   std::atomic<int> versionHits{0}, versionsKept{0};
   // keepOld: the object being replaced goes to the versions (not one whose line tables a build patches in place).
-  auto unchangedObject = [&](size_t k, std::string& text, const char* level, std::string& hashText, bool keepOld)
+  // pieces: a module handed over as pieces (its text empty), whose identity stands for its text's hash, with the attributes
+  // forTarget would have written into it (ModulePieces::identity: its definitions' hashes were taken when they were made).
+  auto unchangedObject = [&](size_t k, std::string& text, ModulePieces* pieces, const char* level, std::string& hashText, bool keepOld)
   {
+    std::string& tail = pieces ? pieces->tail : text;
     if (brokenModule && std::to_string(k) == brokenModule)
-      text += "\ndefine void @kpp.test.broken() {\n  %a = add i32 %b, 1\n  %b = add i32 %a, 1\n  ret void\n}\n";
+      tail += "\ndefine void @kpp.test.broken() {\n  %a = add i32 %b, 1\n  %b = add i32 %a, 1\n  ret void\n}\n";
     if (brokenAsm && std::to_string(k) == brokenAsm)
-      text += "\nmodule asm \"kpp_no_such_instruction\"\n";
+      tail += "\nmodule asm \"kpp_no_such_instruction\"\n";
     // A module whose text (and optimisation level) did not change keeps its object file. The text is hashed sixteen
     // bytes a step (NameHash): FNV-1a a byte at a time took 1.37 s of CPU over the game's 32 Linux debug modules
     // (1,324 MB, one thread), NameHash 0.32 s (2026-11-29). What follows it is a few bytes: FNV.
-    uint64_t h = NameHash::hash(text.data(), text.size());
+    uint64_t h = pieces ? pieces->identity() : NameHash::hash(text.data(), text.size());
+    if (pieces)
+      for (unsigned char c : attributes)
+        h = (h ^ c) * 1099511628211ull;
     for (const char* c = level; *c; ++c)
       h = (h ^ (unsigned char)*c) * 1099511628211ull;
     for (unsigned char c : options.clangFlags)
@@ -771,6 +802,23 @@ void runCodegen(Build& build)
     hashText = std::to_string(h);
     std::error_code ec;
     std::string hashPath = options.exe + "." + std::to_string(k) + ".hash";
+    // --verify-incremental (a compile server's build checked against one from scratch, which compares their hash files) of
+    // a module handed over as its pieces: its hash file has its text's hash too, written out of the pieces, so that the
+    // check compares the texts, and a module whose identity is the last build's while its text is not fails the build
+    // (its object would have been kept, silently).
+    if (pieces && options.verifyIncremental)
+    {
+      std::string rendered = wholeTextOf(*pieces, options);
+      std::string withText = hashText + " text " + std::to_string(NameHash::hash(rendered.data(), rendered.size()));
+      std::string stored = readWholeFile(hashPath);
+      if (stored != withText && stored.starts_with(hashText + " text "))
+      {
+        ++failures;
+        std::lock_guard lock(moduleFailuresMutex);
+        moduleFailures.push_back({unsigned(k), -2, hashPath, "the object of its last text would have been kept"});
+      }
+      hashText = withText;
+    }
     if (readWholeFile(hashPath) == hashText && std::filesystem::exists(objects[k], ec))
     {
       ++cached;
@@ -821,7 +869,9 @@ void runCodegen(Build& build)
     // with nothing in them).
     if (!objectCacheDir.empty())
     {
-      objectCacheKeys[k] = objectcache::key(text, std::string(level) + " " + objectCacheFlags + " module " + std::to_string(k), objectCacheCompiler);
+      std::string rendered = pieces ? wholeTextOf(*pieces, options) : std::string(); // (the cache is keyed by the text: KPP_OBJECT_CACHE alone)
+      objectCacheKeys[k] = objectcache::key(pieces ? rendered : text, std::string(level) + " " + objectCacheFlags + " module " + std::to_string(k),
+                                            objectCacheCompiler);
       if (objectcache::fetch(objectCacheDir, objectCacheKeys[k], objects[k]) && writeFile(hashPath, hashText))
       {
         ++cached;
@@ -858,7 +908,9 @@ void runCodegen(Build& build)
   };
   // Module k compiled by LLVM's back end in this process; its text is written next to the executable
   // only when LLVM rejects it, for the report.
-  const std::string attributes = textForTarget ? targetAttributes(options) : std::string();
+  // Module k's text, compiled from pieces alone (its text empty), or both (KPP_KIR=check), by LLVM's back end in this process
+  // (backend.cpp: TPDE's from kir where it compiles them); its text, written out of its pieces where it had none, is written
+  // next to the executable only when the back end rejects it, for the report.
   auto compileInProcess = [&](size_t k, const std::string& text, const std::string& hashText, const ModulePieces* pieces)
   {
     std::string llPath = options.exe + "." + std::to_string(k) + ".ll";
@@ -869,14 +921,16 @@ void runCodegen(Build& build)
     backend.functionSections = functionSections;
     backend.tpde = tpde;
     backend.counts = &tpdeCounts;
-    backend.pieces = pieces && !pieces->head.empty() && brokenModule == nullptr && brokenAsm == nullptr ? pieces : nullptr;
+    backend.pieces = pieces && !pieces->head.empty() ? pieces : nullptr;
     backend.attributes = attributes;
+    if (backend.pieces)
+      backend.wholeText = [&options, pieces] { return wholeTextOf(*pieces, options); };
     bool compiled = compileModule(text, backend, object, error);
     if (compiled && !writeFile(objects[k], object))
       error = "cannot write " + objects[k];
     if (!compiled || !error.empty())
     {
-      writeFile(llPath, text); // (the text LLVM rejected, for the report)
+      writeFile(llPath, text.empty() && backend.pieces ? wholeTextOf(*pieces, options) : text); // (the text LLVM rejected, for the report)
       moduleFailed(k, 0, llPath, error);
     }
     else
@@ -922,14 +976,14 @@ void runCodegen(Build& build)
           found.object = !ec;
         }
         handedOver[k] = 1;
-        size_t weight = text.size(); // (the largest first: BackEndPool)
+        size_t weight = pieces ? pieces->size() : text.size(); // (the largest first: BackEndPool)
         std::shared_ptr<ModulePieces> kept = pieces ? std::make_shared<ModulePieces>(std::move(*pieces)) : nullptr;
         backEnd->push([&, k, text = std::move(text), kept]() mutable
         {
           std::string hashText;
-          if (textForTarget)
+          if (textForTarget && !text.empty())
             forTarget(text, options);
-          if (!unchangedObject(k, text, level, hashText, true))
+          if (!unchangedObject(k, text, text.empty() ? kept.get() : nullptr, level, hashText, true))
             compileInProcess(k, text, hashText, kept.get());
         }, true, weight);
       };
@@ -972,7 +1026,7 @@ void runCodegen(Build& build)
                                   .assemble = !options.check, // (a check writes nothing: no module text, CodegenOptions::assemble)
                                   .editPieces = editPieces ? edits : std::vector<std::string>(),
                                   .foldInstances = !options.noFold && !options.viaCpp, // (C++'s compiler gets each instance)
-                                  .pieces = tpde && kirChecksPieces(options)};
+                                  .form = moduleFormFor(options, tpde)};
     global.forgetEmitted(); // (a compile server's earlier builds': what this generation emits counts)
     cg = generateLLVM(parsed, global, symbols, codegenOptions, servingBuild() ? &build.codegen : nullptr, backEnd ? &stream : nullptr);
     cg.changedModules.clear();
@@ -994,10 +1048,12 @@ void runCodegen(Build& build)
   else if (build.moduleBytes.size() != cg.modules.size())
     build.moduleBytes.assign(cg.modules.size(), 0);
   size_t irBytes = cg.ir.size();
+  // (a module handed over as pieces: theirs, the size of its text)
+  auto handedBytes = [&](size_t k) { return k < cg.pieces.size() && !cg.pieces[k].head.empty() ? cg.pieces[k].size() : cg.modules[k].size(); };
   for (size_t k = 0; k < cg.modules.size(); ++k)
   {
     if (cg.changedModules.empty() || cg.changedModules[k])
-      build.moduleBytes[k] = cg.modules[k].size();
+      build.moduleBytes[k] = handedBytes(k);
     irBytes += build.moduleBytes[k];
   }
   report("codegen: %.3f s, %zu functions, %zu structs, %zu bytes of IR in %zu module(s)\n", t, cg.functions, cg.structs, irBytes,
@@ -1422,20 +1478,35 @@ void runCodegen(Build& build)
       writeFile(objects[k], written);
     }
   };
+  // A module handed over as its pieces lets them go once its object is done, on the thread that did it: they hold the last
+  // reference to most definitions' texts (codegen's own went at assembly), which the build's end would otherwise free one
+  // after another, before the link.
+  struct ReleasePieces
+  {
+    std::vector<ModulePieces>& pieces;
+    size_t k;
+    ~ReleasePieces()
+    {
+      if (k < pieces.size())
+        pieces[k] = ModulePieces();
+    }
+  };
   auto compileEnd = [&](size_t k)
   {
+    ReleasePieces release{cg.pieces, k};
     if (!cg.changedModules.empty() && !cg.changedModules[k])
     {
       ++cached; // not assembled again: its text and object are the last build's (checked before rebuildLLVM ran)
       return;
     }
     std::string hashText;
-    if (textForTarget)
+    ModulePieces* pieces = k < cg.pieces.size() && !cg.pieces[k].head.empty() ? &cg.pieces[k] : nullptr;
+    if (textForTarget && !cg.modules[k].empty())
       forTarget(cg.modules[k], options); // (before its hash: an object made without them is made again)
     // A text that changed only in its lines (an edit moved them: debug lines, assert lines): the kept object's line tables and
     // assert lines patched, as the edit's line maps say (kovarex, 2026-11-10), its hash file written once it is.
     const bool patchable = k < cg.linesOnlyModules.size() && cg.linesOnlyModules[k] && !build.lineMaps.empty() && options.target.windows() && !options.viaCpp;
-    if (unchangedObject(k, cg.modules[k], level, hashText, !patchable))
+    if (unchangedObject(k, cg.modules[k], cg.modules[k].empty() ? pieces : nullptr, level, hashText, !patchable))
       return;
     if (patchable)
     {
@@ -1454,7 +1525,7 @@ void runCodegen(Build& build)
     }
     if (inProcess)
     {
-      compileInProcess(k, cg.modules[k], hashText, k < cg.pieces.size() ? &cg.pieces[k] : nullptr);
+      compileInProcess(k, cg.modules[k], hashText, pieces);
       return;
     }
     std::string llPath = options.exe + "." + std::to_string(k) + ".ll";
@@ -1502,11 +1573,15 @@ void runCodegen(Build& build)
     std::vector<size_t> again;
     for (size_t k = 0; k < cg.modules.size(); ++k)
       if (k < cg.streamed.size() && cg.streamed[k])
+      {
+        if (k < cg.pieces.size())
+          backEnd->push([&, k] { cg.pieces[k] = ModulePieces(); }, false, 0); // (the end's pieces of the one compiled: ReleasePieces)
         continue;
+      }
       else if (handedOver[k])
         again.push_back(k);
       else
-        backEnd->push([&, k] { compileEnd(k); }, false, cg.modules[k].size());
+        backEnd->push([&, k] { compileEnd(k); }, false, handedBytes(k));
     writeNatvis(); // (while they compile)
     if (!again.empty())
     {
@@ -1525,7 +1600,7 @@ void runCodegen(Build& build)
               ++f;
       }
       for (size_t k : again)
-        backEnd->push([&, k] { compileEnd(k); }, false, cg.modules[k].size());
+        backEnd->push([&, k] { compileEnd(k); }, false, handedBytes(k));
     }
     backEnd->wait();
   }
@@ -1571,7 +1646,9 @@ void runCodegen(Build& build)
       said += "\n  " + line;
       ++lines;
     }
-    std::string who = f.rc < 0 ? "module " + std::to_string(f.module) + " was not written as C++ (--via-cpp)"
+    std::string who = f.rc == -2 ? "module " + std::to_string(f.module) + "'s identity is the last build's and its text is not (ModulePieces::identity; "
+                                   "--verify-incremental)"
+                      : f.rc < 0 ? "module " + std::to_string(f.module) + " was not written as C++ (--via-cpp)"
                       : f.rc ? "clang rejected module " + std::to_string(f.module) + " (exit " + std::to_string(f.rc) + ")"
                            : "LLVM's back end rejected module " + std::to_string(f.module);
     fprintf(stderr, "%s: error: %s%s\n", f.path.c_str(), who.c_str(), said.empty() ? " and said nothing" : said.c_str());

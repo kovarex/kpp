@@ -1161,6 +1161,35 @@ namespace kir
 
       // Functions' headers (define and declare).
 
+      // The attributes the driver gives each function defined (fromPieces), read once, added to set as reading them after
+      // its own would: their kinds joined, their numbers and type in place of its own.
+      void addDefinedAttributes(AttributeSet& set)
+      {
+        if (!definedRead)
+        {
+          const char* at = p;
+          const char* atEnd = end;
+          p = definedAttributes.data();
+          end = p + definedAttributes.size();
+          readAttributes(definedSet, true);
+          skip();
+          if (p != end)
+            fail(p, "an attribute the driver gives definitions that kir does not read");
+          p = at;
+          end = atEnd;
+          definedRead = true;
+        }
+        set.kinds |= definedSet.kinds;
+        if (definedSet.byValType)
+          set.byValType = definedSet.byValType;
+        if (definedSet.alignment)
+          set.alignment = definedSet.alignment;
+        if (definedSet.stackAlignment)
+          set.stackAlignment = definedSet.stackAlignment;
+        if (definedSet.dereferenceable)
+          set.dereferenceable = definedSet.dereferenceable;
+      }
+
       void readFunctionHeader(const char* lineStart, bool isDefine)
       {
         Linkage linkage = readLinkage();
@@ -1213,18 +1242,7 @@ namespace kir
           fail(p, "an address space other than 0");
         readAttributes(sets.function, true);
         if (isDefine && !definedAttributes.empty())
-        {
-          const char* at = p;
-          const char* atEnd = end;
-          p = definedAttributes.data();
-          end = p + definedAttributes.size();
-          readAttributes(sets.function, true);
-          skip();
-          if (p != end)
-            fail(p, "an attribute the driver gives definitions that kir does not read");
-          p = at;
-          end = atEnd;
-        }
+          addDefinedAttributes(sets.function);
         for (;;)
         {
           std::string_view word = peekWord();
@@ -3664,6 +3682,8 @@ namespace kir
       uint32_t base = 0;
       const ModulePieces* placeholders = nullptr; // (pieces with placeholders: their tables)
       std::string definedAttributes;
+      AttributeSet definedSet; // (definedAttributes read: addDefinedAttributes)
+      bool definedRead = false;
       std::vector<uint32_t> functionParts; // (each function's part, by its index)
 
       void enter(uint32_t i)

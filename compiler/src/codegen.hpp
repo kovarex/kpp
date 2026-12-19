@@ -54,7 +54,8 @@ struct CodegenResult
 
   std::string ir;                   // the whole program as one module (moduleCount == 1)
   std::vector<std::string> modules; // or one module per group of files, each complete on its own (codegenOutputModules)
-  // With CodegenOptions::pieces, in a build without errors: each module's pieces, whose text modules has (ModulePieces).
+  // A build without errors whose CodegenOptions::form asks for them: each module's pieces (ModulePieces), its text in
+  // modules being empty (ModuleForm::Pieces) or theirs (Both). A build with errors has texts alone.
   std::vector<ModulePieces> pieces;
   std::vector<std::string> errors; // "file:line: message"
   size_t hiddenErrors = 0;         // failures not in errors: each follows from an error the checker reported (not shown again)
@@ -98,11 +99,22 @@ using CodegenSessionPtr = std::unique_ptr<CodegenSession, CodegenSessionDeleter>
 // Streaming (docs/compile-speed.md, "Codegen"): a debug build's program pieces handed over at level 0's barrier,
 // so that the back end compiles them while codegen emits the instances. piece(k, text) is called on
 // codegen's threads, once for each program piece the barrier has whole (k < the module count, its index
-// in CodegenResult::modules), when no error came before, and takes the text (and with CodegenOptions::pieces, its pieces).
-// The end assembles every piece again: CodegenResult::streamed says which are the text handed over.
+// in CodegenResult::modules), when no error came before, and takes the text, its pieces, or both (CodegenOptions::form:
+// the text empty when it has none). The end assembles every piece again: CodegenResult::streamed says which are the one
+// handed over.
 struct PieceStream
 {
   std::function<void(unsigned k, std::string&& text, ModulePieces* pieces)> piece;
+};
+
+// How codegen hands each module over (CodegenResult::modules, pieces; PieceStream): its text; its pieces alone, which kir's
+// reader reads where they are (ModulePieces.hpp: a build TPDE compiles); or both, KPP_KIR=check's, which compiles each
+// way and compares (a run with KPP_CHECK_REBUILD has both where it would have pieces, for its check of the texts).
+enum class ModuleForm : uint8_t
+{
+  Text,
+  Pieces,
+  Both,
 };
 
 // What a build asks of codegen (generateLLVM), each by its name (J's refactoring list, item 14: the
@@ -156,8 +168,7 @@ struct CodegenOptions
   // A debug build of several modules: each set of instances whose code is the same compiled once (Shared::foldInstances),
   // the others aliases of it (CodegenResult::folded); false (--no-fold) compiles each.
   bool foldInstances = false;
-  // Each module's pieces kept beside its text (CodegenResult::pieces), for KPP_KIR=check's compile of both (backend.cpp).
-  bool pieces = false;
+  ModuleForm form = ModuleForm::Text; // (each module's text, its pieces or both: ModuleForm)
 };
 
 // keep: hand the session back (a build of several modules) instead of freeing it: one with errors only
@@ -235,4 +246,4 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
                           const std::vector<FunctionDecl*>& added, const std::vector<FunctionDecl*>& removed, const std::vector<const Decl*>& changedLayouts,
                           const std::vector<const Decl*>& instancesOf, const std::vector<const Decl*>& changedGlobals,
                           const std::vector<const Decl*>& removedConstants, const std::vector<const Ty*>& droppedClasses, bool& rebuilt,
-                          bool assembleModules = true, bool pieces = false);
+                          bool assembleModules = true, ModuleForm form = ModuleForm::Text);
