@@ -1632,6 +1632,37 @@
           --start;
         return s.substr(start, end - start);
       };
+      // (the end of NAME in a qualified name `ns::NAME`, `a::ns::NAME`, whose first name starts at start, where
+      // stdQualifierFinds says C++ finds the library's NAME, as stdFoundQualified says of code: Imath's IMATH_ENABLE_IF,
+      // `IMATH_INTERNAL_NAMESPACE::enable_if_t<(__VA_ARGS__), int> = 0` with ImathTypeTraits.h's `using
+      // std::enable_if_t;` in Imath_3_2, was left `Imath_3_2::enable_if_t` at each of its 50 uses until 2026-12-19; 0
+      // otherwise)
+      auto stdQualifiedInText = [&](const std::string& text, size_t start) -> size_t
+      {
+        std::string qualifier, first, name;
+        size_t end = start;
+        for (size_t p = start;;)
+        {
+          size_t e = p;
+          while (e < text.size() && isIdentChar(text[e]))
+            ++e;
+          name = text.substr(p, e - p);
+          if (first.empty())
+            first = name;
+          end = e;
+          size_t c = after(e);
+          if (c + 1 >= text.size() || text[c] != ':' || text[c + 1] != ':')
+            break;
+          size_t next = after(c + 2);
+          if (next >= text.size() || !(isalpha((unsigned char)text[next]) || text[next] == '_'))
+            return size_t(0); // (`a::~b`, `a::operator`, `a::*`: not a name)
+          qualifier += name + "::";
+          p = next;
+        }
+        if (qualifier.empty() || text.find_first_of("\x04\x05", start) < end || !stdQualifierFinds(qualifier, first, name, offset))
+          return size_t(0); // (nor one with an argument put in: its text is the argument's)
+        return end;
+      };
       static const std::set<std::string> classKeys = {"class", "struct", "union", "enum"};
       static const std::set<std::string> notTypes = {
           "return", "new", "delete", "throw", "case", "sizeof", "alignof", "typeid", "decltype", "co_return", "co_await",
@@ -1667,10 +1698,22 @@
         size_t b = before(start), a = after(end);
         bool reached = b > 0 && (s[b - 1] == '.' || (b > 1 && s[b - 1] == '>' && s[b - 2] == '-') || (b > 1 && s[b - 1] == ':' && s[b - 2] == ':'));
         bool destructor = b > 0 && s[b - 1] == '~';
-        if (reached || destructor || declared.count(name) || wordBefore(start) == "goto")
+        if (start < written || reached || destructor || declared.count(name) || wordBefore(start) == "goto")
           continue;
         bool beforeColons = a + 1 < s.size() && s[a] == ':' && s[a + 1] == ':';
-        if (const DirectiveRange* via = directiveFinding(name, offset, beforeColons, true);
+        if (size_t nameEnd = beforeColons ? stdQualifiedInText(s, start) : 0; nameEnd != 0)
+        {
+          out.append(s, written, start - written);
+          size_t nameStart = nameEnd;
+          while (nameStart > 0 && isIdentChar(s[nameStart - 1]))
+            --nameStart;
+          out += "std::";
+          out.append(s, nameStart, nameEnd - nameStart);
+          written = nameEnd;
+          qualified = true;
+          counts.add("std names qualified with a namespace whose header's using-declaration or directive finds them written std's in a macro's text");
+        }
+        else if (const DirectiveRange* via = directiveFinding(name, offset, beforeColons, true);
             via && (via->removed || (libraryTypes && libraryTypes->count(name)) || globalNamed(name)) && !declaredCloser(name, offset, via->at, true))
         {
           out.append(s, written, start - written);
@@ -1957,25 +2000,31 @@
       }
       if (n == i || (n + 1 < toks.size() && toks[n + 1].is(P::ColonColon)) || spelling(i) == "std")
         return UINT32_MAX;
-      std::string name(spelling(n));
+      return stdQualifierFinds(qualifier, std::string(spelling(i)), std::string(spelling(n)), toks[i].offset) ? n : UINT32_MAX;
+    }
+    // Whether NAME qualified with qualifier (`cxx::`, `a::cxx::`; first is its first name), written at offset, is the
+    // library's name as stdFoundQualified says, for a qualified name in code and in a macro's text alike.
+    bool stdQualifierFinds(const std::string& qualifier, const std::string& first, const std::string& name, uint32_t offset) const
+    {
+      if (!headerStdNames || headerStdNames->empty() || first == "std")
+        return false;
       auto mapped = stdNames.find(name);
       if (mapped == stdNames.end() || mapped->second.compare(0, 5, "std::") != 0)
-        return UINT32_MAX;
-      std::string first(spelling(i));
-      for (std::string around = namespaceAround(toks[i].offset);;)
+        return false;
+      for (std::string around = namespaceAround(offset);;)
       {
         std::string candidate = around + qualifier;
         for (const StdNamesFound& found : *headerStdNames)
           if ((found.key == candidate || found.visible == candidate) && (found.all || found.names.count(name)))
           {
             auto own = scopeNames ? scopeNames->find(found.key) : ScopeNames::const_iterator();
-            return scopeNames && own != scopeNames->end() && own->second.count(name) ? UINT32_MAX : n;
+            return !(scopeNames && own != scopeNames->end() && own->second.count(name));
           }
         if (scopeNames)
           if (auto declared = scopeNames->find(around.empty() ? "(global)" : around); declared != scopeNames->end() && declared->second.count(first))
-            return UINT32_MAX; // (the first name is a namespace or class here: C++'s lookup ends at it)
+            return false; // (the first name is a namespace or class here: C++'s lookup ends at it)
         if (around.empty())
-          return UINT32_MAX;
+          return false;
         size_t cut = around.size() < 3 ? std::string::npos : around.rfind("::", around.size() - 3);
         around = cut == std::string::npos ? std::string() : around.substr(0, cut + 2);
       }
