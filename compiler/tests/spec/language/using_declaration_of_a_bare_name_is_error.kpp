@@ -1,0 +1,25 @@
+// spec: a using-declaration names a member of a namespace or a class, qualified by it, as in C++ ([namespace.udecl] 1): one of a bare name, at namespace scope, at block scope or in a class, names nothing and is an error where it is written
+// found converting Blender's glog (2026-12-19): logging.cc's `using std::setw;`, std having no setw, was written `using setw;`, and setw counted as declared in every file of the program: kpp's check passed Imath's 20 uses of it (another file's, here b.kpp's), which failed only at code generation
+// error: using_declaration_of_a_bare_name_is_error.kpp:9: error: `using setw;` names nothing
+// error: using_declaration_of_a_bare_name_is_error.kpp:13: error: `using twice;` names nothing
+// error: using_declaration_of_a_bare_name_is_error.kpp:19: error: `using width;` names nothing
+i32 twice(i32 x) { return 2 * x; }
+i32 width = 3;
+
+using setw;
+
+i32 quadruple(i32 x)
+{
+  using twice;
+  return twice(twice(x));
+}
+
+struct Column
+{
+  using width;
+};
+
+i32 main()
+{
+  return quadruple(1) + padded(2);
+}
