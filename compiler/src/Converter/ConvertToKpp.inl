@@ -5018,7 +5018,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   }
   NotEqualsAcross notEqualsAcross;
   for (const auto& [key, text] : joinedTexts)
+  {
     noteNotEqualsAcross(text, notEqualsAcross);
+    noteClassHeads(text, notEqualsAcross);
+  }
   for (auto& [key, pieces] : outputs)
   {
     std::filesystem::path outPath = outDir / outputKey(key);

@@ -227,8 +227,11 @@ Clang's model, one file at a time with every name declared before its use, canno
   is !(a == b)"; Walker::checkNotEqualOperator), since a written one can only repeat `==` or disagree with it. An
   `operator!=` returning another type is allowed: a SIMD mask or an expression object, where C++'s rewrite does not
   apply. The converter drops a bool `operator!=` where it is provably the negation of its scope's `==` of the same
-  parameters (`= default`, `!(*this == p)`, a body whose terms are the `==`'s negated), makes it the `==` where its
-  scope has none, and lists the others for review (ProgramPasses.inl, withNotEqualsDropped).
+  parameters (`= default`, `!(*this == p)`, a body whose terms or statements are the `==`'s negated), makes it the `==`,
+  each return negated, where its scope has none or where that `==` is `!(a != b)` (which goes), drops a template's
+  declared beside an `==` with neither defined, and lists the others for review (ProgramPasses.inl,
+  withNotEqualsDropped). A virtual one goes so only where no class derived from its class overrides `==` or `!=` (C++
+  overrides the two apart, kpp has one `==`), and otherwise only where it is `!(*this == p)`.
 - **Literal suffixes** are C++'s, with no using-directive: `"text"sv` is a std::StringView and `"text"s` a std::String
   (`L"text"sv` a std::WStringView, `L"text"s` a std::WString), the parser's call of `std::operator""sv` or
   `std::operator""s` with the literal and its length, its zeros counted. Any other suffix not starting with `_` is an

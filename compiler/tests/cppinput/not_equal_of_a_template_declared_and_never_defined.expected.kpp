@@ -1,0 +1,27 @@
+// cppinput: an operator!= of a template declared and never defined beside an == declared alike (libmv's scoped_array,
+// Google's way to forbid comparing two kinds of it: `template <typename T2> bool operator!=(scoped_array<T2> const&
+// p2) const;`, private) is called by no program that builds, and is dropped: kpp's a != b, !(a == b), finds that ==,
+// as undefined and as private; the converter kept it for review, an error in kpp
+template<class T> class scoped_array
+{
+public:
+  scoped_array(T* p = nullptr) : array_(p) {}
+  ~scoped_array() { delete[] this->array_; }
+  T& operator[](long i) const { return this->array_[i]; }
+  T* get() const { return this->array_; }
+  bool operator==(T* p) const { return this->array_ == p; }
+
+private:
+  T* array_;
+
+  // Forbid comparison of different scoped_array types.
+  template<typename T2>
+  bool operator==(scoped_array<T2> const& p2) const;
+};
+
+i32 main()
+{
+  scoped_array<i32> a(new i32[2]);
+  a[1] = 3;
+  return a[1] == 3 && !(a == nullptr) ? 0 : 1;
+}
