@@ -498,11 +498,14 @@ void eraseMacrosOfNothing(std::map<std::string, std::pair<std::vector<std::strin
 
 SourceConfiguration::SourceConfiguration(const std::vector<std::filesystem::path>& paths, const std::vector<std::string_view>& texts,
                                          const std::vector<std::filesystem::path>& roots, bool cSources,
-                                         const std::filesystem::path& overridesDir, const std::set<std::string>* braceMacros)
+                                         const std::filesystem::path& overridesDir, const std::set<std::string>* braceMacros,
+                                         const std::set<std::string>* codeBraceMacros)
   : impl(std::make_unique<Impl>())
 {
   if (!cSources && braceMacros)
     impl->braceMacros = *braceMacros;
+  if (!cSources && codeBraceMacros)
+    impl->codeBraceMacros = *codeBraceMacros;
   if (cSources)
   {
     impl->includeDirectories = cIncludeDirectories(overridesDir, roots);

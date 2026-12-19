@@ -1731,7 +1731,23 @@
                     break;
                 }
               std::string written;
-              if (close >= text.size() || !IfEval::writeOutMacros(use, table, written, nullptr, true))
+              // (a function-like one whose text is an `if`'s head, Cycles' `#define IF_KERNEL_NODES_FEATURE(feature) if
+              // constexpr ((node_feature_mask & (KERNEL_FEATURE_NODE_##feature)) != 0U)`: written out alone, the macros of
+              // its text and of its arguments left as they are, which the conversion keeps, KERNEL_FEATURE_NODE_BSDF a
+              // constant)
+              bool head = false;
+              if (isFunctionMacroEntry(t->second))
+              {
+                const std::string& entry = t->second;
+                size_t first = entry.find_first_not_of(" \t\r\n\\", entry.find(functionMacroMark, 1) + 1), last = first;
+                while (last < entry.size() && isIdentChar(entry[last]))
+                  ++last;
+                std::string_view word =
+                  first == std::string::npos ? std::string_view() : std::string_view(entry).substr(first, last - first);
+                head = word == "if";
+              }
+              if (close >= text.size() ||
+                  !IfEval::writeOutMacros(use, head ? MacroTable{{name, t->second}} : table, written, nullptr, true))
                 return;
               out.braceUses.push_back({uint32_t(at), uint32_t(close + 1), name, braceMacroText(written, table, *braceMacros, hidden)});
               return;

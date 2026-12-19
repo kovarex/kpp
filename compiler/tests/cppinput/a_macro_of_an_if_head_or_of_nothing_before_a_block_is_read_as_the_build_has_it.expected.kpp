@@ -1,0 +1,76 @@
+// cppinput: macros of an `if`'s head that the build defines as nothing, used before a block (in an #ifdef group the
+// build keeps, too), and one of an `if constexpr`'s head with its argument pasted into a name, are written out where C++
+// reads them as a statement's head, as the build has them there (Cycles' bvh.h: `#define IF_USING_EMBREE` and `#define
+// IF_NOT_USING_EMBREE` without Embree on the GPU, used as `IF_NOT_USING_EMBREE { ... }`; its features.h, `#define
+// IF_KERNEL_NODES_FEATURE(feature) if constexpr ((node_feature_mask & (KERNEL_FEATURE_NODE_##feature)) != 0U)`, used as
+// `IF_KERNEL_NODES_FEATURE (BSDF) { }` and `else IF_KERNEL_NODES_FEATURE (EMISSION) { ... } else { ... }`; toml11's
+// `#define TOML11_CONSTEXPR_IF if constexpr`): the parse read the name and its block as a braced initializer, or a call
+// and a block that no `else` follows, and lost the function's statements (closure.h's switch kept its `break;`s, an
+// error in kpp). The macros its text names stay (KERNEL_FEATURE_NODE_BSDF a constant).
+// macro written out at its uses: WITH_EMBREE
+
+// macro written out at its uses: IF_USING_EMBREE
+// macro written out at its uses: IF_NOT_USING_EMBREE
+
+private const auto KERNEL_FEATURE_NODE_BSDF = (1U << 0U);
+private const auto KERNEL_FEATURE_NODE_EMISSION = (1U << 1U);
+
+// macro written out at its uses: CONSTEXPR_IF
+
+namespace cycles {
+private i32 intersect(i32 x)
+{
+  {
+    if (x > 5) {
+      return 7;
+    }
+  }
+
+  {
+    return x + 1;
+  }
+}
+
+template<u32 node_feature_mask> i32 closure(i32 type)
+{
+  if constexpr ((node_feature_mask & (KERNEL_FEATURE_NODE_BSDF)) != 0U) {
+  }
+  else if constexpr ((node_feature_mask & (KERNEL_FEATURE_NODE_EMISSION)) != 0U) {
+    if (type != 1) {
+      return 4;
+    }
+    switch (type) {
+      case 1:
+        type = 2;
+      default:
+    }
+    return type;
+  }
+  else {
+    return 3;
+  }
+  return 0;
+}
+
+template<typename T> i32 width()
+{
+  if constexpr (sizeof(T) == 8)
+  {
+    return 64;
+  }
+  else
+  {
+    return 32;
+  }
+}
+
+private i32 after() { return 5; }
+}  // namespace cycles
+
+i32 main()
+{
+  return cycles::intersect(1) == 2 && cycles::intersect(6) == 7 && cycles::closure<2>(1) == 2 && cycles::closure<0>(1) == 3 &&
+                 cycles::closure<1>(1) == 0 && cycles::width<i64>() == 64 && cycles::after() == 5 ?
+             0 :
+             1;
+}

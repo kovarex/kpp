@@ -1,0 +1,32 @@
+// cppinput: object-like macros of an initializer's items that carry their own comma, used one after another and
+// before the last item with no comma between (Blender's rna_space.cc: `#define V3D_S3D_CAMERA_LEFT {STEREO_LEFT_ID,
+// "LEFT", ICON_RESTRICT_RENDER_OFF, "Left", ""},` and two more, in `{ V3D_S3D_CAMERA_LEFT V3D_S3D_CAMERA_RIGHT
+// V3D_S3D_CAMERA_S3D{0, nullptr, 0, nullptr, nullptr}, }`), are written out where C++ reads them as items: the parse lost
+// the initializer at the second one, and with it the namespace around it, whose `}` was "unexpected" at its end, and the
+// declarations after the initializer were no longer read in it (a static function was not written private).
+struct Item {
+  i32 id;
+  const char *name;
+};
+
+// macro written out at its uses: ITEM_LEFT
+// macro written out at its uses: ITEM_RIGHT
+// macro written out at its uses: ITEM_BOTH
+
+namespace space {
+private const Item items[] = {
+    {1, "left"}, {2, "right"}, {3, "both"},{0, nullptr},
+};
+
+private const Item views[] = {{3, "both"}, {1, "left"},};
+
+private i32 after() { return 5; }
+}  // namespace space
+
+i32 main()
+{
+  return space::items[2].id == 3 && space::items[3].id == 0 && sizeof(space::items) / sizeof(Item) == 4 &&
+                 space::views[1].id == 1 && space::after() == 5 ?
+             0 :
+             1;
+}

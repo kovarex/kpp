@@ -2149,6 +2149,14 @@ by one, again at every upstream update.
   such a macro, with that macro's text in it. A sign or another prefix operator before an operand (`-1`, `~0u`), a
   type's `*` or `&` (`Node *`), a template's angle brackets (`Limits<int>::value`) and a parenthesized operation are no
   operation: such a macro is a constant as any other, also one whose parentheses hold a choice (`(a < b ? a : b)`).
+- C++: a macro that one of its definitions at least gives statements (`#define CHECK_TYPE static const Policy& checked
+  = *(T*)1; (void)checked;`, nothing in another build), a statement's head (`#define IF_GPU if (onGpu)`, `if
+  constexpr`, or a function-like one's `if constexpr ((mask & (FEATURE_##f)) != 0U)`) or initializer items that carry
+  their own comma (`#define LEFT {1, "left"},`) is written out in code where C++ reads it so, with the text the build
+  gives it there: at a statement's start, a head before the statement it heads, items after an initializer's `{` or an
+  item's `,`. Its name alone there would be read as an expression or a declaration, and the code after it with it. A
+  function-like head's text keeps the macros it names (`FEATURE_EMISSION` stays a constant), and a use whose text closes
+  a brace that no use before it opened stays as written.
 - C++: an object-like macro that the lines of its file which the configuration keeps define with more than one text, one
   of them outside a function's body (`#define SORT_FUNC sort_ints`, `#undef SORT_FUNC`,
   `#define SORT_FUNC sort_ints_reversed`), is written out at each use with the text of the definition that holds there,
