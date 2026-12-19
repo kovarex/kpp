@@ -4013,6 +4013,18 @@ namespace
         }
         return;
       }
+      // A name and its bounds in parentheses, which change nothing: `BoundVert *(r_internal[3])` is an array of three
+      // pointers, as `BoundVert *r_internal[3]` is (Blender's bmesh_bevel.cc, a parameter of find_face_internal_boundverts;
+      // until 2026-12-15 "expected ')' after parameters (at '(')"). What follows the `)` ends the declarator.
+      if (int after = parenthesizedNameWithBounds(0);
+          after && (at(P::Comma, after) || at(P::RParen, after) || at(P::Assign, after) || at(P::Semi, after)))
+      {
+        advance(); // (
+        parseQualifiedName(d.name, true);
+        d.type = parseArraySuffixes(d.type);
+        advance(); // )
+        return;
+      }
       // Function pointer / reference-to-array: ( * name )(params) or ( & name )[N]
       if (at(P::LParen) && (((at(P::Star, 1) || at(P::Amp, 1) || at(P::AndAnd, 1)) &&
                              (atIdent(2) || at(P::ColonColon, 2) || at(Kw::const_, 2) || at(Kw::volatile_, 2) || at(P::Star, 2) ||
@@ -4320,6 +4332,17 @@ namespace
           ParenthesizedDeclarator found;
           int end = scanParenthesizedDeclarator(0, found);
           expression = !(end && found.pointer && (at(P::LParen, end) || at(P::LBracket, end)));
+        }
+        else if (at(P::LBracket) && !at(P::LBracket, 1))
+        {
+          // An unnamed parameter's bounds end it (`f(Cell[4], i32)`); an expression goes on after them: glog's
+          // DEFINE_string writes `static StringFlagDestructor d_vmodule(s_vmodule[0].s, s_vmodule[1].s);` at namespace
+          // scope, an object constructed from members of array elements, which was a function's parameters until
+          // 2026-12-15, "expected ')' after parameters (at '.')".
+          int end = afterBalanced(0);
+          while (end && at(P::LBracket, end))
+            end = afterBalanced(end);
+          expression = end && !(at(P::Comma, end) || at(P::RParen, end) || at(P::Assign, end));
         }
         else
           expression = !(atIdent() || at(P::Star) || at(P::Amp) || at(P::AndAnd) || at(P::Comma) || at(P::RParen) ||
@@ -8417,6 +8440,18 @@ namespace
       return at(P::RParen, i) ? i + 1 : 0;
     }
 
+    // At the `(` of token `i`: the index after its `)` if it holds a name and its bounds, `(r_internal[3])`, which a
+    // declarator's parentheses hold for nothing (`BoundVert *(r_internal[3])` is `BoundVert *r_internal[3]`), or 0.
+    int parenthesizedNameWithBounds(int i) const
+    {
+      if (!at(P::LParen, i) || !atIdent(i + 1) || !at(P::LBracket, i + 2))
+        return 0;
+      int end = i + 2;
+      while (end && at(P::LBracket, end))
+        end = afterBalanced(end);
+      return end && at(P::RParen, end) ? end + 1 : 0;
+    }
+
     // At the `(` or `[` of token `i`: the index after the one that closes it, or 0 at the file's end.
     int afterBalanced(int i) const
     {
@@ -8525,6 +8560,9 @@ namespace
           }
           else if (at(P::LParen) && memberPointerAhead(1))
             result = true; // pointer to member declarator `R (C::*name)(...)`
+          else if (int after = parenthesizedNameWithBounds(0); after && t->kind == NodeKind::PointerType &&
+                   (at(P::Semi, after) || at(P::Assign, after) || at(P::Comma, after)))
+            result = true; // `BoundVert *(found[3]) = {...};`: the type took the `*`, the name and its bounds follow in parentheses
           else if (at(P::LBracket) && autoUnderRefs(t))
             result = true;
         }
