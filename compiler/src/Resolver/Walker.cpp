@@ -19665,8 +19665,26 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
     }
     case NodeKind::NameofExpr:
     {
+      auto* n = static_cast<NameofExpr*>(e);
+      if (n->pretty && n->lambda && !n->lambda->templateParams.empty())
+      {
+        // A generic lambda's names the types of each call, which kpp does not write: an error at the lambda's own walk in a
+        // plain function (a template's says so for its instances, below), where the code generator finds it.
+        if (!activeSubst && !probing && file && !file->isImported)
+          impl.reportCheckerError(file, e->token, "`__PRETTY_FUNCTION__` here: kpp does not write clang's text for a generic lambda yet");
+      }
+      else if (n->pretty && !inGenericTemplate() && !probesSharedNodes())
+      {
+        // `__PRETTY_FUNCTION__`: clang's text for this instance (a template's own walk has none to give, its instances do)
+        std::string why;
+        std::string text = prettyFunctionText(n, why);
+        if (text.empty())
+          reportCheck(e->token, "`__PRETTY_FUNCTION__` here: kpp does not write clang's text for " + why + " yet");
+        else
+          n->text = impl.symbols.intern(text);
+      }
       size_t uses = functionNameUses.size();
-      walkExpr(static_cast<NameofExpr*>(e)->operand);
+      walkExpr(n->operand);
       bindFunctionNameUsesFrom(uses); // (`nameof(f)` of several functions f: their name)
       return record(e, types.pointer(types.qualified(types.charType(), true, false)));
     }

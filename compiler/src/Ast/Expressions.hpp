@@ -77,7 +77,19 @@ struct DefaultArgumentExpr : Expr { uint32_t param = 0; };
 // apart: `Build(forward<A>(a)...)` given (MapPosition, BuildMode) as `Build(<a's element 0>, <default>, <a's element 1>)`.
 // pattern: the expansion's (a forward, move or name of the parameter pack, evaluated once); index: the element; ty: its type.
 struct PackElementExpr : Expr { Expr* pattern = nullptr; uint32_t index = 0; };
-struct NameofExpr : Expr { Expr* operand; uint32_t text = UINT32_MAX; }; // nameof(x): the last name of x as a string literal. Without an operand: text's spelling (the parser's `__kpp_text X`, design.md 8.7).
+// nameof(x): the last name of x as a string literal. Without an operand: text's spelling (the parser's `__kpp_text X`, design.md
+// 8.7). GCC's and clang's `__PRETTY_FUNCTION__` in a function's body: pretty is the function whose body it is in (in a lambda's
+// body, lambda is that lambda, and nestedLambda says it is in another lambda's body of the same function), text clang's for
+// the instance walked, which the walk writes (Walker::prettyFunctionText): UINT32_MAX until then, and where clang's text is
+// out of the walk's reach (an error there).
+struct NameofExpr : Expr
+{
+  Expr* operand;
+  uint32_t text = UINT32_MAX;
+  bool nestedLambda = false;
+  const struct FunctionDecl* pretty = nullptr;
+  const struct LambdaExpr* lambda = nullptr;
+};
 // noexcept(e), the operator: whether e cannot throw (its operand is not evaluated). value is the
 // walk's answer (GlobalScope::canThrow): 1 true, 0 false, -1 not decided (a template's own walk).
 struct NoexceptExpr : Expr { Expr* operand; int8_t value = -1; };

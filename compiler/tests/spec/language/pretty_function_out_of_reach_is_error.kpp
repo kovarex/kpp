@@ -1,0 +1,52 @@
+// spec: `__PRETTY_FUNCTION__` where kpp does not write clang 19's text yet is an error there, never a text of kpp's own: in a member of a class declared in a function (clang's `void local()::L::m()`), in a lambda in a template's code or in another lambda, in a generic lambda, in a member of a partial specialisation, and with an enumerator as a template's argument; a template's own code that no instance runs gives none
+// error: pretty_function_out_of_reach_is_error.kpp:13: error: `__PRETTY_FUNCTION__` here: kpp does not write clang's text for an argument that is an enumerator, a pointer or a floating point value yet (in M = 1)
+// error: pretty_function_out_of_reach_is_error.kpp:19: error: `__PRETTY_FUNCTION__` here: kpp does not write clang's text for a member of a partial specialisation yet (in T = int32)
+// error: pretty_function_out_of_reach_is_error.kpp:21: error: `__PRETTY_FUNCTION__` here: kpp does not write clang's text for a lambda in a template's code yet (in T = int32)
+// error: pretty_function_out_of_reach_is_error.kpp:24: error: `__PRETTY_FUNCTION__` here: kpp does not write clang's text for a lambda in another lambda or outside a function yet
+// error: pretty_function_out_of_reach_is_error.kpp:30: error: `__PRETTY_FUNCTION__` here: kpp does not write clang's text for a member of a class declared in a function yet
+// error: pretty_function_out_of_reach_is_error.kpp:38: error: `__PRETTY_FUNCTION__` here: kpp does not write clang's text for a generic lambda yet
+enum class Mode
+{
+  Idle,
+  Busy
+};
+template<Mode M> void byMode() { std::println(__PRETTY_FUNCTION__); }
+template<class T> struct Holder
+{
+};
+template<class T> struct Holder<T*>
+{
+  void part() { std::println(__PRETTY_FUNCTION__); }
+};
+template<class T> void inTemplate(T) { [] { std::println(__PRETTY_FUNCTION__); }(); }
+void nested()
+{
+  [] { [] { std::println(__PRETTY_FUNCTION__); }(); }();
+}
+void local()
+{
+  struct L
+  {
+    void m() { std::println(__PRETTY_FUNCTION__); }
+  };
+  L().m();
+}
+void generic()
+{
+  [](auto x)
+  {
+    std::println(__PRETTY_FUNCTION__);
+    return x;
+  }(1);
+}
+template<class T> void neverCalled(T) { std::println(__PRETTY_FUNCTION__); }
+int main()
+{
+  byMode<Mode::Busy>();
+  Holder<int*>().part();
+  inTemplate(1);
+  nested();
+  local();
+  generic();
+  return 0;
+}

@@ -1,0 +1,139 @@
+// spec: GCC's and clang's `__PRETTY_FUNCTION__` in a function body is the function's signature as clang 19 writes it: `static ` before a static member function and `virtual ` before a virtual one, the return type and the parameters' types as the declaration writes them in clang's spelling (`const char *`, `unsigned int` for `unsigned`, `int (&)[3]`, an array parameter as its pointer, a pack's `Ts...`, a trailing return type in front, `auto` as written), the name with its namespaces and classes (a class template's instance with its arguments, `(anonymous namespace)`, an out-of-line member's class), the member's `const`, `volatile`, `&` and `&&`, a conversion function's type, a lambda's call operator after its function (`auto main()::(anonymous class)::operator()(int) const`), and the template arguments by the names the declarations give their parameters (`[T = int, N = 3]`, an out-of-line member's class's names, a pack's `<int, char>`, values `5ULL`, `'\n'`, `-1L`); this snippet's text compiled as C++ by clang 19 prints the same; until 2026-12-19 '__PRETTY_FUNCTION__' was not declared
+// found converting Blender (2026-12-19): lemon's LEMON_ASSERT passes `(__PRETTY_FUNCTION__)` to its handler (arg_parser.cc, lp_base.h, network_simplex.h): 18 errors of kpp's check of Blender's conversion
+namespace ns
+{
+class S
+{
+public:
+  S() { std::println(__PRETTY_FUNCTION__); }
+  virtual ~S() { std::println(__PRETTY_FUNCTION__); }
+  int f(int, const char*) const;
+  static void g() { std::println(__PRETTY_FUNCTION__); }
+  virtual void v() { std::println(__PRETTY_FUNCTION__); }
+  bool operator==(const S&) const
+  {
+    std::println(__PRETTY_FUNCTION__);
+    return true;
+  }
+  implicit operator int() const
+  {
+    std::println(__PRETTY_FUNCTION__);
+    return 0;
+  }
+  S& self(const S&, S*);
+  void r() && { std::println(__PRETTY_FUNCTION__); }
+  void cv() const volatile { std::println(__PRETTY_FUNCTION__); }
+};
+int S::f(int, const char*) const
+{
+  std::println(__PRETTY_FUNCTION__);
+  return 0;
+}
+void free(double&, unsigned char, long long, unsigned, short unsigned, signed, long double) { std::println(__PRETTY_FUNCTION__); }
+}
+ns::S& ns::S::self(const S&, S*)
+{
+  std::println(__PRETTY_FUNCTION__);
+  return this;
+}
+class Derived : public ns::S
+{
+public:
+  void v() override { std::println(__PRETTY_FUNCTION__); }
+};
+namespace
+{
+void hidden() { std::println(__PRETTY_FUNCTION__); }
+}
+namespace a::b
+{
+void deep(int[], int (*)(int), int (&)[3], int&&, char const* const, ...) { std::println(__PRETTY_FUNCTION__); }
+}
+template<class T> const char* named(T) { return __PRETTY_FUNCTION__; }
+template<class T, int N> struct Box
+{
+  void put(T, int) { std::println(__PRETTY_FUNCTION__); }
+  template<class U> U get(U u)
+  {
+    std::println(__PRETTY_FUNCTION__);
+    return u;
+  }
+  void later(T);
+  static int count();
+  struct Inner
+  {
+    void h() { std::println(__PRETTY_FUNCTION__); }
+  };
+};
+template<class X, int M> void Box<X, M>::later(X) { std::println(__PRETTY_FUNCTION__); }
+template<class X, int M> int Box<X, M>::count()
+{
+  std::println(__PRETTY_FUNCTION__);
+  return 0;
+}
+template<> struct Box<double, 1>
+{
+  void special() { std::println(__PRETTY_FUNCTION__); }
+};
+template<class T> void two(const T&, T*) { std::println(__PRETTY_FUNCTION__); }
+template<class... Ts> void pack(Ts...) { std::println(__PRETTY_FUNCTION__); }
+template<char C, unsigned long long U, long L, unsigned W, bool B> void values() { std::println(__PRETTY_FUNCTION__); }
+auto trailing() -> int
+{
+  std::println(__PRETTY_FUNCTION__);
+  return 0;
+}
+auto deduced()
+{
+  std::println(__PRETTY_FUNCTION__);
+  return 1;
+}
+int (*returnsPointer(int))(char)
+{
+  std::println(__PRETTY_FUNCTION__);
+  return nullptr;
+}
+int main()
+{
+  ns::S s;
+  s.f(1, "");
+  ns::S::g();
+  s.v();
+  (void)(s == s);
+  (void)int(s);
+  s.self(s, &s);
+  ns::S().r();
+  s.cv();
+  double d = 0;
+  ns::free(d, 0, 0, 0, 0, 0, 0);
+  Derived derived;
+  derived.v();
+  hidden();
+  int numbers[3] = {};
+  a::b::deep(nullptr, nullptr, numbers, 1, "");
+  std::println(named(1));
+  std::println(named("x"));
+  Box<int, 3> box;
+  box.put(1, 2);
+  box.get('c');
+  box.later(4);
+  Box<int, 3>::count();
+  Box<unsigned, 2>::Inner().h();
+  Box<double, 1>().special();
+  float* none = nullptr;
+  two(1.5f, none);
+  pack(1, 'c', 2.0);
+  pack();
+  values<'\n', 5ull, -1l, 7u, false>();
+  trailing();
+  deduced();
+  returnsPointer(1);
+  [] { std::println(__PRETTY_FUNCTION__); }();
+  [](int x) mutable
+  {
+    std::println(__PRETTY_FUNCTION__);
+    return x;
+  }(1);
+  std::println(__PRETTY_FUNCTION__);
+  return 0;
+}
