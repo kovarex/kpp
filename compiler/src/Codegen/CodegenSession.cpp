@@ -1367,7 +1367,12 @@ static void appendOwnedEntries(const Shared& sh, unsigned k, std::vector<std::st
 // one text in both.
 struct PieceSources
 {
-  NameViewKeyMap<std::vector<std::string_view>> decls, shared;
+  // (one table of both: a name a piece takes is looked up once)
+  struct Units
+  {
+    std::vector<std::string_view> shared, decls;
+  };
+  NameViewKeyMap<Units> units;
   NameViewKeyMap<std::string_view> types;
   bool atBarrier = false;
 };
@@ -1376,30 +1381,82 @@ static PieceSources pieceSources(const Shared& sh, bool atBarrier)
 {
   PieceSources sources;
   sources.atBarrier = atBarrier;
-  auto add = [&](NameViewKeyMap<std::vector<std::string_view>>& index, std::string_view text)
+  auto add = [&](std::vector<std::string_view> PieceSources::Units::* index, std::string_view text)
   {
     Emitter::forEachLine(text, [&](std::string_view unit)
     {
       if (Emitter::isTypeLine(unit))
         sources.types.emplace(unit.substr(0, unit.find(" = type ")), unit);
       else if (std::string_view name = Emitter::definedBy(unit); !name.empty())
-        index[name].push_back(unit);
+        (sources.units[name].*index).push_back(unit);
     });
   };
   if (atBarrier)
   {
     for (const std::string& entry : sh.decls.entries)
-      add(sources.decls, entry);
+      add(&PieceSources::Units::decls, entry);
     for (const std::string& entry : sh.shared.entries)
       if (std::string header; sharedFunctionIn(entry, header).empty())
-        add(sources.shared, entry);
+        add(&PieceSources::Units::shared, entry);
   }
   else
   {
-    add(sources.decls, sh.decls.text);
-    add(sources.shared, sh.shared.text);
+    add(&PieceSources::Units::decls, sh.decls.text);
+    add(&PieceSources::Units::shared, sh.shared.text);
   }
   return sources;
+}
+
+// Shared::HeadNames for the modules assembled next, from definedIn, placedIn, declareLines, the homed globals, sharedDeclared,
+// folded and the shared texts as they are now: each number's facts asked once, on the threads.
+static void prepareHeadNames(Shared& sh, unsigned threads)
+{
+  using HeadNames = Shared::HeadNames;
+  HeadNames& names = sh.headNames;
+  names = HeadNames();
+  names.defined = sh.definedIn.size();
+  for (const auto& [name, module] : sh.placedIn)
+    if (!sh.definedIn.count(name))
+      names.extra.emplace(std::string_view(name), uint32_t(names.defined + names.extra.size()));
+  const size_t count = names.defined + names.extra.size();
+  names.module.resize(count);
+  names.homed.resize(count);
+  names.declareLine.resize(count);
+  names.flags.resize(count);
+  constexpr size_t chunk = 4096;
+  std::atomic<size_t> next{0};
+  auto take = [&](unsigned)
+  {
+    for (size_t from; (from = next.fetch_add(chunk)) < count;)
+      for (size_t n = from, end = std::min(count, from + chunk); n < end; ++n)
+      {
+        std::string_view name = names.nameOf(sh, uint32_t(n));
+        auto placed = sh.placedIn.find(name); // (an extra one is always placed)
+        names.module[n] = placed != sh.placedIn.end() ? placed->second : sh.definedIn.begin()[n].second;
+        auto line = sh.declareLines.find(name);
+        names.declareLine[n] = line != sh.declareLines.end() ? &line->second : nullptr;
+        names.homed[n] = names.homedOf(sh, name);
+        names.flags[n] = uint8_t((sh.sharedDeclared.count(name) ? HeadNames::SharedDeclared : 0) |
+                                 (sh.folded.count(name) ? HeadNames::Folded : 0));
+      }
+  };
+  onThreads(std::max(1u, threads), take);
+  const std::string_view shared = sh.shared.text;
+  irNamesIn(shared, [&](size_t at, size_t length)
+  {
+    HeadNames::Use use;
+    use.name = shared.substr(at, length);
+    use.number = names.numberOf(sh, use.name);
+    use.homed = use.number != HeadNames::none ? names.homed[use.number] : names.homedOf(sh, use.name);
+    use.foldedAddress = (at + length >= shared.size() || shared[at + length] != '(') && sh.folded.count(use.name);
+    names.sharedUses.push_back(use);
+  });
+  for (std::string_view name : sh.namedByShared)
+    names.namedByShared.push_back({name, names.numberOf(sh, name)});
+  for (const std::string& name : sh.sharedReferences)
+    if (uint32_t n = names.numberOf(sh, name); n != HeadNames::none)
+      names.sharedReferences.push_back(n);
+  names.made = true;
 }
 
 // Module k's program piece (Shared::splitPieces): the definitions its program functions own and their
@@ -1502,14 +1559,18 @@ static ModulePieces programPieces(const Shared& sh, unsigned k, const std::strin
     work.pop_back();
     if (name.size() < 2 || !seen.insert(name).second || defined.count(name.substr(1)))
       continue;
-    std::string key(name);
-    const Shared::LiteralShard& literals = sh.literalShard(key);
-    if (auto literal = literals.contents.find(key); literal != literals.contents.end())
+    // (a literal's name begins with `@.`, as each of Emitter::constantName's prefixes does)
+    if (name.starts_with("@."))
     {
-      std::string_view text = made.emplace_back(Emitter::literalDefinition(key, literal->second));
-      lines.push_back(text.substr(0, text.size() - 1)); // (its comdat and its definition)
-      uses(literal->second);                            // (a constant array's pointers and types)
-      continue;
+      std::string key(name);
+      const Shared::LiteralShard& literals = sh.literalShard(key);
+      if (auto literal = literals.contents.find(key); literal != literals.contents.end())
+      {
+        std::string_view text = made.emplace_back(Emitter::literalDefinition(key, literal->second));
+        lines.push_back(text.substr(0, text.size() - 1)); // (its comdat and its definition)
+        uses(literal->second);                            // (a constant array's pointers and types)
+        continue;
+      }
     }
     std::string_view bare = name.substr(1);
     const std::vector<std::string_view>* units = nullptr;
@@ -1519,44 +1580,48 @@ static ModulePieces programPieces(const Shared& sh, unsigned k, const std::strin
       units = &it->second;
       fromOwn = true;
     }
-    else if (auto it = sources.shared.find(bare); it != sources.shared.end())
-      units = &it->second;
-    else if (auto it = sources.decls.find(bare); it != sources.decls.end())
+    else if (auto it = sources.units.find(bare); it != sources.units.end())
     {
-      units = &it->second;
-      fromDecls = true;
+      fromDecls = it->second.shared.empty();
+      units = fromDecls ? &it->second.decls : &it->second.shared;
     }
     if (units)
     {
-      std::string external; // a homed global of the shared declarations
-      if (fromDecls)
+      // a homed global of the shared declarations: at the end, its declaration made once (prepareModuleTexts)
+      std::string_view external;
+      if (fromDecls && !atBarrier && sh.homeGlobals)
+      {
+        if (auto homed = sh.homedGlobals.find(name); homed != sh.homedGlobals.end())
+          external = homed->second.declaration;
+      }
+      else if (fromDecls)
         for (std::string_view unit : *units)
           if (std::string_view ignored; external.empty())
-            external = Emitter::externalDeclarationOf(unit, ignored);
+            if (std::string declaration = Emitter::externalDeclarationOf(unit, ignored); !declaration.empty())
+              external = made.emplace_back(std::move(declaration));
       if (!external.empty())
       {
-        std::string_view text = made.emplace_back(std::move(external));
-        declarations.push_back(text);
-        Emitter::typeNamesIn(text, [&](std::string_view type) { typeWork.push_back(type); });
+        declarations.push_back(external);
+        Emitter::typeNamesIn(external, [&](std::string_view type) { typeWork.push_back(type); });
         continue;
       }
       for (std::string_view unit : *units)
       {
         // (a private vtable in a comdat named after its MSVC symbol, Layout.cpp, is a copy: the linker keeps one)
         if (fromOwn && errors && Emitter::localLine(unit) && unit.find(", comdat($\"??_7") == std::string_view::npos)
-          *errors += "codegen: module " + std::to_string(k) + "'s program piece names " + key + ", private to its instance piece (step 4's pieces)\n";
+          *errors += "codegen: module " + std::to_string(k) + "'s program piece names " + std::string(name) + ", private to its instance piece (step 4's pieces)\n";
         lines.push_back(unit);
         uses(unit);
       }
       continue;
     }
     const std::string* declaration = nullptr;
-    if (auto it = sh.declareLines.find(key); it != sh.declareLines.end())
+    if (auto it = sh.declareLines.find(name); it != sh.declareLines.end())
       declaration = &it->second;
-    else if (auto it = sh.requestDeclarations.find(key); it != sh.requestDeclarations.end())
+    else if (auto it = sh.requestDeclarations.find(name); it != sh.requestDeclarations.end())
       declaration = &it->second;
     if (trace)
-      trace->declarations.push_back({key, declaration ? takenTextHash(*declaration) : 0});
+      trace->declarations.push_back({std::string(name), declaration ? takenTextHash(*declaration) : 0});
     if (declaration)
     {
       declarations.push_back(*declaration);
@@ -2424,6 +2489,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   std::optional<PieceSources> sources;
   if (sh.splitPieces)
     sources = pieceSources(sh, false);
+  prepareHeadNames(sh, unsigned(emitters.size()));
   std::atomic<unsigned> nextModule{0};
   // (A module's definitions may be placed in another (placeShortDefinitions): they are freed once
   // every module is assembled; its own declarations as soon as it is, both its pieces with it.)
@@ -2467,6 +2533,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     }
   };
   onThreads(unsigned(emitters.size()), assemble);
+  sh.headNames = {};
   // KPP_CHECK_BARRIER: each program piece's text at the end, for the checks below (of a piece handed over as its pieces,
   // written out of them).
   const bool checkingBarrier = sh.splitPieces && !sh.barrierPieces.empty() && !failed;
@@ -2583,6 +2650,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     std::optional<PieceSources> sourcesNow;
     if (sh.splitPieces && rebuilt)
       sourcesNow = pieceSources(sh, false);
+    prepareHeadNames(sh, unsigned(emitters.size()));
     std::atomic<unsigned> nextCheck{0};
     auto assembleAll = [&](unsigned t)
     {
@@ -2590,6 +2658,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
         texts[k] = again.changedModules[k] ? std::move(again.modules[k]) : outputText(*emitters[t], k, prefix, sourcesNow ? &*sourcesNow : nullptr, nullptr);
     };
     onThreads(unsigned(emitters.size()), assembleAll);
+    sh.headNames = {};
     size_t changed = 0, differ = 0;
     std::string first;
     for (size_t k = 0; k < texts.size(); ++k)
@@ -6307,6 +6376,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   std::optional<PieceSources> sources;
   if (sh.splitPieces)
     sources = pieceSources(sh, false);
+  prepareHeadNames(sh, session.threads);
   std::vector<std::string> pieceErrors(assembled.size());
   std::vector<Shared::PieceTrace> traces(byInputs ? outputs : 0);
   std::atomic<size_t> nextModule{0};
@@ -6319,6 +6389,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
                    false, out.modules[assembled[i]], out.pieces.empty() ? nullptr : &out.pieces[assembled[i]]);
   };
   onThreads(std::max(1u, std::min(session.threads, unsigned(assembled.size()))), assemble);
+  sh.headNames = {};
   for (const std::string& errors : pieceErrors)
     if (!errors.empty())
     {

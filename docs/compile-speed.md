@@ -132,7 +132,12 @@ the module's tables. The module's text writes the pieces in that order, each def
 (LLVM's parser reads a node before what names it), its numbers and placeholders written in; kir's reader reads the
 pieces where they are, by the same rules (below). Where TPDE compiles a module from kir (below), codegen hands it over
 as its pieces and writes no text of it, unless a back end's fallback asks for it (LLVM's module of the whole text) or a
-failure's report writes it; every other build, `KPP_KIR=off`, `--emit-llvm` and `--emit-asm` get its text.
+failure's report writes it; every other build, `KPP_KIR=off`, `--emit-llvm` and `--emit-asm` get its text. The heads
+are assembled from tables made once a build, before any module is: each name a head can need has a number, with
+what is known of it (the module that defines it, its declaration, whether it is a homed global), the shared
+declarations are a list of units (a declaration, a homed global or its comdat, the lines every module copies), and a
+debug type's text is scanned for its placeholders and numbers when it is made, so that a module's head asks each fact
+once and walks no text whole.
 
 A debug build writes each module as two pieces: its program piece, what the program's own functions hold (their
 definitions, their lambdas' call operators, catch filters and static locals), and its instance piece, the rest.
