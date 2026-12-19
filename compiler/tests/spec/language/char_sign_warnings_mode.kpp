@@ -1,4 +1,4 @@
-// spec: --char-sign-warnings (on in --convert when the predefines define __CHAR_UNSIGNED__, a build with -funsigned-char): kpp's plain char is signed on every target, so where a char holds 128 to 255 its use as an index, its conversion to a wider integer or a float (an initializer, an assignment, an argument, a return, arithmetic or a cast whose integer is used so), its comparison by size, its comparison with an integer other than a constant of 0 to 127, a division and a shift right give another result than unsigned: each is a warning at the char; what keeps its low 8 bits (a char, an unsigned char, == of chars or with a constant of 0 to 127, a literal, an enumerator or a constant variable, & with such a constant of 0 to 255, after a cast too) and a range test that pairs a comparison below with one above (`c >= '0' && c <= '9'`) are none, as a cast to a reference, which converts no value
+// spec: --char-sign-warnings (on in --convert when the predefines define __CHAR_UNSIGNED__, a build with -funsigned-char): kpp's plain char is signed on every target, so where a char holds 128 to 255 its use as an index, its conversion to a wider integer or a float (an initializer, an assignment, an argument, a return, arithmetic or a cast whose integer is used so), its comparison by size, its comparison with an integer other than a constant of 0 to 127, a division and a shift right give another result than unsigned: each is a warning at the char; what keeps its low 8 bits (a char, an unsigned char, == of chars or with a constant of 0 to 127, a literal, an enumerator, a constant variable or true and false, & with such a constant of 0 to 255, after a cast too) and a range test that pairs a comparison below with one above (`c >= '0' && c <= '9'`) are none, as a cast to a reference, which converts no value
 // kpp: --char-sign-warnings
 // warning: char_sign_warnings_mode.kpp:37: warning: this char's value of 128 to 255 is negative in kpp, whose char is signed, and positive in this build, whose char is unsigned (-funsigned-char): its conversion to
 // warning: char_sign_warnings_mode.kpp:38: warning: this char's value of 128 to 255 is negative in kpp, whose char is signed, and positive in this build, whose char is unsigned (-funsigned-char): its conversion to
@@ -57,7 +57,7 @@ i32 main()
       sum += 1;
     if (c < ' ')
       sum += 1;
-    if (c == 'a' || c != '\n' || c == reader.same(c) || c == SLASH || i32(c) == i32(Space::Sequencer))
+    if (c == 'a' || c != '\n' || c == reader.same(c) || c == SLASH || c == false || i32(c) == i32(Space::Sequencer))
       sum += 1;
     if (c == 0xE9)
       sum += 1;

@@ -5219,8 +5219,10 @@ auto GlobalScope::Impl::Walker::charSignLiteral(Expr* e) -> std::optional<int64_
   }
   else if (x->kind != NodeKind::LiteralExpr)
     return std::nullopt;
-  else if (TokenKind kind = static_cast<LiteralExpr*>(x)->literalKind; kind != TokenKind::Number && kind != TokenKind::Char)
-    return std::nullopt;
+  else if (TokenKind kind = static_cast<LiteralExpr*>(x)->literalKind;
+           kind != TokenKind::Number && kind != TokenKind::Char &&
+           !(kind == TokenKind::Keyword && (static_cast<LiteralExpr*>(x)->keyword == Kw::true_ || static_cast<LiteralExpr*>(x)->keyword == Kw::false_)))
+    return std::nullopt; // (`flag == false`: 0)
   std::string savedWhy = Impl::constWhy();
   std::optional<ConstValue> c = impl.constValue(e, ctx());
   Impl::constWhy() = savedWhy;
