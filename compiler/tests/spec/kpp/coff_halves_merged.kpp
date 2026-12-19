@@ -1,0 +1,81 @@
+// spec: a Windows module's object can be two objects merged into one, as TPDE's and LLVM's of a module will be (coffmerge.cpp): with KPP_TEST_SPLIT_COFF, LLVM compiles every other function of each module into a second object and the two are merged; an exception thrown in one half passes the functions of both, which destroy their locals, and is caught, rethrown and caught again; a virtual call, a template's instances, a function private to its file and a global variable are reached across the halves (`16 3 7 42 3`)
+// target: windows (COFF: a debug build's in-process back end, CI's spec debug and debug-info on Windows; windows-gnu's under Wine in the cloud)
+// env: KPP_TEST_SPLIT_COFF=1
+struct Noisy
+{
+  Noisy(i32 id) : id(id) { std::println("make ", id); }
+  ~Noisy() { std::println("drop ", this.id); }
+
+  i32 id = 0;
+};
+
+class Shape
+{
+public:
+  virtual i32 area() const { return 0; }
+};
+
+class Square : public Shape
+{
+public:
+  Square(i32 side) : side(side) {}
+  virtual i32 area() const override { return this.side * this.side; }
+
+private:
+  i32 side = 0;
+};
+
+i32 counter = 0;
+
+private i32 bump(i32 by)
+{
+  counter += by;
+  return counter;
+}
+
+template<typename T>
+T twice(T x) { return x + x; }
+
+[[noinline]] void level3(i32 depth)
+{
+  Noisy noisy(30 + depth);
+  if (depth == 0)
+    throw std::RuntimeError("deep");
+  level3(depth - 1);
+}
+
+[[noinline]] void level2()
+{
+  Noisy noisy(20);
+  level3(2);
+}
+
+[[noinline]] void level1()
+{
+  try
+  {
+    Noisy noisy(10);
+    level2();
+  }
+  catch (const std::RuntimeError& e)
+  {
+    std::println("caught ", e.what(), " in level1");
+    throw;
+  }
+}
+
+i32 main()
+{
+  try
+  {
+    level1();
+  }
+  catch (const std::RuntimeError& e)
+  {
+    std::println("caught again: ", e.what());
+  }
+  Square square(4);
+  const Shape& shape = square;
+  std::println(shape.area(), " ", bump(3), " ", bump(4), " ", twice(21), " ", twice(1.5));
+  return 0;
+}

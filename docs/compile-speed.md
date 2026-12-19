@@ -208,6 +208,15 @@ function to LLVM, to compare; `KPP_BACKEND=tpde` asks for TPDE, an error in a kp
 such a kpp, and linux_spec and linux_backends run the specification with it ([build.md](build.md), "Continuous
 integration").
 
+src/coffmerge.cpp merges two COFF objects of a module as src/elfmerge.cpp merges two ELF ones: one symbol for each
+external name, an undefined name of the module's local ones taken for the other object's static symbol, a COMDAT
+section both have kept once with the sections associative to it, MinGW's `.pdata$` and `.xdata$` sections (which have
+no symbol) kept, the directives of both in one `.drectve`, and the big object form (`/bigobj`'s) where the sections pass
+65,279; CodeView in both objects, and what else it does not handle, is an error. No back end gives a module two COFF
+objects yet: `KPP_TEST_SPLIT_COFF=1` has LLVM compile every other function of each module of a Windows debug build
+into a second object and merges the two (spec kpp/coff_halves_merged), and `KPP_TEST_SPLIT_COFF=whole` compiles each
+module so prepared as one object, which the merged one is compared with.
+
 A module whose text is the last build's (its hash file) keeps its object, and the report counts it unchanged. A
 module handed over as its pieces is hashed by its identity (ModulePieces::identity), not by reading its text: each
 definition's hash, taken once when codegen makes it, with its size and base, the hashes of the head, the metadata and

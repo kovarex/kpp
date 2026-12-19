@@ -726,6 +726,15 @@ void runCodegen(Build& build)
     report("note: KPP_BACKEND=tpde: TPDE compiles a debug build for linux x86-64 without --clang-flags; this one is %s\n",
            inProcess ? "LLVM's" : "clang's");
   TpdeCounts tpdeCounts;
+  // KPP_TEST_SPLIT_COFF=1 (spec kpp/coff_halves_merged): a Windows target's module that LLVM compiles in this process is
+  // two objects of its functions merged into one (BackendOptions::splitCoff), as TPDE's and LLVM's will be; =whole, the
+  // module prepared so and compiled as one object, the split's comparison. Such an object is not the plain build's, so its
+  // hash says so.
+  const char* splitChoice = getenv("KPP_TEST_SPLIT_COFF");
+  using SplitCoff = BackendOptions::SplitCoff;
+  const SplitCoff splitCoff = !splitChoice || !*splitChoice || !inProcess || !options.target.windows() || tpde ? SplitCoff::Off
+                              : std::string_view(splitChoice) == "whole"                                         ? SplitCoff::Whole
+                                                                                                                  : SplitCoff::Split;
   // KPP_TEST_BROKEN_MODULE=K (run_tests' "rejected module"): module K gets a function LLVM's verifier
   // rejects (a use its definition does not dominate), as an IR bug of kpp's would be.
   // KPP_TEST_BROKEN_ASM=K: module K gets an instruction the assembler rejects, which the verifier
@@ -760,7 +769,7 @@ void runCodegen(Build& build)
     // --verify-incremental reported the patched kept object "not what its compile gives", 2026-11-21)
     std::error_code cwdError;
     objectCacheFlags = targetFlags(options) + " " + compileFlags + " " + options.clangFlags + (functionSections ? " sections" : " no-sections") + (options.viaCpp ? " via-cpp" : "") +
-                       (options.target.mac() ? " compact-unwind-non-canonical" : "") + (tpde ? " tpde" : "") + " in " + std::filesystem::current_path(cwdError).string();
+                       (options.target.mac() ? " compact-unwind-non-canonical" : "") + (tpde ? " tpde" : "") + (splitCoff == SplitCoff::Split ? " split-coff" : splitCoff == SplitCoff::Whole ? " split-coff-whole" : "") + " in " + std::filesystem::current_path(cwdError).string();
   }
   std::vector<std::string> objectCacheKeys(outputModules);
   std::atomic<int> sharedHits{0};
@@ -802,6 +811,9 @@ void runCodegen(Build& build)
         h = (h ^ c) * 1099511628211ull;
     if (tpde) // (TPDE is this kpp's own copy, patched with it: another kpp may compile the same text otherwise)
       for (unsigned char c : "tpde " + objectcache::stamp(compilerPath()))
+        h = (h ^ c) * 1099511628211ull;
+    if (splitCoff != SplitCoff::Off)
+      for (unsigned char c : std::string_view(splitCoff == SplitCoff::Split ? "split-coff" : "split-coff-whole"))
         h = (h ^ c) * 1099511628211ull;
     hashText = std::to_string(h);
     std::error_code ec;
@@ -925,6 +937,7 @@ void runCodegen(Build& build)
     backend.functionSections = functionSections;
     backend.tpde = tpde;
     backend.counts = &tpdeCounts;
+    backend.splitCoff = splitCoff;
     backend.pieces = pieces && !pieces->head.empty() ? pieces : nullptr;
     backend.attributes = attributes;
     if (backend.pieces)

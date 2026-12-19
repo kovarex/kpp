@@ -127,6 +127,7 @@ add_executable(kpp
   src/Ast/AstWalk.cpp
   src/version.cpp
   src/backend.cpp
+  src/coffmerge.cpp
   src/irreader.cpp
 )
 target_include_directories(kpp PRIVATE src)

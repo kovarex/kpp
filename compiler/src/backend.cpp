@@ -14,6 +14,7 @@ bool compileModule(std::string_view, const BackendOptions&, std::string&, std::s
 
 #else
 
+#include "coffmerge.hpp"
 #include "irreader.hpp"
 #ifdef KPP_WITH_TPDE
 #include "Kir/Kir.hpp"
@@ -23,13 +24,13 @@ bool compileModule(std::string_view, const BackendOptions&, std::string&, std::s
 #include "tpdedwarf.hpp"
 #include "tpde-kir/KirCompiler.hpp"
 #include "tpde-llvm/LLVMCompiler.hpp"
-#include <unordered_set>
 #endif
 #include "llvm/Analysis/TargetLibraryInfo.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
 #include "llvm/CodeGen/TargetInstrInfo.h"
 #include "llvm/CodeGen/TargetSubtargetInfo.h"
+#include "llvm/IR/DebugInfo.h"
 #include "llvm/IR/DebugInfoMetadata.h"
 #include "llvm/IR/DiagnosticInfo.h"
 #include "llvm/IR/DiagnosticPrinter.h"
@@ -51,6 +52,7 @@ bool compileModule(std::string_view, const BackendOptions&, std::string&, std::s
 #include "llvm/Target/TargetMachine.h"
 #include "llvm/Target/TargetOptions.h"
 #include "llvm/TargetParser/Host.h"
+#include "llvm/Transforms/Utils/Cloning.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -59,6 +61,8 @@ bool compileModule(std::string_view, const BackendOptions&, std::string&, std::s
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 bool inProcessBackend() { return true; }
@@ -390,24 +394,27 @@ namespace
 
   // LLVM's object of module (the whole module, or with KPP_BACKEND=tpde the functions TPDE does not take): clang's -O0
   // pipeline and its code generator, kpp's passes among it (ObjectPasses).
+  // clang's -O0 pipeline: the always-inliner (kpp's alwaysinline functions) and what else it runs.
+  void runO0Pipeline(llvm::Module& module, llvm::TargetMachine& machine)
+  {
+    llvm::LoopAnalysisManager loops;
+    llvm::FunctionAnalysisManager functions;
+    llvm::CGSCCAnalysisManager cgscc;
+    llvm::ModuleAnalysisManager modules;
+    llvm::PassBuilder builder(&machine);
+    builder.registerModuleAnalyses(modules);
+    builder.registerCGSCCAnalyses(cgscc);
+    builder.registerFunctionAnalyses(functions);
+    builder.registerLoopAnalyses(loops);
+    builder.crossRegisterProxies(loops, functions, cgscc, modules);
+    llvm::ModulePassManager pipeline = builder.buildO0DefaultPipeline(llvm::OptimizationLevel::O0);
+    pipeline.run(module, modules);
+  }
+
   bool emitWithLLVM(llvm::Module& module, llvm::TargetMachine& machine, const llvm::Triple& triple, const Diagnostics& diagnostics,
                     std::string& object, std::string& error)
   {
-    // clang's -O0 pipeline: the always-inliner (kpp's alwaysinline functions) and what else it runs.
-    {
-      llvm::LoopAnalysisManager loops;
-      llvm::FunctionAnalysisManager functions;
-      llvm::CGSCCAnalysisManager cgscc;
-      llvm::ModuleAnalysisManager modules;
-      llvm::PassBuilder builder(&machine);
-      builder.registerModuleAnalyses(modules);
-      builder.registerCGSCCAnalyses(cgscc);
-      builder.registerFunctionAnalyses(functions);
-      builder.registerLoopAnalyses(loops);
-      builder.crossRegisterProxies(loops, functions, cgscc, modules);
-      llvm::ModulePassManager pipeline = builder.buildO0DefaultPipeline(llvm::OptimizationLevel::O0);
-      pipeline.run(module, modules);
-    }
+    runO0Pipeline(module, machine);
     llvm::SmallVector<char, 0> buffer;
     llvm::raw_svector_ostream out(buffer);
     llvm::legacy::PassManager codegen;
@@ -529,6 +536,146 @@ namespace
     return true;
   }
 
+  // The module with only the bodies of the functions in kept and the aliases of those (the other object of the module has
+  // them undefined): the rest of what it defines declared. Without withData (LLVM's half beside TPDE's, whose object has
+  // them) its global variables are declared too, and it has none of its appending variables (the constructor and
+  // destructor lists, llvm.used) and no debug information of its variables; withData (KPP_TEST_SPLIT_COFF's first half)
+  // keeps them, and the aliases of the variables. A value of local linkage declared so stays dso_local: the reference
+  // finds it in the same object. For a COFF target any value declared so is dso_local: its definition is in the same
+  // object, and is reached as the whole module would reach it (not through MinGW's .refptr, as a variable another image
+  // may define).
+  void keepOnly(llvm::Module& module, const std::unordered_set<const llvm::Function*>& kept, bool withData = false)
+  {
+    const bool coff = llvm::Triple(module.getTargetTriple()).isOSBinFormatCOFF();
+    for (llvm::Function& function : module)
+      if (!function.isDeclaration() && !kept.count(&function))
+      {
+        bool local = function.hasLocalLinkage() || coff;
+        function.deleteBody();
+        function.setComdat(nullptr);
+        if (local)
+          function.setDSOLocal(true);
+      }
+    if (!withData)
+    {
+      for (llvm::GlobalVariable& global : llvm::make_early_inc_range(module.globals()))
+      {
+        if (global.hasAppendingLinkage())
+        {
+          global.eraseFromParent();
+          continue;
+        }
+        if (global.isDeclaration())
+          continue;
+        bool local = global.hasLocalLinkage() || coff;
+        global.setInitializer(nullptr);
+        global.setLinkage(llvm::GlobalValue::ExternalLinkage);
+        global.setComdat(nullptr);
+        if (local)
+          global.setDSOLocal(true);
+      }
+      // (TPDE's object describes the module's global variables and the types the unit keeps: LLVM's, the functions alone)
+      for (llvm::GlobalVariable& global : module.globals())
+        global.eraseMetadata(llvm::LLVMContext::MD_dbg);
+      if (llvm::NamedMDNode* units = module.getNamedMetadata("llvm.dbg.cu"))
+        for (llvm::MDNode* node : units->operands())
+          if (auto* unit = llvm::dyn_cast<llvm::DICompileUnit>(node))
+          {
+            llvm::MDTuple* none = llvm::MDTuple::get(module.getContext(), {});
+            unit->replaceGlobalVariables(none);
+            unit->replaceRetainedTypes(none);
+            unit->replaceEnumTypes(none);
+          }
+    }
+    for (llvm::GlobalAlias& alias : llvm::make_early_inc_range(module.aliases()))
+    {
+      const llvm::GlobalObject* aliasee = alias.getAliaseeObject();
+      if (const auto* function = llvm::dyn_cast_or_null<llvm::Function>(aliasee); function && kept.count(function))
+        continue;
+      if (withData && llvm::isa_and_nonnull<llvm::GlobalVariable>(aliasee))
+        continue;
+      bool local = alias.hasLocalLinkage() || coff;
+      llvm::GlobalValue* declaration;
+      if (auto* type = llvm::dyn_cast<llvm::FunctionType>(alias.getValueType()))
+        declaration = llvm::Function::Create(type, llvm::GlobalValue::ExternalLinkage, alias.getAddressSpace(), "", &module);
+      else
+        declaration = new llvm::GlobalVariable(module, alias.getValueType(), false, llvm::GlobalValue::ExternalLinkage, nullptr, "", nullptr,
+                                               alias.getThreadLocalMode(), alias.getAddressSpace());
+      declaration->takeName(&alias);
+      alias.replaceAllUsesWith(declaration);
+      alias.eraseFromParent();
+      if (local)
+        declaration->setDSOLocal(true);
+    }
+  }
+
+  // KPP_TEST_SPLIT_COFF (BackendOptions::splitCoff): the module's object for a COFF target made as TPDE's will be, two
+  // objects merged (coffmerge.cpp), both of them LLVM's here. The module is always-inlined first, whole, so that each half
+  // has its functions' code as one object would (and no half drops a function inlined into its callers that the other
+  // half calls). Every other function definition is the second half's (a COMDAT's with the first of it; one of a COMDAT a
+  // variable has too, the first's), and the second has the rest declared (keepOnly, as LLVM's beside TPDE's); the first
+  // has the module's variables, its own functions and the rest declared, and no debug information (TPDE's has none on
+  // Windows). A value of private linkage is made internal, and an unnamed one named: each object then names it in its
+  // symbol table, where the other's reference to it finds it (coffmerge's localNames). Two halves that do not merge are
+  // written beside the module's path (.first.o, .second.o). whole (KPP_TEST_SPLIT_COFF=whole): the module so prepared is
+  // one object, the split's to be compared with.
+  bool emitSplit(llvm::Module& module, llvm::TargetMachine& machine, const llvm::Triple& triple, const Diagnostics& diagnostics,
+                 const std::string& path, bool whole, std::string& object, std::string& error)
+  {
+    runO0Pipeline(module, machine);
+    for (llvm::Function& function : module)
+      function.removeFnAttr(llvm::Attribute::AlwaysInline);
+    std::vector<std::string> localNames;
+    std::unordered_set<const llvm::Comdat*> ofVariables;
+    for (llvm::GlobalValue& value : module.global_values())
+    {
+      if (value.hasPrivateLinkage())
+        value.setLinkage(llvm::GlobalValue::InternalLinkage);
+      if (!value.hasName() && !value.isDeclaration())
+        value.setName("kpp.split.unnamed");
+      if (value.hasLocalLinkage())
+        localNames.push_back(value.getName().str());
+      if (llvm::isa<llvm::GlobalVariable>(value) && value.getComdat())
+        ofVariables.insert(value.getComdat());
+    }
+    std::unordered_set<const llvm::Function*> halves[2];
+    std::unordered_map<const llvm::Comdat*, bool> comdats;
+    bool toSecond = false;
+    for (llvm::Function& function : module)
+    {
+      if (function.isDeclaration())
+        continue;
+      bool second = toSecond;
+      if (const llvm::Comdat* comdat = function.getComdat())
+        second = !ofVariables.count(comdat) && comdats.emplace(comdat, toSecond).first->second;
+      toSecond = !toSecond;
+      halves[second].insert(&function);
+    }
+    if (whole || halves[0].empty() || halves[1].empty())
+      return emitWithLLVM(module, machine, triple, diagnostics, object, error);
+    llvm::ValueToValueMapTy map;
+    std::unique_ptr<llvm::Module> first = llvm::CloneModule(module, map);
+    std::unordered_set<const llvm::Function*> firstKept;
+    for (const llvm::Function* function : halves[0])
+      firstKept.insert(llvm::cast<llvm::Function>(map[function]));
+    keepOnly(*first, firstKept, true);
+    llvm::StripDebugInfo(*first);
+    keepOnly(module, halves[1]);
+    std::string objects[2];
+    if (!emitWithLLVM(*first, machine, triple, diagnostics, objects[0], error) ||
+        !emitWithLLVM(module, machine, triple, diagnostics, objects[1], error))
+      return false;
+    std::unordered_set<std::string_view> names(localNames.begin(), localNames.end());
+    if (!mergeCoffObjects(objects[0], objects[1], names, object, error))
+    {
+      std::ofstream(path + ".first.o", std::ios::binary).write(objects[0].data(), std::streamsize(objects[0].size()));
+      std::ofstream(path + ".second.o", std::ios::binary).write(objects[1].data(), std::streamsize(objects[1].size()));
+      error = "KPP_TEST_SPLIT_COFF: the module's two objects do not merge (" + path + ".first.o, " + path + ".second.o): " + error;
+      return false;
+    }
+    return true;
+  }
+
 #ifdef KPP_WITH_TPDE
   // KPP_BACKEND=tpde: TPDE (third_party/tpde), a back end of one pass over the IR, compiles the module's functions and
   // LLVM the few TPDE does not take; the two objects are merged into one (elfmerge.cpp).
@@ -610,68 +757,6 @@ namespace
       if (value.hasPrivateLinkage())
         value.setLinkage(llvm::GlobalValue::InternalLinkage);
     return true;
-  }
-
-  // The module with only the bodies of the functions in llvmHalf and the aliases of those (TPDE's object has them
-  // undefined): the rest of what it defines declared (TPDE's object has it), and none of its appending variables (the
-  // constructor and destructor lists, llvm.used: TPDE's object has them). A value of local linkage declared so stays
-  // dso_local: the reference finds it in the same object.
-  void keepOnly(llvm::Module& module, const std::unordered_set<const llvm::Function*>& llvmHalf)
-  {
-    for (llvm::Function& function : module)
-      if (!function.isDeclaration() && !llvmHalf.count(&function))
-      {
-        bool local = function.hasLocalLinkage();
-        function.deleteBody();
-        function.setComdat(nullptr);
-        if (local)
-          function.setDSOLocal(true);
-      }
-    for (llvm::GlobalVariable& global : llvm::make_early_inc_range(module.globals()))
-    {
-      if (global.hasAppendingLinkage())
-      {
-        global.eraseFromParent();
-        continue;
-      }
-      if (global.isDeclaration())
-        continue;
-      bool local = global.hasLocalLinkage();
-      global.setInitializer(nullptr);
-      global.setLinkage(llvm::GlobalValue::ExternalLinkage);
-      global.setComdat(nullptr);
-      if (local)
-        global.setDSOLocal(true);
-    }
-    // (TPDE's object describes the module's global variables and the types the unit keeps: LLVM's, the functions alone)
-    for (llvm::GlobalVariable& global : module.globals())
-      global.eraseMetadata(llvm::LLVMContext::MD_dbg);
-    if (llvm::NamedMDNode* units = module.getNamedMetadata("llvm.dbg.cu"))
-      for (llvm::MDNode* node : units->operands())
-        if (auto* unit = llvm::dyn_cast<llvm::DICompileUnit>(node))
-        {
-          llvm::MDTuple* none = llvm::MDTuple::get(module.getContext(), {});
-          unit->replaceGlobalVariables(none);
-          unit->replaceRetainedTypes(none);
-          unit->replaceEnumTypes(none);
-        }
-    for (llvm::GlobalAlias& alias : llvm::make_early_inc_range(module.aliases()))
-    {
-      if (const auto* function = llvm::dyn_cast_or_null<llvm::Function>(alias.getAliaseeObject()); function && llvmHalf.count(function))
-        continue;
-      bool local = alias.hasLocalLinkage();
-      llvm::GlobalValue* declaration;
-      if (auto* type = llvm::dyn_cast<llvm::FunctionType>(alias.getValueType()))
-        declaration = llvm::Function::Create(type, llvm::GlobalValue::ExternalLinkage, alias.getAddressSpace(), "", &module);
-      else
-        declaration = new llvm::GlobalVariable(module, alias.getValueType(), false, llvm::GlobalValue::ExternalLinkage, nullptr, "", nullptr,
-                                               alias.getThreadLocalMode(), alias.getAddressSpace());
-      declaration->takeName(&alias);
-      alias.replaceAllUsesWith(declaration);
-      alias.eraseFromParent();
-      if (local)
-        declaration->setDSOLocal(true);
-    }
   }
 
   // Module's object (an x86-64 ELF target's): TPDE's, with LLVM's of the functions TPDE does not take (withLLVM: LLVM's
@@ -1091,7 +1176,7 @@ namespace
 #endif
 
   // Module's object from LLVM's module of its text ir: with KPP_BACKEND=tpde, TPDE's and LLVM's (compileWithTpde),
-  // otherwise LLVM's.
+  // otherwise LLVM's (with KPP_TEST_SPLIT_COFF, two of LLVM's merged: emitSplit).
   bool compileFromLLVM(std::string_view ir, const BackendOptions& options, std::string& object, std::string& error)
   {
     LLVMModule read;
@@ -1107,6 +1192,9 @@ namespace
       return compileWithTpde(*read.module, read.triple, options, withLLVM, object, error);
     }
 #endif
+    if (options.splitCoff != BackendOptions::SplitCoff::Off && read.triple.isOSBinFormatCOFF())
+      return emitSplit(*read.module, *read.machine, read.triple, read.diagnostics, options.path, options.splitCoff == BackendOptions::SplitCoff::Whole,
+                       object, error);
     return emitWithLLVM(*read.module, *read.machine, read.triple, read.diagnostics, object, error);
   }
 }

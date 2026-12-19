@@ -40,6 +40,16 @@ struct BackendOptions
   const ModulePieces* pieces = nullptr;
   std::string attributes;
   std::function<std::string()> wholeText;
+  // KPP_TEST_SPLIT_COFF (a test of coffmerge.cpp without TPDE): Split, a COFF target's module is compiled by LLVM as two
+  // objects, its functions split between them, merged into one, as TPDE's and LLVM's will be (backend.cpp, emitSplit);
+  // Whole, the module prepared for that split and compiled as one object, which the split's objects are compared with.
+  enum class SplitCoff : unsigned char
+  {
+    Off,
+    Split,
+    Whole,
+  };
+  SplitCoff splitCoff = SplitCoff::Off;
 };
 
 // Whether this kpp was built with LLVM's back end in it.
