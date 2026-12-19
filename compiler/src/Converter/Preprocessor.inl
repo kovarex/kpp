@@ -2870,6 +2870,7 @@
     {"system_error", "std::SystemError"}, {"system_category", "std::systemCategory"}, {"generic_category", "std::genericCategory"},
     {"error_category", "std::ErrorCategory"}, {"make_error_code", "std::make_error_code"},
     {"length_error", "std::LengthError"}, {"overflow_error", "std::OverflowError"},
+    {"domain_error", "std::DomainError"}, {"range_error", "std::RangeError"}, {"underflow_error", "std::UnderflowError"},
     {"codecvt_utf8", "std::CodecvtUtf8"}, {"wstring_convert", "std::WStringConvert"},
     {"milli", "std::Milli"}, {"throw_with_nested", "std::throw_with_nested"}, {"rotr", "std::rotr"}, {"lcm", "std::lcm"},
     {"gcd", "std::gcd"}, {"atomic_ref", "std::AtomicRef"},

@@ -1,0 +1,36 @@
+// cppinput: C++'s domain_error, range_error and underflow_error (<stdexcept>) are the library's DomainError (a
+// LogicError), RangeError and UnderflowError (RuntimeErrors), thrown with a message and caught by their own class or
+// a base's. As Imath's ImathMatrix.h throws `std::DomainError ("Cannot invert singular matrix.")` from inverse().
+
+private i32 classify(i32 i)
+{
+	try
+	{
+		if (i == 0) throw std::DomainError("Cannot invert singular matrix.");
+		if (i == 1) throw std::RangeError("too wide");
+		if (i == 2) throw std::UnderflowError("too small");
+		return 0;
+	}
+	catch (const std::LogicError& e)
+	{
+		return std::String(e.what()) == "Cannot invert singular matrix." ? 1 : 10;
+	}
+	catch (const std::UnderflowError&)
+	{
+		return 3;
+	}
+	catch (const std::RuntimeError& e)
+	{
+		return std::String(e.what()) == "too wide" ? 2 : 20;
+	}
+}
+
+i32 main()
+{
+	i32 failures = 0;
+	if (classify(0) != 1) ++failures;
+	if (classify(1) != 2) ++failures;
+	if (classify(2) != 3) ++failures;
+	if (classify(3) != 0) ++failures;
+	return failures;
+}

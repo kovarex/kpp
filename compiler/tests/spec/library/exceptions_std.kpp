@@ -1,10 +1,25 @@
-// spec: the standard exception classes (Exception, RuntimeError, LogicError, OutOfRange, InvalidArgument)
+// spec: the standard exception classes (Exception, RuntimeError, LogicError, OutOfRange, InvalidArgument; DomainError a
+// LogicError, RangeError and UnderflowError RuntimeErrors, as std::domain_error, range_error and underflow_error)
 // factorio: 410 std::exception / runtime_error uses in 216 files
 void check(int i)
 {
   if (i < 0) throw std::InvalidArgument(std::String("negative"));
   if (i > 9) throw std::OutOfRange(std::String("too big"));
 }
+
+std::String arithmetic(int i)
+{
+  try
+  {
+    if (i == 0) throw std::DomainError(std::String("singular"));
+    if (i == 1) throw std::RangeError(std::String("too wide"));
+    throw std::UnderflowError(std::String("too small"));
+  }
+  catch (const std::LogicError& e) { return std::toString("logic:", std::StringView(e.what())); }
+  catch (const std::UnderflowError& e) { return std::toString("underflow:", std::StringView(e.what())); }
+  catch (const std::RuntimeError& e) { return std::toString("runtime:", std::StringView(e.what())); }
+}
+
 int main()
 {
   std::String log;
@@ -15,5 +30,6 @@ int main()
     catch (const std::Exception& e) { log << "other:"; log << std::StringView(e.what()); log << ' '; }
   }
   std::println(log);
+  std::println(arithmetic(0), " ", arithmetic(1), " ", arithmetic(2));
   return 0;
 }

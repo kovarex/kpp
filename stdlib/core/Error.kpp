@@ -41,6 +41,30 @@ public:
   OverflowError(const String& message) : RuntimeError(message) {}
 };
 
+// An argument outside the domain a mathematical function is defined on (std::domain_error).
+class DomainError : public LogicError
+{
+public:
+  DomainError() {}
+  DomainError(const String& message) : LogicError(message) {}
+};
+
+// A result that its type cannot represent (std::range_error).
+class RangeError : public RuntimeError
+{
+public:
+  RangeError() {}
+  RangeError(const String& message) : RuntimeError(message) {}
+};
+
+// An arithmetic result too small for its type (std::underflow_error).
+class UnderflowError : public RuntimeError
+{
+public:
+  UnderflowError() {}
+  UnderflowError(const String& message) : RuntimeError(message) {}
+};
+
 // --- Error codes (std::error_code, std::errc, std::system_error); specified in docs/stdlib/filesystem.md ---
 
 // What an error code's value means (std::error_category): an errno value (generic) or the system's
