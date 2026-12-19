@@ -3935,11 +3935,15 @@
     bool cFileFunctionsRead = false;
     // The functions the converted C++ files declare at a namespace's scope, by their qualified name (convertToKpp).
     const std::set<std::string>* namespaceFunctions = nullptr;
+    // The files that declare each function of the global namespace's, by name (convertToKpp).
+    const std::unordered_map<std::string, std::vector<uint32_t>>* globalFunctionFiles = nullptr;
     // Whether a bare call of name at offset finds a function the program declares in a namespace around it, as C++'s
     // unqualified lookup would: one of the namespaces (or classes) the enclosing function's qualified name passes, the
-    // global namespace last; outside a function, the global one alone. A namespace's function counts only where this
-    // file's translation unit declares it (unitDeclares): another file's `lib::gpu::abs` is none that `abs(-3)` in
-    // lib::gpu calls in C++, where kpp, which sees it, would call it bare.
+    // global namespace last; outside a function, the global one alone. A function counts only where this file's
+    // translation unit declares it (unitDeclares, unitDeclaresGlobalFunction), the global namespace's too: another
+    // file's `lib::gpu::abs` is none that `abs(-3)` in lib::gpu calls in C++, nor Mantaflow's global `sort(T&, T&, T&,
+    // T&)` one that Freestyle's `sort(faces.begin(), faces.end(), compare)` under `using namespace std;` calls, where
+    // kpp, which sees them, would call them bare.
     bool programFunctionFoundAt(const std::string& name, uint32_t offset) const
     {
       if (!namespaceFunctions || namespaceFunctions->empty())
@@ -3954,7 +3958,22 @@
         if (end == 0)
           break;
       }
-      return namespaceFunctions->count(name) != 0;
+      return namespaceFunctions->count(name) != 0 && unitDeclaresGlobalFunction(name);
+    }
+    // Whether this file's translation unit declares a function of the global namespace of the name (unitDeclares' rule).
+    bool unitDeclaresGlobalFunction(const std::string& name) const
+    {
+      if (!globalFunctionFiles || !includedInputs || inputIndex >= includedInputs->size())
+        return true;
+      auto files = globalFunctionFiles->find(name);
+      if (files == globalFunctionFiles->end())
+        return true;
+      if (unitFiles.empty())
+        unitFiles = unitFilesOf(inputIndex, *includedInputs, readBeforeInEveryUnit);
+      for (uint32_t file : files->second)
+        if (unitFiles[file])
+          return true;
+      return false;
     }
     // Whether the bare call of name at token i may call a function of the program that C++ finds by an argument
     // ([basic.lookup.argdep]) and can call with it: one of the name that the namespace of an argument's class or
