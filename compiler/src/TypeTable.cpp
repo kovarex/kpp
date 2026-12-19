@@ -5,6 +5,7 @@
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -157,35 +158,51 @@ const Ty* TypeTable::intern(const Ty& t)
 
 size_t TypeTable::size() const { return impl->count.load(); }
 
-size_t TypeTable::sizeWithoutUnknown() const
+size_t TypeTable::sizeWithoutUnknown(unsigned threads) const
 {
-  std::unordered_map<const Ty*, bool> memo;
-  auto mentions = [&](auto& self, const Ty* t, int depth) -> bool
+  // The shards counted on several threads, each with its own memo (a type's answer does not depend on which walk
+  // asked first): on one thread the walk of the game's debug build took 0.12 s, every CPU but one idle, after the
+  // resolve of each --verbose build.
+  std::atomic<uint32_t> nextShard{0};
+  std::atomic<size_t> total{0};
+  auto worker = [&]
   {
-    if (!t || depth > 64)
-      return false;
-    if (t->kind == TyKind::Unknown)
-      return true;
-    // (an unnamed class made in no file, the placeholder such an answer leaves as a default argument: `?@0`)
-    if (t->kind == TyKind::Class && t->decl && t->decl->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(t->decl)->name.empty() &&
-        !t->decl->file && t->decl->token == 0)
-      return true;
-    if (auto it = memo.find(t); it != memo.end())
-      return it->second;
-    bool found = self(self, t->inner, depth + 1);
-    for (const Ty* a : t->args)
-      found = found || self(self, a, depth + 1);
-    memo.emplace(t, found);
-    return found;
+    std::unordered_map<const Ty*, bool> memo;
+    auto mentions = [&](auto& self, const Ty* t, int depth) -> bool
+    {
+      if (!t || depth > 64)
+        return false;
+      if (t->kind == TyKind::Unknown)
+        return true;
+      // (an unnamed class made in no file, the placeholder such an answer leaves as a default argument: `?@0`)
+      if (t->kind == TyKind::Class && t->decl && t->decl->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(t->decl)->name.empty() &&
+          !t->decl->file && t->decl->token == 0)
+        return true;
+      if (auto it = memo.find(t); it != memo.end())
+        return it->second;
+      bool found = self(self, t->inner, depth + 1);
+      for (const Ty* a : t->args)
+        found = found || self(self, a, depth + 1);
+      memo.emplace(t, found);
+      return found;
+    };
+    size_t n = 0;
+    for (uint32_t i; (i = nextShard.fetch_add(1, std::memory_order_relaxed)) < Impl::shardCount;)
+    {
+      Impl::Shard& s = impl->shards[i];
+      std::shared_lock lock(s.mutex);
+      for (auto& [hash, t] : s.map)
+        n += !mentions(mentions, t, 0);
+    }
+    total.fetch_add(n, std::memory_order_relaxed);
   };
-  size_t n = 0;
-  for (Impl::Shard& s : impl->shards)
-  {
-    std::shared_lock lock(s.mutex);
-    for (auto& [hash, t] : s.map)
-      n += !mentions(mentions, t, 0);
-  }
-  return n;
+  std::vector<std::thread> pool;
+  for (unsigned t = 1; t < std::min<unsigned>(threads, Impl::shardCount); ++t)
+    pool.emplace_back(worker);
+  worker();
+  for (std::thread& t : pool)
+    t.join();
+  return total.load();
 }
 
 std::vector<const Ty*> TypeTable::classInstances(size_t from)

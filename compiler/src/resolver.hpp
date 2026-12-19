@@ -463,7 +463,7 @@ public:
   size_t entryCount() const;
   size_t typeCount() const;
   // The types that mention no unknown one (TypeTable::sizeWithoutUnknown): the report's, deterministic.
-  size_t typeCountWithoutUnknown() const;
+  size_t typeCountWithoutUnknown(unsigned threads = 1) const;
   struct InstantiationStats
   {
     size_t classes, functions, bodies, requests, waits;
