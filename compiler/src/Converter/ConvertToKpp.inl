@@ -3519,10 +3519,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       collectSuperAliases(in.parsed->decls, in, symbols, superAliases);
   for (const auto& [why, n] : inlineBodies.kept)
     total.add("member function bodies kept outside their classes: " + why, n);
-  std::set<std::string> braceableClasses;
+  std::set<std::string> braceableClasses, otherTypeNames;
   for (const ConvertInput& in : inputs)
     if (in.parsed && !in.parsed->isImported && !in.c)
-      collectBraceableClasses(in.parsed->decls, global, symbols, braceableClasses);
+      collectBraceableClasses(in.parsed->decls, global, symbols, braceableClasses, otherTypeNames);
   Variants variants;
   std::map<std::string, ClassBases> classBases;
   // The files that declare each name of a namespace's scope, by the namespace's ScopeNames key and the name
@@ -4657,6 +4657,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.macroClasses = &macroClasses;
     fc.bitfieldMacro = &bitfieldMacro;
     fc.braceableClasses = &braceableClasses;
+    fc.otherTypeNames = &otherTypeNames;
     fc.inlineBodies = &inlineBodies;
     fc.superAliases = &superAliases;
     fc.headerMacros = &headerMacros;

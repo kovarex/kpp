@@ -49,19 +49,38 @@ std::set<std::string> libraryFunctionNames(const std::filesystem::path& libraryD
 // --convert-library (setConvertLibraries): the scoped libraries the converted program uses.
 // The program's classes that braces construct as parentheses do (defined, no InitializerList
 // constructor), by qualified name: a macro's expansion text names them (UnitTest++'s TEST, its
-// `UnitTest::ListAdder adder##Fixture##Name (List, &test##Fixture##Name##Instance);`).
-static void collectBraceableClasses(Span<Decl*> decls, GlobalScope& global, const SymbolTable& symbols, std::set<std::string>& out)
+// `UnitTest::ListAdder adder##Fixture##Name (List, &test##Fixture##Name##Instance);`). others: the qualified names
+// of the program's other types and of its namespaces' using-declarations, which a name the text writes unqualified may
+// find first (bracedObjects goes out from the innermost namespace and stops at the first of either).
+static void collectBraceableClasses(Span<Decl*> decls, GlobalScope& global, const SymbolTable& symbols, std::set<std::string>& out,
+                                    std::set<std::string>& others)
 {
+  // (a declaration's name with its scope's: qualifiedName's text for the kinds it names, its scope's and the own name
+  // for the others)
+  auto qualified = [&](Decl* d, uint32_t name)
+  {
+    std::string q = global.qualifiedName(d);
+    size_t scopeEnd = q.rfind("::");
+    return (scopeEnd == std::string::npos ? std::string() : q.substr(0, scopeEnd + 2)) + std::string(symbols.name(name));
+  };
   for (Decl* d : decls)
     if (d->kind == NodeKind::NamespaceDecl)
-      collectBraceableClasses(static_cast<NamespaceDecl*>(d)->decls, global, symbols, out);
+      collectBraceableClasses(static_cast<NamespaceDecl*>(d)->decls, global, symbols, out, others);
     else if (d->kind == NodeKind::ClassDecl)
     {
       auto* c = static_cast<ClassDecl*>(d);
       if (c->isDefinition && !c->name.empty() && c->templateParams.empty() && !hasListConstructor(c, symbols))
         out.insert(global.qualifiedName(c));
-      collectBraceableClasses(c->members, global, symbols, out);
+      else if (!c->name.empty() && c->name.last().symbol != UINT32_MAX)
+        others.insert(global.qualifiedName(c));
+      collectBraceableClasses(c->members, global, symbols, out, others);
     }
+    else if (d->kind == NodeKind::EnumDecl)
+      others.insert(global.qualifiedName(d));
+    else if (d->kind == NodeKind::UsingAliasDecl && static_cast<UsingAliasDecl*>(d)->name != UINT32_MAX)
+      others.insert(qualified(d, static_cast<UsingAliasDecl*>(d)->name));
+    else if (auto* u = static_cast<UsingNameDecl*>(d); d->kind == NodeKind::UsingNameDecl && !u->name.empty() && u->name.last().symbol != UINT32_MAX)
+      others.insert(qualified(d, u->name.last().symbol));
 }
 
 // Whether a text names a not-equal operator (withNotEqualsDropped and noteNotEqualsAcross read only those).

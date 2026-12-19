@@ -807,7 +807,7 @@
       std::string text = this->renameOutsideArguments(withFileAndLine(rescanned, useOffset), useOffset);
       // (without its pragma operators of diagnostics, as a `#pragma` line goes: diagnosticPragmaEnd)
       text = parenthesizeShiftsAfterLessText(withTestMarksResolved(withoutDiagnosticPragmas(text)));
-      return atDeclarationScope(useOffset) ? bracedObjects(std::move(text)) : text;
+      return atDeclarationScope(useOffset) ? bracedObjects(std::move(text), useOffset) : text;
     }
     // Whether the text at offset stands at namespace or class scope, outside every function body:
     // where kpp reads `T f(...)` as a function (in a body it is an object, and a macro's
@@ -862,14 +862,178 @@
       auto at = std::lower_bound(toks.begin(), toks.end(), offset, [](const Token& t, uint32_t o) { return t.offset < o; });
       return at == toks.end() || !tokenInBody[size_t(at - toks.begin())];
     }
+    // The namespaces around the token at offset, outermost first, each as its qualified name's parts (`namespace a::b`
+    // two), or nullopt inside any other braces, a class's or a function's (an `extern "C"` block's are its namespace's).
+    // Made once per file, a scope per token (tokenScope, into tokenScopes).
+    std::vector<uint32_t> tokenScope;
+    std::vector<std::optional<std::vector<std::string>>> tokenScopes;
+    const std::optional<std::vector<std::string>>& namespacesAt(uint32_t offset)
+    {
+      if (tokenScope.empty() && !toks.empty())
+      {
+        tokenScope.assign(toks.size(), 0);
+        tokenScopes.push_back(std::vector<std::string>());
+        std::vector<uint32_t> stack{0};
+        uint32_t statementStart = 0;
+        for (uint32_t k = 0; k < toks.size(); ++k)
+        {
+          tokenScope[k] = stack.back();
+          if (toks[k].is(P::LBrace))
+          {
+            std::optional<std::vector<std::string>> scope;
+            const std::optional<std::vector<std::string>>& outer = tokenScopes[stack.back()];
+            uint32_t head = statementStart;
+            while (head < k && toks[head].getKind() == TokenKind::Keyword && spelling(head) == "inline")
+              ++head;
+            if (outer && head < k && toks[head].getKind() == TokenKind::Keyword && spelling(head) == "namespace")
+            {
+              // (`namespace a::b {`; an anonymous namespace's names are its enclosing one's)
+              std::vector<std::string> parts = *outer;
+              bool named = true;
+              for (uint32_t j = head + 1; j < k && named; ++j)
+                if (toks[j].getKind() == TokenKind::Identifier)
+                  parts.push_back(std::string(spelling(j)));
+                else
+                  named = toks[j].is(P::ColonColon);
+              if (named)
+                scope = std::move(parts);
+            }
+            else if (outer && head + 1 < k && toks[head].getKind() == TokenKind::Keyword && spelling(head) == "extern" &&
+                     toks[head + 1].getKind() == TokenKind::String)
+              scope = outer;
+            tokenScopes.push_back(std::move(scope));
+            stack.push_back(uint32_t(tokenScopes.size() - 1));
+            statementStart = k + 1;
+          }
+          else if (toks[k].is(P::RBrace))
+          {
+            if (stack.size() > 1)
+              stack.pop_back();
+            statementStart = k + 1;
+          }
+          else if (toks[k].is(P::Semi) || toks[k].getKind() == TokenKind::Directive)
+            statementStart = k + 1;
+        }
+      }
+      static const std::optional<std::vector<std::string>> global = std::vector<std::string>();
+      auto at = std::lower_bound(toks.begin(), toks.end(), offset, [](const Token& t, uint32_t o) { return t.offset < o; });
+      return at == toks.end() ? global : tokenScopes[tokenScope[size_t(at - toks.begin())]];
+    }
     // An object a macro's expansion declares by parentheses, `UnitTest::ListAdder adderX (List,
     // &testX);` (TEST's, at namespace scope, where kpp reads `T f(...)` as a function): braces, when
     // its class is the program's and braces construct it as parentheses do (braceableClasses). A
     // statement's start only (after `;`, `{`, `}` or the text's start), its `)` ending the statement.
-    std::string bracedObjects(std::string text) const
+    // The class's name as C++ finds it: in the namespaces around the statement (the use's, then those the text opens
+    // before it), the innermost first, up to the first that declares it, which must be a braceable class (otherTypeNames:
+    // another type or a using-declaration there writes it as it was); a using-declaration of the text's own before it
+    // (`using ::fLS::StringFlagDestructor;`) names it. Inside another scope's braces, the name as written only. Until
+    // 2026-12-19 the name as written only: gflags' and glog's DEFINE_string, `namespace fLS { ... static
+    // StringFlagDestructor d_##name(s_##name[0].s, s_##name[1].s); ... }`, stayed as written, which kpp reads as a
+    // function, "expected ')' after parameters (at '.')", 13 times in Blender's conversion.
+    std::string bracedObjects(std::string text, uint32_t useOffset)
     {
       if (in.c || !braceableClasses || braceableClasses->empty())
         return text;
+      std::optional<std::vector<std::string>> useScope = namespacesAt(useOffset);
+      // (the scopes the text opens, from its start up to `scanned`: each a namespace's parts or nullopt; and its
+      // using-declarations, by last name)
+      std::vector<std::optional<std::vector<std::string>>> textScopes{useScope};
+      std::map<std::string, std::string> usings;
+      size_t scanned = 0, statementStart = 0;
+      auto scanTo = [&](size_t end)
+      {
+        for (; scanned < end && scanned < text.size(); ++scanned)
+        {
+          char c = text[scanned];
+          if (c == '"' || (c == '\'' && !isDigitSeparator(text, scanned)))
+          {
+            size_t j = scanned + 1;
+            while (j < text.size() && text[j] != c)
+              j += text[j] == '\\' ? 2 : 1;
+            scanned = j;
+            continue;
+          }
+          if (c == '{')
+          {
+            std::string head = trimmed(text.substr(statementStart, scanned - statementStart));
+            if (head.rfind("inline ", 0) == 0)
+              head = trimmed(head.substr(7));
+            std::optional<std::vector<std::string>> scope;
+            const std::optional<std::vector<std::string>>& outer = textScopes.back();
+            if (outer && head.rfind("namespace", 0) == 0 && (head.size() == 9 || !isIdentChar(head[9])))
+            {
+              std::vector<std::string> parts = *outer;
+              std::string rest = trimmed(head.substr(9));
+              bool named = true;
+              for (size_t k = 0; k < rest.size() && named;)
+              {
+                size_t e = k;
+                while (e < rest.size() && isIdentChar(rest[e]))
+                  ++e;
+                named = e > k;
+                parts.push_back(rest.substr(k, e - k));
+                k = rest.find_first_not_of(" \t", e);
+                if (k != std::string::npos && named)
+                {
+                  named = rest.compare(k, 2, "::") == 0;
+                  k = rest.find_first_not_of(" \t", k + 2);
+                }
+              }
+              if (named)
+                scope = std::move(parts);
+            }
+            else if (outer && head.rfind("extern \"", 0) == 0)
+              scope = outer;
+            textScopes.push_back(std::move(scope));
+            statementStart = scanned + 1;
+          }
+          else if (c == '}')
+          {
+            if (textScopes.size() > 1)
+              textScopes.pop_back();
+            statementStart = scanned + 1;
+          }
+          else if (c == ';')
+          {
+            // (`using ::a::B;`, `using a::B;`: B names a::B from here on)
+            std::string statement = trimmed(text.substr(statementStart, scanned - statementStart));
+            if (statement.rfind("using ", 0) == 0 && statement.find('=') == std::string::npos && statement.find("namespace") == std::string::npos)
+            {
+              std::string target;
+              for (char t : statement.substr(6))
+                if (!isspace((unsigned char)t))
+                  target += t;
+              if (target.rfind("::", 0) == 0)
+                target = target.substr(2);
+              if (size_t last = target.rfind("::"); last != std::string::npos && last + 2 < target.size())
+                usings[target.substr(last + 2)] = target;
+            }
+            statementStart = scanned + 1;
+          }
+        }
+      };
+      // (whether the class type names where it stands, as C++ finds it, is a braceable class of the program)
+      auto braceable = [&](const std::string& type)
+      {
+        const std::optional<std::vector<std::string>>& scope = textScopes.back();
+        if (!scope)
+          return braceableClasses->count(type) != 0;
+        if (type.find("::") == std::string::npos)
+          if (auto using_ = usings.find(type); using_ != usings.end())
+            return braceableClasses->count(using_->second) != 0;
+        for (size_t n = scope->size() + 1; n-- > 0;)
+        {
+          std::string candidate;
+          for (size_t k = 0; k < n; ++k)
+            candidate += (*scope)[k] + "::";
+          candidate += type;
+          if (braceableClasses->count(candidate))
+            return true;
+          if (otherTypeNames && otherTypeNames->count(candidate))
+            return false;
+        }
+        return false;
+      };
       for (size_t i = 0; i < text.size(); ++i)
       {
         if (!(isalpha((unsigned char)text[i]) || text[i] == '_') || (i > 0 && (isIdentChar(text[i - 1]) || text[i - 1] == ':')))
@@ -895,7 +1059,8 @@
         while (typeEnd < text.size() && (isIdentChar(text[typeEnd]) || (text[typeEnd] == ':' && typeEnd + 1 < text.size() && text[typeEnd + 1] == ':')))
           typeEnd += text[typeEnd] == ':' ? 2 : 1;
         std::string type = text.substr(typeStart, typeEnd - typeStart);
-        if (!braceableClasses->count(type))
+        scanTo(i);
+        if (!braceable(type))
           continue;
         size_t name = text.find_first_not_of(" \t", typeEnd);
         if (name == std::string::npos || name == typeEnd || !(isalpha((unsigned char)text[name]) || text[name] == '_'))
