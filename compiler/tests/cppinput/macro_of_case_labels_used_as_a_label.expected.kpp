@@ -1,0 +1,91 @@
+// A macro of case labels, as Blender's DNA_ID_enums.h defines IDP_ANY_STRUCT_TYPE_CASE for the property types that are
+// structs, used as a label: `IDP_ANY_STRUCT_TYPE_CASE: {`.
+
+const auto STRUCT_BASE = 64;
+
+typedef enum PropertyType {
+  PROPERTY_STRING = 0,
+  PROPERTY_INT = 1,
+  PROPERTY_FLOAT = 2,
+  PROPERTY_CURVE = STRUCT_BASE + 0,
+  PROPERTY_BAND = STRUCT_BASE + 1,
+  PROPERTY_PROFILE = STRUCT_BASE + 2,
+} PropertyType;
+
+// macro written out at its uses: ANY_STRUCT_PROPERTY_CASE
+
+enum class Shape { Circle, Square, Star, Moon };
+
+// macro written out at its uses: ROUND_SHAPE_CASE
+
+// A macro whose text is case labels, used as a label (Blender's `IDP_ANY_STRUCT_TYPE_CASE: {`): its labels, written out
+// at the use, one label listing their values, as the switch's own labels side by side are. Until 2026-12-19 the macro
+// was left with a TODO and its use was a label of its name that no case jumps to: its values went to the switch's
+// default, silently, or, with none, did nothing.
+
+// No default: each value a case of its own.
+i32 size(PropertyType type)
+{
+  i32 result = 0;
+  switch (type) {
+    case PROPERTY_STRING:
+      result = 1;
+    case PROPERTY_CURVE, PROPERTY_BAND, PROPERTY_PROFILE: {
+      result = 8;
+    }
+    case PROPERTY_INT, PROPERTY_FLOAT:
+      result = 4;
+  }
+  return result;
+}
+
+// Labels side by side before the macro's, and a default after it: the structs are not the default's.
+const char* kind(PropertyType type)
+{
+  switch (type) {
+    case PROPERTY_STRING, PROPERTY_INT:
+      fallthrough;
+    case PROPERTY_CURVE, PROPERTY_BAND, PROPERTY_PROFILE:
+      return "named";
+    default:
+      return "other";
+  }
+}
+
+// The macro's labels first, and a label right after them that shares their statements.
+i32 weight(PropertyType type)
+{
+  switch (type) {
+    case PROPERTY_CURVE, PROPERTY_BAND, PROPERTY_PROFILE:
+      fallthrough;
+    case PROPERTY_FLOAT:
+      return 2;
+    default:
+      return 1;
+  }
+}
+
+// An enum class's values, qualified.
+bool round(Shape shape)
+{
+  switch (shape) {
+    case Shape::Circle, Shape::Moon:
+      return true;
+    default:
+      return false;
+  }
+}
+
+i32 main()
+{
+  if (size(PROPERTY_STRING) != 1 || size(PROPERTY_CURVE) != 8 || size(PROPERTY_BAND) != 8 || size(PROPERTY_PROFILE) != 8 ||
+      size(PROPERTY_FLOAT) != 4)
+    return 1;
+  if (kind(PROPERTY_BAND)[0] != 'n' || kind(PROPERTY_INT)[0] != 'n' || kind(PROPERTY_FLOAT)[0] != 'o')
+    return 2;
+  if (weight(PROPERTY_CURVE) != 2 || weight(PROPERTY_PROFILE) != 2 || weight(PROPERTY_FLOAT) != 2 || weight(PROPERTY_INT) != 1)
+    return 3;
+  if (!round(Shape::Moon) || !round(Shape::Circle) || round(Shape::Star))
+    return 4;
+  return 0;
+}

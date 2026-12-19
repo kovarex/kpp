@@ -255,6 +255,20 @@
     if (body.find_first_not_of(" \t") == std::string::npos)
       return true;
     {
+      // Case labels (Blender's DNA_ID_enums.h, `#define IDP_ANY_STRUCT_TYPE_CASE case IDP_CURVE_MAPPING: case
+      // IDP_COLOR_BAND: case IDP_CURVE_PROFILE`, used as `IDP_ANY_STRUCT_TYPE_CASE: {`): the switch's labels at each use.
+      // Until 2026-12-19 it was left with a TODO, each use a label kpp never jumps to in the case before it, so the
+      // values went to the switch's default, SILENTLY, or, with none, did nothing (15 errors of kpp's check of
+      // Blender's conversion, the switches without a default).
+      size_t a = body.find_first_not_of(" \t");
+      size_t e = a;
+      while (e < body.size() && isIdentChar(body[e]))
+        ++e;
+      std::string_view first = std::string_view(body).substr(a, e - a);
+      if ((first == "case" || first == "default") && (e == body.size() || !isIdentChar(body[e])))
+        return true;
+    }
+    {
       // A member's path (zlib's deflate.h `#define Freq fc.freq`, used as `tree[n].Freq`).
       size_t a = body.find_first_not_of(" \t"), b = body.find_last_not_of(" \t");
       std::string path = body.substr(a, b - a + 1);

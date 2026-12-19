@@ -4968,6 +4968,12 @@
             nameFunctionAsWritten(t.offset, expanded);
             std::string written = fileRenamesIn(expanded, t.offset);
             written = qualifyScopedNames(withFileAndLine(written, t.offset));
+            // (labels, where it is used as a label: joined into one, joinedMacroLabels)
+            if (i + 1 < toks.size() && toks[i + 1].is(P::Colon) && startsWithLabel(*own))
+            {
+              written = joinedMacroLabels(written);
+              counts.add("label macros written out at their uses as labels");
+            }
             if (convertMarks && !isStringLiterals(*own))
             {
               std::string id = in.path.filename().string() + ":@" + std::to_string(t.offset);
@@ -5024,6 +5030,10 @@
               written = qualifyScopedNames(written);
             else if (!readsMember && !callsMacro && !afterMember && !afterQualifier)
               written = qualifyDirectiveNames(scopedQualified(written), t.offset);
+            // (labels, where it is used as a label: joined into one, joinedMacroLabels)
+            bool labels = i + 1 < toks.size() && toks[i + 1].is(P::Colon) && startsWithLabel(*body);
+            if (labels)
+              written = joinedMacroLabels(written);
             // (C++'s fallthrough attribute, the statement kpp writes `fallthrough;`: re2's `FALLTHROUGH_INTENDED;`, which
             // walkSwitchBody takes for C++'s `[[fallthrough]];`)
             if (!in.c && isFallthroughAttribute(*body))
@@ -5084,7 +5094,8 @@
               }
             }
             replace(t.offset, t.length, written);
-            counts.add(isStringLiterals(*body)                                 ? "string macros written out"
+            counts.add(labels                                                ? "label macros written out at their uses as labels"
+                       : isStringLiterals(*body)                             ? "string macros written out"
                        : isQualifiedName(*body) || isAliasMacro(name, *body) ? "name macros written out"
                        : readsMember                                         ? "macros reading a member or an element written out"
                        : callsMacro                                          ? "macros calling a function-like macro written out"
