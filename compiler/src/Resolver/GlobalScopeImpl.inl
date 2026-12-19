@@ -1098,6 +1098,31 @@
   std::unordered_map<const ParsedFile*, std::unordered_set<const Decl*>> closuresByFile;
   std::unordered_map<const Ty*, std::vector<const void*>> memberUsers;
   std::vector<std::unique_ptr<Dependencies>> forgottenUnits;
+  // Where each function's walk starts in its file's (a compile server's: Walker::walkDeclUnchecked), so that an edit of its
+  // body alone walks it again alone (GlobalScope::resolveFunction): the scope, `this` and the locals around it, as a queued
+  // walk takes them (DeclWalk). A walk of its file again notes them again.
+  struct WalkContext
+  {
+    Scope* scope;
+    const Ty* thisType;
+    LocalStack locals;
+  };
+  struct WalkContextShard
+  {
+    std::mutex mutex;
+    std::unordered_map<const FunctionDecl*, WalkContext> map;
+  };
+  WalkContextShard walkContexts[16];
+  WalkContextShard& walkContextShard(const FunctionDecl* f) { return walkContexts[(reinterpret_cast<uintptr_t>(f) >> 6) % std::size(walkContexts)]; }
+  void noteWalkContext(const FunctionDecl* f, Scope* scope, const Ty* thisType, const LocalStack& locals)
+  {
+    WalkContextShard& shard = walkContextShard(f);
+    std::lock_guard lock(shard.mutex);
+    WalkContext& c = shard.map[f];
+    c.scope = scope;
+    c.thisType = thisType;
+    c.locals = locals;
+  }
   size_t askersLookedAt = 0, instancesTakenOut = 0; // (the last dropUnusedInstances': GlobalScope::lastDrop)
   struct InstanceNames;
   void indexAskers();

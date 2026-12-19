@@ -2272,6 +2272,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   std::set<size_t> rewalk;
   for (const ChangedFile& c : changed)
     rewalk.insert(c.index);
+  std::set<size_t> wholeFiles; // (those of them walked whole whatever changed in them: a declaration's edit, a read change)
   std::vector<GlobalScope::ChangedName> names;
   std::vector<const Decl*> gone;
   std::vector<const void*> readingInstances; // instances that read a changed name, type or body: checked again
@@ -2375,6 +2376,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   for (FunctionChange& c : functionEdits)
   {
     rewalk.insert(c.index);
+    wholeFiles.insert(c.index);
     std::vector<const Decl*> taken;
     for (auto& [f, container] : c.removed)
     {
@@ -2686,7 +2688,10 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     decisions = global.decisionsOf(readingWalks, readingInstances);
     for (const ParsedFile* p : readers)
       if (p && !p->isImported)
+      {
         rewalk.insert(p->index);
+        wholeFiles.insert(p->index);
+      }
     // Their functions' code changes with what they read (a call bound to a new overload); a
     // global's initializer that read one is no function codegen can emit again on its own.
     std::unordered_set<const Decl*> removedSet(gone.begin(), gone.end());
@@ -2751,6 +2756,32 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     kept.clashes = global.topLevelClashes();
   // Walked again: what they read recorded anew, and nothing instantiated that a resolve from
   // scratch would count differently.
+  // A file whose changes are function bodies alone, and nothing else read a change in it, walks those functions alone, each
+  // from where its file's walk started it (its scope, its class, the template parameters around it: GlobalScope::walksAlone),
+  // not every function of the file: an edit of one test of the game's TestInserter.kpp (2,872 lines, 100 tests) walks one.
+  // The file's statistics stay the older walk's, which only the report prints: a quiet server (an editor's, a query's; a
+  // server builds one set of arguments) prints none, and one that prints them walks the file whole.
+  std::vector<FunctionDecl*> alone;
+  std::vector<size_t> aloneFiles;
+  if (quietOutput && !getenv("KPP_DUMP_FILESTATS"))
+    for (const ChangedFile& c : changed)
+    {
+      if (wholeFiles.count(c.index))
+        continue;
+      std::vector<FunctionDecl*> functions;
+      bool eachAlone = true;
+      for (size_t k : c.changed)
+      {
+        const Body& b = c.oldBodies[k];
+        eachAlone = eachAlone && !b.v && b.f && global.walksAlone(b.f);
+        functions.push_back(b.f);
+      }
+      if (!eachAlone)
+        continue;
+      rewalk.erase(c.index);
+      aloneFiles.push_back(c.index);
+      alone.insert(alone.end(), functions.begin(), functions.end());
+    }
   std::vector<size_t> walked(rewalk.begin(), rewalk.end());
   // A walk takes back the errors its units reported (forgetWalks) and reports what it finds; one
   // reported outside any unit (the index's) it cannot, and a file with one is not walked again here.
@@ -2771,6 +2802,12 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
       before[n].erase(std::unique(before[n].begin(), before[n].end()), before[n].end());
     }
     global.forgetWalks(*kept.parsed[walked[n]]);
+  }
+  std::vector<std::vector<const void*>> aloneBefore(alone.size());
+  for (size_t n = 0; n < alone.size(); ++n)
+  {
+    aloneBefore[n] = global.instancesWalkUses(alone[n]);
+    global.forgetWalk(alone[n]);
   }
   // A reading walk's declaration typed by that walk (decltype, auto): its type before, compared
   // with what the walk gives now (changed, what read it is out of date: from scratch).
@@ -2813,8 +2850,11 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     s.fileIndex = uint32_t(index);
     s.collectWhy = kept.options.showWhy > 0;
   }
-  global.resolveAll(walked.size(), kept.options.threads, [&](size_t n)
+  std::vector<ResolveStats> aloneStats(alone.size()); // (printed by no one: the file's stay the older walk's)
+  global.resolveAll(walked.size() + alone.size(), kept.options.threads, [&](size_t n)
   {
+    if (n >= walked.size())
+      return global.resolveFunction(alone[n - walked.size()], aloneStats[n - walked.size()]);
     size_t index = walked[n];
     global.resolveFile(*kept.parsed[index], kept.lexed[index].tokens, kept.files[index].text, kept.stats[index]);
   });
@@ -2876,6 +2916,15 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     std::set_difference(unasked.begin(), unasked.end(), after.begin(), after.end(), std::back_inserter(left));
     unasked = std::move(left);
   }
+  for (size_t n = 0; same && n < alone.size(); ++n)
+  {
+    std::vector<const void*> after = global.instancesWalkUses(alone[n]), left;
+    std::set_difference(aloneBefore[n].begin(), aloneBefore[n].end(), after.begin(), after.end(), std::back_inserter(staleUses));
+    std::set_difference(unasked.begin(), unasked.end(), after.begin(), after.end(), std::back_inserter(left));
+    unasked = std::move(left);
+  }
+  for (size_t n = 0; same && n < aloneFiles.size(); ++n)
+    walkedFiles.push_back(kept.parsed[aloneFiles[n]].get()); // (the typing of its functions' locals: those of an old body go)
   staleUses.insert(staleUses.end(), unasked.begin(), unasked.end());
   if (same)
   {
@@ -3002,6 +3051,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     codegenExit = 1;
   }
   logBuildNote("incremental: " + std::to_string(changed.size() + functionEdits.size()) + " file(s) changed (" + std::to_string(functionEdits.size()) + " with whole functions), " + std::to_string(walked.size()) + " file(s) walked again" +
+               (alone.empty() ? std::string() : ", " + std::to_string(alone.size()) + " function(s) walked again without their files") +
                (readingInstances.empty() ? std::string() : ", " + std::to_string(readingInstances.size()) + " instance(s) that read a change checked again") +
                (droppedInstances ? " (" + std::to_string(droppedInstances) + " made by codegen dropped, to be made anew)" : std::string()) +
                (kept.changedLayouts.empty() ? std::string() : ", " + std::to_string(kept.changedLayouts.size()) + " class layout(s) changed"));

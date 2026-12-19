@@ -6,7 +6,7 @@
 lambda to a member function template of a polymorphic class (`scenario.updateUntil([&]() { ... })`), with FEW and with MANY
 such neighbours in one file. One function is edited as a person types it, a check after each key, half-typed names
 included; the server's log of each check must say that it followed the edit:
-  - the front end incremental, one file walked again at most;
+  - the front end incremental, no file walked again and one function at most (the edited one);
   - no codegen in full and no rebuildLLVM declined;
   - at most MAX_EMITTED functions emitted again, and no more with MANY neighbours than with FEW;
   - at most MAX_CHECKED class instances checked (an edit that drops the old closure's instances checks those made since);
@@ -149,7 +149,9 @@ def problems(log):
     for l in log:
         if m := re.search(r"not incremental: .*|codegen in full: .*|rebuildLLVM declined .*", l):
             found.append(m.group(0))
-        if (m := re.search(r"(\d+) file\(s\) walked again", l)) and int(m.group(1)) > 1:
+        if (m := re.search(r"(\d+) file\(s\) walked again", l)) and int(m.group(1)) > 0:
+            found.append(m.group(0))
+        if (m := re.search(r"(\d+) function\(s\) walked again", l)) and int(m.group(1)) > 1:
             found.append(m.group(0))
         if m := re.search(r"(\d+) function\(s\) emitted again", l):
             emitted = int(m.group(1))

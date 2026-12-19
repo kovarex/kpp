@@ -17671,7 +17671,13 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
   // inside it belongs to it. Not a namespace's or a class's: their members are units each.
   std::optional<RecordInto> unit;
   if (!recordingInto && !activeSubst && d->kind != NodeKind::NamespaceDecl && d->kind != NodeKind::ClassDecl)
+  {
+    // (a function's walk, where it starts: a compile server's edit of its body alone walks it again from here,
+    // GlobalScope::resolveFunction)
+    if (recordingDependencies && d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->body && file && file->tokens && !probing)
+      impl.noteWalkContext(static_cast<FunctionDecl*>(d), scope, thisType, locals);
     unit.emplace(recordingDependencies ? impl.dependenciesOf(d, Impl::UNIT_Walk) : nullptr);
+  }
   size_t mark = locals.mark();
   if (!d->templateParams.empty())
   {

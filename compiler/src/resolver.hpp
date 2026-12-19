@@ -511,6 +511,13 @@ public:
   bool endRewalk(std::string& why);
   void forgetWalks(const ParsedFile& file);
   std::vector<const void*> instancesWalksUse(const ParsedFile& file);
+  // One function's walk, for a compile server's edit of its body alone (BodyGraft.cpp): whether its file's walk noted where it
+  // starts (the scope, `this` and the locals around it), its walk forgotten (as forgetWalks forgets a file's), what it asked for,
+  // and its walk again from where it starts, its statistics into stats (the file's are then not the file's walk's).
+  bool walksAlone(const FunctionDecl* f);
+  void forgetWalk(const FunctionDecl* f);
+  std::vector<const void*> instancesWalkUses(const FunctionDecl* f);
+  void resolveFunction(FunctionDecl* f, ResolveStats& stats);
   // Those of the instances (the old walks' of the files walked again, and those that the old checks of instances checked
   // again asked for: recheckInstancesOf's unasked) no walk or used instance asks for now, and what only they asked
   // for, taken out of the tables with their statistics and errors (a server's edit; a build from

@@ -3429,6 +3429,86 @@ void GlobalScope::forgetWalks(const ParsedFile& file)
   });
 }
 
+bool GlobalScope::walksAlone(const FunctionDecl* f)
+{
+  // (not one whose walk types its signature, a deduced `auto` return: what its callers read of it is its file's to give)
+  if (Impl::Walker::signatureFromWalk(const_cast<FunctionDecl*>(f)))
+    return false;
+  Impl::WalkContextShard& shard = impl->walkContextShard(f);
+  std::lock_guard lock(shard.mutex);
+  return shard.map.count(f) != 0;
+}
+
+void GlobalScope::forgetWalk(const FunctionDecl* f)
+{
+  impl->forgetDeclaredAnswers(); // (one may hold what the walk forgotten here gave)
+  std::unordered_set<const void*> units;
+  {
+    uintptr_t key = reinterpret_cast<uintptr_t>(f) + Impl::UNIT_Walk;
+    Impl::DeclDependencyShard& shard = impl->declDependencies[(key >> 6) % std::size(impl->declDependencies)];
+    std::lock_guard lock(shard.mutex);
+    if (auto it = shard.map.find(key); it != shard.map.end())
+    {
+      std::unique_ptr<Dependencies>& deps = it->second;
+      std::lock_guard l(deps->mutex);
+      deps->putBackRewrites(); // (its walk finds it as written: Walker::noteRewrite)
+      deps->list = DependencyList{};
+      deps->tidied = true;
+      units.insert(deps.get());
+    }
+  }
+  impl->forgetErrorsOf(units);
+  impl->forgetElementErrors({f});
+  // (what the old walk decided of its `if constexpr`s and cached on its locals, as forgetWalks forgets a file's)
+  forEachNode(const_cast<FunctionDecl*>(f), [](Node* n)
+  {
+    forgetConstexprDecision(n);
+    if (n->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(n)->body)
+      forEachNode(static_cast<FunctionDecl*>(n)->body, [](Node* m)
+      {
+        if (m->kind == NodeKind::VariableDecl)
+          static_cast<VariableDecl*>(m)->cachedType.store(nullptr, std::memory_order_release);
+      });
+  });
+}
+
+std::vector<const void*> GlobalScope::instancesWalkUses(const FunctionDecl* f)
+{
+  std::vector<const void*> out;
+  uintptr_t key = reinterpret_cast<uintptr_t>(f) + Impl::UNIT_Walk;
+  Impl::DeclDependencyShard& shard = impl->declDependencies[(key >> 6) % std::size(impl->declDependencies)];
+  std::lock_guard lock(shard.mutex);
+  if (auto it = shard.map.find(key); it != shard.map.end())
+  {
+    std::lock_guard l(it->second->mutex);
+    for (auto& [kind, what] : it->second->list.uses)
+      if (kind == USE_Instance || kind == USE_ClassInstance)
+        out.push_back(what);
+  }
+  std::sort(out.begin(), out.end());
+  out.erase(std::unique(out.begin(), out.end()), out.end());
+  return out;
+}
+
+void GlobalScope::resolveFunction(FunctionDecl* f, ResolveStats& stats)
+{
+  Impl::WalkContext context;
+  {
+    Impl::WalkContextShard& shard = impl->walkContextShard(f);
+    std::lock_guard lock(shard.mutex);
+    context = shard.map.at(f);
+  }
+  const ParsedFile* file = f->file;
+  Impl::Walker walker(*impl, stats, *file->tokens, file->text);
+  walker.file = file;
+  FileOfLookups walkedFile(file);
+  walker.scope = context.scope;
+  walker.thisType = context.thisType;
+  walker.locals = std::move(context.locals);
+  walker.walkingQueued = true; // (walked here, not queued as a task)
+  walker.walkDecl(f);
+}
+
 std::vector<const void*> GlobalScope::instancesWalksUse(const ParsedFile& file)
 {
   std::vector<const void*> out;

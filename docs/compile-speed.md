@@ -14,9 +14,9 @@ numbers, Factorio and OpenTTD against their own C++ builds, are in the readme's
   (read, lex, parse, index, resolve, codegen, the back end, the link), the program's size and how many
   modules were compiled or kept unchanged.
 - **The compile server's log**, `KEY.log` in the servers' directory (`%TEMP%\kpp-server\` on Windows,
-  `kpp-server-UID` in the temporary directory elsewhere): for each build, the files changed and walked again, the
-  modules assembled and the functions emitted again, and, where a build did more than its edit needs, why
-  (`not incremental: ...`, `codegen in full: ...`).
+  `kpp-server-UID` in the temporary directory elsewhere): for each build, the files changed, the files and
+  functions walked again, the modules assembled and the functions emitted again, and, where a build did more than
+  its edit needs, why (`not incremental: ...`, `codegen in full: ...`).
 - **`--verify-incremental`**: after each incremental build, the server builds again from scratch and compares
   the two (the output with its timings masked, the exit code, what was written: the IR file, or each module's
   text). A difference is an error that names the first one.
@@ -297,10 +297,15 @@ elsewhere it lists every root each build. Then, by what changed:
   and each changed function takes its new body, so the declarations the rest of the program points at stay. The
   errors and warnings found in the file move with its tokens, so those of a unit not done again (an instance kept
   with its warning) say their lines now; one in a replaced body is found again by its unit, done again, or the build
-  is one from scratch. The changed files are walked again, nothing else. A lambda in a changed body is a new one, of
-  another closure type: what was made for the old one (a generic lambda's call operators, the one codegen made for a
-  pointer to function, a template's instance it was an argument of) is taken out once the changed files are walked
-  again, as when a declaration holding the lambda is taken out.
+  is one from scratch. The changed functions are walked again, nothing else: each alone, from where its file's walk
+  started it (the scope, the class and the template parameters around it, which the server notes as it walks each
+  function), so an edit of one function of a file of a hundred walks one. A file is walked whole instead when an
+  initializer in it changed, a declaration in it was edited, a walk in it read a change, a changed function's walk
+  gives its signature (a deduced `auto` return), or the build prints the resolve's statistics (without `--quiet`: a
+  file's are its whole walk's). A lambda in a changed body is a new one, of another closure type: what was made for
+  the old one (a generic lambda's call operators, the one codegen made for a pointer to function, a template's
+  instance it was an argument of) is taken out once the changed functions are walked again, as when a declaration
+  holding the lambda is taken out.
 - **Whole declarations:** a plain function (not virtual, special, constexpr or a friend) or a function template of a
   namespace (one defined where it is declared, its types written out) added, removed, changed in its signature or its
   template header, or made private to its file or global, a data member of a plain class added or removed, a constant
