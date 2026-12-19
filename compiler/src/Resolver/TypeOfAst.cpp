@@ -3767,9 +3767,9 @@ auto GlobalScope::Impl::declaratorEnd(const ParsedFile* file, uint32_t name, uin
 
 std::string CheckerError::text() const { return placeOf(this->file, this->token) + ": error: " + this->message; }
 
-auto GlobalScope::Impl::reportCheckerError(const ParsedFile* file, uint32_t token, const std::string& message) -> void
+auto GlobalScope::Impl::reportCheckerError(const ParsedFile* file, uint32_t token, const std::string& message, bool unused) -> void
 {
-  reportCheckerError(CheckerError{file, token, message});
+  reportCheckerError(CheckerError{file, token, message, unused});
 }
 
 auto GlobalScope::Impl::reportCheckerError(const CheckerError& error) -> void

@@ -1388,7 +1388,7 @@ auto GlobalScope::Impl::Walker::checkUnusedNames(FunctionDecl* f) -> void
   if (!unusedChecksOn() || !f || !f->body || probing || activeSubst || retypingElements || !file || file->isImported)
     return;
   // (reported in a template's own walk too, where reportHere leaves errors to the instances: once for all of them)
-  auto report = [&](uint32_t token, const std::string& message) { impl.reportCheckerError(file, token, message); };
+  auto report = [&](uint32_t token, const std::string& message) { impl.reportCheckerError(file, token, message, true); };
   struct Uses
   {
     uint32_t reads = 0, writes = 0;

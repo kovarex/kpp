@@ -451,7 +451,10 @@ replaced may ask for something else now, so a note at one runs codegen in full. 
 and that no program function asks for now may be one the edit left unused (an overload added that the call takes now,
 the caller failing before the call): when the edit took a naming away, it is asked about with the functions made on
 demand, and one that no text reaches is no error of the program (codegen in full, which counts the errors of what it
-emits only). A build that generates no code leaves what changed to the next one, and one that stops at the checker's
+emits only). A check (`--check`, an editor's) with the checker's errors generates no code, its kept session left as it
+was: codegen keeps no session across an error that follows from a checker's, so that check and the clean one after it
+would each generate the whole program. Errors of names declared and never used alone are no such errors: codegen runs
+and follows the edit. A build that generates no code leaves what changed to the next one, and one that stops at the checker's
 errors after codegen assembled its modules compiles none of them: the next build assembles them again and compiles
 them, the program piece of its own that the stopped build gave an edited file too. A class instance that a build
 generating no code took out (a parse error took its only use out) and that a build since made again (the error fixed)
