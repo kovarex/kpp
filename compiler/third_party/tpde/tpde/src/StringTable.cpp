@@ -4,6 +4,8 @@
 #include "tpde/StringTable.hpp"
 
 #include <cstring>
+// kpp: standard headers this file uses (MSVC's library includes fewer of them from one another)
+#include <string_view>
 
 namespace tpde {
 

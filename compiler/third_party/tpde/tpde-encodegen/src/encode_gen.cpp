@@ -36,6 +36,14 @@
 #include "arm64/Target.hpp"
 #include "encode_gen.hpp"
 #include "x64/Target.hpp"
+// kpp: standard headers this file uses (MSVC's library includes fewer of them from one another)
+#include <algorithm>
+#include <iterator>
+#include <map>
+#include <memory>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 using namespace tpde_encgen;
 
@@ -175,7 +183,8 @@ bool const_to_bytes(const llvm::DataLayout &dl,
     auto c0 = llvm::ConstantInt::get(ctx, llvm::APInt(32, 0, false));
 
     for (auto i = 0u; i < num_elements; ++i) {
-      auto idx = llvm::ConstantInt::get(ctx, llvm::APInt(32, i, false));
+      // kpp: the value as uint64_t (clang-cl takes `false` for a null pointer too, so APInt's constructor of words fit)
+      auto idx = llvm::ConstantInt::get(ctx, llvm::APInt(32, uint64_t(i), false));
       auto agg_off = dl.getIndexedOffsetInType(ty, {c0, idx});
       const_to_bytes(dl, CA->getAggregateElement(i), bytes, off + agg_off);
     }

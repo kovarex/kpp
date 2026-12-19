@@ -11,6 +11,11 @@
 #include <llvm/Target/TargetMachine.h>
 
 #include "../Target.hpp"
+// kpp: standard headers this file uses (MSVC's library includes fewer of them from one another)
+#include <array>
+#include <iterator>
+#include <optional>
+#include <utility>
 
 namespace tpde_encgen::arm64 {
 

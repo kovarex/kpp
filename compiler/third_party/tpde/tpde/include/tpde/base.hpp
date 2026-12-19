@@ -5,6 +5,30 @@
 #pragma once
 #include <cassert>
 #include <cstdint>
+// kpp: the standard headers TPDE's files use, which MSVC's library does not include from one another as libstdc++ and
+// libc++ do (every file of tpde, tpde-llvm and tpde-kir includes this one)
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <concepts>
+#include <cstring>
+#include <functional>
+#include <initializer_list>
+#include <iterator>
+#include <limits>
+#include <map>
+#include <memory>
+#include <optional>
+#include <ranges>
+#include <span>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <type_traits>
+#include <unordered_map>
+#include <utility>
+#include <variant>
+#include <vector>
 
 #ifdef TPDE_LOGGING
   #include <spdlog/spdlog.h>

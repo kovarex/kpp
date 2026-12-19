@@ -34,7 +34,11 @@ into an x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR), on Linux (clang) or W
   - x86-64 alone: tpde-llvm/src/LLVMCompiler.cpp includes an architecture's compiler under its TPDE_ARCH_ macro,
     tpde/src/ElfMapper.cpp uses disarm only on AArch64.
   - A Windows host: tpde/src/ElfMapper.cpp includes unistd.h only where it maps an object (`__unix__`); elsewhere its
-    mapper is TPDE's own stand-in, which maps nothing (kpp uses no JIT).
+    mapper is TPDE's own stand-in, which maps nothing (kpp uses no JIT). MSVC's standard library includes fewer of its
+    headers from one another than libstdc++ and libc++: tpde/include/tpde/base.hpp, which every file of tpde,
+    tpde-llvm and tpde-kir includes, includes the ones they use, and the few files that do not include it and
+    tpde-encodegen's include theirs. tpde-encodegen/src/encode_gen.cpp gives APInt its value as uint64_t (clang-cl
+    takes `false` for a null pointer too, so the constructor of words fit as well).
 - tpde-kir/ is kpp's: tpde-llvm (src, include) compiling kpp's own IR (src/Kir/, kir) instead of an LLVM module, its
   `llvm::` IR classes `kir::`'s of the same names and members, LLVM 19's branches alone. Where it does what tpde-llvm
   does another way, the code is marked `kpp`: a value's number kept in kir's instruction (no lookup tables), a global's

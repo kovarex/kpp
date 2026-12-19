@@ -5,6 +5,9 @@
 #include <array>
 #include <cstring>
 #include <span>
+// kpp: standard headers this file uses (MSVC's library includes fewer of them from one another)
+#include <utility>
+#include <variant>
 
 namespace tpde {
 

@@ -10,6 +10,11 @@
 #include <llvm/CodeGen/MachineFunction.h>
 #include <llvm/CodeGen/MachineInstr.h>
 #include <llvm/Support/raw_ostream.h>
+// kpp: standard headers this file uses (MSVC's library includes fewer of them from one another)
+#include <functional>
+#include <initializer_list>
+#include <optional>
+#include <utility>
 
 namespace tpde_encgen {
 

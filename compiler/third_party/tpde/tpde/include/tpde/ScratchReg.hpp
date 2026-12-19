@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #pragma once
+// kpp: standard headers this file uses (MSVC's library includes fewer of them from one another)
+#include <utility>
 
 namespace tpde {
 

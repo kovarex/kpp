@@ -16,6 +16,11 @@
 #include <llvm/MC/MCInstrInfo.h>
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/Target/TargetMachine.h>
+// kpp: standard headers this file uses (MSVC's library includes fewer of them from one another)
+#include <array>
+#include <optional>
+#include <span>
+#include <utility>
 
 
 using namespace std::literals;
