@@ -725,6 +725,9 @@ public:
   // template, private or protected or private to its file does not count. Made at the first ask, again after the index changed
   // or an edit forgot an alias's declared type (it may name another instance now: a constant's edit).
   std::string aliasNameOf(const Ty* t);
+  // Makes aliasNameOf's table now, as its first ask would (the driver, on a thread of its own as code generation starts: the
+  // emitters that ask then find it made, where they waited for the first asker).
+  void prepareAliasNames();
   // A message with each template instance's name replaced by its alias as aliasNameOf chooses it (`EntityID` for
   // `ID<EntityPrototype>`, `std::Vector<EntityID>`; kovarex, 2026-11-21: "use this in error messages as well, this would make
   // them much more readable"): the build's errors and warnings as printed. A name another class instance prints alike, or

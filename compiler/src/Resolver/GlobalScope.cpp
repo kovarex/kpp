@@ -4359,6 +4359,12 @@ std::string GlobalScope::aliasNameOf(const Ty* t)
   return it == impl->aliasNames.end() ? std::string() : it->second;
 }
 
+void GlobalScope::prepareAliasNames()
+{
+  std::lock_guard lock(impl->aliasNamesMutex);
+  makeAliasNames();
+}
+
 std::string GlobalScope::withAliasNames(const std::string& message)
 {
   if (message.find('<') == std::string::npos)

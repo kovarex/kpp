@@ -1028,6 +1028,19 @@ void runCodegen(Build& build)
                                   .foldInstances = !options.noFold && !options.viaCpp, // (C++'s compiler gets each instance)
                                   .form = moduleFormFor(options, tpde)};
     global.forgetEmitted(); // (a compile server's earlier builds': what this generation emits counts)
+    // qualifiednameof's alias table, made beside the emission's start, where its first asker made it while the other emitters
+    // that asked waited. Not where the emitters record what each function read (a compile server's: the first asker's).
+    struct AliasNames
+    {
+      std::thread thread;
+      ~AliasNames()
+      {
+        if (thread.joinable())
+          thread.join();
+      }
+    } aliasNames;
+    if (!GlobalScope::recordsDependencies())
+      aliasNames.thread = std::thread([&global] { global.prepareAliasNames(); });
     cg = generateLLVM(parsed, global, symbols, codegenOptions, servingBuild() ? &build.codegen : nullptr, backEnd ? &stream : nullptr);
     cg.changedModules.clear();
     if (backEnd)
