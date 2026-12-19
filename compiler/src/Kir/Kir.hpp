@@ -26,6 +26,7 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include "ModulePieces.hpp"
 
 namespace kir
 {
@@ -865,6 +866,9 @@ namespace kir
     // Its line in the module's text (KirSlice.cpp): a variable's or an alias's whole line, a function's `define` (up to
     // its body's `{`) or `declare` line.
     std::string_view line;
+    // Read from pieces (ModulePieces): the base its piece's own metadata ids are numbered from (its line's, a function's
+    // body's: Module::referenceAt), 0 where they are the module's.
+    uint32_t textBase = 0;
 
     llvm::StringRef getName() const { return llvm::StringRef(name.data(), name.size()); }
     Type* getValueType() const { return valueType; }
@@ -1826,7 +1830,9 @@ namespace kir
     Arena arena;
     TypeTable types;
     DataLayout layout;
-    std::string_view text;           // the module's text, which names point into
+    std::string_view text;           // the module's text, which names point into (read from pieces: their head)
+    const ModulePieces* pieces = nullptr; // read from pieces: those (their placeholders' tables)
+    std::string definedAttributes;   // read from pieces: what the text has after each defined function's parameters
     std::string_view triple;
     std::string_view sourceFileName;
     std::string_view moduleAsm;      // `module asm` lines, joined
@@ -1839,6 +1845,7 @@ namespace kir
     {
       const char* at = nullptr;   // after `!N = ` (its `distinct` if any)
       uint32_t length = 0;
+      uint32_t base = 0;          // read from pieces: the base of the piece it is in (referenceAt)
     };
     std::vector<Node> metadata;
     // Named metadata: `!llvm.dbg.cu = !{!3}` and the like: the numbers each lists.
@@ -1864,9 +1871,9 @@ namespace kir
     Metadata* debugNode(uint32_t number);
     // An expression as a debug record or a global variable's expression writes it: a node's number (`!12`), or the
     // node itself (`!DIExpression(DW_OP_deref)`), made once per text.
-    DIExpression* debugExpression(std::string_view text);
+    DIExpression* debugExpression(std::string_view text, uint32_t base = 0);
     // A node written in place of a reference (`file: !DIFile(...)`): the numbered one alike, or one made once per key.
-    Metadata* debugInline(std::string_view text);
+    Metadata* debugInline(std::string_view text, uint32_t base = 0);
     // Locations (DILocation numbers, 0 for none): whether two are alike (LLVM's one node: the same fields, their scope the
     // same node), and a location's line. A location is not made canonical: there are many, and few are asked whether
     // they are alike.
@@ -1874,6 +1881,47 @@ namespace kir
     // Whether two local variables are alike (LLVM's one node), which are not made canonical either.
     bool sameVariable(const DILocalVariable* a, const DILocalVariable* b);
     uint32_t locationLine(uint32_t number);
+    // A reference to a node at `at` (`!` and a number, or with pieces a placeholder: `!T` or `!G` and a key) in a text of the
+    // module that goes on to `end` at least, whose own metadata ids are numbered from base (pieces::ownIdAt; 0 where they
+    // are the module's): kind Number with the node's number, Null for a placeholder of a node none was made of (the text has
+    // `null` there, padded to its width), None for no reference; length, the characters it takes.
+    struct Reference
+    {
+      enum Kind : uint8_t { None, Number, Null } kind = None;
+      uint32_t number = 0;
+      uint32_t length = 0;
+    };
+    Reference referenceAt(const char* at, const char* end, uint32_t base) const
+    {
+      Reference reference;
+      if (at >= end || *at != '!' || at + 1 >= end)
+        return reference;
+      if (pieces && pieces->placeholders && (at[1] == 'T' || at[1] == 'G'))
+      {
+        if (std::optional<uint64_t> key = pieces::placeholderAt(at - 1, size_t(end - at + 1), 1, at[1]))
+        {
+          uint32_t id = pieces::idIn(at[1] == 'G' ? pieces->globals : pieces->types, *key);
+          reference.kind = id ? Reference::Number : Reference::Null;
+          reference.number = id;
+          reference.length = 18;
+        }
+        return reference;
+      }
+      if (at[1] < '0' || at[1] > '9')
+        return reference;
+      const char* p = at + 1;
+      uint64_t number = 0;
+      while (p < end && *p >= '0' && *p <= '9')
+        number = number * 10 + uint64_t(*p++ - '0');
+      uint32_t local = 0;
+      if (base && pieces::ownIdAt(at, nullptr, end, local))
+        number += base;
+      reference.kind = Reference::Number;
+      reference.number = uint32_t(number);
+      reference.length = uint32_t(p - at);
+      return reference;
+    }
+
     // A numbered node's text, empty for none.
     std::string_view node(uint32_t number) const
     {
@@ -1906,6 +1954,10 @@ namespace kir
   // Reads a module text that kpp's code generation wrote. On text it does not take (a construct kpp never writes, or
   // a mistake), it returns null with `error` set: the caller reads that module with LLVM.
   std::unique_ptr<Module> readModule(std::string_view text, std::string& error);
+  // The same of a module's pieces (ModulePieces: the module of their text, read where each piece is), attributes given to
+  // every function defined after its parameters, as the driver writes them into the text (driver::forTarget). The module
+  // holds what the pieces hold: they outlive it.
+  std::unique_ptr<Module> readModule(const ModulePieces& pieces, std::string_view attributes, std::string& error);
 
   // The text LLVM's back end reads to compile `functions` of `module` (as read) as it compiles them from the module's whole
   // text after keepOnly (backend.cpp), so that its object of them is the same (KirSlice.cpp); false with `why` set where

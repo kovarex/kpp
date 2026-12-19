@@ -112,6 +112,16 @@ So an edit compiles again the modules its definitions are in, and a module's tex
 or caller reached its definitions first. A module defines the string literals and constant tables its texts name
 and no other: a call emitted as its callee's body leaves out an argument the body does not read (`take("dropped")`).
 
+A module is assembled as pieces (src/ModulePieces.hpp): its head (the target, the types and declarations it names, the
+shared definitions), its debug metadata, its definitions and its aliases. A definition is the text codegen keeps of
+it, made once on the thread that emitted it and never changed after; the pieces hold it as it is, so that codegen
+replacing or freeing its own (a compile server's next build) leaves it to the back end. With `--debug-info` a
+definition numbers its metadata from 0, and with variables it names debug types and globals by placeholder: in its
+module its numbers start at its base (the definitions' bases one after another), and the placeholders' nodes are
+the module's tables. The module's text writes the pieces in that order, each definition's metadata before its body
+(LLVM's parser reads a node before what names it), its numbers and placeholders written in; kir's reader reads the
+pieces where they are, by the same rules (below).
+
 A debug build writes each module as two pieces: its program piece, what the program's own functions hold (their
 definitions, their lambdas' call operators, catch filters and static locals), and its instance piece, the rest.
 The program pieces are whole once level 0 ends (its barrier). Where kpp's own back end compiles the objects
@@ -156,7 +166,10 @@ variables), which gdb reads as it reads LLVM's. The build's report counts the fu
 functions, LLVM M`). A text kir's reader does not read (it reads what kpp writes) is compiled from LLVM's module, which
 a warning says. `KPP_KIR=off` has TPDE compile every module from LLVM's module of its whole text (the DWARF then
 src/tpdedwarf.cpp's), and `KPP_KIR=check` each module both ways, failing it where the two objects differ (written
-beside the module as `.kir.o` and `.llvm.o`) or kir's reader does not read the text. `KPP_BACKEND=llvm` leaves every
+beside the module as `.kir.o` and `.llvm.o`) or kir's reader does not read the text. With `KPP_KIR=check` codegen
+keeps each module's pieces too (above, "Codegen"), which kir's reader reads where they are, and the module fails
+where TPDE's object of that module is not its object of the text (`.pieces.o` and `.kir.o`) or the reader does not
+read them. `KPP_BACKEND=llvm` leaves every
 function to LLVM, to compare; `KPP_BACKEND=tpde` asks for TPDE, an error in a kpp without it. CI's linux_build builds
 such a kpp, and linux_spec and linux_backends run the specification with it ([build.md](build.md), "Continuous
 integration").

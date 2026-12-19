@@ -1,0 +1,80 @@
+// spec: KPP_KIR=check (CI's linux_backends, with debug information) has TPDE compile each module from kir's module of its pieces too (its head, its debug metadata, its definitions as codegen keeps them, each numbering its own metadata from 0 and naming debug types and globals by placeholder, and its aliases: ModulePieces), the module failing where that object is not the one of its text: globals described in a module's head and in its definitions, debug types, a folded instance (an alias), an exception's landing pad and a function LLVM compiles from the slice kir makes of the pieces (`7 3 12 12 12 3 caught 2`)
+// target: linux (TPDE compiles linux x86-64's debug builds from kir)
+// arch: x86_64 (x86's SSE: intrin.h, which another processor's C headers refuse)
+// env: KPP_KIR=check
+// kpp: --debug-info
+extern "C" import "intrin.h";
+
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+struct Size
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+class Counter
+{
+public:
+  i32 add(i32 n)
+  {
+    this.total += n;
+    return this.total;
+  }
+
+private:
+  i32 total = 0;
+};
+
+i32 seen = 3; // (a global the debug information describes)
+
+// two instances, one folded into the other
+template<typename T>
+i32 sumOf(T p) { return p.x + p.y; }
+
+// LLVM's: vector values
+i32 widened(Point p)
+{
+  __m128i sum = _mm_add_epi32(_mm_set1_epi32(p.x), _mm_set1_epi32(p.y));
+  return _mm_cvtsi128_si32(sum);
+}
+
+i32 counted()
+{
+  static i32 calls = 0; // (a global in the function's definition)
+  calls += 1;
+  return calls;
+}
+
+i32 checked(i32 n)
+{
+  if (n > 1)
+    throw n;
+  return n;
+}
+
+i32 main()
+{
+  Counter counter;
+  counter.add(3);
+  i32 total = counter.add(4);
+  Point p{5, 7};
+  Size s{6, 6};
+  counted();
+  counted();
+  std::String caught = "none";
+  try
+  {
+    checked(2);
+  }
+  catch (i32 n)
+  {
+    caught = std::toString("caught ", n);
+  }
+  std::println(total, " ", seen, " ", widened(p), " ", sumOf(p), " ", sumOf(s), " ", counted(), " ", caught);
+  return 0;
+}

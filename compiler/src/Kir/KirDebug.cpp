@@ -235,12 +235,11 @@ namespace kir
       return negative ? uint64_t(-int64_t(result)) : result;
     }
 
-    // A reference's number (`!12`), NONE for `null` or anything else.
-    uint32_t reference(std::string_view value)
+    // A reference's number (`!12`, or with pieces a placeholder: Module::referenceAt), NONE for `null` or anything else.
+    uint32_t reference(const Module& module, std::string_view value, uint32_t base)
     {
-      if (value.size() < 2 || value[0] != '!' || value[1] < '0' || value[1] > '9')
-        return NONE;
-      return uint32_t(number(value.substr(1)));
+      Module::Reference found = module.referenceAt(value.data(), value.data() + value.size(), base);
+      return found.kind == Module::Reference::Number ? found.number : NONE;
     }
 
     unsigned named(std::string_view value, const Names& names)
@@ -284,8 +283,10 @@ namespace kir
         key.push_back(digits[--count]);
     }
 
-    // A node's key: its text, the numbers of the nodes it names canonical (and their padding left out).
-    void keyOf(Module& module, std::string_view text, Key& key)
+    // A node's key: its text, the numbers of the nodes it names canonical (and their padding left out), base the one its
+    // own ids are numbered from (Module::referenceAt): a placeholder of a node none was made of is `null` and its padding,
+    // as the module's text has it.
+    void keyOf(Module& module, std::string_view text, uint32_t base, Key& key)
     {
       for (size_t i = 0; i < text.size();)
       {
@@ -298,17 +299,21 @@ namespace kir
           i = close;
           continue;
         }
-        if (c == '!' && i + 1 < text.size() && text[i + 1] >= '0' && text[i + 1] <= '9')
-        {
-          uint32_t named = 0;
-          for (++i; i < text.size() && text[i] >= '0' && text[i] <= '9'; ++i)
-            named = named * 10 + uint32_t(text[i] - '0');
-          while (i < text.size() && text[i] == ' ') // (a reference's padding)
-            ++i;
-          key.push_back('!');
-          appendNumber(key, module.canonical(named));
-          continue;
-        }
+        if (c == '!')
+          if (Module::Reference found = module.referenceAt(text.data() + i, text.data() + text.size(), base); found.kind != Module::Reference::None)
+          {
+            i += found.length;
+            if (found.kind == Module::Reference::Null)
+            {
+              key.append("null              ");
+              continue;
+            }
+            while (i < text.size() && text[i] == ' ') // (a reference's padding)
+              ++i;
+            key.push_back('!');
+            appendNumber(key, module.canonical(found.number));
+            continue;
+          }
         key.push_back(c);
         ++i;
       }
@@ -336,7 +341,7 @@ namespace kir
       return d.canonical[number] = number;
     d.canonical[number] = MAKING;
     Key key;
-    keyOf(*this, text, key);
+    keyOf(*this, text, metadata[number].base, key);
     DebugNodes::Alike& alike = d.alikeOf(*this, key.str());
     if (alike.first == NONE)
     {
@@ -357,6 +362,7 @@ namespace kir
     struct Maker
     {
       Module& module;
+      uint32_t base = 0; // (the one the text's own ids are numbered from: Module::referenceAt)
 
       // A string's value: its escapes (`\22`, `\\`) undone, as LLVM's parser undoes them.
       llvm::StringRef string(std::string_view value)
@@ -389,10 +395,10 @@ namespace kir
 
       Metadata* node(std::string_view value)
       {
-        if (uint32_t number = reference(value); number != NONE)
+        if (uint32_t number = reference(module, value, base); number != NONE)
           return module.debugNode(number);
         if (value.starts_with("!DI") || value.starts_with("!{") || value.starts_with("distinct !"))
-          return module.debugInline(value);
+          return module.debugInline(value, base);
         return nullptr;
       }
 
@@ -496,7 +502,7 @@ namespace kir
             if (key == "var")
               expression->variable = as<DIGlobalVariable>(value);
             else if (key == "expr")
-              expression->expression = module.debugExpression(value);
+              expression->expression = module.debugExpression(value, base);
           });
           return expression;
         }
@@ -733,20 +739,20 @@ namespace kir
       d.nodes.resize(metadata.size(), nullptr);
     if (Metadata* known = d.nodes[first])
       return known;
-    return Maker{*this}.make(node(first), first, d.nodes[first]);
+    return Maker{*this, metadata[first].base}.make(node(first), first, d.nodes[first]);
   }
 
-  Metadata* Module::debugInline(std::string_view text)
+  Metadata* Module::debugInline(std::string_view text, uint32_t base)
   {
     if (!debugNodes)
       debugNodes = new DebugNodes;
     if (text.starts_with("distinct "))
     {
       Metadata* made = nullptr; // (each its own node)
-      return Maker{*this}.make(text, NONE, made);
+      return Maker{*this, base}.make(text, NONE, made);
     }
     Key key;
-    keyOf(*this, text, key);
+    keyOf(*this, text, base, key);
     {
       DebugNodes::Alike& alike = debugNodes->alikeOf(*this, key.str());
       if (alike.first != NONE)
@@ -755,7 +761,7 @@ namespace kir
         return alike.node;
     }
     Metadata* made = nullptr; // (a node written in place is in no cycle: kept once the nodes it names are made)
-    Maker{*this}.make(text, NONE, made);
+    Maker{*this, base}.make(text, NONE, made);
     debugNodes->alikeOf(*this, key.str()).node = made;
     return made;
   }
@@ -783,8 +789,8 @@ namespace kir
     if (!a || !b || a->line != b->line || a->arg != b->arg || a->scope != b->scope || a->name != b->name)
       return false;
     Key first, second; // (alike so far, which kpp writes none of: alike when their keys are)
-    keyOf(*this, node(a->number), first);
-    keyOf(*this, node(b->number), second);
+    keyOf(*this, node(a->number), a->number < metadata.size() ? metadata[a->number].base : 0, first);
+    keyOf(*this, node(b->number), b->number < metadata.size() ? metadata[b->number].base : 0, second);
     return first.str() == second.str();
   }
 
@@ -794,9 +800,9 @@ namespace kir
     return location ? location->line : 0;
   }
 
-  DIExpression* Module::debugExpression(std::string_view text)
+  DIExpression* Module::debugExpression(std::string_view text, uint32_t base)
   {
-    if (uint32_t number = reference(text); number != NONE)
+    if (uint32_t number = reference(*this, text, base); number != NONE)
       return llvm::dyn_cast_or_null<DIExpression>(debugNode(number));
     if (!text.starts_with("!DIExpression("))
       return nullptr;
@@ -804,7 +810,7 @@ namespace kir
       debugNodes = new DebugNodes;
     DIExpression*& known = debugNodes->expressions[text];
     if (!known)
-      known = Maker{*this}.expression(split(text).body);
+      known = Maker{*this, base}.expression(split(text).body);
     return known;
   }
 }

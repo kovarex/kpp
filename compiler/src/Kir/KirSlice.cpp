@@ -13,6 +13,9 @@
 //   global variables, retained types and enumerations: keepOnly's, so not their nodes);
 // - the named types all of that names, through the types they name;
 // - the attribute groups, target and module asm, all of them.
+// Of a module read from its pieces (ModulePieces), what it takes of each is as the module's text has it: a definition's own
+// metadata ids numbered from its base, its placeholders written as their ids, the driver's attributes after each defined
+// function's parameters (appendText), so that the slice is the one the text gives.
 #include "Kir.hpp"
 #include <cstring>
 #include <unordered_map>
@@ -162,19 +165,20 @@ namespace kir
           }
         for (unsigned i = 0; i < function.debugRecordCount; ++i)
           constant(function.debugRecords[i].location);
-        references(function.line, false);
-        references(function.body, false);
+        references(function.line, function.textBase, false);
+        references(function.body, function.textBase, false);
       }
 
       // The nodes (`!12`) and named types (`%closure.12ab`; a local value named like one only adds the type) text names, in
       // the slice; where a node's text names a global value (`ptr @x`), no slice.
-      void references(std::string_view text, bool node)
+      void references(std::string_view text, uint32_t base, bool node)
       {
         const char* p = text.data();
         const char* end = p + text.size();
         while (p < end)
         {
           char c = *p;
+          Module::Reference reference = c == '!' && module.pieces ? module.referenceAt(p, end, base) : Module::Reference();
           if (c == '"')
             p = afterString(p, end);
           else if (c == '%')
@@ -188,11 +192,19 @@ namespace kir
             }
             p = nameEnd;
           }
-          else if (c == '!' && p + 1 < end && p[1] >= '0' && p[1] <= '9')
+          else if (reference.kind == Module::Reference::Null)
+            p += reference.length;
+          else if (c == '!' && p + 1 < end && ((p[1] >= '0' && p[1] <= '9') || reference.kind == Module::Reference::Number))
           {
             uint64_t number = 0;
-            for (++p; p < end && *p >= '0' && *p <= '9'; ++p)
-              number = number * 10 + uint64_t(*p - '0');
+            if (reference.kind == Module::Reference::Number)
+            {
+              number = reference.number;
+              p += reference.length;
+            }
+            else
+              for (++p; p < end && *p >= '0' && *p <= '9'; ++p)
+                number = number * 10 + uint64_t(*p - '0');
             if (number == empty)
               continue;
             if (number >= nodes.size() || !module.metadata[number].at)
@@ -290,12 +302,37 @@ namespace kir
         return out;
       }
 
+      // text as the module's text has it, appended to out: of a module read from its pieces, its own metadata ids numbered
+      // from base and its placeholders written as their ids, as ModulePieces::text writes them.
+      void appendText(std::string& out, std::string_view text, uint32_t base)
+      {
+        const ModulePieces* pieces = module.pieces;
+        size_t at = out.size();
+        out += text;
+        if (!pieces || !pieces->numbered || (base == 0 && !pieces->placeholders))
+          return;
+        std::vector<uint32_t> places;
+        pieces::renumber(out.data() + at, text.size(), base, pieces->placeholders ? &places : nullptr);
+        if (pieces->placeholders)
+          pieces::resolve(out.data() + at, text.size(), places, pieces->types, pieces->globals);
+      }
+
+      // A defined function's line as the module's text has it: the driver's attributes after its parameters.
+      void appendDefinitionLine(std::string& out, const Function& function)
+      {
+        std::string_view line = function.line;
+        appendText(out, line.substr(0, function.afterParameters), function.textBase);
+        out += module.definedAttributes;
+        appendText(out, line.substr(function.afterParameters), function.textBase);
+      }
+
       // Function definition `function`'s stub: its header without its comdat, personality and attachments, over a body of
       // one `unreachable`.
       void appendStub(std::string& out, const Function& function)
       {
         std::string_view line = function.line;
-        out.append(line.data(), function.afterParameters);
+        appendText(out, line.substr(0, function.afterParameters), function.textBase);
+        out += module.definedAttributes;
         const char* p = line.data() + function.afterParameters;
         const char* end = line.data() + line.size();
         unsigned skipWords = 0;
@@ -337,11 +374,11 @@ namespace kir
       {
         if (variable.initializerText.empty())
         {
-          out += variable.line;
+          appendText(out, variable.line, variable.textBase);
           out += '\n';
           return;
         }
-        out.append(variable.line.data(), size_t(variable.initializerText.data() - variable.line.data()));
+        appendText(out, variable.line.substr(0, size_t(variable.initializerText.data() - variable.line.data())), variable.textBase);
         out += "zeroinitializer";
         if (!variable.section.empty())
         {
@@ -420,27 +457,27 @@ namespace kir
     // initializer)
     for (size_t i = 0; i < module.functions.size(); ++i)
       if (const Function& function = *module.functions[i]; slicer.functions[i] == 1)
-        slicer.references(function.defined ? function.line.substr(0, function.afterParameters) : function.line, false);
+        slicer.references(function.defined ? function.line.substr(0, function.afterParameters) : function.line, function.textBase, false);
     for (size_t i = 0; i < module.globalVariables.size(); ++i)
       if (const GlobalVariable& variable = *module.globalVariables[i]; slicer.variables[i])
         slicer.references(variable.initializerText.empty()
                             ? variable.line
                             : variable.line.substr(0, size_t(variable.initializerText.data() - variable.line.data())),
-                          false);
+                          variable.textBase, false);
     for (size_t i = 0; i < module.aliases.size(); ++i)
       if (slicer.aliases[i])
-        slicer.references(module.aliases[i]->line, false);
+        slicer.references(module.aliases[i]->line, module.aliases[i]->textBase, false);
     while (!slicer.work.empty())
     {
       uint32_t number = slicer.work.back();
       slicer.work.pop_back();
-      slicer.references(slicer.nodeText(number), true);
+      slicer.references(slicer.nodeText(number), module.metadata[number].base, true);
     }
     while (!slicer.typeWork.empty())
     {
       uint32_t line = slicer.typeWork.back();
       slicer.typeWork.pop_back();
-      slicer.references(module.typeLines[line], false);
+      slicer.references(module.typeLines[line], 0, false);
     }
     if (!slicer.why.empty())
     {
@@ -496,7 +533,7 @@ namespace kir
     for (size_t i = 0; i < module.aliases.size(); ++i)
       if (slicer.aliases[i])
       {
-        slice += module.aliases[i]->line;
+        slicer.appendText(slice, module.aliases[i]->line, module.aliases[i]->textBase);
         slice += '\n';
       }
     for (size_t i = 0; i < module.functions.size(); ++i)
@@ -504,8 +541,8 @@ namespace kir
       const Function& function = *module.functions[i];
       if (slicer.functions[i] == 2)
       {
-        slice += function.line;
-        slice += function.body;
+        slicer.appendDefinitionLine(slice, function);
+        slicer.appendText(slice, function.body, function.textBase);
         slice += '\n';
       }
       else if (slicer.functions[i] == 1 && function.defined)
@@ -534,7 +571,7 @@ namespace kir
         slice += '!';
         slice += std::to_string(number);
         slice += " = ";
-        slice += slicer.nodeText(number);
+        slicer.appendText(slice, slicer.nodeText(number), module.metadata[number].base);
         slice += '\n';
       }
     slice += '!';

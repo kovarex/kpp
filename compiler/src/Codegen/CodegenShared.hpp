@@ -3,6 +3,7 @@
 // moved without a change).
 #pragma once
 #include "codegen.hpp"
+#include "ModulePieces.hpp"
 #include "NameHash.hpp"
 #include "Ast/AstWalk.hpp"
 #include "consteval.hpp"
@@ -244,7 +245,7 @@ namespace codegen
     {
       std::string name;  // the IR name it defines (empty for a helper placed in its home module)
       std::string owner; // the function whose emission added it: itself, or the function a lambda is written in
-      std::string text;
+      KeptText text; // (shared with the module pieces that hold it: ModulePieces.hpp)
       std::vector<std::pair<uint32_t, uint32_t>> names; // the `@names` in the text (offset, length), in order, as moduleText scans them
       std::vector<std::pair<uint32_t, uint32_t>> types; // the `%struct...`/`%closure...` it names
       bool counted = false; // one of the build's functions (result.functions): not a catch filter, nor a global's constructor
@@ -601,6 +602,8 @@ namespace codegen
     // the end that every name level 0 uses and only a later text defines has a barrier declaration,
     // and that it is its definition's (B's review: test-only until the pieces rely on it).
     bool checkBarrier = getenv("KPP_CHECK_BARRIER") != nullptr;
+    // The build keeps each module's pieces beside its text (CodegenOptions::pieces, CodegenResult::pieces).
+    bool keepPieces = false;
     // The pieces: a debug build of several modules (the builds that home their globals) has each
     // module's text in two, the output's modules being the program pieces (0..M-1), then the instance
     // pieces (M..2M-1). A module's program piece holds what the functions the program writes (level
@@ -801,63 +804,21 @@ namespace codegen
   };
 
   // A metadata id as the IR text writes it: ten digits, zeros before (`%010u`), at to[0..9].
-  inline void writeDebugId(char* to, uint32_t id)
-  {
-    for (int k = 9; k >= 0; --k)
-    {
-      to[k] = char('0' + id % 10);
-      id /= 10;
-    }
-  }
+  inline void writeDebugId(char* to, uint32_t id) { pieces::writeId(to, id); }
 
   // --debug-info: a definition's own metadata ids (Emitter::debugId: `!` and ten digits, after a
-  // space or at a line's start) become base + its own id, in place. Returns how many it used. With
+  // space or at a line's start) become base + its own id, in place (pieces::renumber). Returns how many it used. With
   // marks, the place (offset + its place in text) of every `!T` and `!G` it passes is added to marks,
   // in order: what appendDebugTypes would otherwise find again by a scan of the whole text.
   inline uint32_t renumberDebugIds(char* text, size_t size, uint32_t base, std::vector<uint32_t>* marks = nullptr, size_t offset = 0)
   {
-    uint32_t used = 0;
-    for (char* at = (char*)memchr(text, '!', size); at; at = (char*)memchr(at + 1, '!', text + size - at - 1))
-    {
-      if (marks && at + 1 < text + size && (at[1] == 'T' || at[1] == 'G'))
-        marks->push_back(uint32_t(offset + size_t(at - text)));
-      if (at + 11 > text + size || (at > text && at[-1] != ' ' && at[-1] != '\n') || (at + 11 < text + size && isdigit((unsigned char)at[11])))
-        continue;
-      uint32_t local = 0;
-      bool digits = true;
-      for (int k = 1; k <= 10 && digits; ++k)
-        if (isdigit((unsigned char)at[k]))
-          local = local * 10 + uint32_t(at[k] - '0');
-        else
-          digits = false;
-      if (!digits)
-        continue;
-      writeDebugId(at + 1, base + local);
-      used = std::max(used, local + 1);
-    }
-    return used;
+    return pieces::renumber(text, size, base, marks, offset);
   }
 
-  // --debug-info with variables: the key of a placeholder at text[at] (`!` and its letter, `T` a
-  // type's, `G` a global's, and 16 hex digits, after a blank, before a delimiter:
-  // Emitter::debugTypePlaceholder, debugGlobal), or nothing.
+  // --debug-info with variables: the key of a placeholder at text[at] (pieces::placeholderAt), or nothing.
   inline std::optional<uint64_t> debugTypeKeyAt(std::string_view text, size_t at, char letter = 'T')
   {
-    if (at == 0 || text[at - 1] != ' ' || at + 18 > text.size() || text[at] != '!' || text[at + 1] != letter ||
-        (at + 18 < text.size() && !strchr(",)} \n", text[at + 18])))
-      return std::nullopt;
-    uint64_t key = 0;
-    for (size_t i = at + 2; i < at + 18; ++i)
-    {
-      char c = text[i];
-      if (c >= '0' && c <= '9')
-        key = key * 16 + uint64_t(c - '0');
-      else if (c >= 'a' && c <= 'f')
-        key = key * 16 + uint64_t(c - 'a' + 10);
-      else
-        return std::nullopt;
-    }
-    return key;
+    return pieces::placeholderAt(text, at, letter);
   }
 
   // What a module text reserves past the texts it is assembled from: room for what its debug information appends after
@@ -920,42 +881,43 @@ namespace codegen
     return 0;
   }
 
-  inline DebugLists appendDebugTypes(const Shared& sh, std::string& out, size_t from, uint32_t& nextDebugId, const std::vector<uint64_t>* homed = nullptr,
-                                     const std::vector<uint32_t>* marks = nullptr, Shared::PieceTrace* trace = nullptr)
+  // The core of appendDebugTypes, for a module whose definitions are kept apart from its head (ModulePieces): the
+  // globals head names (each `!G` in it, written as its id in place) and those globalKeys name (the definitions', in order),
+  // then the types typeKeys name (the definitions'), with those their texts and the globals' name, appended to metadata,
+  // their own placeholders resolved. types and globals: each placeholder's id (the definitions' are resolved by whoever
+  // writes or reads them: ModulePieces::text, kir's reader).
+  inline DebugLists debugMetadataFor(const Shared& sh, char* head, size_t headSize, const std::vector<uint64_t>& globalKeys,
+                                     const std::vector<uint64_t>& typeKeys, std::string& metadata, uint32_t& nextDebugId,
+                                     const std::vector<uint64_t>* homed, Shared::PieceTrace* trace,
+                                     std::vector<std::pair<uint64_t, uint32_t>>& types, std::vector<std::pair<uint64_t, uint32_t>>& globals)
   {
     DebugLists lists;
-    // The places of the `!T` and `!G` in out from `from` on: the definitions' (marks, or a scan), then each text appended here
-    // (noted as renumberDebugIds numbers it).
-    std::vector<uint32_t> places;
-    if (marks)
-      places = *marks;
-    else
-      for (size_t at = out.find('!', from); at != std::string::npos; at = out.find('!', at + 1))
-        if (at + 1 < out.size() && (out[at + 1] == 'T' || out[at + 1] == 'G'))
-          places.push_back(uint32_t(at));
-    std::vector<uint32_t> globalPlaces; // (every `!G` before out's end now, in order)
-    // (the text before the definitions searched, theirs being in places: until 2026-11-30 the search went on into them up
-    // to their first `!G`, through all of them in a module that has none)
-    std::string_view before(out.data(), std::min(out.size(), from + 1));
-    for (size_t at = before.find("!G"); at != std::string_view::npos && at < from; at = before.find("!G", at + 2))
-      globalPlaces.push_back(uint32_t(at));
-    for (uint32_t at : places)
-      if (out[at + 1] == 'G')
-        globalPlaces.push_back(at);
+    std::vector<uint32_t> places; // (the `!T` and `!G` of each text appended to metadata, noted as renumberDebugIds numbers it)
+    std::vector<uint32_t> headPlaces;
+    std::vector<uint64_t> globalOrder; // (every valid `!G` before the metadata, in order)
+    std::string_view before(head, headSize);
+    for (size_t at = before.find("!G"); at != std::string_view::npos; at = before.find("!G", at + 2))
+    {
+      headPlaces.push_back(uint32_t(at));
+      if (std::optional<uint64_t> key = pieces::placeholderAt(head, headSize, at, 'G'))
+        globalOrder.push_back(*key);
+    }
+    globalOrder.insert(globalOrder.end(), globalKeys.begin(), globalKeys.end());
     auto listOf = [&](const std::vector<uint32_t>& ids) -> uint32_t
     {
       if (ids.empty())
         return 0;
-      char head[24];
-      snprintf(head, sizeof head, "!%010u = !{", nextDebugId);
-      std::string line = head;
+      char line[24];
+      snprintf(line, sizeof line, "!%010u = !{", nextDebugId);
+      metadata += line;
       for (size_t i = 0; i < ids.size(); ++i)
       {
         char id[16];
         snprintf(id, sizeof id, "!%010u", ids[i]);
-        line += std::string(i ? ", " : " ") + id;
+        metadata += i ? ", " : " ";
+        metadata += id;
       }
-      out += line + "}\n";
+      metadata += "}\n";
       return nextDebugId++;
     };
     std::unordered_map<uint64_t, uint32_t> globalIds;
@@ -963,31 +925,33 @@ namespace codegen
     if (trace)
     {
       std::unordered_set<uint64_t> taken;
-      for (uint32_t at : globalPlaces)
-        if (std::optional<uint64_t> key = debugTypeKeyAt(out, at, 'G'); key && taken.insert(*key).second)
-          trace->debugGlobals.push_back({*key, takenDebugGlobalHash(sh, *key)});
+      for (uint64_t key : globalOrder)
+        if (taken.insert(key).second)
+          trace->debugGlobals.push_back({key, takenDebugGlobalHash(sh, key)});
     }
-    for (uint32_t at : globalPlaces)
-      if (std::optional<uint64_t> key = debugTypeKeyAt(out, at, 'G'); key && !globalIds.count(*key))
-        if (auto it = sh.debugGlobals.find(*key); it != sh.debugGlobals.end() && !it->second.empty())
+    for (uint64_t key : globalOrder)
+      if (!globalIds.count(key))
+        if (auto it = sh.debugGlobals.find(key); it != sh.debugGlobals.end() && !it->second.empty())
         {
-          globalIds[*key] = nextDebugId;
+          globalIds[key] = nextDebugId;
           globalList.push_back(nextDebugId);
-          size_t start = out.size();
-          out += it->second;
-          nextDebugId += renumberDebugIds(out.data() + start, it->second.size(), nextDebugId, &places, start);
+          size_t start = metadata.size();
+          metadata += it->second;
+          nextDebugId += renumberDebugIds(metadata.data() + start, it->second.size(), nextDebugId, &places, start);
         }
-    for (uint32_t at : globalPlaces)
-      if (std::optional<uint64_t> key = debugTypeKeyAt(out, at, 'G'))
+    for (const auto& [key, id] : globalIds)
+      globals.push_back({key, id});
+    std::sort(globals.begin(), globals.end());
+    for (uint32_t at : headPlaces)
+      if (std::optional<uint64_t> key = pieces::placeholderAt(head, headSize, at, 'G'))
       {
-        if (auto it = globalIds.find(*key); it != globalIds.end())
+        if (uint32_t id = pieces::idIn(globals, *key))
         {
-          out[at] = '!';
-          writeDebugId(&out[at + 1], it->second);
-          memset(&out[at + 11], ' ', 7);
+          writeDebugId(head + at + 1, id);
+          memset(head + at + 11, ' ', 7);
         }
-        else if (at >= 7 && out.compare(at - 7, 7, ", !dbg ") == 0)
-          memset(&out[at - 7], ' ', 25); // (a global no emitter described: no attachment)
+        else if (at >= 7 && memcmp(head + at - 7, ", !dbg ", 7) == 0)
+          memset(head + at - 7, ' ', 25); // (a global no emitter described: no attachment)
       }
     std::set<uint64_t> keys;
     std::vector<uint64_t> work;
@@ -999,10 +963,13 @@ namespace codegen
         if (std::optional<uint64_t> key = debugTypeKeyAt(text, at); key && keys.insert(*key).second)
           work.push_back(*key);
     };
-    // (the definitions' and the globals' metadata appended above: what out holds from `from` on)
+    // (the definitions', then those of the globals' metadata appended above)
+    for (uint64_t key : typeKeys)
+      if (keys.insert(key).second)
+        work.push_back(key);
     for (uint32_t at : places)
-      if (out[at + 1] == 'T')
-        if (std::optional<uint64_t> key = debugTypeKeyAt(out, at); key && keys.insert(*key).second)
+      if (metadata[at + 1] == 'T')
+        if (std::optional<uint64_t> key = debugTypeKeyAt(metadata, at); key && keys.insert(*key).second)
           work.push_back(*key);
     if (homed)
       for (uint64_t key : *homed)
@@ -1025,35 +992,56 @@ namespace codegen
         auto found = typeOf.find(key);
         trace->debugTypes.push_back({key, takenDebugTypeHash(found == typeOf.end() ? nullptr : found->second, defined(key)), defined(key)});
       }
-    std::unordered_map<uint64_t, uint32_t> ids;
     for (uint64_t key : keys)
       if (auto found = typeOf.find(key); found != typeOf.end() && !textOf(*found->second, key).empty())
       {
         const std::string& text = textOf(*found->second, key);
-        ids[key] = nextDebugId;
-        size_t at = out.size();
-        out += text;
-        nextDebugId += renumberDebugIds(out.data() + at, text.size(), nextDebugId, &places, at);
+        types.push_back({key, nextDebugId});
+        size_t at = metadata.size();
+        metadata += text;
+        nextDebugId += renumberDebugIds(metadata.data() + at, text.size(), nextDebugId, &places, at);
       }
     for (uint32_t at : places)
-      if (out[at + 1] == 'T')
-        if (std::optional<uint64_t> key = debugTypeKeyAt(out, at))
+      if (metadata[at + 1] == 'T')
+        if (std::optional<uint64_t> key = debugTypeKeyAt(metadata, at))
         {
-          if (auto it = ids.find(*key); it != ids.end())
+          if (uint32_t id = pieces::idIn(types, *key))
           {
-            out[at] = '!';
-            writeDebugId(&out[at + 1], it->second);
-            memset(&out[at + 11], ' ', 7);
+            writeDebugId(&metadata[at + 1], id);
+            memset(&metadata[at + 11], ' ', 7);
           }
           else
-            memcpy(&out[at], "null              ", 18); // (a type no emitter made: none)
+            memcpy(&metadata[at], "null              ", 18); // (a type no emitter made: none)
         }
     std::vector<uint32_t> retained;
     for (uint64_t key : keys)
-      if (auto it = ids.find(key); it != ids.end() && defined(key) && !typeOf.at(key)->definition.empty())
-        retained.push_back(it->second);
+      if (uint32_t id = pieces::idIn(types, key); id && defined(key) && !typeOf.at(key)->definition.empty())
+        retained.push_back(id);
     lists.retained = listOf(retained);
     lists.globals = listOf(globalList);
+    return lists;
+  }
+
+  inline DebugLists appendDebugTypes(const Shared& sh, std::string& out, size_t from, uint32_t& nextDebugId, const std::vector<uint64_t>* homed = nullptr,
+                                     const std::vector<uint32_t>* marks = nullptr, Shared::PieceTrace* trace = nullptr)
+  {
+    // The places of the `!T` and `!G` in out from `from` on: the definitions' (marks, or a scan).
+    std::vector<uint32_t> places;
+    if (marks)
+      places = *marks;
+    else
+      for (size_t at = out.find('!', from); at != std::string::npos; at = out.find('!', at + 1))
+        if (at + 1 < out.size() && (out[at + 1] == 'T' || out[at + 1] == 'G'))
+          places.push_back(uint32_t(at));
+    std::vector<uint64_t> globalKeys, typeKeys;
+    for (uint32_t at : places)
+      if (std::optional<uint64_t> key = debugTypeKeyAt(out, at, out[at + 1]))
+        (out[at + 1] == 'G' ? globalKeys : typeKeys).push_back(*key);
+    std::string metadata;
+    std::vector<std::pair<uint64_t, uint32_t>> types, globals;
+    DebugLists lists = debugMetadataFor(sh, out.data(), from, globalKeys, typeKeys, metadata, nextDebugId, homed, trace, types, globals);
+    pieces::resolve(out.data(), out.size(), places, types, globals);
+    out += metadata;
     return lists;
   }
 
@@ -1114,19 +1102,50 @@ namespace codegen
   }
   inline const uint32_t debugFirstId = 16;
 
+  // Module assembly's end, the same for every module (Emitter::modulePieces, programPieces): after its head, its definitions
+  // (with --debug-info each one's own metadata ids from its base on, the bases one after another from debugFirstId), the
+  // debug globals and types they name (with variables: appendDebugTypes' core, homed and trace as there), the module's tail
+  // of metadata (debugModuleTailFor), and its aliases. The module's text is the pieces' (ModulePieces::text): the head,
+  // the metadata, the definitions, the aliases.
+  inline ModulePieces modulePiecesOf(const Shared& sh, std::string head, std::vector<KeptText> definitions, std::string aliases,
+                                     const std::vector<uint64_t>* homed, Shared::PieceTrace* trace)
+  {
+    ModulePieces made;
+    made.numbered = sh.debugInfo;
+    made.placeholders = sh.fullDebugInfo;
+    uint32_t nextDebugId = debugFirstId;
+    std::vector<uint64_t> globalKeys, typeKeys;
+    made.definitions.reserve(definitions.size());
+    for (KeptText& text : definitions)
+    {
+      uint32_t base = sh.debugInfo ? nextDebugId : 0;
+      if (sh.debugInfo)
+        nextDebugId += text.debugIds();
+      if (sh.fullDebugInfo)
+      {
+        typeKeys.insert(typeKeys.end(), text.typeKeys(), text.typeKeys() + text.typeKeyCount());
+        globalKeys.insert(globalKeys.end(), text.globalKeys(), text.globalKeys() + text.globalKeyCount());
+      }
+      made.definitions.push_back({std::move(text), base});
+    }
+    made.head = std::move(head);
+    DebugLists lists;
+    if (sh.fullDebugInfo)
+      lists = debugMetadataFor(sh, made.head.data(), made.head.size(), globalKeys, typeKeys, made.metadata, nextDebugId, homed, trace, made.types,
+                               made.globals);
+    if (sh.debugInfo)
+      made.metadata += debugModuleTailFor(sh.target, sh.fullDebugInfo, lists);
+    made.tail = std::move(aliases);
+    return made;
+  }
+
   // --debug-info: metadata before what names it. To LLVM's parser a `!N` it has not read yet is a temporary
   // node and later a replaceAllUsesWith, and every `!dbg` in a function body was one, each function's metadata
   // following its body and the shared metadata ending the module: 3 to 4% of a module's compile. The order of
   // the text does not change the object. A definition is kept as Emitter::debugLines writes it (its body, then
   // its own metadata), so appended with the metadata first; the shared metadata moves when it is known, after
   // the definitions (appendDebugTypes reads what they name).
-  inline void appendDefinitionMetadataFirst(std::string& out, std::string_view definition)
-  {
-    size_t bodyEnd = definition.rfind("\n}\n");
-    bodyEnd = bodyEnd == std::string_view::npos ? 0 : bodyEnd + 3;
-    out += definition.substr(bodyEnd);
-    out += definition.substr(0, bodyEnd);
-  }
+  inline void appendDefinitionMetadataFirst(std::string& out, std::string_view definition) { pieces::appendMetadataFirst(out, definition); }
 
   // out's text from metadataAt on, moved to definitionsAt.
   inline void moveMetadataBeforeDefinitions(std::string& out, size_t definitionsAt, size_t metadataAt)
@@ -1170,7 +1189,7 @@ namespace codegen
   inline Shared::Definition Shared::definitionOf(std::string text)
   {
     Definition d;
-    d.text = std::move(text);
+    d.text = KeptText(std::move(text));
     std::string_view t = d.text;
     NameViewKeySet seen;
     irNamesIn(t, [&](size_t at, size_t length)

@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include "ModulePieces.hpp"
 
 // What KPP_BACKEND=tpde's modules came to, for the build's summary line: the functions TPDE compiled and those LLVM
 // did, the modules TPDE compiled again (it had failed on a function, which went to LLVM), and the modules LLVM
@@ -30,6 +31,11 @@ struct BackendOptions
   // take, and the two objects are one (backend.cpp, elfmerge.cpp); counts, where given, adds up what each compiled.
   bool tpde = false;
   TpdeCounts* counts = nullptr;
+  // With tpde, KPP_KIR=check: the module's pieces (codegen's ModulePieces, whose text is the one compiled), which kir's
+  // reader reads too, its object compared with the text's; attributes, what the driver gives each function definition
+  // after its parameter list in the text (driver::forTarget's " uwtable"), which the pieces do not have.
+  const ModulePieces* pieces = nullptr;
+  std::string attributes;
 };
 
 // Whether this kpp was built with LLVM's back end in it.

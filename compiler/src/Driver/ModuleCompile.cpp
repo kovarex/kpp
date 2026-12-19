@@ -77,14 +77,21 @@ void withUnwindTables(std::string& text, std::string_view attributes);
 // compact unwind cannot, and without a frame record an optimized frame is none it can: that unwind information
 // was DWARF's, an FDE, which ld64.lld dropped from a ThinLTO build's objects, main's among them, whose handlers no
 // exception then reached ("unhandled exception", thread O's macOS release runs, 2026-11-13).
-void forTarget(std::string& text, const Options& options)
+// The attributes forTarget gives every function definition, after its parameter list.
+static std::string targetAttributes(const Options& options)
 {
   bool mac = options.target.mac();
   std::string attributes = mac ? " uwtable(sync)" : " uwtable";
   attributes += options.sanitizeAddress ? " sanitize_address" : options.sanitizeThread ? " sanitize_thread" : "";
   if (mac)
     attributes += options.target.arm64() ? " \"frame-pointer\"=\"non-leaf\"" : " \"frame-pointer\"=\"all\"";
-  withUnwindTables(text, attributes);
+  return attributes;
+}
+
+void forTarget(std::string& text, const Options& options)
+{
+  bool mac = options.target.mac();
+  withUnwindTables(text, targetAttributes(options));
   if (mac)
     text = withoutComdats(text);
   if (options.sanitizeThread) // (the vtable pointer accesses' TBAA tag, codegen::vptrAccess)
@@ -507,6 +514,16 @@ static std::vector<std::string>& serverEditPieces()
 }
 constexpr size_t maxEditPieces = 64;
 
+// KPP_KIR=check in a build TPDE may compile (a debug build for Linux x86-64): codegen keeps each module's pieces beside its
+// text (CodegenOptions::pieces), and the back end compiles both, the module failing where kir's module of its pieces gives
+// another object than kir's of its text (backend.cpp).
+static bool kirChecksPieces(const Options& options)
+{
+  const char* kir = getenv("KPP_KIR");
+  return kir && std::string_view(kir) == "check" && tpdeBackend() && !options.optimize && options.target.os == Target::Os::Linux &&
+         !options.target.arm64();
+}
+
 void runCodegen(Build& build)
 {
   std::vector<std::unique_ptr<ParsedFile>>& parsed = build.parsed;
@@ -568,7 +585,7 @@ void runCodegen(Build& build)
     }
     cg = rebuildLLVM(*build.codegen, build.changedBodies, build.movedLines, build.movedPositions, build.replacedBodies, build.addedFunctions, build.removedFunctions,
                      build.changedLayouts, build.instancesOf, build.changedGlobals, build.removedConstants, build.droppedClasses, rebuilt,
-                     !options.check);
+                     !options.check, kirChecksPieces(options));
     logBuildNote(!rebuilt              ? "codegen: rebuildLLVM declined (" + cg.declined + "), the program generated in full"
                  : cg.failed()        ? "codegen: the session kept across " + std::to_string(cg.errors.size() + cg.hiddenErrors) + " error(s), " +
                                             std::to_string(cg.emittedAgain) + " function(s) emitted again"
@@ -841,7 +858,8 @@ void runCodegen(Build& build)
   };
   // Module k compiled by LLVM's back end in this process; its text is written next to the executable
   // only when LLVM rejects it, for the report.
-  auto compileInProcess = [&](size_t k, const std::string& text, const std::string& hashText)
+  const std::string attributes = textForTarget ? targetAttributes(options) : std::string();
+  auto compileInProcess = [&](size_t k, const std::string& text, const std::string& hashText, const ModulePieces* pieces)
   {
     std::string llPath = options.exe + "." + std::to_string(k) + ".ll";
     std::string object, error;
@@ -851,6 +869,8 @@ void runCodegen(Build& build)
     backend.functionSections = functionSections;
     backend.tpde = tpde;
     backend.counts = &tpdeCounts;
+    backend.pieces = pieces && !pieces->head.empty() && brokenModule == nullptr && brokenAsm == nullptr ? pieces : nullptr;
+    backend.attributes = attributes;
     bool compiled = compileModule(text, backend, object, error);
     if (compiled && !writeFile(objects[k], object))
       error = "cannot write " + objects[k];
@@ -891,7 +911,7 @@ void runCodegen(Build& build)
         (options.keepGoing || !global.hasCheckerErrors()))
     {
       backEnd = std::make_unique<BackEndPool>(options.threads, std::max(1u, options.threads / 2)); // (half of them while codegen runs: BackEndPool)
-      stream.piece = [&](unsigned k, std::string&& text)
+      stream.piece = [&](unsigned k, std::string&& text, ModulePieces* pieces)
       {
         if (!handedOver[k])
         {
@@ -903,13 +923,14 @@ void runCodegen(Build& build)
         }
         handedOver[k] = 1;
         size_t weight = text.size(); // (the largest first: BackEndPool)
-        backEnd->push([&, k, text = std::move(text)]() mutable
+        std::shared_ptr<ModulePieces> kept = pieces ? std::make_shared<ModulePieces>(std::move(*pieces)) : nullptr;
+        backEnd->push([&, k, text = std::move(text), kept]() mutable
         {
           std::string hashText;
           if (textForTarget)
             forTarget(text, options);
           if (!unchangedObject(k, text, level, hashText, true))
-            compileInProcess(k, text, hashText);
+            compileInProcess(k, text, hashText, kept.get());
         }, true, weight);
       };
     }
@@ -950,7 +971,8 @@ void runCodegen(Build& build)
                                   .optimize = options.optimize != 0, // (resolved to 0 or 1 by now)
                                   .assemble = !options.check, // (a check writes nothing: no module text, CodegenOptions::assemble)
                                   .editPieces = editPieces ? edits : std::vector<std::string>(),
-                                  .foldInstances = !options.noFold && !options.viaCpp}; // (C++'s compiler gets each instance)
+                                  .foldInstances = !options.noFold && !options.viaCpp, // (C++'s compiler gets each instance)
+                                  .pieces = tpde && kirChecksPieces(options)};
     global.forgetEmitted(); // (a compile server's earlier builds': what this generation emits counts)
     cg = generateLLVM(parsed, global, symbols, codegenOptions, servingBuild() ? &build.codegen : nullptr, backEnd ? &stream : nullptr);
     cg.changedModules.clear();
@@ -1432,7 +1454,7 @@ void runCodegen(Build& build)
     }
     if (inProcess)
     {
-      compileInProcess(k, cg.modules[k], hashText);
+      compileInProcess(k, cg.modules[k], hashText, k < cg.pieces.size() ? &cg.pieces[k] : nullptr);
       return;
     }
     std::string llPath = options.exe + "." + std::to_string(k) + ".ll";

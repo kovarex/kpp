@@ -4,6 +4,7 @@
 #include "Ast/Ast.hpp"
 #include "resolver.hpp"
 #include "target.hpp"
+#include "ModulePieces.hpp"
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
@@ -53,6 +54,8 @@ struct CodegenResult
 
   std::string ir;                   // the whole program as one module (moduleCount == 1)
   std::vector<std::string> modules; // or one module per group of files, each complete on its own (codegenOutputModules)
+  // With CodegenOptions::pieces, in a build without errors: each module's pieces, whose text modules has (ModulePieces).
+  std::vector<ModulePieces> pieces;
   std::vector<std::string> errors; // "file:line: message"
   size_t hiddenErrors = 0;         // failures not in errors: each follows from an error the checker reported (not shown again)
   std::vector<std::string> failedFunctions; // IR names of the functions an error left out
@@ -95,11 +98,11 @@ using CodegenSessionPtr = std::unique_ptr<CodegenSession, CodegenSessionDeleter>
 // Streaming (docs/compile-speed.md, "Codegen"): a debug build's program pieces handed over at level 0's barrier,
 // so that the back end compiles them while codegen emits the instances. piece(k, text) is called on
 // codegen's threads, once for each program piece the barrier has whole (k < the module count, its index
-// in CodegenResult::modules), when no error came before, and takes the text. The end assembles every
-// piece again: CodegenResult::streamed says which are the text handed over.
+// in CodegenResult::modules), when no error came before, and takes the text (and with CodegenOptions::pieces, its pieces).
+// The end assembles every piece again: CodegenResult::streamed says which are the text handed over.
 struct PieceStream
 {
-  std::function<void(unsigned k, std::string&& text)> piece;
+  std::function<void(unsigned k, std::string&& text, ModulePieces* pieces)> piece;
 };
 
 // What a build asks of codegen (generateLLVM), each by its name (J's refactoring list, item 14: the
@@ -153,6 +156,8 @@ struct CodegenOptions
   // A debug build of several modules: each set of instances whose code is the same compiled once (Shared::foldInstances),
   // the others aliases of it (CodegenResult::folded); false (--no-fold) compiles each.
   bool foldInstances = false;
+  // Each module's pieces kept beside its text (CodegenResult::pieces), for KPP_KIR=check's compile of both (backend.cpp).
+  bool pieces = false;
 };
 
 // keep: hand the session back (a build of several modules) instead of freeing it: one with errors only
@@ -230,4 +235,4 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
                           const std::vector<FunctionDecl*>& added, const std::vector<FunctionDecl*>& removed, const std::vector<const Decl*>& changedLayouts,
                           const std::vector<const Decl*>& instancesOf, const std::vector<const Decl*>& changedGlobals,
                           const std::vector<const Decl*>& removedConstants, const std::vector<const Ty*>& droppedClasses, bool& rebuilt,
-                          bool assembleModules = true);
+                          bool assembleModules = true, bool pieces = false);

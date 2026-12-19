@@ -1968,7 +1968,7 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
   }
 }
 
-auto codegen::Emitter::moduleText(unsigned k, const std::string& prefix, bool instancePiece, std::string* errors, Shared::PieceTrace* trace) -> std::string
+auto codegen::Emitter::modulePieces(unsigned k, const std::string& prefix, bool instancePiece, std::string* errors, Shared::PieceTrace* trace) -> ModulePieces
 {
   if (trace)
   {
@@ -2207,37 +2207,15 @@ auto codegen::Emitter::moduleText(unsigned k, const std::string& prefix, bool in
   out += sharedText;
   out += declares;
   out += '\n';
-  uint32_t nextDebugId = debugFirstId;
-  size_t definitionsAt = out.size();
-  std::vector<uint32_t> marks; // (the definitions' `!T` and `!G`: appendDebugTypes)
+  std::vector<KeptText> texts;
+  texts.reserve(definitions.size());
   for (const Shared::Definition* d : definitions)
-  {
-    size_t at = out.size();
-    if (sh.debugInfo)
-    {
-      // (an instance kept, whose code its aliases share: named as none of them, foldedDebugText)
-      std::string kept;
-      std::string_view text = d->text;
-      if (!sh.foldedInto.empty() && sh.foldedInto.count(d->name))
-        text = kept = foldedDebugText(d->text, d->name, !sh.target.windows());
-      appendDefinitionMetadataFirst(out, text);
-      nextDebugId += renumberDebugIds(out.data() + at, text.size(), nextDebugId, sh.fullDebugInfo ? &marks : nullptr, at);
-    }
+    if (sh.debugInfo && !sh.foldedInto.empty() && sh.foldedInto.count(d->name))
+      texts.push_back(KeptText(foldedDebugText(d->text, d->name, !sh.target.windows()))); // (an instance kept, whose code its aliases share: named as none of them)
     else
-      out += d->text;
-  }
-  out += aliases;
-  size_t metadataAt = out.size();
-  DebugLists lists;
-  if (sh.fullDebugInfo)
-    lists = appendDebugTypes(sh, out, definitionsAt, nextDebugId, (!sh.splitPieces || instancePiece) && k < sh.debugHomes.size() ? &sh.debugHomes[k] : nullptr, &marks,
-                             trace);
-  if (sh.debugInfo)
-  {
-    out += debugModuleTailFor(sh.target, sh.fullDebugInfo, lists);
-    moveMetadataBeforeDefinitions(out, definitionsAt, metadataAt);
-  }
-  return out;
+      texts.push_back(d->text);
+  return modulePiecesOf(sh, std::move(out), std::move(texts), std::move(aliases),
+                        sh.fullDebugInfo && (!sh.splitPieces || instancePiece) && k < sh.debugHomes.size() ? &sh.debugHomes[k] : nullptr, trace);
 }
 
 auto codegen::Emitter::stderrStream() -> std::string
