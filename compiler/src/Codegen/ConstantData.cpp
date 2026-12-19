@@ -1263,6 +1263,13 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
   }
   else
     globals[v] = name;
+  // Where its startup function runs, from the global alone: an explicit instantiation's static member where that is written,
+  // any other global where it is defined, whichever function or global's definition (and so whichever thread) defines it.
+  Restore<std::optional<Shared::Startup>> placeRestore(startupAt);
+  startupAt.reset();
+  if (classTy)
+    if (auto place = sh.instanceStartupPlaces.find(name); place != sh.instanceStartupPlaces.end())
+      startupAt = place->second;
   if (v->builtin == BUILTIN_EnumValues && v->parent)
   {
     // E::values: a constant array of the enumerators in declaration order.

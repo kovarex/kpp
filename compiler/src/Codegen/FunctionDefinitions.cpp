@@ -1430,10 +1430,8 @@ auto codegen::Emitter::collectInstanceStartupGlobals(const Ty* cls, std::vector<
   }
 }
 
-auto codegen::Emitter::emitStartupGlobal(VariableDecl* v, const Ty* classTy, std::optional<Shared::Startup> at) -> void
+auto codegen::Emitter::emitStartupGlobal(VariableDecl* v, const Ty* classTy) -> void
 {
-  struct AtRestore { ~AtRestore() { a.reset(); } std::optional<Shared::Startup>& a; } atRestore{startupAt};
-  startupAt = at;
   auto it = fileModule.find(v->file);
   currentModule = it == fileModule.end() ? 0 : it->second;
   currentFunctionName = "@\"kpp.init." + (classTy ? irString(classTy) + "::" + sym(v->name.last().symbol) : withSpecialisationArgs(qualifiedName(v), v)) + "\"";

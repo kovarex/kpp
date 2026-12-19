@@ -1,0 +1,31 @@
+// spec: a static member of a class template's instance that only the initializer of an explicit instantiation's static member names is built where its own definition is, before that member, which names it (C++ leaves the order of instances' static members unspecified, [basic.start.dynamic] 1): where a global is built comes from the global alone, never from the global or function that codegen defined it for first, which on several threads depends on their timing (until 2026-12-19 it took the explicit instantiation's place when that one's definition came first)
+std::Vector<i32> order;
+i32 record(i32 id)
+{
+  order.push_back(id);
+  return id;
+}
+template<class T>
+struct Counter
+{
+  static i32 value;
+};
+template<class T>
+i32 Counter<T>::value = record(1);
+i32 early = record(2);
+template<class T>
+struct Registry
+{
+  static i32 loaded;
+};
+template<class T>
+i32 Registry<T>::loaded = Counter<T>::value + record(3);
+template struct Registry<i32>;
+i32 late = record(4);
+i32 main()
+{
+  for (i32 id : order)
+    std::print(id, " ");
+  std::println("");
+  return 0;
+}

@@ -610,6 +610,9 @@ namespace codegen
     std::mutex lineStartsMutex;
     std::unordered_map<const ParsedFile*, std::unique_ptr<LineStarts>> lineStarts;
     std::set<std::pair<Decl*, const Ty*>> evaluating;
+    // The static members an explicit instantiation names (`template struct Registry<int>;`), by IR name: where their startup
+    // functions run, the explicit instantiation's place, whichever function or global defines them first (globalForOnce).
+    NameKeyMap<Startup> instanceStartupPlaces;
     // The globals built at startup (level 0's first items), while a build from scratch emits its levels: a global's value that
     // names one has its initializer evaluated before the global's lock (Emitter::preEvaluateNamed). Read only meanwhile.
     std::unordered_set<std::pair<Decl*, const Ty*>, GlobalKeyHash> startupKeys;

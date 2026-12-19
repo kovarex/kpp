@@ -1920,15 +1920,20 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   }
   // `template struct Registry<int>;`: the instance's static data members too (the Lua bindings'
   // LuaStruct<T> register their metamethods so), built where the explicit instantiation is
-  // written, in their definitions' order.
+  // written, in their definitions' order, whichever function or global defines one first (Shared::instanceStartupPlaces).
   std::vector<std::pair<VariableDecl*, const Ty*>> instanceStartupGlobals;
-  std::vector<Shared::Startup> instanceStartupAt;
+  sh.instanceStartupPlaces.clear();
   for (auto& file : files)
     if (!file->isImported)
       for (auto& [cls, token] : global.explicitInstantiationsOf(*file))
       {
+        size_t from = instanceStartupGlobals.size();
         e.collectInstanceStartupGlobals(cls, instanceStartupGlobals);
-        instanceStartupAt.resize(instanceStartupGlobals.size(), Shared::Startup{file->index, token, 0, ""});
+        for (size_t j = from; j < instanceStartupGlobals.size(); ++j)
+        {
+          auto [v, instance] = instanceStartupGlobals[j];
+          sh.instanceStartupPlaces.emplace("@\"" + e.irString(instance) + "::" + e.sym(v->name.last().symbol) + "\"", Shared::Startup{file->index, token, 0, ""});
+        }
       }
   // Every global built at startup is defined and built, read or not (C++ initialises them all);
   // what their initializers ask for joins the next level's requests. They are the first items of
@@ -1950,7 +1955,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     else
     {
       size_t j = k - startupGlobals.size();
-      em.emitStartupGlobal(instanceStartupGlobals[j].first, instanceStartupGlobals[j].second, instanceStartupAt[j]);
+      em.emitStartupGlobal(instanceStartupGlobals[j].first, instanceStartupGlobals[j].second);
     }
   };
   // Level 0: the functions the program writes. Each later level: the instantiations the previous

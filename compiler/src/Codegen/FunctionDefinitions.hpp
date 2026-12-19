@@ -48,8 +48,10 @@
     // A global collectStartupGlobals found (or a static data member of the class instance classTy
     // collectInstanceStartupGlobals did): defined, and its startup function registered, as if a
     // function had read it. Its errors are its own (globalFor reports them).
-    std::optional<Shared::Startup> startupAt; // where the startup function of the global being defined runs, when not where it is defined
-    void emitStartupGlobal(VariableDecl* v, const Ty* classTy = nullptr, std::optional<Shared::Startup> at = std::nullopt);
+    // Where the startup function of the global being defined runs, when not where it is defined (globalForOnce: an explicit
+    // instantiation's static member's, Shared::instanceStartupPlaces; one built first of all).
+    std::optional<Shared::Startup> startupAt;
+    void emitStartupGlobal(VariableDecl* v, const Ty* classTy = nullptr);
 
     void collectFunctions(Span<Decl*> decls, std::vector<FunctionDecl*>& out);
 
