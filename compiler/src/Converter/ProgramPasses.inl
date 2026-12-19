@@ -166,6 +166,9 @@ static bool returnsNegatedEquals(const std::vector<Token>& toks, std::string_vie
 struct NotEqualsAcross
 {
   std::map<std::string, int> negations, otherDefinitions, declarations, otherDeclarations;
+  // (the names of the classes with an operator!= that returns another type than bool, or auto: a call of their
+  // operator!= is not known to be the negation of their ==, withNotEqualsDropped's terms)
+  std::set<std::string, std::less<>> otherReturns;
   static int count(const std::map<std::string, int>& m, const std::string& key)
   {
     auto it = m.find(key);
@@ -220,6 +223,8 @@ static void noteNotEqualsAcross(const std::string& text, NotEqualsAcross& across
         for (Decl* m : c->members)
           if (auto* f = static_cast<FunctionDecl*>(m); m->kind == NodeKind::FunctionDecl && f->name.parts.size() == 1 && op(f) == uint32_t(P::NotEq))
           {
+            if (!returnsBool(f))
+              across.otherReturns.insert(std::string(owner));
             std::string params = notEqualParamText(toks, text, f);
             std::string key = NotEqualsAcross::key(owner, params, f->flags & DF_Const);
             bool besideEquals = false;
@@ -240,6 +245,8 @@ static void noteNotEqualsAcross(const std::string& text, NotEqualsAcross& across
         std::string key = NotEqualsAcross::key(symbols.name(f->name.parts[f->name.parts.size() - 2].symbol), notEqualParamText(toks, text, f),
                                                f->flags & DF_Const);
         ++(returnsBool(f) && returnsNegatedEquals(toks, text, symbols, f) ? across.negations : across.otherDefinitions)[key];
+        if (!returnsBool(f))
+          across.otherReturns.insert(std::string(symbols.name(f->name.parts[f->name.parts.size() - 2].symbol)));
       }
   };
   collect(parsed.decls);
@@ -465,6 +472,45 @@ static std::string withNotEqualsDropped(const std::string& text, Counts& counts,
   {
     if (n.kind == tree)
       return terms(n.kids[0], tree, comparison, out, fn) && terms(n.kids[1], tree, comparison, out, fn);
+    // A call of a class's operator of the comparison, qualified by the class (`Vec3<T>::operator!=(other)` of an or-tree of
+    // !=, `Vec3<T>::operator==(other)` of an and-tree of ==, Imath's Euler<T> on its base), the pair of the class and the
+    // arguments: kpp's operator!= that returns bool is only ever the negation of the ==, one that is not an error, so the
+    // call of one is the negation of the call of the other. Not where a class of that name has an operator!= that returns
+    // another type (NotEqualsAcross::otherReturns), a SIMD mask, whose != need not be the =='s negation.
+    if (n.kind == 'a' && n.to >= n.from + 6 && toks[n.to - 1].is(P::RParen) && toks[n.from].getKind() == TokenKind::Identifier && across &&
+        !across->otherReturns.count(spell(n.from)))
+    {
+      uint32_t op = n.from;
+      while (op + 1 < n.to && !(toks[op].is(Kw::operator_) && toks[op + 1].is(comparison == 'n' ? P::NotEq : P::EqEq)))
+        ++op;
+      int depth = 0;
+      uint32_t close = op + 2;
+      if (op + 2 < n.to && toks[op + 2].is(P::LParen))
+        for (; close < n.to; ++close)
+        {
+          if (toks[close].is(P::LParen) || toks[close].is(P::LBracket) || toks[close].is(P::LBrace))
+            ++depth;
+          else if ((toks[close].is(P::RParen) || toks[close].is(P::RBracket) || toks[close].is(P::RBrace)) && --depth == 0)
+            break;
+        }
+      // (the class: its name, its template arguments, `::`)
+      uint32_t qualifier = n.from + 1;
+      if (qualifier < op && toks[qualifier].is(P::Less))
+      {
+        int angles = 0;
+        for (; qualifier < op; ++qualifier)
+          if (toks[qualifier].is(P::Less))
+            ++angles;
+          else if (toks[qualifier].is(P::Greater) && --angles == 0)
+            break;
+        ++qualifier; // (past the `>`; a `>>` closes no class here)
+      }
+      if (op + 2 < n.to && toks[op + 2].is(P::LParen) && close == n.to - 1 && qualifier + 1 == op && toks[qualifier].is(P::ColonColon))
+      {
+        out.insert({joinedOf(n.from, op, fn) + "operator==()", joinedOf(op + 3, n.to - 1, fn)});
+        return true;
+      }
+    }
     if (n.kind != comparison)
       return false;
     std::string a = joinedOf(n.kids[0].from, n.kids[0].to, fn), b = joinedOf(n.kids[1].from, n.kids[1].to, fn);
