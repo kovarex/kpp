@@ -5172,21 +5172,54 @@ auto GlobalScope::Impl::Walker::plainCharTyped(const Expr* e) -> bool
   return t && t->kind == TyKind::Char && t->bits == 8 && !t->isUnsigned && !t->isWchar();
 }
 
+auto GlobalScope::Impl::Walker::charSignBare(Expr* e) -> bool
+{
+  // (a char's value alone, through parentheses and casts: `c`, `int(c)`, `(unsigned)p[i]`)
+  for (int i = 0; e && i < 8; ++i)
+  {
+    if (plainCharTyped(e))
+      return true;
+    if (e->kind == NodeKind::ParenExpr)
+      e = static_cast<ParenExpr*>(e)->inner;
+    else if (Expr* operand = charSignCastOperand(e))
+      e = operand;
+    else
+      return false;
+  }
+  return false;
+}
+
 auto GlobalScope::Impl::Walker::charSignLiteral(Expr* e) -> std::optional<int64_t>
 {
-  // (a literal, through parentheses and a sign: no other constant is evaluated here)
+  // (a literal, an enumerator or an integral constant variable (`SPACE_SEQ`, `const char SLASH = '/'`), through
+  // parentheses and a sign: no other constant is evaluated here)
   Expr* x = e;
   while (x && x->kind == NodeKind::ParenExpr)
     x = static_cast<ParenExpr*>(x)->inner;
-  if (x && x->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(x)->isKeyword &&
-      (P(static_cast<UnaryExpr*>(x)->op) == P::Minus || P(static_cast<UnaryExpr*>(x)->op) == P::Plus))
-    x = static_cast<UnaryExpr*>(x)->operand;
-  while (x && x->kind == NodeKind::ParenExpr)
-    x = static_cast<ParenExpr*>(x)->inner;
-  if (!x || x->kind != NodeKind::LiteralExpr)
+  for (int i = 0; x && i < 8; ++i)
+    if (x->kind == NodeKind::ParenExpr)
+      x = static_cast<ParenExpr*>(x)->inner;
+    else if (x->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(x)->isKeyword &&
+             (P(static_cast<UnaryExpr*>(x)->op) == P::Minus || P(static_cast<UnaryExpr*>(x)->op) == P::Plus))
+      x = static_cast<UnaryExpr*>(x)->operand;
+    else if (Expr* operand = charSignCastOperand(x)) // (`i32(Space::Sequencer)`)
+      x = operand;
+    else
+      break;
+  if (!x)
     return std::nullopt;
-  TokenKind kind = static_cast<LiteralExpr*>(x)->literalKind;
-  if (kind != TokenKind::Number && kind != TokenKind::Char)
+  if (x->kind == NodeKind::NameExpr)
+  {
+    const Decl* d = static_cast<NameExpr*>(x)->resolved;
+    const Ty* t = x->ty && x->ty->isKnown() ? types.unqualified(types.stripRef(x->ty)) : nullptr;
+    bool constant = d && (d->kind == NodeKind::EnumeratorDecl ||
+                          (d->kind == NodeKind::VariableDecl && (d->flags & (DF_Constexpr | DF_Const)) && static_cast<const VariableDecl*>(d)->init));
+    if (!constant || !t || types.isDependent(t) || !(t->isIntegral()))
+      return std::nullopt;
+  }
+  else if (x->kind != NodeKind::LiteralExpr)
+    return std::nullopt;
+  else if (TokenKind kind = static_cast<LiteralExpr*>(x)->literalKind; kind != TokenKind::Number && kind != TokenKind::Char)
     return std::nullopt;
   std::string savedWhy = Impl::constWhy();
   std::optional<ConstValue> c = impl.constValue(e, ctx());
@@ -5194,6 +5227,31 @@ auto GlobalScope::Impl::Walker::charSignLiteral(Expr* e) -> std::optional<int64_
   if (!c || c->kind != ConstValue::Kind::Int)
     return std::nullopt;
   return c->i;
+}
+
+auto GlobalScope::Impl::Walker::charSignCastOperand(Expr* e) -> Expr*
+{
+  // (a value's cast: `(int)c`, `static_cast<long>(c)`, `int(c)`, `i32(c)`, a call of a number type's name; not one to a
+  // reference, `(T &)*((char *)node + offset)`, which converts no value)
+  if (!e->ty || !e->ty->isKnown() || types.stripRef(e->ty) != e->ty)
+    return nullptr;
+  switch (e->kind)
+  {
+    case NodeKind::CastExpr: return static_cast<CastExpr*>(e)->operand;
+    case NodeKind::NamedCastExpr:
+      return static_cast<NamedCastExpr*>(e)->castKind == Kw::static_cast_ ? static_cast<NamedCastExpr*>(e)->operand : nullptr;
+    case NodeKind::FunctionalCastExpr:
+      return static_cast<FunctionalCastExpr*>(e)->args.size() == 1 ? static_cast<FunctionalCastExpr*>(e)->args[0] : nullptr;
+    case NodeKind::CallExpr:
+    {
+      auto* c = static_cast<CallExpr*>(e);
+      return c->args.size() == 1 && c->callee && c->callee->ty && c->callee->ty->isKnown() &&
+                 types.unqualified(types.stripRef(c->callee->ty))->isArithmetic()
+               ? c->args[0]
+               : nullptr;
+    }
+    default: return nullptr;
+  }
 }
 
 auto GlobalScope::Impl::Walker::charSignOf(Expr* e, int depth) -> Expr*
@@ -5238,6 +5296,13 @@ auto GlobalScope::Impl::Walker::charSignOf(Expr* e, int depth) -> Expr*
         case P::Comma: return charSignOf(b->rhs, depth + 1);
         default: return nullptr;
       }
+    }
+    // (a cast to a wider integer keeps the char's value: said where that integer is used, so that `uint64_t(flag) & 2`
+    // is none)
+    case NodeKind::CastExpr: case NodeKind::NamedCastExpr: case NodeKind::FunctionalCastExpr: case NodeKind::CallExpr:
+    {
+      Expr* operand = charSignCastOperand(e);
+      return operand ? charSignOf(operand, depth + 1) : nullptr;
     }
     case NodeKind::UnaryExpr:
     {
@@ -5324,12 +5389,21 @@ auto GlobalScope::Impl::Walker::noteCharSignUses(Expr* e) -> void
           else if (x)
             leaves.push_back(x);
         }
+        auto bare = [&](const Expr* x)
+        {
+          for (int i = 0; x && i < 8; ++i)
+            if (x->kind == NodeKind::ParenExpr)
+              x = static_cast<const ParenExpr*>(x)->inner;
+            else if (Expr* operand = charSignCastOperand(const_cast<Expr*>(x)))
+              x = operand;
+            else
+              break;
+          return x;
+        };
         auto same = [&](auto& self, const Expr* x, const Expr* y, int depth) -> bool
         {
-          while (x && x->kind == NodeKind::ParenExpr)
-            x = static_cast<const ParenExpr*>(x)->inner;
-          while (y && y->kind == NodeKind::ParenExpr)
-            y = static_cast<const ParenExpr*>(y)->inner;
+          x = bare(x);
+          y = bare(y);
           if (!x || !y || x->kind != y->kind || depth > 16)
             return false;
           switch (x->kind)
@@ -5377,7 +5451,7 @@ auto GlobalScope::Impl::Walker::noteCharSignUses(Expr* e) -> void
             if (charCompares[i].first == leaf)
             {
               auto* c = charCompares[i].first;
-              bool charLeft = plainCharTyped(c->lhs) && !ascii(c->lhs);
+              bool charLeft = charSignBare(c->lhs) && !ascii(c->lhs);
               P op = P(c->op);
               bool less = op == P::Less || op == P::LessEq;
               found.push_back({i, charLeft ? c->lhs : c->rhs, charLeft ? less : !less});
@@ -5410,7 +5484,7 @@ auto GlobalScope::Impl::Walker::noteCharSignUses(Expr* e) -> void
           if (!o)
             break;
           // (a char against a constant of 0 to 127: pending, for a && or || that pairs it, flushCharCompares)
-          if (P(b->op) != P::Spaceship && ((plainCharTyped(b->lhs) && ascii(b->rhs)) || (plainCharTyped(b->rhs) && ascii(b->lhs))))
+          if (P(b->op) != P::Spaceship && ((charSignBare(b->lhs) && ascii(b->rhs)) || (charSignBare(b->rhs) && ascii(b->lhs))))
             charCompares.push_back({b, o});
           else
             noteCharSign(o, "its comparison by size");
@@ -5425,7 +5499,7 @@ auto GlobalScope::Impl::Walker::noteCharSignUses(Expr* e) -> void
           // (two chars, or a char and a constant of 0 to 127, compare their bits alike either way)
           if (plainCharTyped(b->lhs) && plainCharTyped(b->rhs))
             break;
-          if ((plainCharTyped(b->lhs) && ascii(b->rhs)) || (plainCharTyped(b->rhs) && ascii(b->lhs)))
+          if ((charSignBare(b->lhs) && ascii(b->rhs)) || (charSignBare(b->rhs) && ascii(b->lhs)))
             break;
           noteCharSign(l ? l : r, "its comparison with an integer");
           break;
@@ -5464,21 +5538,11 @@ auto GlobalScope::Impl::Walker::noteCharSignUses(Expr* e) -> void
           if (Expr* o = charSignOf(a))
             noteCharSign(o, "its use as an index");
       break;
-    case NodeKind::CastExpr:
-      noteCharSignConversion(static_cast<CastExpr*>(e)->operand, e->ty);
-      break;
-    case NodeKind::NamedCastExpr:
-      if (auto* c = static_cast<NamedCastExpr*>(e); c->castKind == Kw::static_cast_)
-        noteCharSignConversion(c->operand, e->ty);
-      break;
-    case NodeKind::FunctionalCastExpr: // `int(c)`
-      if (auto* c = static_cast<FunctionalCastExpr*>(e); c->args.size() == 1)
-        noteCharSignConversion(c->args[0], e->ty);
-      break;
-    case NodeKind::CallExpr: // `i32(c)`: a cast written as a call of the type's name
-      if (auto* c = static_cast<CallExpr*>(e); c->args.size() == 1 && c->callee && c->callee->ty && c->callee->ty->isKnown() &&
-                                                types.unqualified(types.stripRef(c->callee->ty))->isArithmetic())
-        noteCharSignConversion(c->args[0], e->ty);
+    case NodeKind::CastExpr: case NodeKind::NamedCastExpr: case NodeKind::FunctionalCastExpr: case NodeKind::CallExpr:
+      // (a cast to a float is said here; one to a wider integer where that integer is used, charSignOf)
+      if (Expr* operand = charSignCastOperand(e); operand && types.unqualified(e->ty)->kind == TyKind::Float)
+        if (Expr* o = charSignOf(operand))
+          noteCharSign(o, "its conversion to " + types.toString(types.unqualified(e->ty), &symbols));
       break;
     default:
       break;

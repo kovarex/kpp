@@ -731,6 +731,8 @@
     void noteCharSignConversion(Expr* e, const Ty* target);
     void noteCharSign(const Expr* origin, const std::string& how);
     Expr* charSignOf(Expr* e, int depth = 0);
+    Expr* charSignCastOperand(Expr* e);
+    bool charSignBare(Expr* e);
     bool plainCharTyped(const Expr* e);
     std::optional<int64_t> charSignLiteral(Expr* e);
     void flushCharCompares();

@@ -685,6 +685,7 @@ void reportResolve(Build& build)
       // (a build with -funsigned-char: each place where kpp's signed char changes a result, for a fix by hand to unsigned
       // char, u8; the conversion changes none)
       std::vector<std::string> warnings = takeCharSignWarnings();
+      fflush(stdout); // (after the summary, in a log of both)
       for (const std::string& w : warnings)
         fprintf(stderr, "%s\n", w.c_str());
       fprintf(stderr, "char sign: %zu place(s) where a char's value of 128 to 255 gives another result in kpp, whose char is signed, than in "
