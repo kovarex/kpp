@@ -22,6 +22,9 @@ Constants (all `static constexpr`):
 | `max_digits10` | 0 | 9 / 17: digits needed to print every value distinctly |
 | `min_exponent`, `max_exponent` | 0 | -125, 128 / -1021, 1024 (binary) |
 | `min_exponent10`, `max_exponent10` | 0 | -37, 38 / -307, 308 |
+| `round_style` | `FloatRoundStyle::round_toward_zero` | `FloatRoundStyle::round_to_nearest` |
+| `has_denorm` | `FloatDenormStyle::denorm_absent` | `FloatDenormStyle::denorm_present` |
+| `has_denorm_loss` | false | false |
 
 Functions (`static`):
 - `max()`: the greatest finite value. `min()`: for integers the least value; for floating point the
@@ -32,9 +35,18 @@ Functions (`static`):
 
 All functions except the last three are `constexpr`.
 
+`FloatRoundStyle` (std::float_round_style) says how a type rounds a result it cannot represent: `round_indeterminate`
+(-1), `round_toward_zero` (0), `round_to_nearest` (1), `round_toward_infinity` (2), `round_toward_neg_infinity` (3).
+`FloatDenormStyle` (std::float_denorm_style) says whether it has subnormal values: `denorm_indeterminate` (-1),
+`denorm_absent` (0), `denorm_present` (1). Both are enumerations with these values, their enumerators named through
+the type (`FloatRoundStyle::round_to_nearest`).
+
+A program gives its own type limits by specializing Limits for it: `template <> struct std::Limits<Half> { ... };`,
+with the members it needs, which `Limits<Half>` then reads, in templates too.
+
 *Differences from C++*: `infinity()`, `quiet_NaN()` and `signaling_NaN()` cannot be used in
-constant expressions; `has_denorm`, `has_denorm_loss`, `round_style`, `traps` and
-`tinyness_before` are not provided.
+constant expressions; `traps` and `tinyness_before` are not provided; FloatRoundStyle's and FloatDenormStyle's
+enumerators are named through their type, not in std itself (`std::round_to_nearest`).
 
 ## Endian
 

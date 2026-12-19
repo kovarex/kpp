@@ -440,6 +440,25 @@ strong_ordering synthThreeWay(const T& a, const U& b)
     return a < b ? strong_ordering::less : b < a ? strong_ordering::greater : strong_ordering::equal;
 }
 
+// How a floating-point type rounds a result it cannot represent exactly (std::float_round_style), with C++'s values:
+// Limits<T>::round_style.
+enum class FloatRoundStyle
+{
+  round_indeterminate = -1,
+  round_toward_zero = 0,
+  round_to_nearest = 1,
+  round_toward_infinity = 2,
+  round_toward_neg_infinity = 3,
+};
+
+// Whether a type has subnormal values (std::float_denorm_style), with C++'s values: Limits<T>::has_denorm.
+enum class FloatDenormStyle
+{
+  denorm_indeterminate = -1,
+  denorm_absent = 0,
+  denorm_present = 1,
+};
+
 // The properties of the arithmetic types (what std::numeric_limits converts to), for every
 // integer and character type, bool, float and double; for any other type (an enum, a class)
 // is_specialized is false and the values are zero. Specified in docs/stdlib/limits.md.
@@ -457,6 +476,12 @@ struct Limits
   static constexpr bool is_bounded = isArithmetic<T>;
   static constexpr bool is_modulo = isIntegral<T> && !isSigned<T> && !isSame<T, bool>;
   static constexpr i32 radix = isArithmetic<T> ? 2 : 0;
+  // Floating point rounds to the nearest value and has subnormal values; the other types truncate and have none.
+  static constexpr FloatRoundStyle round_style =
+    isFloatingPoint<T> ? FloatRoundStyle::round_to_nearest : FloatRoundStyle::round_toward_zero;
+  static constexpr FloatDenormStyle has_denorm =
+    isFloatingPoint<T> ? FloatDenormStyle::denorm_present : FloatDenormStyle::denorm_absent;
+  static constexpr bool has_denorm_loss = false;
   // Bits of the value (integers: without the sign; floating point: of the significand).
   static constexpr i32 digits = isSame<T, bool> ? 1 : isIntegral<T> ? i32(sizeof(T)) * 8 - (isSigned<T> ? 1 : 0)
                                 : isFloatingPoint<T> ? (sizeof(T) == 4 ? 24 : 53) : 0;

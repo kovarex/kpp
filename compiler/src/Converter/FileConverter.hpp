@@ -499,6 +499,15 @@
           open.push_back(i);
         else if (toks[i].is(P::RBrace) && !open.empty())
           open.pop_back();
+        // (and the program's own block of namespace std at file scope, whose bare names C++ finds in std: Imath's
+        // half.h specializes numeric_limits there, its round_style `round_to_nearest`)
+        if (open.empty() && toks[i].is(Kw::namespace_) && i + 2 < toks.size() && spelling(i + 1) == "std" && toks[i + 2].is(P::LBrace))
+        {
+          uint32_t close = closingBrace(i + 2);
+          if (close)
+            stdDirectiveRanges.push_back({toks[i + 2].offset, toks[close].offset});
+          continue;
+        }
         if (!(toks[i].is(Kw::using_) && i + 3 < toks.size() && toks[i + 1].is(Kw::namespace_)))
           continue;
         uint32_t j = toks[i + 2].is(P::ColonColon) ? i + 3 : i + 2;

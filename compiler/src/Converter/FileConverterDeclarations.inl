@@ -436,6 +436,12 @@
               counts.add("namespace std blocks of stand-ins for the library's functions removed (the library's stand)");
               break;
             }
+            // And when it holds specializations of the library's class templates (and such stand-ins): each a
+            // specialization of the library's class, outside the block, its name qualified as the library's (Imath's
+            // half.h, `namespace std { template <> class numeric_limits<half> {...}; }`: `template <> class
+            // std::Limits<half>`). The names its body finds in std bare are the library's (stdDirectiveRanges).
+            if (!in.c && prefix.empty() && name == "std" && !n->decls.empty() && unwrapStdSpecializations(n))
+              break;
             if (!in.c && name.empty() && (prefix.empty() || namedNamespace) && !isHeader() && !n->isInline && cUnwrapAnonymousNamespace(n))
             {
               // its declarations private, each (convertDecls with the prefix "::", or the named namespace's and "::")
@@ -2467,6 +2473,94 @@
     // noexcept {...} }`, "Custom implementation of std::byteswap; remove once we build with C++23"): a name the library
     // has (stdNames), and parameters of the template's own types or built-in ones, through const, references and
     // pointers, so no overload for a type of the program's (`void swap(Box<T>& a, Box<T>& b)`).
+    // The token of the name of d, a specialization of a library class template the program writes in its own namespace
+    // std (`template <> class numeric_limits<half>`, `template <class T> struct hash<Box<T>>`): its class keyword's next
+    // name, written bare with template arguments, which the library has under a kpp name of a class (stdNames,
+    // `std::Limits`). UINT32_MAX for any other declaration.
+    uint32_t librarySpecializationName(Decl* d) const
+    {
+      if (d->kind != NodeKind::ClassDecl)
+        return UINT32_MAX;
+      auto* c = static_cast<ClassDecl*>(d);
+      if (!c->isDefinition || c->name.parts.size() != 1 || !c->name.last().hasTemplateArgs || c->name.last().symbol == UINT32_MAX ||
+          c->name.global)
+        return UINT32_MAX;
+      std::string name(symbols.name(c->name.last().symbol));
+      auto mapped = stdNames.find(name);
+      if (mapped == stdNames.end() || mapped->second.compare(0, 5, "std::") != 0 || mapped->second.find("::", 5) != std::string::npos ||
+          mapped->second.size() < 6 || !isupper((unsigned char)mapped->second[5]))
+        return UINT32_MAX;
+      // (the class keyword, after any `template <...>`, then the name)
+      uint32_t k = c->token;
+      if (toks[k].is(Kw::template_) && k + 1 < toks.size() && toks[k + 1].is(P::Less))
+      {
+        for (int depth = 0; ++k < toks.size();)
+        {
+          if (toks[k].is(P::Less))
+            ++depth;
+          else if (toks[k].is(P::Greater) && --depth == 0)
+            break;
+          else if (toks[k].is(P::Shr) && (depth -= 2) <= 0)
+            break;
+        }
+        ++k;
+      }
+      if (k + 2 >= toks.size() || !(toks[k].is(Kw::class_) || toks[k].is(Kw::struct_)) || toks[k + 1].getKind() != TokenKind::Identifier ||
+          spelling(k + 1) != name || !toks[k + 2].is(P::Less))
+        return UINT32_MAX;
+      return k + 1;
+    }
+    // The program's namespace std n (at file scope) when it holds only specializations of the library's class templates
+    // and stand-ins for its functions: the block's braces gone, the stand-ins with them, each specialization's name
+    // written as the library's (`template <> class std::Limits<half>`). kpp's std is the library's, which a program
+    // does not add to, but specializes: Imath's half.h specializes numeric_limits for its half ("'std' is the name of
+    // the library std" until 2026-12-19, and its float_round_style, round_to_nearest, float_denorm_style and
+    // denorm_present not declared). False, with nothing written, for a block that holds anything else.
+    bool unwrapStdSpecializations(NamespaceDecl* n)
+    {
+      if (n->isInline || n->nested.parts.size() > 1 || !toks[n->token].is(Kw::namespace_))
+        return false;
+      std::vector<std::pair<Decl*, uint32_t>> specializations;
+      for (Decl* m : n->decls)
+      {
+        uint32_t at = librarySpecializationName(m);
+        if (at != UINT32_MAX)
+          specializations.push_back({m, at});
+        else if (!standsInForLibraryFunction(m))
+          return false;
+      }
+      if (specializations.empty())
+        return false;
+      uint32_t open = n->token;
+      while (open < toks.size() && !toks[open].is(P::LBrace))
+        ++open;
+      uint32_t close = n->endToken;
+      while (close > open && !toks[close - 1].is(P::RBrace))
+        --close;
+      if (open >= toks.size() || close <= open + 1)
+        return false;
+      for (Decl* m : n->decls)
+        if (standsInForLibraryFunction(m))
+        {
+          removeDecl(m);
+          counts.add("namespace std stand-ins for the library's functions removed (the library's stand)");
+        }
+      for (auto [m, at] : specializations)
+      {
+        replace(toks[at].offset, toks[at].length, stdNames.at(std::string(spelling(at))));
+        counts.add("specializations of the library's class templates in the program's namespace std written as the library's");
+      }
+      removeWholeLine(toks[n->token].offset, endOffset(open));
+      // (the closing brace's line with a comment after it, `} // namespace std`)
+      uint32_t from = toks[close - 1].offset, to = endOffset(close - 1);
+      while (to < text.size() && (text[to] == ' ' || text[to] == '\t'))
+        ++to;
+      if (text.compare(to, 2, "//") == 0)
+        while (to < text.size() && text[to] != '\n' && text[to] != '\r')
+          ++to;
+      removeWholeLine(from, to);
+      return true;
+    }
     bool standsInForLibraryFunction(Decl* d) const
     {
       if (d->kind != NodeKind::FunctionDecl || d->templateParams.empty())
