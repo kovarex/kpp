@@ -1224,6 +1224,11 @@ jobs:
       - name: the language server
         run: python3 compiler/tests/lsp_smoke.py
 
+      # What an edit costs the language server, in work (tests/lsp_edit_work.py, docs/editors.md "Tests"): typing into a
+      # function key by key, each check incremental in the front end and codegen, a few functions emitted again.
+      - name: the language server's edit work
+        run: python3 compiler/tests/lsp_edit_work.py
+
       # Code queries on Linux (tests/query/run_query.py): kpp query's session through the compile servers (a Unix
       # socket each) and in its own processes, each answer as tests/query/queries.expected has it.
       - name: code queries
@@ -1822,6 +1827,9 @@ jobs:
 
       - name: the language server
         run: python3 compiler/tests/lsp_smoke.py
+
+      - name: the language server's edit work
+        run: python3 compiler/tests/lsp_edit_work.py
 
       # The toolchain kpp's macOS release brings (tools/sysroot/llvm-macos-toolchain.sh: LLVM 19.1.7's clang, lld and
       # llvm-ar with clang's headers and the macOS runtimes, 346 MB streamed out of LLVM's 1.41 GB macOS arm64 release),

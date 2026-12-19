@@ -269,6 +269,17 @@ templates, unions...). `tools/vscode/test/lsp-smoke.js` (`node lsp-smoke.js kpp 
 rely on: it initializes, expects these capabilities, expects an error for an undeclared name and expects it gone
 after the fix, then asks a hover. It needs only Node.js, and run_tests runs it when Node.js is found.
 
+`tests/lsp_edit_work.py` (CI's Linux and macOS jobs, run_tests) checks what an edit costs, in work rather than seconds,
+so that it says the same on any machine: on a generated program in the shape of a game's tests (functions passing their
+lambda to a member function template of a polymorphic class, with 5 and with 100 of them in the edited file), it types
+into one function key by key, half-typed names included, through `kpp --lsp --check-each-change`, and reads the
+server's log of each check. A check fails it when the front end was not incremental or walked more than one file again,
+when codegen ran in full or declined to follow the edit, when it emitted more than 10 functions again or more with 100
+neighbours than with 5, and when a hover after an edit that leaves the program right does not answer of the new text.
+A step with a known fault is marked with it and prints `pending`; once it follows its edit alone it fails the run as
+`FIXED` until the mark is taken out. The known fault now: a check with a checker error drops codegen's kept session, so
+typing through an error generates the program in full twice.
+
 ## VS Code
 
 The extension is in `tools/vscode`; its README covers the details.
