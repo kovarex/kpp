@@ -338,6 +338,14 @@ auto codegen::Emitter::enumeratorValue(EnumeratorDecl* en, const Ty* type) -> in
   if (e && e->file)
     currentFile = e->file;
   ConstContextScope context(*this, e); // `B = A + 1` names the enumeration's own A
+  // An enumeration no template holds is evaluated without the arguments of the code that asked for it first: the evaluator
+  // looks their parameters' names up before the enumeration's file does, so `Train = VehicleType::Begin` asked for in an
+  // instance of `template<typename VehicleType>` read VehicleType as that instance's class, which has no Begin (OpenTTD's
+  // CFollowTrackT), and failed on whichever emitter asked first there; the values are cached by the enumerator alone.
+  bool templated = false;
+  for (Decl* p = e; p && !templated; p = p->parent)
+    templated = !p->templateParams.empty();
+  ArgsScope args(*this, templated ? currentArgs : nullptr);
   if (e)
     for (Decl* d : e->enumerators)
     {
