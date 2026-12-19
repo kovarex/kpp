@@ -4041,8 +4041,14 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   };
   bool oldWriters = std::any_of(owners.names.begin(), owners.names.end(), writesLambdas);
   // The classes of the members dropped for an old closure whose layouts are polymorphic: a vtable, in the modules that used it,
-  // names those members (checked below: a layout kept is a vtable no one asks for its members again).
+  // names those members (checked below: a layout kept is a vtable no one asks for its members again). Only a member that can be
+  // a slot: collectVtables (Layout.cpp) makes none of a static member function, a constructor or a member function template's
+  // instance, so no vtable names one, and it goes as any other class's member does. Until 2026-12-19 an instance of a member
+  // template made for a closure declined: every edit of a game test that passes a lambda to TestScenario::updateUntil
+  // generated the program in full, about 2.5 s on 32 threads in each check the language server ran while one typed (issue
+  // #523; spec kpp/server_function_passing_its_lambda_to_a_member_template_of_a_polymorphic_class_edited_is_incremental).
   std::vector<std::pair<const Ty*, std::string>> polymorphicDropped;
+  auto mayBeSlot = [](const FunctionDecl* f) { return !f || (!(f->flags & (DF_Static | DF_Constructor)) && f->templateParams.empty()); };
   // An instance whose own body is the edited one (its template's): emitted again below, or gone when its body is trivial now
   // (madeTrivial).
   std::vector<const Shared::Definition*> editedInstances;
@@ -4113,7 +4119,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         else
         {
           releaseName(d.name);
-          if (const StructInfo* info = d.emitted->classTy ? layoutFor(d.emitted->classTy) : nullptr; info && info->polymorphic)
+          if (const StructInfo* info = d.emitted->classTy ? layoutFor(d.emitted->classTy) : nullptr; info && info->polymorphic && mayBeSlot(d.emitted->f))
             polymorphicDropped.push_back({e.types.unqualified(d.emitted->classTy), d.name});
         }
       }
@@ -4135,7 +4141,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         if (owners.insert(d.owner).second && writesLambdas(d.owner))
           aged = true;
         releaseName(d.name);
-        if (const StructInfo* info = d.emitted->classTy ? layoutFor(d.emitted->classTy) : nullptr; info && info->polymorphic)
+        if (const StructInfo* info = d.emitted->classTy ? layoutFor(d.emitted->classTy) : nullptr; info && info->polymorphic && mayBeSlot(d.emitted->f))
           polymorphicDropped.push_back({e.types.unqualified(d.emitted->classTy), d.name});
       }
   }
