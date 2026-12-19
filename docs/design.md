@@ -4988,8 +4988,10 @@ a block or both branches of an `if` ending so. `--no-implicit-fallthrough` is ac
 
 The converter writes C++'s switches by these rules (FileConverterBodies.inl's walkSwitchBody):
 - A group's trailing `break;` goes, also as a block's last statement and as a group's only statement (`case A:
-  break;` becomes the empty `case A:`), and so does one a macro's expansion writes where the text proves it ends a
-  case (dropTrailingBreaksInExpansion).
+  break;` becomes the empty `case A:`), with a `break;` right before it, which C++ never reaches (`break; break;`),
+  and so does one a macro's expansion writes where the text proves it ends a case (dropTrailingBreaksInExpansion):
+  after a label of the expansion, or at its top level where the use is the last statement of its group, with the
+  empty statements after it (`} break;;`).
 - C++'s running on into the next case is written `fallthrough;`, after the brace of a block that ends the case; none
   follows a macro's use whose expansion ends its case, nor declarations before the first label that run nothing (a
   using-declaration, `using enum`, an alias, a class).

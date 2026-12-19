@@ -2802,7 +2802,8 @@
                 bool endsCase = false, takesSemicolon = false;
                 size_t next = text.find_first_not_of(" \t\r\n", end);
                 bool semicolonAfter = end == use.end && next != std::string_view::npos && text[next] == ';';
-                expansion = dropTrailingBreaksInExpansion(expansion, labelAfterUse(end), semicolonAfter, &endsCase, &takesSemicolon, &jumpsAt);
+                expansion = dropTrailingBreaksInExpansion(expansion, labelAfterUse(end), semicolonAfter, &endsCase, &takesSemicolon, &jumpsAt,
+                                                          caseEndingStatements.count(use.begin) != 0);
                 if (endsCase)
                   withdrawFallthrough(use.begin);
                 if (takesSemicolon)
@@ -2898,7 +2899,8 @@
           bool semicolonAfter = next != std::string_view::npos && text[next] == ';';
           noteFmtMacroArguments(use.args, args);
           std::string expansion = dropTrailingBreaksInExpansion(rewriteVariantText(rewriteFmtText(rewritePrintfText(expandArguments(*use.replacement, args, spellings)))),
-                                                                labelAfterUse(use.end), semicolonAfter, &endsCase, &takesSemicolon);
+                                                                labelAfterUse(use.end), semicolonAfter, &endsCase, &takesSemicolon, nullptr,
+                                                                caseEndingStatements.count(use.begin) != 0);
           if (endsCase)
             withdrawFallthrough(use.begin);
           edits.push_back({use.begin, (takesSemicolon ? uint32_t(next + 1) : use.end) - use.begin, expansion});
@@ -4394,6 +4396,10 @@
     // The `fallthrough;` walkSwitchBody inserted before a label (its offset) after the statement at an offset: a
     // macro's use there ends its case when its expansion ends with the case's break (see withdrawFallthrough).
     std::map<uint32_t, uint32_t> fallthroughAfterUse;
+    // The offsets of the statements that end a group of a switch's body, its statements (walkSwitchBody): a macro's
+    // use there whose expansion ends with a `break;` at its top level ends its case with it (Blender's
+    // node_shader_vector_transform.cc: `case WORLD: SWITCH_SPACE_TYPE("world");`, whose expansion ends `} break;`).
+    std::set<uint32_t> caseEndingStatements;
     // The switches whose bodies have a label nested in another statement (noteNestedCaseLabels), their text's
     // [begin, end), innermost first; and per function (its range's begin, UINT32_MAX outside one) how many switches
     // rewriteNestedCaseLabels gave labels of the function, for their names.
