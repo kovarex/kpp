@@ -1031,6 +1031,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
     {
       Expr* o = static_cast<NameofExpr*>(e)->operand;
       std::string text;
+      if (!o && static_cast<NameofExpr*>(e)->text == UINT32_MAX)
+        unsupported(e, "`__PRETTY_FUNCTION__` whose text the walk did not write", !holdsCheckerError(e)); // (the walk said why)
       if (!o)
         text = sym(static_cast<NameofExpr*>(e)->text);
       else if (o->kind == NodeKind::NameExpr)

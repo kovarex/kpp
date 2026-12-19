@@ -10013,6 +10013,22 @@ namespace
           return n;
         }
       }
+      // GCC's and clang's `__PRETTY_FUNCTION__` in a function body: the function's signature as clang writes it, which the
+      // walk of each instance writes (NameofExpr::pretty, Walker::prettyFunctionText). Until 2026-12-19 it was not declared
+      // (Blender's lemon: LEMON_ASSERT's `LEMON_ASSERT_HANDLER(..., (__PRETTY_FUNCTION__), ...)`, 18 errors).
+      if (atIdent() && spelling() == "__PRETTY_FUNCTION__" && currentParent && currentParent->kind == NodeKind::FunctionDecl)
+      {
+        NameofExpr* n = node<NameofExpr>(start);
+        n->operand = nullptr;
+        n->pretty = static_cast<FunctionDecl*>(currentParent);
+        if (lambdaBodyOf == currentParent)
+        {
+          n->lambda = lambdaNow;
+          n->nestedLambda = lambdaInLambda;
+        }
+        advance();
+        return n;
+      }
       if (inTest && !roles && (atIdent(kwRequireThrows) || atIdent(kwCheckThrows)) && at(P::Less, 1))
       {
         noteWord(pos);
@@ -10673,9 +10689,15 @@ namespace
       }
       // (its `__func__` is its call operator's name, functionNameText, but a local class's member's in it is its own)
       const Decl* aroundLambda = lambdaBodyOf;
+      const LambdaExpr* aroundLambdaNow = lambdaNow;
+      bool aroundLambdaInLambda = lambdaInLambda;
+      lambdaInLambda = aroundLambda == currentParent;
       lambdaBodyOf = currentParent;
+      lambdaNow = l;
       l->body = parseBlock();
       lambdaBodyOf = aroundLambda;
+      lambdaNow = aroundLambdaNow;
+      lambdaInLambda = aroundLambdaInLambda;
       if (own)
       {
         own->body = l->body;
@@ -10829,6 +10851,10 @@ namespace
     // The function a lambda's body that the parse is in belongs to (its currentParent there): `__func__` there names the
     // lambda's call operator (functionNameText). None outside a lambda's body.
     const Decl* lambdaBodyOf = nullptr;
+    // That lambda (`__PRETTY_FUNCTION__` there is its call operator's, NameofExpr::lambda), and whether it is in the body of
+    // another lambda of the same function.
+    const LambdaExpr* lambdaNow = nullptr;
+    bool lambdaInLambda = false;
     uint32_t unitLambdas = 0, unitTypes = 0;   // Its lambdas and its numbered classes and enumerations so far.
     std::unordered_set<uint32_t> numberingTags; // The tags this file's functions have (FunctionDecl::numberingTag).
     uint32_t numberedLocals = 0;     // Static locals and `_` locals numbered so far in the function at file or class level parsed now.

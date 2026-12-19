@@ -55,6 +55,7 @@ add_executable(kpp
   src/Resolver/Walker.cpp
   src/Resolver/FlowChecks.cpp
   src/Resolver/ReturnedReferences.cpp
+  src/Resolver/PrettyFunction.cpp
   src/Resolver/Lookup.cpp
   src/Resolver/InstanceTasks.cpp
   src/Resolver/AccessChecker.cpp

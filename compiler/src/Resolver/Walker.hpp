@@ -1354,6 +1354,11 @@
     // no template arguments by its namespaces and classes; else empty (a printed type is not always kpp:
     // `int32`).
     std::string spelledParameterType(ParamDecl* p, const Ty* to);
+    // GCC's and clang's `__PRETTY_FUNCTION__` in n's function (NameofExpr::pretty) for the instance this walk types: clang's
+    // text, its signature as the declaration writes it (`static int Box<int, 3>::count(const T &) const [T = int, N = 3]`;
+    // PrettyFunction.cpp). Empty, with why set, where kpp does not write clang's text yet (a local class's member, a generic
+    // lambda, ...): an error there, never a text of its own.
+    std::string prettyFunctionText(const NameofExpr* n, std::string& why);
     // In an instance of a class template, walking a constructor written in the class, the type of d (a parameter of
     // another of its constructors, or a data member, written in the class) as the template writes it, when that is a
     // dependent type that names to here (`Tenum`, `std::Span<SortFunction * const>`): a fix that every instance agrees on,
