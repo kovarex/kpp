@@ -578,8 +578,19 @@
 
   // The parts of an object of a class with this layout, each bit field's part fitted to its width.
   void constFitBitFields(const ConstClassLayout& layout, std::vector<ConstValue>& parts);
-  std::mutex constLayoutsMutex;
-  std::unordered_map<const Ty*, std::shared_ptr<ConstClassLayout>> constLayouts;
+  // Each class's layout made once (constLayoutOf), by its type: 64 shards by address, each read under a shared lock (the code
+  // generator's threads ask for the same layouts at once, and queued on one mutex).
+  struct ConstLayoutShard
+  {
+    std::shared_mutex mutex;
+    std::unordered_map<const Ty*, std::shared_ptr<ConstClassLayout>> layouts;
+  };
+  ConstLayoutShard constLayouts[64];
+  ConstLayoutShard& constLayoutShardOf(const Ty* t)
+  {
+    return constLayouts[(uint64_t(reinterpret_cast<uintptr_t>(t)) >> 4) * 0x9E3779B97F4A7C15ull >> 58];
+  }
+  std::mutex constLayoutsMutex; // (uncachedConstLayouts)
   // Layouts computed through a cut from outside (CachedEvaluation::cutFromOutside): their asker's, kept alive, kept by no type.
   std::vector<std::shared_ptr<ConstClassLayout>> uncachedConstLayouts;
   const ConstClassLayout* constLayoutOf(const Ty* t, int depth);

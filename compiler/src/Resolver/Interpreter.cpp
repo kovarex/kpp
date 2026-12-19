@@ -211,8 +211,12 @@ auto GlobalScope::Impl::forgetCachedAnswers(const std::function<bool(const Colle
     std::erase_if(shard.answers, [&](const auto& e) { return meets(e.second.uses); });
   }
   {
+    for (ConstLayoutShard& shard : constLayouts)
+    {
+      std::unique_lock lock(shard.mutex);
+      std::erase_if(shard.layouts, [&](const auto& e) { return meets(e.second->uses); });
+    }
     std::lock_guard lock(constLayoutsMutex);
-    std::erase_if(constLayouts, [&](const auto& e) { return meets(e.second->uses); });
     uncachedConstLayouts.clear(); // (no asker finds one again)
   }
   for (DirectBasesShard& shard : directBasesShards)
@@ -4752,9 +4756,10 @@ auto GlobalScope::Impl::constLayoutOf(const Ty* t, int /*depth*/) -> const Const
       return nullptr;
   // (its reads replayed after the lock is let go, as memberConstants' are)
   const ConstClassLayout* kept = nullptr;
+  ConstLayoutShard& shard = constLayoutShardOf(t);
   {
-    std::lock_guard lock(constLayoutsMutex);
-    if (auto it = constLayouts.find(t); it != constLayouts.end())
+    std::shared_lock lock(shard.mutex);
+    if (auto it = shard.layouts.find(t); it != shard.layouts.end())
       kept = it->second.get();
   }
   if (kept)
@@ -4827,13 +4832,14 @@ auto GlobalScope::Impl::constLayoutOf(const Ty* t, int /*depth*/) -> const Const
   layout->needed = evaluation.needed();
   if (evaluation.tripped())
     return nullptr;
-  std::lock_guard lock(constLayoutsMutex);
   if (evaluation.cutFromOutside())
   {
+    std::lock_guard lock(constLayoutsMutex);
     uncachedConstLayouts.push_back(layout);
     return layout->ok ? layout.get() : nullptr;
   }
-  auto it = constLayouts.emplace(t, layout).first;
+  std::unique_lock lock(shard.mutex);
+  auto it = shard.layouts.emplace(t, layout).first;
   return it->second->ok ? it->second.get() : nullptr;
 }
 
