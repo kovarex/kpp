@@ -5206,10 +5206,21 @@ namespace
         UsingNameDecl* u = decl<UsingNameDecl>(start);
         u->isEnum = isEnum;
         accept(Kw::typename_);
+        uint32_t nameToken = pos;
         if (!parseQualifiedName(u->name, true))
         {
           error("expected name after using");
           return;
+        }
+        // `using setw;`: a using-declaration names a member of a namespace or a class, by what qualifies it, as in C++
+        // ([namespace.udecl] 1); one of a bare name names nothing, and its name counted as declared in every file of the
+        // program, so that kpp's check passed another file's use of it (glog's converted `using std::setw;`, std having no
+        // setw, hid Imath's 20 uses of setw until code generation). `using enum E;` takes a bare name.
+        if (!isEnum && !u->name.global && !u->name.typeQualifier && u->name.parts.size() == 1)
+        {
+          std::string name(u->name.last().symbol == UINT32_MAX ? "" : symbols.name(u->name.last().symbol));
+          errorAt(nameToken, keptMessage("`using " + name + ";` names nothing: a using-declaration names a member of a namespace or a "
+                                         "class, qualified by it (`using N::" + name + ";`)"));
         }
         u->isPack = accept(P::Ellipsis);
         pushDecl(u);
