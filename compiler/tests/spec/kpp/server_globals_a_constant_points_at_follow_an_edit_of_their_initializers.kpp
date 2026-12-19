@@ -1,0 +1,113 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): constant globals holding the addresses of globals built at startup whose initializers run a constructor the steps edit (those globals evaluated before the definition of the constant naming them, which defines them under the emitters' lock), and of a constant holding such an address in turn: their values follow the edits, the program printing each time what a build from scratch prints
+//--- step: the program
+struct V
+{
+  f64 x = 0;
+  V() {}
+  V(f64 a, i32 b) { this.x = a * b; }
+};
+int main()
+{
+  std::println(chain.holder->target->x, " ", holder.target->x, " ", other.target->x, " ", holder.extra);
+  return 0;
+}
+// expect: 3 3 5 1
+//--- file: globals.kpp
+struct Holder
+{
+  const V* target = nullptr;
+  i32 extra = 0;
+};
+struct Chain
+{
+  const Holder* holder = nullptr;
+};
+const Chain chain{&holder};
+const Holder holder{&base, 1};
+const Holder other{&second, 2};
+const V base = V(1.5, 2);
+const V second = V(2.5, 2);
+//--- step: the constructor edited, the values the same
+struct V
+{
+  f64 x = 0;
+  V() {}
+  V(f64 a, i32 b) { this.x = a * b + 0.0; }
+};
+int main()
+{
+  std::println(chain.holder->target->x, " ", holder.target->x, " ", other.target->x, " ", holder.extra);
+  return 0;
+}
+// expect: 3 3 5 1
+//--- file: globals.kpp
+struct Holder
+{
+  const V* target = nullptr;
+  i32 extra = 0;
+};
+struct Chain
+{
+  const Holder* holder = nullptr;
+};
+const Chain chain{&holder};
+const Holder holder{&base, 1};
+const Holder other{&second, 2};
+const V base = V(1.5, 2);
+const V second = V(2.5, 2);
+//--- step: the constructor edited, the values changed
+struct V
+{
+  f64 x = 0;
+  V() {}
+  V(f64 a, i32 b) { this.x = a * b + 1; }
+};
+int main()
+{
+  std::println(chain.holder->target->x, " ", holder.target->x, " ", other.target->x, " ", holder.extra);
+  return 0;
+}
+// expect: 4 4 6 1
+//--- file: globals.kpp
+struct Holder
+{
+  const V* target = nullptr;
+  i32 extra = 0;
+};
+struct Chain
+{
+  const Holder* holder = nullptr;
+};
+const Chain chain{&holder};
+const Holder holder{&base, 1};
+const Holder other{&second, 2};
+const V base = V(1.5, 2);
+const V second = V(2.5, 2);
+//--- step: back to the first
+struct V
+{
+  f64 x = 0;
+  V() {}
+  V(f64 a, i32 b) { this.x = a * b; }
+};
+int main()
+{
+  std::println(chain.holder->target->x, " ", holder.target->x, " ", other.target->x, " ", holder.extra);
+  return 0;
+}
+// expect: 3 3 5 1
+//--- file: globals.kpp
+struct Holder
+{
+  const V* target = nullptr;
+  i32 extra = 0;
+};
+struct Chain
+{
+  const Holder* holder = nullptr;
+};
+const Chain chain{&holder};
+const Holder holder{&base, 1};
+const Holder other{&second, 2};
+const V base = V(1.5, 2);
+const V second = V(2.5, 2);
