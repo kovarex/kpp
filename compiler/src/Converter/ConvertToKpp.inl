@@ -1283,25 +1283,32 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // T a)`, which `abs(money)` calls).
   std::set<std::string> namespaceFunctions;
   std::map<std::string, std::vector<const FunctionDecl*>> namespaceFunctionDecls; // (their declarations)
-  auto collectNamespaceFunctions = [&](auto& self, Span<Decl*> decls, const std::string& prefix) -> void
+  // The files that declare each function of the global namespace's, by name (FileConverter::globalFunctionFiles): what a
+  // translation unit declares, as namespaceNameFiles is a named namespace's.
+  std::unordered_map<std::string, std::vector<uint32_t>> globalFunctionFiles;
+  auto collectNamespaceFunctions = [&](auto& self, Span<Decl*> decls, const std::string& prefix, uint32_t file) -> void
   {
     for (Decl* d : decls)
       if (d->kind == NodeKind::NamespaceDecl)
       {
         auto* n = static_cast<NamespaceDecl*>(d);
         std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
-        self(self, n->decls, name.empty() ? prefix : prefix + name + "::"); // (an anonymous namespace's are its namespace's)
+        self(self, n->decls, name.empty() ? prefix : prefix + name + "::", file); // (an anonymous namespace's are its namespace's)
       }
       else if (auto* f = static_cast<FunctionDecl*>(d); d->kind == NodeKind::FunctionDecl && !f->name.empty() &&
                                                           f->name.last().symbol != UINT32_MAX && f->name.last().special == 0)
       {
-        namespaceFunctions.insert(prefix + nameText(f->name, symbols));
-        namespaceFunctionDecls[prefix + nameText(f->name, symbols)].push_back(f);
+        std::string name = prefix + nameText(f->name, symbols);
+        namespaceFunctions.insert(name);
+        namespaceFunctionDecls[name].push_back(f);
+        if (prefix.empty() && f->name.parts.size() == 1)
+          if (std::vector<uint32_t>& files = globalFunctionFiles[name]; files.empty() || files.back() != file)
+            files.push_back(file);
       }
   };
   for (const ConvertInput& input : inputs)
     if (input.parsed && !input.c)
-      collectNamespaceFunctions(collectNamespaceFunctions, input.parsed->decls, "");
+      collectNamespaceFunctions(collectNamespaceFunctions, input.parsed->decls, "", uint32_t(&input - inputs.data()));
   // C++: the functions a source file defines at the global namespace's scope beside one of the same name that it keeps
   // to itself (FileConverter::privateOverloads). That one, a `static` function there or one of an anonymous namespace
   // there, is written `private`, which hides a global name of its spelling in its file (design.md 15), where C++
@@ -4596,6 +4603,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.cMacroDeclarations = &cMacroDeclarations;
     fc.definedFunctions = &definedFunctions;
     fc.namespaceFunctions = &namespaceFunctions;
+    fc.globalFunctionFiles = &globalFunctionFiles;
     fc.namespaceFunctionDecls = &namespaceFunctionDecls;
     fc.variableTemplateNames = &variableTemplateNames;
     fc.fmtFormatFunctions = &fmtFormatFunctions;
