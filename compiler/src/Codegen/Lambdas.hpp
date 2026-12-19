@@ -94,8 +94,8 @@
     std::unordered_map<const Ty*, ClosureInfo*> closureCache; // laid-out closures this emitter used
     ClosureInfo& closureFor(const Ty* t, Node* at, bool = false);
 
-    // closureFor's layout, from the lambda expression being emitted (at) or the closure's own.
-    ClosureInfo& layOutClosure(const Ty* t, Node* at);
+    // closureFor's layout, from the lambda expression being emitted (at) or the closure's own: info, and its struct's line.
+    void layOutClosure(const Ty* t, Node* at, ClosureInfo& info, std::string& line);
     // What the closure of lambda l (of type t) holds, from its capture list as the lambda is typed now: info's captured, byRef,
     // inits, bindings and fieldTypes, layOutClosure's.
     void closureFields(LambdaExpr* l, const Ty* t, ClosureInfo& info);

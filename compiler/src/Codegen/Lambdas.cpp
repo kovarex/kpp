@@ -368,21 +368,30 @@ auto codegen::Emitter::closureFor(const Ty* t, Node* at, bool) -> ClosureInfo&
     return *mine->second;
   if (ClosureInfo* known; sh.finalClosures.find(t, known))
     return *closureCache.emplace(t, known).first->second;
-  auto lock = sharedLock(); // a laid-out closure does not change, so its reference may be read after
-  auto it = closures.find(t);
-  if (it != closures.end() && it->second.laidOut)
+  auto known = [&](ClosureInfo& info) -> ClosureInfo&
   {
-    closureCache.emplace(t, &it->second);
-    if (mayPublish())
-      sh.finalClosures.publish(t, &it->second);
-    return it->second;
+    if (info.laidOut)
+    {
+      closureCache.emplace(t, &info);
+      if (mayPublish())
+        sh.finalClosures.publish(t, &info);
+      return info;
+    }
+    fail(at, "the closure of " + irString(t) + " could not be laid out (" + info.failure + ")", info.failureShown);
+  };
+  {
+    auto lock = sharedLock(); // a laid-out closure does not change, so its reference may be read after
+    if (auto it = closures.find(t); it != closures.end() && (it->second.laidOut || !it->second.failure.empty()))
+      return known(it->second);
   }
-  if (it != closures.end() && !it->second.failure.empty())
-    fail(at, "the closure of " + irString(t) + " could not be laid out (" + it->second.failure + ")", it->second.failureShown);
+  // Laid out without the lock (its captures' classes may be laid out meanwhile, as structFor lays a class out) and published
+  // under it whole, the first layout of the closure taken where two emitters laid it out at once (the same layout).
   size_t errorsBefore = errors.size();
+  ClosureInfo info;
+  std::string line;
   try
   {
-    return layOutClosure(t, at);
+    layOutClosure(t, at, info, line);
   }
   catch (Unsupported&)
   {
@@ -393,13 +402,24 @@ auto codegen::Emitter::closureFor(const Ty* t, Node* at, bool) -> ClosureInfo&
     // and a compile server whose closure was laid out before the edit that made the error reported the checker's alone
     // (kpp/server_closure_of_a_capture_naming_a_member_taken_out_reports_only_the_checker_error).
     std::string why = lastFailure;
-    ClosureInfo& failed = closures[t];
-    failed.failure = why;
-    failed.failureShown = !lambdaHoldsCheckerError(t);
-    ++sh.failuresRemembered;
     errors.resize(errorsBefore);
-    fail(at, "the closure of " + irString(t) + " could not be laid out (" + why + ")", failed.failureShown);
+    auto lock = sharedLock();
+    ClosureInfo& failed = closures[t];
+    if (!failed.laidOut && failed.failure.empty())
+    {
+      failed.failure = why;
+      failed.failureShown = !lambdaHoldsCheckerError(t);
+      ++sh.failuresRemembered;
+    }
+    return known(failed);
   }
+  auto lock = sharedLock();
+  ClosureInfo& published = closures[t];
+  if (published.laidOut || !published.failure.empty())
+    return known(published);
+  decls += line;
+  published = std::move(info);
+  return published;
 }
 
 auto codegen::Emitter::closureFields(LambdaExpr* l, const Ty* t, ClosureInfo& info) -> void
@@ -446,7 +466,7 @@ auto codegen::Emitter::closureFieldsStand(const Ty* t, const ClosureInfo& laidOu
          now.fieldTypes == laidOut.fieldTypes;
 }
 
-auto codegen::Emitter::layOutClosure(const Ty* t, Node* at) -> ClosureInfo&
+auto codegen::Emitter::layOutClosure(const Ty* t, Node* at, ClosureInfo& info, std::string& line) -> void
 {
   auto* c = static_cast<ClassDecl*>(t->decl);
   LambdaExpr* l = c->lambda; // the instantiation's own lambda: the same whoever lays it out
@@ -454,7 +474,6 @@ auto codegen::Emitter::layOutClosure(const Ty* t, Node* at) -> ClosureInfo&
     unsupported(at, "a lambda without its expression");
   // Laid out aside and published whole: a capture that fails (an unsupported one, a field whose
   // class cannot be laid out) leaves the closure unbuilt for every later use, not half built.
-  ClosureInfo info;
   info.structName = closureStructName(t);
   closureFields(l, t, info);
   // The checker answers a closure's traits and whether its destructor may throw from what it holds
@@ -483,7 +502,7 @@ auto codegen::Emitter::layOutClosure(const Ty* t, Node* at) -> ClosureInfo&
       fail(l, "the checker sees this lambda holding " + list(told) + " by value, and its closure is laid out holding " + list(built));
     }
   }
-  std::string line = info.structName + " = type { ";
+  line = info.structName + " = type { ";
   for (size_t i = 0; i < info.fieldTypes.size(); ++i)
     append(line, (i ? ", " : ""), (info.byRef[i] ? std::string("ptr") : llType(info.fieldTypes[i], at)));
   line += info.fieldTypes.empty() ? "i8 }\n" : " }\n";
@@ -493,10 +512,6 @@ auto codegen::Emitter::layOutClosure(const Ty* t, Node* at) -> ClosureInfo&
     append(params, (i ? ", " : ""), irString(ft->args[i]));
   info.functionName = "@\"" + irString(t) + "::operator()(" + params + ")\"";
   info.laidOut = true;
-  decls += line;
-  ClosureInfo& published = closures[t];
-  published = std::move(info);
-  return published;
 }
 
 auto codegen::Emitter::layOutClosuresIn(Node* n) -> void

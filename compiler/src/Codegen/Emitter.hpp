@@ -23,7 +23,17 @@ namespace codegen
     struct SharedLock
     {
       SharedLock(SpinRecursiveMutex& m, int& depth) : lock(m), depth(depth) { ++depth; }
-      ~SharedLock() { --depth; }
+      ~SharedLock()
+      {
+        if (lock.owns_lock())
+          --depth;
+      }
+      // (let go before its scope ends: a shared helper emitted without the lock, claimSharedHelper)
+      void unlock()
+      {
+        lock.unlock();
+        --depth;
+      }
 
       std::unique_lock<SpinRecursiveMutex> lock;
       int& depth;

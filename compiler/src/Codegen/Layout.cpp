@@ -1866,14 +1866,16 @@ auto codegen::Emitter::useDescriptor(const StructInfo& info, bool asked) -> void
     name = info.typeInfoName;
     text = info.descriptorText;
   }
-  auto lock = sharedLock(); // (vtablesIn)
   if (text.empty())
     return;
-  if (asked)
-    noteTableUser(name);
-  if (!vtablesIn[currentModule].insert(name).second)
-    return;
-  moduleDecls[currentModule] += text;
+  {
+    auto tables = tablesLock(); // (vtablesIn, tableUsers)
+    if (asked)
+      noteTableUser(name);
+    if (!vtablesIn[currentModule].insert(name).second)
+      return;
+    moduleDecls[currentModule] += text;
+  }
   for (auto& [baseDef, index] : std::vector<std::pair<Decl*, uint32_t>>(info.bases))
     useDescriptor(structFor(info.fieldTypes[index], nullptr), false);
 }

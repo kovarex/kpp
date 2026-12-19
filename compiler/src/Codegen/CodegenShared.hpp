@@ -556,6 +556,9 @@ namespace codegen
     // server's rebuild takes a dropped text's asking back, and a table that no text of the module asks for any more goes from
     // the module's declarations (rebuildModules, dropUnusedTables).
     std::vector<NameKeyMap<std::vector<uint64_t>>> tableUsers;
+    // vtablesIn's and tableUsers' locks, a module's by its number (Emitter::tablesLock), not the shared lock: under one, only
+    // that module's tables and its declarations' text (whose own lock is taken under it), so it is taken last.
+    std::mutex tablesMutexes[64];
     std::unordered_map<ParsedFile*, unsigned> fileModule;   // file -> module
     NameKeyMap<unsigned> definedIn;    // function name -> module
     NameKeyMap<std::string> declareLines; // function name -> its declare line

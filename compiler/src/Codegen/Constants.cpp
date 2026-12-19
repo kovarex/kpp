@@ -637,13 +637,15 @@ auto codegen::Emitter::parameterNamesConstant(FunctionDecl* function) -> std::st
 
 auto codegen::Emitter::useVtable(const StructInfo& info) -> void
 {
-  auto lock = sharedLock();
-  if (info.vtableText.empty())
+  if (info.vtableText.empty()) // (a published layout's, which does not change)
     return;
-  noteTableUser(info.vtableName);
-  if (!vtablesIn[currentModule].insert(info.vtableName).second)
-    return;
-  moduleDecls[currentModule] += info.vtableText;
+  {
+    auto tables = tablesLock();
+    noteTableUser(info.vtableName);
+    if (!vtablesIn[currentModule].insert(info.vtableName).second)
+      return;
+    moduleDecls[currentModule] += info.vtableText;
+  }
   useDescriptor(info, false);
 }
 
@@ -669,7 +671,7 @@ auto codegen::Emitter::typeIdentity(const Ty* type) -> std::string
 {
   std::string key = irString(type);
   std::string name = "@\"kpp.typeid." + key + "\"";
-  auto lock = sharedLock(); // (vtablesIn, tableUsers: a table of the module's, as a descriptor is)
+  auto tables = tablesLock(); // (vtablesIn, tableUsers: a table of the module's, as a descriptor is)
   noteTableUser(name);
   if (!vtablesIn[currentModule].insert(name).second)
     return name;

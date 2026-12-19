@@ -253,16 +253,24 @@ auto codegen::Emitter::implicitDestructor(const Ty* t, Node* at) -> std::string
   return "@kpp.nodtor";
 }
 
+auto codegen::Emitter::claimSharedHelper(const std::string& name, SharedLock& lock) -> bool
+{
+  bool claimed = !emittedShared[name];
+  emittedShared[name] = true;
+  if (claimed && privateLayouts.empty())
+    lock.unlock();
+  return claimed;
+}
+
 auto codegen::Emitter::destructorThunk(const Ty* t, Node* at) -> std::string
 {
   if (!needsDestruction(t, at))
     return "null";
   // (an array's: `thread_local Tracked pair[2];` destroyed at its thread's exit)
   std::string name = isClass(t) ? "@kpp.dtor." + structFor(t, at).name.substr(8) : "@\"kpp.dtor." + types.toString(t, &symbols) + "\"";
-  auto lock = sharedLock(); // held while the thunk is emitted: one emitter writes it
-  if (emittedShared[name])
+  auto lock = sharedLock(); // its name claimed (claimSharedHelper, which says when the lock is held over its emission)
+  if (!claimSharedHelper(name, lock))
     return name;
-  emittedShared[name] = true;
   FunctionState saved = saveState();
   std::string savedOverride = funcletOverride;
   const Ty* savedHelperFor = destructorHelperFor;
@@ -281,7 +289,10 @@ auto codegen::Emitter::destructorThunk(const Ty* t, Node* at) -> std::string
     shared += sharedComdat(name) + "define linkonce_odr void " + name + "(ptr %o) comdat " + (usesEH ? "personality ptr " + personality() + " " : std::string()) +
               (metadata.empty() ? "" : "!dbg " + debugId(0) + " ") + "{\nentry:\n" + code + "}\n" + metadata;
     if (!metadata.empty())
+    {
+      auto described = sharedLock();
       sh.describedDestructors[name] = t;
+    }
   }
   catch (Unsupported&)
   {

@@ -354,10 +354,9 @@ auto codegen::Emitter::alternativeDestructorHelper(ClassDecl* c, const Ty* t, No
 {
   t = types.stripRef(t);
   std::string name = "@kpp.dtor.alt." + structFor(t, at).name.substr(8);
-  auto lock = sharedLock(); // held while the helper is emitted: one emitter writes it (as destructorThunk)
-  if (emittedShared[name])
+  auto lock = sharedLock(); // its name claimed (claimSharedHelper, which says when the lock is held over its emission)
+  if (!claimSharedHelper(name, lock))
     return name;
-  emittedShared[name] = true;
   FunctionState saved = saveState();
   std::string savedOverride = funcletOverride;
   const Ty* savedHelperFor = alternativeHelperFor;
@@ -500,10 +499,9 @@ auto codegen::Emitter::copyHelper(const Ty* t, bool move, bool assign, Node* at)
 {
   std::string name = std::string(assign ? (move ? "@kpp.moveassign." : "@kpp.assign.") : (move ? "@kpp.move." : "@kpp.copy.")) +
                      structFor(t, at).name.substr(8);
-  auto lock = sharedLock(); // held while the helper is emitted: one emitter writes it
-  if (emittedShared[name])
+  auto lock = sharedLock(); // its name claimed (claimSharedHelper, which says when the lock is held over its emission)
+  if (!claimSharedHelper(name, lock))
     return name;
-  emittedShared[name] = true;
   FunctionState saved = saveState();
   std::string savedOverride = funcletOverride;
   funcletOverride.clear();

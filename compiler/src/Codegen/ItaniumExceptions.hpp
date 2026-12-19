@@ -48,6 +48,14 @@
     // through the library's kpp_captured_release, then on to next; "" without the library.
     std::string capturedRelease(const std::string& next);
     std::string sharedComdat(const std::string& name) { return "$" + name.substr(1) + " = comdat any\n"; }
+    // A helper the modules share that one emitter writes (a destructor thunk, a copy helper): true to the emitter that claims
+    // its name under the shared lock (`lock`), which it lets go to emit the helper; another that asks for it meanwhile names it
+    // at once, its text added to `shared` (a text of its own lock) before the level ends. Marked even if its emission fails:
+    // the claimant reports why, and its later uses do not fail. While this emitter builds a layout (privateLayouts: a
+    // vtable's destructor slot) the lock stays held over the emission: the helper's code names a class being built by its
+    // struct type (gep: a layout not published yet is not layoutByName's), so no other emitter building that class may
+    // publish it before the code is written, which its own claim, waiting for the lock, keeps it from.
+    bool claimSharedHelper(const std::string& name, SharedLock& lock);
 
     // The type descriptor matched against catch clauses, as a class descriptor is (descriptorFor):
     // { name, number of direct bases, [{ base's descriptor, base's offset }] }, so that a handler

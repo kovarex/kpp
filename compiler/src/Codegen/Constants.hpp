@@ -112,8 +112,9 @@
     // descriptors they point at.
     void useVtable(const StructInfo& info);
     // The function being emitted asked the current module for this table (a vtable, a descriptor): Shared::tableUsers.
-    // Under the shared lock.
+    // Under the module's tablesLock.
     void noteTableUser(const std::string& table);
+    std::unique_lock<std::mutex> tablesLock() { return std::unique_lock(sh.tablesMutexes[currentModule % std::size(sh.tablesMutexes)]); }
 
     // The name a class descriptor (slot -1 of a vtable) starts with.
     std::string descriptorName(const std::string& descriptor);
