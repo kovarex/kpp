@@ -189,6 +189,9 @@ bool setConvertPlatform(const std::string& platform);
 // build's -D flags), with none of the game's defines, unless --convert-game-defines (setConvertGameDefines) asks for
 // them: the game's own conversions, whose file is clang's alone. False for an unreadable file.
 bool setConvertPredefines(const std::filesystem::path& file);
+// Whether the predefines (setConvertPredefines) define __CHAR_UNSIGNED__: a build with -funsigned-char, whose plain char
+// is unsigned where kpp's is signed, so that the conversion warns where that changes a result (--char-sign-warnings).
+bool convertCharUnsigned();
 void setConvertGameDefines();
 // kpp --convert-fmt-version MAJOR: the major version of the program's {fmt}, 11 or later, which a converted text field's
 // precision follows: {fmt} 11 cuts a text to that many code points, 12 to that many display columns. Without it such a

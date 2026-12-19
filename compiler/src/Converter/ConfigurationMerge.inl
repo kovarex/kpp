@@ -85,6 +85,8 @@ bool setConvertPredefines(const std::filesystem::path& file)
   return !convertPredefines.empty();
 }
 
+bool convertCharUnsigned() { return convertPredefines.count("__CHAR_UNSIGNED__") != 0; }
+
 namespace
 {
   // A converted text cut at its #if groups' marks (convertMarks): text parts, and groups of parts.

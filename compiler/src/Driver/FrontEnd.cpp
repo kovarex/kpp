@@ -483,6 +483,7 @@ void runResolve(Build& build)
   setExplicitByDefault(options.convertDir.empty()); // (design.md "Explicit by default"; the C++ a conversion reads converts as C++)
   setThisReferenceWarnings(options.thisReferenceWarnings);
   setPlainEnumWarnings(options.plainEnumWarnings);
+  setCharSignWarnings(options.charSignWarnings || (!options.convertDir.empty() && convertCharUnsigned()));
   setNoImplicitFallthrough(options.convertDir.empty()); // (design.md "No implicit fallthrough"; the C++ a conversion reads is C++)
   if (options.convertDir.empty())
     global.enableAccessErrors(); // (not the C++ a conversion reads: its friends, its quirks)
@@ -680,6 +681,16 @@ void reportResolve(Build& build)
       convertToKpp(inputs, global, symbols, roots, options.convertDir, options.overridesDir, options.configuration, options.conversionLibrary,
                    options.convertBase);
     report("convert: %s\n%s", options.convertDir.c_str(), summary.c_str());
+    if (charSignWarningsOn())
+    {
+      // (a build with -funsigned-char: each place where kpp's signed char changes a result, for a fix by hand to unsigned
+      // char, u8; the conversion changes none)
+      std::vector<std::string> warnings = takeCharSignWarnings();
+      for (const std::string& w : warnings)
+        fprintf(stderr, "%s\n", w.c_str());
+      fprintf(stderr, "char sign: %zu place(s) where a char's value of 128 to 255 gives another result in kpp, whose char is signed, than in "
+              "this build, whose char is unsigned (-funsigned-char): write unsigned char (u8) there\n", warnings.size());
+    }
     if (convertErrorCount())
       codegenExit = 1;
     reportAccessWarnings(build); // over the C++ the conversion read, its friends still declared

@@ -1,0 +1,4 @@
+# each warning of the conversion (a part of its line), and no other
+a_char_whose_sign_changes_a_result_in_an_unsigned_char_build_is_a_warning.cpp:8: warning: this char's value of 128 to 255 is negative in kpp, whose char is signed, and positive in this build, whose char is unsigned (-funsigned-char): its conversion to
+a_char_whose_sign_changes_a_result_in_an_unsigned_char_build_is_a_warning.cpp:18: warning: this char's value of 128 to 255 is negative in kpp, whose char is signed, and positive in this build, whose char is unsigned (-funsigned-char): its use as an index
+a_char_whose_sign_changes_a_result_in_an_unsigned_char_build_is_a_warning.cpp:19: warning: this char's value of 128 to 255 is negative in kpp, whose char is signed, and positive in this build, whose char is unsigned (-funsigned-char): its comparison by size

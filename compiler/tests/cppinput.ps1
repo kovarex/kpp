@@ -30,9 +30,10 @@
 # converts a C++ library: its directory for the headers, then the .cc files its sources.txt names; a C case with one
 # is given those files alone, as convert.cmd converts a C library whose sources.txt names files (SDL3's). A case with a
 # NAME.expected-errors.txt is one the converter refuses: its conversion fails, and its output has each line of that
-# file (a part of an error message; `#` starts a comment line). A case's NAME.cinclude names directories below its own
-# files (one to a line) that the run's C imports search (--cinclude), as the game's build.kpp gives cInclude: a C
-# library's interface headers (c-headers.txt), kept as C, which its converted files import.
+# file (a part of an error message; `#` starts a comment line). A case with a NAME.expected-warnings.txt converts,
+# and its warnings are those of the file, each line a part of one (`#` starts a comment line). A case's NAME.cinclude
+# names directories below its own files (one to a line) that the run's C imports search (--cinclude), as the game's
+# build.kpp gives cInclude: a C library's interface headers (c-headers.txt), kept as C, which its converted files import.
 # run_tests.cmd runs it. -Jobs: how many cases at once.
 param([string]$KppExe = "$PSScriptRoot\..\build\kpp.exe", [int]$Jobs = 8)
 $ErrorActionPreference = 'Stop'
@@ -156,6 +157,18 @@ $runCase =
     return
   }
   if ($LASTEXITCODE -ne 0 -or $log -match 'error:') { return "${name}: the conversion failed (exit $LASTEXITCODE): $($log.Trim())" }
+  # (NAME.expected-warnings.txt: the conversion's warnings, each a line that holds one of its lines, and no other)
+  $expectedWarnings = Join-Path $root "cppinput\$name.expected-warnings.txt"
+  if (Test-Path $expectedWarnings)
+  {
+    $wantWarnings = @(Get-Content $expectedWarnings | Where-Object { $_ -and -not $_.StartsWith('#') })
+    $gotWarnings = @($log -split "`r?`n" | Where-Object { $_ -match ': warning: ' })
+    $missing = @($wantWarnings | Where-Object { $w = $_; -not @($gotWarnings | Where-Object { $_.Contains($w) }).Count })
+    if ($missing.Count -or $gotWarnings.Count -ne $wantWarnings.Count)
+    {
+      return "${name}: the conversion's warnings are not those of $name.expected-warnings.txt (it wrote: $($gotWarnings -join ' | '))"
+    }
+  }
   if ($library)
   {
     $converted = Join-Path $out 'in'

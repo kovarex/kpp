@@ -479,10 +479,14 @@ Container::value_type first(const Container& container) { return container[0]; }
 - **C++:** both follow the target: 80-bit `long double` on x86-64 Linux, unsigned `char` on Linux arm64.
 - **kpp:** `long double` is `double` on every target; a C function that uses a different `long double` (imported, or
   declared `extern "C"` in kpp with no kpp body) is an error where it is used, and the library's `strtold` is
-  `strtod`'s value. `char` is signed on every target, Linux arm64 too.
+  `strtod`'s value. `char` is signed on every target, Linux arm64 too. `kpp --convert` of a build whose `char` is
+  unsigned (`-funsigned-char`, Linux arm64: its predefines define `__CHAR_UNSIGNED__`) warns at each place where a
+  `char` of 128 to 255 gives another result (an index, a widening, a comparison by size, a division, a shift right), to
+  be written `unsigned char` (`u8`) there by hand; `--char-sign-warnings` says the same of kpp code.
 - **Why:** kpp's meaning does not change with the target.
 - **See:** [Targets and hosts][dtargets]; specs `interop/c_long_double_function_off_windows_is_error`,
-  `interop/c_long_double_function_declared_in_kpp_off_windows_is_error`, `library/strtold_on_every_target`.
+  `interop/c_long_double_function_declared_in_kpp_off_windows_is_error`, `library/strtold_on_every_target`,
+  `language/char_sign_warnings_mode`.
 
 ### `void` is a value (built)
 
