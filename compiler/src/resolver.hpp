@@ -505,12 +505,15 @@ public:
   // for, taken out of the tables with their statistics and errors (a server's edit; a build from
   // scratch never makes them): what the report counted of them added to dropped, their templates to
   // templates. (One codegen still asks for, through a use the recorded dependencies do not hold, it
-  // makes again from its template: the same code, made after the resolve.) One call for all the files: each call
-  // goes over every unit's recorded uses. And every instance made for a closure the files no longer have, with closuresGone
-  // also when no instance is given (an edit took out a closure that codegen alone made an instance for).
+  // makes again from its template: the same code, made after the resolve.) One call for all the files: what is used is
+  // found by following the candidates' askers back (the index of instances' askers, made at the first call that needs it),
+  // not by a pass over every unit's recorded uses. And every instance made for a closure the files no longer have, with
+  // closuresGone also when no instance is given (an edit took out a closure that codegen alone made an instance for).
   void dropUnusedInstances(const std::vector<const void*>& instances, const std::vector<const ParsedFile*>& files,
                            bool closuresGone, InstantiationStats& dropped, std::vector<const Decl*>& templates,
                            std::vector<const Ty*>& droppedClasses);
+  // What the last dropUnusedInstances did: the instances it took out, and the requests of their askers it looked at.
+  std::pair<size_t, size_t> lastDrop() const;
   // What the instances a rewalk made (beginRewalk to endRewalk) added to the report's counts.
   InstantiationStats rewalkCounts() const;
   // Whether the class instance classTy is made now: asked for by a walk, a check or codegen, and taken out by no drop since.

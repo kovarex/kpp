@@ -2855,8 +2855,16 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   }
   staleUses.insert(staleUses.end(), unasked.begin(), unasked.end());
   if (same)
+  {
     global.dropUnusedInstances(staleUses, walkedFiles, kept.closureInstancesGone, droppedCounts, droppedTemplates,
                                kept.droppedClasses);
+    // (what it took out and the askers it followed back to find what is still asked for: a few for an edit of one
+    // function, where until 2026-12-19 every unit's requests were followed from every walk, 0.5 to 0.65 s of an edit of a
+    // game test on 4 threads)
+    if (auto [taken, askers] = global.lastDrop(); taken || askers)
+      logBuildNote("incremental: " + std::to_string(taken) + " instance(s) no one asks for taken out, " + std::to_string(askers) +
+                   " asker(s) looked at");
+  }
   GlobalScope::InstantiationStats made = global.rewalkCounts();
   if (same && (made.classes || made.functions || made.bodies || !droppedTemplates.empty()))
   {
