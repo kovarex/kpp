@@ -624,20 +624,17 @@ void reportResolve(Build& build)
     reportPassWarnings(options);
     build.codegenBehind = true;
   }
-  else if (generatesCode(options) && options.check && !build.rebuildCodegen && global.hasCheckerErrors())
+  else if (generatesCode(options) && options.check && global.hasCheckerErrors())
   {
-    // kpp --check (`kpp --lsp`'s checks) of a program the front end found errors in, when codegen
-    // has no kept session to follow the edit: the front end's errors are the answer, codegen's own
-    // come once they are fixed. Codegen keeps no session across some errors (a failure remembered for
-    // every use, one it cannot give to a function), so while they persisted every check generated the
-    // whole program again: the game with 264 errors (`when` conditions naming an undeclared config
-    // constant) took 17-22 s a check, with 1,602 errors 6-9 s, for a front end of 0.4 s. With a kept
-    // session that can follow, codegen runs as before, so a typo's error shows beside codegen's own
-    // (a member that does not exist). The next check that generates code emits what changed
-    // meanwhile (codegenBehind).
+    // kpp --check (`kpp --lsp`'s checks) of a program the front end found errors in: the front end's errors are the
+    // answer, codegen's own come once they are fixed. The next check that generates code emits what changed meanwhile
+    // (codegenBehind): a compile server's kept session is left as it was, and follows every edit since. Codegen keeps no
+    // session across an error that follows from a checker error (the code it cannot emit is no function's own), so
+    // running it here generated the whole program, and the clean check after it again, having no session: typing
+    // through an error in a game test took 2.5 s and then 2.0 s on 32 threads, the game with 264 errors 17-22 s a check.
     global.setCodeGenerated(false);
     size_t errors = reportCheckerErrors(global);
-    fprintf(stderr, "error: %zu error(s) before code generation: no code generated (--check without a kept session)\n", errors);
+    fprintf(stderr, "error: %zu error(s) before code generation: no code generated (--check)\n", errors);
     // (the fix passes' warnings the walks noted: until 2026-11-22 printed after codegen only, so a check with errors had
     // none, and Unreal's conversion's nullptr pass wrote no nullptr)
     reportPassWarnings(options);

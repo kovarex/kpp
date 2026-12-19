@@ -1,0 +1,96 @@
+// spec: a compile server's check (`kpp --check`, an editor's) of a program with a checker error generates no code and leaves codegen's kept session as it was, and the next clean check emits from it what every edit since changed, those of the checks with errors too: typing through an error is incremental, where the check with the error generated the whole program and kept no session, so the clean check after it generated the whole program again (issue #523: 2.5 s and 2.0 s on 32 threads in a game test, each key's check ~0.1 s); codegen's own errors show once the checker's are fixed, as a check without a kept session gives them
+// kpp: --check
+// steps: incremental
+//--- step: the program
+i32 main()
+{
+  Square square;
+  square.width = 3;
+  return area(square) == 9 ? 0 : 1;
+}
+//--- file: square.kpp
+struct Square
+{
+  i32 width = 0;
+  i32 size() const { return this.width; }
+};
+
+i32 area(const Square& s)
+{
+  return s.width * s.width;
+}
+//--- step: a name typed, not declared yet
+i32 main()
+{
+  Square square;
+  square.width = 3;
+  return area(square) == 9 ? 0 : 1;
+}
+// error: 'c' is not declared
+//--- file: square.kpp
+struct Square
+{
+  i32 width = 0;
+  i32 size() const { return this.width; }
+};
+
+i32 area(const Square& s)
+{
+  return s.width * s.width + c;
+}
+//--- step: the name typed further, and main edited meanwhile with codegen's own error
+i32 main()
+{
+  Square square;
+  square.size = 3;
+  return area(square) == 9 ? 0 : 1;
+}
+// error: 'co' is not declared
+//--- file: square.kpp
+struct Square
+{
+  i32 width = 0;
+  i32 size() const { return this.width; }
+};
+
+i32 area(const Square& s)
+{
+  return s.width * s.width + co;
+}
+//--- step: the checker's error fixed: codegen's shows, of main edited while the checker's stood
+i32 main()
+{
+  Square square;
+  square.size = 3;
+  return area(square) == 9 ? 0 : 1;
+}
+// error: is a member function, not a value
+//--- file: square.kpp
+struct Square
+{
+  i32 width = 0;
+  i32 size() const { return this.width; }
+};
+
+i32 area(const Square& s)
+{
+  return s.width * s.width + 0;
+}
+//--- step: both fixed
+i32 main()
+{
+  Square square;
+  square.width = 3;
+  return area(square) == 9 ? 0 : 1;
+}
+//--- file: square.kpp
+struct Square
+{
+  i32 width = 0;
+  i32 size() const { return this.width; }
+};
+
+i32 area(const Square& s)
+{
+  return s.width * s.width + 0;
+}

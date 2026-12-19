@@ -1,10 +1,10 @@
 # kpp --check (an editor's check, kpp --lsp) of a program the front end found errors in (docs/editors.md,
-# "How it checks"). Without a kept codegen session to follow the edit (a check of its own, a
-# server's first build), the front end's errors are the answer and no code is generated: codegen keeps
-# no session across some errors, so while many persisted every check generated the whole program again
-# (the game: 17-22 s a check with 264 errors, 6-9 s with 1,602, its front end 0.4 s). Through a compile
-# server whose kept session follows the edit, codegen runs as before and its own errors show beside the
-# front end's (a member function used as a value is codegen's). run_tests.cmd runs it.
+# "How it checks"): the front end's errors are the answer and no code is generated, codegen's own errors
+# (a member function used as a value is codegen's) show once they are fixed. Codegen keeps no session
+# across an error that follows from a checker's, so while errors persisted every check generated the whole
+# program again (the game: 17-22 s a check with 264 errors, 6-9 s with 1,602, its front end 0.4 s), and
+# through a compile server the clean check after them too. A server's kept session is left as it was and
+# follows the edits once they are fixed. run_tests.cmd runs it.
 param([string]$KppExe = "$PSScriptRoot\..\build\kpp.exe")
 $ErrorActionPreference = 'Stop'
 $work = Join-Path $PSScriptRoot '..\build\tests\checkerrors'
@@ -57,11 +57,13 @@ try
   Check 'a check of its own, both errors' '' 1 $true $false $true
   Write-Main $codegens
   Check "a check of its own, codegen's error alone" '' 1 $false $true $false
-  # A server's session follows the edit: codegen runs, both errors show.
+  # A server's kept session: the front end's errors alone, the session left as it was; codegen's once they are fixed.
   Write-Main $main
   Check 'the server, its first check clean' '--server' 0 $false $false $false
   Write-Main $both
-  Check 'the server, both errors typed (its session follows)' '--server' 1 $true $true $false
+  Check 'the server, both errors typed' '--server' 1 $true $false $true
+  Write-Main $codegens
+  Check "the server, the checker's error fixed" '--server' 1 $false $true $false
   Write-Main $main
   Check 'the server, both fixed' '--server' 0 $false $false $false
   # A server whose first check has the errors: no session, the front end's errors alone, then
@@ -85,6 +87,6 @@ finally
   StopLeftovers
 }
 if ($failed) { exit 1 }
-"ok   checkerrors: a check without a session to follow the edit stops at the front end's errors; a server's session still shows codegen's"
+"ok   checkerrors: a check stops at the front end's errors, a server's session left as it was; codegen's show once they are fixed"
 cmd /c rd /s /q "$work"
 exit 0

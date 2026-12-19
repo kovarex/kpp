@@ -95,7 +95,8 @@ them, however late its compile server started.
 `// steps: incremental` in the header: every step after the first must be built from the program the
 server kept, front end and codegen alike; a line of the server's log saying otherwise ("not
 incremental: ...", "codegen in full: ...", "rebuildLLVM declined ...") fails the step, however right its
-program (a silent build from scratch is right and slow).
+program (a silent build from scratch is right and slow). With `// kpp: --check` each step is an editor's check
+(kpp --lsp's): a step without `// error:` lines must find no error, and no program runs.
 
 --out DIR and --snippets DIR replace build\\spec and compiler\\tests\\spec (tests\\specfiles.ps1 runs the
 runner itself on a snippet that passes and one that fails).
@@ -692,6 +693,8 @@ def run_steps(path, info, work, options, result):
     # alike: a server's log line saying otherwise ("not incremental: ...", "codegen in full: ...", "rebuildLLVM declined ...")
     # fails the step, whatever the program printed (a silent fallback to a build from scratch is right and slow).
     incremental = info.get("steps", "").split()[:1] == ["incremental"]
+    # `// kpp: --check`: each step is an editor's check (kpp --lsp's), which generates code and writes none: no program runs
+    checks = "--check" in arguments
     last_written = set() # (the `//--- file:` files the step before wrote)
     try:
         for i in range(1, len(parts), 2):
@@ -789,6 +792,11 @@ def run_steps(path, info, work, options, result):
                     return result
                 continue
             reported = next((l.strip() for l in output.splitlines() if ": error:" in l), None)
+            if checks:
+                # (an editor's check writes no program: one without errors is the step's answer)
+                if c.returncode != 0 or reported:
+                    result["status"] = "FAIL"; result["note"] = f"{step}: " + (reported or first_complaint(output) or "the check failed"); return result
+                continue
             if c.returncode != 0 or reported or not os.path.exists(exe):
                 result["status"] = "FAIL"; result["note"] = f"{step}: " + (reported or first_complaint(output) or "the build failed"); return result
             try:

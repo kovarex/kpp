@@ -88,9 +88,10 @@ buildInThisProcess), its output captured instead of printed: kept for the next c
 incrementally where the compile server can, an edit with errors or a body that does not parse included. An edit
 inside function bodies parses and walks its file again and emits the edited functions again in codegen's kept
 session; a check writes no module's text (`CodegenOptions::assemble`) and, when no declaration changed, checks only
-the class instances made since (`forgetInstanceChecks`). A check with no kept codegen session to follow (the first,
-for one) stops at the front end's errors when there are any, and codegen's show once they are fixed
-(Driver/FrontEnd.cpp, reportResolve; tests/checkerrors.ps1).
+the class instances made since (`forgetInstanceChecks`). A check stops at the front end's errors when there are any,
+and codegen's show once they are fixed (Driver/FrontEnd.cpp, reportResolve; tests/checkerrors.ps1): codegen's kept
+session is left as it was, and the next check that generates code emits what every edit since changed, so typing
+through an error never generates the whole program.
 
 The language server keeps a program of its own rather than asking the build's compile server, which is keyed by
 arguments that include `--exe` and serves one client at a time: a check would wait behind a build's clang and link.
@@ -277,8 +278,7 @@ server's log of each check. A check fails it when the front end was not incremen
 when codegen ran in full or declined to follow the edit, when it emitted more than 10 functions again or more with 100
 neighbours than with 5, and when a hover after an edit that leaves the program right does not answer of the new text.
 A step with a known fault is marked with it and prints `pending`; once it follows its edit alone it fails the run as
-`FIXED` until the mark is taken out. The known fault now: a check with a checker error drops codegen's kept session, so
-typing through an error generates the program in full twice.
+`FIXED` until the mark is taken out.
 
 ## VS Code
 
