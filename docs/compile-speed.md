@@ -112,6 +112,10 @@ So an edit compiles again the modules its definitions are in, and a module's tex
 or caller reached its definitions first. A module defines the string literals and constant tables its texts name
 and no other: a call emitted as its callee's body leaves out an argument the body does not read (`take("dropped")`).
 
+Before the modules are assembled, the instances whose code is the same are folded (design.md 37), on codegen's
+threads too: each step of the fold runs on all of them, and a table it keeps is in shards, each shard filled on one
+thread in the order one thread would fill it, so what the fold finds does not depend on the number of threads.
+
 A debug build writes each module as two pieces: its program piece, what the program's own functions hold (their
 definitions, their lambdas' call operators, catch filters and static locals), and its instance piece, the rest.
 The program pieces are whole once level 0 ends (its barrier). Where kpp's own back end compiles the objects
