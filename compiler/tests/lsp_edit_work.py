@@ -24,10 +24,6 @@ KPP = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "
 FEW, MANY = 5, 100
 MAX_EMITTED = 10
 MAX_CHECKED = 10
-# A check with a checker error drops codegen's kept session ("rebuildLLVM declined (an error: ...)"), so the program is
-# generated in full at the first key and again at the first check that is right again (thread "Keep codegen state through
-# typing errors").
-ERROR_KEEPS_NO_SESSION = "a checker error drops codegen's kept session"
 
 SCENARIO = """class Scenario
 {
@@ -194,11 +190,12 @@ def session(neighbours):
         for k, key in enumerate(typed):
             step(f"typing {typed[:k + 1]!r}", 2, 20 + k, 20 + k, key)
         step("the typed call taken out", 2, 20, 20 + len(typed), "")
-        # In front of the type's name: `iScenario`, undeclared, whose errors follow into the rest of the body.
+        # In front of the type's name: `iScenario`, undeclared, whose errors follow into the rest of the body (each such check
+        # leaves codegen's kept session as it was, and the one after the fix emits what the edits since changed).
         typed = "i32 c = 1; "
         for k, key in enumerate(typed):
-            step(f"typing {typed[:k + 1]!r} before the type", 2, 2 + k, 2 + k, key, known=ERROR_KEEPS_NO_SESSION)
-        step("that taken out", 2, 2, 2 + len(typed), "", known=ERROR_KEEPS_NO_SESSION)
+            step(f"typing {typed[:k + 1]!r} before the type", 2, 2 + k, 2 + k, key)
+        step("that taken out", 2, 2, 2 + len(typed), "")
         step("a line added above the others", 2, 0, 0, "  i32 added = 2;\n", hover=(2, 7, "i32 added"))
         step("the line taken out", 2, 0, None, "")
     finally:
