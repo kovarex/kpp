@@ -1,0 +1,16 @@
+// The second file of alias_beside_another_files_class_of_its_name_is_error.kpp: a class of its alias's name, and an alias of its class's name, members of the same names.
+struct LaplacianSystem
+{
+  i64 numVerts = 3;
+};
+struct CMeshCache
+{
+  i64 numVerts = 4;
+};
+using MeshCache = CMeshCache;
+i32 meshVerts()
+{
+  LaplacianSystem system;
+  MeshCache cache;
+  return i32(system.numVerts + cache.numVerts);
+}

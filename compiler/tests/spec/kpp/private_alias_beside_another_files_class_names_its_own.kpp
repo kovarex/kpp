@@ -1,0 +1,18 @@
+// spec: a file's private alias whose name another file's class has (and a third file's private alias too) is that file's own: its code reads the type it aliases, whichever file is indexed first, never the other file's class, though that class has members of the same names
+// blender: bmo_smooth_laplacian.cc's `using LaplacianSystem = BLaplacianSystem;` beside meshlaplacian.cc's `struct LaplacianSystem`, which the converter writes private (or renamed); if the lookup took the other file's class, code using only members both have would compile and read the wrong layout
+struct BLaplacianSystem
+{
+  i32 numVerts = 7;
+  f32 weight = 0.5f;
+};
+private using LaplacianSystem = BLaplacianSystem;
+i32 smoothVerts()
+{
+  LaplacianSystem system;
+  return system.numVerts;
+}
+i32 main()
+{
+  std::println(smoothVerts(), " ", sizeof(LaplacianSystem), " ", meshVerts(), " ", otherVerts());
+  return 0;
+}
