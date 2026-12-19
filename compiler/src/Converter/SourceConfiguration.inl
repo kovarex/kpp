@@ -1063,7 +1063,8 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, con
 namespace
 {
   // (SourceEdits.inl)
-  std::string cppBraceMacrosWrittenOut(const std::string& configured, std::string_view text, const std::vector<Preprocessed::BraceUse>& uses);
+  std::string cppBraceMacrosWrittenOut(const std::string& configured, std::string_view text, const std::vector<Preprocessed::BraceUse>& uses,
+                                       const std::set<std::string>& inCodeOnly);
   std::set<std::string> declaratorNameMacros(const std::map<std::string, std::set<std::pair<std::vector<std::string>, std::string>>>& definitions,
                                              const std::set<std::string>& other);
 }
@@ -1414,7 +1415,7 @@ struct SourceConfiguration::Impl
     {
       if (!results[i] || results[i]->braceUses.empty() || cycled.count(i))
         continue;
-      std::string written = cppBraceMacrosWrittenOut(results[i]->configured, texts[i], results[i]->braceUses);
+      std::string written = cppBraceMacrosWrittenOut(results[i]->configured, texts[i], results[i]->braceUses, codeBraceMacros);
       if (written.empty())
         continue;
       editedTexts[i] = std::move(written);
@@ -1911,6 +1912,8 @@ struct SourceConfiguration::Impl
   // C++: the macros that open or close braces (cppBraceMacroNames), whose uses `of` keeps (Preprocessed::braceUses), and
   // the texts it preprocessed with them written out instead of texts' (writeOutBraceMacros), by input.
   std::set<std::string> braceMacros;
+  // (those of them that it writes out in code alone: cppBraceMacroNames' inCodeOnly)
+  std::set<std::string> codeBraceMacros;
   std::map<size_t, std::string> editedTexts;
   std::map<std::string, std::string> cFallbacks; // C: the names only fallbacks define (`#ifndef M_PI` `#define M_PI ...`) -> the first one's file:line
 };

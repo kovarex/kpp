@@ -1016,6 +1016,7 @@ int compile(int argc, char** argv)
   if (!options.convertDir.empty())
   {
     std::set<std::string> braceMacros; // (C++: those the configuration writes out, cppBraceMacroNames)
+    std::set<std::string> codeBraceMacros; // (and those of them it writes out in code alone)
     {
       // (the hand edits of the C++ the conversion reads: overrides\source-edits.txt)
       std::vector<std::filesystem::path> editPaths;
@@ -1079,7 +1080,7 @@ int compile(int argc, char** argv)
         // log_severity.h, which logging.h includes inside `namespace google {`)
         writeHeadersInTheirIncludersNamespace(editPaths, editTexts);
         options.specifierMacros = cppSpecifierMacroNames(editTexts, &options.specializationMacros, &options.nothingFunctionMacros);
-        braceMacros = cppBraceMacroNames(editTexts);
+        braceMacros = cppBraceMacroNames(editTexts, &codeBraceMacros);
       }
     }
     std::vector<std::filesystem::path> cppPaths;
@@ -1094,7 +1095,7 @@ int compile(int argc, char** argv)
       }
     configuration = std::make_unique<SourceConfiguration>(cppPaths, cppTexts,
                                                           std::vector<std::filesystem::path>(options.roots.begin(), options.roots.end()),
-                                                          options.cSources, options.overridesDir, &braceMacros);
+                                                          options.cSources, options.overridesDir, &braceMacros, &codeBraceMacros);
     // (and the texts in which it wrote such macros out: the conversion reads them as the configuration read them)
     for (size_t k = 0; k < cppFiles.size(); ++k)
     {

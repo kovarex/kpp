@@ -66,10 +66,12 @@ public:
   // nothing, one keyword or their argument (cKeywordMacros).
   // braceMacros (C++): the macros whose uses it writes out where they open or close braces at namespace scope, as C has
   // them there (cppBraceMacroNames, editedText), and with them those of its system headers' function-like macros of a
-  // declared name (glibc's ElfW).
+  // declared name (glibc's ElfW); codeBraceMacros, those of them it writes out in code alone (cppBraceMacroNames'
+  // inCodeOnly).
   SourceConfiguration(const std::vector<std::filesystem::path>& paths, const std::vector<std::string_view>& texts,
                       const std::vector<std::filesystem::path>& roots, bool cSources = false,
-                      const std::filesystem::path& overridesDir = {}, const std::set<std::string>* braceMacros = nullptr);
+                      const std::filesystem::path& overridesDir = {}, const std::set<std::string>* braceMacros = nullptr,
+                      const std::set<std::string>* codeBraceMacros = nullptr);
   ~SourceConfiguration();
   // File i's text with such uses written out, which the configuration preprocessed instead of texts[i]; null where it
   // wrote none out.
@@ -141,7 +143,10 @@ int writeOutNamespaceNameMacros(const std::vector<std::string*>& texts, const st
 // C++: the object-like macros whose text, in one of the texts' definitions at least, opens or closes braces it does not
 // close or open (Blender's MaterialX node macros), or names such a macro: those SourceConfiguration writes out at their
 // uses as C has them there (Converter/SourceEdits.inl).
-std::set<std::string> cppBraceMacroNames(const std::vector<std::string*>& texts);
+// inCodeOnly: those of them whose uses it writes out in code alone, macros of statements, of initializer items that carry
+// their own comma and of an `if`'s head (Bullet's DBVT_CHECKTYPE, Blender's V3D_S3D_CAMERA_LEFT, Cycles'
+// IF_KERNEL_NODES_FEATURE), and those that name them.
+std::set<std::string> cppBraceMacroNames(const std::vector<std::string*>& texts, std::set<std::string>* inCodeOnly = nullptr);
 // And the uses of the object-like macros that are a statement's heads (Blender's `#define LOOP_POINTS for (p = 0, ...)`,
 // used as `LOOP_POINTS { ... }`), written out in the texts before anything reads them. Returns how many it wrote out.
 int writeOutStatementHeadMacros(const std::vector<std::string*>& texts);

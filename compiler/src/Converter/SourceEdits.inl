@@ -2973,8 +2973,8 @@ int writeOutNamespaceNameMacros(const std::vector<std::string*>& texts, const st
 namespace
 {
   // Whether a macro's body (collapsed, without comments) is the heads of statements one after another, each `for (...)`,
-  // `if (...)`, `while (...)`, `switch (...)` or the name of a macro of such heads (heads), and nothing else: what the
-  // statement after a use of the macro is the body of (writeOutStatementHeadMacros).
+  // `if (...)`, `if constexpr (...)`, `while (...)`, `switch (...)` or the name of a macro of such heads (heads), and
+  // nothing else: what the statement after a use of the macro is the body of (writeOutStatementHeadMacros).
   bool statementHeads(const std::string& body, const std::map<std::string, std::string>& heads)
   {
     size_t count = 0;
@@ -2993,6 +2993,8 @@ namespace
       if (word != "for" && word != "if" && word != "while" && word != "switch")
         return false;
       i = body.find_first_not_of(' ', i);
+      if (word == "if" && i != std::string::npos && cMacroIdentifierAt(body, i) == "constexpr")
+        i = body.find_first_not_of(' ', i + 9);
       if (i == std::string::npos || body[i] != '(')
         return false;
       int depth = 0;
@@ -3585,6 +3587,52 @@ namespace
     return tokens;
   }
 
+  // Whether a macro's text (collapsed, without comments) is statements, as a use of it with no `;` after it stands among
+  // other statements (cppBraceMacrosWrittenOut): it ends with a `;` or a `}`, and starts with a brace, a `;` or a
+  // statement's keyword, or has a `;` outside parentheses and brackets (declarations and expression statements); its
+  // braces need not balance, as a macro's that opens loops another closes. Bullet's btDbvt.h, `#define DBVT_CHECKTYPE
+  // static const ICollide& typechecker = *(T*)1; (void)typechecker;` where it is a template (nothing elsewhere);
+  // Blender's lineart_cpu.cc, `#define REMOVE_TRIANGLE_EDGE if (tri_adj->e[0]) { ... } if (tri_adj->e[1]) { ... } ...`.
+  bool statementsText(const std::string& text)
+  {
+    std::vector<std::string> tokens = macroTextTokens(text);
+    if (tokens.empty() || (tokens.back() != ";" && tokens.back() != "}"))
+      return false;
+    static const std::set<std::string> starts = {"{", "}", ";", "if", "for", "while", "switch", "do", "return", "break",
+                                                 "continue", "goto", "try"};
+    if (starts.count(tokens.front()))
+      return true;
+    int depth = 0;
+    for (size_t k = 0; k + 1 < tokens.size(); ++k)
+      if (tokens[k] == "(" || tokens[k] == "[")
+        ++depth;
+      else if (tokens[k] == ")" || tokens[k] == "]")
+        --depth;
+      else if (tokens[k] == ";" && depth == 0)
+        return true;
+    return false;
+  }
+
+  // Whether a macro's text (collapsed, without comments) is items of an initializer that carry their own comma, a `,` last
+  // outside brackets and braces, its braces balanced and no `;` among them: Blender's rna_space.cc, `#define
+  // V3D_S3D_CAMERA_LEFT {STEREO_LEFT_ID, "LEFT", ICON_RESTRICT_RENDER_OFF, "Left", ""},`, used as `{ V3D_S3D_CAMERA_LEFT
+  // V3D_S3D_CAMERA_RIGHT V3D_S3D_CAMERA_S3D{0, nullptr, 0, nullptr, nullptr}, }` (cppBraceMacrosWrittenOut).
+  bool initializerItemsText(const std::string& text)
+  {
+    std::vector<std::string> tokens = macroTextTokens(text);
+    if (tokens.size() < 2 || tokens.back() != ",")
+      return false;
+    int depth = 0;
+    for (const std::string& token : tokens)
+      if (token == "(" || token == "[" || token == "{")
+        ++depth;
+      else if ((token == ")" || token == "]" || token == "}") && --depth < 0)
+        return false;
+      else if (token == ";")
+        return false;
+    return depth == 0;
+  }
+
   // From tokens[k], GCC's attributes, `__attribute__((...))`, read past; false where one does not close.
   bool pastAttributes(const std::vector<std::string>& tokens, size_t& k)
   {
@@ -3745,10 +3793,13 @@ namespace
   // or one that a use written out opened, and whose text closes only such braces; written on its line, so that the lines
   // after it stay where they were. Wherever they are: diagnostic pragmas (nothing), the heads of a try block, a catch
   // clause (a function-like macro's, written out with its arguments) or statements, and a function-like macro's text
-  // that goes on from the words before it (macroContinuation) or nothing; an access specifier where its `:` follows. A
-  // use whose arguments go on over lines is written on its first line, as many line breaks after it. Empty where it
-  // writes none out.
-  std::string cppBraceMacrosWrittenOut(const std::string& configured, std::string_view text, const std::vector<Preprocessed::BraceUse>& uses)
+  // that goes on from the words before it (macroContinuation) or nothing; an access specifier where its `:` follows. In
+  // code (a function's, a class's or an initializer's braces), a use that starts a statement whose text is nothing or
+  // statements, and one after an initializer's `{` or an item's `,` whose text is items that carry their own comma; not
+  // one of inCodeOnly (cppBraceMacroNames) at namespace scope. A use whose arguments go on over lines is written on its
+  // first line, as many line breaks after it. Empty where it writes none out.
+  std::string cppBraceMacrosWrittenOut(const std::string& configured, std::string_view text, const std::vector<Preprocessed::BraceUse>& uses,
+                                       const std::set<std::string>& inCodeOnly)
   {
     enum class Brace
     {
@@ -3762,6 +3813,8 @@ namespace
       bool namespaceNext = false; // (a `namespace` read, its `{` not yet)
       int externNext = 0;         // (`extern` read, 1, and its string literal, 2: `extern "C" {`)
       char previous = ';';        // (the last token read: its character, a name's first; `;` at the text's start)
+      bool labelColon = false;    // (the last token read is a `:` that is no part of a `::`)
+      std::string word;           // (the last token read, where it is a word)
     } state;
     // (a token of s read, of a use's text written out where `macro`: false where it closes a brace the code opened, or a
     // namespace's where the text is not namespaces closed alone, namespaceMacroBraces: a `}` of a block that a
@@ -3792,6 +3845,9 @@ namespace
       else if (c == ';' || c == '=' || c == '(')
         state.namespaceNext = false; // (an alias, `namespace fs = std::filesystem;`, or `using namespace x;`)
       state.previous = token.kind == CToken::Kind::Literal ? '"' : c;
+      state.labelColon = c == ':' && token.kind == CToken::Kind::Punctuator && (token.begin == 0 || s[token.begin - 1] != ':') &&
+                         (token.end >= s.size() || s[token.end] != ':');
+      state.word = std::move(word);
       return true;
     };
     std::string out;
@@ -3814,7 +3870,7 @@ namespace
           from = token.end;
           continue;
         }
-        if (use.text == "try" || catchHead(use.text) || statementHeads(use.text, {}) ||
+        if (use.text == "try" || catchHead(use.text) || statementHeads(use.text, {}) || use.text == "if" || use.text == "if constexpr" ||
             (use.end != token.end && (use.text.empty() || macroContinuation(use.text))))
         {
           out.append(text, from, token.begin - from);
@@ -3868,10 +3924,55 @@ namespace
           read(configured, token, false);
           continue;
         }
+        // (in code, a function's body or a class's or an initializer's braces: a use that starts a statement, after a `;`,
+        // a brace, a label's `:`, `else` or `do`, whose text is nothing or statements, written out (the parse read its name as
+        // the start of an expression or a declaration, and lost at the statement after it, Bullet's `DBVT_CHECKTYPE
+        // policy.Process(root);` with an empty DBVT_CHECKTYPE, Cycles' `IF_NOT_USING_EMBREE { ... }`, which is nothing
+        // without Embree on the GPU); one of nothing or of balanced braces where a `;` follows it stays (the parse reads
+        // `NAME;`); and a use after an initializer's `{` or an item's `,` whose text is items that carry their own comma,
+        // written out (Blender's `V3D_S3D_CAMERA_LEFT V3D_S3D_CAMERA_RIGHT V3D_S3D_CAMERA_S3D{0, nullptr, 0, nullptr,
+        // nullptr}`, where the parse lost the initializer, and with it the namespace around it). Its braces are read as a use
+        // written out at namespace scope reads them: one that closes a brace it did not open stays.)
+        bool inCode = std::any_of(state.braces.begin(), state.braces.end(), [](Brace b) { return b == Brace::Code; });
+        bool startsStatement = state.previous == ';' || state.previous == '{' || state.previous == '}' || state.labelColon ||
+                               state.word == "else" || state.word == "do";
+        bool items = (state.previous == '{' || state.previous == ',') && initializerItemsText(use.text);
+        if (inCode && ((startsStatement && (use.text.empty() || statementsText(use.text))) || items))
+        {
+          size_t k = i;
+          bool afterLineStart = lineStart, found = false;
+          CToken after;
+          while ((found = cppNextTextToken(configured, k, afterLineStart, after)) && after.kind == CToken::Kind::Directive)
+            ;
+          auto [depth, closesOutside] = macroBraces(use.text);
+          bool semicolonAfter = found && configured[after.begin] == ';';
+          if (!items && semicolonAfter && depth == 0 && !closesOutside)
+          {
+            read(configured, token, false);
+            continue;
+          }
+          State saved = state;
+          namespaces = false;
+          bool written = true, useLineStart = false;
+          CToken part;
+          for (size_t k2 = 0; written && cppNextTextToken(use.text, k2, useLineStart, part);)
+            written = read(use.text, part, true);
+          if (written)
+          {
+            out.append(text, from, token.begin - from);
+            out += use.text;
+            from = token.end;
+            continue;
+          }
+          state = std::move(saved);
+          read(configured, token, false);
+          continue;
+        }
         size_t before = token.begin == 0 ? std::string::npos : configured.find_last_not_of(" \t", token.begin - 1);
         bool startsDeclaration = state.previous == ';' || state.previous == '{' || state.previous == '}' || before == std::string::npos ||
                                  configured[before] == '\n';
-        if (startsDeclaration && std::all_of(state.braces.begin(), state.braces.end(), [](Brace b) { return b != Brace::Code; }))
+        if (startsDeclaration && !inCodeOnly.count(use.name) &&
+            std::all_of(state.braces.begin(), state.braces.end(), [](Brace b) { return b != Brace::Code; }))
         {
           State saved = state;
           namespaces = namespaceMacroBraces(use.text) < 0;
@@ -3910,13 +4011,18 @@ namespace
 // `_Pragma("clang diagnostic push")` with clang), a try block's head (`#define JSON_TRY try`, `if(true)` without
 // exceptions) and, function-like, a catch clause's (`#define JSON_CATCH(exception) catch(exception)`, `if(false)`), and
 // a template's head (NLOHMANN_BASIC_JSON_TPL_DECLARATION, `template<template<typename, typename, typename...> class
-// ObjectType, ...>`, before `std::string to_string(const NLOHMANN_BASIC_JSON_TPL& j)`).
-std::set<std::string> cppBraceMacroNames(const std::vector<std::string*>& texts)
+// ObjectType, ...>`, before `std::string to_string(const NLOHMANN_BASIC_JSON_TPL& j)`). And, in inCodeOnly too, those
+// written out in code alone, in one definition at least: statements (statementsText), a statement's heads, `if` or `if
+// constexpr` alone (toml11's TOML11_CONSTEXPR_IF), initializer items that carry their own comma (initializerItemsText),
+// and, function-like, an `if`'s head (Cycles' IF_KERNEL_NODES_FEATURE), and those whose text names them.
+std::set<std::string> cppBraceMacroNames(const std::vector<std::string*>& texts, std::set<std::string>* inCodeOnly)
 {
   std::map<std::string, std::set<std::string>> bodies;
   // (function-like macros of a catch clause's head or of a text that goes on from the words before it, in a definition at
   // least)
   std::set<std::string> functionLike;
+  // (function-like macros of an `if`'s head, in a definition at least: Cycles' IF_KERNEL_NODES_FEATURE)
+  std::set<std::string> functionHeads;
   // (each function-like macro's definitions: its parameters and its text)
   std::map<std::string, std::set<std::pair<std::vector<std::string>, std::string>>> functionBodies;
   for (const std::string* text : texts)
@@ -3952,6 +4058,8 @@ std::set<std::string> cppBraceMacroNames(const std::vector<std::string*>& texts)
         std::string body = cMacroCollapsed(cMacroWithoutComments(line.substr(close + 1)));
         if (catchHead(body) || macroContinuation(body))
           functionLike.insert(name);
+        else if (statementHeads(body, {}) && body.compare(0, 2, "if") == 0)
+          functionHeads.insert(name);
         std::vector<std::string> parameters;
         for (const std::string& parameter : macroTextTokens(line.substr(k + name.size() + 1, close - k - name.size() - 1)))
           if (parameter != ",")
@@ -3961,38 +4069,53 @@ std::set<std::string> cppBraceMacroNames(const std::vector<std::string*>& texts)
     }
   }
   std::set<std::string> names = functionLike;
+  // (statements and initializer items, written out in code alone, and a function-like macro of an `if`'s head:
+  // cppBraceMacrosWrittenOut)
+  std::set<std::string> code = functionHeads;
   for (const auto& [name, of] : bodies)
     for (const std::string& body : of)
+    {
       if (auto [depth, closesOutside] = macroBraces(body); depth != 0 || closesOutside || body == "public" || body == "protected" ||
                                                              body == "private" || body == "try" || diagnosticPragmasOnly(body) ||
                                                              templateHead(body))
         names.insert(name);
+      if (statementsText(body) || statementHeads(body, {}) || initializerItemsText(body) || body == "if" || body == "if constexpr")
+        code.insert(name);
+    }
   // (and those that name them, at any depth)
-  for (bool more = !names.empty(); more;)
+  auto naming = [&](std::set<std::string>& of)
   {
-    more = false;
-    for (const auto& [name, of] : bodies)
-      if (!names.count(name))
-        for (const std::string& body : of)
-        {
-          bool naming = false;
-          for (size_t i = 0; i < body.size() && !naming; ++i)
-            if (size_t end = cMacroLiteralEnd(body, i); end != i)
-              i = end;
-            else if ((isalpha((unsigned char)body[i]) || body[i] == '_') && (i == 0 || !isIdentChar(body[i - 1])))
-            {
-              std::string word = cMacroIdentifierAt(body, i);
-              naming = names.count(word) != 0;
-              i += word.size() - 1;
-            }
-          if (naming)
+    for (bool more = !of.empty(); more;)
+    {
+      more = false;
+      for (const auto& [name, defined] : bodies)
+        if (!of.count(name))
+          for (const std::string& body : defined)
           {
-            names.insert(name);
-            more = true;
-            break;
+            bool names = false;
+            for (size_t i = 0; i < body.size() && !names; ++i)
+              if (size_t end = cMacroLiteralEnd(body, i); end != i)
+                i = end;
+              else if ((isalpha((unsigned char)body[i]) || body[i] == '_') && (i == 0 || !isIdentChar(body[i - 1])))
+              {
+                std::string word = cMacroIdentifierAt(body, i);
+                names = of.count(word) != 0;
+                i += word.size() - 1;
+              }
+            if (names)
+            {
+              of.insert(name);
+              more = true;
+              break;
+            }
           }
-        }
-  }
+    }
+  };
+  naming(names);
+  naming(code);
+  for (const std::string& name : code)
+    if (names.insert(name).second && inCodeOnly)
+      inCodeOnly->insert(name);
   // (and the function-like macros of a declared name in each of their definitions, declaratorNameMacro, which the parse
   // cannot read before the parameters of a function or of a pointer to one, `bool BVH_FUNCTION_FULL_NAME(BVH)(KernelGlobals
   // kg, ...)`: their uses there written out, those of the name of a function called too, cppBraceMacrosWrittenOut; and an
