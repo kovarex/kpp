@@ -703,12 +703,19 @@ size_t GlobalScope::checkInstanceStaticAsserts(size_t from)
   from = std::max(from, impl->instanceChecksStanding.load());
   std::vector<const Ty*> instances = impl->types.classInstances(from);
   // An instance made of a class a compile server's edit took out (`Box<Small>` of the Small that the edit adding a base to it
-  // made again: Impl::takenOut), which the type table keeps and a build from scratch never makes: none of it is checked.
+  // made again: Impl::takenOut), which the type table keeps and a build from scratch never makes: none of it is checked. Nor is
+  // an instance an edit dropped (Impl::droppedClassTypes) and none made again: until 2026-12-19 an edit that checked every instance
+  // again checked the old closure's `Box<__lambda_1a806dfe_0>` beside the new one's, and the static_assert the old one's check
+  // left to the layouts was taken for the new one's, of the same name: a new closure of 16 bytes built, SILENTLY, where a build
+  // from scratch fails (kpp/server_edit_dropping_a_lambda_s_instances_checks_only_the_new_class_instances).
   std::unordered_set<const Decl*> takenOut;
+  std::unordered_set<const Ty*> dropped; // (those dropped and not made again: a build from scratch never makes them)
   {
     std::lock_guard lock(impl->takenOutMutex);
     takenOut = impl->takenOut;
+    dropped = impl->droppedClassTypes;
   }
+  std::erase_if(dropped, [&](const Ty* t) { return hasClassInstance(t); });
   auto madeOfTakenOut = [&](auto& self, const Ty* t, int depth) -> bool
   {
     if (!t || depth > 64)
@@ -723,7 +730,8 @@ size_t GlobalScope::checkInstanceStaticAsserts(size_t from)
   auto checkOne = [&](const Ty* cls)
   {
     if (!cls->decl || cls->decl->kind != NodeKind::ClassDecl || cls->isConst || cls->isVolatile || !cls->isKnown() ||
-        impl->types.isDependent(cls) || Impl::mentionsUnknown(cls) || (!takenOut.empty() && madeOfTakenOut(madeOfTakenOut, cls, 0)))
+        impl->types.isDependent(cls) || Impl::mentionsUnknown(cls) || (!takenOut.empty() && madeOfTakenOut(madeOfTakenOut, cls, 0)) ||
+        dropped.count(cls))
       return;
     // The primary's arguments that pick a specialisation (`Atomic<SharedPtr<Config>>`) instantiate
     // the specialisation's body, not the primary's: its own instance is walked by itself.
@@ -808,10 +816,12 @@ size_t GlobalScope::checkInstanceStaticAsserts(size_t from)
     Impl::TypeContext ctx{c->ownScope ? c->ownScope : impl->lexicalScopeOf(c), &params, subst.empty() ? nullptr : &subst,
                           c->file ? c->file->tokens : nullptr, c->file ? c->file->text : std::string_view()};
     checkingInstanceAsserts = true;
+    checkedInstance = cls;
     for (Decl* m : membersRead(c))
       if (m->kind == NodeKind::StaticAssertDecl)
         impl->checkStaticAssert(static_cast<StaticAssertDecl*>(m), ctx, impl->types.toString(cls, &impl->symbols));
     checkingInstanceAsserts = false;
+    checkedInstance = nullptr;
   };
   // On every thread (the code generator's levels are done when it runs: 87,252 instances in the game, 1.7 s on
   // one thread, B's profile 2026-11-07): what an instance reports goes into sets and layoutAsserts, which
@@ -830,7 +840,20 @@ size_t GlobalScope::checkInstanceStaticAsserts(size_t from)
   for (std::thread& t : pool)
     t.join();
   impl->instanceChecksStanding = from + instances.size();
+  impl->instancesChecked += instances.size();
   return from + instances.size();
+}
+
+size_t GlobalScope::instancesChecked() const { return impl->instancesChecked.load(); }
+
+void GlobalScope::forgetInstanceChecksOf(const std::vector<const Ty*>& dropped)
+{
+  std::unordered_set<const Ty*> gone;
+  for (const Ty* t : dropped)
+    if (!hasClassInstance(t)) // (one made again since, the same type, keeps what its check left)
+      gone.insert(t);
+  std::lock_guard lock(impl->checkerErrorsMutex);
+  std::erase_if(impl->layoutAsserts, [&](const Impl::LayoutAssert& a) { return a.ofInstanceCheck && gone.count(a.instanceTy) != 0; });
 }
 
 void GlobalScope::forgetInstanceChecks()
@@ -5707,7 +5730,11 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
         if (c->classTy && c->classTy->decl)
           templates.push_back(c->classTy->decl);
         if (c->classTy)
+        {
           droppedClasses.push_back(c->classTy);
+          std::lock_guard taken(impl->takenOutMutex);
+          impl->droppedClassTypes.insert(c->classTy);
+        }
         drop.insert(c);
         impl->droppedClasses.push_back(std::move(it->second));
         it = shard.classes.erase(it);

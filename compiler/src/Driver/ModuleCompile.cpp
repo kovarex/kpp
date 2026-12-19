@@ -576,6 +576,7 @@ void runCodegen(Build& build)
   // generated in full, as when nothing is kept.
   CodegenResult cg;
   bool rebuilt = false;
+  const size_t instancesCheckedBefore = global.instancesChecked(); // (the log's count of a rebuild's)
   global.setCodeGenerated(true);
   build.codegenBehind = false;
   const unsigned pieceModules = codegenOutputModules(modules, options.debug, options.optimize); // (a debug build's modules in two pieces each)
@@ -1079,6 +1080,10 @@ void runCodegen(Build& build)
   // could not tell from its own) reads after its cause (2026-11-17, kovarex: "codegen does not support a member
   // access on a non-class object" came before "E has no member 'str'").
   size_t checkerErrors = reportCheckerErrors(global, true, cg.instanceAssertsChecked);
+  // (a compile server's rebuild: the class instances it checked, those made since the last build unless an edit could change what
+  // the others' checks say, GlobalScope::forgetInstanceChecks)
+  if (rebuilt)
+    logBuildNote("checks: " + std::to_string(global.instancesChecked() - instancesCheckedBefore) + " class instance(s) checked");
   // A failure in the test runner's own text (`<tests>.kpp`) beside the checker's errors follows from one of them: its
   // __kppEqual given a check's operands that no operator compares, which the checker reported at the check
   // (2026-11-21, kovarex: "the <tests>.kpp is weird").
