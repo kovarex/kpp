@@ -600,16 +600,19 @@ namespace codegen
     NameKeyMap<std::string> sharedStatics;
     NameKeySet sharedStaticsDefined;
     std::map<std::pair<Decl*, const Ty*>, std::string> failedGlobals; // globals whose definition failed -> what their uses report
-    // Globals whose initializer an emitter evaluates before taking the lock (Emitter::globalFor):
-    // another emitter that needs one waits for it to be defined instead of evaluating it again.
+    // Globals an emitter is defining (Emitter::claimGlobal), by the emitter: another emitter that needs one waits for that
+    // definition (or failure) alone, not for the shared lock, which no definition holds. What each waiting emitter waits for,
+    // so that a wait that would close a cycle (two globals whose initializers name each other, defined by two emitters) is
+    // not made.
     std::mutex claimsMutex;
     std::condition_variable claimsChanged;
+    std::map<std::pair<Decl*, const Ty*>, const void*> evaluating;
+    std::unordered_map<const void*, std::pair<Decl*, const Ty*>> claimWaits;
     // Each file's line starts, made by the first emitter that asks (Emitter::linesOf) for every emitter: each emitter's own
     // scanned each file it emitted code from once more (the game's debug code comes from 4,086 files, 46.6 MB and 1.14 M
     // lines), and kept them, on every thread.
     std::mutex lineStartsMutex;
     std::unordered_map<const ParsedFile*, std::unique_ptr<LineStarts>> lineStarts;
-    std::set<std::pair<Decl*, const Ty*>> evaluating;
     // The static members an explicit instantiation names (`template struct Registry<int>;`), by IR name: where their startup
     // functions run, the explicit instantiation's place, whichever function or global defines them first (globalForOnce).
     NameKeyMap<Startup> instanceStartupPlaces;

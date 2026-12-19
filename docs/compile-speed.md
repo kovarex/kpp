@@ -102,10 +102,14 @@ instances the one before asked for, until none is asked for. Its threads are kep
 while a build's code is generated. Names come from contents and every list is sorted, so the IR does not depend
 on which thread emitted what. A thread writes a function's lines into buffers it keeps from one function to the next,
 the parts of a line copied to their places at once (Codegen/AppendText.hpp), with no string made for a part. A global
-is defined once, by the first thread that uses it, under a lock the threads share (level 0 starts with the globals built
-at startup); its initializer is evaluated before that lock, and so are those of the globals built at startup whose
-addresses its constant holds, which its definition defines under the lock when no thread has yet. A helper the modules
-share (a class's destructor or copy helper) is claimed under that lock and written without it (a thread laying out a
+is defined once, by the first thread that uses it, which claims it (level 0 starts with the globals built at startup):
+another thread that needs it meanwhile waits for that definition alone and takes its name, or its failure, as any later
+use does, and one whose wait would never end (two globals whose initializers name each other, defined at once by two
+threads) takes the name the definition gives before it builds the value. The definitions run side by side, each taking
+the lock the threads share only to look a name up or add one; a global's initializer is evaluated first, and so are those
+of the globals built at startup whose addresses its constant holds, which its definition defines when no thread has yet.
+Where a global's startup function runs comes from the global alone. A helper the modules
+share (a class's destructor or copy helper) is claimed under the shared lock and written without it (a thread laying out a
 class writes it with its own copy of that layout, whichever thread publishes one first); a lambda's closure is laid out
 without it and published under it; and a module's vtables and descriptors are added under a lock of the module's.
 After the last level, the parts that prepare the modules' texts run side by side: the three shared texts are sorted at

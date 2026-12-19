@@ -1,0 +1,30 @@
+// spec: a global whose startup function cannot be built (here a reference of static storage bound to a member of a temporary) is an error at its definition and at each use, the same lines in every build: its uses on the threads that emit the functions (64 and more take several) wait for the one definition, a global whose initializer names it too, and none takes its name as defined before it fails
+// error: global_whose_startup_function_fails_is_an_error_at_each_use.kpp:9: error: a use of the global member, whose definition failed (codegen does not support a reference of static storage bound to a member of a temporary yet) (in the initializer of member)
+// error: global_whose_startup_function_fails_is_an_error_at_each_use.kpp:10: error: a use of the global twice, whose definition failed (a use of the global member, whose definition failed (codegen does not support a reference of static storage bound to a member of a temporary yet)) (in the initializer of twice)
+// error: global_whose_startup_function_fails_is_an_error_at_each_use.kpp:11: error: a use of the global member, whose definition failed (codegen does not support a reference of static storage bound to a member of a temporary yet) (in use0())
+// error: global_whose_startup_function_fails_is_an_error_at_each_use.kpp:26: error: a use of the global member, whose definition failed (codegen does not support a reference of static storage bound to a member of a temporary yet) (in use63())
+// error: global_whose_startup_function_fails_is_an_error_at_each_use.kpp:29: error: a use of the global twice, whose definition failed (a use of the global member, whose definition failed (codegen does not support a reference of static storage bound to a member of a temporary yet)) (in main())
+struct T { i32 id; };
+T make(i32 i) { return T{i}; }
+const i32& member = make(5).id;
+i32 twice = member * 2;
+i32 use0() { return member + 0; } i32 use1() { return member + 1; } i32 use2() { return member + 2; } i32 use3() { return member + 3; }
+i32 use4() { return member + 4; } i32 use5() { return member + 5; } i32 use6() { return member + 6; } i32 use7() { return member + 7; }
+i32 use8() { return member + 8; } i32 use9() { return member + 9; } i32 use10() { return member + 10; } i32 use11() { return member + 11; }
+i32 use12() { return member + 12; } i32 use13() { return member + 13; } i32 use14() { return member + 14; } i32 use15() { return member + 15; }
+i32 use16() { return member + 16; } i32 use17() { return member + 17; } i32 use18() { return member + 18; } i32 use19() { return member + 19; }
+i32 use20() { return member + 20; } i32 use21() { return member + 21; } i32 use22() { return member + 22; } i32 use23() { return member + 23; }
+i32 use24() { return member + 24; } i32 use25() { return member + 25; } i32 use26() { return member + 26; } i32 use27() { return member + 27; }
+i32 use28() { return member + 28; } i32 use29() { return member + 29; } i32 use30() { return member + 30; } i32 use31() { return member + 31; }
+i32 use32() { return member + 32; } i32 use33() { return member + 33; } i32 use34() { return member + 34; } i32 use35() { return member + 35; }
+i32 use36() { return member + 36; } i32 use37() { return member + 37; } i32 use38() { return member + 38; } i32 use39() { return member + 39; }
+i32 use40() { return member + 40; } i32 use41() { return member + 41; } i32 use42() { return member + 42; } i32 use43() { return member + 43; }
+i32 use44() { return member + 44; } i32 use45() { return member + 45; } i32 use46() { return member + 46; } i32 use47() { return member + 47; }
+i32 use48() { return member + 48; } i32 use49() { return member + 49; } i32 use50() { return member + 50; } i32 use51() { return member + 51; }
+i32 use52() { return member + 52; } i32 use53() { return member + 53; } i32 use54() { return member + 54; } i32 use55() { return member + 55; }
+i32 use56() { return member + 56; } i32 use57() { return member + 57; } i32 use58() { return member + 58; } i32 use59() { return member + 59; }
+i32 use60() { return member + 60; } i32 use61() { return member + 61; } i32 use62() { return member + 62; } i32 use63() { return member + 63; }
+i32 main()
+{
+  return use0() + twice;
+}

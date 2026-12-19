@@ -1,0 +1,35 @@
+// spec: globals built at startup whose initializers take each other's address, used by 64 functions and more, which codegen emits on several threads at once: each is defined once, by the first thread that needs it, a thread that needs one being defined waiting for that definition alone, and where two threads would each wait for the other (each defining one of the two), the second taking the name of the global the first defines; the program is the same whatever the threads' timing
+i32 counter = 0;
+i32 next() { return ++counter; }
+struct Node
+{
+  Node* other;
+  i32 id;
+};
+extern Node b;
+extern Node d;
+Node a{&b, next()};
+Node b{&a, next()};
+Node c{&d, a.id + next()};
+Node d{&c, b.id + next()};
+i32 use0() { return a.other->id + d.other->id + 0; } i32 use1() { return a.other->id + d.other->id + 1; } i32 use2() { return a.other->id + d.other->id + 2; } i32 use3() { return a.other->id + d.other->id + 3; }
+i32 use4() { return a.other->id + d.other->id + 4; } i32 use5() { return a.other->id + d.other->id + 5; } i32 use6() { return a.other->id + d.other->id + 6; } i32 use7() { return a.other->id + d.other->id + 7; }
+i32 use8() { return a.other->id + d.other->id + 8; } i32 use9() { return a.other->id + d.other->id + 9; } i32 use10() { return a.other->id + d.other->id + 10; } i32 use11() { return a.other->id + d.other->id + 11; }
+i32 use12() { return a.other->id + d.other->id + 12; } i32 use13() { return a.other->id + d.other->id + 13; } i32 use14() { return a.other->id + d.other->id + 14; } i32 use15() { return a.other->id + d.other->id + 15; }
+i32 use16() { return a.other->id + d.other->id + 16; } i32 use17() { return a.other->id + d.other->id + 17; } i32 use18() { return a.other->id + d.other->id + 18; } i32 use19() { return a.other->id + d.other->id + 19; }
+i32 use20() { return a.other->id + d.other->id + 20; } i32 use21() { return a.other->id + d.other->id + 21; } i32 use22() { return a.other->id + d.other->id + 22; } i32 use23() { return a.other->id + d.other->id + 23; }
+i32 use24() { return a.other->id + d.other->id + 24; } i32 use25() { return a.other->id + d.other->id + 25; } i32 use26() { return a.other->id + d.other->id + 26; } i32 use27() { return a.other->id + d.other->id + 27; }
+i32 use28() { return a.other->id + d.other->id + 28; } i32 use29() { return a.other->id + d.other->id + 29; } i32 use30() { return a.other->id + d.other->id + 30; } i32 use31() { return a.other->id + d.other->id + 31; }
+i32 use32() { return a.other->id + d.other->id + 32; } i32 use33() { return a.other->id + d.other->id + 33; } i32 use34() { return a.other->id + d.other->id + 34; } i32 use35() { return a.other->id + d.other->id + 35; }
+i32 use36() { return a.other->id + d.other->id + 36; } i32 use37() { return a.other->id + d.other->id + 37; } i32 use38() { return a.other->id + d.other->id + 38; } i32 use39() { return a.other->id + d.other->id + 39; }
+i32 use40() { return a.other->id + d.other->id + 40; } i32 use41() { return a.other->id + d.other->id + 41; } i32 use42() { return a.other->id + d.other->id + 42; } i32 use43() { return a.other->id + d.other->id + 43; }
+i32 use44() { return a.other->id + d.other->id + 44; } i32 use45() { return a.other->id + d.other->id + 45; } i32 use46() { return a.other->id + d.other->id + 46; } i32 use47() { return a.other->id + d.other->id + 47; }
+i32 use48() { return a.other->id + d.other->id + 48; } i32 use49() { return a.other->id + d.other->id + 49; } i32 use50() { return a.other->id + d.other->id + 50; } i32 use51() { return a.other->id + d.other->id + 51; }
+i32 use52() { return a.other->id + d.other->id + 52; } i32 use53() { return a.other->id + d.other->id + 53; } i32 use54() { return a.other->id + d.other->id + 54; } i32 use55() { return a.other->id + d.other->id + 55; }
+i32 use56() { return a.other->id + d.other->id + 56; } i32 use57() { return a.other->id + d.other->id + 57; } i32 use58() { return a.other->id + d.other->id + 58; } i32 use59() { return a.other->id + d.other->id + 59; }
+i32 use60() { return a.other->id + d.other->id + 60; } i32 use61() { return a.other->id + d.other->id + 61; } i32 use62() { return a.other->id + d.other->id + 62; } i32 use63() { return a.other->id + d.other->id + 63; }
+i32 main()
+{
+  std::println(a.other->id, " ", b.other->id, " ", c.other->id, " ", d.other->id, " ", use0(), " ", use63());
+  return 0;
+}

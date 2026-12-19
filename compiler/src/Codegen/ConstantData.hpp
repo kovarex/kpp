@@ -131,8 +131,15 @@
     // alone, the same whether or not the shared lock is held.
     bool pureData(const Ty* t, Node* at, int depth = 0);
 
-    // An emitter's claim on a global it evaluates before the lock (sh.evaluating), given up once the
-    // global is defined (or failed).
+    // An emitter's claim on a global it defines (sh.evaluating: its initializer evaluated, then its definition made, without
+    // the shared lock), given up once the global is defined (or failed).
+    enum class GlobalClaimed
+    {
+      Mine,   // claimed now: this emitter defines it (or finds it defined, by a definition no claim covered)
+      Waited, // another emitter's: defined or failed now, as any later use finds it
+      Held    // being defined, by this emitter (a use inside its own definition) or by one that waits for this one: its name
+    };
+    GlobalClaimed claimGlobal(std::pair<Decl*, const Ty*> key);
     struct GlobalClaim
     {
       GlobalClaim(Shared& sh, std::pair<Decl*, const Ty*> key) : sh(sh), key(key) {}
