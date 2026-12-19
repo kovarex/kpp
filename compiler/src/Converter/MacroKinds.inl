@@ -302,10 +302,13 @@
     // with a TODO, its name standing before each of them, kpp's error at each, and audaspace's Exception.h `#define
     // AUD_NOEXCEPT noexcept` after its exceptions' destructors and what(), until 2026-12-14 the constant `= noexcept;` and
     // each use "expected ';' or function body"; not `explicit`, which kpp has not, a constructor converting only where it
-    // says implicit: the conversion reads that from the constructor's own words)
+    // says implicit: the conversion reads that from the constructor's own words; and a pointer's restrict qualifier,
+    // Imath's ImathPlatform.h `#define IMATH_RESTRICT __restrict`, until 2026-12-19 the constant `= __restrict;`, a parse
+    // error, which kpp reads after a `*` as C's)
     static const std::set<std::string> words = {"void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "bool",
                                                 "const", "volatile", "extern", "static", "inline", "__forceinline", "__inline", "register",
-                                                "__vectorcall", "__cdecl", "__stdcall", "__fastcall", "__thiscall",
+                                                "__vectorcall", "__cdecl", "__stdcall", "__fastcall", "__thiscall", "restrict", "__restrict",
+                                                "__restrict__",
                                                 "constexpr", "consteval", "constinit", "thread_local", "public", "protected", "private", "try",
                                                 "throw", "return", "break", "continue", "goto", "virtual", "mutable", "noexcept",
                                                 "override", "final"};
