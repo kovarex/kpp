@@ -1,0 +1,63 @@
+// cppinput: a template parameter a macro call writes (Imath's ImathTypeTraits.h, `#define IMATH_ENABLE_IF(...)
+// std::EnableIf<(__VA_ARGS__), int> = 0`, in `template <typename V, IMATH_ENABLE_IF(has_xy<V, T>::value)>`): the
+// macro's text is written out in its place and the declaration after the header is converted, a constructor's
+// `explicit` removed, a converting one's `implicit` added and a member named bare in its body through this. The parse
+// of the C++ lost each such declaration until 2026-12-19 ("expected '>' after template parameters"), which kept them as
+// written.
+
+template <class V> struct has_xy
+{
+	template <class C> static auto test(i32) -> decltype(C{}.x, C{}.y, std::TrueType{});
+	template <class C> static std::FalseType test(...);
+	static constexpr bool value = decltype(test<V>(0))::value;
+};
+
+struct Point
+{
+	f32 x = 0, y = 0;
+};
+
+template <class T>
+class Vec2
+{
+public:
+	T x, y;
+	constexpr Vec2(T a, T b) : x(a), y(b) {}
+
+	template <typename V, std::EnableIf<(has_xy<V>::value), i32> = 0>
+	constexpr Vec2(const V& v) : Vec2(T(v.x), T(v.y))
+	{
+	}
+
+	template <typename S, std::EnableIf<(std::isIntegral<S>), i32> = 0>
+	constexpr implicit Vec2(S both) : x(T(both)), y(T(both))
+	{
+	}
+
+	template <typename V, std::EnableIf<(has_xy<V>::value), i32> = 0>
+	const Vec2& operator=(const V& v)
+	{
+		this->x = T(v.x);
+		this->y = T(v.y);
+		return *this;
+	}
+
+	template <class T2 = T, std::EnableIf<(!std::isIntegral<T2>), i32> = 0>
+	T length2() const { return this->x * this->x + this->y * this->y; }
+};
+
+private f32 sum(Vec2<f32> v) { return v.x + v.y; }
+
+i32 main()
+{
+	Point p;
+	p.x = 3;
+	p.y = 4;
+	Vec2<f32> a(p);
+	Vec2<f32> b(1.0f, 1.0f);
+	b = p;
+	i32 failures = 0;
+	if (a.length2() != 25 || b.length2() != 25) ++failures;
+	if (sum(2) != 4) ++failures;
+	return failures;
+}

@@ -5264,6 +5264,19 @@ namespace
         size_t mark = scratch.size();
         while (!at(P::Greater) && !at(P::Shr) && !at(TokenKind::End))
         {
+          // A macro call that writes a parameter, in the C++ the converter reads (Imath's `template <typename V,
+          // IMATH_ENABLE_IF(has_xy<V, T>::value)>`, `enable_if_t<(...), int> = 0`): passed over with its arguments, as
+          // the conversion writes its text out in its place; the declaration after the header is read (until 2026-12-19
+          // "expected '>' after template parameters", and the parse lost the function, its constructor's `explicit`
+          // and its body's members, 47 times in Imath).
+          if (dialect == Dialect::Cpp && atMacroName() && at(P::LParen, 1))
+          {
+            advance();
+            skipBalanced();
+            if (!accept(P::Comma))
+              break;
+            continue;
+          }
           Decl* p = parseTemplateParam();
           if (!p)
             break;
