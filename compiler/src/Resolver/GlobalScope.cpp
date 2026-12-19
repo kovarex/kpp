@@ -1431,6 +1431,19 @@ bool GlobalScope::builtinOperands(uint32_t op, const Ty* l, const Ty* r, const T
   return impl->builtinOperands(P(op), l, r, lc, rc, ambiguousOut);
 }
 
+void GlobalScope::noteConvertedDivisions() { impl->convertedDivisionNotes = true; }
+
+std::vector<std::pair<Expr*, std::string>> GlobalScope::convertedDivisionsOf(const ParsedFile& file)
+{
+  std::lock_guard lock(impl->checkerErrorsMutex);
+  std::vector<std::pair<Expr*, std::string>> out;
+  for (auto& [at, type] : impl->convertedDivisions)
+    if (at.first == &file && !type.empty())
+      out.push_back({at.second, type});
+  std::sort(out.begin(), out.end(), [](auto& a, auto& b) { return a.first->token < b.first->token; });
+  return out;
+}
+
 std::vector<std::pair<const Ty*, uint32_t>> GlobalScope::explicitInstantiationsOf(ParsedFile& file)
 {
   std::vector<std::pair<const Ty*, uint32_t>> out;
