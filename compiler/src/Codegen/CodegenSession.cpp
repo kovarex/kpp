@@ -887,13 +887,6 @@ static std::shared_ptr<const RequestStep> requestStep(const Request& r)
 static bool collectInParallel(std::vector<std::unique_ptr<Emitter>>& emitters, std::vector<Instantiation>& level);
 static void collectNextLevel(std::vector<std::unique_ptr<Emitter>>& emitters, std::vector<Instantiation>& level)
 {
-  level.clear();
-  for (auto& em : emitters)
-  {
-    for (Instantiation& item : em->worklist)
-      level.push_back(std::move(item));
-    em->worklist.clear();
-  }
   if (collectInParallel(emitters, level))
     return;
   NameKeyMap<Request*> first;
@@ -916,84 +909,140 @@ static void collectNextLevel(std::vector<std::unique_ptr<Emitter>>& emitters, st
   std::sort(level.begin(), level.end(), [](const Instantiation& a, const Instantiation& b) { return a.name < b.name; });
 }
 
-// collectNextLevel's work for a level of at least 4,096 functions, on as many threads as there are emitters, with
-// its result: the emitters' requests scanned and freed each on its emitter's thread, the level's chunks given their
-// items' first requesters and sorted each on a thread of its own, then merged. On one thread the game's collections
-// took 513 to 537 ms between its levels, with the other 31 cores idle (42,420 items: 157 ms, 103 ms of it a map of
-// the names copied). This way costs about 5 ms of its own (three thread starts, the index, the merge), the serial
-// one 2.5 us an item. False (nothing done) for a smaller level, and for a name twice or an empty one, whose order
-// only the serial way gives.
+// collectNextLevel's work for a level of at least 1,024 functions, all of it on as many threads as there are emitters
+// (a sample sort): the emitters' worklists gathered, each on its emitter's thread, in their order; the names split
+// into ranges by splitters taken from a sample of them; each range's items given their first requesters and sorted on
+// a thread of its own; the ranges, in the splitters' order, are the level in the order of the names. On one thread,
+// the gathering, an index of the names and a merge of sorted chunks took 17 of the 22 ms the game's largest
+// collection took with the other emitters idle. Otherwise (a smaller level, a name twice or an empty one, whose order
+// only the serial way gives) false, with the level gathered in the worklists' order and the requests kept.
 static bool collectInParallel(std::vector<std::unique_ptr<Emitter>>& emitters, std::vector<Instantiation>& level)
 {
-  const size_t n = level.size();
   const unsigned threads = unsigned(emitters.size());
-  if (threads < 2 || n < 4096 || n >= UINT32_MAX)
+  std::vector<size_t> from(threads + 1); // emitter e's worklist goes to level[from[e], from[e + 1])
+  for (unsigned e = 0; e < threads; ++e)
+    from[e + 1] = from[e] + emitters[e]->worklist.size();
+  const size_t n = from[threads];
+  level.clear();
+  auto gather = [&](unsigned e)
+  {
+    std::move(emitters[e]->worklist.begin(), emitters[e]->worklist.end(), level.begin() + from[e]);
+    emitters[e]->worklist.clear();
+  };
+  const bool parallel = threads >= 2 && n >= 1024 && n < UINT32_MAX;
+  level.resize(n);
+  if (!parallel)
+  {
+    for (unsigned e = 0; e < threads; ++e)
+      gather(e);
     return false;
-  NameViewKeyMap<uint32_t> index; // the names, each item's (views into level: it stays put until the merge)
-  index.reserve(n);
-  for (uint32_t i = 0; i < n; ++i)
-    if (level[i].name.empty() || !index.emplace(level[i].name, i).second)
-      return false;
-  // Chunk c is level[bounds[c], bounds[c + 1]).
+  }
+  onThreads(threads, gather);
+  // The splitters: a sample of the names, sorted, each name once. Range b holds the names from splitters[b - 1] up to
+  // splitters[b] (the first range from the start, the last to the end): a name's range does not depend on the
+  // sample, which spreads the names over the threads.
+  std::vector<std::string_view> splitters;
+  {
+    const size_t samples = std::min<size_t>(n, size_t(threads) * 16);
+    splitters.reserve(samples);
+    for (size_t s = 0; s < samples; ++s)
+      splitters.push_back(level[s * n / samples].name);
+    std::sort(splitters.begin(), splitters.end());
+    std::vector<std::string_view> picked;
+    for (unsigned c = 1; c < threads; ++c)
+      if (std::string_view cut = splitters[size_t(c) * samples / threads]; picked.empty() || picked.back() < cut)
+        picked.push_back(cut);
+    splitters = std::move(picked);
+  }
+  const unsigned ranges = unsigned(splitters.size()) + 1;
+  auto rangeOf = [&](std::string_view name) { return unsigned(std::upper_bound(splitters.begin(), splitters.end(), name) - splitters.begin()); };
+  // Each thread: the range of each item of its chunk of the level (chunk c is level[bounds[c], bounds[c + 1])), and its
+  // emitter's requests by the range of the name.
   std::vector<size_t> bounds(threads + 1);
   for (unsigned c = 0; c <= threads; ++c)
     bounds[c] = size_t(c) * n / threads;
-  auto chunkOf = [&](uint32_t i) { return unsigned(std::upper_bound(bounds.begin(), bounds.end(), size_t(i)) - bounds.begin() - 1); };
-  // Each emitter's requests of the level's names, by the chunk of the item named.
-  std::vector<std::vector<std::vector<std::pair<uint32_t, const Request*>>>> found(threads, std::vector<std::vector<std::pair<uint32_t, const Request*>>>(threads));
-  auto scan = [&](unsigned e)
+  std::vector<uint32_t> rangeOfItem(n);
+  std::vector<std::vector<uint32_t>> counts(threads, std::vector<uint32_t>(ranges));
+  std::vector<std::vector<std::vector<std::pair<std::string_view, const Request*>>>> found(threads, std::vector<std::vector<std::pair<std::string_view, const Request*>>>(ranges));
+  auto classify = [&](unsigned c)
   {
-    for (auto& [name, r] : emitters[e]->levelRequests)
-      if (auto it = index.find(name); it != index.end())
-        found[e][chunkOf(it->second)].push_back({it->second, &r});
-  };
-  onThreads(threads, scan);
-  // Each chunk: its items' first requesters by name (over the emitters in their order, as the serial way takes
-  // them: of two equal ones, the first emitter's), then its items sorted by name.
-  auto byName = [](const Instantiation& a, const Instantiation& b) { return a.name < b.name; };
-  auto merge = [&](unsigned c)
-  {
-    std::vector<const Request*> best(bounds[c + 1] - bounds[c], nullptr);
-    for (unsigned e = 0; e < threads; ++e)
-      for (auto [i, r] : found[e][c])
-        if (const Request*& b = best[i - bounds[c]]; !b || r->by < b->by)
-          b = r;
     for (size_t i = bounds[c]; i < bounds[c + 1]; ++i)
-      if (const Request* r = best[i - bounds[c]])
-      {
-        level[i].requestedBy = r->by;
-        level[i].requestedByContext = r->byContext;
-        level[i].depth = r->depth;
-        level[i].chain = requestStep(*r);
-      }
-    std::sort(level.begin() + bounds[c], level.begin() + bounds[c + 1], byName);
+      ++counts[c][rangeOfItem[i] = rangeOf(level[i].name)];
+    for (auto& [name, r] : emitters[c]->levelRequests)
+      found[c][rangeOf(name)].push_back({name, &r});
   };
-  onThreads(threads, merge);
-  // The requests and what pointed into them, freed on the emitters' threads.
-  auto release = [&](unsigned e)
+  onThreads(threads, classify);
+  // The items' places, by range and in a range by chunk: order[at[r], at[r + 1]) are range r's items' indices.
+  std::vector<size_t> at(ranges + 1);
+  std::vector<std::vector<size_t>> place(threads, std::vector<size_t>(ranges));
+  for (unsigned r = 0; r < ranges; ++r)
+  {
+    at[r + 1] = at[r];
+    for (unsigned c = 0; c < threads; ++c)
+    {
+      place[c][r] = at[r + 1];
+      at[r + 1] += counts[c][r];
+    }
+  }
+  std::vector<uint32_t> order(n);
+  auto scatter = [&](unsigned c)
+  {
+    for (size_t i = bounds[c]; i < bounds[c + 1]; ++i)
+      order[place[c][rangeOfItem[i]]++] = uint32_t(i);
+  };
+  onThreads(threads, scatter);
+  // Each range: its items' first requesters by name (over the emitters in their order, as the serial way takes them:
+  // of two equal ones, the first emitter's), then its items sorted by name. A name twice or an empty one: the serial
+  // way, for all of the level (what a range gave its items is what that way gives them).
+  std::atomic<bool> serial{false};
+  std::atomic<unsigned> nextRange{0};
+  auto byName = [&](uint32_t a, uint32_t b) { return level[a].name < level[b].name; };
+  auto sortRanges = [&](unsigned)
+  {
+    for (unsigned r; (r = nextRange++) < ranges;)
+    {
+      NameViewKeyMap<uint32_t> index; // the range's names, each its item's place in the range (k - at[r])
+      index.reserve(at[r + 1] - at[r]);
+      for (size_t k = at[r]; k < at[r + 1]; ++k)
+        if (level[order[k]].name.empty() || !index.emplace(level[order[k]].name, uint32_t(k - at[r])).second)
+        {
+          serial = true;
+          return;
+        }
+      std::vector<const Request*> best(at[r + 1] - at[r], nullptr);
+      for (unsigned e = 0; e < threads; ++e)
+        for (auto [name, request] : found[e][r])
+          if (auto it = index.find(name); it != index.end())
+            if (const Request*& b = best[it->second]; !b || request->by < b->by)
+              b = request;
+      for (size_t k = at[r]; k < at[r + 1]; ++k)
+        if (const Request* request = best[k - at[r]])
+        {
+          Instantiation& item = level[order[k]];
+          item.requestedBy = request->by;
+          item.requestedByContext = request->byContext;
+          item.depth = request->depth;
+          item.chain = requestStep(*request);
+        }
+      std::sort(order.begin() + at[r], order.begin() + at[r + 1], byName);
+    }
+  };
+  onThreads(threads, sortRanges);
+  if (serial)
+    return false;
+  // The items moved in that order, and the requests and what pointed into them freed, each on its emitter's thread.
+  std::vector<Instantiation> sorted(n);
+  nextRange = 0;
+  auto moveRanges = [&](unsigned e)
   {
     emitters[e]->levelRequests.clear();
-    std::vector<std::vector<std::pair<uint32_t, const Request*>>>().swap(found[e]);
+    std::vector<std::vector<std::pair<std::string_view, const Request*>>>().swap(found[e]);
+    for (unsigned r; (r = nextRange++) < ranges;)
+      for (size_t k = at[r]; k < at[r + 1]; ++k)
+        sorted[k] = std::move(level[order[k]]);
   };
-  onThreads(threads, release);
-  // The sorted chunks merged (the names are unique: one order, the serial sort's).
-  std::vector<Instantiation> merged;
-  merged.reserve(n);
-  std::vector<size_t> at(bounds.begin(), bounds.end() - 1);
-  auto later = [&](unsigned a, unsigned b) { return level[at[a]].name > level[at[b]].name; };
-  std::priority_queue<unsigned, std::vector<unsigned>, decltype(later)> heads(later);
-  for (unsigned c = 0; c < threads; ++c)
-    if (at[c] < bounds[c + 1])
-      heads.push(c);
-  while (!heads.empty())
-  {
-    unsigned c = heads.top();
-    heads.pop();
-    merged.push_back(std::move(level[at[c]]));
-    if (++at[c] < bounds[c + 1])
-      heads.push(c);
-  }
-  level = std::move(merged);
+  onThreads(threads, moveRanges);
+  level = std::move(sorted);
   return true;
 }
 
@@ -2037,6 +2086,40 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
           sh.barrierCounts[k] = sh.definitions[k].size();
           sh.barrierOwned[k] = sh.ownedEntries[k].size();
         }
+        // The program pieces as the barrier has them: each one it has whole handed to the stream as soon
+        // as it is assembled (step 4's P2), when no error came before (an error's --keep-going
+        // declarations come at the end); and kept under KPP_CHECK_BARRIER for the check at the end that
+        // each is the end's.
+        bool streaming = stream && sh.splitPieces &&
+                         std::all_of(emitters.begin(), emitters.end(), [](const std::unique_ptr<Emitter>& em) { return em->errors.empty() && em->hiddenErrors == 0; });
+        const bool assemble = (sh.checkBarrier || streaming) && sh.splitPieces;
+        // Their sources, from the shared texts alone, made on a thread beside the gathering of the program functions and
+        // the declarations below, which read those texts and write nothing they are made from (the game's: 10 ms on one
+        // thread while every emitter and the back end waited).
+        std::optional<PieceSources> sources;
+        std::exception_ptr sourcesFailed;
+        std::thread besideSources;
+        struct JoinSources
+        {
+          std::thread& thread;
+          ~JoinSources()
+          {
+            if (thread.joinable())
+              thread.join();
+          }
+        } joinSources{besideSources};
+        if (assemble)
+          besideSources = std::thread([&]
+          {
+            try
+            {
+              sources.emplace(pieceSources(sh, true));
+            }
+            catch (...)
+            {
+              sourcesFailed = std::current_exception();
+            }
+          });
         gatherProgramFunctions(sh, emitters);
         // The shared definitions written so far (destructor helpers, the runtimes' functions): a
         // program piece declares them, never takes their text (homed later, among the instance
@@ -2063,15 +2146,11 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
         if (sh.checkBarrier)
           for (const auto& [name, line] : definedNames(sh))
             sh.barrierDefined.insert(name);
-        // The program pieces as the barrier has them: each one it has whole handed to the stream as soon
-        // as it is assembled (step 4's P2), when no error came before (an error's --keep-going
-        // declarations come at the end); and kept under KPP_CHECK_BARRIER for the check at the end that
-        // each is the end's.
-        bool streaming = stream && sh.splitPieces &&
-                         std::all_of(emitters.begin(), emitters.end(), [](const std::unique_ptr<Emitter>& em) { return em->errors.empty() && em->hiddenErrors == 0; });
-        if ((sh.checkBarrier || streaming) && sh.splitPieces)
+        if (assemble)
         {
-          PieceSources sources = pieceSources(sh, true);
+          besideSources.join();
+          if (sourcesFailed)
+            std::rethrow_exception(sourcesFailed);
           if (sh.checkBarrier)
             sh.barrierPieces.assign(sh.moduleCount, {});
           if (streaming)
@@ -2095,7 +2174,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
               unsigned k = order[i];
               bool complete = true;
               std::string errors; // (the end assembles the piece again and reports them)
-              ModulePieces made = programPieces(sh, k, prefix, sources, &errors, &complete);
+              ModulePieces made = programPieces(sh, k, prefix, *sources, &errors, &complete);
               const bool pieces = sh.form != ModuleForm::Text;
               std::string text = sh.form == ModuleForm::Both || sh.checkBarrier ? made.text() : pieces ? std::string() : std::move(made).text();
               sh.latePieces[k] = !complete;

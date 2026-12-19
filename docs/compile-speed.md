@@ -98,7 +98,9 @@ of its own in a debugger ([debugging.md](debugging.md)); `--no-inline` keeps eve
 
 Codegen writes LLVM IR as text on every thread (`--codegen-threads N`, `-j`'s by default), level by level:
 level 0 is the functions the program writes and its globals' initializers, and each level after it the
-instances the one before asked for, until none is asked for. Its threads are kept from one step to the next
+instances the one before asked for, until none is asked for. A level is collected on its threads too: the names
+asked for split into ranges by a sample of them, each range given its first requesters and sorted on a thread of
+its own. Its threads are kept from one step to the next
 while a build's code is generated. Names come from contents and every list is sorted, so the IR does not depend
 on which thread emitted what. A thread writes a function's lines into buffers it keeps from one function to the next,
 the parts of a line copied to their places at once (Codegen/AppendText.hpp), with no string made for a part. A global
@@ -148,7 +150,8 @@ once and walks no text whole.
 
 A debug build writes each module as two pieces: its program piece, what the program's own functions hold (their
 definitions, their lambdas' call operators, catch filters and static locals), and its instance piece, the rest.
-The program pieces are whole once level 0 ends (its barrier). Where kpp's own back end compiles the objects
+The program pieces are whole once level 0 ends (its barrier), where they are assembled on every codegen thread,
+from sources read beside the gathering of the program's functions. Where kpp's own back end compiles the objects
 (below), codegen hands them over there, and they are compiled while codegen emits the instances: on half of the
 build's threads until codegen ends, on all of them after (BackEndPool). The end assembles each program piece
 again and links the object compiled at the barrier only when the two texts are the same (of a piece handed over as
