@@ -1022,12 +1022,16 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
   CollectedScope<const Ty*> measuredScope{globalLayouts, globalLayouts, measured};
   globalRan = &ran;
   globalLayouts = &measured;
-  // Not yet defined (and not under the lock already): its initializer evaluated first, the lock
-  // not held. What that noted and numbered is taken back unless globalForOnce takes the values.
+  // Defined by one emitter, which claims it (claimGlobal), without the shared lock: another emitter that needs it meanwhile
+  // waits for that definition alone, and takes its name or its failure as any later use does. Not yet defined: its
+  // initializer evaluated first, outside any other definition. What that noted and numbered is taken back unless
+  // globalForOnce takes the values.
+  std::pair<Decl*, const Ty*> key{v, classTy};
   PreEvaluated pre;
-  std::optional<GlobalClaim> claim; // (until it is defined: after the lock below)
+  std::optional<GlobalClaim> claim; // (until it is defined, or failed)
   size_t inlinedBefore = inlinedNow.size();
-  // The evaluations of what its value names (preEvaluateNamed), for the definitions under its lock; those none took go.
+  bool outermost = sharedDepth == 0 && globalsDefining == 0;
+  // The evaluations of what its value names (preEvaluateNamed), for the definitions inside its own; those none took go.
   struct NamedScope
   {
     ~NamedScope()
@@ -1038,31 +1042,17 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
 
     std::map<std::pair<Decl*, const Ty*>, PreEvaluated>& named;
     bool outermost;
-  } namedScope{namedPre, sharedDepth == 0};
-  if (sharedDepth == 0)
+  } namedScope{namedPre, outermost};
+  GlobalClaimed claimed = claimGlobal(key);
+  if (claimed == GlobalClaimed::Mine)
+    claim.emplace(sh, key);
+  if (outermost && claimed == GlobalClaimed::Mine)
   {
     bool known;
     {
-      auto lock = sharedLock();
-      known = sh.failedGlobals.count({v, classTy}) ||
+      auto lock = sharedLock(); // (defined or failed before, its claim given up)
+      known = sh.failedGlobals.count(key) ||
               (classTy ? instanceGlobals.count("@\"" + irString(classTy) + "::" + sym(v->name.last().symbol) + "\"") != 0 : globals.count(v) != 0);
-    }
-    if (!known)
-    {
-      // Evaluated by another emitter now: waited for (no lock is held here, and an evaluation
-      // before the lock waits for nothing), then taken as any later use takes it.
-      std::unique_lock claims(sh.claimsMutex);
-      if (sh.evaluating.count({v, classTy}))
-      {
-        sh.claimsChanged.wait(claims, [&] { return !sh.evaluating.count({v, classTy}); });
-        known = true;
-      }
-      else
-      {
-        sh.evaluating.insert({v, classTy});
-        claims.unlock();
-        claim.emplace(sh, std::pair<Decl*, const Ty*>{v, classTy});
-      }
     }
     if (!known)
     {
@@ -1086,10 +1076,11 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
         preEvaluateNamed(*pre.data, at);
     }
   }
-  else if (!namedPre.empty())
+  else if (!outermost && !namedPre.empty())
   {
-    // Named by the value of the global whose definition holds the lock: its evaluation made before that lock, if made.
-    if (auto named = namedPre.find({v, classTy}); named != namedPre.end())
+    // Named by the value of the global whose definition this one is inside: its evaluation made before that definition, if
+    // made.
+    if (auto named = namedPre.find(key); named != namedPre.end())
     {
       pre = std::move(named->second);
       namedPre.erase(named);
@@ -1101,10 +1092,28 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
   // Tile with them)
   preEvaluated = pre.value || pre.evaluated ? &pre : nullptr;
   {
-    auto lock = sharedLock(); // a global is defined (and its startup function emitted) once
-    std::pair<Decl*, const Ty*> key{v, classTy};
+    auto lock = sharedLock();
     if (auto failed = sh.failedGlobals.find(key); failed != sh.failedGlobals.end())
       fail(at, failed->second);
+    if (claimed == GlobalClaimed::Held)
+    {
+      // Being defined (a use inside its own definition, or of two globals that name each other): its name, which its
+      // definition gives before it builds its value.
+      const std::string* defined = nullptr;
+      if (!classTy)
+      {
+        if (auto it = globals.find(v); it != globals.end())
+          defined = &it->second;
+      }
+      else if (auto it = instanceGlobals.find("@\"" + irString(classTy) + "::" + sym(v->name.last().symbol) + "\""); it != instanceGlobals.end())
+        defined = &it->second;
+      if (!defined)
+        unsupported(at, "the global " + qualifiedName(v) + " before its definition named it (internal: a cycle of definitions)");
+      name = *defined;
+    }
+  }
+  if (claimed != GlobalClaimed::Held)
+  {
     size_t errorsBefore = errors.size();
     // Defined by whichever function uses it first, which depends on the threads' timing: the
     // temporaries it numbers (building a constant initializer) are not that function's, or its
@@ -1113,6 +1122,13 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
     size_t fnBefore = fn.size(), allocasBefore = allocas.size();
     try
     {
+      struct Defining
+      {
+        Defining(int& n) : n(n) { ++n; }
+        ~Defining() { --n; }
+
+        int& n;
+      } defining{globalsDefining};
       name = globalForOnce(v, at, classTy);
       if (fn.size() == fnBefore && allocas.size() == allocasBefore)
         temp = tempBefore;
@@ -1120,23 +1136,27 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
     catch (Unsupported&)
     {
       // Every use, the first one like the others, reports the global unusable and why (the
-      // same lines whichever use comes first). (A constant local of another function: why it is
+      // same lines whichever use comes first: the others wait for this claim). (A constant local of another function: why it is
       // none, refuseOutsideItsFunction's.)
       std::string why = isAutomaticLocal(v) ? lastFailure : "a use of the global " + qualifiedName(v) + ", whose definition failed (" + lastFailure + ")";
-      sh.failedGlobals[key] = why;
+      {
+        auto lock = sharedLock();
+        sh.failedGlobals[key] = why;
+      }
       ++sh.failuresRemembered;
       errors.resize(errorsBefore);
       if ((!pre.used || pre.captured) && inlinedNow.size() > inlinedBefore)
         inlinedNow.resize(inlinedBefore);
       fail(at, why);
     }
-    if (mayPublish()) // (not while another global's definition is under way: one used inside its own is not built yet)
-    {
-      auto init = threadLocalInits.find(name);
-      GlobalAnswer answer{name, init == threadLocalInits.end() ? std::string() : init->second};
-      threadLocalCache.emplace(name, answer.threadLocalInit);
-      sh.finalGlobals.publish(key, answer);
-    }
+  }
+  if (outermost) // (not while another global's definition is under way: one used inside its own is not built yet)
+  {
+    auto lock = sharedLock();
+    auto init = threadLocalInits.find(name);
+    GlobalAnswer answer{name, init == threadLocalInits.end() ? std::string() : init->second};
+    threadLocalCache.emplace(name, answer.threadLocalInit);
+    sh.finalGlobals.publish(key, answer);
   }
   claim.reset(); // defined (or failed): another emitter waiting for it goes on
   if (!pre.used && !pre.captured && inlinedNow.size() > inlinedBefore && (pre.value || pre.evaluated))
@@ -1145,6 +1165,39 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
   buildThreadLocal(name);
   noteStartupRead(v, classTy, name);
   return name;
+}
+
+auto codegen::Emitter::claimGlobal(std::pair<Decl*, const Ty*> key) -> GlobalClaimed
+{
+  std::unique_lock claims(sh.claimsMutex);
+  auto claimed = sh.evaluating.find(key);
+  if (claimed == sh.evaluating.end())
+  {
+    sh.evaluating.emplace(key, this);
+    return GlobalClaimed::Mine;
+  }
+  // Not waited for where the wait would never end: under the shared lock (which a definition takes for a moment; a server's
+  // build defines a constant again under it, on one emitter), or where the emitter defining it waits, through the claims it
+  // waits for, for one of this emitter's own (each waiting emitter waits for one claim, so the walk ends).
+  if (sharedDepth > 0)
+    return GlobalClaimed::Held;
+  const void* by = claimed->second;
+  for (size_t steps = 0; steps <= sh.claimWaits.size(); ++steps)
+  {
+    if (by == this)
+      return GlobalClaimed::Held;
+    auto waits = sh.claimWaits.find(by);
+    if (waits == sh.claimWaits.end())
+      break;
+    auto next = sh.evaluating.find(waits->second);
+    if (next == sh.evaluating.end())
+      break;
+    by = next->second;
+  }
+  sh.claimWaits[this] = key;
+  sh.claimsChanged.wait(claims, [&] { return !sh.evaluating.count(key); });
+  sh.claimWaits.erase(this);
+  return GlobalClaimed::Waited;
 }
 
 auto codegen::Emitter::noteStartupRead(VariableDecl* v, const Ty* classTy, const std::string& name) -> void
@@ -1194,14 +1247,16 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
     // declarations of the class's parameters).
     classArgs = global.definitionArgs(variableDefinition(v, classTy), global.classArgsOf(classTy));
     instanceName = "@\"" + irString(classTy) + "::" + sym(v->name.last().symbol) + "\"";
-    auto found = instanceGlobals.find(instanceName);
-    if (found != instanceGlobals.end())
-      return found->second;
   }
-  else
   {
-    auto it = globals.find(v);
-    if (it != globals.end())
+    // (the maps other emitters' definitions add to meanwhile, each under its own claim)
+    auto lock = sharedLock();
+    if (classTy)
+    {
+      if (auto found = instanceGlobals.find(instanceName); found != instanceGlobals.end())
+        return found->second;
+    }
+    else if (auto it = globals.find(v); it != globals.end())
       return it->second;
   }
   // A static member of a class template's instance whose initializer names another instance's is built inside it (the
@@ -1256,13 +1311,26 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
                      : macroConstant ? "@\"kpp.macro." + sym(v->name.last().symbol) + "\""
                      : cName         ? "@\"" + sym(v->name.last().symbol) + "\""
                                      : "@\"" + withSpecialisationArgs(qualifiedName(v), v) + "\"";
-  if (classTy)
   {
-    instanceGlobals[instanceName] = name;
-    sh.instanceGlobalMembers[name] = {v, classTy};
+    // Its name, which a use inside its own definition takes (one that named it by another declaration of the member defines it
+    // meanwhile: its name, once).
+    auto lock = sharedLock();
+    if (classTy)
+    {
+      if (auto [it, added] = instanceGlobals.emplace(instanceName, name); !added)
+        return it->second;
+      sh.instanceGlobalMembers[name] = {v, classTy};
+    }
+    else if (auto [it, added] = globals.emplace(v, name); !added)
+      return it->second;
   }
-  else
-    globals[v] = name;
+  // Where its startup function runs, from the global alone: an explicit instantiation's static member where that is written,
+  // any other global where it is defined, whichever function or global's definition (and so whichever thread) defines it.
+  Restore<std::optional<Shared::Startup>> placeRestore(startupAt);
+  startupAt.reset();
+  if (classTy)
+    if (auto place = sh.instanceStartupPlaces.find(name); place != sh.instanceStartupPlaces.end())
+      startupAt = place->second;
   if (v->builtin == BUILTIN_EnumValues && v->parent)
   {
     // E::values: a constant array of the enumerators in declaration order.
@@ -1455,6 +1523,7 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
     std::vector<const Ty*> layouts = globalLayouts ? *globalLayouts : std::vector<const Ty*>();
     std::sort(layouts.begin(), layouts.end());
     layouts.erase(std::unique(layouts.begin(), layouts.end()), layouts.end());
+    auto lock = sharedLock();
     sh.constantGlobals[name] = Shared::ConstantGlobal{v, classTy, std::move(bodies), std::move(layouts)};
   }
   // Defined in every module, merged by the linker (one instance per program). Two entries: the

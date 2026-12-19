@@ -39,7 +39,7 @@ namespace codegen
       int& depth;
     };
     SharedLock sharedLock() { return SharedLock(sh.mutex, sharedDepth); }
-    bool mayPublish() const { return sharedDepth == 1; }
+    bool mayPublish() const { return sharedDepth == 1 && globalsDefining == 0; }
     // A function's definition (addDefinition), counted in result.functions; an incremental build
     // takes the count of the ones it drops off again.
     void addFunction(const std::string& name, const std::string& text, bool ownItself = false)
@@ -216,11 +216,13 @@ namespace codegen
     std::string& exceptionMessageOffset = sh.exceptionMessageOffset;
     NameKeySet& sharedDeclared = sh.sharedDeclared;
     // The shared lock, and how many times this emitter holds it. An answer computed under it is
-    // published for the other emitters (FinalAnswers) only while it holds the lock once: then it is
-    // in no other computation of its own half done. (Layouts are no such answer: structFor builds
-    // them without this lock and publishes each whole, its vtables included; a layout published
-    // before its vtables were made had another emitter call a virtual function directly.)
+    // published for the other emitters (FinalAnswers) only while it holds the lock once and defines
+    // no global (globalsDefining: a definition runs without the lock): then it is in no other
+    // computation of its own half done. (Layouts are no such answer: structFor builds them without
+    // this lock and publishes each whole, its vtables included; a layout published before its
+    // vtables were made had another emitter call a virtual function directly.)
     int sharedDepth = 0;
+    int globalsDefining = 0;
 
     unsigned currentModule = 0;  // where the function being emitted goes
     bool emittingShared = false; // string constants go to the shared decls

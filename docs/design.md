@@ -38,9 +38,9 @@ Clang's model, one file at a time with every name declared before its use, canno
   vtable pointers, which no constant of the shared text can name, is built before every other startup function, by
   the constructor the interpreter ran). Every global is built, whether anything reads it or not (an initializer that
   registers something runs, as in C++): globals of namespaces and static data members of classes that are no
-  templates; a static member of a class template when an instance of it is used, and every one of an instance an
-  explicit instantiation names (`template class LuaStruct<MapSettings>;`), built where that is written, in the order
-  of the members' definitions. A static member of a class template's instance, or of an explicit specialization, is
+  templates; a static member of a class template when an instance of it is used, built where its definition is, and
+  every one of an instance an explicit instantiation names (`template class LuaStruct<MapSettings>;`), built where
+  that is written, in the order of the members' definitions, whatever names it first. A static member of a class template's instance, or of an explicit specialization, is
   built before the globals whose initializers name it, as clang and gcc build them (C++ leaves their order unspecified,
   [basic.start.dynamic] 1): `static i32 value = N + Sum<N - 1>::value;` gives Sum<100>::value 5050, and a global that
   names `Late<5>::value` before Late's template in its file reads it built; the rest keep the order above (of a cycle
