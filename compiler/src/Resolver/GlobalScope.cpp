@@ -976,16 +976,14 @@ bool GlobalScope::hasCheckerErrors()
 
 void GlobalScope::functionEmitted(const FunctionDecl* f)
 {
-  std::lock_guard lock(impl->checkerErrorsMutex);
-  impl->emittedFunctions.insert(f);
-  impl->constCountedStale = true;
+  if (impl->emittedFunctions.insert(f)) // (its shard's lock alone: Impl::EmittedSet)
+    impl->constCountedChanged();
 }
 
 void GlobalScope::defaultArgumentUsed(const ParamDecl* p)
 {
-  std::lock_guard lock(impl->checkerErrorsMutex);
-  impl->usedDefaults.insert(p);
-  impl->constCountedStale = true;
+  if (impl->usedDefaults.insert(p))
+    impl->constCountedChanged();
 }
 
 void GlobalScope::forgetEmitted()
@@ -3077,12 +3075,8 @@ const Ty* GlobalScope::lambdaInstance(const Ty* lambdaTy, const TemplateArgs& ow
   const Ty* callTy = impl->checkLambdaInstance(lambdaTy, s, &full, nullptr, &copy);
   if (body)
     *body = copy;
-  if (copy) // (code generation emits it: its errors count, instanceLambdaErrors)
-  {
-    std::lock_guard lock(impl->checkerErrorsMutex);
-    impl->emittedLambdas.insert(copy);
-    impl->constCountedStale = true;
-  }
+  if (copy && impl->emittedLambdas.insert(copy)) // (code generation emits it: its errors count, instanceLambdaErrors)
+    impl->constCountedChanged();
   if (fullArgs)
   {
     fullArgs->pairs.clear();

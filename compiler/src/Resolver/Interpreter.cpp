@@ -154,18 +154,34 @@ auto GlobalScope::Impl::ranInChecker(const FunctionDecl* copy) -> void
   Walker::ConstAsker asker = walkOnStack ? walkOnStack->constAsker() : Walker::ConstAsker{nullptr, true};
   if (!asker.plain && !asker.in)
     return; // (an `if constexpr` branch the walk could not decide, which may be the discarded one)
-  std::lock_guard lock(checkerErrorsMutex);
+  // (constRanMutex: most runs are noted already, which a read finds; only a new one takes it to write)
+  auto noted = [&]
+  {
+    if (asker.plain)
+    {
+      auto it = constRanPlain.find(copy);
+      return it != constRanPlain.end() && std::find(it->second.begin(), it->second.end(), reportingUnit) != it->second.end();
+    }
+    auto it = constRanIn.find(asker.in);
+    return it != constRanIn.end() && it->second.count(copy) > 0;
+  };
+  {
+    std::shared_lock lock(constRanMutex);
+    if (noted())
+      return;
+  }
+  std::unique_lock lock(constRanMutex);
   if (asker.plain)
   {
     std::vector<const void*>& units = constRanPlain[copy];
     if (std::find(units.begin(), units.end(), reportingUnit) == units.end())
     {
       units.push_back(reportingUnit);
-      constCountedStale = true;
+      constCountedChanged();
     }
   }
   else if (constRanIn[asker.in].insert(copy).second)
-    constCountedStale = true;
+    constCountedChanged();
 }
 
 auto GlobalScope::Impl::forgetCachedAnswers(const std::function<bool(const CollectedUse&)>& changed) -> void
