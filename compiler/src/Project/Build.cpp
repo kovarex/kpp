@@ -31,7 +31,15 @@ namespace projects
         text.append(args[i]).push_back('\0');
       if (!writeText(file, text, "a compile's arguments"))
         return 1;
-      int code = host::shell(quoteArg(args[0]) + " --arguments-file " + quoteArg(file.string()));
+      // Waited for until it says it is done (host::runUntilDone): its memory given back beside the link (0.25 s of the
+      // game's debug build on Linux after it, nothing else running).
+      std::string why;
+      int code = host::runUntilDone(args[0], {"--arguments-file", file.string()}, why);
+      if (code == -1 && !why.empty()) // (a crash's code is negative on Windows: an NTSTATUS, reported below)
+      {
+        fprintf(stderr, "error: kpp could not start %s: %s\n", args[0].c_str(), why.c_str());
+        code = 1;
+      }
       fs::remove(file, ec);
       return code;
     };

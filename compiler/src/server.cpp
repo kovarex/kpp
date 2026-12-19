@@ -1759,6 +1759,7 @@ void buildDone(int exitCode)
   }
   fflush(stdout);
   fflush(stderr);
+  host::sayDone(exitCode); // (a project build's --no-server compile: the project build goes on while this ends)
   _exit(exitCode);
 }
 

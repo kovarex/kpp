@@ -437,6 +437,10 @@ namespace host
 
   int runCommandLine(const std::string& commandLine, const Run& how, std::string& why) { return runProcess(std::wstring(), commandLine, how, why); }
 
+  int runUntilDone(const std::string& program, const std::vector<std::string>& arguments, std::string& why) { return run(program, arguments, Run{}, why); }
+  void takeDoneChannel() {}
+  void sayDone(int) {}
+
   void onInterrupt(void (*fn)())
   {
     interrupted = fn;
@@ -833,6 +837,111 @@ namespace host
   }
 
   int runCommandLine(const std::string& commandLine, const Run& how, std::string& why) { return spawnAndWait({"/bin/sh", "-c", commandLine}, how, why); }
+
+  int runUntilDone(const std::string& program, const std::vector<std::string>& arguments, std::string& why)
+  {
+    int done[2];
+#if defined(__APPLE__)
+    if (pipe(done) != 0 || fcntl(done[0], F_SETFD, FD_CLOEXEC) != 0 || fcntl(done[1], F_SETFD, FD_CLOEXEC) != 0)
+#else
+    if (pipe2(done, O_CLOEXEC) != 0)
+#endif
+      return run(program, arguments, Run{}, why);
+    // The write end, and only it, goes to the child (posix_spawn's dup2 onto a descriptor without O_CLOEXEC), its number
+    // in the child's environment; the parent's copy closed once it is started, so that the read below ends with the
+    // child (and with whatever it started that kept the pipe, which takeDoneChannel prevents).
+    constexpr int childEnd = 199;
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_adddup2(&actions, done[1], childEnd);
+    std::vector<std::string> variables;
+    for (char** e = environ; *e; ++e)
+      if (strncmp(*e, "KPP_DONE_FD=", 12) != 0)
+        variables.push_back(*e);
+    variables.push_back("KPP_DONE_FD=" + std::to_string(childEnd));
+    std::vector<char*> env, args{const_cast<char*>(program.c_str())};
+    for (std::string& v : variables)
+      env.push_back(v.data());
+    env.push_back(nullptr);
+    for (const std::string& a : arguments)
+      args.push_back(const_cast<char*>(a.c_str()));
+    args.push_back(nullptr);
+    pid_t pid = 0;
+    int error = posix_spawnp(&pid, program.c_str(), &actions, nullptr, args.data(), env.data());
+    posix_spawn_file_actions_destroy(&actions);
+    close(done[1]);
+    if (error != 0)
+    {
+      close(done[0]);
+      why = strerror(error);
+      return -1;
+    }
+    unsigned char said[4];
+    size_t got = 0;
+    for (ssize_t n; got < sizeof said && ((n = read(done[0], said + got, sizeof said - got)) > 0 || (n < 0 && errno == EINTR));)
+      got += n > 0 ? size_t(n) : 0;
+    close(done[0]);
+    auto reap = [pid]
+    {
+      int status = 0;
+      while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+      {
+      }
+      return status;
+    };
+    if (got == sizeof said)
+    {
+      std::thread(reap).detach(); // (its exit, which only gives its memory back, beside what comes next)
+      return int(uint32_t(said[0]) | uint32_t(said[1]) << 8 | uint32_t(said[2]) << 16 | uint32_t(said[3]) << 24);
+    }
+    int status = reap();
+    if (WIFEXITED(status))
+      return WEXITSTATUS(status);
+    return WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 1;
+  }
+
+  namespace
+  {
+    int doneChannel = -1;
+  }
+
+  void takeDoneChannel()
+  {
+    const char* fd = getenv("KPP_DONE_FD");
+    if (!fd)
+      return;
+    int channel = atoi(fd);
+    unsetenv("KPP_DONE_FD"); // (and closed in what it starts: a compile server's process must not hold its parent's pipe)
+    if (channel > 2 && fcntl(channel, F_SETFD, FD_CLOEXEC) == 0)
+      doneChannel = channel;
+  }
+
+  void sayDone(int code)
+  {
+    if (doneChannel < 0)
+      return;
+    // Its stdout and stderr let go first (flushed by the caller): what reads the build through a pipe sees its end
+    // with the project build's, not once this process has ended.
+    if (int nul = open("/dev/null", O_RDWR); nul >= 0)
+    {
+      dup2(nul, 1);
+      dup2(nul, 2);
+      if (nul > 2)
+        close(nul);
+    }
+    unsigned char said[4] = {uint8_t(code), uint8_t(code >> 8), uint8_t(code >> 16), uint8_t(code >> 24)};
+    for (size_t at = 0; at < sizeof said;)
+    {
+      ssize_t n = write(doneChannel, said + at, sizeof said - at);
+      if (n < 0 && errno == EINTR)
+        continue;
+      if (n <= 0)
+        break;
+      at += size_t(n);
+    }
+    close(doneChannel);
+    doneChannel = -1;
+  }
 
   void onInterrupt(void (*fn)())
   {

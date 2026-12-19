@@ -36,7 +36,9 @@ What the language saves before any of the steps below:
 
 A project's C and C++ libraries are compiled by clang in one pool on all cores while kpp builds the program; an
 object whose source and headers (its dependency file) are as before is kept. A build in its own process ends
-without freeing what it built: the operating system takes the memory back at once.
+without freeing what it built. A project build's own process (`--no-server`) tells the project build it is done just
+before it ends, and the link starts then: on POSIX the operating system's taking back of the memory runs beside the
+link instead of before it.
 
 ### The front end in parallel
 

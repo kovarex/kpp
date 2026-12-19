@@ -96,6 +96,7 @@ int optionError(const std::string& arg)
 static int compilerMain(int argc, char** argv)
 {
   setvbuf(stdout, nullptr, _IONBF, 0); // progress lines survive a crash
+  host::takeDoneChannel(); // (a project build's own compile: host::runUntilDone)
   std::set_terminate([]
   {
     try

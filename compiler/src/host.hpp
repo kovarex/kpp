@@ -150,6 +150,18 @@ namespace host
   // program, no cmd.exe between), on POSIX /bin/sh -c.
   int runCommandLine(const std::string& commandLine, const Run& how, std::string& why);
 
+  // A build's own compile process (a project build's under --no-server): program with its arguments, waited for
+  // until it says it is done, not until it ends. The compile ends with _exit, without freeing what it built, and the
+  // kernel's taking back of that memory (many GB for the game) held the project build's link after it on one CPU,
+  // with nothing else running. The child says done through a pipe (KPP_DONE_FD) just before it ends: its exit code,
+  // returned at once, the process reaped beside what comes next. A child that ends without saying it: its exit code,
+  // as run gives it. Windows: run's (its processes end as before).
+  int runUntilDone(const std::string& program, const std::vector<std::string>& arguments, std::string& why);
+  // The child's side: takeDoneChannel at its start (the pipe kept from the processes it starts), sayDone(code) once
+  // everything it writes is closed, right before it ends (its stdout and stderr let go too). Nothing without a channel.
+  void takeDoneChannel();
+  void sayDone(int code);
+
   // fn on Ctrl+C (and on a closed console window on Windows), before the process ends.
   void onInterrupt(void (*fn)());
 
