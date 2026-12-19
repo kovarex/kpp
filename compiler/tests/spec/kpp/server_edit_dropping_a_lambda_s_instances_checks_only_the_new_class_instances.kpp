@@ -1,0 +1,251 @@
+// spec: a compile server's builds after an edit of a function that passes its lambda to a function template (a game test's `scenario.updateUntil([&]() { ... })`) are what a build from scratch gives, and an edit of the lambda's body alone checks only the class instances made since (the new closure's `Box<F>` and its copy's): the instances made for the old lambda's closure go, which changes no other instance's static_asserts or overrides, and the class instances made for the new closure are checked, so that one whose static_assert fails on the new closure's size fails as a build from scratch fails, also when the edit checks every instance again; the dropped instance, whose name the new one has (`Box<__lambda_..._0>`), is checked no more, nor is the static_assert its check left to the layouts (found writing this: the dropped instance's assert passed for the new one, SILENTLY. Issue #523: every such edit of a game test checked all of the game's class instances again, 0.22 s of each check on 4 cores)
+//--- step: the program
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= 8, "a Box holds at most 8 bytes");
+
+  T value;
+};
+
+class Shape
+{
+public:
+  virtual i32 corners() const { return 0; }
+};
+
+template<typename T>
+class Polygon : public Shape
+{
+public:
+  virtual i32 corners() const override { return i32(sizeof(T)); }
+};
+
+template<typename F>
+i32 updateUntil(F done)
+{
+  Box<F> held{done};
+  i32 ticks = 0;
+  while (!held.value(ticks))
+    ticks += 1;
+  return ticks;
+}
+
+i32 main()
+{
+  Box<i32> box{2};
+  Polygon<i32> square;
+  i32 limit = 3;
+  std::println(updateUntil([&](i32 ticks) { return ticks == limit; }), " ", box.value, " ", square.corners());
+  return 0;
+}
+// expect: 3 2 4
+//--- step: the lambda's body edited
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= 8, "a Box holds at most 8 bytes");
+
+  T value;
+};
+
+class Shape
+{
+public:
+  virtual i32 corners() const { return 0; }
+};
+
+template<typename T>
+class Polygon : public Shape
+{
+public:
+  virtual i32 corners() const override { return i32(sizeof(T)); }
+};
+
+template<typename F>
+i32 updateUntil(F done)
+{
+  Box<F> held{done};
+  i32 ticks = 0;
+  while (!held.value(ticks))
+    ticks += 1;
+  return ticks;
+}
+
+i32 main()
+{
+  Box<i32> box{2};
+  Polygon<i32> square;
+  i32 limit = 3;
+  std::println(updateUntil([&](i32 ticks) { return ticks == limit + 2; }), " ", box.value, " ", square.corners());
+  return 0;
+}
+// expect: 5 2 4
+// log: function(s) emitted again
+// log: checks: 2 class instance(s) checked
+//--- step: the lambda captures two locals: the new closure's Box of 16 bytes fails
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= 8, "a Box holds at most 8 bytes");
+
+  T value;
+};
+
+class Shape
+{
+public:
+  virtual i32 corners() const { return 0; }
+};
+
+template<typename T>
+class Polygon : public Shape
+{
+public:
+  virtual i32 corners() const override { return i32(sizeof(T)); }
+};
+
+template<typename F>
+i32 updateUntil(F done)
+{
+  Box<F> held{done};
+  i32 ticks = 0;
+  while (!held.value(ticks))
+    ticks += 1;
+  return ticks;
+}
+
+i32 main()
+{
+  Box<i32> box{2};
+  Polygon<i32> square;
+  i64 limit = 3, extra = 1;
+  std::println(updateUntil([&](i32 ticks) { return ticks == limit + extra; }), " ", box.value, " ", square.corners());
+  return 0;
+}
+// error: a Box holds at most 8 bytes
+//--- step: one local captured again
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= 8, "a Box holds at most 8 bytes");
+
+  T value;
+};
+
+class Shape
+{
+public:
+  virtual i32 corners() const { return 0; }
+};
+
+template<typename T>
+class Polygon : public Shape
+{
+public:
+  virtual i32 corners() const override { return i32(sizeof(T)); }
+};
+
+template<typename F>
+i32 updateUntil(F done)
+{
+  Box<F> held{done};
+  i32 ticks = 0;
+  while (!held.value(ticks))
+    ticks += 1;
+  return ticks;
+}
+
+i32 main()
+{
+  Box<i32> box{2};
+  Polygon<i32> square;
+  i64 limit = 4;
+  std::println(updateUntil([&](i32 ticks) { return ticks == limit; }), " ", box.value, " ", square.corners());
+  return 0;
+}
+// expect: 4 2 4
+//--- step: two locals captured again, and the function template's body edited: every instance checked again, the new closure's Box fails
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= 8, "a Box holds at most 8 bytes");
+
+  T value;
+};
+
+class Shape
+{
+public:
+  virtual i32 corners() const { return 0; }
+};
+
+template<typename T>
+class Polygon : public Shape
+{
+public:
+  virtual i32 corners() const override { return i32(sizeof(T)); }
+};
+
+template<typename F>
+i32 updateUntil(F done)
+{
+  Box<F> held{done};
+  i32 ticks = 0;
+  ticks += 0;
+  while (!held.value(ticks))
+    ticks += 1;
+  return ticks;
+}
+
+i32 main()
+{
+  Box<i32> box{2};
+  Polygon<i32> square;
+  i64 limit = 3, extra = 1;
+  std::println(updateUntil([&](i32 ticks) { return ticks == limit + extra; }), " ", box.value, " ", square.corners());
+  return 0;
+}
+// error: a Box holds at most 8 bytes
+//--- step: one local captured again, the function template's body kept
+template<typename T>
+struct Box
+{
+  static_assert(sizeof(T) <= 8, "a Box holds at most 8 bytes");
+
+  T value;
+};
+
+class Shape
+{
+public:
+  virtual i32 corners() const { return 0; }
+};
+
+template<typename T>
+class Polygon : public Shape
+{
+public:
+  virtual i32 corners() const override { return i32(sizeof(T)); }
+};
+
+template<typename F>
+i32 updateUntil(F done)
+{
+  Box<F> held{done};
+  i32 ticks = 0;
+  ticks += 0;
+  while (!held.value(ticks))
+    ticks += 1;
+  return ticks;
+}
+
+i32 main()
+{
+  Box<i32> box{2};
+  Polygon<i32> square;
+  i64 limit = 4;
+  std::println(updateUntil([&](i32 ticks) { return ticks == limit; }), " ", box.value, " ", square.corners());
+  return 0;
+}
+// expect: 4 2 4

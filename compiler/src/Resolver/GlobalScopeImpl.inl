@@ -216,6 +216,7 @@
     const FunctionDecl* inFunction = nullptr;                      // the instance's function body it is in: counts if emitted
     const void* unit = nullptr;                                    // the unit that met it (reportingUnit)
     bool ofInstanceCheck = false;                                  // met by checkInstanceStaticAsserts (forgetInstanceChecks)
+    const Ty* instanceTy = nullptr;                                // the class instance it checked then (forgetInstanceChecksOf)
   };
   std::vector<LayoutAssert> layoutAsserts;                          // (under checkerErrorsMutex) for the code generator
   // The code generator's class layouts of the last build (size, alignment): GlobalScope::setClassLayouts.
@@ -1102,6 +1103,7 @@
   // checked (checkInstanceStaticAsserts) with the answers still standing: a compile server's edit that cannot change
   // them keeps the count, any other forgets it (GlobalScope::forgetInstanceChecks), and those made since are checked.
   std::atomic<size_t> instanceChecksStanding{0};
+  std::atomic<size_t> instancesChecked{0}; // (GlobalScope::instancesChecked)
   // GlobalScope::indexVersion: one more for each edit's indexing or unindexing of declarations.
   uint64_t indexVersion = 0;
   // GlobalScope::aliasNameOf: each template instance one alias names, by its type, with the alias as qualifiednameof writes
@@ -1193,6 +1195,9 @@
   // none of them for a name that finds nothing (wasTakenOut).
   std::mutex takenOutMutex;
   std::unordered_set<const Decl*> takenOut; // (under takenOutMutex)
+  // The class instances a compile server's edit dropped (GlobalScope::dropUnusedInstances), whose types the type table keeps: no
+  // check of the instances checks one (checkInstanceStaticAsserts) unless it was made again since (GlobalScope::hasClassInstance).
+  std::unordered_set<const Ty*> droppedClassTypes; // (under takenOutMutex)
   bool wasTakenOut(const Decl* d)
   {
     std::lock_guard lock(takenOutMutex);

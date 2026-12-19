@@ -9,6 +9,7 @@ included; the server's log of each check must say that it followed the edit:
   - the front end incremental, one file walked again at most;
   - no codegen in full and no rebuildLLVM declined;
   - at most MAX_EMITTED functions emitted again, and no more with MANY neighbours than with FEW;
+  - at most MAX_CHECKED class instances checked (an edit that drops the old closure's instances checks those made since);
 and after each edit that leaves the program right, a hover answers of the new text.
 
 A step marked with a known fault (named by what it is, with the thread fixing it) must still show it: its lines are printed
@@ -22,6 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 KPP = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "build", "kpp.exe" if os.name == "nt" else "kpp"))
 FEW, MANY = 5, 100
 MAX_EMITTED = 10
+MAX_CHECKED = 10
 # A check with a checker error drops codegen's kept session ("rebuildLLVM declined (an error: ...)"), so the program is
 # generated in full at the first key and again at the first check that is right again (thread "Keep codegen state through
 # typing errors").
@@ -155,6 +157,8 @@ def problems(log):
             found.append(m.group(0))
         if m := re.search(r"(\d+) function\(s\) emitted again", l):
             emitted = int(m.group(1))
+        if (m := re.search(r"(\d+) class instance\(s\) checked", l)) and int(m.group(1)) > MAX_CHECKED:
+            found.append(f"{m.group(1)} class instances checked (at most {MAX_CHECKED})")
     if emitted > MAX_EMITTED:
         found.append(f"{emitted} functions emitted again (at most {MAX_EMITTED})")
     return found, emitted

@@ -2937,15 +2937,26 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   // The class instances' static_asserts and overrides checked by the builds before (GlobalScope::checkInstanceStaticAsserts) keep
   // their answers unless the edit could change them: a declaration changed, added or removed, a name read anew, a body the
   // evaluator may have run (a constexpr one, a template's, one with a copy in an instance record), a layout, an instance checked
-  // again or dropped, a declaration typed by its walk. A plain function's body edit changes none: the instances made since are
-  // checked alone (kovarex, 2026-11-18: every language-server check checked all of the game's again, 0.15 s).
+  // again, a declaration typed by its walk. A plain function's body edit changes none: the instances made since are checked
+  // alone (kovarex, 2026-11-18: every language-server check checked all of the game's again, 0.15 s). Nor do the instances
+  // that no walk asks for now (dropUnusedInstances: those made for a closure of the edited body, `updateUntil<lambda>` of a
+  // game test's edit, every one): a check reads the declarations of its instance's class and what they name, none of which
+  // a dropped instance changes; the class instances that the edit's walks made anew (of its new closures) are new types, made
+  // since, and are checked, though their names are the old ones' (`Box<__lambda_1a806dfe_0>`). Until 2026-12-19 a dropped
+  // instance checked every instance again: 0.22 s of each check after an edit of a game test's body on 4 cores (TestInserter.kpp's).
   const bool declarationsSame = functionEdits.empty() && names.empty() && constantBodies.empty() && templateBodies.empty() &&
-                                readingInstances.empty() && kept.changedLayouts.empty() && !droppedInstances && droppedTemplates.empty() &&
-                                typedByWalk.empty() && kept.instancesOf.empty();
+                                readingInstances.empty() && kept.changedLayouts.empty() && !droppedInstances && typedByWalk.empty() &&
+                                kept.instancesOf.empty();
   if (!declarationsSame)
     global.forgetInstanceChecks();
-  // So does the unused-field report, unless a walk named other fields, or it reported one (GlobalScope::unusedFieldsStand).
-  if (!declarationsSame || !global.unusedFieldsStand())
+  // (or else what the checks of the class instances it dropped left to the code generator's layouts: an instance of the new
+  // closure, a type of its own of the same name, `Box<__lambda_1a806dfe_0>`, has its own, which layoutStaticAsserts would take
+  // for the old one's)
+  else if (!kept.droppedClasses.empty())
+    global.forgetInstanceChecksOf(kept.droppedClasses);
+  // So does the unused-field report, unless a walk named other fields, or it reported one (GlobalScope::unusedFieldsStand), or the
+  // edit dropped an instance (whose copy of a body named fields).
+  if (!declarationsSame || !droppedTemplates.empty() || !global.unusedFieldsStand())
     global.reportUnusedFields(kept.parsed); // (the walked files' units named the fields anew, the others' as before)
   kept.resolveTime = seconds(Clock::now() - start);
   // The reports a build from scratch prints. The lexer's counts come from lexing every file again

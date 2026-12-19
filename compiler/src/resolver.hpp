@@ -406,9 +406,17 @@ public:
   // it checked by an earlier call of the same build); returns how many there are now.
   size_t checkInstanceStaticAsserts(size_t from = 0);
   // A compile server's edit that may change what the class instances' static_asserts and overrides say (a changed
-  // declaration, layout or name, a body the evaluator may have run, an instance checked again or dropped): every
+  // declaration, layout or name, a body the evaluator may have run, an instance checked again): every
   // instance is checked again by the next checkInstanceStaticAsserts. Without it, those checked keep their answers.
   void forgetInstanceChecks();
+  // How many class instances checkInstanceStaticAsserts checked since the program was made, each time counted: a compile
+  // server's log says how many a build checked (the language server's edit loop counts them, so that a build that checks every
+  // instance again shows).
+  size_t instancesChecked() const;
+  // A compile server's edit that dropped class instances (dropUnusedInstances) and changed nothing their checks read: what their
+  // checks left to the code generator's layouts goes with them (an instance made since under the same name, of a new closure,
+  // has its own), but for one made again since. The other instances' checks keep their answers.
+  void forgetInstanceChecksOf(const std::vector<const Ty*>& dropped);
   // Whether the last reportUnusedFields' answer stands, so that a compile server's edit that changed no declaration need not
   // report again: no walk unit's record of the private fields it names changed since, and it reported none (a field's place
   // may have moved). Every report reads what every unit named and every class of the program (kovarex, 2026-11-18: 16 to 34 ms

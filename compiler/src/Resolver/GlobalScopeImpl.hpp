@@ -201,6 +201,7 @@ inline thread_local const void* reportingUnit = nullptr;
 // Whether this thread checks the class instances' static_asserts (GlobalScope::checkInstanceStaticAsserts), outside any walk:
 // what it leaves to the layouts is its own (Impl::LayoutAssert::ofInstanceCheck).
 inline thread_local bool checkingInstanceAsserts = false;
+inline thread_local const Ty* checkedInstance = nullptr; // (the instance it checks then)
 
 // The file this thread's lookups are made for (null: none known): its private names (design.md 15)
 // are found before the global ones. Set by what walks or types a declaration (FileOfLookups).
