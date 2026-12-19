@@ -1354,6 +1354,8 @@ namespace
   std::atomic<bool> thisReferenceWarningsEnabled{false};
   std::atomic<bool> plainEnumWarningsEnabled{false};
   std::set<std::string> plainEnumNotes; // (sorted, each once, whichever walks reached it)
+  std::atomic<bool> charSignWarningsEnabled{false};
+  std::set<std::string> charSignNotes; // (sorted, each once, whichever walks reached it)
   std::set<std::string> thisReferenceNotes; // (sorted, each use once, whichever walks reached it)
 }
 
@@ -1463,6 +1465,30 @@ std::vector<std::string> takePlainEnumWarnings()
   std::lock_guard lock(zeroNullMutex);
   std::vector<std::string> out(plainEnumNotes.begin(), plainEnumNotes.end());
   plainEnumNotes.clear();
+  sortDiagnostics(out);
+  return out;
+}
+
+void setCharSignWarnings(bool on)
+{
+  std::lock_guard lock(zeroNullMutex);
+  charSignNotes.clear();
+  charSignWarningsEnabled = on;
+}
+
+bool charSignWarningsOn() { return charSignWarningsEnabled; }
+
+void noteCharSignWarning(const std::string& warning)
+{
+  std::lock_guard lock(zeroNullMutex);
+  charSignNotes.insert(warning);
+}
+
+std::vector<std::string> takeCharSignWarnings()
+{
+  std::lock_guard lock(zeroNullMutex);
+  std::vector<std::string> out(charSignNotes.begin(), charSignNotes.end());
+  charSignNotes.clear();
   sortDiagnostics(out);
   return out;
 }

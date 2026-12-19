@@ -25,6 +25,10 @@
     const ParsedFile* file = nullptr; // The file the tokens belong to (for --why sites).
     const ParsedFile* probedFile = nullptr; // A requires-expression's probe, which has no file: the code's, for required `this.`'s error.
     Expr* current = nullptr;          // The expression being typed (for --why sites).
+    // --char-sign-warnings: comparisons of a plain char by size with a constant of 0 to 127 (`c >= '0'`), said at the end
+    // of their full expression unless a && or || pairs one below with one above of the same char (`c >= '0' && c <= '9'`,
+    // whose result is the same either way): the comparison and the char.
+    std::vector<std::pair<BinaryExpr*, Expr*>> charCompares;
     // Of an instance's walk: where it was first asked for (the asking walk's expression), for the
     // messages about it.
     const ParsedFile* requestFile = nullptr;
@@ -719,6 +723,17 @@
     void notePlainEnumDecl(EnumDecl* e);
     void notePlainEnumUses(Expr* e);
     void notePlainEnumUse(const Expr* operand, const char* kind);
+    // --char-sign-warnings (charSignWarningsOn): the places where a plain char's value of 128 to 255 gives another result
+    // signed, as kpp's char is, than unsigned, as a build with -funsigned-char has it: noted once e's operands are typed.
+    // charSignOf: the plain char whose value e carries in an integer wider than 8 bits, through what keeps its low bits
+    // (`c`, `c - '0'`, `x ? c : d`; not `c & 0x7F`), else null; a literal of 0 to 127 carries none.
+    void noteCharSignUses(Expr* e);
+    void noteCharSignConversion(Expr* e, const Ty* target);
+    void noteCharSign(const Expr* origin, const std::string& how);
+    Expr* charSignOf(Expr* e, int depth = 0);
+    bool plainCharTyped(const Expr* e);
+    std::optional<int64_t> charSignLiteral(Expr* e);
+    void flushCharCompares();
     void noteDefaultCaptureOfThis(LambdaExpr* l);
     // --this-reference (design.md 23d): what e writes that `this` the object makes an error (`this->x` of a
     // class with no operator->, `*this` with no operator*, a null test), reported once in the code's own

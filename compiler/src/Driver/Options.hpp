@@ -33,6 +33,7 @@
     bool thisReference = false; // --this-reference: required `this.` and `this` the object (design.md 23c, 23d), not in the standard library's files
     bool thisReferenceWarnings = false; // --this-reference-warnings
     bool plainEnumWarnings = false; // --plain-enum-warnings
+    bool charSignWarnings = false; // --char-sign-warnings (and --convert of a build with -funsigned-char, convertCharUnsigned)
     bool structRule = true;      // design.md "struct and class" (--struct-rule, the default)
     bool cTypeWarnings = false;  // --c-type-warnings
     bool quiet = false;
