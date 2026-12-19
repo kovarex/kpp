@@ -1816,6 +1816,35 @@
     // `auto make() -> Thing` under `using namespace shapes;` took another file's global Thing (cppinput
     // a_trailing_return_type_names_the_type_cpp_finds).
     bool afterMemberArrow(uint32_t i) const { return i > 0 && toks[i - 1].is(P::Arrow) && !trailingReturnTypes.count(i); }
+    // Whether the name that starts at token i is a base of a class, in its head's list after the `:` (`struct is_float_like
+    // : public std::is_floating_point<T> {}`, `class Node : Base<int>, std::is_x<T>`): what is before it, back to the
+    // class's `struct`, `class` or `union`, is base specifiers (outside template arguments, no `;`, braces, parentheses,
+    // `=` or `?`), and there is a `:` between.
+    bool baseSpecifierAt(uint32_t i) const
+    {
+      bool colon = false;
+      int depth = 0; // (template arguments, read backwards)
+      for (uint32_t k = i; k-- > 0;)
+      {
+        const Token& t = toks[k];
+        if (t.is(P::Greater))
+          ++depth;
+        else if (t.is(P::Shr))
+          depth += 2;
+        else if (t.is(P::Less) && depth > 0)
+          --depth;
+        else if (depth > 0)
+          continue;
+        else if (t.is(P::Colon))
+          colon = true;
+        else if (t.is(Kw::struct_) || t.is(Kw::class_) || t.is(Kw::union_))
+          return colon;
+        else if (t.is(P::Semi) || t.is(P::LBrace) || t.is(P::RBrace) || t.is(P::LParen) || t.is(P::RParen) || t.is(P::Assign) ||
+                 t.is(P::Question) || t.is(P::Less) || t.getKind() == TokenKind::End)
+          return false;
+      }
+      return false;
+    }
     // A view class's first template argument from token j, written out by C++ as `std::ranges::ref_view<R>` (the view of
     // a container R by reference, which std::views::all makes of one): R without its const, which the library's view
     // class takes for its range and refers to (Views.kpp's ViewedRange), the type that `items | transformView(f)` has.
@@ -5847,8 +5876,11 @@
               else if (toks[j].is(P::Semi) || toks[j].getKind() == TokenKind::End)
                 break;
             }
-            bool call = j + 2 < toks.size() && ((toks[j + 1].is(P::LParen) && toks[j + 2].is(P::RParen)) ||
-                                                (toks[j + 1].is(P::LBrace) && toks[j + 2].is(P::RBrace)));
+            // A base of a class (`struct is_float_like : public std::is_floating_point<T> {};`, Imath's ImathTypeTraits.h):
+            // the trait's class, whose `{}` after it is the class's body, not a value of the trait.
+            bool base = baseSpecifierAt(i);
+            bool call = !base && j + 2 < toks.size() &&
+                        ((toks[j + 1].is(P::LParen) && toks[j + 2].is(P::RParen)) || (toks[j + 1].is(P::LBrace) && toks[j + 2].is(P::RBrace)));
             bool value = j + 2 < toks.size() && toks[j + 1].is(P::ColonColon) && spelling(j + 2) == "value";
             if (call || value)
             {
@@ -5856,6 +5888,15 @@
               it = variable;
               remove(toks[j + 1].offset, endOffset(j + 2) - toks[j + 1].offset);
               counts.add("trait class to its value");
+            }
+            else if (base && it == stdNames.end() && j < toks.size() && (toks[j].is(P::Greater) || toks[j].is(P::Shr)))
+            {
+              // kpp has no class form of this trait (it has std::IsEnum, std::IsSame, ...: stdNames): the base is the
+              // library's BoolConstant of the trait's value, which has its ::value and its conversion to bool.
+              to = "std::BoolConstant<" + variable->second;
+              it = variable;
+              insert(endOffset(j), ">");
+              counts.add("trait class as a base to BoolConstant of its value");
             }
           }
           counts.add(it == stdNames.end() ? "std::" + name + " (no mapping)" : "std renamed");
