@@ -9,6 +9,16 @@ if (NOT DEFINED ENV{MACOSX_DEPLOYMENT_TARGET})
 endif()
 project(kpp C CXX)
 
+# clang before 19 miscompiles kpp when it optimizes: in a file that defines a thread_local of its own beside one of a
+# header's `inline thread_local` variables (Interpreter.cpp's beside GlobalScopeImpl.hpp's recentUses), it calls the
+# file's TLS initialization through the header variable's weak alias (_ZTH10recentUses), which the linker may take
+# from another file, so the file's own thread_locals are used unconstructed (a compile server's SIGFPE in an empty
+# unordered_map's insert). clang 19 calls the file's own function.
+if (CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 19)
+  message(FATAL_ERROR "kpp is built with clang 19 or later, not clang ${CMAKE_CXX_COMPILER_VERSION}, which miscompiles "
+    "its thread_local variables: -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19")
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # -std=c++20, not gnu++20: GNU's dialect defines `linux` and `unix` as macros (1), and the converter
