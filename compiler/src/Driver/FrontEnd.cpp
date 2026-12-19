@@ -624,7 +624,7 @@ void reportResolve(Build& build)
     reportPassWarnings(options);
     build.codegenBehind = true;
   }
-  else if (generatesCode(options) && options.check && global.hasCheckerErrors())
+  else if (generatesCode(options) && options.check && global.hasCheckerErrorsCodegenFails())
   {
     // kpp --check (`kpp --lsp`'s checks) of a program the front end found errors in: the front end's errors are the
     // answer, codegen's own come once they are fixed. The next check that generates code emits what changed meanwhile
@@ -632,6 +632,8 @@ void reportResolve(Build& build)
     // session across an error that follows from a checker error (the code it cannot emit is no function's own), so
     // running it here generated the whole program, and the clean check after it again, having no session: typing
     // through an error in a game test took 2.5 s and then 2.0 s on 32 threads, the game with 264 errors 17-22 s a check.
+    // Errors that codegen fails at nothing of (a name declared and never used: a local being typed) leave it to run: it
+    // keeps its session and follows the edit, and its own errors show beside them (`i32 n = "s";`).
     global.setCodeGenerated(false);
     size_t errors = reportCheckerErrors(global);
     fprintf(stderr, "error: %zu error(s) before code generation: no code generated (--check)\n", errors);
