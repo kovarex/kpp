@@ -4,11 +4,15 @@
 // definitions made since and the candidates that call them, and folds again the sets of instances they leave and join.
 #include "Emitter.hpp"
 
+#include <array>
+#include <condition_variable>
+#include <mutex>
 #include <thread>
 
 namespace
 {
 constexpr uint32_t NoSlot = UINT32_MAX;
+constexpr unsigned ShardCount = 64; // (FoldState's tables are in shards, each filled and changed on one thread)
 }
 
 // What a definition's text is made of (takeShape, once), and a candidate's part in the folds while its definition stays.
@@ -50,9 +54,13 @@ struct codegen::Shared::FoldState
   {
     size_t operator()(const FoldKey& k) const { return size_t(k.a); }
   };
+  using Set = FlatMap<FoldKey, std::vector<uint32_t>, KeyHash>;
   std::vector<std::shared_ptr<Definition::FoldShape>> nodes; // the candidates by slot (a slot is not used again: null once gone)
-  NameKeyMap<uint32_t> slotOf;                                // a living candidate's slot by its name
-  FlatMap<FoldKey, std::vector<uint32_t>, KeyHash> sets;     // each key's candidates by their names' hashes (then names): the first kept
+  // A living candidate's slot by its name, in the shard of its name's hash (slotShard); each key's candidates by their names'
+  // hashes (then names), the first kept, in the shard of its key (setShard). A shard is a table of its own, so that each is
+  // filled on a thread of its own, in the order one thread would fill it: what a table holds is not of the number of threads.
+  std::array<NameKeyMap<uint32_t>, ShardCount> slotOf;
+  std::array<Set, ShardCount> sets;
   uint64_t types = 0;                                         // the type lines the keys were taken with (typesHash)
   std::vector<FoldKey> layouts;                               // their layouts (layoutKeys), by Shared::typeIndex
   NameKeyMap<FoldKey> layoutOf;                               // and by their names
@@ -280,16 +288,166 @@ void takeShape(const Shared& sh, const Definition& d)
   d.fold = std::move(s);
 }
 
-// Runs work(t) on threads threads, t from 0.
-template<typename F>
-void onThreads(unsigned threads, F&& work)
+// A fold's threads, started once for all its steps: a fold from scratch takes about 40 steps on every thread (one per level of
+// keys), and starting the threads for each was a part of the time the steps took.
+class Threads
 {
+public:
+  explicit Threads(unsigned count) : count(std::max(1u, count))
+  {
+    for (unsigned t = 1; t < this->count; ++t)
+      this->others.emplace_back([this, t] { this->serve(t); });
+  }
+
+  ~Threads()
+  {
+    {
+      std::lock_guard lock(this->mutex);
+      this->stopping = true;
+      ++this->generation;
+    }
+    this->wake.notify_all();
+    for (std::thread& t : this->others)
+      t.join();
+  }
+
+  unsigned size() const { return this->count; }
+
+  // Runs work(t) on every thread, t from 0 (this one's), and returns once each one has.
+  template<typename F>
+  void run(F&& work)
+  {
+    if (this->count == 1)
+    {
+      work(0u);
+      return;
+    }
+    {
+      std::lock_guard lock(this->mutex);
+      this->job = [](void* context, unsigned t) { (*static_cast<std::remove_reference_t<F>*>(context))(t); };
+      this->context = &work;
+      this->pending = this->count - 1;
+      ++this->generation;
+    }
+    this->wake.notify_all();
+    work(0u);
+    std::unique_lock lock(this->mutex);
+    this->finished.wait(lock, [this] { return this->pending == 0; });
+  }
+
+private:
+  void serve(unsigned t)
+  {
+    uint64_t seen = 0;
+    std::unique_lock lock(this->mutex);
+    for (;;)
+    {
+      this->wake.wait(lock, [&] { return this->generation != seen; });
+      seen = this->generation;
+      if (this->stopping)
+        return;
+      void (*work)(void*, unsigned) = this->job;
+      void* argument = this->context;
+      lock.unlock();
+      work(argument, t);
+      lock.lock();
+      if (--this->pending == 0)
+        this->finished.notify_one();
+    }
+  }
+
+  const unsigned count;
   std::vector<std::thread> others;
-  for (unsigned t = 1; t < threads; ++t)
-    others.emplace_back([&work, t] { work(t); });
-  work(0);
-  for (std::thread& t : others)
-    t.join();
+  std::mutex mutex;
+  std::condition_variable wake, finished;
+  uint64_t generation = 0;
+  unsigned pending = 0;
+  bool stopping = false;
+  void (*job)(void*, unsigned) = nullptr;
+  void* context = nullptr;
+};
+
+// item(i) for each i in [0, count), on every thread, chunk by chunk.
+template<typename F>
+void forEach(Threads& threads, size_t count, size_t chunk, F&& item)
+{
+  std::atomic<size_t> next{0};
+  threads.run([&](unsigned)
+  {
+    for (size_t i; (i = next.fetch_add(chunk, std::memory_order_relaxed)) < count;)
+      for (size_t j = i; j < std::min(count, i + chunk); ++j)
+        item(j);
+  });
+}
+
+// item(i, list) for each i in [0, count), on every thread, each chunk with a list of its own: the chunks' lists, in the order of
+// i (one after another, what one thread would make).
+template<typename T, typename F>
+std::vector<std::vector<T>> gatheredLists(Threads& threads, size_t count, size_t chunk, F&& item)
+{
+  const size_t chunks = (count + chunk - 1) / chunk;
+  std::vector<std::vector<T>> lists(chunks);
+  forEach(threads, chunks, 1, [&](size_t c)
+  {
+    for (size_t i = c * chunk; i < std::min(count, (c + 1) * chunk); ++i)
+      item(i, lists[c]);
+  });
+  return lists;
+}
+
+// The same lists joined.
+template<typename T, typename F>
+std::vector<T> gathered(Threads& threads, size_t count, size_t chunk, F&& item)
+{
+  std::vector<std::vector<T>> lists = gatheredLists<T>(threads, count, chunk, std::forward<F>(item));
+  size_t total = 0;
+  for (const std::vector<T>& list : lists)
+    total += list.size();
+  std::vector<T> joined;
+  joined.reserve(total);
+  for (std::vector<T>& list : lists)
+    joined.insert(joined.end(), std::make_move_iterator(list.begin()), std::make_move_iterator(list.end()));
+  return joined;
+}
+
+// Each thread's items of [0, count): those owner(i) gives it (NoSlot: no thread's), in order.
+template<typename F>
+std::vector<std::vector<uint32_t>> byOwner(Threads& threads, size_t count, F&& owner)
+{
+  const unsigned n = threads.size();
+  const size_t chunk = std::max<size_t>(1024, count / (size_t(n) * 8) + 1);
+  const size_t chunks = (count + chunk - 1) / chunk;
+  std::vector<std::vector<uint32_t>> lists(chunks * n); // per chunk, per thread
+  forEach(threads, chunks, 1, [&](size_t c)
+  {
+    for (size_t i = c * chunk; i < std::min(count, (c + 1) * chunk); ++i)
+      if (uint32_t t = owner(i); t != NoSlot)
+        lists[c * n + t].push_back(uint32_t(i));
+  });
+  std::vector<std::vector<uint32_t>> owned(n);
+  threads.run([&](unsigned t)
+  {
+    for (size_t c = 0; c < chunks; ++c)
+      owned[t].insert(owned[t].end(), lists[c * n + t].begin(), lists[c * n + t].end());
+  });
+  return owned;
+}
+
+// The shard of a name's slot (by its NameHash) and of a key's set: bits their tables' buckets are not picked by.
+unsigned slotShard(uint64_t nameHash) { return unsigned(nameHash % ShardCount); }
+unsigned setShard(const FoldKey& key) { return unsigned(key.b % ShardCount); }
+
+NameKeyMap<uint32_t>& slotsOf(FoldState& st, std::string_view name)
+{
+  return st.slotOf[slotShard(NameHash::hash(name.data(), name.size()))];
+}
+
+// The slot of the living candidate so named, or NoSlot.
+uint32_t slotNamed(const FoldState& st, std::string_view name)
+{
+  const NameKeyMap<uint32_t>& slots = st.slotOf[slotShard(NameHash::hash(name.data(), name.size()))];
+  auto it = slots.find(name);
+  return it == slots.end() ? NoSlot : it->second;
 }
 
 // Each type line's layout (Shared::typeLines): its body's hash with the types it names by their layouts, so that two
@@ -336,17 +494,16 @@ std::vector<Shared::FoldKey> layoutKeys(const Shared& sh)
   return keys;
 }
 
-// One entry of what folding changes in a module's texts, hashed for its module's sum (FoldState::moduleSums): an instance left
-// out (kind 1) or an alias of the one kept (kind 2).
-uint64_t entryHash(uint64_t kind, std::string_view name, std::string_view kept)
+// One entry of what folding changes in a module's texts, hashed for its module's sum (FoldState::moduleSums), from the names'
+// hashes (NameHash): an instance left out, or an alias of the one kept.
+uint64_t entryFinish(uint64_t h)
 {
-  uint64_t h = NameHash::hash(name.data(), name.size()) ^ (kind * 0x9E3779B97F4A7C15ull);
-  if (!kept.empty())
-    h = std::rotl(h, 23) ^ NameHash::hash(kept.data(), kept.size());
   h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9ull; // (splitmix64's finish: the sum's terms each well mixed)
   h = (h ^ (h >> 27)) * 0x94D049BB133111EBull;
   return h ^ (h >> 31);
 }
+uint64_t leftOutHash(uint64_t name) { return entryFinish(name ^ (1 * 0x9E3779B97F4A7C15ull)); }
+uint64_t aliasHash(uint64_t name, uint64_t kept) { return entryFinish(std::rotl(name ^ (2 * 0x9E3779B97F4A7C15ull), 23) ^ kept); }
 
 // The type lines' hash: a fold whose types are not those the last keys took keys every candidate again.
 uint64_t typesHash(const Shared& sh)
@@ -359,6 +516,41 @@ uint64_t typesHash(const Shared& sh)
 
 bool keyBefore(const FoldKey& x, const FoldKey& y) { return x.a != y.a ? x.a < y.a : x.b < y.b; }
 
+// The keys sorted, on the threads: pieces sorted side by side, then merged two by two.
+void sortKeys(Threads& threads, std::vector<FoldKey>& keys)
+{
+  size_t pieces = 1;
+  while (pieces * 2 <= threads.size() && keys.size() / (pieces * 2) >= 4096)
+    pieces *= 2;
+  std::vector<size_t> at(pieces + 1);
+  for (size_t p = 0; p <= pieces; ++p)
+    at[p] = keys.size() * p / pieces;
+  forEach(threads, pieces, 1, [&](size_t p) { std::sort(keys.begin() + at[p], keys.begin() + at[p + 1], keyBefore); });
+  std::vector<FoldKey> merged(pieces > 1 ? keys.size() : 0);
+  for (size_t width = 1; width < pieces; width *= 2)
+  {
+    forEach(threads, pieces / (2 * width), 1, [&](size_t pair)
+    {
+      size_t low = at[pair * 2 * width], middle = at[pair * 2 * width + width], high = at[pair * 2 * width + 2 * width];
+      std::merge(keys.begin() + low, keys.begin() + middle, keys.begin() + middle, keys.begin() + high, merged.begin() + low,
+                 keyBefore);
+    });
+    keys.swap(merged);
+  }
+}
+
+// The types' layouts (layoutKeys), each by its name too.
+void takeLayouts(const Shared& sh, std::vector<FoldKey>& layouts, NameKeyMap<FoldKey>& layoutOf)
+{
+  layouts = layoutKeys(sh);
+  layoutOf.reserve(sh.typeLines.size());
+  for (uint32_t i = 0; i < sh.typeLines.size(); ++i)
+  {
+    std::string_view line = sh.typeLines[i].line;
+    layoutOf.emplace(std::string(line.substr(0, line.find(" = "))), layouts[i]);
+  }
+}
+
 // What a fold did (KPP_CHECK_FOLD's report).
 struct FoldDone
 {
@@ -367,12 +559,15 @@ struct FoldDone
 };
 
 // A fold: from what the last one found, or from scratch (its first, or for a change of more than a quarter of the candidates).
-// Returns, per module, whether what folding changes in its texts changed.
-std::vector<char> fold(Shared& sh, unsigned threads, bool fromScratch, FoldDone& done)
+// Returns, per module, whether what folding changes in its texts changed. Its steps run on every thread where they can, and
+// what each finds is what one thread would: a table is filled in the order one thread would fill it (a shard of it by one
+// thread), a list in the order of what it lists.
+std::vector<char> fold(Shared& sh, Threads& pool, bool fromScratch, FoldDone& done)
 {
   if (!sh.foldState)
     sh.foldState = std::make_shared<FoldState>();
   FoldState& st = *sh.foldState;
+  const unsigned threads = pool.size();
   const unsigned modules = unsigned(sh.definitions.size());
   st.moduleSums.resize(modules, 0);
   const std::vector<uint64_t> sumsBefore = st.moduleSums;
@@ -386,44 +581,48 @@ std::vector<char> fold(Shared& sh, unsigned threads, bool fromScratch, FoldDone&
       if (!d.fold)
         unshaped.push_back(&d);
     }
-  {
-    std::atomic<size_t> next{0};
-    onThreads(std::min<unsigned>(threads, unsigned(unshaped.size() / 64 + 1)), [&](unsigned)
-    {
-      for (size_t i; (i = next.fetch_add(64)) < unshaped.size();)
-        for (size_t j = i; j < std::min(unshaped.size(), i + 64); ++j)
-          takeShape(sh, *unshaped[j]);
-    });
-  }
+  forEach(pool, unshaped.size(), 64, [&](size_t i) { takeShape(sh, *unshaped[i]); });
   // The candidates the last fold saw, each at its definition now, and those it did not; the dead: those whose definitions went
   // (the state holds their shapes alone).
-  std::vector<std::pair<const Definition*, unsigned>> born;
-  bool movedModule = false;
-  for (auto [d, k] : all)
+  struct Candidate
   {
+    const Definition* definition;
+    unsigned module;
+    bool slotted;
+  };
+  std::atomic<bool> movedModule{false};
+  std::vector<Candidate> candidates = gathered<Candidate>(pool, all.size(), 1024, [&](size_t i, std::vector<Candidate>& list)
+  {
+    auto [d, k] = all[i];
     FoldShape& s = *d->fold;
     if (!s.candidate)
-      continue;
-    if (s.slot == NoSlot)
-      born.push_back({d, k});
-    else
+      return;
+    list.push_back({d, k, s.slot != NoSlot});
+    if (s.slot != NoSlot)
     {
       s.definition = d;
-      movedModule = movedModule || s.module != k;
+      if (s.module != k)
+        movedModule.store(true, std::memory_order_relaxed);
     }
-  }
-  std::vector<uint32_t> dead;
-  for (uint32_t slot = 0; slot < st.nodes.size(); ++slot)
+  });
+  std::vector<std::pair<const Definition*, unsigned>> born;
+  for (const Candidate& c : candidates)
+    if (!c.slotted)
+      born.push_back({c.definition, c.module});
+  std::vector<uint32_t> dead = gathered<uint32_t>(pool, st.nodes.size(), 4096, [&](size_t slot, std::vector<uint32_t>& list)
+  {
     if (st.nodes[slot] && st.nodes[slot].use_count() == 1)
-      dead.push_back(slot);
-  const uint64_t types = typesHash(sh);
+      list.push_back(uint32_t(slot));
+  });
   // (a slot is not used again: the slots are made anew once more than half of them are gone)
-  const bool scratch = fromScratch || st.nodes.empty() || movedModule || (dead.size() + born.size()) * 4 > st.living ||
+  const bool scratch = fromScratch || st.nodes.empty() || movedModule.load() || (dead.size() + born.size()) * 4 > st.living ||
                        st.nodes.size() > 2 * st.living + 4096;
   done.incremental = !scratch;
   if (scratch)
   {
-    for (const std::shared_ptr<FoldShape>& node : st.nodes)
+    forEach(pool, st.nodes.size(), 1024, [&](size_t slot)
+    {
+      const std::shared_ptr<FoldShape>& node = st.nodes[slot];
       if (node && node.use_count() > 1) // (a living one: taken again as a new one, from the shape it has)
       {
         FoldShape& s = *node;
@@ -433,24 +632,38 @@ std::vector<char> fold(Shared& sh, unsigned threads, bool fromScratch, FoldDone&
         s.callees.clear();
         s.callers.clear();
       }
+    });
     st.nodes.clear();
-    st.slotOf.clear();
-    st.sets.clear();
+    for (NameKeyMap<uint32_t>& slots : st.slotOf)
+      slots.clear();
+    for (FoldState::Set& sets : st.sets)
+      sets.clear();
     st.living = 0;
     sh.folded.clear();
     sh.foldedInto.clear();
     std::fill(st.moduleSums.begin(), st.moduleSums.end(), 0);
     dead.clear();
     born.clear();
-    for (auto [d, k] : all)
-      if (d->fold->candidate)
-        born.push_back({d, k});
+    born.reserve(candidates.size());
+    for (const Candidate& c : candidates)
+      born.push_back({c.definition, c.module});
     st.types = 0; // (the layouts taken below)
     st.layouts.clear();
     st.layoutOf.clear();
     st.nodes.reserve(born.size());
-    st.slotOf.reserve(born.size());
   }
+  // From scratch, the types' layouts are taken on a thread of their own while the candidates' callees and levels are found
+  // (only the keys read them).
+  std::vector<FoldKey> besideLayouts;
+  NameKeyMap<FoldKey> besideLayoutOf;
+  uint64_t besideTypes = 0;
+  std::thread beside;
+  if (scratch)
+    beside = std::thread([&]
+    {
+      besideTypes = typesHash(sh);
+      takeLayouts(sh, besideLayouts, besideLayoutOf);
+    });
   std::vector<uint32_t> dirty; // the candidates whose callees are found again: the new ones, those that called what changed
   auto markDirty = [&](uint32_t slot)
   {
@@ -469,24 +682,42 @@ std::vector<char> fold(Shared& sh, unsigned threads, bool fromScratch, FoldDone&
   {
     FoldShape& s = *st.nodes[slot];
     deadNames.insert(std::string_view(s.name));
-    if (auto it = st.slotOf.find(s.name); it != st.slotOf.end() && it->second == slot)
-      st.slotOf.erase(it);
+    NameKeyMap<uint32_t>& slots = slotsOf(st, s.name);
+    if (auto it = slots.find(s.name); it != slots.end() && it->second == slot)
+      slots.erase(it);
     for (uint32_t c : s.callers)
       markDirty(c);
   }
-  // The new: a slot each.
-  std::vector<uint32_t> fresh;
-  fresh.reserve(born.size());
-  for (auto [d, k] : born)
+  // The new: a slot each (each one new, so not dirty yet), and its name in its shard of slotOf.
+  std::vector<uint32_t> fresh(born.size());
   {
-    FoldShape& s = *d->fold;
-    s.slot = uint32_t(st.nodes.size());
-    s.definition = d;
-    s.module = k;
-    st.nodes.push_back(d->fold);
-    st.slotOf[s.name] = s.slot;
-    markDirty(s.slot);
-    fresh.push_back(s.slot);
+    const uint32_t base = uint32_t(st.nodes.size());
+    st.nodes.resize(base + born.size());
+    std::vector<uint64_t> nameHashes(born.size());
+    forEach(pool, born.size(), 1024, [&](size_t i)
+    {
+      auto [d, k] = born[i];
+      FoldShape& s = *d->fold;
+      s.slot = base + uint32_t(i);
+      s.definition = d;
+      s.module = k;
+      s.dirty = true;
+      st.nodes[s.slot] = d->fold;
+      nameHashes[i] = s.nameHash;
+      fresh[i] = s.slot;
+    });
+    dirty.insert(dirty.end(), fresh.begin(), fresh.end());
+    std::array<size_t, ShardCount> counts{};
+    for (uint64_t h : nameHashes)
+      ++counts[slotShard(h)];
+    pool.run([&](unsigned t)
+    {
+      for (unsigned shard = t; shard < ShardCount; shard += threads)
+        st.slotOf[shard].reserve(st.slotOf[shard].size() + counts[shard]);
+      for (size_t i = 0; i < born.size(); ++i)
+        if (unsigned shard = slotShard(nameHashes[i]); shard % threads == t)
+          st.slotOf[shard][born[i].first->name] = base + uint32_t(i);
+    });
   }
   st.living = st.living + born.size() - dead.size();
   // A new one whose name was no candidate's at the last fold: a candidate that called that name called no candidate by it, and
@@ -506,7 +737,7 @@ std::vector<char> fold(Shared& sh, unsigned threads, bool fromScratch, FoldDone&
       std::sort(wanted.begin(), wanted.end());
       std::vector<std::vector<uint32_t>> found(threads);
       std::atomic<size_t> next{0};
-      onThreads(threads, [&](unsigned t)
+      pool.run([&](unsigned t)
       {
         for (size_t i; (i = next.fetch_add(512)) < st.nodes.size();)
           for (size_t j = i; j < std::min(st.nodes.size(), i + 512); ++j)
@@ -542,64 +773,65 @@ std::vector<char> fold(Shared& sh, unsigned threads, bool fromScratch, FoldDone&
   }
   // The types, when their lines changed (a class's layout, a new lambda's closure): each one's layout by its name; a candidate
   // that names one whose layout changed, or that came or went, is keyed again.
-  if (types != st.types || st.layouts.size() != sh.typeLines.size())
-  {
-    std::vector<FoldKey> layouts = layoutKeys(sh);
-    NameViewKeySet changedTypes;
-    NameKeyMap<FoldKey> layoutOf;
-    layoutOf.reserve(sh.typeLines.size());
-    for (uint32_t i = 0; i < sh.typeLines.size(); ++i)
+  if (!scratch)
+    if (const uint64_t types = typesHash(sh); types != st.types || st.layouts.size() != sh.typeLines.size())
     {
-      std::string_view line = sh.typeLines[i].line;
-      std::string_view name = line.substr(0, line.find(" = "));
-      layoutOf.emplace(std::string(name), layouts[i]);
-      if (auto it = st.layoutOf.find(name); it == st.layoutOf.end() || !(it->second == layouts[i]))
-        changedTypes.insert(name);
-    }
-    for (const auto& [name, layout] : st.layoutOf)
-      if (!layoutOf.count(name))
-        changedTypes.insert(std::string_view(name));
-    if (!scratch && !changedTypes.empty())
-    {
-      std::vector<uint64_t> wanted;
-      for (std::string_view name : changedTypes)
-        wanted.push_back(NameHash::hash(name.data(), name.size()));
-      std::sort(wanted.begin(), wanted.end());
-      std::vector<std::vector<uint32_t>> found(threads);
-      std::atomic<size_t> next{0};
-      onThreads(threads, [&](unsigned t)
+      std::vector<FoldKey> layouts;
+      NameKeyMap<FoldKey> layoutOf;
+      takeLayouts(sh, layouts, layoutOf);
+      NameViewKeySet changedTypes;
+      for (uint32_t i = 0; i < sh.typeLines.size(); ++i)
       {
-        for (size_t i; (i = next.fetch_add(512)) < st.nodes.size();)
-          for (size_t j = i; j < std::min(st.nodes.size(), i + 512); ++j)
-          {
-            FoldShape* s = st.nodes[j].get();
-            if (!s || s->dead || s->dirty)
-              continue;
-            std::string_view text = s->definition->text;
-            if (!s->typesHashed)
+        std::string_view line = sh.typeLines[i].line;
+        std::string_view name = line.substr(0, line.find(" = "));
+        if (auto it = st.layoutOf.find(name); it == st.layoutOf.end() || !(it->second == layouts[i]))
+          changedTypes.insert(name);
+      }
+      for (const auto& [name, layout] : st.layoutOf)
+        if (!layoutOf.count(name))
+          changedTypes.insert(std::string_view(name));
+      if (!changedTypes.empty())
+      {
+        std::vector<uint64_t> wanted;
+        for (std::string_view name : changedTypes)
+          wanted.push_back(NameHash::hash(name.data(), name.size()));
+        std::sort(wanted.begin(), wanted.end());
+        std::vector<std::vector<uint32_t>> found(threads);
+        std::atomic<size_t> next{0};
+        pool.run([&](unsigned t)
+        {
+          for (size_t i; (i = next.fetch_add(512)) < st.nodes.size();)
+            for (size_t j = i; j < std::min(st.nodes.size(), i + 512); ++j)
             {
-              for (const auto& [at, length] : s->types)
-                s->typeHashes.push_back(NameHash::hash(text.data() + at, length));
-              s->typesHashed = true;
-            }
-            for (size_t u = 0; u < s->typeHashes.size(); ++u)
-              if (std::binary_search(wanted.begin(), wanted.end(), s->typeHashes[u]) &&
-                  changedTypes.count(text.substr(s->types[u].first, s->types[u].second)))
+              FoldShape* s = st.nodes[j].get();
+              if (!s || s->dead || s->dirty)
+                continue;
+              std::string_view text = s->definition->text;
+              if (!s->typesHashed)
               {
-                found[t].push_back(uint32_t(j));
-                break;
+                for (const auto& [at, length] : s->types)
+                  s->typeHashes.push_back(NameHash::hash(text.data() + at, length));
+                s->typesHashed = true;
               }
-          }
-      });
-      for (const std::vector<uint32_t>& slots : found)
-        for (uint32_t slot : slots)
-          markDirty(slot);
+              for (size_t u = 0; u < s->typeHashes.size(); ++u)
+                if (std::binary_search(wanted.begin(), wanted.end(), s->typeHashes[u]) &&
+                    changedTypes.count(text.substr(s->types[u].first, s->types[u].second)))
+                {
+                  found[t].push_back(uint32_t(j));
+                  break;
+                }
+            }
+        });
+        for (const std::vector<uint32_t>& slots : found)
+          for (uint32_t slot : slots)
+            markDirty(slot);
+      }
+      st.layouts = std::move(layouts);
+      st.layoutOf = std::move(layoutOf);
+      st.types = types;
     }
-    st.layouts = std::move(layouts);
-    st.layoutOf = std::move(layoutOf);
-    st.types = types;
-  }
-  // The callers lists without the dead and the dirty, whose callees are found again: each one's callees, by their names.
+  // The callers lists without the dead and the dirty, whose callees are found again: each one's callees, by their names, and
+  // each callee's callers in the order of the dirty (each thread fills the lists of a range of callees' slots).
   {
     std::vector<uint32_t> affected;
     auto unlink = [&](const FoldShape& s)
@@ -621,41 +853,51 @@ std::vector<char> fold(Shared& sh, unsigned threads, bool fromScratch, FoldDone&
       std::erase_if(callee.callers, [&](uint32_t x) { return !st.nodes[x] || st.nodes[x]->dead || st.nodes[x]->dirty; });
       callee.affected = false;
     }
-    std::atomic<size_t> next{0};
-    onThreads(std::min<unsigned>(threads, unsigned(dirty.size() / 256 + 1)), [&](unsigned)
+    const size_t chunk = std::max<size_t>(256, dirty.size() / (size_t(threads) * 8) + 1);
+    const size_t chunks = (dirty.size() + chunk - 1) / chunk;
+    const uint64_t slots = st.nodes.size();
+    // per chunk of dirty, per range of slots: (callee, caller)
+    std::vector<std::vector<std::pair<uint32_t, uint32_t>>> calls(chunks * threads);
+    forEach(pool, chunks, 1, [&](size_t c)
     {
-      for (size_t i; (i = next.fetch_add(256)) < dirty.size();)
-        for (size_t j = i; j < std::min(dirty.size(), i + 256); ++j)
-        {
-          FoldShape& s = *st.nodes[dirty[j]];
-          std::string_view text = s.definition->text;
-          s.callees.clear();
-          for (size_t u = 0; u < s.names.size(); ++u)
-            if (s.uses[u] == 1)
-              if (auto it = st.slotOf.find(text.substr(s.names[u].first, s.names[u].second)); it != st.slotOf.end())
-                s.callees.push_back(it->second);
-        }
-    });
-    for (uint32_t slot : dirty)
-      for (uint32_t c : st.nodes[slot]->callees)
-        st.nodes[c]->callers.push_back(slot);
-  }
-  // The candidates keyed again: the dirty ones and every candidate that calls one, through any number of calls.
-  std::vector<uint32_t> cone = dirty;
-  for (uint32_t i = 0; i < cone.size(); ++i)
-    st.nodes[cone[i]]->cone = i;
-  for (size_t i = 0; i < cone.size(); ++i)
-    for (uint32_t c : st.nodes[cone[i]]->callers)
-      if (FoldShape& caller = *st.nodes[c]; caller.cone == NoSlot)
+      for (size_t j = c * chunk; j < std::min(dirty.size(), (c + 1) * chunk); ++j)
       {
-        caller.cone = uint32_t(cone.size());
-        cone.push_back(c);
+        FoldShape& s = *st.nodes[dirty[j]];
+        std::string_view text = s.definition->text;
+        s.callees.clear();
+        for (size_t u = 0; u < s.names.size(); ++u)
+          if (s.uses[u] == 1)
+            if (uint32_t callee = slotNamed(st, text.substr(s.names[u].first, s.names[u].second)); callee != NoSlot)
+            {
+              s.callees.push_back(callee);
+              calls[c * threads + size_t(uint64_t(callee) * threads / slots)].push_back({callee, dirty[j]});
+            }
       }
+    });
+    pool.run([&](unsigned t)
+    {
+      for (size_t c = 0; c < chunks; ++c)
+        for (auto [callee, caller] : calls[c * threads + t])
+          st.nodes[callee]->callers.push_back(caller);
+    });
+  }
+  // The candidates keyed again: the dirty ones and every candidate that calls one, through any number of calls (from scratch,
+  // every candidate is dirty).
+  std::vector<uint32_t> cone = dirty;
+  forEach(pool, cone.size(), 4096, [&](size_t i) { st.nodes[cone[i]]->cone = uint32_t(i); });
+  if (!scratch)
+    for (size_t i = 0; i < cone.size(); ++i)
+      for (uint32_t c : st.nodes[cone[i]]->callers)
+        if (FoldShape& caller = *st.nodes[c]; caller.cone == NoSlot)
+        {
+          caller.cone = uint32_t(cone.size());
+          cone.push_back(c);
+        }
   // Their keys, callees before their callers: a candidate's shape, each name it uses (a callee's key, another's own text), each
   // type it names (its layout). A function in a cycle longer than itself keeps its own key, and so its own code. Tarjan's
   // components come out callees first: each one's level is one more than its callees' highest (a cycle's is 0: its keys name
   // no callee), and the keys of a level are taken on every thread (the game: 175,112 candidates in 27 levels, 74,707 in the
-  // first).
+  // first). The components are found in arrays of their own: each one's callees in the cone, by their places in it.
   {
     auto keyOf = [&](FoldShape& s, bool cycle)
     {
@@ -692,6 +934,25 @@ std::vector<char> fold(Shared& sh, unsigned threads, bool fromScratch, FoldDone&
       s.next = h.done();
     };
     const uint32_t m = uint32_t(cone.size());
+    // v's callees in the cone: coneCallees[calleesFrom[v]] up to coneCallees[calleesFrom[v + 1]]
+    std::vector<uint32_t> calleesFrom(m + 1, 0), coneCallees;
+    forEach(pool, m, 1024, [&](size_t v)
+    {
+      uint32_t count = 0;
+      for (uint32_t c : st.nodes[cone[v]]->callees)
+        count += st.nodes[c]->cone != NoSlot;
+      calleesFrom[v + 1] = count;
+    });
+    for (uint32_t v = 0; v < m; ++v)
+      calleesFrom[v + 1] += calleesFrom[v];
+    coneCallees.resize(calleesFrom[m]);
+    forEach(pool, m, 1024, [&](size_t v)
+    {
+      uint32_t at = calleesFrom[v];
+      for (uint32_t c : st.nodes[cone[v]]->callees)
+        if (uint32_t w = st.nodes[c]->cone; w != NoSlot)
+          coneCallees[at++] = w;
+    });
     std::vector<uint32_t> order(m, NoSlot), low(m), stack, level(m, 0);
     std::vector<char> onStack(m, 0), inCycle(m, 0);
     std::vector<std::vector<uint32_t>> levels; // each level's candidates (their places in the cone)
@@ -712,12 +973,10 @@ std::vector<char> fold(Shared& sh, unsigned threads, bool fromScratch, FoldDone&
           onStack[v] = 1;
         }
         bool descended = false;
-        const std::vector<uint32_t>& callees = st.nodes[cone[v]]->callees;
-        while (next < callees.size())
+        const uint32_t from = calleesFrom[v], callees = calleesFrom[v + 1] - from;
+        while (next < callees)
         {
-          uint32_t w = st.nodes[callees[next++]]->cone;
-          if (w == NoSlot)
-            continue; // (keyed already)
+          uint32_t w = coneCallees[from + next++];
           if (order[w] == NoSlot)
           {
             work.push_back({w, 0});
@@ -739,8 +998,8 @@ std::vector<char> fold(Shared& sh, unsigned threads, bool fromScratch, FoldDone&
           bool cycle = stack.size() - first > 1;
           uint32_t at = 0;
           if (!cycle)
-            for (uint32_t c : st.nodes[cone[done]]->callees)
-              if (uint32_t w = st.nodes[c]->cone; w != NoSlot && w != done)
+            for (uint32_t i = calleesFrom[done]; i < calleesFrom[done + 1]; ++i)
+              if (uint32_t w = coneCallees[i]; w != done)
                 at = std::max(at, level[w] + 1);
           if (levels.size() <= at)
             levels.resize(at + 1);
@@ -758,27 +1017,27 @@ std::vector<char> fold(Shared& sh, unsigned threads, bool fromScratch, FoldDone&
           low[work.back().first] = std::min(low[work.back().first], low[done]);
       }
     }
-    for (const std::vector<uint32_t>& those : levels)
+    if (beside.joinable())
     {
-      std::atomic<size_t> nextKey{0};
-      onThreads(std::min<unsigned>(threads, unsigned(those.size() / 1024 + 1)), [&](unsigned)
-      {
-        for (size_t i; (i = nextKey.fetch_add(256)) < those.size();)
-          for (size_t j = i; j < std::min(those.size(), i + 256); ++j)
-            keyOf(*st.nodes[cone[those[j]]], inCycle[those[j]] != 0);
-      });
+      beside.join();
+      st.layouts = std::move(besideLayouts);
+      st.layoutOf = std::move(besideLayoutOf);
+      st.types = besideTypes;
     }
+    for (const std::vector<uint32_t>& those : levels)
+      forEach(pool, those.size(), 256, [&](size_t j) { keyOf(*st.nodes[cone[those[j]]], inCycle[those[j]] != 0); });
   }
   // The candidates whose addresses a text takes (every text, each fold): a definition's use other than a call, any use in the
-  // declarations (a vtable's, a global's constant data, the startup list), the shared definitions'.
+  // declarations (a vtable's, a global's constant data, the startup list), the shared definitions'. The longest texts first,
+  // beside the definitions.
   std::vector<std::atomic<char>> takenNow(st.nodes.size());
   for (std::atomic<char>& c : takenNow)
     c.store(0, std::memory_order_relaxed);
   {
     auto take = [&](std::string_view name)
     {
-      if (auto it = st.slotOf.find(name); it != st.slotOf.end())
-        takenNow[it->second].store(1, std::memory_order_relaxed);
+      if (uint32_t slot = slotNamed(st, name); slot != NoSlot)
+        takenNow[slot].store(1, std::memory_order_relaxed);
     };
     auto takenIn = [&](std::string_view text)
     {
@@ -801,9 +1060,12 @@ std::vector<char> fold(Shared& sh, unsigned threads, bool fromScratch, FoldDone&
         texts.push_back(o.text);
     for (const auto& [name, text] : sh.sharedStatics)
       texts.push_back(text);
-    std::atomic<size_t> next{0}, nextText{0};
-    onThreads(threads, [&](unsigned)
+    std::stable_sort(texts.begin(), texts.end(), [](std::string_view x, std::string_view y) { return x.size() > y.size(); });
+    std::atomic<size_t> next{0}, nextText{0}, nextNode{0};
+    pool.run([&](unsigned)
     {
+      for (size_t i; (i = nextText++) < texts.size();)
+        takenIn(texts[i]);
       for (size_t i; (i = next.fetch_add(256)) < all.size();)
         for (size_t j = i; j < std::min(all.size(), i + 256); ++j)
         {
@@ -813,14 +1075,13 @@ std::vector<char> fold(Shared& sh, unsigned threads, bool fromScratch, FoldDone&
             if (s.uses[u] & 2)
               take(std::string_view(d.text).substr(s.names[u].first, s.names[u].second));
         }
-      for (size_t i; (i = nextText++) < texts.size();)
-        takenIn(texts[i]);
+      for (size_t i; (i = nextNode.fetch_add(1024)) < st.nodes.size();)
+        for (size_t slot = i; slot < std::min(st.nodes.size(), i + 1024); ++slot)
+          if (st.nodes[slot] && !st.nodes[slot]->dead && st.nodes[slot]->selfTaken)
+            takenNow[slot].store(1, std::memory_order_relaxed);
     });
     for (const Shared::Startup& startup : sh.startups)
       take(startup.function);
-    for (uint32_t slot = 0; slot < st.nodes.size(); ++slot)
-      if (st.nodes[slot] && !st.nodes[slot]->dead && st.nodes[slot]->selfTaken)
-        takenNow[slot].store(1, std::memory_order_relaxed);
   }
   // The sets to fold again: those the dead leave, those the candidates keyed anew leave and join, those of a candidate whose
   // address is taken now and was not, or the other way.
@@ -828,103 +1089,200 @@ std::vector<char> fold(Shared& sh, unsigned threads, bool fromScratch, FoldDone&
   for (uint32_t slot : dead)
     if (const FoldShape& s = *st.nodes[slot]; s.keyed)
       touched.push_back(s.key);
-  for (uint32_t slot = 0; slot < st.nodes.size(); ++slot)
   {
-    const FoldShape* s = st.nodes[slot].get();
-    if (!s || s->dead)
-      continue;
-    bool rekeyed = s->cone != NoSlot && (!s->keyed || !(s->next == s->key));
-    bool retaken = s->keyed && (takenNow[slot].load(std::memory_order_relaxed) != 0) != s->taken;
-    if (!rekeyed && !retaken)
-      continue;
-    if (s->keyed)
-      touched.push_back(s->key);
-    if (s->cone != NoSlot)
-      touched.push_back(s->next);
+    std::vector<FoldKey> moved = gathered<FoldKey>(pool, st.nodes.size(), 1024, [&](size_t slot, std::vector<FoldKey>& list)
+    {
+      const FoldShape* s = st.nodes[slot].get();
+      if (!s || s->dead)
+        return;
+      bool rekeyed = s->cone != NoSlot && (!s->keyed || !(s->next == s->key));
+      bool retaken = s->keyed && (takenNow[slot].load(std::memory_order_relaxed) != 0) != s->taken;
+      if (!rekeyed && !retaken)
+        return;
+      if (s->keyed)
+        list.push_back(s->key);
+      if (s->cone != NoSlot)
+        list.push_back(s->next);
+    });
+    touched.insert(touched.end(), moved.begin(), moved.end());
   }
-  std::sort(touched.begin(), touched.end(), keyBefore);
+  sortKeys(pool, touched);
   touched.erase(std::unique(touched.begin(), touched.end()), touched.end());
   done.dirty = dirty.size();
   done.keyed = cone.size();
   done.sets = touched.size();
   // A set's part in what folding changes: of each set of candidates of one key, the first by its name's hash (then its name) is
   // kept, the same in every build of the same program; each other folds into it where no text takes its address (C++ gives each
-  // function an address of its own).
-  auto contribute = [&](const std::vector<uint32_t>& members, bool add)
+  // function an address of its own). Each touched set's part is taken out (as the last fold found it), the candidates moved,
+  // then each one's part as it is now. Each thread changes the sets of its shards, in the order one thread would.
+  struct Part
   {
-    if (members.size() < 2)
-      return;
-    const FoldShape& kept = *st.nodes[members[0]];
-    std::vector<std::string>* aliases = nullptr;
-    for (size_t i = 1; i < members.size(); ++i)
+    uint32_t kept = NoSlot;     // a set of two or more: the one kept
+    std::vector<uint32_t> left; // and those left out
+  };
+  std::vector<Part> was(touched.size());
+  std::vector<const std::vector<uint32_t>*> now(touched.size(), nullptr);
+  {
+    auto ownerOf = [&](const FoldKey& key) { return setShard(key) % threads; };
+    std::vector<std::vector<uint32_t>> touchedBy = byOwner(pool, touched.size(), [&](size_t i) { return ownerOf(touched[i]); });
+    std::vector<std::vector<uint32_t>> leaveBy = byOwner(pool, cone.size(), [&](size_t i)
     {
-      const FoldShape& s = *st.nodes[members[i]];
-      if (s.taken)
-        continue;
-      uint64_t left = entryHash(1, s.name, {}), alias = entryHash(2, s.name, kept.name);
-      if (add)
+      const FoldShape& s = *st.nodes[cone[i]];
+      return s.keyed && !(s.next == s.key) ? ownerOf(s.key) : NoSlot;
+    });
+    std::vector<std::vector<uint32_t>> joinBy = byOwner(pool, cone.size(), [&](size_t i)
+    {
+      const FoldShape& s = *st.nodes[cone[i]];
+      return !s.keyed || !(s.next == s.key) ? ownerOf(s.next) : NoSlot;
+    });
+    pool.run([&](unsigned t)
+    {
+      for (uint32_t i : touchedBy[t])
       {
-        st.moduleSums[s.module] += left;
-        st.moduleSums[kept.module] += alias;
-        sh.folded.insert(s.name);
-        if (!aliases)
-          aliases = &sh.foldedInto[kept.name];
-        aliases->push_back(s.name);
+        const FoldState::Set& sets = st.sets[setShard(touched[i])];
+        auto it = sets.find(touched[i]);
+        if (it == sets.end() || it->second.size() < 2)
+          continue;
+        was[i].kept = it->second[0];
+        for (size_t j = 1; j < it->second.size(); ++j)
+          if (!st.nodes[it->second[j]]->taken)
+            was[i].left.push_back(it->second[j]);
       }
-      else
+      for (uint32_t slot : dead)
+        if (const FoldShape& s = *st.nodes[slot]; s.keyed && ownerOf(s.key) == t)
+          if (auto it = st.sets[setShard(s.key)].find(s.key); it != st.sets[setShard(s.key)].end())
+            std::erase(it->second, slot);
+      for (uint32_t i : leaveBy[t])
       {
-        st.moduleSums[s.module] -= left;
-        st.moduleSums[kept.module] -= alias;
+        const FoldShape& s = *st.nodes[cone[i]];
+        if (auto it = st.sets[setShard(s.key)].find(s.key); it != st.sets[setShard(s.key)].end())
+          std::erase(it->second, cone[i]);
+      }
+      for (uint32_t i : joinBy[t])
+      {
+        const FoldShape& s = *st.nodes[cone[i]];
+        st.sets[setShard(s.next)][s.next].push_back(cone[i]);
+      }
+    });
+    forEach(pool, st.nodes.size(), 1024, [&](size_t slot)
+    {
+      if (FoldShape* s = st.nodes[slot].get(); s && !s->dead)
+      {
+        if (s->cone != NoSlot)
+        {
+          s->key = s->next;
+          s->keyed = true;
+          s->cone = NoSlot;
+          s->dirty = false;
+        }
+        s->taken = takenNow[slot].load(std::memory_order_relaxed) != 0;
+      }
+    });
+    auto before = [&](uint32_t x, uint32_t y)
+    {
+      const FoldShape& a = *st.nodes[x];
+      const FoldShape& b = *st.nodes[y];
+      return a.nameHash != b.nameHash ? a.nameHash < b.nameHash : a.name < b.name;
+    };
+    pool.run([&](unsigned t)
+    {
+      for (uint32_t i : touchedBy[t])
+      {
+        FoldState::Set& sets = st.sets[setShard(touched[i])];
+        if (auto it = sets.find(touched[i]); it != sets.end())
+        {
+          if (it->second.empty())
+            sets.erase(it);
+          else
+            std::sort(it->second.begin(), it->second.end(), before);
+        }
+      }
+      for (uint32_t i : touchedBy[t]) // (once its shards change no more)
+      {
+        const FoldState::Set& sets = st.sets[setShard(touched[i])];
+        if (auto it = sets.find(touched[i]); it != sets.end())
+          now[i] = &it->second;
+      }
+    });
+  }
+  // The parts taken out, in the order of the sets, then the parts as they are now: the instances left out and the aliases
+  // gathered on the threads, with the names copied there, then each table filled on a thread of its own in that order.
+  for (size_t i = 0; i < touched.size(); ++i)
+    if (const Part& part = was[i]; part.kept != NoSlot)
+    {
+      const FoldShape& kept = *st.nodes[part.kept];
+      for (uint32_t slot : part.left)
+      {
+        const FoldShape& s = *st.nodes[slot];
+        st.moduleSums[s.module] -= leftOutHash(s.nameHash);
+        st.moduleSums[kept.module] -= aliasHash(s.nameHash, kept.nameHash);
         sh.folded.erase(s.name);
       }
-    }
-    if (!add)
       sh.foldedInto.erase(kept.name);
-  };
-  // Each touched set's part taken out (as the last fold found it), the candidates moved, then each one's part as it is now.
-  for (const FoldKey& key : touched)
-    if (auto it = st.sets.find(key); it != st.sets.end())
-      contribute(it->second, false);
-  for (uint32_t slot : dead)
-    if (const FoldShape& s = *st.nodes[slot]; s.keyed)
-      if (auto it = st.sets.find(s.key); it != st.sets.end())
-        std::erase(it->second, slot);
-  for (uint32_t slot : cone)
-    if (const FoldShape& s = *st.nodes[slot]; s.keyed && !(s.next == s.key))
-      if (auto it = st.sets.find(s.key); it != st.sets.end())
-        std::erase(it->second, slot);
-  for (uint32_t slot : cone)
-    if (const FoldShape& s = *st.nodes[slot]; !s.keyed || !(s.next == s.key))
-      st.sets[s.next].push_back(slot);
-  for (uint32_t slot = 0; slot < st.nodes.size(); ++slot)
-    if (FoldShape* s = st.nodes[slot].get(); s && !s->dead)
-    {
-      if (s->cone != NoSlot)
-      {
-        s->key = s->next;
-        s->keyed = true;
-        s->cone = NoSlot;
-        s->dirty = false;
-      }
-      s->taken = takenNow[slot].load(std::memory_order_relaxed) != 0;
     }
-  auto before = [&](uint32_t x, uint32_t y)
+  struct Alias
   {
-    const FoldShape& a = *st.nodes[x];
-    const FoldShape& b = *st.nodes[y];
-    return a.nameHash != b.nameHash ? a.nameHash < b.nameHash : a.name < b.name;
+    std::string leftOut, alias; // its name, twice: for sh.folded and for its kept one's list
+    std::string kept;           // the one kept, where it is the first alias in its set (empty after)
+    unsigned module, keptModule;
+    uint64_t leftOutSum, aliasSum;
   };
-  for (const FoldKey& key : touched)
-    if (auto it = st.sets.find(key); it != st.sets.end())
+  auto aliasesOf = [&](size_t i, std::vector<Alias>& list)
+  {
+    const std::vector<uint32_t>* members = now[i];
+    if (!members || members->size() < 2)
+      return;
+    const FoldShape& kept = *st.nodes[(*members)[0]];
+    bool first = true;
+    for (size_t j = 1; j < members->size(); ++j)
     {
-      if (it->second.empty())
-        st.sets.erase(it);
-      else
-        std::sort(it->second.begin(), it->second.end(), before);
+      const FoldShape& s = *st.nodes[(*members)[j]];
+      if (s.taken)
+        continue;
+      list.push_back({s.name, s.name, first ? kept.name : std::string(), s.module, kept.module, leftOutHash(s.nameHash),
+                      aliasHash(s.nameHash, kept.nameHash)});
+      first = false;
     }
-  for (const FoldKey& key : touched)
-    if (auto it = st.sets.find(key); it != st.sets.end())
-      contribute(it->second, true);
+  };
+  std::vector<std::vector<Alias>> aliases = gatheredLists<Alias>(pool, touched.size(), 256, aliasesOf);
+  size_t count = 0, kept = 0;
+  for (const std::vector<Alias>& list : aliases)
+    for (const Alias& a : list)
+    {
+      ++count;
+      kept += !a.kept.empty();
+    }
+  std::atomic<unsigned> nextTable{0};
+  pool.run([&](unsigned)
+  {
+    for (unsigned table; (table = nextTable++) < 3;)
+      if (table == 0)
+      {
+        sh.folded.reserve(sh.folded.size() + count);
+        for (std::vector<Alias>& list : aliases)
+          for (Alias& a : list)
+            sh.folded.insert(std::move(a.leftOut));
+      }
+      else if (table == 1)
+      {
+        sh.foldedInto.reserve(sh.foldedInto.size() + kept);
+        std::vector<std::string>* names = nullptr;
+        for (std::vector<Alias>& list : aliases)
+          for (Alias& a : list)
+          {
+            if (!a.kept.empty())
+              names = &sh.foldedInto[std::move(a.kept)];
+            names->push_back(std::move(a.alias));
+          }
+      }
+      else
+        for (const std::vector<Alias>& list : aliases)
+          for (const Alias& a : list)
+          {
+            st.moduleSums[a.module] += a.leftOutSum;
+            st.moduleSums[a.keptModule] += a.aliasSum;
+          }
+  });
   for (uint32_t slot : dead)
     st.nodes[slot].reset();
   std::vector<char> changed(modules, 0);
@@ -953,9 +1311,9 @@ std::vector<std::string> foundBy(const Shared& sh)
 
 auto codegen::foldInstances(Shared& sh, unsigned threads) -> std::vector<char>
 {
-  threads = std::max(1u, threads);
+  Threads pool(threads);
   FoldDone done;
-  std::vector<char> changed = fold(sh, threads, false, done);
+  std::vector<char> changed = fold(sh, pool, false, done);
   // KPP_CHECK_FOLD: a fold from what the last one found is compared with one from scratch, which this build then keeps; a
   // difference is said on stderr (KPP_CHECK_FOLD=2: each match too).
   const char* check = getenv("KPP_CHECK_FOLD");
@@ -964,7 +1322,7 @@ auto codegen::foldInstances(Shared& sh, unsigned threads) -> std::vector<char>
     std::vector<std::string> found = foundBy(sh);
     std::vector<uint64_t> sums = sh.foldState->moduleSums;
     FoldDone again;
-    fold(sh, threads, true, again);
+    fold(sh, pool, true, again);
     std::vector<std::string> expected = foundBy(sh);
     if (found == expected && sums == sh.foldState->moduleSums)
     {
