@@ -2,9 +2,34 @@
 // own since 2026-11-05 (resolver.cpp split, stage 2), moved without a change.
 #include "GlobalScopeImpl.hpp"
 
+namespace
+{
+  std::mutex programNumbersMutex;
+  bool programNumbersTaken[std::size(instanceAskers)] = {};
+}
+
+void noteAskers(uint8_t program, Dependencies* unit, const DependencyList& part)
+{
+  InstanceAskers* index = instanceAskers[program].load(std::memory_order_acquire);
+  if (!index)
+    return;
+  for (const auto& [kind, what] : part.uses)
+    if (kind == USE_Instance || kind == USE_ClassInstance)
+      index->note(unit, kind, what);
+}
+
 GlobalScope::GlobalScope(SymbolTable& symbols) : impl(new Impl(symbols))
 {
   impl->outer = this;
+  // A number no other GlobalScope alive has (Dependencies::program); 0, none, when 255 are (each edit's dropUnusedInstances then
+  // makes the index of instances' askers anew, for itself).
+  std::lock_guard numbers(programNumbersMutex);
+  for (uint32_t n = 1; n < std::size(instanceAskers) && !impl->program; ++n)
+    if (!programNumbersTaken[n])
+    {
+      programNumbersTaken[n] = true;
+      impl->program = uint8_t(n);
+    }
   std::lock_guard lock(membersOutsideMutex);
   membersOutsideSink = &impl->membersReadOutside;
   enumsLaidOutSink = &impl->enumsReadByLayouts;
@@ -13,6 +38,12 @@ GlobalScope::GlobalScope(SymbolTable& symbols) : impl(new Impl(symbols))
 GlobalScope::~GlobalScope()
 {
   Impl::instanceGeneration.fetch_add(1, std::memory_order_acq_rel); // (another GlobalScope's records may get these addresses)
+  if (impl->program)
+  {
+    instanceAskers[impl->program].store(nullptr, std::memory_order_release);
+    std::lock_guard numbers(programNumbersMutex);
+    programNumbersTaken[impl->program] = false;
+  }
   {
     std::lock_guard lock(membersOutsideMutex);
     if (membersOutsideSink == &impl->membersReadOutside)
@@ -3891,6 +3922,7 @@ bool GlobalScope::takeOutInitializerCopies(const std::vector<const Decl*>& varia
       if (drop.count(it->second.get()))
       {
         units.insert(&it->second->deps);
+        impl->noteInstanceDropped(it->second.get());
         impl->droppedInstances.push_back(std::move(it->second));
         it = shard.map.erase(it);
         Impl::instanceGeneration.fetch_add(1, std::memory_order_acq_rel); // (no thread's claimInstance answers with it now)
@@ -4045,6 +4077,7 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
       for (auto it = shard.map.begin(); it != shard.map.end();)
         if (drop.count(it->second.get()))
         {
+          impl->noteInstanceDropped(it->second.get());
           impl->droppedInstances.push_back(std::move(it->second));
           it = shard.map.erase(it);
           Impl::instanceGeneration.fetch_add(1, std::memory_order_acq_rel); // (no thread's claimInstance answers with it now)
@@ -5477,39 +5510,324 @@ bool GlobalScope::hasClassInstance(const Ty* classTy) const
   return shard.classes.count(classTy) != 0;
 }
 
+namespace
+{
+  // Whether t is a lambda's closure type (one an edit's replaced body takes out with its lambda).
+  bool isClosureType(const Ty* t)
+  {
+    return t->kind == TyKind::Lambda && t->decl && t->decl->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(t->decl)->lambda;
+  }
+}
+
+// What instances name (GlobalScope::Impl::indexAskers): a generic lambda's call operator its closure, a member function its class
+// instance, and the closures its arguments, its `this` and its closure's type name (once its check has started, recheck:
+// noteInstanceChecked). One for each thread, with its own answers of which types name a closure.
+struct GlobalScope::Impl::InstanceNames
+{
+  bool namesClosure(const Ty* t)
+  {
+    if (!t)
+      return false;
+    if (auto known = named.find(t); known != named.end())
+      return known->second;
+    named[t] = false;
+    bool found = isClosureType(t) || namesClosure(t->inner);
+    for (const Ty* a : t->args)
+      found = found || namesClosure(a);
+    return named[t] = found;
+  }
+
+  void closuresOf(const Ty* t, std::vector<const Decl*>& out)
+  {
+    if (!namesClosure(t))
+      return;
+    std::vector<const Ty*> pending{t};
+    std::unordered_set<const Ty*> seen;
+    while (!pending.empty())
+    {
+      const Ty* u = pending.back();
+      pending.pop_back();
+      if (!namesClosure(u) || !seen.insert(u).second)
+        continue;
+      if (isClosureType(u))
+        out.push_back(u->decl);
+      pending.push_back(u->inner);
+      for (const Ty* a : u->args)
+        pending.push_back(a);
+    }
+  }
+
+  void of(const void* instance, uint8_t kind, TypeTable& types)
+  {
+    std::vector<const Decl*> found;
+    if (kind == USE_ClassInstance)
+      closuresOf(static_cast<const Instantiation*>(instance)->classTy, found);
+    else
+    {
+      const InstanceRecord* r = static_cast<const InstanceRecord*>(instance);
+      if (r->of && r->of->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(r->of)->lambda)
+        found.push_back(r->of);
+      if (const InstanceRecord::Recheck* c = r->recheck.get())
+      {
+        closuresOf(c->thisType, found);
+        closuresOf(c->lambdaTy, found);
+        for (const Subst::Pair& p : c->subst.pairs)
+          closuresOf(p.type, found);
+        if (c->task)
+          for (const Subst::Pair& p : c->task->full.pairs)
+            closuresOf(p.type, found);
+        if (c->member && c->thisType && c->thisType->kind == TyKind::Pointer)
+          members.push_back({types.unqualified(c->thisType->inner), instance});
+      }
+    }
+    std::sort(found.begin(), found.end());
+    found.erase(std::unique(found.begin(), found.end()), found.end());
+    for (const Decl* c : found)
+      closures.push_back({c, instance});
+  }
+
+  std::unordered_map<const Ty*, bool> named;
+  std::vector<std::pair<const Decl*, const void*>> closures; // (a lambda's class, an instance made for its closure)
+  std::vector<std::pair<const Ty*, const void*>> members;    // (a class instance, an instance of a member function of it)
+};
+
+// The index of who asks for each instance (InstanceAskers), made at the first call that needs it from every root's and live
+// instance's requests, with every live instance and what each names (closureUsers, memberUsers); after that, what the instances
+// made or checked since name (madeSinceNoted: an instance's check sets what its arguments are, Walker's noteInstanceChecked).
+// Without a number of its own (255 GlobalScopes alive) a program makes it anew in each call (forgetAskers after it).
+void GlobalScope::Impl::indexAskers()
+{
+  auto take = [&](InstanceNames& names)
+  {
+    for (auto& [c, instance] : names.closures)
+    {
+      closureUsers[c].push_back(instance);
+      closuresByFile[c->file].insert(c);
+    }
+    for (auto& [t, instance] : names.members)
+      memberUsers[t].push_back(instance);
+  };
+  if (askers)
+  {
+    std::lock_guard lock(liveMutex);
+    std::vector<const void*> made = std::move(madeSinceNoted);
+    madeSinceNoted.clear();
+    std::sort(made.begin(), made.end());
+    made.erase(std::unique(made.begin(), made.end()), made.end());
+    InstanceNames names;
+    for (const void* instance : made)
+      if (auto it = live.find(instance); it != live.end())
+        names.of(instance, it->second.kind, types);
+    take(names);
+    return;
+  }
+  auto index = std::make_unique<InstanceAskers>();
+  {
+    std::lock_guard lock(liveMutex);
+    size_t count = 0;
+    for (InstanceShard& shard : instanceShards)
+      count += shard.map.size();
+    for (InstShard& shard : instShards)
+      count += shard.classes.size();
+    live.reserve(count);
+    liveByUnit.reserve(count);
+    for (InstanceShard& shard : instanceShards)
+    {
+      std::lock_guard l(shard.mutex);
+      for (auto& [key, r] : shard.map)
+      {
+        live[r.get()] = LiveInstance{USE_Instance, &r->deps};
+        liveByUnit[&r->deps] = r.get();
+      }
+    }
+    for (InstShard& shard : instShards)
+    {
+      std::lock_guard l(shard.mutex);
+      for (auto& [classTy, inst] : shard.classes)
+      {
+        live[inst.get()] = LiveInstance{USE_ClassInstance, &inst->deps};
+        liveByUnit[&inst->deps] = inst.get();
+      }
+    }
+    std::vector<std::pair<const void*, uint8_t>> all;
+    all.reserve(live.size());
+    for (auto& [instance, l] : live)
+      all.push_back({instance, l.kind});
+    const size_t chunk = 16384, chunks = (all.size() + chunk - 1) / chunk;
+    std::vector<InstanceNames> parts(chunks);
+    forEachParallel(chunks, [&](size_t c)
+    {
+      for (size_t n = c * chunk; n < std::min(all.size(), (c + 1) * chunk); ++n)
+        parts[c].of(all[n].first, all[n].second, types);
+    });
+    for (InstanceNames& part : parts)
+      take(part);
+  }
+  // Every root's requests and every live instance's, by the target's shard of the index (each thread its own shards).
+  std::vector<Dependencies*> units;
+  for (DeclDependencyShard& shard : declDependencies)
+  {
+    std::lock_guard lock(shard.mutex);
+    for (auto& [key, deps] : shard.map)
+      units.push_back(deps.get());
+  }
+  {
+    std::lock_guard lock(typeDependenciesMutex);
+    for (auto& deps : typeDependencies)
+      units.push_back(deps.get());
+  }
+  for (auto& [instance, l] : live)
+    units.push_back(l.deps);
+  // (each chunk of units sorts its requests by the index's shard, and each shard takes its parts in the chunks' order)
+  const size_t chunk = 8192, chunks = (units.size() + chunk - 1) / chunk;
+  struct Request
+  {
+    const void* target;
+    Dependencies* unit;
+    uint8_t kind;
+  };
+  std::vector<std::vector<std::vector<Request>>> parts(chunks);
+  forEachParallel(chunks, [&](size_t c)
+  {
+    std::vector<std::vector<Request>>& mine = parts[c];
+    mine.resize(std::size(index->shards));
+    for (size_t n = c * chunk; n < std::min(units.size(), (c + 1) * chunk); ++n)
+    {
+      Dependencies* unit = units[n];
+      std::lock_guard l(unit->mutex);
+      for (auto& [kind, what] : unit->list.uses)
+        if (kind == USE_Instance || kind == USE_ClassInstance)
+          mine[&index->shardOf(what) - index->shards].push_back(Request{what, unit, kind});
+    }
+  });
+  forEachParallel(std::size(index->shards), [&](size_t s)
+  {
+    InstanceAskers::Shard& shard = index->shards[s];
+    for (std::vector<std::vector<Request>>& part : parts)
+      for (const Request& r : part[s])
+      {
+        InstanceAskers::Askers& a = shard.map[r.target];
+        a.kind = r.kind;
+        if (a.units.empty() || a.units.back() != r.unit)
+          a.units.push_back(r.unit);
+      }
+  });
+  askers = std::move(index);
+  if (program)
+    instanceAskers[program].store(askers.get(), std::memory_order_release);
+}
+
+void GlobalScope::Impl::forgetAskers()
+{
+  askers.reset();
+  std::lock_guard lock(liveMutex);
+  live.clear();
+  liveByUnit.clear();
+  madeSinceNoted.clear();
+  closureUsers.clear();
+  closuresByFile.clear();
+  memberUsers.clear();
+  forgottenUnits.clear();
+}
+
+// Whether a root (a walk, a declared type) asks for instance, itself or through live instances that ask for one another: its askers
+// followed back (InstanceAskers), each as it asks now. known: the answers found, also for the instances the search went through
+// when it found no root (none of them leads to one).
+bool GlobalScope::Impl::askedFromARoot(const void* instance, std::unordered_map<const void*, bool>& known)
+{
+  if (auto it = known.find(instance); it != known.end())
+    return it->second;
+  std::vector<const void*> visited{instance};
+  std::unordered_set<const void*> seen{instance};
+  bool reached = false;
+  for (size_t next = 0; next < visited.size() && !reached; ++next)
+  {
+    const void* target = visited[next];
+    if (auto it = known.find(target); it != known.end())
+    {
+      reached = it->second;
+      continue;
+    }
+    InstanceAskers::Shard& shard = askers->shardOf(target);
+    std::lock_guard lock(shard.mutex);
+    auto it = shard.map.find(target);
+    if (it == shard.map.end())
+      continue;
+    InstanceAskers::Askers& a = it->second;
+    // Each asker as it asks now: one that no longer asks for it (a walk done again, a record taken) goes, once all are looked at.
+    std::vector<Dependencies*> still;
+    for (Dependencies* unit : a.units)
+    {
+      ++askersLookedAt;
+      bool asks = false;
+      {
+        std::lock_guard l(unit->mutex);
+        DependencyList& list = unit->read();
+        asks = std::binary_search(list.uses.begin(), list.uses.end(), std::pair<uint8_t, const void*>{a.kind, target});
+      }
+      if (!asks)
+        continue;
+      if (unit->root)
+      {
+        reached = true;
+        break;
+      }
+      still.push_back(unit);
+      if (auto owner = liveByUnit.find(unit); owner != liveByUnit.end() && seen.insert(owner->second).second)
+        visited.push_back(owner->second);
+    }
+    if (!reached)
+    {
+      std::sort(still.begin(), still.end());
+      still.erase(std::unique(still.begin(), still.end()), still.end());
+      a.units = std::move(still);
+      a.pruned = uint32_t(a.units.size());
+    }
+  }
+  if (reached)
+    known[instance] = true;
+  else
+    for (const void* v : visited)
+      known[v] = false;
+  return reached;
+}
+
 void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances, const std::vector<const ParsedFile*>& files,
                                       bool closuresGone, InstantiationStats& dropped, std::vector<const Decl*>& templates,
                                       std::vector<const Ty*>& droppedClasses)
 {
-  // The instances the old walks asked for that no one asks for now, and what only they asked for: a
-  // build from scratch never makes them. One pass over every unit's recorded uses (in parallel, by
-  // shard) gives the roots (every walk, the files' new ones too, and the declarations' typing) and what
-  // each instance asked for; an instance is used when a root reaches it. (All the files at once: what one
-  // file's old walks asked for that another's asks for now stays, what neither asks for goes, as one file
-  // after another would leave it.)
+  // The instances the old walks asked for that no one asks for now, and what only they asked for: a build from scratch never
+  // makes them. The candidates are those and what they asked for, through the live instances; each is used when a root (a walk,
+  // the files' new ones too, or a declaration's typing) asks for it, itself or through live instances: its askers are followed
+  // back (askedFromARoot, the index of instances' askers), not every unit's requests forward from every root (all the files at
+  // once: what one file's old walks asked for that another's asks for now stays, what neither asks for goes, as one file after
+  // another would leave it).
   auto isInstance = [](uint8_t kind) { return kind == USE_Instance || kind == USE_ClassInstance; };
+  impl->askersLookedAt = 0;
+  impl->instancesTakenOut = 0;
   // (A declaration's typing whose declaration its file no longer has, a local of a body replaced by
   // its edit, is no root: what it asked for is the old body's.)
   std::unordered_set<const ParsedFile*> walkedFiles(files.begin(), files.end());
   std::unordered_set<const Node*> current;
   for (const ParsedFile* file : walkedFiles)
     forEachNode(file->decls, [&](Node* n) { current.insert(n); });
-  std::vector<std::vector<const void*>> rootParts(std::size(impl->declDependencies) + 1);
   std::vector<const void*> staleUses = instances; // the old walks' requests, and those of the declarations they made
   if (!walkedFiles.empty())
   {
     std::lock_guard lock(impl->typeDependenciesMutex);
-    for (auto& [owner, deps] : impl->typeDependencyOwners)
-      if (walkedFiles.count(owner->file) && !current.count(owner))
-      {
-        std::lock_guard l(deps->mutex);
-        for (auto& [kind, what] : deps->list.uses)
-          if (isInstance(kind))
-            staleUses.push_back(what); // (a removed local's: `Boxed extra(2.5)`'s Boxed<double>)
-        deps->putBackRewrites();
-        deps->list = DependencyList{}; // (taken now: its declaration is gone, a later edit has nothing to find in it)
-        deps->tidied = true;
-      }
+    for (const ParsedFile* file : walkedFiles)
+      if (auto places = impl->typeOwnersByFile.find(file); places != impl->typeOwnersByFile.end())
+        for (size_t place : places->second)
+          if (auto& [owner, deps] = impl->typeDependencyOwners[place]; !current.count(owner))
+          {
+            std::lock_guard l(deps->mutex);
+            for (auto& [kind, what] : deps->list.uses)
+              if (isInstance(kind))
+                staleUses.push_back(what); // (a removed local's: `Boxed extra(2.5)`'s Boxed<double>)
+            deps->putBackRewrites();
+            deps->list = DependencyList{}; // (taken now: its declaration is gone, a later edit has nothing to find in it)
+            deps->tidied = true;
+          }
   }
   // (The instances of a closure the edit took out are looked for below also when no old request is gone: codegen alone made
   // the instance of a generic lambda converted to a pointer to function. Until 2026-12-14 it stayed when the old walks' requests
@@ -5517,161 +5835,92 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
   // scratch, "a kept node's token has no place in the new version".)
   if (staleUses.empty() && !closuresGone)
     return; // nothing the old walks or their declarations asked for is gone (and no pass over every unit's uses: kovarex, 2026-11-18)
+  impl->indexAskers();
   std::unordered_set<const void*> unused;
   if (!staleUses.empty())
   {
+    std::unordered_set<const void*> candidates;
+    std::vector<const void*> pending;
+    for (const void* p : staleUses)
+      if (candidates.insert(p).second)
+        pending.push_back(p);
+    while (!pending.empty())
     {
-      // (the stale ones' lists are empty now: what is left are the roots)
-      std::lock_guard lock(impl->typeDependenciesMutex);
-      for (auto& [owner, deps] : impl->typeDependencyOwners)
-      {
-        std::lock_guard l(deps->mutex);
-        for (auto& [kind, what] : deps->list.uses)
-          if (isInstance(kind))
-            rootParts.back().push_back(what);
-      }
+      const void* p = pending.back();
+      pending.pop_back();
+      auto it = impl->live.find(p);
+      if (it == impl->live.end())
+        continue; // (one taken out of the tables asks for nothing)
+      Dependencies& d = *it->second.deps;
+      std::lock_guard l(d.mutex);
+      for (auto& [kind, what] : d.list.uses)
+        if (isInstance(kind) && candidates.insert(what).second)
+          pending.push_back(what);
     }
-    forEachParallel(std::size(impl->declDependencies), [&](size_t s)
-    {
-      Impl::DeclDependencyShard& shard = impl->declDependencies[s];
-      std::lock_guard lock(shard.mutex);
-      for (auto& [key, deps] : shard.map)
-      {
-        std::lock_guard l(deps->mutex);
-        for (auto& [kind, what] : deps->list.uses)
-          if (isInstance(kind))
-            rootParts[s].push_back(what);
-      }
-    });
-    using Edges = std::vector<std::pair<const void*, std::vector<const void*>>>;
-    std::vector<Edges> edgeParts(std::size(impl->instanceShards) + std::size(impl->instShards));
-    forEachParallel(edgeParts.size(), [&](size_t s)
-    {
-      auto add = [&](const void* owner, Dependencies& d)
-      {
-        std::lock_guard l(d.mutex);
-        std::vector<const void*> asked;
-        for (auto& [kind, what] : d.list.uses)
-          if (isInstance(kind))
-            asked.push_back(what);
-        if (!asked.empty())
-          edgeParts[s].push_back({owner, std::move(asked)});
-      };
-      if (s < std::size(impl->instanceShards))
-      {
-        Impl::InstanceShard& shard = impl->instanceShards[s];
-        std::lock_guard lock(shard.mutex);
-        for (auto& [key, record] : shard.map)
-          add(record.get(), record->deps);
-      }
-      else
-      {
-        Impl::InstShard& shard = impl->instShards[s - std::size(impl->instanceShards)];
-        std::lock_guard lock(shard.mutex);
-        for (auto& [classTy, inst] : shard.classes)
-          add(inst.get(), inst->deps);
-      }
-    });
-    std::unordered_map<const void*, const std::vector<const void*>*> asks;
-    for (const Edges& part : edgeParts)
-      for (const auto& [owner, asked] : part)
-        asks[owner] = &asked;
-    auto spread = [&](std::vector<const void*> pending, std::unordered_set<const void*>& into)
-    {
-      for (const void* p : pending)
-        into.insert(p);
-      while (!pending.empty())
-      {
-        const void* p = pending.back();
-        pending.pop_back();
-        if (auto it = asks.find(p); it != asks.end())
-          for (const void* q : *it->second)
-            if (into.insert(q).second)
-              pending.push_back(q);
-      }
-    };
-    std::unordered_set<const void*> reached, candidates;
-    for (const std::vector<const void*>& part : rootParts)
-      spread(part, reached);
-    spread(staleUses, candidates);
+    std::unordered_map<const void*, bool> known;
     for (const void* p : candidates)
-      if (!reached.count(p))
+      if (!impl->askedFromARoot(p, known))
         unused.insert(p);
   }
   // And every instance made for a closure whose lambda its file no longer has (the edit replaced its
   // body): nothing can name that closure, whether or not a recorded request led to the instance (a
   // class instance's, `Hold<Hold<...<closure>>>` ten deep, is no one's recorded request).
-  std::unordered_map<const Ty*, bool> goneIn;
-  std::function<bool(const Ty*)> gone = [&](const Ty* t)
-  {
-    if (!t || walkedFiles.empty())
-      return false;
-    if (auto known = goneIn.find(t); known != goneIn.end())
-      return known->second;
-    goneIn[t] = false;
-    bool found = t->kind == TyKind::Lambda && t->decl && walkedFiles.count(t->decl->file) &&
-                 t->decl->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(t->decl)->lambda &&
-                 !current.count(static_cast<const ClassDecl*>(t->decl)->lambda);
-    found = found || gone(t->inner);
-    for (const Ty* a : t->args)
-      found = found || gone(a);
-    return goneIn[t] = found;
-  };
-  for (Impl::InstanceShard& shard : impl->instanceShards)
-  {
-    std::lock_guard lock(shard.mutex);
-    for (auto& [key, r] : shard.map)
-    {
-      bool forGone = r->of && r->of->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(r->of)->lambda &&
-                     walkedFiles.count(r->of->file) && !current.count(static_cast<const ClassDecl*>(r->of)->lambda);
-      if (!forGone && r->recheck)
+  for (const ParsedFile* file : walkedFiles)
+    if (auto it = impl->closuresByFile.find(file); it != impl->closuresByFile.end())
+      for (auto c = it->second.begin(); c != it->second.end();)
       {
-        forGone = gone(r->recheck->thisType) || gone(r->recheck->lambdaTy);
-        for (const Subst::Pair& p : r->recheck->subst.pairs)
-          forGone = forGone || gone(p.type);
-        if (r->recheck->task)
-          for (const Subst::Pair& p : r->recheck->task->full.pairs)
-            forGone = forGone || gone(p.type);
+        if (current.count(static_cast<const ClassDecl*>(*c)->lambda))
+        {
+          ++c;
+          continue;
+        }
+        if (auto users = impl->closureUsers.find(*c); users != impl->closureUsers.end())
+        {
+          for (const void* instance : users->second)
+            if (impl->live.count(instance))
+              unused.insert(instance);
+          impl->closureUsers.erase(users);
+        }
+        c = it->second.erase(c);
       }
-      if (forGone)
-        unused.insert(r.get());
-    }
-  }
-  for (Impl::InstShard& shard : impl->instShards)
-  {
-    std::lock_guard lock(shard.mutex);
-    for (auto& [classTy, inst] : shard.classes)
-      if (gone(classTy))
-        unused.insert(inst.get());
-  }
   // A class instance's members' bodies go with it (they are not among its recorded requests).
-  std::unordered_set<const Ty*> droppedClassTypes;
-  for (Impl::InstShard& shard : impl->instShards)
-  {
-    std::lock_guard lock(shard.mutex);
-    for (auto& [classTy, inst] : shard.classes)
-      if (unused.count(inst.get()))
-        droppedClassTypes.insert(classTy);
-  }
-  if (!droppedClassTypes.empty())
-    for (Impl::InstanceShard& shard : impl->instanceShards)
+  std::vector<const Ty*> droppedClassTypes;
+  for (const void* p : unused)
+    if (auto it = impl->live.find(p); it != impl->live.end() && it->second.kind == USE_ClassInstance)
+      droppedClassTypes.push_back(static_cast<const Impl::Instantiation*>(p)->classTy);
+  for (const Ty* t : droppedClassTypes)
+    if (auto users = impl->memberUsers.find(t); users != impl->memberUsers.end())
     {
-      std::lock_guard lock(shard.mutex);
-      for (auto& [key, r] : shard.map)
-        if (r->recheck && r->recheck->member && r->recheck->thisType && r->recheck->thisType->kind == TyKind::Pointer &&
-            droppedClassTypes.count(impl->types.unqualified(r->recheck->thisType->inner)))
-          unused.insert(r.get());
+      for (const void* instance : users->second)
+        if (impl->live.count(instance))
+          unused.insert(instance);
+      impl->memberUsers.erase(users);
+    }
+  // The shards that hold them (each looked through once, in order, as the tables are).
+  std::vector<bool> instanceShardsHolding(std::size(impl->instanceShards)), classShardsHolding(Impl::instShardCount);
+  for (const void* p : unused)
+    if (auto it = impl->live.find(p); it != impl->live.end())
+    {
+      if (it->second.kind == USE_Instance)
+        instanceShardsHolding[static_cast<const Impl::InstanceRecord*>(p)->shard] = true;
+      else
+        classShardsHolding[(reinterpret_cast<uintptr_t>(static_cast<const Impl::Instantiation*>(p)->classTy) >> 4) % Impl::instShardCount] = true;
     }
   // Out of the tables (kept: their addresses stay theirs), with their statistics and errors; the
   // report's counts lose what each added (not codegen's own, which the report never counted).
   std::unordered_set<const void*> drop;
   const size_t instancesBefore = impl->droppedInstances.size(), classesBefore = impl->droppedClasses.size();
-  for (Impl::InstanceShard& shard : impl->instanceShards)
+  for (size_t s = 0; s < std::size(impl->instanceShards); ++s)
   {
+    if (!instanceShardsHolding[s])
+      continue;
+    Impl::InstanceShard& shard = impl->instanceShards[s];
     std::lock_guard lock(shard.mutex);
     for (auto it = shard.map.begin(); it != shard.map.end();)
       if (unused.count(it->second.get()))
       {
+        impl->noteInstanceDropped(it->second.get());
+        ++impl->instancesTakenOut;
         Impl::InstanceRecord* r = it->second.get();
         if (!r->late)
         {
@@ -5695,12 +5944,17 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
       else
         ++it;
   }
-  for (Impl::InstShard& shard : impl->instShards)
+  for (size_t s = 0; s < Impl::instShardCount; ++s)
   {
+    if (!classShardsHolding[s])
+      continue;
+    Impl::InstShard& shard = impl->instShards[s];
     std::lock_guard lock(shard.mutex);
     for (auto it = shard.classes.begin(); it != shard.classes.end();)
       if (unused.count(it->second.get()))
       {
+        impl->noteInstanceDropped(it->second.get());
+        ++impl->instancesTakenOut;
         Impl::Instantiation* c = it->second.get();
         if (!c->late && c->counted)
           ++dropped.classes;
@@ -5742,7 +5996,11 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
       impl->instanceLambdaErrors.erase(r->lambda);
     impl->forgetConstRuns(r->body, r->lambda);
   }
+  if (!impl->program)
+    impl->forgetAskers();
 }
+
+std::pair<size_t, size_t> GlobalScope::lastDrop() const { return {impl->instancesTakenOut, impl->askersLookedAt}; }
 
 GlobalScope::DependencyStats GlobalScope::dependencyStats()
 {

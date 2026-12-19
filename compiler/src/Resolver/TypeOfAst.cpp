@@ -3824,7 +3824,8 @@ auto GlobalScope::Impl::forgetErrorsOf(const std::unordered_set<const void*>& un
 auto GlobalScope::Impl::forgetUnitsOf(const Decl* d) -> void
 {
   std::unordered_set<const void*> units;
-  std::unique_ptr<Dependencies> walk; // (freed once its errors are forgotten: they name it)
+  std::unique_ptr<Dependencies> walk; // (freed once its errors are forgotten: they name it; kept when the index of instances'
+                                      // askers may hold it, InstanceAskers, no root then)
   {
     uintptr_t key = reinterpret_cast<uintptr_t>(d) + UNIT_Walk;
     DeclDependencyShard& shard = declDependencies[(key >> 6) % std::size(declDependencies)];
@@ -3842,6 +3843,7 @@ auto GlobalScope::Impl::forgetUnitsOf(const Decl* d) -> void
     std::lock_guard l(walk->mutex);
     walk->putBackRewrites(); // (a walk of the declaration again finds it as written: Walker::noteRewrite)
     units.insert(walk.get());
+    walk->root = false;
   }
   if (Dependencies* type = d->typeDependencies.load(std::memory_order_acquire))
     units.insert(type);
@@ -3852,6 +3854,11 @@ auto GlobalScope::Impl::forgetUnitsOf(const Decl* d) -> void
     std::lock_guard lock(shard.mutex);
     if (shard.map.erase(d))
       fieldNamesChanged = true;
+  }
+  if (walk && askers)
+  {
+    std::lock_guard lock(liveMutex);
+    forgottenUnits.push_back(std::move(walk));
   }
 }
 

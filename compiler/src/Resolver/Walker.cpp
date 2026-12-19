@@ -2725,6 +2725,7 @@ auto GlobalScope::Impl::Walker::checkMemberBody(Walker& sub, FunctionDecl* f, co
     r->fileIndex = mine.fileIndex;
     r->collectWhy = mine.collectWhy;
     inst->recheck = std::move(r);
+    impl.noteInstanceChecked(inst);
   }
   inst->rootFile = member.rootFile;
   inst->rootToken = member.rootToken;
@@ -3192,6 +3193,7 @@ auto GlobalScope::Impl::Walker::runFunctionInstance(Impl::InstanceRecord* inst, 
     inst->recheck = std::make_unique<Impl::InstanceRecord::Recheck>();
     inst->recheck->source = t.def;
     inst->recheck->task = std::make_unique<Impl::FunctionInstanceTask>(t);
+    impl.noteInstanceChecked(inst);
   }
   inst->owner.store(std::this_thread::get_id());
   // At the depth of the walk that asked for it, whoever runs it (the depth limit decides what

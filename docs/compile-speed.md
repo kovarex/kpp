@@ -379,6 +379,14 @@ explicit): a unit's record keeps each field of a file's node it rewrote as it wa
 the unit is walked or checked again, which so decides anew from the code as written. Only a server's builds
 record, so a build in its own process pays nothing for it.
 
+An instance that a walk done again no longer asks for, with what it asked for, goes when nothing else asks for it: when no
+walk and no declared type asks for it, itself or through instances that ask for one another, as a build from scratch never
+makes it. Each candidate's askers are followed back, each as it asks now, through an index of who asks for each instance
+that the server makes at its first edit that needs it and keeps from then on as each unit's record is merged; so an edit of
+one function looks at the askers of what that function no longer asks for, not at every walk's requests. An instance made
+for a closure that an edited body took out goes whatever asks for it, found by the closures each instance's arguments name,
+and so do the member functions' instances of a class instance that goes.
+
 ### Codegen's kept session
 
 Codegen's session is kept with the program: each definition it emitted, with the names its text uses, the bodies it
