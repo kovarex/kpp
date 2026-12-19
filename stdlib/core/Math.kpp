@@ -36,6 +36,40 @@ template<typename T> requires isIntegral<T>
 double ceil(T value) { return ceil(double(value)); }
 template<typename T> requires isIntegral<T>
 double round(T value) { return round(double(value)); }
+// sin, cos, exp, log, pow and atan2 of floats are the C runtime's float functions, as C++'s std::sin(float) is sinf,
+// and trunc of a float a float (through the double: exact); of an integer a double, and of two different arithmetic
+// types, or integers, doubles, as fmod's below. Computed in double, ThorVG's Bezier `{st.x + radius * cos(angle), ...}`
+// of floats under `using namespace std;` was a narrowing brace initialization, and elsewhere a double where C++ has a
+// float, silently.
+extern "C" float sinf(float value);
+extern "C" float cosf(float value);
+extern "C" float expf(float value);
+extern "C" float logf(float value);
+extern "C" float powf(float base, float exponent);
+extern "C" float atan2f(float y, float x);
+float sin(float value) { return sinf(value); }
+float cos(float value) { return cosf(value); }
+float exp(float value) { return expf(value); }
+float log(float value) { return logf(value); }
+float trunc(float value) { return (float)trunc((double)value); }
+float pow(float base, float exponent) { return powf(base, exponent); }
+float atan2(float y, float x) { return atan2f(y, x); }
+template<typename T> requires isIntegral<T>
+double sin(T value) { return sin(double(value)); }
+template<typename T> requires isIntegral<T>
+double cos(T value) { return cos(double(value)); }
+template<typename T> requires isIntegral<T>
+double exp(T value) { return exp(double(value)); }
+template<typename T> requires isIntegral<T>
+double log(T value) { return log(double(value)); }
+template<typename T> requires isIntegral<T>
+double trunc(T value) { return trunc(double(value)); }
+template<typename A, typename B>
+  requires isArithmetic<A> && isArithmetic<B> && (!isSame<A, B> || isIntegral<A>)
+double pow(A base, B exponent) { return pow(double(base), double(exponent)); }
+template<typename A, typename B>
+  requires isArithmetic<A> && isArithmetic<B> && (!isSame<A, B> || isIntegral<A>)
+double atan2(A y, B x) { return atan2(double(y), double(x)); }
 // fmod and nextafter of two floats are the C runtime's float ones, as MSVC's std::fmod(float, float)
 // is fmodf: a float result (TestFloatingPoint's fmodFloat saves 10000 of them for a checksum) and
 // a float's next value (its ClampCast test: nextafter(2147483520.0f, FLT_MAX) is 2147483648.0f).

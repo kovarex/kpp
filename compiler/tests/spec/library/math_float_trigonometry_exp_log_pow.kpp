@@ -1,0 +1,29 @@
+// spec: sin, cos, exp, log, trunc, pow and atan2 of floats are floats, computed by the C runtime's float functions (sinf, cosf, expf, logf, powf, atan2f) as C++'s std::sin(float) is sinf; of an integer, or of two different arithmetic types, they are doubles
+// found converting ThorVG (Blender's SVG library, 2026-12-19): its Bezier's `{st.x + radius * cos(angle), ...}` of floats under `using namespace std;` was computed in double, a narrowing brace initialization, and elsewhere a double where C++ has a float, silently
+extern "C" float sinf(float value);
+extern "C" float cosf(float value);
+extern "C" float powf(float base, float exponent);
+extern "C" float atan2f(float y, float x);
+
+struct Point
+{
+  f32 x = 0;
+  f32 y = 0;
+};
+
+i32 main()
+{
+  f32 angle = 0.75f;
+  f32 radius = 2.5f;
+  Point p = {radius * std::cos(angle), radius * std::sin(angle)};
+  auto c = std::cos(angle);
+  std::println(sizeof(std::sin(angle)), " ", sizeof(c), " ", sizeof(std::exp(angle)), " ", sizeof(std::log(angle)), " ",
+               sizeof(std::trunc(angle)), " ", sizeof(std::pow(angle, angle)), " ", sizeof(std::atan2(angle, radius)));
+  std::println(p.x == radius * cosf(angle), " ", p.y == radius * sinf(angle), " ",
+               std::pow(radius, angle) == powf(radius, angle), " ", std::atan2(angle, radius) == atan2f(angle, radius), " ",
+               std::trunc(-2.75f) == -2.0f, " ", std::exp(0.0f) == 1.0f, " ", std::log(1.0f) == 0.0f);
+  std::println(sizeof(std::sin(1)), " ", sizeof(std::cos(1)), " ", sizeof(std::exp(1)), " ", sizeof(std::log(1)), " ",
+               sizeof(std::trunc(1)), " ", sizeof(std::pow(angle, 2)), " ", sizeof(std::pow(2, 3)), " ",
+               sizeof(std::atan2(angle, 1.0)), " ", sizeof(std::sin(0.5)));
+  return 0;
+}
