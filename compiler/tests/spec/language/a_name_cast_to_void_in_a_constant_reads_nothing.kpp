@@ -1,0 +1,30 @@
+// spec: a parameter or local of a function run as a constant, cast to void (`(void)arg;`), is a discarded value that reads nothing ([expr.context] 2), so the call is a constant whatever the name's value: a reference parameter bound to a local array of the function around the static_assert (Blender's ARRAY_SIZE), to a local that is no constant, a local not yet given a value; clang's output
+// found 2026-12-19 in kpp's check of Blender's conversion: `static_assert(ARRAY_SIZE(strings) == 5, ...)` with `template<class T, usize N> constexpr usize ARRAY_SIZE(const T (&arg)[N]) noexcept { (void)arg; return N; }` was "static assertion whose condition the compiler cannot evaluate yet" (4 errors)
+template <class T, usize N>
+constexpr usize ARRAY_SIZE(const T (&arg)[N]) noexcept
+{
+  (void)arg;
+  return N;
+}
+
+constexpr i32 seven(const i32& unused)
+{
+  (void)(unused);
+  i32 later;
+  (void)later;
+  later = 7;
+  return later;
+}
+
+i32 main()
+{
+  const char* strings[] = {"a", "b", "c", "d", "e"};
+  i32 local[3] = {1, 2, 3};
+  i32 count = local[0];
+  static_assert(ARRAY_SIZE(strings) == 5, "Unexpected number of strings");
+  static_assert(ARRAY_SIZE(local) == 3);
+  static_assert(seven(count) == 7);
+  constexpr usize n = ARRAY_SIZE(strings);
+  std::println(n, " ", ARRAY_SIZE(local), " ", seven(count), " ", strings[4]);
+  return 0;
+}

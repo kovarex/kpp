@@ -1947,6 +1947,28 @@ auto GlobalScope::Impl::constCastValue(Type* type, Expr* operand, const TypeCont
         t && !t->isReference() && t->isKnown() && !types.isDependent(t) && types.unqualified(t)->kind == TyKind::Class)
       return constConstructFrom(t, Span<Expr*>{&operand, 1}, ctx, depth);
   std::optional<ConstValue> v = constValue(operand, ctx, depth + 1);
+  if (!v && type)
+  {
+    // `(void)arg;` of a parameter or local of the function being run: a discarded value, which reads nothing
+    // ([expr.context] 2: no lvalue-to-rvalue conversion of a name that is not volatile), so it is void whatever the
+    // name's value, a reference parameter's bound to an object whose value no constant has (Blender's ARRAY_SIZE,
+    // `template<class T, usize N> constexpr usize ARRAY_SIZE(const T (&arg)[N]) { (void)arg; return N; }` of a local
+    // array, in a static_assert: until 2026-12-19 "a condition the compiler cannot evaluate yet").
+    const Expr* named = operand;
+    while (named && named->kind == NodeKind::ParenExpr)
+      named = static_cast<const ParenExpr*>(named)->inner;
+    if (named && named->kind == NodeKind::NameExpr && ctx.env)
+      if (const QualifiedName& name = static_cast<const NameExpr*>(named)->name; name.parts.size() == 1 && !name.global && !name.typeQualifier)
+        if (const Ty* t = convertType(type, ctx, depth + 1); t && t->kind == TyKind::Void)
+          for (size_t i = ctx.env->size(); i-- > 0;)
+            if ((*ctx.env)[i].symbol == name.parts[0].symbol)
+            {
+              if ((*ctx.env)[i].pack)
+                break;
+              constWhy().clear();
+              return ConstValue::integer(0, types.voidType());
+            }
+  }
   if (!v || !type)
     return v;
   const Ty* t = convertType(type, ctx, depth + 1);

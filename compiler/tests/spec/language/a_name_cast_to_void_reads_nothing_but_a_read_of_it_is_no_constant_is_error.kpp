@@ -1,0 +1,21 @@
+// spec: a reference parameter bound to a local that is no constant, cast to void in a function run as a constant, reads nothing, but reading its value is no constant expression ([expr.const] 5.9): the static_assert that reads `a[0]` is an error (clang: "static assertion expression is not an integral constant expression"), the one that only casts `a` to void is not
+// error: a_name_cast_to_void_reads_nothing_but_a_read_of_it_is_no_constant_is_error.kpp:19: error: static assertion whose condition the compiler cannot evaluate yet
+constexpr i32 count(const i32 (&a)[3])
+{
+  (void)a;
+  return 3;
+}
+
+constexpr i32 first(const i32 (&a)[3])
+{
+  (void)a;
+  return a[0];
+}
+
+i32 main()
+{
+  i32 local[3] = {1, 2, 3};
+  static_assert(count(local) == 3);
+  static_assert(first(local) == 1);
+  return local[0];
+}
