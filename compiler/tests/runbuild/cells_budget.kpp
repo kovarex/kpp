@@ -1,0 +1,20 @@
+// A build description whose 24 cells take about 47 million steps together, 2 million each: over a description's
+// budget (32 million steps, build() and describe() together), while no part of it made at once is
+// (GlobalScope::runBuild). run_tests' runbuild check (tests\inline.cmd) describes it with -j 1, 3 and 8: each says
+// describe()'s error on one thread, "an evaluation of more than 32 million steps", at the same line.
+void build(Project& project)
+{
+  for (std::StringView name : {"a", "b", "c", "d"})
+    project.executable(name, {"src"});
+  project.configuration("one", "debug");
+  project.configuration("two", "release");
+  project.configuration("three", "debug");
+}
+
+void configure(Cell& cell)
+{
+  i64 sum = 0;
+  for (i64 i = 0; i < 250000; ++i)
+    sum += i;
+  cell.config("sum", i32(sum % 1000));
+}

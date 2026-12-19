@@ -147,6 +147,21 @@ for %%f in (cells cells_fail) do for %%j in (3 8) do (
     exit /b 1
   )
 )
+rem The budget is describe()'s on one thread at every -j: cells_budget.kpp's cells pass it in each part made at once,
+rem and not together.
+for %%j in (1 3 8) do (
+  %KPP% -j %%j --quiet --run-build matrix ..\projectlib tests\runbuild\cells_budget.kpp tests\runbuild\settings.kpp > build\tests\runbuild.cells_budget.%%j.txt 2>&1
+  if not errorlevel 1 (
+    echo FAIL runbuild cells: kpp -j %%j --run-build of tests\runbuild\cells_budget.kpp, over the budget, did not fail
+    exit /b 1
+  )
+  findstr /c:"cells_budget.kpp:17: an evaluation of more than 32 million steps" build\tests\runbuild.cells_budget.%%j.txt > nul
+  if errorlevel 1 (
+    echo FAIL runbuild cells: build\tests\runbuild.cells_budget.%%j.txt does not say the budget's error at cells_budget.kpp:17
+    type build\tests\runbuild.cells_budget.%%j.txt
+    exit /b 1
+  )
+)
 findstr /c:"cells.kpp:27: a call to puts" build\tests\runbuild.cells_fail.8.txt > nul
 if errorlevel 1 (
   echo FAIL runbuild cells: build\tests\runbuild.cells_fail.8.txt does not say the failing cell's error

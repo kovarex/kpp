@@ -9811,16 +9811,24 @@ auto GlobalScope::Impl::runBuild(std::string_view configuration, std::string& er
   // projectlib's describe(project) in parts (kppDescribe(project, part, parts)): the cells shared out, the parts' texts
   // joined in their order are describe's. Each part is an evaluation of its own on a thread of its own: build(project),
   // then its part. The game's 50 cells took 0.72 s of a 1.0 s description on one thread (2026-12-19).
+  // The budget is describe()'s on one thread, whatever the thread count: build() and describe() together at most
+  // 32 million steps and values made. Each part has the whole budget (a loop that never ends stops in it); the parts
+  // together, build() counted once, must stay within it too. They count more than one thread would (each part
+  // resolves the configurations again), so a description within it on one thread may not be in parts: then, as when
+  // a part fails, the description is made again on one thread, whose text or error is the answer.
+  const uint64_t budgetSteps = 32000000, budgetValues = 32000000;
   FunctionDecl* parted = static_cast<FunctionDecl*>(named("kppDescribe", NodeKind::FunctionDecl));
   if (parted && parted->params.size() != 3)
     parted = nullptr;
   const unsigned parts = parted ? std::clamp(threads, 1u, 8u) : 1u;
   std::vector<std::string> texts(parts), errors(parts);
   std::vector<uint8_t> finished(parts, 0);
-  auto runPart = [&](unsigned part) {
+  std::vector<uint64_t> steps(parts, 0), values(parts, 0), buildSteps(parts, 0), buildValues(parts, 0);
+  auto runPart = [&](unsigned part, unsigned count) {
     std::string& text = texts[part];
+    text.clear();
     constWhy().clear();
-    ConstBudget budget(32000000, 32000000); // (build() and describe() together, never reset at their statements: ConstBudget)
+    ConstBudget budget(budgetSteps, budgetValues); // (build() and describe() together, never reset at their statements: ConstBudget)
     std::optional<ConstValue> done = constOutermost([&]() -> std::optional<ConstValue> {
       std::vector<ConstBinding> env;
       ConstFrame frame(&env);
@@ -9838,13 +9846,15 @@ auto GlobalScope::Impl::runBuild(std::string_view configuration, std::string& er
       std::vector<uint8_t> lvalue{1};
       if (!constRun(build, {*constRead(whole)}, contextOf(build), 0, nullptr, &places, &lvalue))
         return std::nullopt;
+      buildSteps[part] = constSteps();
+      buildValues[part] = constValuesMade();
       std::optional<ConstValue> described;
       if (parted)
       {
         std::vector<std::optional<ConstPlace>> partPlaces{whole, std::nullopt, std::nullopt};
         std::vector<uint8_t> partCategories{1, 0, 0};
         std::vector<ConstValue> arguments{*constRead(whole), ConstValue::integer(int64_t(part), types.intType(32)),
-                                          ConstValue::integer(int64_t(parts), types.intType(32))};
+                                          ConstValue::integer(int64_t(count), types.intType(32))};
         described = constRun(parted, arguments, contextOf(parted), 0, nullptr, &partPlaces, &partCategories);
       }
       else
@@ -9880,32 +9890,42 @@ auto GlobalScope::Impl::runBuild(std::string_view configuration, std::string& er
         return std::nullopt;
       return ConstValue::integer(1, types.intType());
     }, 0);
+    steps[part] = constSteps();
+    values[part] = constValuesMade();
+    finished[part] = done ? 1 : 0;
     if (done)
-    {
-      finished[part] = 1;
       return;
-    }
     std::string why = constWhy().empty() ? "the build description is no constant" : constWhy();
     errors[part] = constFailedAt().file ? constWhereText(constFailedAt()) + ": " + why : why;
   };
   std::vector<std::thread> others;
   for (unsigned part = 1; part < parts; ++part)
-    others.emplace_back(runPart, part);
-  runPart(0);
+    others.emplace_back(runPart, part, parts);
+  runPart(0, parts);
   for (std::thread& t : others)
     t.join();
-  // The first part's error that failed: the one describe() on one thread stops at (a part runs build() as the first
-  // does, and its cells come after the earlier parts').
-  std::string text;
+  bool made = true;
+  uint64_t stepsMade = 0, valuesMade = 0;
   for (unsigned part = 0; part < parts; ++part)
   {
-    if (!finished[part])
-    {
-      error = errors[part];
-      return std::nullopt;
-    }
-    text += texts[part];
+    made = made && finished[part];
+    stepsMade += steps[part] - (part ? buildSteps[part] : 0);
+    valuesMade += values[part] - (part ? buildValues[part] : 0);
   }
+  if (parts > 1 && (!made || stepsMade > budgetSteps || valuesMade > budgetValues))
+  {
+    runPart(0, 1); // (describe() on one thread: its error and place, or its text)
+    made = finished[0];
+    texts.resize(1);
+  }
+  if (!made)
+  {
+    error = errors[0];
+    return std::nullopt;
+  }
+  std::string text;
+  for (const std::string& t : texts)
+    text += t;
   return text;
 }
 
