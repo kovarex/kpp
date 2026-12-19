@@ -1,0 +1,55 @@
+// cppinput: a macro's use that is the last statement of its case, whose expansion ends with a `break;` of its own
+// (Blender's node_shader_vector_transform.cc: `case SPACE_WORLD: SWITCH_SPACE_TYPE("world");`, whose expansion is a
+// switch over `to` and `break;`, each of its cases a use of SWITCH_VECTOR_TYPE, a switch and `break;` again), ends the
+// case with that break: it goes, with the use's `;` after an inner use's `break;` (`} break;;`), and no
+// `fallthrough;` follows it. The breaks stayed, and an inner use's case got `break;; fallthrough;`, which only the
+// break kept from running on into the next case. A break of a loop in the expansion stays.
+enum Space { WORLD, OBJECT, CAMERA };
+enum Kind { NORMAL, POINT };
+
+private const char* name(i16 from, i16 to, i16 kind)
+{
+  if (from == to)
+    return "same";
+
+  switch (from) {
+    case WORLD:
+      switch (to) { case WORLD: switch (kind) { case NORMAL: return "normal_" "world" "_to_" "world"; case POINT: return "point_" "world" "_to_" "world"; } case OBJECT: switch (kind) { case NORMAL: return "normal_" "world" "_to_" "object"; case POINT: return "point_" "world" "_to_" "object"; } case CAMERA: switch (kind) { case NORMAL: return "normal_" "world" "_to_" "camera"; case POINT: return "point_" "world" "_to_" "camera"; } };
+    case OBJECT:
+      switch (to) { case WORLD: switch (kind) { case NORMAL: return "normal_" "object" "_to_" "world"; case POINT: return "point_" "object" "_to_" "world"; } case OBJECT: switch (kind) { case NORMAL: return "normal_" "object" "_to_" "object"; case POINT: return "point_" "object" "_to_" "object"; } case CAMERA: switch (kind) { case NORMAL: return "normal_" "object" "_to_" "camera"; case POINT: return "point_" "object" "_to_" "camera"; } };
+    case CAMERA:
+      switch (to) { case WORLD: switch (kind) { case NORMAL: return "normal_" "camera" "_to_" "world"; case POINT: return "point_" "camera" "_to_" "world"; } case OBJECT: switch (kind) { case NORMAL: return "normal_" "camera" "_to_" "object"; case POINT: return "point_" "camera" "_to_" "object"; } case CAMERA: switch (kind) { case NORMAL: return "normal_" "camera" "_to_" "camera"; case POINT: return "point_" "camera" "_to_" "camera"; } };
+  }
+  return "none";
+}
+
+private i32 firstNegative(i32 mode, const i32* values, i32 count)
+{
+  i32 found = -1;
+  switch (mode) {
+    case 0:
+      for (i32 i = 0; i < count; ++i) { if (values[i] < 0) { found = i; break; } };
+    case 1:
+      found = -2;
+  }
+  return found;
+}
+
+private bool same(const char* a, const char* b)
+{
+  while (*a && *a == *b)
+    ++a, ++b;
+  return *a == *b;
+}
+
+i32 main()
+{
+  const i32 values[] = {3, -1, -4};
+  if (!same(name(WORLD, OBJECT, NORMAL), "normal_world_to_object") || !same(name(CAMERA, WORLD, POINT), "point_camera_to_world"))
+    return 1;
+  if (!same(name(OBJECT, CAMERA, 5), "none") || !same(name(5, CAMERA, POINT), "none") || !same(name(OBJECT, OBJECT, POINT), "same"))
+    return 2;
+  if (firstNegative(0, values, 3) != 1 || firstNegative(1, values, 3) != -2)
+    return 3;
+  return 0;
+}

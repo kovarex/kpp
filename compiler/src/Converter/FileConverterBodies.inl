@@ -49,6 +49,7 @@
       }
       auto* b = static_cast<BlockStmt*>(body);
       Stmt* last = nullptr; // last statement since the previous label
+      Stmt* beforeLast = nullptr; // and the one before it
       // The body's head, before its first label: whether a label is seen, and whether a statement of the head runs
       // something. Declarations that run nothing (`switch (ty) { using enum Kind; case Motion: ...`, Blender's
       // GHOST_SystemWayland) run on into no label, and kpp has their names in scope through the body, as C++ does: no
@@ -72,7 +73,9 @@
             shared.push_back({bareLabel, s, writtenFallthrough});
           bareLabel = label ? s : nullptr;
           writtenFallthrough = false;
-          removeTrailingBreak(last);
+          if (last)
+            caseEndingStatements.insert(toks[last->token].offset);
+          removeTrailingBreak(last, beforeLast);
           moveFallthroughOutOfBlock(last);
           bool quietHead = !labelled && !headRuns;
           labelled = true;
@@ -105,7 +108,7 @@
               fallthroughAfterUse[toks[last->token].offset] = where;
             }
           }
-          last = nullptr;
+          last = beforeLast = nullptr;
           if (s->kind == NodeKind::CaseStmt)
             walkExpr(static_cast<CaseStmt*>(s)->value, owner);
           if (label)
@@ -128,6 +131,7 @@
         }
         if (s->kind != NodeKind::EmptyStmt) // (`default: { ...; break; };`: the block is its last statement)
         {
+          beforeLast = last;
           last = s;
           bareLabel = nullptr;
           writtenFallthrough = false;
@@ -135,7 +139,9 @@
         }
       }
       shareLabels(shared, nullptr);
-      removeTrailingBreak(last); // (the last group's)
+      if (last)
+        caseEndingStatements.insert(toks[last->token].offset);
+      removeTrailingBreak(last, beforeLast); // (the last group's)
     }
 
     // Whether the statement runs nothing: an empty one, or one declaring only names (a using-declaration, `using enum`, a
@@ -173,19 +179,42 @@
     // No implicit fallthrough (design.md): every group of statements after a label ends with a break, so the
     // `break;` C++ ends one with goes, also as the last statement of a block that ends it, and also when it is the
     // group's only statement: `case A: break;` becomes `case A:`, which runs nothing (labels side by side share no
-    // statements, kovarex 2026-11-08).
-    void removeTrailingBreak(Stmt* last)
+    // statements, kovarex 2026-11-08). A `break;` right before it, which C++ never reaches (Blender's
+    // draw_cache_extract_mesh.cc: `created_vbos[i] = extract_edge_factor(mr); break; break;`), ends the case as well and
+    // goes with it; `beforeLast` is the statement before `last` in its group (empty statements aside).
+    void removeTrailingBreak(Stmt* last, Stmt* beforeLast = nullptr)
     {
       Stmt* end = last;
+      Stmt* before = beforeLast;
       while (end && end->kind == NodeKind::BlockStmt && !static_cast<BlockStmt*>(end)->stmts.empty())
-        end = static_cast<BlockStmt*>(end)->stmts[static_cast<BlockStmt*>(end)->stmts.size() - 1];
-      if (!end || end->kind != NodeKind::BreakStmt)
+      {
+        Span<Stmt*> stmts = static_cast<BlockStmt*>(end)->stmts;
+        end = stmts[stmts.size() - 1];
+        before = nullptr;
+        for (size_t i = stmts.size() - 1; i-- > 0;)
+          if (stmts[i] && stmts[i]->kind != NodeKind::EmptyStmt)
+          {
+            before = stmts[i];
+            break;
+          }
+      }
+      if (!removeBreakStatement(end))
         return;
-      uint32_t t = end->token;
-      if (t + 1 >= toks.size() || !toks[t + 1].is(P::Semi) || text.substr(toks[t].offset, toks[t].length) != "break")
-        return; // (not written as `break;` in this file)
-      removeStatementText(toks[t].offset, endOffset(t + 1));
       counts.add("trailing break removed");
+      if (removeBreakStatement(before))
+        counts.add("unreachable break before a case's trailing break removed");
+    }
+
+    // Removes the statement when it is a `break;` written so in this file, and says whether it did.
+    bool removeBreakStatement(Stmt* s)
+    {
+      if (!s || s->kind != NodeKind::BreakStmt)
+        return false;
+      uint32_t t = s->token;
+      if (t + 1 >= toks.size() || !toks[t + 1].is(P::Semi) || text.substr(toks[t].offset, toks[t].length) != "break")
+        return false; // (not written as `break;` in this file)
+      removeStatementText(toks[t].offset, endOffset(t + 1));
+      return true;
     }
 
     // A label directly followed by another (C++'s `case A: case B: build();`, comments between too) shares that
@@ -425,8 +454,14 @@
     // `break`): `semicolonAfterUse` says the use is followed by one, `takesSemicolon` that the use's `;` goes too.
     // `endsCase`: set when the expansion's last statement was such a break, or is a jump (return, throw, continue,
     // goto, a break kept): the use ends its case, and no `fallthrough;` follows it.
+    // `useEndsCase`: the use is the last statement of a group of its switch's body (caseEndingStatements), so the
+    // expansion's own statements are the case's, as after a label: a `break;` ending them ends the case (Blender's
+    // node_shader_vector_transform.cc: `case WORLD: SWITCH_SPACE_TYPE("world");`, whose expansion is `switch (to) {
+    // ... } break;`). Empty statements after a break are its own (`} break;;`, an inner use's `;` after its expansion's
+    // `break;`): they go with it, and the group still ends with the break, so no `fallthrough;` follows.
     std::string dropTrailingBreaksInExpansion(const std::string& e, bool labelAfterUse, bool semicolonAfterUse = false, bool* endsCase = nullptr,
-                                              bool* takesSemicolon = nullptr, const std::vector<uint32_t>* jumpsAt = nullptr)
+                                              bool* takesSemicolon = nullptr, const std::vector<uint32_t>* jumpsAt = nullptr,
+                                              bool useEndsCase = false)
     {
       std::vector<TextToken> ts = textTokens(e);
       struct Frame
@@ -445,6 +480,7 @@
         bool labelIsCase = false; // and whether the label is a `case`'s
       };
       std::vector<Frame> frames(1);
+      frames[0].label = useEndsCase;
       std::vector<std::pair<uint32_t, uint32_t>> drop;
       // a label's `:` and the next label's `case` it is joined to ([from, to) is `,`), or after a `:` that a `default`
       // follows or that follows a `default` (`fallthrough;` at from, to UINT32_MAX)
@@ -568,6 +604,8 @@
           f.prev = ';';
           f.jumps = true;
           k += semicolon ? 1 : 0;
+          for (; semicolon && k + 1 < ts.size() && ts[k + 1].punct == ';'; ++k)
+            f.candidateEnd = ts[k + 1].end; // (`break;;`)
           continue;
         }
         decide(f, false);
