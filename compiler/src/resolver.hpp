@@ -938,8 +938,9 @@ public:
   // build.kpp at compile time (design.md 12): a Project default-constructed, its configuration
   // the enumerator of that name, build(project) run, then describe(project): that String's
   // characters. Nullopt with error ("Build.kpp:12: why") when that is no constant (a call it
-  // cannot run, memory left allocated, more than a million steps).
-  std::optional<std::string> runBuild(std::string_view configuration, std::string& error);
+  // cannot run, memory left allocated, more than a million steps). With projectlib's
+  // kppDescribe(project, part, parts), up to `threads` parts at once, each after a build() of its own.
+  std::optional<std::string> runBuild(std::string_view configuration, std::string& error, unsigned threads = 1);
   // Why this thread's last evaluation that failed is no constant ("a call to puts, ..."), empty
   // when the interpreter cannot evaluate it yet; cleared by clearConstantReason.
   static std::string constantReason();

@@ -9755,7 +9755,7 @@ auto GlobalScope::Impl::constDelete(DeleteExpr* d, const TypeContext& ctx, int d
   return done;
 }
 
-auto GlobalScope::Impl::runBuild(std::string_view configuration, std::string& error) -> std::optional<std::string>
+auto GlobalScope::Impl::runBuild(std::string_view configuration, std::string& error, unsigned threads) -> std::optional<std::string>
 {
   auto named = [&](const char* name, NodeKind kind) -> Decl* {
     Lookup l;
@@ -9808,63 +9808,105 @@ auto GlobalScope::Impl::runBuild(std::string_view configuration, std::string& er
   auto contextOf = [&](FunctionDecl* f) {
     return TypeContext{lexicalScopeOf(f), nullptr, nullptr, f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view()};
   };
-  std::string text;
-  constWhy().clear();
-  ConstBudget budget(32000000, 32000000); // (build() and describe() together, never reset at their statements: ConstBudget)
-  std::optional<ConstValue> done = constOutermost([&]() -> std::optional<ConstValue> {
-    std::vector<ConstBinding> env;
-    ConstFrame frame(&env);
-    std::optional<ConstValue> object = constConstruct(projectTy, {}, false, 0);
-    TypeContext none = contextOf(build);
-    std::optional<ConstValue> tag = object && chosen ? constValueOfDecl(chosen, none, 0) : std::nullopt;
-    if (!object || (chosen && !tag))
-      return std::nullopt;
-    env.push_back(constBinding(symbols.intern("project"), *object, projectTy));
-    env.back().owns = true;
-    ConstPlace whole{&env, 0, {}, projectTy};
-    if (chosen && !constWrite(ConstPlace{&env, 0, {layout->bases.size() + field}, layout->fieldTypes[field]}, *tag))
-      return std::nullopt;
-    std::vector<std::optional<ConstPlace>> places{whole};
-    std::vector<uint8_t> lvalue{1};
-    if (!constRun(build, {*constRead(whole)}, contextOf(build), 0, nullptr, &places, &lvalue))
-      return std::nullopt;
-    std::optional<ConstValue> described = constRun(describe, {*constRead(whole)}, contextOf(describe), 0, nullptr, &places, &lvalue);
-    if (!described || !described->isObject() || !described->type)
-      return std::nullopt;
-    env.push_back(constBinding(0, *described, described->type));
-    env.back().owns = true; // destroyed with the project, after its characters are read
-    ConstPlace string{&env, 1, {}, described->type};
-    auto member = [&](const char* name) -> std::optional<ConstValue> {
-      Subst subst;
-      for (FunctionDecl* f : constMembersNamed(described->type, symbols.intern(name), subst, 0))
-        if (f->params.empty())
-        {
-          std::optional<ConstValue> self = constRead(string);
-          return constCallOn(f, subst, {}, &self, 0, &string);
-        }
-      return std::nullopt;
-    };
-    std::optional<ConstValue> chars = member("data"), size = member("size");
-    if (!chars || !size || size->kind != ConstValue::Kind::Int)
-      return std::nullopt;
-    for (int64_t i = 0; i < size->i; ++i)
-    {
-      std::optional<ConstValue> at = chars->isAddress() ? constAddressMove(*chars, i, 0)
-                                                        : constPointerArith(P::Plus, *chars, ConstValue::integer(i, types.intType()));
-      std::optional<ConstValue> c = at ? (at->isAddress() ? constReadTarget(*at, 1) : constDeref(*at)) : std::nullopt;
-      if (!c || c->kind != ConstValue::Kind::Int)
+  // projectlib's describe(project) in parts (kppDescribe(project, part, parts)): the cells shared out, the parts' texts
+  // joined in their order are describe's. Each part is an evaluation of its own on a thread of its own: build(project),
+  // then its part. The game's 50 cells took 0.72 s of a 1.0 s description on one thread (2026-12-19).
+  FunctionDecl* parted = static_cast<FunctionDecl*>(named("kppDescribe", NodeKind::FunctionDecl));
+  if (parted && parted->params.size() != 3)
+    parted = nullptr;
+  const unsigned parts = parted ? std::clamp(threads, 1u, 8u) : 1u;
+  std::vector<std::string> texts(parts), errors(parts);
+  std::vector<uint8_t> finished(parts, 0);
+  auto runPart = [&](unsigned part) {
+    std::string& text = texts[part];
+    constWhy().clear();
+    ConstBudget budget(32000000, 32000000); // (build() and describe() together, never reset at their statements: ConstBudget)
+    std::optional<ConstValue> done = constOutermost([&]() -> std::optional<ConstValue> {
+      std::vector<ConstBinding> env;
+      ConstFrame frame(&env);
+      std::optional<ConstValue> object = constConstruct(projectTy, {}, false, 0);
+      TypeContext none = contextOf(build);
+      std::optional<ConstValue> tag = object && chosen ? constValueOfDecl(chosen, none, 0) : std::nullopt;
+      if (!object || (chosen && !tag))
         return std::nullopt;
-      text.push_back(char(c->i));
+      env.push_back(constBinding(symbols.intern("project"), *object, projectTy));
+      env.back().owns = true;
+      ConstPlace whole{&env, 0, {}, projectTy};
+      if (chosen && !constWrite(ConstPlace{&env, 0, {layout->bases.size() + field}, layout->fieldTypes[field]}, *tag))
+        return std::nullopt;
+      std::vector<std::optional<ConstPlace>> places{whole};
+      std::vector<uint8_t> lvalue{1};
+      if (!constRun(build, {*constRead(whole)}, contextOf(build), 0, nullptr, &places, &lvalue))
+        return std::nullopt;
+      std::optional<ConstValue> described;
+      if (parted)
+      {
+        std::vector<std::optional<ConstPlace>> partPlaces{whole, std::nullopt, std::nullopt};
+        std::vector<uint8_t> partCategories{1, 0, 0};
+        std::vector<ConstValue> arguments{*constRead(whole), ConstValue::integer(int64_t(part), types.intType(32)),
+                                          ConstValue::integer(int64_t(parts), types.intType(32))};
+        described = constRun(parted, arguments, contextOf(parted), 0, nullptr, &partPlaces, &partCategories);
+      }
+      else
+        described = constRun(describe, {*constRead(whole)}, contextOf(describe), 0, nullptr, &places, &lvalue);
+      if (!described || !described->isObject() || !described->type)
+        return std::nullopt;
+      env.push_back(constBinding(0, *described, described->type));
+      env.back().owns = true; // destroyed with the project, after its characters are read
+      ConstPlace string{&env, 1, {}, described->type};
+      auto member = [&](const char* name) -> std::optional<ConstValue> {
+        Subst subst;
+        for (FunctionDecl* f : constMembersNamed(described->type, symbols.intern(name), subst, 0))
+          if (f->params.empty())
+          {
+            std::optional<ConstValue> self = constRead(string);
+            return constCallOn(f, subst, {}, &self, 0, &string);
+          }
+        return std::nullopt;
+      };
+      std::optional<ConstValue> chars = member("data"), size = member("size");
+      if (!chars || !size || size->kind != ConstValue::Kind::Int)
+        return std::nullopt;
+      for (int64_t i = 0; i < size->i; ++i)
+      {
+        std::optional<ConstValue> at = chars->isAddress() ? constAddressMove(*chars, i, 0)
+                                                          : constPointerArith(P::Plus, *chars, ConstValue::integer(i, types.intType()));
+        std::optional<ConstValue> c = at ? (at->isAddress() ? constReadTarget(*at, 1) : constDeref(*at)) : std::nullopt;
+        if (!c || c->kind != ConstValue::Kind::Int)
+          return std::nullopt;
+        text.push_back(char(c->i));
+      }
+      if (!constEndLocals(env, 0, 0))
+        return std::nullopt;
+      return ConstValue::integer(1, types.intType());
+    }, 0);
+    if (done)
+    {
+      finished[part] = 1;
+      return;
     }
-    if (!constEndLocals(env, 0, 0))
+    std::string why = constWhy().empty() ? "the build description is no constant" : constWhy();
+    errors[part] = constFailedAt().file ? constWhereText(constFailedAt()) + ": " + why : why;
+  };
+  std::vector<std::thread> others;
+  for (unsigned part = 1; part < parts; ++part)
+    others.emplace_back(runPart, part);
+  runPart(0);
+  for (std::thread& t : others)
+    t.join();
+  // The first part's error that failed: the one describe() on one thread stops at (a part runs build() as the first
+  // does, and its cells come after the earlier parts').
+  std::string text;
+  for (unsigned part = 0; part < parts; ++part)
+  {
+    if (!finished[part])
+    {
+      error = errors[part];
       return std::nullopt;
-    return ConstValue::integer(1, types.intType());
-  }, 0);
-  if (done)
-    return text;
-  std::string why = constWhy().empty() ? "the build description is no constant" : constWhy();
-  error = constFailedAt().file ? constWhereText(constFailedAt()) + ": " + why : why;
-  return std::nullopt;
+    }
+    text += texts[part];
+  }
+  return text;
 }
 
 auto GlobalScope::Impl::constLocal(Expr* e, const TypeContext& ctx) -> std::optional<ConstPlace>

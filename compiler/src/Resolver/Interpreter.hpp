@@ -1248,7 +1248,7 @@
   // configuration) the enumerator of that name, build(project) run on it, then describe(project),
   // whose String's characters are the answer; both destroyed after, so memory left allocated is an
   // error as in any constant. Nullopt with error, "Build.kpp:12: why", when that is no constant.
-  std::optional<std::string> runBuild(std::string_view configuration, std::string& error);
+  std::optional<std::string> runBuild(std::string_view configuration, std::string& error, unsigned threads);
 
   std::optional<ConstPlace> constLocal(Expr* e, const TypeContext& ctx);
 

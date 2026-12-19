@@ -658,7 +658,7 @@ void reportResolve(Build& build)
       {
         size_t comma = std::min(options.runBuild.find(',', start), options.runBuild.size());
         std::string error;
-        if (std::optional<std::string> text = global.runBuild(std::string_view(options.runBuild).substr(start, comma - start), error))
+        if (std::optional<std::string> text = global.runBuild(std::string_view(options.runBuild).substr(start, comma - start), error, options.threads))
           fwrite(text->data(), 1, text->size(), stdout);
         else
         {

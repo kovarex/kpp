@@ -2475,9 +2475,9 @@ void GlobalScope::clearConstantReason()
   Impl::constWhy().clear();
 }
 
-std::optional<std::string> GlobalScope::runBuild(std::string_view configuration, std::string& error)
+std::optional<std::string> GlobalScope::runBuild(std::string_view configuration, std::string& error, unsigned threads)
 {
-  return impl->runBuild(configuration, error);
+  return impl->runBuild(configuration, error, threads);
 }
 
 // typeOfAstIn's and templateArgumentIn's context: the scope, parameters and aliases at node t written in context, under args.

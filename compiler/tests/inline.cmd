@@ -124,6 +124,35 @@ if errorlevel 1 (
   echo FAIL runbuild excludes: build\tests\runbuild.excludes.txt does not describe the 2,000th exclude
   exit /b 1
 )
+rem A description made in parts at once (GlobalScope::runBuild, projectlib's kppDescribe) is describe()'s text on one
+rem thread, byte for byte: 24 cells at -j 1, 3 and 8; and the error of a cell that fails is the same at each.
+for %%j in (1 3 8) do (
+  %KPP% -j %%j --quiet --run-build matrix ..\projectlib tests\runbuild\cells.kpp tests\runbuild\settings.kpp > build\tests\runbuild.cells.%%j.txt 2>&1
+  if errorlevel 1 (
+    echo FAIL runbuild cells: kpp -j %%j --run-build of tests\runbuild\cells.kpp failed
+    type build\tests\runbuild.cells.%%j.txt
+    exit /b 1
+  )
+  %KPP% -j %%j --quiet --run-build matrix ..\projectlib tests\runbuild\cells.kpp tests\runbuild\cells_fail.kpp > build\tests\runbuild.cells_fail.%%j.txt 2>&1
+  if not errorlevel 1 (
+    echo FAIL runbuild cells: kpp -j %%j --run-build of tests\runbuild\cells.kpp with cells_fail.kpp did not fail
+    exit /b 1
+  )
+)
+for %%f in (cells cells_fail) do for %%j in (3 8) do (
+  fc /b build\tests\runbuild.%%f.1.txt build\tests\runbuild.%%f.%%j.txt > nul
+  if errorlevel 1 (
+    echo FAIL runbuild cells: build\tests\runbuild.%%f.%%j.txt differs from -j 1's build\tests\runbuild.%%f.1.txt
+    fc build\tests\runbuild.%%f.1.txt build\tests\runbuild.%%f.%%j.txt
+    exit /b 1
+  )
+)
+findstr /c:"cells.kpp:27: a call to puts" build\tests\runbuild.cells_fail.8.txt > nul
+if errorlevel 1 (
+  echo FAIL runbuild cells: build\tests\runbuild.cells_fail.8.txt does not say the failing cell's error
+  type build\tests\runbuild.cells_fail.8.txt
+  exit /b 1
+)
 echo ok   runbuild
 exit /b 0
 

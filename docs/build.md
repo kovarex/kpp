@@ -234,9 +234,9 @@ start.
   `project.setting("SDK", "C:/sdk")`, so a build depends only on its files and its arguments. The arguments are part
   of the server's key.
 - **Its result is kept** until build.kpp, projectlib, the settings or kpp change.
-- **Its budget:** `build()` and `describe()` run as one evaluation of at most 32 million steps and 32 million values
-  made, where a constant expression has a million steps (the interpreter's ConstBudget), and a loop that never ends
-  stops at its line with "an evaluation of more than 32 million steps".
+- **Its budget:** `build()` and a part of `describe()` (below, "How build.kpp runs") run as one evaluation of at most
+  32 million steps and 32 million values made, where a constant expression has a million steps (the interpreter's
+  ConstBudget), and a loop that never ends stops at its line with "an evaluation of more than 32 million steps".
 
 ```kpp
 void build(Project& project)
@@ -329,6 +329,12 @@ compiler/src/Project/ and projectlib/Project.kpp; tests/project.ps1 in run_tests
   `build\kpp\settings.kpp` (the `--set` values and the project's name), through the compile server. The interpreter
   (GlobalScope::runBuild) default-constructs a Project, runs build(project) and then projectlib's
   `String describe(const Project&)` (which runs configure() for every cell), and kpp reads the text it returns.
+  The description is made in parts at once, as many as kpp's threads and at most 8: each part is an evaluation on a
+  thread of its own that runs build(project) and then `kppDescribe(project, part, parts)`, the part of describe()'s
+  text with its share of the cells, in their order (the lines before the cells in the first part, those after them
+  in the last), and the parts joined in order are describe()'s text, whatever the number of parts. A cell needs
+  nothing of another (configure() has a copy of its own, and build.kpp writes no global), and an error is the first
+  part's that has one, which is the one describe() on one thread stops at.
   Nothing is linked or run. An I/O call in build() is an error naming it: `build.kpp:4: a call to puts, a C function,
   which has no body to run at compile time`. The result is kept, keyed by build.kpp, projectlib, the settings and kpp
   itself.

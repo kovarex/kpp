@@ -1,0 +1,12 @@
+// The settings kpp generates beside build.kpp (compiler/src/Project/Describe.cpp, settingsSource), for cells.kpp with
+// `--set fail=server-asan`: configure() fails in that cell.
+std::StringView kppSetting(std::StringView name, std::StringView otherwise)
+{
+  if (name == "fail")
+    return "server-asan";
+  return otherwise;
+}
+
+std::StringView kppProjectName() { return "cells"; }
+std::StringView kppCommandLineTarget() { return ""; }
+std::StringView kppHostTarget() { return "windows"; }

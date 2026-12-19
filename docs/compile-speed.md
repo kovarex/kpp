@@ -40,6 +40,14 @@ without freeing what it built. A project build's own process (`--no-server`) tel
 before it ends, and the link starts then: on POSIX the operating system's taking back of the memory runs beside the
 link instead of before it.
 
+### The build description
+
+A build from scratch first describes the build ([build.md](build.md), "How build.kpp runs"): build.kpp in the
+interpreter, then the build.kpp of each library it uses. The interpreter runs on one thread per evaluation, so the
+description is made in parts on up to 8 threads, each running build() and its share of the cells. projectlib writes
+the description's lines with String's append rather than `<<`, whose pieces cost the interpreter more calls. The
+description and the libraries' are kept in build\kpp, so an edit build makes none of this again.
+
 ### The front end in parallel
 
 The files are read, lexed and parsed on every thread (`-j N`, the hardware threads by default). Then one pool
