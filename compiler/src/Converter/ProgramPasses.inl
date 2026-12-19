@@ -182,7 +182,202 @@ struct NotEqualsAcross
   {
     return std::string(owner) + "|" + params + "|" + (isConst ? "c" : "");
   }
+  // The classes of every output file by name (noteClassHeads), for a virtual operator!=: C++ has two functions to
+  // override where kpp has one ==, so where a class derived from its class declares == alone, its objects' a != b runs
+  // the base's != in C++ and the derived == negated in kpp. derived: a name, the classes naming it as a base and the
+  // aliases naming it (`using A = X<T>;`, `typedef X Self;`), by last name; comparing: the classes overriding an
+  // operator== or operator!=; templateBases: the classes whose base is a template parameter (any class may be theirs).
+  std::map<std::string, std::set<std::string>> derived;
+  std::set<std::string> comparing, templateBases;
+  // Whether a class derived from one named so, or one the conversion cannot tell apart from such, overrides == or !=.
+  bool descendantCompares(const std::string& name) const
+  {
+    auto subtreeCompares = [&](const std::string& root, bool withRoot)
+    {
+      std::set<std::string> seen{root};
+      std::vector<std::string> next{root};
+      while (!next.empty())
+      {
+        std::string at = next.back();
+        next.pop_back();
+        if ((withRoot || at != root) && comparing.count(at))
+          return true;
+        if (auto it = derived.find(at); it != derived.end())
+          for (const std::string& d : it->second)
+            if (seen.insert(d).second)
+              next.push_back(d);
+      }
+      return false;
+    };
+    for (const std::string& w : templateBases)
+      if (subtreeCompares(w, true))
+        return true;
+    return subtreeCompares(name, false);
+  }
 };
+
+// The class heads and aliases of an output file, for NotEqualsAcross::descendantCompares, read from its tokens alone
+// (every file's: a class derived from another file's need not mention an operator).
+static void noteClassHeads(const std::string& text, NotEqualsAcross& across)
+{
+  SymbolTable symbols;
+  LexResult lexed = lex(text, symbols);
+  const std::vector<Token>& toks = lexed.tokens;
+  auto spell = [&](uint32_t t) { return std::string(std::string_view(text).substr(toks[t].offset, toks[t].length)); };
+  auto identifier = [&](uint32_t t) { return t < toks.size() && toks[t].getKind() == TokenKind::Identifier; };
+  // (the token after the `<...>` that starts at open)
+  auto pastAngles = [&](uint32_t open)
+  {
+    int depth = 0;
+    for (uint32_t k = open; k < toks.size(); ++k)
+    {
+      if (toks[k].is(P::Less))
+        ++depth;
+      else if (toks[k].is(P::Greater))
+        --depth;
+      else if (toks[k].is(P::Shr))
+        depth -= 2;
+      else if (toks[k].is(P::Semi) || toks[k].is(P::LBrace))
+        return k;
+      if (depth <= 0)
+        return k + 1;
+    }
+    return uint32_t(toks.size());
+  };
+  // The file's template parameters, by name: `template<typename T, class Base>`
+  std::set<std::string> templateParams;
+  for (uint32_t t = 0; t + 1 < toks.size(); ++t)
+  {
+    if (!toks[t].is(Kw::template_) || !toks[t + 1].is(P::Less))
+      continue;
+    for (uint32_t k = t + 2, end = pastAngles(t + 1); k + 1 < end && k + 1 < toks.size(); ++k)
+    {
+      if (!toks[k].is(Kw::typename_) && !toks[k].is(Kw::class_))
+        continue;
+      uint32_t at = toks[k + 1].is(P::Ellipsis) ? k + 2 : k + 1; // (`typename... Ts`)
+      if (identifier(at))
+        templateParams.insert(spell(at));
+    }
+  }
+  for (uint32_t t = 0; t + 2 < toks.size(); ++t)
+  {
+    // an alias: `using A = ...;`, `typedef ... A;` (each name of what it names counts it as derived)
+    if (toks[t].is(Kw::using_) && identifier(t + 1) && toks[t + 2].is(P::Assign))
+    {
+      std::string alias = spell(t + 1);
+      for (uint32_t k = t + 3; k < toks.size() && !toks[k].is(P::Semi); ++k)
+        if (identifier(k))
+          across.derived[spell(k)].insert(alias);
+      continue;
+    }
+    if (toks[t].is(Kw::typedef_))
+    {
+      uint32_t end = t + 1;
+      int depth = 0;
+      for (; end < toks.size() && !(depth == 0 && toks[end].is(P::Semi)); ++end)
+        if (toks[end].is(P::LBrace))
+          ++depth;
+        else if (toks[end].is(P::RBrace))
+          --depth;
+      if (end < toks.size() && identifier(end - 1) && depth == 0)
+      {
+        std::string alias = spell(end - 1);
+        for (uint32_t k = t + 1; k + 1 < end; ++k)
+          if (identifier(k))
+            across.derived[spell(k)].insert(alias);
+      }
+      continue;
+    }
+    if (!(toks[t].is(Kw::class_) || toks[t].is(Kw::struct_) || toks[t].is(Kw::union_)) || (t > 0 && toks[t - 1].is(Kw::enum_)))
+      continue;
+    uint32_t k = t + 1;
+    // (attributes and alignas before the name)
+    while (k < toks.size() && (toks[k].is(P::LBracket) || toks[k].is(Kw::alignas_)))
+    {
+      int depth = 0;
+      for (; k < toks.size(); ++k)
+      {
+        if (toks[k].is(P::LBracket) || toks[k].is(P::LParen))
+          ++depth;
+        else if ((toks[k].is(P::RBracket) || toks[k].is(P::RParen)) && --depth == 0)
+          break;
+      }
+      ++k;
+    }
+    if (!identifier(k))
+      continue;
+    std::string name = spell(k);
+    ++k;
+    if (k < toks.size() && toks[k].is(P::Less))
+      k = pastAngles(k); // (a specialization's arguments)
+    if (identifier(k) && spell(k) == "final")
+      ++k;
+    if (k >= toks.size() || !(toks[k].is(P::Colon) || toks[k].is(P::LBrace)))
+      continue;
+    if (toks[k].is(P::Colon))
+    {
+      // the bases, each by the last name outside its template arguments (`public IteratorBase<Traits, Tag>`,
+      // `public ViewEdgeInternal::ViewEdgeIterator`)
+      std::string last;
+      bool templateBase = false;
+      int depth = 0;
+      for (++k; k < toks.size(); ++k)
+      {
+        if (toks[k].is(P::Less) || toks[k].is(P::LParen))
+          ++depth;
+        else if (toks[k].is(P::Greater) || toks[k].is(P::RParen))
+          --depth;
+        else if (toks[k].is(P::Shr))
+          depth -= 2;
+        else if (depth == 0 && (toks[k].is(P::Comma) || toks[k].is(P::LBrace) || toks[k].is(P::Semi)))
+        {
+          if (!last.empty())
+          {
+            across.derived[last].insert(name);
+            templateBase = templateBase || templateParams.count(last);
+          }
+          last.clear();
+          if (!toks[k].is(P::Comma))
+            break;
+        }
+        else if (depth == 0 && identifier(k))
+          last = spell(k);
+      }
+      if (k >= toks.size() || !toks[k].is(P::LBrace))
+        continue;
+      if (templateBase)
+        across.templateBases.insert(name);
+    }
+    // (its body: an operator== or operator!= of its own that says override. Only a member overrides, and an override
+    // the converter leaves unmarked is an error in kpp, so one with no `override` overrides nothing: nlohmann json's
+    // byte_container_with_subtype comparing itself, lemon's MapExtender whose iterators, classes of their own, compare)
+    int depth = 0;
+    for (uint32_t b = k; b + 1 < toks.size(); ++b)
+    {
+      if (toks[b].is(P::LBrace))
+        ++depth;
+      else if (toks[b].is(P::RBrace) && --depth == 0)
+        break;
+      else if (depth == 1 && toks[b].is(Kw::operator_) && (toks[b + 1].is(P::EqEq) || toks[b + 1].is(P::NotEq)))
+      {
+        int parens = 0;
+        bool overrides = false;
+        for (uint32_t d = b + 2; d < toks.size() && !(parens == 0 && (toks[d].is(P::LBrace) || toks[d].is(P::Semi))); ++d)
+          if (toks[d].is(P::LParen))
+            ++parens;
+          else if (toks[d].is(P::RParen))
+            --parens;
+          else if (parens == 0 && identifier(d) && spell(d) == "override")
+            overrides = true;
+        if (overrides)
+        {
+          across.comparing.insert(name);
+          break;
+        }
+      }
+    }
+  }
+}
 
 static void noteNotEqualsAcross(const std::string& text, NotEqualsAcross& across)
 {
@@ -659,6 +854,105 @@ static std::string withNotEqualsDropped(const std::string& text, Counts& counts,
   std::stable_partition(notEquals.begin(), notEquals.end(), [](const Function& x) { return x.f->body != nullptr; });
   auto keyOf = [](const Function& x) { return std::to_string(uintptr_t(x.scope)) + "|" + x.params + "|" + (x.isConst ? "c" : ""); };
   std::map<std::string, char> decided; // 'd' dropped, 'm' made the ==
+  // the `;` that ends the statement starting at start, at its depth (UINT32_MAX: none)
+  auto statementEnd = [&](uint32_t start) -> uint32_t
+  {
+    int depth = 0;
+    for (uint32_t k = start; k < toks.size(); ++k)
+    {
+      if (toks[k].is(P::LParen) || toks[k].is(P::LBracket) || toks[k].is(P::LBrace))
+        ++depth;
+      else if (toks[k].is(P::RParen) || toks[k].is(P::RBracket) || toks[k].is(P::RBrace))
+        --depth;
+      else if (depth == 0 && toks[k].is(P::Semi))
+        return k;
+    }
+    return UINT32_MAX;
+  };
+  auto paramName = [&](FunctionDecl* g, size_t k) -> std::string
+  {
+    auto* p = static_cast<ParamDecl*>(g->params[k]);
+    return p->name == UINT32_MAX ? std::string() : std::string(symbols.name(p->name));
+  };
+  // Whether a comparison (a node '=' or 'n') compares g's own operands in their order: `*this` and its parameter for a
+  // member, its two parameters for a free function or a friend
+  auto ownPair = [&](FunctionDecl* g, const Node& x) -> bool
+  {
+    if (x.kind != '=' && x.kind != 'n')
+      return false;
+    std::string a = joined(x.kids[0].from, x.kids[0].to), b = joined(x.kids[1].from, x.kids[1].to);
+    bool member = ((g->parent && g->parent->kind == NodeKind::ClassDecl) || g->name.parts.size() > 1) && !(g->flags & (DF_Static | DF_Friend));
+    if (member)
+      return g->params.size() == 1 && a == "*this" && !paramName(g, 0).empty() && b == paramName(g, 0);
+    return g->params.size() == 2 && !paramName(g, 0).empty() && a == paramName(g, 0) && b == paramName(g, 1);
+  };
+  // Whether g's body is one return of its own operands' == or != (as ownPair) negated: `return !(*this != other);`,
+  // `return (!((*this) != m));`, `return !operator==(other);` (kind: '=' or 'n')
+  auto returnsOwnNegated = [&](FunctionDecl* g, char kind) -> bool
+  {
+    if (!g->body || g->body->kind != NodeKind::BlockStmt)
+      return false;
+    auto* b = static_cast<BlockStmt*>(g->body);
+    if (b->stmts.size() != 1 || !b->stmts[0] || b->stmts[0]->kind != NodeKind::ReturnStmt)
+      return false;
+    uint32_t from = b->stmts[0]->token + 1, to = statementEnd(from);
+    Node x;
+    if (to == UINT32_MAX || to == from || !parse(from, to, x) || x.kind != '!')
+      return false;
+    const Node& inner = x.kids[0];
+    if (inner.kind == kind)
+      return ownPair(g, inner);
+    if (g->params.size() != 1 || paramName(g, 0).empty() || g->flags & (DF_Static | DF_Friend))
+      return false;
+    std::string call = joined(inner.from, inner.to), op = kind == '=' ? "operator==(" : "operator!=(";
+    return call == op + paramName(g, 0) + ")" || call == "this->" + op + paramName(g, 0) + ")";
+  };
+  // The edits that make g's every return give the negation of its value (its lambdas' and local classes' returns
+  // aside): `true` and `false` swapped, a leading `!` taken away, `x != y` written `x == y` (and an or of such, an and of
+  // ==: in kpp, a != b is !(a == b)), any other value `!(value)`. False where a return has no value.
+  auto negatedReturns = [&](FunctionDecl* g, std::vector<Edit>& out) -> bool
+  {
+    std::vector<ReturnStmt*> returns;
+    forEachNodeExcept(
+      g->body, [&](::Node* x) { if (x->kind == NodeKind::ReturnStmt) returns.push_back(static_cast<ReturnStmt*>(x)); },
+      [](::Node* x) { return x->kind == NodeKind::LambdaExpr || x->kind == NodeKind::ClassDecl; });
+    if (returns.empty())
+      return false;
+    for (ReturnStmt* r : returns)
+    {
+      uint32_t from = r->token + 1, to = statementEnd(from);
+      if (!r->value || to == UINT32_MAX || to == from)
+        return false;
+      Node x;
+      bool parsed = parse(from, to, x);
+      std::multiset<std::pair<std::string, std::string>> unused;
+      if (to == from + 1 && (spell(from) == "true" || spell(from) == "false"))
+        out.push_back({toks[from].offset, toks[from].length, spell(from) == "true" ? "false" : "true"});
+      else if (parsed && x.kind == '!')
+        out.push_back({toks[x.from].offset, toks[x.from].length, ""});
+      else if (parsed && x.kind != 'a' && terms(x, '|', 'n', unused, g))
+      {
+        std::function<void(const Node&)> flip = [&](const Node& y)
+        {
+          if (y.kind == 'n')
+            out.push_back({toks[y.op].offset, toks[y.op].length, "=="});
+          else if (y.kind == '|')
+          {
+            out.push_back({toks[y.op].offset, toks[y.op].length, toks[y.op].is(P::OrOr) ? "&&" : "&"});
+            flip(y.kids[0]);
+            flip(y.kids[1]);
+          }
+        };
+        flip(x);
+      }
+      else
+      {
+        out.push_back({toks[from].offset, 0, "!("});
+        out.push_back({toks[to - 1].offset + toks[to - 1].length, 0, ")"});
+      }
+    }
+    return true;
+  };
   for (const Function& n : notEquals)
   {
     FunctionDecl* f = n.f;
@@ -667,15 +961,18 @@ static std::string withNotEqualsDropped(const std::string& text, Counts& counts,
       keep(n, "it returns " + std::string(spell(f->returnType->token)) + ", not bool");
       continue;
     }
-    if (f->flags & (DF_Virtual | DF_Override))
-    {
-      keep(n, "virtual");
-      continue;
-    }
     const Function* eq = nullptr;
     for (const Function& e : equals)
-      if (e.scope == n.scope && e.params == n.params && e.isConst == n.isConst)
-        eq = &e;
+      if (e.scope == n.scope && e.params == n.params && e.isConst == n.isConst && (!eq || !eq->f->body))
+        eq = &e; // (its definition rather than a declaration of it)
+    // A virtual one (or one beside a virtual ==) goes by the rules below only where its class has its == and no class
+    // derived from it overrides == or != (NotEqualsAcross::descendantCompares); otherwise only where it returns its
+    // object's == negated, which the call dispatches as kpp's `!(a == b)` does (`return !(*this == other);`).
+    bool overridable = (f->flags & (DF_Virtual | DF_Override)) || (eq && (eq->f->flags & (DF_Virtual | DF_Override)));
+    std::string ownerName;
+    if (n.scope && n.scope->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n.scope)->name.empty())
+      ownerName = std::string(symbols.name(static_cast<ClassDecl*>(n.scope)->name.last().symbol));
+    bool dispatchedOnly = overridable && (!eq || ownerName.empty() || !across || across->descendantCompares(ownerName));
     if (f->flags & DF_Default)
     {
       removeDeclaration(f);
@@ -738,6 +1035,27 @@ static std::string withNotEqualsDropped(const std::string& text, Counts& counts,
       return to < toks.size() && from < to;
     };
     uint32_t from = 0, to = 0;
+    if (dispatchedOnly)
+    {
+      // (Freestyle's Interface0DIteratorNested: `virtual bool operator!=(const Interface0DIteratorNested &it) const {
+      // return !(*this == it); }` beside a pure virtual ==, which the iterators derived from it override)
+      if (returnsOwnNegated(f, '='))
+      {
+        removeDeclaration(f);
+        decided[keyOf(n)] = 'd';
+        counts.add("operator!= dropped: virtual, the negation of its object's ==");
+        continue;
+      }
+      if (!f->body)
+        if (auto d = decided.find(keyOf(n)); d != decided.end() && d->second == 'd')
+        {
+          removeDeclaration(f);
+          counts.add("operator!= declaration dropped with its definition");
+          continue;
+        }
+      keep(n, eq ? "virtual, a class derived from its class overrides == or !=" : "virtual, no == of its parameters beside it");
+      continue;
+    }
     if (f->flags & DF_Delete)
     {
       // `friend bool operator!=(const TSet&, const TSet&) = delete;` beside a deleted == (Unreal's containers): kpp's
@@ -760,6 +1078,13 @@ static std::string withNotEqualsDropped(const std::string& text, Counts& counts,
         counts.add("operator!= declaration dropped with its definition");
         continue;
       }
+      // (its definition made the ==, the == it was beside dropped: that =='s declaration stays, where there is one)
+      if (auto d = decided.find(keyOf(n)); d != decided.end() && d->second == 'm' && eq)
+      {
+        removeDeclaration(f);
+        counts.add("operator!= declaration dropped: its definition made the ==");
+        continue;
+      }
       if (across && eq && n.scope && n.scope->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n.scope)->name.empty() &&
           f->name.parts.size() == 1 &&
           across->drops(NotEqualsAcross::key(symbols.name(static_cast<ClassDecl*>(n.scope)->name.last().symbol), n.params, n.isConst)))
@@ -776,6 +1101,20 @@ static std::string withNotEqualsDropped(const std::string& text, Counts& counts,
           keep(n, "its definition in another file");
           continue;
         }
+      // `template <typename T2> bool operator!=(scoped_array<T2> const& p2) const;` beside an == declared alike, neither
+      // defined (libmv's scoped_array, Google's way to forbid comparing two kinds of it): a template's member that the
+      // program does not define is called by no program that builds, and kpp's a != b, !(a == b), calls that ==,
+      // undefined and private as the != was
+      bool templated = f->isTemplate || (n.scope && n.scope->kind == NodeKind::ClassDecl && n.scope->isTemplate);
+      if (eq && templated && !eq->f->body && !(eq->f->flags & (DF_Default | DF_Delete)) &&
+          std::none_of(notEquals.begin(), notEquals.end(), [&](const Function& x) { return x.f->body && keyOf(x) == keyOf(n); }) &&
+          std::none_of(equals.begin(), equals.end(), [&](const Function& x) { return x.f->body && keyOf(x) == keyOf(*eq); }))
+      {
+        removeDeclaration(f);
+        decided[keyOf(n)] = 'd';
+        counts.add("operator!= dropped: a template's, declared and never defined, as its == is");
+        continue;
+      }
       if (!eq)
       {
         // A declaration whose body is elsewhere (a class template's member defined below its class, Unreal's
@@ -792,6 +1131,24 @@ static std::string withNotEqualsDropped(const std::string& text, Counts& counts,
         continue;
       }
       keep(n, "no body here");
+      continue;
+    }
+    // An == written as this != negated (`return !(a != b);`, Blender's iterators, Freestyle's materials): the != is the
+    // test, so it is made the ==, each of its returns negated, and that == goes (its declaration elsewhere stays)
+    if (eq && eq->f->body && eq->f->params.size() == f->params.size() && returnsOwnNegated(eq->f, 'n'))
+    {
+      std::vector<Edit> negation;
+      uint32_t opTok = operatorToken(f);
+      if (opTok >= f->endToken || !negatedReturns(f, negation))
+      {
+        keep(n, "its == is written through !=, a return of it not read");
+        continue;
+      }
+      removeDeclaration(eq->f);
+      edits.push_back({toks[opTok].offset, toks[opTok].length, "=="});
+      edits.insert(edits.end(), negation.begin(), negation.end());
+      counts.add("operator!= made the ==, its == written through it dropped");
+      decided[keyOf(n)] = 'm';
       continue;
     }
     Node e;
@@ -866,6 +1223,29 @@ static std::string withNotEqualsDropped(const std::string& text, Counts& counts,
             return xe != UINT32_MAX && ye != UINT32_MAX && xe > a->token + 1 && ye > b->token + 1 &&
                    negates(a->token + 1, xe, f, b->token + 1, ye, eq->f);
           }
+          case NodeKind::ForStmt:
+          case NodeKind::RangeForStmt:
+          case NodeKind::WhileStmt:
+          {
+            // (the same head, from the keyword to the body, and the bodies each other's negation: Freestyle's Vec,
+            // `for (uint i = 0; i < N; i++) { if (this->_coord[i] != v[i]) { return true; } } return false;`)
+            auto body = [](Stmt* s) -> Stmt*
+            {
+              if (s->kind == NodeKind::ForStmt)
+                return static_cast<ForStmt*>(s)->body;
+              if (s->kind == NodeKind::RangeForStmt)
+                return static_cast<RangeForStmt*>(s)->body;
+              return static_cast<WhileStmt*>(s)->body;
+            };
+            Stmt* xb = body(a);
+            Stmt* yb = body(b);
+            if (!xb || !yb || xb->token <= a->token || yb->token <= b->token)
+              return false;
+            for (uint32_t k = a->token; k < xb->token; ++k)
+              if (toks[k].is(Kw::return_) || toks[k].is(Kw::throw_))
+                return false;
+            return joinedOf(a->token, xb->token, f) == joinedOf(b->token, yb->token, eq->f) && negatedStatement(xb, yb);
+          }
           case NodeKind::IfStmt:
           {
             auto* x = static_cast<IfStmt*>(a);
@@ -899,6 +1279,21 @@ static std::string withNotEqualsDropped(const std::string& text, Counts& counts,
         decided[keyOf(n)] = 'd';
         counts.add("operator!= dropped: statement by statement the negation of ==");
         continue;
+      }
+      if (!eq)
+      {
+        // (made the ==, each return negated: Blender's workbench `bool operator!=(const View3DShading &a, const
+        // View3DShading &b)`, a run of `if (a.x != b.x) { return true; }` ending `return false;`)
+        std::vector<Edit> negation;
+        uint32_t opTok = operatorToken(f);
+        if (opTok < f->endToken && negatedReturns(f, negation))
+        {
+          edits.push_back({toks[opTok].offset, toks[opTok].length, "=="});
+          edits.insert(edits.end(), negation.begin(), negation.end());
+          counts.add("operator!= made the == it negates: no == of its parameters");
+          decided[keyOf(n)] = 'm';
+          continue;
+        }
       }
       keep(n, "a body other than one return");
       continue;
