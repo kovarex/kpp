@@ -5338,7 +5338,15 @@
             i += 4;
             continue;
           }
-          todo(t.offset, "using std::" + name + ": a std name the converter has no kpp name for");
+          // One the converter has no kpp name for goes too, with its TODO: its uses stay `std::NAME` or NAME, which kpp's
+          // check says are not declared where they are written. (Until 2026-12-19 it was kept, and the token pass wrote
+          // glog's `using std::setw;` as `using setw;`, a using-declaration of nothing, which made setw count as declared in
+          // every file of the program and hid Imath's 20 uses of it from the check, to fail at code generation.)
+          todo(t.offset, "using std::" + name + ": a std name the converter has no kpp name for; the declaration is removed");
+          removeWholeLine(t.offset, endOffset(i + 4));
+          counts.add("using-declarations of std names with no kpp name removed");
+          i += 4;
+          continue;
         }
         if (i < chronoUsingEnd && t.getKind() == TokenKind::Identifier &&
             !(i > 0 && (toks[i - 1].is(P::Dot) || afterMemberArrow(i) || toks[i - 1].is(P::ColonColon))))
