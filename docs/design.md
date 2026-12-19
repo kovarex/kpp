@@ -2123,8 +2123,14 @@ by one, again at every upstream update.
 - A header's own names stay global: `private` would keep them from the files that include it. A renaming list
   (private-names.txt) stays for those that would clash, renamed with their file's name.
 - A source file's alias at namespace scope whose name another file declares as an alias too (each of two files'
-  `typedef struct MemHead {...} MemHead;`) gets its file's name after it (`MemHeadOfmallocn_guarded_impl`), wherever
-  the file names it: in its code, and in the text its macros write there.
+  `typedef struct MemHead {...} MemHead;`), or a C++ source file's whose name another file declares as a class or an
+  enumeration at a namespace's scope (`using LaplacianSystem = BLaplacianSystem;` beside a header's `struct
+  LaplacianSystem`; not an alias of a class of its file of that name), gets its file's name after it
+  (`MemHeadOfmallocn_guarded_impl`), wherever the file names it: in its code, and in the text its macros write there.
+- C++: a source file's class or enumeration at a namespace's scope that another source file defines too, of its name in
+  its namespace (an inline namespace's names are its enclosing one's), and that no header declares, is `private`: C++
+  keeps each in its translation unit, and kpp's one scope would make the name ambiguous in both files. One a typedef
+  declares goes with its alias, renamed.
 - A `.c` file's static that the headers it includes name only as a struct's member or a parameter is its file's,
   `private`, as any other; one a header names otherwise stays the program's.
 - C's scopes that kpp has not. The enumerators of an enumeration defined in a struct or a union are the file scope's

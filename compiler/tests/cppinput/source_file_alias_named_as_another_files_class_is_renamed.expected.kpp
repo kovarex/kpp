@@ -1,0 +1,35 @@
+// cppinput: a source file's namespace-scope alias named as another file's class (or enumeration) at a namespace's scope
+// gets its file's name after it, as one named as another file's alias does (in C++ it is the file's own, in kpp every
+// namespace-scope name is the program's): Blender's bmo_smooth_laplacian.cc's `using LaplacianSystem =
+// BLaplacianSystem;` in namespace blender, beside meshlaplacian.h's and meshlaplacian.cc's `struct LaplacianSystem`
+// there, was "declared twice". Not a file's alias of its own class's name, `typedef struct Link Link;` (beside another
+// file's Link, each class its file's own).
+namespace mesh
+{
+	struct SmoothSystem
+	{
+		i32 vertexCount = 0;
+		f32 minArea = 0;
+	};
+	using LaplacianSystemOfsource_file_alias_named_as_another_files_class_is_renamed = SmoothSystem;
+
+	typedef struct Link Link;
+	private struct Link
+	{
+		i32 value = 2;
+	};
+
+	private i32 smooth(const LaplacianSystemOfsource_file_alias_named_as_another_files_class_is_renamed* system)
+	{
+		Link link;
+		return system->vertexCount + link.value;
+	}
+
+	i32 smoothCount()
+	{
+		LaplacianSystemOfsource_file_alias_named_as_another_files_class_is_renamed system{3, 0.5f};
+		return smooth(&system);
+	}
+}
+
+i32 main() { return mesh::smoothCount() + mesh::laplacianCount(4) == 9 ? 0 : 1; }

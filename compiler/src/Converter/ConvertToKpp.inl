@@ -1498,6 +1498,80 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       }
     }
   }
+  // C++: a source file's class or enumeration at a namespace's scope that another source file defines too, of the same
+  // name in the same namespace (an inline namespace's names its enclosing one's), and that no header declares: C++ keeps
+  // each in its translation unit, two classes (or a violation of the one-definition rule), kpp's top level holds both in
+  // one scope, where each file's use of the name is ambiguous. Each is its file's own, written private
+  // (FileConverter::ownTypes), as an anonymous namespace's is: its file's name hides any other of its spelling there
+  // (design.md 15). (Blender's sculpt brushes: multiplane_scrape.cc's `struct LocalData` in namespace
+  // blender::ed::sculpt_paint::brushes beside 24 other brushes' own, each in an inline namespace of its file,
+  // `inline namespace topology_slide_cc { struct LocalData { ... }; }`: 134 errors of kpp's check of its conversion.)
+  // A class a header declares stays the program's: a source file's definition of it can be the header's.
+  std::set<const Decl*> ownTypes;
+  {
+    auto isSource = [&](const ConvertInput& in)
+    {
+      std::string ext = in.path.extension().string();
+      return !in.c && in.parsed && !in.parsed->isImported && (ext == ".cpp" || ext == ".cc" || ext == ".cxx");
+    };
+    // "a::b::Name" -> its source files' definitions
+    std::map<std::string, std::vector<std::pair<const Decl*, const ConvertInput*>>> defined;
+    std::set<std::string> declaredInHeaders;
+    auto collect = [&](auto& self, Span<Decl*> decls, const std::string& key, const ConvertInput& in, bool source) -> void
+    {
+      for (Decl* d : decls)
+      {
+        const QualifiedName* name = nullptr;
+        bool definition = false;
+        switch (d->kind)
+        {
+          case NodeKind::NamespaceDecl:
+          {
+            auto* n = static_cast<NamespaceDecl*>(d);
+            if (n->name == UINT32_MAX && n->nested.empty())
+            {
+              if (!source) // (an anonymous namespace's in a source file: private already)
+                self(self, n->decls, key, in, source);
+              continue;
+            }
+            std::string inner = !n->nested.empty() ? nameText(n->nested, symbols) : std::string(symbols.name(n->name));
+            self(self, n->decls, n->isInline ? key : key + inner + "::", in, source);
+            continue;
+          }
+          case NodeKind::ClassDecl:
+            name = &static_cast<ClassDecl*>(d)->name;
+            definition = static_cast<ClassDecl*>(d)->isDefinition;
+            break;
+          case NodeKind::EnumDecl:
+            name = &static_cast<EnumDecl*>(d)->name;
+            definition = static_cast<EnumDecl*>(d)->isDefinition;
+            break;
+          default: continue;
+        }
+        if (name->parts.size() != 1 || name->last().symbol == UINT32_MAX || name->last().hasTemplateArgs || (d->flags & DF_ExternC))
+          continue;
+        std::string qualified = key + std::string(symbols.name(name->last().symbol));
+        if (!source)
+          declaredInHeaders.insert(qualified);
+        else if (definition)
+          defined[qualified].push_back({d, &in});
+      }
+    };
+    for (const ConvertInput& in : inputs)
+      if (!in.c && in.parsed && !in.parsed->isImported)
+        collect(collect, in.parsed->decls, "", in, isSource(in));
+    for (const auto& [qualified, definitions] : defined)
+    {
+      if (declaredInHeaders.count(qualified))
+        continue;
+      std::set<const ConvertInput*> files;
+      for (const auto& [d, in] : definitions)
+        files.insert(in);
+      if (files.size() > 1)
+        for (const auto& [d, in] : definitions)
+          ownTypes.insert(d);
+    }
+  }
   // C: every macro constant of a C library is written out at its uses, in the files that see it,
   // as the preprocessor does. A C macro holds in one translation unit, a kpp constant is a name of
   // the whole program: gzguts.h's `#define COPY 1` met inflate.h's enumerator COPY, inftrees.h's
@@ -3853,13 +3927,42 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   std::map<std::string, std::set<const void*>> aliasFiles;
   for (const AliasDeclaration& a : aliases)
     aliasFiles[a.name].insert(a.file);
+  // (or as another file's class or enumeration at a namespace's scope: Blender's bmo_smooth_laplacian.cc's `using
+  // LaplacianSystem = BLaplacianSystem;` in namespace blender, beside meshlaplacian.h's and meshlaplacian.cc's `struct
+  // LaplacianSystem` there, 89 errors of kpp's check of its conversion)
+  std::map<std::string, std::set<const void*>> typeFiles;
+  {
+    auto collectTypes = [&](auto& self, Span<Decl*> decls, const ConvertInput& in) -> void
+    {
+      for (Decl* d : decls)
+      {
+        const QualifiedName* name = d->kind == NodeKind::ClassDecl  ? &static_cast<ClassDecl*>(d)->name
+                                    : d->kind == NodeKind::EnumDecl ? &static_cast<EnumDecl*>(d)->name
+                                                                    : nullptr;
+        if (d->kind == NodeKind::NamespaceDecl)
+          self(self, static_cast<NamespaceDecl*>(d)->decls, in);
+        else if (name && name->parts.size() == 1 && name->last().symbol != UINT32_MAX)
+          typeFiles[std::string(symbols.name(name->last().symbol))].insert(&in);
+      }
+    };
+    for (const ConvertInput& in : inputs)
+      if (in.parsed && !in.parsed->isImported)
+        collectTypes(collectTypes, in.parsed->decls, in);
+  }
+  // (not a C file's typedef, of the tag's other namespace, nor one of a file that declares a class of the name too, its
+  // `typedef struct Link Link;`)
+  auto typeOfAnotherFile = [&](const AliasDeclaration& a)
+  {
+    auto files = typeFiles.find(a.name);
+    return !static_cast<const ConvertInput*>(a.file)->c && files != typeFiles.end() && !files->second.count(a.file);
+  };
   std::map<const void*, std::map<std::string, std::string>> fileAliasRenames;
   std::map<const void*, std::map<std::string, std::set<std::string>>> fileAliasScopes;
   for (const AliasDeclaration& a : aliases)
   {
     const ConvertInput& in = *static_cast<const ConvertInput*>(a.file);
     std::string ext = in.path.extension().string();
-    if (!a.namespaceScope || (ext != ".cpp" && ext != ".cc" && ext != ".c") || aliasFiles[a.name].size() < 2)
+    if (!a.namespaceScope || (ext != ".cpp" && ext != ".cc" && ext != ".c") || (aliasFiles[a.name].size() < 2 && !typeOfAnotherFile(a)))
       continue;
     std::string stem;
     for (char c : in.path.stem().string())
@@ -4652,6 +4755,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.programNames = &programNames;
     if (auto overloads = privateOverloads.find(&in); overloads != privateOverloads.end())
       fc.privateOverloads = overloads->second;
+    fc.ownTypes = &ownTypes;
     if (auto shared = headerSharedNames.find(&in); shared != headerSharedNames.end())
       fc.headerSharedNames = shared->second;
     fc.macroClasses = &macroClasses;

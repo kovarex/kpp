@@ -4323,6 +4323,9 @@
     // The prefix convertDecls gives the declarations of the unnamed namespace whose braces it took (cUnwrapAnonymousNamespace)
     // in a named namespace's block, "a::::": those are private, as the global namespace's unnamed namespace's ("::") are.
     std::string unwrappedPrefix;
+    // The classes and enumerations a source file defines at a namespace's scope that another source file defines too, of
+    // their name in their namespace, and no header declares (convertToKpp's ownTypes): each written private, its file's own.
+    const std::set<const Decl*>* ownTypes = nullptr;
     // This source file's own names (its statics at the global namespace's scope, its anonymous namespaces' names) that a
     // header only it includes names and no other file spells (convertToKpp's headerSharedNames): global, not private,
     // so that the header, a file of its own in kpp, sees them as C++ compiles its text in this file.

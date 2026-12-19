@@ -328,6 +328,14 @@
           else
             writePrivate(d);
         }
+        // (and a class or enumeration of its own another source file defines too, of its name in its namespace, ownTypes;
+        // not one a typedef declares, `typedef struct Head { ... } Head;`, whose alias the file's name renames, and the
+        // class with it: fileAliasRenames)
+        else if (!in.c && namespaceScope && !isHeader() && ownTypes && ownTypes->count(d) && !declaredByTypedef(d))
+        {
+          writePrivate(d);
+          counts.add("C++ classes and enumerations another source file defines too written private");
+        }
         // A source file's using-declaration there (`using libmv::Marker;`) holds in its translation unit only, as its
         // own names do; kpp's top-level one is the program's, and clashed with another file's of the name: private too
         // (Blender's libmv: intern/autotrack.cc's `using mv::Marker;` beside intern/reconstruction.cc's `using
@@ -2792,6 +2800,15 @@
 
     // Where a declaration starts: its first token is its name; the type and specifiers before it on
     // the same line belong to it as well (forward declarations are one line).
+    // A class a typedef declares, `typedef struct Head { ... } Head;`.
+    bool declaredByTypedef(Decl* d) const
+    {
+      uint32_t first = declFirstToken(d);
+      for (uint32_t k = first + 1; k-- > 0 && toks[k].offset >= declStart(d);)
+        if (toks[k].is(Kw::typedef_))
+          return true;
+      return false;
+    }
     uint32_t declStart(Decl* d) const
     {
       uint32_t start = toks[declFirstToken(d)].offset;
