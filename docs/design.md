@@ -2149,6 +2149,11 @@ by one, again at every upstream update.
   such a macro, with that macro's text in it. A sign or another prefix operator before an operand (`-1`, `~0u`), a
   type's `*` or `&` (`Node *`), a template's angle brackets (`Limits<int>::value`) and a parenthesized operation are no
   operation: such a macro is a constant as any other, also one whose parentheses hold a choice (`(a < b ? a : b)`).
+- An object-like macro whose text is case labels (`#define ANY_STRUCT_CASE case CURVE: case BAND: case PROFILE`, used as
+  `ANY_STRUCT_CASE: {` among a switch's labels) is written out at its uses, in C++ and in C: where a use is a label, its
+  labels side by side are one label listing their values (`case CURVE, BAND, PROFILE:`), as a switch's own are, and a
+  label beside them that shares their statements gets `fallthrough;`. Left as a label of its name, no case would jump
+  to it: its values would run the switch's default, or nothing.
 - C++: an object-like macro that the lines of its file which the configuration keeps define with more than one text, one
   of them outside a function's body (`#define SORT_FUNC sort_ints`, `#undef SORT_FUNC`,
   `#define SORT_FUNC sort_ints_reversed`), is written out at each use with the text of the definition that holds there,

@@ -89,9 +89,11 @@
               --lastLine;
             for (uint32_t k = lastLine; k < text.size() && (text[k] == ' ' || text[k] == '\t'); ++k)
               indent += text[k];
+            // (after a macro's label alone, `IDP_ANY_STRUCT_TYPE_CASE:` before `case IDP_FLOAT:`, a step in from the labels)
             std::string deeper = indent.size() > labelIndent.size() && indent.compare(0, labelIndent.size(), labelIndent) == 0
                                      ? indent.substr(labelIndent.size())
-                                     : std::string();
+                                 : last->kind == NodeKind::LabelStmt ? std::string("  ")
+                                                                     : std::string();
             // (before a macro's use at its line's start: an insertion at the use is inside the use's replacement)
             uint32_t where = macroLabel ? lineStart : at;
             if (macroLabel && labelIndent.find_first_not_of(" \t") != std::string::npos)
@@ -154,20 +156,80 @@
       return true;
     }
 
-    // Whether the statement is a macro's use whose expansion starts with a label (`case`, `default`).
+    // Whether the statement is a macro's use whose expansion starts with a label (`case`, `default`): a function-like
+    // macro's, or an object-like one's that the parse reads as a label of its name (Blender's `IDP_ANY_STRUCT_TYPE_CASE:
+    // {`, its text `case IDP_CURVE_MAPPING: case IDP_COLOR_BAND: case IDP_CURVE_PROFILE`, written out at the use).
     bool writesLabel(Stmt* s)
     {
-      if (!s || s->token + 1 >= toks.size() || toks[s->token].getKind() != TokenKind::Identifier || !toks[s->token + 1].is(P::LParen))
+      if (!s || s->token + 1 >= toks.size() || toks[s->token].getKind() != TokenKind::Identifier)
+        return false;
+      if (s->kind == NodeKind::LabelStmt)
+      {
+        std::string name(spelling(s->token));
+        const std::string* body = objectMacroUseAt(name, toks[s->token].offset);
+        if (!body && in.c && cWrittenOutMacros && cWrittenOutMacros->count("*")) // (C: the file's own, cOwnObjectAt)
+          body = cOwnObjectAt(name, toks[s->token].offset);
+        return body && startsWithLabel(*body);
+      }
+      if (!toks[s->token + 1].is(P::LParen))
         return false;
       const LocalMacro* m = localMacroAt(std::string(spelling(s->token)), toks[s->token].offset);
-      if (!m)
-        return false;
-      size_t start = m->body.find_first_not_of(" \t\r\n\\");
+      return m && startsWithLabel(m->body);
+    }
+    static bool startsWithLabel(const std::string& body)
+    {
+      size_t start = body.find_first_not_of(" \t\r\n\\");
       size_t end = start;
-      while (end != std::string::npos && end < m->body.size() && isIdentChar(m->body[end]))
+      while (end != std::string::npos && end < body.size() && isIdentChar(body[end]))
         ++end;
-      std::string first = start == std::string::npos ? std::string() : m->body.substr(start, end - start);
+      std::string first = start == std::string::npos ? std::string() : body.substr(start, end - start);
       return first == "case" || first == "default";
+    }
+
+    // An object-like macro's labels written out where it is used as a label (`IDP_ANY_STRUCT_TYPE_CASE: {`, its text
+    // `case IDP_CURVE_MAPPING: case IDP_COLOR_BAND: case IDP_CURVE_PROFILE`), side by side, which in C++ share the
+    // statements after the last: one label listing their values, `case IDP_CURVE_MAPPING, IDP_COLOR_BAND,
+    // IDP_CURVE_PROFILE`, as walkSwitchBody joins a run of the file's own; beside a `default`, the label before it gets
+    // `fallthrough;` (kpp's labels side by side share no statements, and a label kpp never jumps to would leave the values
+    // to the switch's default).
+    std::string joinedMacroLabels(const std::string& e) const
+    {
+      std::vector<TextToken> ts = textTokens(e);
+      std::string out;
+      uint32_t copied = 0;
+      bool caseLabel = false; // the label whose `:` comes next
+      for (size_t k = 0, depth = 0, questions = 0; k < ts.size(); ++k)
+      {
+        const TextToken& t = ts[k];
+        if (t.punct == '(' || t.punct == '[' || t.punct == '{')
+          ++depth;
+        else if ((t.punct == ')' || t.punct == ']' || t.punct == '}') && depth > 0)
+          --depth;
+        else if (depth == 0 && t.punct == '?')
+          ++questions;
+        else if (depth == 0 && t.punct == 'w' && (t.word == "case" || t.word == "default"))
+          caseLabel = t.word == "case";
+        else if (depth == 0 && t.punct == ':' && questions > 0)
+          --questions;
+        else if (depth == 0 && t.punct == ':' && k + 1 < ts.size() && ts[k + 1].punct == 'w' &&
+                 (ts[k + 1].word == "case" || ts[k + 1].word == "default"))
+        {
+          out += e.substr(copied, t.begin - copied);
+          if (caseLabel && ts[k + 1].word == "case")
+          {
+            out += ", ";
+            copied = ts[k + 1].end;
+            while (copied < e.size() && (e[copied] == ' ' || e[copied] == '\t'))
+              ++copied;
+          }
+          else
+          {
+            out += ": fallthrough; ";
+            copied = ts[k + 1].begin;
+          }
+        }
+      }
+      return out + e.substr(copied);
     }
 
     // No implicit fallthrough (design.md): every group of statements after a label ends with a break, so the
