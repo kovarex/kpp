@@ -198,6 +198,9 @@ void reportPassWarnings(const Options& options)
   if (options.plainEnumWarnings)
     for (const std::string& w : takePlainEnumWarnings())
       fprintf(stderr, "%s\n", w.c_str());
+  if (charSignWarningsOn())
+    for (const std::string& w : takeCharSignWarnings())
+      fprintf(stderr, "%s\n", w.c_str());
 }
 
 void reportReturnCopyWarnings(Build& build)

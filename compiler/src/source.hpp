@@ -128,6 +128,13 @@ void setPlainEnumWarnings(bool on);
 bool plainEnumWarningsOn();
 void notePlainEnumWarning(const std::string& warning);
 std::vector<std::string> takePlainEnumWarnings();
+// --char-sign-warnings (and kpp --convert of a program whose predefines define __CHAR_UNSIGNED__, a build with
+// -funsigned-char): each place where a plain char's value gives another result signed, as kpp's char is, than unsigned,
+// as the program's build has it (an index, a widening, a comparison by size or with an int, a division, a shift right).
+void setCharSignWarnings(bool on);
+bool charSignWarningsOn();
+void noteCharSignWarning(const std::string& warning);
+std::vector<std::string> takeCharSignWarnings();
 void setThisReferenceWarnings(bool on);
 bool thisReferenceWarningsOn();
 void noteThisReferenceWarning(const std::string& warning);

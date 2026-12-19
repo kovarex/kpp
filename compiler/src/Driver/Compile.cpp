@@ -102,6 +102,8 @@ int compile(int argc, char** argv)
       options.thisReferenceWarnings = true;
     else if (arg == "--plain-enum-warnings")
       options.plainEnumWarnings = true;
+    else if (arg == "--char-sign-warnings")
+      options.charSignWarnings = true;
     else if (arg == "--no-implicit-fallthrough")
       ; // the default since the flip (design.md "No implicit fallthrough"): accepted until scripts drop it
     else if (arg == "--struct-rule")

@@ -5161,6 +5161,330 @@ auto GlobalScope::Impl::Walker::notePlainEnumUses(Expr* e) -> void
   }
 }
 
+// --char-sign-warnings: a build with -funsigned-char (Blender's) has its plain char unsigned, kpp's is signed on every
+// target: where a char holds a value of 128 to 255 (a byte of UTF-8, a table's byte written as a char), the places below
+// give another result in kpp. The walk says each one, at the char, for a fix by hand (unsigned char, u8); it changes none.
+// What keeps the char's low 8 bits (an 8-bit result, a store into a char, ==, != of chars or with a constant of 0 to 127,
+// + - * | ^ << of the int it widens to until that is used, & with a constant of 0 to 255) is the same either way.
+auto GlobalScope::Impl::Walker::plainCharTyped(const Expr* e) -> bool
+{
+  const Ty* t = e && e->ty && e->ty->isKnown() ? types.unqualified(types.stripRef(e->ty)) : nullptr;
+  return t && t->kind == TyKind::Char && t->bits == 8 && !t->isUnsigned && !t->isWchar();
+}
+
+auto GlobalScope::Impl::Walker::charSignLiteral(Expr* e) -> std::optional<int64_t>
+{
+  // (a literal, through parentheses and a sign: no other constant is evaluated here)
+  Expr* x = e;
+  while (x && x->kind == NodeKind::ParenExpr)
+    x = static_cast<ParenExpr*>(x)->inner;
+  if (x && x->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(x)->isKeyword &&
+      (P(static_cast<UnaryExpr*>(x)->op) == P::Minus || P(static_cast<UnaryExpr*>(x)->op) == P::Plus))
+    x = static_cast<UnaryExpr*>(x)->operand;
+  while (x && x->kind == NodeKind::ParenExpr)
+    x = static_cast<ParenExpr*>(x)->inner;
+  if (!x || x->kind != NodeKind::LiteralExpr)
+    return std::nullopt;
+  TokenKind kind = static_cast<LiteralExpr*>(x)->literalKind;
+  if (kind != TokenKind::Number && kind != TokenKind::Char)
+    return std::nullopt;
+  std::string savedWhy = Impl::constWhy();
+  std::optional<ConstValue> c = impl.constValue(e, ctx());
+  Impl::constWhy() = savedWhy;
+  if (!c || c->kind != ConstValue::Kind::Int)
+    return std::nullopt;
+  return c->i;
+}
+
+auto GlobalScope::Impl::Walker::charSignOf(Expr* e, int depth) -> Expr*
+{
+  while (e && e->kind == NodeKind::ParenExpr)
+    e = static_cast<ParenExpr*>(e)->inner;
+  if (!e || !e->ty || !e->ty->isKnown() || depth > 32 || types.isDependent(e->ty))
+    return nullptr;
+  if (plainCharTyped(e))
+  {
+    std::optional<int64_t> v = charSignLiteral(e);
+    return v && *v >= 0 && *v < 128 ? nullptr : e;
+  }
+  const Ty* t = types.unqualified(types.stripRef(e->ty));
+  if (!(t->kind == TyKind::Int || t->kind == TyKind::Char) || t->bits <= 8)
+    return nullptr;
+  auto byteMask = [&](Expr* x)
+  {
+    std::optional<int64_t> v = charSignLiteral(x);
+    return v && *v >= 0 && *v < 256;
+  };
+  switch (e->kind)
+  {
+    case NodeKind::BinaryExpr:
+    {
+      auto* b = static_cast<BinaryExpr*>(e);
+      if (b->isKeyword || b->call == OperatorCall::Function)
+        return nullptr;
+      switch (P(b->op))
+      {
+        case P::Plus: case P::Minus: case P::Star: case P::Pipe: case P::Caret:
+          if (Expr* o = charSignOf(b->lhs, depth + 1))
+            return o;
+          return charSignOf(b->rhs, depth + 1);
+        case P::Shl: return charSignOf(b->lhs, depth + 1);
+        case P::Amp:
+          if (byteMask(b->lhs) || byteMask(b->rhs))
+            return nullptr;
+          if (Expr* o = charSignOf(b->lhs, depth + 1))
+            return o;
+          return charSignOf(b->rhs, depth + 1);
+        case P::Comma: return charSignOf(b->rhs, depth + 1);
+        default: return nullptr;
+      }
+    }
+    case NodeKind::UnaryExpr:
+    {
+      auto* u = static_cast<UnaryExpr*>(e);
+      if (u->isKeyword || u->call == OperatorCall::Function)
+        return nullptr;
+      P op = P(u->op);
+      return op == P::Minus || op == P::Plus || op == P::Tilde ? charSignOf(u->operand, depth + 1) : nullptr;
+    }
+    case NodeKind::ConditionalExpr:
+    {
+      auto* c = static_cast<ConditionalExpr*>(e);
+      if (Expr* o = c->then ? charSignOf(c->then, depth + 1) : nullptr)
+        return o;
+      return charSignOf(c->else_, depth + 1);
+    }
+    default:
+      return nullptr;
+  }
+}
+
+auto GlobalScope::Impl::Walker::noteCharSign(const Expr* origin, const std::string& how) -> void
+{
+  noteCharSignWarning(Impl::locationOf(file, origin->token) + ": warning: this char's value of 128 to 255 is negative in kpp, whose char "
+                      "is signed, and positive in this build, whose char is unsigned (-funsigned-char): " + how +
+                      " gives another result; write unsigned char (u8) where its values reach 128");
+}
+
+auto GlobalScope::Impl::Walker::noteCharSignConversion(Expr* e, const Ty* target) -> void
+{
+  if (!charSignWarningsOn() || !e || !file || file->isImported || file->isLibrary || probing || !target || !target->isKnown())
+    return;
+  const Ty* t = types.unqualified(types.stripRef(target));
+  if (types.isDependent(t) || !(((t->kind == TyKind::Int || t->kind == TyKind::Char) && t->bits > 8) || t->kind == TyKind::Float))
+    return;
+  if (Expr* o = charSignOf(e))
+    noteCharSign(o, "its conversion to " + types.toString(t, &symbols));
+}
+
+auto GlobalScope::Impl::Walker::flushCharCompares() -> void
+{
+  for (auto& [compare, origin] : charCompares)
+    noteCharSign(origin, "its comparison by size");
+  charCompares.clear();
+}
+
+auto GlobalScope::Impl::Walker::noteCharSignUses(Expr* e) -> void
+{
+  auto wide = [&](const Ty* t)
+  {
+    t = t && t->isKnown() ? types.unqualified(types.stripRef(t)) : nullptr;
+    return t && !types.isDependent(t) && (((t->kind == TyKind::Int || t->kind == TyKind::Char) && t->bits > 8) || t->kind == TyKind::Float);
+  };
+  auto ascii = [&](Expr* x)
+  {
+    std::optional<int64_t> v = charSignLiteral(x);
+    return v && *v >= 0 && *v < 128;
+  };
+  switch (e->kind)
+  {
+    case NodeKind::BinaryExpr:
+    {
+      auto* b = static_cast<BinaryExpr*>(e);
+      if (b->call == OperatorCall::Function)
+        break;
+      bool andOr = b->isKeyword ? Kw(b->op) == Kw::and_ || Kw(b->op) == Kw::or_ : P(b->op) == P::AndAnd || P(b->op) == P::OrOr;
+      if (andOr && !charCompares.empty())
+      {
+        // `c >= '0' && c <= '9'`, `c < 'a' || c > 'z'` (in a longer chain of the same operator too): a char of 128 to 255
+        // is below both constants signed and above both unsigned, so one comparison below and one above give the same
+        // result either way.
+        std::vector<Expr*> leaves, todo{b};
+        while (!todo.empty())
+        {
+          Expr* x = todo.back();
+          todo.pop_back();
+          while (x && x->kind == NodeKind::ParenExpr)
+            x = static_cast<ParenExpr*>(x)->inner;
+          if (x && x->kind == NodeKind::BinaryExpr && static_cast<BinaryExpr*>(x)->isKeyword == b->isKeyword && static_cast<BinaryExpr*>(x)->op == b->op)
+          {
+            todo.push_back(static_cast<BinaryExpr*>(x)->rhs);
+            todo.push_back(static_cast<BinaryExpr*>(x)->lhs);
+          }
+          else if (x)
+            leaves.push_back(x);
+        }
+        auto same = [&](auto& self, const Expr* x, const Expr* y, int depth) -> bool
+        {
+          while (x && x->kind == NodeKind::ParenExpr)
+            x = static_cast<const ParenExpr*>(x)->inner;
+          while (y && y->kind == NodeKind::ParenExpr)
+            y = static_cast<const ParenExpr*>(y)->inner;
+          if (!x || !y || x->kind != y->kind || depth > 16)
+            return false;
+          switch (x->kind)
+          {
+            case NodeKind::NameExpr: return static_cast<const NameExpr*>(x)->resolved && static_cast<const NameExpr*>(x)->resolved == static_cast<const NameExpr*>(y)->resolved;
+            case NodeKind::ThisExpr: return true;
+            case NodeKind::UnaryExpr:
+            {
+              auto* u = static_cast<const UnaryExpr*>(x), *v = static_cast<const UnaryExpr*>(y);
+              return u->op == v->op && u->isKeyword == v->isKeyword && u->postfix == v->postfix && self(self, u->operand, v->operand, depth + 1);
+            }
+            case NodeKind::MemberExpr:
+            {
+              auto* m = static_cast<const MemberExpr*>(x), *n = static_cast<const MemberExpr*>(y);
+              return m->resolved && m->resolved == n->resolved && self(self, m->base, n->base, depth + 1);
+            }
+            case NodeKind::IndexExpr:
+            {
+              auto* i = static_cast<const IndexExpr*>(x), *j = static_cast<const IndexExpr*>(y);
+              if (i->args.size() != j->args.size() || !self(self, i->base, j->base, depth + 1))
+                return false;
+              for (size_t k = 0; k < i->args.size(); ++k)
+                if (!self(self, i->args[k], j->args[k], depth + 1))
+                  return false;
+              return true;
+            }
+            case NodeKind::LiteralExpr:
+            {
+              const ParsedFile* fx = static_cast<const LiteralExpr*>(x)->file ? static_cast<const LiteralExpr*>(x)->file : file;
+              const ParsedFile* fy = static_cast<const LiteralExpr*>(y)->file ? static_cast<const LiteralExpr*>(y)->file : file;
+              if (!fx || !fy || !fx->tokens || !fy->tokens || x->token >= fx->tokens->size() || y->token >= fy->tokens->size())
+                return false;
+              const Token& tx = (*fx->tokens)[x->token];
+              const Token& ty = (*fy->tokens)[y->token];
+              return fx->text.substr(tx.offset, tx.length) == fy->text.substr(ty.offset, ty.length);
+            }
+            default: return false;
+          }
+        };
+        // each leaf a pending comparison: its char and whether it holds for a char below the constant
+        struct Leaf { size_t pending; Expr* charExpr; bool below; bool paired = false; };
+        std::vector<Leaf> found;
+        for (Expr* leaf : leaves)
+          for (size_t i = 0; i < charCompares.size(); ++i)
+            if (charCompares[i].first == leaf)
+            {
+              auto* c = charCompares[i].first;
+              bool charLeft = plainCharTyped(c->lhs) && !ascii(c->lhs);
+              P op = P(c->op);
+              bool less = op == P::Less || op == P::LessEq;
+              found.push_back({i, charLeft ? c->lhs : c->rhs, charLeft ? less : !less});
+              break;
+            }
+        std::vector<bool> drop(charCompares.size(), false);
+        for (size_t i = 0; i < found.size(); ++i)
+          for (size_t j = i + 1; j < found.size() && !found[i].paired; ++j)
+            if (!found[j].paired && found[i].below != found[j].below && same(same, found[i].charExpr, found[j].charExpr, 0))
+            {
+              found[i].paired = found[j].paired = true;
+              drop[found[i].pending] = drop[found[j].pending] = true;
+            }
+        std::vector<std::pair<BinaryExpr*, Expr*>> kept;
+        for (size_t i = 0; i < charCompares.size(); ++i)
+          if (!drop[i])
+            kept.push_back(charCompares[i]);
+        charCompares.swap(kept);
+        break;
+      }
+      if (b->isKeyword)
+        break;
+      switch (P(b->op))
+      {
+        case P::Less: case P::Greater: case P::LessEq: case P::GreaterEq: case P::Spaceship:
+        {
+          Expr* o = charSignOf(b->lhs);
+          if (!o)
+            o = charSignOf(b->rhs);
+          if (!o)
+            break;
+          // (a char against a constant of 0 to 127: pending, for a && or || that pairs it, flushCharCompares)
+          if (P(b->op) != P::Spaceship && ((plainCharTyped(b->lhs) && ascii(b->rhs)) || (plainCharTyped(b->rhs) && ascii(b->lhs))))
+            charCompares.push_back({b, o});
+          else
+            noteCharSign(o, "its comparison by size");
+          break;
+        }
+        case P::EqEq: case P::NotEq:
+        {
+          Expr* l = charSignOf(b->lhs);
+          Expr* r = charSignOf(b->rhs);
+          if (!l && !r)
+            break;
+          // (two chars, or a char and a constant of 0 to 127, compare their bits alike either way)
+          if (plainCharTyped(b->lhs) && plainCharTyped(b->rhs))
+            break;
+          if ((plainCharTyped(b->lhs) && ascii(b->rhs)) || (plainCharTyped(b->rhs) && ascii(b->lhs)))
+            break;
+          noteCharSign(l ? l : r, "its comparison with an integer");
+          break;
+        }
+        case P::Slash: case P::Percent:
+          if (Expr* o = charSignOf(b->lhs))
+            noteCharSign(o, "its division");
+          else if (Expr* o2 = charSignOf(b->rhs))
+            noteCharSign(o2, "a division by it");
+          break;
+        case P::Shr:
+          if (Expr* o = charSignOf(b->lhs))
+            noteCharSign(o, "its shift right");
+          break;
+        case P::Assign: case P::PlusAssign: case P::MinusAssign: case P::StarAssign: case P::AmpAssign: case P::PipeAssign:
+        case P::CaretAssign: case P::ShlAssign:
+          if (wide(b->lhs->ty))
+            noteCharSignConversion(b->rhs, b->lhs->ty);
+          break;
+        case P::SlashAssign: case P::PercentAssign: case P::ShrAssign:
+          if (Expr* o = plainCharTyped(b->lhs) ? charSignOf(b->lhs) : nullptr)
+            noteCharSign(o, P(b->op) == P::ShrAssign ? "its shift right" : "its division");
+          else if (Expr* o2 = charSignOf(b->rhs); o2 && P(b->op) != P::ShrAssign)
+            noteCharSign(o2, "a division by it");
+          else if (wide(b->lhs->ty))
+            noteCharSignConversion(b->rhs, b->lhs->ty);
+          break;
+        default:
+          break;
+      }
+      break;
+    }
+    case NodeKind::IndexExpr:
+      if (auto* i = static_cast<IndexExpr*>(e); !(i->base && i->base->ty && typedUnionOf(types.unqualified(types.stripRef(i->base->ty))))) // (`u[Name]` names an alternative)
+        for (Expr* a : i->args)
+          if (Expr* o = charSignOf(a))
+            noteCharSign(o, "its use as an index");
+      break;
+    case NodeKind::CastExpr:
+      noteCharSignConversion(static_cast<CastExpr*>(e)->operand, e->ty);
+      break;
+    case NodeKind::NamedCastExpr:
+      if (auto* c = static_cast<NamedCastExpr*>(e); c->castKind == Kw::static_cast_)
+        noteCharSignConversion(c->operand, e->ty);
+      break;
+    case NodeKind::FunctionalCastExpr: // `int(c)`
+      if (auto* c = static_cast<FunctionalCastExpr*>(e); c->args.size() == 1)
+        noteCharSignConversion(c->args[0], e->ty);
+      break;
+    case NodeKind::CallExpr: // `i32(c)`: a cast written as a call of the type's name
+      if (auto* c = static_cast<CallExpr*>(e); c->args.size() == 1 && c->callee && c->callee->ty && c->callee->ty->isKnown() &&
+                                                types.unqualified(types.stripRef(c->callee->ty))->isArithmetic())
+        noteCharSignConversion(c->args[0], e->ty);
+      break;
+    default:
+      break;
+  }
+}
+
 auto GlobalScope::Impl::Walker::memberThroughThis(const Lookup& l, const Ty* t) -> const Ty*
 {
   // In a const member function a data member is const, unless mutable; in a volatile one volatile,
@@ -8606,7 +8930,10 @@ auto GlobalScope::Impl::Walker::checkAggregateElements(const Ty* t, Span<Expr*> 
     // `void* table[2] = {0, nullptr};`: an element is the array's element (an array or class one, where a brace
     // elision may begin, is no pointer): a literal 0 for a pointer is no pointer, as below.
     for (Expr* e : elements)
+    {
       noteZeroNull(e, c->inner);
+      noteCharSignConversion(e, c->inner); // `int codes[2] = {c, d};`
+    }
     // `Number numbers[2] = {5, 6};`: each value copy-initialises an element of a class (checkCopyAmbiguity; an aggregate
     // one, where a brace elision may begin, takes none), and each list constructs one (checkListConstruction).
     if (types.isDependent(c->inner) || types.unqualified(types.stripRef(c->inner))->kind != TyKind::Class)
@@ -8697,6 +9024,7 @@ auto GlobalScope::Impl::Walker::checkAggregateElements(const Ty* t, Span<Expr*> 
     // as an initializer's (until 2026-11-30 code generation's alone, which a function with an earlier error, or a
     // conversion's nullptr pass checking a program code generation does not reach, never said)
     noteZeroNull(e, part);
+    noteCharSignConversion(e, part);
     if (lists && e->kind == NodeKind::BraceInitExpr)
     {
       auto* list = static_cast<BraceInitExpr*>(e);
@@ -8800,6 +9128,7 @@ auto GlobalScope::Impl::Walker::checkDesignatedElements(const Ty* t, BraceInitEx
     if (!part || !part->isKnown() || types.isDependent(part) || Impl::mentionsUnknown(part))
       continue;
     noteZeroNull(e, part); // (`.base = 0` for a pointer member, as an element above)
+    noteCharSignConversion(e, part);
     if (e->kind == NodeKind::BraceInitExpr)
     {
       checkAggregateList(part, static_cast<BraceInitExpr*>(e), depth + 1);
@@ -12730,7 +13059,10 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       bindCallOverloadSets(sets, f, classSubst, n->name.last(), argTypes, fnTy);
       if (fnTy && fnTy->kind == TyKind::Function)
         for (size_t i = 0; i < c->args.size() && i < fnTy->args.size(); ++i)
+        {
           noteZeroNull(c->args[i], fnTy->args[i]); // `count(0)` for a Node*
+          noteCharSignConversion(c->args[i], fnTy->args[i]); // `isdigit(c)`
+        }
       return returnTypeOfCall(f, classSubst, c->args, &n->name.last(), c);
     }
     // Constructor call, functional cast, callable variable...
@@ -12979,7 +13311,10 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       record(m, fnTy);
       if (fnTy && fnTy->kind == TyKind::Function)
         for (size_t i = 0; i < c->args.size() && i < fnTy->args.size(); ++i)
+        {
           noteZeroNull(c->args[i], fnTy->args[i]);
+          noteCharSignConversion(c->args[i], fnTy->args[i]); // `isdigit(c)`
+        }
       if (types.isDependent(fnTy))
         ++stats.membersDependent;
       else
@@ -17552,7 +17887,10 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         // (until 2026-11-30 code generation said "an integer 0" at the constructor, which a conversion's nullptr pass
         // could not rewrite, and in its --zero-null-warnings mode made the null pointer without a word)
         if (!init.isPack && init.args.size() == 1 && l.decl && l.decl->kind == NodeKind::VariableDecl)
+        {
           noteZeroNull(init.args[0], impl.declaredTypeOf(l.decl, activeSubst, 0));
+          noteCharSignConversion(init.args[0], impl.declaredTypeOf(l.decl, activeSubst, 0));
+        }
         // `: fallback(pick)` for a member of a function pointer type: of the name's functions, the one of the member's type
         // ([over.over]), as `Allocate fallback = pick;` chooses (bindTemplateAddresses), never the first declared
         if (!init.isPack && init.args.size() == 1 && l.decl && l.decl->kind == NodeKind::VariableDecl)
@@ -17754,7 +18092,10 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       checkTextVariable(v, declared);
       checkElidedBound(v, declared);
       if (v->init && !v->bracedInit)
+      {
         noteZeroNull(v->init, declared); // `Node* a = 0;`
+        noteCharSignConversion(v->init, declared); // `int n = c;`
+      }
       checkInitialization(v, v->init, initTy, declared);
       bool isDraft = declared && declared->kind == TyKind::Class && declared->decl && (declared->decl->attributes & ATTR_Draft);
       if ((!declared || isDraft || Impl::mentionsUnknown(declared)) && v->type && !probesSharedNodes())
@@ -19076,7 +19417,10 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
         if (const Ty* ft = impl.declaredTypeOf(bodyOf, activeSubst, 0); ft && ft->kind == TyKind::Function)
         {
           if (asWritten)
+          {
             noteZeroNull(static_cast<ReturnStmt*>(s)->value, ft->inner); // (`return 0;` from a function returning T*: design.md, "The core language")
+            noteCharSignConversion(static_cast<ReturnStmt*>(s)->value, ft->inner); // (`return c;` from a function returning int)
+          }
           if (!(bodyOf->flags & DF_Constructor))
             result = ft->inner;
           if (uint32_t symbol = impl.functionSymbol(bodyOf->name); symbol != UINT32_MAX)
@@ -19197,6 +19541,12 @@ auto GlobalScope::Impl::Walker::walkExpr(Expr* e) -> const Ty*
   const Ty* t = walkExprDispatch(e);
   if (e && plainEnumWarningsOn() && file && !file->isImported && !probing)
     notePlainEnumUses(e); // (after: its operands' names are resolved)
+  if (e && charSignWarningsOn() && file && !file->isImported && !file->isLibrary && !probing)
+  {
+    noteCharSignUses(e); // (after: its operands are typed)
+    if (!current) // (a full expression: its comparisons no && or || paired, flushCharCompares)
+      flushCharCompares();
+  }
   return t;
 }
 

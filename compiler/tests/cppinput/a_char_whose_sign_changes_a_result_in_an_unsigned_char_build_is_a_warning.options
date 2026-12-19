@@ -1,0 +1,1 @@
+--convert-platform linux --convert-predefines a_char_whose_sign_changes_a_result_in_an_unsigned_char_build_is_a_warning.predefines
