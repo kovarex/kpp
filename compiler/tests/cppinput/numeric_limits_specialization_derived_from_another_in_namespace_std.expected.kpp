@@ -30,6 +30,8 @@ i32 digitsOf() { return std::Limits<T>::digits; }
 
 i32 main()
 {
-  ::printf("%d %d %d\n", digitsOf<geometry::Half>(), digitsOf<const geometry::Half>(), i32(std::Limits<volatile geometry::Half>::max().bits));
-  return 0;
+  i32 failures = 0;
+  if (digitsOf<geometry::Half>() != 11 || digitsOf<const geometry::Half>() != 11) ++failures;
+  if (std::Limits<volatile geometry::Half>::max().bits != 0x7bff) ++failures;
+  return failures;
 }

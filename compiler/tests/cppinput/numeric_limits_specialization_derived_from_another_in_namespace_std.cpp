@@ -2,7 +2,6 @@
 // (Eigen's Half.h: `class numeric_limits<const Eigen::half> : public numeric_limits<Eigen::half> {};`): the base,
 // named bare, is std's too and is written as the library's Limits.
 #include <limits>
-#include <cstdio>
 
 namespace geometry
 {
@@ -35,6 +34,8 @@ int digitsOf() { return std::numeric_limits<T>::digits; }
 
 int main()
 {
-  std::printf("%d %d %d\n", digitsOf<geometry::Half>(), digitsOf<const geometry::Half>(), int(std::numeric_limits<volatile geometry::Half>::max().bits));
-  return 0;
+  int failures = 0;
+  if (digitsOf<geometry::Half>() != 11 || digitsOf<const geometry::Half>() != 11) ++failures;
+  if (std::numeric_limits<volatile geometry::Half>::max().bits != 0x7bff) ++failures;
+  return failures;
 }
