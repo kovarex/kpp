@@ -1,0 +1,69 @@
+// spec: --zero-null-warnings, the conversion's nullptr pass (fix-null.py): a literal 0 for a pointer parameter of a constructor is the warning at the 0 that one for a function's is, and the program runs with the null pointer; a constructor that would take the 0 as a pointer is no candidate while another takes it alike (`Either h(0);` with Either(u64) and Either(const char*) runs Either(u64)), as of functions (language/literal_zero_never_chooses_a_pointer_overload)
+// found: Blender (2026-12-20): language/zero_as_pointer_in_a_construction_is_error
+// kpp: --zero-null-warnings --diagnostic-columns
+// warning: zero_null_warnings_of_a_construction.kpp:22:20: warning: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+// warning: zero_null_warnings_of_a_construction.kpp:38:16: warning: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+// warning: zero_null_warnings_of_a_construction.kpp:56:10: warning: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+// warning: zero_null_warnings_of_a_construction.kpp:57:18: warning: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+// warning: zero_null_warnings_of_a_construction.kpp:58:22: warning: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+// warning: zero_null_warnings_of_a_construction.kpp:59:10: warning: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+// warning: zero_null_warnings_of_a_construction.kpp:60:16: warning: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+// warning: zero_null_warnings_of_a_construction.kpp:61:17: warning: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+// warning: zero_null_warnings_of_a_construction.kpp:62:13: warning: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+class Wrap
+{
+public:
+  i32 n;
+  Wrap(const i32* p, i32 v) : n(p ? -1 : v) {}
+};
+class Derived : public Wrap
+{
+public:
+  Derived() : Wrap(0, 6) {}
+};
+class Inheriting : public Wrap
+{
+public:
+  using Wrap::Wrap;
+};
+template<typename T> class Holder
+{
+public:
+  Wrap w;
+  Holder(const T* p, i32 v) : w(p, v) {}
+};
+struct Member
+{
+  Wrap w;
+  Member() : w(0, 7) {}
+};
+struct Info
+{
+  const char* name;
+  usize size;
+  Info(i32 kind, const char* name = nullptr, usize size = 0) : name(name), size(size + usize(kind)) {}
+};
+class Either
+{
+public:
+  const char* by;
+  Either(u64) : by("u64") {}
+  Either(const char*) : by("const char*") {}
+};
+
+i32 main()
+{
+  Wrap a(0, 1);
+  Wrap b = Wrap((0), 2);
+  Wrap* c = new Wrap(0, 3);
+  Wrap d{0, 4};
+  Inheriting e(0, 5);
+  Holder<i32> f(0, 8);
+  Info g(9, 0, 0);
+  std::println(a.n, " ", b.n, " ", c->n, " ", d.n, " ", e.n, " ", f.w.n, " ", g.size, " ", g.name == nullptr, " ", Derived().n, " ", Member().w.n);
+  Either h(0);
+  Either i{0};
+  std::println(std::StringView(h.by), " ", std::StringView(i.by));
+  delete c;
+  return 0;
+}

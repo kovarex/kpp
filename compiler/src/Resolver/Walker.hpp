@@ -1913,6 +1913,12 @@
     // parentheses or not), made a pointer or member pointer of type target without a cast, is an error
     // at the literal's place.
     void noteZeroNull(Expr* e, const Ty* target);
+    // Which of a construction's args are the literal 0, for chooseConstructor's nullConstants; empty where none is, or where
+    // args are not count types' (a pack's expansion among them).
+    std::vector<bool> nullConstantsOf(Span<Expr*> args, size_t count);
+    // noteZeroNull for each of those that the constructor chosen for class c (inheritedFrom: its base's, or null) takes for
+    // a pointer.
+    void noteConstructorZeroNulls(const Ty* c, FunctionDecl* chosen, const Ty* inheritedFrom, Span<Expr*> args, const std::vector<bool>& nulls);
 
     // rangeExpr: the range written, for a free begin(range).
     const Ty* elementTypeOf(const Ty* range, Expr* rangeExpr);

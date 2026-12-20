@@ -8910,10 +8910,16 @@ auto GlobalScope::Impl::Walker::checkConstruction(const Ty* t, Span<Expr*> args,
     if (impl.hasConversionOperator(a))
       return;
   }
+  // (the literal 0 a null pointer for a constructor taking a pointer, as code generation chooses it, and then the error a
+  // literal 0 for a pointer is, as a function's argument. Until 2026-12-20 "no constructor of Wrap takes (int32, int32)"
+  // for `Wrap a(0, 1);` of a Wrap(const i32*, i32), which the nullptr pass, fix-null.py, could not rewrite.)
+  std::vector<bool> nulls = nullConstantsOf(args, argTypes.size());
+  const Ty* inheritedFrom = nullptr;
   bool ambiguous = false;
-  FunctionDecl* chosen = impl.chooseConstructor(c, argTypes, nullptr, nullptr, false, &ambiguous);
+  FunctionDecl* chosen = impl.chooseConstructor(c, argTypes, nulls.empty() ? nullptr : &nulls, &inheritedFrom, false, &ambiguous);
   if (chosen && !ambiguous)
   {
+    noteConstructorZeroNulls(c, chosen, inheritedFrom, args, nulls);
     demandConstructor(c, chosen, argTypes);
     checkArgumentCopies(c, def, chosen, args, argTypes); // `Holder h(5);` of a Holder(Number)
     return;
@@ -9281,14 +9287,16 @@ auto GlobalScope::Impl::Walker::checkListConstruction(const Ty* c, Span<Expr*> e
                          " is taken as well by more than one of its InitializerList constructors (ambiguous)");
     return;
   }
+  std::vector<bool> nulls = nullConstantsOf(elements, argTypes.size()); // (the literal 0: checkConstruction)
   bool ambiguous = false;
-  FunctionDecl* chosen = impl.chooseConstructor(c, argTypes, nullptr, nullptr, false, &ambiguous);
+  FunctionDecl* chosen = impl.chooseConstructor(c, argTypes, nulls.empty() ? nullptr : &nulls, &inheritedFrom, false, &ambiguous);
   if (ambiguous)
   {
     reportCheck(token, "the construction of " + types.toString(c, &symbols) + " from (" + listedArguments(elements, argTypes) +
                          ") is ambiguous: more than one constructor takes it as well");
     return;
   }
+  noteConstructorZeroNulls(c, chosen, inheritedFrom, elements, nulls);
   demandConstructor(c, chosen, argTypes);
   checkArgumentCopies(c, def, chosen, elements, argTypes, depth); // each element is its parameter's: `Holder h{5};`, `Wrapper w{{5}};`
 }
@@ -17142,6 +17150,37 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
   }
   unsupported = std::string("its operand (") + nodeKindName(e->kind) + ")";
   return false;
+}
+
+auto GlobalScope::Impl::Walker::nullConstantsOf(Span<Expr*> args, size_t count) -> std::vector<bool>
+{
+  std::vector<bool> out;
+  if (args.size() != count)
+    return out;
+  bool any = false;
+  for (Expr* a : args)
+  {
+    const Expr* x = a;
+    while (x && x->kind == NodeKind::ParenExpr)
+      x = static_cast<const ParenExpr*>(x)->inner;
+    out.push_back(x && x->kind == NodeKind::LiteralExpr && static_cast<const LiteralExpr*>(x)->literalKind == TokenKind::Number &&
+                  isZeroLiteral(spelling(static_cast<const LiteralExpr*>(x))));
+    any = any || out.back();
+  }
+  if (!any)
+    out.clear();
+  return out;
+}
+
+auto GlobalScope::Impl::Walker::noteConstructorZeroNulls(const Ty* c, FunctionDecl* chosen, const Ty* inheritedFrom, Span<Expr*> args,
+                                                         const std::vector<bool>& nulls) -> void
+{
+  if (!chosen || nulls.empty())
+    return;
+  Subst s = impl.substFor(inheritedFrom ? inheritedFrom : c);
+  for (size_t i = 0; i < args.size() && i < chosen->params.size() && !static_cast<ParamDecl*>(chosen->params[i])->isPack; ++i)
+    if (nulls[i])
+      noteZeroNull(args[i], impl.declaredTypeOf(chosen->params[i], s.empty() ? nullptr : &s, 0));
 }
 
 auto GlobalScope::Impl::Walker::noteZeroNull(Expr* e, const Ty* target) -> void
