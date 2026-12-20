@@ -339,6 +339,9 @@ sources; the converter's C++ input keeps C++'s reading.
 - **kpp:** in a body `T x(...)` is always a variable, `T x();` too (value-initialized); a body declares
   no function. At namespace and class scope `T f(...)` is always a function, so a variable there is
   written with `=` or `{}`: `int x(3);` at namespace scope is an error.
+  The converter refuses C++ that C++ itself reads as a function there and kpp as an object
+  (`Guard guard(Lock(mutex));`, a function with a parameter `Lock mutex`), where it would make an object
+  the C++ program never made.
 - **Why:** one rule per scope instead of a guess from the parentheses.
 - **See:** [design 22][d22]; specs `language/most_vexing_parse_by_scope`,
   `language/namespace_scope_parentheses_declare_a_function`.

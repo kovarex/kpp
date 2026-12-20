@@ -1,0 +1,6 @@
+:9: error: C++ declares a function first here and makes no object
+:10: error: C++ declares a function second here and makes no object
+:11: error: C++ declares a function third here and makes no object
+:12: error: C++ declares a function fourth here and makes no object
+:13: error: C++ declares a function fifth here and makes no object
+:14: error: C++ declares a function sixth here and makes no object

@@ -1034,6 +1034,98 @@
       }
     }
 
+    // Whether a name names a type, for what its parentheses hold (functionReadAsObject): the program's by what it resolves
+    // to, std's by its kpp name (std::string's String, std::move's move), another that resolves to nothing by its spelling.
+    bool nameIsType(const NameExpr* n)
+    {
+      if (n->name.empty() || n->name.last().special != 0 || n->name.last().symbol == UINT32_MAX)
+        return false;
+      // (a name of a template's parameter, `Dims::count`, is a value without `typename`, [temp.res])
+      if (Decl* d = n->resolved; d && d->kind == NodeKind::TemplateParamDecl && n->name.parts.size() > 1)
+        return false;
+      if (Decl* d = n->resolved)
+        return d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
+               (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)) ||
+               (d->kind == NodeKind::FunctionDecl && (d->flags & DF_Constructor)) ||
+               (d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType);
+      std::string name(symbols.name(n->name.last().symbol));
+      if (n->name.parts.size() > 1 && n->name.parts[0].symbol != UINT32_MAX && symbols.name(n->name.parts[0].symbol) == "std")
+        if (auto known = stdNames.find(name); known != stdNames.end())
+          return isupper((unsigned char)lastComponent(known->second)[0]);
+      return isTypeName(name) || (name.size() > 2 && name.ends_with("_t"));
+    }
+    // Whether an expression reads as a parameter too, which C++ then takes it for ([dcl.ambig.res], [stmt.ambig]): a type
+    // and parentheses around a name (`It(x)` is `It x`), a type in them (`It(X)`, a function of X), nothing (`It()`) or
+    // several of these; a type alone; each with a default argument.
+    bool readsAsParameter(Expr* e, int depth = 0)
+    {
+      if (!e || depth > 16)
+        return false;
+      if (e->kind == NodeKind::BinaryExpr && !static_cast<BinaryExpr*>(e)->isKeyword && P(static_cast<BinaryExpr*>(e)->op) == P::Assign)
+        return readsAsParameter(static_cast<BinaryExpr*>(e)->lhs, depth + 1);
+      if (e->kind == NodeKind::NameExpr)
+        return nameIsType(static_cast<NameExpr*>(e));
+      Span<Expr*> args;
+      if (e->kind == NodeKind::FunctionalCastExpr && !static_cast<FunctionalCastExpr*>(e)->braced)
+        args = static_cast<FunctionalCastExpr*>(e)->args;
+      else if (e->kind == NodeKind::CallExpr && static_cast<CallExpr*>(e)->callee->kind == NodeKind::NameExpr &&
+               nameIsType(static_cast<NameExpr*>(static_cast<CallExpr*>(e)->callee)))
+        args = static_cast<CallExpr*>(e)->args;
+      else
+        return false;
+      return (args.size() == 1 && readsAsDeclarator(args[0], depth + 1)) ||
+             std::all_of(args.begin(), args.end(), [&](Expr* a) { return readsAsParameter(a, depth + 1); });
+    }
+    // Whether an expression reads as a declarator: a name alone, with `*` or `&` before it, bounds, parameters or
+    // parentheses (`x`, `*p`, `x[3]`, `(x)`, `make()`). A name the program does not declare is a macro's (Bullet's
+    // `btVector3 aabbMax(btScalar(BT_LARGE_FLOAT), ...);`, `float3 cen(float(M_SQRT1_3));`), whose text C++ reads: a value.
+    // (One that is nothing at all is "not declared" in the kpp written, an error too.)
+    bool readsAsDeclarator(Expr* e, int depth)
+    {
+      if (!e || depth > 16)
+        return false;
+      switch (e->kind)
+      {
+        case NodeKind::NameExpr:
+        {
+          auto* n = static_cast<NameExpr*>(e);
+          const QualifiedName& name = n->name;
+          return (n->resolved || nameIsType(n)) && name.parts.size() == 1 && !name.global && !name.parts[0].hasTemplateArgs && name.parts[0].special == 0;
+        }
+        case NodeKind::ParenExpr: return readsAsDeclarator(static_cast<ParenExpr*>(e)->inner, depth + 1);
+        case NodeKind::IndexExpr: return readsAsDeclarator(static_cast<IndexExpr*>(e)->base, depth + 1);
+        case NodeKind::UnaryExpr:
+        {
+          auto* u = static_cast<UnaryExpr*>(e);
+          return !u->isKeyword && !u->postfix && (P(u->op) == P::Star || P(u->op) == P::Amp || P(u->op) == P::AndAnd) &&
+                 readsAsDeclarator(u->operand, depth + 1);
+        }
+        case NodeKind::CallExpr:
+        {
+          auto* c = static_cast<CallExpr*>(e);
+          return readsAsDeclarator(c->callee, depth + 1) &&
+                 std::all_of(c->args.begin(), c->args.end(), [&](Expr* a) { return readsAsParameter(a, depth + 1); });
+        }
+        default: return false;
+      }
+    }
+    // `Guard guard(Lock(mutex));`: C++ declares a function there, guard, of a parameter `Lock mutex`, and makes no object (the
+    // most vexing parse), where kpp, and the parse of the C++ here, make one (design.md 22). What the C++ does is nothing,
+    // and hardly what it was written for: an error of the conversion, at the declaration, never a silent object.
+    void functionReadAsObject(VariableDecl* v)
+    {
+      if (in.c || !v->init || v->init->kind != NodeKind::FunctionalCastExpr || !v->type || (v->flags & DF_Typedef) || v->name.empty())
+        return;
+      auto* c = static_cast<FunctionalCastExpr*>(v->init);
+      if (c->braced || c->type != v->type || c->args.empty() || v->token >= toks.size() ||
+          !std::all_of(c->args.begin(), c->args.end(), [&](Expr* a) { return readsAsParameter(a); }))
+        return;
+      std::string name = v->name.last().symbol != UINT32_MAX ? std::string(symbols.name(v->name.last().symbol)) : std::string("it");
+      error(toks[v->token].offset, "C++ declares a function " + name + " here and makes no object: what its parentheses hold reads as parameters "
+                                   "(the most vexing parse). kpp would make the object: write the C++ with braces, `T " + name +
+                                   "{...}`, where it is meant, or remove the declaration");
+    }
+
     void directInitialization(VariableDecl* v)
     {
       // (C has no `T x(args)` object: its parentheses after a name are a function's, `double
@@ -1046,6 +1138,7 @@
       // (the resolver's object from a declaration the parser read as a function, `Color color(Color::Green);`
       // with only names in the parentheses: its initializer starts at the declaration; the
       // parenthesis is the one after the name)
+      functionReadAsObject(v);
       directInitialization(v->type, v->name, v->token, v->endToken, c->token, c->args.size());
     }
 
