@@ -614,6 +614,18 @@
             auto* e = static_cast<EnumDecl*>(d);
             if (!e->isDefinition && namespaceScope)
             {
+              // An opaque enumeration that no file defines (Unreal's Shader.h `enum class ERayTracingPayloadType :
+              // uint32;`, whose definition is in a module the program leaves out) is a complete type of its underlying
+              // type in C++, and in kpp: the declaration is the enumeration, kept once in the program. Until 2026-12-20
+              // it was removed as a forward declaration, and each use of it was "not declared".
+              Decl* def = global.definitionOf(e);
+              bool definedInLeftOutFile = def && leftOutFiles && leftOutFiles->count(def->file);
+              bool macroDefined = !def && macroClasses && macroClasses->count(global.qualifiedName(e));
+              if (opaqueKept && !macroDefined && (!def || def == e || definedInLeftOutFile) && opaqueKept->insert(global.qualifiedName(e)).second)
+              {
+                counts.add("declarations of enumerations defined nowhere kept");
+                break;
+              }
               removeDecl(d);
               counts.add("forward declarations removed");
             }
