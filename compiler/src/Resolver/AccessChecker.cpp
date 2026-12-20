@@ -788,9 +788,37 @@ auto GlobalScope::Impl::checkAccessIn(Decl* d, const Ty* self, Node* root) -> vo
     Scope* naming;
     const Ty* namingType;
     if (Decl* used = usedAt(n, naming, self, nullptr, &namingType))
+    {
+      // A member named through a qualified name (`TypeID<Camera>::registerType(...)`) has no object to give its class's
+      // instance, which a friend its template's parameter names needs (grantingFriend): the qualifier converted, only where
+      // the member is refused without it (most qualified names are allowed before).
+      if (!namingType && !accessOf(used, fn, context, naming, self, nullptr).allowed)
+        namingType = qualifierTypeAt(n, d, self);
       if (std::string denied = checkAccessUse(used, n, d, fn, context, naming, self, namingType); !denied.empty() && accessErrors)
         reportCheckerError(d->file, n->token, denied); // (the walk's unit's: a walk again takes it back)
+    }
   }, skipped);
+}
+
+auto GlobalScope::Impl::qualifierTypeAt(Node* n, Decl* d, const Ty* self) -> const Ty*
+{
+  const QualifiedName* name = n->kind == NodeKind::NameExpr    ? &static_cast<NameExpr*>(n)->name
+                              : n->kind == NodeKind::NamedType ? &static_cast<NamedType*>(n)->name
+                                                               : nullptr;
+  if (!name || name->parts.size() < 2 || name->typeQualifier || !d)
+    return nullptr;
+  NamedType written{};
+  written.kind = NodeKind::NamedType;
+  written.name = *name;
+  written.name.parts.count -= 1;
+  DeclContext dc;
+  declContextFor(d, dc);
+  Subst s = self && self->kind == TyKind::Class && !types.isDependent(self) ? substFor(self) : Subst{};
+  TypeContext ctx{dc.scope, &dc.params, s.pairs.empty() ? nullptr : &s, d->file ? d->file->tokens : nullptr,
+                  d->file ? d->file->text : std::string_view()};
+  const Ty* q = convertType(&written, ctx, 0);
+  q = q && q->isKnown() ? types.unqualified(types.stripRef(q)) : nullptr;
+  return q && q->kind == TyKind::Class ? q : nullptr;
 }
 
 auto GlobalScope::Impl::declaresVirtual(ClassDecl* c, bool record) -> bool

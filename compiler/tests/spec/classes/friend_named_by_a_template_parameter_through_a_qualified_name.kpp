@@ -1,0 +1,63 @@
+// spec: a friend named by a class template's parameter befriends the instance's argument also where its private members are named through a qualified name (`TypeID<Camera>::registerType(...)`), not only through an object: a static data member's definition outside its class, a member function defined outside its class (a local static's initializer there), a function defined in the class, a private nested type and a private static data member; in a class template's instance too, the qualifier under the instance's arguments
+// found converting Lyra (2026-12-20): Unreal's TCameraObjectTypeID (`friend T;`, 140 errors), TPlaybackCapabilityID (17) and TTypedTagStaticImpl (10) refused their argument's names, "TCameraObjectTypeID::RegisterType is private, named in PrivateTypeID"
+template<typename T>
+class TypeID
+{
+  friend T;
+
+public:
+  i32 id = 0;
+
+private:
+  using Raw = i32;
+
+  TypeID(i32 id) : id(id) {}
+
+  static TypeID registerType(i32 size)
+  {
+    ++TypeID::registered;
+    return TypeID(size + TypeID::registered * 100);
+  }
+
+  static i32 registered = 0;
+};
+
+class Camera
+{
+public:
+  static const TypeID<Camera> typeID;
+};
+
+const TypeID<Camera> Camera::typeID = TypeID<Camera>::registerType(6);
+
+class Recording
+{
+public:
+  static i32 capabilityID();
+};
+
+i32 Recording::capabilityID()
+{
+  static TypeID<Recording> id = TypeID<Recording>::registerType(9);
+  return id.id;
+}
+
+class Tag
+{
+public:
+  static i32 add(i32 size) { return TypeID<Tag>::registerType(size).id; }
+  static i32 raw() { return TypeID<Tag>::Raw(7) + TypeID<Tag>::registered; }
+};
+
+template<typename T>
+class Holder
+{
+public:
+  static i32 make() { return TypeID<Holder<T>>::registerType(6).id + i32(sizeof(T)); }
+};
+
+i32 main()
+{
+  std::println(Camera::typeID.id, " ", Recording::capabilityID(), " ", Tag::add(2), " ", Tag::raw(), " ", Holder<i64>::make());
+  return 0;
+}
