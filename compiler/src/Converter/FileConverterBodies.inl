@@ -99,11 +99,17 @@
                                                                      : std::string();
             // (before a macro's use at its line's start: an insertion at the use is inside the use's replacement)
             uint32_t where = macroLabel ? lineStart : at;
-            if (macroLabel && labelIndent.find_first_not_of(" \t") != std::string::npos)
+            // (a label after other text on its line, a switch written on one line, `switch (x) { case 1: g(1); case 2:
+            // g(2); }`: `fallthrough;` on that line, before the label; the text before the label is no indent, and
+            // written again on the next line it ran the case's statements twice where it parsed)
+            bool labelStartsLine = labelIndent.find_first_not_of(" \t") == std::string::npos;
+            if (macroLabel && !labelStartsLine)
               todo(at, "a case runs on into the one a macro writes after it on its line: write fallthrough; before the macro's use");
             else
             {
-              insert(where, macroLabel ? labelIndent + deeper + "fallthrough;\n" : deeper + "fallthrough;\n" + labelIndent);
+              insert(where, macroLabel        ? labelIndent + deeper + "fallthrough;\n"
+                            : labelStartsLine ? deeper + "fallthrough;\n" + labelIndent
+                                              : std::string("fallthrough; "));
               counts.add("fallthrough added");
               // (after a macro's use, `vmcase(4, ...)`, whose expansion the parse does not see: withdrawn when its
               // expansion ends with the case's break, which dropTrailingBreaksInExpansion drops)
