@@ -2088,9 +2088,11 @@ namespace
         pendingGnuReturnsTwice = false;
         // A typedef to which GCC's aligned attribute gives an alignment of its own, its declaration's (`typedef int
         // __attribute__((aligned(16))) a, b;`) or its declarator's (`typedef __int128 __s128 __attribute__((aligned(16)))`,
-        // in d->alignment): the type's size with another alignment, which a typedef, an alias in kpp, cannot have. C's
-        // import leaves it out, so that a use is an error, never the type without that alignment (until 2026-11-30 it was).
-        if ((d->flags & DF_Typedef) && (pendingGnuAlignment || d->alignment))
+        // in d->alignment), or MSVC's `__declspec(align(16))` before its type (pendingAlignment: Unreal's `typedef
+        // MS_ALIGN(16) T Type GCC_ALIGN(16);` converted for Windows): the type's size with another alignment, which a
+        // typedef, an alias in kpp, cannot have. C's import leaves it out, so that a use is an error, never the type without
+        // that alignment (until 2026-11-30 it was, and until 2026-12-20 MSVC's was, in kpp code too).
+        if ((d->flags & DF_Typedef) && (pendingGnuAlignment || pendingAlignment || d->alignment))
         {
           alignedTypedef();
           return;

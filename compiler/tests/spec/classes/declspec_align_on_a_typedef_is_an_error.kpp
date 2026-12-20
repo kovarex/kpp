@@ -1,0 +1,26 @@
+// spec: MSVC's `__declspec(align(N))` on a typedef gives the alias an alignment of its own, as GCC's aligned attribute does (Unreal's `typedef MS_ALIGN(16) T Type GCC_ALIGN(16);`, TAlignedTypedef in ShaderParameterMacros.h, converted for Windows): a kpp alias has its type's alignment, so it is an error, never the alias without it; written before a class's keyword in a definition it stays the class's (interop/c_declspec_align)
+// found converting Lyra for Windows (2026-12-20): the typedef was its type, so a struct holding one had another layout than MSVC's and clang-cl's, with no error
+// error: declspec_align_on_a_typedef_is_an_error.kpp:8: error: a typedef with an aligned attribute of its own
+// error: declspec_align_on_a_typedef_is_an_error.kpp:13: error: a typedef with an aligned attribute of its own
+// error: declspec_align_on_a_typedef_is_an_error.kpp:18: error: a typedef with an aligned attribute of its own
+struct Vector3 { f32 x = 0; f32 y = 0; f32 z = 0; };
+
+typedef __declspec(align(16)) Vector3 AlignedVector3;
+
+template<typename T, i32 Alignment>
+class AlignedTypedef
+{
+public: typedef __declspec(align(Alignment)) T Type;
+};
+
+struct Holder { u8 c = 0; AlignedTypedef<Vector3, 16>::Type v; };
+
+typedef __declspec(align(8)) enum class Small : u8 { A } AlignedSmall;
+
+typedef __declspec(align(32)) struct Wide { i32 x = 0; } WideAlias;
+
+i32 main()
+{
+  Holder h;
+  return i32(sizeof(h)) + i32(alignof(WideAlias));
+}
