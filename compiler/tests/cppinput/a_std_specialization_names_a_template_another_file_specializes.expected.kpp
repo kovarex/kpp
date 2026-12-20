@@ -1,0 +1,8 @@
+// hash's specialization names numeric_limits bare, which only another file of the program specializes.
+struct Key { i32 bits; };
+template <> struct std::Hash<Key>
+{
+  usize operator()(const Key& key) const { return usize(key.bits % std::Limits<i8>::max()); }
+};
+
+i32 main() { return std::Hash<Key>()(Key{130}) == 3 && std::Limits<Half>::digits == 11 ? 0 : 1; }

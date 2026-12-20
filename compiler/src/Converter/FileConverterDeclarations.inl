@@ -2581,19 +2581,7 @@
       {
         replace(toks[at].offset, toks[at].length, stdNames.at(std::string(spelling(at))));
         counts.add("specializations of the library's class templates in the program's namespace std written as the library's");
-        // (and the library's class templates its bases and body name bare, with template arguments, which namespace std
-        // finds as std's: Eigen's Half.h `class numeric_limits<const Eigen::half> : public numeric_limits<Eigen::half> {};`.
-        // The token pass leaves them, the namespace's own specializations hiding the library's name there)
-        for (uint32_t k = at + 1; k + 1 < m->endToken && k + 1 < toks.size(); ++k)
-          if (toks[k].getKind() == TokenKind::Identifier && toks[k + 1].is(P::Less) &&
-              !(toks[k - 1].is(P::Dot) || afterMemberArrow(k) || toks[k - 1].is(P::ColonColon) || toks[k - 1].is(P::Tilde)))
-            for (const auto& specialization : specializations)
-              if (spelling(k) == spelling(specialization.second))
-              {
-                replace(toks[k].offset, toks[k].length, stdNames.at(std::string(spelling(k))));
-                counts.add("the library's class templates named bare in the program's namespace std written as the library's");
-                break;
-              }
+        // (the library's class templates its bases and body name bare are the token pass's: stdFoundAt, ownStdBlocks)
       }
       removeWholeLine(toks[n->token].offset, endOffset(open));
       // (the closing brace's line with a comment after it, `} // namespace std`)

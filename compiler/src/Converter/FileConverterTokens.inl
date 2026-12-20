@@ -2141,6 +2141,21 @@
       // (nor a member of the class whose member function the name is in, which C++ finds first: classMemberNamedAt)
       if (classMemberNamedAt(name, offset))
         return false;
+      // (in the program's own block of namespace std, a class template of the library is std's, whatever names it there: the
+      // program's specializations of it declare no template of their own. Eigen's Half.h and abseil's int128.h derive one
+      // from another, `struct numeric_limits<const Eigen::half> : numeric_limits<Eigen::half> {};`, a base "not declared"
+      // until 2026-12-20)
+      if (mapped != stdNames.end() && mapped->second.size() > 5 && isupper((unsigned char)mapped->second[5]) &&
+          std::any_of(ownStdBlocks.begin(), ownStdBlocks.end(), [&](const auto& b) { return b.first <= offset && offset < b.second; }))
+        for (const auto* locals : {&localNames, &localTypeNames})
+        {
+          auto l = locals->find(name);
+          if (l != locals->end() && std::any_of(l->second.begin(), l->second.end(),
+                                                [&](const auto& d) { return d.first <= offset && offset < d.second; }))
+            return false;
+          if (locals == &localTypeNames)
+            return true;
+        }
       // (nor a call of a function of the program C++ finds by an argument: argumentFoundFunction)
       if (shadowedAt(name, offset, true) || programFunctionFoundAt(name, offset) || (token != UINT32_MAX && argumentFoundFunction(name, token)))
         return false;
