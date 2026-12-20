@@ -4375,6 +4375,12 @@ namespace
       return makeSpan<Expr*>(mark);
     }
 
+    // Whether the argument at token i starts with what no parameter does, a new-expression or an address, `&`: a
+    // variable's `T x(new U())` (Unreal's VVMSession.cpp `FSession::Session(new FSession());`) and `T x(InPlace,
+    // &UObject::execUndefined)` (ScriptCore.cpp's GNatives) were a function's parameters until 2026-12-20, "expected
+    // parameter type".
+    bool startsNoParameter(int i) const { return at(Kw::new_, i) || (at(P::Amp, i) && (atIdent(i + 1) || at(P::ColonColon, i + 1))); }
+
     bool looksLikeParameterList(Scope scope)
     {
       // kpp's own sources (design.md 22, the most vexing parse): in a body `T x(...)` is a variable,
@@ -4392,7 +4398,7 @@ namespace
       if (at(TokenKind::Number, 1) || at(TokenKind::String, 1) || at(TokenKind::Char, 1) || at(P::Minus, 1) ||
           at(Kw::true_, 1) || at(Kw::false_, 1) || at(Kw::nullptr_, 1) || at(Kw::this_, 1) || at(Kw::static_cast_, 1) ||
           at(Kw::reinterpret_cast_, 1) || at(Kw::const_cast_, 1) || at(Kw::dynamic_cast_, 1) || (at(P::LBracket, 1) && !at(P::LBracket, 2)) ||
-          at(P::LBrace, 1))
+          at(P::LBrace, 1) || startsNoParameter(1))
         return false;
       if (scope != Scope::Local) // At namespace/class scope `name(...)` is a function.
         return !laterArgumentIsLiteral() && !firstParameterIsExpression() &&
@@ -4439,7 +4445,8 @@ namespace
         else if (depth == 0 && at(P::Comma, i) &&
                  (at(TokenKind::Number, i + 1) || at(TokenKind::String, i + 1) || at(TokenKind::Char, i + 1) ||
                   at(Kw::true_, i + 1) || at(Kw::false_, i + 1) || at(Kw::nullptr_, i + 1) || at(P::LBrace, i + 1) ||
-                  (at(P::LBracket, i + 1) && !at(P::LBracket, i + 2)))) // (a lambda, not a parameter's `[[attribute]]`: `Helper registered(Phase::Ready, []{ ... });`, Unreal's IMPLEMENT_TYPE_LAYOUT)
+                  (at(P::LBracket, i + 1) && !at(P::LBracket, i + 2)) || // (a lambda, not a parameter's `[[attribute]]`: `Helper registered(Phase::Ready, []{ ... });`, Unreal's IMPLEMENT_TYPE_LAYOUT)
+                  startsNoParameter(i + 1)))
           return true;
       }
     }
