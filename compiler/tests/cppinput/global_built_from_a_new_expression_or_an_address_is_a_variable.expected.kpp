@@ -1,0 +1,52 @@
+// cppinput: a global built from a new-expression or from an address, `Holder holder(new Impl());`, `Table natives(InPlace,
+// &Session::undefined);`, is a variable, as in C++, where no parameter begins with `new` or `&`: Unreal's VVMSession.cpp
+// `FSession::Session(new FSession());` (a static member's definition) and ScriptCore.cpp's `TStaticArray<FNativeFuncPtr,
+// EX_Max> GNatives(InPlace, &UObject::execUndefined);`. Until 2026-12-20 the conversion's parse took the arguments for a
+// function's parameters and lost at them, "expected parameter type (at 'new')", "(at '&')", and so did kpp's.
+
+class Base
+{
+public:
+	virtual ~Base() {}
+	virtual i32 get() const = 0;
+};
+
+class Impl : public Base
+{
+public:
+	i32 get() const override { return 7; }
+};
+
+struct Holder
+{
+	Base* p;
+	implicit Holder(Base* b) : p(b) {}
+};
+
+struct Session
+{
+	static Holder current;
+	static i32 undefined(i32 x) { return x + 1; }
+};
+
+enum EInPlace { InPlace };
+
+struct Table
+{
+	i32 (*fns[2])(i32);
+	Table(EInPlace, i32 (*f)(i32)) { this->fns[0] = f; this->fns[1] = f; }
+};
+
+i32 seed = 4;
+
+Holder holder{new Impl()};
+Holder Session::current{new Impl()};
+Table natives{InPlace, &Session::undefined};
+private const i32* seedAt = &seed;
+
+i32 main()
+{
+	i32 r = holder.p->get() + Session::current.p->get() + natives.fns[1](1) + *seedAt;
+	std::print(r, "\n");
+	return r == 20 ? 0 : 1;
+}
