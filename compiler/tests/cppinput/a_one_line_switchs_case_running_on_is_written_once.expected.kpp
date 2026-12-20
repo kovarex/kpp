@@ -1,7 +1,10 @@
 // cppinput: a switch written on one line, a case of it running on into the next: the `fallthrough;` that kpp needs goes
 // on that line, before the next label. Until 2026-12-20 it was written on a line of its own followed by everything
 // before the label on its line, as if that were the label's indent: the switch's line written twice (Unreal's
-// XFERTEXT, ScriptSerialization.inl, expanded into function bodies), its statements running twice where the copy parsed.
+// XFERTEXT, ScriptSerialization.inl, expanded into function bodies; Preshader2.cpp's X-macro of cases), its statements
+// running twice where the copy parsed. And where a macro's use wrote the next label after other text on its line
+// (`SKIP(Abs, 2) SKIP(Neg, 3)`), no `fallthrough;` was written at all (a todo in the report), the case silently ending at
+// the label.
 i32 calls[10];
 void g(i32 n) { ++calls[n]; }
 void clear() { for (i32& c : calls) c = 0; }
@@ -42,6 +45,48 @@ void labelsOnOneLine(i32 x)
 }
 
 void fromMacro(i32 x) { switch (x) { case 1: g(1); fallthrough; case 2: g(2); default: g(3); } }
+
+enum class Op { Abs, Neg, Add, End };
+
+i32 casesOfAnXMacroWrittenOut(Op op)
+{
+  i32 ptr = 0;
+  switch (op)
+  {
+    case Op::Abs: ptr += 2; fallthrough; case Op::Neg: ptr += 3;
+    fallthrough;
+    case Op::Add: ptr += 10;
+    case Op::End:
+  }
+  return ptr;
+}
+
+i32 casesOfAnXMacro(Op op)
+{
+  i32 ptr = 0;
+  switch (op)
+  {
+    case Op::Abs: ptr += 2; fallthrough; case Op::Neg: ptr += 3;
+    fallthrough;
+    case Op::Add:
+      ptr += 10;
+    case Op::End:
+  }
+  return ptr;
+}
+
+i32 macroUsesWritingLabelsOnOneLine(Op op)
+{
+  i32 ptr = 0;
+  switch (op)
+  {
+    case Op::Abs: ptr += 2; fallthrough; case Op::Neg: ptr += 3;
+    fallthrough;
+    case Op::Add: ptr += 10;
+    default:
+  }
+  return ptr;
+}
 
 void severalLines(i32 x)
 {
@@ -89,5 +134,11 @@ i32 main()
   severalLines(1);
   if (!is(0, 1, 1, 0, 0))
     return 8;
+  if (casesOfAnXMacroWrittenOut(Op::Abs) != 15 || casesOfAnXMacroWrittenOut(Op::Neg) != 13)
+    return 9;
+  if (casesOfAnXMacro(Op::Abs) != 15 || casesOfAnXMacro(Op::Neg) != 13)
+    return 10;
+  if (macroUsesWritingLabelsOnOneLine(Op::Abs) != 15 || macroUsesWritingLabelsOnOneLine(Op::Neg) != 13)
+    return 11;
   return 0;
 }
