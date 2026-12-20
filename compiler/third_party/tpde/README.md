@@ -72,6 +72,14 @@ into an x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR), on Linux (clang) or W
     goes to AssemblerCoff's `add_unwind_info`; a function without a frame, which moves no rsp, needs none.
   - An alias at a constant offset into a global (getelementptrs of constant indices: kpp's MSVC table names on Windows,
     each at its table's address point) is defined at that offset: the assemblers' `sym_copy` takes it.
+  - Windows' funclets (`__C_specific_handler`'s: a cleanup is a funclet, a function the handler calls with the parent's
+    frame, and a catchpad's block is the parent's code): Analyzer.hpp's `layout_funclets` puts the parent's blocks
+    first, in TPDE's order, then each funclet's blocks together (`funclet_region_begin`, `block_funclet`), the funclets'
+    blocks in no loop but the root; for an adaptor without funclets (`cur_funclet_count`, `block_funclet`) nothing
+    changes. CompilerBase.hpp's `begin_funclet` keeps what reaches a funclet in stack slots: no fixed assignment for a
+    value used in a funclet or defined in one, no slot of a parent's value reused in the funclets, which allocate no
+    callee-saved register (and the function's clobbered ones are checked to be the parent's), and no value in a
+    register at a funclet's start; the derived compiler's `funclet_begin` is told of each.
 - tpde-kir/ is kpp's: tpde-llvm (src, include) compiling kpp's own IR (src/Kir/, kir) instead of an LLVM module, its
   `llvm::` IR classes `kir::`'s of the same names and members, LLVM 19's branches alone. Where it does what tpde-llvm
   does another way, the code is marked `kpp`: a value's number kept in kir's instruction (no lookup tables), a global's
@@ -89,7 +97,14 @@ into an x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR), on Linux (clang) or W
   Windows x64 does (CCAssignerWin64 for the C and the fast convention; another leaves its function to LLVM), names
   `_fltused` where an MSVC module uses floating point, calls `__main` at the start of a MinGW `main`, and gives LLVM a
   function that calls a library function with an i128 or fp128 value, which Windows' libraries take by pointer. kpp's
-  back end gives it a Windows debug build's modules where `KPP_BACKEND=tpde` asks for it (src/backend.cpp).
+  back end gives it a Windows debug build's modules where `KPP_BACKEND=tpde` asks for it (src/backend.cpp). Its adaptor
+  finds a function's funclets (`analyze_funclets`: a cleanuppad's block and what its normal edges reach) and leaves to
+  LLVM a function whose exception handling TPDE does not take (`funclet_refusal`: another personality, a landingpad,
+  phis in a pad's block, a pad inside a cleanup, a catchpad whose filter is no function, a block in two funclets or
+  reached from the parent's code, a funclet with a loop, an invoke, a return or inline assembly in a funclet, a
+  funclet's value used outside it, a dynamic or over-aligned alloca); a token (a pad's value) has no parts and no
+  liveness. `KirCompiler::check_funclet_layout` (src/KirFuncletLayout.cpp) checks the layout of a module's functions
+  (kpp's KPP_TEST_FUNCLET_LAYOUT).
 
 To update: take TPDE's new commit and fadec's commit its deps/fadec names, copy the files listed above over these
 (keeping kpp's changes, found by `kpp` in the code), bring tpde.cmake's source lists in line with TPDE's

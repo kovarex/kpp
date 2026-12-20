@@ -263,6 +263,10 @@ bool KirAdaptor::switch_func(const IRFuncRef function) {
   initial_stack_slot_indices.clear();
   func_has_dynamic_alloca = false;
   values.clear();
+  funclet_count = 0;
+  block_funclets.clear();
+  funclet_refusal = nullptr;
+  bool windows_pads = false;
 
   const size_t arg_count = function->arg_size();
   for (size_t i = 0; i < arg_count; ++i) {
@@ -325,6 +329,13 @@ bool KirAdaptor::switch_func(const IRFuncRef function) {
       it = it->next;
     }
 
+    // kpp: a catchswitch, catchpad or cleanuppad follows the phis.
+    if (it && (it->getOpcode() == kir::Instruction::CatchSwitch ||
+               it->getOpcode() == kir::Instruction::CatchPad ||
+               it->getOpcode() == kir::Instruction::CleanupPad)) {
+      windows_pads = true;
+    }
+
     // Here, store the last phi (if any). We cannot store the next
     // instruction, as another block's phi node might cause instructions to be
     // inserted immediately after the last phi node.
@@ -360,7 +371,191 @@ bool KirAdaptor::switch_func(const IRFuncRef function) {
         std::make_pair(start_idx, block_succ_indices.size()));
   }
 
+  if (windows_pads && !analyze_funclets()) {
+    TPDE_LOG_ERR("exception handling TPDE does not take: {}", funclet_refusal);
+    func_unsupported = true;
+  }
   return !func_unsupported;
+}
+
+bool KirAdaptor::analyze_funclets() {
+  auto refuse = [this](const char *why) {
+    funclet_refusal = why;
+    funclet_count = 0;
+    block_funclets.clear();
+    return false;
+  };
+
+  // (under another personality a catch is a funclet too, its pads mean
+  // something else, and the scope table is another's)
+  auto *personality = llvm::dyn_cast<kir::Function>(cur_func->getPersonalityFn());
+  if (!personality || personality->getName() != "__C_specific_handler") {
+    return refuse("a personality other than __C_specific_handler");
+  }
+
+  const u32 block_count = blocks.size();
+  block_funclets.resize(block_count, 0);
+  // (each funclet's entry, its cleanuppad's block, by funclet - 1)
+  tpde::util::SmallVector<u32, 16> entries;
+  for (u32 b = 0; b < block_count; ++b) {
+    kir::BasicBlock *block = blocks[b].block;
+    kir::Instruction *pad = blocks[b].aux.phi_end;
+    if (!pad) {
+      continue;
+    }
+    switch (pad->getOpcode()) {
+    case kir::Instruction::LandingPad: return refuse("a landingpad");
+    case kir::Instruction::CatchSwitch:
+    case kir::Instruction::CatchPad:
+    case kir::Instruction::CleanupPad: {
+      // (a pad's block is entered by the unwinder: no edge gives its phis a
+      // value TPDE could move there)
+      if (pad != block->first) {
+        return refuse("phis in a pad's block");
+      }
+      auto *within = pad->getOpcode() == kir::Instruction::CatchPad
+                         ? nullptr
+                         : pad->getOperand(0);
+      // (a catchswitch or a cleanuppad inside a cleanup: catches and cleanups
+      // of a funclet's own calls, which only an invoke in a funclet reaches)
+      if (within && !llvm::isa<kir::ConstantTokenNone>(within) &&
+          !(llvm::isa<kir::Instruction>(within) &&
+            llvm::cast<kir::Instruction>(within)->getOpcode() ==
+                kir::Instruction::CatchPad)) {
+        return refuse("a pad inside a cleanup");
+      }
+      if (pad->getOpcode() == kir::Instruction::CatchPad) {
+        // (SEH's catchpad names its filter function, which the scope table
+        // names; kpp writes no catch-all `i32 1`)
+        auto *catchpad = llvm::cast<kir::FuncletPadInst>(pad);
+        if (catchpad->arg_size() != 1 ||
+            !llvm::isa<kir::Function>(catchpad->getArgOperand(0))) {
+          return refuse("a catchpad whose filter is no function");
+        }
+      }
+      if (pad->getOpcode() == kir::Instruction::CleanupPad) {
+        block_funclets[b] = ++funclet_count;
+        entries.push_back(b);
+      }
+      break;
+    }
+    default: break;
+    }
+  }
+
+  // Each funclet's blocks: its entry and what its normal edges reach (an edge
+  // to a pad's block is an unwind edge: a cleanupret's, the unwinder's).
+  tpde::util::SmallVector<u32, 32> stack;
+  for (u32 f = 1; f <= funclet_count; ++f) {
+    stack.push_back(entries[f - 1]);
+    while (!stack.empty()) {
+      const u32 b = stack.back();
+      stack.pop_back();
+      for (u32 succ : block_succs(b)) {
+        if (blocks[succ].block->isEHPad()) {
+          continue;
+        }
+        if (block_funclets[succ] == 0) {
+          block_funclets[succ] = f;
+          stack.push_back(succ);
+        } else if (block_funclets[succ] != f) {
+          return refuse("a block in two funclets");
+        }
+      }
+    }
+  }
+
+  // (state per block for the search of a cycle: 1 on the path, 2 done)
+  tpde::util::SmallVector<u8, 128> state;
+  state.resize(block_count, 0);
+  struct Visit {
+    u32 block, next;
+  };
+  tpde::util::SmallVector<Visit, 32> path;
+  for (u32 b = 0; b < block_count; ++b) {
+    const u32 funclet = block_funclets[b];
+    if (funclet == 0) {
+      // the parent's code enters no funclet but by an unwind edge
+      for (u32 succ : block_succs(b)) {
+        if (block_funclets[succ] != 0 && !blocks[succ].block->isEHPad()) {
+          return refuse("a funclet's block reached from the parent's code");
+        }
+      }
+    } else if (b == entries[funclet - 1]) {
+      // (a loop in a funclet: its blocks would be no loop of the layout's,
+      // whose funclet blocks are in the root loop)
+      path.push_back(Visit{b, 0});
+      state[b] = 1;
+      while (!path.empty()) {
+        Visit &visit = path.back();
+        auto succs = block_succs(visit.block);
+        if (succs.begin() + visit.next == succs.end()) {
+          state[visit.block] = 2;
+          path.pop_back();
+          continue;
+        }
+        const u32 succ = succs.begin()[visit.next++];
+        if (block_funclets[succ] != funclet || blocks[succ].block->isEHPad()) {
+          continue;
+        }
+        if (state[succ] == 1) {
+          return refuse("a funclet with a loop");
+        }
+        if (state[succ] == 0) {
+          state[succ] = 1;
+          path.push_back(Visit{succ, 0});
+        }
+      }
+    }
+
+    for (kir::Instruction *inst = blocks[b].block->first; inst;
+         inst = inst->next) {
+      if (auto *alloca = llvm::dyn_cast<kir::AllocaInst>(inst)) {
+        // (the unwinder gives a funclet or a catch target the frame's rsp,
+        // not the one a dynamic alloca moved; TPDE allocates an over-aligned
+        // alloca dynamically)
+        if (!is_static_alloca(alloca) || alloca->getAlign().value() > 16) {
+          return refuse("a dynamic or over-aligned alloca");
+        }
+      }
+      if (funclet != 0) {
+        switch (inst->getOpcode()) {
+        case kir::Instruction::Invoke: return refuse("an invoke in a funclet");
+        case kir::Instruction::Ret:
+        case kir::Instruction::Resume:
+        case kir::Instruction::CatchRet:
+          return refuse("a funclet left by a return");
+        default: break;
+        }
+        // (a funclet allocates no callee-saved register; an inline
+        // assembly's registers are its own)
+        if (auto *call = llvm::dyn_cast<kir::CallBase>(inst);
+            call && llvm::isa<kir::InlineAsm>(call->getCalledOperand())) {
+          return refuse("inline assembly in a funclet");
+        }
+      }
+      // A funclet's values are its own: it returns to the unwinder, which
+      // goes on in the parent's code or in another funclet. (A phi's operand
+      // is used in its incoming block, which is the phi's funclet: a block
+      // is in one.)
+      for (u32 i = 0; i < inst->operandCount; ++i) {
+        auto *def = llvm::dyn_cast<kir::Instruction>(inst->operandList[i]);
+        if (def && block_funclets[def->parent->number] != 0 &&
+            block_funclets[def->parent->number] != funclet &&
+            !is_token_inst(def)) {
+          return refuse("a funclet's value used outside it");
+        }
+      }
+      if (auto *call = llvm::dyn_cast<kir::CallBase>(inst)) {
+        auto *def = llvm::dyn_cast<kir::Instruction>(call->callee);
+        if (def && block_funclets[def->parent->number] != 0 &&
+            block_funclets[def->parent->number] != funclet) {
+          return refuse("a funclet's value used outside it");
+        }
+      }
+    }
+  }
+  return true;
 }
 
 bool KirAdaptor::switch_module(kir::Module &mod) {
@@ -546,6 +741,7 @@ LLVMBasicValType KirAdaptor::lower_simple_type(const kir::Type *type) {
     tys[kir::Type::DoubleTyID] = LLVMBasicValType::f64;
     tys[kir::Type::FP128TyID] = LLVMBasicValType::f128;
     tys[kir::Type::VoidTyID] = LLVMBasicValType::none;
+    tys[kir::Type::TokenTyID] = LLVMBasicValType::none; // kpp: no value
     // TODO: check address space
     tys[kir::Type::PointerTyID] = LLVMBasicValType::ptr;
 

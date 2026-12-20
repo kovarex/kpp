@@ -1075,6 +1075,20 @@ namespace
     size_t sliced = llvmHalf.size();
     if (!prepareForTpde(module, error))
       return false;
+    if (options.funcletLayoutCheck && coff)
+    {
+      tpde_kir::KirCompiler::FuncletLayoutCheck check = tpde_kir::KirCompiler::check_funclet_layout(module);
+      std::string refused;
+      for (const auto& [name, why] : check.refused)
+        refused += "; refused " + name + ": " + why;
+      fprintf(stderr, "%s: note: funclet layout: %u functions, %u funclets, %zu refused%s\n", options.path.c_str(), check.functions,
+              check.funclets, check.refused.size(), refused.c_str());
+      if (!check.broken.empty())
+      {
+        error = "the funclet layout of " + check.broken[0].first + " breaks a rule: " + check.broken[0].second;
+        return false;
+      }
+    }
     std::vector<std::string_view> localNames;
     auto local = [&](const auto& values)
     {

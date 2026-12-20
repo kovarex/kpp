@@ -103,6 +103,7 @@ target_link_libraries(kpp_tpde_llvm PUBLIC kpp_tpde)
 add_library(kpp_tpde_kir STATIC
   "${kpp_tpde}/tpde-kir/src/KirAdaptor.cpp"
   "${kpp_tpde}/tpde-kir/src/KirCompiler.cpp"
+  "${kpp_tpde}/tpde-kir/src/KirFuncletLayout.cpp"
   "${kpp_tpde}/tpde-kir/src/x64/KirCompilerX64.cpp"
   "${kpp_tpde}/tpde-kir/src/x64/KirCompilerX64Coff.cpp"
   "${kpp_tpde_generated}/encode_template_x64.hpp")

@@ -51,6 +51,10 @@ struct BackendOptions
     Whole,
   };
   SplitCoff splitCoff = SplitCoff::Off;
+  // KPP_TEST_FUNCLET_LAYOUT (a test of TPDE's layout of Windows' funclets before TPDE compiles them): with tpde, a COFF
+  // module's functions with Windows' exception-handling pads are analyzed as TPDE analyzes a function, and checked
+  // (tpde_kir::KirCompiler::check_funclet_layout): a note says what was found, a broken rule fails the module.
+  bool funcletLayoutCheck = false;
 };
 
 // Whether this kpp was built with LLVM's back end in it.

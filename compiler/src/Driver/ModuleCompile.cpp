@@ -757,6 +757,11 @@ void runCodegen(Build& build)
   const SplitCoff splitCoff = !splitChoice || !*splitChoice || !inProcess || !options.target.windows() || tpde ? SplitCoff::Off
                               : std::string_view(splitChoice) == "whole"                                         ? SplitCoff::Whole
                                                                                                                   : SplitCoff::Split;
+  // KPP_TEST_FUNCLET_LAYOUT=1 (spec kpp/tpde_windows_funclet_layout): with TPDE on a Windows target, each module's functions
+  // with Windows' exception-handling pads are analyzed as TPDE analyzes a function and checked, before TPDE compiles
+  // (BackendOptions::funcletLayoutCheck). Its notes are no plain build's, so its hash says so.
+  const char* funcletChoice = getenv("KPP_TEST_FUNCLET_LAYOUT");
+  const bool funcletLayoutCheck = tpde && options.target.windows() && funcletChoice && *funcletChoice;
   // KPP_TEST_BROKEN_MODULE=K (run_tests' "rejected module"): module K gets a function LLVM's verifier
   // rejects (a use its definition does not dominate), as an IR bug of kpp's would be.
   // KPP_TEST_BROKEN_ASM=K: module K gets an instruction the assembler rejects, which the verifier
@@ -791,7 +796,7 @@ void runCodegen(Build& build)
     // --verify-incremental reported the patched kept object "not what its compile gives", 2026-11-21)
     std::error_code cwdError;
     objectCacheFlags = targetFlags(options) + " " + compileFlags + " " + options.clangFlags + (functionSections ? " sections" : " no-sections") + (options.viaCpp ? " via-cpp" : "") +
-                       (options.target.mac() ? " compact-unwind-non-canonical" : "") + (tpde ? " tpde" : "") + (splitCoff == SplitCoff::Split ? " split-coff" : splitCoff == SplitCoff::Whole ? " split-coff-whole" : "") + " in " + std::filesystem::current_path(cwdError).string();
+                       (options.target.mac() ? " compact-unwind-non-canonical" : "") + (tpde ? " tpde" : "") + (splitCoff == SplitCoff::Split ? " split-coff" : splitCoff == SplitCoff::Whole ? " split-coff-whole" : "") + (funcletLayoutCheck ? " funclet-layout-check" : "") + " in " + std::filesystem::current_path(cwdError).string();
   }
   std::vector<std::string> objectCacheKeys(outputModules);
   std::atomic<int> sharedHits{0};
@@ -836,6 +841,9 @@ void runCodegen(Build& build)
         h = (h ^ c) * 1099511628211ull;
     if (splitCoff != SplitCoff::Off)
       for (unsigned char c : std::string_view(splitCoff == SplitCoff::Split ? "split-coff" : "split-coff-whole"))
+        h = (h ^ c) * 1099511628211ull;
+    if (funcletLayoutCheck)
+      for (unsigned char c : std::string_view("funclet-layout-check"))
         h = (h ^ c) * 1099511628211ull;
     hashText = std::to_string(h);
     std::error_code ec;
@@ -960,6 +968,7 @@ void runCodegen(Build& build)
     backend.tpde = tpde;
     backend.counts = &tpdeCounts;
     backend.splitCoff = splitCoff;
+    backend.funcletLayoutCheck = funcletLayoutCheck;
     backend.pieces = pieces && !pieces->head.empty() ? pieces : nullptr;
     backend.attributes = attributes;
     if (backend.pieces)

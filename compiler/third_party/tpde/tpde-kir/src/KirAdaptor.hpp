@@ -196,6 +196,19 @@ struct KirAdaptor {
   tpde::util::SmallVector<u32, 256> block_succ_indices;
   tpde::util::SmallVector<std::pair<u32, u32>, 128> block_succ_ranges;
 
+  /// kpp: Windows' funclets (SEH's, __C_specific_handler's: cleanups alone are
+  /// funclets, a catchpad's block is the parent's code). A funclet is a
+  /// cleanuppad's block and every block its normal edges reach (br, switch);
+  /// each other block, a catchswitch's and a catchpad's too, is the parent's.
+  /// funclet_count is the current function's funclets, block_funclets each
+  /// block's: 0 the parent, n the n-th cleanuppad in block order (filled for a
+  /// function with a cleanuppad alone; empty otherwise).
+  u32 funclet_count = 0;
+  tpde::util::SmallVector<u32, 128> block_funclets;
+  /// kpp: why switch_func left the current function to LLVM where its
+  /// exception handling is what TPDE does not take (null: it did not).
+  const char *funclet_refusal = nullptr;
+
   KirAdaptor() = default;
 
   /// A global's value index (tpde-llvm's global_lookup).
@@ -264,6 +277,15 @@ struct KirAdaptor {
   }
 
   [[nodiscard]] static IRBlockRef cur_entry_block() { return 0; }
+
+  /// kpp: the current function's funclets (Analyzer's layout puts their blocks
+  /// after the parent's, each funclet's together).
+  [[nodiscard]] u32 cur_funclet_count() const { return funclet_count; }
+
+  /// kpp: the funclet a block is in (0: the parent's code).
+  [[nodiscard]] u32 block_funclet(const IRBlockRef block) const {
+    return funclet_count ? block_funclets[block] : 0;
+  }
 
   auto cur_blocks() const { return std::views::iota(size_t{0}, blocks.size()); }
 
@@ -386,14 +408,26 @@ struct KirAdaptor {
                            (llvm::isa<kir::CallBase>(inst) ? 1u : 0u)};
   }
 
+  /// kpp: a token (a catchswitch's, catchpad's or cleanuppad's) is no value
+  /// to TPDE: it has no parts and no assignment, and liveness skips it.
+  static bool is_token_inst(const kir::Instruction *inst) {
+    const unsigned opcode = inst->getOpcode();
+    return opcode == kir::Instruction::CatchSwitch ||
+           opcode == kir::Instruction::CatchPad ||
+           opcode == kir::Instruction::CleanupPad;
+  }
+
   [[nodiscard]] auto inst_results(const IRInstRef inst) const {
-    bool is_void = inst->getType()->isVoidTy();
+    bool is_void = inst->getType()->isVoidTy() || is_token_inst(inst);
     return std::views::single(inst) | std::views::drop(is_void ? 1 : 0);
   }
 
   [[nodiscard]] bool
       val_ignore_in_liveness_analysis(const IRValueRef value) const {
-    return !llvm::isa<kir::Instruction, kir::Argument>(value);
+    if (auto *inst = llvm::dyn_cast<kir::Instruction>(value)) {
+      return is_token_inst(inst); // kpp
+    }
+    return !llvm::isa<kir::Argument>(value);
   }
 
   bool val_is_phi(IRValueRef value) const {
@@ -505,6 +539,12 @@ private:
   /// Handle instruction during switch_func.
   /// retval = restart from instruction, or nullptr to continue
   kir::Instruction *handle_inst_in_block(kir::Instruction *inst);
+
+  /// kpp: the current function's funclets (block_funclets), for a function
+  /// with Windows' pads; false (funclet_refusal says why) where they are what
+  /// TPDE does not take, checked before its analysis so that nothing is half
+  /// compiled.
+  bool analyze_funclets();
 
 public:
   bool switch_func(const IRFuncRef function);

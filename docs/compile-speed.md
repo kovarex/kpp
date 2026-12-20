@@ -228,6 +228,11 @@ kpp merges the two COFF objects of a module (src/coffmerge.cpp, below); an alway
 in its object, which TPDE's functions may call. TPDE's functions and the module's global variables (TPDE's object
 defines them) have no debug information on Windows: LLVM's half of the module keeps its functions' CodeView, so a
 debugger, and a stack trace read through dbghelp, names LLVM's functions and not TPDE's. CI's spec job `tpde` runs the specification so (Windows' debug build, MSVC's target).
+`KPP_TEST_FUNCLET_LAYOUT=1` beside `KPP_BACKEND=tpde` checks, in each module of a Windows build before TPDE compiles it,
+how TPDE lays out each function with Windows' funclets (its cleanups: the parent's blocks first, then each funclet's
+together, every loop but the whole function among the parent's; tpde-kir's `check_funclet_layout`): a note per module
+counts them and names each function whose exception handling TPDE leaves to LLVM and why, and a broken rule fails the
+module (spec kpp/tpde_windows_funclet_layout).
 
 src/coffmerge.cpp merges two COFF objects of a module as src/elfmerge.cpp merges two ELF ones: one symbol for each
 external name, an undefined name of the module's local ones taken for the other object's static symbol, a COMDAT

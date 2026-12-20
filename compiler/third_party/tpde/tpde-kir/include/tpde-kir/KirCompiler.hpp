@@ -98,6 +98,29 @@ public:
   /// clang's -ffunction-sections -fdata-sections give them, so that the
   /// linker's --gc-sections drops those nothing uses.
   bool function_sections = false;
+
+  /// kpp: what check_funclet_layout found in a module.
+  struct FuncletLayoutCheck {
+    /// Its functions with Windows' funclets (cleanuppads) TPDE would lay out,
+    /// and their funclets.
+    uint32_t functions = 0, funclets = 0;
+    /// Its functions with Windows' pads TPDE would leave to LLVM for their
+    /// exception handling: each one's name and why.
+    std::vector<std::pair<std::string, std::string>> refused;
+    /// The layout's rules each function broke: its name and the rule (empty:
+    /// none, as it should be).
+    std::vector<std::pair<std::string, std::string>> broken;
+  };
+
+  /// kpp: a test of Windows' funclet regions and their layout
+  /// (KPP_TEST_FUNCLET_LAYOUT, src/backend.cpp), before TPDE compiles the
+  /// functions that have them: each function of the module with a catchswitch,
+  /// catchpad or cleanuppad read by tpde-kir's adaptor and analyzed as TPDE's
+  /// compile analyzes it, then checked: the parent's blocks first, each
+  /// funclet's together after them, every loop but the root inside the
+  /// parent's, each value's liveness from its definition to each use, a
+  /// funclet's values inside it. The module is modified as TPDE modifies it.
+  static FuncletLayoutCheck check_funclet_layout(kir::Module &mod);
 };
 
 } // namespace tpde_kir

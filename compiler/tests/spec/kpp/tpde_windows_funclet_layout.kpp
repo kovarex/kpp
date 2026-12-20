@@ -1,0 +1,118 @@
+// spec: in a Windows debug build by TPDE (KPP_BACKEND=tpde) a function's funclets, its cleanups, are laid out after its parent code, each funclet's blocks together, every loop but the whole function inside the parent code, each value live from its definition to each use, a funclet's values inside it (KPP_TEST_FUNCLET_LAYOUT, a test hook, checks it in each module before TPDE compiles: a note says what it found, a broken rule fails the build): cleanups in a chain, a cleanup that reads a value of the parent's (a new-expression's memory, freed when the constructor throws), a cleanup with a branch, a catch in a loop reached through a cleanup; a function whose cleanup has a loop (an array's elements destroyed when one's constructor throws) is LLVM's, which the note names. LLVM compiles them all still, and a build TPDE does not take (a release) checks nothing (`total 3012 25 100`)
+// target: windows (Windows' funclets)
+// arch: x86_64 (TPDE's processor)
+// env: KPP_BACKEND=tpde
+// env: KPP_TEST_FUNCLET_LAYOUT=1
+struct Noisy
+{
+  Noisy(i32 id) : id(id) { std::println("make ", id); }
+  ~Noisy() { std::println("drop ", this.id); }
+
+  i32 id = 0;
+};
+
+struct Thrower
+{
+  Thrower(i32 id) : a(id)
+  {
+    if (id > 2)
+      throw std::RuntimeError("thrower");
+  }
+
+  Noisy a;
+};
+
+struct Cell
+{
+  Cell()
+  {
+    if (This::made == This::limit)
+      throw std::RuntimeError("cell");
+    This::made += 1;
+  }
+
+  ~Cell() { This::made -= 1; }
+
+  static i32 made = 0;
+  static i32 limit = 100;
+};
+
+[[noinline]] i32 mayThrow(i32 x)
+{
+  if (x > 2)
+    throw std::RuntimeError("deep");
+  return x + 1;
+}
+
+[[noinline]] i32 idOf(const Noisy& noisy) { return noisy.id; }
+
+// cleanups in a chain: b's, then a's
+[[noinline]] i32 chain(i32 x)
+{
+  Noisy a(1);
+  i32 y = mayThrow(x);
+  Noisy b(2);
+  return mayThrow(y) + a.id + b.id;
+}
+
+// a cleanup that reads a value of the parent's: the new-expression's memory, freed when the constructor throws
+[[noinline]] Thrower* made(i32 x) { return new Thrower(x); }
+
+// a cleanup with a branch: the temporary is built on one side alone
+[[noinline]] i32 either(i32 x) { return x > 1 ? idOf(Noisy(x)) + mayThrow(x) : mayThrow(x - 1); }
+
+// a catch in a loop, reached through the cleanup of the loop's local
+[[noinline]] i32 retried(i32 times)
+{
+  i32 caught = 0;
+  for (i32 i = 0; i < times; ++i)
+  {
+    try
+    {
+      Noisy inner(100 + i);
+      caught += mayThrow(i + 1);
+    }
+    catch (std::RuntimeError& e)
+    {
+      caught += 10;
+    }
+  }
+  return caught;
+}
+
+// LLVM's: its cleanup destroys the cells built in a loop
+[[noinline]] i32 grid(i32 limit)
+{
+  Cell::limit = limit;
+  Cell cells[100];
+  return Cell::made;
+}
+
+i32 main()
+{
+  i32 total = 0;
+  for (i32 i = 0; i < 5; ++i)
+  {
+    try
+    {
+      total += chain(i);
+      total += either(i);
+      delete made(i);
+    }
+    catch (std::RuntimeError& e)
+    {
+      total += 1000;
+    }
+  }
+  i32 cells = grid(100);
+  try
+  {
+    cells += grid(5);
+  }
+  catch (std::RuntimeError& e)
+  {
+    cells += 100 * Cell::made;
+  }
+  std::println("total ", total, " ", retried(4), " ", cells);
+  return 0;
+}
