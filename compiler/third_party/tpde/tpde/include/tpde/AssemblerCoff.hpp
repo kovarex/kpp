@@ -177,8 +177,9 @@ public:
 
   void sym_def(SymRef ref, SecRef sec, u64 pos, u64 size) override;
 
-  /// Defines dst where src is defined (an alias).
-  void sym_copy(SymRef dst, SymRef src);
+  /// Defines dst where src is defined (an alias), offset bytes
+  /// after it (kpp).
+  void sym_copy(SymRef dst, SymRef src, i64 offset = 0);
 
   std::string_view sym_name(SymRef ref) const {
     const Sym &sym = symbols[ref.id()];

@@ -70,6 +70,8 @@ into an x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR), on Linux (clang) or W
     allocation, probed or not; the epilogue is the ELF one. Its UNWIND_INFO (x64/CompilerX64.hpp's
     `win64_unwind_info`: UWOP_PUSH_NONVOL, UWOP_ALLOC_SMALL, UWOP_ALLOC_LARGE, UWOP_SET_FPREG with rbp, no handler)
     goes to AssemblerCoff's `add_unwind_info`; a function without a frame, which moves no rsp, needs none.
+  - An alias at a constant offset into a global (getelementptrs of constant indices: kpp's MSVC table names on Windows,
+    each at its table's address point) is defined at that offset: the assemblers' `sym_copy` takes it.
 - tpde-kir/ is kpp's: tpde-llvm (src, include) compiling kpp's own IR (src/Kir/, kir) instead of an LLVM module, its
   `llvm::` IR classes `kir::`'s of the same names and members, LLVM 19's branches alone. Where it does what tpde-llvm
   does another way, the code is marked `kpp`: a value's number kept in kir's instruction (no lookup tables), a global's

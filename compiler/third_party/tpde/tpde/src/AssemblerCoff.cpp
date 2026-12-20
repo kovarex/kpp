@@ -178,10 +178,10 @@ void AssemblerCoff::sym_def(SymRef ref, SecRef sec, u64 pos, u64) {
   sym.value = pos;
 }
 
-void AssemblerCoff::sym_copy(SymRef dst, SymRef src) {
+void AssemblerCoff::sym_copy(SymRef dst, SymRef src, i64 offset) {
   assert(!(src.id() & SECTION_SYMBOL));
   symbols[dst.id()].section = symbols[src.id()].section;
-  symbols[dst.id()].value = symbols[src.id()].value;
+  symbols[dst.id()].value = symbols[src.id()].value + u32(offset);
 }
 
 namespace {

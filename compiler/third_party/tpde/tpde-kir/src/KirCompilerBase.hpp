@@ -1798,15 +1798,41 @@ bool KirCompilerBase<Adaptor, Derived, Config>::compile(kir::Module &mod) {
 
   // copy alias symbol definitions
   for (kir::GlobalAlias *ga : this->adaptor->mod->aliases) {
-    auto *alias_target = llvm::dyn_cast<kir::GlobalValue>(ga->getAliasee());
-    if (alias_target == nullptr) {
+    // kpp: an aliasee may be a global at a constant offset, getelementptrs with
+    // constant indices (codegen's MSVC table names on Windows: an alias at a
+    // vtable's address point); the alias is defined at that offset.
+    const kir::Value *aliasee = ga->getAliasee();
+    int64_t offset = 0;
+    while (auto *expr = llvm::dyn_cast<kir::ConstantExpr>(aliasee)) {
+      if (expr->getOpcode() == kir::Instruction::GetElementPtr &&
+          !expr->getType()->isVectorTy()) {
+        tpde::util::SmallVector<kir::Value *, 8> indices;
+        for (unsigned i = 1; i < expr->getNumOperands(); ++i) {
+          if (!llvm::isa<kir::ConstantInt>(expr->getOperand(i))) {
+            TPDE_LOG_ERR("alias at a variable offset is unsupported");
+            return false;
+          }
+          indices.push_back(expr->getOperand(i));
+        }
+        offset += this->adaptor->mod->getDataLayout().getIndexedOffsetInType(
+            expr->sourceElementType,
+            llvm::ArrayRef{indices.data(), indices.size()});
+      } else if (expr->getOpcode() != kir::Instruction::BitCast &&
+                 expr->getOpcode() != kir::Instruction::AddrSpaceCast) {
+        break;
+      }
+      aliasee = expr->getOperand(0);
+    }
+    auto *alias_target = llvm::dyn_cast<kir::GlobalValue>(aliasee);
+    if (alias_target == nullptr ||
+        (offset != 0 && alias_target->isDeclarationForLinker())) {
       TPDE_LOG_ERR("alias with non-GlobalValue aliasee is unsupported");
       return false;
     }
     auto dst_sym = global_sym(ga);
     auto from_sym = global_sym(alias_target);
 
-    this->assembler.sym_copy(dst_sym, from_sym);
+    this->assembler.sym_copy(dst_sym, from_sym, offset);
   }
 
   return true;

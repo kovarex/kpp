@@ -1088,8 +1088,11 @@ namespace kir
         p = deferred.at;
         if (auto* alias = llvm::dyn_cast<GlobalAlias>(deferred.value))
         {
-          Type* type = readType();
-          if (type != ptrTy)
+          // (an aliasee that is a constant expression may leave out its type, as LLVM's reader allows: codegen's MSVC
+          // table names on Windows are `alias i8, getelementptr inbounds (...)`, Layout.cpp)
+          std::string_view word = peekWord();
+          bool typed = word != "getelementptr" && word != "bitcast" && word != "addrspacecast" && word != "inttoptr";
+          if (typed && readType() != ptrTy)
             fail(p, "an alias's aliasee of a type other than ptr");
           alias->aliasee = readConstant(ptrTy);
           endOfLine();

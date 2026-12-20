@@ -84,7 +84,8 @@ private:
 public:
   // Symbols
 
-  void sym_copy(SymRef dst, SymRef src);
+  /// kpp: offset bytes after src (an alias at an offset into it).
+  void sym_copy(SymRef dst, SymRef src, i64 offset = 0);
 
 private:
   [[nodiscard]] SymRef

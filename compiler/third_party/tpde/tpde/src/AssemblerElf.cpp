@@ -182,7 +182,7 @@ void AssemblerElf::init_sections() {
   }
 }
 
-void AssemblerElf::sym_copy(SymRef dst, SymRef src) {
+void AssemblerElf::sym_copy(SymRef dst, SymRef src, i64 offset) {
   Elf64_Sym *src_ptr = sym_ptr(src), *dst_ptr = sym_ptr(dst);
 
   dst_ptr->st_shndx = src_ptr->st_shndx;
@@ -190,7 +190,7 @@ void AssemblerElf::sym_copy(SymRef dst, SymRef src) {
     sym_def_xindex(dst, sym_section(src));
   }
   dst_ptr->st_size = src_ptr->st_size;
-  dst_ptr->st_value = src_ptr->st_value;
+  dst_ptr->st_value = src_ptr->st_value + offset; // kpp: offset
   // Don't copy st_info.
 }
 
