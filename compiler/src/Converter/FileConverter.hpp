@@ -3234,6 +3234,14 @@
         }
         std::stable_sort(edits.begin(), edits.end(), byOffset);
       }
+      // The default template arguments carried from a declaration in this file (carryTemplateDefault), now that the edits
+      // inside the declaration's text of them are known, a macro's use there written out included.
+      if (!sameFileTemplateDefaults.empty())
+      {
+        for (const SameFileTemplateDefault& d : sameFileTemplateDefaults)
+          edits.push_back({d.at, 0, " = " + applyEdits(edits, d.begin, d.end, true)});
+        std::stable_sort(edits.begin(), edits.end(), byOffset);
+      }
       // Switches with a label nested in another statement (noteNestedCaseLabels), now that the edits inside them are
       // known: each becomes one replacement, which cancels them, the innermost first.
       for (auto [begin, end] : nestedLabelSwitches)
@@ -4668,6 +4676,13 @@
     // rewriteNestedCaseLabels gave labels of the function, for their names.
     std::vector<std::pair<uint32_t, uint32_t>> nestedLabelSwitches;
     std::map<uint32_t, int> nestedLabelSwitchCount;
+    // The default template arguments carried from a declaration in this file to its definition (carryTemplateDefault):
+    // where each goes, and the declaration's text of it, [begin, end), whose conversion run() writes there.
+    struct SameFileTemplateDefault
+    {
+      uint32_t at = 0, begin = 0, end = 0;
+    };
+    std::vector<SameFileTemplateDefault> sameFileTemplateDefaults;
     std::vector<ClassDecl*> classStack; // the classes whose members convertDecls is in, outermost first
     // The identifiers of allocator arguments dropped from std container types (convertTokens), by
     // offset: a template parameter used only there goes from its header too (dropAllocatorParameters).
