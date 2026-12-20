@@ -359,11 +359,35 @@ inline bool collectedAlready(const CollectedUse& u)
   return recentCollected->taken(key, size_t((key * 0x9E3779B97F4A7C15ull) >> 52));
 }
 
+// Takes u into the current collection. recentCollected forgets: two reads of one slot, each putting the other out, were
+// taken at every ask, so a constant that asks the one before it twice, that one the one before it, and so on, had such
+// reads twice as many times at each step (8 GB for a chain of 20; which reads share a slot is their addresses', another in
+// each run: until 2026-12-20 a check of Blender with ceres filled 120 GB, one run in five). So a list that has doubled
+// since it was last looked at is made to have each read once, the first one's place kept: it is never longer than twice
+// its different reads.
+inline thread_local size_t collectedLimit = 256;
+inline void collect(const CollectedUse& u)
+{
+  std::vector<CollectedUse>& uses = *usesCollector;
+  if (uses.size() >= collectedLimit)
+  {
+    struct Hash
+    {
+      size_t operator()(const CollectedUse& c) const { return size_t((reinterpret_cast<uintptr_t>(c.second) + c.first) * 0x9E3779B97F4A7C15ull >> 8); }
+    };
+    std::unordered_set<CollectedUse, Hash> seen;
+    seen.reserve(uses.size());
+    std::erase_if(uses, [&](const CollectedUse& c) { return !seen.insert(c).second; });
+    collectedLimit = std::max<size_t>(256, uses.size() * 2);
+  }
+  uses.push_back(u);
+}
+
 inline void collectName(RecordedName n)
 {
   CollectedUse u{0, reinterpret_cast<const void*>(uintptr_t(n))};
   if (usesCollector && !collectedAlready(u))
-    usesCollector->push_back(u);
+    collect(u);
 }
 
 // A name into the current unit and collection, unless they took it already (a lookup visits a chain of scopes with one
@@ -417,11 +441,11 @@ inline void recordUse(uint8_t kind, const void* what)
     // value, which a function run leaves out, was in a build in its own process and not in a server's: FixedPointCyclicProgress's
     // ValuesPerOne, whose MaxValue an earlier asker had computed by running std::Limits<u16>::max()).
     if (kind == USE_RanBody && usesCollector && !collectedAlready({kind, what}))
-      usesCollector->push_back({kind, what});
+      collect({kind, what});
     return;
   }
   if (usesCollector && !collectedAlready({kind, what}))
-    usesCollector->push_back({kind, what});
+    collect({kind, what});
   DependencyList* r = recordingInto;
   // (what is a declaration, a scope or a record: aligned, so the kind fits in its low bits)
   const void* key = reinterpret_cast<const char*>(what) + kind;
@@ -447,22 +471,25 @@ struct CollectUses
   CollectUses()
   {
     usesCollector = &uses;
+    collectedLimit = 256;
     collectionNumber = ++collectionNumbers;
   }
   ~CollectUses()
   {
     usesCollector = saved;
+    collectedLimit = savedLimit;
     collectionNumber = savedNumber;
     if (saved)
       for (const CollectedUse& u : uses)
         if (!collectedAlready(u))
-          saved->push_back(u);
+          collect(u);
   }
   CollectUses(const CollectUses&) = delete;
 
   std::vector<CollectedUse> uses;
   std::vector<CollectedUse>* saved = usesCollector;
   uint64_t savedNumber = collectionNumber;
+  size_t savedLimit = collectedLimit;
   CollectUses& operator=(const CollectUses&) = delete;
 };
 

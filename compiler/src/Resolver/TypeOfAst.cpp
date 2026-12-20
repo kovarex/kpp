@@ -3779,7 +3779,7 @@ auto GlobalScope::Impl::reportCheckerError(const CheckerError& error) -> void
   if (std::find(units.begin(), units.end(), reportingUnit) == units.end())
     units.push_back(reportingUnit);
   if (usesCollector) // (a cached answer's computation: its later askers report it too, replayUses)
-    usesCollector->push_back({USE_ReportedError, &*reportedErrors.insert(error).first});
+    collect({USE_ReportedError, &*reportedErrors.insert(error).first});
 }
 
 auto GlobalScope::Impl::reportCheckerWarning(const ParsedFile* file, uint32_t token, const std::string& message) -> void

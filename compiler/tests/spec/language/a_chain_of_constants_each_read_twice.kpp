@@ -1,0 +1,15 @@
+// spec: a constant that reads another constant several times, that one another, is computed in time and memory of its different reads, not of the ways to each: a chain of 40 static members, each the sum of the one before it asked twice, over one that runs 400 functions, read by a variable and in a static_assert
+// factorio: none; found in kpp's check of Blender with ceres (Eigen's traits): what a cached constant's computation read was kept with repeats where two reads shared a slot of the table that tells them, doubled at each constant of a chain, 120 GB in one run of five (which reads do is their addresses')
+template <usize I> constexpr i32 one() { return i32(I) % 3; }
+template <typename T> struct Sum;
+template <usize... I> struct Sum<std::IndexSequence<I...>> { static constexpr i32 value = (one<I>() + ...); };
+template <i32 N> struct Chain { static constexpr i32 value = (Chain<N - 1>::value + Chain<N - 1>::value + 1) % 1000; };
+template <> struct Chain<0> { static constexpr i32 value = Sum<std::MakeIndexSequence<400>>::value; };
+static_assert(Chain<40>::value == 399);
+
+i32 main()
+{
+  i32 value = Chain<41>::value;
+  std::println(value);
+  return 0;
+}
