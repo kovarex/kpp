@@ -1,0 +1,12 @@
+// spec: [[packed(N)]] takes what #pragma pack takes, 1, 2, 4, 8 or 16, and lays out a class alone: another N, one on a variable, and one beside [[packed]] are errors, never a layout taken for another
+// error: packed_n_other_than_a_pragma_packs_value_is_error.kpp:5: error: [[packed(N)]] takes 1, 2, 4, 8 or 16, as #pragma pack does
+// error: packed_n_other_than_a_pragma_packs_value_is_error.kpp:6: error: [[packed(N)]] lays out a class: write it after `struct`, `class` or `union`
+// error: packed_n_other_than_a_pragma_packs_value_is_error.kpp:7: error: a class both [[packed]] and [[packed(N)]]: write one
+struct [[packed(3)]] Three { char c; i32 i; };
+[[packed(2)]] i32 counter = 0;
+struct [[packed]] [[packed(2)]] Both { char c; i32 i; };
+
+i32 main()
+{
+  return counter;
+}

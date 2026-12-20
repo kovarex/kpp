@@ -1,0 +1,109 @@
+// Classes under #pragma pack in its forms (push and pop, a label, pack(N) and pack() without push, in a function,
+// nested, derived, with a vtable pointer, a template and its specialization): each written [[packed(N)]] (Unreal's
+// ADPCMAudioInfo.h's WAV headers under pack(2), FileHelper.cpp's BITMAPFILEHEADER under pack(1) in a function), so
+// that each size, alignment and offset is C++'s.
+
+struct [[packed(2)]] WaveFormatHeader
+{
+  u16 wFormatTag;
+  u16 nChannels;
+  u32 nSamplesPerSec;
+  u32 nAvgBytesPerSec;
+  u16 nBlockAlign;
+  u16 wBitsPerSample;
+  u16 cbSize;
+};
+
+struct [[packed(2)]] AdpcmFormatHeader
+{
+  WaveFormatHeader BaseFormat;
+  u16 wSamplesPerBlock;
+  u16 wNumCoef;
+  i16 aCoef[2][7];
+  u32 samplesPerChannel;
+  u8 tail;
+};
+
+struct [[packed(4)]] VertexInputStream
+{
+  u32 StreamIndex : 4;
+  u32 Offset : 28;
+  union [[packed(4)]]
+  {
+    void* Buffer;
+    u64 Raw;
+  };
+};
+struct [[packed(4)]] CachedInfo
+{
+  u32 a;
+  u64 SortKey;
+  i32 b;
+};
+
+struct [[packed(4)]] NoPush { char c; f64 d; };
+struct AfterReset { char c; f64 d; };
+
+struct [[packed(2)]] Labelled { char c; i32 i; };
+struct [[packed(1)]] Inner1 { char c; i32 i; };
+struct AfterLabel { char c; i32 i; };
+
+struct [[packed(2)]] Base2 { char c; i32 i; };
+struct [[packed(2)]] Derived2 : Base2 { char d; i64 e; };
+struct [[packed(2)]] Outer2
+{
+  char c;
+  struct [[packed(2)]] Nested { char x; i64 y; } n;
+  i64 z;
+};
+template<typename T> struct [[packed(2)]] Holder2 { char c; T t; };
+union [[packed(2)]] Union2 { char c[3]; i32 i; };
+
+class [[packed(4)]] Virtual4 {
+public: virtual ~Virtual4() {} char c; i64 e; };
+
+struct [[packed(1)]] P1Base { char c; i32 i; };
+struct [[packed(1)]] P1Derived : P1Base { char d; i64 e; };
+class [[packed(1)]] P1Virtual {
+public: virtual ~P1Virtual() {} char c; i64 e; };
+
+struct [[packed(16)]] P16Plain { char c; i64 e; };
+
+template<> struct [[packed(2)]] Holder2<char> { char c; i64 t; };
+struct [[packed(2)]] Array2 { char c; i64 e[3]; };
+struct Outside { char c; Holder2<i64> h; };
+
+struct [[packed(8)]] Pack8 { char c; i64 e; };
+
+i32 main()
+{
+  struct [[packed(2)]] Local2 { char c; i32 i; };
+  struct [[packed(1)]] Local1 { u16 bfType; u32 bfSize; u16 r1; u16 r2; u32 bfOffBits; };
+  long values[] = {
+    (long)sizeof(WaveFormatHeader), (long)alignof(WaveFormatHeader), (long)offsetof(WaveFormatHeader, nSamplesPerSec), (long)offsetof(WaveFormatHeader, cbSize),
+    (long)sizeof(AdpcmFormatHeader), (long)alignof(AdpcmFormatHeader), (long)offsetof(AdpcmFormatHeader, wSamplesPerBlock), (long)offsetof(AdpcmFormatHeader, aCoef), (long)offsetof(AdpcmFormatHeader, samplesPerChannel), (long)offsetof(AdpcmFormatHeader, tail),
+    (long)sizeof(VertexInputStream), (long)alignof(VertexInputStream), (long)offsetof(VertexInputStream, Buffer),
+    (long)sizeof(CachedInfo), (long)alignof(CachedInfo), (long)offsetof(CachedInfo, SortKey), (long)offsetof(CachedInfo, b),
+    (long)sizeof(NoPush), (long)alignof(NoPush), (long)offsetof(NoPush, d), (long)sizeof(AfterReset), (long)alignof(AfterReset), (long)offsetof(AfterReset, d),
+    (long)sizeof(Labelled), (long)alignof(Labelled), (long)offsetof(Labelled, i), (long)sizeof(Inner1), (long)alignof(Inner1), (long)offsetof(Inner1, i), (long)sizeof(AfterLabel), (long)alignof(AfterLabel), (long)offsetof(AfterLabel, i),
+    (long)sizeof(Base2), (long)alignof(Base2), (long)sizeof(Derived2), (long)alignof(Derived2), (long)offsetof(Derived2, d), (long)offsetof(Derived2, e),
+    (long)sizeof(Outer2), (long)alignof(Outer2), (long)offsetof(Outer2, n), (long)offsetof(Outer2, z), (long)sizeof(Outer2::Nested), (long)alignof(Outer2::Nested), (long)offsetof(Outer2::Nested, y),
+    (long)sizeof(Holder2<i32>), (long)alignof(Holder2<i32>), (long)offsetof(Holder2<i32>, t), (long)sizeof(Holder2<f64>), (long)alignof(Holder2<f64>), (long)offsetof(Holder2<f64>, t),
+    (long)sizeof(Union2), (long)alignof(Union2),
+    (long)sizeof(Virtual4), (long)alignof(Virtual4), (long)offsetof(Virtual4, c), (long)offsetof(Virtual4, e),
+    (long)sizeof(Pack8), (long)alignof(Pack8), (long)offsetof(Pack8, e),
+    (long)sizeof(P1Base), (long)alignof(P1Base), (long)offsetof(P1Base, i), (long)sizeof(P1Derived), (long)alignof(P1Derived), (long)offsetof(P1Derived, d), (long)offsetof(P1Derived, e), (long)sizeof(P1Virtual), (long)alignof(P1Virtual), (long)offsetof(P1Virtual, c), (long)offsetof(P1Virtual, e),
+    (long)sizeof(P16Plain), (long)alignof(P16Plain), (long)offsetof(P16Plain, e), (long)sizeof(Holder2<char>), (long)alignof(Holder2<char>), (long)offsetof(Holder2<char>, t), (long)sizeof(Array2), (long)alignof(Array2), (long)offsetof(Array2, e), (long)sizeof(Outside), (long)alignof(Outside), (long)offsetof(Outside, h),
+    (long)sizeof(Local2), (long)alignof(Local2), (long)offsetof(Local2, i), (long)sizeof(Local1), (long)alignof(Local1), (long)offsetof(Local1, bfSize), (long)offsetof(Local1, bfOffBits),
+  };
+  // (clang's, on x86-64 Linux and Windows alike)
+  long expected[] = {18, 2, 4, 16, 56, 2, 18, 22, 50, 54, 12, 4, 4, 16, 4, 4, 12, 12, 4, 4, 16, 8, 8, 6, 2, 2, 5, 1, 1, 8, 4, 4, 6, 2, 16, 2, 6, 8, 20, 2, 2, 12, 10, 2, 2, 6, 2, 2, 10, 2, 2, 4, 2, 20, 4, 8, 12, 16, 8, 8, 5, 1, 1, 14, 1, 5, 6, 17, 1, 8, 9, 16, 8, 8, 10, 2, 2, 26, 2, 2, 12, 2, 2, 6, 2, 2, 14, 1, 2, 10};
+  i32 wrong = 0;
+  for (i32 i = 0; i < (i32)(sizeof(values) / sizeof(values[0])); ++i)
+    if (values[i] != expected[i])
+    {
+      std::print("value ", i, ": ", values[i], ", C++'s ", expected[i], "\n");
+      ++wrong;
+    }
+  return wrong;
+}

@@ -1390,6 +1390,7 @@
               // (A C struct has no member functions: its conversion is as it was.)
               auto* c = static_cast<ClassDecl*>(d);
               structAsClass(c);
+              packClass(c); // (FileHelper.cpp's BITMAPFILEHEADER, under #pragma pack(push, 1) in CreateBitmap)
               if (c->isDefinition && !in.c)
               {
                 classStack.push_back(c);

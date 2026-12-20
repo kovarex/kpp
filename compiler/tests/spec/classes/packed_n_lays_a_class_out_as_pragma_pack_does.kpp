@@ -1,0 +1,68 @@
+// spec: [[packed(N)]] lays a class out as C++'s #pragma pack(N) does (the converter writes it for the pragma, N 1, 2, 4, 8 or 16): each member's alignment, its base classes' and its vtable pointer's at most N, the class's at most N, its size rounded up to that; reading and writing the members works, in an array and as a member of an unpacked class too
+// found in Unreal's ADPCM decoder (WAV headers under pack(2) read at C++'s offsets) and Audio.cpp's RIFF chunks, which the conversion laid out naturally with only a TODO
+struct [[packed(2)]] WaveFormat
+{
+  u16 formatTag;
+  u16 channels;
+  u32 samplesPerSecond;
+  u32 bytesPerSecond;
+  u16 blockAlign;
+  u16 bitsPerSample;
+  u16 extraSize;
+};
+struct [[packed(2)]] AdpcmFormat
+{
+  WaveFormat base;
+  u16 samplesPerBlock;
+  u16 coefficientCount;
+  i16 coefficients[2][7];
+  u32 samplesPerChannel;
+};
+struct [[packed(4)]] Cached
+{
+  u32 a;
+  u64 sortKey;
+  i32 b;
+};
+struct [[packed(2)]] Base { char c; i32 i; };
+struct [[packed(2)]] Derived : Base { char d; i64 e; };
+class [[packed(4)]] Shape
+{
+public:
+  virtual i32 corners() const { return 0; }
+  char c = 0;
+  i64 area = 0;
+};
+template<typename T> struct [[packed(2)]] Holder { char c; T value; };
+struct [[packed(8)]] Eight { char c; i64 e; };
+struct Outer
+{
+  u8 before;
+  WaveFormat format;
+};
+static_assert(sizeof(WaveFormat) == 18 && alignof(WaveFormat) == 2);
+static_assert(offsetof(AdpcmFormat, samplesPerBlock) == 18 && offsetof(AdpcmFormat, samplesPerChannel) == 50 && sizeof(AdpcmFormat) == 54);
+static_assert(sizeof(Cached) == 16 && offsetof(Cached, sortKey) == 4 && alignof(Cached) == 4);
+static_assert(sizeof(Base) == 6 && sizeof(Derived) == 16 && offsetof(Derived, d) == 6 && offsetof(Derived, e) == 8);
+static_assert(sizeof(Holder<f64>) == 10 && offsetof(Holder<f64>, value) == 2 && sizeof(Holder<i32>) == 6);
+static_assert(sizeof(Eight) == 16 && offsetof(Outer, format) == 2 && sizeof(Outer) == 20);
+i32 main()
+{
+  u8 bytes[sizeof(AdpcmFormat)] = {};
+  bytes[18] = 0xF4; // samplesPerBlock = 500, at C++'s offset
+  bytes[19] = 0x01;
+  bytes[4] = 0x44;  // samplesPerSecond = 44100
+  bytes[5] = 0xAC;
+  AdpcmFormat format;
+  std::memcpy(&format, bytes, sizeof(format));
+  WaveFormat formats[2];
+  formats[1] = format.base;
+  formats[1].extraSize = 32;
+  Outer outer;
+  outer.format = formats[1];
+  Shape shape;
+  shape.area = 1234567890123;
+  std::println(format.samplesPerBlock, " ", format.base.samplesPerSecond, " ", formats[1].extraSize, " ", outer.format.samplesPerSecond, " ",
+               sizeof(Shape), " ", shape.area, " ", shape.corners());
+  return 0;
+}

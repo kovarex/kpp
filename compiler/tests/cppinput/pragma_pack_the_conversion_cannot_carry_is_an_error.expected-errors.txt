@@ -1,0 +1,7 @@
+# a pack that another file pushed, a packing header, an N #pragma pack does not take, a header included under a pack,
+# and a pack left to the files that include this one: each the conversion cannot carry, each an error
+:2: error: #pragma pack(pop) with no push before it in the file
+:4: error: #include <pshpack2.h>: a header that sets #pragma pack
+:5: error: #pragma pack(push, 3): a form of #pragma pack the conversion does not read
+:7: error: #include under #pragma pack(2)
+:13: error: #pragma pack(2) is still in force at the end of the file
