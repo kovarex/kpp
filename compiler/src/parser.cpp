@@ -3411,6 +3411,8 @@ namespace
     {
       pendingAttributes = carriedAttributes;
       carriedAttributes = 0;
+      uint32_t headerFlags = carriedFlags;
+      carriedFlags = 0;
       skipAttributes();
       uint32_t start = pos;
       if (at(TokenKind::End))
@@ -3992,11 +3994,14 @@ namespace
         // 2026-11-23 kpp took it for a data member, silently, and two of the class's own type made each
         // object hold more of it, their evaluation never ending (kovarex's SurfaceIndex: the build hung).
         // `static constexpr` declares the class's constant.
-        if (scope == Scope::Class && (v->flags & DF_Constexpr) && !(v->flags & (DF_Static | DF_Typedef)))
+        // (with the specifiers a template's header is followed by, which parseTemplate read and adds once this returns:
+        // `template<typename T> static bool constexpr fail{false};`, the type before constexpr, was refused until 2026-12-20,
+        // and the class's later members dropped with it; Unreal's FPCGGraphParameterExtension)
+        if (scope == Scope::Class && ((v->flags | headerFlags) & DF_Constexpr) && !((v->flags | headerFlags) & (DF_Static | DF_Typedef)))
           error("a constexpr data member must be static: `static constexpr` declares the class's constant");
         if (pendingAttributes & ATTR_NoUniqueAddress)
         {
-          if (scope != Scope::Class || (v->flags & (DF_Static | DF_Typedef)) || v->bitfield)
+          if (scope != Scope::Class || ((v->flags | headerFlags) & (DF_Static | DF_Typedef)) || v->bitfield)
             error("[[no_unique_address]] is for a data member that is no bit field");
           v->attributes |= ATTR_NoUniqueAddress;
         }
@@ -5832,6 +5837,7 @@ namespace
       // (the attributes after a template's header, which parseTemplate's specifiers read: `template<class T> [[noreturn]]
       // void fail(T)`, `template<class T> [[nodiscard]] T make()`; until 2026-11-10 dropped)
       carriedAttributes = pendingAttributes;
+      carriedFlags = flags; // (and its specifiers, for the checks made while parsing it)
       parseDeclarationInner(scope, templ);
       for (size_t i = mark; i < scratch.size(); ++i)
         static_cast<Decl*>(scratch[i])->flags |= flags;
@@ -11389,6 +11395,7 @@ namespace
     uint32_t unitAutoBase = 0, unitAutos = 0;
     uint16_t pendingAttributes = 0;  // [[noinline]] and friends seen before the current declaration.
     uint16_t carriedAttributes = 0;  // a template's, read after its header, for the declaration that follows it
+    uint32_t carriedFlags = 0;       // the specifiers after a template's header (parseTemplate), for that declaration's checks
     uint8_t pendingPack = 0;         // __kpp_pack(n) after `struct` (C), [[packed(N)]] (kpp): the next class's ClassDecl::pack.
     uint32_t pendingPackAt = UINT32_MAX; // where a [[packed(N)]] not yet given to its class is
     uint32_t pendingDeprecation = UINT32_MAX; // [[deprecated("why")]]: why's token

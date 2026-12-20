@@ -1,0 +1,16 @@
+// spec: a class's static data member template whose specifiers follow its type (`template<typename T> static bool constexpr fails{false};`, which C++ allows in any order) is a static constant, as `static constexpr bool` is, and the members after it keep their access
+// found converting Lyra (2026-12-20): Unreal's FPCGGraphParameterExtension, "a constexpr data member must be static", and its public functions after it taken as private
+class Extension
+{
+  template<typename T> static bool constexpr fails{false};
+  template<typename T> static i32 constexpr width = i32(sizeof(T)) * 8;
+
+public:
+  static i32 get() { return Extension::width<i64> + i32(Extension::fails<i32>); }
+};
+
+i32 main()
+{
+  std::println(Extension::get());
+  return 0;
+}
