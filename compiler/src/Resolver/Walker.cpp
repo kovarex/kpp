@@ -1861,6 +1861,28 @@ auto GlobalScope::Impl::Walker::checkAssignable(uint32_t token, const char* what
                                          : "): a built-in assignment, increment or decrement changes an object, never a value ([expr.ass] 1, [expr.pre.incr] 1)"));
 }
 
+auto GlobalScope::Impl::Walker::checkDynamicCastOfClosure(NamedCastExpr* c, const Ty* from, const Ty* to) -> void
+{
+  // A lambda's closure type is a class with no virtual function and no base: a dynamic_cast of one (`dynamic_cast<Holder<F>*>(f)`
+  // of a closure that is Holder's base) asks for a polymorphic class, which it is not ([expr.dynamic.cast] 6, 7), unless to the
+  // closure's own type ([expr.dynamic.cast] 3).
+  if (!from || !to || !from->isKnown() || !to->isKnown() || types.isDependent(from) || types.isDependent(to))
+    return;
+  const Ty* f = types.unqualified(types.stripRef(from));
+  const Ty* t = types.unqualified(types.stripRef(to));
+  if (f->kind == TyKind::Pointer && t->kind == TyKind::Pointer && f->inner && t->inner)
+  {
+    f = types.unqualified(f->inner);
+    t = types.unqualified(t->inner);
+  }
+  else if (!to->isReference())
+    return;
+  if (f->kind != TyKind::Lambda || f == t)
+    return;
+  reportCheck(c->token, "dynamic_cast of " + types.toString(f, &impl.symbols) + ", a lambda's closure type, which is not polymorphic: a "
+                        "static_cast reaches a class derived from it ([expr.dynamic.cast] 6)");
+}
+
 auto GlobalScope::Impl::Walker::checkCastConst(NamedCastExpr* c, const Ty* from, const Ty* to) -> void
 {
   const char* cast = c->castKind == Kw::static_cast_        ? "static_cast"
@@ -16309,9 +16331,17 @@ auto GlobalScope::Impl::Walker::staticCastRefused(Expr* operand, const Ty* from,
   auto related = [&](const Ty* a, const Ty* b) {
     if (impl.isBaseClass(a, b) || impl.isBaseClass(b, a))
       return true;
+    // A closure beside a class: the class's bases as its type makes them, which isBaseClass asked (a class template's scope
+    // links no base that is its parameter, `template<class F> struct Holder : F`).
+    if (a->kind == TyKind::Lambda || b->kind == TyKind::Lambda)
+    {
+      const Ty* other = a->kind == TyKind::Lambda ? b : a;
+      return other->kind == TyKind::Class && !impl.classDefinition(other);
+    }
     return !impl.classDefinition(a) || !impl.classDefinition(b) || hasUnknownBase(impl.classScopeOf(a), 0) ||
            hasUnknownBase(impl.classScopeOf(b), 0);
   };
+  auto classLike = [](const Ty* x) { return x->kind == TyKind::Class || x->kind == TyKind::Lambda; };
   bool null = f->kind == TyKind::Nullptr || (integral(f) && nullPointerConstant(operand));
   std::string head =
     "static_cast<" + types.toString(to, &impl.symbols) + "> does not convert " + types.toString(f, &impl.symbols) + ": ";
@@ -16377,7 +16407,7 @@ auto GlobalScope::Impl::Walker::staticCastRefused(Expr* operand, const Ty* from,
         return head +
                "a pointer to a function and a pointer to an object convert by reinterpret_cast alone ([expr.reinterpret.cast] 8)";
       if (pf->kind == TyKind::Void || pt->kind == TyKind::Void || similarTypes(types, pf, pt) ||
-          (pf->kind == TyKind::Class && pt->kind == TyKind::Class && related(pf, pt)))
+          (classLike(pf) && classLike(pt) && related(pf, pt)))
         return {};
       return head + "a pointer to one type becomes a pointer to another by reinterpret_cast alone, or through a void*, unless "
                     "one type is a class derived from the other ([expr.static.cast] 11, 13, [expr.reinterpret.cast] 7)";
@@ -20239,6 +20269,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
             return unknown(Why::Unsupported);
         }
       }
+      if (c->castKind == Kw::dynamic_cast_ && !probing && !substituting)
+        checkDynamicCastOfClosure(c, operand, t);
       checkCastConst(c, operand, t); // `static_cast<S&&>(s)` of a const s
       return record(e, formedOnly(c->castKind == Kw::static_cast_ ? probedCast(t, operand) : t, c->operand));
     }

@@ -560,7 +560,11 @@ auto GlobalScope::Impl::derivesFrom(const Ty* derived, const Ty* base, int depth
 {
   if (!derived || !base || depth > maxNestedLevels)
     return false;
-  if (derived->kind != TyKind::Class || base->kind != TyKind::Class)
+  // A lambda's closure type is a class too, a base of a class that names it (`template<class F> struct Holder : F`): the
+  // closure itself, or a class whose bases reach it.
+  if (base->kind == TyKind::Lambda && derived->kind == TyKind::Lambda)
+    return types.unqualified(derived) == types.unqualified(base);
+  if (derived->kind != TyKind::Class || (base->kind != TyKind::Class && base->kind != TyKind::Lambda))
     return false;
   // The class itself: one instance of a template, not another (Flag<A> is no base of Flag<B>);
   // either's arguments unknown or dependent, the template.

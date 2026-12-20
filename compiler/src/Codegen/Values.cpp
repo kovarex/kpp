@@ -671,8 +671,9 @@ auto codegen::Emitter::explicitConvert(Value v, const Ty* to, Node* at) -> Value
 {
   const Ty* target = types.stripRef(to);
   const Ty* from = v.ty;
-  bool pointers = from && target && from->kind == TyKind::Pointer && target->kind == TyKind::Pointer && isClass(from->inner) && isClass(target->inner);
-  bool objects = isClass(from) && isClass(target);
+  // (a lambda's closure type is a class too, the base of a class derived from it: `static_cast<Holder<F>*>(f)`)
+  bool pointers = from && target && from->kind == TyKind::Pointer && target->kind == TyKind::Pointer && isAggregate(from->inner) && isAggregate(target->inner);
+  bool objects = isAggregate(from) && isAggregate(target);
   if (pointers || objects)
   {
     const Ty* fromCls = pointers ? from->inner : from;
@@ -700,9 +701,9 @@ auto codegen::Emitter::referenceCast(const Ty* to, Expr* operand, Node* at) -> R
   // `u32& r(f)` binds no value converted from f: a static_cast to a reference to a non-const T is x's own object or a part
   // of it ([expr.static.cast] 2 and 4, [dcl.init.ref] 5), where one to const T or an rvalue reference binds a temporary.
   bool bindsNoTemporary = to->kind == TyKind::LRef && !target->isConst;
-  if (isClass(u))
+  if (isClass(u) || (isLambda(u) && isAggregate(t))) // (a closure and a class derived from it: `(Holder<F>&)f`)
   {
-    if (isClass(t))
+    if (isAggregate(t))
     {
       if (classKey(t) == classKey(u))
         return ReferenceCast::Same;
@@ -1432,7 +1433,7 @@ auto codegen::Emitter::lvalue(Expr* e) -> std::string
       const Ty* from = c->operand && c->operand->ty ? types.unqualified(types.stripRef(c->operand->ty)) : nullptr;
       const Ty* to = e->ty ? types.unqualified(types.stripRef(e->ty)) : nullptr;
       if (e->ty && e->ty->isReference() && c->castKind != Kw::dynamic_cast_ &&
-          (c->castKind == Kw::reinterpret_cast_ || c->castKind == Kw::const_cast_ || !from || !to || !isClass(from) || !isClass(to) ||
+          (c->castKind == Kw::reinterpret_cast_ || c->castKind == Kw::const_cast_ || !from || !to || !isAggregate(from) || !isAggregate(to) ||
            classKey(from) == classKey(to)))
         return lvalue(c->operand);
       break;

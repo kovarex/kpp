@@ -215,6 +215,13 @@ auto GlobalScope::Impl::checkFinalBases(const Ty* t, ClassDecl* def, const std::
 
 auto GlobalScope::Impl::isBaseClass(const Ty* base, const Ty* derived) -> bool
 {
+  // A lambda's closure type as a base (`template<class F> struct Holder : private F`): its class has no scope of bases,
+  // so the bases as types.
+  if (const Ty* b = types.unqualified(types.stripRef(base)); b->kind == TyKind::Lambda)
+  {
+    const Ty* d = types.unqualified(types.stripRef(derived));
+    return d->kind == TyKind::Class && !types.isDependent(d) && derivesFrom(d, b);
+  }
   if (isBaseScope(classScopeOf(base), classScopeOf(derived)))
   {
     // The scopes link a class template's instances as one: `IsPtr<int> : Constant<bool, false>`
@@ -1370,13 +1377,13 @@ auto GlobalScope::Impl::relatedTargetsOrder(const Ty* argument, const Ty* paramA
     return aWeaker && !bWeaker ? -1 : bWeaker && !aWeaker ? 1 : 0;
   // (whatever the qualifiers: `pick(const D&)` over `pick(B&)` and `pick(D*)` over `pick(const B* const&)` given a DD, as
   // clang and g++ have it; they were ambiguous)
-  if (ua->kind == TyKind::Class && ub->kind == TyKind::Class)
+  if (classOrClosure(ua) && classOrClosure(ub))
     return isBaseClass(ub, ua) ? -1 : isBaseClass(ua, ub) ? 1 : 0;
   // A pointer to a class converted to its base's pointer is better than to void* ([over.ics.rank] 4.4.2):
   // getPrototypeInfoStatic(const PrototypeBase*, ...) over getPrototypeInfoStatic(const void*, ...) given a const
   // ItemPrototype*.
   if (ua->kind != ub->kind && (ua->kind == TyKind::Void || ub->kind == TyKind::Void))
-    return ub->kind == TyKind::Void && ua->kind == TyKind::Class ? -1 : ua->kind == TyKind::Void && ub->kind == TyKind::Class ? 1 : 0;
+    return ub->kind == TyKind::Void && classOrClosure(ua) ? -1 : ua->kind == TyKind::Void && classOrClosure(ub) ? 1 : 0;
   return 0;
 }
 
@@ -1438,7 +1445,7 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
     // binds a non-const `pt&` (a user-defined conversion), whatever the object's own value category;
     // a pointer's too (Agui's ValueComparePointer<Image> with `operator T*&()` for an `Image*&`).
     if (userDefined && param->kind == TyKind::LRef && !isConstObject(pt) && a->kind == TyKind::Class && types.unqualified(a) != types.unqualified(pt) &&
-        !(pt->kind == TyKind::Class && isBaseClass(pt, a)) && convertsByOperator(conversionObject(arg), param, depth + 1))
+        !(classOrClosure(pt) && isBaseClass(pt, a)) && convertsByOperator(conversionObject(arg), param, depth + 1))
       return 4;
     if (param->kind == TyKind::LRef && !isConstObject(pt) && (!arg->isReference() || arg->kind == TyKind::RRef))
       return NotViable; // `T&` binds no rvalue (a temporary, a lambda, `move(x)`): lvalues present themselves as `T&` (argumentType)
@@ -1448,7 +1455,7 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
         return NotViable;
       return (pt->isConst && !a->isConst) || (pt->isVolatile && !a->isVolatile) ? 1 : 0;
     }
-    if (a->kind == TyKind::Class && pt->kind == TyKind::Class && isBaseClass(pt, a))
+    if (a->kind == TyKind::Class && classOrClosure(pt) && isBaseClass(pt, a))
       return lvalueToRvalueRef || (!pt->isConst && a->isConst) ? NotViable : 3;
     if (a->kind == TyKind::Array && pt->kind == TyKind::Array)
     {
@@ -1581,7 +1588,7 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
         // it).
         if (pi->kind == TyKind::Void)
           return ai->kind == TyKind::Function || (ai->isConst && !pi->isConst) || (ai->isVolatile && !pi->isVolatile) ? NotViable : 3; // (`const char*` is no `void*`)
-        if (ai->kind == TyKind::Class && pi->kind == TyKind::Class && isBaseClass(pi, ai))
+        if (ai->kind == TyKind::Class && classOrClosure(pi) && isBaseClass(pi, ai))
           return !pi->isConst && ai->isConst ? NotViable : 3;
         return NotViable;
       }
@@ -1733,6 +1740,11 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
       }
       break;
     }
+    case TyKind::Lambda:
+      // A class derived from the closure type: its base's copy, a derived-to-base conversion ([over.best.ics] 6).
+      if (a->kind == TyKind::Class && isBaseClass(p, a))
+        return 3;
+      break;
     default:
       break;
   }
@@ -4618,10 +4630,10 @@ auto GlobalScope::Impl::compareUserDefined(const Ty* arg, const Ty* paramA, int 
           const Ty* ua = types.unqualified(pa->inner);
           const Ty* ub = types.unqualified(pb->inner);
           int order = ua == ub                                                         ? 0
-                      : ua->kind == TyKind::Class && ub->kind == TyKind::Void          ? 1
-                      : ua->kind == TyKind::Void && ub->kind == TyKind::Class          ? -1
-                      : ua->kind == TyKind::Class && ub->kind == TyKind::Class && isBaseClass(ub, ua) ? 1
-                      : ua->kind == TyKind::Class && ub->kind == TyKind::Class && isBaseClass(ua, ub) ? -1
+                      : classOrClosure(ua) && ub->kind == TyKind::Void          ? 1
+                      : ua->kind == TyKind::Void && classOrClosure(ub)          ? -1
+                      : classOrClosure(ua) && classOrClosure(ub) && isBaseClass(ub, ua) ? 1
+                      : classOrClosure(ua) && classOrClosure(ub) && isBaseClass(ua, ub) ? -1
                                                                                                      : 0;
           if (order != 0)
             return order < 0 ? 1 : -1;

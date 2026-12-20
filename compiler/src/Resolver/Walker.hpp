@@ -370,6 +370,7 @@
     // A static_cast, reinterpret_cast or dynamic_cast (c, its operand of type from, to type to)
     // that casts away const: to a reference or a pointer to a non-const object from a const one
     // (a pointer's or array's elements), which only const_cast may ([expr.static.cast] 1).
+    void checkDynamicCastOfClosure(NamedCastExpr* c, const Ty* from, const Ty* to);
     void checkCastConst(NamedCastExpr* c, const Ty* from, const Ty* to);
     // A built-in assignment's left operand, an increment's or a decrement's operand (of type
     // type): an lvalue, else an error naming what (`f() = 5`, `x++ = 5`, `f()++`); a class's
