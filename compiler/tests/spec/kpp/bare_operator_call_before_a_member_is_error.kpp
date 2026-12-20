@@ -1,0 +1,21 @@
+// spec: a class's own operator called by its bare name, its result's member read after it (`operator[](i).v`), is a member function's bare name, which kpp writes `this.operator[]` (design.md 23c). The check of a member read after a call took the call's name for a reflection list's (`members(x).size`) and read the symbol of the operator's name, which has none: kpp crashed (SIGSEGV in SymbolTable::name), until 2026-12-20, in the conversion of Unreal's Lyra server
+// error: bare_operator_call_before_a_member_is_error.kpp:13: error: operator[ is a member function: write `this.operator[]`, not `operator[]` (design.md 23c)
+struct Item
+{
+  i32 v;
+};
+
+struct Items
+{
+  Item items[4];
+
+  Item& operator[](i32 i) { return this.items[i]; }
+  i32 get(i32 i) { return operator[](i).v; }
+};
+
+i32 main()
+{
+  Items s;
+  s.items[2].v = 7;
+  return s.get(2) == 7 ? 0 : 1;
+}
