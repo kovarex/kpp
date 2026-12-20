@@ -649,9 +649,14 @@
         if (constant && (quotes == 0 || quotes == 2))
         {
           // Its function-like macros expanded, as at a use (lgc.h's `#define WHITEBITS
-          // bit2mask(WHITE0BIT, WHITE1BIT)`).
+          // bit2mask(WHITE0BIT, WHITE1BIT)`), without their pragma operators of diagnostics, as expandMacro writes a use
+          // (diagnosticPragmaEnd): nlohmann json's `#define JSON_HEDLEY_NULL
+          // JSON_HEDLEY_DIAGNOSTIC_DISABLE_CPP98_COMPAT_WRAP_(nullptr)`, whose macro wraps its argument in clang's
+          // `_Pragma("clang diagnostic ignored \"-Wc++98-compat\"")` and two more, a macro json.hpp undefines at its end;
+          // until 2026-12-20 its constant kept those, `const auto JSON_HEDLEY_NULL = _Pragma(...) ... nullptr;`, which kpp
+          // does not parse ("expected ';' after declaration (at '_Pragma')" in Blender's conversion).
           if (!localMacros.empty())
-            body = rescanMacros(body, offset, name);
+            body = withoutDiagnosticPragmas(rescanMacros(body, offset, name));
           // A type's other name (Squirrel's `#define CHAINABLE_OBJ SQCollectable`, the base of its collectable
           // objects): an alias, where a constant named a variable as a class's base (until 2026-11-29, `const auto
           // CHAINABLE_OBJ = SQCollectable;`). A name the program declares or names as a type and never as a value.

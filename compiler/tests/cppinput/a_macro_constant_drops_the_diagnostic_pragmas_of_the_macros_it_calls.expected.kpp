@@ -1,0 +1,15 @@
+// cppinput: an object-like macro made a constant drops the pragma operators of diagnostics that the function-like macros
+// it calls write (nlohmann json's `#define JSON_HEDLEY_NULL JSON_HEDLEY_DIAGNOSTIC_DISABLE_CPP98_COMPAT_WRAP_(nullptr)`,
+// whose macro wraps its argument in `_Pragma("clang diagnostic ignored \"-Wc++98-compat\"")` and two more, and which
+// json.hpp undefines at its end), as a use the conversion writes out drops them. Until 2026-12-20 the constant kept them,
+// `const auto LIB_NULL = _Pragma(...) _Pragma(...) nullptr;`, which kpp does not parse.
+// macro written out at its uses: LIB_DIAGNOSTIC_PUSH
+// macro written out at its uses: LIB_DIAGNOSTIC_POP
+
+private const auto LIB_NULL =  nullptr ;
+
+i32 main()
+{
+	i32* p = LIB_NULL;
+	return p == LIB_NULL ? 0 : 1;
+}
