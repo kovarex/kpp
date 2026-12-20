@@ -368,6 +368,9 @@ they are what the compiler takes today.
   constnesses (`both_const B* getB() both_const`), `class_const` a class once for both (an iterator
   and its const iterator). The details are not decided yet.
 - **Named arguments**, passing only the defaults you change, by name; the syntax is not chosen yet.
+- **A name's audience beyond its file**: `private(package)` for a directory and its subdirectories,
+  `private(library)`, `private(namespace)`, and `private(Inserter::update, Belt)` where C++ code uses `friend`
+  today ([design 15](docs/design.md#15-visibility-who-sees-a-name)); `private(file)` and `private(class):` are built.
 - **The library registry on kpp.net** ([docs/library-registry.md](docs/library-registry.md)): libraries
   released by their maintainers, and a project keeping a copy of each library it uses and changing it freely:
   `kpp diff` shows its changes, and `kpp update` carries them over to a newer release. kpp reads releases from a
@@ -381,8 +384,6 @@ they are what the compiler takes today.
 ### Under consideration, not decided
 
 - **kpp's own IDE** on top of the language server ([docs/editors.md](docs/editors.md)).
-- **Access levels between `private` and public**, for example a member visible to its own
-  directory or subsystem, where C++ code uses `friend` today.
 
 ## License
 

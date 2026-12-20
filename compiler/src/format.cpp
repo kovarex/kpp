@@ -440,7 +440,11 @@ namespace
       return i + 1;
     // labels
     bool caseLabel = t.is(Kw::case_) || (t.is(Kw::default_) && isP(i + 1, P::Colon));
-    bool accessLabel = ctx == Ctx::Class && (t.is(Kw::public_) || t.is(Kw::protected_) || t.is(Kw::private_)) && isP(i + 1, P::Colon);
+    // (`private(class):`, a label with its audience, design.md 15: its colon after the `)`)
+    uint32_t colon = ctx == Ctx::Class && t.is(Kw::private_) && isP(i + 1, P::LParen) && info[i + 1].match != UINT32_MAX
+                       ? info[i + 1].match + 1
+                       : i + 1;
+    bool accessLabel = ctx == Ctx::Class && (t.is(Kw::public_) || t.is(Kw::protected_) || t.is(Kw::private_)) && isP(colon, P::Colon);
     bool gotoLabel = (ctx == Ctx::Block || ctx == Ctx::Switch) && t.getKind() == TokenKind::Identifier && isP(i + 1, P::Colon);
     if (caseLabel || gotoLabel)
     {
@@ -473,9 +477,10 @@ namespace
     {
       uint16_t labelLevel = style.accessAtMembers ? level : uint16_t(level - 1);
       mark(i, frame, labelLevel, stmt, LineKind::Access, Rule::IndentAccessLabel);
-      mark(i + 1, frame, labelLevel, stmt, LineKind::Continuation);
-      info[i + 1].colon = Colon::Access;
-      return i + 2;
+      for (uint32_t j = i + 1; j <= colon; ++j)
+        mark(j, frame, labelLevel, stmt, LineKind::Continuation);
+      info[colon].colon = Colon::Access;
+      return colon + 1;
     }
     // control statements
     Ctx inner = ctx == Ctx::Switch ? Ctx::Block : ctx;

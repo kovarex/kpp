@@ -2035,7 +2035,70 @@ field its argument as the piece that writes it:
   consteval conversion to a deduced function template's parameter (`CountedFormat<sizeof...(A)>`) is evaluated for the
   call's deduced arguments.
 
-### 15. File-local names: `private` at file scope
+### 15. Visibility: who sees a name
+
+Every name has one audience, the code that may name it, and `private(AUDIENCE)` before its declaration says which one.
+With nothing written a name is the program's (a scoped library's name its users', as `zlib::name`, section 16), and a
+class's member is its class's, as in C++. Bare `private` is the narrowest audience of its place: the file's at namespace
+scope, the class's on a class's label. So each audience beside these is one more word, and code written without it
+means the same.
+
+| Audience | Written | Who may name it | |
+|---|---|---|---|
+| program | nothing | every file; a scoped library's users as `zlib::name` | built |
+| library | `private(library)` | every file of the declaring library, its tests included; in the program, the program's files | not built yet |
+| package | `private(package)` | the files of the declaring file's directory and of its subdirectories (its package and their packages, "Code packages") | not built yet |
+| namespace | `private(namespace)`, in a named namespace's block | code in that namespace and in the namespaces inside it, in any file | not built yet |
+| file | `private`, or `private(file)` | the declaring file's code | built (below) |
+| class | `private:`, or `private(class):` | the class's members and friends | built (C++) |
+| derived classes | `protected:` | the class and the classes deriving from it | built (C++) |
+| functions or classes | `private(Inserter::update, Belt)` | those functions' bodies (every overload of a name) and those classes' members; on a class's label, the class too | not built yet |
+
+- An audience stands on a declaration that declares names or brings them in (a using-declaration, a using-directive),
+  and in a class on an access label (`private(package):`). A declaration has one audience, and every declaration of one
+  entity states the same one: `private` and `private(file)` are one audience.
+- Outside a class, a name is hidden from code outside its audience: it is not found there, and it clashes with nothing
+  there. When nothing else is found, the error names the nearest hidden declaration ("'helper' is private to PATH"), for
+  `ns::helper` and argument-dependent lookup too. Within one namespace, two declarations of a name clash only where their
+  audiences overlap. Along file, package, its parent packages, library and program, the narrower one hides the wider one
+  within its own audience, and functions join as the file's do (below): the narrower function is a candidate beside the
+  wider ones and hides the one of its parameters. The namespace and function-list audiences hide nothing: an overlap
+  with one is the clash error.
+- An audience hides a name, not its entity: a global function may take or return a type of a narrower audience, and a
+  global class may derive from one. A template is made once for the program, and its body sees what its definition's
+  place sees.
+- Inside a class, C++'s access stays: a member is found by lookup and overload resolution first, then refused where the
+  code may not name it. An audience on a label makes the members below it visible to the class and to that audience; a
+  member is never hidden from its own class. A struct is all public: a `private(...)` label in it is the struct rule's
+  error, as `private:` is ("struct and class").
+- `friend` stays as C++ has it, for converted code; kpp code says the same with a function-list audience on the members
+  the friend needs (`private(Belt):`), member by member. Open: whether `friend` in kpp code becomes a warning.
+- In the IR a symbol narrower than the program carries its place: the file's tag (below), the package's path, the
+  library's name, the declaring file's tag for a function-list audience. The compile server rebuilds in full when an
+  audience is added, removed or changed.
+
+The whole syntax is read; an audience not built yet is an error that names what to write instead:
+- `private(file)` is `private`, and `private(class):` is `private:`.
+- `private(package)`, `private(library)`, `private(namespace)` and a list at namespace scope are "private(package) is
+  not built yet: write private for a name of its file, or nothing for the program's"; an audience on a class's label
+  other than `class` is "an audience on a class's label is not built yet: write private:".
+- An unknown audience is an error ("private's audience is file, package, library, namespace, class (on a class's
+  label) or a list of functions and classes"), and so are several ("a declaration has one audience"),
+  `private(class)` before a namespace's declaration, `private(namespace)` in the global namespace ("the global
+  namespace is the program's") or on a class's label, an audience on a base ("a base is public, protected or
+  private"), and an audience before a class's member or a local, as bare `private` there is (below).
+
+Not built yet, in this order, each a change of its own:
+1. The package and library audiences at namespace scope: the lookup chain, the clash and hiding rule, the IR's tags,
+   `kpp query` showing each declaration's audience, and the compile server.
+2. Audiences on class labels: `private(file):`, `private(package):`, `private(library):`; `kpp query members` shows
+   each member's audience, and `--access-warnings` counts the uses an audience allows, as it counts friends'.
+3. Function and class lists, `private(Inserter::update, Belt)`, at namespace scope and on labels.
+4. The namespace audience.
+5. The converter writes a C library's names outside its interface headers (interface.txt) `private(library)`, so the
+   language refuses a user's use of them, which only the converter knows of now.
+
+**The file audience: `private` at namespace scope.**
 
 A top-level declaration marked `private` (`private const i32 COPY = 1;`, `private void helper() {...}`, a private type
 or variable), or one in a named namespace's block (`namespace geometry { private i32 helper(); }`), is visible only in
@@ -3483,7 +3546,7 @@ everywhere, which is section 2's "every project symbol is visible everywhere". A
 - Moving between packages is a file move: since names are global, no reference anywhere changes. A rename of a class
   is the only refactor that touches its users.
 - The package is a field of the file, found once when the file list is built. Name lookup does not look at it, so it
-  costs the front end nothing.
+  costs the front end nothing. A package is also a name's audience, `private(package)` (section 15, not built yet).
 - Not built yet: the editor's package tree (package, its files, the types and free functions each declares, the
   description on hover), symbol search that shows and narrows by the package path (`Inserter: src > entity`; `entity
   ins` finds `Inserter`), and `packageof(T)`, a constant descriptor (`name`, `description`, `parent`) with which the
@@ -5240,4 +5303,6 @@ Decided, not built yet:
   (`both_const B* getB() both_const`), `class_const` a class once for both (an iterator and its const iterator). Their
   details are not decided yet.
 - **Named arguments**, passing only the defaults a call changes, by name; the syntax is not chosen yet.
+- **A name's audience beyond its file** (section 15): `private(package)`, `private(library)`, `private(namespace)` and
+  lists of functions and classes, in the order section 15 lists them.
 - **A localisation library**, with its own tools, for text whose word order changes per language (section 14).

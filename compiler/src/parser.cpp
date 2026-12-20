@@ -89,6 +89,9 @@ namespace
       kwAccumulate = symbols.intern("accumulate");
       kwTest = symbols.intern("test");
       kwTestSuite = symbols.intern("suite");
+      kwFile = symbols.intern("file");
+      kwLibrary = symbols.intern("library");
+      kwPackage = symbols.intern("package");
       kwDepends = symbols.intern("depends");
       kwTags = symbols.intern("tags");
       kwGenerate = symbols.intern("generate");
@@ -2972,11 +2975,92 @@ namespace
       advance();
     }
 
+    // The audiences `private(AUDIENCE)` names (design.md 15): who may name what the declaration declares.
+    enum class Audience : uint8_t
+    {
+      File,
+      Class,
+      Package,
+      Library,
+      Namespace,
+      List, // functions and classes, `private(Inserter::update, Belt)`
+      Bad,  // (said where it was read)
+    };
+
+    // With the `(` of an audience `ahead`: how far past its `)` the next token is, or 0 when no `)` comes before the
+    // declaration's `;` or a brace.
+    int audienceEnd(int ahead) const
+    {
+      int depth = 0;
+      for (int i = ahead;; ++i)
+      {
+        if (at(P::LParen, i))
+          ++depth;
+        else if (at(P::RParen, i) && --depth == 0)
+          return i + 1;
+        else if (at(P::Semi, i) || at(P::LBrace, i) || at(P::RBrace, i) || at(TokenKind::End, i))
+          return 0;
+      }
+    }
+
+    // `private(AUDIENCE)`, at its `(`: the audience read, through its `)`. What names no audience is said here, and read as
+    // Bad.
+    Audience readAudience()
+    {
+      uint32_t open = pos;
+      int end = audienceEnd(0);
+      if (!end)
+      {
+        out.diagnostics.push_back({open, "expected ')' after private's audience"});
+        advance();
+        return Audience::Bad;
+      }
+      auto audienceWord = [&](int i)
+      {
+        return atIdent(kwFile, i) || atIdent(kwPackage, i) || atIdent(kwLibrary, i) || at(Kw::class_, i) || at(Kw::namespace_, i);
+      };
+      Audience audience = Audience::Bad;
+      if (end == 3 && atIdent(kwFile, 1))
+        audience = Audience::File;
+      else if (end == 3 && at(Kw::class_, 1))
+        audience = Audience::Class;
+      else if (end == 3 && atIdent(kwPackage, 1))
+        audience = Audience::Package;
+      else if (end == 3 && atIdent(kwLibrary, 1))
+        audience = Audience::Library;
+      else if (end == 3 && at(Kw::namespace_, 1))
+        audience = Audience::Namespace;
+      else if (atIdent(1) || at(P::ColonColon, 1) || audienceWord(1))
+      {
+        // (names, `private(Inserter::update, Belt)`: an audience's word among them is a second audience)
+        audience = Audience::List;
+        for (int i = 1; i < end - 1; ++i)
+          if ((at(P::LParen, i - 1) || at(P::Comma, i - 1)) && (at(P::Comma, i + 1) || at(P::RParen, i + 1)) && audienceWord(i))
+          {
+            out.diagnostics.push_back({open + uint32_t(i), "a declaration has one audience: private(file), private(package), "
+                                                           "private(library), private(namespace) or a list of functions and "
+                                                           "classes, not several (design.md 15)"});
+            audience = Audience::Bad;
+            break;
+          }
+      }
+      else
+        out.diagnostics.push_back({open + 1, "private's audience is file, package, library, namespace, class (on a class's label) or "
+                                             "a list of functions and classes (design.md 15)"});
+      for (int i = 0; i < end; ++i)
+        advance();
+      return audience;
+    }
+
     // `private` without a colon before a class's member, friend or local (design.md 15's private is a file's): said, and the
     // declaration read. Until 2026-12-20 "expected declaration (at 'private')", and the member lost.
     void skipMisplacedPrivate(Scope scope)
     {
-      if (!isKpp() || !at(Kw::private_) || at(P::Colon, 1) || at(P::LParen, 1))
+      if (!isKpp() || !at(Kw::private_))
+        return;
+      // (`private(file) i32 count;` in a class or a function too, its audience passed over with it)
+      int after = at(P::LParen, 1) ? audienceEnd(1) : 1;
+      if (!after || at(P::Colon, after))
         return;
       if (scope != Scope::Class && scope != Scope::Local)
         return;
@@ -2988,7 +3072,8 @@ namespace
                                             "(that private is a file's, design.md 15)"});
       else
         out.diagnostics.push_back({pos, "a local is not private: it is its block's already (private is a file's, design.md 15)"});
-      advance();
+      for (int i = 0; i < after; ++i)
+        advance();
     }
 
     void parseDeclaration(Scope scope)
@@ -3036,6 +3121,41 @@ namespace
         filePrivate = (!currentParent || namedNamespace) && !isC();
         privateToken = pos;
         advance();
+        // `private(file)` is bare `private`; the other audiences are planned (design.md 15): said, and read as the file's
+        if (isKpp() && at(P::LParen))
+        {
+          const char* planned = nullptr;
+          switch (readAudience())
+          {
+            case Audience::File:
+            case Audience::Bad:
+              break;
+            case Audience::Class:
+              planned = "private(class) is a class's label, `private(class):`: a namespace's declaration is private or "
+                        "private(file) for a name of its file (design.md 15)";
+              break;
+            case Audience::Package:
+              planned = "private(package) is not built yet: write private for a name of its file, or nothing for the program's "
+                        "(design.md 15)";
+              break;
+            case Audience::Library:
+              planned = "private(library) is not built yet: write private for a name of its file, or nothing for the program's "
+                        "(design.md 15)";
+              break;
+            case Audience::Namespace:
+              planned = namedNamespace ? "private(namespace) is not built yet: write private for a name of its file, or nothing "
+                                         "for the program's (design.md 15)"
+                                       : "private(namespace) stands in a named namespace's block: the global namespace is the "
+                                         "program's (design.md 15)";
+              break;
+            case Audience::List:
+              planned = "a list of functions and classes as private's audience is not built yet: write private for a name of its "
+                        "file, or nothing for the program's (design.md 15)";
+              break;
+          }
+          if (planned)
+            out.diagnostics.push_back({privateToken, planned});
+        }
         // (a test and a suite declare no name either, and are read before the declarations below; until 2026-12-20 `private
         // test` and `private suite` were taken, and meant nothing)
         bool test = atIdent(kwTest) && (at(TokenKind::String, 1) || (atIdent(1) && (at(P::LBrace, 2) || at(P::Colon, 2))));
@@ -3453,6 +3573,38 @@ namespace
             out.structRule.push_back({pos, "a struct's members are all public (a struct is a public value type, design.md \"struct and class\"): make it a class"});
           currentAccess = at(Kw::public_) ? Access::Public : at(Kw::private_) ? Access::Private : Access::Protected;
           advance();
+          advance();
+          return;
+        }
+        // `private(class):` is `private:`; the other audiences on a label are planned (design.md 15): said, and read as
+        // private
+        if (int end = (isKpp() && scope == Scope::Class && at(Kw::private_) && at(P::LParen, 1)) ? audienceEnd(1) : 0;
+            end && at(P::Colon, end))
+        {
+          uint32_t label = pos;
+          if (inStruct())
+            out.structRule.push_back({pos, "a struct's members are all public (a struct is a public value type, design.md \"struct and class\"): make it a class"});
+          advance();
+          const char* planned = nullptr;
+          switch (readAudience())
+          {
+            case Audience::Class:
+            case Audience::Bad:
+              break;
+            case Audience::File:
+            case Audience::Package:
+            case Audience::Library:
+            case Audience::List:
+              planned = "an audience on a class's label is not built yet: write private: (design.md 15)";
+              break;
+            case Audience::Namespace:
+              planned = "private(namespace) is a namespace's declaration's audience, not a class's label's: write private: "
+                        "(design.md 15)";
+              break;
+          }
+          if (planned)
+            out.diagnostics.push_back({label, planned});
+          currentAccess = Access::Private;
           advance();
           return;
         }
@@ -7342,7 +7494,17 @@ namespace
               out.structRule.push_back({pos, "a struct's bases are all public (a struct is a public value type, design.md \"struct and class\"): make it a class"});
             if (accept(Kw::virtual_)) base.isVirtual = true;
             else if (accept(Kw::public_)) base.access = Access::Public;
-            else if (accept(Kw::private_)) base.access = Access::Private;
+            else if (accept(Kw::private_))
+            {
+              base.access = Access::Private;
+              // (an audience is a name's: a base's access is C++'s)
+              if (isKpp() && at(P::LParen) && audienceEnd(0))
+              {
+                out.diagnostics.push_back({pos, "a base is public, protected or private: an audience, private(...), is a "
+                                                "declaration's (design.md 15)"});
+                readAudience();
+              }
+            }
             else if (accept(Kw::protected_)) base.access = Access::Protected;
             else break;
           }
@@ -8722,6 +8884,11 @@ namespace
             return true;
           case Kw::decltype_:
             break; // speculative path below
+          case Kw::private_:
+            // (`private i32 count = 0;`, `private(file) i32 count`: a local said to be no file's, its declaration read)
+            if (isKpp() && !at(P::Colon, 1))
+              return true;
+            break;
           default:
             if (isBuiltinTypeKeyword(Kw(tok().id)) && at(P::LParen, 1) && memberPointerAhead(2))
               return true; // `int (Calc::*op)(int)`, `int (game::Calc::*op)(int)`: a pointer to a member
@@ -8801,6 +8968,7 @@ namespace
       DeclStmt* s = node<DeclStmt>(start);
       size_t mark = scratch.size();
       carriedAttributes = pendingAttributes & (ATTR_MaybeUnused | ATTR_C); // (the statement read `[[maybe_unused]] int x;`'s attribute, `[[c]] enum E {...};`'s)
+      skipMisplacedPrivate(Scope::Local);
       parseDeclarationInner(Scope::Local, {});
       s->decls = makeSpan<Decl*>(mark);
       declareLocals(s->decls);
@@ -11040,7 +11208,7 @@ namespace
       }
     }
   public:
-    uint32_t kwTest, kwCheck, kwRequire, kwMain, kwCBool, kwGnuThread, kwTestSuite, kwDepends, kwTags, kwKppText, kwTextSlot, kwGenerate, kwFail, kwRequireThrows, kwCheckThrows;
+    uint32_t kwTest, kwCheck, kwRequire, kwMain, kwCBool, kwGnuThread, kwTestSuite, kwFile, kwLibrary, kwPackage, kwDepends, kwTags, kwKppText, kwTextSlot, kwGenerate, kwFail, kwRequireThrows, kwCheckThrows;
     bool inTest = false;      // In a test's body: check(...) and require(...) are statements.
     bool inDefaultArgument = false; // In a parameter's default argument: `caller.line()` is the call site's.
     ParamDecl* defaultArgumentOf = nullptr; // The parameter whose default argument is being parsed.
