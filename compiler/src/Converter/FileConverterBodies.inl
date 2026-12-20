@@ -97,24 +97,25 @@
                                      ? indent.substr(labelIndent.size())
                                  : last->kind == NodeKind::LabelStmt ? std::string("  ")
                                                                      : std::string();
-            // (before a macro's use at its line's start: an insertion at the use is inside the use's replacement)
-            uint32_t where = macroLabel ? lineStart : at;
-            // (a label after other text on its line, a switch written on one line, `switch (x) { case 1: g(1); case 2:
-            // g(2); }`: `fallthrough;` on that line, before the label; the text before the label is no indent, and
-            // written again on the next line it ran the case's statements twice where it parsed)
+            // A label after other text on its line (a switch written on one line, `switch (x) { case 1: g(1); case 2:
+            // g(2); }`, or a macro's use writing the label after another's, `SKIP(Abs, 2) SKIP(Neg, 3)`) gets
+            // `fallthrough;` on that line, before the label: the text before it is no indent (written again on the next
+            // line, it ran the case's statements twice where it parsed), and a macro's use there was left to a todo
+            // that wrote nothing, its case ending at the label.
             bool labelStartsLine = labelIndent.find_first_not_of(" \t") == std::string::npos;
+            // (before a macro's use at its line's start: an insertion at the use is inside the use's replacement;
+            // after other text, insertBefore's goes before what the replacement writes)
+            uint32_t where = macroLabel && labelStartsLine ? lineStart : at;
             if (macroLabel && !labelStartsLine)
-              todo(at, "a case runs on into the one a macro writes after it on its line: write fallthrough; before the macro's use");
+              insertBefore(where, "fallthrough; ");
+            else if (!labelStartsLine)
+              insert(where, "fallthrough; ");
             else
-            {
-              insert(where, macroLabel        ? labelIndent + deeper + "fallthrough;\n"
-                            : labelStartsLine ? deeper + "fallthrough;\n" + labelIndent
-                                              : std::string("fallthrough; "));
-              counts.add("fallthrough added");
-              // (after a macro's use, `vmcase(4, ...)`, whose expansion the parse does not see: withdrawn when its
-              // expansion ends with the case's break, which dropTrailingBreaksInExpansion drops)
-              fallthroughAfterUse[toks[last->token].offset] = where;
-            }
+              insert(where, macroLabel ? labelIndent + deeper + "fallthrough;\n" : deeper + "fallthrough;\n" + labelIndent);
+            counts.add("fallthrough added");
+            // (after a macro's use, `vmcase(4, ...)`, whose expansion the parse does not see: withdrawn when its
+            // expansion ends with the case's break, which dropTrailingBreaksInExpansion drops)
+            fallthroughAfterUse[toks[last->token].offset] = where;
           }
           last = beforeLast = nullptr;
           if (s->kind == NodeKind::CaseStmt)
