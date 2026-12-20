@@ -3568,18 +3568,9 @@ auto GlobalScope::Impl::Walker::checkSpecializationTie(NamedType* t, const Looku
   impl.matchSpecialization(l, args, 0, &tied);
   if (tied.size() < 2)
     return;
-  std::string between;
-  for (ClassDecl* c : tied)
-  {
-    std::vector<const Ty*> patterns;
-    std::string written = impl.debugName(last.symbol) + "<";
-    if (impl.specializationPatterns(c, primary, patterns, 0))
-      for (size_t i = 0; i < patterns.size(); ++i)
-        written += (i ? ", " : "") + types.toString(patterns[i], &symbols);
-    between += (between.empty() ? "" : " and ") + written + "> (" + Impl::locationOf(c->file, c->token) + ")";
-  }
   const Ty* named = types.classType(primary, Span<const Ty*>{args.data(), uint32_t(args.size())});
-  impl.reportCheckerError(file, t->token, "the partial specializations of " + types.toString(named, &symbols) + " are ambiguous: " + between);
+  impl.reportCheckerError(file, t->token, "the partial specializations of " + types.toString(named, &symbols) + " are ambiguous: " +
+                                              impl.tiedSpecializationsText(tied, primary, 0));
 }
 
 auto GlobalScope::Impl::Walker::checkUndecidedMember(NamedType* t, const Lookup& l) -> void

@@ -458,9 +458,12 @@
   // stands for its elements. Null when there is none or an argument is still dependent.
   // tied: when no matching partial specialization is more specialized than every other (C++:
   // ambiguous, [temp.spec.partial.match] 1), those no other is more specialized than; the first
-  // declared of them is still the result, for the checker to report (checkSpecializationTie).
+  // declared of them is still the result, for the checker to report at the name (checkSpecializationTie); asked without
+  // tied, it reports the tie itself, at the first of them.
   const Ty* matchSpecialization(const Lookup& l, const std::vector<const Ty*>& written, int depth, std::vector<ClassDecl*>* tied = nullptr,
                                 const Subst* enclosing = nullptr);
+  // The partial specializations that tie, as an error names them: `S<T, int32> (a.kpp:3) and S<Box<T>, U> (a.kpp:4)`.
+  std::string tiedSpecializationsText(const std::vector<ClassDecl*>& tied, Decl* primary, int depth);
 
   // A name as written, found from context: what lookupWritten finds, a using-declaration of an
   // enumerator taken for that enumerator (usingEnumerator). elementPacks, elementIndex: the name is in

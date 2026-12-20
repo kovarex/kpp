@@ -1,0 +1,49 @@
+// spec: two partial specializations that both match and neither of which is more specialized than the other are ambiguous wherever the name is met, a compile error as C++ has it ([temp.spec.partial.match] 1; clang: "ambiguous partial specializations"), also where only an instance names it: a class template's static member, base, data member (its size), enumerator, array bound and member typedef, an alias and a variable template, a default template argument; and two specializations each with an argument its parameters decide (`EnableIfT<(O == 0)>` and `EnableIfT<(O != 2)>`), which partial ordering cannot compare
+// error: the partial specializations of S<Box<A1>, int32> are ambiguous
+// error: the partial specializations of S<Box<A2>, int32> are ambiguous
+// error: the partial specializations of S<Box<A3>, int32> are ambiguous
+// error: the partial specializations of S<Box<A4>, int32> are ambiguous
+// error: the partial specializations of S<Box<A5>, int32> are ambiguous
+// error: the partial specializations of S<Box<A6>, int32> are ambiguous
+// error: the partial specializations of S<Box<A7>, int32> are ambiguous
+// error: the partial specializations of S<Box<A8>, int32> are ambiguous
+// error: the partial specializations of S<Box<A9>, int32> are ambiguous
+// error: the partial specializations of Pick<Product<M, 0>, void> are ambiguous
+// found by the Blender libraries thread (2026-12-20): only a name written outside a template was checked, so a name met only in an instance took the first declared, silently (sizeof and layout included)
+template <class T> struct Box {};
+template <class T, class U> struct S { static constexpr int v = 0; int pad[1]; typedef char type; };
+template <class T> struct S<T, int> { static constexpr int v = 2; int pad[2]; typedef short type; };
+template <class T, class U> struct S<Box<T>, U> { static constexpr int v = 4; int pad[4]; typedef int type; };
+struct A1 {};
+struct A2 {};
+struct A3 {};
+struct A4 {};
+struct A5 {};
+struct A6 {};
+struct A7 {};
+struct A8 {};
+struct A9 {};
+template <typename T> struct H { static constexpr int value = S<Box<T>, int>::v; };
+template <typename T> struct B : S<Box<T>, int> {};
+template <typename T> struct D { S<Box<T>, int> p; };
+template <typename T> using Al = S<Box<T>, int>;
+template <typename T> constexpr int vt = S<Box<T>, int>::v;
+template <typename T> struct E { enum { e = S<Box<T>, int>::v }; };
+template <typename T, int N = S<Box<T>, int>::v> struct Dflt { static constexpr int n = N; };
+template <typename T> struct Arr { char a[S<Box<T>, int>::v]; };
+template <typename T> struct Ty { typename S<Box<T>, int>::type t; };
+template <bool C, typename T = void> struct EnableIf {};
+template <typename T> struct EnableIf<true, T> { typedef T type; };
+template <bool C, typename T = void> using EnableIfT = typename EnableIf<C, T>::type;
+template <typename L, int O> struct Product {};
+struct M {};
+template <typename X, typename Weak = void> struct Pick { static constexpr int value = 0; };
+template <typename L, int O> struct Pick<Product<L, O>, EnableIfT<(O == 0)>> { static constexpr int value = 1; };
+template <typename L, int O> struct Pick<Product<L, O>, EnableIfT<(O != 2)>> { static constexpr int value = 2; };
+template <typename T> struct G { static constexpr int value = Pick<T>::value; };
+int main()
+{
+  int five = vt<A5>;
+  return H<A1>::value + B<A2>::v + int(sizeof(D<A3>)) + Al<A4>::v + five + int(E<A6>::e) + Dflt<A7>::n + int(sizeof(Arr<A8>)) + int(sizeof(Ty<A9>)) +
+         G<Product<M, 0>>::value;
+}

@@ -1,0 +1,33 @@
+// spec: in partial ordering, a specialization's argument that its parameters decide by value (`EnableIfT<(O == 0 || O == 1)>`, the enable_if idiom) is a non-deduced context ([temp.deduct.type] 5, [temp.func.order] 3): `Pick<Product<L, O>, Tag, EnableIfT<...>>` is more specialized than `Pick<S, Tag, Weak>` and is taken for Pick<Product<M, 0>> wherever the name is met: written, in a class template's static member, base, data member (its size), member typedef, enumerator and array bound, an alias and a variable template, a default template argument, a requires clause, a concept and a function template's body; Pick<Product<M, 2>> takes `Pick<S, Tag, Weak>`. clang's output
+// found by the Blender libraries thread (2026-12-20, Eigen's Assignment of a product): the two tied and the first declared was taken, silently where the name was met only in an instance
+extern "C" int printf(const char* format, ...);
+template <bool B, typename T = void> struct EnableIf {};
+template <typename T> struct EnableIf<true, T> { typedef T type; };
+template <bool B, typename T = void> using EnableIfT = typename EnableIf<B, T>::type;
+struct Tag {};
+template <typename L, int O> struct Product {};
+struct M {};
+template <typename S, typename K = Tag, typename Weak = void> struct Pick { static constexpr int value = 0; int pad[1]; typedef char type; };
+template <typename S, typename Weak> struct Pick<S, Tag, Weak> { static constexpr int value = 1; int pad[1]; typedef short type; };
+template <typename L, int O> struct Pick<Product<L, O>, Tag, EnableIfT<(O == 0 || O == 1)>> { static constexpr int value = 2; int pad[2]; typedef long long type; };
+using P = Product<M, 0>;
+template <typename T> struct H { static constexpr int value = Pick<T>::value; };
+template <typename T> struct B : Pick<T> {};
+template <typename T> struct D { Pick<T> p; };
+template <typename T> using A = Pick<T>;
+template <typename T> constexpr int v = Pick<T>::value;
+template <typename T> struct E { enum { e = Pick<T>::value }; };
+template <typename T, int N = Pick<T>::value> struct Dflt { static constexpr int n = N; };
+template <typename T> struct Arr { char a[Pick<T>::value]; };
+template <typename T> struct Ty { typename Pick<T>::type t; };
+template <typename T> concept Two = Pick<T>::value == 2;
+template <typename T> requires (Pick<T>::value == 2) int r() { return 2; }
+template <typename T> requires (Pick<T>::value != 2) int r() { return 9; }
+template <typename T> int f() { return Pick<T>::value; }
+int main()
+{
+  printf("%d %d %d %d %d %d %d %d\n", Pick<P>::value, H<P>::value, B<P>::value, int(sizeof(D<P>)), A<P>::value, v<P>, int(E<P>::e), Dflt<P>::n);
+  printf("%d %d %d %d %d\n", int(sizeof(Arr<P>)), int(sizeof(Ty<P>)), int(Two<P>), r<P>(), f<P>());
+  printf("%d %d %d\n", Pick<Product<M, 2>>::value, H<Product<M, 2>>::value, int(sizeof(D<Product<M, 2>>)));
+  return 0;
+}

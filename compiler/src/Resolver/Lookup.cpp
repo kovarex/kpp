@@ -2297,8 +2297,21 @@ static size_t trailingExpansionAt(ClassDecl* c)
 auto GlobalScope::Impl::atLeastAsSpecialized(ClassDecl* a, ClassDecl* b, Decl* primary, int depth) -> bool
 {
   std::vector<const Ty*> patterns;
-  if (!specializationPatterns(a, primary, patterns, depth))
+  std::vector<size_t> valueDependent;
+  if (!specializationPatterns(a, primary, patterns, depth, &valueDependent))
     return false;
+  // a's argument that its parameters decide by value (`EnableIfT<(O == 0)>`) is, as a's parameters are, a type of its own
+  // that no other argument names ([temp.func.order] 3): b's parameter written there deduces it, and anything else b writes
+  // there differs from it. (b's own such argument is a non-deduced context, which matchPatterns compares once b's
+  // parameters are deduced: unless it is the same, b is not at least as specialized.) Until 2026-12-20 a's patterns did
+  // not convert and a was never at least as specialized as another, so that `Pick<Product<L, O>, EnableIfT<(O == 0)>>`
+  // tied with `Pick<S, W>` and the first declared was taken silently where the name was met in an instance.
+  for (size_t i : valueDependent)
+    if (!a->templateParams.empty())
+    {
+      uint32_t which = symbols.intern("<argument " + std::to_string(i + 1) + " not deduced>");
+      patterns[i] = types.dependentMember(types.param(a->templateParams[0]), which);
+    }
   // a's last argument a pack expansion that nothing of b's corresponds to (`V<T*, Us...>` against
   // `V<T>`): it is ignored ([temp.deduct.type] 9), so `V<T*, Ts...>` is at least as specialized as
   // `V<T>` (and more: V<int**> takes it, as clang has it; g++ calls it ambiguous). Until 2026-11-08
@@ -2530,7 +2543,10 @@ auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<c
         break;
       }
     }
-  if (!found && tied)
+  if (!found)
+  {
+    std::vector<ClassDecl*> own;
+    std::vector<ClassDecl*>& among = tied ? *tied : own;
     for (size_t i = 0; i < partials.size(); ++i)
     {
       bool beaten = false;
@@ -2538,8 +2554,20 @@ auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<c
         beaten = k != i && atLeastAsSpecialized(partials[k].decl, partials[i].decl, primary, depth) &&
                  !atLeastAsSpecialized(partials[i].decl, partials[k].decl, primary, depth);
       if (!beaten)
-        tied->push_back(partials[i].decl);
+        among.push_back(partials[i].decl);
     }
+    // A tie is C++'s error ([temp.spec.partial.match] 1) wherever the name is met: also where only an instance names it (a
+    // class template's member, base, data member or default argument, an alias or variable template, a requires clause),
+    // which no walk of written code reports (checkSpecializationTie, which reports at the name, the asker with tied).
+    // Reported at the first of them, as the instance's arguments say which name it was. Until 2026-12-20 such a name was
+    // the first declared, silently (sizeof and layout included).
+    if (!tied && among.size() >= 2 && among[0]->file)
+    {
+      const Ty* named = types.classType(primary, Span<const Ty*>{args.data(), uint32_t(args.size())});
+      reportCheckerError(among[0]->file, among[0]->token, "the partial specializations of " + types.toString(named, &symbols) +
+                                                             " are ambiguous: " + tiedSpecializationsText(among, primary, depth));
+    }
+  }
   Candidate& m = partials[best];
   // A member template's specialization: the enclosing instance's arguments, then its own (ClassDecl::instanceParams).
   if (size_t outer = enclosingParamCount(m.decl))
@@ -2555,6 +2583,25 @@ auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<c
     return types.classType(m.decl, Span<const Ty*>{all.data(), uint32_t(all.size())});
   }
   return types.classType(m.decl, Span<const Ty*>{m.deduced.data(), uint32_t(m.deduced.size())});
+}
+
+auto GlobalScope::Impl::tiedSpecializationsText(const std::vector<ClassDecl*>& tied, Decl* primary, int depth) -> std::string
+{
+  std::string between;
+  for (ClassDecl* c : tied)
+  {
+    std::vector<const Ty*> patterns;
+    std::vector<size_t> valueDependent;
+    std::string written = debugName(c->name.last().symbol) + "<";
+    if (specializationPatterns(c, primary, patterns, depth, &valueDependent))
+      for (size_t i = 0; i < patterns.size(); ++i)
+      {
+        bool decided = std::find(valueDependent.begin(), valueDependent.end(), i) != valueDependent.end();
+        written += (i ? ", " : "") + (decided ? std::string("(a value its parameters decide)") : types.toString(patterns[i], &symbols));
+      }
+    between += (between.empty() ? "" : " and ") + written + "> (" + locationOf(c->file, c->token) + ")";
+  }
+  return between;
 }
 
 auto GlobalScope::Impl::lookupQualified(const QualifiedName& name, Scope* context, const LocalStack* locals, int depth, const Subst* subst,
