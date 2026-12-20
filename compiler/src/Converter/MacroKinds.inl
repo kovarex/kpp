@@ -1273,3 +1273,32 @@
     return a == std::string::npos ? std::string() : out.substr(a, b - a + 1);
   }
 
+  // The text of an object-like macro whose own text is words alone, macros of objects among them, and is, with their texts
+  // written out (splicedMacroText), text C++ splices in: a declaration's attributes, each a macro of its own. None for any
+  // other text, and while one of the names is a macro whose text is not known yet (unresolved).
+  std::optional<std::string> splicedNamesText(const std::string& body, const std::map<std::string, std::string>& objects,
+                                              const std::function<bool(const std::string&)>& unresolved)
+  {
+    bool namesMacro = false;
+    for (size_t i = 0; i < body.size();)
+      if (body[i] == ' ' || body[i] == '\t' || body[i] == '\r' || body[i] == '\n' || body[i] == '\\')
+        ++i;
+      else if (isalpha((unsigned char)body[i]) || body[i] == '_')
+      {
+        size_t e = i;
+        while (e < body.size() && isIdentChar(body[e]))
+          ++e;
+        std::string name = body.substr(i, e - i);
+        if (unresolved(name))
+          return std::nullopt;
+        namesMacro = namesMacro || objects.count(name);
+        i = e;
+      }
+      else
+        return std::nullopt;
+    if (!namesMacro)
+      return std::nullopt;
+    std::string text = splicedMacroText(body, objects);
+    return isSplicedMacroBody(text) ? std::optional(std::move(text)) : std::nullopt;
+  }
+

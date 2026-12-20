@@ -2356,7 +2356,14 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     // `#define LG VLOG(1)`, a glog message): the function-like macros of the files it reaches (its own too), of the
     // `included` headers' directories and of the headers the conversion expands in every file, the first to define a
     // name giving its text, as its #define lines see them (FileConverter::functionMacrosSeen).
+    // And a C++ file's macro whose text is several names, of macros that are text C++ splices in (splicedNamesText:
+    // abseil's `#define ABSL_CORD_INTERNAL_NO_SANITIZE ABSL_ATTRIBUTE_NO_SANITIZE_ADDRESS ABSL_ATTRIBUTE_NO_SANITIZE_MEMORY`).
     FunctionMacroLookup functions = functionMacrosSeenFrom(seen);
+    // (one that names a macro whose own names are not read yet waits for it)
+    auto unresolved = [&](const std::string& name)
+    {
+      return !out.count(name) && std::any_of(seen.begin(), seen.end(), [&](size_t h) { return (h == k ? definedNames[h] : nameMacros[h]).count(name) != 0; });
+    };
     for (bool more = true; more;)
     {
       more = false;
@@ -2372,6 +2379,11 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
                 callsMacroOfNoConstant(target, functions, out, &functionMacroNames, varying))
             {
               out.emplace(name, target);
+              more = true;
+            }
+            else if (std::optional<std::string> spliced = splicedNamesText(target, out, unresolved))
+            {
+              out.emplace(name, std::move(*spliced));
               more = true;
             }
           }
