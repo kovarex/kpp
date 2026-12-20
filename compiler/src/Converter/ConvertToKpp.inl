@@ -3641,6 +3641,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         {
           const std::string& expansionText = cppMacroDeclarationTexts.emplace_back(expansion);
           LexResult& expansionTokens = cppMacroDeclarationTokens.emplace_back(lex(expansionText, symbols));
+          cppKeywordsAsNames(expansionTokens.tokens, expansionText, symbols);
           ParsedFile& file = cppMacroDeclarationFiles.emplace_back();
           parseFile(expansionTokens.tokens, expansionText, symbols, file, Dialect::Cpp);
           if (!file.diagnostics.empty() || expansionTokens.errorCount)

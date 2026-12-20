@@ -1316,6 +1316,15 @@
       }
       uint32_t first = dropStatic(d, start);
       std::string before;
+      // (a function defined `extern "C"` in an anonymous namespace, OpenEXR's `extern "C" void catchSigFpe (int sig,
+      // siginfo_t* info, ucontext_t* ucon) {...}`, which its file gives sigaction: its name is its file's alone
+      // ([basic.link] 4), and a private declaration is no extern "C" one. The words go, as a `static` does)
+      if (!in.c && d->kind == NodeKind::FunctionDecl && (d->flags & DF_ExternC) && first + 2 < toks.size() &&
+          toks[first].is(Kw::extern_) && toks[first + 1].getKind() == TokenKind::String && !toks[first + 2].is(P::LBrace))
+      {
+        remove(toks[first].offset, toks[first + 2].offset - toks[first].offset);
+        counts.add("extern \"C\" of functions kept to their file removed");
+      }
       if (scope && !in.c && (d->flags & DF_ExternC) && insideExternCBlock(start))
       {
         privateInExternC.insert(d);

@@ -4783,6 +4783,14 @@
           counts.add("C++ names `This` renamed (kpp's keyword)");
           continue;
         }
+        if (!in.c && t.getKind() == TokenKind::Identifier && spelling(i) == "when")
+        {
+          // `when` is kpp's conditional compilation (design.md 19) and no word of C++'s (cppKeywordsAsNames): OpenEXR's
+          // `void mathExcOn (int when)` is renamed, everywhere the name is written, as a C file's is.
+          replace(t.offset, t.length, "when_");
+          counts.add("C++ names `when` renamed (kpp's keyword)");
+          continue;
+        }
         if (t.getKind() == TokenKind::Identifier && kppNumberName(spelling(i)) &&
             !(i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon))))
           if (auto l = localNames.find(std::string(spelling(i))); l != localNames.end())

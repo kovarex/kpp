@@ -20,7 +20,7 @@ enum class TokenKind : uint8_t
 
 // C++ keywords, and `when` (design.md 19). kpp's other keywords (implicit, fallthrough, both_const,
 // class_const, accumulate) are contextual and recognised by the parser, so C++ code using them as
-// names still parses; C's code has `when` as a name (cKeywordsAsNames).
+// names still parses; C's code and C++'s have `when` as a name (cKeywordsAsNames, cppKeywordsAsNames).
 #define KPP_KEYWORDS(X) \
   X(alignas) X(alignof) X(and) X(and_eq) X(asm) X(auto) X(bitand) X(bitor) X(bool) X(break) \
   X(case) X(catch) X(char) X(char8_t) X(char16_t) X(char32_t) X(class) X(compl) X(concept) \

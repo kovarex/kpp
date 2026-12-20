@@ -1,0 +1,16 @@
+// cppinput: a function defined `extern "C"` in an anonymous namespace (OpenEXR's signal handler catchSigFpe) is its
+// file's own, written private without its `extern "C"`, which no private declaration has
+extern "C" typedef int (*Handler)(int);
+
+private i32 calls = 0;
+
+private i32
+handle(i32 signal)
+{
+  ++calls;
+  return signal * 2;
+}
+
+private i32 handleTwice(i32 signal) { return handle(handle(signal)); }
+i32 run(Handler handler, i32 signal) { return handler(signal); }
+i32 main() { return run(handle, 2) + run(&handleTwice, 1) + calls == 11 ? 0 : 1; }
