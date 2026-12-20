@@ -184,7 +184,7 @@ private:
 // stream writes the bytes (writeBytes); `<<` writes text (a String whole, NUL bytes too), a char,
 // a u8 and an i8 as the character each holds (C++'s unsigned char and signed char, which
 // std::ostream writes as characters), the other numbers as std::ostream's defaults do (%d, %u,
-// %lld, %llu, %g), and endl a newline.
+// %ld, %lu, %lld, %llu, %g), and endl a newline.
 class OutStream
 {
 public:
@@ -259,6 +259,21 @@ OutStream& operator<<(OutStream& s, u32 value)
 {
   char text[16];
   s.writeBytes(text, snprintf(text, sizeof(text), "%u", value));
+  return s;
+}
+
+// C's long, a type of its own beside i32 and i64.
+OutStream& operator<<(OutStream& s, long value)
+{
+  char text[24];
+  s.writeBytes(text, snprintf(text, sizeof(text), "%ld", value));
+  return s;
+}
+
+OutStream& operator<<(OutStream& s, unsigned long value)
+{
+  char text[24];
+  s.writeBytes(text, snprintf(text, sizeof(text), "%lu", value));
   return s;
 }
 
@@ -408,6 +423,18 @@ StderrStream& operator<<(StderrStream& s, i32 value)
 StderrStream& operator<<(StderrStream& s, i64 value)
 {
   fprintf(s.handle(), "%lld", value);
+  return s;
+}
+
+StderrStream& operator<<(StderrStream& s, long value)
+{
+  fprintf(s.handle(), "%ld", value);
+  return s;
+}
+
+StderrStream& operator<<(StderrStream& s, unsigned long value)
+{
+  fprintf(s.handle(), "%lu", value);
   return s;
 }
 
