@@ -3031,6 +3031,11 @@
           return true;
       return false;
     }
+    // Whether line, trimmed in front and starting at offset lineStart, is a requires clause right below a template header.
+    bool requiresClauseLine(std::string_view line, uint32_t lineStart) const
+    {
+      return (line.starts_with("requires ") || line.starts_with("requires(")) && templateHeaderLineBefore(lineStart) != UINT32_MAX;
+    }
     uint32_t declStart(Decl* d) const
     {
       uint32_t start = toks[declFirstToken(d)].offset;
@@ -3084,9 +3089,30 @@
         // (and a requires clause on a line of its own between the header and the declaration, Unreal's StructuredLog.cpp
         // `template <UE::CCharType FormatCharType>` / `requires ...` / `static void BasicLogV(...)`: a file's own function
         // written there took `private` after the clause, a parse error)
-        bool clause = !header && (prev.starts_with("requires ") || prev.starts_with("requires(")) &&
-                      templateHeaderLineBefore(prevStart) != UINT32_MAX;
-        if (!header && !attribute && !specifiers && !clause)
+        bool clause = !header && requiresClauseLine(prev, prevStart);
+        // (and blank lines between such a clause and the declaration: the macro on the line between them in Unreal's
+        // `requires ...` / `UE_AUTORTFM_ALWAYS_OPEN` / `static void BasicLogV(...)` is left a blank line)
+        bool blankBelowClause = false;
+        if (prev.empty())
+        {
+          uint32_t above = prevStart;
+          while (above > 0 && text[above - 1] == '\n')
+          {
+            uint32_t lineEnd = above - 1;
+            uint32_t lineStart = lineEnd;
+            while (lineStart > 0 && text[lineStart - 1] != '\n')
+              --lineStart;
+            std::string_view line = text.substr(lineStart, lineEnd - lineStart);
+            size_t first = line.find_first_not_of(" \t\r");
+            if (first != std::string_view::npos)
+            {
+              blankBelowClause = requiresClauseLine(line.substr(first), lineStart);
+              break;
+            }
+            above = lineStart;
+          }
+        }
+        if (!header && !attribute && !specifiers && !clause && !blankBelowClause)
           break;
         start = prevStart;
       }
