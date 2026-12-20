@@ -1,6 +1,7 @@
 // GlobalScope::Impl, the compile-time evaluator (its declarations in Interpreter.hpp, part of GlobalScopeImpl.hpp; design.md,
 // "Compile-time evaluation: one interpreter"): a translation unit of its own since 2026-11-05 (resolver.cpp split, stage 2), moved without a change.
 #include "GlobalScopeImpl.hpp"
+#include "../gcc_atomics.hpp"
 
 #include <bit>
 
@@ -2883,6 +2884,31 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
       return constConstructFrom(to, c->args, ctx, depth);
     }
     return std::nullopt; // (a pointer the trait gives: not evaluated yet)
+  }
+  // clang's type-generic builtins (gcc_atomics.hpp), which no declaration names: __builtin_clzg, __builtin_ctzg and
+  // __builtin_popcountg of an unsigned integer, the code generator's answers (a zero's clz and ctz the second argument,
+  // and without one no constant, as clang's), and __builtin_assume, nothing, its condition not evaluated.
+  if (GccGeneric generic = !d && callee->name.parts.size() == 1 ? gccGeneric(symbols.name(callee->name.parts[0].symbol)) : GccGeneric::None;
+      generic != GccGeneric::None)
+  {
+    if (generic == GccGeneric::Void)
+      return c->args.size() == 1 ? std::optional<ConstValue>(ConstValue::integer(0, types.voidType())) : std::nullopt;
+    std::vector<ConstValue> values;
+    if (c->args.empty() || c->args.size() > 2 || !constArguments(c->args, ctx, depth, values))
+      return std::nullopt;
+    const Ty* operand = values[0].type ? types.unqualified(types.stripRef(values[0].type)) : nullptr;
+    if (values[0].kind != ConstValue::Kind::Int || !operand || !(operand->kind == TyKind::Int || operand->kind == TyKind::Char) ||
+        !operand->isUnsigned || operand->bits > 64 || (values.size() == 2 && values[1].kind != ConstValue::Kind::Int))
+      return std::nullopt;
+    std::string_view name = symbols.name(callee->name.parts[0].symbol);
+    int width = operand->bits;
+    uint64_t x = uint64_t(values[0].i) & (width == 64 ? ~uint64_t(0) : (uint64_t(1) << width) - 1);
+    if (name == "__builtin_popcountg")
+      return values.size() == 1 ? std::optional<ConstValue>(ConstValue::integer(std::popcount(x), types.intType(32))) : std::nullopt;
+    if (x == 0)
+      return values.size() == 2 ? std::optional<ConstValue>(ConstValue::integer(int32_t(values[1].i), types.intType(32))) : std::nullopt;
+    int64_t r = name == "__builtin_clzg" ? std::countl_zero(x) - (64 - width) : std::countr_zero(x);
+    return ConstValue::integer(r, types.intType(32));
   }
   // `Name<T>::n()` in a variable template's initializer, walked once: the primary's member, where the
   // arguments may pick a specialization, whose member it is (`v<int*>` was no constant).

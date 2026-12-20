@@ -961,6 +961,9 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
       if (std::optional<Value> v = overflowBuiltin(n, c))
         return *v;
     if (!d)
+      if (std::optional<Value> v = genericBuiltin(n, c))
+        return *v;
+    if (!d)
       if (std::optional<Value> v = cpuidMacro(n, c))
         return *v;
     if (!d || d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
