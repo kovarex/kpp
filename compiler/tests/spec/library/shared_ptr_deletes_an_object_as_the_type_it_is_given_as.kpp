@@ -1,0 +1,34 @@
+// spec: SharedPtr<Base>(new Derived()) and reset(new Derived()) delete the object as a Derived, its destructor running and, where it has one, its EnableSharedFromThis learning its owner, whether Base has a virtual destructor or not ([util.smartptr.shared.const] 4, [util.smartptr.shared.dest] 1)
+// found 2026-12-20 converting OpenColorIO for Blender: the constructor took a Base*, so the object was deleted as a Base, silently: its own destructor never ran
+struct Base
+{
+  i32 id = 1;
+};
+
+struct Derived : Base
+{
+  Derived(i32 number) { this.id = number; }
+  ~Derived() { std::println("~Derived ", this.id); }
+};
+
+struct Session : Base, std::EnableSharedFromThis<Session>
+{
+  ~Session() { std::println("~Session"); }
+};
+
+i32 main()
+{
+  {
+    std::SharedPtr<Base> p(new Derived(1));
+    std::SharedPtr<const Base> q = p;
+    p.reset(new Derived(2));
+    std::println(p->id, " ", q->id);
+  }
+  Session* session = new Session();
+  std::SharedPtr<Base> owner(session);
+  std::println(session->shared_from_this().use_count());
+  owner = nullptr;
+  std::SharedPtr<Base> none((Derived*)nullptr);
+  std::println(none == nullptr);
+  return 0;
+}
