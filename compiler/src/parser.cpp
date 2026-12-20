@@ -3923,14 +3923,17 @@ namespace
         return;
       }
       parseDeclSpecifiers(flags); // C++ lets them follow the type: `float static f()`, `void inline g()`, `const static int x[]`
-      if (pendingConst)
+      if (pendingConst || pendingVolatile)
       {
         // (the base type's, under the pointer: `const static char* name` is a `const char*`)
         Type* base = stripSuffixes(type);
         ConstType* c = node<ConstType>(start);
         c->inner = base;
+        c->isConst = pendingConst;
+        c->isVolatile = pendingVolatile;
         type = rebase(type, base, c);
         pendingConst = false;
+        pendingVolatile = false;
       }
       // Declarators.
       Type* baseType = stripSuffixes(type);
@@ -4084,19 +4087,32 @@ namespace
       }
     }
 
+    // Whether cv-qualifiers here come before a specifier, `const static int x`, `volatile static float f`: they are the type's.
+    bool atQualifiersBeforeSpecifier()
+    {
+      int k = 0;
+      while (at(Kw::const_, k) || at(Kw::volatile_, k))
+        ++k;
+      return k > 0 && (at(Kw::static_, k) || at(Kw::inline_, k) || at(Kw::constexpr_, k) || at(Kw::extern_, k) ||
+                       at(Kw::thread_local_, k) || at(Kw::mutable_, k) || at(Kw::virtual_, k));
+    }
+
     void parseDeclSpecifiers(uint32_t& flags)
     {
       bool sawImplicit = false, sawExplicit = false;
       for (;;)
       {
         skipAttributes();
-        if (at(Kw::const_) && (at(Kw::static_, 1) || at(Kw::inline_, 1) || at(Kw::constexpr_, 1) || at(Kw::extern_, 1) ||
-                              at(Kw::thread_local_, 1) || at(Kw::mutable_, 1) || at(Kw::virtual_, 1)))
+        if (atQualifiersBeforeSpecifier())
         {
           // `const static int x`: the const belongs to the type, read after the specifiers (`const virtual bool f() const`
-          // too: until 2026-12-02 "expected declaration", spec classes/const_before_virtual_is_the_return_type)
-          advance();
-          pendingConst = true;
+          // too: until 2026-12-02 "expected declaration", spec classes/const_before_virtual_is_the_return_type); so does a
+          // volatile, `volatile static float f;` (Unreal's UnrealMathTest.cpp; until 2026-12-20 "expected declaration")
+          while (at(Kw::const_) || at(Kw::volatile_))
+          {
+            (at(Kw::const_) ? pendingConst : pendingVolatile) = true;
+            advance();
+          }
         }
         else if (accept(Kw::static_)) flags |= DF_Static;
         else if (accept(Kw::virtual_)) flags |= DF_Virtual;
@@ -7380,6 +7396,7 @@ namespace
       // A const read before the keyword: the declarators' after a definition; the type's, when
       // this is no definition and the caller parses the type again.
       bool constDeclarators = std::exchange(pendingConst, false);
+      bool volatileDeclarators = std::exchange(pendingVolatile, false); // (`volatile static struct { ... } s;`, as const)
       // GCC's attributes before the keyword are the declaration's, its declarators': `__attribute__((aligned(16))) struct S
       // { ... } s;` aligns s, not S, and `__attribute__((packed)) struct I { int x; } in;` in a struct packs the member in,
       // not I, as clang does (alignas and __declspec(align) there stay the class's, MSVC's reading). After the keyword, or
@@ -7392,6 +7409,7 @@ namespace
       {
         restore(save);
         pendingConst = constDeclarators;
+        pendingVolatile = volatileDeclarators;
         pendingAlignment = alignmentBefore; // (the declaration's, as before the keyword)
         pendingGnuAlignment = gnuAlignmentBefore;
         pendingGnuPacked = gnuPackedBefore;
@@ -7720,10 +7738,12 @@ namespace
         NamedType* selfType = node<NamedType>(start);
         selfType->name = c->name;
         Type* declaredType = selfType;
-        if (constDeclarators)
+        if (constDeclarators || volatileDeclarators)
         {
           ConstType* constType = node<ConstType>(start);
           constType->inner = selfType;
+          constType->isConst = constDeclarators;
+          constType->isVolatile = volatileDeclarators;
           declaredType = constType;
         }
         for (;;)
@@ -7788,6 +7808,7 @@ namespace
       // `const enum class Type { Entity, Tile } type;`: the const is the declarators' after a
       // definition; the type's, when this is no definition and the caller parses the type again.
       bool constDeclarators = std::exchange(pendingConst, false);
+      bool volatileDeclarators = std::exchange(pendingVolatile, false); // (`volatile static struct { ... } s;`, as const)
       // (GCC's attributes before the keyword are its declarators', as before a class's: parseClassOrElaborated)
       Expr* alignmentBefore = pendingAlignment;
       Expr* gnuAlignmentBefore = pendingGnuAlignment;
@@ -7796,6 +7817,7 @@ namespace
       {
         this->restore(to);
         pendingConst = constDeclarators;
+        pendingVolatile = volatileDeclarators;
         pendingAlignment = alignmentBefore;
         pendingGnuAlignment = gnuAlignmentBefore;
         pendingGnuPacked = gnuPackedBefore;
@@ -8019,10 +8041,12 @@ namespace
         NamedType* selfType = node<NamedType>(start);
         selfType->name = e->name;
         Type* declaratorType = selfType;
-        if (constDeclarators)
+        if (constDeclarators || volatileDeclarators)
         {
           ConstType* c = node<ConstType>(start);
           c->inner = selfType;
+          c->isConst = constDeclarators;
+          c->isVolatile = volatileDeclarators;
           declaratorType = c;
         }
         for (;;)
@@ -11301,6 +11325,7 @@ namespace
     }
     bool sawVectorSize = false;      // C: `__attribute__((__vector_size__(N)))` seen since the last declaration (pushDecl).
     bool pendingConst = false;       // `const static int x`: the const read among the specifiers, applied to the type that follows.
+    bool pendingVolatile = false;    // `volatile static float f`: the volatile read among the specifiers, as pendingConst.
     Expr* pendingAlignment = nullptr; // alignas(N) seen before the current class.
     // GCC's packed and aligned attributes (parseGnuAttributes) of the declaration being read, as clang reads them: after a
     // class's keyword or closing brace the class's; before its keyword its declarators' (packed is then ignored); in a
