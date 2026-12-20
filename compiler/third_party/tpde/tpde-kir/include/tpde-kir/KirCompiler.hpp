@@ -88,6 +88,11 @@ public:
   /// kpp: the functions the last compile_to_object could not compile, by name
   /// (empty when it failed for the module as a whole).
   std::vector<std::string> failed_functions;
+  /// kpp: where the last compile_to_object found TPDE's own output wrong (a
+  /// check of what it wrote against the IR failed): what, naming the
+  /// function. A function so compiled is no failed function, which LLVM
+  /// would compile instead: the module's compile is an error.
+  std::string internal_error;
 
   /// kpp: told of each function compile_to_object compiles, when set, and
   /// asked to finish before the object is written; ELF's alone (a COFF

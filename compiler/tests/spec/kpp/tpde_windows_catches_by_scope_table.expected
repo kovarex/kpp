@@ -1,0 +1,6 @@
+caught 1 3 5 -3 -4 -5
+through 1005
+loop 150000 same stack
+all caught
+tables: caught tpde's, throughThree tpde's, loop tpde's, quiet tpde's, main tpde's
+terminate

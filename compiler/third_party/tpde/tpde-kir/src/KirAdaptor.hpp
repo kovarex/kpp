@@ -191,6 +191,9 @@ struct KirAdaptor {
   kir::Function *cur_func = nullptr;
   bool func_unsupported = false;
   bool func_has_dynamic_alloca = false;
+  /// kpp: whether the compiler writes COFF (Windows'): an invoke is no
+  /// dynamic alloca there (handle_inst_in_block).
+  bool coff = false;
 
   tpde::util::SmallVector<BlockInfo, 128> blocks;
   tpde::util::SmallVector<u32, 256> block_succ_indices;

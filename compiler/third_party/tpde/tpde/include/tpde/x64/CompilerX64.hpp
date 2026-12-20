@@ -522,6 +522,85 @@ struct CompilerX64 : BaseTy<Adaptor, Derived, Config> {
   static void win64_unwind_info(const PrologueLayout &layout,
                                 util::SmallVector<u8, 64> &out);
 
+  /// \name kpp: COFF: the scope table of `__C_specific_handler`
+  /// A function with a personality gets the handler in its UNWIND_INFO and,
+  /// as its language data, a table of scope entries: a range of code (the
+  /// calls of its invokes) and what the handler does for an exception raised
+  /// in a call there, a filter to call and the catch's code to continue at
+  /// (__except), or a funclet to call (__finally). The IR's layer gives each
+  /// invoke its chain of actions (coff_add_chain), the innermost first, and
+  /// sets coff_invoke_chain around the invoke's call; the calls are recorded
+  /// as the body emits them, so that finish_func makes a range of each
+  /// invoke's call (a range spans several invokes of one chain where no
+  /// other call is between them) and writes the entries in code order.
+  /// @{
+
+  /// An action of a chain: a filter (a function: its symbol) and the label of
+  /// the code an exception it accepts continues at (an __except entry).
+  struct CoffScopeAction {
+    SymRef filter;
+    Label target;
+  };
+  util::SmallVector<CoffScopeAction, 16> coff_actions;
+  /// Chains of actions: (first action, count), by chain number - 1.
+  util::SmallVector<std::pair<u32, u32>, 8> coff_chains;
+
+  /// A call the body made, or a boundary no range may cross or start at (a
+  /// catch's target).
+  struct CoffCall {
+    u32 call_off; ///< where its call instruction starts (section offset)
+    u32 ret_off;  ///< its return address (call_off for a boundary)
+    u32 chain;    ///< 0: a call no invoke made; else its chain's number
+    u32 tag;      ///< the IR layer's number of the invoke (0: none)
+  };
+  static constexpr u32 COFF_BOUNDARY = ~0u;
+  util::SmallVector<CoffCall, 32> coff_calls;
+
+  /// Set by the IR layer while it compiles an invoke's call: the invoke's
+  /// chain number (0: no invoke) and its tag; a call made then is the
+  /// invoke's: a nop goes before it where it would start at the previous
+  /// call's return address or at a boundary (the range would hold them), and
+  /// one after it, so that the byte at its return address is a nop of its
+  /// own (never an epilogue's or a catch's first instruction; the range ends
+  /// after it).
+  u32 coff_invoke_chain = 0, coff_invoke_tag = 0;
+  /// The calls made while coff_invoke_chain was set.
+  u32 coff_invoke_calls = 0;
+
+  /// An entry of the last function's scope table, as written: its range and
+  /// its action (offsets are the section's, after the prologue's bytes are
+  /// removed).
+  struct CoffScopeEntry {
+    u32 begin, end;
+    SymRef filter;
+    u32 target_off;
+  };
+  util::SmallVector<CoffScopeEntry, 32> coff_entries;
+
+  /// Adds a chain of actions; returns its number.
+  u32 coff_add_chain(std::span<const CoffScopeAction> actions) {
+    coff_chains.emplace_back(coff_actions.size(), actions.size());
+    coff_actions.append(actions.begin(), actions.end());
+    return coff_chains.size();
+  }
+
+  /// Notes a call's instruction about to be written; returns its offset.
+  u32 coff_before_call();
+  /// Notes the call that started at call_off, just written.
+  void coff_after_call(u32 call_off);
+  /// Notes a boundary at the current offset (a catch's target).
+  void coff_boundary() {
+    u32 off = this->text_writer.offset();
+    coff_calls.push_back(CoffCall{off, off, COFF_BOUNDARY, 0});
+  }
+  /// The scope table of the function's calls (finish_func): coff_entries,
+  /// and its bytes and relocations for AssemblerCoff::add_unwind_info.
+  void coff_scope_table(
+      u32 skew,
+      util::SmallVector<u8, 64> &data,
+      util::SmallVector<coff::AssemblerCoff::HandlerDataReloc, 64> &relocs);
+  /// @}
+
   /// Helper class for building call sequences.
   class CallBuilder : public Base::template CallBuilderBase<CallBuilder> {
     u32 stack_adjust_off = 0;
@@ -745,6 +824,13 @@ void CompilerX64<Adaptor, Derived, BaseTy, Config>::prologue_begin(
   func_start_off = this->text_writer.offset();
   scalar_arg_count = vec_arg_count = 0xFFFF'FFFF;
   win64_sret_off = 0; // kpp
+  if constexpr (writes_coff) { // kpp
+    coff_actions.clear();
+    coff_chains.clear();
+    coff_calls.clear();
+    coff_entries.clear();
+    coff_invoke_chain = coff_invoke_tag = coff_invoke_calls = 0;
+  }
   const bool win64 = is_win64(*this->cc_info);
 
   auto csr = this->cc_info->callee_saved_regs;
@@ -911,7 +997,13 @@ void CompilerX64<Adaptor, Derived, BaseTy, Config>::finish_func(u32 func_idx) {
   u32 chkstk_call_off = 0;                     // kpp: (0: no probe)
 
   // NB: code alignment factor 1, data alignment factor -8.
-  this->text_writer.eh_begin_fde(this->get_personality_sym());
+  // (kpp: COFF: .eh_frame is not written, and its personality's pointer, a
+  // global of its own, would be: the handler goes to .xdata)
+  if constexpr (writes_coff) {
+    this->text_writer.eh_begin_fde(SymRef());
+  } else {
+    this->text_writer.eh_begin_fde(this->get_personality_sym());
+  }
 
   if constexpr (writes_coff) {
     if (needs_stack_frame) {
@@ -1138,14 +1230,143 @@ void CompilerX64<Adaptor, Derived, BaseTy, Config>::finish_func(u32 func_idx) {
   if constexpr (writes_coff) {
     // kpp: a function without a frame (a leaf that moves no rsp) needs none:
     // the unwinder takes its return address from rsp.
+    util::SmallVector<u8, 64> table;
+    util::SmallVector<coff::AssemblerCoff::HandlerDataReloc, 64> table_relocs;
+    coff_scope_table(func_prologue_alloc - prologue_size, table, table_relocs);
     if (needs_stack_frame) {
       util::SmallVector<u8, 64> unwind_info;
       win64_unwind_info(layout, unwind_info);
-      this->assembler.add_unwind_info(func_sec,
-                                      func_start_off,
-                                      func_start_off + func_size,
-                                      unwind_info);
+      if (coff_entries.empty()) {
+        this->assembler.add_unwind_info(func_sec,
+                                        func_start_off,
+                                        func_start_off + func_size,
+                                        unwind_info);
+      } else {
+        // (the handler is called both to find a filter that takes an
+        // exception and while unwinding, to call the __finally funclets, as
+        // LLVM's `.seh_handler __C_specific_handler, @unwind, @except`)
+        unwind_info[0] |= (coff::UNW_FLAG_EHANDLER | coff::UNW_FLAG_UHANDLER)
+                          << 3;
+        this->assembler.add_unwind_info(func_sec,
+                                        func_start_off,
+                                        func_start_off + func_size,
+                                        unwind_info,
+                                        derived()->cur_personality_func(),
+                                        table,
+                                        table_relocs);
+      }
+    } else {
+      // (an invoke is a call, which makes a frame)
+      assert(coff_entries.empty());
     }
+  }
+}
+
+template <IRAdaptor Adaptor,
+          typename Derived,
+          template <typename, typename, typename> typename BaseTy,
+          typename Config>
+u32 CompilerX64<Adaptor, Derived, BaseTy, Config>::coff_before_call() {
+  // kpp
+  this->text_writer.ensure_space(16);
+  if (coff_invoke_chain != 0) {
+    // (an invoke's range starts at its call: not at the return address of
+    // the call before it, nor at a catch's target)
+    if (!coff_calls.empty() &&
+        coff_calls.back().ret_off == this->text_writer.offset()) {
+      *this->text_writer.cur_ptr()++ = 0x90;
+    }
+  }
+  return this->text_writer.offset();
+}
+
+template <IRAdaptor Adaptor,
+          typename Derived,
+          template <typename, typename, typename> typename BaseTy,
+          typename Config>
+void CompilerX64<Adaptor, Derived, BaseTy, Config>::coff_after_call(
+    u32 call_off) {
+  // kpp
+  u32 ret_off = this->text_writer.offset();
+  coff_calls.push_back(
+      CoffCall{call_off, ret_off, coff_invoke_chain, coff_invoke_tag});
+  if (coff_invoke_chain != 0) {
+    ++coff_invoke_calls;
+    this->text_writer.ensure_space(1);
+    *this->text_writer.cur_ptr()++ = 0x90;
+  }
+}
+
+template <IRAdaptor Adaptor,
+          typename Derived,
+          template <typename, typename, typename> typename BaseTy,
+          typename Config>
+void CompilerX64<Adaptor, Derived, BaseTy, Config>::coff_scope_table(
+    u32 skew,
+    util::SmallVector<u8, 64> &data,
+    util::SmallVector<coff::AssemblerCoff::HandlerDataReloc, 64> &relocs) {
+  // kpp: the offsets of the body move down by skew, the prologue's bytes
+  // finish_func removed (labels follow it by themselves).
+  for (CoffCall &call : coff_calls) {
+    call.call_off -= skew;
+    call.ret_off -= skew;
+  }
+  coff_entries.clear();
+  data.clear();
+  relocs.clear();
+  // (a range per invoke's call, from its instruction to just past its return
+  // address, the nop after it; extended over the next call while that is
+  // an invoke of the same chain)
+  struct Range {
+    u32 begin, end, chain;
+  };
+  util::SmallVector<Range, 16> ranges;
+  u32 prev_chain = 0;
+  for (const CoffCall &call : coff_calls) {
+    if (call.chain == 0 || call.chain == COFF_BOUNDARY) {
+      prev_chain = 0;
+      continue;
+    }
+    if (prev_chain == call.chain) {
+      ranges.back().end = call.ret_off + 1;
+    } else {
+      ranges.push_back(Range{call.call_off, call.ret_off + 1, call.chain});
+    }
+    prev_chain = call.chain;
+  }
+  for (const Range &range : ranges) {
+    auto [first, count] = coff_chains[range.chain - 1];
+    for (u32 i = first; i < first + count; ++i) {
+      const CoffScopeAction &action = coff_actions[i];
+      coff_entries.push_back(
+          CoffScopeEntry{range.begin,
+                         range.end,
+                         action.filter,
+                         this->text_writer.label_offset(action.target)});
+    }
+  }
+  if (coff_entries.empty()) {
+    return;
+  }
+  // (C_SCOPE_TABLE: a count, then each entry's BeginAddress, EndAddress,
+  // HandlerAddress (the filter) and JumpTarget (the catch), image-relative)
+  SymRef text = this->assembler.section_symbol(this->text_writer.get_sec_ref());
+  auto put = [&data](u32 value) {
+    for (u32 i = 0; i < 4; ++i) {
+      data.push_back(u8(value >> (8 * i)));
+    }
+  };
+  put(coff_entries.size());
+  for (const CoffScopeEntry &entry : coff_entries) {
+    u32 at = data.size();
+    put(0);
+    put(0);
+    put(0);
+    put(0);
+    relocs.push_back({at, text, i32(entry.begin)});
+    relocs.push_back({at + 4, text, i32(entry.end)});
+    relocs.push_back({at + 8, entry.filter, 0});
+    relocs.push_back({at + 12, text, i32(entry.target_off)});
   }
 }
 
@@ -2086,11 +2307,18 @@ void CompilerX64<Adaptor, Derived, BaseTy, Config>::call_chkstk() {
         this->assembler.sym_add_undef(chkstk_name, Assembler::SymBinding::GLOBAL);
   }
   this->text_writer.ensure_space(16);
+  u32 call_off = 0;
+  if constexpr (writes_coff) { // kpp
+    call_off = coff_before_call();
+  }
   ASMNC(CALL, this->text_writer.cur_ptr() + 5);
   this->reloc_text(sym_chkstk,
                    Config::Assembler::R_X64_CALL,
                    this->text_writer.offset() - 4,
                    -4);
+  if constexpr (writes_coff) { // kpp
+    coff_after_call(call_off);
+  }
 }
 
 template <IRAdaptor Adaptor,
@@ -2212,8 +2440,14 @@ void CompilerX64<Adaptor, Derived, BaseTy, Config>::CallBuilder::call_impl(
     max_stack_size = std::max(max_stack_size, this->assigner.get_stack_size());
   }
 
+  // kpp: COFF: where the call starts (coff_before_call), just before its
+  // instruction.
+  u32 coff_call_off = 0;
   if (auto *sym = std::get_if<SymRef>(&target)) {
     this->compiler.text_writer.ensure_space(16);
+    if constexpr (writes_coff) {
+      coff_call_off = this->compiler.coff_before_call();
+    }
     // Call offset should be zero for compatibility with GNU ld before 2.37 and
     // other consumers that don't properly handle rela relocations.
     ASMC(&this->compiler, CALL, this->compiler.text_writer.cur_ptr() + 5);
@@ -2230,15 +2464,28 @@ void CompilerX64<Adaptor, Derived, BaseTy, Config>::CallBuilder::call_impl(
         !tvp.assignment().register_valid()) {
       assert(tvp.assignment().stack_valid());
       auto off = tvp.assignment().frame_off();
+      if constexpr (writes_coff) {
+        coff_call_off = this->compiler.coff_before_call();
+      }
       ASMC(&this->compiler, CALLm, FE_MEM(FE_BP, 0, FE_NOREG, off));
     } else if (tvp.can_salvage()) {
-      ASMC(&this->compiler, CALLr, tvp.salvage(&this->compiler));
+      AsmReg reg = tvp.salvage(&this->compiler);
+      if constexpr (writes_coff) {
+        coff_call_off = this->compiler.coff_before_call();
+      }
+      ASMC(&this->compiler, CALLr, reg);
     } else {
       assert(!this->compiler.register_file.is_used(Reg{AsmReg::R10}));
       AsmReg reg = tvp.reload_into_specific_fixed(&this->compiler, AsmReg::R10);
+      if constexpr (writes_coff) {
+        coff_call_off = this->compiler.coff_before_call();
+      }
       ASMC(&this->compiler, CALLr, reg);
     }
     tvp.reset(&this->compiler);
+  }
+  if constexpr (writes_coff) {
+    this->compiler.coff_after_call(coff_call_off);
   }
 
   if (stack_adjust_off != 0) {

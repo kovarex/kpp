@@ -68,8 +68,18 @@ into an x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR), on Linux (clang) or W
     rax` where they are an odd count, rbp set to what rsp was after `push rbp` (`lea rbp, [rsp + 8n]`, `mov rbp, rsp`
     where nothing was pushed), where the body's frame offsets count from, as after the ELF prologue, then the
     allocation, probed or not; the epilogue is the ELF one. Its UNWIND_INFO (x64/CompilerX64.hpp's
-    `win64_unwind_info`: UWOP_PUSH_NONVOL, UWOP_ALLOC_SMALL, UWOP_ALLOC_LARGE, UWOP_SET_FPREG with rbp, no handler)
-    goes to AssemblerCoff's `add_unwind_info`; a function without a frame, which moves no rsp, needs none.
+    `win64_unwind_info`: UWOP_PUSH_NONVOL, UWOP_ALLOC_SMALL, UWOP_ALLOC_LARGE, UWOP_SET_FPREG with rbp) goes to
+    AssemblerCoff's `add_unwind_info`; a function without a frame, which moves no rsp, needs none.
+  - Windows' exception handling (SEH's `__C_specific_handler`): a function with invokes has the handler in its
+    UNWIND_INFO (UNW_FLAG_EHANDLER and UNW_FLAG_UHANDLER) and, as its data, a scope table (x64/CompilerX64.hpp's
+    `coff_scope_table`, AssemblerCoff's `add_unwind_info` with a handler and its data's ADDR32NB relocations): a range
+    per invoke's call, from its instruction to just past its return address, extended over the next call while that is
+    an invoke of the same chain, and for each range its chain's actions, the innermost first, each a filter function
+    and the code a catch continues at. The IR's layer gives each invoke its chain (`coff_add_chain`) and marks its call
+    (`coff_invoke_chain`); CallBuilder's `call_impl` and `call_chkstk` record every call the body makes
+    (`coff_before_call`, `coff_after_call`): a nop goes before an invoke's call that would start at the previous call's
+    return address or at a catch's code (`coff_boundary`), and one after it, so the byte at its return address is its
+    own, never an epilogue's or a catch's first instruction. COFF writes no .eh_frame personality pointer.
   - An alias at a constant offset into a global (getelementptrs of constant indices: kpp's MSVC table names on Windows,
     each at its table's address point) is defined at that offset: the assemblers' `sym_copy` takes it.
   - Windows' funclets (`__C_specific_handler`'s: a cleanup is a funclet, a function the handler calls with the parent's
@@ -93,7 +103,16 @@ into an x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR), on Linux (clang) or W
   COFF's sections (`coff_select_section`) and constructor lists (`coff_structors`), load the address of a dllimport, an
   extern_weak and a MinGW declared variable from the pointer that holds it (`coff_indirect_sym`: `__imp_name`, a
   `.refptr.name` stub), and leave to LLVM the global TPDE writes no COFF of (llvm.used, dllexport, a weak definition
-  outside a comdat) and the function with a personality or a thread-local access. Its code for Windows calls as
+  outside a comdat) and the function with a thread-local access, a personality other than `__C_specific_handler`, a
+  landingpad or a cleanuppad (a funclet). Its exception handling is Windows' catches (`compile_invoke_coff`): an
+  invoke's chain read from the IR (`coff_unwind_actions`: each catchswitch's catchpads, a filter function and the
+  catchpad's block, then the catchswitch it unwinds to), a catchswitch no code, a catchpad's block where the unwinder
+  continues in the function's frame, a catchret a branch, a call's "funclet" bundle ignored, a pad's token no value;
+  an invoke is no dynamic alloca there (KirAdaptor's `coff`), so a catch runs with the body's rsp, and a function with
+  a dynamic alloca and an invoke is left to LLVM. Each such function's scope table is checked against its IR walked
+  anew (`coff_check_scope_table`: each call's return address in the ranges of exactly its invoke's actions, or in none,
+  and a nop there; no catch's code in a range; the ranges ascending, inside the function): a failure is an internal
+  error of the module's compile (`internal_error`). Its code for Windows calls as
   Windows x64 does (CCAssignerWin64 for the C and the fast convention; another leaves its function to LLVM), names
   `_fltused` where an MSVC module uses floating point, calls `__main` at the start of a MinGW `main`, and gives LLVM a
   function that calls a library function with an i128 or fp128 value, which Windows' libraries take by pointer. kpp's

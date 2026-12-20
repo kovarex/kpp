@@ -982,6 +982,7 @@ void KirCompilerX64::fp80_to_int(bool sign,
 std::unique_ptr<KirCompiler> create_compiler_coff(bool mingw) {
   // (kir's modules for Windows have x86-64's data layout too, kir::DataLayout)
   auto adaptor = std::make_unique<KirAdaptor>();
+  adaptor->coff = true;
   auto compiler = std::make_unique<as_coff::KirCompilerX64>(std::move(adaptor));
   compiler->assembler.mingw = mingw;
   compiler->chkstk_name = mingw ? "___chkstk_ms" : "__chkstk";

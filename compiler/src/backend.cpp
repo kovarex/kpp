@@ -868,17 +868,22 @@ namespace
     return false;
   }
 
-  // beyondTpde, of kir's function. For a COFF target (coff: Windows, where TPDE writes no exception handling and no
+  // beyondTpde, of kir's function. For a COFF target (coff: Windows, where TPDE writes no cleanup funclets and no
   // thread-local access, third_party/tpde/README.md) also:
-  // - one with a personality, so each with an exception-handling pad: a landingpad, or Windows' funclets (catchswitch,
-  //   catchpad, cleanuppad), which Windows' targets have (target.hpp's seh(): a catchswitch in every noexcept function that
-  //   may throw, too);
+  // - one with a cleanuppad (a funclet: a local's destructor run while an exception passes) or a landingpad; TPDE takes
+  //   one whose pads are catchswitches and their catchpads alone (a try's catch, the catchswitch of a noexcept function
+  //   that may throw, target.hpp's seh()), writing their scope table;
   // - one that reaches a thread-local variable (llvm.threadlocal.address, or the variable named otherwise);
   // - one that is dllexport.
   bool beyondTpde(const kir::Function& function, bool coff)
   {
-    if (coff && (function.hasPersonalityFn() || function.dllStorage == kir::GlobalValue::DLLExportStorageClass))
+    if (coff && function.dllStorage == kir::GlobalValue::DLLExportStorageClass)
       return true;
+    if (coff && function.hasPersonalityFn())
+      for (const kir::BasicBlock& block : function)
+        if (const kir::Instruction* pad = block.getFirstNonPHI();
+            pad && (pad->getOpcode() == kir::Instruction::CleanupPad || pad->getOpcode() == kir::Instruction::LandingPad))
+          return true;
     for (unsigned i = 0; i < function.argCount; ++i)
       if (function.args[i].getType()->isVectorTy())
         return true;
@@ -895,7 +900,7 @@ namespace
         const auto* call = llvm::dyn_cast<kir::CallBase>(&instruction);
         if (!call)
           continue;
-        if (coff && (call->funclet || call->getIntrinsicID() == kir::Intrinsic::threadlocal_address))
+        if (coff && call->getIntrinsicID() == kir::Intrinsic::threadlocal_address)
           return true;
         if (call->hasFnAttr(kir::Attribute::ReturnsTwice))
           return true;
@@ -1120,6 +1125,12 @@ namespace
       compiler->function_sections = options.functionSections;
       bool compiled = compiler->compile_to_object(module, tpdeObject);
       compiler->debug_writer = nullptr;
+      if (!compiler->internal_error.empty())
+      {
+        // (TPDE's check of what it wrote failed: an error, never a function left to LLVM in silence)
+        error = "internal error: " + compiler->internal_error;
+        return false;
+      }
       if (compiled)
         break;
       size_t before = llvmHalf.size();

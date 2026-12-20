@@ -98,8 +98,16 @@ SecRef AssemblerCoff::create_structor_section(bool init, u32 priority, SymRef ke
   return ref;
 }
 
-void AssemblerCoff::add_unwind_info(SecRef text, u32 begin, u32 end, std::span<const u8> unwind_info) {
+void AssemblerCoff::add_unwind_info(SecRef text,
+                                    u32 begin,
+                                    u32 end,
+                                    std::span<const u8> unwind_info,
+                                    SymRef handler,
+                                    std::span<const u8> handler_data,
+                                    std::span<const HandlerDataReloc> relocs) {
   assert(unwind_info.size() % 4 == 0 && begin < end);
+  assert(handler.valid() || (handler_data.empty() && relocs.empty()));
+  assert(handler_data.size() % 4 == 0);
   auto create = [this](std::string_view name) {
     TargetInfo::SectionFlags flags{
         .type = 0, .flags = IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ, .name = 0, .align = 4};
@@ -150,6 +158,21 @@ void AssemblerCoff::add_unwind_info(SecRef text, u32 begin, u32 end, std::span<c
   u32 info_off = x.size();
   x.data.resize_uninitialized(info_off + unwind_info.size());
   std::memcpy(x.data.data() + info_off, unwind_info.data(), unwind_info.size());
+  if (handler.valid()) {
+    // (the handler's address, then its data, as LLVM's .seh_handler and
+    // .seh_handlerdata write them)
+    u32 handler_off = x.size();
+    x.data.resize_uninitialized(handler_off + 4 + handler_data.size());
+    std::memset(x.data.data() + handler_off, 0, 4);
+    if (!handler_data.empty()) {
+      std::memcpy(x.data.data() + handler_off + 4, handler_data.data(), handler_data.size());
+    }
+    reloc_sec(xdata, handler, IMAGE_REL_AMD64_ADDR32NB, handler_off, 0);
+    for (const HandlerDataReloc &r : relocs) {
+      assert(r.off + 4 <= handler_data.size());
+      reloc_sec(xdata, r.sym, IMAGE_REL_AMD64_ADDR32NB, handler_off + 4 + r.off, r.addend);
+    }
+  }
 
   DataSection &p = get_section(pdata);
   u32 off = p.size();

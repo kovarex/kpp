@@ -182,7 +182,9 @@ kir::Instruction *KirAdaptor::handle_inst_in_block(kir::Instruction *inst) {
   kir::Instruction *restart_from = nullptr;
 
   // TODO: remove this hack, see compile_invoke.
-  if (llvm::isa<kir::InvokeInst>(inst)) {
+  // (kpp: COFF's compile_invoke_coff needs none: there, the unwinder continues
+  // at a catch with the call's rsp, which must be the body's)
+  if (!coff && llvm::isa<kir::InvokeInst>(inst)) {
     func_has_dynamic_alloca = true;
   }
 

@@ -146,7 +146,30 @@ public:
   /// in (getWinCFISection): the text section's own where it is not `.text`,
   /// associative to its COMDAT where it is one, but MinGW's, which are COMDATs
   /// of no leader named after it (`.pdata$name` of `.text$name`).
-  void add_unwind_info(SecRef text, u32 begin, u32 end, std::span<const u8> unwind_info);
+  void add_unwind_info(SecRef text, u32 begin, u32 end, std::span<const u8> unwind_info) {
+    add_unwind_info(text, begin, end, unwind_info, SymRef(), {}, {});
+  }
+
+  /// A field of a language-specific handler's data that holds an address:
+  /// its offset in the data, relocated by IMAGE_REL_AMD64_ADDR32NB to sym
+  /// plus addend (a section's symbol plus an offset in it, or a function's).
+  struct HandlerDataReloc {
+    u32 off;
+    SymRef sym;
+    i32 addend;
+  };
+
+  /// The same, of a function with an exception handler: after its
+  /// UNWIND_INFO (whose flags say so), the handler's address (ADDR32NB to
+  /// handler, an undefined symbol such as `__C_specific_handler`) and its
+  /// language-specific data, whose address fields relocs relocate.
+  void add_unwind_info(SecRef text,
+                       u32 begin,
+                       u32 end,
+                       std::span<const u8> unwind_info,
+                       SymRef handler,
+                       std::span<const u8> handler_data,
+                       std::span<const HandlerDataReloc> relocs);
 
   /// @}
 

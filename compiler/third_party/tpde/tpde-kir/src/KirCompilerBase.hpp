@@ -168,6 +168,11 @@ struct KirCompilerBase : public KirCompiler,
   llvm::DenseMap<const kir::Comdat *, SecRef> group_secs;
   /// kpp: COFF: coff_indirect_sym's symbols, by the global.
   llvm::DenseMap<const kir::GlobalValue *, SymRef> coff_indirect_syms;
+  /// kpp: COFF: the function's scope table chains (CompilerX64's
+  /// coff_add_chain), by the block an invoke unwinds to; and its invokes, by
+  /// their tag - 1 (the self-check's).
+  llvm::DenseMap<const kir::BasicBlock *, u32> coff_chain_of;
+  std::vector<const kir::InvokeInst *> coff_invokes;
 
   tpde::util::SmallVector<std::pair<IRValueRef, SymRef>, 16> type_info_syms;
 
@@ -486,13 +491,22 @@ public:
     const_allocator.reset();
 
     if constexpr (is_coff) {
-      // kpp: COFF: no exception tables are written (Windows' unwinding reads
-      // .pdata and .xdata), so a function with a personality is not compiled.
+      // kpp: COFF: Windows' exception handling is SEH's: the personality
+      // `__C_specific_handler`, whose scope table (CompilerX64's
+      // coff_scope_table) names a filter and a catch's code for an invoke's
+      // call (catchswitch, catchpad); a function with another personality
+      // is not compiled.
+      coff_chain_of.clear();
+      coff_invokes.clear();
       if (func->hasPersonalityFn()) {
-        TPDE_LOG_ERR("COFF: exception handling is not written ({})",
-                     std::string_view(func->getName()));
-        this->failed_functions.push_back(func->getName().str());
-        return false;
+        const auto *handler =
+            llvm::dyn_cast<kir::Function>(func->getPersonalityFn());
+        if (!handler || handler->getName() != "__C_specific_handler") {
+          TPDE_LOG_ERR("COFF: a personality but __C_specific_handler ({})",
+                       std::string_view(func->getName()));
+          this->failed_functions.push_back(func->getName().str());
+          return false;
+        }
       }
     }
 
@@ -509,8 +523,13 @@ public:
 
     // We might encounter types that are unsupported during compilation, which
     // cause the flag in the adaptor to be set. In such cases, return false.
-    const bool res =
+    bool res =
         (Base::compile_func(func, idx) && !this->adaptor->func_unsupported);
+    if constexpr (is_coff) { // kpp
+      if (res && func->hasPersonalityFn() && !coff_check_scope_table(func)) {
+        res = false;
+      }
+    }
     if (!res) {
       this->failed_functions.push_back(func->getName().str()); // kpp
     }
@@ -642,6 +661,30 @@ public:
   bool compile_switch(const kir::Instruction *, const ValInfo &, u64);
   bool compile_invoke(const kir::Instruction *, const ValInfo &, u64);
   bool compile_landing_pad(const kir::Instruction *, const ValInfo &, u64);
+  /// kpp: COFF: an invoke (its call, a range of the scope table), the
+  /// Windows pads and their returns.
+  bool compile_invoke_coff(const kir::InvokeInst *, const ValInfo &);
+  bool compile_catch_switch(const kir::Instruction *, const ValInfo &, u64);
+  bool compile_catch_pad(const kir::Instruction *, const ValInfo &, u64);
+  bool compile_catch_ret(const kir::Instruction *, const ValInfo &, u64);
+  bool compile_cleanup_pad(const kir::Instruction *, const ValInfo &, u64);
+  /// kpp: COFF: the actions an exception raised in an invoke's call meets,
+  /// the innermost first, from the block it unwinds to: each catchswitch's
+  /// catchpads (a filter and the catchpad's block), then the catchswitch
+  /// it unwinds to, up to the caller. False where there is one TPDE does not
+  /// take (a cleanuppad, a pad block with phis, a catchpad whose argument
+  /// is not a function).
+  /// (Action: CompilerX64's CoffScopeAction)
+  template <typename Action>
+  bool coff_unwind_actions(const kir::BasicBlock *unwind,
+                           tpde::util::SmallVector<Action, 8> &out);
+  /// kpp: COFF: the self-check of the function's scope table, as written
+  /// (CompilerX64's coff_entries), against its IR, walked anew: each call's
+  /// return address is in the ranges of exactly its invoke's actions, in
+  /// order (a call no invoke made: in none), followed by a nop; no catch's
+  /// code is in a range; the ranges ascend, inside the function. A failure
+  /// is an internal error (internal_error), never a function left to LLVM.
+  bool coff_check_scope_table(const kir::Function *func);
   bool compile_resume(const kir::Instruction *, const ValInfo &, u64);
   SymRef lookup_type_info_sym(const kir::GlobalValue *value);
   bool compile_intrin(const kir::IntrinsicInst *, const ValInfo &);
@@ -1920,6 +1963,11 @@ bool KirCompilerBase<Adaptor, Derived, Config>::compile_inst(
     res[kir::Instruction::ExtractValue] = {&Derived::compile_extract_value, 0};
     res[kir::Instruction::InsertValue] = {&Derived::compile_insert_value, 0};
     res[kir::Instruction::LandingPad] = {&Derived::compile_landing_pad, 0};
+    res[kir::Instruction::CatchSwitch] = {&Derived::compile_catch_switch, 0}; // kpp
+    res[kir::Instruction::CatchPad] = {&Derived::compile_catch_pad, 0}; // kpp
+    res[kir::Instruction::CatchRet] = {&Derived::compile_catch_ret, 0}; // kpp
+    res[kir::Instruction::CleanupPad] = {&Derived::compile_cleanup_pad, 0}; // kpp
+    res[kir::Instruction::CleanupRet] = {&Derived::compile_cleanup_pad, 0}; // kpp
     res[kir::Instruction::Freeze] = {&Derived::compile_freeze, 0};
 
     // clang-format on
@@ -4412,7 +4460,10 @@ bool KirCompilerBase<Adaptor, Derived, Config>::compile_freeze(
 template <typename Adaptor, typename Derived, typename Config>
 bool KirCompilerBase<Adaptor, Derived, Config>::handle_call(
     const kir::CallBase *call, const ValInfo &, SymRef override_sym) {
-  if (call->isMustTailCall() || call->hasOperandBundles()) {
+  // (kpp: COFF: a call in a catch's code names its catchpad in a "funclet"
+  // bundle, kir's only one, which changes nothing of the call)
+  if (call->isMustTailCall() ||
+      (call->hasOperandBundles() && !(is_coff && call->funclet))) {
     return false;
   }
 
@@ -5023,6 +5074,9 @@ template <typename Adaptor, typename Derived, typename Config>
 bool KirCompilerBase<Adaptor, Derived, Config>::compile_invoke(
     const kir::Instruction *inst, const ValInfo &val_info, u64) {
   const auto *invoke = llvm::cast<kir::InvokeInst>(inst);
+  if constexpr (is_coff) { // kpp
+    return compile_invoke_coff(invoke, val_info);
+  }
 
   // we need to spill here since the call might branch off
   // TODO: this will also spill the call arguments even if the call kills them
@@ -5152,8 +5206,238 @@ bool KirCompilerBase<Adaptor, Derived, Config>::compile_invoke(
 }
 
 template <typename Adaptor, typename Derived, typename Config>
+bool KirCompilerBase<Adaptor, Derived, Config>::compile_invoke_coff(
+    const kir::InvokeInst *invoke, const ValInfo &val_info) {
+  // kpp: the unwinder continues at a catch with rsp as it was at the call, so
+  // the body's rsp must be the frame's own there (calls use the frame's
+  // reserved area): no dynamic alloca, after which calls move rsp.
+  if (this->stack.has_dynamic_alloca) {
+    TPDE_LOG_ERR("COFF: an invoke in a function with a dynamic alloca");
+    return false;
+  }
+  const kir::BasicBlock *unwind = invoke->getUnwindDest();
+  u32 chain = coff_chain_of.lookup(unwind);
+  if (chain == 0) {
+    tpde::util::SmallVector<typename Derived::CoffScopeAction, 8> actions;
+    if (!coff_unwind_actions(unwind, actions)) {
+      return false;
+    }
+    chain = derived()->coff_add_chain(actions);
+    coff_chain_of[unwind] = chain;
+  }
+
+  // (every value that lives past the invoke is in its stack slot or a fixed
+  // register at the call: the catch reads them there, the unwinder restoring
+  // the callee-saved registers)
+  auto spilled = this->spill_before_branch();
+  coff_invokes.push_back(invoke);
+  derived()->coff_invoke_chain = chain;
+  derived()->coff_invoke_tag = coff_invokes.size();
+  u32 calls_before = derived()->coff_invoke_calls;
+  bool called = this->compile_call(invoke, val_info, 0);
+  derived()->coff_invoke_chain = 0;
+  derived()->coff_invoke_tag = 0;
+  if (!called) {
+    return false;
+  }
+  if (derived()->coff_invoke_calls != calls_before + 1) {
+    TPDE_LOG_ERR("COFF: an invoke whose code makes {} calls",
+                 derived()->coff_invoke_calls - calls_before);
+    return false;
+  }
+  spilled |= this->spill_before_branch(/*force_spill=*/true);
+  const auto normal_block_ref =
+      this->adaptor->block_lookup_idx(invoke->getNormalDest());
+  derived()->generate_branch_to_block(Derived::Jump::jmp,
+                                      normal_block_ref,
+                                      /* split */ false,
+                                      /* last_inst */ true);
+  this->release_spilled_regs(spilled);
+  return true;
+}
+
+template <typename Adaptor, typename Derived, typename Config>
+template <typename Action>
+bool KirCompilerBase<Adaptor, Derived, Config>::coff_unwind_actions(
+    const kir::BasicBlock *unwind, tpde::util::SmallVector<Action, 8> &out) {
+  // kpp
+  out.clear();
+  auto label = [this](const kir::BasicBlock *block) {
+    auto ref = this->adaptor->block_lookup_idx(block);
+    return this->block_labels[u32(this->analyzer.block_idx(ref))];
+  };
+  for (unsigned depth = 0; unwind; ++depth) {
+    const auto *pad = llvm::dyn_cast_or_null<kir::CatchSwitchInst>(
+        unwind->getFirstNonPHI());
+    if (!pad || pad != unwind->getFirstNonPHI() || depth == 64 ||
+        llvm::isa<kir::PHINode>(&*unwind->begin())) {
+      TPDE_LOG_ERR("COFF: an invoke unwinds to a pad TPDE does not take "
+                   "(a cleanup, a pad block with phis)");
+      return false;
+    }
+    for (unsigned i = 0; i < pad->handlerCount; ++i) {
+      const kir::BasicBlock *handler = pad->handlers[i];
+      const auto *catch_pad =
+          llvm::dyn_cast_or_null<kir::FuncletPadInst>(handler->getFirstNonPHI());
+      if (!catch_pad || catch_pad->getOpcode() != kir::Instruction::CatchPad ||
+          catch_pad != &*handler->begin() || catch_pad->arg_size() != 1 ||
+          !llvm::isa<kir::Function>(catch_pad->getArgOperand(0))) {
+        TPDE_LOG_ERR("COFF: a catchpad TPDE does not take (phis, or its "
+                     "filter not a function)");
+        return false;
+      }
+      const auto *filter = llvm::cast<kir::Function>(catch_pad->getArgOperand(0));
+      out.push_back(Action{this->global_sym(filter), label(handler)});
+    }
+    unwind = pad->unwindDest;
+  }
+  return true;
+}
+
+template <typename Adaptor, typename Derived, typename Config>
+bool KirCompilerBase<Adaptor, Derived, Config>::compile_catch_switch(
+    const kir::Instruction *inst, const ValInfo &, u64) {
+  // kpp: no code: its block is no code's successor (the unwinder reads the
+  // scope table, compile_invoke_coff's), and its catchpads' blocks begin
+  // with the registers as the invoke left them, every value in its stack slot
+  // or a fixed register.
+  const auto *pad = llvm::cast<kir::CatchSwitchInst>(inst);
+  for (unsigned i = 0; i < inst->getNumSuccessors(); ++i) {
+    if (llvm::isa<kir::PHINode>(&*inst->getSuccessor(i)->begin())) {
+      TPDE_LOG_ERR("COFF: a catchswitch's successor has phis");
+      return false;
+    }
+  }
+  (void)pad;
+  u32 off = this->text_writer.offset();
+  auto spilled = this->spill_before_branch(/*force_spill=*/true);
+  this->release_spilled_regs(spilled);
+  return this->text_writer.offset() == off;
+}
+
+template <typename Adaptor, typename Derived, typename Config>
+bool KirCompilerBase<Adaptor, Derived, Config>::compile_catch_pad(
+    const kir::Instruction *, const ValInfo &, u64) {
+  // kpp: no code: its block's label is where `__C_specific_handler`'s unwind
+  // continues once the filter accepts (its JumpTarget), in this frame, rsp
+  // the body's and the callee-saved registers restored. No range holds it.
+  derived()->coff_boundary();
+  return true;
+}
+
+template <typename Adaptor, typename Derived, typename Config>
+bool KirCompilerBase<Adaptor, Derived, Config>::compile_catch_ret(
+    const kir::Instruction *inst, const ValInfo &, u64) {
+  // kpp: the catch's code is the function's own: its end a branch
+  derived()->generate_uncond_branch(this->adaptor->block_lookup_idx(
+      llvm::cast<kir::CatchReturnInst>(inst)->successor));
+  return true;
+}
+
+template <typename Adaptor, typename Derived, typename Config>
+bool KirCompilerBase<Adaptor, Derived, Config>::compile_cleanup_pad(
+    const kir::Instruction *, const ValInfo &, u64) {
+  // kpp: a cleanup is a funclet, which TPDE does not write yet (backend.cpp's
+  // beyondTpde leaves such a function to LLVM)
+  TPDE_LOG_ERR("COFF: a cleanuppad's funclet is not written");
+  return false;
+}
+
+template <typename Adaptor, typename Derived, typename Config>
+bool KirCompilerBase<Adaptor, Derived, Config>::coff_check_scope_table(
+    const kir::Function *func) {
+  // kpp
+  auto fail = [&](std::string why) {
+    this->internal_error = "TPDE's scope table of " +
+                           std::string(func->getName()) + " is wrong: " + why;
+    return false;
+  };
+  const auto &entries = derived()->coff_entries;
+  const auto &calls = derived()->coff_calls;
+  u32 func_begin = derived()->func_start_off;
+  u32 func_end = this->text_writer.offset();
+  const u8 *text = this->text_writer.begin_ptr();
+  for (size_t i = 0; i < entries.size(); ++i) {
+    const auto &e = entries[i];
+    if (e.begin < func_begin || e.begin >= e.end || e.end > func_end) {
+      return fail("a range outside the function");
+    }
+    if (i != 0) {
+      const auto &p = entries[i - 1];
+      if (!(p.begin == e.begin && p.end == e.end) && e.begin < p.end) {
+        return fail("ranges that overlap or do not ascend");
+      }
+    }
+  }
+  tpde::util::SmallVector<typename Derived::CoffScopeAction, 8> expected;
+  for (const auto &call : calls) {
+    if (call.chain == Derived::COFF_BOUNDARY) {
+      continue;
+    }
+    size_t found = 0;
+    size_t first = entries.size();
+    for (size_t i = 0; i < entries.size(); ++i) {
+      if (entries[i].begin <= call.ret_off && call.ret_off < entries[i].end) {
+        if (found == 0) {
+          first = i;
+        } else if (i != first + found) {
+          return fail("a call's entries are not one after another");
+        }
+        ++found;
+      }
+    }
+    if (call.chain == 0) {
+      if (found != 0) {
+        return fail("a call no invoke made is in a range");
+      }
+      continue;
+    }
+    if (call.tag == 0 || call.tag > coff_invokes.size()) {
+      return fail("an invoke's call without its invoke");
+    }
+    if (text[call.ret_off] != 0x90) {
+      return fail("an invoke's return address is not its nop");
+    }
+    if (!coff_unwind_actions(coff_invokes[call.tag - 1]->getUnwindDest(),
+                             expected)) {
+      return fail("an invoke's actions are not read");
+    }
+    if (found != expected.size()) {
+      return fail("an invoke's call is in " + std::to_string(found) +
+                  " entries, not " + std::to_string(expected.size()));
+    }
+    for (size_t i = 0; i < found; ++i) {
+      const auto &e = entries[first + i];
+      if (e.filter != expected[i].filter ||
+          e.target_off != this->text_writer.label_offset(expected[i].target)) {
+        return fail("an invoke's entries are not its actions");
+      }
+    }
+  }
+  for (const kir::BasicBlock &block : *func) {
+    const kir::Instruction *first = block.getFirstNonPHI();
+    if (!first || first->getOpcode() != kir::Instruction::CatchPad) {
+      continue;
+    }
+    auto ref = this->adaptor->block_lookup_idx(&block);
+    u32 target = this->text_writer.label_offset(
+        this->block_labels[u32(this->analyzer.block_idx(ref))]);
+    for (const auto &e : entries) {
+      if (e.begin <= target && target < e.end) {
+        return fail("a catch's code is in a range");
+      }
+    }
+  }
+  return true;
+}
+
+template <typename Adaptor, typename Derived, typename Config>
 bool KirCompilerBase<Adaptor, Derived, Config>::compile_landing_pad(
     const kir::Instruction *inst, const ValInfo &, u64) {
+  if constexpr (is_coff) { // kpp: (Windows' exception handling has none)
+    TPDE_LOG_ERR("COFF: a landingpad");
+    return false;
+  }
   auto res_ref = this->result_ref(inst);
   res_ref.part(0).set_value_reg(Derived::LANDING_PAD_RES_REGS[0]);
   res_ref.part(1).set_value_reg(Derived::LANDING_PAD_RES_REGS[1]);
@@ -5164,6 +5448,10 @@ bool KirCompilerBase<Adaptor, Derived, Config>::compile_landing_pad(
 template <typename Adaptor, typename Derived, typename Config>
 bool KirCompilerBase<Adaptor, Derived, Config>::compile_resume(
     const kir::Instruction *inst, const ValInfo &val_info, u64) {
+  if constexpr (is_coff) { // kpp: (Windows' exception handling has none)
+    TPDE_LOG_ERR("COFF: a resume");
+    return false;
+  }
   IRValueRef arg = inst->getOperand(0);
 
   const auto sym = get_libfunc_sym(LibFunc::resume);
@@ -6403,6 +6691,7 @@ template <typename Adaptor, typename Derived, typename Config>
 bool KirCompilerBase<Adaptor, Derived, Config>::compile_to_object(
     kir::Module &mod, std::vector<uint8_t> &buf) {
   this->failed_functions.clear(); // kpp
+  this->internal_error.clear();    // kpp
   if constexpr (is_coff) { // kpp: (debug_writer writes DWARF into ELF)
     if (this->debug_writer) {
       TPDE_LOG_ERR("COFF: no debug information is written");

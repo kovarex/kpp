@@ -1,0 +1,153 @@
+// spec: on Windows x64 a debug build's TPDE (KPP_BACKEND=tpde) compiles a function whose exception handling is catches alone (catchswitch and catchpad, no cleanup): its unwind information names __C_specific_handler with a scope table of its invokes' calls, each range's filter and the catch's code, which runs in the function's own frame; a try and its catch, a throw through three frames of TPDE's to a catch, a catch run 100,000 times in a loop with the stack where it was (a callee's local at the same address), a catch-all in main, and a throw out of a noexcept function, which ends the program through the terminate handler (`caught 1 3 5 -3 -4 -5`, `through 1005`, `loop 150000 same stack`, `all caught`, `tables: caught tpde's, throughThree tpde's, loop tpde's, quiet tpde's, main tpde's`, `terminate`)
+// arch: x86_64 (TPDE's processor)
+// env: KPP_BACKEND=tpde
+// target: windows (windows.h's RtlLookupFunctionEntry; COFF's scope tables)
+extern "C" import "windows.h";
+
+struct Thrown
+{
+  i32 value = 0;
+};
+
+[[noinline]] i32 mayThrow(i32 x)
+{
+  if (x > 2)
+    throw Thrown{x};
+  return x + 1;
+}
+
+// A try and its catch, with no local to destroy: two invokes, one range.
+[[noinline]] i32 caught(i32 x)
+{
+  i32 r = 0;
+  try
+  {
+    r = mayThrow(x);
+    r += mayThrow(x - 1);
+  }
+  catch (Thrown& thrown)
+  {
+    r = -thrown.value;
+  }
+  return r;
+}
+
+// Thrown through three frames of TPDE's, which have no handler.
+[[noinline]] i32 third(i32 x) { return mayThrow(x) * 2; }
+[[noinline]] i32 second(i32 x) { return third(x + 1) + 1; }
+[[noinline]] i32 first(i32 x) { return second(x + 1) + 1; }
+
+[[noinline]] i32 throughThree(i32 x)
+{
+  try
+  {
+    return first(x);
+  }
+  catch (Thrown& thrown)
+  {
+    return 1000 + thrown.value;
+  }
+}
+
+[[noinline]] i64 stackAt()
+{
+  i32 local = 0;
+  return i64(reinterpret_cast<usize>(&local));
+}
+
+// The catch continues with the frame's rsp, not the call's: a callee's local stays where it was.
+[[noinline]] i32 loop()
+{
+  i64 at = stackAt();
+  i32 caught = 0;
+  for (i32 i = 0; i < 100000; ++i)
+  {
+    try
+    {
+      mayThrow(3 + i % 2);
+    }
+    catch (Thrown& thrown)
+    {
+      caught += thrown.value - 2;
+    }
+  }
+  if (stackAt() != at)
+    return -1;
+  return caught;
+}
+
+// A noexcept function that calls one that may throw: its catchswitch's filter ends the program.
+[[noinline]] i32 quiet(i32 x) noexcept { return mayThrow(x); }
+
+// Whose scope table fn's unwind information has: TPDE's has a nop at each range's end, after the invoke's call (where
+// LLVM's code goes on with the call's result).
+std::StringView tableOf(DWORD64 fn)
+{
+  DWORD64 imageBase = 0;
+  PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(fn, &imageBase, nullptr);
+  if (!function)
+    return "none";
+  const u8* info = reinterpret_cast<const u8*>(imageBase + function->UnwindData);
+  if ((info[0] >> 3 & 3) != 3) // (UNW_FLAG_EHANDLER | UNW_FLAG_UHANDLER)
+    return "no handler";
+  u32 slots = (u32(info[2]) + 1) / 2 * 2;
+  const u32* table = reinterpret_cast<const u32*>(info + 4 + 2 * slots + 4); // (after the handler's address)
+  for (u32 i = 0; i < table[0]; ++i)
+    if (*reinterpret_cast<const u8*>(imageBase + table[1 + 4 * i + 1] - 1) != 0x90)
+      return "llvm's";
+  return table[0] != 0 ? "tpde's" : "empty";
+}
+
+void onTerminate()
+{
+  std::println("terminate");
+  fflush(nullptr);
+  exit(0);
+}
+
+struct Results
+{
+  i32 values[6];
+  i32 through = 0;
+  i32 looped = 0;
+};
+
+[[noinline]] void run(Results& results)
+{
+  for (i32 i = 0; i < 6; ++i)
+    results.values[i] = caught(i);
+  results.through = throughThree(3);
+  results.looped = loop();
+  mayThrow(7);
+}
+
+void report(const Results& results, bool all)
+{
+  std::println("caught ", results.values[0], " ", results.values[1], " ", results.values[2], " ", results.values[3], " ",
+               results.values[4], " ", results.values[5]);
+  std::println("through ", results.through);
+  std::println("loop ", results.looped, results.looped > 0 ? " same stack" : " stack moved");
+  std::println(all ? "all caught" : "not caught");
+  std::println("tables: caught ", tableOf(DWORD64(&caught)), ", throughThree ", tableOf(DWORD64(&throughThree)), ", loop ",
+               tableOf(DWORD64(&loop)), ", quiet ", tableOf(DWORD64(&quiet)), ", main ", tableOf(DWORD64(&main)));
+}
+
+// A catch-all in main, which TPDE compiles too.
+i32 main()
+{
+  Results results;
+  bool all = false;
+  try
+  {
+    run(results);
+  }
+  catch (...)
+  {
+    all = true;
+  }
+  report(results, all);
+  std::setTerminate(onTerminate);
+  quiet(5);
+  std::println("not terminated");
+  return 0;
+}
