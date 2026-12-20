@@ -1134,6 +1134,8 @@ int compile(int argc, char** argv)
         if (configuration)
           cStatementMacroEnds(results[i].tokens, text, configuration->cStatementMacros(), configuration->cFunctionStatementMacros());
       }
+      else if (configuration)
+        cppKeywordsAsNames(results[i].tokens, i < configured.size() && !configured[i].empty() ? configured[i] : files[i].text, symbols);
       stats[i].bytes = files[i].text.size();
       stats[i].tokens = results[i].tokens.size();
       stats[i].lines = results[i].lineCount;

@@ -31,6 +31,9 @@ struct ConvertInput
 // macro whose body is one keyword) is that keyword, which the converter writes in its place.
 void cKeywordsAsNames(std::vector<Token>& tokens, std::string_view text, SymbolTable& symbols,
                       const std::map<std::string, std::string>* keywordMacros = nullptr);
+// C++'s names that are kpp's keywords, `when` (design.md 19): identifiers in a C++ file's tokens, which the converter
+// renames (`when_`).
+void cppKeywordsAsNames(std::vector<Token>& tokens, std::string_view text, SymbolTable& symbols);
 // C has no literal suffixes: a string's or a character's literal right before a name, `"member='"NAME"'"`, is the
 // literal and then the name, a macro whose string the literal concatenates (SDL3's SDL_system_theme.c builds its D-Bus
 // match rule so). kpp's lexer reads C++'s ud-suffix there, one token, so the conversion wrote the name as it stood, which

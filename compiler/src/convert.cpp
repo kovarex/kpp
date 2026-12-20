@@ -250,6 +250,16 @@ void cKeywordsAsNames(std::vector<Token>& tokens, std::string_view text, SymbolT
       }
 }
 
+void cppKeywordsAsNames(std::vector<Token>& tokens, std::string_view text, SymbolTable& symbols)
+{
+  for (Token& t : tokens)
+    if (t.is(Kw::when_))
+    {
+      t.kind = uint32_t(TokenKind::Identifier);
+      t.id = symbols.intern(text.substr(t.offset, t.length));
+    }
+}
+
 void cLiteralSuffixesAsNames(std::vector<Token>& tokens, std::string_view text, SymbolTable& symbols)
 {
   // (the literal's end: its closing quote, and the name after it, if any)
