@@ -282,7 +282,7 @@ auto GlobalScope::Impl::measuredLayout(const Ty* t) -> void
 auto GlobalScope::Impl::collectMeasured(const Ty* t) -> void
 {
   if (usesCollector && !collectedAlready({USE_MeasuredLayout, t}))
-    usesCollector->push_back({USE_MeasuredLayout, t});
+    collect({USE_MeasuredLayout, t});
   if (measuredInto && std::find(measuredInto->begin(), measuredInto->end(), t) == measuredInto->end())
     measuredInto->push_back(t);
 }
