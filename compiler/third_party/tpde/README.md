@@ -45,10 +45,12 @@ into an x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR), on Linux (clang) or W
     (associative to its key's section) and, with function sections, for every other one (MinGW's named `.text$name`),
     the big object's header past 65,279 sections, a relocation's addend written in its field, a weak external with a
     default of 0 for an undefined weak symbol, the constructor lists' sections (`.CRT$XCU` and its priorities' names,
-    MinGW's `.ctors`), no `.eh_frame` (Windows' unwinding reads `.pdata` and `.xdata`). x64/CompilerX64.hpp and the
-    encoder's templates (tpde-encodegen/src/x64/Target.cpp writes theirs) take the relocations of a constant's and of a
-    call's address from the assembler (`R_X64_PC32`, `R_X64_CALL`: AssemblerElfX64's are ELF's), and DataSection
-    befriends AssemblerCoff.
+    MinGW's `.ctors`), no `.eh_frame`: Windows' unwinding reads `.pdata` and `.xdata`, a function's RUNTIME_FUNCTION
+    and UNWIND_INFO, which `add_unwind_info` writes in the sections LLVM 19 gives them (a function's own section's
+    associative to its COMDAT, MinGW's `.pdata$name` and `.xdata$name` COMDATs that no symbol leads, as GCC's), each
+    field relocated by ADDR32NB. x64/CompilerX64.hpp and the encoder's templates (tpde-encodegen/src/x64/Target.cpp
+    writes theirs) take the relocations of a constant's and of a call's address from the assembler (`R_X64_PC32`,
+    `R_X64_CALL`: AssemblerElfX64's are ELF's), and DataSection befriends AssemblerCoff.
   - Windows x64's calling convention: x64/CompilerX64.hpp's CCAssignerWin64 passes an argument by its position in rcx,
     rdx, r8 and r9 or xmm0 to xmm3, the rest on the stack past the 32 bytes of shadow space every call reserves, a
     variadic call's floating-point value in the integer register too, and returns a value in rax or xmm0 and an sret
@@ -57,8 +59,16 @@ into an x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR), on Linux (clang) or W
     xmm15, which it does not allocate. A function's CCInfo says which convention it has (`is_win64`). There is no red
     zone, and a frame of 4 KB or more and a dynamic alloca probe the stack through `__chkstk` (MSVC) or `___chkstk_ms`
     (MinGW), as LLVM's do: the prologue's call is relocated by FunctionWriter's `reloc_prologue`, which keeps it before
-    the body's relocations (DataSection's `move_last_relocation_to`). A finished Win64 prologue's layout (its pushes,
-    frame pointer and allocation) goes to the `prologue_written` hook, for Windows' unwind codes.
+    the body's relocations (DataSection's `move_last_relocation_to`). A call through a variable reference (the pointer
+    a dllimport's address is in, `__imp_name`) loads it into a register: it has no stack slot to call through.
+  - Windows x64's unwinding: in a COFF object a function with a frame has the prologue Windows' unwinder reads, which
+    takes rsp from the frame register and undoes the prologue's earlier steps from there, wherever the body moved rsp
+    (a dynamic alloca, a call's stack arguments below one): `push rbp`, a push of each callee-saved register, `push
+    rax` where they are an odd count, rbp set to what rsp was after `push rbp` (`lea rbp, [rsp + 8n]`, `mov rbp, rsp`
+    where nothing was pushed), where the body's frame offsets count from, as after the ELF prologue, then the
+    allocation, probed or not; the epilogue is the ELF one. Its UNWIND_INFO (x64/CompilerX64.hpp's
+    `win64_unwind_info`: UWOP_PUSH_NONVOL, UWOP_ALLOC_SMALL, UWOP_ALLOC_LARGE, UWOP_SET_FPREG with rbp, no handler)
+    goes to AssemblerCoff's `add_unwind_info`; a function without a frame, which moves no rsp, needs none.
 - tpde-kir/ is kpp's: tpde-llvm (src, include) compiling kpp's own IR (src/Kir/, kir) instead of an LLVM module, its
   `llvm::` IR classes `kir::`'s of the same names and members, LLVM 19's branches alone. Where it does what tpde-llvm
   does another way, the code is marked `kpp`: a value's number kept in kir's instruction (no lookup tables), a global's

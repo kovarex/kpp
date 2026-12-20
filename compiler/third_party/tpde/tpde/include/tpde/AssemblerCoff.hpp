@@ -11,6 +11,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "tpde/Assembler.hpp"
@@ -71,8 +72,17 @@ private:
     SymRef comdat_sym;
     /// IMAGE_COMDAT_SELECT_*, 0: not a COMDAT.
     u8 selection = 0;
+    /// A COMDAT that no symbol leads (MinGW's `.pdata$name`, `.xdata$name`).
+    bool leaderless = false;
+    /// A text section's unwind data: where its functions' RUNTIME_FUNCTIONs
+    /// and UNWIND_INFOs go (add_unwind_info).
+    SecRef pdata, xdata;
   };
   util::SmallVector<SectionExtra, 16> section_extras;
+
+  /// MinGW's unwind data sections by their names (`.pdata$name`): the text
+  /// sections of one comdat share them.
+  std::unordered_map<std::string, std::pair<SecRef, SecRef>> mingw_unwind_sections;
 
   /// Symbol names, and section names (BASE_NAMES first), each ending in 0.
   std::string names, section_names;
@@ -129,6 +139,14 @@ public:
   /// `.ctors` (`.ctors.65435`); associative to key's section where key is
   /// valid (the entry's COMDAT).
   SecRef create_structor_section(bool init, u32 priority, SymRef key = {});
+
+  /// Windows x64's unwind data of a function in text from begin to end: its
+  /// UNWIND_INFO in `.xdata` and its RUNTIME_FUNCTION in `.pdata`, each
+  /// relocated by IMAGE_REL_AMD64_ADDR32NB, in the sections LLVM 19 puts them
+  /// in (getWinCFISection): the text section's own where it is not `.text`,
+  /// associative to its COMDAT where it is one, but MinGW's, which are COMDATs
+  /// of no leader named after it (`.pdata$name` of `.text$name`).
+  void add_unwind_info(SecRef text, u32 begin, u32 end, std::span<const u8> unwind_info);
 
   /// @}
 

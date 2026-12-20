@@ -24,6 +24,7 @@ void AssemblerCoff::reset() {
   Assembler::reset();
   symbols.clear();
   section_extras.clear();
+  mingw_unwind_sections.clear();
   init();
 }
 
@@ -95,6 +96,68 @@ SecRef AssemblerCoff::create_structor_section(bool init, u32 priority, SymRef ke
     make_associative(ref, key);
   }
   return ref;
+}
+
+void AssemblerCoff::add_unwind_info(SecRef text, u32 begin, u32 end, std::span<const u8> unwind_info) {
+  assert(unwind_info.size() % 4 == 0 && begin < end);
+  auto create = [this](std::string_view name) {
+    TargetInfo::SectionFlags flags{
+        .type = 0, .flags = IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ, .name = 0, .align = 4};
+    SecRef ref = create_section(flags);
+    rename_section(ref, name);
+    return ref;
+  };
+  SecRef pdata = extra(text).pdata, xdata = extra(text).xdata;
+  if (!pdata.valid()) {
+    const DataSection &text_section = get_section(text);
+    const SectionExtra &text_extra = extra(text);
+    if (mingw && (text_section.flags & IMAGE_SCN_LNK_COMDAT)) {
+      // (GCC's way, which ld.bfd takes: no associative COMDATs)
+      std::string_view text_name = sec_name(text);
+      size_t dollar = text_name.find('$');
+      std::string suffix(dollar == std::string_view::npos ? std::string_view() : text_name.substr(dollar + 1));
+      auto [it, inserted] = mingw_unwind_sections.try_emplace(suffix);
+      if (inserted) {
+        it->second.first = create(".pdata$" + suffix);
+        it->second.second = create(".xdata$" + suffix);
+        for (SecRef ref : {it->second.first, it->second.second}) {
+          get_section(ref).flags |= IMAGE_SCN_LNK_COMDAT;
+          SectionExtra &e = extra(ref);
+          e.selection = IMAGE_COMDAT_SELECT_ANY;
+          e.leaderless = true;
+        }
+      }
+      pdata = it->second.first;
+      xdata = it->second.second;
+    } else {
+      // (an associative COMDAT's are associative to its key's section, as
+      // COFF has no chains of them)
+      bool comdat = text_section.flags & IMAGE_SCN_LNK_COMDAT;
+      SymRef key = text_extra.selection == IMAGE_COMDAT_SELECT_ASSOCIATIVE ? text_extra.comdat_sym : section_symbol(text);
+      pdata = create(".pdata");
+      xdata = create(".xdata");
+      if (comdat) {
+        make_associative(pdata, key);
+        make_associative(xdata, key);
+      }
+    }
+    SectionExtra &e = extra(text); // (after the sections' extras: a reference made before may dangle)
+    e.pdata = pdata;
+    e.xdata = xdata;
+  }
+
+  DataSection &x = get_section(xdata);
+  u32 info_off = x.size();
+  x.data.resize_uninitialized(info_off + unwind_info.size());
+  std::memcpy(x.data.data() + info_off, unwind_info.data(), unwind_info.size());
+
+  DataSection &p = get_section(pdata);
+  u32 off = p.size();
+  p.data.resize_uninitialized(off + sizeof(RuntimeFunction));
+  std::memset(p.data.data() + off, 0, sizeof(RuntimeFunction));
+  reloc_sec(pdata, section_symbol(text), IMAGE_REL_AMD64_ADDR32NB, off, begin);
+  reloc_sec(pdata, section_symbol(text), IMAGE_REL_AMD64_ADDR32NB, off + 4, end);
+  reloc_sec(pdata, section_symbol(xdata), IMAGE_REL_AMD64_ADDR32NB, off + 8, info_off);
 }
 
 SymRef AssemblerCoff::sym_add(std::string_view name, SymBinding binding, bool function) {
@@ -201,7 +264,7 @@ std::vector<u8> AssemblerCoff::build_object_file() {
     section_index[i] = count;
     count += 2; // (with its section definition)
     const SectionExtra &e = section_extras[i];
-    if (e.selection && e.selection != IMAGE_COMDAT_SELECT_ASSOCIATIVE) {
+    if (e.selection && e.selection != IMAGE_COMDAT_SELECT_ASSOCIATIVE && !e.leaderless) {
       u32 leader = e.comdat_sym.id();
       if (!e.comdat_sym.valid() || (leader & SECTION_SYMBOL) || symbols[leader].section != i ||
           symbol_index[leader] != NONE) {
@@ -441,7 +504,7 @@ std::vector<u8> AssemblerCoff::build_object_file() {
     def.Selection = e.selection;
     def.NumberHighPart = u16(number >> 16);
     write_aux(&def, sizeof(def));
-    if (e.selection && e.selection != IMAGE_COMDAT_SELECT_ASSOCIATIVE) {
+    if (e.selection && e.selection != IMAGE_COMDAT_SELECT_ASSOCIATIVE && !e.leaderless) {
       write_defined(e.comdat_sym.id());
     }
   }

@@ -204,4 +204,42 @@ enum : u16 {
 
 /// @}
 
+/// \name x64's unwind data (Microsoft's "x64 exception handling")
+/// @{
+
+/// A function's entry in `.pdata`: its start, its end and its UNWIND_INFO in
+/// `.xdata`, each an address relative to the image (IMAGE_REL_AMD64_ADDR32NB).
+struct RuntimeFunction {
+  u32 BeginAddress;
+  u32 EndAddress;
+  u32 UnwindInfoAddress;
+};
+static_assert(sizeof(RuntimeFunction) == 12);
+
+/// UNWIND_INFO: a byte of version (1) and flags (UNW_FLAG_*, the high 5 bits),
+/// the prologue's size, the count of unwind code slots, the frame register and
+/// its offset from rsp in 16 bytes (the high 4 bits); then the codes, the last
+/// step of the prologue first, as many slots as an even count takes; then a
+/// handler and its data where the flags ask for one.
+enum : u8 {
+  UNWIND_INFO_VERSION = 1,
+  UNW_FLAG_NHANDLER = 0,
+  UNW_FLAG_EHANDLER = 1,
+  UNW_FLAG_UHANDLER = 2,
+  UNW_FLAG_CHAININFO = 4,
+};
+
+/// An unwind code slot (u16): the offset in the prologue where its step ends,
+/// then the operation (low 4 bits) and its info (high 4 bits); some take the
+/// next slots too.
+enum : u8 {
+  UWOP_PUSH_NONVOL = 0, ///< push of the register in the info
+  UWOP_ALLOC_LARGE = 1, ///< info 0: next slot * 8 bytes, 1: the next two slots' bytes
+  UWOP_ALLOC_SMALL = 2, ///< info * 8 + 8 bytes (8 to 128)
+  UWOP_SET_FPREG = 3,   ///< the frame register set to rsp + its offset
+  UWOP_SAVE_NONVOL = 4, ///< the register in the info stored at the next slot * 8
+};
+
+/// @}
+
 } // namespace tpde::coff

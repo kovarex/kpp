@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #pragma once
 
+#include "tpde/AssemblerCoff.hpp"
 #include "tpde/AssemblerElf.hpp"
 #include "tpde/AssignmentPartRef.hpp"
 #include "tpde/CompilerBase.hpp"
@@ -491,23 +492,35 @@ struct CompilerX64 : BaseTy<Adaptor, Derived, Config> {
   /// none), which the function returns in rax.
   i32 win64_sret_off = 0;
 
-  /// kpp: the prologue finish_func wrote, for Windows' unwind codes: each
-  /// step's end as an offset from the function's start (prologue_written).
+  /// kpp: whether the objects written are COFF (Windows'), whose unwinding
+  /// reads each function's .pdata and .xdata, not .eh_frame.
+  static constexpr bool writes_coff =
+      std::is_base_of_v<coff::AssemblerCoff, typename Config::Assembler>;
+
+  /// kpp: COFF: the prologue finish_func wrote, `push rbp`, a push of each
+  /// callee-saved register, `push rax` where their count is odd, `lea rbp,
+  /// [rsp + frame_offset]` (`mov rbp, rsp` where it is 0) and the allocation:
+  /// each step's end as an offset from the function's start, which its unwind
+  /// codes name (win64_unwind_info).
   struct PrologueLayout {
-    bool has_frame = false; ///< push rbp; mov rbp, rsp (and all that follows)
     u8 push_rbp_end = 0;
-    u8 set_rbp_end = 0;
-    u8 num_pushes = 0;     ///< callee-saved registers pushed after them
-    u8 push_regs[8] = {};  ///< (AsmReg ids, in the order pushed)
+    u8 num_pushes = 0;    ///< callee-saved registers pushed after rbp
+    u8 push_regs[8] = {}; ///< (AsmReg ids, in the order pushed)
     u8 push_ends[8] = {};
-    u32 alloc = 0;         ///< bytes the stack pointer is lowered by (0: none)
-    bool probed = false;   ///< by mov eax, alloc; call chkstk; sub rsp, rax
+    u8 pad_end = 0;       ///< push rax (8 bytes), 0: none
+    u8 frame_offset = 0;  ///< rbp - rsp where rbp is set: a multiple of 16
+    u8 set_rbp_end = 0;
+    u32 alloc = 0;        ///< bytes rsp is lowered by after that (0: none)
     u8 alloc_end = 0;
-    u8 size = 0;           ///< the prologue's bytes
+    u8 size = 0;          ///< the prologue's bytes
   };
 
-  /// kpp: told of each function's prologue (Win64's unwind codes).
-  void prologue_written(u32 /*func_idx*/, const PrologueLayout &) {}
+  /// kpp: COFF: the UNWIND_INFO of a prologue (no handler): rbp the frame
+  /// register, so the unwinder takes rsp from it, wherever the body moved rsp
+  /// (a dynamic alloca, a call's arguments after one), and pops the pushes
+  /// from there.
+  static void win64_unwind_info(const PrologueLayout &layout,
+                                util::SmallVector<u8, 64> &out);
 
   /// Helper class for building call sequences.
   class CallBuilder : public Base::template CallBuilderBase<CallBuilder> {
@@ -746,8 +759,10 @@ void CompilerX64<Adaptor, Derived, BaseTy, Config>::prologue_begin(
   max_callee_stack_arg_size = 0;
 
   // 11 bytes for push rbp/mov rbp, rsp/sub rsp (kpp: Win64's stack probe in
-  // place of the sub, mov eax, imm32; call chkstk; sub rsp, rax: 6 more)
-  func_prologue_alloc = reg_save_size + 11 + (win64 ? 6 : 0);
+  // place of the sub, mov eax, imm32; call chkstk; sub rsp, rax: 6 more;
+  // COFF's push rax and lea rbp, [rsp + disp8] in place of the mov: 3 more)
+  func_prologue_alloc =
+      reg_save_size + 11 + (win64 ? 6 : 0) + (writes_coff ? 3 : 0);
   this->text_writer.ensure_space(func_prologue_alloc);
   this->text_writer.cur_ptr() += func_prologue_alloc;
 
@@ -898,7 +913,71 @@ void CompilerX64<Adaptor, Derived, BaseTy, Config>::finish_func(u32 func_idx) {
   // NB: code alignment factor 1, data alignment factor -8.
   this->text_writer.eh_begin_fde(this->get_personality_sym());
 
-  if (needs_stack_frame) {
+  if constexpr (writes_coff) {
+    if (needs_stack_frame) {
+      // kpp: COFF: Windows' unwinder, once rbp is set, takes rsp from it and
+      // then undoes the steps before, so every push comes before it: push rbp,
+      // the callee-saved registers, push rax where they leave rsp 8 bytes off
+      // 16, then rbp at what rsp was after push rbp (where the body's frame
+      // offsets count from), then the allocation. (The stack holds what it
+      // holds after the ELF prologue below.)
+      auto *prologue_ptr = this->text_writer.begin_ptr() + func_start_off;
+      auto *write_ptr = prologue_ptr;
+      write_ptr += fe64_PUSHr(write_ptr, 0, FE_BP);
+      layout.push_rbp_end = write_ptr - prologue_ptr;
+      for (auto reg : util::BitSetIterator{saved_regs}) {
+        assert(reg <= AsmReg::R15);
+        write_ptr +=
+            fe64_PUSHr(write_ptr, 0, AsmReg{static_cast<AsmReg::REG>(reg)});
+        layout.push_regs[num_saved_regs] = reg;
+        layout.push_ends[num_saved_regs] = write_ptr - prologue_ptr;
+        ++num_saved_regs;
+      }
+      layout.num_pushes = num_saved_regs;
+      assert(
+          (!this->stack.has_dynamic_alloca || max_callee_stack_arg_size == 0) &&
+          "stack with dynamic alloca must adjust stack pointer at call sites");
+      u32 final_frame_size = util::align_up(
+          this->stack.frame_size + max_callee_stack_arg_size, 16);
+      rsp_adjustment = final_frame_size - num_saved_regs * 8;
+      u32 pad = num_saved_regs % 2 ? 8 : 0;
+      assert(rsp_adjustment >= pad);
+      if (pad != 0) {
+        write_ptr += fe64_PUSHr(write_ptr, 0, FE_AX);
+        layout.pad_end = write_ptr - prologue_ptr;
+      }
+      layout.frame_offset = num_saved_regs * 8 + pad;
+      if (layout.frame_offset == 0) {
+        write_ptr += fe64_MOV64rr(write_ptr, 0, FE_BP, FE_SP);
+      } else {
+        auto at = FE_MEM(FE_SP, 0, FE_NOREG, layout.frame_offset);
+        write_ptr += fe64_LEA64rm(write_ptr, 0, FE_BP, at);
+      }
+      layout.set_rbp_end = write_ptr - prologue_ptr;
+      bool needs_rsp_adjustment = pad != 0 || this->stack.generated_call ||
+                                  this->stack.has_dynamic_alloca ||
+                                  rsp_adjustment > this->cc_info->red_zone_size;
+      if (!needs_rsp_adjustment) {
+        rsp_adjustment = 0;
+      }
+      u32 alloc = rsp_adjustment - pad;
+      if (win64 && alloc >= 4096) {
+        // Win64: a frame of a page or more is probed first, page by page (the
+        // guard page below the stack grows it), as LLVM does.
+        write_ptr += fe64_MOV32ri(write_ptr, 0, FE_AX, alloc);
+        chkstk_call_off = write_ptr - prologue_ptr;
+        write_ptr += fe64_CALL(write_ptr, 0, write_ptr + 5);
+        write_ptr += fe64_SUB64rr(write_ptr, 0, FE_SP, FE_AX);
+      } else if (alloc != 0) {
+        write_ptr += fe64_SUB64ri(write_ptr, 0, FE_SP, alloc);
+      }
+      layout.alloc = alloc;
+      layout.alloc_end = write_ptr - prologue_ptr;
+      prologue_size = write_ptr - prologue_ptr;
+      layout.size = prologue_size;
+      assert(prologue_size <= func_prologue_alloc);
+    }
+  } else if (needs_stack_frame) {
     if (!func_ret_offs.empty()) {
       this->text_writer.eh_write_inst(dwarf::DW_CFA_remember_state);
     }
@@ -919,18 +998,12 @@ void CompilerX64<Adaptor, Derived, BaseTy, Config>::finish_func(u32 func_idx) {
     }
 
     auto *write_ptr = this->text_writer.begin_ptr() + func_start_off;
-    auto *prologue_ptr = write_ptr;
     write_ptr += fe64_PUSHr(write_ptr, 0, FE_BP);
-    layout.push_rbp_end = write_ptr - prologue_ptr;
     write_ptr += fe64_MOV64rr(write_ptr, 0, FE_BP, FE_SP);
-    layout.set_rbp_end = write_ptr - prologue_ptr;
-    layout.has_frame = true;
     for (auto reg : util::BitSetIterator{saved_regs}) {
       assert(reg <= AsmReg::R15);
       write_ptr +=
           fe64_PUSHr(write_ptr, 0, AsmReg{static_cast<AsmReg::REG>(reg)});
-      layout.push_regs[num_saved_regs] = reg;
-      layout.push_ends[num_saved_regs] = write_ptr - prologue_ptr;
       ++num_saved_regs;
 
       // DWARF register ordering is subtly different from the encoding:
@@ -971,30 +1044,17 @@ void CompilerX64<Adaptor, Derived, BaseTy, Config>::finish_func(u32 func_idx) {
                                 this->stack.has_dynamic_alloca ||
                                 rsp_adjustment > this->cc_info->red_zone_size;
 
-    if (needs_rsp_adjustment && win64 && rsp_adjustment >= 4096) {
-      // kpp: Win64: a frame of a page or more is probed first, page by page
-      // (the guard page below the stack grows it), as LLVM does.
-      write_ptr += fe64_MOV32ri(write_ptr, 0, FE_AX, rsp_adjustment);
-      chkstk_call_off = write_ptr - prologue_ptr;
-      write_ptr += fe64_CALL(write_ptr, 0, write_ptr + 5);
-      write_ptr += fe64_SUB64rr(write_ptr, 0, FE_SP, FE_AX);
-      layout.probed = true;
-    } else if (needs_rsp_adjustment) {
+    if (needs_rsp_adjustment) {
       write_ptr += fe64_SUB64ri(write_ptr, 0, FE_SP, rsp_adjustment);
     } else {
       rsp_adjustment = 0;
     }
-    layout.num_pushes = num_saved_regs;
-    layout.alloc = rsp_adjustment;
-    layout.alloc_end = write_ptr - prologue_ptr;
 
     prologue_size =
         write_ptr - (this->text_writer.begin_ptr() + func_start_off);
-    layout.size = prologue_size;
     assert(prologue_size <= func_prologue_alloc);
     if (saved_regs != 0) {
-      assert((win64 || prologue_size < 0x44) &&
-             "cannot encode too large prologue in CFI");
+      assert(prologue_size < 0x44 && "cannot encode too large prologue in CFI");
       this->text_writer.eh_writer.data()[fde_prologue_adv_off] =
           dwarf::DW_CFA_advance_loc | (prologue_size - 4);
     } else {
@@ -1031,19 +1091,23 @@ void CompilerX64<Adaptor, Derived, BaseTy, Config>::finish_func(u32 func_idx) {
       }
       // TODO: if the calling convention doesn't guarantee a red zone, we must
       // emit a CFA_restore for every single pop instruction.
-      // (kpp: Win64's unwinding reads .pdata and .xdata, which describe the
-      // prologue alone: its .eh_frame is never written)
-      assert((win64 || this->cc_info->red_zone_size >= num_saved_regs * 8) &&
+      // (kpp: Windows' unwinding reads .pdata and .xdata, which describe the
+      // prologue alone, and finds an epilogue by its code: COFF writes no
+      // .eh_frame)
+      assert((writes_coff ||
+              this->cc_info->red_zone_size >= num_saved_regs * 8) &&
              "unwind info incorrect for calling conv without red zone");
       for (auto reg : util::BitSetIterator<true>{saved_regs}) {
         ASMNC(POPr, AsmReg(reg));
       }
       ASMNC(POPr, FE_BP);
 
-      u32 body_start = func_start_off + func_prologue_alloc;
-      this->text_writer.eh_advance(this->text_writer.offset() - body_start +
-                                   eh_prologue_adjust);
-      this->text_writer.eh_write_inst(dwarf::DW_CFA_restore_state);
+      if constexpr (!writes_coff) {
+        u32 body_start = func_start_off + func_prologue_alloc;
+        this->text_writer.eh_advance(this->text_writer.offset() - body_start +
+                                     eh_prologue_adjust);
+        this->text_writer.eh_write_inst(dwarf::DW_CFA_restore_state);
+      }
     }
     ASMNC(RET);
   }
@@ -1071,8 +1135,66 @@ void CompilerX64<Adaptor, Derived, BaseTy, Config>::finish_func(u32 func_idx) {
   this->text_writer.except_encode_func();
   derived()->debug_function_done(func_idx, func_sec, func_start_off, func_size,
                                  func_prologue_alloc - prologue_size); // kpp
-  if (win64) {
-    derived()->prologue_written(func_idx, layout); // kpp
+  if constexpr (writes_coff) {
+    // kpp: a function without a frame (a leaf that moves no rsp) needs none:
+    // the unwinder takes its return address from rsp.
+    if (needs_stack_frame) {
+      util::SmallVector<u8, 64> unwind_info;
+      win64_unwind_info(layout, unwind_info);
+      this->assembler.add_unwind_info(func_sec,
+                                      func_start_off,
+                                      func_start_off + func_size,
+                                      unwind_info);
+    }
+  }
+}
+
+template <IRAdaptor Adaptor,
+          typename Derived,
+          template <typename, typename, typename> typename BaseTy,
+          typename Config>
+void CompilerX64<Adaptor, Derived, BaseTy, Config>::win64_unwind_info(
+    const PrologueLayout &layout, util::SmallVector<u8, 64> &out) {
+  // kpp: the codes undo the prologue's steps, its last first.
+  util::SmallVector<u16, 24> codes;
+  auto code = [&codes](u8 end, u8 op, u8 info) {
+    codes.push_back(u16(end | op << 8 | info << 12));
+  };
+  if (layout.alloc != 0) {
+    assert(layout.alloc % 8 == 0);
+    if (layout.alloc <= 128) {
+      code(layout.alloc_end, coff::UWOP_ALLOC_SMALL, layout.alloc / 8 - 1);
+    } else if (layout.alloc <= 512 * 1024 - 8) {
+      code(layout.alloc_end, coff::UWOP_ALLOC_LARGE, 0);
+      codes.push_back(u16(layout.alloc / 8));
+    } else {
+      code(layout.alloc_end, coff::UWOP_ALLOC_LARGE, 1);
+      codes.push_back(u16(layout.alloc));
+      codes.push_back(u16(layout.alloc >> 16));
+    }
+  }
+  code(layout.set_rbp_end, coff::UWOP_SET_FPREG, 0);
+  if (layout.pad_end != 0) {
+    code(layout.pad_end, coff::UWOP_ALLOC_SMALL, 0);
+  }
+  for (u32 i = layout.num_pushes; i-- > 0;) {
+    code(layout.push_ends[i], coff::UWOP_PUSH_NONVOL, layout.push_regs[i]);
+  }
+  code(layout.push_rbp_end, coff::UWOP_PUSH_NONVOL, AsmReg::BP);
+
+  assert(layout.frame_offset % 16 == 0 && layout.frame_offset <= 240);
+  u32 count = codes.size();
+  if (count % 2 != 0) {
+    codes.push_back(0); // (the slots are an even count, the last not counted)
+  }
+  out.clear();
+  out.push_back(coff::UNWIND_INFO_VERSION | coff::UNW_FLAG_NHANDLER << 3);
+  out.push_back(layout.size);
+  out.push_back(u8(count));
+  out.push_back(u8(AsmReg::BP | (layout.frame_offset / 16) << 4));
+  for (u16 slot : codes) {
+    out.push_back(u8(slot));
+    out.push_back(u8(slot >> 8));
   }
 }
 
@@ -2101,7 +2223,11 @@ void CompilerX64<Adaptor, Derived, BaseTy, Config>::CallBuilder::call_impl(
                               -4);
   } else {
     ValuePart &tvp = std::get<ValuePart>(target);
-    if (tvp.has_assignment() && !tvp.assignment().register_valid()) {
+    // kpp: a variable reference (COFF's callee reached through the pointer
+    // that holds it, a dllimport's `__imp_`) has no stack slot of its own: its
+    // address is loaded below, as reload_into_specific_fixed loads it.
+    if (tvp.has_assignment() && !tvp.assignment().variable_ref() &&
+        !tvp.assignment().register_valid()) {
       assert(tvp.assignment().stack_valid());
       auto off = tvp.assignment().frame_off();
       ASMC(&this->compiler, CALLm, FE_MEM(FE_BP, 0, FE_NOREG, off));
