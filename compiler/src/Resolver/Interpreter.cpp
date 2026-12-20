@@ -5910,6 +5910,10 @@ auto GlobalScope::Impl::constCharArrayFromLiteral(const Ty* t, Expr* init, const
 
 auto GlobalScope::Impl::constArrayInit(const Ty* t, Span<Expr*> values, const TypeContext& ctx, int depth, const ConstPlace* into) -> std::optional<ConstValue>
 {
+  // `char name[]{"text"}`: the literal's characters, as without the braces ([dcl.init.string] 1).
+  if (values.size() == 1)
+    if (std::optional<ConstValue> chars = constCharArrayFromLiteral(types.unqualified(types.stripRef(t)), values[0], ctx, depth))
+      return chars;
   // `{sizeof(T)..., 0}`: a pack's elements each initialize one element of the array.
   if (std::any_of(values.begin(), values.end(), [](Expr* v) { return constIsExpansion(v); }))
   {
