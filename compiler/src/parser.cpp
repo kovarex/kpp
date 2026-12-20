@@ -2732,8 +2732,9 @@ namespace
           continue;
         if (m->kind == NodeKind::VariableDecl)
         {
+          // (not a specialization of a static data member template, which declares no name of its own)
           const QualifiedName& name = static_cast<const VariableDecl*>(m)->name;
-          if (name.parts.size() == 1)
+          if (name.parts.size() == 1 && !name.parts[0].hasTemplateArgs)
             add(name.parts[0].symbol, m, (m->flags & DF_Typedef) ? 'a' : 'v');
         }
         else if (m->kind == NodeKind::UsingAliasDecl && !(m->flags & DF_Implicit))
