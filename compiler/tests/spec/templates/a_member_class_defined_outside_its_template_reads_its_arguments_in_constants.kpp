@@ -1,0 +1,71 @@
+// spec: a member class of a class template defined outside it (`template <typename Derived> class Outer<Derived>::Inner { ... }`) reads the template's arguments in the constants of its own declarations: a static_assert in a constructor's body, a constexpr static member, a template argument of a member's type (`Holder<i64, Derived::IsVector ? 0 : -1>`), as one defined inside the template does; clang's output
+// found 2026-12-20 checking Blender's converted Eigen: SparseCompressedBase<Derived>::InnerIterator's `static_assert(Derived::IsVectorAtCompileTime, ...)` (4 errors, "whose condition the compiler cannot evaluate yet") and `variable_if_dynamic<Index, Derived::IsVectorAtCompileTime ? 0 : Dynamic>` (2, "a constant the compiler could not evaluate"): the class's own walk checked them without the arguments
+template <typename T>
+struct Traits;
+
+template <typename Index, i32 Value>
+struct Holder
+{
+  Holder(Index) {}
+  Index value() const { return Index(Value); }
+};
+
+template <typename Index>
+struct Holder<Index, -1>
+{
+  Holder(Index v) : held(v) {}
+  Index value() const { return this.held; }
+  Index held = 0;
+};
+
+template <typename Derived>
+class Outer
+{
+public:
+  enum { Rows = Traits<Derived>::Rows, IsVector = Rows == 1 };
+  static constexpr i32 count = 7;
+  class Inner;
+};
+
+template <typename Derived>
+class Outer<Derived>::Inner
+{
+public:
+  Inner(i64 outer) : outer(outer) {}
+  Inner() : Inner(0) { static_assert(Derived::IsVector, "a vector's"); }
+  i64 outerIndex() const { return this.outer.value(); }
+
+  static constexpr i32 rows = Traits<Derived>::Rows;
+  static constexpr i32 count = Outer::count;
+  static constexpr i32 vector = Outer::IsVector;
+  static constexpr i32 size = i32(sizeof(Derived));
+
+private:
+  const Holder<i64, Derived::IsVector ? 0 : -1> outer;
+};
+
+template <i32 R>
+class Matrix;
+
+template <i32 R>
+struct Traits<Matrix<R>>
+{
+  enum { Rows = R };
+};
+
+template <i32 R>
+class Matrix : public Outer<Matrix<R>>
+{
+public:
+  i32 x = 0;
+};
+
+i32 main()
+{
+  Matrix<3>::Inner rows(5);
+  Matrix<1>::Inner vector;
+  using Three = Matrix<3>::Inner;
+  std::println(Three::rows, " ", Three::count, " ", Three::vector, " ", Matrix<1>::Inner::vector, " ", Three::size);
+  std::println(rows.outerIndex(), " ", vector.outerIndex());
+  return 0;
+}

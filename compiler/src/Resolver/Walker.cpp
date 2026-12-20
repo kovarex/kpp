@@ -17691,6 +17691,20 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       params.emplace(recordingDependencies ? impl.dependenciesOf(d, Impl::UNIT_Walk) : nullptr);
     pushTemplateParams(d->templateParams);
   }
+  // A member class of a class template defined outside it (`template <typename Derived> class SparseCompressedBase<Derived>::
+  // InnerIterator { ... }`, whose header GlobalScope::finishIndex takes as the template's: headerIsEnclosingTemplates) is
+  // walked from its own file, outside the template's walk: its body is the template's as a member class written inside
+  // it is, generic, which the template's parameters on the stack say (inGenericTemplate), its instances checking what
+  // depends on them. Until 2026-12-20 nothing said it, and its own walk checked its static_asserts, constexpr members and
+  // the template arguments of its members' types without the arguments: Eigen's `static_assert(Derived::
+  // IsVectorAtCompileTime, ...)` in InnerIterator's constructors, 4 errors of kpp's check of Blender's conversion, "whose
+  // condition the compiler cannot evaluate yet", and `variable_if_dynamic<Index, Derived::IsVectorAtCompileTime ? 0 :
+  // Dynamic>`, 2, "a constant the compiler could not evaluate".
+  if (d->kind == NodeKind::ClassDecl && d->templateParams.empty() && !activeSubst)
+    for (Decl* p : Impl::effectiveParams(d))
+      if (p && p->kind == NodeKind::TemplateParamDecl &&
+          std::none_of(locals.items.begin(), locals.items.end(), [&](const LocalStack::Item& item) { return item.decl == p; }))
+        locals.push(static_cast<TemplateParamDecl*>(p)->name, p);
   switch (d->kind)
   {
     case NodeKind::NamespaceDecl:
