@@ -374,6 +374,21 @@ void GlobalScope::finishIndex()
   // Attach out-of-line member function definitions to their class scope.
   std::vector<FunctionDecl*> attached; // to a class: each must match a declaration (checked below)
   impl->attachOutOfLine(attached);
+  // `const Style Widget::style(base, Mode::Plain);`: a static data member's definition when base and Mode::Plain are
+  // variables (its arguments looked up in the class first, [basic.lookup.unqual]).
+  std::stable_sort(impl->memberObjectCandidates.begin(), impl->memberObjectCandidates.end(), byDecl);
+  for (auto& [f, context] : impl->memberObjectCandidates)
+  {
+    FileOfLookups ofFile(f->file);
+    QualifiedName qualifier = f->name;
+    qualifier.parts.count -= 1;
+    Lookup l = impl->lookupQualified(qualifier, context, nullptr, 0);
+    if (VariableDecl* v = impl->objectFromFunctionDeclaration(f, context, l.scope && l.scope->kind == ScopeKind::Class ? l.scope : nullptr))
+      impl->deferredVariables.push_back({v, context});
+  }
+  if (!impl->memberObjectCandidates.empty())
+    std::stable_sort(impl->deferredVariables.begin(), impl->deferredVariables.end(), byDecl);
+  impl->memberObjectCandidates.clear();
   // Attach out-of-line static data member definitions to the declarations in their classes.
   std::vector<std::pair<VariableDecl*, Scope*>> templateVariables; // (their template parameters classified below)
   for (auto& [v, context] : impl->deferredVariables)

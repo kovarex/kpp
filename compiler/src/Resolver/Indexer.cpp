@@ -376,6 +376,11 @@ auto GlobalScope::Impl::indexDecl(Decl* d, Scope* scope) -> void
         std::lock_guard lock(deferredMutex);
         deferredFunctions.push_back({f, scope});
       }
+      else if (f->name.parts.size() > 1 && !f->objectArgs.empty() && f->templateParams.empty() && !(f->flags & (DF_Friend | DF_Specialization)))
+      {
+        std::lock_guard lock(deferredMutex);
+        memberObjectCandidates.push_back({f, scope}); // `const Style Widget::style(base, Mode::Plain);`: decided by finishIndex
+      }
       indexFunctionLocalTypes(f, scope);
       break;
     }
