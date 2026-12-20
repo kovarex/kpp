@@ -505,7 +505,10 @@
         {
           uint32_t close = closingBrace(i + 2);
           if (close)
+          {
             stdDirectiveRanges.push_back({toks[i + 2].offset, toks[close].offset});
+            ownStdBlocks.push_back(stdDirectiveRanges.back());
+          }
           continue;
         }
         if (!(toks[i].is(Kw::using_) && i + 3 < toks.size() && toks[i + 1].is(Kw::namespace_)))
@@ -4093,6 +4096,7 @@
     // it includes bring in (convertToKpp: a header's `using namespace std;` or `using std::NAME;` outside functions and
     // classes, in the namespace it is written in): where C++ finds std's names bare (stdFoundBare).
     std::vector<std::pair<uint32_t, uint32_t>> stdDirectiveRanges;
+    std::vector<std::pair<uint32_t, uint32_t>> ownStdBlocks; // (of them, the program's own blocks of namespace std)
     const std::vector<StdNamesFound>* headerStdNames = nullptr;
     // The program's namespaces of a name that a namespace declares inside another namespace of the name's (Blender's
     // blender::ed::animrig and blender::animrig), by the name, as ScopeNames keys, and those of them this file's
