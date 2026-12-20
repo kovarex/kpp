@@ -7060,6 +7060,10 @@ namespace
       if (!skipMacroSpecifier() && !isC() && !isKpp() && atMacroName() && atIdent(1) && spelling(1) != "final" &&
           (at(P::Colon, 2) || (atIdent(2) && spelling(2) == "final")))
         advance();
+      // (and every other macro of specifier words before the name, abseil's `class ABSL_LOCKABLE ABSL_ATTRIBUTE_WARN_UNUSED
+      // SpinLock {`, whose body was not read: the second was taken for the name)
+      while (!isC() && !isKpp() && atSpecifierMacro() && atIdent(1) && spelling(1) != "final")
+        skipSpecifierMacro();
       ClassDecl* c = decl<ClassDecl>(start);
       c->keyword = keyword;
       c->flags |= flags;
