@@ -1302,16 +1302,31 @@
       uint32_t start = 0;
       if (!privateOrSharedStart(d, start))
         return;
-      // (a specialization declares no name of its file: it is its template's, private where its template is, design.md 15;
-      // until 2026-12-20 written private, as abseil's charconv.cc's anonymous namespace's `template <> struct
-      // FloatTraits<double>`, which kpp now refuses)
-      if (((d->flags & DF_Specialization) || (d->kind == NodeKind::FunctionDecl && !static_cast<FunctionDecl*>(d)->name.empty() &&
-                                               static_cast<FunctionDecl*>(d)->name.last().hasTemplateArgs) ||
-           (d->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(d)->name.empty() &&
-            static_cast<VariableDecl*>(d)->name.last().hasTemplateArgs)))
+      // A specialization and a definition out of its class's block declare no name of their file (design.md 15): the
+      // first is its template's, private where its template is, the second what its declaration in the class says
+      // (`private class Foo` and its `i32 Foo::count = 0;`, `struct Foo::Inner {...}`). Until 2026-12-20 each was written
+      // private, as abseil's charconv.cc's anonymous namespace's `template <> struct FloatTraits<double>` and its
+      // numbers.cc's and gflags.cc's static members of an anonymous namespace's class, which kpp refuses.
+      const QualifiedName* name = d->kind == NodeKind::FunctionDecl   ? &static_cast<FunctionDecl*>(d)->name
+                                  : d->kind == NodeKind::VariableDecl ? &static_cast<VariableDecl*>(d)->name
+                                  : d->kind == NodeKind::ClassDecl    ? &static_cast<ClassDecl*>(d)->name
+                                                                      : nullptr;
+      bool specialization = (d->flags & DF_Specialization) || (name && !name->empty() && name->last().hasTemplateArgs &&
+                                                               d->kind != NodeKind::ClassDecl);
+      bool qualified = name && name->parts.size() > 1;
+      // (a class's name as the C++ parse keeps it is its last part: `struct Foo::Inner {` read from its tokens)
+      if (d->kind == NodeKind::ClassDecl)
+        for (uint32_t k = declFirstToken(d); k + 1 < toks.size() && !toks[k].is(P::LBrace) && !toks[k].is(P::Semi) &&
+                                             !toks[k].is(P::Colon);
+             ++k)
+          qualified = qualified || (toks[k].getKind() == TokenKind::Identifier && toks[k + 1].is(P::ColonColon) &&
+                                    k > 0 && (toks[k - 1].is(Kw::struct_) || toks[k - 1].is(Kw::class_) || toks[k - 1].is(Kw::union_)));
+      if (specialization || qualified)
       {
+        cPrivateAt.erase(start); // (no `private` at it: the writers of a definition moved or rewritten read cPrivateAt)
         dropStatic(d, start);
-        counts.add("C++ specializations of a file's own template left its template's, not private");
+        counts.add(specialization ? "C++ specializations of a file's own template left its template's, not private"
+                                  : "C++ definitions out of their class's block left their declaration's, not private");
         return;
       }
       uint32_t first = dropStatic(d, start);

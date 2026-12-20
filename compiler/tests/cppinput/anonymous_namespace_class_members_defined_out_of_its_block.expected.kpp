@@ -1,0 +1,14 @@
+// cppinput: a source file's anonymous namespace's class is private to its file, and its members defined out of its
+// block are what their declarations say, not private themselves (design.md 15): a static data member (abseil's
+// numbers.cc, gflags.cc) and a nested class. Until 2026-12-20 each was written private, which kpp refuses.
+
+private class Counter {
+public:
+  void add() { ++count; }
+  static i32 count;
+  struct Step;
+};
+i32 Counter::count = 0;
+struct Counter::Step { i32 size = 2; };
+
+i32 main() { Counter counter; counter.add(); Counter::Step step; return Counter::count + step.size - 3; }
