@@ -1,0 +1,69 @@
+// spec: SharedPtr(object, deleter) and reset(object, deleter) (std::shared_ptr's) own an object that the last owner gives to the deleter in place of deleting it: a function, a static member function, a lambda with captures or a function object, kept with the owners through copies and conversions to a SharedPtr of a base; a null object goes to its deleter too and has an owner, from nullptr as from a null pointer ([util.smartptr.shared.const] 8-13)
+// found 2026-12-20 converting OpenColorIO for Blender: its factories give a SharedPtr their class's static deleter, 36 errors "no constructor of std::SharedPtr<ColorSpace> takes (ColorSpace*, void(ColorSpace*)*)"
+class Transform : public std::EnableSharedFromThis<Transform>
+{
+public:
+  static std::SharedPtr<Transform> create(i32 id) { return std::SharedPtr<Transform>(new Transform(id), &Transform::deleter); }
+
+  i32 id = 0;
+
+private:
+  Transform(i32 id) : id(id) {}
+  ~Transform() { std::println("~Transform ", this.id); }
+
+  static void deleter(Transform* t)
+  {
+    std::println("deleter ", t->id);
+    delete t;
+  }
+};
+
+struct Base
+{
+  i32 a = 1;
+};
+
+struct Derived : Base
+{
+  i32 b = 2;
+};
+
+struct Counter
+{
+  i32* count = nullptr;
+
+  void operator()(const Derived* d) const { *this.count += d->b; }
+};
+
+void closed(i32* number) { std::println("closed ", number ? *number : -1); }
+
+i32 main()
+{
+  {
+    std::SharedPtr<Transform> t = Transform::create(7);
+    std::SharedPtr<Transform> other = t;
+    t.reset();
+    std::println(other->id, " ", other->shared_from_this().use_count());
+  }
+
+  i32 count = 0;
+  Derived onStack;
+  {
+    std::SharedPtr<Base> base(&onStack, Counter{&count});
+    std::WeakPtr<Base> weak = base;
+    std::SharedPtr<const Base> constant = base;
+    base = nullptr;
+    std::println(count, " ", weak.expired());
+    constant = nullptr;
+    std::println(count, " ", weak.expired());
+  }
+
+  i32 number = 5;
+  std::SharedPtr<i32> n(&number, closed);
+  n.reset(&number, [&count](i32* p) { std::println("lambda ", *p + count); });
+  n.reset((i32*)nullptr, closed);
+  std::println(n == nullptr, " ", n.use_count());
+  n = std::SharedPtr<i32>(nullptr, [](nullptr_t) { std::println("nothing"); });
+  std::println(n == nullptr, " ", n.use_count());
+  return 0;
+}

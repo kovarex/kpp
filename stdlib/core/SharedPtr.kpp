@@ -44,6 +44,24 @@ void sharedDestroyMade(void* p) noexcept
   freeBytes(p, alignof(T));
 }
 
+// An object owned with a deleter, what its control block owns in its place: object is a U*, or nullptr_t.
+template<typename P, typename D>
+struct SharedDeleted
+{
+  P object;
+  D deleter;
+
+  SharedDeleted(P object, D&& deleter) : object(object), deleter(move(deleter)) {}
+};
+
+template<typename P, typename D>
+void sharedDestroyDeleted(void* p) noexcept
+{
+  auto* owned = (SharedDeleted<P, D>*)p;
+  owned->deleter(owned->object);
+  delete owned;
+}
+
 // What EnableSharedFromThis<T> holds for any T, so that a SharedPtr of any type can set it: a
 // weak reference to the control block of the first SharedPtr that takes the object.
 struct EnableSharedFromThisBase
@@ -83,12 +101,22 @@ public:
   SharedPtr() {}
   implicit SharedPtr(nullptr_t) {}
 
-  // Takes ownership of an object made with new (makeShared does both).
-  SharedPtr(T* object)
+  // Takes ownership of an object made with new (makeShared does both), deleted as the U it is given as:
+  // `SharedPtr<Base>(new Derived())` deletes a Derived, whether Base has a virtual destructor or not.
+  template<typename U> requires (isConvertible<U*, T*>)
+  SharedPtr(U* object)
   {
     if (object)
       this.own(object);
   }
+
+  // Takes ownership of object, which the last owner gives to deleter in place of deleting it: a null one too, as
+  // std::shared_ptr's does.
+  template<typename U, typename D> requires (isConvertible<U*, T*> && isInvocable<D&, U*&>)
+  SharedPtr(U* object, D deleter) { this.ownDeleted(object, object, move(deleter)); }
+
+  template<typename D> requires (isInvocable<D&, nullptr_t&>)
+  SharedPtr(nullptr_t, D deleter) { this.ownDeleted(nullptr, nullptr, move(deleter)); }
 
   SharedPtr(const SharedPtr<T>& other) : pointer(other.pointer), control(other.control)
   {
@@ -193,13 +221,11 @@ public:
 
   void reset() { this.release(); }
 
-  void reset(T* newPointer)
-  {
-    SharedPtr<T> taking;
-    if (newPointer)
-      taking.own(newPointer);
-    taking.swap(this);
-  }
+  template<typename U> requires (isConvertible<U*, T*>)
+  void reset(U* newPointer) { SharedPtr<T>(newPointer).swap(this); }
+
+  template<typename U, typename D> requires (isConvertible<U*, T*> && isInvocable<D&, U*&>)
+  void reset(U* newPointer, D deleter) { SharedPtr<T>(newPointer, move(deleter)).swap(this); }
 
   void swap(SharedPtr<T>& other) noexcept
   {
@@ -239,6 +265,33 @@ public:
   }
 
 private:
+  // A new control block that gives object to deleter at the end; held is object as this SharedPtr holds it. Where there
+  // is no memory for it, object goes to the deleter at once.
+  template<typename P, typename D>
+  void ownDeleted(T* held, P object, D&& deleter)
+  {
+    UniquePtr<SharedControl> owners;
+    SharedDeleted<P, D>* owned = nullptr;
+    try
+    {
+      owners = UniquePtr<SharedControl>(new SharedControl());
+      owned = new SharedDeleted<P, D>(object, move(deleter));
+    }
+    catch (...)
+    {
+      deleter(object);
+      throw;
+    }
+    this.pointer = held;
+    this.control = owners.release();
+    this.control->destroy = &sharedDestroyDeleted<P, D>;
+    this.control->object = owned;
+    if constexpr (isPointer<P>)
+      if constexpr (isBaseOf<EnableSharedFromThisBase, RemovePointer<P>>)
+        if (object)
+          object->adoptSharedSelf(this.control);
+  }
+
   template<typename U> friend class SharedPtr;
   template<typename U> friend class WeakPtr;
   template<typename U> friend struct Atomic; // Atomic<SharedPtr<T>>
