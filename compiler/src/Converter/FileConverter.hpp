@@ -643,7 +643,7 @@
     // around it inside `at`, any file's, as kpp sees them all.
     bool declaredInside(const std::string& name, uint32_t offset, const std::string& at) const
     {
-      for (const auto* locals : {&localNames, &localTypeNames, &closerEnumerators})
+      for (const auto* locals : {&localNames, &localTypeNames, &closerEnumerators, &localClassMembers})
         if (auto l = locals->find(name); l != locals->end())
           for (auto [declared, end] : l->second)
             if (declared <= offset && offset < end)
@@ -830,7 +830,7 @@
     // not blender's).
     bool declaredCloser(const std::string& name, uint32_t offset, const std::string& at = std::string(), bool unit = false) const
     {
-      for (const auto* locals : {&localNames, &localTypeNames, &closerEnumerators})
+      for (const auto* locals : {&localNames, &localTypeNames, &closerEnumerators, &localClassMembers})
         if (auto l = locals->find(name); l != locals->end())
           for (auto [declared, end] : l->second)
             if (declared <= offset && offset < end)
@@ -1258,6 +1258,36 @@
       for (const std::string& enumerator : named->second)
         closerEnumerators[enumerator].push_back({toks[u->token].offset, end});
     }
+    // A local class's members, each in the whole class (localClassMembers), and its member functions' parameters and
+    // locals, as collectLocals has a namespace's class's: a name the class or a member function declares is found there
+    // before a library name a using-directive or using-declaration finds. Until 2026-12-20 none was, and the members of
+    // Blender's shader_tool `struct ArgCount { int start, size; int last() const { return start + size - 1; } };` in a
+    // function under `using namespace std;` were written `i32 start, std::size;` and `this->start + std::size - 1`
+    // (cppinput a_local_classs_members_are_found_before_a_std_name; 12 errors of kpp's check of Blender).
+    void collectLocalClass(ClassDecl* c)
+    {
+      if (!c->isDefinition || c->token >= toks.size() || c->endToken == 0 || c->endToken > toks.size())
+        return;
+      std::pair<uint32_t, uint32_t> whole{toks[c->token].offset, endOffset(c->endToken - 1)};
+      for (Decl* m : c->members)
+      {
+        const QualifiedName* name = m->kind == NodeKind::VariableDecl   ? &static_cast<VariableDecl*>(m)->name
+                                    : m->kind == NodeKind::FunctionDecl ? &static_cast<FunctionDecl*>(m)->name
+                                                                        : nullptr;
+        if (name && name->parts.size() == 1 && name->parts[0].symbol != UINT32_MAX && name->parts[0].special == 0)
+          localClassMembers[std::string(symbols.name(name->parts[0].symbol))].push_back(whole);
+        if (m->kind == NodeKind::ClassDecl)
+          collectLocalClass(static_cast<ClassDecl*>(m));
+        auto* f = m->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(m) : nullptr;
+        if (!f || !f->body || m->endToken == 0 || m->endToken > toks.size())
+          continue;
+        uint32_t end = endOffset(m->endToken - 1);
+        for (Decl* p : f->params)
+          if (auto* pd = static_cast<ParamDecl*>(p); pd->name != UINT32_MAX)
+            localNames[std::string(symbols.name(pd->name))].push_back({toks[p->token].offset, end});
+        collectLocalsIn(f->body, end);
+      }
+    }
     void collectLocalsIn(Stmt* s, uint32_t end)
     {
       if (!s)
@@ -1289,6 +1319,8 @@
                 if (d->kind == NodeKind::EnumDecl && !static_cast<EnumDecl*>(d)->isClass)
                   for (Decl* v : static_cast<EnumDecl*>(d)->enumerators)
                     addCloserEnumerator(static_cast<EnumeratorDecl*>(v), blockEnd);
+                if (d->kind == NodeKind::ClassDecl)
+                  collectLocalClass(static_cast<ClassDecl*>(d));
               }
             collectLocalsIn(inner, end);
           }
@@ -3681,6 +3713,8 @@
     // The local classes, enumerations and aliases of the file's functions by name: where each is declared and where
     // its block ends (collectLocalsIn).
     std::map<std::string, std::vector<std::pair<uint32_t, uint32_t>>> localTypeNames;
+    // The members of the file's local classes by name: where each class starts and ends (collectLocalClass).
+    std::map<std::string, std::vector<std::pair<uint32_t, uint32_t>>> localClassMembers;
     // The enumerators C++ finds before a namespace's name of their spelling, by name: where each is found from and where
     // that ends. A scoped enumeration's in its own braces (`enum class DirectiveType { Define = TokenType::Define, If =
     // Define + 5 }`: the second Define the enumeration's, not lexit's, which the file's `using namespace lexit;` finds,

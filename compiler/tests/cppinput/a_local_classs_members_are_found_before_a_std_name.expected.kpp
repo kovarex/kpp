@@ -1,0 +1,71 @@
+// cppinput: a local class's members are found in the class before a library name that a using-directive finds, and so
+// are its member functions' parameters and locals: Blender's shader_tool attribute.cc declares `struct ArgCount { int
+// start, size; int last() const { return start + size - 1; } };` in a function under `using namespace std;`, and
+// union.cc `struct Member { string type, name; size_t offset, size; ... };`. Until 2026-12-20 none of them was known to
+// the converter, which wrote `i32 start, std::size;` and `this->start + std::size - 1` (12 errors of kpp's check of
+// Blender), and `std::size` for a parameter or local named size of a local class's member function.
+
+namespace shader
+{
+	i32 lastArgument()
+	{
+		struct ArgCount
+		{
+			i32 start, size;
+
+			i32 last() const { return this->start + this->size - 1; }
+		};
+		ArgCount count{3, 4};
+		return count.last();
+	}
+
+	usize sumOfMembers()
+	{
+		struct Member
+		{
+			usize offset, size;
+			bool flag;
+
+			usize end() const { return this->offset + this->size; }
+		};
+		struct Single
+		{
+			usize size;
+
+			usize twice() const { return this->size * 2; }
+		};
+		std::Vector<Member> members;
+		usize size = 4;
+		members.push_back(Member{1, size, false});
+		Single single{3};
+		return members[0].end() + members[0].size + single.twice();
+	}
+
+	usize localMethods()
+	{
+		struct Grow
+		{
+			usize base;
+
+			usize by(usize size) const { return this->base + size; }
+			usize twice() const
+			{
+				usize size = this->base * 2;
+				return size;
+			}
+		};
+		Grow grow{3};
+		return grow.by(2) + grow.twice();
+	}
+}
+
+i32 main()
+{
+	i32 failures = 0;
+	if (shader::lastArgument() != 6) ++failures;
+	if (shader::sumOfMembers() != 15) ++failures;
+	if (shader::localMethods() != 11) ++failures;
+	std::Vector<i32> v = {1, 2};
+	if (size(v) != 2) ++failures;
+	return failures;
+}
