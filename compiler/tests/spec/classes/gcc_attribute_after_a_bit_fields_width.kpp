@@ -1,0 +1,39 @@
+// spec: GCC's attributes after a bit-field's width (`bool modified : 1 __attribute__((guarded_by(mutex)));`) are its declarator's: one that says nothing of the layout leaves it, aligned(N) aligns that field, and the next declarator does not get it; clang's output
+// found in abseil's flag.h, `bool modified_ : 1 ABSL_GUARDED_BY(DataGuard());`: until 2026-12-20 "expected ';' after declaration (at '__attribute__')", and the member not declared
+extern "C" i32 printf(const char* format, ...);
+
+struct Guarded
+{
+  i32 mutex = 0;
+  bool modified : 1 __attribute__((guarded_by(mutex)));
+  bool onCommandLine : 1 __attribute__((guarded_by(mutex)));
+};
+
+struct Counts
+{
+  u32 count : 6 __attribute__((unused)), rest : 8;
+};
+
+struct Aligned
+{
+  char first;
+  u32 a : 3 __attribute__((aligned(8))), b : 3;
+  char last;
+};
+
+int main()
+{
+  Guarded g{};
+  g.modified = true;
+  Counts c{};
+  c.count = 33;
+  c.rest = 200;
+  Aligned l{};
+  l.a = 5;
+  l.b = 6;
+  l.last = 7;
+  printf("%d %d %d\n", i32(sizeof(Guarded)), i32(g.modified), i32(g.onCommandLine));
+  printf("%d %d %d\n", i32(sizeof(Counts)), i32(c.count), i32(c.rest));
+  printf("%d %d %d %d %d\n", i32(sizeof(Aligned)), i32(alignof(Aligned)), i32(l.a), i32(l.b), i32(l.last));
+  return 0;
+}
