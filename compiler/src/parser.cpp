@@ -4383,6 +4383,18 @@ namespace
         d.nameInParentheses = true;
         return;
       }
+      // A name in parentheses and its bounds after them, `FVector4f(Transform)[3]`: an array, as `FVector4f Transform[3]`
+      // (Unreal's StaticMeshResources.h, a parameter of SetInstanceTransformInternal; until 2026-12-20 "expected ')' after
+      // parameters (at '(')").
+      if (int after = parenthesizedNameThenBounds(0);
+          after && (at(P::Comma, after) || at(P::RParen, after) || at(P::Assign, after) || at(P::Semi, after)))
+      {
+        advance(); // (
+        parseQualifiedName(d.name, true);
+        advance(); // )
+        d.type = parseArraySuffixes(d.type);
+        return;
+      }
       // Function pointer / reference-to-array: ( * name )(params) or ( & name )[N]
       if (at(P::LParen) && (((at(P::Star, 1) || at(P::Amp, 1) || at(P::AndAnd, 1)) &&
                              (atIdent(2) || at(P::ColonColon, 2) || at(Kw::const_, 2) || at(Kw::volatile_, 2) || at(P::Star, 2) ||
@@ -4702,6 +4714,8 @@ namespace
         Type* t = parseType();
         if (!t || inRecovery || at(P::LBrace))
           expression = true;
+        else if (int after = parenthesizedNameThenBounds(0); after && (at(P::Comma, after) || at(P::RParen, after) || at(P::Assign, after)))
+          expression = false; // `FVector4f(Transform)[3]`: a name in parentheses and its bounds (parseDeclaratorParts)
         else if (at(P::LParen))
         {
           // `R (*name)(...)`, `R (C::*name)(...)`, `R (game::C::*name)(...)`
@@ -8889,6 +8903,18 @@ namespace
       while (end && at(P::LBracket, end))
         end = afterBalanced(end);
       return end && at(P::RParen, end) ? end + 1 : 0;
+    }
+
+    // At the `(` of token `i`: the index after the bounds if it holds a name alone and bounds follow it, `(Transform)[3]`,
+    // which a declarator's parentheses hold for nothing (`FVector4f(Transform)[3]` is `FVector4f Transform[3]`), or 0.
+    int parenthesizedNameThenBounds(int i) const
+    {
+      if (!at(P::LParen, i) || !atIdent(i + 1) || !at(P::RParen, i + 2) || !at(P::LBracket, i + 3) || at(P::LBracket, i + 4))
+        return 0;
+      int end = i + 3;
+      while (end && at(P::LBracket, end))
+        end = afterBalanced(end);
+      return end;
     }
 
     // At the `(` or `[` of token `i`: the index after the one that closes it, or 0 at the file's end.
