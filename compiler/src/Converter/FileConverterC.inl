@@ -1366,7 +1366,21 @@
           counts.add("extern \"C\" blocks closed around private declarations");
         }
       }
-      cInsertBefore(start, before + "private ");
+      // (before the namespace that the token pass qualified the declaration's first name with, a removed using-directive's:
+      // OpenEXR's `V3f ywFromHeader (const Header& header) {...}` in an anonymous namespace, `private Imath::V3f`; until
+      // 2026-12-20 `Imath::private V3f`)
+      uint32_t length = first < toks.size() && toks[first].offset == start ? uint32_t(toks[first].length) : 0;
+      bool namespaceFirst = false, rewritten = false;
+      for (const Edit& e : edits)
+        if (e.offset == start)
+        {
+          namespaceFirst = namespaceFirst || (e.length == 0 && e.text.ends_with("::"));
+          rewritten = rewritten || e.length > length;
+        }
+      if (namespaceFirst && !rewritten)
+        insertFirst(start, length, before + "private ");
+      else
+        cInsertBefore(start, before + "private ");
       counts.add(in.c ? "C names kept to their file written private" : "C++ names kept to their file written private");
     }
     // C++: a source file's own name that a header only it includes names (headerSharedNames) stays global, as the

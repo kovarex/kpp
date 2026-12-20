@@ -1,0 +1,17 @@
+// cppinput: a source file's using-directive of a namespace that declares nothing itself and only names another
+// (OpenEXR's `namespace Imf { using namespace Imf_3_4; }`), written in a namespace where another file declares a class,
+// an enumerator and a function of the same names: each name is the library's, as in C++, also the first one of a declaration that is
+// written private
+
+namespace app
+{
+private imagelib::Header blank() { return imagelib::Header(); }
+
+i32 image()
+{
+  imagelib::Header header = blank();
+  return header.size + imagelib::weight(2) + imagelib::HALF;
+}
+}
+
+i32 main() { return app::image() == 50 && app::screen() == 3200 ? 0 : 1; }
