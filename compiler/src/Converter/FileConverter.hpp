@@ -4947,6 +4947,9 @@
     // The classes and enumerations a source file defines at a namespace's scope that another source file defines too, of
     // their name in their namespace, and no header declares (convertToKpp's ownTypes): each written private, its file's own.
     const std::set<const Decl*>* ownTypes = nullptr;
+    // The constants (`const int DECIMALS = 7;`) a source file declares at a namespace's scope, which C++ keeps to its
+    // translation unit, whose name a file it does not include spells too (convertToKpp's ownConstants): private.
+    const std::set<const Decl*>* ownConstants = nullptr;
     // This source file's own names (its statics at the global namespace's scope, its anonymous namespaces' names) that a
     // header only it includes names and no other file spells (convertToKpp's headerSharedNames): global, not private,
     // so that the header, a file of its own in kpp, sees them as C++ compiles its text in this file.
