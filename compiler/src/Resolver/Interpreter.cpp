@@ -1916,8 +1916,14 @@ auto GlobalScope::Impl::constOfUsingDeclaredMember(const QualifiedName& name, co
     self = !qualifierScope ? nullptr : qualifierScope == l.foundIn ? qualifier : instantiationOfBase(qualifier, qualifierScope, l.foundIn, depth);
   }
   const Ty* named = self && self->kind == TyKind::Class && !types.isDependent(self) ? usingQualifierOf(u, self, l.foundIn, depth) : nullptr;
-  if (!named || types.isDependent(named) || !target.decl || !target.foundIn ||
-      (target.decl->kind != NodeKind::VariableDecl && target.decl->kind != NodeKind::EnumeratorDecl))
+  // (Where the qualifier is a class only the arguments pick, the target the using-declaration finds without them is none:
+  // Eigen's PlainObjectBase, `typedef internal::dense_xpr_base<Derived>::type Base; using Base::RowsAtCompileTime;`, its
+  // Base a partial specialization's typedef that a default argument from traits<Derived> chooses. The member the lookup
+  // under the arguments finds below is the answer then; until 2026-12-20 the name was no constant, "a static assertion
+  // whose condition the compiler cannot evaluate yet", 16 of Blender's.)
+  bool targetKnown = target.decl && target.foundIn;
+  if (!named || types.isDependent(named) ||
+      (targetKnown && target.decl->kind != NodeKind::VariableDecl && target.decl->kind != NodeKind::EnumeratorDecl))
     return false;
   // The member of the class the qualifier names under these arguments, a specialization's where they pick one:
   // `using Base<T>::Value;` of Holder<i32[4]>, with a partial specialization Base<T[N]>, is that one's Value, and no
@@ -1948,7 +1954,7 @@ auto GlobalScope::Impl::constOfUsingDeclaredMember(const QualifiedName& name, co
   }
   out = std::nullopt;
   if (!member.decl || !member.foundIn || (member.decl->kind != NodeKind::VariableDecl && member.decl->kind != NodeKind::EnumeratorDecl))
-    return true;
+    return targetKnown;
   if (Subst ms = memberSubst(named, member.foundIn, depth); !ms.pairs.empty())
   {
     out = memberConstant(member.decl, ctx, ms);
