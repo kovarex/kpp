@@ -1,5 +1,5 @@
-// cppinput: a using-declaration of a std name the converter has no kpp name for (`using std::setw;`: kpp's std has no
-// setw) is removed, with a TODO in CONVERSION.md, at file scope, in a namespace and in a block; the name's uses, if any,
+// cppinput: a using-declaration of a std name the converter has no kpp name for (`using std::quoted;`: kpp's std has no
+// quoted) is removed, with a TODO in CONVERSION.md, at file scope, in a namespace and in a block; the name's uses, if any,
 // are not declared where they are written. Until 2026-12-19 it was written `using setw;`, a using-declaration of
 // nothing, which made setw count as declared in every file of the program: kpp's check passed another file's use of it
 // (glog's logging.cc's `using std::setw;` hid Imath's 20 uses of setw, which failed at code generation). Its
@@ -7,15 +7,15 @@
 #include <iomanip>
 #include <string>
 
-using std::setw;
+using std::quoted;
 using std::string;
 
 namespace logging {
-using std::setfill;
+using std::put_time;
 
 int width()
 {
-	using std::left;
+	using std::get_time;
 	return 4;
 }
 }

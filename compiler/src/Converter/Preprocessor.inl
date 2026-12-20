@@ -2875,6 +2875,23 @@
     // I/O
     {"cerr", "std::cerr"}, {"endl", "std::endl"}, {"ifstream", "std::InFileStream"},
     {"ofstream", "std::OutFileStream"},
+    // the rest of <ios>, <istream>, <ostream>, <iostream>, <fstream> and <iomanip> (docs/stdlib/streams.md): the types
+    // kpp spells otherwise, and the names it spells as C++ does, listed so that a `using namespace std;` or a `using
+    // std::setw;` finds them as it finds the library's other names. ios's type members and constants (`ios::in`,
+    // `ios_base::fmtflags`) are Ios's of the same names. Locales, stream buffers, wide streams, quoted, put_time and
+    // the stream iterators have no entry: kpp's library has none of them, and a use stays an error naming it.
+    {"ios", "std::Ios"}, {"ios_base", "std::Ios"}, {"iostream", "std::IoStream"},
+    {"fstream", "std::FileStream"}, {"streamoff", "std::StreamOff"}, {"streampos", "std::StreamPos"},
+    {"cout", "std::cout"}, {"cin", "std::cin"}, {"clog", "std::clog"},
+    {"setw", "std::setw"}, {"setprecision", "std::setprecision"}, {"setfill", "std::setfill"}, {"setbase", "std::setbase"},
+    {"setiosflags", "std::setiosflags"}, {"resetiosflags", "std::resetiosflags"}, {"hex", "std::hex"}, {"dec", "std::dec"},
+    {"oct", "std::oct"}, {"fixed", "std::fixed"}, {"scientific", "std::scientific"}, {"hexfloat", "std::hexfloat"},
+    {"defaultfloat", "std::defaultfloat"}, {"boolalpha", "std::boolalpha"}, {"noboolalpha", "std::noboolalpha"},
+    {"showbase", "std::showbase"}, {"noshowbase", "std::noshowbase"}, {"showpos", "std::showpos"}, {"noshowpos", "std::noshowpos"},
+    {"showpoint", "std::showpoint"}, {"noshowpoint", "std::noshowpoint"}, {"uppercase", "std::uppercase"},
+    {"nouppercase", "std::nouppercase"}, {"skipws", "std::skipws"}, {"noskipws", "std::noskipws"}, {"unitbuf", "std::unitbuf"},
+    {"nounitbuf", "std::nounitbuf"}, {"left", "std::left"}, {"right", "std::right"}, {"internal", "std::internal"},
+    {"ws", "std::ws"}, {"ends", "std::ends"}, {"flush", "std::flush"},
     // random
     {"default_random_engine", "std::DefaultRandomEngine"},
     {"random_device", "std::RandomDevice"},

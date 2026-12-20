@@ -20,6 +20,11 @@ not compile.
 - `StringStream` (std::stringstream, std::istringstream, std::ostringstream): a String read and written.
 - `cout`, `cerr`, `clog` (OutStreams over C's stdout and stderr) and `cin` (an InStream over stdin).
 - `IstreambufIterator<char>` (std::istreambuf_iterator): an input iterator over the bytes of an InStream.
+- `StreamSize`, `StreamOff` and `StreamPos` (std::streamsize, std::streamoff, std::streampos): a count of bytes, an
+  offset, and a place in a stream.
+
+A stream class template of char (`std::basic_ostream<char>`, `std::basic_ifstream<char, std::char_traits<char>>`) is
+the class above of its name; one of another character type is none.
 
 A derived class of its own (a log, a socket) gives an OutStream its sink by defining `void writeBytes(const char*
 data, ContainerSize count)` (and, where it has them, `bool flushBytes()` and `StreamPos seekWrite(StreamOff, SeekDir)`),
