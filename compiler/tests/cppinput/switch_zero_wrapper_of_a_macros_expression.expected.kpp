@@ -1,0 +1,106 @@
+// cppinput: a logging macro's expression wrapped in `switch (0) case 0: default:` (abseil's LOG, CHECK and VLOG), which
+// makes the macro's use one statement that takes no `else` after it: the expression alone, and an `else` after the use
+// stays the `if`'s around it. VLOG's switch declares a variable, the literal it is given. In a switch of the file's,
+// the wrapper's labels were its cases.
+struct Stream
+{
+  Stream& operator<<(i32 v) { total += v; return *this; }
+  static i32 total;
+};
+i32 Stream::total = 0;
+
+struct Voidify { void operator&&(const Stream&) const {} };
+private Stream& stream() { static Stream s; return s; }
+private const char* compare(i32 a, i32 b) { return a == b ? nullptr : "differ"; }
+
+private i32 failures = 0;
+private Stream& failed(const char* text) { failures += text[0] == 'd'; throw failures; }
+
+private i32 total()
+{
+  i32 t = Stream::total;
+  Stream::total = 0;
+  return t;
+}
+
+// The else is the outer if's: with a false, b's value decides nothing and the else runs.
+private i32 dangling(bool a, bool b)
+{
+  i32 other = 0;
+  if (a)
+    !(b) ? (void)0 : Voidify() && stream() << 1;
+  else
+    other = 10;
+  return total() + other;
+}
+
+private i32 danglingVerbose(bool a)
+{
+  i32 other = 0;
+  if (a) !(3 <= 2) ? (void)0 : Voidify() && stream() << 3 << 100; else other = 10;
+  if (a) !(1 <= 2) ? (void)0 : Voidify() && stream() << 1 << 100; else other += 20;
+  return total() + other;
+}
+
+private i32 danglingCheck(bool a, i32 x)
+{
+  i32 other = 0;
+  if (a)
+    while (const char* differ = compare(x, 1)) !(true) ? (void)0 : Voidify() && failed(differ) << 5;
+  else
+    other = 10;
+  return other;
+}
+
+private i32 inSwitch(i32 kind)
+{
+  i32 result = 0;
+  switch (kind)
+  {
+    case 0:
+      !(true) ? (void)0 : Voidify() && stream() << 1;
+      result = 1;
+    case 1:
+      !(2 <= 2) ? (void)0 : Voidify() && stream() << 2 << 2;
+      fallthrough;
+    default:
+      !(true) ? (void)0 : Voidify() && stream() << 4;
+  }
+  return total() * 10 + result;
+}
+
+private i32 inLoop()
+{
+  for (i32 i = 0; i < 5; ++i)
+  {
+    !(i % 2 == 1) ? (void)0 : Voidify() && stream() << i;
+    if (i == 3)
+      break;
+  }
+  return total();
+}
+
+i32 main()
+{
+  if (dangling(true, true) != 1 || dangling(true, false) != 0 || dangling(false, true) != 10 || dangling(false, false) != 10)
+    return 1;
+  if (danglingVerbose(true) != 101 || danglingVerbose(false) != 30)
+    return 2;
+  if (danglingCheck(true, 1) != 0 || danglingCheck(false, 2) != 10)
+    return 3;
+  try
+  {
+    danglingCheck(true, 2);
+    return 4;
+  }
+  catch (i32)
+  {
+  }
+  if (failures != 1)
+    return 5;
+  if (inSwitch(0) != 11 || inSwitch(1) != 80 || inSwitch(2) != 40)
+    return 6;
+  if (inLoop() != 4)
+    return 7;
+  return 0;
+}

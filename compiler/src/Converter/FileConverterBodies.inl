@@ -495,6 +495,74 @@
       return ts;
     }
 
+    // A macro's expression wrapped in `switch (0) case 0: default:` (abseil's LOG and CHECK, conditions.h), which runs it
+    // once and is there so that the macro's use is one statement that takes no `else` after it: the expression alone,
+    // which is one too. Only before text that can be nothing but an expression, one starting with `!` or `(`: an `if`
+    // after the wrapper (googletest's GTEST_AMBIGUOUS_ELSE_BLOCKER_) would take the `else` of the `if` around the use, and
+    // a declaration would be in scope after it. Not with a `break` in it, which may be the switch's. Where the wrapper
+    // declares a variable (abseil's VLOG, `switch (const int level = (3)) case 0: default:`), it goes when its value is an
+    // integer literal, which takes the variable's place. Any other wrapper stays, and kpp refuses its labels.
+    std::string unwrapSwitchOfEveryValue(std::string e)
+    {
+      for (bool again = true; again;)
+      {
+        again = false;
+        std::vector<TextToken> ts = textTokens(e);
+        auto word = [&](size_t k, std::string_view w) { return k < ts.size() && ts[k].punct == 'w' && ts[k].word == w; };
+        auto punct = [&](size_t k, char c) { return k < ts.size() && ts[k].punct == c; };
+        for (size_t k = ts.size(); k-- > 0 && !again;)
+        {
+          if (!word(k, "switch") || !punct(k + 1, '('))
+            continue;
+          size_t close = k + 2;
+          for (int depth = 1; close < ts.size(); ++close)
+            if (punct(close, '('))
+              ++depth;
+            else if (punct(close, ')') && --depth == 0)
+              break;
+          if (!word(close + 1, "case") || !word(close + 2, "0") || !punct(close + 3, ':') || !word(close + 4, "default") ||
+              !punct(close + 5, ':') || !(punct(close + 6, '!') || punct(close + 6, '(')))
+            continue;
+          size_t rest = close + 6;
+          bool breaks = false;
+          for (size_t r = rest; r < ts.size(); ++r)
+            breaks = breaks || word(r, "break");
+          if (breaks)
+            continue;
+          std::string_view name, value;
+          if (!(close == k + 3 && word(k + 2, "0")))
+          {
+            size_t first = k + 2, last = close;
+            if (!word(first, "const") || !(word(first + 1, "int") || word(first + 1, "i32")) || first + 3 >= last || ts[first + 2].punct != 'w' ||
+                !punct(first + 3, '='))
+              continue;
+            name = ts[first + 2].word;
+            first += 4;
+            while (first + 2 < last && punct(first, '(') && punct(last - 1, ')'))
+              ++first, --last;
+            if (first + 1 != last || ts[first].punct != 'w' || ts[first].word.size() > 9 ||
+                ts[first].word.find_first_not_of("0123456789") != std::string_view::npos)
+              continue;
+            value = ts[first].word;
+          }
+          std::string written = e.substr(0, ts[k].begin);
+          uint32_t copied = ts[rest].begin;
+          if (!name.empty())
+            for (size_t r = rest; r < ts.size(); ++r)
+              if (ts[r].punct == 'w' && ts[r].word == name)
+              {
+                written += e.substr(copied, ts[r].begin - copied);
+                written += value;
+                copied = ts[r].end;
+              }
+          e = written + e.substr(copied);
+          counts.add("macros' expressions written without the switch (0) case 0: default: around them");
+          again = true;
+        }
+      }
+      return e;
+    }
+
     // No implicit fallthrough in a macro's expansion (the parse sees the use, not the cases it writes: Lua's
     // `vmcase(l, b) case l: {b} break;`, an X-macro's `case Type::X: ...; break;`, DrawQueue's switch inside a
     // do/while): a `break;` goes when the text proves it ends a case: a label before it at its brace level with
