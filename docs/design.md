@@ -2315,8 +2315,13 @@ by one, again at every upstream update.
   libmv::Marker;`, which C++ keeps to its translation unit), but std's, which go, and an operator's or an enumeration's,
   which stay the program's. So are its `static` functions and variables in a named namespace's block and the
   declarations of an anonymous namespace there, unwrapped, but for operators, which stay the namespace's, their `static`
-  gone. Not in a header (other files include it; a header's `static` goes), but for a header's using-declaration at
-  the global namespace's scope (`using fmtlib::width;`, std's aside), which is private too, and each file that the
+  gone. A named namespace inside an unwrapped anonymous one keeps its block, its declarations each `private` in it. (An
+  anonymous namespace that holds an unnamed or inline namespace or a using-directive keeps its braces.) A constant
+  without `static` at namespace scope (`const int DECIMALS = 7;`, `constexpr`), which C++ keeps to its translation unit
+  too, is `private` where a file that its own does not include spells its name; one that no other file names, and one
+  the program declares `extern`, stay global. Not in a header (other files include it; a header's `static` goes), but
+  for a header's using-declaration at the global namespace's scope (`using fmtlib::width;`, std's aside), which is
+  private too, and each file that the
   translation units read after the header (those its file-scope using-directive reaches, below) declares it private at
   its start: kpp's top-level one would be the program's, and overload or hide another file's names. A function the file
   defines at the global namespace's scope beside a private one of the same name, which C++ overloads with it in one

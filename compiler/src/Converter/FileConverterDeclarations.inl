@@ -185,9 +185,10 @@
         }
       // (a named namespace's block, the innermost namespace around the declarations named: its prefix "a::b::"; one of
       // an unnamed namespace ends "::::"; and an unnamed namespace's declarations whose braces went, cUnwrapAnonymousNamespace:
-      // at the global namespace's scope "::", in a named namespace's block that one's "a::::")
+      // at the global namespace's scope "::", in a named namespace's block that one's "a::::"; a named namespace's in
+      // it is "a::::b::", its declarations the file's own too)
       bool namedNamespace = namespaceScope && !prefix.empty() && prefix != "::" && !prefix.ends_with("::::");
-      bool unwrapped = namespaceScope && (prefix == "::" || (!unwrappedPrefix.empty() && prefix == unwrappedPrefix));
+      bool unwrapped = namespaceScope && (prefix == "::" || (!unwrappedPrefix.empty() && (prefix == unwrappedPrefix || (namedNamespace && prefix.starts_with(unwrappedPrefix)))));
       size_t position = 0;
       for (Decl* d : decls)
       {
@@ -335,6 +336,12 @@
         {
           writePrivate(d);
           counts.add("C++ classes and enumerations another source file defines too written private");
+        }
+        // (and a constant of its own, which has internal linkage without `static`, whose name another file spells, ownConstants)
+        else if (!in.c && namespaceScope && !isHeader() && ownConstants && ownConstants->count(d))
+        {
+          writePrivate(d, &decls, index);
+          counts.add("C++ constants of a source file another file names too written private");
         }
         // A source file's using-declaration there (`using libmv::Marker;`) holds in its translation unit only, as its
         // own names do; kpp's top-level one is the program's, and clashed with another file's of the name: private too

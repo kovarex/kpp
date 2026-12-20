@@ -1409,6 +1409,25 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       };
       // (at the global namespace's scope and in named namespaces' blocks, whose statics and unnamed namespaces' names are
       // private too, convertDecls; a using-declaration only at the global one's)
+      // (everything a named namespace in an unnamed one declares is the file's own as well)
+      auto collectInUnnamed = [&](auto& self, Span<Decl*> decls) -> void
+      {
+        for (Decl* inner : decls)
+          if (inner->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(inner)->name.parts.size() == 1)
+            add(static_cast<FunctionDecl*>(inner)->name.last().symbol);
+          else if (inner->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(inner)->name.parts.size() == 1)
+            add(static_cast<VariableDecl*>(inner)->name.last().symbol);
+          else if (inner->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(inner)->name.parts.size() == 1)
+            add(static_cast<ClassDecl*>(inner)->name.last().symbol);
+          else if (inner->kind == NodeKind::EnumDecl && static_cast<EnumDecl*>(inner)->name.parts.size() == 1)
+            add(static_cast<EnumDecl*>(inner)->name.last().symbol);
+          else if (inner->kind == NodeKind::UsingAliasDecl)
+            add(static_cast<UsingAliasDecl*>(inner)->name);
+          else if (inner->kind == NodeKind::UsingNameDecl)
+            addUsing(inner);
+          else if (inner->kind == NodeKind::NamespaceDecl)
+            self(self, static_cast<NamespaceDecl*>(inner)->decls);
+      };
       auto collectOwn = [&](auto& self, Span<Decl*> decls, bool named) -> void
       {
         for (Decl* d : decls)
@@ -1427,19 +1446,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             self(self, n->decls, true);
           if (d->kind != NodeKind::NamespaceDecl || n->name != UINT32_MAX || !n->nested.empty() || n->isInline)
             continue;
-          for (Decl* inner : n->decls)
-            if (inner->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(inner)->name.parts.size() == 1)
-              add(static_cast<FunctionDecl*>(inner)->name.last().symbol);
-            else if (inner->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(inner)->name.parts.size() == 1)
-              add(static_cast<VariableDecl*>(inner)->name.last().symbol);
-            else if (inner->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(inner)->name.parts.size() == 1)
-              add(static_cast<ClassDecl*>(inner)->name.last().symbol);
-            else if (inner->kind == NodeKind::EnumDecl && static_cast<EnumDecl*>(inner)->name.parts.size() == 1)
-              add(static_cast<EnumDecl*>(inner)->name.last().symbol);
-            else if (inner->kind == NodeKind::UsingAliasDecl)
-              add(static_cast<UsingAliasDecl*>(inner)->name);
-            else if (inner->kind == NodeKind::UsingNameDecl)
-              addUsing(inner);
+          collectInUnnamed(collectInUnnamed, n->decls);
         }
       };
       collectOwn(collectOwn, inputs[k].parsed->decls, false);
@@ -1577,6 +1584,92 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       if (files.size() > 1)
         for (const auto& [d, in] : definitions)
           ownTypes.insert(d);
+    }
+  }
+  // C++: a constant a source file declares at a namespace's scope with no `static` and no `extern`, `const int DECIMALS
+  // = 7;`, has internal linkage ([basic.link] 3): another file's of the name in that namespace is another one, and a
+  // third file's use of the name never finds it. In kpp it would be the program's, two of them one name declared twice, and one
+  // found in place of a name of a namespace further out. Written private (FileConverter::ownConstants) where a file that
+  // this one does not include spells its name; another is the program's, which nothing else names. (OpenColorIO's
+  // `namespace DefaultValues { const int FLOAT_DECIMALS = 7; }` of 10 files.) One the program declares `extern`
+  // anywhere has external linkage where that declaration is read.
+  std::set<const Decl*> ownConstants;
+  {
+    auto internalConstant = [](const VariableDecl* v)
+    {
+      if (v->flags & (DF_Static | DF_Extern | DF_ExternC | DF_Inline | DF_Typedef | DF_Specialization))
+        return false;
+      if (v->name.parts.size() != 1 || v->name.last().symbol == UINT32_MAX || v->name.last().hasTemplateArgs || !v->templateParams.empty())
+        return false;
+      const Type* t = v->type;
+      while (t && t->kind == NodeKind::ArrayType)
+        t = static_cast<const ArrayType*>(t)->element;
+      if (t && t->kind == NodeKind::ConstType && static_cast<const ConstType*>(t)->isVolatile)
+        return false;
+      return (v->flags & DF_Constexpr) || (t && t->kind == NodeKind::ConstType && static_cast<const ConstType*>(t)->isConst);
+    };
+    std::map<std::string, std::vector<std::pair<const Decl*, size_t>>, std::less<>> constants; // a name -> its declarations and their files
+    std::set<std::string, std::less<>> declaredExtern;
+    auto collect = [&](auto& self, Span<Decl*> decls, size_t k, bool source) -> void
+    {
+      for (Decl* d : decls)
+        if (d->kind == NodeKind::NamespaceDecl)
+        {
+          auto* n = static_cast<NamespaceDecl*>(d);
+          self(self, n->decls, k, source && (n->name != UINT32_MAX || !n->nested.empty()) && !n->isInline); // (an unnamed one's: private already)
+        }
+        else if (auto* v = static_cast<VariableDecl*>(d); d->kind == NodeKind::VariableDecl && !v->name.empty() && v->name.last().symbol != UINT32_MAX)
+        {
+          if (v->flags & DF_Extern)
+            declaredExtern.insert(std::string(symbols.name(v->name.last().symbol)));
+          else if (source && internalConstant(v))
+            constants[std::string(symbols.name(v->name.last().symbol))].push_back({d, k});
+        }
+    };
+    std::set<size_t> includedSomewhere; // (a source file another one includes shares its names with it)
+    for (const std::vector<size_t>& included : includedInputs)
+      includedSomewhere.insert(included.begin(), included.end());
+    for (size_t k = 0; k < inputs.size(); ++k)
+      if (!inputs[k].c && inputs[k].parsed && !inputs[k].parsed->isImported)
+      {
+        std::string ext = inputs[k].path.extension().string();
+        collect(collect, inputs[k].parsed->decls, k, (ext == ".cpp" || ext == ".cc" || ext == ".cxx") && !includedSomewhere.count(k));
+      }
+    std::map<std::string, std::set<size_t>, std::less<>> spelledBy;
+    if (!constants.empty())
+      for (size_t k = 0; k < inputs.size(); ++k)
+        if (inputs[k].tokens)
+          for (const Token& t : *inputs[k].tokens)
+            if (t.getKind() == TokenKind::Identifier)
+              if (auto o = constants.find(inputs[k].text.substr(t.offset, t.length)); o != constants.end())
+                spelledBy[o->first].insert(k);
+    std::map<size_t, std::set<size_t>> reads; // a source file -> the files it includes, directly or not
+    for (const auto& [name, declared] : constants)
+    {
+      if (declaredExtern.count(name) || spelledBy[name].size() < 2)
+        continue;
+      for (const auto& [d, k] : declared)
+      {
+        auto [included, added] = reads.try_emplace(k);
+        if (added)
+        {
+          std::vector<size_t> next{k};
+          while (!next.empty())
+          {
+            size_t at = next.back();
+            next.pop_back();
+            for (size_t inc : includedInputs[at])
+              if (inc != k && included->second.insert(inc).second)
+                next.push_back(inc);
+          }
+        }
+        for (size_t other : spelledBy[name])
+          if (other != k && !included->second.count(other))
+          {
+            ownConstants.insert(d);
+            break;
+          }
+      }
     }
   }
   // C: every macro constant of a C library is written out at its uses, in the files that see it,
@@ -4970,6 +5063,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     if (auto overloads = privateOverloads.find(&in); overloads != privateOverloads.end())
       fc.privateOverloads = overloads->second;
     fc.ownTypes = &ownTypes;
+    fc.ownConstants = &ownConstants;
     if (auto shared = headerSharedNames.find(&in); shared != headerSharedNames.end())
       fc.headerSharedNames = shared->second;
     fc.macroClasses = &macroClasses;

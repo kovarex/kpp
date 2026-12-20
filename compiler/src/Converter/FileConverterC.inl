@@ -1206,13 +1206,21 @@
         return;
       writePrivate(d);
     }
+    // Whether a namespace and each in it has a name and is not inline.
+    static bool namedNamespacesOnly(const NamespaceDecl* n)
+    {
+      return (n->name != UINT32_MAX || !n->nested.empty()) && !n->isInline && std::all_of(n->decls.begin(), n->decls.end(), [](Decl* d) {
+        return d->kind != NodeKind::NamespaceDecl || namedNamespacesOnly(static_cast<NamespaceDecl*>(d));
+      });
+    }
     // C++: an anonymous namespace at a source file's global scope (Atlas.cpp's helpers, AppManager.cpp's
     // ConfirmationBoxConnectToServer) or a named namespace's: its braces go and its declarations are the file's private
-    // ones (design.md 15), when it holds no namespace (private is for a file's top level and its named namespaces' blocks).
+    // ones (design.md 15), those of the named namespaces in it too, when it holds no unnamed or inline namespace and no
+    // using-directive (private is for a file's top level and its named namespaces' blocks).
     bool cUnwrapAnonymousNamespace(NamespaceDecl* n)
     {
       for (Decl* inner : n->decls)
-        if (inner->kind == NodeKind::NamespaceDecl || inner->kind == NodeKind::UsingDirectiveDecl)
+        if (inner->kind == NodeKind::UsingDirectiveDecl || (inner->kind == NodeKind::NamespaceDecl && !namedNamespacesOnly(static_cast<NamespaceDecl*>(inner))))
           return false;
       uint32_t open = n->token;
       while (open < toks.size() && !toks[open].is(P::LBrace))
