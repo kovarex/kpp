@@ -1930,6 +1930,7 @@
     void checkTypeNamesNoVariable(Node* base, uint32_t token, const char* why = nullptr);
 
     void walkParam(ParamDecl* p, bool instanceDefault = false);
+    void checkNameInParentheses(const ParamDecl* p);
 
     void pushTemplateParams(Span<Decl*> params);
     // A type-constraint (`template <C T>`, `C auto`, `{ e } -> C<X>`) names a concept ([temp.param] 2, [dcl.spec.auto.general]

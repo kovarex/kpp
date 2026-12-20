@@ -1,0 +1,41 @@
+// spec: a parameter's name in parentheses, `It(hint)`, is the parameter `It hint`, as in C++ where the name is no type ([dcl.ambig.res] 3): a function's, a member function template's beside overloads that take no hint, one with a default argument and a lambda's; each call takes the overload C++ takes (clang prints the same)
+// found in abseil's btree_container.h (Blender's conversion, 2026-12-20): its macros write the hint overloads of try_emplace and insert_or_assign `decltype(auto) try_emplace(const_iterator(hint) , key_arg<K> const & k, Args&&... args)`, passing the same text to the call they make, where it is a cast: 20 "expected ')' after parameters (at '(')"
+struct It
+{
+  i32 at = 0;
+};
+
+i32 advance(It(from), i32 by) { return from.at + by; }
+
+i32 fromStart(It(from) = It(10)) { return from.at; }
+
+class Map
+{
+public:
+  struct const_iterator
+  {
+    i32 at = 0;
+  };
+
+  template <class K = i32, class... Args, std::EnableIf<!std::isConvertible<K, const_iterator>, i32> = 0>
+  i32 tryEmplace(const K& k, Args&&... args) { return this.place(k, std::forward<Args>(args)...); }
+  template <class K = i32, class... Args, std::EnableIf<!std::isConvertible<K, const_iterator>, i32> = 0>
+  i32 tryEmplace(const_iterator(hint), const K& k, Args&&... args) { return this.placeAt(const_iterator(hint), k, std::forward<Args>(args)...); }
+
+private:
+  template <class... Args>
+  i32 place(i32 k, Args&&...) { return 10 * i32(sizeof...(Args)) + k; }
+  template <class... Args>
+  i32 placeAt(const_iterator hint, i32 k, Args&&...) { return 1000 * hint.at + 10 * i32(sizeof...(Args)) + k; }
+};
+
+i32 main()
+{
+  It start(4);
+  auto twice = [](It(of)) { return 2 * of.at; };
+  Map m;
+  Map::const_iterator at(5);
+  std::println(advance(start, 3), " ", fromStart(), " ", fromStart(start), " ", twice(start));
+  std::println(m.tryEmplace(3), " ", m.tryEmplace(3, 1, 2), " ", m.tryEmplace(at, 3), " ", m.tryEmplace(at, 3, 1));
+  return 0;
+}

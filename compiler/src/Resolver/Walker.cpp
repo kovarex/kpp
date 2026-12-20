@@ -17333,6 +17333,33 @@ auto GlobalScope::Impl::Walker::checkTypeNamesNoVariable(Node* base, uint32_t to
                                                           "does; write `(A::f(*p)) = x;` for the call") + " (design.md 22)");
 }
 
+// `void f(It(hint))`: the parse read hint as the parameter's name (ParamDecl::nameInParentheses), as C++ does where hint
+// names no type here. Where it names one, a class, an alias, an enumeration, a template's type parameter or a number type,
+// C++ reads an unnamed parameter of the function type It(hint) ([dcl.ambig.res] 3): an error, never the other parameter.
+auto GlobalScope::Impl::Walker::checkNameInParentheses(const ParamDecl* p) -> void
+{
+  if (!p->nameInParentheses || p->name == UINT32_MAX || !file || probing || activeSubst)
+    return;
+  NamePart part;
+  part.symbol = p->name;
+  NamedType probe;
+  probe.kind = NodeKind::NamedType;
+  probe.token = p->token;
+  probe.name.parts = Span<NamePart>{&part, 1};
+  Lookup l = impl.lookupTypeName(&probe, scope, &locals, 0, nullptr, nullptr, 0);
+  Decl* d = l.found == Found::No ? nullptr : l.decl;
+  bool type = d ? d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
+                      (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)) ||
+                      (d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType)
+                : impl.builtinByName(p->name) != nullptr;
+  if (!type)
+    return;
+  std::string name(symbols.name(p->name));
+  impl.reportCheckerError(file, p->token, "'" + name + "' names a type, so C++ reads `T(" + name + ")` here as an unnamed parameter of a function "
+                                          "type taking a " + name + ", not as a parameter named " + name + ": write the function type's "
+                                          "parameter as `T (*)(" + name + ")`, or give the parameter a name that names no type");
+}
+
 auto GlobalScope::Impl::Walker::walkParam(ParamDecl* p, bool instanceDefault) -> void
 {
   checkNotThis(p->name, p->token);
@@ -17340,6 +17367,7 @@ auto GlobalScope::Impl::Walker::walkParam(ParamDecl* p, bool instanceDefault) ->
   ++declaredTypes;
   walkType(p->type);
   --declaredTypes;
+  checkNameInParentheses(p);
   if (!p->inheritedDefault)
   {
     bool outer = inDefaultArgument;

@@ -1,0 +1,69 @@
+// The hint overloads abseil's btree_container.h writes by a macro, `try_emplace(const_iterator(hint) , key_arg<K> const & k,
+// Args&&... args)`: the parameter's name in parentheses is the parameter hint, as C++ reads it where hint names no type,
+// and each call takes the overload C++ takes (with and without a hint, a transparent key or not).
+
+// macro written out at its uses: MAP_COMMA
+template <bool Transparent> struct KeyArg { template <class K, class Key> using type = Key; };
+template <> struct KeyArg<true> { template <class K, class Key> using type = K; };
+
+template <class Key, bool Transparent>
+class Map {
+ public:
+  using key_type = Key;
+  struct const_iterator { i32 at = 0; };
+  template <class K> using key_arg = typename KeyArg<Transparent>::type<K, key_type>;
+  template <class K = key_type, class... Args, std::EnableIf<!std::isConvertible<K, const_iterator>, i32> = 0> decltype(auto) try_emplace(key_arg<K> const & k, Args &&...args)
+  {
+    return try_emplace_impl(std::forward<decltype(k)>(k), std::forward<Args>(args)...);
+  }
+  friend struct std::EnableIf<false> /* just to force a semicolon */;
+  template <class K = key_type, class... Args, std::EnableIf<!std::isConvertible<K, const_iterator>, i32> = 0> decltype(auto) try_emplace(key_arg<K> && k, Args &&...args)
+  {
+    return try_emplace_impl(std::forward<decltype(k)>(k), std::forward<Args>(args)...);
+  }
+  friend struct std::EnableIf<false> /* just to force a semicolon */;
+  template <class K = key_type, class... Args, std::EnableIf<!std::isConvertible<K, const_iterator>, i32> = 0> decltype(auto) try_emplace(const_iterator(hint) , key_arg<K> const & k, Args &&...args)
+  {
+    return try_emplace_hint_impl(const_iterator(hint) , std::forward<decltype(k)>(k), std::forward<Args>(args)...);
+  }
+  friend struct std::EnableIf<false> /* just to force a semicolon */;
+  template <class K = key_type, class... Args, std::EnableIf<!std::isConvertible<K, const_iterator>, i32> = 0> decltype(auto) try_emplace(const_iterator(hint) , key_arg<K> && k, Args &&...args)
+  {
+    return try_emplace_hint_impl(const_iterator(hint) , std::forward<decltype(k)>(k), std::forward<Args>(args)...);
+  }
+  friend struct std::EnableIf<false> /* just to force a semicolon */;
+
+ private:
+  template <class K, class... Args>
+  i32 try_emplace_impl(K &&k, Args &&...args) {
+    (void)k;
+    ((void)args, ...);
+    return 10 * i32(sizeof...(Args)) + (std::isConst<std::RemoveReference<K>> ? 1 : 2);
+  }
+  template <class K, class... Args>
+  i32 try_emplace_hint_impl(const_iterator hint, K &&k, Args &&...args) {
+    (void)k;
+    ((void)args, ...);
+    return 1000 * (hint.at + 1) + 10 * i32(sizeof...(Args)) + (std::isConst<std::RemoveReference<K>> ? 1 : 2);
+  }
+};
+
+i32 main() {
+  Map<i32, false> plain;
+  Map<long, true> transparent;
+  Map<i32, false>::const_iterator at{4};
+  Map<long, true>::const_iterator tat{7};
+  const i32 key = 3;
+  i32 results[] = {
+      plain.try_emplace(key),          plain.try_emplace(3),         plain.try_emplace(key, 1, 2),
+      plain.try_emplace(at, key),      plain.try_emplace(at, 3, 9),  plain.try_emplace(at, key, 1, 2),
+      transparent.try_emplace(key),    transparent.try_emplace(3L),  transparent.try_emplace(tat, key),
+      transparent.try_emplace(tat, 3L, 1),
+  };
+  // (clang: 1 2 21 5001 5012 5021 1 2 8001 8012)
+  const i32 expected[] = {1, 2, 21, 5001, 5012, 5021, 1, 2, 8001, 8012};
+  for (i32 i = 0; i < 10; ++i)
+    if (results[i] != expected[i])
+      return 1;
+  return 0;
+}
