@@ -4101,6 +4101,10 @@ namespace
       {
         advance();
         d.bitfield = parseConditionalExpression();
+        // (GCC's attributes after the width are the declarator's, as those after a name are: abseil's `bool modified_ : 1
+        // __attribute__((guarded_by(mutex)));`)
+        if (atIdent() && spelling() == "__attribute__")
+          skipAttributes();
       }
     }
 
