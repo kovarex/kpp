@@ -24,7 +24,7 @@
         ++nameEnd;
       std::string name = value.substr(at + 5, nameEnd - at - 5);
       auto it = stdNames.find(name);
-      std::string to = it == stdNames.end() ? name : it->second;
+      std::string to = it != stdNames.end() ? it->second : cStandardLibraryName(name) ? name : "std::" + name;
       value.replace(at, nameEnd - at, to);
       at += to.size();
     }
