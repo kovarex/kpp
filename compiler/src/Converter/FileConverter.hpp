@@ -2920,6 +2920,7 @@
               std::string expansion = rewriteVariantText(rewriteFmtText(rewritePrintfText(expandMacro(*use.macro, args, use.begin, &spellings))));
               // (this file's renamed names renamed in it, as in the file's code: in C++ its aliases, fileRenamesIn)
               expansion = fileRenamesIn(in.c ? cRenameTagsIn(expansion) : expansion, use.begin);
+              expansion = unwrapSwitchOfEveryValue(std::move(expansion));
               if (level == 0 && !inFunctionBody(use.begin))
                 expansion = unwrapDeclaratorNamesIn(expansion);
               // (C++: its converting constructors and conversion operators in a class's body, and in a class it defines,
