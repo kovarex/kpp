@@ -1,0 +1,17 @@
+// A macro a header defines in a function's body, which its functions after that one name (the xxhash.h that OpenColorIO
+// has: `#define XXH_SECRET_MERGEACCS_START 11` in XXH3_hashLong_64b_internal, named in XXH3_hashLong_128b_internal): a
+// constant before the function, not its local. One that only its function names stays in it.
+
+const auto SECRET_LASTACC_START = 7  /* not aligned on 8 */;
+const auto SECRET_MERGE_START = 11;
+inline i32 accumulate(i32 seed)
+{
+  i32 acc = seed * SECRET_LASTACC_START;
+const auto ROUNDS = 3;
+  for (i32 i = 0; i < ROUNDS; ++i)
+    ++acc;
+  return acc + SECRET_MERGE_START;
+}
+
+inline i32 digest(i32 seed) { return accumulate(seed) - SECRET_LASTACC_START; }
+inline i32 merge(i32 seed) { return digest(seed) * SECRET_MERGE_START; }
