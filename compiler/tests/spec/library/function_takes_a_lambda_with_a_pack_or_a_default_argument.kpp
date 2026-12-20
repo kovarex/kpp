@@ -1,0 +1,26 @@
+// spec: among overloads that take a std::Function, a lambda whose parameters take several numbers of arguments (`auto&&...`, a default argument) is taken by the one whose call it can make, and isConvertible to such a Function; one that cannot be called so is not ([func.wrap.func.con])
+// found 2026-12-20 converting OpenColorIO for Blender: each `std::bind(&Curve::bypass, curve)`, converted to a lambda of `(auto&&...)`, given to its three AddUniform overloads was "no overload of AddUniform takes (...)", 33 errors
+void add(const std::Function<bool()>& get) { std::println("bool ", get()); }
+void add(const std::Function<i32(i32)>& get, i32 at) { std::println("i32 ", get(at)); }
+void add(const std::Function<i32()>& size, const std::Function<i32(i32, i32)>& get) { std::println("sized ", get(size(), 1)); }
+
+auto anything = [](auto&&... args) { return sizeof...(args) > 0; };
+auto atLeastOne = [](i32 first, auto... rest) { return first; };
+auto oneOrTwo = [](i32 x, i32 by = 10) { return x + by; };
+static_assert(std::isConvertible<decltype(anything), std::Function<bool()>>);
+static_assert(std::isConvertible<decltype(anything), std::Function<bool(i32, i32)>>);
+static_assert(std::isConvertible<decltype(atLeastOne), std::Function<i32(i32)>>);
+static_assert(!std::isConvertible<decltype(atLeastOne), std::Function<i32()>>);
+static_assert(std::isConvertible<decltype(oneOrTwo), std::Function<i32(i32)>>);
+static_assert(std::isConvertible<decltype(oneOrTwo), std::Function<i32(i32, i32)>>);
+static_assert(!std::isConvertible<decltype(oneOrTwo), std::Function<i32()>>);
+static_assert(!std::isConvertible<decltype(oneOrTwo), std::Function<i32(i32, i32, i32)>>);
+
+i32 main()
+{
+  add(anything);
+  add(oneOrTwo, 5);
+  add(atLeastOne, 6);
+  add([](auto&&...) { return 4; }, oneOrTwo);
+  return 0;
+}

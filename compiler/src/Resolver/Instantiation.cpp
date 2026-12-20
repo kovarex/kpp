@@ -1723,17 +1723,37 @@ auto GlobalScope::Impl::callableWith(const Ty* a, const Ty* impl, int depth) -> 
     fn = a;
   else if (a->kind == TyKind::Pointer && a->inner->kind == TyKind::Function)
     fn = a->inner;
-  else
-    return true;
   if (impl->args.empty())
     return true;
   size_t n = impl->args.size() - 1;
-  if (fn->args.size() != n)
-    return false;
-  for (size_t i = 0; i < n; ++i)
-    if (conversionRank(impl->args[i + 1], fn->args[i], depth + 1) >= NotViable)
+  std::vector<const Ty*> given(impl->args.begin() + 1, impl->args.end());
+  const Ty* result = nullptr;
+  // A lambda whose parameters take more than one number of arguments (a pack, a default argument): as a call has it.
+  bool severalCounts = false;
+  if (LambdaExpr* l = fn && fn->kind == TyKind::Lambda ? lambdaOf(fn) : nullptr)
+    for (Decl* p : l->params)
+      severalCounts = severalCounts || static_cast<ParamDecl*>(p)->isPack || static_cast<ParamDecl*>(p)->defaultValue;
+  if (severalCounts)
+  {
+    if (!invocable(a, given, nullptr).value_or(true))
       return false;
-  return true;
+  }
+  else if (fn)
+  {
+    if (fn->variadic ? fn->args.size() > n : fn->args.size() != n)
+      return false;
+    for (size_t i = 0; i < fn->args.size(); ++i)
+      if (conversionRank(impl->args[i + 1], fn->args[i], depth + 1) >= NotViable)
+        return false;
+  }
+  // What the call gives converts to the Function's result ([func.wrap.func.con], Lvalue-Callable); one whose type is not
+  // known here is left to the call.
+  const Ty* wanted = impl->args[0];
+  if (!wanted || !wanted->isKnown() || types.isDependent(wanted) || types.unqualified(wanted)->kind == TyKind::Void)
+    return true;
+  if (!invocable(a, given, &result).value_or(false) || !result || !result->isKnown() || types.isDependent(result) || containsAuto(result))
+    return true;
+  return conversionRank(result, wanted, depth + 1) < NotViable;
 }
 
 auto GlobalScope::Impl::isUndeducedClassTemplate(const Ty* t) -> bool
