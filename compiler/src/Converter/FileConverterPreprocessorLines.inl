@@ -489,6 +489,7 @@
                                });
       };
       if (!functionLike && (isSplicedMacroBody(body) || isStreamInsertionBody(body) || isFallthroughAttribute(body) ||
+                            (!in.c && functions && splicedCallText(body, *functions)) ||
                             (!in.c && placeOfUse()) || (!in.c && isOperationBody(body)) ||
                             (isAliasMacro(name, body) && !localMacroAt(body, offset)) ||
                             (!in.c && namespaceNameMacroNames.count(name) && isPlainName(body)) ||
@@ -510,7 +511,11 @@
         // the name in the macro's own text, where it names what it names without the macro (Blender's
         // bmesh_opdefines.cc `#define BM_FACE ((eBMOpSlotSubType_Elem)BM_FACE)`, the enumerator BM_FACE as another
         // enumeration's; until 2026-12-07 `const auto BM_FACE = ((eBMOpSlotSubType_Elem)BM_FACE);`, a constant that
-        // read itself). C's are C macro constants, written out at their uses too (cppinput's
+        // read itself). In C++ also one whose whole text is a call of a function-like macro whose text is spliced
+        // (splicedCallText): Blender's poison `#define U BLI_STATIC_ASSERT(false, "Global 'U' not allowed, only use
+        // arguments passed in!")`, a static_assert at each use, of which there are none, was until 2026-12-20 the constant
+        // `const auto U = static_assert(...);`, a parse error (blender.cc, preferences.cc, versioning_userdef.cc). C's are
+        // C macro constants, written out at their uses too (cppinput's
         // c_object_macro_naming_itself_in_an_expansion). In C++ also one that names another macro written out whose
         // text can be no constant (namesMacroOfNoConstant: Blender's UI_TIME_SCRUB_MARGIN_Y, which names UI_SCALE_FAC,
         // the preferences' scale), wherever that one is defined, and one that calls a function-like macro whose text
