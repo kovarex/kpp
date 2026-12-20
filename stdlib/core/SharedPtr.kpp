@@ -591,6 +591,43 @@ struct Atomic<SharedPtr<T>>
 
   bool compare_exchange_strong(SharedPtr<T>& expected, SharedPtr<T> desired) { return this.compareExchange(expected, move(desired)); }
   bool compare_exchange_weak(SharedPtr<T>& expected, SharedPtr<T> desired) { return this.compareExchange(expected, move(desired)); }
+
+  // In a memory order: each takes the lock, whatever the order.
+  SharedPtr<T> load([[maybe_unused]] MemoryOrder order) const { return this.load(); }
+  void store(SharedPtr<T> desired, [[maybe_unused]] MemoryOrder order) { this.store(move(desired)); }
+  SharedPtr<T> exchange(SharedPtr<T> desired, [[maybe_unused]] MemoryOrder order) { return this.exchange(move(desired)); }
+
+  bool compareExchange(SharedPtr<T>& expected, SharedPtr<T> desired, [[maybe_unused]] MemoryOrder order)
+  {
+    return this.compareExchange(expected, move(desired));
+  }
+
+  bool compareExchange(SharedPtr<T>& expected, SharedPtr<T> desired, [[maybe_unused]] MemoryOrder success,
+                       [[maybe_unused]] MemoryOrder failure)
+  {
+    return this.compareExchange(expected, move(desired));
+  }
+
+  bool compare_exchange_strong(SharedPtr<T>& expected, SharedPtr<T> desired, MemoryOrder order)
+  {
+    return this.compareExchange(expected, move(desired), order);
+  }
+
+  bool compare_exchange_strong(SharedPtr<T>& expected, SharedPtr<T> desired, MemoryOrder success, MemoryOrder failure)
+  {
+    return this.compareExchange(expected, move(desired), success, failure);
+  }
+
+  bool compare_exchange_weak(SharedPtr<T>& expected, SharedPtr<T> desired, MemoryOrder order)
+  {
+    return this.compareExchange(expected, move(desired), order);
+  }
+
+  bool compare_exchange_weak(SharedPtr<T>& expected, SharedPtr<T> desired, MemoryOrder success, MemoryOrder failure)
+  {
+    return this.compareExchange(expected, move(desired), success, failure);
+  }
+
   bool is_lock_free() const { return false; }
 
   implicit operator SharedPtr<T>() const { return this.load(); }

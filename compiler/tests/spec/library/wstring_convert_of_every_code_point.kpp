@@ -1,0 +1,31 @@
+// spec: WStringConvert<CodecvtUtf8<wchar_t>> (std::wstring_convert over std::codecvt_utf8<wchar_t>), also given its wide character as the second argument, converts every code point, one past U+FFFF too (a WString's UTF-16 pair where wchar_t has 16 bits); bytes that are not UTF-8 and a wide character with no UTF-8 form throw RangeError; a sequence that the text's end cuts short is left out. Every line is what clang with libstdc++ prints, on Linux
+// found by the OpenEXR thread (Blender's conversion, 2026-12-20): ImfMisc.cpp's `std::wstring_convert<std::codecvt_utf8<wchar_t>, wchar_t> converter; return converter.from_bytes (filename);`, "too many template arguments"; until then, SILENTLY, a code point past U+FFFF became others both ways, and bytes that are not UTF-8 were read past the text's end
+int main()
+{
+  std::WStringConvert<std::CodecvtUtf8<wchar_t>, wchar_t> converter;
+  std::WString wide = converter.from_bytes("a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80z");
+  std::println(wide == L"a\u00E9\u20AC\U0001F600z");
+  std::println(converter.to_bytes(wide) == "a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80z", " ", converter.to_bytes(L'\u20AC').size());
+  std::println(std::WStringConvert<std::CodecvtUtf8<wchar_t>>().from_bytes("a\xE2\x82") == L"a");
+  const char* bad[] = {"\xFF", "x\xC0\x80", "\xED\xA0\x80"};
+  for (const char* text : bad)
+    try
+    {
+      converter.from_bytes(text);
+      std::println("no throw");
+    }
+    catch (const std::RangeError& e)
+    {
+      std::println("RangeError ", e.what());
+    }
+  try
+  {
+    converter.to_bytes(std::WString(1, (wchar_t)0xD800));
+    std::println("no throw");
+  }
+  catch (const std::RangeError& e)
+  {
+    std::println("RangeError ", e.what());
+  }
+  return 0;
+}

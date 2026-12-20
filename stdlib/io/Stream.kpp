@@ -369,6 +369,18 @@ public:
     return this;
   }
 
+  // Where the next write goes, and that place set, from the file's beginning: past the end, a write there leaves zero
+  // bytes between (std::ostream::tellp and seekp). tellp gives -1 for a stream that failed or has no file; seekp leaves a
+  // stream that failed where it is, and fails with no file and before the beginning.
+  long tellp() const { return this.good() && this.handle ? ftell(this.handle) : -1; }
+
+  OutFileStream& seekp(long pos)
+  {
+    if (this.good() && (!this.handle || fseek(this.handle, pos, 0) != 0))
+      this.failed = true;
+    return this;
+  }
+
   void flush()
   {
     if (this.handle)

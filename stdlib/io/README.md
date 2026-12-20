@@ -21,7 +21,9 @@ an operation fails, so `out.close(); if (!out)` is true only when a write failed
 `fail()` says whether anything failed, and `clear()` forgets the state, so the next read asks the file
 again (spec library/in_file_stream_fail_and_clear_follow_std). An OutFileStream's `fail()` is `!good()` (an
 output stream has no end), and `clear()` forgets the state, the file's error flag too, so a stream with a file
-writes again (spec library/out_file_stream_fail_and_clear_follow_std). Neither has `rdstate()` yet: a program
+writes again (spec library/out_file_stream_fail_and_clear_follow_std). `tellp` and `seekp` are std's: the place of the
+next write from the file's beginning, where one past the end leaves zero bytes between (spec
+library/out_file_stream_seeks). Neither has `rdstate()` yet: a program
 that calls it does not compile.
 
 StringStream (std::stringstream, std::ostringstream and std::istringstream convert to it) is an OutStream over a
@@ -30,5 +32,6 @@ starts at the beginning of the text it was made with, overwriting it (`StringStr
 "Xbc"). `getline(stream, line[, delimiter])` reads it from where the last read stopped, the last line without a
 delimiter too, and keeps a `\r` (a String has no lines of a file). Its state is an InFileStream's: reading at the end
 sets the end and fails when nothing was read, and a stream that failed reads nothing until `clear()` (spec
-library/string_stream_writes_and_reads_a_string). It has no `>>`, `get`, `read` or seeking yet: a program that calls
-one does not compile.
+library/string_stream_writes_and_reads_a_string). `read`, `tellg`, `seekg`, `tellp` and `seekp` are std's: the places of
+reading and writing are two, and one outside the text fails (spec library/string_stream_reads_and_seeks). A stream that
+is not good writes nothing either. It has no `>>` or `get` yet: a program that calls one does not compile.
