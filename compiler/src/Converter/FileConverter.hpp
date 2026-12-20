@@ -786,7 +786,8 @@
     // UE::Math;`). Written qualified by the first namespace, `UE::Geometry::TVector`, it is found as C++ finds it
     // ([namespace.qual] 2). A name before `::` (beforeColons) is a namespace's or a type's only ([basic.lookup.qual] 1:
     // Unreal's `LowLevelTasks::FScheduler::Get()` after `using namespace LowLevelTasks;` is the namespace's, not its
-    // log category LowLevelTasks::LowLevelTasks). With unit, what C++ finds: a declaration this file's translation unit
+    // log category LowLevelTasks::LowLevelTasks), the scope's types including those a macro declares (Eigen's MatrixXd
+    // of EIGEN_MAKE_TYPEDEFS, in Blender's slim `MatrixXd::Zero(...)`, which the parse's typeNames lack). With unit, what C++ finds: a declaration this file's translation unit
     // does not see is none (unitDeclares); written qualified, the name would be another file's, which kpp sees, where C++
     // found a global one.
     bool namespaceFinds(const std::string& key, const std::string& name, bool beforeColons = false, bool unit = false) const
@@ -799,7 +800,8 @@
         pending.pop_back();
         if (auto it = scopeNames->find(scope); it != scopeNames->end() && it->second.count(name) &&
                                                (!beforeColons || scopeNames->count(scope + name + "::") ||
-                                                (programNames && programNames->typeNames.count(name))) &&
+                                                (programNames && programNames->typeNames.count(name)) ||
+                                                (scopeTypeNames && typeNamedIn(scope, name))) &&
                                                (!unit || unitDeclares(scope, name)))
           return true;
         if (namespaceDirectives)
