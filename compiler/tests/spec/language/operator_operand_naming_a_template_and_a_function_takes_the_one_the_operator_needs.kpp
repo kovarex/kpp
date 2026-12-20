@@ -1,0 +1,47 @@
+// spec: a function's name given to an operator whose parameter is a pointer to function picks, from its overload set, the function of the pointer's type ([over.over]), also where a function template of the name is declared before it: `out << hex`, as std::ostream's manipulators are given, with the library's text piece hex(value) beside the manipulator hex(Ios&); clang prints `16 5 4`
+// found adding C++'s streams to the library (2026-12-20): `std::cout << std::hex` was "`std::hex` names several functions ... and nothing here gives the type that chooses one of them", the walk having typed the name as the template declared first, so no operator<< took it; a call `apply(b, hex)` chose right
+class Base
+{
+public:
+  i32 base = 10;
+};
+
+class Out : public Base
+{
+public:
+  i32 n = 0;
+};
+
+namespace pieces
+{
+  template<typename T>
+  i32 hex(T value, i32 digits = 0) { return (i32)value + digits; }
+
+  Base& hex(Base& s)
+  {
+    s.base = 16;
+    return s;
+  }
+}
+
+Out& operator<<(Out& o, Base& (*manipulator)(Base&))
+{
+  manipulator(o);
+  return o;
+}
+
+Out& operator<<(Out& o, Out& (*manipulator)(Out&)) { return manipulator(o); }
+
+Out& operator<<(Out& o, i32 v)
+{
+  o.n = v;
+  return o;
+}
+
+int main()
+{
+  Out out;
+  out << pieces::hex << 5;
+  std::println(out.base, " ", out.n, " ", pieces::hex(3, 1));
+  return 0;
+}

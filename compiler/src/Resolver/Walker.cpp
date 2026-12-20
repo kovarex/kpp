@@ -4392,6 +4392,18 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
     else if (noneInInstance)
       l = Lookup{};
   }
+  // A name of several functions without template arguments is typed as its first plain function, not as a template declared
+  // before it, whose type no argument deduces here: an operator's candidates are chosen by its operands' types, so `out << hex`
+  // beside a `template<typename T> DigitsText hex(T, i32)` found no operator<< taking a pointer to hex(Ios&), and the name was
+  // "names several functions" (until 2026-12-20). Which function the name means is still chosen by its target (bindTemplateAddress).
+  if (l.decl && l.decl->kind == NodeKind::FunctionDecl && !l.decl->templateParams.empty() && l.overloads && l.overloads->size() > 1 &&
+      !e->name.empty() && !e->name.last().hasTemplateArgs)
+    for (const Entry& entry : *l.overloads)
+      if (entry.decl && entry.decl->kind == NodeKind::FunctionDecl && entry.decl->templateParams.empty())
+      {
+        l.decl = entry.decl;
+        break;
+      }
   e->resolved = l.decl;
   // A template-id naming a variable: `println(ll < u, " ", sc >> 1)` reads `ll<u, " ", sc>` and then
   // `> 1` (design.md 22: the token after the `>` decides), which is an error, never the variable with
