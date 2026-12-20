@@ -1,0 +1,30 @@
+// <regex>'s functions called bare, found by their std::Regex argument with no using-declaration (OpenColorIO's
+// FileRules.cpp, `return regex_match(path, reg);`): the library's. A program's own function of the name, which the
+// call finds, stays the program's.
+
+struct Pattern { i32 size; };
+
+namespace own
+{
+bool regex_match(const std::String& text, const Pattern& p) { return i32(text.size()) == p.size; }
+bool sized(const std::String& text) { return regex_match(text, Pattern{3}); }
+}
+
+private bool matches(const char* path, const std::String& pattern)
+{
+  const std::Regex reg(pattern);
+  return std::regexMatch(path, reg);
+}
+
+private bool contains(const std::String& text, const std::String& pattern)
+{
+  const std::Regex reg(pattern);
+  std::SMatch found;
+  return std::regexSearch(text, found, reg) && found.size() == 1;
+}
+
+i32 main()
+{
+  return matches("a.exr", ".*\\.exr") && !matches("a.exr.gz", ".*\\.exr") && contains("shot_acescg.exr", "acescg") &&
+         own::sized("abc") && !own::sized("abcd") ? 0 : 1;
+}
