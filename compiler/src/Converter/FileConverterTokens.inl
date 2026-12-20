@@ -1901,7 +1901,8 @@
           counts.add("bare std names a using-directive or a header's using-declaration finds qualified in a macro's text");
         }
         else if (auto used = stdUsingNames.find(name); used != stdUsingNames.end() && used->second.begin <= offset &&
-                                                         (used->second.end >= toks.size() || offset < toks[used->second.end].offset))
+                                                         (used->second.end >= toks.size() || offset < toks[used->second.end].offset) &&
+                                                         !memberBeforeStdUsing(name, used->second, offset))
         {
           out.append(s, written, start - written);
           out += "std::";
@@ -5366,6 +5367,7 @@
             StdUsingName& used = stdUsingNames[name];
             used.kppName = known->second;
             used.begin = std::min(used.begin, t.offset);
+            used.last = t.offset;
             used.end = std::max(used.end, end);
             removeWholeLine(t.offset, endOffset(i + 4));
             counts.add("using-declarations of std names removed");
@@ -5390,6 +5392,7 @@
           used.kppName = name;
           used.global = true;
           used.begin = std::min(used.begin, t.offset);
+          used.last = t.offset;
           used.end = std::max(used.end, end);
           removeWholeLine(t.offset, endOffset(i + 4));
           counts.add("using-declarations of std names with no kpp name removed");
@@ -5418,7 +5421,8 @@
         if (t.getKind() == TokenKind::Identifier && !stdUsingNames.empty() &&
             !(i > 0 && (toks[i - 1].is(P::Dot) || afterMemberArrow(i) || toks[i - 1].is(P::ColonColon))))
           if (auto used = stdUsingNames.find(std::string(spelling(i)));
-              used != stdUsingNames.end() && i < used->second.end && !declaredNameAt(i))
+              used != stdUsingNames.end() && i < used->second.end && !declaredNameAt(i) &&
+              !memberBeforeStdUsing(std::string(spelling(i)), used->second, t.offset))
           {
             // (A declaration of the name is its own, as atomic_queue's `friend void swap(AtomicQueueB& a, AtomicQueueB& b)`
             // after the member swap whose body says `using std::swap;`. So is a call C++ makes of the program's function
