@@ -538,6 +538,25 @@
                 removeDecl(d);
                 counts.add("declarations of classes defined nowhere and named by no type removed");
               }
+              // (one in a source file's anonymous namespace is the file's own, `private` as its specializations are written:
+              // abseil's charconv.cc, `template <typename FloatType> struct FloatTraits;` and `template <> struct
+              // FloatTraits<double> { ... };`, which the resolver gives no definition. Kept once in each file that declares one
+              // of the name, not once in the program)
+              else if (!in.c && namespaceScope && unwrapped && !isHeader() && opaqueKept && !c->templateParams.empty() && !macroDefined &&
+                       (!def || def == c || specializedOnly) && c->name.parts.size() == 1 && !headerSharedNames.count(cDeclName(c)))
+              {
+                if (opaqueKept->insert(in.path.string() + "\n" + global.qualifiedName(c)).second)
+                {
+                  uint32_t start = declStart(c);
+                  while (start < text.size() && (text[start] == ' ' || text[start] == '\t'))
+                    ++start;
+                  if (cPrivateAt.insert(start).second)
+                    cInsertBefore(start, "private ");
+                  counts.add("primary templates only specialized kept, private to their file");
+                }
+                else
+                  removeDecl(d);
+              }
               else if (namespaceScope && opaqueKept && !macroDefined && (!def || def == c || specializedOnly || definedInLeftOutFile) &&
                   opaqueKept->insert(global.qualifiedName(c)).second)
               {
