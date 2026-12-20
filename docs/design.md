@@ -2736,7 +2736,9 @@ core language", "Grammar parseable without name lookup").
   In that input a lambda first makes an object, as C++ reads it: no parameter starts with `[` but an attribute's
   `[[`. At namespace scope, so do names followed by a call, `NAME(...)` up to the `,` or `)` after it, where the list
   ends the declaration (`static const Span<const char *> words(words_data, ARRAY_SIZE(words_data));`, a macro the
-  input leaves unexpanded): as parameters, the call would be a parenthesized name. A body's `extern` declares a
+  input leaves unexpanded): as parameters, the call would be a parenthesized name. Names alone make an object where
+  each is a variable, an enumerator or a function, a static data member's definition too (`const Style
+  Widget::bold(WIDE, Mode::Bold);`), whose names are looked up in its class first. A body's `extern` declares a
   function whatever its parameters, since an extern takes no initializer, and the converter removes a C++ one: it
   names the program's function, which kpp sees from every body. A typedef's declarator is a function type wherever it
   looks like one (`typedef i32 Local(i32, i32);` in a body), and one with an initializer is an error: what its

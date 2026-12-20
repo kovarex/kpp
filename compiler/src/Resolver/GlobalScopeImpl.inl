@@ -45,6 +45,7 @@
   std::vector<std::pair<FunctionDecl*, Scope*>> deferredFunctions; // Out-of-line member function definitions.
   std::vector<std::pair<VariableDecl*, Scope*>> deferredVariables; // Out-of-line static data member definitions.
   std::vector<std::pair<DeductionGuideDecl*, Scope*>> deferredGuides; // Deduction guides, attached to their class templates by finishIndex.
+  std::vector<std::pair<FunctionDecl*, Scope*>> memberObjectCandidates; // `T C::five(a, m);` likewise
   std::vector<std::pair<FunctionDecl*, Scope*>> objectCandidates; // `T five(a, m);`: an object when a and m are variables (finishIndex).
   std::vector<ParsedFile*> castFiles; // files with `(name) op x` candidates (ParsedFile::castCandidates), for finishIndex
   std::vector<ParsedFile*> lambdaFiles; // files with lambdas' template parameter lists (ParsedFile::templateLambdas), for finishIndex
@@ -148,16 +149,19 @@
   // with unnamed parameters of the types a and m: when every name is a variable (or an enumerator
   // or a function) instead, an object constructed from them (design.md rule 2: no most vexing
   // parse), which replaces the function in its scope and among its file's or namespace's
-  // declarations. Run by finishIndex, when every name is known.
-  void objectFromFunctionDeclaration(FunctionDecl* f, Scope* scope)
+  // declarations. Run by finishIndex, when every name is known. cls: the class of a static data member's definition,
+  // `T C::five(a, m);`, whose names are looked up in it first. The object, or null where the function stands.
+  VariableDecl* objectFromFunctionDeclaration(FunctionDecl* f, Scope* scope, Scope* cls = nullptr)
   {
     for (Expr* a : f->objectArgs)
     {
-      Decl* d = lookupQualified(static_cast<NameExpr*>(a)->name, scope, nullptr, 0).decl;
+      Decl* d = cls ? lookupQualified(static_cast<NameExpr*>(a)->name, cls, nullptr, 0).decl : nullptr;
+      if (!d)
+        d = lookupQualified(static_cast<NameExpr*>(a)->name, scope, nullptr, 0).decl;
       bool value = d && ((d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef)) || d->kind == NodeKind::EnumeratorDecl ||
                          d->kind == NodeKind::FunctionDecl);
       if (!value)
-        return; // a type (or nothing known): the function stands
+        return nullptr; // a type (or nothing known): the function stands
     }
     Arena& arena = instanceArena();
     auto* v = arena.make<VariableDecl>();
@@ -179,7 +183,7 @@
     init->braced = false;
     v->init = init;
     uint32_t symbol = functionSymbol(f->name);
-    if (const std::vector<Entry>* entries = scope->find(symbol))
+    if (const std::vector<Entry>* entries = f->name.parts.size() == 1 ? scope->find(symbol) : nullptr)
       for (Entry& e : const_cast<std::vector<Entry>&>(*entries))
       {
         if (e.decl == f)
@@ -193,6 +197,7 @@
     for (Decl*& sibling : siblings)
       if (sibling == f)
         sibling = v;
+    return v;
   }
   // A class template's deduction guides, each as a function (template) returning the class it
   // deduces: built by finishIndex (single-threaded), only read after.
