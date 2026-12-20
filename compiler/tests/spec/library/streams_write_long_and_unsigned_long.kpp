@@ -1,0 +1,23 @@
+// spec: the output streams and cerr write C's long and unsigned long as std::ostream's inserters do, and an enumeration over unsigned long as its number ([ostream.inserters.arithmetic])
+// found 2026-12-20 converting OpenColorIO for Blender: an OutStream had no inserter of long, which i32's, i64's and double's tied for, 53 errors "is ambiguous"
+extern "C" import "stdio.h";
+enum Flags : unsigned long { None = 0, Lossless = 7 };
+i32 main()
+{
+  long low = -2147483647;
+  unsigned long high = 4294967295ul;
+  std::StringStream text;
+  text << low << ' ' << high << ' ' << Lossless << ' ' << 5l << ' ' << 6ul;
+  std::println(text.str());
+  fflush(stdout);
+  freopen("streams_write_long_and_unsigned_long.err", "wb", stderr);
+  std::cerr << low << ' ' << high << ' ' << Lossless << std::endl;
+  fclose(stderr);
+  std::InFileStream written("streams_write_long_and_unsigned_long.err");
+  std::String line;
+  std::getline(written, line);
+  written.close();
+  std::println(line);
+  remove("streams_write_long_and_unsigned_long.err");
+  return 0;
+}
