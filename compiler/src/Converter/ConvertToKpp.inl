@@ -3344,7 +3344,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           continue;
         uint32_t a = tk[from].offset;
         uint32_t b = splitShr ? tk[k].offset + 1 : tk[k - 1].offset + tk[k - 1].length;
-        carriedTemplateDefaults[def].push_back({i, mapStd(std::string(in.text.substr(a, b - a)))});
+        carriedTemplateDefaults[def].push_back({i, mapStd(std::string(in.text.substr(a, b - a))), declaration->file, a, b});
       }
     };
     // A parameter's default argument as its file writes it (after the `=`: the expression node's token can sit inside

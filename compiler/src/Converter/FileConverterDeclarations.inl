@@ -558,13 +558,8 @@
             structAsClass(c);
             if (carriedTemplateDefaults)
               if (auto cd = carriedTemplateDefaults->find(c); cd != carriedTemplateDefaults->end())
-                for (auto& [index, value] : cd->second)
-                  if (index < c->templateParams.size())
-                    if (uint32_t end = templateParameterEnd(c->templateParams[index]->token); end != UINT32_MAX)
-                    {
-                      insert(endOffset(end - 1), " = " + value);
-                      counts.add("default template arguments carried from forward declarations");
-                    }
+                for (const CarriedTemplateDefault& carried : cd->second)
+                  carryTemplateDefault(c->templateParams, carried);
             if (memberOverrides)
               if (auto mo = memberOverrides->find(prefix + nameText(c->name, symbols)); mo != memberOverrides->end() && !mo->second.replaces.empty())
                 for (Decl* member : c->members)
@@ -703,13 +698,8 @@
             }
             if (f->body && carriedTemplateDefaults)
               if (auto cd = carriedTemplateDefaults->find(f); cd != carriedTemplateDefaults->end())
-                for (auto& [index, value] : cd->second)
-                  if (index < f->templateParams.size())
-                    if (uint32_t end = templateParameterEnd(f->templateParams[index]->token); end != UINT32_MAX)
-                    {
-                      insert(endOffset(end - 1), " = " + value);
-                      counts.add("default template arguments carried from forward declarations");
-                    }
+                for (const CarriedTemplateDefault& carried : cd->second)
+                  carryTemplateDefault(f->templateParams, carried);
             if (f->body && carriedDefaults)
               if (auto cd = carriedDefaults->find(f); cd != carriedDefaults->end())
                 for (auto& [index, value] : cd->second)
@@ -2339,6 +2329,29 @@
           return UINT32_MAX;
       }
       return UINT32_MAX;
+    }
+
+    // A default template argument that a declaration that goes gives, written at its definition's parameter (the
+    // index's in params, the definition's). Where the declaration is in this file its text is the token pass's
+    // conversion of it, taken once every edit inside it is known (run(), sameFileTemplateDefaults): a function-like
+    // macro written out at its uses there (fast_float's `typename = FASTFLOAT_ENABLE_IF(is_supported_float_type<T>::value)`,
+    // `typename std::enable_if<(__VA_ARGS__), int>::type`, on the declarations of its two from_chars overloads before their
+    // definitions) and the library's names in it (std::EnableIf, std::isFloatingPoint) are as the declaration's own
+    // conversion writes them. Until 2026-12-20 the carried text was the declaration's as written, the macro's name
+    // left unexpanded, "'FASTFLOAT_ENABLE_IF' is not declared", and each call of from_chars ambiguous between the two
+    // overloads. Another file's declaration gives its text with std:: names mapped (mapStdText).
+    void carryTemplateDefault(Span<Decl*> params, const CarriedTemplateDefault& carried)
+    {
+      if (carried.index >= params.size())
+        return;
+      uint32_t end = templateParameterEnd(params[carried.index]->token);
+      if (end == UINT32_MAX)
+        return;
+      if (carried.file && carried.file == in.parsed && carried.begin < carried.end && carried.end <= text.size())
+        sameFileTemplateDefaults.push_back({endOffset(end - 1), carried.begin, carried.end});
+      else
+        insert(endOffset(end - 1), " = " + carried.text);
+      counts.add("default template arguments carried from forward declarations");
     }
 
     // Whether d is a template written for any std::variant<T...>: its signature (template header,
