@@ -177,8 +177,13 @@ namespace projects
            commit.c_str(), target.c_str(), configuration.c_str(), rounds, rounds == 1 ? "" : "s");
     for (const Measurement::Edit& e : m.edits)
       printf("edits, and puts back after each build: %s\n  \"%s\"\n  -> \"%s\"\n", (root / e.file).make_preferred().string().c_str(), e.from.c_str(), e.to.c_str());
-    printf("clean build: the compile server stopped, build\\%s deleted, the C and C++ libraries (build\\clib) kept\n", configuration.c_str());
-    printf("whole build: build\\%s and build\\clib deleted too\n", configuration.c_str());
+    // The C libraries' directory of each executable's platform (build\clib, build\clib-linux, ...: clibDirectory), which
+    // its whole build deletes (build\clib alone left a Linux build's libraries built, its whole build a clean one).
+    auto clibOf = [&](const std::string& t) { return clibDirectory(root, {}, targetPlatform(*findCell(d, t, configuration), request)); };
+    std::string clib = clibOf(target).lexically_relative(root).make_preferred().string();
+    printf("clean build: the compile server stopped, build%c%s deleted, the C and C++ libraries (%s) kept\n", char(fs::path::preferred_separator),
+           configuration.c_str(), clib.c_str());
+    printf("whole build: build%c%s and %s deleted too\n", char(fs::path::preferred_separator), configuration.c_str(), clib.c_str());
     if (!compareDirectory.empty())
       printf("compared with: %s\n", compareDirectory.string().c_str());
     fs::path log = root / "build" / "measure.txt";
@@ -310,7 +315,7 @@ namespace projects
       ++r;
       for (const std::string& t : targets)
       {
-        if (!stopAll() || !erase(root / "build" / configuration) || !erase(root / "build" / "clib") || !build(t, &rows[r]) || !compare(rows[r]))
+        if (!stopAll() || !erase(root / "build" / configuration) || !erase(clibOf(t)) || !build(t, &rows[r]) || !compare(rows[r]))
           return 1;
         ++r;
       }

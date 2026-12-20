@@ -1249,6 +1249,8 @@ void build(Project& project)
     # (and how busy other work kept the machine during each build, H 2026-11-12: a round's line ends
     # with it, the heading has the most of them, a row above 10% is marked *)
     if ($output -notmatch 'other work during the builds at most \d+% of the machine') { Fail "kpp measure: no `"other work during the builds at most N% of the machine`"`n$output" }
+    # (the whole build deletes the C libraries of its platform's directory, build\clib on Windows: build\clib-linux on Linux)
+    if ($output -notmatch 'whole build: build\\debug and build\\clib deleted too') { Fail "kpp measure: no `"whole build: build\debug and build\clib deleted too`"`n$output" }
     foreach ($row in 'Edit of one function', 'Edit of one function, undone', 'Clean build of hello, libraries already built',
                      'Whole build of hello.exe, every library included', 'Whole build of again.exe, every library included')
     {

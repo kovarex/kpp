@@ -1367,9 +1367,10 @@ m.compare("whole game", "...");     // an executable's whole build's
   - per `edit`: the file's text replaced, `kpp TARGET CONFIGURATION` (through the compile server, the
     program built before the round, untimed), the file put back, built again (the row ", undone");
   - the clean build: `kpp --stop-server`, `build\CONFIGURATION` deleted, the C and C++ libraries
-    (`build\clib`) and the import cache kept, then the build, which starts the server again;
-  - per executable, its whole build: the server stopped, `build\CONFIGURATION` and `build\clib`
-    deleted, `kpp EXECUTABLE CONFIGURATION`.
+    (`build\clib`, `build\clib-linux` for Linux, ...: the platform's) and the import cache kept, then the build,
+    which starts the server again;
+  - per executable, its whole build: the server stopped, `build\CONFIGURATION` and its platform's C and C++
+    libraries deleted, `kpp EXECUTABLE CONFIGURATION`.
   Each time is the build command's wall time from start to exit, the link and the after-build step
   included, and every build must write its executable anew (else the measurement stops).
 - **`--compare DIR`**: after each row, its `compare` command (by the edit's row, `clean`, or `whole EXECUTABLE`), run
