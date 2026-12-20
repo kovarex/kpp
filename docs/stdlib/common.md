@@ -238,4 +238,5 @@ calls it), RegularInvocable is Invocable (each subsumes the other, as in C++), P
 result converts to bool. MakeSigned (std::make_signed_t, [meta.trans.sign]) of an unsigned integer type is the signed
 one of its size (MakeSigned<u32> is i32), of a signed one itself, of a character type or an enumeration the signed
 integer type of its size, keeping const and volatile; of bool, a class or a float no type. MakeUnsigned
-(std::make_unsigned_t) is the same with unsigned types.
+(std::make_unsigned_t) is the same with unsigned types. TypeIdentity (std::type_identity_t) is T itself, where no argument
+deduces T: a parameter of it takes its T from the other parameters or the template's arguments.

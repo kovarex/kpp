@@ -2827,7 +2827,7 @@
     {"is_member_object_pointer_v", "std::isMemberObjectPointer"},
     {"alignment_of_v", "std::alignmentOf"},
     {"add_const_t", "std::AddConst"}, {"add_lvalue_reference_t", "std::AddLvalueReference"},
-    {"remove_cv", "std::RemoveCv"}, {"is_const", "std::IsConst"}, {"is_same", "std::IsSame"}, {"is_constructible", "std::IsConstructible"}, {"is_assignable", "std::IsAssignable"}, {"is_assignable_v", "std::isAssignable"}, {"invoke_result_t", "std::InvokeResult"},
+    {"remove_cv", "std::RemoveCv"}, {"is_const", "std::IsConst"}, {"is_same", "std::IsSame"}, {"is_constructible", "std::IsConstructible"}, {"is_assignable", "std::IsAssignable"}, {"is_assignable_v", "std::isAssignable"}, {"invoke_result_t", "std::InvokeResult"}, {"type_identity_t", "std::TypeIdentity"},
     {"is_enum", "std::IsEnum"}, {"is_convertible", "std::IsConvertible"}, {"negation", "std::Negation"},
     {"conjunction", "std::Conjunction"}, {"disjunction", "std::Disjunction"},
     {"make_unsigned_t", "std::MakeUnsigned"}, {"make_signed_t", "std::MakeSigned"}, {"conditional", "std::Conditional"},

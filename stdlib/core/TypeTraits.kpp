@@ -42,6 +42,13 @@ struct IsAssignable : BoolConstant<isAssignable<T, U>> {};
 template<typename F, typename... Args>
 using InvokeResult = decltype(invoke(declval<F>(), declval<Args>()...));
 
+// std::type_identity_t: T itself, where no argument deduces T (a parameter `TypeIdentity<T> x` takes its T from the
+// other parameters, or the template's arguments, and converts its argument to it).
+template<typename T>
+struct TypeIdentityOf { using Type = T; };
+template<typename T>
+using TypeIdentity = typename TypeIdentityOf<T>::Type;
+
 template<typename T>
 struct IsConst : FalseType {};
 template<typename T>
