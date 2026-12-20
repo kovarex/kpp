@@ -936,10 +936,13 @@ namespace
   //   catchpads (a try's catch, the catchswitch of a noexcept function that may throw, target.hpp's seh()) and
   //   cleanuppads (funclets: a local's destructor run while an exception passes), writing their scope table;
   // - one that reaches a thread-local variable (llvm.threadlocal.address, or the variable named otherwise);
-  // - one that is dllexport.
+  // - one that is dllexport, or a weak definition outside a comdat (a C header's inline function), of which TPDE writes
+  //   no COFF.
   bool beyondTpde(const kir::Function& function, bool coff)
   {
     if (coff && function.dllStorage == kir::GlobalValue::DLLExportStorageClass)
+      return true;
+    if (coff && function.isWeakForLinker() && !function.getComdat())
       return true;
     if (coff && function.hasPersonalityFn() && windowsPadsBeyondTpde(function))
       return true;

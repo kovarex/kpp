@@ -112,8 +112,9 @@ into an x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR), on Linux (clang) or W
   COFF's sections (`coff_select_section`) and constructor lists (`coff_structors`), load the address of a dllimport, an
   extern_weak and a MinGW declared variable from the pointer that holds it (`coff_indirect_sym`: `__imp_name`, a
   `.refptr.name` stub), and leave to LLVM the global TPDE writes no COFF of (llvm.used, dllexport, a weak definition
-  outside a comdat) and the function with a thread-local access, a personality other than `__C_specific_handler` or
-  a landingpad. Its exception handling is Windows' catches and cleanups (`compile_invoke_coff`): an invoke's chain
+  outside a comdat: a function alone, named in `failed_functions`, a variable with its module) and the function with
+  a thread-local access, a personality other than `__C_specific_handler` or a landingpad. Its exception handling is
+  Windows' catches and cleanups (`compile_invoke_coff`): an invoke's chain
   read from the IR (`coff_unwind_actions`: a cleanuppad's funclet, then the pad its cleanupret unwinds to
   (`coff_cleanup_unwind`); each catchswitch's catchpads, a filter function and the catchpad's block, then the
   catchswitch it unwinds to), a catchswitch no code, a catchpad's block where the unwinder continues in the function's

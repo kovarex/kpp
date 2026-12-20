@@ -540,6 +540,10 @@ public:
     if (!sec.valid()) [[unlikely]] {
       TPDE_LOG_ERR("unable to determine section for function {}",
                    std::string_view(func->getName()));
+      if constexpr (is_coff) { // kpp: (a function COFF writes no section of
+                               // is left to LLVM, not its module)
+        this->failed_functions.push_back(func->getName().str());
+      }
       return false;
     }
     if (this->text_writer.get_sec_ref() != sec) {
