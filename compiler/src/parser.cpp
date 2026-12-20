@@ -8833,6 +8833,8 @@ namespace
             result = true; // `BoundVert *(found[3]) = {...};`: the type took the `*`, the name and its bounds follow in parentheses
           else if (at(P::LBracket) && autoUnderRefs(t))
             result = true;
+          else if (at(Kw::static_) || at(Kw::thread_local_) || at(Kw::constexpr_) || at(Kw::inline_))
+            result = true; // `TDesc<N, T...> static const Desc(...)`: the specifiers after the type (Unreal's RHIBreadcrumbs.h)
         }
       }
       restore(save);
