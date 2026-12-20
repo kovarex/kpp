@@ -6100,6 +6100,37 @@
             i = n + 2;
             continue;
           }
+          if (name.compare(0, 6, "basic_") == 0 && n + 3 < toks.size() && toks[n + 1].is(P::Less) && toks[n + 2].is(Kw::char_))
+          {
+            // A stream class template of char's, `std::basic_ostream<char>` (and `<char, std::char_traits<char>>`): the
+            // library's stream of it (docs/stdlib/streams.md). Another character type's (`basic_ostream<CharT>`,
+            // `basic_ostream<wchar_t>`) keeps its `std::`: kpp has no wide streams, and that stays an error naming it.
+            static const std::map<std::string_view, std::string_view> charStreams = {
+              {"basic_ios", "std::Ios"}, {"basic_istream", "std::InStream"}, {"basic_ostream", "std::OutStream"},
+              {"basic_iostream", "std::IoStream"}, {"basic_stringstream", "std::StringStream"},
+              {"basic_istringstream", "std::StringStream"}, {"basic_ostringstream", "std::StringStream"},
+              {"basic_ifstream", "std::InFileStream"}, {"basic_ofstream", "std::OutFileStream"}, {"basic_fstream", "std::FileStream"}};
+            auto stream = charStreams.find(name);
+            // (the token that closes the arguments: `>` after char, or the traits' `>>` or `> >`)
+            uint32_t close = UINT32_MAX;
+            if (toks[n + 3].is(P::Greater))
+              close = n + 3;
+            else if (n + 10 < toks.size() && toks[n + 3].is(P::Comma) && spelling(n + 4) == "std" && toks[n + 5].is(P::ColonColon) &&
+                     spelling(n + 6) == "char_traits" && toks[n + 7].is(P::Less) && toks[n + 8].is(Kw::char_))
+            {
+              if (toks[n + 9].is(P::Shr))
+                close = n + 9;
+              else if (toks[n + 9].is(P::Greater) && toks[n + 10].is(P::Greater))
+                close = n + 10;
+            }
+            if (stream != charStreams.end() && close != UINT32_MAX)
+            {
+              replace(t.offset, endOffset(close) - t.offset, std::string(stream->second));
+              counts.add("std stream class templates of char written as the library's streams");
+              i = close;
+              continue;
+            }
+          }
           if (name == "regex_constants" && n + 2 < toks.size() && toks[n + 1].is(P::ColonColon))
           {
             // std::regex_constants' types, in the library's names (Regex.kpp, docs/stdlib/regex.md); its constants keep

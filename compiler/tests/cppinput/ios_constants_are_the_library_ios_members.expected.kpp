@@ -1,0 +1,59 @@
+// cppinput: the constants C++ code reaches through std::Ios and std::Ios are the library Ios's of the same names
+// (docs/stdlib/streams.md): the format flags (fixed, hex, left, ... and the groups floatfield, basefield, adjustfield),
+// the state bits (goodbit, eofbit, failbit, badbit), the open modes (in, out, app, ate, trunc, binary), the seek
+// directions (beg, cur, end), and ios::sync_with_stdio. As ceres's and abseil's code sets a stream's flags
+// (`os.setf(std::Ios::scientific, std::Ios::floatfield)`, `std::Ios::adjustfield`), OpenEXR checks a stream's
+// state (`is.rdstate() & std::Ios::failbit`) and opens its files (`std::Ios::binary | std::Ios::in`).
+
+i32 main()
+{
+	std::Ios::sync_with_stdio(false);
+	i32 failures = 0;
+	std::StringStream os;
+	os.setf(std::Ios::scientific, std::Ios::floatfield);
+	os.precision(3);
+	os << 1234.5;
+	os.unsetf(std::Ios::floatfield);
+	os << ' ';
+	os.setf(std::Ios::hex, std::Ios::basefield);
+	os.setf(std::Ios::showbase | std::Ios::uppercase);
+	os << 255;
+	os.setf(std::Ios::dec, std::Ios::basefield);
+	os.unsetf(std::Ios::showbase | std::Ios::uppercase);
+	os << ' ';
+	os.width(5);
+	os.setf(std::Ios::left, std::Ios::adjustfield);
+	os << 42;
+	os << '|';
+	os.width(5);
+	os.setf(std::Ios::internal, std::Ios::adjustfield);
+	os.setf(std::Ios::showpos);
+	os << 7;
+	if (os.str() != "1.234e+03 0XFF 42   |+   7") ++failures;
+	if ((os.flags() & std::Ios::showpos) != std::Ios::showpos) ++failures;
+
+	std::StringStream is(std::String("12 x"));
+	i32 value = 0;
+	is >> value >> value;
+	if (!(is.rdstate() & std::Ios::failbit) || (is.rdstate() & std::Ios::badbit)) ++failures;
+	is.clear();
+	if (is.rdstate() != std::Ios::goodbit) ++failures;
+	is.seekg(0, std::Ios::end);
+	is.seekg(-1, std::Ios::cur);
+	char c = 0;
+	is.get(c);
+	if (c != 'x') ++failures;
+	is.get(c);
+	if (!(is.rdstate() & std::Ios::eofbit)) ++failures;
+	is.clear();
+	is.seekg(0, std::Ios::beg);
+	is >> value;
+	if (value != 12) ++failures;
+
+	std::StringStream app(std::String("ab"), std::Ios::in | std::Ios::out | std::Ios::app);
+	app << "c";
+	std::StringStream ate(std::String("ab"), std::Ios::out | std::Ios::ate);
+	ate << "c";
+	if (app.str() != "abc" || ate.str() != "abc") ++failures;
+	return failures;
+}

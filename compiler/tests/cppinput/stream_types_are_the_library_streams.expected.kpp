@@ -1,0 +1,58 @@
+// cppinput: C++'s stream types of <ios>, <istream>, <ostream> and <fstream> are the library's (docs/stdlib/streams.md):
+// ios, ios_base and basic_ios<char> are Ios, iostream IoStream, fstream FileStream, streamoff StreamOff and streampos
+// StreamPos, a stream class template of char's (`basic_ostream<char, char_traits<char>>`) the library's stream, and
+// the type members C++ reaches through ios and ios_base (fmtflags, iostate, openmode, seekdir, off_type, pos_type) are
+// Ios's of the same names. (A string stream reaches its Ios through an ostream here: an IoStream has two Ios bases, so
+// it converts to no Ios&, docs/stdlib/streams.md.) As OpenEXR's ImfStdIO.cpp keeps a stream's state (`std::Ios::iostate`),
+// its streams' places (`std::StreamOff`, `std::StreamPos`) and reads and writes one stream (`std::IoStream`), and
+// as yaml-cpp and OpenColorIO save a stream's formatting (`std::Ios::fmtflags flags = os.flags();`).
+
+private void restoreFormat(std::Ios& stream, std::Ios::fmtflags flags, std::StreamSize precision)
+{
+	stream.flags(flags);
+	stream.precision(precision);
+}
+
+private bool good(const std::Ios& stream) { return stream.good(); }
+private void writeTo(std::OutStream& out, i32 value) { out << value; }
+
+private std::StreamOff skip(std::InStream& in, std::StreamOff count)
+{
+	std::StreamPos before = in.tellg();
+	in.seekg(count, std::Ios::cur);
+	return std::StreamOff(in.tellg() - before);
+}
+
+private void writeTwice(std::IoStream& stream, const std::String& text) { stream << text << text; }
+
+i32 main()
+{
+	i32 failures = 0;
+	std::StringStream s;
+	std::OutStream& os = s;
+	std::Ios::fmtflags flags = s.flags();
+	std::StreamSize precision = s.precision();
+	s.setf(std::Ios::fixed, std::Ios::floatfield);
+	s.precision(2);
+	s << 1.5;
+	restoreFormat(os, flags, precision);
+	s << ' ' << 1.5;
+	if (s.str() != "1.50 1.5") ++failures;
+
+	std::Ios::iostate state = s.rdstate();
+	std::Ios::openmode mode = std::Ios::in | std::Ios::out;
+	std::Ios::seekdir direction = std::Ios::beg;
+	std::Ios::off_type offset = 0;
+	std::Ios::pos_type position = 0;
+	if (state != std::Ios::goodbit || !good(os) || mode != (std::Ios::in | std::Ios::out) || direction != std::Ios::beg || offset != 0 || position != 0)
+		++failures;
+
+	std::StringStream in(std::String("abcdef"));
+	if (skip(in, 3) != 3 || in.get() != 'd') ++failures;
+
+	std::StringStream both;
+	writeTwice(both, "ab");
+	writeTo(both, 7);
+	if (both.str() != "abab7") ++failures;
+	return failures;
+}
