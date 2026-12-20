@@ -1,0 +1,30 @@
+// spec: a static assertion's condition evaluates an enumerator of a class template's instance once, however many of the enumerators it depends on read it, as any other constant expression does: a chain of instances, each reading the one before, is as many evaluations as it has links
+// found in ceres with Blender's Eigen, whose expressions assert on chains of evaluators' Flags: the check of one sparse `l = a.transpose() * a - b;` had not ended after 15 s. Before, a static assertion kept no such value: a chain of 6 was "a static assertion whose condition is no constant: an evaluation of more than a million steps"
+extern "C" i32 printf(const char* format, ...);
+
+template<i32 V>
+struct Pick
+{
+  enum { value = V };
+};
+
+template<i32 N>
+struct Level
+{
+  enum { flags = Level<N - 1>::out + 1 };
+  enum { out = Pick<flags>::value + Pick<flags>::value - flags };
+};
+
+template<>
+struct Level<0>
+{
+  enum { flags = 0, out = 0 };
+};
+
+static_assert(Level<30>::out == 30, "one more for each level");
+
+int main()
+{
+  printf("%d %d\n", i32(Level<40>::flags), i32(Level<40>::out));
+  return 0;
+}

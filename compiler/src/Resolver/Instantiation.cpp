@@ -1021,7 +1021,8 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
         if (VariableDecl* primary = primaryVariableTemplate(l))
           v = variableTemplateValue(primary, an.last(), ctx, depth + 1, an.parts.size() > 1 ? (qs.pairs.empty() ? nullptr : &qs) : ctx.subst);
       if (!v)
-        v = constValueOfDecl(l.decl, ctx, depth, qs.pairs.empty() ? nullptr : &qs);
+        v = !qs.pairs.empty() && l.decl->kind == NodeKind::EnumeratorDecl ? memberConstant(l.decl, ctx, qs)
+                                                                          : constValueOfDecl(l.decl, ctx, depth, qs.pairs.empty() ? nullptr : &qs);
       if (!v && l.decl->kind == NodeKind::TemplateParamDecl)
         return types.param(l.decl); // `Num<I>` in a template: the argument is still the parameter (dependent)
     }
