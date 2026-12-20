@@ -7,6 +7,8 @@
   // by its arguments: a base they choose (`Const<Color> : Conditional<c, Value<T>, T>`) is not
   // linked to the class template's scope.
   bool isBaseClass(const Ty* base, const Ty* derived);
+  // A class, or a lambda's closure type, a class too (a base of one: `template<class F> struct Holder : F`).
+  static bool classOrClosure(const Ty* t) { return t->kind == TyKind::Class || t->kind == TyKind::Lambda; }
 
   // Whether a base of class t (directly or deeper) declares a virtual function whose override key
   // (overrideKey) is key: what a member function marked `override` must override (C++

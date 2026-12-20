@@ -2225,6 +2225,13 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
     }
     if (isClass(v.ty) && isClass(pt) && classKey(v.ty) != classKey(pt))
       v = convert(v, types.unqualified(pt), at); // a base, or a conversion operator
+    if (isClass(v.ty) && isLambda(pt))
+    {
+      // A class derived from the closure type: its base's copy, never the derived object's first bytes, and never the
+      // derived temporary itself as the parameter (it is destroyed as a whole).
+      v = convert(v, types.unqualified(pt), at);
+      v.isTemporary = false;
+    }
     if (isLambda(pt))
       requireSameClosure(v.ty, pt, false, at); // (`take(l2)` with `take(decltype(l1))`: an error, never l2's bytes as l1's)
     if (isLambda(pt) && v.isTemporary)
