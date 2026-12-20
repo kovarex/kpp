@@ -394,7 +394,8 @@ auto GlobalScope::Impl::Walker::reflectionSubject(Node* list) const -> Expr*
   if (!c->callee || c->callee->kind != NodeKind::NameExpr || c->args.size() != 1)
     return nullptr;
   const QualifiedName& name = static_cast<NameExpr*>(c->callee)->name;
-  if (name.parts.size() != 1 || name.parts[0].hasTemplateArgs)
+  // (an operator's name has no symbol: `operator[](i).v`, a call of the class's own operator, read the name of symbol UINT32_MAX)
+  if (name.parts.size() != 1 || name.parts[0].hasTemplateArgs || name.parts[0].symbol == UINT32_MAX)
     return nullptr;
   return reflectionListNamed(symbols.name(name.parts[0].symbol)) ? c->args[0] : nullptr;
 }
