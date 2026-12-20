@@ -763,7 +763,7 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
   std::string_view spelled = symbols.name(name.parts[0].symbol);
   if (spelled == "va_start" || spelled == "va_end" || spelled == "va_copy" || spelled == "va_arg" || spelled.starts_with("_mm_") ||
       spelled.starts_with("_MM_") || spelled.starts_with("__sync_") || spelled.starts_with("__atomic_") || gccOverflow(spelled) ||
-      gccCpuid(spelled))
+      gccCpuid(spelled) || gccGeneric(spelled) != GccGeneric::None)
     return;
   // Another file's private name (design.md 15): in a namespace around the code, the innermost first, else at the top level.
   // (Not in a namespace for `::name`, which names the global namespace's: deg_builder_stack.cc's `stream << ::left;`, in
@@ -12892,6 +12892,10 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         if (n->name.parts.size() == 1 && n->name.parts[0].symbol != UINT32_MAX &&
             gccOverflow(symbols.name(n->name.parts[0].symbol)))
           return types.boolType();
+        // clang's type-generic bit builtins, an int, and __builtin_assume, void (gcc_atomics.hpp).
+        if (n->name.parts.size() == 1 && n->name.parts[0].symbol != UINT32_MAX)
+          if (GccGeneric g = gccGeneric(symbols.name(n->name.parts[0].symbol)); g != GccGeneric::None)
+            return g == GccGeneric::Int ? types.intType(32) : types.voidType();
         // cpuid.h's __cpuid and __cpuid_count macros (gcc_atomics.hpp): statements, void.
         if (n->name.parts.size() == 1 && n->name.parts[0].symbol != UINT32_MAX && gccCpuid(symbols.name(n->name.parts[0].symbol)))
           return types.voidType();

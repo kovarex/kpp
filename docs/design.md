@@ -4584,6 +4584,14 @@ lists the files with their stamps, collectFiles), and FreeBSD as a host (host.cp
   product of more than 64 bits (`u64` times `i64`) is an error until it is built: LLVM's 128-bit operation may call
   compiler-rt's __muloti4, which GCC's runtime has not. The fixed forms (`__builtin_sadd_overflow` and their kin) are
   undeclared.
+- **clang's type-generic builtins** `__builtin_clzg`, `__builtin_ctzg` and `__builtin_popcountg` count the leading
+  zeros, trailing zeros and ones of an unsigned integer of any width, an int; the first two take a second argument, an
+  int, that a zero gives, and without one a zero gives its width, as `__builtin_clz` does here (clang leaves it
+  undefined). `__builtin_assume(condition)` does nothing, its condition not evaluated (clang leaves one with side effects
+  unevaluated, and only lets its optimizer assume one without). The walker leaves the names undeclared, as GCC's atomic
+  builtins, and types a call as int or void (gccGeneric); the code generator builds it (genericBuiltin: llvm.ctlz,
+  llvm.cttz, llvm.ctpop of the operand's width); the interpreter evaluates the counts of a constant, a zero's without a
+  second argument no constant, as clang's. An operand that is no unsigned integer is an error, as clang's.
 - **GCC's asm statement.** The parser reads GCC's form after asm, __asm or __asm__: the qualifiers volatile, inline
   and goto, then in parentheses the template and after colons the outputs, inputs, clobbers and an asm goto's labels,
   each operand `[name] "constraint" (expression)`; a string of it is string literals alone (adjacent ones joined, as

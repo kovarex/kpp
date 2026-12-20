@@ -1,0 +1,15 @@
+// spec: clang's type-generic bit builtins of what is no unsigned integer are an error, as clang's: a signed operand, a bool, too many arguments (gcc_generic_bit_builtins_and_assume)
+// error: gcc_generic_bit_builtin_of_no_unsigned_integer_is_error.kpp:6: error: __builtin_ctzg of int32, which is no unsigned integer: its operand is one, as clang's
+// error: gcc_generic_bit_builtin_of_no_unsigned_integer_is_error.kpp:7: error: __builtin_popcountg of bool, which is no unsigned integer: its operand is one, as clang's
+// error: gcc_generic_bit_builtin_of_no_unsigned_integer_is_error.kpp:8: error: __builtin_clzg with 3 arguments: it takes an unsigned integer, and the int a zero gives
+// error: gcc_generic_bit_builtin_of_no_unsigned_integer_is_error.kpp:9: error: __builtin_assume with 2 arguments: it takes a condition
+i32 signedOperand(i32 i) { return __builtin_ctzg(i); }
+i32 truth(bool b) { return __builtin_popcountg(b); }
+i32 three(u32 u) { return __builtin_clzg(u, 1, 2); }
+void two(i32 x) { __builtin_assume(x > 0, x < 9); }
+
+i32 main()
+{
+  two(1);
+  return signedOperand(1) + truth(true) + three(1);
+}

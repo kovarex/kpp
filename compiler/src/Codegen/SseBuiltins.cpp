@@ -2897,6 +2897,55 @@ auto codegen::Emitter::overflowBuiltin(NameExpr* n, CallExpr* c) -> std::optiona
   return Value{over, types.boolType(), false};
 }
 
+// clang's type-generic builtins (gcc_atomics.hpp's gccGeneric), as clang builds them. __builtin_clzg, __builtin_ctzg and
+// __builtin_popcountg: llvm.ctlz, llvm.cttz and llvm.ctpop of the operand's own width, an unsigned integer's, the count an
+// int. A zero's clz and ctz are the second argument where one is given (an int, evaluated after the operand), and
+// otherwise its width, as __builtin_clz's are here (clang leaves them undefined). __builtin_assume: no code, its condition
+// not evaluated, as clang leaves one with side effects (one without only lets its optimizer assume it).
+auto codegen::Emitter::genericBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Value>
+{
+  if (n->name.parts.size() != 1 || n->name.parts[0].symbol == UINT32_MAX)
+    return std::nullopt;
+  std::string name = sym(n->name.parts[0].symbol);
+  GccGeneric kind = gccGeneric(name);
+  if (kind == GccGeneric::None)
+    return std::nullopt;
+  if (kind == GccGeneric::Void)
+  {
+    if (c->args.size() != 1)
+      fail(c, name + " with " + std::to_string(c->args.size()) + " arguments: it takes a condition");
+    return Value{"", types.voidType(), false};
+  }
+  bool count = name == "__builtin_popcountg";
+  if (c->args.empty() || c->args.size() > (count ? 1u : 2u))
+    fail(c, name + " with " + std::to_string(c->args.size()) + " arguments: it takes an unsigned integer" +
+                (count ? std::string() : ", and the int a zero gives"));
+  const Ty* operand = c->args[0]->ty ? types.unqualified(types.stripRef(c->args[0]->ty)) : nullptr;
+  if (!operand || !(operand->kind == TyKind::Int || operand->kind == TyKind::Char) || !operand->isUnsigned)
+    fail(c, name + " of " + (operand ? types.toString(operand, &symbols) : std::string("?")) +
+                ", which is no unsigned integer: its operand is one, as clang's");
+  std::string iN = "i" + std::to_string(operand->bits);
+  std::string v = convert(rvalue(c->args[0]), operand, c).text;
+  std::string fallback = c->args.size() == 2 ? convert(rvalue(c->args[1]), types.intType(32), c).text : std::string();
+  std::string op = name == "__builtin_clzg" ? "llvm.ctlz." : name == "__builtin_ctzg" ? "llvm.cttz." : "llvm.ctpop.";
+  std::string r = count ? sseCall(sseIntrinsic(op + iN, iN, iN), iN, iN + " " + v)
+                        : sseCall(sseIntrinsic(op + iN, iN, iN + ", i1"), iN, iN + " " + v + ", i1 false");
+  if (operand->bits != 32)
+  {
+    std::string sized = newTemp();
+    append(fn, "  ", sized, " = ", operand->bits > 32 ? "trunc " : "zext ", iN, " ", r, " to i32\n");
+    r = sized;
+  }
+  if (!fallback.empty())
+  {
+    std::string zero = newTemp(), chosen = newTemp();
+    append(fn, "  ", zero, " = icmp eq ", iN, " ", v, ", 0\n");
+    append(fn, "  ", chosen, " = select i1 ", zero, ", i32 ", fallback, ", i32 ", r, "\n");
+    r = chosen;
+  }
+  return Value{r, types.intType(32)};
+}
+
 auto codegen::Emitter::cpuidMacro(NameExpr* n, CallExpr* c) -> std::optional<Value>
 {
   if (n->name.parts.size() != 1 || n->name.parts[0].symbol == UINT32_MAX)
