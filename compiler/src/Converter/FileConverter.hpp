@@ -1676,53 +1676,143 @@
       counts.add("fixture test bodies");
       fixtureBodies.push_back(std::move(body));
     }
+    // `#pragma pack` in its forms (MSVC's and clang's): `pack(N)`, `pack()`, `pack(push[, LABEL][, N])`,
+    // `pack(pop[, LABEL][, N])`, `pack(show)`. N is 1, 2, 4, 8 or 16. A form not understood is an error, never a
+    // layout left natural.
     void notePack(const std::string& rest, uint32_t offset)
     {
-      size_t p = rest.find("pack");
-      if (p == std::string::npos || rest.find('(', p) == std::string::npos)
+      size_t p = rest.find_first_not_of(" \t");
+      if (p == std::string::npos || rest.compare(p, 4, "pack") != 0)
         return;
-      std::string args = rest.substr(rest.find('(', p) + 1);
-      args = args.substr(0, args.find(')'));
+      size_t open = rest.find_first_not_of(" \t", p + 4);
+      size_t close = open == std::string::npos ? open : rest.find(')', open);
+      if (open == std::string::npos || rest[open] != '(' || close == std::string::npos)
+      {
+        error(offset, "#pragma" + rest + ": a #pragma pack the conversion does not read (pack(N), pack(push, N), pack(pop), "
+                      "with labels; a class under it would be laid out otherwise than C++ lays it out)");
+        return;
+      }
+      std::string args = rest.substr(open + 1, close - open - 1);
       std::vector<std::string> parts;
       for (size_t start = 0; start <= args.size();)
       {
         size_t comma = args.find(',', start);
         std::string part = args.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
         size_t a = part.find_first_not_of(" \t"), b = part.find_last_not_of(" \t");
-        if (a != std::string::npos)
-          parts.push_back(part.substr(a, b - a + 1));
+        parts.push_back(a == std::string::npos ? std::string() : part.substr(a, b - a + 1));
         if (comma == std::string::npos)
           break;
         start = comma + 1;
       }
+      auto refuse = [&] { error(offset, "#pragma pack(" + args + "): a form of #pragma pack the conversion does not read (pack(N), "
+                                        "pack(push, N), pack(pop), with labels; N 1, 2, 4, 8 or 16)"); };
+      auto number = [](const std::string& part) { return part == "1" || part == "2" || part == "4" || part == "8" || part == "16"; };
+      auto label = [](const std::string& part)
+      {
+        return !part.empty() && (isalpha((unsigned char)part[0]) || part[0] == '_') &&
+               part.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") == std::string::npos;
+      };
       int before = pack;
-      if (!parts.empty() && parts[0] == "push")
+      if (parts.size() == 1 && parts[0].empty())
+        pack = 0; // pack(): the default
+      else if (parts.size() == 1 && parts[0] == "show")
+        return;
+      else if (parts.size() == 1 && number(parts[0]))
+        pack = atoi(parts[0].c_str());
+      else if (parts[0] == "push" || parts[0] == "pop")
       {
-        packStack.push_back(pack);
-        if (parts.size() > 1)
-          pack = atoi(parts[1].c_str());
-      }
-      else if (!parts.empty() && parts[0] == "pop")
-      {
-        pack = packStack.empty() ? 0 : packStack.back();
-        if (!packStack.empty())
+        // (after push or pop: a label, a value, or a label and then a value)
+        std::string name, value;
+        if (parts.size() >= 2 && label(parts[1]))
+          name = parts[1];
+        size_t valueAt = name.empty() ? 1 : 2;
+        if (parts.size() > valueAt)
+          value = parts[valueAt];
+        if (parts.size() > valueAt + 1 || (parts.size() > valueAt && !number(value)))
+          return refuse();
+        if (parts[0] == "push")
+          packStack.push_back({name, pack});
+        else if (!name.empty())
+        {
+          // (pops to the label's push, that one included; a label not pushed pops nothing, as MSVC does)
+          auto it = std::find_if(packStack.rbegin(), packStack.rend(), [&](const auto& entry) { return entry.first == name; });
+          if (it != packStack.rend())
+          {
+            pack = it->second;
+            packStack.erase(std::prev(it.base()), packStack.end());
+          }
+        }
+        else if (!packStack.empty())
+        {
+          pack = packStack.back().second;
           packStack.pop_back();
+        }
+        else
+          return error(offset, "#pragma pack(" + args + ") with no push before it in the file: the pack it ends was pushed by "
+                               "another file, and C++ packs this file's classes before it, which the conversion does not");
+        if (!value.empty())
+          pack = atoi(value.c_str());
       }
       else
-        pack = parts.empty() ? 0 : atoi(parts[0].c_str());
-      if (pack != 0 && pack != 1 && pack != 8 && pack != 16)
-        todo(offset, "#pragma pack(" + args + "): only a pack of 1 ([[packed]]) is written out");
-      if (before != 1 && pack == 1)
-        packedSince = offset;
-      else if (before == 1 && pack != 1)
-        packedRanges.push_back({packedSince, offset});
+        return refuse();
+      if (pack != before)
+      {
+        packRanges.push_back({packSince, offset, before});
+        packSince = offset;
+      }
     }
-    bool packedAt(uint32_t offset) const
+    // The #pragma pack in force at an offset of the file, 0 for the default.
+    int packAt(uint32_t offset) const
     {
-      for (auto [from, to] : packedRanges)
+      for (auto [from, to, value] : packRanges)
         if (from <= offset && offset < to)
-          return true;
-      return pack == 1 && packedSince <= offset; // an unclosed push lasts to the end of the file
+          return value;
+      return packSince <= offset ? pack : 0;
+    }
+    // A class defined under #pragma pack (packAt): [[packed]] under pack(1), [[packed(N)]] under another; and C's class
+    // that GCC's packed attribute packs through a macro, as #pragma pack(1) packs it where the macro is nothing
+    // (cCollectMacroPacked). At namespace and class scope (convertDecls) and in a function (walkStmt's local classes).
+    void packClass(ClassDecl* c)
+    {
+      int packed = c->isDefinition ? packAt(toks[c->token].offset) : 0;
+      if (!c->isDefinition || (packed == 0 && !cMacroPacked.count(c)))
+        return;
+      // The class keyword, after any `template<...>`.
+      uint32_t k = c->token;
+      if (toks[k].is(Kw::template_) && k + 1 < toks.size() && toks[k + 1].is(P::Less))
+      {
+        for (int depth = 0; ++k < toks.size();)
+        {
+          if (toks[k].is(P::Less))
+            ++depth;
+          else if (toks[k].is(P::Greater) && --depth == 0)
+            break;
+          else if (toks[k].is(P::Shr) && (depth -= 2) <= 0)
+            break;
+        }
+        ++k;
+      }
+      if (k >= toks.size() || !(toks[k].is(Kw::class_) || toks[k].is(Kw::struct_) || toks[k].is(Kw::union_)))
+      {
+        if (packed != 0)
+          error(toks[c->token].offset, "a class under #pragma pack(" + std::to_string(packed) + ") whose class keyword the conversion "
+                                       "does not find, to write its pack");
+        return;
+      }
+      // A C++ class under pack(1) is [[packed(1)]] too: [[packed]] keeps an alignment written on a member off Windows,
+      // which pack(1) lowers to 1, and gives a member of a class with a required alignment 1 on Windows, where pack(1)
+      // keeps it. A class with bit fields stays [[packed]], whose bit fields have MSVC's units on every target (pack(N)'s
+      // are not laid out off Windows), and so does C's: one text with the platforms whose GCC attribute packs it.
+      bool bitFields = std::any_of(c->members.begin(), c->members.end(), [](Decl* m)
+                                   { return m->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(m)->bitfield; });
+      if (packed > 1 || (packed == 1 && !in.c && !bitFields))
+      {
+        insert(endOffset(k), " [[packed(" + std::to_string(packed) + ")]]");
+        counts.add("#pragma pack(N) classes [[packed(N)]]");
+        return;
+      }
+      insert(endOffset(k), " [[packed]]");
+      counts.add(packed == 1 ? "#pragma pack(push, 1) classes [[packed]]" : "C classes GCC's packed attribute packs through a macro [[packed]]");
     }
     void seedHeaderMacros()
     {
@@ -4681,13 +4771,12 @@
     bool definitionWrittenOut = false;
     // Which lines the configuration keeps (null: the file's own lines decide, without its includes).
     const Preprocessed* preprocessed = nullptr;
-    // `#pragma pack(push, 1)` to its `#pragma pack(pop)`: the classes defined there are [[packed]]
-    // (Tile, ImmutableStringTemplate, PropertyTree). A pack of 8, the largest alignment there is,
-    // changes nothing; another value gets a TODO.
-    std::vector<std::pair<uint32_t, uint32_t>> packedRanges;
-    std::vector<int> packStack;
-    int pack = 0; // 0: the default
-    uint32_t packedSince = 0;
+    // `#pragma pack`, from each #pragma pack to the next (notePack): a class defined under pack(1) is [[packed]]
+    // (Tile, ImmutableStringTemplate, PropertyTree), one under another pack [[packed(N)]] (packClass).
+    std::vector<std::tuple<uint32_t, uint32_t, int>> packRanges; // the parts of the file with a pack, and its value
+    std::vector<std::pair<std::string, int>> packStack;            // push's: its label and the pack it saved
+    int pack = 0;                                                  // since packSince; 0: the default
+    uint32_t packSince = 0;
     std::set<std::string> replacedFunctions;  // qualified names whose definitions were found and removed
     std::set<std::string> replacedVariables;  // the same, of variables
     std::vector<Edit> edits;

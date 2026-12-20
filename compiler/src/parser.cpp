@@ -822,6 +822,20 @@ namespace
               pendingAttributes |= ATTR_ForceInline;
             else if (a == "vectorcall")
               pendingAttributes |= ATTR_VectorCall;
+            else if (a == "packed" && isKpp() && at(P::LParen, 1))
+            {
+              // `[[packed(N)]]`: the class laid out as under `#pragma pack(N)` (ClassDecl::pack), each member's
+              // alignment at most N; the converter writes it for C++'s pragma.
+              uint32_t at0 = pos;
+              std::string_view n = at(TokenKind::Number, 2) && at(P::RParen, 3) ? spelling(2) : std::string_view();
+              if (n != "1" && n != "2" && n != "4" && n != "8" && n != "16")
+                errorAt(at0, "[[packed(N)]] takes 1, 2, 4, 8 or 16, as #pragma pack does");
+              else
+              {
+                pendingPack = uint8_t(atoi(std::string(n).c_str()));
+                pendingPackAt = at0;
+              }
+            }
             else if (a == "packed")
               pendingAttributes |= ATTR_Packed;
             else if (a == "c" && isKpp())
@@ -3091,6 +3105,9 @@ namespace
       if (numberedLocals && scope != Scope::Local && !insideFunction())
         numberedLocals = 0; // (each function at file or class level numbers its own)
       pendingAlignment = nullptr; // an alignas belongs to the declaration it is written in, never the next one
+      if (pendingPackAt != UINT32_MAX)
+        errorAt(std::exchange(pendingPackAt, UINT32_MAX), "[[packed(N)]] lays out a class: write it after `struct`, `class` or `union`");
+      pendingPack = 0;
       pendingGnuPacked = false;
       pendingGnuAlignment = nullptr;
       pendingGnuMode = false;
@@ -7418,6 +7435,9 @@ namespace
       pendingAlignment = nullptr;
       c->pack = pendingPack;
       pendingPack = 0;
+      if (pendingPackAt != UINT32_MAX && (pendingAttributes & ATTR_Packed))
+        errorAt(pendingPackAt, "a class both [[packed]] and [[packed(N)]]: write one");
+      pendingPackAt = UINT32_MAX;
       c->attributes |= pendingAttributes & (ATTR_Packed | ATTR_NoDiscard | ATTR_Deprecated | ATTR_ForeignVtable); // `struct [[packed]] Tile`, `[[packed]] struct Tile`
       if (std::exchange(pendingGnuPacked, false))
       {
@@ -11257,7 +11277,8 @@ namespace
     uint32_t unitAutoBase = 0, unitAutos = 0;
     uint16_t pendingAttributes = 0;  // [[noinline]] and friends seen before the current declaration.
     uint16_t carriedAttributes = 0;  // a template's, read after its header, for the declaration that follows it
-    uint8_t pendingPack = 0;         // C: __kpp_pack(n) after `struct`: the next class's ClassDecl::pack.
+    uint8_t pendingPack = 0;         // __kpp_pack(n) after `struct` (C), [[packed(N)]] (kpp): the next class's ClassDecl::pack.
+    uint32_t pendingPackAt = UINT32_MAX; // where a [[packed(N)]] not yet given to its class is
     uint32_t pendingDeprecation = UINT32_MAX; // [[deprecated("why")]]: why's token
 
     // A name the language itself means as the library's (`T^`'s UniquePtr, fromStr's Optional): `std::X`, written

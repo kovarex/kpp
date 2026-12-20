@@ -1184,6 +1184,13 @@
         }
         else if (word == "include")
         {
+          // (the classes of a header included under a pack are packed in C++, and a packing header packs those after
+          // it: the conversion does not carry a pack into another file)
+          if (pack != 0)
+            error(offset, "#include under #pragma pack(" + std::to_string(pack) + "): C++ packs the included header's classes, and the "
+                          "conversion does not carry a pack into another file");
+          if (rest.find("pshpack") != std::string::npos || rest.find("poppack") != std::string::npos)
+            error(offset, "#include" + rest + ": a header that sets #pragma pack, which the conversion does not read across files");
           // (a computed include, `#include FT_FREETYPE_H`, is the header its macro names there, as the configuration
           // expanded it: an import of freetype/freetype.h where the macro is FreeType's)
           if (auto computed = decided.computedIncludes.find(offset); computed != decided.computedIncludes.end())
@@ -1400,6 +1407,10 @@
         }
         remove(offset, removeLength);
       }
+      // (a pack left in force packs the classes of the files that include this one, which their conversions do not see)
+      if (pack != 0)
+        error(uint32_t(text.empty() ? 0 : text.size() - 1), "#pragma pack(" + std::to_string(pack) + ") is still in force at the end of the file: C++ packs the "
+                                     "classes of the files that include it, and the conversion does not");
     }
 
     // --- token-level rewrites ---

@@ -347,6 +347,13 @@ re2, a vendor's SDK) gets a thin C interface or a port.
   Itanium's, as clang's two layout builders have it. A form not understood, and a pragma that lays structs out
   another way (`ms_struct`, `align`, `options`), is an error, and so are bit fields under a packing that matters off
   Windows.
+- **`[[packed(N)]]`** after `struct`, `class` or `union`, or before the keyword, lays a kpp class out as `#pragma
+  pack(N)` lays a C++ class out, by the same rules: each member's alignment, a base class's and the vtable pointer's
+  among them, is at most N, but for a required alignment on MSVC's layout; the class's alignment is at most N and its
+  size a multiple of it (`struct [[packed(2)]] WaveFormat { u16 tag; u16 channels; u32 rate; ... }` is 18 bytes,
+  `rate` at 4). N is 1, 2, 4, 8 or 16. `[[packed(1)]]` is not `[[packed]]` where an alignment is written on a member
+  (Itanium's pack lowers it, GCC's packed keeps it) or a member's type has a required alignment (MSVC's pack keeps
+  it). Another N, one on anything but a class, and one beside `[[packed]]` are errors.
 - **GCC's `packed` and `aligned` attributes** (`__attribute__((packed))`, `__attribute__((__aligned__(16)))`, a bare
   `aligned`: 16), in an imported header and in kpp code alike (the converter writes C's), belong where GCC and clang
   put them:
@@ -400,6 +407,12 @@ re2, a vendor's SDK) gets a thin C interface or a port.
   C macro of GCC's or MSVC's noreturn attribute (libpng's PNG_NORETURN) is written as kpp's `[[noreturn]]`, at its
   uses and before a declaration whose macro takes it among its attributes; a macro defined more than once says
   noreturn where one definition does and the others are nothing.
+- **The converter and `#pragma pack`.** A class C++ defines under `#pragma pack` (`pack(N)`, `pack()`, `push` and `pop`
+  with or without a label and a value, `show`), at any scope, in a function too, is written with the pack in force at
+  its definition: `[[packed(N)]]`, and under pack(1) C's class and a class with bit fields `[[packed]]` (MSVC's units
+  on every target). What the conversion cannot carry is an error: a form it does not read, a pop of a pack another file
+  pushed, an `#include` under a pack or of a header that sets one (`pshpack2.h`), and a pack still in force at the end
+  of a file.
 - **setjmp.** A call of an imported setjmp, _setjmp, __sigsetjmp, _setjmpex, _setjmp3, savectx, qsetjmp, vfork or
   getcontext returns twice, and its declaration says so to LLVM (`returns_twice`, as clang marks those names): after a
   longjmp the caller resumes at the call, so LLVM gives no stack slot of a value live across it to another value and
