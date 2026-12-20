@@ -527,8 +527,8 @@
   static thread_local int cycleCutAt;
 
   // A static member's value for a class instance's arguments, kept: a template recursion asks for
-  // the same ones over and over. Not while a static_assert is checked (its class layouts are the
-  // code generator's, see exactLayoutOnly), and only values that were found.
+  // the same ones over and over. Only values that were found; while a static_assert is checked, under a key of its own,
+  // and not one that needed a class's layout (the code generator's, see exactLayoutOnly).
   struct MemberConstant
   {
     ConstValue value;

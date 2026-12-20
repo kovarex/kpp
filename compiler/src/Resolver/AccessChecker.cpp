@@ -2069,7 +2069,9 @@ auto GlobalScope::Impl::cachedNestingFits(Nesting needed) -> bool
 
 auto GlobalScope::Impl::memberConstant(Decl* d, const TypeContext& ctx, const Subst& classSubst) -> std::optional<ConstValue>
 {
-  if (exactLayoutOnly)
+  // (a static_assert evaluated with the code generator's hooks, which lend it a layout, is not kept: its answers hold with them)
+  const bool exact = exactLayoutOnly;
+  if (exact && constHooks())
     return constValueOfDecl(d, ctx, 0, &classSubst);
   // A class whose arguments name a template parameter has no value yet. Its evaluation recursed to the
   // nesting limit instead, and was not kept, so every asker recursed again: Unreal Engine's
@@ -2084,6 +2086,12 @@ auto GlobalScope::Impl::memberConstant(Decl* d, const TypeContext& ctx, const Su
     key.push_back(p.param);
     key.push_back(p.type);
   }
+  // A static_assert's answers are its own (a class's layout is left to the code generator there), and one that needed a
+  // layout is not kept (layoutNeeded), as a constant function's result is (keptCallKey). Until 2026-12-20 none was kept: a
+  // chain of 6 instances was "an evaluation of more than a million steps", and ceres' checks of Eigen's expressions did not end.
+  static const char inStaticAssert = 0;
+  if (exact)
+    key.push_back(&inStaticAssert);
   if (const MemberConstant* hit = memberConstants.find(key))
   {
     replayUses(hit->uses);
@@ -2091,6 +2099,15 @@ auto GlobalScope::Impl::memberConstant(Decl* d, const TypeContext& ctx, const Su
       return std::nullopt;
     return hit->value;
   }
+  struct LayoutOfItsOwn
+  {
+    LayoutOfItsOwn() : outer(layoutNeeded) { layoutNeeded = false; }
+    ~LayoutOfItsOwn() { layoutNeeded = outer || layoutNeeded; }
+    LayoutOfItsOwn(const LayoutOfItsOwn&) = delete;
+    LayoutOfItsOwn& operator=(const LayoutOfItsOwn&) = delete;
+
+    bool outer;
+  } layout;
   CollectUses collected;
   CachedEvaluation evaluation;
   if (!evaluation.ok)
@@ -2098,7 +2115,7 @@ auto GlobalScope::Impl::memberConstant(Decl* d, const TypeContext& ctx, const Su
   std::optional<ConstValue> v = constValueOfDecl(d, ctx, 0, &classSubst);
   if (evaluation.tripped())
     return std::nullopt;
-  if (v && !evaluation.cutFromOutside())
+  if (v && !evaluation.cutFromOutside() && !(exact && layoutNeeded))
     memberConstants.keep(std::move(key), *v, collected.uses, evaluation.needed());
   return v;
 }
