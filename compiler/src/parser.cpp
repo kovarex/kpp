@@ -1534,6 +1534,12 @@ namespace
       uint32_t save = pos;
       size_t mark = scratch.size();
       size_t savedDiagnosticsForArg = out.diagnostics.size();
+      // (and the errors of the readings tried and dropped, which allErrors keeps too: in the C++ the converter reads, an
+      // error inside a list makes its `<` a comparison (tryParseTemplateArgs), and a function type's reading as a call,
+      // `void(FRHICommandListImmediate&)` an expression lost at the `)`, made the list around it one: Unreal's
+      // RenderingThread.cpp `case FRenderCommandFunctionVariant::IndexOfType<TUniqueFunction<void(FRHICommandListImmediate&)>>():`
+      // was "expected expression" until 2026-12-20)
+      size_t savedErrorsForArg = allErrors.size();
       if (Type* t = parseType())
       {
         // (Not at `>=`, which ends no list: a type followed by it is the start of a comparison, `Flag<N >= 2>`,
@@ -1574,11 +1580,13 @@ namespace
               redoSplits(save, typeSplits);
             inRecovery = false;
             out.diagnostics.resize(savedDiagnostics);
+            allErrors.resize(savedErrorsForArg);
             restore(after);
             return f;
           }
           inRecovery = false;
           out.diagnostics.resize(savedDiagnosticsForArg);
+          allErrors.resize(savedErrorsForArg);
         }
         if (at(P::LBracket))
         {
@@ -1602,11 +1610,13 @@ namespace
               redoSplits(save, typeSplits);
             inRecovery = false;
             out.diagnostics.resize(savedDiagnostics);
+            allErrors.resize(savedErrorsForArg);
             restore(after);
             return array;
           }
           inRecovery = false;
           out.diagnostics.resize(savedDiagnosticsForArg);
+          allErrors.resize(savedErrorsForArg);
         }
         // `T::value + 1` or `sizeof(T)` etc.: fall back to expression.
       }
