@@ -1,0 +1,67 @@
+// spec: a zero-length array `T[0]` (the GNU extension clang takes) is a type of its own, neither `T[]` nor any `T[N]`: `isSame<i32[0], i32[]>` is false, a partial specialization for `T[]` does not take it while one for `T[0]` does, `T[N]` deduces no N from it, and it is 0 bytes; so Unreal's TIsContiguousContainer, whose `T[0]` specialization (true) stands beside its `T[]` one (false), answers each as written, and a view built from a contiguous range takes a `const u8 (&)[0]` (Unreal's `std::is_convertible<const uint8(&)[0], FMemoryView>`); the template's instances for `i32[0]` and `i32[]` are two; clang and g++ print the same, and pass the same static_asserts
+// found by the Lyra thread K3 (2026-12-20): Ty's count 0 was both "unknown bound" and "bound 0", so `i32[0]` was `i32[]`: isSame was true, and Unreal's TIsContiguousContainer<T[]> took the T[0] specialization and answered true, silently; MemoryViewTest's `std::is_convertible<const uint8(&)[0], FMemoryView>` was false
+template <typename T>
+struct IsContiguous
+{
+  static constexpr bool Value = sizeof(T) == 0;
+};
+template <typename T> struct IsContiguous<T&> : IsContiguous<T> {};
+template <typename T> struct IsContiguous<const T> : IsContiguous<T> {};
+template <typename T, usize N> struct IsContiguous<T[N]> { static constexpr bool Value = true; };
+template <typename T, usize N> struct IsContiguous<const T[N]> { static constexpr bool Value = true; };
+template <typename T> struct IsContiguous<T[0]> { static constexpr bool Value = true; };
+template <typename T> struct IsContiguous<const T[0]> { static constexpr bool Value = true; };
+template <typename T> struct IsContiguous<T[]> { static constexpr bool Value = false; };
+template <typename T> struct IsContiguous<const T[]> { static constexpr bool Value = false; };
+
+template <typename T>
+concept ContiguousRange = !std::isReference<T> && IsContiguous<T>::Value;
+
+template <typename T>
+constexpr auto dataOf(T&& range) { return +range; }
+
+template <typename DataType>
+struct View
+{
+  View() = default;
+
+  template <ContiguousRange RangeType>
+    requires std::isConvertible<decltype(dataOf(std::declval<RangeType&>())), DataType*>
+  implicit constexpr View(RangeType& range) : data(dataOf(range)), size(sizeof(range))
+  {
+  }
+
+  DataType* data = nullptr;
+  usize size = 0;
+};
+
+static_assert(!std::isSame<i32[0], i32[]>);
+static_assert(std::isSame<i32[0], i32[0]>);
+static_assert(!std::isSame<const i32[0], const i32[]>);
+static_assert(IsContiguous<i32[0]>::Value);
+static_assert(IsContiguous<const u8[0]>::Value);
+static_assert(!IsContiguous<i32[]>::Value);
+static_assert(!IsContiguous<const u8[]>::Value);
+static_assert(IsContiguous<i32[3]>::Value);
+static_assert(std::isConvertible<const u8 (&)[0], View<const void>>);
+static_assert(!std::isConvertible<const u8 (&)[0], View<void>>);
+static_assert(std::isConvertible<u8 (&)[0], View<void>>);
+static_assert(sizeof(i32[0]) == 0);
+
+template <typename T>
+struct Pick
+{
+  static constexpr i32 value = 0;
+};
+template <typename T> struct Pick<T[]> { static constexpr i32 value = 1; };
+template <typename T, usize N> struct Pick<T[N]> { static constexpr i32 value = 2; };
+
+template <typename T>
+i32 which() { return std::isSame<T, i32[0]> ? 0 : std::isSame<T, i32[]> ? 1 : 2; }
+
+i32 main()
+{
+  std::println(Pick<i32[0]>::value, " ", Pick<i32[]>::value, " ", Pick<i32[4]>::value);
+  std::println(which<i32[0]>(), " ", which<i32[]>(), " ", which<i32[2]>());
+  return 0;
+}

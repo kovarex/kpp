@@ -1272,7 +1272,7 @@ auto GlobalScope::Impl::isVolatileObject(const Ty* t) -> bool
 auto GlobalScope::Impl::unqualifiedDeep(const Ty* t) -> const Ty*
 {
   if (t && t->kind == TyKind::Array && t->inner && !t->decl) // (`T[N]` with N a parameter: left as it is)
-    return types.array(unqualifiedDeep(t->inner), t->count);
+    return types.arrayLike(t, unqualifiedDeep(t->inner));
   return types.unqualified(t);
 }
 

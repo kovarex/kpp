@@ -85,7 +85,10 @@ public:
   const Ty* pointer(const Ty* pointee);
   const Ty* lref(const Ty* t);
   const Ty* rref(const Ty* t);
-  const Ty* array(const Ty* element, uint32_t count);
+  // zeroBound: `T[0]`, a bound of 0 written (count 0), another type than `T[]` (Ty::isZeroBound).
+  const Ty* array(const Ty* element, uint32_t count, bool zeroBound = false);
+  // An array of element with like's bound (its count, or its written 0): `const T[0]` from `T[0]`.
+  const Ty* arrayLike(const Ty* like, const Ty* element) { return array(element, like->count, like->isZeroBound()); }
   // `T (&array)[N]` in a template: an array whose bound is the constant parameter N (decl), until
   // N is known; dependent.
   const Ty* dependentArray(const Ty* element, Decl* boundParam);

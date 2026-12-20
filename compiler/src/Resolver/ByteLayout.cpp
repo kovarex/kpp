@@ -44,7 +44,7 @@ auto GlobalScope::Impl::layoutClassKey(const Ty* t) -> const Ty*
       case TyKind::Pointer: result = types.pointer(self(self, u->inner, depth + 1)); break;
       case TyKind::LRef: result = types.lref(self(self, u->inner, depth + 1)); break;
       case TyKind::RRef: result = types.rref(self(self, u->inner, depth + 1)); break;
-      case TyKind::Array: result = u->decl ? u : types.array(self(self, u->inner, depth + 1), u->count); break;
+      case TyKind::Array: result = u->decl ? u : types.arrayLike(u, self(self, u->inner, depth + 1)); break;
       case TyKind::Class:
         if (!u->isBraceList())
         {

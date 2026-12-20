@@ -413,7 +413,7 @@ auto codegen::Emitter::definitionsIn(const Ty* t, int depth) -> const Ty*
     case TyKind::Pointer: result = types.pointer(definitionsIn(u->inner, depth + 1)); break;
     case TyKind::LRef: result = types.lref(definitionsIn(u->inner, depth + 1)); break;
     case TyKind::RRef: result = types.rref(definitionsIn(u->inner, depth + 1)); break;
-    case TyKind::Array: result = u->decl ? u : types.array(definitionsIn(u->inner, depth + 1), u->count); break;
+    case TyKind::Array: result = u->decl ? u : types.arrayLike(u, definitionsIn(u->inner, depth + 1)); break;
     case TyKind::Class:
       if (!u->isBraceList())
       {

@@ -358,11 +358,12 @@ const Ty* TypeTable::rref(const Ty* inner)
   return keep(inner->derived.rref, intern(t));
 }
 
-const Ty* TypeTable::array(const Ty* element, uint32_t count)
+const Ty* TypeTable::array(const Ty* element, uint32_t count, bool zeroBound)
 {
   Ty t{TyKind::Array};
   t.inner = element;
   t.count = count;
+  t.value = zeroBound && count == 0 ? 1 : 0;
   return intern(t);
 }
 
@@ -613,7 +614,7 @@ const Ty* TypeTable::qualified(const Ty* t, bool isConst, bool isVolatile)
     return pack(Span<const Ty*>{mapped.data(), uint32_t(mapped.size())});
   }
   if (t->kind == TyKind::Array) // (the elements' qualifiers; an array whose bound is a parameter keeps it: `const T` of T = U[N])
-    return t->decl ? dependentArray(qualified(t->inner, isConst, isVolatile), t->decl) : array(qualified(t->inner, isConst, isVolatile), t->count);
+    return t->decl ? dependentArray(qualified(t->inner, isConst, isVolatile), t->decl) : arrayLike(t, qualified(t->inner, isConst, isVolatile));
   if ((t->isConst || !isConst) && (t->isVolatile || !isVolatile))
     return t; // (as qualified as asked already)
   const bool constAlone = isConst && !isVolatile; // (the one kept on t)
@@ -636,12 +637,12 @@ bool TypeTable::qualificationConverts(const Ty* from, const Ty* to)
     return t;
   };
   auto bare = [&](const Ty* t) {
-    std::vector<uint32_t> bounds;
+    std::vector<const Ty*> levels;
     for (; t->kind == TyKind::Array && t->inner; t = t->inner)
-      bounds.push_back(t->count);
+      levels.push_back(t);
     t = unqualified(t);
-    for (size_t i = bounds.size(); i-- > 0;)
-      t = array(t, bounds[i]);
+    for (size_t i = levels.size(); i-- > 0;)
+      t = arrayLike(levels[i], t);
     return t;
   };
   bool constAbove = true;
@@ -663,7 +664,7 @@ bool TypeTable::qualificationConverts(const Ty* from, const Ty* to)
       a = ua->inner;
       b = ub->inner;
     }
-    else if (ua->kind == TyKind::Array && ub->kind == TyKind::Array && (ua->count == ub->count || ub->count == 0) && !ua->decl && !ub->decl)
+    else if (ua->kind == TyKind::Array && ub->kind == TyKind::Array && ((ua->count == ub->count && ua->isZeroBound() == ub->isZeroBound()) || ub->isUnboundedArray()) && !ua->decl && !ub->decl)
     {
       a = a->inner;
       b = b->inner;
@@ -920,7 +921,7 @@ std::string TypeTable::sourceName(const Ty* t, const SymbolTable& symbols, std::
       const Ty* a = t;
       for (; a && a->kind == TyKind::Array; a = a->inner)
       {
-        if (a->decl || !a->count)
+        if (a->decl || (!a->count && !a->isZeroBound()))
         {
           why = "an array of no known bound";
           return {};
@@ -1125,7 +1126,7 @@ std::string TypeTable::toString(const Ty* t, const SymbolTable* symbols, bool qu
       std::string bounds;
       const Ty* a = t;
       for (; a && a->kind == TyKind::Array; a = a->inner)
-        bounds += "[" + (a->decl ? declName(a->decl) : a->count ? std::to_string(a->count) : std::string()) + "]";
+        bounds += "[" + (a->decl ? declName(a->decl) : a->count || a->isZeroBound() ? std::to_string(a->count) : std::string()) + "]";
       s += toString(a, symbols, qualified) + bounds;
       break;
     }
