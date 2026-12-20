@@ -435,7 +435,7 @@
 
   // isInvocable: whether a value of type f can be called with arguments of these types (each a
   // reference type for an lvalue, as in C++'s declval). result, when given, is the call's type
-  // where it is known without typing a body.
+  // where it is known; asked for a generic lambda's, its body is typed for the arguments.
   std::optional<bool> invocable(const Ty* f, const std::vector<const Ty*>& args, const Ty** result);
 
   // Walk a class's own members and its bases to find `static constexpr bool value`.

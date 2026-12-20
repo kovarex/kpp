@@ -3418,8 +3418,7 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
         required += !static_cast<ParamDecl*>(p)->defaultValue;
       return accepts(c->args, false, 0, l->params.size() == c->args.size() ? required : SIZE_MAX);
     }
-    // A generic lambda: its `auto` parameters deduce from the arguments; its result needs the
-    // body typed for them, which is left to the call.
+    // A generic lambda: its `auto` parameters deduce from the arguments.
     Subst deduced;
     deduceParams(l->params, c->args, args, deduced);
     std::vector<const Ty*> params;
@@ -3438,7 +3437,19 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
     }
     if (!pack && args.size() != params.size())
       return false;
-    return accepts(Span<const Ty*>{params.data(), uint32_t(params.size())}, pack);
+    std::optional<bool> taken = accepts(Span<const Ty*>{params.data(), uint32_t(params.size())}, pack);
+    if (result && taken && *taken)
+    {
+      // (its result: that of its call operator for these arguments, its body typed for them, as genericLambdaCall has it)
+      Subst own;
+      for (Decl* p : l->templateParams)
+        if (const Ty* t = deduced.find(p); t && t->isKnown() && !types.isDependent(t))
+          own.pairs.push_back({p, t});
+      if (own.pairs.size() == l->templateParams.size())
+        if (const Ty* callTy = checkLambdaInstance(c, own, nullptr, nullptr); callTy && callTy->kind == TyKind::Function)
+          *result = callTy->inner;
+    }
+    return taken;
   }
   if (c->kind == TyKind::Class)
   {
