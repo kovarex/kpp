@@ -4075,6 +4075,7 @@
     struct StdUsingName
     {
       std::string kppName;
+      bool global = false; // a name with no kpp name, its uses written as `std::NAME` is (NAME, or ::NAME where shadowed)
       uint32_t begin = UINT32_MAX;
       uint32_t end = 0;
     };
