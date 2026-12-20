@@ -2413,6 +2413,13 @@ bool CompilerBase<Adaptor, Derived, Config>::compile_func(const IRFuncRef func,
   }
   // Finish prologue, storing relevant data from the argument cc_assigner.
   derived()->prologue_end(cc_assigner);
+  if (cc_assigner->has_error()) [[unlikely]] {
+    // kpp: an argument the convention passes in a way not implemented (Win64:
+    // a copy's pointer).
+    TPDE_LOG_ERR("unsupported argument passing");
+    assignments.value_ptrs.clear();
+    return false;
+  }
 
   this->register_file.allocatable |= cc_info->arg_regs;
 

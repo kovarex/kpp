@@ -175,6 +175,13 @@ public:
     assembler->reloc_sec(get_sec_ref(), sym, type, off, addend);
   }
 
+  /// kpp: a relocation in the function's prologue, written after its body (and
+  /// after remove_prologue_bytes): placed before the body's relocations.
+  void reloc_prologue(SymRef sym, u32 type, u64 off, i64 addend = 0) {
+    reloc(sym, type, off, addend);
+    section->move_last_relocation_to(reloc_begin);
+  }
+
   /// Remove bytes and adjust labels/relocations accordingly. The covered region
   /// must be before the first label, i.e., this function can only be used to
   /// cut out bytes from the function prologue.

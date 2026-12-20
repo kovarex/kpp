@@ -59,7 +59,10 @@ struct KirCompilerX64 : tpde::x64::CompilerX64<KirAdaptor,
 
   std::unique_ptr<KirAdaptor> adaptor;
 
-  std::variant<std::monostate, tpde::x64::CCAssignerSysV> cc_assigners;
+  std::variant<std::monostate,
+               tpde::x64::CCAssignerSysV,
+               tpde::x64::CCAssignerWin64>
+      cc_assigners;
 
   static constexpr std::array<AsmReg, 2> LANDING_PAD_RES_REGS = {AsmReg::AX,
                                                                  AsmReg::DX};
@@ -94,6 +97,10 @@ struct KirCompilerX64 : tpde::x64::CompilerX64<KirAdaptor,
 
   tpde::CCAssigner *get_ccassigner(kir::CallingConv::ID cc,
                                    kir::FunctionType *ft);
+
+  /// kpp: COFF: MinGW-w64's main calls __main first (its constructors), as
+  /// LLVM's does.
+  void prologue_end(tpde::CCAssigner *cc_assigner);
 
   bool compile_cond_br(const kir::Instruction *, const ValInfo &, u64);
   bool compile_inline_asm(const kir::CallBase *);
@@ -255,6 +262,19 @@ void KirCompilerX64::load_address_of_var_reference(
 tpde::CCAssigner *KirCompilerX64::get_ccassigner(kir::CallingConv::ID cc,
                                                   kir::FunctionType *ft) {
   bool var_arg = ft ? ft->isVarArg() : false;
+#if TPDE_KIR_COFF
+  // kpp: Windows: the C convention (and fastcc) is Win64's; SysV's is not
+  // taken (a SysV callee may change xmm6 to xmm15, which a Win64 function
+  // keeps for its caller and saves none of).
+  switch (cc) {
+  case kir::CallingConv::C:
+  case kir::CallingConv::Fast:
+  case kir::CallingConv::Win64:
+    cc_assigners = tpde::x64::CCAssignerWin64(var_arg);
+    return &std::get<tpde::x64::CCAssignerWin64>(cc_assigners);
+  default: return nullptr;
+  }
+#endif
   switch (cc) {
   case kir::CallingConv::C:
   case kir::CallingConv::Fast:
@@ -265,6 +285,20 @@ tpde::CCAssigner *KirCompilerX64::get_ccassigner(kir::CallingConv::ID cc,
     return &std::get<tpde::x64::CCAssignerSysV>(cc_assigners);
   default: return nullptr;
   }
+}
+
+void KirCompilerX64::prologue_end(tpde::CCAssigner *cc_assigner) {
+  Base::prologue_end(cc_assigner);
+#if TPDE_KIR_COFF
+  const kir::Function *f = this->adaptor->cur_func;
+  if (this->assembler.mingw && f->hasExternalLinkage() &&
+      f->getName() == "main") {
+    // (X86DAGToDAGISel::emitSpecialCodeForMain: the call before the body)
+    SymRef sym = this->assembler.sym_add_undef(
+        "__main", tpde::Assembler::SymBinding::GLOBAL);
+    generate_call(sym, {}, nullptr);
+  }
+#endif
 }
 
 bool KirCompilerX64::compile_cond_br(const kir::Instruction *inst,
@@ -617,12 +651,38 @@ void KirCompilerX64::create_helper_call(std::span<IRValueRef> args,
   }
 
   generate_call(sym, arg_vec, result);
+
+  // kpp: Win64's library functions take a value wider than 8 bytes (i128,
+  // fp128) by pointer and return i128 in xmm0, unlike a function the IR
+  // calls: the function goes to LLVM.
+  if (tpde::x64::is_win64(*this->cc_info)) {
+    bool wide = result && (result->assignment()->part_count > 1 ||
+                           result->part(0).part_size() > 8);
+    for (auto arg : args) {
+      auto parts = this->val_parts(arg);
+      wide |= parts.count() > 1 || parts.size_bytes(0) > 8;
+    }
+    if (wide) {
+      this->adaptor->func_unsupported = true;
+    }
+  }
 }
 
 bool KirCompilerX64::handle_intrin(const kir::IntrinsicInst *inst) {
   const auto intrin_id = inst->getIntrinsicID();
   switch (intrin_id) {
   case kir::Intrinsic::vastart: {
+    if (tpde::x64::is_win64(*this->cc_info)) {
+      // kpp: Win64: the list is a pointer to the first argument past the
+      // fixed ones (prologue_begin put the registers' in the shadow space).
+      auto [_, list_ref] = this->val_ref_single(inst->getOperand(0));
+      ScratchReg scratch{this};
+      auto list_reg = list_ref.load_to_reg();
+      auto tmp_reg = scratch.alloc_gp();
+      ASM(LEA64rm, tmp_reg, FE_MEM(FE_BP, 0, FE_NOREG, (i32)var_arg_stack_off));
+      ASM(MOV64mr, FE_MEM(list_reg, 0, FE_NOREG, 0), tmp_reg);
+      return true;
+    }
     auto [_, list_ref] = this->val_ref_single(inst->getOperand(0));
     ScratchReg scratch1{this};
     auto list_reg = list_ref.load_to_reg();
@@ -644,6 +704,16 @@ bool KirCompilerX64::handle_intrin(const kir::IntrinsicInst *inst) {
   case kir::Intrinsic::vacopy: {
     auto [dst_vr, dst_ref] = this->val_ref_single(inst->getOperand(0));
     auto [src_vr, src_ref] = this->val_ref_single(inst->getOperand(1));
+    if (tpde::x64::is_win64(*this->cc_info)) {
+      // kpp: Win64's list is one pointer.
+      ScratchReg scratch{this};
+      const auto src_reg = src_ref.load_to_reg();
+      const auto dst_reg = dst_ref.load_to_reg();
+      const auto tmp_reg = scratch.alloc_gp();
+      ASM(MOV64rm, tmp_reg, FE_MEM(src_reg, 0, FE_NOREG, 0));
+      ASM(MOV64mr, FE_MEM(dst_reg, 0, FE_NOREG, 0), tmp_reg);
+      return true;
+    }
 
     ScratchReg scratch{this};
     const auto src_reg = src_ref.load_to_reg();
@@ -914,6 +984,7 @@ std::unique_ptr<KirCompiler> create_compiler_coff(bool mingw) {
   auto adaptor = std::make_unique<KirAdaptor>();
   auto compiler = std::make_unique<as_coff::KirCompilerX64>(std::move(adaptor));
   compiler->assembler.mingw = mingw;
+  compiler->chkstk_name = mingw ? "___chkstk_ms" : "__chkstk";
   compiler->assembler.time_stamp = !mingw; // (as LLVM's objects for link.exe /INCREMENTAL, kpp's backend.cpp)
   return compiler;
 }

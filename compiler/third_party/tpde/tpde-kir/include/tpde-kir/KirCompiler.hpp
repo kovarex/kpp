@@ -75,9 +75,9 @@ public:
     x86_64_windows_gnu,
   };
 
-  /// Create a compiler for the target (kpp: its object format, ELF or COFF;
-  /// the code is SysV's for each). The only supported code model is small,
-  /// the only supported relocation model is PIC.
+  /// Create a compiler for the target (kpp: its object format, ELF or COFF,
+  /// and its calling convention, SysV's or Windows x64's). The only supported
+  /// code model is small, the only supported relocation model is PIC.
   static std::unique_ptr<KirCompiler> create(Target target = Target::x86_64_linux);
 
   /// Compile the module to an object file (the target's: ELF or COFF) and

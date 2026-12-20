@@ -45,9 +45,20 @@ into an x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR), on Linux (clang) or W
     (associative to its key's section) and, with function sections, for every other one (MinGW's named `.text$name`),
     the big object's header past 65,279 sections, a relocation's addend written in its field, a weak external with a
     default of 0 for an undefined weak symbol, the constructor lists' sections (`.CRT$XCU` and its priorities' names,
-    MinGW's `.ctors`), no `.eh_frame` (Windows' unwinding reads `.pdata` and `.xdata`). x64/CompilerX64.hpp takes the
-    relocations of a constant's and of a call's address from its assembler (`R_X64_PC32`, `R_X64_CALL`:
-    AssemblerElfX64's are ELF's), and DataSection befriends AssemblerCoff.
+    MinGW's `.ctors`), no `.eh_frame` (Windows' unwinding reads `.pdata` and `.xdata`). x64/CompilerX64.hpp and the
+    encoder's templates (tpde-encodegen/src/x64/Target.cpp writes theirs) take the relocations of a constant's and of a
+    call's address from the assembler (`R_X64_PC32`, `R_X64_CALL`: AssemblerElfX64's are ELF's), and DataSection
+    befriends AssemblerCoff.
+  - Windows x64's calling convention: x64/CompilerX64.hpp's CCAssignerWin64 passes an argument by its position in rcx,
+    rdx, r8 and r9 or xmm0 to xmm3, the rest on the stack past the 32 bytes of shadow space every call reserves, a
+    variadic call's floating-point value in the integer register too, and returns a value in rax or xmm0 and an sret
+    pointer in rax; an argument by value (byval) or wider than 8 bytes is its error, which sends the function to LLVM
+    (CompilerBase.hpp checks the prologue's). Its callee-saved registers are rbx, rbp, rdi, rsi, r12 to r15 and xmm6 to
+    xmm15, which it does not allocate. A function's CCInfo says which convention it has (`is_win64`). There is no red
+    zone, and a frame of 4 KB or more and a dynamic alloca probe the stack through `__chkstk` (MSVC) or `___chkstk_ms`
+    (MinGW), as LLVM's do: the prologue's call is relocated by FunctionWriter's `reloc_prologue`, which keeps it before
+    the body's relocations (DataSection's `move_last_relocation_to`). A finished Win64 prologue's layout (its pushes,
+    frame pointer and allocation) goes to the `prologue_written` hook, for Windows' unwind codes.
 - tpde-kir/ is kpp's: tpde-llvm (src, include) compiling kpp's own IR (src/Kir/, kir) instead of an LLVM module, its
   `llvm::` IR classes `kir::`'s of the same names and members, LLVM 19's branches alone. Where it does what tpde-llvm
   does another way, the code is marked `kpp`: a value's number kept in kir's instruction (no lookup tables), a global's
@@ -61,8 +72,11 @@ into an x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR), on Linux (clang) or W
   COFF's sections (`coff_select_section`) and constructor lists (`coff_structors`), load the address of a dllimport, an
   extern_weak and a MinGW declared variable from the pointer that holds it (`coff_indirect_sym`: `__imp_name`, a
   `.refptr.name` stub), and leave to LLVM the global TPDE writes no COFF of (llvm.used, dllexport, a weak definition
-  outside a comdat) and the function with a personality or a thread-local access. Its x86-64 code is SysV's on
-  Windows too: kpp's back end does not give TPDE Windows' modules yet.
+  outside a comdat) and the function with a personality or a thread-local access. Its code for Windows calls as
+  Windows x64 does (CCAssignerWin64 for the C and the fast convention; another leaves its function to LLVM), names
+  `_fltused` where an MSVC module uses floating point, calls `__main` at the start of a MinGW `main`, and gives LLVM a
+  function that calls a library function with an i128 or fp128 value, which Windows' libraries take by pointer; kpp's
+  back end does not give TPDE Windows' modules yet.
 
 To update: take TPDE's new commit and fadec's commit its deps/fadec names, copy the files listed above over these
 (keeping kpp's changes, found by `kpp` in the code), bring tpde.cmake's source lists in line with TPDE's

@@ -149,6 +149,13 @@ public:
       relocs[i].offset -= offset;
     }
   }
+
+  /// kpp: the relocation added last moved to index, those from index on after
+  /// it (a function's prologue's, known last, before its body's).
+  void move_last_relocation_to(const size_t index) {
+    assert(index < relocs.size());
+    std::rotate(relocs.begin() + index, relocs.end() - 1, relocs.end());
+  }
 };
 
 /// Assembler base class.

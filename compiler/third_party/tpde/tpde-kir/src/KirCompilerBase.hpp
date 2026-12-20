@@ -451,6 +451,8 @@ public:
   bool coff_structors(const kir::Constant *init, bool is_ctor);
 
   bool hook_post_func_sym_init();
+  /// kpp: whether a function the module defines uses floating point (_fltused).
+  static bool coff_uses_floating_point(const kir::Module &mod);
   [[nodiscard]] bool
       global_init_to_data(const kir::Value *reloc_base,
                           tpde::util::SmallVector<u8, 64> &data,
@@ -1407,7 +1409,41 @@ bool KirCompilerBase<Adaptor, Derived, Config>::hook_post_func_sym_init() {
     }
   }
 
+  if constexpr (is_coff) {
+    // kpp: MSVC: an object whose code uses floating point names _fltused,
+    // which links the C runtime's floating-point support in: LLVM's
+    // X86AsmPrinter, where an instruction of a function it compiles has a
+    // floating-point type or operand (computeUsesMSVCFloatingPoint).
+    if (!this->assembler.mingw && coff_uses_floating_point(llvm_mod)) {
+      (void)this->assembler.sym_add_undef("_fltused",
+                                          tpde::Assembler::SymBinding::GLOBAL);
+    }
+  }
+
   return true;
+}
+
+template <typename Adaptor, typename Derived, typename Config>
+bool KirCompilerBase<Adaptor, Derived, Config>::coff_uses_floating_point(
+    const kir::Module &mod) {
+  for (const kir::Function *f : mod.functions) {
+    if (f->isDeclarationForLinker()) {
+      continue;
+    }
+    for (const kir::BasicBlock &block : *f) {
+      for (const kir::Instruction &inst : block) {
+        if (inst.getType()->isFPOrFPVectorTy()) {
+          return true;
+        }
+        for (const kir::Value *op : inst.operands()) {
+          if (op->getType()->isFPOrFPVectorTy()) {
+            return true;
+          }
+        }
+      }
+    }
+  }
+  return false;
 }
 
 // kpp: the address a constant pointer stands for when it is an offset from null
