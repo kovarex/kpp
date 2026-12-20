@@ -303,7 +303,8 @@ private:
   {
     if (!slipChecksOn() || !flow.reachable || !value)
       return;
-    if (!floating(target))
+    bool taker = !floating(target);
+    if (taker)
       target = this->floatingTaker(target);
     if (!floating(target))
       return;
@@ -312,7 +313,7 @@ private:
     if (d && dividend && divisor && *divisor != 0 && *dividend % *divisor == 0)
       d = nullptr; // (`3600 / 2`: nothing truncated)
     if (this->w.impl.convertedDivisionNotes)
-      this->noteConvertedDivision(d ? d : this->unknownDivision(value), target);
+      this->noteConvertedDivision(d ? d : taker ? nullptr : this->unknownDivision(value), target);
     if (d)
     {
       const Ty* to = this->w.types.unqualified(this->w.types.stripRef(target));
@@ -340,8 +341,11 @@ private:
   // A value of the C++ a conversion reads whose type the walk does not know, where it may be an integer division (a
   // macro's name stands for its text, which the walk does not read: Blender's `UI_UNIT_Y * 1 / 3`, UI_UNIT_Y
   // `((void)0, U.widget_unit)`): a `/` of an operand of an integer type and none of a floating or class type, or a name
-  // that resolves to nothing (a macro: the converter reads its text). Writing the conversion C++ makes there, to the
-  // type C++ converts it to, changes no result whatever the value's type is.
+  // that resolves to nothing (a macro: the converter reads its text). Only for a floating target itself: writing the
+  // conversion C++ makes there, to the type C++ converts it to, changes no result whatever the value's type is. For a
+  // class that takes a floating value (floatingTaker) the value may be the class itself, which no floating type holds:
+  // Blender's `return std::accumulate(values.begin(), values.end(), float3(0)) / values.size();`, a float3 divided by
+  // a size_t, of a function returning float3, the walk of a conversion without the library not knowing accumulate.
   Expr* unknownDivision(Expr* value)
   {
     value = strip(value);
