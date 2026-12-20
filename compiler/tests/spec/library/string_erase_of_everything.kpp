@@ -1,0 +1,12 @@
+// spec: String's erase() with no argument removes every character and returns the String, and Errc has argument_out_of_domain (EDOM, 33), as std::string's ([string.erase] 1) and std::errc's
+// found 2026-12-20 converting OpenColorIO and yaml-cpp for Blender: "no std::String::erase takes ()", "'std::Errc::argument_out_of_domain' is not declared"
+i32 main()
+{
+  std::String text = "indent";
+  text.erase() << "new";
+  std::println(text);
+  std::println(text.erase().empty(), " ", text.size(), " ", i32(std::Errc::argument_out_of_domain));
+  std::ErrorCode code = std::make_error_code(std::Errc::argument_out_of_domain);
+  std::println(code == std::Errc::argument_out_of_domain, " ", code == std::Errc::result_out_of_range);
+  return 0;
+}

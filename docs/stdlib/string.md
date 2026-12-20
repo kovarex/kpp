@@ -52,7 +52,7 @@ forms that take a position return a position:
   when index > size() (the string unchanged); index size() appends. O(size() + inserted).
   `insert(position, c)` returns the new character's position.
 - `erase(index, count)`: removes count bytes from index (to the end when count is negative or
-  reaches past it). Throws OutOfRange when index > size(). `erase(position)`,
+  reaches past it). Throws OutOfRange when index > size(). `erase()` removes all of them. `erase(position)`,
   `erase(first, last)` with pointers, which return where the byte after the removed ones is now.
 - `replace(index, count, text)`, `replace(index, count, text, n)`: erase then insert; the text may be part of
   the string (it is the text as it was before the call). `replace(index, count, n, c)` (n copies of c),

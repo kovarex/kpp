@@ -241,6 +241,12 @@ public:
   template<typename I> requires (isIntegral<I>)
   String& erase(I index) { return this.erase(index, This::npos); }
 
+  String& erase()
+  {
+    this.clear();
+    return this;
+  }
+
   // The range [first, last) of this string's characters (begin()/end() and what find functions
   // return); returns where the character after them is now.
   char* erase(char* first, char* last)
