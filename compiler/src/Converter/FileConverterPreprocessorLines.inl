@@ -799,6 +799,30 @@
             }
             else
               ++k;
+          // A header's in the body of a function at its top level, which the code after the function names (the xxhash.h that
+          // OpenColorIO has, `#define XXH_SECRET_MERGEACCS_START 11` in XXH3_hashLong_64b_internal, which
+          // XXH3_hashLong_128b_internal names): before the function, as a source file's, a constant of the program, where its
+          // value is literals, the file names it nowhere before and no file of the conversion gives the name another text.
+          if (!in.c && !innermost && literals && !alias && (isHeader() || includedElsewhere) && macroDefinitionLines(name) == 1 &&
+              macroNamesOfSeveralTexts && !macroNamesOfSeveralTexts->count(name))
+            if (const FunctionRange* function = functionRangeAt(offset); function && function->body <= offset)
+            {
+              bool namedBefore = false, namedAfter = false;
+              for (const Token& t : toks)
+                if (t.getKind() == TokenKind::Identifier && text.substr(t.offset, t.length) == name)
+                {
+                  namedBefore = namedBefore || t.offset < offset;
+                  namedAfter = namedAfter || t.offset >= function->end;
+                }
+              if (uint32_t start = topLevelFunctionStartAt(offset); namedAfter && !namedBefore && start != UINT32_MAX)
+              {
+                size_t lineStart = text.rfind('\n', start);
+                insertBefore(lineStart == std::string_view::npos ? 0 : uint32_t(lineStart + 1), declared + trailing + "\n");
+                counts.add("macro constants of a header's function that the code after it names written before it");
+                fileScopeMacroConstants.insert(name);
+                return std::string();
+              }
+            }
           if (!in.c && innermost && !innermost->classBody)
           {
             const ScopeRange* outermost = innermost;
