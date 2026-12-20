@@ -4531,7 +4531,8 @@
         if ((next.is(P::Star) || next.is(P::Plus) || next.is(P::Minus) || next.is(P::Amp) || next.is(P::GreaterEq)) &&
             !(close + 2 < toks.size() && toks[close + 2].is(P::Ellipsis)))
         {
-          insert(toks[start].offset, "(");
+          // (before a rewrite of the name's start too, `std::numbers::pi_v<float>`'s std::Numbers, which dropped it alone)
+          insertBefore(toks[start].offset, "(");
           insert(endOffset(close), ")");
           counts.add("variable templates' values before an operator written in parentheses");
         }
