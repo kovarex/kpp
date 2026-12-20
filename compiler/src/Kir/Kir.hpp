@@ -1538,6 +1538,7 @@ namespace kir
     CallingConv::ID callingConv = CallingConv::C;
     AttributeList attributes;
     bool bundles = false;
+    Value* funclet = nullptr; // (its `[ "funclet"(token %p) ]` bundle's pad, the one bundle kir reads)
 
     FunctionType* getFunctionType() const { return functionType; }
     Value* getCalledOperand() const { return callee; }
@@ -1694,6 +1695,53 @@ namespace kir
     static bool classof(const Value* value) { return value->kind == InstructionVal && value->subclassData == LandingPad; }
   };
 
+  // Windows' exception handling (funclets): a catchswitch, its catchpads and cleanuppads, and their returns. kir reads them
+  // so that a function that has them is in the module (TPDE leaves it to LLVM: backend.cpp's beyondTpde).
+  // `%s = catchswitch within <parent> [label %h, ...] unwind label %u` (or `unwind to caller`): its operand the parent pad
+  // (a token, `none` outside any funclet).
+  struct CatchSwitchInst : Instruction
+  {
+    CatchSwitchInst(Type* tokenType, BasicBlock* parent) : Instruction(tokenType, CatchSwitch, parent) {}
+    BasicBlock** handlers = nullptr;
+    unsigned handlerCount = 0;
+    BasicBlock* unwindDest = nullptr; // (null: unwind to caller)
+
+    Value* getParentPad() const { return operandList[0]; }
+    bool unwindsToCaller() const { return unwindDest == nullptr; }
+    static bool classof(const Value* value) { return value->kind == InstructionVal && value->subclassData == CatchSwitch; }
+  };
+
+  // `%p = catchpad within %s [<args>]`, `%p = cleanuppad within <parent> [<args>]`: operand 0 its parent (the catchswitch,
+  // or the parent pad), then its arguments.
+  struct FuncletPadInst : Instruction
+  {
+    FuncletPadInst(Type* tokenType, unsigned opcode, BasicBlock* parent) : Instruction(tokenType, opcode, parent) {}
+    Value* getParentPad() const { return operandList[0]; }
+    unsigned arg_size() const { return operandCount - 1; }
+    Value* getArgOperand(unsigned i) const { return operandList[i + 1]; }
+    static bool classof(const Value* value)
+    {
+      return value->kind == InstructionVal && (value->subclassData == CatchPad || value->subclassData == CleanupPad);
+    }
+  };
+
+  // `catchret from %p to label %b`: its operand the catchpad.
+  struct CatchReturnInst : Instruction
+  {
+    CatchReturnInst(Type* voidType, BasicBlock* parent) : Instruction(voidType, CatchRet, parent) {}
+    BasicBlock* successor = nullptr;
+    static bool classof(const Value* value) { return value->kind == InstructionVal && value->subclassData == CatchRet; }
+  };
+
+  // `cleanupret from %p unwind label %u` (or `unwind to caller`): its operand the cleanuppad.
+  struct CleanupReturnInst : Instruction
+  {
+    CleanupReturnInst(Type* voidType, BasicBlock* parent) : Instruction(voidType, CleanupRet, parent) {}
+    BasicBlock* unwindDest = nullptr; // (null: unwind to caller)
+    bool unwindsToCaller() const { return unwindDest == nullptr; }
+    static bool classof(const Value* value) { return value->kind == InstructionVal && value->subclassData == CleanupRet; }
+  };
+
   struct ExtractValueInst : UnaryInstruction
   {
     ExtractValueInst(Type* type, BasicBlock* parent) : UnaryInstruction(type, ExtractValue, parent) {}
@@ -1796,6 +1844,8 @@ namespace kir
     const Instruction* getFirstNonPHI() const;
     bool isEntryBlock() const { return number == 0; }
     bool isLandingPad() const { return first && first->getOpcode() == Instruction::LandingPad; }
+    // Whether its first instruction after its phis is a pad: a landingpad, catchswitch, catchpad or cleanuppad.
+    bool isEHPad() const;
     // `inst` placed before `before` (at the end where before is null).
     void insertBefore(Instruction* inst, Instruction* before);
     // The successors of the block's terminator.

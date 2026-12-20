@@ -28,8 +28,9 @@ struct BackendOptions
                        // `.file` symbol, and the text is written there only when LLVM fails on it
   unsigned module = 0; // its number, for the messages
   bool functionSections = true; // -ffunction-sections -fdata-sections: not in an --incremental-link build (main.cpp)
-  // KPP_BACKEND=tpde (a debug build for Linux x86-64): TPDE compiles the module's functions, LLVM those TPDE does not
-  // take, and the two objects are one (backend.cpp, elfmerge.cpp); counts, where given, adds up what each compiled.
+  // KPP_BACKEND=tpde (a debug build for Linux x86-64, or for Windows x86-64 where KPP_BACKEND=tpde asks for it): TPDE
+  // compiles the module's functions, LLVM those TPDE does not take, and the two objects are one (backend.cpp,
+  // elfmerge.cpp, coffmerge.cpp); counts, where given, adds up what each compiled.
   bool tpde = false;
   TpdeCounts* counts = nullptr;
   // With tpde: the module's pieces (codegen's ModulePieces), which kir's reader reads where they are, the module's text

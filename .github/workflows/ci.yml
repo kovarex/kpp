@@ -190,24 +190,28 @@ jobs:
         shell: cmd
         run: compiler\tests\run_tests.cmd --full --part ${{ matrix.part }}
 
-  # The spec in shards (run_spec.py --shard I/N), in debug, --release, --debug-info, --via-cpp and
-  # windows-gnu on every run: debug and via-cpp in 2 (1.2-1.9 min a shard in 4, 2026-11-08), the others
-  # in 4; 16 jobs at once, leaving some of GitHub's 20 jobs at a time to the Linux jobs, which waited
-  # for them. (via-cpp: every snippet through kpp's C++ back end, docs/cpp-backend.md, 2026-11-24.)
+  # The spec in shards (run_spec.py --shard I/N), in debug, --release, --debug-info, --via-cpp,
+  # windows-gnu and tpde on every run: debug and via-cpp in 2 (1.2-1.9 min a shard in 4, 2026-11-08),
+  # tpde in 1, the others in 4; 17 jobs at once. (via-cpp: every snippet through kpp's C++ back end,
+  # docs/cpp-backend.md, 2026-11-24. tpde: the debug build with KPP_BACKEND=tpde, TPDE's functions beside
+  # LLVM's in each module's object, docs/compile-speed.md, "The back end".)
   spec:
     needs: build
     runs-on: ${{ vars.KPP_CI_RUNNER || 'windows-2022' }}
     timeout-minutes: 60
-    name: spec ${{ matrix.config }} ${{ matrix.shard }}/${{ (matrix.config == 'debug' || matrix.config == 'via-cpp') && 2 || 4 }}
+    name: spec ${{ matrix.config }} ${{ matrix.shard }}/${{ matrix.config == 'tpde' && 1 || (matrix.config == 'debug' || matrix.config == 'via-cpp') && 2 || 4 }}
     strategy:
       fail-fast: false
       matrix:
         # (windows-gnu: --target windows-gnu --release, what an installation's `kpp --release` builds, as
         # the bundled toolchain is its default: until 2026-11-06 only debug builds of tests\run met that
         # configuration, and its globals were built in reverse for four days)
-        config: [debug, release, debug-info, via-cpp, windows-gnu]
+        config: [debug, release, debug-info, via-cpp, windows-gnu, tpde]
         shard: [1, 2, 3, 4]
         exclude:
+          - { config: tpde, shard: 2 }
+          - { config: tpde, shard: 3 }
+          - { config: tpde, shard: 4 }
           - { config: debug, shard: 3 }
           - { config: debug, shard: 4 }
           - { config: via-cpp, shard: 3 }
@@ -271,12 +275,14 @@ jobs:
 
       # (debug-info: each module the back end in kpp compiles is read both by kpp's reader of its IR and by
       # LLVM's parser, and fails where the two modules differ: KPP_IR_READER=check, docs/compile-speed.md,
-      # "kpp's reader of its IR")
+      # "kpp's reader of its IR". tpde: the debug build, TPDE's where KPP_BACKEND=tpde asks; the snippets
+      # tpde-windows-known-failures.txt lists are known)
       - name: spec
         shell: cmd
         env:
           KPP_IR_READER: ${{ matrix.config == 'debug-info' && 'check' || '' }}
-        run: compiler\tests\spec.cmd --no-doc --shard ${{ matrix.shard }}/${{ (matrix.config == 'debug' || matrix.config == 'via-cpp') && 2 || 4 }} ${{ matrix.config == 'windows-gnu' && '--target windows-gnu --release' || matrix.config != 'debug' && format('--{0}', matrix.config) || '' }}
+          KPP_BACKEND: ${{ matrix.config == 'tpde' && 'tpde' || '' }}
+        run: compiler\tests\spec.cmd --no-doc --shard ${{ matrix.shard }}/${{ matrix.config == 'tpde' && 1 || (matrix.config == 'debug' || matrix.config == 'via-cpp') && 2 || 4 }} ${{ matrix.config == 'windows-gnu' && '--target windows-gnu --release' || (matrix.config != 'debug' && matrix.config != 'tpde') && format('--{0}', matrix.config) || '' }}
 
   # The differential tests (compiler/tests/differential/README.md; kovarex, 2026-11-16): the threads'
   # comparison programs and random program generators, each built by kpp and as C++ by clang++ (MSVC's

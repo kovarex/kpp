@@ -755,6 +755,8 @@ namespace kir
     {
       case Call: return !static_cast<const CallBase*>(this)->doesNotThrow();
       case Resume: return true;
+      case CatchSwitch: return static_cast<const CatchSwitchInst*>(this)->unwindsToCaller();
+      case CleanupRet: return static_cast<const CleanupReturnInst*>(this)->unwindsToCaller();
       default: return false;
     }
   }
@@ -766,6 +768,13 @@ namespace kir
       case Br: return static_cast<const BranchInst*>(this)->getNumSuccessors();
       case Switch: return static_cast<const SwitchInst*>(this)->caseCount + 1;
       case Invoke: return 2;
+      case CatchSwitch:
+      {
+        const auto* catchSwitch = static_cast<const CatchSwitchInst*>(this);
+        return catchSwitch->handlerCount + (catchSwitch->unwindDest ? 1 : 0);
+      }
+      case CatchRet: return 1;
+      case CleanupRet: return static_cast<const CleanupReturnInst*>(this)->unwindDest ? 1 : 0;
       default: return 0;
     }
   }
@@ -785,6 +794,13 @@ namespace kir
         const auto* invoke = static_cast<const InvokeInst*>(this);
         return i == 0 ? invoke->normalDest : invoke->unwindDest;
       }
+      case CatchSwitch:
+      {
+        const auto* catchSwitch = static_cast<const CatchSwitchInst*>(this);
+        return i < catchSwitch->handlerCount ? catchSwitch->handlers[i] : catchSwitch->unwindDest;
+      }
+      case CatchRet: return static_cast<const CatchReturnInst*>(this)->successor;
+      case CleanupRet: return static_cast<const CleanupReturnInst*>(this)->unwindDest;
       default: return nullptr;
     }
   }
@@ -969,6 +985,21 @@ namespace kir
       if (at->getOpcode() != Instruction::PHI)
         return at;
     return nullptr;
+  }
+
+  bool BasicBlock::isEHPad() const
+  {
+    const Instruction* pad = getFirstNonPHI();
+    if (!pad)
+      return false;
+    switch (pad->getOpcode())
+    {
+      case Instruction::LandingPad:
+      case Instruction::CatchSwitch:
+      case Instruction::CatchPad:
+      case Instruction::CleanupPad: return true;
+      default: return false;
+    }
   }
 
   void BasicBlock::insertBefore(Instruction* inst, Instruction* before)

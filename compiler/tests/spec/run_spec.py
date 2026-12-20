@@ -235,6 +235,9 @@ KNOWN_MACOS = os.path.join(HERE, "macos-known-failures.txt")
 KNOWN_MACOS_HOST = os.path.join(HERE, "macos-host-known-failures.txt")
 # --via-cpp (kpp's C++ back end): via-cpp-known-failures.txt, `fails area/name  why`, read the same way.
 KNOWN_VIA_CPP = os.path.join(HERE, "via-cpp-known-failures.txt")
+# A Windows debug build with KPP_BACKEND=tpde (TPDE's functions beside LLVM's, docs/compile-speed.md, "The back end"):
+# tpde-windows-known-failures.txt, read the same way (CI's spec job tpde; windows-gnu's under Wine elsewhere).
+KNOWN_TPDE_WINDOWS = os.path.join(HERE, "tpde-windows-known-failures.txt")
 MACOS_TARGETS = ("macos", "macos-x64")
 # Without KPP_SDK_MACOS a snippet that imports C headers, or has a C source, is skipped: the stand-in
 # has none.
@@ -1048,6 +1051,9 @@ def main():
         return 0
     # Windows' own debug run of the suite's snippets: the run docs/spec-status.md is about (below).
     windows_debug = HOST_WINDOWS and not (args.target or args.release or args.debug_info or args.via_cpp or args.snippets)
+    # A Windows debug build whose modules TPDE compiles (KPP_BACKEND=tpde): its known failures (KNOWN_TPDE_WINDOWS).
+    tpde_windows = os.environ.get("KPP_BACKEND") == "tpde" and not (args.release or args.via_cpp) and \
+        ((HOST_WINDOWS and not args.target) or args.target in ("windows", "windows-gnu"))
     # On a Linux host the snippets are built for it and run here: kpp's default target is the host's,
     # linux-arm64 on AArch64 (CI's linux_arm64 job: its `// arch:` skips and .linux-arm64.expected files).
     arm64 = platform.machine().lower() in ("aarch64", "arm64")
@@ -1191,6 +1197,8 @@ def main():
         stale = apply_known_freebsd(results, not args.filter and not only and not shard, KNOWN_MACOS_HOST, bundle=False)
     elif args.via_cpp and not TARGET: # (the list is the Windows run's: its one line is a snippet of that target alone)
         stale = apply_known_freebsd(results, not args.filter and not only and not shard, KNOWN_VIA_CPP, bundle=False)
+    elif tpde_windows:
+        stale = apply_known_freebsd(results, not args.filter and not only and not shard, KNOWN_TPDE_WINDOWS, bundle=False)
     for r in results:
         tag = {"pass": "ok     ", "built": "built  ", "known": "known  ", "pending": "pending", "FAIL": "FAIL   ", "fixed": "FIXED  "}[r["status"]]
         line = f"{tag} {r['area']}/{r['name']}"
@@ -1199,7 +1207,7 @@ def main():
         print(line)
     counts = {s: sum(1 for r in results if r["status"] == s) for s in ("pass", "built", "known", "pending", "FAIL", "fixed")}
     for entry in stale:
-        print(f"FAIL    {entry}  -- {os.path.basename((KNOWN_MACOS_HOST if NATIVE else KNOWN_MACOS) if TARGET in MACOS_TARGETS else KNOWN_VIA_CPP if args.via_cpp else KNOWN_FREEBSD)} names no such snippet")
+        print(f"FAIL    {entry}  -- {os.path.basename((KNOWN_MACOS_HOST if NATIVE else KNOWN_MACOS) if TARGET in MACOS_TARGETS else KNOWN_VIA_CPP if args.via_cpp else KNOWN_TPDE_WINDOWS if tpde_windows else KNOWN_FREEBSD)} names no such snippet")
     print((f"{counts['built']} built (run.sh runs them on FreeBSD: {os.path.relpath(OUT, ROOT)}), {counts['known']} known not to build, " if TARGET == "freebsd" else
            f"{counts['built']} built for {TARGET} (Mach-O, not run here), {counts['known']} known not to build, " if TARGET in MACOS_TARGETS and not NATIVE else "") + f"{counts['pass']} pass, {counts['pending']} pending, {counts['FAIL']} failing, {counts['fixed']} fixed" +
           (f", {skipped} skipped for {TARGET or 'windows'}" if skipped else "") + f" ({elapsed:.1f} s)")

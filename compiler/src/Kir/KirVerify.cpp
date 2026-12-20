@@ -8,7 +8,8 @@
 //   several branches from one block);
 // - the entry block is no branch's target;
 // - a landingpad is its block's first instruction after the phis, in a function with a personality, and only invokes'
-//   unwind edges reach its block; each invoke unwinds to such a block;
+//   unwind edges reach its block; each invoke unwinds to such a block, or (Windows' funclets) to a catchswitch's or a
+//   cleanuppad's, which are their blocks' first after the phis too, as a catchpad is;
 // - a switch names each value once.
 // A text that breaks one of them is a mistake of kpp's code generation, which LLVM's verifier rejects where LLVM reads
 // the module: without the check TPDE would compile it to wrong code, silently.
@@ -400,15 +401,23 @@ namespace kir
             {
               case Instruction::PHI: return fail("the phi " + text(instruction) + " comes after an instruction of its block that is not a phi");
               case Instruction::LandingPad:
+              case Instruction::CatchSwitch:
+              case Instruction::CatchPad:
+              case Instruction::CleanupPad:
                 if (instruction != first)
-                  return fail("the landingpad " + text(instruction) + " comes after its block's first instruction that is not a phi");
+                  return fail("the " + std::string(instruction->getOpcodeName()) + " " + text(instruction) +
+                              " comes after its block's first instruction that is not a phi");
+                if (instruction->getOpcode() != Instruction::LandingPad && !checked.hasPersonalityFn())
+                  return fail("the " + std::string(instruction->getOpcodeName()) + " " + text(instruction) +
+                              " is in a function without a personality");
                 break;
               case Instruction::Invoke:
               {
                 const BasicBlock* unwind = static_cast<const InvokeInst*>(instruction)->unwindDest;
-                if (unwind->getFirstNonPHI()->getOpcode() != Instruction::LandingPad)
+                unsigned pad = unwind->getFirstNonPHI()->getOpcode();
+                if (pad != Instruction::LandingPad && pad != Instruction::CatchSwitch && pad != Instruction::CleanupPad)
                   return fail("the invoke " + text(instruction) + " unwinds to " + name(unwind->number) +
-                              ", whose first instruction after its phis is not a landingpad");
+                              ", whose first instruction after its phis is not a landingpad, catchswitch or cleanuppad");
                 break;
               }
               case Instruction::Switch:
@@ -443,6 +452,10 @@ namespace kir
               const Value* callee = static_cast<const CallBase*>(instruction)->callee;
               if (callee && !definedFor(callee, instruction))
                 return fail(text(instruction) + " calls " + text(static_cast<const Instruction*>(callee)) +
+                            ", whose definition does not dominate it");
+              const Value* funclet = static_cast<const CallBase*>(instruction)->funclet;
+              if (funclet && !definedFor(funclet, instruction))
+                return fail(text(instruction) + " is in the funclet of " + text(static_cast<const Instruction*>(funclet)) +
                             ", whose definition does not dominate it");
             }
           }

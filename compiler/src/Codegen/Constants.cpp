@@ -2520,7 +2520,7 @@ auto codegen::Emitter::finishProgramExitRuntime() -> void
             "  %won = extractvalue { ptr, i1 } %pair, 1\n  br i1 %won, label %run, label %pop\n"
             "run:\n  %dp = getelementptr inbounds i8, ptr %node, i64 8\n  %dtor = load ptr, ptr %dp\n"
             "  %op = getelementptr inbounds i8, ptr %node, i64 16\n  %object = load ptr, ptr %op\n"
-            "  call void @free(ptr %node)\n  invoke void %dtor(ptr %object)\n    to label %end unwind label %dispatch\n"
+            "  call void @free(ptr %node)\n  invoke void %dtor(ptr %object) to label %end unwind label %dispatch\n"
             "end:\n  ret void\n"
             // (a destructor that throws ends the program, as out of a noexcept function; the C library has no frame that would)
             // (through kpp's C++ back end, the Itanium model's pad of a noexcept function: the empty filter),

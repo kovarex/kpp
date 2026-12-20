@@ -2510,6 +2510,16 @@ namespace kir
               return readCall(0, at);
             if (word == "cmpxchg")
               return readCmpXchg(at);
+            if (word == "catchswitch")
+              return readCatchSwitch();
+            if (word == "catchpad")
+              return readFuncletPad(Instruction::CatchPad);
+            if (word == "cleanuppad")
+              return readFuncletPad(Instruction::CleanupPad);
+            if (word == "catchret")
+              return readCatchReturn();
+            if (word == "cleanupret")
+              return readCleanupReturn();
             break;
           case 'e':
             if (word == "extractvalue")
@@ -3277,6 +3287,94 @@ namespace kir
         return instruction;
       }
 
+      // A funclet's destination where it may unwind to its caller: `unwind to caller` (null) or `unwind label %b`.
+      BasicBlock* readUnwindDestination()
+      {
+        needWord("unwind");
+        if (eatWord("to"))
+        {
+          needWord("caller");
+          return nullptr;
+        }
+        return readBlockReference();
+      }
+
+      // `within <parent>`: the parent pad, a token (`none`, or a pad's value).
+      Value* readParentPad()
+      {
+        needWord("within");
+        return operand(types.tokenType());
+      }
+
+      // `catchswitch within <parent> [label %h, ...] unwind <destination>`.
+      Instruction* readCatchSwitch()
+      {
+        Value* parentPad = readParentPad();
+        need('[', "'[' before a catchswitch's handlers");
+        std::vector<BasicBlock*>& handlers = blocksScratch;
+        handlers.clear();
+        do
+          handlers.push_back(readBlockReference());
+        while (eat(','));
+        need(']', "']' after a catchswitch's handlers");
+        auto* instruction = make<CatchSwitchInst>(types.tokenType(), 1);
+        instruction->operandList[0] = parentPad;
+        instruction->handlerCount = unsigned(handlers.size());
+        instruction->handlers = arena.array<BasicBlock*>(handlers.size());
+        std::copy(handlers.begin(), handlers.end(), instruction->handlers);
+        instruction->unwindDest = readUnwindDestination();
+        noteUses(instruction);
+        readAttachments(instruction, false);
+        return instruction;
+      }
+
+      // `catchpad within %s [<args>]`, `cleanuppad within <parent> [<args>]`.
+      Instruction* readFuncletPad(unsigned opcode)
+      {
+        Value* parentPad = readParentPad();
+        need('[', "'[' before a pad's arguments");
+        operands.clear();
+        operands.push_back(parentPad);
+        skip();
+        if (*p != ']')
+          do
+            operands.push_back(typedOperand());
+          while (eat(','));
+        need(']', "']' after a pad's arguments");
+        auto* instruction = makeWithOpcode<FuncletPadInst>(types.tokenType(), opcode, unsigned(operands.size()));
+        std::copy(operands.begin(), operands.end(), instruction->operandList);
+        noteUses(instruction);
+        readAttachments(instruction, false);
+        return instruction;
+      }
+
+      // `catchret from %p to label %b`.
+      Instruction* readCatchReturn()
+      {
+        needWord("from");
+        Value* pad = operand(types.tokenType());
+        needWord("to");
+        auto* instruction = make<CatchReturnInst>(voidTy, 1);
+        instruction->operandList[0] = pad;
+        instruction->successor = readBlockReference();
+        noteUses(instruction);
+        readAttachments(instruction, false);
+        return instruction;
+      }
+
+      // `cleanupret from %p unwind <destination>`.
+      Instruction* readCleanupReturn()
+      {
+        needWord("from");
+        Value* pad = operand(types.tokenType());
+        auto* instruction = make<CleanupReturnInst>(voidTy, 1);
+        instruction->operandList[0] = pad;
+        instruction->unwindDest = readUnwindDestination();
+        noteUses(instruction);
+        readAttachments(instruction, false);
+        return instruction;
+      }
+
       unsigned* readIndices(unsigned& count, bool& attachment)
       {
         std::vector<unsigned> indices;
@@ -3450,6 +3548,7 @@ namespace kir
         FunctionType* functionType = nullptr;
         Value* callee = nullptr;
         bool bundles = false;
+        Value* funclet = nullptr;
       };
 
       CallParts readCallParts(const char* at)
@@ -3537,9 +3636,23 @@ namespace kir
           need(')', "')' after a call's arguments");
         }
         readAttributes(parts.sets.function, true);
-        // Operand bundles: kpp writes none, and their operands would be uses kir does not count.
+        // Operand bundles: kpp writes only Windows' `[ "funclet"(token %p) ]`, inside a funclet (CallBase::funclet); any other
+        // would have operands kir does not count as uses.
         if (peek() == '[')
-          fail(p, "an operand bundle, which kir does not take");
+        {
+          p++;
+          skip();
+          const char* bundleAt = p;
+          if (readString() != "funclet")
+            fail(bundleAt, "an operand bundle other than \"funclet\", which kir does not take");
+          need('(', "'(' after an operand bundle's name");
+          parts.funclet = typedOperand();
+          need(')', "')' after an operand bundle's operand");
+          if (peek() == ',')
+            fail(p, "an operand bundle besides \"funclet\", which kir does not take");
+          need(']', "']' after an operand bundle");
+          parts.bundles = true;
+        }
         // The function type: written whole, or the result's type and the arguments'.
         if (type->isFunctionTy())
           parts.functionType = static_cast<FunctionType*>(type);
@@ -3623,6 +3736,17 @@ namespace kir
         instruction->attributes = makeList(parts.sets);
         instruction->bundles = parts.bundles;
         noteUses(instruction);
+        if (parts.funclet)
+        {
+          instruction->funclet = parts.funclet;
+          if (parts.funclet->kind == Value::MemoryUseVal)
+          {
+            auto* forward = static_cast<Forward*>(parts.funclet);
+            forward->patches = arena.make<Patch>(Patch{&instruction->funclet, instruction, forward->patches});
+          }
+          else
+            noteUse(parts.funclet, instruction);
+        }
         if (parts.callee->kind == Value::MemoryUseVal || parts.callee->kind == Value::InstructionVal ||
             parts.callee->kind == Value::ArgumentVal)
         {

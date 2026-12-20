@@ -1,0 +1,13 @@
+make 1
+drop 1
+6
+make 3
+drop 3
+thrown 3
+make 2
+drop 2
+make 2
+drop 2
+make 2
+drop 2
+5 12 19 10 7

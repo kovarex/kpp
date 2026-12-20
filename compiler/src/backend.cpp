@@ -53,6 +53,7 @@ bool compileModule(std::string_view, const BackendOptions&, std::string&, std::s
 #include "llvm/Target/TargetOptions.h"
 #include "llvm/TargetParser/Host.h"
 #include "llvm/Transforms/Utils/Cloning.h"
+#include "llvm/Transforms/Utils/ModuleUtils.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -855,9 +856,29 @@ namespace
   // copy of tpde-llvm over kir, compiles to the object tpde-llvm makes of LLVM's module, byte for byte. The steps are
   // those above, over kir's module: LLVM reads the text only where it compiles some of the module's functions.
 
-  // beyondTpde, of kir's function.
-  bool beyondTpde(const kir::Function& function)
+  // Whether constant `value` is a thread-local global or names one (through constant expressions).
+  bool namesThreadLocal(const kir::Value* value)
   {
+    if (const auto* global = llvm::dyn_cast<kir::GlobalValue>(value))
+      return global->isThreadLocal();
+    if (const auto* withOperands = llvm::dyn_cast<kir::ConstantWithOperands>(value))
+      for (const kir::Constant* operand : withOperands->operands())
+        if (namesThreadLocal(operand))
+          return true;
+    return false;
+  }
+
+  // beyondTpde, of kir's function. For a COFF target (coff: Windows, where TPDE writes no exception handling and no
+  // thread-local access, third_party/tpde/README.md) also:
+  // - one with a personality, so each with an exception-handling pad: a landingpad, or Windows' funclets (catchswitch,
+  //   catchpad, cleanuppad), which Windows' targets have (target.hpp's seh(): a catchswitch in every noexcept function that
+  //   may throw, too);
+  // - one that reaches a thread-local variable (llvm.threadlocal.address, or the variable named otherwise);
+  // - one that is dllexport.
+  bool beyondTpde(const kir::Function& function, bool coff)
+  {
+    if (coff && (function.hasPersonalityFn() || function.dllStorage == kir::GlobalValue::DLLExportStorageClass))
+      return true;
     for (unsigned i = 0; i < function.argCount; ++i)
       if (function.args[i].getType()->isVectorTy())
         return true;
@@ -869,11 +890,13 @@ namespace
         if (instruction.getType()->isVectorTy())
           return true;
         for (const kir::Value* operand : instruction.operands())
-          if (operand->getType()->isVectorTy())
+          if (operand->getType()->isVectorTy() || (coff && namesThreadLocal(operand)))
             return true;
         const auto* call = llvm::dyn_cast<kir::CallBase>(&instruction);
         if (!call)
           continue;
+        if (coff && (call->funclet || call->getIntrinsicID() == kir::Intrinsic::threadlocal_address))
+          return true;
         if (call->hasFnAttr(kir::Attribute::ReturnsTwice))
           return true;
         if (const auto* inlineAsm = llvm::dyn_cast<kir::InlineAsm>(call->getCalledOperand()))
@@ -1023,7 +1046,8 @@ namespace
                       std::string& error)
   {
     llvm::Triple triple(module.getTargetTriple());
-    if (triple.getArch() != llvm::Triple::x86_64 || !triple.isOSBinFormatELF())
+    const bool coff = triple.isOSBinFormatCOFF();
+    if (triple.getArch() != llvm::Triple::x86_64 || !(triple.isOSBinFormatELF() || coff))
     {
       error = "TPDE compiles no " + triple.str() + " from kir";
       return false;
@@ -1042,7 +1066,7 @@ namespace
       if (!function->isDeclaration())
       {
         ++functions;
-        if (beyondTpde(*function))
+        if (beyondTpde(*function, coff))
           llvmHalf.push_back(function);
       }
     std::string slice, unsliced;
@@ -1061,9 +1085,14 @@ namespace
     local(module.functions);
     local(module.globalVariables);
     local(module.aliases);
-    thread_local std::unique_ptr<tpde_kir::KirCompiler> compiler;
+    using KirTarget = tpde_kir::KirCompiler::Target;
+    const KirTarget target = !coff                                ? KirTarget::x86_64_linux
+                             : triple.isWindowsGNUEnvironment() ? KirTarget::x86_64_windows_gnu
+                                                                : KirTarget::x86_64_windows_msvc;
+    thread_local std::unique_ptr<tpde_kir::KirCompiler> compilers[3]; // (by target)
+    std::unique_ptr<tpde_kir::KirCompiler>& compiler = compilers[int(target)];
     if (!compiler)
-      compiler = tpde_kir::KirCompiler::create();
+      compiler = tpde_kir::KirCompiler::create(target);
     // (LLVM's functions are declarations in TPDE's object: available_externally, which TPDE compiles none of)
     std::vector<uint8_t> tpdeObject;
     size_t declared = 0;
@@ -1071,7 +1100,8 @@ namespace
     {
       for (; declared < llvmHalf.size(); ++declared)
         llvmHalf[declared]->setLinkage(kir::GlobalValue::AvailableExternallyLinkage);
-      std::unique_ptr<tpde_kir::DebugWriter> debug = kirDebugWriter(module); // (TPDE writes no DWARF of its own)
+      // (TPDE writes no DWARF of its own; on Windows none, nor CodeView: its functions have no debug information)
+      std::unique_ptr<tpde_kir::DebugWriter> debug = coff ? nullptr : kirDebugWriter(module);
       compiler->debug_writer = debug.get();
       compiler->function_sections = options.functionSections;
       bool compiled = compiler->compile_to_object(module, tpdeObject);
@@ -1162,11 +1192,24 @@ namespace
       half.insert(same);
     }
     keepOnly(*read->module, half);
+    // (on Windows, where half of a module's functions may be LLVM's, an alwaysinline function of LLVM's that LLVM's
+    // always-inliner inlines into all its callers in LLVM's half would be deleted from its object, and TPDE's half may call
+    // it: one that could be deleted so is kept, llvm.compiler.used, which writes nothing into a COFF object)
+    if (coff)
+    {
+      std::vector<llvm::GlobalValue*> kept;
+      for (llvm::Function& function : *read->module)
+        if (half.count(&function) && function.hasFnAttribute(llvm::Attribute::AlwaysInline) && function.isDiscardableIfUnused())
+          kept.push_back(&function);
+      if (!kept.empty())
+        llvm::appendToCompilerUsed(*read->module, kept);
+    }
     std::string llvmObject;
     if (!emitWithLLVM(*read->module, *read->machine, read->triple, read->diagnostics, llvmObject, error))
       return false;
     std::unordered_set<std::string_view> names(localNames.begin(), localNames.end());
-    if (!mergeElfObjects(std::string_view(reinterpret_cast<const char*>(tpdeObject.data()), tpdeObject.size()), llvmObject, names, object, error))
+    std::string_view tpdeHalf(reinterpret_cast<const char*>(tpdeObject.data()), tpdeObject.size());
+    if (coff ? !mergeCoffObjects(tpdeHalf, llvmObject, names, object, error) : !mergeElfObjects(tpdeHalf, llvmObject, names, object, error))
     {
       error = "TPDE's and LLVM's objects of the module do not merge: " + error;
       return false;
@@ -1175,15 +1218,30 @@ namespace
   }
 #endif
 
-  // Module's object from LLVM's module of its text ir: with KPP_BACKEND=tpde, TPDE's and LLVM's (compileWithTpde),
-  // otherwise LLVM's (with KPP_TEST_SPLIT_COFF, two of LLVM's merged: emitSplit).
-  bool compileFromLLVM(std::string_view ir, const BackendOptions& options, std::string& object, std::string& error)
+  // Module's object from LLVM's module of its text ir: with KPP_BACKEND=tpde, TPDE's and LLVM's (compileWithTpde) for an
+  // ELF target, LLVM's for a COFF one (TPDE takes a COFF target's module from kir alone: where kir's reader does not read it,
+  // LLVM compiles it whole, counted so; byLLVM set), otherwise LLVM's (with KPP_TEST_SPLIT_COFF, two of LLVM's merged:
+  // emitSplit).
+  bool compileFromLLVM(std::string_view ir, const BackendOptions& options, std::string& object, std::string& error,
+                       bool* byLLVM = nullptr)
   {
     LLVMModule read;
     if (!readWithLLVM(ir, options, read, error))
       return false;
 #ifdef KPP_WITH_TPDE
-    if (options.tpde)
+    if (options.tpde && read.triple.isOSBinFormatCOFF())
+    {
+      if (byLLVM)
+        *byLLVM = true;
+      if (options.counts)
+      {
+        options.counts->wholeModules += 1;
+        for (const llvm::Function& function : *read.module)
+          if (!function.isDeclaration())
+            options.counts->llvmFunctions += 1;
+      }
+    }
+    else if (options.tpde)
     {
       auto withLLVM = [&](llvm::Module& half, std::string& halfObject, std::string& halfError)
       {
@@ -1236,10 +1294,11 @@ bool compileModule(std::string_view ir, const BackendOptions& options, std::stri
         std::unique_ptr<kir::Module> module = kir::readModule(*options.pieces, options.attributes, unread);
         if (module)
           return compileFromKir(*module, whole, options, false, object, error);
-        if (!compileFromLLVM(whole.get(), options, object, error))
+        bool byLLVM = false;
+        if (!compileFromLLVM(whole.get(), options, object, error, &byLLVM))
           return false;
-        fprintf(stderr, "%s: warning: kir's reader does not read module %u's pieces (%s); TPDE compiled it from LLVM's module\n",
-                options.path.c_str(), options.module, unread.c_str());
+        fprintf(stderr, "%s: warning: kir's reader does not read module %u's pieces (%s); %s\n", options.path.c_str(), options.module,
+                unread.c_str(), byLLVM ? "LLVM compiled it" : "TPDE compiled it from LLVM's module");
         return true;
       }
       std::unique_ptr<kir::Module> module = kir::readModule(ir, unread);
@@ -1295,15 +1354,16 @@ bool compileModule(std::string_view ir, const BackendOptions& options, std::stri
                 options.path + ".kir.o, " + options.path + ".llvm.o";
         return false;
       }
-      if (!compileFromLLVM(ir, options, object, error))
+      bool byLLVM = false;
+      if (!compileFromLLVM(ir, options, object, error, &byLLVM))
         return false;
       if (kir == "check")
       {
         error = "KPP_KIR=check: kir's reader does not read the module, which LLVM's does: " + unread;
         return false;
       }
-      fprintf(stderr, "%s: warning: kir's reader does not read module %u (%s); TPDE compiled it from LLVM's module\n",
-              options.path.c_str(), options.module, unread.c_str());
+      fprintf(stderr, "%s: warning: kir's reader does not read module %u (%s); %s\n", options.path.c_str(), options.module, unread.c_str(),
+              byLLVM ? "LLVM compiled it" : "TPDE compiled it from LLVM's module");
       return true;
     }
   }

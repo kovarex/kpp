@@ -527,7 +527,8 @@ static std::vector<std::string>& serverEditPieces()
 constexpr size_t maxEditPieces = 64;
 
 // How codegen hands a build's modules to the back end (ModuleForm): as pieces where TPDE compiles them from kir (tpde: a
-// debug build for Linux x86-64 in a kpp with TPDE, below), whose reader reads them where they are; both under
+// debug build for x86-64 Linux, or Windows where KPP_BACKEND=tpde asks, in a kpp with TPDE, below), whose reader reads
+// them where they are; both under
 // KPP_KIR=check, which compiles each way and compares (backend.cpp); as texts everywhere else (KPP_KIR=off, --emit-asm,
 // which compiles each module's text again, a check that writes nothing).
 static ModuleForm moduleFormFor(const Options& options, bool tpde)
@@ -539,6 +540,21 @@ static ModuleForm moduleFormFor(const Options& options, bool tpde)
   return choice == "check" ? ModuleForm::Both : ModuleForm::Pieces;
 }
 
+// Whether TPDE takes a build of this kind (runCodegen's tpde): KPP_BACKEND's choice (tpde, llvm, clang or none) and the
+// build's target, in a kpp with TPDE and LLVM's back end in this process (inProcess: a debug build that back end takes).
+// Linux x86-64: unless KPP_BACKEND=llvm or clang. Windows x86-64 (windows, windows-gnu): where KPP_BACKEND=tpde asks for
+// it, and kir reads the modules (KPP_KIR=off or check: LLVM's, a note says; tpde-llvm writes no COFF).
+static bool tpdeTakes(const Options& options, std::string_view choice, bool inProcess)
+{
+  if (!tpdeBackend() || !inProcess || choice == "llvm" || choice == "clang" || options.target.arm64())
+    return false;
+  if (options.target.os == Target::Os::Linux)
+    return true;
+  const char* kir = getenv("KPP_KIR");
+  std::string_view kirChoice = kir ? kir : "";
+  return options.target.windows() && choice == "tpde" && kirChoice != "off" && kirChoice != "check";
+}
+
 // Whether TPDE compiles the build's modules (runCodegen's tpde, for a server's rebuild before that is known): KPP_BACKEND's
 // choice and the build's kind, as there.
 static bool tpdeCompiles(const Options& options)
@@ -547,7 +563,7 @@ static bool tpdeCompiles(const Options& options)
   std::string choice = backendChoice ? backendChoice : "";
   bool inProcess = inProcessBackend() && !options.optimize && (options.target.windows() || options.target.os == Target::Os::Linux) &&
                    options.clangFlags.empty() && !options.viaCpp && choice != "clang";
-  return tpdeBackend() && choice != "llvm" && inProcess && options.target.os == Target::Os::Linux && !options.target.arm64();
+  return tpdeTakes(options, choice, inProcess);
 }
 
 void runCodegen(Build& build)
@@ -712,7 +728,8 @@ void runCodegen(Build& build)
   // TPDE compiles the modules LLVM's back end in this process would for Linux x86-64 (a debug build: backend.cpp,
   // third_party/tpde) in a kpp that has it, LLVM the functions TPDE does not take; KPP_BACKEND=llvm leaves them all to
   // LLVM (the comparison). KPP_BACKEND=tpde asks for TPDE: an error in a kpp without it, and a note in a build TPDE does
-  // not compile. Its objects are not LLVM's, so their hash says which made them.
+  // not compile. For Windows x86-64 TPDE compiles them only where KPP_BACKEND=tpde asks (its functions have no CodeView:
+  // docs/compile-speed.md, "The back end"). Its objects are not LLVM's, so their hash says which made them.
   const bool tpdeAsked = backendChoice && std::string(backendChoice) == "tpde";
   if (tpdeAsked && !tpdeBackend())
   {
@@ -720,11 +737,16 @@ void runCodegen(Build& build)
     codegenExit = 1;
     return;
   }
-  const bool llvmAsked = backendChoice && std::string(backendChoice) == "llvm";
-  const bool tpde = tpdeBackend() && !llvmAsked && inProcess && options.target.os == Target::Os::Linux && !options.target.arm64();
+  const bool tpde = tpdeTakes(options, backendChoice ? backendChoice : "", inProcess);
   if (tpdeAsked && !tpde)
-    report("note: KPP_BACKEND=tpde: TPDE compiles a debug build for linux x86-64 without --clang-flags; this one is %s\n",
-           inProcess ? "LLVM's" : "clang's");
+  {
+    const char* kir = getenv("KPP_KIR");
+    if (inProcess && options.target.windows() && !options.target.arm64() && kir && (std::string(kir) == "off" || std::string(kir) == "check"))
+      report("note: KPP_BACKEND=tpde: TPDE compiles a windows build from kir alone; with KPP_KIR=%s this one is LLVM's\n", kir);
+    else
+      report("note: KPP_BACKEND=tpde: TPDE compiles a debug build for linux or windows x86-64 without --clang-flags; this one is %s\n",
+             inProcess ? "LLVM's" : "clang's");
+  }
   TpdeCounts tpdeCounts;
   // KPP_TEST_SPLIT_COFF=1 (spec kpp/coff_halves_merged): a Windows target's module that LLVM compiles in this process is
   // two objects of its functions merged into one (BackendOptions::splitCoff), as TPDE's and LLVM's will be; =whole, the

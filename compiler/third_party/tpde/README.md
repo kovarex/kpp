@@ -1,8 +1,9 @@
 # TPDE
 
-The back end of a debug build for Linux x86-64 in a kpp built with LLVM (docs/compile-speed.md): TPDE compiles an LLVM
-module's functions in one pass over the IR, LLVM the functions TPDE does not take, and kpp merges the two objects
-(src/backend.cpp, src/elfmerge.cpp) and writes the DWARF of TPDE's functions (src/tpdedwarf.cpp). tpde.cmake builds it
+The back end of a debug build for Linux x86-64, and for Windows x86-64 where KPP_BACKEND=tpde asks for it, in a kpp
+built with LLVM (docs/compile-speed.md): TPDE compiles an LLVM module's functions in one pass over the IR, LLVM the
+functions TPDE does not take, and kpp merges the two objects (src/backend.cpp, src/elfmerge.cpp, src/coffmerge.cpp)
+and writes the DWARF of TPDE's functions on Linux (src/tpdedwarf.cpp). tpde.cmake builds it
 into an x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR), on Linux (clang) or Windows (clang-cl, the static C runtime).
 
 - Source: https://github.com/tpde2/tpde, commit 050927ee81dc11a9e599fa2524ff0eef16daf51a (2026-11-13), with LLVM 19
@@ -85,8 +86,8 @@ into an x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR), on Linux (clang) or W
   outside a comdat) and the function with a personality or a thread-local access. Its code for Windows calls as
   Windows x64 does (CCAssignerWin64 for the C and the fast convention; another leaves its function to LLVM), names
   `_fltused` where an MSVC module uses floating point, calls `__main` at the start of a MinGW `main`, and gives LLVM a
-  function that calls a library function with an i128 or fp128 value, which Windows' libraries take by pointer; kpp's
-  back end does not give TPDE Windows' modules yet.
+  function that calls a library function with an i128 or fp128 value, which Windows' libraries take by pointer. kpp's
+  back end gives it a Windows debug build's modules where `KPP_BACKEND=tpde` asks for it (src/backend.cpp).
 
 To update: take TPDE's new commit and fadec's commit its deps/fadec names, copy the files listed above over these
 (keeping kpp's changes, found by `kpp` in the code), bring tpde.cmake's source lists in line with TPDE's

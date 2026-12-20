@@ -199,7 +199,8 @@ and instructions as LLVM 19 has them and its constants folded as LLVM folds them
 compiler/third_party/tpde/README.md) compiles to the object tpde-llvm makes of LLVM's module, byte for byte. kir's
 check (src/Kir/KirVerify.cpp) first checks what LLVM's verifier checks of the functions' blocks and values and kir's
 reader does not: each value's definition dominates its uses, a phi takes one value for each branch to its block, only
-invokes' unwind edges reach a landing pad, a switch names each value once. LLVM reads the text only for the functions
+invokes' unwind edges reach a landing pad, an invoke unwinds to a pad, a pad is its block's first instruction after the
+phis, a switch names each value once. LLVM reads the text only for the functions
 it compiles, and then only the part of it they need (src/Kir/KirSlice.cpp: those functions, and the declarations,
 types and debug nodes they name). kpp merges the two objects of a module (src/elfmerge.cpp) and writes the DWARF of
 TPDE's functions itself (src/Kir/KirDwarf.cpp: lines, lexical blocks, parameters and locals, types, global
@@ -217,14 +218,25 @@ function to LLVM, to compare; `KPP_BACKEND=tpde` asks for TPDE, an error in a kp
 such a kpp, and linux_spec and linux_backends run the specification with it ([build.md](build.md), "Continuous
 integration").
 
+For Windows x86-64 (`--target windows` and `windows-gnu`) TPDE compiles a debug build's functions where
+`KPP_BACKEND=tpde` asks for it, from kir alone (`KPP_KIR=off` and `check` leave the build to LLVM, which a note says);
+without it LLVM compiles them, as it does every function of a Windows build in a kpp without TPDE. TPDE writes no
+exception handling and no thread-local access for Windows, so LLVM also compiles each function with a personality (each
+with a landing pad or Windows' funclets: a catchswitch, catchpad or cleanuppad, which kir reads; a function that may
+throw out of a noexcept one has a catchswitch), each that reaches a thread-local variable and each that is dllexport.
+kpp merges the two COFF objects of a module (src/coffmerge.cpp, below); an alwaysinline function of LLVM's half is kept
+in its object, which TPDE's functions may call. TPDE's functions and the module's global variables (TPDE's object
+defines them) have no debug information on Windows: LLVM's half of the module keeps its functions' CodeView, so a
+debugger, and a stack trace read through dbghelp, names LLVM's functions and not TPDE's. CI's spec job `tpde` runs the specification so (Windows' debug build, MSVC's target).
+
 src/coffmerge.cpp merges two COFF objects of a module as src/elfmerge.cpp merges two ELF ones: one symbol for each
 external name, an undefined name of the module's local ones taken for the other object's static symbol, a COMDAT
 section both have kept once with the sections associative to it, MinGW's `.pdata$` and `.xdata$` sections (which have
 no symbol) kept, the directives of both in one `.drectve`, and the big object form (`/bigobj`'s) where the sections pass
-65,279; CodeView in both objects, and what else it does not handle, is an error. No back end gives a module two COFF
-objects yet: `KPP_TEST_SPLIT_COFF=1` has LLVM compile every other function of each module of a Windows debug build
-into a second object and merges the two (spec kpp/coff_halves_merged), and `KPP_TEST_SPLIT_COFF=whole` compiles each
-module so prepared as one object, which the merged one is compared with.
+65,279; CodeView in both objects, and what else it does not handle, is an error. TPDE's object and LLVM's of a module
+are merged so, and `KPP_TEST_SPLIT_COFF=1` (without TPDE) has LLVM compile every other function of each module of a
+Windows debug build into a second object and merges the two (spec kpp/coff_halves_merged), and
+`KPP_TEST_SPLIT_COFF=whole` compiles each module so prepared as one object, which the merged one is compared with.
 
 A module whose text is the last build's (its hash file) keeps its object, and the report counts it unchanged. A
 module handed over as its pieces is hashed by its identity (ModulePieces::identity), not by reading its text: each

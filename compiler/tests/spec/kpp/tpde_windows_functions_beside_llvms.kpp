@@ -1,0 +1,64 @@
+// spec: in a Windows debug build by TPDE (KPP_BACKEND=tpde asks for it, x86-64: CI's spec tpde) the functions TPDE does not take on Windows are LLVM's, in their module beside TPDE's, and the two call each other: one with a cleanup or a catch (funclets, a personality), a noexcept one that calls one that may throw (its catchswitch), one that reads a thread-local variable; an exception thrown by TPDE's code passes TPDE's frames and LLVM's, which destroy their locals, to LLVM's catch; and a forceinline function of LLVM's, private to its file, that LLVM inlines into its callers stays defined for TPDE's code, which calls it (`thrown 3`, `5 12 19 10 7`)
+// target: windows (COFF: TPDE's object and LLVM's merged; windows-gnu's under Wine in the cloud)
+// arch: x86_64 (TPDE's processor)
+// env: KPP_BACKEND=tpde
+struct Noisy
+{
+  Noisy(i32 id) : id(id) { std::println("make ", id); }
+  ~Noisy() { std::println("drop ", this.id); }
+
+  i32 id = 0;
+};
+
+struct Thrown
+{
+  i32 value = 0;
+};
+
+thread_local i32 calls = 0;
+
+// LLVM's: a thread-local variable
+[[noinline]] i32 counted(i32 x)
+{
+  calls += 1;
+  return x;
+}
+
+// TPDE's: no cleanup, no thread-local variable
+[[noinline]] i32 square(i32 x) { return counted(x) * x; }
+
+// TPDE's: throws through its own frame
+[[noinline]] i32 checked(i32 x)
+{
+  if (x > 2)
+    throw Thrown{x};
+  return square(x);
+}
+
+// LLVM's: a local with a destructor, its cleanup a funclet; called by TPDE's code and by LLVM's, which inlines it
+[[forceinline]] private i32 withNoisy(i32 x)
+{
+  Noisy noisy(x);
+  return checked(x) + 1;
+}
+
+// TPDE's: calls LLVM's withNoisy, which LLVM inlines into its own callers
+[[noinline]] i32 twiceWithNoisy(i32 x) { return withNoisy(x) * 2; }
+
+// LLVM's: noexcept, and calls one that may throw (a catchswitch that ends the program)
+[[noinline]] i32 sum(i32 a, i32 b) noexcept { return twiceWithNoisy(a) + counted(b); }
+
+i32 main()
+{
+  try
+  {
+    std::println(sum(1, 2));
+    twiceWithNoisy(3);
+  }
+  catch (const Thrown& e)
+  {
+    std::println("thrown ", e.value);
+  }
+  std::println(withNoisy(2), " ", twiceWithNoisy(2) + 2, " ", sum(2, 9), " ", square(3) + 1, " ", calls);
+  return 0;
+}
