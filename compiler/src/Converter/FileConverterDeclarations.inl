@@ -3081,7 +3081,12 @@
             spec.remove_suffix(1);
           attribute = attribute || (spec.back() == ')' && spec.find(';') == std::string_view::npos && spec.find('{') == std::string_view::npos);
         }
-        if (!header && !attribute && !specifiers)
+        // (and a requires clause on a line of its own between the header and the declaration, Unreal's StructuredLog.cpp
+        // `template <UE::CCharType FormatCharType>` / `requires ...` / `static void BasicLogV(...)`: a file's own function
+        // written there took `private` after the clause, a parse error)
+        bool clause = !header && (prev.starts_with("requires ") || prev.starts_with("requires(")) &&
+                      templateHeaderLineBefore(prevStart) != UINT32_MAX;
+        if (!header && !attribute && !specifiers && !clause)
           break;
         start = prevStart;
       }
