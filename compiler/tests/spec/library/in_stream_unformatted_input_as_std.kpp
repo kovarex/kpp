@@ -1,0 +1,88 @@
+// spec: an InStream's unformatted input is std::istream's: get() and get(c) (the end fails and sets the end), get(buffer, n, delimiter) (the delimiter stays; nothing read fails), getline(buffer, n, delimiter) (the delimiter read and not stored; a line too long fails), ignore(n, delimiter) (the end sets the end and is no failure; n reached first stops before the delimiter), peek() (the end sets the end), read(buffer, n), gcount() after each, putback(c) and unget() (a stream that cannot sets badbit; both forget the end first), tellg() and seekg() from the beginning, the current place and the end. Every line is what clang with libstdc++ prints
+// found by the Blender libraries' threads (2026-12-20): peek, get and ignore in OpenColorIO's and yaml-cpp's readers and ceres' file input
+void show(const char* what, std::InStream& s)
+{
+  std::cout << what << " " << s.good() << s.eof() << s.fail() << s.bad() << " gcount " << s.gcount() << "\n";
+}
+
+int main()
+{
+  std::StringStream s("ab\ncdef\nghijklmnop\nq");
+  char c = '?';
+  i32 first = s.get();
+  s.get(c);
+  std::cout << (char)first << c << " ";
+  show("get", s);
+  char buffer[16] = {};
+  s.get(buffer, 16);
+  std::cout << "[" << buffer << "] ";
+  show("get to the delimiter", s);
+  s.get(buffer, 16);
+  std::cout << "[" << buffer << "] ";
+  show("get of an empty line", s);
+  s.clear();
+  s.ignore();
+  s.getline(buffer, 16);
+  std::cout << "[" << buffer << "] ";
+  show("getline", s);
+  s.getline(buffer, 5);
+  std::cout << "[" << buffer << "] ";
+  show("getline too long", s);
+  s.clear();
+  s.getline(buffer, 16, 'p');
+  std::cout << "[" << buffer << "] ";
+  show("getline to p", s);
+  std::cout << (char)s.peek() << " ";
+  show("peek", s);
+  s.ignore(10, 'q');
+  std::cout << s.peek() << " ";
+  show("ignore through q, then peek", s);
+  s.clear();
+  s.seekg(0);
+  s.ignore(2, '\n');
+  std::cout << (char)s.peek() << " ";
+  show("ignore 2 stops before the delimiter", s);
+  s.ignore(std::Limits<std::StreamSize>::max(), 'z');
+  show("ignore everything", s);
+  s.clear();
+  s.seekg(3);
+  s.read(buffer, 4);
+  buffer[4] = '\0';
+  std::cout << "[" << buffer << "] " << s.tellg() << " ";
+  show("read", s);
+  s.seekg(-2, std::Ios::end);
+  std::cout << s.tellg() << " ";
+  s.read(buffer, 5);
+  show("read past the end", s);
+  std::cout << s.tellg() << " ";
+  show("tellg of a failed stream", s);
+  s.clear();
+  s.seekg(4, std::Ios::beg);
+  s.seekg(2, std::Ios::cur);
+  std::cout << (char)s.get() << " " << s.tellg() << "\n";
+  s.unget();
+  std::cout << (char)s.get() << " ";
+  s.putback('f');
+  std::cout << (char)s.get() << " ";
+  show("putback and unget", s);
+  std::StringStream start("xy");
+  start.unget();
+  show("unget at the start", start);
+  start.clear();
+  start.get();
+  start.get();
+  start.get();
+  show("get past the end", start);
+  start.unget();
+  show("unget forgets the end", start);
+  std::cout << start.get() << "\n";
+  std::StringStream empty("");
+  std::cout << empty.peek() << " ";
+  show("peek of nothing", empty);
+  std::cout << empty.get() << " ";
+  show("get after", empty);
+  empty.clear();
+  empty.read(buffer, 0);
+  show("read nothing", empty);
+  return 0;
+}

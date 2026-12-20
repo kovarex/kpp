@@ -1,0 +1,36 @@
+// spec: `<<` writes an integer as std::ostream does, by the stream's flags: dec, hex and oct (a signed value's bits of its own type, i16 to i64 and long), showbase ("0x", "0", none for 0), uppercase, showpos (signed types in decimal only), and the width with the fill, left, right and internal (after the sign or the "0x"), the width applying to the next output alone; a bool as 1 and 0, or true and false with boolalpha; chars and strings padded too; a pointer in hexadecimal after "0x", a null one "0", and nullptr as its name; flags(), setf() and unsetf() give the flags before. Every line is what clang with libstdc++ prints
+// found by the Blender libraries' threads (2026-12-20): Imath's 21 setw, OpenColorIO's and ceres' stream formatting (setw, setfill, setprecision, hex, showpos), 1,119 errors of kpp's check of Blender's conversion naming streams
+int main()
+{
+  std::cout << 42 << " " << -42 << " " << std::hex << 255 << " " << -1 << " " << (i16)-1 << " " << (i64)-1 << " " << (long)-2
+            << " " << (u16)65535 << std::dec << "\n";
+  std::cout << std::oct << 8 << " " << -8 << " " << std::showbase << 8 << " " << 0 << std::dec << "\n";
+  std::cout << std::hex << 255 << " " << 0 << " " << std::uppercase << 255 << " " << (u64)0xabcdef << std::nouppercase
+            << std::noshowbase << std::dec << "\n";
+  std::cout << std::showpos << 5 << " " << -5 << " " << 0 << " " << (u32)5 << " " << (u64)7 << " " << std::hex << 5 << std::dec
+            << std::noshowpos << "\n";
+  std::cout << "[" << std::setw(6) << 42 << "][" << 42 << "][" << std::setw(6) << std::left << 42 << "][" << std::setw(6)
+            << std::internal << -42 << "][" << std::setw(8) << std::showbase << std::hex << 255 << "]" << std::dec
+            << std::noshowbase << std::right << "\n";
+  std::cout << std::setfill('*') << "[" << std::setw(5) << 7 << "][" << std::setw(5) << std::left << 'x' << "][" << std::setw(7)
+            << std::right << "abc" << "][" << std::setw(7) << std::internal << std::String("str") << "][" << std::setw(2)
+            << "toolong" << "]" << std::setfill(' ') << std::right << "\n";
+  std::cout << true << " " << false << " " << std::boolalpha << true << " " << false << " [" << std::setw(7) << true << "]"
+            << std::noboolalpha << " " << std::showpos << true << std::noshowpos << "\n";
+  std::cout << (const void*)nullptr << " " << (const void*)(uintptr_t)0x1234 << " " << std::uppercase << std::oct
+            << (const void*)(uintptr_t)0xabc << " [" << std::setw(10) << std::internal << (const void*)(uintptr_t)0xff << "] "
+            << nullptr << std::dec << std::nouppercase << std::right << "\n";
+  std::cout << (u8)65 << (i8)66 << 'C' << " " << (i16)-300 << " " << (u16)300 << " " << std::setw(4) << (u8)'D' << "\n";
+  std::Ios::fmtflags before = std::cout.flags();
+  std::cout.setf(std::Ios::hex, std::Ios::basefield);
+  std::cout.setf(std::Ios::showbase | std::Ios::uppercase);
+  std::cout << 255 << " ";
+  std::cout.unsetf(std::Ios::uppercase);
+  std::cout << 255 << " ";
+  std::cout.flags(before);
+  std::cout << 255 << " " << std::setbase(16) << 255 << " " << std::setbase(8) << 255 << " " << std::setbase(10) << 255 << " "
+            << std::setiosflags(std::Ios::showpos) << 1 << std::resetiosflags(std::Ios::showpos) << " " << 1 << "\n";
+  std::cout << std::setw(3) << std::setfill('0') << 7 << ":" << std::setw(2) << 5 << std::setfill(' ') << " width "
+            << std::cout.width() << "\n";
+  return 0;
+}

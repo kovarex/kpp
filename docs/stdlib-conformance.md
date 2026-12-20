@@ -47,7 +47,7 @@ call. A name's bytes that are not UTF-8 are kept as U+DC80 to U+DCFF and given b
 of such a path has lone surrogates, where libstdc++'s conversion would throw). docs/stdlib/filesystem.md. The
 converter writes a `native()` given to a parameter of a narrow string (std::string_view, std::string) as `string()`,
 the same bytes (cppinput path_native_as_a_narrow_string). So the file streams take a wide name on every target, std's
-`const path::value_type*` form, which C++ has where its path is wide (Windows): io/README.md.
+`const path::value_type*` form, which C++ has where its path is wide (Windows): streams.md.
 
 **Sizes are unsigned** (core/Sizes.kpp). Every size, count, capacity, length, index and position is a `ContainerSize`,
 unsigned and as wide as std's `size_t`: `u64`, the one width (common.md; design.md, "Container sizes are u64"). String
@@ -72,8 +72,7 @@ it needs:
   hold 3/4 as many entries;
 - Deque's map has at most maxContainerSize / blockSize() blocks.
 
-`OutStream << const char*` writes a longer C string in pieces, and String's find and rfind of a
-longer needle return npos.
+String's find and rfind of a longer needle return npos.
 
 The library's own code steers clear of the unsigned traps (library/unsigned_size_traps):
 - backward searches stop at 0 instead of testing `i >= 0` (String's, StringView's and WString's
@@ -124,10 +123,18 @@ takes a string_view only explicitly): a conditional of a String and a StringView
 any two classes converting to each other ([expr.cond] 4.3), where C++'s is the string_view; `crashlog ?
 std::StringView(path) : directory()` names the type meant. A WString and a WStringView the same.
 
+**Streams on Windows** (io/OutStream.kpp, io/FileStreams.kpp): hexfloat writes the C library's `%a`, the UCRT's on
+Windows, which keeps the trailing zeros that glibc's (the specification's) drops; a file stream seeks and tells through
+fseek and ftell, whose offset is a long, 32 bits on Windows, so a place past 2 GB there fails.
+
 ## Missing types and API
 
 None of the members specified in docs/stdlib/ are missing. Map, Set, MultiMap, MultiSet, HashMap and HashSet build an
 emplaced entry in its node, so its type needs no copy (spec library/hash_map_emplace_builds_the_entry_in_its_node).
+
+Streams (streams.md) have no `exceptions()` (a stream that throws on failure), `readsome`, `sync`, `imbue` and
+`getloc`, istream_iterator and ostream_iterator, `quoted`, `put_time` and `get_time`, and `>>` into a char array; a
+program that uses one does not compile.
 
 Not in the library (time.md has what replaces each): the C++20 calendar and time zones of
 `<chrono>` (year_month_day, weekday, the other calendar types and their `/` syntax, time_zone,

@@ -1366,7 +1366,8 @@ struct S1 : B16 { int y; };   // 32 bytes; 16 with MSVC's layout
   log(std::Text text)`, called as `log("x = ", x)`), valid during the call only, and storing one is an error.
   `std::format` exists only with a literal format, checked against its arguments at compile time; a pattern known only
   when the program runs (a translated text) is `std::formatRuntime(pattern, values...)`, in {fmt}'s grammar, checked
-  when it runs. The library has no `printf` or `cout`: C's `printf` is there only when imported. A bool prints as
+  when it runs. C's `printf` is there only when imported; `std::cout` and the other streams are for converted code
+  ([streams][dstreams]). A bool prints as
   `true`, an enum as its name, a `u8` or `i8` as its number (a character comes only from a `char`), and a pointer only
   through `std::address(p)`, but a char pointer, which prints its C text as C++'s `<<` does (a null one stops, where
   C++'s is undefined).
@@ -1433,6 +1434,19 @@ struct S1 : B16 { int y; };   // 32 bytes; 16 with MSVC's layout
 - **kpp:** every file stream is binary, and `std::getline` drops a `\r` before the newline on every platform.
 - **Why:** a file holds the same bytes on every platform: kpp writes LF, and CRLF files still read as lines.
 - **See:** [No text mode][dtextmode]; spec `library/file_streams_have_no_text_mode`.
+
+### Streams are small (built)
+
+- **C++:** iostreams with locales, stream buffers, wide streams and virtual bases.
+- **kpp:** InStream, OutStream, IoStream, the file and string streams and cout, cin, cerr and clog, with C++'s state,
+  formatting flags and manipulators, reading and writing as libstdc++'s do in the C locale. No locales (`imbue`), no
+  stream buffers (`rdbuf()` serves `out << in.rdbuf()` alone), no wide streams: naming one does not compile. An
+  IoStream (a StringStream, a FileStream) has two Ios bases, as kpp has no virtual bases, so it converts to no `Ios&`.
+  `hex`, `fixed` and `scientific` are objects, both the manipulators and the text pieces `hex(x)`, `fixed(x, n)`.
+- **Why:** converted code reads and writes through streams; locales and stream buffers are a large machinery few
+  programs use, and kpp's own code prints with `std::println`.
+- **See:** [streams][dstreams]; specs `library/out_stream_formats_integers_by_its_flags`,
+  `library/in_stream_reads_numbers_as_std`.
 
 ### Library behaviour that differs by decision (built)
 
@@ -1555,3 +1569,4 @@ specs say which compiler's output they hold):
 [dtargets]: design.md#targets-and-hosts
 [dlookup]: design.md#two-phase-lookup-of-a-templates-non-dependent-calls
 [dtextmode]: design.md#no-text-mode
+[dstreams]: stdlib/streams.md

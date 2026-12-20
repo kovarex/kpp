@@ -50,10 +50,12 @@ Files:
 - [Text](text.md): numbers as text (std::to_string), the formatting pieces (hex, fixed,
   significant, alignRight, zeroPadded, address, ...; design.md 14), and run-time formats, a pattern known only when
   the program runs (formatRuntime, fmt::format(fmt::runtime(pattern), ...)).
+- [Streams](streams.md): InStream, OutStream, file and string streams, cout and cin, with C++'s formatting state
+  and manipulators (std::istream, std::ostream, std::fstream, std::stringstream, `<iomanip>`).
 - [Regex](regex.md): regular expressions in ECMAScript's grammar over bytes (std::regex, std::regex_search,
   std::smatch, std::sregex_iterator, std::regex_replace).
 
-Not specified yet: the rest of text output (print, Text, `<<`), streams, futures and async, and the C library wrappers
+Not specified yet: the rest of text output (print, Text, `<<` to a String), futures and async, and the C library wrappers
 beyond one rule: every C function the library declares has the type its C header gives it (the UCRT's for the C
 runtime, windows.h's for Win32), so that a program importing that header declares the same function the same way. The
 C runtime's are global, as in C (`FILE*` streams, `char*` from strchr, strrchr and strstr); the Win32 ones are in

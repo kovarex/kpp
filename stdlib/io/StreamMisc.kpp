@@ -3,46 +3,37 @@
 
 using StreamSize = i64;
 
-// IstreambufIterator<Char> (std::istreambuf_iterator<char>): an input iterator over the characters
-// of an InFileStream, one byte at a time and leaving the stream's state alone, as
-// std::istreambuf_iterator reads the stream's buffer. A default-constructed one is the end, which an
-// iterator equals once its stream has no more characters (`copy(IstreambufIterator<char>(in), {}, out)`).
+// IstreambufIterator<Char> (std::istreambuf_iterator<char>): an input iterator over the bytes of an InStream, leaving
+// the stream's state alone, as std::istreambuf_iterator reads the stream's buffer. A default-constructed one is the
+// end, which an iterator equals once its stream has no more bytes (`copy(IstreambufIterator<char>(in), {}, out)`).
 // Char is char: the library's streams are of chars.
 template<typename Char = char>
 class IstreambufIterator
 {
 public:
-  static_assert(isSame<Char, char>, "IstreambufIterator reads the chars of an InFileStream");
+  static_assert(isSame<Char, char>, "IstreambufIterator reads the chars of an InStream");
   using value_type = Char;
   using difference_type = i64;
   using pointer = const Char*;
   using reference = Char;
   using iterator_category = InputIteratorTag;
 
-  IstreambufIterator() {}
+  IstreambufIterator() = default;
+  IstreambufIterator(InStream& s) : stream(&s) {}
+  IstreambufIterator(InStream* s) : stream(s) {}
 
-  IstreambufIterator(InFileStream& s) : stream(&s)
-  {
-    this.current = s.rawGet();
-  }
-
-  Char operator*() const { return (Char)this.current; }
+  Char operator*() const { return (Char)this.stream->peekByte(); }
 
   IstreambufIterator& operator++()
   {
-    if (this.stream)
-      this.current = this.stream->rawGet();
+    this.stream->nextByte();
     return this;
   }
 
-  bool operator==(const IstreambufIterator& other) const
-  {
-    bool thisEnd = this.current == -1;
-    bool otherEnd = other.current == -1;
-    return thisEnd == otherEnd;
-  }
+  bool operator==(const IstreambufIterator& other) const { return this.atEnd() == other.atEnd(); }
 
 private:
-  InFileStream* stream = nullptr;
-  i32 current = -1;
+  bool atEnd() const { return !this.stream || this.stream->peekByte() == -1; }
+
+  InStream* stream = nullptr;
 };

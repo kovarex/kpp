@@ -68,8 +68,22 @@ u64 unsignedBits(u16 value) { return value; }
 u64 unsignedBits(i8 value) { return (u8)value; }
 u64 unsignedBits(u8 value) { return value; }
 
-template<typename T>
-DigitsText hex(T value, i32 digits = 0) { return DigitsText{unsignedBits(value), digits, 16, false}; }
+// hex(x), hex(x, digits); and, given a stream, std's hex manipulator (`out << hex`, io/Manipulators.kpp). One object
+// is both, as a function of each could not be: `out << hex` names no one function of the two.
+struct HexPiece
+{
+  template<typename T>
+    requires (!isBaseOf<Ios, T>)
+  DigitsText operator()(T value, i32 digits = 0) const { return DigitsText{unsignedBits(value), digits, 16, false}; }
+
+  Ios& operator()(Ios& s) const
+  {
+    s.setf(Ios::hex, Ios::basefield);
+    return s;
+  }
+};
+
+const HexPiece hex;
 template<typename T>
 DigitsText hexUpper(T value, i32 digits = 0) { return DigitsText{unsignedBits(value), digits, 16, true}; }
 template<typename T>
@@ -116,14 +130,37 @@ struct FloatingText
 };
 
 // `decimals` digits after the point, rounded to the nearest and a tie to even, as %.Nf: fixed(2.5, 0)
-// is "2".
-FloatingText fixed(double value, i32 decimals) { return FloatingText{value, decimals, 'f'}; }
+// is "2". Given a stream, std's fixed manipulator, as hex is both.
+struct FixedPiece
+{
+  FloatingText operator()(double value, i32 decimals) const { return FloatingText{value, decimals, 'f'}; }
+
+  Ios& operator()(Ios& s) const
+  {
+    s.setf(Ios::fixed, Ios::floatfield);
+    return s;
+  }
+};
+
+const FixedPiece fixed;
 // `digits` significant digits, trailing zeros removed, an exponent below 1e-4 and from 1e(digits), as
 // %.Ng: significant(1234567.0, 6) is "1.23457e+06".
 FloatingText significant(double value, i32 digits) { return FloatingText{value, digits, 'g'}; }
+
 // One digit, the point, `digits` more and the exponent of at least two digits, as %.Ne:
-// scientific(1234.5, 2) is "1.23e+03".
-FloatingText scientific(double value, i32 digits) { return FloatingText{value, digits, 'e'}; }
+// scientific(1234.5, 2) is "1.23e+03". Given a stream, std's scientific manipulator, as hex is both.
+struct ScientificPiece
+{
+  FloatingText operator()(double value, i32 digits) const { return FloatingText{value, digits, 'e'}; }
+
+  Ios& operator()(Ios& s) const
+  {
+    s.setf(Ios::scientific, Ios::floatfield);
+    return s;
+  }
+};
+
+const ScientificPiece scientific;
 
 // A piece's text with a '+' before it unless it starts with '-', as C's '+' flag.
 template<typename T>

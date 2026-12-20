@@ -201,7 +201,9 @@ Clang's model, one file at a time with every name declared before its use, canno
 
 - **No C++ std.** kpp's library is smaller and written in kpp: one UTF-8 `String` with the small-string optimization (no
   traits, character type or allocator parameters; allocators passed at run time), Vector, SmallVector, HashMap,
-  Optional, Span, UniquePtr, Function, text output, sorting, and wrappers of files and the OS. No iostreams. Its rules
+  Optional, Span, UniquePtr, Function, text output, sorting, and wrappers of files and the OS. Small streams: what C++
+  code reads and writes through iostreams (InStream, OutStream, file and string streams, cout, the formatting state and
+  manipulators, as libstdc++'s in the C locale), without locales, stream buffers or wide streams. Its rules
   are written out, self-contained, in [stdlib/](stdlib/), the specification;
   [stdlib-conformance.md](stdlib-conformance.md) lists where the code does not meet it yet.
 - **The C++ standard's guarantees.** Each library type that a std type converts to keeps the guarantees the C++
@@ -3515,7 +3517,7 @@ everywhere, which is section 2's "every project symbol is visible everywhere". A
   stdlib/io/README.md
   # io
 
-  File streams, string streams and console output: InFileStream, OutFileStream, StringStream, cerr.
+  Streams over files, strings and the console, and their formatting: docs/stdlib/streams.md.
   ```
 - Siblings are listed alphabetically.
 - A `namespace` is an ordinary qualifying scope, for code that wants qualification on purpose (the `config::`
@@ -5054,7 +5056,7 @@ cast of the argument, or a qualified name.
 
 kpp's file streams are binary on every platform: `"\n"` is written as LF on Windows too, and nothing is translated
 when reading. getline with the newline as its delimiter drops a `\r` right before it, on every platform, so CRLF files
-still read as lines (stdlib/io/README.md).
+still read as lines ([streams](stdlib/streams.md)).
 
 ### noexcept in the function type
 

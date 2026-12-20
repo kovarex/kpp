@@ -1,0 +1,293 @@
+// The manipulators of <ios> and <iomanip>: `out << hex << setw(4) << n`, `in >> hex >> n`. A flag's manipulator is a
+// function of the stream's Ios, as std's; hex, fixed and scientific are objects that are the text pieces hex(value),
+// fixed(value, decimals) and scientific(value, digits) too (core/TextPieces.kpp). setw and the other <iomanip> ones
+// give a value that << and >> apply.
+
+Ios& boolalpha(Ios& s)
+{
+  s.setf(Ios::boolalpha);
+  return s;
+}
+
+Ios& noboolalpha(Ios& s)
+{
+  s.unsetf(Ios::boolalpha);
+  return s;
+}
+
+Ios& showbase(Ios& s)
+{
+  s.setf(Ios::showbase);
+  return s;
+}
+
+Ios& noshowbase(Ios& s)
+{
+  s.unsetf(Ios::showbase);
+  return s;
+}
+
+Ios& showpoint(Ios& s)
+{
+  s.setf(Ios::showpoint);
+  return s;
+}
+
+Ios& noshowpoint(Ios& s)
+{
+  s.unsetf(Ios::showpoint);
+  return s;
+}
+
+Ios& showpos(Ios& s)
+{
+  s.setf(Ios::showpos);
+  return s;
+}
+
+Ios& noshowpos(Ios& s)
+{
+  s.unsetf(Ios::showpos);
+  return s;
+}
+
+Ios& skipws(Ios& s)
+{
+  s.setf(Ios::skipws);
+  return s;
+}
+
+Ios& noskipws(Ios& s)
+{
+  s.unsetf(Ios::skipws);
+  return s;
+}
+
+Ios& uppercase(Ios& s)
+{
+  s.setf(Ios::uppercase);
+  return s;
+}
+
+Ios& nouppercase(Ios& s)
+{
+  s.unsetf(Ios::uppercase);
+  return s;
+}
+
+Ios& unitbuf(Ios& s)
+{
+  s.setf(Ios::unitbuf);
+  return s;
+}
+
+Ios& nounitbuf(Ios& s)
+{
+  s.unsetf(Ios::unitbuf);
+  return s;
+}
+
+Ios& internal(Ios& s)
+{
+  s.setf(Ios::internal, Ios::adjustfield);
+  return s;
+}
+
+Ios& left(Ios& s)
+{
+  s.setf(Ios::left, Ios::adjustfield);
+  return s;
+}
+
+Ios& right(Ios& s)
+{
+  s.setf(Ios::right, Ios::adjustfield);
+  return s;
+}
+
+Ios& dec(Ios& s)
+{
+  s.setf(Ios::dec, Ios::basefield);
+  return s;
+}
+
+Ios& oct(Ios& s)
+{
+  s.setf(Ios::oct, Ios::basefield);
+  return s;
+}
+
+Ios& hexfloat(Ios& s)
+{
+  s.setf(Ios::fixed | Ios::scientific, Ios::floatfield);
+  return s;
+}
+
+Ios& defaultfloat(Ios& s)
+{
+  s.unsetf(Ios::floatfield);
+  return s;
+}
+
+// <iomanip>'s, each a value that `<<` and `>>` apply to the stream.
+struct SetWidth { StreamSize width; };
+struct SetPrecision { StreamSize precision; };
+struct SetFill { char fill; };
+struct SetBase { i32 base; };
+struct SetIosFlags { FormatFlags flags; };
+struct ResetIosFlags { FormatFlags flags; };
+
+SetWidth setw(StreamSize width) { return SetWidth{width}; }
+SetPrecision setprecision(StreamSize precision) { return SetPrecision{precision}; }
+SetFill setfill(char fill) { return SetFill{fill}; }
+// The base 8, 10 or 16, and none for any other (then input reads a base from the number's prefix, as C's %i).
+SetBase setbase(i32 base) { return SetBase{base}; }
+SetIosFlags setiosflags(FormatFlags flags) { return SetIosFlags{flags}; }
+ResetIosFlags resetiosflags(FormatFlags flags) { return ResetIosFlags{flags}; }
+
+// What each of them does to a stream.
+void applyTo(Ios& s, SetWidth m) { s.width(m.width); }
+void applyTo(Ios& s, SetPrecision m) { s.precision(m.precision); }
+void applyTo(Ios& s, SetFill m) { s.fill(m.fill); }
+
+void applyTo(Ios& s, SetBase m)
+{
+  FormatFlags base = m.base == 8 ? Ios::oct : m.base == 10 ? Ios::dec : m.base == 16 ? Ios::hex : FormatFlags();
+  s.setf(base, Ios::basefield);
+}
+
+void applyTo(Ios& s, SetIosFlags m) { s.setf(m.flags); }
+void applyTo(Ios& s, ResetIosFlags m) { s.setf(FormatFlags(), m.flags); }
+
+OutStream& operator<<(OutStream& s, SetWidth m)
+{
+  applyTo(s, m);
+  return s;
+}
+
+InStream& operator>>(InStream& s, SetWidth m)
+{
+  applyTo(s, m);
+  return s;
+}
+
+OutStream& operator<<(OutStream& s, SetPrecision m)
+{
+  applyTo(s, m);
+  return s;
+}
+
+InStream& operator>>(InStream& s, SetPrecision m)
+{
+  applyTo(s, m);
+  return s;
+}
+
+OutStream& operator<<(OutStream& s, SetFill m)
+{
+  applyTo(s, m);
+  return s;
+}
+
+InStream& operator>>(InStream& s, SetFill m)
+{
+  applyTo(s, m);
+  return s;
+}
+
+OutStream& operator<<(OutStream& s, SetBase m)
+{
+  applyTo(s, m);
+  return s;
+}
+
+InStream& operator>>(InStream& s, SetBase m)
+{
+  applyTo(s, m);
+  return s;
+}
+
+OutStream& operator<<(OutStream& s, SetIosFlags m)
+{
+  applyTo(s, m);
+  return s;
+}
+
+InStream& operator>>(InStream& s, SetIosFlags m)
+{
+  applyTo(s, m);
+  return s;
+}
+
+OutStream& operator<<(OutStream& s, ResetIosFlags m)
+{
+  applyTo(s, m);
+  return s;
+}
+
+InStream& operator>>(InStream& s, ResetIosFlags m)
+{
+  applyTo(s, m);
+  return s;
+}
+
+OutStream& operator<<(OutStream& s, Ios& (*manipulator)(Ios&))
+{
+  manipulator(s);
+  return s;
+}
+
+InStream& operator>>(InStream& s, Ios& (*manipulator)(Ios&))
+{
+  manipulator(s);
+  return s;
+}
+
+OutStream& operator<<(OutStream& s, HexPiece manipulator)
+{
+  manipulator(s);
+  return s;
+}
+
+InStream& operator>>(InStream& s, HexPiece manipulator)
+{
+  manipulator(s);
+  return s;
+}
+
+OutStream& operator<<(OutStream& s, FixedPiece manipulator)
+{
+  manipulator(s);
+  return s;
+}
+
+InStream& operator>>(InStream& s, FixedPiece manipulator)
+{
+  manipulator(s);
+  return s;
+}
+
+OutStream& operator<<(OutStream& s, ScientificPiece manipulator)
+{
+  manipulator(s);
+  return s;
+}
+
+InStream& operator>>(InStream& s, ScientificPiece manipulator)
+{
+  manipulator(s);
+  return s;
+}
+
+OutStream& operator<<(OutStream& s, OutStream& (*manipulator)(OutStream&)) { return manipulator(s); }
+InStream& operator>>(InStream& s, InStream& (*manipulator)(InStream&)) { return manipulator(s); }
+
+// A newline, then a flush (std::endl); a NUL (std::ends); a flush (std::flush).
+OutStream& endl(OutStream& s)
+{
+  s.put('\n');
+  return s.flush();
+}
+
+OutStream& ends(OutStream& s) { return s.put('\0'); }
+OutStream& flush(OutStream& s) { return s.flush(); }

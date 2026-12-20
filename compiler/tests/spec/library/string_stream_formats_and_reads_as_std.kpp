@@ -1,0 +1,51 @@
+// spec: a StringStream (std::stringstream) has one state and one formatting for its writes and reads (hex set for `<<` reads hex with `>>`; a failed read stops the writes), ate and app make writing start at the text's end, putback of another char replaces the one before where the stream writes, view() is the text; a user's manipulator (a function of an OutStream&) and the iomanip ones work on any stream; copyfmt takes another stream's formatting; endl, ends and flush; std::cout, std::cerr and std::clog write where printf does, cerr flushing cout first. Every line is what clang with libstdc++ prints
+// found by the Blender libraries' threads (2026-12-20): 358 "'cout' is not declared" and the stringstream round trips of OpenColorIO, ceres and Imath in kpp's check of Blender's conversion
+extern "C" import "stdio.h";
+
+std::OutStream& tab(std::OutStream& out) { return out << '\t'; }
+
+int main()
+{
+  std::StringStream s;
+  s << std::hex << 255 << ' ' << std::showbase << 16;
+  i32 a = 0;
+  i32 b = 0;
+  s >> a >> b;
+  std::cout << s.str() << " -> " << std::dec << a << " " << b << " " << s.good() << s.eof() << s.fail() << "\n";
+  s.clear();
+  s.str("");
+  s << std::dec << std::noshowbase << 1.5 << tab << "x" << std::ends;
+  std::cout << s.str().size() << " " << i32(s.view().back()) << " [" << s.view().substr(0, 5) << "]\n";
+  std::StringStream failed("abc");
+  failed >> a;
+  failed << "lost";
+  std::cout << failed.str() << " " << failed.fail() << "\n";
+  std::StringStream atEnd("abc", std::Ios::in | std::Ios::out | std::Ios::ate);
+  atEnd << "def";
+  std::StringStream appended("abc", std::Ios::out | std::Ios::app);
+  appended << "XYZ";
+  std::StringStream over("abc");
+  over << "X";
+  std::cout << atEnd.str() << " " << appended.str() << " " << over.str() << "\n";
+  std::StringStream back("abc");
+  back.get();
+  back.putback('Z');
+  std::cout << back.str() << " " << (char)back.get() << " " << back.good() << "\n";
+  std::StringStream formatted;
+  formatted << std::setw(6) << std::setfill('.') << std::left << std::uppercase << std::hex;
+  std::StringStream copy;
+  copy.copyfmt(formatted);
+  copy << 255 << "|" << std::setw(4) << 10;
+  std::cout << copy.str() << " " << copy.width() << " " << copy.fill() << "\n";
+  std::cout << "out " << 1 << std::endl;
+  printf("printf ");
+  std::cout << "and cout " << std::flush;
+  printf("in order\n");
+  std::cerr << "err " << 2 << std::endl;
+  std::clog << "log " << 3 << "\n";
+  std::cout.setf(std::Ios::showpos);
+  std::cout << 4 << "\n";
+  std::cout.unsetf(std::Ios::showpos);
+  std::cout << 5 << "\n";
+  return 0;
+}

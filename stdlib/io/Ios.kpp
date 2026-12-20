@@ -1,0 +1,209 @@
+// What every stream has (std::ios_base and std::basic_ios<char>, which std::ios, std::ios_base and std::basic_ios
+// convert to): its state (good, end, failed, bad) and the formatting that `<<` and `>>` read (flags, width, precision,
+// fill), with std's names for both (Ios::hex, Ios::failbit, Ios::in, Ios::beg). InStream and OutStream derive from
+// it; a stream that is both (IoStream: StringStream, FileStream) has two Ios bases, as kpp has no virtual bases, and
+// gives both one StreamState through streamState().
+
+// A place in a stream and a distance between two (std::streampos, std::streamoff): a byte count from the beginning.
+using StreamOff = i64;
+using StreamPos = i64;
+
+// std::ios_base::fmtflags: Ios::boolalpha, Ios::hex, ... name these, and Ios::basefield, adjustfield and floatfield
+// their groups.
+flags FormatFlags : u32
+{
+  BoolAlpha,
+  Dec,
+  Fixed,
+  Hex,
+  Internal,
+  Left,
+  Oct,
+  Right,
+  Scientific,
+  ShowBase,
+  ShowPoint,
+  ShowPos,
+  SkipWs,
+  UnitBuf,
+  UpperCase,
+};
+
+// std::ios_base::iostate: the empty set is goodbit.
+flags IoState : u8 { Bad, Eof, Fail };
+
+// std::ios_base::openmode.
+flags OpenMode : u8 { App, Ate, Binary, In, Out, Trunc };
+
+// std::ios_base::seekdir.
+enum class SeekDir : u8 { Beg, Cur, End };
+
+// A stream's state and formatting, one per stream.
+struct StreamState
+{
+  FormatFlags flags = FormatFlags::Dec | FormatFlags::SkipWs;
+  StreamSize width = 0;
+  StreamSize precision = 6;
+  OutStream* tie = nullptr;
+  char fill = ' ';
+  IoState state;
+};
+
+class Ios
+{
+public:
+  using fmtflags = FormatFlags;
+  using iostate = IoState;
+  using openmode = OpenMode;
+  using seekdir = SeekDir;
+  using off_type = StreamOff;
+  using pos_type = StreamPos;
+
+  static constexpr FormatFlags boolalpha = FormatFlags::BoolAlpha;
+  static constexpr FormatFlags dec = FormatFlags::Dec;
+  static constexpr FormatFlags fixed = FormatFlags::Fixed;
+  static constexpr FormatFlags hex = FormatFlags::Hex;
+  static constexpr FormatFlags internal = FormatFlags::Internal;
+  static constexpr FormatFlags left = FormatFlags::Left;
+  static constexpr FormatFlags oct = FormatFlags::Oct;
+  static constexpr FormatFlags right = FormatFlags::Right;
+  static constexpr FormatFlags scientific = FormatFlags::Scientific;
+  static constexpr FormatFlags showbase = FormatFlags::ShowBase;
+  static constexpr FormatFlags showpoint = FormatFlags::ShowPoint;
+  static constexpr FormatFlags showpos = FormatFlags::ShowPos;
+  static constexpr FormatFlags skipws = FormatFlags::SkipWs;
+  static constexpr FormatFlags unitbuf = FormatFlags::UnitBuf;
+  static constexpr FormatFlags uppercase = FormatFlags::UpperCase;
+  static constexpr FormatFlags adjustfield = FormatFlags::Left | FormatFlags::Right | FormatFlags::Internal;
+  static constexpr FormatFlags basefield = FormatFlags::Dec | FormatFlags::Oct | FormatFlags::Hex;
+  static constexpr FormatFlags floatfield = FormatFlags::Fixed | FormatFlags::Scientific;
+
+  static constexpr IoState goodbit = IoState();
+  static constexpr IoState badbit = IoState::Bad;
+  static constexpr IoState eofbit = IoState::Eof;
+  static constexpr IoState failbit = IoState::Fail;
+
+  static constexpr OpenMode app = OpenMode::App;
+  static constexpr OpenMode ate = OpenMode::Ate;
+  static constexpr OpenMode binary = OpenMode::Binary;
+  static constexpr OpenMode in = OpenMode::In;
+  static constexpr OpenMode out = OpenMode::Out;
+  static constexpr OpenMode trunc = OpenMode::Trunc;
+
+  static constexpr SeekDir beg = SeekDir::Beg;
+  static constexpr SeekDir cur = SeekDir::Cur;
+  static constexpr SeekDir end = SeekDir::End;
+
+  Ios() = default;
+  Ios(const Ios&) = delete;
+  virtual ~Ios() {}
+
+  // The library's streams are C stdio's, so they always are in step with printf and the rest of stdio: a call that
+  // turns that off changes nothing, and gives what std's first call gives (true).
+  static bool sync_with_stdio(bool sync = true)
+  {
+    (void)sync;
+    return true;
+  }
+
+  bool good() const { return this.stateOf().state.empty(); }
+  bool eof() const { return this.stateOf().state.has(IoState::Eof); }
+  bool fail() const { return this.stateOf().state.hasAny(IoState::Fail | IoState::Bad); }
+  bool bad() const { return this.stateOf().state.has(IoState::Bad); }
+  operator bool() const { return !this.fail(); }
+  bool operator!() const { return this.fail(); }
+  IoState rdstate() const { return this.stateOf().state; }
+  void setstate(IoState state) { this.streamState().state |= state; }
+  void clear(IoState state = IoState()) { this.streamState().state = state; }
+
+  FormatFlags flags() const { return this.stateOf().flags; }
+
+  FormatFlags flags(FormatFlags flags)
+  {
+    FormatFlags old = this.stateOf().flags;
+    this.streamState().flags = flags;
+    return old;
+  }
+
+  FormatFlags setf(FormatFlags flags)
+  {
+    FormatFlags old = this.stateOf().flags;
+    this.streamState().flags |= flags;
+    return old;
+  }
+
+  // The flags of mask set to those of flags: `setf(Ios::hex, Ios::basefield)`.
+  FormatFlags setf(FormatFlags flags, FormatFlags mask)
+  {
+    FormatFlags old = this.stateOf().flags;
+    this.streamState().flags = (old & ~mask) | (flags & mask);
+    return old;
+  }
+
+  void unsetf(FormatFlags mask) { this.streamState().flags &= ~mask; }
+  StreamSize width() const { return this.stateOf().width; }
+
+  // The width of the next formatted output (and of a string's input): `<<` sets it back to 0.
+  StreamSize width(StreamSize width)
+  {
+    StreamSize old = this.stateOf().width;
+    this.streamState().width = width;
+    return old;
+  }
+
+  StreamSize precision() const { return this.stateOf().precision; }
+
+  StreamSize precision(StreamSize precision)
+  {
+    StreamSize old = this.stateOf().precision;
+    this.streamState().precision = precision;
+    return old;
+  }
+
+  char fill() const { return this.stateOf().fill; }
+
+  char fill(char fill)
+  {
+    char old = this.stateOf().fill;
+    this.streamState().fill = fill;
+    return old;
+  }
+
+  // The stream flushed before each input and output of this one (cin's and cerr's is cout).
+  OutStream* tie() const { return this.stateOf().tie; }
+
+  OutStream* tie(OutStream* stream)
+  {
+    OutStream* old = this.stateOf().tie;
+    this.streamState().tie = stream;
+    return old;
+  }
+
+  // The formatting of another stream (std::basic_ios::copyfmt): its flags, width, precision, fill and tie.
+  Ios& copyfmt(const Ios& other)
+  {
+    const StreamState& from = other.stateOf();
+    StreamState& to = this.streamState();
+    to.flags = from.flags;
+    to.width = from.width;
+    to.precision = from.precision;
+    to.fill = from.fill;
+    to.tie = from.tie;
+    return this;
+  }
+
+  // (an IoStream has Ios twice, so it converts to neither)
+  Ios& copyfmt(const IoStream& other) { return this.copyfmt(static_cast<const InStream&>(other)); }
+
+protected:
+  // A stream moved takes the other's state and formatting (std::basic_ios::move).
+  Ios(Ios&& other) : own(other.stateOf()) {}
+
+  // The stream's state: its own, or, in a class with two Ios bases (IoStream), one both return.
+  virtual StreamState& streamState() { return this.own; }
+
+  const StreamState& stateOf() const { return const_cast<Ios&>(this).streamState(); }
+
+private:
+  StreamState own;
+};

@@ -1,0 +1,24 @@
+ab get 1000 gcount 1
+[] get to the delimiter 0010 gcount 0
+[] get of an empty line 0010 gcount 0
+[cdef] getline 1000 gcount 5
+[ghij] getline too long 0010 gcount 4
+[klmno] getline to p 1000 gcount 6
+
+ peek 1000 gcount 0
+-1 ignore through q, then peek 0100 gcount 0
+
+ ignore 2 stops before the delimiter 1000 gcount 0
+ignore everything 0100 gcount 18
+[cdef] 7 read 1000 gcount 4
+18 read past the end 0110 gcount 2
+-1 tellg of a failed stream 0110 gcount 2
+f 7
+f f putback and unget 1000 gcount 1
+unget at the start 0011 gcount 0
+get past the end 0110 gcount 0
+unget forgets the end 0010 gcount 0
+-1
+-1 peek of nothing 0100 gcount 0
+-1 get after 0110 gcount 0
+read nothing 1000 gcount 0

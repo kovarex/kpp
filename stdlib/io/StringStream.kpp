@@ -1,20 +1,61 @@
-// A stream over a String (std::stringstream, std::ostringstream and std::istringstream convert to it): `<<` writes
-// to it as to any OutStream, str() is its text, and getline(stream, line[, delimiter]) reads it from where the last
-// read stopped. As std's, writing starts at the beginning of the text the stream was made with, overwriting it
-// (`StringStream s("abc"); s << "X";` holds "Xbc"), and str(text) starts both over. getline keeps a '\r' (a String
-// has no lines of a file). The state is std's, as an InFileStream's: reading at the end sets the end, and fails when
-// nothing was read; a stream that is not good reads and writes nothing until clear(). read takes the next bytes, and
-// tellg, seekg, tellp and seekp are std's: the places of the next read and the next write, each its own, 0 to size().
-class StringStream : public OutStream
+// A stream over a String (std::stringstream, std::ostringstream and std::istringstream convert to it): `<<` writes to
+// it and `>>` reads it as any stream, str() is its text, and str(text) starts it over. The places of reading and
+// writing are two, each 0 to size(). As std's, writing starts at the beginning of the text the stream was made with,
+// overwriting it (`StringStream s("abc"); s << "X";` holds "Xbc"), unless the mode has ate or app (then at its end).
+// getline keeps a '\r' (a String has no lines of a file).
+class StringStream : public IoStream
 {
 public:
-  StringStream(const String& text) : text(text) {}
+  StringStream(const String& text, OpenMode mode = Ios::in | Ios::out) : text(text), mode(mode) { this.startOver(); }
+  StringStream(OpenMode mode) : mode(mode) {}
 
-  // A stream that is not good writes nothing (std::ostream's sentry), one whose reads met the end too.
+  String str() const { return this.text; }
+  StringView view() const { return StringView(this.text.data(), this.text.size()); }
+
+  void str(const String& text)
+  {
+    this.text = text;
+    this.startOver();
+  }
+
+  i32 nextByte() override
+  {
+    if (this.getAt == this.text.size())
+      return -1;
+    return (u8)this.text[this.getAt++];
+  }
+
+  i32 peekByte() override { return this.getAt == this.text.size() ? -1 : (i32)(u8)this.text[this.getAt]; }
+
+  ContainerSize readBytes(char* buffer, ContainerSize count) override
+  {
+    ContainerSize got = std::min(count, this.text.size() - this.getAt);
+    for (ContainerSize i = 0; i < got; ++i)
+      buffer[i] = this.text[this.getAt + i];
+    this.getAt += got;
+    return got;
+  }
+
+  // Back over the byte last read; another char given replaces it where the stream writes (std::stringbuf's
+  // pbackfail).
+  bool ungetByte(i32 c) override
+  {
+    if (this.getAt == 0)
+      return false;
+    if (c != -1 && c != (u8)this.text[this.getAt - 1])
+    {
+      if (!(this.mode & Ios::out))
+        return false;
+      this.text[this.getAt - 1] = (char)c;
+    }
+    --this.getAt;
+    return true;
+  }
+
+  StreamPos seekRead(StreamOff offset, SeekDir dir) override { return this.seek(this.getAt, offset, dir); }
+
   void writeBytes(const char* data, ContainerSize count) override
   {
-    if (!this.good())
-      return;
     ContainerSize over = std::min(count, this.text.size() - this.putAt);
     for (ContainerSize i = 0; i < over; ++i)
       this.text[this.putAt + i] = data[i];
@@ -22,117 +63,28 @@ public:
     this.putAt += count;
   }
 
-  String str() const { return this.text; }
-
-  void str(const String& text)
-  {
-    this.text = text;
-    this.putAt = 0;
-    this.getAt = 0;
-  }
-
-  bool good() const { return !this.atEnd && !this.failed; }
-  bool eof() const { return this.atEnd; }
-  bool fail() const { return this.failed; }
-  operator bool() const { return !this.failed; }
-  bool operator!() const { return this.failed; }
-
-  void clear()
-  {
-    this.atEnd = false;
-    this.failed = false;
-  }
-
-  // The end coming before count bytes fails and sets the end (std::istream::read).
-  StringStream& read(char* buffer, ContainerSize count)
-  {
-    if (!this.ready())
-      return this;
-    ContainerSize got = std::min(count, this.text.size() - this.getAt);
-    for (ContainerSize i = 0; i < got; ++i)
-      buffer[i] = this.text[this.getAt + i];
-    this.getAt += got;
-    if (got < count)
-    {
-      this.atEnd = true;
-      this.failed = true;
-    }
-    return this;
-  }
-
-  // -1 of a stream that is not good, which fails (std::istream::tellg, through its sentry).
-  i64 tellg() { return this.ready() ? (i64)this.getAt : -1; }
-
-  // Clears the end first; a stream that failed stays where it is, and a place outside the text fails (std::istream::seekg).
-  StringStream& seekg(i64 pos)
-  {
-    this.atEnd = false;
-    this.seek(this.getAt, pos);
-    return this;
-  }
-
-  // -1 of a stream that failed (std::ostream::tellp).
-  i64 tellp() const { return this.failed ? -1 : (i64)this.putAt; }
-
-  StringStream& seekp(i64 pos)
-  {
-    this.seek(this.putAt, pos);
-    return this;
-  }
-
-  // What getline reads (std::getline): a stream that is not good fails and leaves line as it was; the end before any
-  // character fails and sets the end, the end after a last line with no delimiter only sets it.
-  bool readLine(String& line, char delimiter)
-  {
-    if (!this.good())
-    {
-      this.failed = true;
-      return false;
-    }
-    line = String();
-    if (this.getAt == this.text.size())
-    {
-      this.atEnd = true;
-      this.failed = true;
-      return false;
-    }
-    ContainerSize end = this.text.find(delimiter, this.getAt);
-    if (end == String::npos)
-    {
-      line.append(this.text.data() + this.getAt, this.text.size() - this.getAt);
-      this.getAt = this.text.size();
-      this.atEnd = true;
-      return true;
-    }
-    line.append(this.text.data() + this.getAt, end - this.getAt);
-    this.getAt = end + 1;
-    return true;
-  }
+  StreamPos seekWrite(StreamOff offset, SeekDir dir) override { return this.seek(this.putAt, offset, dir); }
 
 private:
-  // std's sentry: a stream that is not good fails.
-  bool ready()
+  void startOver()
   {
-    if (!this.good())
-      this.failed = true;
-    return this.good();
+    this.getAt = 0;
+    this.putAt = (this.mode & (Ios::ate | Ios::app)) ? this.text.size() : 0;
   }
 
-  void seek(ContainerSize& at, i64 pos)
+  // A place outside the text fails.
+  StreamPos seek(ContainerSize& at, StreamOff offset, SeekDir dir)
   {
-    if (this.failed)
-      return;
-    if (pos < 0 || pos > (i64)this.text.size())
-      this.failed = true;
-    else
-      at = (ContainerSize)pos;
+    i64 from = dir == SeekDir::Beg ? 0 : dir == SeekDir::Cur ? (i64)at : (i64)this.text.size();
+    i64 to = from + offset;
+    if (to < 0 || to > (i64)this.text.size())
+      return -1;
+    at = (ContainerSize)to;
+    return to;
   }
 
   String text;
+  OpenMode mode = Ios::in | Ios::out;
   ContainerSize putAt = 0;
   ContainerSize getAt = 0;
-  bool atEnd = false;
-  bool failed = false;
 };
-
-bool getline(StringStream& stream, String& line, char delimiter = '\n') { return stream.readLine(line, delimiter); }
