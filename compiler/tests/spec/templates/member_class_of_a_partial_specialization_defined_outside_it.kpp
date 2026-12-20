@@ -1,0 +1,63 @@
+// spec: a member class of a partial specialization defined outside it (`template <typename A> class Evaluator<Block<A>, Sparse>::Iterator { ... }`) is that specialization's, the one its arguments write, whichever specialization is declared first, and each instance's member class, its body naming the specialization's members and parameters; clang and g++ print the same
+// found 2026-12-20 with Blender's Eigen (unary_evaluator<Block<...>, IteratorBased>::OuterVectorInnerIterator): until then such a class went to the name's first entry with a scope, another specialization (here Evaluator<Wrap<A>, Dense>, whose Scalar is i8), kept its header as a member template's, and the entry first was the first thread's to index it: kpp's check of Blender's conversion found Scalar in one run and not in the next
+template <typename T, typename Kind>
+struct Evaluator;
+
+template <typename T>
+struct Wrap
+{
+  using Scalar = T;
+};
+
+template <typename T>
+struct Block
+{
+  using Scalar = T;
+  using Index = i16;
+};
+
+struct Dense {};
+struct Sparse {};
+
+template <typename A>
+struct Evaluator<Wrap<A>, Dense>
+{
+  class Iterator;
+  using Scalar = i8;
+};
+
+template <typename A>
+struct Evaluator<Block<A>, Sparse>
+{
+  class Iterator;
+  using Scalar = A;
+  using Index = Block<A>::Index;
+};
+
+template <typename A>
+class Evaluator<Wrap<A>, Dense>::Iterator
+{
+public:
+  Scalar value() const { return Scalar(3); }
+};
+
+template <typename A>
+class Evaluator<Block<A>, Sparse>::Iterator
+{
+public:
+  Scalar value() const { return Scalar(this.raw) / 4; }
+  Index index() const { return 7; }
+  A first() const { return A(1); }
+
+  i32 raw = 10;
+};
+
+i32 main()
+{
+  Evaluator<Block<f64>, Sparse>::Iterator it;
+  Evaluator<Block<i32>, Sparse>::Iterator whole;
+  Evaluator<Wrap<f64>, Dense>::Iterator dense;
+  std::println(it.value(), " ", it.index(), " ", sizeof(it.index()), " ", whole.value(), " ", it.first() / 2, " ", dense.value(), " ",
+               sizeof(dense.value()));
+  return 0;
+}

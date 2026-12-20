@@ -189,6 +189,27 @@ static bool headerIsEnclosingTemplates(const ClassDecl* c, const QualifiedName& 
   return i == c->templateParams.size();
 }
 
+// Whether class c, defined outside the partial specialization it is a member of (`template <typename A> class
+// Evaluator<Block<A>, Sparse>::Iterator { ... }`), has the specialization's header and none of its own: its parameters, in
+// order, of the same names and kinds (outer: effectiveParams of the specialization). Such a class is each instance's
+// member class, as one written inside the specialization is (headerIsEnclosingTemplates, the primary's).
+static bool headerIsSpecializations(const ClassDecl* c, Span<Decl*> outer)
+{
+  if (c->templateParams.empty() || outer.size() != c->templateParams.size())
+    return false;
+  for (size_t i = 0; i < outer.size(); ++i)
+  {
+    if (!c->templateParams[i] || !outer[i] || c->templateParams[i]->kind != NodeKind::TemplateParamDecl ||
+        outer[i]->kind != NodeKind::TemplateParamDecl)
+      return false;
+    auto* own = static_cast<const TemplateParamDecl*>(c->templateParams[i]);
+    auto* theirs = static_cast<const TemplateParamDecl*>(outer[i]);
+    if (own->name != theirs->name || own->isType != theirs->isType || own->isPack != theirs->isPack)
+      return false;
+  }
+  return true;
+}
+
 void GlobalScope::finishIndex()
 {
   // The index phase appended to these from several threads: in declaration order, what follows
@@ -197,6 +218,18 @@ void GlobalScope::finishIndex()
   std::stable_sort(impl->deferredQualified.begin(), impl->deferredQualified.end(), byDecl);
   std::stable_sort(impl->deferredFunctions.begin(), impl->deferredFunctions.end(), byDecl);
   std::stable_sort(impl->deferredVariables.begin(), impl->deferredVariables.end(), byDecl);
+  // The entries in declaration order before the qualified definitions below are looked up, as a lookup takes a name's
+  // first entry (with several threads indexing, the first to arrive; a qualified class defined in a class template's
+  // partial specialization went to that one: a name in its body found that entry's member in one run and nothing in the
+  // next, kpp's check of Blender's conversion, Eigen's SparseBlock).
+  {
+    std::unordered_set<Scope*> ordered;
+    impl->sortEntries(&impl->root, ordered, true);
+    for (auto& [file, own] : impl->privateScopes)
+      impl->sortEntries(own, ordered, true);
+    for (auto& [file, own] : impl->namespacePrivateScopes)
+      impl->sortEntries(own, ordered, true);
+  }
   // `struct A::B { ... }`: resolve A, then index B inside it. Repeat for nested chains.
   for (int round = 0; round < 4 && !impl->deferredQualified.empty(); ++round)
   {
@@ -215,6 +248,40 @@ void GlobalScope::finishIndex()
         impl->deferredQualified.push_back({d, context});
         continue;
       }
+      // A member class of a partial specialization (`template <typename A> class Evaluator<Block<A>, Sparse>::Iterator`,
+      // Eigen's unary_evaluator<Block<...>, IteratorBased>::OuterVectorInnerIterator): the specialization the qualifier's
+      // arguments write, as an out-of-line member function's (attachOutOfLine). The name alone finds the template's first
+      // entry with a scope, another specialization.
+      bool ofPartial = false;
+      if (d->kind == NodeKind::ClassDecl && !d->templateParams.empty() && !(d->flags & DF_Specialization) && l.overloads &&
+          qualifier.last().hasTemplateArgs)
+      {
+        if (Scope* partial = impl->partialSpecializationScope(qualifier, l, context, d->templateParams, d->file))
+        {
+          l.scope = partial;
+          ofPartial = true;
+        }
+        else if (l.scope->owner && l.scope->owner->kind == NodeKind::ClassDecl && (l.scope->owner->flags & DF_Specialization) &&
+                 !l.scope->owner->templateParams.empty())
+        {
+          // Its arguments match no partial specialization: the primary's member, when they are the primary's parameters.
+          Decl* primary = Impl::primaryOf(*l.overloads);
+          auto* c = static_cast<ClassDecl*>(d);
+          if (primary && primary->ownScope &&
+              headerIsEnclosingTemplates(c, qualifier, primary->ownScope, Impl::effectiveParams(primary)))
+            l.scope = primary->ownScope;
+          else
+          {
+            if (d->file && !d->file->isLibrary && !d->file->isImported)
+              impl->reportCheckerError(d->file, d->token,
+                                       "the definition of " + std::string(impl->symbols.name(name.last().symbol)) +
+                                           " names no partial specialization of " +
+                                           std::string(impl->symbols.name(qualifier.last().symbol)) +
+                                           " whose parameters and arguments are its own");
+            continue;
+          }
+        }
+      }
       // Re-index as a simple name inside the found scope.
       QualifiedName simple;
       simple.parts.data = name.parts.data + (name.parts.size() - 1);
@@ -227,8 +294,10 @@ void GlobalScope::finishIndex()
       // First::Resolver's, a second class's Resolver another), as written inside First.
       if (l.scope->owner)
         d->parent = l.scope->owner;
+      Span<Decl*> outer = l.scope->owner ? Impl::effectiveParams(l.scope->owner) : Span<Decl*>{};
       if (d->kind == NodeKind::ClassDecl && l.scope->owner &&
-          headerIsEnclosingTemplates(static_cast<ClassDecl*>(d), qualifier, l.scope, Impl::effectiveParams(l.scope->owner)))
+          (ofPartial ? headerIsSpecializations(static_cast<ClassDecl*>(d), outer)
+                     : headerIsEnclosingTemplates(static_cast<ClassDecl*>(d), qualifier, l.scope, outer)))
       {
         d->templateParams = {};
         d->isTemplate = false;
