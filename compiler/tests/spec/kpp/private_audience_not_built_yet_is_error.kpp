@@ -1,0 +1,42 @@
+// spec: the audiences design.md 15 plans beside the file's are errors until they are built, each naming what to write instead: private(package), private(library), private(namespace) and a list of functions and classes at namespace scope, and an audience on a class's label but private(class):
+// factorio: none
+// error: private_audience_not_built_yet_is_error.kpp:15: error: private(package) is not built yet: write private for a name of its file, or nothing for the program's (design.md 15)
+// error: private_audience_not_built_yet_is_error.kpp:16: error: private(library) is not built yet: write private for a name of its file, or nothing for the program's (design.md 15)
+// error: private_audience_not_built_yet_is_error.kpp:19: error: private(namespace) is not built yet: write private for a name of its file, or nothing for the program's (design.md 15)
+// error: private_audience_not_built_yet_is_error.kpp:21: error: a list of functions and classes as private's audience is not built yet: write private for a name of its file, or nothing for the program's (design.md 15)
+// error: private_audience_not_built_yet_is_error.kpp:22: error: a list of functions and classes as private's audience is not built yet
+// error: private_audience_not_built_yet_is_error.kpp:26: error: an audience on a class's label is not built yet: write private: (design.md 15)
+// error: private_audience_not_built_yet_is_error.kpp:28: error: an audience on a class's label is not built yet
+// error: private_audience_not_built_yet_is_error.kpp:30: error: an audience on a class's label is not built yet
+// error: private_audience_not_built_yet_is_error.kpp:32: error: an audience on a class's label is not built yet
+class Belt
+{
+};
+private(package) i32 handSteps = 8;
+private(library) void resetHands() {}
+namespace logistics
+{
+  private(namespace) i32 swingTicks(i32 angle) { return angle; }
+}
+private(Belt) i32 handLift = 2;
+private(Inserter::update, Belt) i32 handSpeed = 3;
+class Inserter
+{
+public:
+private(file):
+  i32 a = 1;
+private(package):
+  i32 b = 2;
+private(library):
+  i32 c = 3;
+private(Belt):
+  i32 d = 4;
+
+public:
+  void update() {}
+  i32 sum() const { return this.a + this.b + this.c + this.d; }
+};
+int main()
+{
+  return 0;
+}

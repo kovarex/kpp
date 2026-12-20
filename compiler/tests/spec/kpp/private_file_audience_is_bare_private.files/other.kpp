@@ -1,0 +1,13 @@
+// The globals private_file_audience_is_bare_private.kpp's file names hide there, and the namespace it uses.
+const i32 LIMIT = 100;
+i32 describe() { return 1000; }
+i32 twice(i32 x) { return 20 * x; }
+namespace Shapes
+{
+  i32 sides() { return 4; }
+}
+namespace Tools
+{
+  i32 scale() { return 30; }
+}
+i32 fromOther() { return LIMIT + describe() + twice(1) + Tools::scale(); }

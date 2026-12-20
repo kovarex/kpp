@@ -1,0 +1,8 @@
+// spec: docs/differences-from-cpp.md, "A name's audience": private(file) is bare private, a name of its file
+private(file) i32 helper() { return 1; } // the same as private i32 helper()
+
+int main()
+{
+  std::println(helper());
+  return 0;
+}

@@ -1,0 +1,26 @@
+// spec: `private(file)` is bare `private` spelled with its audience (design.md 15): the name is its file's, at the top level and in a named namespace's block, it hides a global name there, another file's of the name never meets it, and a declaration written either way agrees with one written the other way; `private(class):` is a class's `private:`
+// factorio: none; the game and the converter write bare private
+private(file) const i32 LIMIT = 1;
+private i32 describe();
+private(file) i32 describe() { return 10; }
+[[nodiscard]] private(file) i32 twice(i32 x) { return 2 * x; }
+private(file) using namespace Shapes;
+namespace Tools
+{
+  private(file) i32 scale() { return 3; }
+}
+class Gauge
+{
+public:
+  i32 read() const { return describe() + LIMIT + this.offset; }
+
+private(class):
+  i32 offset = 5;
+};
+int main()
+{
+  Gauge g;
+  std::println(LIMIT, " ", describe(), " ", twice(4), " ", g.read(), " ", Tools::scale(), " ", sides());
+  std::println(fromOther());
+  return 0;
+}
