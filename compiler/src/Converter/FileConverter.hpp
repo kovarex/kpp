@@ -4414,8 +4414,19 @@
       bool global = false; // a name with no kpp name, its uses written as `std::NAME` is (NAME, or ::NAME where shadowed)
       uint32_t begin = UINT32_MAX;
       uint32_t end = 0;
+      uint32_t last = 0; // where the last one read is written
     };
     std::map<std::string, StdUsingName> stdUsingNames;
+    // Whether a use of such a name at offset is a member of the class whose member function it is in, which C++ finds
+    // before a using-declaration outside the function ([basic.lookup.unqual] 8): OpenEXR's ImfDeepCompositing.cpp says
+    // `using std::sort;`, and its DeepCompositing::composite_pixel calls the class's own sort. Until 2026-12-20 that call
+    // was std::sort's, silently where the arguments fit both.
+    bool memberBeforeStdUsing(const std::string& name, const StdUsingName& used, uint32_t offset) const
+    {
+      auto holds = [](const MemberBody& b, uint32_t at) { return b.begin <= at && at < b.end; };
+      return std::ranges::none_of(memberBodies, [&](const MemberBody& b) { return holds(b, used.last) && holds(b, offset); }) &&
+             classMemberNamedAt(name, offset);
+    }
     // Where this file's own `using namespace std;` reaches, by offsets (collectStdDirectiveRanges), and what the headers
     // it includes bring in (convertToKpp: a header's `using namespace std;` or `using std::NAME;` outside functions and
     // classes, in the namespace it is written in): where C++ finds std's names bare (stdFoundBare).
