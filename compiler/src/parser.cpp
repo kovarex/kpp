@@ -4981,6 +4981,13 @@ namespace
 
     void parseInitializer(VariableDecl* v)
     {
+      // (a typedef has no initializer, as in C++: `typedef i32 F(i32(x));`, whose parameter `i32(x)` C++ reads as `i32 x`,
+      // and kpp as a value (design.md 22): its parentheses dropped, F was i32, silently. In kpp alone:
+      // the converter's C++ may have a macro there, `typedef void (VKAPI_PTR* F)(i32);`, and what it writes is checked here)
+      if (isKpp() && (v->flags & DF_Typedef) && (at(P::Assign) || at(P::LBrace) || at(P::LParen)))
+        errorAt(pos, at(P::LParen) ? "a typedef takes no initializer: what its parentheses hold reads as a value here, not as parameters (a parameter's "
+                                     "name takes no parentheses: `typedef i32 F(i32 x);`)"
+                                   : "a typedef takes no initializer");
       if (accept(P::Assign))
       {
         v->init = at(P::LBrace) ? parseBraceInit() : parseAssignment();
