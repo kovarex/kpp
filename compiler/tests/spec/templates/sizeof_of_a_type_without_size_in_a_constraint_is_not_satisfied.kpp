@@ -1,0 +1,39 @@
+// spec: sizeof or alignof of a type that has no size (void, a function, an array of unknown bound, a class only declared) does not form in an atomic constraint, so the constraint is not satisfied, in a requires clause and in a concept ([expr.sizeof] 1, [temp.constr.atomic] 3): Unreal's MemoryOps tells overloads apart with `requires (sizeof(T) > 0 && !IsZero<T>::Value)`, and a call takes the overload whose clause holds, or the unconstrained one (clang's output)
+// found in Lyra's server (2026-12-20): "the requires clause of DefaultConstructItems cannot be evaluated for ElementType = void, SizeType = int32"
+template<typename T>
+struct IsZero
+{
+  enum { Value = std::isEnum<T> || std::isArithmetic<T> || std::isPointer<T> };
+};
+struct Declared;
+struct Defined
+{
+  int x = 5;
+};
+template<typename T>
+concept Sized = sizeof(T) > 0;
+template<typename T>
+concept Aligned = alignof(T) > 0;
+template<typename T, typename S>
+  requires (sizeof(T) > 0 && !!IsZero<T>::Value)
+const char* construct(S) { return "zero"; }
+template<typename T, typename S>
+  requires (sizeof(T) > 0 && !IsZero<T>::Value)
+const char* construct(S) { return "construct"; }
+template<typename T, typename S>
+const char* construct(S) { return "unconstrained"; }
+template<typename T>
+  requires (sizeof(T) == 0 || !!IsZero<T>::Value)
+const char* sizeOrZero() { return "holds"; }
+template<typename T>
+const char* sizeOrZero() { return "other"; }
+static_assert(Sized<int> && Sized<Defined> && !Sized<void> && !Sized<Declared> && !Sized<int[]> && Sized<int[2]> && !Sized<void()>);
+static_assert(Aligned<Defined> && !Aligned<void> && !Aligned<Declared>);
+
+int main()
+{
+  std::println(construct<int>(3), " ", construct<Defined>(3), " ", construct<void>(3), " ", construct<Declared>(3), " ",
+               construct<int(int)>(3), " ", construct<int[]>(3), " ", construct<const Declared&>(3));
+  std::println(sizeOrZero<int>(), " ", sizeOrZero<Defined>(), " ", sizeOrZero<void>());
+  return 0;
+}

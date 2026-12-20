@@ -2633,6 +2633,50 @@ auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int de
       if (VariableDecl* concept_ = conceptOf(lookupQualified(n->name, ctx.scope, &own, depth + 1).decl))
         return conceptValue(concept_, n->name.last(), ctx, depth + 1);
   }
+  // `sizeof(T) > 0` of a T that has no size, void, a function, an array of unknown bound or a class only declared, which no
+  // file defines (design.md 2: C++'s incomplete type): sizeof does not form ([expr.sizeof] 1), nor alignof ([expr.alignof]
+  // 1), and with it the atomic constraint ([temp.constr.atomic] 3: not satisfied). Unreal's MemoryOps tells overloads apart
+  // so: `requires (sizeof(ElementType) > 0 && !TIsZeroConstructType<ElementType>::Value)`. Asked before the expression is
+  // evaluated, whose sizeof would be an error of its own in the code generator's evaluation. Only a type with all its
+  // arguments known: a variable's sizeof (`sizeof(v)`, which the parser reads as a type) stays the interpreter's.
+  std::function<bool(Expr*, int)> sizeless = [&](Expr* x, int at) -> bool
+  {
+    if (!x || at > 16)
+      return false;
+    switch (x->kind)
+    {
+      case NodeKind::ParenExpr: return sizeless(static_cast<ParenExpr*>(x)->inner, at + 1);
+      case NodeKind::UnaryExpr: return sizeless(static_cast<UnaryExpr*>(x)->operand, at + 1);
+      case NodeKind::BinaryExpr: return sizeless(static_cast<BinaryExpr*>(x)->lhs, at + 1) || sizeless(static_cast<BinaryExpr*>(x)->rhs, at + 1);
+      case NodeKind::ConditionalExpr:
+      {
+        auto* c = static_cast<ConditionalExpr*>(x);
+        return sizeless(c->cond, at + 1) || sizeless(c->then, at + 1) || sizeless(c->else_, at + 1);
+      }
+      case NodeKind::SizeofExpr:
+      {
+        auto* z = static_cast<SizeofExpr*>(x);
+        if (z->isPack || !z->type || z->operand)
+          return false;
+        if (z->type->kind == NodeKind::NamedType)
+          if (Decl* named = sizeofOperandDecl(static_cast<NamedType*>(z->type), ctx, depth + 1);
+              named && (((named->kind == NodeKind::VariableDecl || named->kind == NodeKind::ParamDecl) && !(named->flags & DF_Typedef)) ||
+                        named->kind == NodeKind::EnumeratorDecl))
+            return false;
+        const Ty* q = convertType(z->type, ctx, depth + 1);
+        q = q ? types.unqualified(types.stripRef(q)) : nullptr;
+        if (!q || !q->isKnown() || types.isDependent(q) || mentionsUnknown(q))
+          return false;
+        if (q->kind == TyKind::Void || q->kind == TyKind::Function || (q->kind == TyKind::Array && q->count == 0))
+          return true;
+        return q->kind == TyKind::Class && !q->isBraceList() && q->decl && q->decl->kind == NodeKind::ClassDecl && !classDefinition(q);
+      }
+      default:
+        return false;
+    }
+  };
+  if (sizeless(e, 0))
+    return doesNotForm();
   if (std::optional<bool> v = constCondition(e, ctx, depth + 1))
     return v;
   // An atomic constraint whose expression does not form for known arguments (`T::value` of a T that has none): a
