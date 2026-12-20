@@ -1,0 +1,44 @@
+// cppinput: a function declared in a block is the function of that name of the namespace around it, as in C++, defined
+// in this file or another: Unreal's UObjectArray.cpp declares `AUTORTFM_DISABLE void OnDisregardForGCSetDisabled(int32
+// NumObjects);` in FUObjectArray::CloseDisregardForGC, and GarbageCollection.cpp defines it. kpp sees the function from
+// every body, so the declaration goes, as an extern one's does. Until 2026-12-20 it moved before the function around it,
+// a private function of the file: beside the definition below, "declared without private here and private there"; with
+// the definition in another file, a private function that nothing defined. One that the program declares nowhere else
+// still moves (function_declared_in_a_body).
+
+// macro written out at its uses: AUTORTFM_DISABLE
+
+i32 seen = 0;
+i32 disabled = 0;
+
+struct ObjectArray
+{
+	void close(i32 count)
+	{
+		{
+			onDisregardSetDisabled(count);
+			noteSeen(count + 1);
+		}
+	}
+};
+
+namespace gc
+{
+i32 collect(i32 n)
+{
+	{
+		return collectedHere(n);
+	}
+}
+} // namespace gc
+
+void noteSeen(i32 count) { seen = count; }
+
+i32 main()
+{
+	ObjectArray array;
+	array.close(5);
+	i32 collected = gc::collect(3);
+	std::print(disabled, " ", seen, " ", collected, "\n");
+	return disabled == 5 && seen == 6 && collected == 6 ? 0 : 1;
+}

@@ -1207,6 +1207,22 @@
         remove(lineStart, to - lineStart); // (`case A: x(); break;`, `{ x(); break; }`)
     }
 
+    // Whether the program declares f, a function declared in a body at offset, at the scope of a namespace around the
+    // body (of the enclosing function's qualified name, the global namespace last), in any file: namespaceFunctions.
+    bool namespaceDeclaresAround(const FunctionDecl* f, uint32_t offset) const
+    {
+      if (!namespaceFunctions || f->name.parts.size() != 1 || f->name.last().symbol == UINT32_MAX || f->name.last().special != 0)
+        return false;
+      std::string name(symbols.name(f->name.last().symbol));
+      std::string scope;
+      if (const std::string* function = functionNameAt(offset))
+        scope = *function;
+      for (size_t end = scope.rfind("::"); end != std::string::npos && end > 0; end = scope.rfind("::", end - 1))
+        if (namespaceFunctions->count(scope.substr(0, end + 2) + name))
+          return true;
+      return namespaceFunctions->count(name) != 0;
+    }
+
     // A function declared in a body (`int32 UObjectTestOverload(const volatile UObject*);` and `int16
     // UObjectTestOverload(...);` in SharedPointer.h's TSharedFromThis(), for a sizeof's overload resolution): a body
     // declares no function in kpp (design.md 22), so the declaration goes before the outermost declaration around it
@@ -1239,6 +1255,22 @@
       {
         removeWholeLine(toks[s->token].offset, endOffset(semi));
         counts.add("functions declared extern in a body removed");
+        return true;
+      }
+      // So does one without extern where the program declares the function at a namespace's scope around the body, a file
+      // of the program or this one: C++'s declaration in a block names the namespace's function of that name, as an extern
+      // one does (Unreal's UObjectArray.cpp declares `void OnDisregardForGCSetDisabled(int32 NumObjects);` in
+      // CloseDisregardForGC, GarbageCollection.cpp defines it). Moved, it was a private function beside the global one
+      // the program defines, "declared without private here and private there", or, the definition in another file, a
+      // private function that nothing defines. Only one the program declares nowhere else moves (SharedPointer.h's
+      // UObjectTestOverload, which a sizeof alone names).
+      bool declaredAround = !in.c;
+      for (Decl* d : s->decls)
+        declaredAround = declaredAround && namespaceDeclaresAround(static_cast<FunctionDecl*>(d), toks[s->token].offset);
+      if (declaredAround)
+      {
+        removeWholeLine(toks[s->token].offset, endOffset(semi));
+        counts.add("functions declared in a body that a namespace around it declares removed");
         return true;
       }
       // (the braces open at the statement, the outermost that is no namespace's or extern "C" block's)
