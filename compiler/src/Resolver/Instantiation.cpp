@@ -2177,10 +2177,7 @@ auto GlobalScope::Impl::deduceAggregateArgs(const Ty* primary, const std::vector
   return resolveSpecialization(types.classType(cls, Span<const Ty*>{args.data(), uint32_t(args.size())}), 0);
 }
 
-// Whether no template is around d: no class template, partial or explicit specialization, function or instance's copy
-// encloses it, and d is no copy itself. What its declaration writes then names no template parameter, so its declared type
-// is one under any instance's arguments (typeOfTypeDecl's aliases and typedefs).
-static bool outsideTemplates(const Decl* d)
+auto GlobalScope::Impl::outsideTemplates(const Decl* d) -> bool
 {
   if (d->attributes & ATTR_InstanceCopy)
     return false;

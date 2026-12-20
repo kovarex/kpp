@@ -1,0 +1,116 @@
+// spec: a typedef named as a qualifier is its declared type, computed once: a chain of typedefs of a class template's instances, each one's constant arguments reading the previous typedef's members, is as many conversions as it has links
+// found in Unreal's TraceLog, whose trace events declare their fields so (`typedef TField<Field1_Meta::Index + 1, Field1_Meta::Offset + Field1_Meta::Size, T> Field2_Meta;`). Before, each mention of a typedef as a qualifier converted its written type again, and with it every link before it, doubling the time with each link: converting a chain of 18 took 26 s, and Lyra's CoreUObject layer did not convert in 900 s
+extern "C" i32 printf(const char* format, ...);
+
+template<i32 InIndex, i32 InOffset, typename Type>
+struct TField
+{
+  enum
+  {
+    Index = InIndex,
+    Offset = InOffset,
+    Size = sizeof(Type),
+  };
+};
+
+template<i32 InIndex, i32 InOffset, typename Type>
+struct TConstantField
+{
+  static constexpr i32 Index = InIndex;
+  static constexpr i32 Offset = InOffset;
+  static constexpr i32 Size = sizeof(Type);
+};
+
+struct Event
+{
+  typedef TField<0, 0, i32> Field1_Meta;
+  typedef TField<Field1_Meta::Index + 1, Field1_Meta::Offset + Field1_Meta::Size, i32> Field2_Meta;
+  typedef TField<Field2_Meta::Index + 1, Field2_Meta::Offset + Field2_Meta::Size, i64> Field3_Meta;
+  typedef TField<Field3_Meta::Index + 1, Field3_Meta::Offset + Field3_Meta::Size, i32> Field4_Meta;
+  typedef TField<Field4_Meta::Index + 1, Field4_Meta::Offset + Field4_Meta::Size, i32> Field5_Meta;
+  typedef TField<Field5_Meta::Index + 1, Field5_Meta::Offset + Field5_Meta::Size, i64> Field6_Meta;
+  typedef TField<Field6_Meta::Index + 1, Field6_Meta::Offset + Field6_Meta::Size, i32> Field7_Meta;
+  typedef TField<Field7_Meta::Index + 1, Field7_Meta::Offset + Field7_Meta::Size, i32> Field8_Meta;
+  typedef TField<Field8_Meta::Index + 1, Field8_Meta::Offset + Field8_Meta::Size, i64> Field9_Meta;
+  typedef TField<Field9_Meta::Index + 1, Field9_Meta::Offset + Field9_Meta::Size, i32> Field10_Meta;
+  typedef TField<Field10_Meta::Index + 1, Field10_Meta::Offset + Field10_Meta::Size, i32> Field11_Meta;
+  typedef TField<Field11_Meta::Index + 1, Field11_Meta::Offset + Field11_Meta::Size, i64> Field12_Meta;
+  typedef TField<Field12_Meta::Index + 1, Field12_Meta::Offset + Field12_Meta::Size, i32> Field13_Meta;
+  typedef TField<Field13_Meta::Index + 1, Field13_Meta::Offset + Field13_Meta::Size, i32> Field14_Meta;
+  typedef TField<Field14_Meta::Index + 1, Field14_Meta::Offset + Field14_Meta::Size, i64> Field15_Meta;
+  typedef TField<Field15_Meta::Index + 1, Field15_Meta::Offset + Field15_Meta::Size, i32> Field16_Meta;
+  typedef TField<Field16_Meta::Index + 1, Field16_Meta::Offset + Field16_Meta::Size, i32> Field17_Meta;
+  typedef TField<Field17_Meta::Index + 1, Field17_Meta::Offset + Field17_Meta::Size, i64> Field18_Meta;
+  typedef TField<Field18_Meta::Index + 1, Field18_Meta::Offset + Field18_Meta::Size, i32> Field19_Meta;
+  typedef TField<Field19_Meta::Index + 1, Field19_Meta::Offset + Field19_Meta::Size, i32> Field20_Meta;
+  typedef TField<Field20_Meta::Index + 1, Field20_Meta::Offset + Field20_Meta::Size, i64> Field21_Meta;
+  typedef TField<Field21_Meta::Index + 1, Field21_Meta::Offset + Field21_Meta::Size, i32> Field22_Meta;
+  typedef TField<Field22_Meta::Index + 1, Field22_Meta::Offset + Field22_Meta::Size, i32> Field23_Meta;
+  typedef TField<Field23_Meta::Index + 1, Field23_Meta::Offset + Field23_Meta::Size, i64> Field24_Meta;
+  typedef TField<Field24_Meta::Index + 1, Field24_Meta::Offset + Field24_Meta::Size, i32> Field25_Meta;
+  typedef TField<Field25_Meta::Index + 1, Field25_Meta::Offset + Field25_Meta::Size, i32> Field26_Meta;
+  typedef TField<Field26_Meta::Index + 1, Field26_Meta::Offset + Field26_Meta::Size, i64> Field27_Meta;
+  typedef TField<Field27_Meta::Index + 1, Field27_Meta::Offset + Field27_Meta::Size, i32> Field28_Meta;
+  typedef TField<Field28_Meta::Index + 1, Field28_Meta::Offset + Field28_Meta::Size, i32> Field29_Meta;
+  typedef TField<Field29_Meta::Index + 1, Field29_Meta::Offset + Field29_Meta::Size, i64> Field30_Meta;
+  typedef TField<Field30_Meta::Index + 1, Field30_Meta::Offset + Field30_Meta::Size, i32> Field31_Meta;
+  typedef TField<Field31_Meta::Index + 1, Field31_Meta::Offset + Field31_Meta::Size, i32> Field32_Meta;
+  typedef TField<Field32_Meta::Index + 1, Field32_Meta::Offset + Field32_Meta::Size, i64> Field33_Meta;
+  typedef TField<Field33_Meta::Index + 1, Field33_Meta::Offset + Field33_Meta::Size, i32> Field34_Meta;
+  typedef TField<Field34_Meta::Index + 1, Field34_Meta::Offset + Field34_Meta::Size, i32> Field35_Meta;
+  typedef TField<Field35_Meta::Index + 1, Field35_Meta::Offset + Field35_Meta::Size, i64> Field36_Meta;
+  typedef TField<Field36_Meta::Index + 1, Field36_Meta::Offset + Field36_Meta::Size, i32> Field37_Meta;
+  typedef TField<Field37_Meta::Index + 1, Field37_Meta::Offset + Field37_Meta::Size, i32> Field38_Meta;
+  typedef TField<Field38_Meta::Index + 1, Field38_Meta::Offset + Field38_Meta::Size, i64> Field39_Meta;
+  typedef TField<Field39_Meta::Index + 1, Field39_Meta::Offset + Field39_Meta::Size, i32> Field40_Meta;
+};
+
+typedef TConstantField<0, 0, i8> Constant1_Meta;
+typedef TConstantField<Constant1_Meta::Index + 1, Constant1_Meta::Offset + Constant1_Meta::Size, i16> Constant2_Meta;
+typedef TConstantField<Constant2_Meta::Index + 1, Constant2_Meta::Offset + Constant2_Meta::Size, i16> Constant3_Meta;
+typedef TConstantField<Constant3_Meta::Index + 1, Constant3_Meta::Offset + Constant3_Meta::Size, i16> Constant4_Meta;
+typedef TConstantField<Constant4_Meta::Index + 1, Constant4_Meta::Offset + Constant4_Meta::Size, i16> Constant5_Meta;
+typedef TConstantField<Constant5_Meta::Index + 1, Constant5_Meta::Offset + Constant5_Meta::Size, i16> Constant6_Meta;
+typedef TConstantField<Constant6_Meta::Index + 1, Constant6_Meta::Offset + Constant6_Meta::Size, i16> Constant7_Meta;
+typedef TConstantField<Constant7_Meta::Index + 1, Constant7_Meta::Offset + Constant7_Meta::Size, i16> Constant8_Meta;
+typedef TConstantField<Constant8_Meta::Index + 1, Constant8_Meta::Offset + Constant8_Meta::Size, i16> Constant9_Meta;
+typedef TConstantField<Constant9_Meta::Index + 1, Constant9_Meta::Offset + Constant9_Meta::Size, i16> Constant10_Meta;
+typedef TConstantField<Constant10_Meta::Index + 1, Constant10_Meta::Offset + Constant10_Meta::Size, i16> Constant11_Meta;
+typedef TConstantField<Constant11_Meta::Index + 1, Constant11_Meta::Offset + Constant11_Meta::Size, i16> Constant12_Meta;
+typedef TConstantField<Constant12_Meta::Index + 1, Constant12_Meta::Offset + Constant12_Meta::Size, i16> Constant13_Meta;
+typedef TConstantField<Constant13_Meta::Index + 1, Constant13_Meta::Offset + Constant13_Meta::Size, i16> Constant14_Meta;
+typedef TConstantField<Constant14_Meta::Index + 1, Constant14_Meta::Offset + Constant14_Meta::Size, i16> Constant15_Meta;
+typedef TConstantField<Constant15_Meta::Index + 1, Constant15_Meta::Offset + Constant15_Meta::Size, i16> Constant16_Meta;
+typedef TConstantField<Constant16_Meta::Index + 1, Constant16_Meta::Offset + Constant16_Meta::Size, i16> Constant17_Meta;
+typedef TConstantField<Constant17_Meta::Index + 1, Constant17_Meta::Offset + Constant17_Meta::Size, i16> Constant18_Meta;
+typedef TConstantField<Constant18_Meta::Index + 1, Constant18_Meta::Offset + Constant18_Meta::Size, i16> Constant19_Meta;
+typedef TConstantField<Constant19_Meta::Index + 1, Constant19_Meta::Offset + Constant19_Meta::Size, i16> Constant20_Meta;
+typedef TConstantField<Constant20_Meta::Index + 1, Constant20_Meta::Offset + Constant20_Meta::Size, i16> Constant21_Meta;
+typedef TConstantField<Constant21_Meta::Index + 1, Constant21_Meta::Offset + Constant21_Meta::Size, i16> Constant22_Meta;
+typedef TConstantField<Constant22_Meta::Index + 1, Constant22_Meta::Offset + Constant22_Meta::Size, i16> Constant23_Meta;
+typedef TConstantField<Constant23_Meta::Index + 1, Constant23_Meta::Offset + Constant23_Meta::Size, i16> Constant24_Meta;
+typedef TConstantField<Constant24_Meta::Index + 1, Constant24_Meta::Offset + Constant24_Meta::Size, i16> Constant25_Meta;
+typedef TConstantField<Constant25_Meta::Index + 1, Constant25_Meta::Offset + Constant25_Meta::Size, i16> Constant26_Meta;
+typedef TConstantField<Constant26_Meta::Index + 1, Constant26_Meta::Offset + Constant26_Meta::Size, i16> Constant27_Meta;
+typedef TConstantField<Constant27_Meta::Index + 1, Constant27_Meta::Offset + Constant27_Meta::Size, i16> Constant28_Meta;
+typedef TConstantField<Constant28_Meta::Index + 1, Constant28_Meta::Offset + Constant28_Meta::Size, i16> Constant29_Meta;
+typedef TConstantField<Constant29_Meta::Index + 1, Constant29_Meta::Offset + Constant29_Meta::Size, i16> Constant30_Meta;
+typedef TConstantField<Constant30_Meta::Index + 1, Constant30_Meta::Offset + Constant30_Meta::Size, i16> Constant31_Meta;
+typedef TConstantField<Constant31_Meta::Index + 1, Constant31_Meta::Offset + Constant31_Meta::Size, i16> Constant32_Meta;
+typedef TConstantField<Constant32_Meta::Index + 1, Constant32_Meta::Offset + Constant32_Meta::Size, i16> Constant33_Meta;
+typedef TConstantField<Constant33_Meta::Index + 1, Constant33_Meta::Offset + Constant33_Meta::Size, i16> Constant34_Meta;
+typedef TConstantField<Constant34_Meta::Index + 1, Constant34_Meta::Offset + Constant34_Meta::Size, i16> Constant35_Meta;
+typedef TConstantField<Constant35_Meta::Index + 1, Constant35_Meta::Offset + Constant35_Meta::Size, i16> Constant36_Meta;
+typedef TConstantField<Constant36_Meta::Index + 1, Constant36_Meta::Offset + Constant36_Meta::Size, i16> Constant37_Meta;
+typedef TConstantField<Constant37_Meta::Index + 1, Constant37_Meta::Offset + Constant37_Meta::Size, i16> Constant38_Meta;
+typedef TConstantField<Constant38_Meta::Index + 1, Constant38_Meta::Offset + Constant38_Meta::Size, i16> Constant39_Meta;
+typedef TConstantField<Constant39_Meta::Index + 1, Constant39_Meta::Offset + Constant39_Meta::Size, i16> Constant40_Meta;
+
+static_assert(Event::Field40_Meta::Index == 39, "one more for each link");
+
+int main()
+{
+  printf("%d %d %d\n", i32(Event::Field40_Meta::Index), i32(Event::Field40_Meta::Offset), i32(Event::Field40_Meta::Size));
+  printf("%d %d %d\n", Constant40_Meta::Index, Constant40_Meta::Offset, Constant40_Meta::Size);
+  return 0;
+}

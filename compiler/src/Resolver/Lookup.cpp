@@ -2696,6 +2696,18 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
     if (!current)
       return out;
   }
+  // The type a plain alias found as a qualifier stands for: what it writes, in its own scope (a local one in the naming
+  // code's, with its locals), under the naming code's arguments. One outside every template and not local names no template
+  // parameter, so that is its declared type under any arguments, which declaredTypeOf keeps: converted again at each
+  // mention, a chain of aliases whose template arguments name the previous alias's constants (Unreal's TraceLog fields,
+  // `typedef TField<Field1_Meta::Index + 1, Field1_Meta::Offset + Field1_Meta::Size, T> Field2_Meta;`) converted every
+  // earlier link once per mention, doubling the time with each link.
+  auto aliasedType = [&](Decl* alias, bool local, const Subst* under) -> const Ty*
+  {
+    if (!local && outsideTemplates(alias))
+      return declaredTypeOf(alias, nullptr, depth + 1);
+    return convertType(plainAliasType(alias), TypeContext{local ? context : lexicalScopeOf(alias), local ? locals : nullptr, under}, depth + 1);
+  };
   for (size_t i = 0; i < name.parts.size(); ++i)
   {
     const NamePart& part = name.parts[i];
@@ -2958,7 +2970,7 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
           if (const Ty* member = declaredTypeOf(alias, &ms, depth + 1); member && member->isKnown() && !types.isDependent(member))
             at = memberAliasTy = types.unqualified(member);
       if (!at)
-        at = convertType(plainAliasType(alias), TypeContext{local ? context : lexicalScopeOf(alias), local ? locals : nullptr, subst}, depth + 1);
+        at = aliasedType(alias, local, subst);
       if (at && at->kind == TyKind::Class && at->decl && !at->args.empty() && !(at->decl->attributes & ATTR_Draft) && !types.isDependent(at) &&
           classScopeOf(at) == step.scope)
         stepTy = at;
@@ -3023,7 +3035,7 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       if (subst && (step.found == Found::Local || step.found == Found::Member))
       {
         bool local = step.found == Found::Local;
-        aliasedUnderSubst = convertType(aliased, TypeContext{local ? context : lexicalScopeOf(alias), local ? locals : nullptr, subst}, depth + 1);
+        aliasedUnderSubst = aliasedType(alias, local, subst);
         if (enterAliased(aliasedUnderSubst))
           continue;
       }
@@ -3033,7 +3045,7 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       if (!subst)
       {
         bool local = step.found == Found::Local;
-        if (enterAliased(convertType(aliased, TypeContext{local ? context : lexicalScopeOf(alias), local ? locals : nullptr, nullptr}, depth + 1)))
+        if (enterAliased(aliasedType(alias, local, nullptr)))
           continue;
       }
       // `using Kind = Token::Special;` (a local alias, say), then `Kind::None`: the rest of the

@@ -380,6 +380,10 @@
   // DeclaredAnswer::same compares them: a declaration's type computed under one is computed under the other.
   static bool sameArguments(const Subst* a, const Subst* b);
   static bool declaredInFunction(const Decl* d);
+  // Whether no template is around d: no class template, partial or explicit specialization, function or instance's copy
+  // encloses it, and d is no copy itself. What its declaration writes then names no template parameter, so its declared type
+  // is one under any instance's arguments (typeOfTypeDecl's aliases and typedefs, lookupWritten's aliases as qualifiers).
+  static bool outsideTemplates(const Decl* d);
   KeptShard<DeclaredAnswer> declaredShards[64];
 
   // t with C's calling convention on each function type in it (through pointers, references and
