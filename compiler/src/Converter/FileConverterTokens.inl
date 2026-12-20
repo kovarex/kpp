@@ -12,10 +12,13 @@
       for (size_t i = 0; i < argument.size();)
       {
         char c = argument[i];
-        if (c == ' ' || c == '\t' || c == '\r' || c == '\n')
+        // (a comment is a space, as C replaces it before it stringizes: `S(f(1 /* it's one */, 2))` is "f(1 , 2)"; until
+        // 2026-12-20 the comment was in the string, and a quote in it opened a literal)
+        size_t comment = commentEnd(argument, i);
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || comment != std::string::npos)
         {
           space = out.size() > 1;
-          ++i;
+          i = comment != std::string::npos ? comment : i + 1;
           continue;
         }
         if (space)
@@ -118,7 +121,9 @@
       for (size_t k = from; k < to; ++k)
       {
         char c = text[k];
-        if (c == '(' || c == '[' || c == '{')
+        if (size_t end = commentEnd(text, k); end != std::string::npos)
+          k = end - 1; // (a comment: no commas, no literals)
+        else if (c == '(' || c == '[' || c == '{')
           ++depth;
         else if (c == ')' || c == ']' || c == '}')
           --depth;
@@ -432,6 +437,12 @@
       for (size_t i = 0; i < text.size();)
       {
         char c = text[i];
+        if (size_t end = commentEnd(text, i); end != std::string::npos)
+        {
+          out.append(text, i, end - i); // (a comment as written: no macros, no literals)
+          i = end;
+          continue;
+        }
         if (c == '"' || (c == '\'' && !isDigitSeparator(text, i)))
         {
           size_t j = i + 1;
@@ -562,6 +573,13 @@
         }
         bool pasteBefore = afterPaste;
         afterPaste = false;
+        if (size_t end = commentEnd(b, i); end != std::string::npos)
+        {
+          // (a comment the expansion keeps, as written: a quote in it opens no literal, which hid the parameters after it)
+          out.append(b, i, end - i);
+          i = end;
+          continue;
+        }
         if (c == '"' || (c == '\'' && !isDigitSeparator(b, i)))
         {
           size_t j = i + 1;
@@ -945,6 +963,11 @@
         for (; scanned < end && scanned < text.size(); ++scanned)
         {
           char c = text[scanned];
+          if (size_t end = commentEnd(text, scanned); end != std::string::npos)
+          {
+            scanned = end - 1; // (a comment: no braces, no literals)
+            continue;
+          }
           if (c == '"' || (c == '\'' && !isDigitSeparator(text, scanned)))
           {
             size_t j = scanned + 1;
@@ -1344,6 +1367,15 @@
                     continue;
                   }
                 }
+                // (a comment the expansion keeps, as written: an apostrophe in it is no character literal, which took the rest
+                // of the line for the argument, the next expansion's call on it too: abseil's ANY_INVOCABLE_IMPL_, whose
+                // `ABSL_ASSERT([this]() { /* We checked that this isn't const above ... */ ... }())` ran into the second
+                // expansion of the line until 2026-12-20)
+                if (size_t end = commentEnd(result, k); end != std::string::npos)
+                {
+                  k = end - 1;
+                  continue;
+                }
                 if (result[k] == '(' || result[k] == '[' || result[k] == '{')
                   ++depth;
                 else if (result[k] == ')' || result[k] == ']' || result[k] == '}')
@@ -1434,7 +1466,9 @@
               for (size_t k = j + 1; k <= close; ++k)
               {
                 char c = result[k];
-                if (size_t raw = rawStringEnd(result, k); raw != std::string_view::npos)
+                if (size_t end = commentEnd(result, k); end != std::string::npos && end <= close)
+                  k = end - 1; // (a comment: no commas, no literals)
+                else if (size_t raw = rawStringEnd(result, k); raw != std::string_view::npos)
                   k = raw - 1;
                 else if (c == '"' || (c == '\'' && !isDigitSeparator(result, k)))
                   for (++k; k < close && result[k] != c; ++k)
@@ -1551,6 +1585,12 @@
       for (size_t i = 0; i < s.size();)
       {
         char c = s[i];
+        if (size_t end = commentEnd(s, i); end != std::string::npos)
+        {
+          out.append(s, i, end - i); // (a comment as written: no names, no literals)
+          i = end;
+          continue;
+        }
         if (c == '"' || (c == '\'' && !isDigitSeparator(s, i)))
         {
           size_t j = i + 1;
@@ -1596,6 +1636,11 @@
       for (size_t i = 0; i < body.size();)
       {
         char c = body[i];
+        if (size_t end = commentEnd(body, i); end != std::string::npos)
+        {
+          i = end; // (a comment: no names, no literals)
+          continue;
+        }
         if (c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
         {
           size_t e = i + 1;
@@ -1638,6 +1683,12 @@
       for (size_t i = 0; i < body.size();)
       {
         char c = body[i];
+        if (size_t end = commentEnd(body, i); end != std::string::npos)
+        {
+          out.append(body, i, end - i); // (a comment as written: no names, no literals)
+          i = end;
+          continue;
+        }
         if (c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
         {
           size_t e = i + 1;
@@ -1693,6 +1744,12 @@
       for (size_t i = 0; i < renamed.size();)
       {
         char c = renamed[i];
+        if (size_t end = commentEnd(renamed, i); end != std::string::npos)
+        {
+          out.append(renamed, i, end - i); // (a comment as written: no names, no literals)
+          i = end;
+          continue;
+        }
         if (c == '"' || (c == '\'' && !isDigitSeparator(renamed, i)))
         {
           size_t j = i + 1;
@@ -1751,6 +1808,14 @@
         {
           depth += c == '\x04' ? 1 : -1;
           ++i;
+          continue;
+        }
+        // (a comment the expansion keeps: its words are no names, and a quote in it opens no literal, which took the code
+        // after it for a literal and a literal for code: abseil's ANY_INVOCABLE_IMPL_, whose `/*The implementation of a
+        // conversion-constructor from "f*/` made its "AnyInvocable use-after-move" `use-after-std::move` until 2026-12-20)
+        if (size_t end = commentEnd(s, i); end != std::string::npos)
+        {
+          i = end;
           continue;
         }
         if (c == '"' || (c == '\'' && !isDigitSeparator(s, i)))
