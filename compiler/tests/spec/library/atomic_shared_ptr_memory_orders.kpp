@@ -1,0 +1,16 @@
+// spec: Atomic<SharedPtr<T>>'s load, store, exchange and compare-exchange take a memory order, the compare-exchange one for success and one for failure too, as std::atomic<std::shared_ptr<T>>'s do; each takes the lock whatever the order
+// found by the OpenEXR thread (Blender's conversion, 2026-12-20): IlmThreadPool.cpp's `_provider.load (std::memory_order_relaxed)`, `_provider.store (provider, std::memory_order_relaxed)` and `_provider.exchange (provider, std::memory_order_acq_rel)`, 7 errors
+int main()
+{
+  std::Atomic<std::SharedPtr<int>> a;
+  a.store(std::makeShared<int>(1), std::memory_order_release);
+  std::print(*a.load(std::memory_order_acquire), " ");
+  std::SharedPtr<int> old = a.exchange(std::makeShared<int>(2), std::memory_order_acq_rel);
+  std::print(*old, " ", *a.load(std::MemoryOrder::relaxed), " ");
+  std::SharedPtr<int> expected = a.load();
+  bool first = a.compare_exchange_strong(expected, std::makeShared<int>(3), std::memory_order_acq_rel, std::memory_order_acquire);
+  bool second = a.compare_exchange_weak(expected, std::makeShared<int>(4), std::memory_order_seq_cst);
+  std::println(first, " ", second, " ", *expected);
+  std::println(a.compareExchange(expected, nullptr, std::MemoryOrder::release), " ", a.load() == nullptr);
+  return 0;
+}

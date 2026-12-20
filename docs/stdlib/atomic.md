@@ -79,7 +79,8 @@ Members: `Atomic()` (empty), `Atomic(SharedPtr<T>)`; `load()` and the conversion
 `compareExchange(expected, desired)` / `compare_exchange_strong` / `compare_exchange_weak`: true
 and desired stored when the value holds the same object with the same ownership as expected,
 otherwise false and expected set to the value. An object whose last owner is replaced is deleted
-after the lock is released.
+after the lock is released. Each but the conversions also takes a memory order (a compare-exchange one for both or
+one for success and one for failure), which changes nothing: it takes the lock.
 
 The free functions on a plain SharedPtr (`atomicLoad`, `atomicStore`, `atomicExchange`) are in
 sharedptr.md. On an `Atomic<T>*` (C++'s `std::atomic_load`, `atomic_fetch_or` ...): `atomicLoad(a)`, `atomicStore(a,

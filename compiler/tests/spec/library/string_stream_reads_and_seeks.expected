@@ -1,0 +1,30 @@
+[hello] at 5
+read good 1 eof 0 fail 0
+[world] at 11
+to the end good 1 eof 0 fail 0
+[] at -1
+past the end good 0 eof 1 fail 1
+seekg of a failed good 0 eof 0 fail 1
+[ld]
+short good 0 eof 1 fail 1
+seekg the end good 1 eof 0 fail 0
+seekg past good 0 eof 0 fail 1
+seekg before good 0 eof 0 fail 1
+tellp 0
+tellp 7 hello World
+tellp 13 hello World!!
+seekp past good 0 eof 0 fail 1
+tellp -1
+seekp of a failed good 0 eof 0 fail 1
+hello World!!
+hello World!!X tellp 14
+line good 0 eof 1 fail 0
+write at the end good 0 eof 1 fail 0
+hello World!!X tellp 14
+tellg -1 tellp -1
+empty tellg 0 tellp 0
+empty good 1 eof 0 fail 0
+exact good 1 eof 0 fail 0
+read at the end good 0 eof 1 fail 1
+seekg clears the end good 1 eof 0 fail 0
+1

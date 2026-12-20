@@ -3,14 +3,18 @@
 // read stopped. As std's, writing starts at the beginning of the text the stream was made with, overwriting it
 // (`StringStream s("abc"); s << "X";` holds "Xbc"), and str(text) starts both over. getline keeps a '\r' (a String
 // has no lines of a file). The state is std's, as an InFileStream's: reading at the end sets the end, and fails when
-// nothing was read; a stream that failed reads nothing until clear().
+// nothing was read; a stream that is not good reads and writes nothing until clear(). read takes the next bytes, and
+// tellg, seekg, tellp and seekp are std's: the places of the next read and the next write, each its own, 0 to size().
 class StringStream : public OutStream
 {
 public:
   StringStream(const String& text) : text(text) {}
 
+  // A stream that is not good writes nothing (std::ostream's sentry), one whose reads met the end too.
   void writeBytes(const char* data, ContainerSize count) override
   {
+    if (!this.good())
+      return;
     ContainerSize over = std::min(count, this.text.size() - this.putAt);
     for (ContainerSize i = 0; i < over; ++i)
       this.text[this.putAt + i] = data[i];
@@ -37,6 +41,43 @@ public:
   {
     this.atEnd = false;
     this.failed = false;
+  }
+
+  // The end coming before count bytes fails and sets the end (std::istream::read).
+  StringStream& read(char* buffer, ContainerSize count)
+  {
+    if (!this.ready())
+      return this;
+    ContainerSize got = std::min(count, this.text.size() - this.getAt);
+    for (ContainerSize i = 0; i < got; ++i)
+      buffer[i] = this.text[this.getAt + i];
+    this.getAt += got;
+    if (got < count)
+    {
+      this.atEnd = true;
+      this.failed = true;
+    }
+    return this;
+  }
+
+  // -1 of a stream that is not good, which fails (std::istream::tellg, through its sentry).
+  i64 tellg() { return this.ready() ? (i64)this.getAt : -1; }
+
+  // Clears the end first; a stream that failed stays where it is, and a place outside the text fails (std::istream::seekg).
+  StringStream& seekg(i64 pos)
+  {
+    this.atEnd = false;
+    this.seek(this.getAt, pos);
+    return this;
+  }
+
+  // -1 of a stream that failed (std::ostream::tellp).
+  i64 tellp() const { return this.failed ? -1 : (i64)this.putAt; }
+
+  StringStream& seekp(i64 pos)
+  {
+    this.seek(this.putAt, pos);
+    return this;
   }
 
   // What getline reads (std::getline): a stream that is not good fails and leaves line as it was; the end before any
@@ -69,6 +110,24 @@ public:
   }
 
 private:
+  // std's sentry: a stream that is not good fails.
+  bool ready()
+  {
+    if (!this.good())
+      this.failed = true;
+    return this.good();
+  }
+
+  void seek(ContainerSize& at, i64 pos)
+  {
+    if (this.failed)
+      return;
+    if (pos < 0 || pos > (i64)this.text.size())
+      this.failed = true;
+    else
+      at = (ContainerSize)pos;
+  }
+
   String text;
   ContainerSize putAt = 0;
   ContainerSize getAt = 0;
