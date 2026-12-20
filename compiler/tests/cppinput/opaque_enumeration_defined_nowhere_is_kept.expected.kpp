@@ -1,0 +1,28 @@
+// cppinput: an opaque enumeration that no file of the program defines, `enum class ERayTracingPayloadType : uint32;`, is
+// kept, once in the program: in C++ and in kpp it is a complete type of its underlying type (Unreal's Shader.h, whose
+// definition is in a module LyraServer's program leaves out). Until 2026-12-20 the conversion removed it as a forward
+// declaration, and each use of it was "not declared". One that a file defines still goes, as a class's does.
+
+enum class EMode : u16;
+
+struct Pass
+{
+	EMode mode;
+	EDefinedLater later;
+};
+
+enum class EDefinedLater : u8
+{
+	First,
+	Second,
+	Third
+};
+
+i32 main()
+{
+	Pass p{static_cast<EMode>(7), EDefinedLater::Third};
+	rt::Shader s{rt::Shader::pick(5)};
+	u32 r = u32(s.payload) + u32(p.mode) + u32(p.later) + other();
+	std::print(r, " ", i32(sizeof(rt::ERayTracingPayloadType)), " ", i32(sizeof(EMode)), "\n");
+	return r == 24 && sizeof(rt::ERayTracingPayloadType) == 4 && sizeof(EMode) == 2 ? 0 : 1;
+}
