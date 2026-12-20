@@ -8398,12 +8398,15 @@ namespace
           case Kw::thread_local_:
           case Kw::register_:
           case Kw::auto_:
-          case Kw::typename_:
           case Kw::inline_:
           case Kw::constinit_:
           case Kw::consteval_:
           case Kw::when_:
             return parseDeclStmt();
+          case Kw::typename_:
+            if (!typenameCastAhead())
+              return parseDeclStmt();
+            break;
           default:
             if (isBuiltinTypeKeyword(Kw(tok().id)) && !at(P::LParen, 1) && !at(P::LBrace, 1) && !at(P::ColonColon, 1))
               return parseDeclStmt();
@@ -8693,6 +8696,42 @@ namespace
       }
     }
 
+    // At `typename`: whether the statement is an expression that begins with a functional cast to a dependent type,
+    // `typename T::Domain(id).fill(out);` (Unreal's Shader.h, every shader with permutations): the cast's parentheses or
+    // braces are followed by a member's access, which no declarator is (`typename T::Domain(id);` declares id, as in C++).
+    bool typenameCastAhead()
+    {
+      uint32_t save = pos;
+      size_t mark = scratch.size();
+      bool savedRecovery = inRecovery;
+      size_t savedDiagnostics = out.diagnostics.size();
+      uint32_t nodes = out.nodeCount;
+      bool result = false;
+      if (parseType() && (at(P::LParen) || at(P::LBrace)))
+      {
+        int level = 0;
+        int ahead = 0;
+        for (;; ++ahead)
+        {
+          if (at(TokenKind::End, ahead))
+            break;
+          if (at(P::LParen, ahead) || at(P::LBrace, ahead) || at(P::LBracket, ahead))
+            ++level;
+          else if ((at(P::RParen, ahead) || at(P::RBrace, ahead) || at(P::RBracket, ahead)) && --level == 0)
+          {
+            result = at(P::Dot, ahead + 1) || at(P::Arrow, ahead + 1);
+            break;
+          }
+        }
+      }
+      restore(save);
+      scratch.resize(mark);
+      inRecovery = savedRecovery;
+      out.diagnostics.resize(savedDiagnostics);
+      out.nodeCount = nodes;
+      return result;
+    }
+
     bool looksLikeDeclaration()
     {
       if (at(P::LBracket) && at(P::LBracket, 1))
@@ -8723,10 +8762,12 @@ namespace
         switch (Kw(tok().id))
         {
           case Kw::const_: case Kw::volatile_: case Kw::static_: case Kw::constexpr_: case Kw::auto_:
-          case Kw::struct_: case Kw::class_: case Kw::union_: case Kw::enum_: case Kw::typename_:
+          case Kw::struct_: case Kw::class_: case Kw::union_: case Kw::enum_:
           case Kw::extern_: case Kw::thread_local_: case Kw::register_: case Kw::typedef_: case Kw::using_:
           case Kw::inline_: case Kw::constinit_: case Kw::consteval_: case Kw::static_assert_:
             return true;
+          case Kw::typename_:
+            return !typenameCastAhead();
           case Kw::decltype_:
             break; // speculative path below
           default:
