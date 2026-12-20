@@ -1,0 +1,24 @@
+// spec: a typedef takes no initializer, as in C++ (clang's "illegal initializer (only variables can be initialized)"), at namespace, class and block scope: `= value`, braces, and parentheses that hold no parameter list, as a parameter's with its name in parentheses (`typedef i32 F(i32(x));`, which C++ reads as `i32 x` and kpp as a value, design.md 22)
+// factorio: none; found in a check of abseil's `const_iterator(hint)` parameters: the initializer was dropped, so F was i32, silently, where C++ makes it a function type
+// error: typedef_with_an_initializer_is_error.kpp:11: error: a typedef takes no initializer: what its parentheses hold reads as a value here, not as parameters
+// error: typedef_with_an_initializer_is_error.kpp:12: error: a typedef takes no initializer
+// error: typedef_with_an_initializer_is_error.kpp:16: error: a typedef takes no initializer: what its parentheses hold reads as a value here, not as parameters
+// error: typedef_with_an_initializer_is_error.kpp:21: error: a typedef takes no initializer: what its parentheses hold reads as a value here, not as parameters
+// error: typedef_with_an_initializer_is_error.kpp:22: error: a typedef takes no initializer
+typedef i32 Good(i32 x);
+typedef i32 Unnamed(i32);
+
+typedef i32 Parentheses(i32(value));
+typedef i32 Assigned = 3;
+
+struct Holder
+{
+  typedef i32 Member(i32(value));
+};
+
+i32 main()
+{
+  typedef i32 Local(i32(value));
+  typedef i32 Braces{3};
+  return 0;
+}
