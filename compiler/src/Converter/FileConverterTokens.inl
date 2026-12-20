@@ -5705,7 +5705,11 @@
           std::string_view name = spelling(i);
           bool call = toks[i + 1].is(P::LParen) && !toks[i + 2].is(P::RParen) && (name == "begin" || name == "end" || name == "make_error_code");
           bool getOf = name == "get" && toks[i + 1].is(P::Less);
-          if (call || getOf)
+          // (OpenColorIO's `return regex_match(path, reg);` of a std::regex, with no using-declaration: named as the library
+          // has it, where the program has no function of the name that the call finds)
+          bool regex = !in.c && toks[i + 1].is(P::LParen) && (name == "regex_match" || name == "regex_search" || name == "regex_replace") &&
+                       !programFunctionFoundAt(std::string(name), t.offset) && !argumentFoundFunction(std::string(name), i);
+          if (call || getOf || regex)
           {
             insert(t.offset, "std::");
             counts.add("bare calls of the library's functions found by their argument written std::");
