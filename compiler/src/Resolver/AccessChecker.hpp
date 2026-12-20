@@ -140,6 +140,11 @@
   // in its place, as d's code (a class template instance's copy of a static member's initializer,
   // GlobalScope::instanceInitializer).
   void checkAccessIn(Decl* d, const Ty* self = nullptr, Node* root = nullptr);
+  // The class a qualified name n in d's code names its member through (`TypeID<Camera>::` of `TypeID<Camera>::registerType`),
+  // its qualifier converted where d is declared, under self's arguments in an instance: the instance whose friend a template's
+  // parameter names ([class.friend] 3), as an object's type gives it to usedAt. Null for another node or a qualifier that is
+  // no class.
+  const Ty* qualifierTypeAt(Node* n, Decl* d, const Ty* self);
 
   // The struct rule, counted over the program's class definitions: a struct is a public value type,
   // so a private or protected member, a base that is not public or a virtual function makes it one
