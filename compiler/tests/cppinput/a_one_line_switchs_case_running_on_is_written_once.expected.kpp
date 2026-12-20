@@ -1,0 +1,93 @@
+// cppinput: a switch written on one line, a case of it running on into the next: the `fallthrough;` that kpp needs goes
+// on that line, before the next label. Until 2026-12-20 it was written on a line of its own followed by everything
+// before the label on its line, as if that were the label's indent: the switch's line written twice (Unreal's
+// XFERTEXT, ScriptSerialization.inl, expanded into function bodies), its statements running twice where the copy parsed.
+i32 calls[10];
+void g(i32 n) { ++calls[n]; }
+void clear() { for (i32& c : calls) c = 0; }
+void wholeFunction(i32 x) { g(0); switch (x) { case 0: case 1: g(1); fallthrough; case 2: g(2); g(3); default: g(9); } }
+
+i32 oneLineSwitch(i32 x)
+{
+  g(0);
+  switch (x) { case 1: g(1); fallthrough; case 2: g(2); case 3: g(3); }
+  return calls[0];
+}
+
+void twoSwitches(i32 x, i32 y) { switch (x) { case 1: g(1); fallthrough; case 2: g(2); } switch (y) { case 1: g(3); fallthrough; case 2: g(4); } }
+
+void nested(i32 x, i32 y)
+{
+  switch (x)
+  {
+    case 1:
+      switch (y) { case 1: g(1); fallthrough; case 2: g(2); }
+      g(3);
+      fallthrough;
+    case 2:
+      g(4);
+  }
+}
+
+void intoDefault(i32 x) { switch (x) { case 1: g(1); fallthrough; default: g(2); } }
+
+void labelsOnOneLine(i32 x)
+{
+  switch (x)
+  {
+    case 1:
+      g(1); fallthrough; case 2: g(2);
+    case 3, 4: g(3); fallthrough; case 5: g(4);
+  }
+}
+
+void fromMacro(i32 x) { switch (x) { case 1: g(1); fallthrough; case 2: g(2); default: g(3); } }
+
+void severalLines(i32 x)
+{
+  switch (x)
+  {
+    case 1:
+      g(1);
+      fallthrough;
+    case 2:
+      g(2);
+  }
+}
+
+bool is(i32 a, i32 b, i32 c, i32 d, i32 e)
+{
+  bool same = calls[0] == a && calls[1] == b && calls[2] == c && calls[3] == d && calls[4] == e;
+  clear();
+  return same;
+}
+
+i32 main()
+{
+  wholeFunction(1);
+  if (!is(1, 1, 1, 1, 0))
+    return 1;
+  oneLineSwitch(1);
+  if (!is(1, 1, 1, 0, 0))
+    return 2;
+  twoSwitches(1, 1);
+  if (!is(0, 1, 1, 1, 1))
+    return 3;
+  nested(1, 1);
+  if (!is(0, 1, 1, 1, 1))
+    return 4;
+  intoDefault(1);
+  if (!is(0, 1, 1, 0, 0))
+    return 5;
+  labelsOnOneLine(1);
+  labelsOnOneLine(4);
+  if (!is(0, 1, 1, 1, 1))
+    return 6;
+  fromMacro(1);
+  if (!is(0, 1, 1, 0, 0))
+    return 7;
+  severalLines(1);
+  if (!is(0, 1, 1, 0, 0))
+    return 8;
+  return 0;
+}
