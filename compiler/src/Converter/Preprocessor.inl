@@ -2681,8 +2681,9 @@
   }
 
   // std:: names and their kpp library spelling: the standard library is the scoped library std (design.md 16), the
-  // compiler's traits with it. Names not here keep their name and are counted. What clib/ declares stays C's, and
-  // global: `::name`, as inside a namespace with its own `malloc`, `std::malloc` meant the C one.
+  // compiler's traits with it. A name not here keeps its `std::` (C's names, cStandardLibraryName, go bare) and is
+  // counted. What clib/ declares stays C's, and global: `::name`, as inside a namespace with its own `malloc`,
+  // `std::malloc` meant the C one.
   const std::map<std::string, std::string> stdNames = {
     {"string", "std::String"}, {"string_view", "std::StringView"}, {"wstring", "std::WString"}, {"wstring_view", "std::WStringView"},
     {"char_traits", "std::CharTraits"},
@@ -2926,5 +2927,77 @@
     // `std::transform_reduce(std::begin(vec), ...)` lost their `std::`, "'partition' is not declared")
     {"partition", "std::partition"}, {"stable_partition", "std::stablePartition"}, {"partition_point", "std::partitionPoint"},
     {"is_partitioned", "std::isPartitioned"}, {"partition_copy", "std::partitionCopy"}, {"transform_reduce", "std::transformReduce"},
-    {"inner_product", "std::innerProduct"}, {"data", "std::data"}, {"empty", "std::empty"}, {"not_fn", "std::notFn"}};
+    {"inner_product", "std::innerProduct"}, {"data", "std::data"}, {"empty", "std::empty"}, {"not_fn", "std::notFn"},
+    // the rest of <algorithm>'s and <numeric>'s that the library has (abseil's and ceres's)
+    {"adjacent_difference", "std::adjacentDifference"}, {"partial_sum", "std::partialSum"}, {"inplace_merge", "std::inplaceMerge"},
+    {"includes", "std::includes"}, {"mismatch", "std::mismatch"}, {"is_permutation", "std::isPermutation"},
+    {"prev_permutation", "std::prevPermutation"}, {"minmax_element", "std::minmaxElement"}, {"search_n", "std::searchN"},
+    {"remove_copy", "std::removeCopy"}, {"remove_copy_if", "std::removeCopyIf"}, {"replace_copy", "std::replaceCopy"},
+    {"replace_copy_if", "std::replaceCopyIf"}, {"reverse_copy", "std::reverseCopy"}, {"rotate_copy", "std::rotateCopy"},
+    {"unique_copy", "std::uniqueCopy"}, {"swap_ranges", "std::swapRanges"}, {"shuffle", "std::shuffle"}, {"sample", "std::sample"}};
+
+  // The C standard library's names (ISO C's headers, which C++ has as <cctype>, <cmath>, <cstdio>, ...): a std:: name
+  // stdNames has not, which kpp's library declares as C's, global (clib/, core/Memory.kpp) or a C import does, so
+  // `std::strcmp` is `strcmp`. Any other unmapped std name keeps its `std::` (an error naming it until the library or
+  // stdNames has it), never the bare name, which a declaration of the program's own of that name would take.
+  bool cStandardLibraryName(const std::string& name)
+  {
+    static const std::set<std::string> names = []
+    {
+      std::set<std::string> out = {
+        // <ctype.h>, <wctype.h>
+        "isalnum", "isalpha", "isblank", "iscntrl", "isdigit", "isgraph", "islower", "isprint", "ispunct", "isspace", "isupper",
+        "isxdigit", "tolower", "toupper", "wctrans_t", "wctype_t", "iswalnum", "iswalpha", "iswblank", "iswcntrl", "iswdigit",
+        "iswgraph", "iswlower", "iswprint", "iswpunct", "iswspace", "iswupper", "iswxdigit", "iswctype", "wctype", "towlower",
+        "towupper", "towctrans", "wctrans",
+        // <fenv.h>, <inttypes.h>, <locale.h>, <setjmp.h>, <signal.h>, <stdarg.h>, <stddef.h>
+        "fenv_t", "fexcept_t", "feclearexcept", "fegetexceptflag", "feraiseexcept", "fesetexceptflag", "fetestexcept", "fegetround",
+        "fesetround", "fegetenv", "feholdexcept", "fesetenv", "feupdateenv", "imaxdiv_t", "imaxabs", "imaxdiv", "strtoimax",
+        "strtoumax", "wcstoimax", "wcstoumax", "lconv", "setlocale", "localeconv", "jmp_buf", "longjmp", "sig_atomic_t", "signal",
+        "raise", "va_list", "ptrdiff_t", "size_t", "max_align_t",
+        // <stdint.h>
+        "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "int_least8_t", "int_least16_t",
+        "int_least32_t", "int_least64_t", "uint_least8_t", "uint_least16_t", "uint_least32_t", "uint_least64_t", "int_fast8_t",
+        "int_fast16_t", "int_fast32_t", "int_fast64_t", "uint_fast8_t", "uint_fast16_t", "uint_fast32_t", "uint_fast64_t",
+        "intmax_t", "uintmax_t", "intptr_t", "uintptr_t",
+        // <stdio.h>
+        "FILE", "fpos_t", "remove", "rename", "tmpfile", "tmpnam", "fclose", "fflush", "fopen", "freopen", "setbuf", "setvbuf",
+        "fprintf", "fscanf", "printf", "scanf", "snprintf", "sprintf", "sscanf", "vfprintf", "vfscanf", "vprintf", "vscanf",
+        "vsnprintf", "vsprintf", "vsscanf", "fgetc", "fgets", "fputc", "fputs", "getc", "getchar", "gets", "putc", "putchar", "puts",
+        "ungetc", "fread", "fwrite", "fgetpos", "fseek", "fsetpos", "ftell", "rewind", "clearerr", "feof", "ferror", "perror",
+        // <stdlib.h>
+        "div_t", "ldiv_t", "lldiv_t", "atof", "atoi", "atol", "atoll", "strtod", "strtof", "strtold", "strtol", "strtoll", "strtoul",
+        "strtoull", "rand", "srand", "aligned_alloc", "calloc", "free", "malloc", "realloc", "abort", "atexit", "at_quick_exit",
+        "exit", "_Exit", "getenv", "quick_exit", "system", "bsearch", "qsort", "abs", "labs", "llabs", "div", "ldiv", "lldiv",
+        "mblen", "mbtowc", "wctomb", "mbstowcs", "wcstombs",
+        // <string.h>
+        "memcpy", "memmove", "strcpy", "strncpy", "strcat", "strncat", "memcmp", "strcmp", "strcoll", "strncmp", "strxfrm",
+        "memchr", "strchr", "strcspn", "strpbrk", "strrchr", "strspn", "strstr", "strtok", "memset", "strerror", "strlen",
+        // <time.h>, <uchar.h>
+        "clock_t", "time_t", "tm", "timespec", "clock", "difftime", "mktime", "time", "timespec_get", "asctime", "ctime", "gmtime",
+        "localtime", "strftime", "mbrtoc8", "c8rtomb", "mbrtoc16", "c16rtomb", "mbrtoc32", "c32rtomb",
+        // <wchar.h>
+        "wint_t", "mbstate_t", "fwprintf", "fwscanf", "swprintf", "swscanf", "vfwprintf", "vfwscanf", "vswprintf", "vswscanf",
+        "vwprintf", "vwscanf", "wprintf", "wscanf", "fgetwc", "fgetws", "fputwc", "fputws", "fwide", "getwc", "getwchar", "putwc",
+        "putwchar", "ungetwc", "wcstod", "wcstof", "wcstold", "wcstol", "wcstoll", "wcstoul", "wcstoull", "wcscpy", "wcsncpy",
+        "wmemcpy", "wmemmove", "wcscat", "wcsncat", "wcscmp", "wcscoll", "wcsncmp", "wcsxfrm", "wmemcmp", "wcschr", "wcscspn",
+        "wcspbrk", "wcsrchr", "wcsspn", "wcsstr", "wcstok", "wmemchr", "wcslen", "wmemset", "wcsftime", "btowc", "wctob",
+        "mbsinit", "mbrlen", "mbrtowc", "wcrtomb", "mbsrtowcs", "wcsrtombs",
+        // <math.h>'s types and classification macros, which C++'s <cmath> has as functions
+        "float_t", "double_t", "fpclassify", "isfinite", "isinf", "isnan", "isnormal", "signbit", "isgreater", "isgreaterequal",
+        "isless", "islessequal", "islessgreater", "isunordered"};
+      // <math.h>'s functions, each also with f and l after it (sqrtf, sqrtl)
+      static const char* const mathFunctions[] = {
+        "acos", "asin", "atan", "atan2", "cos", "sin", "tan", "acosh", "asinh", "atanh", "cosh", "sinh", "tanh", "exp", "exp2",
+        "expm1", "frexp", "ilogb", "ldexp", "log", "log10", "log1p", "log2", "logb", "modf", "scalbn", "scalbln", "cbrt", "fabs",
+        "hypot", "pow", "sqrt", "erf", "erfc", "lgamma", "tgamma", "ceil", "floor", "nearbyint", "rint", "lrint", "llrint",
+        "round", "lround", "llround", "trunc", "fmod", "remainder", "remquo", "copysign", "nan", "nextafter", "nexttoward",
+        "fdim", "fmax", "fmin", "fma"};
+      for (const char* f : mathFunctions)
+        for (const char* suffix : {"", "f", "l"})
+          out.insert(std::string(f) + suffix);
+      return out;
+    }();
+    return names.count(name) != 0;
+  }
 

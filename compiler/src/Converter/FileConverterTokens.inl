@@ -6103,7 +6103,10 @@
             counts.add("std::chrono::" + std::string(spelling(n + 2)) + " (no mapping)");
           }
           auto it = stdNames.find(name);
-          std::string to = it == stdNames.end() ? name : it->second;
+          // (A name stdNames has not keeps its `std::`, unless it is C's (cStandardLibraryName): written bare, it took a
+          // declaration of the program's own of that name, SILENTLY (abseil's std::make_unsigned beside its own; cppinput
+          // an_unmapped_std_name_keeps_its_std).)
+          std::string to = it != stdNames.end() ? it->second : cStandardLibraryName(name) ? name : "std::" + name;
           static const std::map<std::string, size_t> containerArguments = {
             {"vector", 1}, {"deque", 1}, {"list", 1}, {"forward_list", 1}, {"set", 2}, {"multiset", 2}, {"map", 3}, {"multimap", 3},
             {"unordered_set", 3}, {"unordered_multiset", 3}, {"unordered_map", 4}, {"unordered_multimap", 4}};
