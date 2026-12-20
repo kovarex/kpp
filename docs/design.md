@@ -2596,7 +2596,9 @@ core language", "Grammar parseable without name lookup").
   function whatever its parameters, since an extern takes no initializer, and the converter removes a C++ one: it
   names the program's function, which kpp sees from every body. A typedef's declarator is a function type wherever it
   looks like one (`typedef i32 Local(i32, i32);` in a body), and one with an initializer is an error: what its
-  parentheses hold read as a value (`typedef i32 F(i32(x));`, whose parameter C++ reads as `i32 x`). A function's parameter whose
+  parentheses hold read as a value (`typedef i32 F(i32(x));`, whose parameter C++ reads as `i32 x`). A C++ declaration
+  that C++ reads as a function and kpp as an object, every argument readable as a parameter (`Guard guard(Lock(mutex));`,
+  in a body or outside one), is an error of the conversion: C++ makes no object there. A function's parameter whose
   type names a variable is an error, so `Box box(four);` at namespace scope is "'four' is a variable, not a type",
   never an object.
 - **Parenthesised declarators.** A statement's `T (*name)(...)`, with any run of `*`, `&`, `&&`, `C::*` and

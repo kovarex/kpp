@@ -1375,7 +1375,10 @@
             if (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
               recordVariantDeclaration(d, false); // a block's `typedef std::variant<...> V;`
             else if (d->kind == NodeKind::VariableDecl)
+            {
+              functionReadAsObject(static_cast<VariableDecl*>(d));
               walkExpr(static_cast<VariableDecl*>(d)->init, owner);
+            }
             else if (d->kind == NodeKind::UsingAliasDecl)
               recordVariantDeclaration(d, false); // a block's `using V = std::variant<...>;`
             else if (d->kind == NodeKind::ClassDecl)
