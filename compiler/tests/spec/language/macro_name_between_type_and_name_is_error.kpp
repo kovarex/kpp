@@ -1,0 +1,29 @@
+// spec: kpp has no macros (design.md 7), so a name in capitals between a declaration's type and its name, where C++ writes a macro of specifier words or of nothing (`int FORCE_INLINE f()`, `T* RESTRICT p`), is an error in kpp source: in a local, a parameter, a lambda's parameter, a member, a global, a function's return type, a `for`'s and an `if`'s initializer; the parser passes over such a name in the C++ it converts
+// error: macro_name_between_type_and_name_is_error.kpp:13: error: kpp has no macros (design.md 7): a name between a declaration's type and its name is no specifier (at 'MEMBER_MACRO')
+// error: macro_name_between_type_and_name_is_error.kpp:15: error: kpp has no macros (design.md 7): a name between a declaration's type and its name is no specifier (at 'GLOBAL_MACRO')
+// error: macro_name_between_type_and_name_is_error.kpp:16: error: kpp has no macros (design.md 7): a name between a declaration's type and its name is no specifier (at 'FORCE_INLINE')
+// error: macro_name_between_type_and_name_is_error.kpp:17: error: kpp has no macros (design.md 7): a name between a declaration's type and its name is no specifier (at 'RESTRICT')
+// error: macro_name_between_type_and_name_is_error.kpp:20: error: kpp has no macros (design.md 7): a name between a declaration's type and its name is no specifier (at 'FOO_BAR')
+// error: macro_name_between_type_and_name_is_error.kpp:21: error: kpp has no macros (design.md 7): a name between a declaration's type and its name is no specifier (at 'LAMBDA_MACRO')
+// error: macro_name_between_type_and_name_is_error.kpp:22: error: kpp has no macros (design.md 7): a name between a declaration's type and its name is no specifier (at 'LOOP_MACRO')
+// error: macro_name_between_type_and_name_is_error.kpp:24: error: kpp has no macros (design.md 7): a name between a declaration's type and its name is no specifier (at 'CONDITION_MACRO')
+// found by thread "Fix Imath's remaining kpp gaps" (2026-12-19): each of these was passed over, `i32 FOO_BAR x = 1;` declared x, and the program ran
+struct Holder
+{
+  i32 MEMBER_MACRO value = 0;
+};
+i32 GLOBAL_MACRO counter = 0;
+i32 FORCE_INLINE twice(i32 x) { return 2 * x; }
+i32 first(i32* RESTRICT values) { return values[0]; }
+i32 main()
+{
+  i32 FOO_BAR x = 1;
+  auto add = [](i32 LAMBDA_MACRO a) { return a + 1; };
+  for (i32 LOOP_MACRO i = 0; i < 1; ++i)
+    x += i;
+  if (i32 CONDITION_MACRO y = 0)
+    x += y;
+  Holder h;
+  std::println(h.value + counter + twice(x) + first(&x) + add(x));
+  return 0;
+}

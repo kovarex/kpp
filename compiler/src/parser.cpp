@@ -4054,8 +4054,15 @@ namespace
         d.structuredBindings = makeSpanOf(names);
         return;
       }
+      // A name in capitals between the type and the declared name, which C++ writes for a macro of specifier words or of
+      // nothing (`int FORCE_INLINE f()`, `T* RESTRICT p`), is passed over in the C++ the converter reads. kpp has no
+      // macros (design.md 7): there it is an error, not a name the declaration leaves out (`i32 FOO_BAR x = 1;` declared
+      // x, without a word).
       if (atMacroName() && (atIdent(1) || at(P::ColonColon, 1)) && !at(P::ColonColon, 1))
+      {
+        macroUseInKpp(pos, "kpp has no macros (design.md 7): a name between a declaration's type and its name is no specifier");
         advance();
+      }
       if (atIdent() || at(P::ColonColon) || at(P::Tilde) || at(Kw::operator_))
       {
         if (!parseQualifiedName(d.name, true))
