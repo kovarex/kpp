@@ -10,6 +10,7 @@
 #include "LineStarts.hpp"
 #include <array>
 #include <cctype>
+#include <climits>
 #include <set>
 #include <cstdio>
 #include <cstdlib>
