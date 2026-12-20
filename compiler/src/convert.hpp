@@ -176,6 +176,11 @@ std::set<std::string, std::less<>> cppSpecifierMacroNames(const std::vector<std:
 std::vector<std::vector<std::string>> cFileScopeMacroDeclarations(const std::vector<const std::string*>& texts,
                                                                   const std::vector<std::map<std::string, std::string>>& wordsOf,
                                                                   const std::set<std::string>& emptyMacros);
+// C++: the declarations a text's function-like macros make where the text uses them at a namespace's scope (Eigen's
+// `EIGEN_MAKE_TYPEDEFS_ALL_SIZES(double, d)` in namespace Eigen, declaring Matrix2d, Matrix3d...), which the parse reads
+// as no declaration: each use's namespace, as its ScopeNames key (empty: the global namespace), and its expansion, for
+// convertToKpp to parse (Converter/SourceEdits.inl).
+std::vector<std::pair<std::string, std::string>> cppNamespaceMacroDeclarations(const std::string& text);
 // The configuration a conversion preprocesses the game as (kpp --convert-release): Release's
 // defines (NDEBUG) instead of FastDebug's; and whether it marks each #if group (--convert-marks), for
 // convertMerge. Set before the configuration is built.

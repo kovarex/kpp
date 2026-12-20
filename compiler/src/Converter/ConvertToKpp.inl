@@ -3609,12 +3609,36 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // The files that declare each name of a namespace's scope, by the namespace's ScopeNames key and the name
   // ("blender::Layer": animrig's evaluation_internal.hh): what a translation unit declares (FileConverter::unitDeclares).
   std::unordered_map<std::string, std::vector<uint32_t>> namespaceNameFiles;
+  std::deque<std::string> cppMacroDeclarationTexts;
+  std::deque<LexResult> cppMacroDeclarationTokens;
+  std::deque<ParsedFile> cppMacroDeclarationFiles;
   for (const ConvertInput& in : inputs)
     if (in.parsed && !in.parsed->isImported)
     {
       ScopeNames own, ownTypes;
       std::set<std::string> namespaces;
       collectScopeNames(in.parsed->decls, "", symbols, own, &namespaces, &ownTypes);
+      // (C++: and those its function-like macros declare where it uses them at a namespace's scope, which the parse reads
+      // as no declaration, each expansion parsed on its own: Eigen's Matrix2d, Matrix3d... of EIGEN_MAKE_TYPEDEFS, that
+      // Blender's intern/slim names after `using namespace Eigen;`; until 2026-12-20 such a name stayed bare there, "'Matrix2d'
+      // is not declared", where one written out is qualified)
+      // (the text the configuration keeps, its dropped branches out)
+      const Preprocessed* decided = configuration && !in.c ? configuration->impl->find(in.path) : nullptr;
+      if (!in.c)
+        for (const auto& [key, expansion] : cppNamespaceMacroDeclarations(decided ? decided->configured : std::string(in.text)))
+        {
+          const std::string& expansionText = cppMacroDeclarationTexts.emplace_back(expansion);
+          LexResult& expansionTokens = cppMacroDeclarationTokens.emplace_back(lex(expansionText, symbols));
+          ParsedFile& file = cppMacroDeclarationFiles.emplace_back();
+          parseFile(expansionTokens.tokens, expansionText, symbols, file, Dialect::Cpp);
+          if (!file.diagnostics.empty() || expansionTokens.errorCount)
+          {
+            total.add("C++ declarations of macros' expansions at a namespace's scope that do not parse (not read)");
+            continue;
+          }
+          total.add("C++ declarations of macros' expansions at a namespace's scope read");
+          collectScopeNames(file.decls, key, symbols, own, &namespaces, &ownTypes);
+        }
       for (auto& [key, names] : own)
       {
         if (namespaces.count(key))
