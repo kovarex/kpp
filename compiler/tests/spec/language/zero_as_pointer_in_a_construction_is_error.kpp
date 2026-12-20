@@ -1,0 +1,57 @@
+// spec: a literal 0 for a pointer parameter of a constructor (`Wrap a(0, 1);`, `Wrap((0), 2)`, `new Wrap(0, 3)`, `Wrap d{0, 4};`, an inherited constructor's, a class template's, a member's or a base's in a member initializer) is the error at the 0 that one for a function's pointer parameter is (design.md, "The core language"), as code generation chooses the constructor, not "no constructor of Wrap takes (int32, int32)"
+// found: Blender (2026-12-20): Bullet's `btCollisionObjectWrapper obA(0, shape, ...)`, OpenEXR's `OutSliceInfo (type, 0, 0, 0, ...)`: about 45 errors, which the conversion's nullptr pass (fix-null.py) did not rewrite
+// kpp: --check --diagnostic-columns
+// error: zero_as_pointer_in_a_construction_is_error.kpp:22:20: error: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+// error: zero_as_pointer_in_a_construction_is_error.kpp:38:16: error: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+// error: zero_as_pointer_in_a_construction_is_error.kpp:49:10: error: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+// error: zero_as_pointer_in_a_construction_is_error.kpp:50:18: error: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+// error: zero_as_pointer_in_a_construction_is_error.kpp:51:22: error: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+// error: zero_as_pointer_in_a_construction_is_error.kpp:52:10: error: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+// error: zero_as_pointer_in_a_construction_is_error.kpp:53:16: error: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+// error: zero_as_pointer_in_a_construction_is_error.kpp:54:17: error: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+// error: zero_as_pointer_in_a_construction_is_error.kpp:55:13: error: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+class Wrap
+{
+public:
+  i32 n;
+  Wrap(const i32* p, i32 v) : n(p ? -1 : v) {}
+};
+class Derived : public Wrap
+{
+public:
+  Derived() : Wrap(0, 6) {}
+};
+class Inheriting : public Wrap
+{
+public:
+  using Wrap::Wrap;
+};
+template<typename T> class Holder
+{
+public:
+  Wrap w;
+  Holder(const T* p, i32 v) : w(p, v) {}
+};
+struct Member
+{
+  Wrap w;
+  Member() : w(0, 7) {}
+};
+struct Info
+{
+  const char* name;
+  usize size;
+  Info(i32 kind, const char* name = nullptr, usize size = 0) : name(name), size(size + usize(kind)) {}
+};
+
+i32 main()
+{
+  Wrap a(0, 1);
+  Wrap b = Wrap((0), 2);
+  Wrap* c = new Wrap(0, 3);
+  Wrap d{0, 4};
+  Inheriting e(0, 5);
+  Holder<i32> f(0, 8);
+  Info g(9, 0, 0);
+  return a.n + b.n + c->n + d.n + e.n + f.w.n + i32(g.size) + Derived().n + Member().w.n;
+}
