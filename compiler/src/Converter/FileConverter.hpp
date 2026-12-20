@@ -2644,8 +2644,8 @@
     // `double`). The division is the whole value there (through parentheses), so the conversion closes where the value
     // ends. The walks note too a division whose type they do not know, of an integer and a macro's name (`UI_UNIT_Y * 1 /
     // 3`), and a macro's name alone, written out here where its text is a division by an integer (node_intern.hh's
-    // `#define NODE_DYS (U.widget_unit / 2)`): C++'s conversion to the type it converts the value to anyway changes no
-    // result, whatever the value's type. C's are cIntegerDivisionToFloating's.
+    // `#define NODE_DYS (U.widget_unit / 2)`), where the target is itself floating: C++'s conversion to the type it
+    // converts the value to anyway changes no result, whatever the value's type. C's are cIntegerDivisionToFloating's.
     void writeConvertedDivisions()
     {
       std::vector<std::pair<Expr*, std::string>> divisions = global.convertedDivisionsOf(*in.parsed);
