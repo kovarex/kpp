@@ -2368,6 +2368,181 @@ namespace
   }
 }
 
+// C++: the declarations that the function-like macros a text #defines make where the text uses them at a namespace's
+// scope (Eigen's Matrix.h: `EIGEN_MAKE_TYPEDEFS_ALL_SIZES(double, d)` in namespace Eigen, whose uses of
+// EIGEN_MAKE_TYPEDEFS declare Matrix2d, Matrix3d... by `typedef Matrix<Type, Size, Size> Matrix##SizeSuffix##TypeSuffix;`),
+// which the parse reads as no declaration: for each, the namespace's ScopeNames key (namespaceKey's; empty outside
+// every namespace) and the expansion, for convertToKpp to parse (Converter/SourceEdits.inl). A use is the macro's name
+// and its arguments where a declaration starts (the first word on its line, or after a `;`, `{` or `}`), each brace
+// open there a namespace's or a linkage block's, and nothing but a `;` and a comment after it on its line; its macro is
+// the one the text's own #define gives there, as cFileScopeMacroDeclarations reads C's at file scope: no #undef or other
+// #define of the name between them and no #include (whose file may define it again) or pragma that pops a macro. The
+// expansion has the uses of such macros in it written out too, as C++ rescans it, a macro's name in its own expansion
+// staying a name; not C++20's __VA_OPT__ or GNU's named variadic parameter (`args...`), which this does not read.
+std::vector<std::pair<std::string, std::string>> cppNamespaceMacroDeclarations(const std::string& text)
+{
+  std::vector<std::pair<std::string, std::string>> out;
+  if (text.find("define") == std::string::npos)
+    return out;
+  std::map<std::string, CMacroDefinition> inEffect;
+  auto readable = [](const CMacroDefinition& d)
+  {
+    auto named = [](const std::string& p) { return p == "..." || std::all_of(p.begin(), p.end(), [](char c) { return isIdentChar(c); }); };
+    return d.body.find("__VA_OPT__") == std::string::npos && std::all_of(d.params.begin(), d.params.end(), named);
+  };
+  // (the expansion, the uses of the macros in effect in it written out, but those of painted, the macros being expanded)
+  using Expansion = std::optional<std::string>;
+  std::function<Expansion(const CMacroDefinition&, const std::vector<std::string>&, std::set<std::string>&, int)> expanded;
+  expanded = [&](const CMacroDefinition& d, const std::vector<std::string>& args, std::set<std::string>& painted, int depth) -> Expansion
+  {
+    if (depth > 16 || !readable(d))
+      return std::nullopt;
+    std::string body = cMacroExpansion(d, args), result;
+    bool lineStart = false;
+    size_t copied = 0;
+    CToken token;
+    for (size_t i = 0; cppNextTextToken(body, i, lineStart, token);)
+    {
+      if (token.kind != CToken::Kind::Word || token.begin < copied)
+        continue;
+      std::string w = body.substr(token.begin, token.end - token.begin);
+      auto e = painted.count(w) ? inEffect.end() : inEffect.find(w);
+      size_t open = e == inEffect.end() ? std::string::npos : body.find_first_not_of(' ', token.end);
+      std::vector<std::string> nestedArgs;
+      if (open == std::string::npos || body[open] != '(')
+        continue;
+      size_t close = cMacroArguments(body, open, e->second, nestedArgs);
+      if (close == std::string::npos)
+        continue;
+      painted.insert(w);
+      Expansion nested = expanded(e->second, nestedArgs, painted, depth + 1);
+      painted.erase(w);
+      if (!nested)
+        return std::nullopt;
+      result.append(body, copied, token.begin - copied);
+      result += *nested;
+      copied = close + 1;
+      i = copied;
+    }
+    return result + body.substr(copied);
+  };
+  // (the braces open: each a namespace's, with its key, or a linkage block's, which keeps the key around it; or another
+  // block's, nullopt)
+  std::vector<std::optional<std::string>> open;
+  auto key = [&]() -> std::string
+  {
+    for (auto it = open.rbegin(); it != open.rend(); ++it)
+      if (*it)
+        return **it;
+    return std::string();
+  };
+  auto atNamespaceScope = [&]()
+  { return std::all_of(open.begin(), open.end(), [](const std::optional<std::string>& o) { return o.has_value(); }); };
+  bool namespaceNext = false, declarationStart = true;
+  std::string names; // (a namespace's, read after `namespace`: `a::b`, empty for an unnamed one)
+  int externNext = 0; // (`extern` read, 1, and its string literal, 2)
+  bool lineStart = true;
+  CToken token;
+  for (size_t i = 0; cppNextTextToken(text, i, lineStart, token);)
+  {
+    if (token.kind == CToken::Kind::Directive)
+    {
+      size_t end = token.begin, after = 0;
+      std::string line = cMacroLogicalLine(text, token.begin, end);
+      std::string word = cDirectiveWord(line, after);
+      if (word == "define" || word == "undef")
+      {
+        size_t k = line.find_first_not_of(' ', after);
+        inEffect.erase(k == std::string::npos ? std::string() : cMacroIdentifierAt(line, k));
+        CMacroDefinition d;
+        if (std::string name = word == "define" ? cMacroDefined(line, d) : std::string(); !name.empty())
+          inEffect[name] = std::move(d);
+      }
+      else if (word == "include" || word == "include_next" || word == "import" ||
+               (word == "pragma" && line.find("pop_macro") != std::string::npos))
+        inEffect.clear();
+      declarationStart = true;
+      continue;
+    }
+    char c = text[token.begin];
+    std::string word = token.kind == CToken::Kind::Word ? text.substr(token.begin, token.end - token.begin) : std::string();
+    bool startsDeclaration = declarationStart;
+    declarationStart = c == ';' || c == '{' || c == '}';
+    if (word == "_Pragma")
+      inEffect.clear(); // (it may pop a macro)
+    if (namespaceNext)
+    {
+      if (c == '{')
+      {
+        open.push_back(namespaceKey(key(), names));
+        namespaceNext = false;
+        continue;
+      }
+      if (!word.empty() || c == ':')
+      {
+        if (word != "inline")
+          names += word.empty() ? std::string(1, c) : word;
+        continue;
+      }
+      namespaceNext = false; // (an alias's `=`, an attribute: no namespace's block)
+    }
+    if (word == "namespace")
+    {
+      // (not `using namespace x;`)
+      size_t before = token.begin == 0 ? std::string::npos : text.find_last_not_of(" \t\r\n", token.begin - 1);
+      if (before == std::string::npos || before < 4 || text.compare(before - 4, 5, "using") != 0)
+      {
+        namespaceNext = true;
+        names.clear();
+      }
+      continue;
+    }
+    if (word == "extern")
+    {
+      externNext = 1;
+      continue;
+    }
+    if (externNext == 1 && token.kind == CToken::Kind::Literal)
+    {
+      externNext = 2;
+      continue;
+    }
+    if (c == '{')
+    {
+      open.push_back(externNext == 2 ? std::optional<std::string>(key()) : std::nullopt);
+      externNext = 0;
+      continue;
+    }
+    externNext = 0;
+    if (c == '}')
+    {
+      if (!open.empty())
+        open.pop_back();
+      continue;
+    }
+    auto macro = startsDeclaration && !word.empty() && atNamespaceScope() ? inEffect.find(word) : inEffect.end();
+    size_t paren = macro == inEffect.end() ? std::string::npos : text.find_first_not_of(" \t\r\n", token.end);
+    if (paren == std::string::npos || text[paren] != '(')
+      continue;
+    std::vector<std::string> args;
+    size_t close = cMacroArguments(text, paren, macro->second, args);
+    if (close == std::string::npos)
+      continue;
+    size_t after = text.find_first_not_of(" \t\r", close + 1);
+    if (after != std::string::npos && text[after] == ';')
+      after = text.find_first_not_of(" \t\r", after + 1);
+    bool ends = after == std::string::npos || text[after] == '\n';
+    if (!ends && text.compare(after, 2, "//") != 0 && text.compare(after, 2, "/*") != 0)
+      continue;
+    std::set<std::string> painted = {word};
+    if (Expansion expansion = expanded(macro->second, args, painted, 0))
+      out.push_back({key(), *expansion});
+    i = close + 1;
+    declarationStart = true;
+  }
+  return out;
+}
+
 // C++: the uses of the object-like macros that open or close namespaces (Blender's audaspace: `#define
 // AUD_NAMESPACE_BEGIN namespace aud {` and `#define AUD_NAMESPACE_END }`; glog's _START_GOOGLE_NAMESPACE_; Cycles'
 // CCL_NAMESPACE_BEGIN and CCL_NAMESPACE_END, -D flags of its build that --convert-predefines' file gives) written out in
