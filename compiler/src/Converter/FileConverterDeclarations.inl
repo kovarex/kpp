@@ -341,8 +341,9 @@
         // (Blender's libmv: intern/autotrack.cc's `using mv::Marker;` beside intern/reconstruction.cc's `using
         // libmv::Marker;`, freestyle's `using blender::float3;` beside intern/sky's `struct float3`, frame_accessor.cc's
         // `using mv::Region;` in an anonymous namespace beside X11's Region). Not std's, which the token pass removes,
-        // nor an operator's or an enumeration's, which stay the program's.
-        if (!in.c && namespaceScope && !isHeader() && (prefix.empty() || unwrapped) && d->kind == NodeKind::UsingNameDecl &&
+        // nor an operator's or an enumeration's, which stay the program's. A header's at file scope is private too, and
+        // the files that read the header get it as their own (fileScopeUsings: the token pass writes it at their start).
+        if (!in.c && namespaceScope && (!isHeader() || prefix.empty()) && (prefix.empty() || unwrapped) && d->kind == NodeKind::UsingNameDecl &&
             !(d->flags & DF_ExternC))
           if (std::string name = privateUsingName(static_cast<UsingNameDecl*>(d)); !name.empty())
           {
@@ -351,7 +352,8 @@
             else
             {
               writePrivate(d);
-              counts.add("C++ using-declarations of a source file written private");
+              counts.add(isHeader() ? "C++ using-declarations of a header at file scope written private, and in the files that read it"
+                                    : "C++ using-declarations of a source file written private");
             }
           }
         bool sharedStatic = in.c && namespaceScope && cSharedStatics && cSharedStatics->count(cDeclName(d)); // (vorbisenc.c's _map_nominal)

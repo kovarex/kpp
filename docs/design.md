@@ -2217,10 +2217,13 @@ by one, again at every upstream update.
   libmv::Marker;`, which C++ keeps to its translation unit), but std's, which go, and an operator's or an enumeration's,
   which stay the program's. So are its `static` functions and variables in a named namespace's block and the
   declarations of an anonymous namespace there, unwrapped, but for operators, which stay the namespace's, their `static`
-  gone. Not in a header (other files include it; a header's `static` goes). A function the file defines at the global
-  namespace's scope beside a private one of the same name, which C++ overloads with it in one scope, is private too
-  where no other file spells the name, so the file's calls see both; one another file names (a header declares it) stays
-  global, and the file's calls see it beside the private one.
+  gone. Not in a header (other files include it; a header's `static` goes), but for a header's using-declaration at
+  the global namespace's scope (`using fmtlib::width;`, std's aside), which is private too, and each file that the
+  translation units read after the header (those its file-scope using-directive reaches, below) declares it private at
+  its start: kpp's top-level one would be the program's, and overload or hide another file's names. A function the file
+  defines at the global namespace's scope beside a private one of the same name, which C++ overloads with it in one
+  scope, is private too where no other file spells the name, so the file's calls see both; one another file names (a
+  header declares it) stays global, and the file's calls see it beside the private one.
 - A source file's own name, a `static`, an anonymous namespace's or a using-declaration's, that a header only it
   includes names stays global, its `static` gone, where no other file spells it: C++ compiles the header's text in the
   file, and in kpp the header is a file of its own, from which a private name is hidden. (A header that declares a
@@ -2249,7 +2252,12 @@ by one, again at every upstream update.
   declared stays as written. A declaration in that namespace itself counts only where the translation unit declares it,
   the file or a header it includes, directly or not: C++ finds the directive's names beside it, so a translation unit
   that compiles has one of the two, and kpp sees every file's.
-- A header's using-directive at namespace scope stays, and kpp finds its names in every file, where C++ finds them in
+- A header's using-directive at file scope is private, and every file that the translation units read after the header
+  writes it private too, at its start: the files that include it, directly or not, and the files that every
+  translation unit reading one of those reads after it. Global, it would be every file's in kpp's one program, where
+  C++ has it in those translation units alone, and its names would meet other files' names of the same spelling, or
+  overload their functions.
+- A header's using-directive in a namespace's block stays, and kpp finds its names in every file, where C++ finds them in
   the translation units that read the header. In a file that no translation unit reads after the header, a name in an
   expression that the directive finds at the level of the namespace around both it and the namespace it names, where
   nothing closer declares one and no using-declaration of the name is seen there, is written as the translation unit

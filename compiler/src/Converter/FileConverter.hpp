@@ -395,6 +395,7 @@
       std::string key;      // the namespace's ScopeNames key
       bool removed = false; // a source file's directive outside any function
       std::string at;       // a removed one's: the namespace whose level its names are found at ("" the global one)
+      bool filePrivate = false; // a header's at file scope, written private (fileScopeDirectives)
     };
     // Whether the `{` at token i opens a namespace's block (`namespace a::b {`, `namespace {`) or an `extern "C"` one.
     bool namespaceBraceAt(uint32_t i) const
@@ -459,7 +460,8 @@
               pending.back().push_back(directiveRanges.size());
               bool removed = namespaceBlocks.back() && !isHeader();
               directiveRanges.push_back({toks[i].offset, UINT32_MAX, lineEndAfter(endOffset(j)), key, removed,
-                                         removed ? namespaceAroundBoth(namespaceAround(toks[i].offset), key) : std::string()});
+                                         removed ? namespaceAroundBoth(namespaceAround(toks[i].offset), key) : std::string(),
+                                         isHeader() && pending.size() == 1});
               break;
             }
           i = j;
@@ -3941,6 +3943,12 @@
     // it (convertToKpp), as the namespace each is written in and the one it names, by their ScopeNames keys, and the
     // file's blocks they reach in kpp (collectLeakedRanges).
     const std::vector<std::pair<std::string, std::string>>* leakedDirectives = nullptr;
+    // The namespaces (ScopeNames keys) that the using-directives at file scope of the headers this file's translation
+    // units read before it name, and those headers' using-declarations at file scope (`lib::scale`, as written)
+    // (convertToKpp): each header's is private to it in kpp, and this file writes it as its own, private, at its start
+    // (convertTokens), where C++'s translation unit has it in the header it includes.
+    const std::vector<std::string>* fileScopeDirectives = nullptr;
+    const std::vector<std::string>* fileScopeUsings = nullptr;
     struct LeakedRange
     {
       uint32_t begin, end;

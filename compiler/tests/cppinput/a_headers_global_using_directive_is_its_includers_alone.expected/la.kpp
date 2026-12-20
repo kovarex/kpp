@@ -1,0 +1,8 @@
+// Eigen's role: another library with a Matrix of its own, opened at file scope by its own header
+namespace la {
+template<i32 N> struct Matrix {
+  f64 values[N];
+};
+}  // namespace la
+
+private using namespace la;

@@ -1,3 +1,5 @@
+private using namespace shapes;
+
 i32 main()
 {
     Node a, b;

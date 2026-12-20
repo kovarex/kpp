@@ -3716,7 +3716,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
               readBeforeInEveryUnit[k].push_back(uint32_t(w * 64 + bit));
   }
   // (A source file's directives are its own, as C++'s translation unit has them: no other file finds a name through
-  // them, and the file converter removes them, FileConverter::collectDirectiveRanges. A header's are every file's.)
+  // them, and the file converter removes them, FileConverter::collectDirectiveRanges. A header's in a namespace are every
+  // file's; a header's at file scope, which this collects none of, is private to it and its readers, below.)
   std::map<std::string, std::set<std::string>> writtenDirectives;
   std::map<const ConvertInput*, std::map<std::string, std::set<std::string>>> sourceDirectives, headerDirectives;
   for (const ConvertInput& in : inputs)
@@ -3747,8 +3748,14 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // The files it reaches get it as one of their readDirectives, the header's own block after it aside, which its own
   // conversion reads (FileConverter::hiddenDirectiveFinding): there kpp may find another file's declaration of a name
   // before the directive's, which C++'s translation unit does not see.
+  // A header's using-directive or using-declaration at file scope is written private (FileConverter::collectDirectiveRanges,
+  // convertDecls), and the files it reaches write it private too, at their start (fileScopeDirectives, fileScopeUsings):
+  // kept global, it was the whole program's. ThorVG's tvgCommon.h says `using namespace tvg;`, and with it in Blender,
+  // files that never read it found tvg's Matrix beside Eigen's (161 errors of kpp's check in ThorVG's files, 38 in
+  // Blender's), and a global function of a name tvg declares took tvg's overloads beside it, silently.
   std::map<const ConvertInput*, std::vector<StdNamesFound>> headerStdNames;
   std::map<const ConvertInput*, std::vector<std::pair<std::string, std::string>>> leakedDirectives, readDirectives;
+  std::map<const ConvertInput*, std::vector<std::string>> fileScopeDirectives, fileScopeUsings;
   {
     std::vector<std::vector<size_t>> includersOf(inputs.size());
     for (size_t k = 0; k < inputs.size(); ++k)
@@ -3761,6 +3768,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       std::vector<StdNamesFound> found;
       std::vector<std::pair<std::string, std::string>> directives; // (the namespace each is written in, the one it names)
       std::vector<std::pair<std::string, std::string>> all;        // (those and the ones whose names are found at the global level)
+      std::vector<std::string> fileScope; // (the ScopeNames keys its directives at file scope name, written private)
+      std::vector<std::string> usings;    // (its using-declarations at file scope, as written: `lib::scale`, written private)
       std::vector<size_t> files; // (the header and its includers)
       std::vector<size_t> later; // (the files read after it, kept where no translation unit reads one before it: below)
     };
@@ -3783,7 +3792,27 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             if (!namespaceAroundBoth(scope, key).empty())
               reach.directives.push_back({scope, key});
           }
-      if (reach.found.empty() && reach.all.empty())
+      for (Decl* d : inputs[h].parsed->decls)
+        if (d->kind == NodeKind::UsingDirectiveDecl)
+        {
+          std::string name = nameText(static_cast<UsingDirectiveDecl*>(d)->name, symbols);
+          if (name.compare(0, 2, "::") == 0)
+            name = name.substr(2);
+          if (name != "std" && name.compare(0, 5, "std::") != 0 && scopeNames.count(name + "::") &&
+              std::find(reach.fileScope.begin(), reach.fileScope.end(), name + "::") == reach.fileScope.end())
+            reach.fileScope.push_back(name + "::");
+        }
+        else if (d->kind == NodeKind::UsingNameDecl && !(d->flags & DF_ExternC))
+        {
+          // (as FileConverter::privateUsingName takes them: not std's, an operator's or an enumeration's)
+          const auto* u = static_cast<const UsingNameDecl*>(d);
+          size_t first = !u->name.parts.empty() && u->name.parts[0].symbol == UINT32_MAX ? 1 : 0;
+          if (!u->isEnum && !u->isPack && u->name.parts.size() >= first + 2 && u->name.parts[first].symbol != UINT32_MAX &&
+              symbols.name(u->name.parts[first].symbol) != "std" && u->name.last().special == 0 && u->name.last().symbol != UINT32_MAX)
+            if (std::string text = nameText(u->name, symbols); std::find(reach.usings.begin(), reach.usings.end(), text) == reach.usings.end())
+              reach.usings.push_back(text);
+        }
+      if (reach.found.empty() && reach.all.empty() && reach.fileScope.empty() && reach.usings.empty())
         continue;
       std::vector<size_t>& files = reach.files;
       files.push_back(h);
@@ -3867,7 +3896,15 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       {
         read[k].insert(reaches[r].directives.begin(), reaches[r].directives.end());
         if (k != reaches[r].header)
+        {
           readAll[k].insert(reaches[r].all.begin(), reaches[r].all.end());
+          for (const std::string& key : reaches[r].fileScope)
+            if (std::vector<std::string>& keys = fileScopeDirectives[&inputs[k]]; std::find(keys.begin(), keys.end(), key) == keys.end())
+              keys.push_back(key);
+          for (const std::string& text : reaches[r].usings)
+            if (std::vector<std::string>& texts = fileScopeUsings[&inputs[k]]; std::find(texts.begin(), texts.end(), text) == texts.end())
+              texts.push_back(text);
+        }
       }
       if (reaches[r].found.empty())
         continue;
@@ -3886,6 +3923,42 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           }
         }
       }
+    }
+    // (a source file and its own header, Foo.cpp beside Foo.h, are one file in kpp: what the header writes private, of its
+    // own or as a reader, the source does not write again; Unreal's files wrote `private using namespace
+    // OutputDeviceColor;` twice)
+    {
+      auto stem = [&](size_t k) { return std::filesystem::path(inputs[k].path).replace_extension().generic_string(); };
+      std::map<std::string, size_t> headerOf;
+      for (size_t h = 0; h < inputs.size(); ++h)
+      {
+        std::string ext = inputs[h].path.extension().string();
+        if (inputs[h].parsed && !inputs[h].parsed->isImported && !inputs[h].c && ext != ".cpp" && ext != ".cc" && ext != ".cxx")
+          headerOf.emplace(stem(h), h);
+      }
+      std::map<size_t, const StdReach*> reachOf;
+      for (const StdReach& r : reaches)
+        reachOf[r.header] = &r;
+      for (auto& [file, list] : fileScopeDirectives)
+        if (auto h = headerOf.find(stem(size_t(file - inputs.data()))); h != headerOf.end() && &inputs[h->second] != file)
+        {
+          std::vector<std::string> has;
+          if (auto read = fileScopeDirectives.find(&inputs[h->second]); read != fileScopeDirectives.end())
+            has = read->second;
+          if (auto own = reachOf.find(h->second); own != reachOf.end())
+            has.insert(has.end(), own->second->fileScope.begin(), own->second->fileScope.end());
+          std::erase_if(list, [&](const std::string& key) { return std::find(has.begin(), has.end(), key) != has.end(); });
+        }
+      for (auto& [file, list] : fileScopeUsings)
+        if (auto h = headerOf.find(stem(size_t(file - inputs.data()))); h != headerOf.end() && &inputs[h->second] != file)
+        {
+          std::vector<std::string> has;
+          if (auto read = fileScopeUsings.find(&inputs[h->second]); read != fileScopeUsings.end())
+            has = read->second;
+          if (auto own = reachOf.find(h->second); own != reachOf.end())
+            has.insert(has.end(), own->second->usings.begin(), own->second->usings.end());
+          std::erase_if(list, [&](const std::string& text) { return std::find(has.begin(), has.end(), text) != has.end(); });
+        }
     }
     if (!directives.empty())
       for (size_t k = 0; k < inputs.size(); ++k)
@@ -4788,6 +4861,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       fc.leakedDirectives = &leaked->second;
     if (auto reading = readDirectives.find(&in); reading != readDirectives.end())
       fc.readDirectives = &reading->second;
+    if (auto reading = fileScopeDirectives.find(&in); reading != fileScopeDirectives.end())
+      fc.fileScopeDirectives = &reading->second;
+    if (auto reading = fileScopeUsings.find(&in); reading != fileScopeUsings.end())
+      fc.fileScopeUsings = &reading->second;
     if (!nestedNamespaces.empty())
       if (auto visible = visibleNamespaces.find(&in); visible != visibleNamespaces.end())
       {

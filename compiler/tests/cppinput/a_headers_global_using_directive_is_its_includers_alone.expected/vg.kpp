@@ -1,0 +1,12 @@
+// ThorVG's thorvg.h: the library's types and functions in its namespace
+private using fmtlib::width;
+namespace vg {
+struct Matrix {
+  f32 e11, e12, e21, e22;
+};
+
+enum class Result { Success, Failed };
+
+inline i32 scale(i32 value) { return value * 10; }
+inline Matrix identity() { return Matrix{1.0f, 0.0f, 0.0f, 1.0f}; }
+}  // namespace vg

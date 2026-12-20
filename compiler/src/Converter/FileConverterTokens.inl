@@ -4647,6 +4647,24 @@
 
     void convertTokens()
     {
+      if (((fileScopeDirectives && !fileScopeDirectives->empty()) || (fileScopeUsings && !fileScopeUsings->empty())) && !toks.empty())
+      {
+        // (a header's using-directives and using-declarations at file scope, private to it: this file's own too, where its
+        // translation units read the header before it)
+        std::string declared;
+        if (fileScopeDirectives)
+          for (const std::string& key : *fileScopeDirectives)
+            declared += "private using namespace " + key.substr(0, key.size() - 2) + ";\n";
+        if (fileScopeUsings)
+          for (const std::string& text : *fileScopeUsings)
+            declared += "private using " + text + ";\n";
+        uint32_t lineStart = toks[0].offset; // (the first token's line, its indentation after what is written)
+        while (lineStart > 0 && text[lineStart - 1] != '\n')
+          --lineStart;
+        insertBefore(lineStart, declared);
+        counts.add("a header's using-directives and using-declarations at file scope declared private in a file that reads it",
+                   int((fileScopeDirectives ? fileScopeDirectives->size() : 0) + (fileScopeUsings ? fileScopeUsings->size() : 0)));
+      }
       parenthesizeShiftsAfterLess();
       parenthesizeVariableTemplatesBeforeOperators();
       for (uint32_t i = 0; i + 2 < toks.size(); ++i)
@@ -5434,6 +5452,13 @@
         if (t.is(Kw::using_) && toks[i + 1].is(Kw::namespace_) && !directiveRanges.empty())
         {
           auto removed = std::find_if(directiveRanges.begin(), directiveRanges.end(), [&](const DirectiveRange& r) { return r.begin == t.offset && r.removed; });
+          if (auto own = std::find_if(directiveRanges.begin(), directiveRanges.end(), [&](const DirectiveRange& r) { return r.begin == t.offset && r.filePrivate; });
+              own != directiveRanges.end())
+          {
+            // (a header's at file scope: its own and its readers', fileScopeDirectives, as C++'s translation units have it)
+            insertBefore(t.offset, "private ");
+            counts.add("using-directives of a header at file scope written private, and in the files that read it");
+          }
           if (removed != directiveRanges.end())
           {
             remove(t.offset, removed->lineEnd - t.offset);
