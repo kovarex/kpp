@@ -184,32 +184,83 @@ struct NotEqualsAcross
   }
   // The classes of every output file by name (noteClassHeads), for a virtual operator!=: C++ has two functions to
   // override where kpp has one ==, so where a class derived from its class declares == alone, its objects' a != b runs
-  // the base's != in C++ and the derived == negated in kpp. derived: a name, the classes naming it as a base and the
-  // aliases naming it (`using A = X<T>;`, `typedef X Self;`), by last name; comparing: the classes overriding an
-  // operator== or operator!=; templateBases: the classes whose base is a template parameter (any class may be theirs).
-  std::map<std::string, std::set<std::string>> derived;
-  std::set<std::string> comparing, templateBases;
-  // Whether a class derived from one named so, or one the conversion cannot tell apart from such, overrides == or !=.
-  bool descendantCompares(const std::string& name) const
+  // the base's != in C++ and the derived == negated in kpp. derived: by a name as a base names it, its last name, with
+  // `<>` after it where template arguments follow (`IteratorBase<Traits, Tag>` is IteratorBase<>), the classes naming
+  // it so and the aliases of it (`typedef __point_iterator<Traits> iterator;`, `using A = X<T>;`), each marked where
+  // it is an alias that is no template, which a base names without arguments only (mantaflow's `class Iterator :
+  // iterator<InputIteratorTag, T>` is no class derived from Freestyle's `typedef ... iterator;`); comparing: the
+  // classes overriding an operator== or operator!=; anyBases: the classes whose base is a template parameter or a name
+  // that depends on one (`public T`, `public Traits::base`), and the aliases of such a name: any class may be theirs.
+  // An override's parameter types are its base function's, so a class counts only where the type its == or != takes
+  // may be the one the class's == takes (Freestyle's CurvePointIterator, `operator==(const Interface0DIteratorNested&)
+  // override`, overrides no __point_iterator's `operator==(const Self&)`): overrideParams, by class, the names of the
+  // types its overriding ones take ("" where the conversion cannot tell: a template parameter's, more than one), and
+  // aliasTargets, by alias, the names of the types it names ("" alike).
+  std::map<std::string, std::set<std::pair<std::string, bool>>> derived; // (a name, a plain alias)
+  std::set<std::string> comparing, anyBases;
+  std::map<std::string, std::set<std::string>> overrideParams, aliasTargets;
+  // (the names a type's name may stand for, through aliases; "" in it where one of them is not known)
+  std::set<std::string> namesOf(const std::string& type) const
   {
+    std::set<std::string> names{type};
+    std::vector<std::string> next{type};
+    while (!next.empty())
+    {
+      std::string at = next.back();
+      next.pop_back();
+      if (auto it = aliasTargets.find(at); it != aliasTargets.end())
+        for (const std::string& target : it->second)
+          if (names.insert(target).second)
+            next.push_back(target);
+    }
+    return names;
+  }
+  bool mayTakeSame(const std::string& at, const std::set<std::string>& takes) const
+  {
+    if (takes.empty() || takes.count(""))
+      return true;
+    auto it = overrideParams.find(at);
+    if (it == overrideParams.end())
+      return true;
+    for (const std::string& param : it->second)
+    {
+      if (param.empty())
+        return true;
+      for (const std::string& name : namesOf(param))
+        if (name.empty() || takes.count(name))
+          return true;
+    }
+    return false;
+  }
+  // Whether a class derived from one named so, or one the conversion cannot tell apart from such, overrides == or !=
+  // taking what its == takes (a type's name, "" where it is not known).
+  bool descendantCompares(const std::string& name, const std::string& param) const
+  {
+    std::set<std::string> takes = param.empty() ? std::set<std::string>{} : namesOf(param);
     auto subtreeCompares = [&](const std::string& root, bool withRoot)
     {
-      std::set<std::string> seen{root};
-      std::vector<std::string> next{root};
+      std::set<std::pair<std::string, bool>> seen{{root, false}};
+      std::vector<std::pair<std::string, bool>> next{{root, false}};
       while (!next.empty())
       {
-        std::string at = next.back();
+        auto [at, plainAlias] = next.back();
         next.pop_back();
-        if ((withRoot || at != root) && comparing.count(at))
+        if ((withRoot || at != root) && comparing.count(at) && mayTakeSame(at, takes))
           return true;
-        if (auto it = derived.find(at); it != derived.end())
-          for (const std::string& d : it->second)
-            if (seen.insert(d).second)
-              next.push_back(d);
+        // (a class or a template alias is named with arguments too, a plain alias never)
+        for (const std::string& key : {at, at + "<>"})
+        {
+          if (key != at && plainAlias)
+            continue;
+          if (auto it = derived.find(key); it != derived.end())
+            for (const auto& d : it->second)
+              if (seen.insert(d).second)
+                next.push_back(d);
+        }
       }
       return false;
     };
-    for (const std::string& w : templateBases)
+    for (const std::string& w : anyBases)
       if (subtreeCompares(w, true))
         return true;
     return subtreeCompares(name, false);
@@ -259,15 +310,59 @@ static void noteClassHeads(const std::string& text, NotEqualsAcross& across)
         templateParams.insert(spell(at));
     }
   }
+  // The type the tokens [from, to) name, as a base or an alias names it: its last name outside template arguments and
+  // parentheses, `<>` after it where arguments follow; dependent where a template parameter or `>::` comes before it
+  // (`Traits::base`, `X<T>::type`: any class)
+  struct Named { std::string key; bool dependent = false; };
+  auto namedType = [&](uint32_t from, uint32_t to) -> Named
+  {
+    Named out;
+    bool dependent = false;
+    int depth = 0;
+    for (uint32_t k = from; k < to; ++k)
+    {
+      if (toks[k].is(P::Less) || toks[k].is(P::LParen) || toks[k].is(P::LBrace) || toks[k].is(P::LBracket))
+        ++depth;
+      else if (toks[k].is(P::Greater) || toks[k].is(P::RParen) || toks[k].is(P::RBrace) || toks[k].is(P::RBracket))
+      {
+        if (--depth == 0 && toks[k].is(P::Greater) && k + 1 < to && toks[k + 1].is(P::ColonColon))
+          dependent = true;
+      }
+      else if (toks[k].is(P::Shr))
+      {
+        depth -= 2;
+        if (depth == 0 && k + 1 < to && toks[k + 1].is(P::ColonColon))
+          dependent = true;
+      }
+      else if (depth == 0 && identifier(k))
+      {
+        out.dependent = dependent || templateParams.count(spell(k));
+        dependent = out.dependent;
+        out.key = spell(k) + (k + 1 < to && toks[k + 1].is(P::Less) ? "<>" : "");
+      }
+    }
+    return out;
+  };
+  auto noteAlias = [&](const std::string& alias, uint32_t from, uint32_t to, bool aliasTemplate)
+  {
+    Named named = namedType(from, to);
+    if (named.key.empty())
+      return;
+    across.derived[named.key].insert({alias, !aliasTemplate});
+    across.aliasTargets[alias].insert(named.dependent ? std::string() : named.key.substr(0, named.key.find('<')));
+    if (named.dependent)
+      across.anyBases.insert(alias);
+  };
   for (uint32_t t = 0; t + 2 < toks.size(); ++t)
   {
-    // an alias: `using A = ...;`, `typedef ... A;` (each name of what it names counts it as derived)
+    // an alias: `using A = ...;`, `typedef ... A;`, of the type it names
     if (toks[t].is(Kw::using_) && identifier(t + 1) && toks[t + 2].is(P::Assign))
     {
-      std::string alias = spell(t + 1);
-      for (uint32_t k = t + 3; k < toks.size() && !toks[k].is(P::Semi); ++k)
-        if (identifier(k))
-          across.derived[spell(k)].insert(alias);
+      bool aliasTemplate = t > 0 && (toks[t - 1].is(P::Greater) || toks[t - 1].is(P::Shr));
+      uint32_t end = t + 3;
+      while (end < toks.size() && !toks[end].is(P::Semi))
+        ++end;
+      noteAlias(spell(t + 1), t + 3, end, aliasTemplate);
       continue;
     }
     if (toks[t].is(Kw::typedef_))
@@ -280,12 +375,7 @@ static void noteClassHeads(const std::string& text, NotEqualsAcross& across)
         else if (toks[end].is(P::RBrace))
           --depth;
       if (end < toks.size() && identifier(end - 1) && depth == 0)
-      {
-        std::string alias = spell(end - 1);
-        for (uint32_t k = t + 1; k + 1 < end; ++k)
-          if (identifier(k))
-            across.derived[spell(k)].insert(alias);
-      }
+        noteAlias(spell(end - 1), t + 1, end - 1, false);
       continue;
     }
     if (!(toks[t].is(Kw::class_) || toks[t].is(Kw::struct_) || toks[t].is(Kw::union_)) || (t > 0 && toks[t - 1].is(Kw::enum_)))
@@ -316,11 +406,10 @@ static void noteClassHeads(const std::string& text, NotEqualsAcross& across)
       continue;
     if (toks[k].is(P::Colon))
     {
-      // the bases, each by the last name outside its template arguments (`public IteratorBase<Traits, Tag>`,
-      // `public ViewEdgeInternal::ViewEdgeIterator`)
-      std::string last;
-      bool templateBase = false;
+      // the bases, each as namedType reads it (`public IteratorBase<Traits, Tag>`, `public ViewEdgeInternal::ViewEdgeIterator`)
+      bool anyBase = false;
       int depth = 0;
+      uint32_t from = k + 1;
       for (++k; k < toks.size(); ++k)
       {
         if (toks[k].is(P::Less) || toks[k].is(P::LParen))
@@ -331,22 +420,20 @@ static void noteClassHeads(const std::string& text, NotEqualsAcross& across)
           depth -= 2;
         else if (depth == 0 && (toks[k].is(P::Comma) || toks[k].is(P::LBrace) || toks[k].is(P::Semi)))
         {
-          if (!last.empty())
+          if (Named base = namedType(from, k); !base.key.empty())
           {
-            across.derived[last].insert(name);
-            templateBase = templateBase || templateParams.count(last);
+            across.derived[base.key].insert({name, false});
+            anyBase = anyBase || base.dependent;
           }
-          last.clear();
+          from = k + 1;
           if (!toks[k].is(P::Comma))
             break;
         }
-        else if (depth == 0 && identifier(k))
-          last = spell(k);
       }
       if (k >= toks.size() || !toks[k].is(P::LBrace))
         continue;
-      if (templateBase)
-        across.templateBases.insert(name);
+      if (anyBase)
+        across.anyBases.insert(name);
     }
     // (its body: an operator== or operator!= of its own that says override. Only a member overrides, and an override
     // the converter leaves unmarked is an error in kpp, so one with no `override` overrides nothing: nlohmann json's
@@ -362,18 +449,38 @@ static void noteClassHeads(const std::string& text, NotEqualsAcross& across)
       {
         int parens = 0;
         bool overrides = false;
+        uint32_t open = 0, close = 0, commas = 0;
         for (uint32_t d = b + 2; d < toks.size() && !(parens == 0 && (toks[d].is(P::LBrace) || toks[d].is(P::Semi))); ++d)
-          if (toks[d].is(P::LParen))
-            ++parens;
-          else if (toks[d].is(P::RParen))
-            --parens;
+          if (toks[d].is(P::LParen) || toks[d].is(P::Less) || toks[d].is(P::LBracket))
+          {
+            if (parens++ == 0 && toks[d].is(P::LParen) && !open)
+              open = d;
+          }
+          else if (toks[d].is(P::RParen) || toks[d].is(P::Greater) || toks[d].is(P::RBracket))
+          {
+            if (--parens == 0 && toks[d].is(P::RParen) && !close)
+              close = d;
+          }
+          else if (toks[d].is(P::Shr))
+            parens -= 2;
+          else if (parens == 1 && open && !close && toks[d].is(P::Comma))
+            ++commas;
           else if (parens == 0 && identifier(d) && spell(d) == "override")
             overrides = true;
-        if (overrides)
+        if (!overrides)
+          continue;
+        across.comparing.insert(name);
+        // (the type it takes: the parameter without its name)
+        std::string param;
+        if (open && close > open + 1 && commas == 0)
         {
-          across.comparing.insert(name);
-          break;
+          uint32_t to = close;
+          if (identifier(to - 1) && to - 1 > open + 1 && !toks[to - 2].is(P::ColonColon))
+            --to;
+          if (Named taken = namedType(open + 1, to); !taken.dependent)
+            param = taken.key.substr(0, taken.key.find('<'));
         }
+        across.overrideParams[name].insert(param);
       }
     }
   }
@@ -972,7 +1079,116 @@ static std::string withNotEqualsDropped(const std::string& text, Counts& counts,
     std::string ownerName;
     if (n.scope && n.scope->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n.scope)->name.empty())
       ownerName = std::string(symbols.name(static_cast<ClassDecl*>(n.scope)->name.last().symbol));
-    bool dispatchedOnly = overridable && (!eq || ownerName.empty() || !across || across->descendantCompares(ownerName));
+    // (what an alias named so in the class's own body names: its type's name, "" where it depends on a template parameter)
+    auto aliasInClass = [&](Decl* cls, const std::string& alias) -> std::optional<std::string>
+    {
+      auto targetOf = [&](uint32_t from, uint32_t to) -> std::string
+      {
+        std::string out;
+        bool dependent = false;
+        int depth = 0;
+        for (uint32_t k = from; k < to; ++k)
+        {
+          if (toks[k].is(P::Less) || toks[k].is(P::LParen) || toks[k].is(P::LBracket))
+            ++depth;
+          else if (toks[k].is(P::Greater) || toks[k].is(P::RParen) || toks[k].is(P::RBracket) || toks[k].is(P::Shr))
+          {
+            depth -= toks[k].is(P::Shr) ? 2 : 1;
+            if (depth <= 0 && k + 1 < to && toks[k + 1].is(P::ColonColon))
+              dependent = true;
+            depth = std::max(depth, 0);
+          }
+          else if (depth == 0 && toks[k].getKind() == TokenKind::Identifier)
+          {
+            out = std::string(spell(k));
+            for (Decl* d = cls; d && !dependent; d = d->parent)
+              for (Decl* tp : d->templateParams)
+                if (static_cast<TemplateParamDecl*>(tp)->name == toks[k].id)
+                  dependent = true;
+          }
+        }
+        return dependent ? "" : out;
+      };
+      int depth = 0;
+      for (uint32_t k = cls->token; k < cls->endToken && k < toks.size(); ++k)
+      {
+        if (toks[k].is(P::LBrace))
+          ++depth;
+        else if (toks[k].is(P::RBrace))
+          --depth;
+        else if (depth != 1)
+          continue;
+        else if (toks[k].is(Kw::using_) && k + 2 < toks.size() && spell(k + 1) == alias && toks[k + 2].is(P::Assign))
+        {
+          uint32_t end = k + 3;
+          while (end < toks.size() && !toks[end].is(P::Semi))
+            ++end;
+          return targetOf(k + 3, end);
+        }
+        else if (toks[k].is(Kw::typedef_))
+        {
+          uint32_t end = k + 1;
+          while (end < toks.size() && !toks[end].is(P::Semi) && !toks[end].is(P::LBrace))
+            ++end;
+          if (end < toks.size() && toks[end].is(P::Semi) && spell(end - 1) == alias)
+            return targetOf(k + 1, end - 1);
+        }
+      }
+      return std::nullopt;
+    };
+    // (the name of the type its == takes, "" where it is not known: a template parameter's, `typename X<T>::type`)
+    auto takenName = [&](FunctionDecl* g) -> std::string
+    {
+      if (g->params.size() != 1)
+        return "";
+      auto* pd = static_cast<ParamDecl*>(g->params[0]);
+      uint32_t from = pd->type ? std::min(pd->type->token, pd->token) : pd->token;
+      std::string name;
+      bool dependent = false;
+      int depth = 0;
+      for (uint32_t k = from; k < toks.size(); ++k)
+      {
+        if (toks[k].getKind() == TokenKind::Identifier && pd->name != UINT32_MAX && toks[k].id == pd->name && depth == 0)
+          break;
+        if (toks[k].is(P::LParen) || toks[k].is(P::LBracket) || toks[k].is(P::Less))
+          ++depth;
+        else if (toks[k].is(P::RParen) || toks[k].is(P::RBracket) || toks[k].is(P::Greater) || toks[k].is(P::Shr))
+        {
+          if (depth == 0)
+            break;
+          depth -= toks[k].is(P::Shr) ? 2 : 1;
+          if (depth <= 0 && k + 1 < toks.size() && toks[k + 1].is(P::ColonColon))
+            dependent = true;
+          depth = std::max(depth, 0);
+        }
+        else if (depth == 0 && (toks[k].is(P::Comma) || toks[k].is(P::Assign)))
+          break;
+        else if (depth == 0 && toks[k].getKind() == TokenKind::Identifier)
+        {
+          name = std::string(spell(k));
+          for (Decl* d = g; d && !dependent; d = d->parent)
+            for (Decl* tp : d->templateParams)
+              if (static_cast<TemplateParamDecl*>(tp)->name == toks[k].id)
+                dependent = true;
+        }
+      }
+      if (dependent)
+        return "";
+      // (an alias of its class stands for the type it names, not for the program's aliases so named: Freestyle's
+      // `typedef __point_iterator<Traits> Self;` beside other classes' Self)
+      for (int hops = 0; hops < 4 && n.scope; ++hops)
+      {
+        std::optional<std::string> target = aliasInClass(n.scope, name);
+        if (!target)
+          break;
+        if (target->empty() || *target == name)
+          return *target;
+        name = *target;
+      }
+      return name;
+    };
+    bool dispatchedOnly =
+        overridable && (!eq || ownerName.empty() || !across || across->descendantCompares(ownerName, takenName(eq->f)));
     if (f->flags & DF_Default)
     {
       removeDeclaration(f);
