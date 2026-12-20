@@ -220,7 +220,9 @@ IsConstructible (std::is_constructible, isConstructible as a type with `::value`
 IsEnum, IsConvertible and Negation (std::is_enum, std::is_convertible and std::negation: isEnum, isConvertible and
 `!B::value` so), isAssignable and IsAssignable (std::is_assignable_v and std::is_assignable: whether `declval<T>() =
 declval<U>()` is well-formed, a requires-expression), InvokeResult (std::invoke_result_t: invoke's result type),
-AddVolatile, conjunction and disjunction (std::conjunction_v, disjunction_v) and CommonType (std::common_type_t: `c ?
+AddVolatile, conjunction and disjunction (std::conjunction_v, disjunction_v), Conjunction and Disjunction
+(std::conjunction and std::disjunction, the classes: derived from the first B whose `::value` is false, for Disjunction
+true, or from the last B, as C++'s are, the B after it not instantiated) and CommonType (std::common_type_t: `c ?
 a : b`'s type, decayed); core/UtilityExt.kpp addressOf (std::addressof: past a class's unary operator&) and launder.
 core/Concepts.kpp has the concepts ConvertibleTo and EqualityComparable (std::convertible_to: isConvertible<From, To>;
 std::equality_comparable: `a == b` and `a != b` well-formed), which a type-constraint names (`{ a.base() } ->

@@ -72,6 +72,23 @@ constexpr bool conjunction = (B::value && ...);
 template<typename... B>
 constexpr bool disjunction = (B::value || ...);
 
+// std::conjunction and std::disjunction, the classes: derived from the first B whose ::value is false (true), or from the
+// last B, as in C++, so that ::value is conjunction's (disjunction's) and an object converts to TrueType or FalseType
+// (TBB's `internal_swap(table, tbb::detail::disjunction<pocs_type, is_equal_type>())`); of no B, TrueType (FalseType).
+// The B after the one chosen are not instantiated.
+template<typename... B>
+struct Conjunction : TrueType {};
+template<typename B1>
+struct Conjunction<B1> : B1 {};
+template<typename B1, typename... Bn>
+struct Conjunction<B1, Bn...> : Conditional<bool(B1::value), Conjunction<Bn...>, B1> {};
+template<typename... B>
+struct Disjunction : FalseType {};
+template<typename B1>
+struct Disjunction<B1> : B1 {};
+template<typename B1, typename... Bn>
+struct Disjunction<B1, Bn...> : Conditional<bool(B1::value), B1, Disjunction<Bn...>> {};
+
 // std::common_type_t: the type two values of the types have together, as `c ? a : b` gives it, decayed; of more types the
 // first two's with the next, and so on (a program's specialization of std::common_type is not consulted).
 template<typename... T>

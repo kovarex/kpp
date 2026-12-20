@@ -1,0 +1,7 @@
+namespace tbb { namespace detail { inline namespace d0 {
+} } }
+
+namespace Eigen { namespace internal {
+template<typename T>
+auto index_list_size(T&& x) { return std::ssize(std::forward<T>(x)); }
+} }

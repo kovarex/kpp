@@ -1,0 +1,25 @@
+// spec: the library's Conjunction and Disjunction (std::conjunction and std::disjunction, the classes): derived from the first B whose ::value is false (true), or from the last, as C++'s are, so that ::value is the conjunction's (disjunction's), a member of the chosen B is theirs, an object converts to TrueType or FalseType, and the B after the chosen one are not instantiated; of no B, TrueType (FalseType); clang prints the same
+// found by the Blender conversion (2026-12-20): toml11's `struct is_x : cxx::disjunction<...> {}` and TBB's `internal_swap(table, tbb::detail::disjunction<pocs_type, is_equal_type>())` name the classes, which the library did not have (it has conjunction and disjunction, std::conjunction_v and disjunction_v), so the converter wrote none and they were "not declared"
+struct Yes : std::TrueType { static constexpr i32 id = 1; };
+struct No : std::FalseType { static constexpr i32 id = 2; };
+struct AlsoYes : std::TrueType { static constexpr i32 id = 3; };
+struct Broken {}; // (no ::value: an error if it were instantiated)
+
+i32 pick(std::TrueType) { return 1; }
+i32 pick(std::FalseType) { return 0; }
+
+template<typename T>
+struct IsSmall : std::Disjunction<std::IsSame<T, i8>, std::IsSame<T, i16>> {};
+
+i32 main()
+{
+  std::println(std::Conjunction<Yes, AlsoYes>::value, " ", std::Conjunction<Yes, No, AlsoYes>::value, " ",
+               std::Conjunction<>::value, " ", std::Disjunction<No, Yes>::value, " ", std::Disjunction<No, No>::value, " ",
+               std::Disjunction<>::value);
+  std::println(std::Conjunction<Yes, No, AlsoYes>::id, " ", std::Conjunction<Yes, AlsoYes>::id, " ",
+               std::Disjunction<No, AlsoYes, Yes>::id, " ", std::Disjunction<No, No>::id);
+  std::println(pick(std::Disjunction<No, Yes>()), " ", pick(std::Conjunction<Yes, No>()), " ", IsSmall<i16>::value, " ",
+               IsSmall<i32>::value);
+  std::println(std::Conjunction<No, Broken>::value, " ", std::Disjunction<Yes, Broken>::value);
+  return 0;
+}

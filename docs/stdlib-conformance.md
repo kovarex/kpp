@@ -15,8 +15,9 @@ in C++. A class marked [[foreign_vtable]] keeps C++'s answer. Optional of such a
 (classes/polymorphic_class_destructor_is_not_trivial).
 
 **conjunction and disjunction instantiate every B::value** (core/TypeTraits.kpp): they are folds, `(B::value && ...)`,
-where std::conjunction stops at the first false B and leaves the rest uninstantiated, so a later B whose ::value is
-ill-formed is an error here and none in C++. The value is the same.
+where std::conjunction_v stops at the first false B and leaves the rest uninstantiated, so a later B whose ::value is
+ill-formed is an error here and none in C++. The value is the same. The classes Conjunction and Disjunction stop as
+C++'s do.
 
 **`::operator new` in an optimized build** (core/Sizes.kpp): it is malloc, which an optimizer may remove when the
 block does not escape, and its BadAlloc with it: `::operator new(huge)` whose block nothing keeps returns where C++

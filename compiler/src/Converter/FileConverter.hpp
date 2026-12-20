@@ -3324,6 +3324,19 @@
         while (e < text.size() && (isalnum((unsigned char)text[e]) || text[e] == '_'))
           ++e;
         std::string name = text.substr(s, e - s);
+        // (Not a name that is the library's spelling of another std name, which the token pass wrote: `std::conjunction`,
+        // what `std::conjunction_v` is, where the class std::conjunction is the library's Conjunction.)
+        static const std::set<std::string> librarySpellings = []
+        {
+          std::set<std::string> spellings;
+          for (const auto& [from, to] : stdNames)
+            if (to.compare(0, 5, "std::") == 0)
+              if (auto other = stdNames.find(to.substr(5)); other != stdNames.end() && other->second != to)
+                spellings.insert(to.substr(5));
+          return spellings;
+        }();
+        if (librarySpellings.count(name))
+          continue;
         auto it = stdNames.find(name);
         std::string to = it != stdNames.end() ? it->second : std::string();
         // `std::enable_if<...>::type`, `std::is_pointer<T>::value`: the trait's type or value, as the token pass has them

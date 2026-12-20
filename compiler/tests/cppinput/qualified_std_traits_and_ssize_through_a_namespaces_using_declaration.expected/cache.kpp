@@ -1,0 +1,24 @@
+namespace toml
+{
+inline namespace toml11_4_4_0
+{
+template<typename F>
+struct syntax_cache
+{
+    syntax_cache(F f) : f_(std::move(f)) {}
+    i32 get() const { return this->f_(2); }
+    F f_;
+};
+
+template<typename F>
+syntax_cache<std::RemoveCvRef<F>> make_cache(F&& f) { return syntax_cache<std::RemoveCvRef<F>>(std::forward<F>(f)); }
+
+template<typename T>
+struct is_number : std::Disjunction<std::IsSame<T, i32>, std::IsSame<T, f64>> {};
+
+template<typename T, typename U>
+constexpr bool both_numbers = std::Conjunction<is_number<T>, is_number<U>, std::Negation<std::IsSame<T, bool>>>::value;
+
+using plain = std::RemoveCvRef<const i32&>;
+} // toml11_4_4_0
+} // toml
