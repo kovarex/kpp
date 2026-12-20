@@ -1,0 +1,9 @@
+namespace lib
+{
+// A header's, the program's: no file's own.
+template <typename T>
+struct Shared;
+
+template <>
+struct Shared<i32> { static constexpr i32 value = 3; };
+}
