@@ -373,7 +373,8 @@ re2, a vendor's SDK) gets a thin C interface or a port.
   - the bit fields of a struct packed by GCC's attribute off Windows (GCC puts each at the next free bit, across their
     type's boundaries), and a packed bit field. Windows' targets lay them out as MSVC does, a `[[packed]]` class's
     units, which a `[[packed]]` class keeps on every target;
-  - a typedef with an alignment of its own or with GCC's `mode` (another size: `typedef int register_t
+  - a typedef with an alignment of its own (GCC's aligned attribute, or MSVC's `__declspec(align(N))` before its type:
+    `typedef __declspec(align(16)) T Type;`) or with GCC's `mode` (another size: `typedef int register_t
     __attribute__ ((__mode__ (__word__)));` is 8 bytes on x86-64): an imported one is left out, so a use is an error;
     and a data member with `mode`. One whose aligned attribute gives its type's own alignment (`typedef int32_t cl_int
     __attribute__((aligned(4)));`) is left out too, as the parser does not know types' sizes. A mode is told apart
