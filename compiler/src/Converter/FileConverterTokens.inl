@@ -5339,11 +5339,25 @@
             i += 4;
             continue;
           }
-          // One the converter has no kpp name for goes too, with its TODO: its uses stay `std::NAME` or NAME, which kpp's
-          // check says are not declared where they are written. (Until 2026-12-19 it was kept, and the token pass wrote
-          // glog's `using std::setw;` as `using setw;`, a using-declaration of nothing, which made setw count as declared in
-          // every file of the program and hid Imath's 20 uses of it from the check, to fail at code generation.)
+          // One the converter has no kpp name for goes too, with its TODO, and its uses are written as `std::NAME` is: NAME,
+          // or `::NAME` where a closer declaration of the name would find another (shadowedAt), so that they find the
+          // global of the name, kpp's std having <cmath>'s as C's (`using std::ldexp; return ldexp(x, e);` in Eigen's
+          // numext, beside its own template ldexp, which a bare call would be, calling itself), or are not declared
+          // (setw). (Until 2026-12-19 it was kept, and the token pass wrote glog's `using std::setw;` as `using setw;`, a
+          // using-declaration of nothing, which made setw count as declared in every file of the program and hid Imath's
+          // 20 uses of it from the check, to fail at code generation.)
           todo(t.offset, "using std::" + name + ": a std name the converter has no kpp name for; the declaration is removed");
+          uint32_t end = i + 5;
+          for (int depth = 0; end < toks.size(); ++end)
+            if (toks[end].is(P::LBrace))
+              ++depth;
+            else if (toks[end].is(P::RBrace) && depth-- == 0)
+              break;
+          StdUsingName& used = stdUsingNames[name];
+          used.kppName = name;
+          used.global = true;
+          used.begin = std::min(used.begin, t.offset);
+          used.end = std::max(used.end, end);
           removeWholeLine(t.offset, endOffset(i + 4));
           counts.add("using-declarations of std names with no kpp name removed");
           i += 4;
@@ -5387,6 +5401,15 @@
                 error(t.offset, "'" + std::string(spelling(i)) + "' here is, as C++ finds it by an argument, a function of the program beside "
                                 "a member function of its name, which kpp's call would be: write the function's namespace before it");
               counts.add("calls of the program's function found by an argument beside a std using-declaration left bare");
+              continue;
+            }
+            if (used->second.global)
+            {
+              if (shadowedAt(used->second.kppName, t.offset))
+              {
+                replace(t.offset, t.length, "::" + used->second.kppName);
+                counts.add("std names of using-declarations with no kpp name qualified as global");
+              }
               continue;
             }
             replace(t.offset, t.length, used->second.kppName);
