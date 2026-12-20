@@ -1,0 +1,18 @@
+// spec: `private` on a deduction guide is an error (design.md 15): a guide declares no name, it guides its class template wherever the template is named; a guide of a private class template is that template's, unmarked (kpp/private_templates_own_their_specializations)
+// factorio: none; a silent wrong answer until 2026-12-20: a private guide guided every file's deduction, `Box b(3);` in another file a Box<i64>
+// error: private_deduction_guide_is_error.kpp:12: error: private is for a declaration that declares a name, and a deduction guide declares none
+template <typename T>
+struct Box
+{
+  T value;
+
+  Box(T value) : value(value) {}
+};
+
+private Box(i32) -> Box<i64>;
+
+int main()
+{
+  Box b(3);
+  return i32(sizeof(b));
+}

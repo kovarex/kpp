@@ -1,22 +1,22 @@
 // cppinput: a class template an anonymous namespace declares and only specializes (abseil's charconv.cc, `template
-// <typename FloatType> struct FloatTraits;` and a `template <> struct FloatTraits<double>`) is private to its file with
-// its specializations. The primary was not: "Traits is not a template" at each use. Another source file's of the same
-// name is its own.
+// <typename FloatType> struct FloatTraits;` and a `template <> struct FloatTraits<double>`) is private to its file, and
+// its specializations its own, unmarked (design.md 15). The primary was not: "Traits is not a template" at each use.
+// Another source file's of the same name is its own.
 
 namespace lib
 {
 private template <typename F>
 struct Traits;
 
-private template <>
+template <>
 struct Traits<f64> { static constexpr i32 bits = 53; };
 
-private template <>
+template <>
 struct Traits<f32> { static constexpr i32 bits = 24; };
 
 // (declared again)
 
-private template <typename F>
+template <typename F>
 struct Traits<F*> { static constexpr i32 bits = Traits<F>::bits + 1; };
 
 private template <typename F>

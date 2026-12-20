@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cstring>
 #include <optional>
+#include <set>
 #include <string>
 #include <type_traits>
 #include <unordered_set>
@@ -155,9 +156,71 @@ namespace
             }
           }
       out.decls = makeSpan<Decl*>(mark);
+      privateTemplatesOwnTheirSpecializations();
     }
   private:
     enum class Scope { Namespace, Class, Enum, Local };
+
+    // A specialization and a deduction guide declare no name: they are their template's, seen where it is (design.md 15),
+    // so those of a template the file declares private (at its top level, or in a block of the same named namespace) are
+    // private as their template is, unmarked: `private template <typename T> struct Traits;` and `template <> struct
+    // Traits<f64> { ... }`. Until 2026-12-20 each was written private itself, and one left unmarked was the program's,
+    // where its template was not found ("'Traits' is not declared (a specialization names its template)").
+    void privateTemplatesOwnTheirSpecializations()
+    {
+      auto templateName = [](const Decl* d) -> uint32_t
+      {
+        const QualifiedName* name = d->kind == NodeKind::ClassDecl          ? &static_cast<const ClassDecl*>(d)->name
+                                    : d->kind == NodeKind::FunctionDecl       ? &static_cast<const FunctionDecl*>(d)->name
+                                    : d->kind == NodeKind::VariableDecl       ? &static_cast<const VariableDecl*>(d)->name
+                                    : d->kind == NodeKind::DeductionGuideDecl ? &static_cast<const DeductionGuideDecl*>(d)->name
+                                                                              : nullptr;
+        return name && name->parts.size() == 1 && !name->last().special ? name->last().symbol : UINT32_MAX;
+      };
+      auto belongs = [](const Decl* d)
+      {
+        if (d->kind == NodeKind::DeductionGuideDecl)
+          return true;
+        if (d->flags & DF_Specialization)
+          return true;
+        return (d->kind == NodeKind::FunctionDecl && !static_cast<const FunctionDecl*>(d)->name.empty() &&
+                static_cast<const FunctionDecl*>(d)->name.last().hasTemplateArgs) ||
+               (d->kind == NodeKind::VariableDecl && !static_cast<const VariableDecl*>(d)->name.empty() &&
+                static_cast<const VariableDecl*>(d)->name.last().hasTemplateArgs);
+      };
+      // (each declaration with the namespace it is in, by the names of its blocks from the top level)
+      std::vector<std::pair<std::vector<uint32_t>, Decl*>> all;
+      std::vector<uint32_t> path;
+      auto walk = [&](auto& self, Span<Decl*> decls) -> void
+      {
+        for (Decl* d : decls)
+          if (d->kind == NodeKind::NamespaceDecl && static_cast<NamespaceDecl*>(d)->name != UINT32_MAX)
+          {
+            auto* ns = static_cast<NamespaceDecl*>(d);
+            size_t depth = path.size();
+            if (ns->nested.parts.empty())
+              path.push_back(ns->name);
+            for (const NamePart& part : ns->nested.parts)
+              path.push_back(part.symbol);
+            self(self, ns->decls);
+            path.resize(depth);
+          }
+          else
+            all.push_back({path, d});
+      };
+      walk(walk, out.decls);
+      std::set<std::pair<std::vector<uint32_t>, uint32_t>> privateTemplates;
+      for (const auto& [where, d] : all)
+        if (d->filePrivate && !d->templateParams.empty() && !belongs(d))
+          if (uint32_t name = templateName(d); name != UINT32_MAX)
+            privateTemplates.insert({where, name});
+      if (privateTemplates.empty())
+        return;
+      for (const auto& [where, d] : all)
+        if (!d->filePrivate && belongs(d))
+          if (uint32_t name = templateName(d); name != UINT32_MAX && privateTemplates.count({where, name}))
+            d->filePrivate = true;
+    }
   public:
     bool isC() const { return dialect == Dialect::C; }
     bool isKpp() const { return dialect == Dialect::KppSource; }
@@ -2850,6 +2913,83 @@ namespace
                                                             "(design.md 15), or nothing for a global one"});
     }
 
+    // What a declaration marked private declares instead of a name of its file, for the error (design.md 15: an audience
+    // stands on a declaration that declares a name), or null where it declares one. Until 2026-12-20 each was taken: a
+    // private explicit specialization of a function template and a private deduction guide reached every file, silently,
+    // and the rest meant nothing (a private partial specialization of a variable template hid the template in its file).
+    const char* privateDeclaresNoName(const Decl* d)
+    {
+      const char* specialization = "private is for a declaration that declares a name, and a specialization declares none: it is "
+                                   "its template's, seen wherever the template is (design.md 15)";
+      const char* outOfItsBlock = "private is for a declaration that declares a name, and a definition out of its class's or "
+                                  "namespace's block declares none: it is what its declaration there says (design.md 15)";
+      switch (d->kind)
+      {
+        case NodeKind::DeductionGuideDecl:
+          return "private is for a declaration that declares a name, and a deduction guide declares none: it guides its class "
+                 "template wherever the template is named (design.md 15)";
+        case NodeKind::StaticAssertDecl:
+          return "private is for a declaration that declares a name, and a static_assert declares none (design.md 15)";
+        case NodeKind::FunctionDecl:
+        {
+          auto* f = static_cast<const FunctionDecl*>(d);
+          if ((f->flags & DF_Specialization) || (!f->name.empty() && f->name.last().hasTemplateArgs))
+            return specialization;
+          if (f->name.parts.size() > 1)
+            return outOfItsBlock;
+          if (!currentParent && f->name.parts.size() == 1 && f->name.parts[0].symbol == kwMain && !f->name.global)
+            return "private is for a declaration that declares a name, and main declares none of its file: it is where the "
+                   "program starts (design.md 15)";
+          return nullptr;
+        }
+        case NodeKind::ClassDecl:
+        {
+          auto* c = static_cast<const ClassDecl*>(d);
+          if (c->flags & DF_Specialization)
+            return specialization;
+          return c->name.parts.size() > 1 ? outOfItsBlock : nullptr;
+        }
+        case NodeKind::VariableDecl:
+        {
+          auto* v = static_cast<const VariableDecl*>(d);
+          if ((v->flags & DF_Specialization) || (!v->name.empty() && v->name.last().hasTemplateArgs))
+            return specialization;
+          return v->name.parts.size() > 1 ? outOfItsBlock : nullptr;
+        }
+        default: return nullptr;
+      }
+    }
+
+    // `enum class Mode { Idle, private Broken }`: an enumerator is its enumeration's, with no audience of its own (design.md
+    // 15). Said, and the enumerator read; until 2026-12-20 "expected declaration (at 'private')".
+    void skipPrivateEnumerator()
+    {
+      if (!at(Kw::private_) || !atIdent(1))
+        return;
+      out.diagnostics.push_back({pos, "an enumerator is not private: it is its enumeration's, seen wherever the enumeration is "
+                                      "(a file's own enumeration is private as a whole, design.md 15)"});
+      advance();
+    }
+
+    // `private` without a colon before a class's member, friend or local (design.md 15's private is a file's): said, and the
+    // declaration read. Until 2026-12-20 "expected declaration (at 'private')", and the member lost.
+    void skipMisplacedPrivate(Scope scope)
+    {
+      if (!isKpp() || !at(Kw::private_) || at(P::Colon, 1) || at(P::LParen, 1))
+        return;
+      if (scope != Scope::Class && scope != Scope::Local)
+        return;
+      if (scope == Scope::Class)
+        out.diagnostics.push_back({pos, at(Kw::friend_, 1)
+                                          ? "a friend is not private: a friend declaration names what sees the class's private "
+                                            "members, and is no member itself"
+                                          : "a class's member is private under the label `private:`, not by the word before it "
+                                            "(that private is a file's, design.md 15)"});
+      else
+        out.diagnostics.push_back({pos, "a local is not private: it is its block's already (private is a file's, design.md 15)"});
+      advance();
+    }
+
     void parseDeclaration(Scope scope)
     {
       DepthGuard guard(*this);
@@ -2871,6 +3011,7 @@ namespace
       pendingGnuReturnsTwice = false;
       // `private int helper();` at file scope: the declaration's names are its file's own (design.md 15).
       bool filePrivate = false;
+      uint32_t privateToken = pos;
       // (after attributes too, in C++'s order of them and `static`, `[[noreturn]] private void fail()`: they are the
       // declaration's, carried to it as a template header carries those after it; SDL3's converted `#ifdef __clang__
       // __attribute__((noinline)) #endif static void get_scaler_datas(...)`, whose #endif kept the attribute from the
@@ -2882,6 +3023,7 @@ namespace
         skipAttributes();
         carriedAttributes |= pendingAttributes;
       }
+      skipMisplacedPrivate(scope);
       if (scope == Scope::Namespace && at(Kw::private_) && !at(P::Colon, 1))
       {
         // (in a named namespace's block too: a name of the namespace its file alone sees; a suite's names are its own
@@ -2891,7 +3033,17 @@ namespace
         if ((currentParent && !namedNamespace) || isC())
           out.diagnostics.push_back({pos, "private is for the declarations of a file's top level and of its named namespaces' blocks"});
         filePrivate = (!currentParent || namedNamespace) && !isC();
+        privateToken = pos;
         advance();
+        // (a test and a suite declare no name either, and are read before the declarations below; until 2026-12-20 `private
+        // test` and `private suite` were taken, and meant nothing)
+        bool test = atIdent(kwTest) && (at(TokenKind::String, 1) || (atIdent(1) && (at(P::LBrace, 2) || at(P::Colon, 2))));
+        bool suite = atIdent(kwTestSuite) && atIdent(1) && (at(P::LBrace, 2) || atIdent(kwDepends, 2) || atIdent(kwTags, 2));
+        if (filePrivate && isKpp() && test)
+          out.diagnostics.push_back({privateToken, "private is for a declaration that declares a name, and a test declares none (design.md 15)"});
+        else if (filePrivate && isKpp() && suite)
+          out.diagnostics.push_back({privateToken, "private is for a declaration that declares a name, and a suite declares none: its "
+                                                   "names are its own already, seen by its tests (design.md 15)"});
       }
       // `config TYPE NAME = DEFAULT;` (design.md, "config:: defaults in source") is read before parsing
       // and its tokens dropped (dropConfigDeclarations) where it may stand: first on its line at the
@@ -2916,6 +3068,11 @@ namespace
           Decl* d = static_cast<Decl*>(scratch[i]);
           if (d->kind == NodeKind::NamespaceDecl || d->kind == NodeKind::ImportDecl || (d->flags & DF_ExternC))
             out.diagnostics.push_back({d->token, "a private declaration declares a name of its file: no namespace, import or extern \"C\""});
+          else if (const char* none = privateDeclaresNoName(d))
+          {
+            out.diagnostics.push_back({privateToken, none});
+            continue; // (read as written without it: no other error follows from it)
+          }
           // (an operator's candidates are the operands' namespaces' and the file's top-level private ones: one private in a
           // namespace would be no candidate, or another's that is no candidate in C++)
           else if (currentParent && d->kind == NodeKind::FunctionDecl && !static_cast<FunctionDecl*>(d)->name.empty() &&
@@ -7508,6 +7665,7 @@ namespace
           while (!at(P::RBrace) && !at(TokenKind::End))
           {
             skipAttributes();
+            skipPrivateEnumerator();
             if (!atIdent())
             {
               error("expected an enumerator");
@@ -7525,6 +7683,8 @@ namespace
           expect(P::RBrace, "expected '}' after the enumerators");
           continue;
         }
+        if (at(Kw::private_) && atIdent(1) && (at(P::Comma, 2) || at(P::RBrace, 2) || at(P::Assign, 2) || at(P::LBracket, 2)))
+          skipPrivateEnumerator();
         if (atIdent() && (at(P::Comma, 1) || at(P::RBrace, 1) || at(P::Assign, 1) || at(P::LBracket, 1)))
         {
           EnumeratorDecl* en = decl<EnumeratorDecl>(pos);

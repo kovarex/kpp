@@ -1302,6 +1302,18 @@
       uint32_t start = 0;
       if (!privateOrSharedStart(d, start))
         return;
+      // (a specialization declares no name of its file: it is its template's, private where its template is, design.md 15;
+      // until 2026-12-20 written private, as abseil's charconv.cc's anonymous namespace's `template <> struct
+      // FloatTraits<double>`, which kpp now refuses)
+      if (((d->flags & DF_Specialization) || (d->kind == NodeKind::FunctionDecl && !static_cast<FunctionDecl*>(d)->name.empty() &&
+                                               static_cast<FunctionDecl*>(d)->name.last().hasTemplateArgs) ||
+           (d->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(d)->name.empty() &&
+            static_cast<VariableDecl*>(d)->name.last().hasTemplateArgs)))
+      {
+        dropStatic(d, start);
+        counts.add("C++ specializations of a file's own template left its template's, not private");
+        return;
+      }
       uint32_t first = dropStatic(d, start);
       std::string before;
       if (scope && !in.c && (d->flags & DF_ExternC) && insideExternCBlock(start))

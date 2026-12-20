@@ -540,7 +540,7 @@
                 removeDecl(d);
                 counts.add("declarations of classes defined nowhere and named by no type removed");
               }
-              // (one in a source file's anonymous namespace is the file's own, `private` as its specializations are written:
+              // (one in a source file's anonymous namespace is the file's own, `private`, its specializations its own unmarked:
               // abseil's charconv.cc, `template <typename FloatType> struct FloatTraits;` and `template <> struct
               // FloatTraits<double> { ... };`, which the resolver gives no definition. Kept once in each file that declares one
               // of the name, not once in the program)

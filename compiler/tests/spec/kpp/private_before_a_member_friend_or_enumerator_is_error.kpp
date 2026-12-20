@@ -1,0 +1,27 @@
+// spec: `private` before a class's member, before a friend declaration and before an enumerator is an error that says what is meant (design.md 15: that private is a file's): a member is private under the label `private:`, a friend is no member, an enumerator is its enumeration's
+// factorio: none; until 2026-12-20 "expected declaration (at 'private')", and the member lost
+// error: private_before_a_member_friend_or_enumerator_is_error.kpp:11: error: a class's member is private under the label `private:`, not by the word before it
+// error: private_before_a_member_friend_or_enumerator_is_error.kpp:13: error: a friend is not private: a friend declaration names what sees the class's private members
+// error: private_before_a_member_friend_or_enumerator_is_error.kpp:18: error: an enumerator is not private: it is its enumeration's
+class Counter
+{
+public:
+  i32 get() const { return this.count; }
+
+  private i32 count = 0;
+
+  private friend i32 peek(const Counter& counter);
+};
+
+enum class Mode
+{
+  Idle, private Broken
+};
+
+i32 peek(const Counter& counter) { return counter.count; }
+
+int main()
+{
+  Counter counter;
+  return counter.get() + peek(counter) + i32(Mode::Idle);
+}

@@ -1769,6 +1769,44 @@ std::vector<std::string> GlobalScope::topLevelClashes()
             }
         }
       }
+  // Every declaration of one entity says private alike (design.md 15): a file's private declaration and its declaration
+  // without private of one function (the same parameters), class, enumeration or variable, in the same namespace, are one
+  // entity in C++ (`int f(); static int f() {...}` is its error), and in kpp a name of its file and the program's at once.
+  // Until 2026-12-20 such declarations linked together: `i32 mf();` and `private i32 mf() {...}` in one file, another
+  // file's call of mf ran the private body, silently.
+  auto oneEntity = [&](Decl* a, Decl* b)
+  {
+    if (a->kind != b->kind || ((a->flags | b->flags) & (DF_Specialization | DF_Friend)) || a->isTemplate != b->isTemplate)
+      return false;
+    switch (a->kind)
+    {
+      case NodeKind::FunctionDecl:
+        return impl->sameFunction(static_cast<FunctionDecl*>(a), static_cast<FunctionDecl*>(b), true);
+      case NodeKind::ClassDecl: case NodeKind::EnumDecl: return true;
+      case NodeKind::VariableDecl: return !((a->flags | b->flags) & DF_Typedef);
+      default: return false;
+    }
+  };
+  for (const auto* scopes : {&impl->privateScopes, &impl->namespacePrivateScopes})
+    for (const auto& [file, own] : *scopes)
+      for (uint32_t i = 0; own->parent && i < own->shardCount; ++i)
+        for (const auto& [symbol, entries] : own->shards[i].map)
+          if (const std::vector<Entry>* around = own->parent->find(symbol))
+            for (const Entry& p : entries)
+              for (const Entry& g : *around)
+                if (p.decl && g.decl && p.decl->file == file && g.decl->file == file && p.decl->filePrivate &&
+                    !g.decl->filePrivate && oneEntity(p.decl, g.decl))
+                {
+                  bool privateLater = p.decl->token > g.decl->token;
+                  const Decl* later = privateLater ? p.decl : g.decl;
+                  const Decl* earlier = privateLater ? g.decl : p.decl;
+                  out.push_back(whereIs(later) + ": error: '" + std::string(impl->symbols.name(symbol)) + "' is declared " +
+                                (privateLater ? "private" : "without private") + " here and " +
+                                (privateLater ? "without private" : "private") + " at " + whereIs(earlier) +
+                                ": its declarations are one entity, a name of its file or the program's: write private on each "
+                                "of them, or on none (design.md 15)");
+                  break;
+                }
   std::sort(out.begin(), out.end());
   return out;
 }

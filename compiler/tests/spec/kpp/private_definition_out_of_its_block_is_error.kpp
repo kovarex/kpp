@@ -1,0 +1,29 @@
+// spec: `private` on a definition out of its class's or namespace's block is an error (design.md 15): it declares no name, and is what its declaration there says; a member function, a static data member and a namespace's function
+// factorio: none; until 2026-12-20 taken, and meant nothing
+// error: private_definition_out_of_its_block_is_error.kpp:19: error: private is for a declaration that declares a name, and a definition out of its class's or namespace's block declares none
+// error: private_definition_out_of_its_block_is_error.kpp:21: error: private is for a declaration that declares a name, and a definition out of its class's or namespace's block declares none
+// error: private_definition_out_of_its_block_is_error.kpp:23: error: private is for a declaration that declares a name, and a definition out of its class's or namespace's block declares none
+class Packer
+{
+public:
+  i32 add(i32 x);
+
+  static i32 made;
+};
+
+namespace geometry
+{
+  private i32 area(i32 w, i32 h);
+}
+
+private i32 Packer::add(i32 x) { return x + 1; }
+
+private i32 Packer::made = 0;
+
+private i32 geometry::area(i32 w, i32 h) { return w * h; }
+
+int main()
+{
+  Packer p;
+  return p.add(Packer::made) + geometry::area(2, 3);
+}

@@ -1,0 +1,33 @@
+private template <typename T>
+struct Traits;
+
+template <>
+struct Traits<f64>
+{
+  static i32 bits() { return 1064; }
+};
+
+private template <typename T>
+i32 kindOf(T)
+{
+  return 2;
+}
+
+template <>
+i32 kindOf<f64>(f64) { return 200; }
+
+private template <typename T>
+struct Box
+{
+  T value;
+
+  Box(T value) : value(value) {}
+};
+
+i32 there() { return Traits<f64>::bits() + kindOf(2.0); }
+
+i32 thereBox()
+{
+  Box box(3);
+  return i32(sizeof(box));
+}

@@ -2079,6 +2079,20 @@ by one, again at every upstream update.
   at the word, also after a template header, attributes or a `when`'s condition, and once for a declaration in a
   declaration-scope `if constexpr` or `extern "C"` block. A class's static members and a function's static locals are
   C++'s.
+- `private` stands on a declaration that declares a name. On one that declares none it is an error ("private is for a
+  declaration that declares a name, and a specialization declares none: it is its template's, seen wherever the
+  template is"): an explicit or partial specialization, a deduction guide (it guides its class template wherever the
+  template is named), a definition out of its class's or namespace's block (`i32 Packer::add(i32)`, `i32
+  geometry::area(i32, i32)`: it is what its declaration there says), a `static_assert`, a test, a suite and `main`. A
+  specialization or a deduction guide of a template its file declares private, at the top level or in a block of the
+  same namespace, is private as its template is, written without the word: `template <> struct Traits<f64> {...}`
+  beside `private template <typename T> struct Traits;`, as the converter writes those of a C++ source file's anonymous
+  namespace. Before a class's member the word is an error that names the label (`private:`), before a friend
+  declaration one that says a friend is no member, and before an enumerator one that says it is its enumeration's.
+- Every declaration of one entity says `private` alike: a file's declarations of one function (the same parameters),
+  class, enumeration or variable, in one namespace, one with `private` and one without, are an error ("'measure' is
+  declared private here and without private at PATH:LINE"), as C++ refuses `int f(); static int f() {...}`. A private
+  function of other parameters beside a global one is another function, which overloads it (below).
 - A file's private names are a scope of their own, and those it declares in a namespace one for each namespace. A lookup
   made for the file (from its functions, its global classes' bases and members, its namespaces' functions, and `::name`)
   finds them before the global scope, so they hide a global or standard-library name of the same spelling there, and

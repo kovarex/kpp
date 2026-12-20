@@ -1,0 +1,48 @@
+// spec: every declaration of one entity says `private` alike (design.md 15): a function's (of the same parameters), a function template's, a class's, a variable's and a namespace's function declared in one file without private and with it are an error, in either order; a private function of other parameters beside a global one overloads it (kpp/private_function_beside_the_global_functions_of_its_name)
+// factorio: none; a silent wrong answer until 2026-12-20: `i32 measure();` and `private i32 measure() {...}` in one file linked together, and another file's call of measure ran the private body
+// error: declarations_disagreeing_on_private_are_errors.kpp:10: error: 'measure' is declared private here and without private at
+// error: declarations_disagreeing_on_private_are_errors.kpp:16: error: 'twice' is declared without private here and private at
+// error: declarations_disagreeing_on_private_are_errors.kpp:20: error: 'Later' is declared private here and without private at
+// error: declarations_disagreeing_on_private_are_errors.kpp:27: error: 'limit' is declared private here and without private at
+// error: declarations_disagreeing_on_private_are_errors.kpp:36: error: 'area' is declared private here and without private at
+i32 measure();
+
+private i32 measure() { return 7; }
+
+private template <typename T>
+T twice(T x) { return x * 2; }
+
+template <typename T>
+T twice(T x);
+
+struct Later;
+
+private struct Later
+{
+  i32 x = 5;
+};
+
+extern i32 limit;
+
+private i32 limit = 9;
+
+namespace geometry
+{
+  i32 area(i32 w, i32 h);
+}
+
+namespace geometry
+{
+  private i32 area(i32 w, i32 h) { return w * h; }
+}
+
+i32 measureHere()
+{
+  Later later;
+  return measure() + twice(later.x) + limit + geometry::area(2, 3);
+}
+
+int main()
+{
+  return callMeasure();
+}
