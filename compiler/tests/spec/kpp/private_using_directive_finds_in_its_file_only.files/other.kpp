@@ -1,0 +1,3 @@
+// The program's names beside private_using_directive_finds_in_its_file_only.kpp's private using-directives: none of
+// Sky's is found here, so `scale(3)` calls the global scale(f64).
+f64 otherScale() { return scale(3); }

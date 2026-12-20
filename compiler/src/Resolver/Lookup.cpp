@@ -1278,6 +1278,20 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
       if (s->usingState.load(std::memory_order_acquire) == 2)
         nominate(s, s->usingScopes);
     }
+    // A file's private using-directive (`private using namespace tvg;`, design.md 15) is the namespace's it is written in
+    // for that file alone: the names it finds are visible here, as the namespace's own directive's are, from the file's
+    // code only (a converted C++ header's directive, which C++ has in the translation units that read the header).
+    if (s == &root || anyNamespacePrivate.load(std::memory_order_relaxed))
+    {
+      if (!privateFileKnown)
+        privateFile = privateFileFor(context, locals), privateFileKnown = true;
+      if (Scope* mine = filePrivateScopeIn(privateFile, s); mine && !mine->usingDirectives.empty())
+      {
+        ensureUsing(mine, depth);
+        if (mine->usingState.load(std::memory_order_acquire) == 2)
+          nominate(s, mine->usingScopes);
+      }
+    }
     Lookup own;
     bool ownFound = lookupInScope(s, symbol, own, depth, false) && found(own);
     Lookup via;

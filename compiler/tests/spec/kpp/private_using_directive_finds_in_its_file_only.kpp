@@ -1,0 +1,44 @@
+// spec: a `private` using-directive (`private using namespace Sky;`) finds its namespace's names in its file only, as a top-level one does in the whole program: at the level of the namespace around both, beside the global names (a type both declare is ambiguous, functions of a name one overload set), hidden by a name a namespace around the code declares; in a named namespace's block, in the file's code of that namespace; another file finds none of them (design.md 15)
+// factorio: none (a converted C++ header's `using namespace tvg;` at file scope, ThorVG's tvgCommon.h, which C++ has in the translation units that read the header: kept global, it was the whole program's, and another file's `scale(3)` called tvg's int overload beside its own scale(f64), silently); until 2026-12-12 taken and lost (its names found from no file), then an error
+namespace Sky
+{
+  struct Cloud
+  {
+    i32 drops = 3;
+  };
+
+  i32 scale(i32 x) { return x * 10; }
+
+  constexpr i32 HEIGHT = 7;
+}
+
+namespace Ground
+{
+  constexpr i32 DEPTH = 2;
+}
+
+namespace Weather
+{
+  private using namespace Ground;
+
+  i32 depth() { return DEPTH; }
+}
+
+private using namespace Sky;
+
+f64 scale(f64 x) { return x / 2.0; }
+
+namespace Inner
+{
+  constexpr i32 HEIGHT = 1;
+
+  i32 height() { return HEIGHT; }
+}
+
+i32 main()
+{
+  Cloud cloud;
+  std::println(cloud.drops, " ", scale(3), " ", scale(3.0), " ", HEIGHT, " ", Inner::height(), " ", Weather::depth());
+  std::println(otherScale());
+  return 0;
+}

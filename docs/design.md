@@ -2053,6 +2053,9 @@ by one, again at every upstream update.
   name it declares: a function, a variable or constant, a class, an enum, an alias, a template. A private
   using-declaration (`private using Tracking::Marker;`) declares its name in its file as what it names; the functions
   it names are the file's candidates beside the global functions of their name, as its private functions are. A
+  private using-directive (`private using namespace Sky;`) finds its namespace's names for its file's code alone, as a
+  using-directive written there finds them for the whole program: at the level of the namespace around both, beside
+  that level's names (a type both declare is ambiguous, the functions of a name are one overload set). A
   member defined out of line (`i32 Packer::add(i32)`) is its class's. Attributes may stand before it as well as after it, as C++ writes
   them before `static` (`[[noreturn]] private void fail(i32 code)`), and are the declaration's either way. So may
   they before `extern "C"` and the one declaration it gives C's linkage, which C++ refuses: they are that
@@ -2064,8 +2067,7 @@ by one, again at every upstream update.
   file's top-level private names holds for them, in their namespace, but an operator: a private operator is a top-level
   declaration ("a private operator is a file's top-level declaration, not a namespace's"). `private` in an unnamed
   namespace or a test suite is an error ("private is for the declarations of a file's top level and of its named
-  namespaces' blocks"), and so is a private namespace, import or `extern "C"` declaration, and a private
-  using-directive, which declares no name of its file (a top-level one is the program's).
+  namespaces' blocks"), and so is a private namespace, import or `extern "C"` declaration.
 - A declaration at namespace scope is never `static`: `private` says a name of its file. At the top level the word is
   "a top-level declaration is not static: write private for a name of its file (design.md 15), or nothing for a
   global one", in a namespace "a namespace's declaration is not static: write private for a name of its file

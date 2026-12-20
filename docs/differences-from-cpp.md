@@ -92,8 +92,8 @@ const int limit = 2;   // error: top-level names are global
   file alone sees). A declaration at namespace scope is never `static`: the word is an error that says to write
   `private` for a name of its file, or nothing for a global one (with C linkage, nothing). An anonymous namespace makes
   no name local, and `private` is an error in one: two files' names in one are a clash. A top-level
-  using-declaration is the program's, as C++'s in a header is; `private using` keeps one to its file, as C++ keeps a
-  source file's, and a using-directive cannot be private. An operator is private at the top level only; in a namespace
+  using-declaration or using-directive is the program's, as C++'s in a header is; `private using` and `private using
+  namespace` keep one to its file, as C++ keeps a source file's. An operator is private at the top level only; in a namespace
   it is an error. A private function overloads the global functions
   of its name in its file's calls, as a static one does those its headers declare, but a call it takes that a global
   one takes better is an error, where C++ calls the global one if the file includes it: kpp sees every file's global
@@ -104,7 +104,7 @@ const int limit = 2;   // error: top-level names are global
   built-in comparison) is an error at its declaration, as the instance would call that one.
 - **Why:** one word for every kind of declaration, and C's many reused static names convert directly.
 - **See:** [design 15][d15]; specs `kpp/private_names_of_two_files_do_not_clash`,
-  `kpp/private_using_declaration_names_in_its_file_only`, `kpp/private_using_directive_is_error`,
+  `kpp/private_using_declaration_names_in_its_file_only`, `kpp/private_using_directive_finds_in_its_file_only`,
   `kpp/private_name_from_another_file_is_error`, `kpp/top_level_static_is_error`,
   `kpp/static_in_a_namespace_is_error`, `kpp/private_operators_of_two_files`,
   `kpp/private_function_taking_a_call_a_global_function_takes_better_is_error`,
