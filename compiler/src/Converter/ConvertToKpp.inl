@@ -3731,6 +3731,12 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         for (const auto& [scope, names] : written)
           writtenDirectives[scope].insert(names.begin(), names.end());
     }
+  // (A namespace that a header writes and that declares no name of its own, only directives, has names too, those they
+  // nominate: OpenEXR's `namespace Imf { using namespace Imf_3_4; }`. Until 2026-12-20 no directive of it was found: a
+  // source file's `using namespace Imf;` in namespace blender stayed, for every file, and its `Header` was blender's
+  // own, which the file never reads.)
+  for (const auto& [scope, names] : writtenDirectives)
+    scopeNames[scope];
   NamespaceDirectives namespaceDirectives = resolveNamespaceDirectives(writtenDirectives, scopeNames);
   // What a header's `using namespace std;` or `using std::NAME;` outside functions and classes brings in, in the header
   // and in every file that includes it, directly or not, as C++'s translation units have it (FileConverter::stdFoundBare;
