@@ -35,6 +35,7 @@ namespace
     Span<Expr*> objectArgs; // FunctionDecl::objectArgs
     bool ofType = false; // the parameters of a function type, no function: `= 0` after them is an initializer
     bool isPack = false; // `T (*...name)(int)`, `int (&...arrays)[N]`
+    bool nameInParentheses = false; // a parameter's `T(x)` (ParamDecl::nameInParentheses)
     // GCC's aligned and packed attributes written in the declarator, after its name or bounds: its own, not the other
     // declarators' (`int a __attribute__((aligned(16))), b;` aligns a): parseDeclarator.
     Expr* gnuAlignment = nullptr;
@@ -4165,6 +4166,8 @@ namespace
             parseFunctionSuffix(d);
           }
         }
+        // (a parameter's `It(hint) = It()`: its name in parentheses, which the walk checks names no type, as below)
+        d.nameInParentheses = &d == parameterDeclarator && !d.isFunction && d.name.parts.size() == 1;
         return;
       }
       // A name and its bounds in parentheses, which change nothing: `BoundVert *(r_internal[3])` is an array of three
@@ -4177,6 +4180,19 @@ namespace
         parseQualifiedName(d.name, true);
         d.type = parseArraySuffixes(d.type);
         advance(); // )
+        return;
+      }
+      // A parameter's name in parentheses, `const_iterator(hint)` (abseil's btree_container.h, whose macros write a hint
+      // parameter so, the call they pass it to reading the same text as a cast; until 2026-12-20 "expected ')' after
+      // parameters (at '(')"). C++ reads `T(x)` there as the parameter `T x` where x names no type, and as an unnamed
+      // parameter of the function type T(x) where it does ([dcl.ambig.res] 3). The parse, which knows no types, reads the
+      // name; the walk refuses it where the name is a type (walkParam), so neither reading is silent.
+      if (&d == parameterDeclarator && at(P::LParen) && atIdent(1) && at(P::RParen, 2) && (at(P::Comma, 3) || at(P::RParen, 3)))
+      {
+        advance(); // (
+        parseQualifiedName(d.name, true);
+        advance(); // )
+        d.nameInParentheses = true;
         return;
       }
       // Function pointer / reference-to-array: ( * name )(params) or ( & name )[N]
@@ -4708,6 +4724,7 @@ namespace
       }
       p->type = d.type;
       p->isPack = p->isPack || d.isPack;
+      p->nameInParentheses = d.nameInParentheses;
       p->attributes |= pendingAttributes & ATTR_MaybeUnused;
       if (!d.name.empty())
         p->name = d.name.last().symbol;

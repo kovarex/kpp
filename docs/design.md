@@ -2632,7 +2632,10 @@ core language", "Grammar parseable without name lookup").
   (`f32 (*rows)[4] = grid;`), a local type's, a qualified or a template name's type: `f(*(p))(x);`, `row(*p)[0] = v;`
   are calls, and `A::f(*p) = x;`, `f<T>(*p)[i] = x;` declare p, an error where A::f or f is a function, whose name is no
   type. The call is written `(A::f(*p)) = x;`, and another type's declarator after the type's qualified name,
-  `::uint (*tris)[3] = nullptr;`, as the converter writes C++'s.
+  `::uint (*tris)[3] = nullptr;`, as the converter writes C++'s. A parameter's name in parentheses, `It(hint)` before
+  a `,`, `)` or `=`, is its name, as C++ reads it where the name is no type; where it names a type there (a class, an
+  alias, an enumeration, a template's type parameter, a number type), C++ reads an unnamed parameter of a function
+  type, and it is an error.
 - **`(T)(x)` before a postfix operator.** A parenthesised name before a parenthesised operand is a call to the parser,
   which the resolver makes the cast `T(x)` when the name is a type's. Followed by `.`, `->`, `[`, `(`, `++` or `--` it
   is an error that asks for `T(x)` or `(T)((x)...)`: C++ casts the whole postfix expression there, `(T)((x).m)`, where

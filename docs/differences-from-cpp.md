@@ -312,6 +312,18 @@ sources; the converter's C++ input keeps C++'s reading.
 - **Why:** the same, and it is what the line looks like.
 - **See:** [design 22][d22]; spec `language/functional_cast_statement_is_expression`.
 
+### A parameter `T(U)` whose U is a type is an error (built)
+
+- **C++:** `void f(It(hint))` declares a parameter `It hint` where `hint` names no type, and an unnamed parameter of
+  the function type `It(hint)` where it names one.
+- **kpp:** a parameter's name in parentheses is its name, as in C++ where it names no type; where it names one (a
+  class, an alias, an enumeration, a template's type parameter, a number type) it is an error. A parameter of a
+  function type is written `It (*)(Hint)`.
+- **Why:** parsing needs no name lookup, so the parser reads the name, and the reading C++ would take instead is
+  refused rather than changed.
+- **See:** [design 22][d22]; specs `language/parameter_name_in_parentheses`,
+  `language/parameter_name_in_parentheses_that_names_a_type_is_error`.
+
 ### `A::f(*p) = x;` is a declaration (built)
 
 - **C++:** a call of `A::f` assigned through the reference it returns, or a declaration of `p`, depending on

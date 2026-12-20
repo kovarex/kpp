@@ -1,0 +1,30 @@
+// spec: a parameter's name in parentheses that names a type there, `It(Hint)`, is an error: C++ reads an unnamed parameter of a function type taking a Hint ([dcl.ambig.res] 3), never a parameter named Hint; a class's, an alias's, a member class's, a template's type parameter's and a number type's name the same (each is read as a name where it names no type, language/parameter_name_in_parentheses)
+// error: parameter_name_in_parentheses_that_names_a_type_is_error.kpp:19: error: 'Hint' names a type, so C++ reads `T(Hint)` here as an unnamed parameter of a function type taking a Hint, not as a parameter named Hint: write the function type's parameter as `T (*)(Hint)`, or give the parameter a name that names no type
+// error: parameter_name_in_parentheses_that_names_a_type_is_error.kpp:20: error: 'Alias' names a type
+// error: parameter_name_in_parentheses_that_names_a_type_is_error.kpp:21: error: 'T' names a type
+// error: parameter_name_in_parentheses_that_names_a_type_is_error.kpp:22: error: 'i32' names a type
+// error: parameter_name_in_parentheses_that_names_a_type_is_error.kpp:22: error: `i32` is built in
+// error: parameter_name_in_parentheses_that_names_a_type_is_error.kpp:27: error: 'Inner' names a type
+struct It
+{
+  i32 at = 0;
+};
+
+struct Hint
+{
+};
+
+using Alias = i32;
+
+i32 viaClass([[maybe_unused]] It(Hint)) { return 1; }
+i32 viaAlias([[maybe_unused]] It(Alias), i32 k) { return k; }
+template <typename T> i32 viaParameter([[maybe_unused]] It(T)) { return 2; }
+i32 viaNumber([[maybe_unused]] It(i32)) { return 3; }
+
+struct Outer
+{
+  struct Inner {};
+  i32 viaMember([[maybe_unused]] It(Inner)) { return 4; }
+};
+
+i32 main() { return 0; }

@@ -162,7 +162,9 @@ struct EnumDecl : Decl
   bool isExplicitType = false; // `using X = explicit u16;` (design.md 33): arithmetic and comparisons with its own type only.
 };
 // inheritedDefault: defaultValue is another declaration's of the function, which walks it (mergeDefaultArguments).
-struct ParamDecl : Decl { Type* type; uint32_t name = UINT32_MAX; Expr* defaultValue = nullptr; bool isPack = false; bool inheritedDefault = false; };
+// nameInParentheses: written `T(x)`, which C++ reads as `T x` where x names no type and as an unnamed parameter of the
+// function type T(x) where it does: the walk refuses the second (walkParam). In the padding after inheritedDefault.
+struct ParamDecl : Decl { Type* type; uint32_t name = UINT32_MAX; Expr* defaultValue = nullptr; bool isPack = false; bool inheritedDefault = false; bool nameInParentheses = false; };
 struct FunctionDecl : Decl
 {
   // braced: `m{a, b}`, args the list's elements (`m{{3, 4}}`'s one element a list); designated: `m{.x = 1}`, braced too,
