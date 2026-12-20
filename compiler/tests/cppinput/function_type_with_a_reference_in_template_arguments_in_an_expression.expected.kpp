@@ -1,0 +1,64 @@
+// cppinput: a function type with a reference parameter among a template's arguments in an expression, `case
+// FunctionVariant::IndexOfType<Fn<void(ImmediateList&)>>():`, is a type, as in C++: Unreal's RenderingThread.cpp
+// ExecuteCommand_NoMarker's
+// `case FRenderCommandFunctionVariant::IndexOfType<TUniqueFunction<void(FRHICommandListImmediate&)>>():`.
+// The function type is also read as a call (`Frac<gcd(N, M)>`), which `void(ImmediateList&)` is not; until 2026-12-20 the
+// conversion's parse kept that reading's error, which made the list around it a comparison, "expected expression (at ')')".
+
+struct CommandList
+{
+	i32 value = 3;
+};
+
+struct ImmediateList : CommandList
+{
+};
+
+template <typename T> struct Fn;
+
+template <typename R, typename... A> struct Fn<R(A...)>
+{
+	R (*f)(A...);
+	R operator()(A... a) const { return this->f(a...); }
+};
+
+template <typename... T> struct Variant
+{
+	template <typename U> static constexpr i32 IndexOfType()
+	{
+		i32 i = 0, found = -1;
+		((found = found < 0 && std::isSame<U, T> ? i : found, ++i), ...);
+		return found;
+	}
+	i32 index;
+	void* held;
+	i32 GetIndex() const { return this->index; }
+	template <typename U> U& Get() const { return *(U*)this->held; }
+};
+
+using FunctionVariant = Variant<Fn<void(ImmediateList&)>, Fn<void(CommandList&)>>;
+
+i32 seen = 0;
+
+void onList(CommandList& list) { seen = list.value * 10; }
+
+private void Execute(CommandList* list, const FunctionVariant& function)
+{
+	switch (function.GetIndex())
+	{
+	case FunctionVariant::IndexOfType<Fn<void(ImmediateList&)>>():
+		function.Get<Fn<void(ImmediateList&)>>()(*(ImmediateList*)list);
+	case FunctionVariant::IndexOfType<Fn<void(CommandList&)>>():
+		function.Get<Fn<void(CommandList&)>>()(*list);
+	}
+}
+
+i32 main()
+{
+	Fn<void(CommandList&)> f{onList};
+	FunctionVariant v{1, &f};
+	ImmediateList list;
+	Execute(&list, v);
+	std::print(seen, "\n");
+	return seen == 30 ? 0 : 1;
+}
