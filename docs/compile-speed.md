@@ -221,12 +221,14 @@ integration").
 For Windows x86-64 (`--target windows` and `windows-gnu`) TPDE compiles a debug build's functions where
 `KPP_BACKEND=tpde` asks for it, from kir alone (`KPP_KIR=off` and `check` leave the build to LLVM, which a note says);
 without it LLVM compiles them, as it does every function of a Windows build in a kpp without TPDE. TPDE writes a
-function's catches for Windows (a try's catchswitch and catchpads, and the catchswitch of a function that may throw
-out of a noexcept one): `__C_specific_handler` in its unwind information, with a scope table of its invokes' calls,
-which kpp checks against the function's IR as it writes it (a wrong one is an internal error). It writes no cleanup
-funclet (a cleanuppad: a local's destructor run while an exception passes) and no thread-local access for Windows,
-so LLVM compiles each function with a cleanuppad, each that reaches a thread-local variable and each that is
-dllexport.
+function's catches and cleanups for Windows (a try's catchswitch and catchpads, the catchswitch of a function that may
+throw out of a noexcept one, and its cleanup funclets: a cleanuppad, a local's destructor run while an exception
+passes, is code after the function's own, with unwind information of its own, which reads the function's frame):
+`__C_specific_handler` in its unwind information, with a scope table of its invokes' calls, which kpp checks against
+the function's IR as it writes it (a wrong one is an internal error). It writes no thread-local access for Windows, so
+LLVM compiles each function that reaches a thread-local variable and each that is dllexport, and of the functions with
+exception handling each with a dynamic or over-aligned alloca and each whose cleanup loops (an array's elements
+destroyed one by one).
 kpp merges the two COFF objects of a module (src/coffmerge.cpp, below); an alwaysinline function of LLVM's half is kept
 in its object, which TPDE's functions may call. TPDE's functions and the module's global variables (TPDE's object
 defines them) have no debug information on Windows: LLVM's half of the module keeps its functions' CodeView, so a

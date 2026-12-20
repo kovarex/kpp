@@ -173,6 +173,11 @@ struct KirCompilerBase : public KirCompiler,
   /// their tag - 1 (the self-check's).
   llvm::DenseMap<const kir::BasicBlock *, u32> coff_chain_of;
   std::vector<const kir::InvokeInst *> coff_invokes;
+  /// kpp: COFF: where each cleanuppad's cleanupret unwinds to (null: to the
+  /// caller), by the pad; a pad without a cleanupret (one whose code ends the
+  /// program) is not in it.
+  llvm::DenseMap<const kir::Instruction *, const kir::BasicBlock *>
+      coff_cleanup_unwind;
 
   tpde::util::SmallVector<std::pair<IRValueRef, SymRef>, 16> type_info_syms;
 
@@ -498,6 +503,7 @@ public:
       // is not compiled.
       coff_chain_of.clear();
       coff_invokes.clear();
+      coff_cleanup_unwind.clear();
       if (func->hasPersonalityFn()) {
         const auto *handler =
             llvm::dyn_cast<kir::Function>(func->getPersonalityFn());
@@ -506,6 +512,26 @@ public:
                        std::string_view(func->getName()));
           this->failed_functions.push_back(func->getName().str());
           return false;
+        }
+        // (a cleanup's next action: where its cleanupret unwinds to, which
+        // every cleanupret of one pad agrees on)
+        for (const kir::BasicBlock &block : *func) {
+          const auto *ret = llvm::dyn_cast_or_null<kir::CleanupReturnInst>(
+              block.getTerminator());
+          if (!ret) {
+            continue;
+          }
+          const auto *pad = llvm::dyn_cast<kir::Instruction>(ret->getOperand(0));
+          auto [it, inserted] =
+              coff_cleanup_unwind.try_emplace(pad, ret->unwindDest);
+          if (!pad || pad->getOpcode() != kir::Instruction::CleanupPad ||
+              (!inserted && it->second != ret->unwindDest)) {
+            TPDE_LOG_ERR("COFF: a cleanupret of no cleanuppad, or two of one "
+                         "unwinding to two places ({})",
+                         std::string_view(func->getName()));
+            this->failed_functions.push_back(func->getName().str());
+            return false;
+          }
         }
       }
     }
@@ -669,11 +695,13 @@ public:
   bool compile_catch_ret(const kir::Instruction *, const ValInfo &, u64);
   bool compile_cleanup_pad(const kir::Instruction *, const ValInfo &, u64);
   /// kpp: COFF: the actions an exception raised in an invoke's call meets,
-  /// the innermost first, from the block it unwinds to: each catchswitch's
-  /// catchpads (a filter and the catchpad's block), then the catchswitch
-  /// it unwinds to, up to the caller. False where there is one TPDE does not
-  /// take (a cleanuppad, a pad block with phis, a catchpad whose argument
-  /// is not a function).
+  /// the innermost first, from the block it unwinds to: a cleanuppad's
+  /// funclet (no filter, its block), then where its cleanupret unwinds to
+  /// (nothing more where it has none: its code ends the program); each
+  /// catchswitch's catchpads (a filter and the catchpad's block), then the
+  /// pad it unwinds to; up to the caller. False where there is one TPDE does
+  /// not take (a pad block with phis, a catchpad whose argument is not a
+  /// function, a landingpad).
   /// (Action: CompilerX64's CoffScopeAction)
   template <typename Action>
   bool coff_unwind_actions(const kir::BasicBlock *unwind,
@@ -5228,8 +5256,14 @@ bool KirCompilerBase<Adaptor, Derived, Config>::compile_invoke_coff(
 
   // (every value that lives past the invoke is in its stack slot or a fixed
   // register at the call: the catch reads them there, the unwinder restoring
-  // the callee-saved registers)
-  auto spilled = this->spill_before_branch();
+  // the callee-saved registers, and a funclet in their slots alone, as it
+  // gets the callee-saved registers of the handler's (a fixed register holds
+  // no value a funclet uses: CompilerBase's rule (a)). Spilled whatever the
+  // layout: a value the unwind's path reads may be last used before the
+  // block it unwinds to (a catch's code before its catchswitch's, a cleanup
+  // laid out before the one that unwinds to it), and one in a callee-saved
+  // register is not spilled for the call.)
+  auto spilled = this->spill_before_branch(/*force_spill=*/true);
   coff_invokes.push_back(invoke);
   derived()->coff_invoke_chain = chain;
   derived()->coff_invoke_tag = coff_invokes.size();
@@ -5266,13 +5300,20 @@ bool KirCompilerBase<Adaptor, Derived, Config>::coff_unwind_actions(
     auto ref = this->adaptor->block_lookup_idx(block);
     return this->block_labels[u32(this->analyzer.block_idx(ref))];
   };
+  // (a chain is finite in valid IR: the depth only stops a malformed one)
   for (unsigned depth = 0; unwind; ++depth) {
-    const auto *pad = llvm::dyn_cast_or_null<kir::CatchSwitchInst>(
-        unwind->getFirstNonPHI());
-    if (!pad || pad != unwind->getFirstNonPHI() || depth == 64 ||
-        llvm::isa<kir::PHINode>(&*unwind->begin())) {
+    const kir::Instruction *first = unwind->getFirstNonPHI();
+    if (first && first->getOpcode() == kir::Instruction::CleanupPad &&
+        first == &*unwind->begin() && depth < 4096) {
+      out.push_back(Action{SymRef(), label(unwind)});
+      auto next = coff_cleanup_unwind.find(first);
+      unwind = next == coff_cleanup_unwind.end() ? nullptr : next->second;
+      continue;
+    }
+    const auto *pad = llvm::dyn_cast_or_null<kir::CatchSwitchInst>(first);
+    if (!pad || pad != &*unwind->begin() || depth >= 4096) {
       TPDE_LOG_ERR("COFF: an invoke unwinds to a pad TPDE does not take "
-                   "(a cleanup, a pad block with phis)");
+                   "(a landingpad, a pad block with phis)");
       return false;
     }
     for (unsigned i = 0; i < pad->handlerCount; ++i) {
@@ -5336,11 +5377,30 @@ bool KirCompilerBase<Adaptor, Derived, Config>::compile_catch_ret(
 
 template <typename Adaptor, typename Derived, typename Config>
 bool KirCompilerBase<Adaptor, Derived, Config>::compile_cleanup_pad(
-    const kir::Instruction *, const ValInfo &, u64) {
-  // kpp: a cleanup is a funclet, which TPDE does not write yet (backend.cpp's
-  // beyondTpde leaves such a function to LLVM)
-  TPDE_LOG_ERR("COFF: a cleanuppad's funclet is not written");
-  return false;
+    const kir::Instruction *inst, const ValInfo &, u64) {
+  // kpp: a cleanup is a funclet (CompilerX64's coff_funclet_*): a cleanuppad
+  // is its prologue, which the scope table names (its block's label), so the
+  // funclet's code begins with it; a cleanupret its epilogue, which returns
+  // to the handler (where it unwinds to only feeds the table).
+  if constexpr (is_coff) {
+    if (inst->getOpcode() == kir::Instruction::CleanupRet) {
+      derived()->coff_funclet_epilogue();
+      this->release_regs_after_return();
+      return true;
+    }
+    const auto &starts = derived()->coff_funclet_starts;
+    const u32 funclet = this->analyzer.block_funclet(this->cur_block_idx);
+    if (funclet == 0 || funclet != starts.size() ||
+        this->text_writer.offset() != starts.back()) {
+      TPDE_LOG_ERR("COFF: a cleanuppad not at its funclet's start");
+      return false;
+    }
+    derived()->coff_funclet_prologue();
+    return true;
+  } else {
+    TPDE_LOG_ERR("a cleanuppad outside Windows");
+    return false;
+  }
 }
 
 template <typename Adaptor, typename Derived, typename Config>
@@ -5354,13 +5414,19 @@ bool KirCompilerBase<Adaptor, Derived, Config>::coff_check_scope_table(
   };
   const auto &entries = derived()->coff_entries;
   const auto &calls = derived()->coff_calls;
+  const auto &starts = derived()->coff_funclet_starts;
   u32 func_begin = derived()->func_start_off;
   u32 func_end = this->text_writer.offset();
+  // (the parent's code, before the funclets)
+  u32 parent_end = starts.empty() ? func_end : derived()->coff_parent_end;
   const u8 *text = this->text_writer.begin_ptr();
+  if (!starts.empty() && parent_end != starts.front()) {
+    return fail("the parent's code does not end at the first funclet");
+  }
   for (size_t i = 0; i < entries.size(); ++i) {
     const auto &e = entries[i];
-    if (e.begin < func_begin || e.begin >= e.end || e.end > func_end) {
-      return fail("a range outside the function");
+    if (e.begin < func_begin || e.begin >= e.end || e.end > parent_end) {
+      return fail("a range outside the parent's code");
     }
     if (i != 0) {
       const auto &p = entries[i - 1];
@@ -5368,24 +5434,63 @@ bool KirCompilerBase<Adaptor, Derived, Config>::coff_check_scope_table(
         return fail("ranges that overlap or do not ascend");
       }
     }
+    // (a __finally entry's handler is a funclet's start)
+    if (!e.filter.valid() &&
+        !std::binary_search(starts.begin(), starts.end(), e.target_off)) {
+      return fail("a cleanup's entry names no funclet's start");
+    }
   }
+
+  // The funclets: each `push rbp; sub rsp, N; lea rbp, [rdx + frame_offset]`,
+  // frame_offset the parent prologue's (its saved registers, 16-aligned),
+  // N 16-aligned and enough for every call's stack (and each cleanupret's
+  // `add rsp, N` the same), in ascending order after the parent's code.
+  const u32 saved = std::popcount(this->register_file.clobbered &
+                                  this->cc_info->callee_saved_regs);
+  const u32 frame_offset = (saved * 8 + 15) / 16 * 16;
+  u32 alloc = 0;
+  for (size_t i = 0; i < starts.size(); ++i) {
+    const u8 *p = text + starts[i];
+    if (starts[i] + 12 > func_end || (i != 0 && starts[i] <= starts[i - 1]) ||
+        p[0] != 0x55 || p[1] != 0x48 || p[2] != 0x81 || p[3] != 0xEC ||
+        p[8] != 0x48 || p[9] != 0x8D || p[10] != 0x6A ||
+        p[11] != frame_offset) {
+      return fail("a funclet's prologue is not its parent's frame's");
+    }
+  }
+  for (u32 off : derived()->coff_funclet_size_offs) {
+    u32 n;
+    std::memcpy(&n, text + off, sizeof(n));
+    if (alloc == 0) {
+      alloc = n;
+    }
+    if (n != alloc || n % 16 != 0 || n < 32 ||
+        n < derived()->max_callee_stack_arg_size) {
+      return fail("a funclet's frame is not its calls'");
+    }
+  }
+
+  // The entries a return address is in: those of one range, the first whose
+  // end is past it (ranges ascend and do not overlap).
+  auto entries_at = [&](u32 off) {
+    auto it = std::partition_point(
+        entries.begin(), entries.end(), [off](const auto &e) {
+          return e.end <= off;
+        });
+    size_t first = it - entries.begin(), found = 0;
+    while (first + found < entries.size() &&
+           entries[first + found].begin <= off &&
+           off < entries[first + found].end) {
+      ++found;
+    }
+    return std::pair<size_t, size_t>{first, found};
+  };
   tpde::util::SmallVector<typename Derived::CoffScopeAction, 8> expected;
   for (const auto &call : calls) {
     if (call.chain == Derived::COFF_BOUNDARY) {
       continue;
     }
-    size_t found = 0;
-    size_t first = entries.size();
-    for (size_t i = 0; i < entries.size(); ++i) {
-      if (entries[i].begin <= call.ret_off && call.ret_off < entries[i].end) {
-        if (found == 0) {
-          first = i;
-        } else if (i != first + found) {
-          return fail("a call's entries are not one after another");
-        }
-        ++found;
-      }
-    }
+    auto [first, found] = entries_at(call.ret_off);
     if (call.chain == 0) {
       if (found != 0) {
         return fail("a call no invoke made is in a range");
@@ -5394,6 +5499,9 @@ bool KirCompilerBase<Adaptor, Derived, Config>::coff_check_scope_table(
     }
     if (call.tag == 0 || call.tag > coff_invokes.size()) {
       return fail("an invoke's call without its invoke");
+    }
+    if (call.ret_off >= parent_end) {
+      return fail("an invoke's call in a funclet");
     }
     if (text[call.ret_off] != 0x90) {
       return fail("an invoke's return address is not its nop");
@@ -5422,10 +5530,8 @@ bool KirCompilerBase<Adaptor, Derived, Config>::coff_check_scope_table(
     auto ref = this->adaptor->block_lookup_idx(&block);
     u32 target = this->text_writer.label_offset(
         this->block_labels[u32(this->analyzer.block_idx(ref))]);
-    for (const auto &e : entries) {
-      if (e.begin <= target && target < e.end) {
-        return fail("a catch's code is in a range");
-      }
+    if (entries_at(target).second != 0) {
+      return fail("a catch's code is in a range");
     }
   }
   return true;

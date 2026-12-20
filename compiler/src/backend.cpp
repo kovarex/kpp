@@ -868,22 +868,81 @@ namespace
     return false;
   }
 
-  // beyondTpde, of kir's function. For a COFF target (coff: Windows, where TPDE writes no cleanup funclets and no
-  // thread-local access, third_party/tpde/README.md) also:
-  // - one with a cleanuppad (a funclet: a local's destructor run while an exception passes) or a landingpad; TPDE takes
-  //   one whose pads are catchswitches and their catchpads alone (a try's catch, the catchswitch of a noexcept function
-  //   that may throw, target.hpp's seh()), writing their scope table;
+  // Whether a Windows function's exception handling is what TPDE's funclets do not take and kpp's code has (tpde-kir's
+  // KirAdaptor::analyze_funclets refuses it too, and more, but only once TPDE compiles the module, which a refusal makes
+  // it do again without the function): a landingpad; a dynamic or over-aligned alloca beside Windows' pads (the unwinder
+  // gives a funclet and a catch the frame's rsp); a cleanup whose blocks loop (an array's elements destroyed one by one).
+  bool windowsPadsBeyondTpde(const kir::Function& function)
+  {
+    bool pads = false;
+    for (const kir::BasicBlock& block : function)
+      if (const kir::Instruction* pad = block.getFirstNonPHI())
+        switch (pad->getOpcode())
+        {
+          case kir::Instruction::LandingPad:
+            return true;
+          case kir::Instruction::CleanupPad:
+          case kir::Instruction::CatchSwitch:
+          case kir::Instruction::CatchPad:
+            pads = true;
+            break;
+          default:
+            break;
+        }
+    if (!pads)
+      return false;
+    for (const kir::BasicBlock& block : function)
+      for (const kir::Instruction& instruction : block)
+        if (const auto* alloca = llvm::dyn_cast<kir::AllocaInst>(&instruction);
+            alloca && (!alloca->isStaticAlloca() || alloca->getAlign().value() > 16))
+          return true;
+    // (a depth-first walk of each cleanup's blocks by their normal edges: 1 on the path, 2 done)
+    std::vector<uint8_t> state(function.blockCount, 0);
+    std::vector<std::pair<const kir::BasicBlock*, unsigned>> path;
+    for (const kir::BasicBlock& entry : function)
+    {
+      const kir::Instruction* pad = entry.getFirstNonPHI();
+      if (!pad || pad->getOpcode() != kir::Instruction::CleanupPad || state[entry.getNumber()] != 0)
+        continue;
+      path.emplace_back(&entry, 0);
+      state[entry.getNumber()] = 1;
+      while (!path.empty())
+      {
+        auto& [block, next] = path.back();
+        if (next == block->successorCount())
+        {
+          state[block->getNumber()] = 2;
+          path.pop_back();
+          continue;
+        }
+        const kir::BasicBlock* successor = block->successor(next++);
+        if (successor->isEHPad())
+          continue;
+        if (state[successor->getNumber()] == 1)
+          return true;
+        if (state[successor->getNumber()] == 0)
+        {
+          state[successor->getNumber()] = 1;
+          path.emplace_back(successor, 0);
+        }
+      }
+    }
+    return false;
+  }
+
+  // beyondTpde, of kir's function. For a COFF target (coff: Windows, where TPDE writes no thread-local access,
+  // third_party/tpde/README.md) also:
+  // - one whose exception handling TPDE does not take (windowsPadsBeyondTpde); TPDE takes catchswitches and their
+  //   catchpads (a try's catch, the catchswitch of a noexcept function that may throw, target.hpp's seh()) and
+  //   cleanuppads (funclets: a local's destructor run while an exception passes), writing their scope table;
   // - one that reaches a thread-local variable (llvm.threadlocal.address, or the variable named otherwise);
   // - one that is dllexport.
   bool beyondTpde(const kir::Function& function, bool coff)
   {
     if (coff && function.dllStorage == kir::GlobalValue::DLLExportStorageClass)
       return true;
-    if (coff && function.hasPersonalityFn())
-      for (const kir::BasicBlock& block : function)
-        if (const kir::Instruction* pad = block.getFirstNonPHI();
-            pad && (pad->getOpcode() == kir::Instruction::CleanupPad || pad->getOpcode() == kir::Instruction::LandingPad))
-          return true;
+    if (coff && function.hasPersonalityFn() && windowsPadsBeyondTpde(function))
+      return true;
     for (unsigned i = 0; i < function.argCount; ++i)
       if (function.args[i].getType()->isVectorTy())
         return true;

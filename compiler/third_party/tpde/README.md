@@ -90,6 +90,15 @@ into an x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR), on Linux (clang) or W
     value used in a funclet or defined in one, no slot of a parent's value reused in the funclets, which allocate no
     callee-saved register (and the function's clobbered ones are checked to be the parent's), and no value in a
     register at a funclet's start; the derived compiler's `funclet_begin` is told of each.
+  - Windows' funclets' code (x64/CompilerX64.hpp): the parent's one epilogue goes before its first funclet
+    (`funclet_begin`, `coff_parent_epilogue`: `lea rsp, [rbp - 8n]`, the pops, `ret`; each return jumps to it), so the
+    parent's RUNTIME_FUNCTION ends there; each funclet is called by the unwinder with the parent's frame (the
+    establisher, rsp after the parent's pushes) in rdx and begins `push rbp; sub rsp, N; lea rbp, [rdx + 8n]`
+    (`coff_funclet_prologue`), so its code reads the parent's frame through rbp as the parent's does, and a cleanupret
+    is `add rsp, N; pop rbp; ret` (`coff_funclet_epilogue`). N is the function's room for calls' arguments (at least
+    32), patched when the function ends; each funclet has a RUNTIME_FUNCTION and an UNWIND_INFO of its own
+    (UWOP_ALLOC_SMALL or UWOP_ALLOC_LARGE, then UWOP_PUSH_NONVOL of rbp; no handler). A scope table's entry for a
+    cleanup is a __finally's: the funclet as its handler, no jump target (`coff_scope_table`).
 - tpde-kir/ is kpp's: tpde-llvm (src, include) compiling kpp's own IR (src/Kir/, kir) instead of an LLVM module, its
   `llvm::` IR classes `kir::`'s of the same names and members, LLVM 19's branches alone. Where it does what tpde-llvm
   does another way, the code is marked `kpp`: a value's number kept in kir's instruction (no lookup tables), a global's
@@ -103,16 +112,20 @@ into an x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR), on Linux (clang) or W
   COFF's sections (`coff_select_section`) and constructor lists (`coff_structors`), load the address of a dllimport, an
   extern_weak and a MinGW declared variable from the pointer that holds it (`coff_indirect_sym`: `__imp_name`, a
   `.refptr.name` stub), and leave to LLVM the global TPDE writes no COFF of (llvm.used, dllexport, a weak definition
-  outside a comdat) and the function with a thread-local access, a personality other than `__C_specific_handler`, a
-  landingpad or a cleanuppad (a funclet). Its exception handling is Windows' catches (`compile_invoke_coff`): an
-  invoke's chain read from the IR (`coff_unwind_actions`: each catchswitch's catchpads, a filter function and the
-  catchpad's block, then the catchswitch it unwinds to), a catchswitch no code, a catchpad's block where the unwinder
-  continues in the function's frame, a catchret a branch, a call's "funclet" bundle ignored, a pad's token no value;
-  an invoke is no dynamic alloca there (KirAdaptor's `coff`), so a catch runs with the body's rsp, and a function with
-  a dynamic alloca and an invoke is left to LLVM. Each such function's scope table is checked against its IR walked
-  anew (`coff_check_scope_table`: each call's return address in the ranges of exactly its invoke's actions, or in none,
-  and a nop there; no catch's code in a range; the ranges ascending, inside the function): a failure is an internal
-  error of the module's compile (`internal_error`). Its code for Windows calls as
+  outside a comdat) and the function with a thread-local access, a personality other than `__C_specific_handler` or
+  a landingpad. Its exception handling is Windows' catches and cleanups (`compile_invoke_coff`): an invoke's chain
+  read from the IR (`coff_unwind_actions`: a cleanuppad's funclet, then the pad its cleanupret unwinds to
+  (`coff_cleanup_unwind`); each catchswitch's catchpads, a filter function and the catchpad's block, then the
+  catchswitch it unwinds to), a catchswitch no code, a catchpad's block where the unwinder continues in the function's
+  frame, a catchret a branch, a cleanuppad its funclet's prologue and a cleanupret its epilogue, a call's "funclet"
+  bundle ignored, a pad's token no value; an invoke's call is made with every value in its stack slot (a funclet laid
+  out after a later use of a value reads it there); an invoke is no dynamic alloca there (KirAdaptor's `coff`), so a
+  catch runs with the body's rsp, and a function with a dynamic alloca and an invoke is left to LLVM. Each such
+  function's scope table is checked against its IR walked anew (`coff_check_scope_table`: each call's return address
+  in the ranges of exactly its invoke's actions, or in none, and a nop there; no catch's code in a range; no call of an
+  invoke in a funclet; the ranges ascending, inside the parent's code; each cleanup's handler a funclet's start, whose
+  prologue reads the parent's frame where the parent's prologue put it; the funclets' room for calls one size): a
+  failure is an internal error of the module's compile (`internal_error`). Its code for Windows calls as
   Windows x64 does (CCAssignerWin64 for the C and the fast convention; another leaves its function to LLVM), names
   `_fltused` where an MSVC module uses floating point, calls `__main` at the start of a MinGW `main`, and gives LLVM a
   function that calls a library function with an i128 or fp128 value, which Windows' libraries take by pointer. kpp's
