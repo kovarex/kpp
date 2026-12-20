@@ -446,7 +446,7 @@ struct ClangText
         return type(to, marked(mark, qualifiersAfter ? cv : "", inner, parenthesise), out);
       }
       case TyKind::Array:
-        return type(t->inner, inner + "[" + (t->count ? std::to_string(t->count) : std::string()) + "]", out);
+        return type(t->inner, inner + "[" + (t->count || t->isZeroBound() ? std::to_string(t->count) : std::string()) + "]", out);
       case TyKind::Function:
       {
         if (t->isCConvention())

@@ -713,7 +713,8 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
       }
     return assignableFromSelf(t, move, form);
   };
-  if (name == "isArray") return one() && one()->kind == TyKind::Array;
+  // (`T[0]`, the zero-length array clang takes, is none: clang's __is_array, which std::is_array is, says so)
+  if (name == "isArray") return one() && one()->kind == TyKind::Array && !one()->isZeroBound();
   if (name == "isPointer") return one() && one()->kind == TyKind::Pointer;
   if (name == "isEnum") return one() && one()->kind == TyKind::Enum;
   if (name == "isExplicitType") // (design.md 33: `using X = explicit u16;`)
@@ -2290,8 +2291,8 @@ auto GlobalScope::Impl::triviallyDestructible(const Ty* t, int depth) -> std::op
     return std::nullopt;
   if (t->isReference())
     return true;
-  if (const Ty* u = types.unqualified(t); u->kind == TyKind::Array && u->count == 0)
-    return false; // `int[]`: no object of it to destroy, as the libraries answer
+  if (const Ty* u = types.unqualified(t); u->isUnboundedArray())
+    return false; // `int[]`: no object of it to destroy, as the libraries answer (`int[0]` is one of no elements, as clang has it)
   if (const Ty* closure = closureWithCaptures(t))
   {
     // A closure: destroyed as the parts it holds by value are.
@@ -2547,8 +2548,8 @@ auto GlobalScope::Impl::defaultConstructible(const Ty* t, int depth, ClassDecl* 
   if (t->isReference())
     return false;
   const Ty* u = types.unqualified(t);
-  if (u->kind == TyKind::Array && u->count == 0)
-    return false; // an array of no known bound: no object of it (`int[]`, as the libraries answer)
+  if (u->isUnboundedArray())
+    return false; // an array of no known bound: no object of it (`int[]`, as the libraries answer; `int[0]` is one, as clang has it)
   while (u->kind == TyKind::Array)
     u = types.unqualified(u->inner);
   if (u->kind == TyKind::Void || u->kind == TyKind::Function)
@@ -2648,8 +2649,8 @@ auto GlobalScope::Impl::triviallyDefaultConstructible(const Ty* t, int depth) ->
     return std::nullopt;
   if (t->isReference())
     return false;
-  if (const Ty* u = types.unqualified(t); u->kind == TyKind::Array && u->count == 0)
-    return false; // `int[]`: no object of it, as the libraries answer
+  if (const Ty* u = types.unqualified(t); u->isUnboundedArray())
+    return false; // `int[]`: no object of it, as the libraries answer (`int[0]` is one, as clang has it)
   if (closureWithCaptures(t))
     return false; // a closure of a lambda-capture has no default constructor
   if (FunctionDecl* f = enumWithConstructors(t) ? chooseConstructor(types.unqualified(t), {}, nullptr, nullptr) : nullptr; f && !defaultedWhereDeclared(f))
@@ -3604,7 +3605,7 @@ auto GlobalScope::Impl::declaredMemberType(const MemberExpr* m, const Ty* t, Typ
   auto without = [&](auto& self, const Ty* x) -> const Ty*
   {
     if (x->kind == TyKind::Array && x->inner)
-      return types.array(self(self, x->inner), x->count);
+      return types.arrayLike(x, self(self, x->inner));
     return types.qualified(types.unqualified(x), x->isConst && !(m->objectQualifiers & 1), x->isVolatile && !(m->objectQualifiers & 2));
   };
   return without(without, t);

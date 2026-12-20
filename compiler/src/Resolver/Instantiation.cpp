@@ -3108,7 +3108,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
             !(ctx.subst && ctx.subst->find(l.decl)))
           return types.dependentArray(element, l.decl);
       }
-      return types.array(element, n && *n > 0 ? uint32_t(*n) : 0);
+      return types.array(element, n && *n > 0 ? uint32_t(*n) : 0, n && *n == 0); // (`T[0]`: a type of its own)
     }
     case NodeKind::FunctionType:
     {
@@ -3655,7 +3655,7 @@ auto GlobalScope::Impl::withCConvention(const Ty* t, bool nested, int depth) -> 
       const Ty* r = t->kind == TyKind::Pointer ? types.pointer(inner)
                     : t->kind == TyKind::LRef  ? types.lref(inner)
                     : t->kind == TyKind::RRef  ? types.rref(inner)
-                                               : types.array(inner, t->count);
+                                               : types.arrayLike(t, inner);
       return types.qualified(r, t->isConst, t->isVolatile);
     }
     case TyKind::Function:
@@ -3819,7 +3819,7 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
       if (t && t->kind == TyKind::Array && literal && literal->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(literal)->args.size() == 1 &&
           (types.unqualified(t->inner)->kind == TyKind::Char || types.unqualified(t->inner)->kind == TyKind::Int))
         literal = static_cast<BraceInitExpr*>(literal)->args[0];
-      if (t && t->kind == TyKind::Array && t->count == 0 && literal && literal->kind == NodeKind::LiteralExpr &&
+      if (t && t->kind == TyKind::Array && t->count == 0 && !t->isZeroBound() && literal && literal->kind == NodeKind::LiteralExpr &&
           static_cast<LiteralExpr*>(literal)->literalKind == TokenKind::String)
       {
         if (std::optional<ConstValue> s = constString(static_cast<LiteralExpr*>(literal), ctx))
@@ -3827,7 +3827,7 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
         else if (const Ty* wide = stringLiteralArray(literal, types.pointer(t->inner), types))
           t = types.array(t->inner, wide->count); // `const wchar_t w[] = L"abc"`: its code units and the null
       }
-      else if (t && t->kind == TyKind::Array && t->count == 0 && v->init && v->init->kind == NodeKind::BraceInitExpr)
+      else if (t && t->kind == TyKind::Array && t->count == 0 && !t->isZeroBound() && v->init && v->init->kind == NodeKind::BraceInitExpr)
       {
         // `double a[] = {1, 2}`: an element for each value, or for each run of values an element
         // takes with its braces elided (`In a[] = {1, 2, 3, 4}`: two, D, 2026-11-06: it was four).
@@ -3842,7 +3842,7 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
         };
         t = types.array(t->inner, uint32_t(elementsFromValues(t->inner, values, typeOf, ctx.subst)));
       }
-      else if (t && t->kind == TyKind::Array && t->count == 0 && v->init && v->init->kind == NodeKind::FunctionalCastExpr &&
+      else if (t && t->kind == TyKind::Array && t->count == 0 && !t->isZeroBound() && v->init && v->init->kind == NodeKind::FunctionalCastExpr &&
                !static_cast<FunctionalCastExpr*>(v->init)->braced && !static_cast<FunctionalCastExpr*>(v->init)->args.empty())
       {
         // `int a[](1, 2, 3)` (C++20, [dcl.init.general] 16.5): an element for each value, none elided.
@@ -3854,7 +3854,7 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
       }
       // A static data member declared without its bound (`static Type const types[];`) has the
       // bound of its out-of-line definition (`Highlights::types[] = {...}`), as in C++.
-      if (t && t->kind == TyKind::Array && t->count == 0 && !v->init)
+      if (t && t->kind == TyKind::Array && t->count == 0 && !t->isZeroBound() && !v->init)
       {
         auto it = variableDefinitions.find(v);
         if (it != variableDefinitions.end() && it->second != v)
@@ -3871,7 +3871,7 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
       // A constexpr variable is const (`decltype(COUNT)` is `const int`), an array of them of
       // const elements; one whose type is deduced stays as deduced.
       if ((v->flags & DF_Constexpr) && t && t->isKnown() && !t->isReference() && !containsAuto(t))
-        t = t->kind == TyKind::Array ? types.array(types.qualified(t->inner, true, false), t->count) : types.qualified(t, true, false);
+        t = t->kind == TyKind::Array ? types.arrayLike(t, types.qualified(t->inner, true, false)) : types.qualified(t, true, false);
       // `static constexpr auto parts = { Part(A), Part(B) };`, `constexpr auto numbers = { 5, 6, 7 };`: an InitializerList of the
       // elements' type ([dcl.type.auto.deduct] 4), from the copy of the initializer that a walk of its own types under the
       // class's arguments (constInitializerOf, the copy constant evaluation reads): a class template's instance has its own
@@ -4691,7 +4691,7 @@ auto GlobalScope::Impl::arrayQualifiersOff(const Ty* a, bool isConst, bool isVol
                 : types.qualified(types.unqualified(a->inner), a->inner->isConst && !isConst, a->inner->isVolatile && !isVolatile);
   // (an array whose bound is a parameter keeps it: `const T` deduced from partial ordering's `const U[N]` is U[N], which
   // until 2026-12-01 lost N, so that neither of `S<const T>` and `S<const T[N]>` was at least as specialized as the other)
-  return e == a->inner ? a : a->decl ? types.dependentArray(e, a->decl) : types.array(e, a->count);
+  return e == a->inner ? a : a->decl ? types.dependentArray(e, a->decl) : types.arrayLike(a, e);
 }
 
 auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int depth) -> void
@@ -5907,7 +5907,7 @@ auto GlobalScope::Impl::substitute(const Ty* t, const Subst& s, int depth) -> co
           return types.dependentArray(substitute(t->inner, s, depth), bound->decl); // N bound to another parameter M: `T[M]`
         return types.dependentArray(substitute(t->inner, s, depth), t->decl);
       }
-      return types.array(substitute(t->inner, s, depth), t->count);
+      return types.arrayLike(t, substitute(t->inner, s, depth));
     case TyKind::MemberPointer:
       return types.memberPointer(substitute(t->inner, s, depth), t->args.empty() ? nullptr : substitute(t->args[0], s, depth));
     case TyKind::Member:

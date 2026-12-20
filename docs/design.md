@@ -448,6 +448,11 @@ re2, a vendor's SDK) gets a thin C interface or a port.
   of its own, its alignment counts, and its elements are the union's storage from its start and what follows the
   union; sizeof of a `[0]` one is 0 and a range-for over it takes no element. Alone in a union it is an error (C++
   makes that union one of no size, where every kpp object has one), and so is a member length that is no constant.
+- **Zero-length arrays.** `T[0]` (the extension clang and g++ take) is a type of its own, neither `T[]` nor any
+  `T[N]`: `isSame<T[0], T[]>` is false, a partial specialization or overload for `T[]` does not take it while one for
+  `T[0]` does, and `T[N]` deduces no N from it. Its traits are clang's builtins' (which libc++'s std traits are): an
+  object of no elements, of 0 bytes, constructed and destroyed as its element type is (isDefaultConstructible,
+  isTriviallyDestructible, isTrivial true for `i32[0]`), and isArray false.
 - **alloca.** `alloca` (imported with malloc.h) and `_alloca` allocate stack memory, aligned to 16, that lasts until
   the calling function returns, in a loop or an ended block too. A compile-time evaluation that reaches either is no
   constant.
