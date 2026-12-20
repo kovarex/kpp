@@ -675,7 +675,11 @@
           if (!in.c)
             for (size_t k = 0; k < body.size();)
             {
-              if (body[k] == '"' || (body[k] == '\'' && !(k > 0 && isalnum((unsigned char)body[k - 1]))))
+              // (a comment, which the constant keeps, is no code: a quote in it opened a literal, which took the code
+              // after it for a literal, its NULL left, and a literal after it for code, a "NULL" in it written "nullptr")
+              if (size_t end = commentEnd(body, k); end != std::string::npos)
+                k = end;
+              else if (body[k] == '"' || (body[k] == '\'' && !(k > 0 && isalnum((unsigned char)body[k - 1]))))
               {
                 size_t e = k + 1;
                 while (e < body.size() && body[e] != body[k])

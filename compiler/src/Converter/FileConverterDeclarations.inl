@@ -2190,6 +2190,11 @@
       size_t from = 0;
       for (size_t i = 0; i < t.size(); ++i)
       {
+        if (size_t end = commentEnd(t, i); end != std::string::npos)
+        {
+          i = end - 1; // (a comment is no code, and a quote in it opens no literal)
+          continue;
+        }
         if (t[i] == '"' || (t[i] == '\'' && !isDigitSeparator(t, i)))
         {
           // (a literal is no code: past its end, a raw one's at its delimiter)
@@ -2846,7 +2851,9 @@
       std::vector<size_t> open;
       size_t call = std::string::npos;
       for (size_t k = 0; k < end; ++k)
-        if (body[k] == '"' || body[k] == '\'')
+        if (size_t comment = commentEnd(body, k); comment != std::string::npos)
+          k = comment - 1; // (a comment: no parentheses, no literals)
+        else if (body[k] == '"' || (body[k] == '\'' && !isDigitSeparator(body, k)))
         {
           for (char quote = body[k++]; k < end && body[k] != quote; ++k)
             k += body[k] == '\\';

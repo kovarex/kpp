@@ -371,13 +371,18 @@ namespace
       }
       return k;
     };
-    // (the position after the bracket that closes the one at k, string and character literals skipped)
+    // (the position after the bracket that closes the one at k, comments and string and character literals skipped)
     auto matching = [&](size_t k) -> size_t
     {
       int depth = 0;
       for (; k < text.size(); ++k)
       {
         char c = text[k];
+        if (size_t end = commentEnd(text, k); end != std::string::npos)
+        {
+          k = end - 1;
+          continue;
+        }
         if (c == '"' || (c == '\'' && !isDigitSeparator(text, k)))
         {
           for (++k; k < text.size() && text[k] != c; ++k)
@@ -399,7 +404,12 @@ namespace
         return matching(k);
       for (; k < text.size(); ++k)
       {
-        if (text[k] == '(' || text[k] == '{')
+        if (size_t end = commentEnd(text, k); end != std::string::npos)
+          k = end - 1;
+        else if (text[k] == '"' || (text[k] == '\'' && !isDigitSeparator(text, k)))
+          for (char quote = text[k++]; k < text.size() && text[k] != quote; ++k)
+            k += text[k] == '\\';
+        else if (text[k] == '(' || text[k] == '{')
         {
           k = matching(k);
           if (k == std::string::npos)
@@ -1110,6 +1120,11 @@ namespace
           size_t comma = 14;
           for (int depth = 0; comma < code.size(); ++comma)
           {
+            if (size_t end = commentEnd(code, comma); end != std::string_view::npos)
+            {
+              comma = end - 1; // (a comment: no commas)
+              continue;
+            }
             if (code[comma] == '"')
               break;
             depth += code[comma] == '(';
@@ -1187,6 +1202,20 @@ namespace
     std::string stripped;
     for (size_t i = 0; i < debug.size();)
     {
+      // (comments and literals as they are: an `assert(` in them is none, and a quote in a comment opens no literal)
+      size_t skipped = commentEnd(debug, i);
+      if (skipped == std::string::npos && (debug[i] == '"' || (debug[i] == '\'' && !isDigitSeparator(debug, i))))
+      {
+        for (skipped = i + 1; skipped < debug.size() && debug[skipped] != debug[i];)
+          skipped += debug[skipped] == '\\' ? 2 : 1;
+        skipped = std::min(skipped + 1, debug.size());
+      }
+      if (skipped != std::string::npos)
+      {
+        stripped.append(debug, i, skipped - i);
+        i = skipped;
+        continue;
+      }
       // `([&] { assert(...); }())`, the converter's assert in an expression, or `assert(...)`
       size_t lambda = debug.compare(i, 14, "([&] { assert(") == 0 ? i : std::string::npos;
       size_t call = lambda == std::string::npos && debug.compare(i, 7, "assert(") == 0 && (i == 0 || !isIdentChar(debug[i - 1])) ? i : std::string::npos;
@@ -1200,6 +1229,11 @@ namespace
       size_t k = open;
       for (; k < debug.size(); ++k)
       {
+        if (size_t end = commentEnd(debug, k); end != std::string::npos)
+        {
+          k = end - 1;
+          continue;
+        }
         if (debug[k] == '"' || (debug[k] == '\'' && !isDigitSeparator(debug, k)))
         {
           char quote = debug[k];

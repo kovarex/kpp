@@ -199,6 +199,79 @@
     return end == std::string_view::npos ? std::string_view::npos : end + closing.size();
   }
 
+  // Where the comment that starts at i of a text of code ends: past a block comment's `*/` (the text's end where none
+  // closes it), at the line end a line comment runs to (the text's end where none does); npos where no comment starts
+  // there. Every scan of code text that steps over string and character literals by their quotes steps over comments
+  // too, before it looks for a quote: an apostrophe or a quote in a comment (`/* don't */`) is no literal's, which would
+  // take the code after it for text and a literal after it for code (abseil's any_invocable.h).
+  size_t commentEnd(std::string_view text, size_t i)
+  {
+    if (i + 1 >= text.size() || text[i] != '/')
+      return std::string_view::npos;
+    if (text[i + 1] == '*')
+    {
+      size_t close = text.find("*/", i + 2);
+      return close == std::string_view::npos ? text.size() : close + 2;
+    }
+    if (text[i + 1] == '/')
+      return std::min(text.find('\n', i), text.size());
+    return std::string_view::npos;
+  }
+
+  // The `)` that closes the `(` at open of a text of code, past comments and string and character literals (raw ones
+  // whole); npos where none does.
+  size_t closingParenthesis(std::string_view text, size_t open)
+  {
+    int depth = 0;
+    for (size_t k = open; k < text.size(); ++k)
+      if (size_t end = commentEnd(text, k); end != std::string_view::npos)
+        k = end - 1;
+      else if (size_t raw = rawStringEnd(text, k); raw != std::string_view::npos)
+        k = raw - 1;
+      else if (text[k] == '"' || (text[k] == '\'' && !isDigitSeparator(text, k)))
+      {
+        char quote = text[k];
+        for (++k; k < text.size() && text[k] != quote; ++k)
+          k += text[k] == '\\';
+      }
+      else if (text[k] == '(')
+        ++depth;
+      else if (text[k] == ')' && --depth == 0)
+        return k;
+    return std::string_view::npos;
+  }
+
+  // text with each comment outside its literals one space (a raw string literal whole): `"/*"` in a string is no comment's
+  // start, which a search for `/*` took for one.
+  std::string commentsAsSpaces(std::string_view text)
+  {
+    std::string out;
+    out.reserve(text.size());
+    for (size_t i = 0; i < text.size();)
+      if (size_t end = commentEnd(text, i); end != std::string_view::npos)
+      {
+        out += ' ';
+        i = end;
+      }
+      else if (size_t raw = rawStringEnd(text, i); raw != std::string_view::npos)
+      {
+        out.append(text.substr(i, raw - i));
+        i = raw;
+      }
+      else if (text[i] == '"' || (text[i] == '\'' && !isDigitSeparator(text, i)))
+      {
+        size_t e = i + 1;
+        while (e < text.size() && text[e] != text[i])
+          e += text[e] == '\\' ? 2 : 1;
+        e = std::min(e + 1, text.size());
+        out.append(text.substr(i, e - i));
+        i = e;
+      }
+      else
+        out += text[i++];
+    return out;
+  }
+
   // A macro's text with its line continuations (a backslash ending a line, or the text: Agui's
   // Transform.cpp continues `#define E(x, y)` onto an empty line) and its line ends as spaces.
   // Every other backslash stays: an escape in a literal (llex.c's `#define currIsNewline(ls)
@@ -229,6 +302,17 @@
     std::string out;
     for (size_t i = 0; i < body.size();)
     {
+      // (a comment's runs of spaces one each too, but a quote in it opens no literal: `/* it's */ "a  b"` kept the
+      // spaces of the code after the comment and made the string's one)
+      if (size_t end = commentEnd(body, i); end != std::string_view::npos)
+      {
+        for (; i < end; ++i)
+          if (body[i] != ' ' && body[i] != '\t')
+            out += body[i];
+          else if (body[i - 1] != ' ' && body[i - 1] != '\t')
+            out += ' ';
+        continue;
+      }
       if (size_t raw = rawStringEnd(body, i); raw != std::string_view::npos)
       {
         out += body.substr(i, raw - i);

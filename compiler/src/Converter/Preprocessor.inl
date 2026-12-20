@@ -514,7 +514,7 @@
         blank(i, end);
         i = end;
       }
-      else if (ch == '"' || ch == '\'')
+      else if (ch == '"' || (ch == '\'' && !isDigitSeparator(out, i))) // (`1'000`: no literal, which ran over a comment)
       {
         size_t j = i + 1;
         while (j < out.size() && out[j] != ch && out[j] != '\n')
@@ -565,7 +565,8 @@
       else if (isdigit((unsigned char)s[i]) || (s[i] == '.' && i + 1 < to && isdigit((unsigned char)s[i + 1])))
       {
         // (a number, with its suffix and its exponent's sign: `1e-5f`, `0x1p+3`)
-        for (++i; i < to && (isIdentChar(s[i]) || s[i] == '.' || ((s[i] == '+' || s[i] == '-') && strchr("eEpP", s[i - 1]))); ++i)
+        for (++i; i < to && (isIdentChar(s[i]) || s[i] == '.' || (s[i] == '\'' && isDigitSeparator(s, i)) ||
+                             ((s[i] == '+' || s[i] == '-') && strchr("eEpP", s[i - 1]))); ++i)
           ;
       }
       else
@@ -896,7 +897,7 @@
     auto scanBraces = [](const std::string& text, size_t from, size_t to, Braces& braces)
     {
       for (size_t i = from; i < to; ++i)
-        if (text[i] == '"' || text[i] == '\'')
+        if (text[i] == '"' || (text[i] == '\'' && !isDigitSeparator(text, i)))
         {
           char quote = text[i++];
           while (i < to && text[i] != quote && text[i] != '\n')
@@ -1172,7 +1173,7 @@
       if (p < end && was[p] != '#' && was.compare(pos, end - pos, now, pos, end - pos) == 0 && !skipped(p))
       {
         for (size_t i = p; i < end;)
-          if (was[i] == '"' || was[i] == '\'')
+          if (was[i] == '"' || (was[i] == '\'' && !isDigitSeparator(was, i)))
           {
             char quote = was[i++];
             while (i < end && was[i] != quote)
@@ -1703,10 +1704,10 @@
                 }
                 else if (text.compare(close, 2, "/*") == 0)
                 {
-                  size_t commentEnd = text.find("*/", close + 2);
-                  if (commentEnd == std::string_view::npos)
+                  size_t commentClose = text.find("*/", close + 2);
+                  if (commentClose == std::string_view::npos)
                     return;
-                  close = commentEnd + 1;
+                  close = commentClose + 1;
                   use += ' ';
                 }
                 else if (text[close] == '\\' && close + 1 < text.size() && text[close + 1] == '\n')

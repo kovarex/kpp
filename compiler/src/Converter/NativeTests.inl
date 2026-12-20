@@ -25,7 +25,12 @@ static std::string withoutEnclosingParentheses(const std::string& expression)
   for (size_t k = 0; k < expression.size(); ++k)
   {
     char c = expression[k];
-    if (c == '"' || c == '\'')
+    if (size_t end = commentEnd(expression, k); end != std::string::npos)
+    {
+      k = end - 1; // (a comment: no brackets, no literals)
+      continue;
+    }
+    if (c == '"' || (c == '\'' && !isDigitSeparator(expression, k)))
     {
       for (++k; k < expression.size() && expression[k] != c; ++k)
         k += expression[k] == '\\';
@@ -60,7 +65,12 @@ static std::string withTestMarksResolved(std::string text)
     for (size_t k = 0; k < inner.size(); ++k)
     {
       char c = inner[k];
-      if (c == '"' || c == '\'')
+      if (size_t end = commentEnd(inner, k); end != std::string::npos)
+      {
+        k = end - 1; // (a comment: no brackets, no literals)
+        continue;
+      }
+      if (c == '"' || (c == '\'' && !isDigitSeparator(inner, k)))
       {
         for (++k; k < inner.size() && inner[k] != c; ++k)
           k += inner[k] == '\\';

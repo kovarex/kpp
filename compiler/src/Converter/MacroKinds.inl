@@ -247,11 +247,7 @@
   // preprocessor did; a constant of it would be wrong.
   bool isSplicedMacroBody(std::string body)
   {
-    for (size_t c = body.find("/*"); c != std::string::npos; c = body.find("/*", c))
-    {
-      size_t e = body.find("*/", c + 2);
-      body.replace(c, (e == std::string::npos ? body.size() : e + 2) - c, " ");
-    }
+    body = commentsAsSpaces(body); // (outside its literals: a `"/*"` is no comment)
     if (body.find_first_not_of(" \t") == std::string::npos)
       return true;
     {
@@ -816,6 +812,11 @@
     int depth = 0;
     for (size_t k = 0; k <= text.size(); ++k)
     {
+      if (size_t end = k < text.size() ? commentEnd(text, k) : std::string::npos; end != std::string::npos)
+      {
+        k = end - 1; // (a comment: no commas, no literals)
+        continue;
+      }
       if (k < text.size() && (text[k] == '"' || (text[k] == '\'' && !isDigitSeparator(text, k))))
       {
         char quote = text[k];
@@ -867,7 +868,12 @@
     for (size_t i = 0; i < body.size();)
     {
       char c = body[i];
-      if (c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
+      if (size_t end = commentEnd(body, i); end != std::string::npos)
+      {
+        out.append(body, i, end - i); // (a comment as written: no parameters, no literals)
+        i = end;
+      }
+      else if (c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
       {
         size_t e = i + 1;
         for (; e < body.size() && body[e] != c; ++e)
@@ -942,19 +948,7 @@
     size_t open = body.find_first_not_of(" \t", e);
     if (open == std::string::npos || body[open] != '(')
       return std::nullopt;
-    size_t close = open + 1;
-    for (int nesting = 1; close < body.size(); ++close)
-      if (body[close] == '"' || (body[close] == '\'' && !isDigitSeparator(body, close)))
-      {
-        char quote = body[close];
-        for (++close; close < body.size() && body[close] != quote; ++close)
-          if (body[close] == '\\')
-            ++close;
-      }
-      else if (body[close] == '(')
-        ++nesting;
-      else if (body[close] == ')' && --nesting == 0)
-        break;
+    size_t close = closingParenthesis(body, open);
     if (close != b)
       return std::nullopt;
     FunctionMacroText macro = functions(body.substr(a, e - a));
@@ -1039,19 +1033,7 @@
         if (open < body.size() && body[open] == '(' && previous != "." && previous != "->")
           if (FunctionMacroText macro = functions(name); macro.params && macro.body)
           {
-            size_t close = open + 1;
-            for (int nesting = 1; close < body.size(); ++close)
-              if (body[close] == '"' || (body[close] == '\'' && !isDigitSeparator(body, close)))
-              {
-                char quote = body[close];
-                for (++close; close < body.size() && body[close] != quote; ++close)
-                  if (body[close] == '\\')
-                    ++close;
-              }
-              else if (body[close] == '(')
-                ++nesting;
-              else if (body[close] == ')' && --nesting == 0)
-                break;
+            size_t close = closingParenthesis(body, open);
             if (close < body.size() &&
                 textCanBeNoConstant(functionMacroWithArguments(*macro.params, *macro.body, macroArgumentsOf(body.substr(open + 1, close - open - 1))),
                                     objects, functionMacroNames, varyingNames, depth, &functions))
@@ -1185,7 +1167,12 @@
     std::string out;
     for (size_t i = 0; i < text.size();)
     {
-      if (text[i] == '"' || (text[i] == '\'' && !isDigitSeparator(text, i)))
+      if (size_t end = commentEnd(text, i); end != std::string::npos)
+      {
+        out.append(text, i, end - i); // (a comment as written: no pragmas, no literals)
+        i = end;
+      }
+      else if (text[i] == '"' || (text[i] == '\'' && !isDigitSeparator(text, i)))
       {
         size_t e = i + 1;
         while (e < text.size() && text[e] != text[i])
@@ -1222,12 +1209,7 @@
   // (diagnosticPragmaEnd).
   std::string splicedMacroText(std::string body, const std::map<std::string, std::string>& objects, int depth = 0)
   {
-    body = withoutDiagnosticPragmas(body);
-    for (size_t c = body.find("/*"); c != std::string::npos; c = body.find("/*", c))
-    {
-      size_t e = body.find("*/", c + 2);
-      body.replace(c, (e == std::string::npos ? body.size() : e + 2) - c, " ");
-    }
+    body = commentsAsSpaces(withoutDiagnosticPragmas(body)); // (outside its literals: a `"/*"` is no comment)
     static const std::set<std::string> conventions = {"__vectorcall", "__cdecl", "__stdcall", "__fastcall", "__thiscall"};
     std::string out;
     for (size_t i = 0; i < body.size();)

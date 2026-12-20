@@ -1,0 +1,14 @@
+private typedef struct first_ctx_st
+{
+  int bits;
+} GEN_CTXOffirst;
+
+extern "C" size_t first_label_size(void)
+{
+  return /* it's */ (sizeof("it's GEN_CTX") + (0) * sizeof(GEN_CTXOffirst));
+}
+
+extern "C" size_t first_context_size(void)
+{
+  return /* it's */ (sizeof("it's GEN_CTX") + (1) * sizeof(GEN_CTXOffirst)) - /* it's */ (sizeof("it's GEN_CTX") + (0) * sizeof(GEN_CTXOffirst));
+}

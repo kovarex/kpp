@@ -477,7 +477,7 @@
         else if (isIdentChar(c))
         {
           uint32_t b = i;
-          while (i < e.size() && (isIdentChar(e[i]) || (isdigit((unsigned char)e[b]) && e[i] == '.')))
+          while (i < e.size() && (isIdentChar(e[i]) || (isdigit((unsigned char)e[b]) && (e[i] == '.' || (e[i] == '\'' && isDigitSeparator(e, i))))))
             ++i;
           ts.push_back({b, i, 'w', std::string_view(e).substr(b, i - b)});
         }

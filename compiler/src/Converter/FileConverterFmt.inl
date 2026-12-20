@@ -1363,6 +1363,13 @@
       for (size_t i = 0; i < t.size();)
       {
         char c = t[i];
+        // (a comment as written: its words are no calls, and a quote in it opens no literal)
+        if (size_t end = commentEnd(t, i); end != std::string::npos)
+        {
+          out.append(t, i, end - i);
+          i = end;
+          continue;
+        }
         if (c == '"' || (c == '\'' && !isDigitSeparator(t, i)) || (c == 'R' && i + 1 < t.size() && t[i + 1] == '"' && !(i > 0 && isIdentChar(t[i - 1]))))
         {
           size_t e = literalEnd(i);
@@ -1436,7 +1443,9 @@
         for (size_t k = open + 1; k < close; ++k)
         {
           char d = t[k];
-          if (d == '"' || (d == '\'' && !isDigitSeparator(t, k)) || (d == 'R' && k + 1 < t.size() && t[k + 1] == '"' && !isIdentChar(t[k - 1])))
+          if (size_t end = commentEnd(t, k); end != std::string::npos)
+            k = std::min(end, close) - 1; // (a comment: no commas, no literals)
+          else if (d == '"' || (d == '\'' && !isDigitSeparator(t, k)) || (d == 'R' && k + 1 < t.size() && t[k + 1] == '"' && !isIdentChar(t[k - 1])))
           {
             size_t e = literalEnd(k);
             if (e == std::string::npos || e > close)

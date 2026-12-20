@@ -720,6 +720,11 @@
         for (size_t k = open; k < b.size(); ++k)
         {
           char c = b[k];
+          if (size_t end = commentEnd(b, k); end != std::string_view::npos)
+          {
+            k = end - 1; // (a comment: no parentheses, no literals)
+            continue;
+          }
           if (c == '"' || c == '\'')
           {
             for (++k; k < b.size() && b[k] != c; ++k)
@@ -1533,6 +1538,12 @@
       std::string out;
       for (size_t i = 0; i < body.size();)
       {
+        if (size_t end = commentEnd(body, i); end != std::string::npos)
+        {
+          out.append(body, i, end - i); // (a comment as written: no macros, no literals)
+          i = end;
+          continue;
+        }
         if (body[i] == '"' || body[i] == '\'')
         {
           size_t k = i + 1;
@@ -2157,7 +2168,9 @@
         for (size_t k = 0, nesting = 0; k < text.size(); ++k)
         {
           char c = text[k];
-          if (c == '"' || c == '\'')
+          if (size_t end = commentEnd(text, k); end != std::string::npos)
+            k = end - 1; // (a comment: no commas, no literals)
+          else if (c == '"' || c == '\'')
           {
             for (++k; k < text.size() && text[k] != c; ++k)
               if (text[k] == '\\')
@@ -2438,7 +2451,9 @@
         for (size_t k = 0; k < text.size() && close == std::string::npos; ++k)
         {
           char c = text[k];
-          if (c == '"' || c == '\'')
+          if (size_t end = commentEnd(text, k); end != std::string::npos)
+            k = end - 1; // (a comment: no parentheses, no literals)
+          else if (c == '"' || c == '\'')
           {
             for (++k; k < text.size() && text[k] != c; ++k)
               if (text[k] == '\\')
@@ -3253,6 +3268,11 @@
       for (size_t k = first; k <= last; ++k)
       {
         char d = text[k];
+        if (size_t end = commentEnd(text, k); end != std::string::npos && end <= last)
+        {
+          k = end - 1; // (a comment: no braces, no literals)
+          continue;
+        }
         if (d == '"' || d == '\'')
         {
           for (++k; k < last && text[k] != d; ++k)
@@ -3882,7 +3902,9 @@
         for (int depth = 0; k < text.size(); ++k)
         {
           char ch = text[k];
-          if (ch == '"' || (ch == '\'' && !isDigitSeparator(text, k)))
+          if (size_t end = commentEnd(text, k); end != std::string::npos)
+            k = end - 1; // (a comment: no commas, no literals)
+          else if (ch == '"' || (ch == '\'' && !isDigitSeparator(text, k)))
             for (++k; k < text.size() && text[k] != ch; ++k)
               k += text[k] == '\\';
           else if (ch == '(' || ch == '[' || ch == '{')
@@ -4311,7 +4333,9 @@
             int inner = 0;
             size_t close = i;
             for (; close < expansion.size(); ++close)
-              if (expansion[close] == '"' || expansion[close] == '\'')
+              if (size_t end = commentEnd(expansion, close); end != std::string::npos)
+                close = end - 1; // (a comment: no parentheses, no literals)
+              else if (expansion[close] == '"' || expansion[close] == '\'')
                 close = skipQuoted(close) - 1;
               else if (expansion[close] == '(')
                 ++inner;
@@ -4428,6 +4452,11 @@
       for (size_t i = 0; i < text.size(); ++i)
       {
         char c = text[i];
+        if (size_t end = commentEnd(text, i); end != std::string::npos)
+        {
+          i = end - 1; // (a comment: no braces, no literals)
+          continue;
+        }
         if (c == '"' || c == '\'')
         {
           for (++i; i < text.size() && text[i] != c; ++i)
@@ -5313,7 +5342,13 @@
       for (size_t i = 0; i < expansion.size();)
       {
         char ch = expansion[i];
-        if (ch == '"' || ch == '\'')
+        if (size_t end = commentEnd(expansion, i); end != std::string::npos)
+        {
+          out.append(expansion, i, end - i); // (a comment as written, white space between a keyword and its tag)
+          i = end;
+          continue;
+        }
+        if (ch == '"' || (ch == '\'' && !isDigitSeparator(expansion, i)))
         {
           size_t end = i + 1;
           while (end < expansion.size() && expansion[end] != ch)
@@ -5370,7 +5405,15 @@
       for (size_t i = 0; i < expansion.size();)
       {
         char ch = expansion[i];
-        if (ch == '"' || ch == '\'')
+        // (a comment as written: its words are no names, and a quote in it opens no literal, which took the code after it
+        // for a literal, its names not renamed, and a literal after it for code, its words renamed)
+        if (size_t end = commentEnd(expansion, i); end != std::string::npos)
+        {
+          out.append(expansion, i, end - i);
+          i = end;
+          continue;
+        }
+        if (ch == '"' || (ch == '\'' && !isDigitSeparator(expansion, i)))
         {
           size_t end = i + 1;
           while (end < expansion.size() && expansion[end] != ch)

@@ -281,7 +281,12 @@
         // to be stringized or pasted, a text of each file's own there, which the header's one text cannot be)
         for (size_t a = 0; (stringize || pasted) && rescanned && !systemObjectMacrosOtherwise.empty() && a < spelling.size(); ++a)
         {
-          if (spelling[a] == '"' || spelling[a] == '\'')
+          if (size_t end = commentEnd(spelling, a); end != std::string::npos)
+          {
+            a = end - 1; // (a comment: no names, no literals)
+            continue;
+          }
+          if (spelling[a] == '"' || (spelling[a] == '\'' && !isDigitSeparator(spelling, a)))
           {
             for (char quote = spelling[a++]; a < spelling.size() && spelling[a] != quote; ++a)
               a += spelling[a] == '\\';
@@ -615,22 +620,6 @@
         i = j;
       }
       return out;
-    }
-
-    // The end of the comment (`/* */` or `//` to the line's end) that starts at i in macro text;
-    // npos when none starts there.
-    static size_t commentEnd(const std::string& s, size_t i)
-    {
-      if (s[i] != '/' || i + 1 >= s.size())
-        return std::string::npos;
-      if (s[i + 1] == '*')
-      {
-        size_t close = s.find("*/", i + 2);
-        return close == std::string::npos ? s.size() : close + 2;
-      }
-      if (s[i + 1] == '/')
-        return std::min(s.find('\n', i), s.size());
-      return std::string::npos;
     }
 
     // The `)` that closes the `(` at open in macro text, skipping string and character literals and
@@ -3203,7 +3192,15 @@
       for (size_t i = 0; i < t.size();)
       {
         char c = t[i];
-        if (c == '"' || c == '\'')
+        // (a comment as written: its words are no calls, and a quote in it opens no literal, which took the code after it
+        // for a literal and a literal after it for code, a `printf(` in its text rewritten)
+        if (size_t end = commentEnd(t, i); end != std::string::npos)
+        {
+          out.append(t, i, end - i);
+          i = end;
+          continue;
+        }
+        if (c == '"' || (c == '\'' && !isDigitSeparator(t, i)) || (c == 'R' && i + 1 < t.size() && t[i + 1] == '"' && !(i > 0 && isIdentChar(t[i - 1]))))
         {
           size_t e = literalEnd(i);
           if (e == std::string::npos)
@@ -3261,7 +3258,10 @@
         for (; k < t.size(); ++k)
         {
           char d = t[k];
-          if (d == '"' || d == '\'' || (d == 'R' && k + 1 < t.size() && t[k + 1] == '"' && !(k > 0 && isIdentChar(t[k - 1]))))
+          if (size_t end = commentEnd(t, k); end != std::string::npos)
+            k = end - 1; // (a comment: no commas, no literals)
+          else if (d == '"' || (d == '\'' && !isDigitSeparator(t, k)) ||
+                   (d == 'R' && k + 1 < t.size() && t[k + 1] == '"' && !(k > 0 && isIdentChar(t[k - 1]))))
           {
             size_t e = literalEnd(k);
             if (e == std::string::npos)

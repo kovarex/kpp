@@ -318,6 +318,12 @@ static std::string expandSystemMacroCalls(const SystemMacros& macros, const std:
   std::string out;
   for (size_t i = 0; i < text.size();)
   {
+    if (size_t end = commentEnd(text, i); end != std::string::npos)
+    {
+      out.append(text, i, end - i); // (an argument's comment as written: no calls, no literals)
+      i = end;
+      continue;
+    }
     if (text[i] == '"' || text[i] == '\'')
     {
       size_t end = i + 1;
@@ -350,6 +356,11 @@ static std::string expandSystemMacroCalls(const SystemMacros& macros, const std:
     for (size_t k = open; k < text.size() && close == std::string::npos; ++k)
     {
       char c = text[k];
+      if (size_t end = commentEnd(text, k); end != std::string::npos)
+      {
+        k = end - 1; // (a comment: no commas, no literals)
+        continue;
+      }
       if (c == '"' || c == '\'')
       {
         for (++k; k < text.size() && text[k] != c; ++k)
@@ -478,25 +489,9 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, con
         t[k] = ' ';
     p.blanked.push_back({uint32_t(from), uint32_t(to - from), std::move(replacement)});
   };
-  // The `)` that closes the `(` at open, or npos.
-  auto closing = [&](size_t open)
-  {
-    int depth = 0;
-    for (size_t k = open; k < t.size(); ++k)
-    {
-      if (t[k] == '"' || (t[k] == '\'' && !isDigitSeparator(t, k)))
-      {
-        char quote = t[k];
-        for (++k; k < t.size() && t[k] != quote; ++k)
-          k += t[k] == '\\';
-      }
-      else if (t[k] == '(')
-        ++depth;
-      else if (t[k] == ')' && --depth == 0)
-        return k;
-    }
-    return std::string::npos;
-  };
+  // The `)` that closes the `(` at open, or npos (past comments: a quote in one, `__except(/* it's */ 1)`, opens no
+  // literal, which ran on to a `)` far after, all of it blanked).
+  auto closing = [&](size_t open) { return closingParenthesis(t, open); };
   // C: a use of a macro whose expansion declares (CMacros::declaration), written as the preprocessor writes it, for the
   // parse and the conversion: libpng's `PNG_FUNCTION(void, PNGAPI png_error, (args), PNG_NORETURN)` is `void PNGAPI
   // png_error (args)`, `PNG_INTERNAL_FUNCTION(png_voidp, png_malloc_base, (args), PNG_ALLOCATED)` `extern png_voidp
@@ -519,16 +514,15 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, con
     for (size_t k = open + 1; k <= close; ++k)
     {
       char ch = t[k];
-      if (ch == '"' || ch == '\'')
+      if (size_t end = commentEnd(t, k); end != std::string::npos && end <= close)
+      {
+        k = end - 1; // (a comment: no commas, no literals)
+        continue;
+      }
+      if (ch == '"' || (ch == '\'' && !isDigitSeparator(t, k)))
       {
         for (++k; k < close && t[k] != ch; ++k)
           k += t[k] == '\\';
-        continue;
-      }
-      if (ch == '/' && k + 1 < close && t[k + 1] == '*')
-      {
-        size_t e = t.find("*/", k + 2);
-        k = e == std::string::npos ? close : e + 1;
         continue;
       }
       if (ch == '(')
@@ -851,7 +845,12 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, con
         for (size_t k = open + 1; k <= close; ++k)
         {
           char ch = t[k];
-          if (ch == '"' || ch == '\'')
+          if (size_t end = commentEnd(t, k); end != std::string::npos && end <= close)
+          {
+            k = end - 1; // (a comment: no commas, no literals)
+            continue;
+          }
+          if (ch == '"' || (ch == '\'' && !isDigitSeparator(t, k)))
           {
             for (++k; k < close && t[k] != ch; ++k)
               k += t[k] == '\\';
@@ -896,7 +895,12 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, con
         for (size_t k = open + 1; k <= close; ++k)
         {
           char ch = t[k];
-          if (ch == '"' || ch == '\'')
+          if (size_t end = commentEnd(t, k); end != std::string::npos && end <= close)
+          {
+            k = end - 1; // (a comment: no commas, no literals)
+            continue;
+          }
+          if (ch == '"' || (ch == '\'' && !isDigitSeparator(t, k)))
           {
             for (++k; k < close && t[k] != ch; ++k)
               k += t[k] == '\\';
@@ -993,7 +997,12 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, con
         for (size_t k = open; k <= close; ++k)
         {
           char ch = t[k];
-          if (ch == '"' || ch == '\'')
+          if (size_t end = commentEnd(t, k); end != std::string::npos && end <= close)
+          {
+            k = end - 1; // (a comment: no commas, no literals)
+            continue;
+          }
+          if (ch == '"' || (ch == '\'' && !isDigitSeparator(t, k)))
           {
             for (++k; k < close && t[k] != ch; ++k)
               k += t[k] == '\\';
