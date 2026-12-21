@@ -138,7 +138,9 @@ In a debug build (unoptimized) `--debug-info` describes the program's data too:
   class named after them differs (`Box<int32(int32) noexcept*>`).
 - **Pointers to member functions**: the function's const and volatile are the class `this` points to, its `&` and `&&`
   a bit of that pointer's record, as clang's, and a member function's own type says the same.
-- **Enums** with their enumerators and underlying type.
+- **Enums** with their enumerators and underlying type. CodeView holds an enumerator's value unsigned (LLVM 19's
+  writer), so a negative one of a signed enum is its bits at the enum's width (`-1` of an `i32` one: 4294967295), as
+  clang-cl's are.
 - **Classes** with their data members at their offsets in kpp's own layout (a bit field at its bits), each with its
   access as written (`private:` in a class's public part, and so on), their static data members (LF_STMEMBER), their
   bases at their offsets with their access, a polymorphic class's vtable pointer (CodeView's LF_VFUNCTAB), an

@@ -242,8 +242,9 @@ in its object, which TPDE's functions may call. kpp writes the CodeView of TPDE'
 (src/Kir/KirCodeView.cpp: LLVM's CodeViewDebug over kir's debug nodes, so that a module's type records are the ones LLVM
 writes for the same functions): their lines, frames, lexical blocks (an `S_BLOCK32` for each contiguous piece of a
 block's code), parameters and locals (an address kept in a slot, as above, read through a reference type), the types
-they name and the types the unit keeps. The module's global variables (TPDE's object defines them) and constants have no
-CodeView, and code kpp's inliner placed is at its own lines, with no inline site. CI's spec job `tpde` runs the
+they name and the types the unit keeps, and the module's global variables (TPDE's object defines them, so LLVM's half
+describes none), thread locals and static members' constants. Code kpp's inliner placed is at its own lines, with no
+inline site. CI's spec job `tpde` runs the
 specification so (Windows' debug build, MSVC's target).
 `KPP_TEST_FUNCLET_LAYOUT=1` beside `KPP_BACKEND=tpde` checks, in each module of a Windows build before TPDE compiles it,
 how TPDE lays out each function with Windows' funclets (its cleanups: the parent's blocks first, then each funclet's
