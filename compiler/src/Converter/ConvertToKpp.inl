@@ -1521,6 +1521,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // blender::ed::sculpt_paint::brushes beside 24 other brushes' own, each in an inline namespace of its file,
   // `inline namespace topology_slide_cc { struct LocalData { ... }; }`: 134 errors of kpp's check of its conversion.)
   // A class a header declares stays the program's: a source file's definition of it can be the header's.
+  // So is an enumeration of a source file, one without a name too, that no header declares and whose enumerators, names of
+  // the scope around it ([dcl.enum] 10), have a name another file declares there: Unreal's CQTestConvertTests.cpp has `enum
+  // UnscopedEnumNoOperator { One = 1, Two = 2 };`, PropertyPathHelpersTest.h `enum EPropertyPathTestEnum : int { One, Two,
+  // Three, Four };`, whose uses took the other's One, 50 errors.
   std::set<const Decl*> ownTypes;
   {
     auto isSource = [&](const ConvertInput& in)
@@ -1531,6 +1535,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     // "a::b::Name" -> its source files' definitions
     std::map<std::string, std::vector<std::pair<const Decl*, const ConvertInput*>>> defined;
     std::set<std::string> declaredInHeaders;
+    // (its enumerators' names there, and the files that declare each name of a scope)
+    struct OwnEnumeration { const Decl* decl; const ConvertInput* in; std::string qualified; std::vector<std::string> enumerators; };
+    std::vector<OwnEnumeration> enumerations;
+    std::map<std::string, std::set<const ConvertInput*>> declaring;
     auto collect = [&](auto& self, Span<Decl*> decls, const std::string& key, const ConvertInput& in, bool source) -> void
     {
       for (Decl* d : decls)
@@ -1559,12 +1567,38 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           case NodeKind::EnumDecl:
             name = &static_cast<EnumDecl*>(d)->name;
             definition = static_cast<EnumDecl*>(d)->isDefinition;
+            if (auto* e = static_cast<EnumDecl*>(d); definition && !e->isClass && !(d->flags & DF_ExternC))
+            {
+              std::vector<std::string> names;
+              for (Decl* v : e->enumerators)
+                if (uint32_t symbol = static_cast<EnumeratorDecl*>(v)->name; symbol != UINT32_MAX)
+                {
+                  names.push_back(key + std::string(symbols.name(symbol)));
+                  declaring[names.back()].insert(&in);
+                }
+              if (source)
+                enumerations.push_back({d, &in, name->parts.size() == 1 && name->last().symbol != UINT32_MAX ? key + std::string(symbols.name(name->last().symbol)) : "", names});
+            }
             break;
+          // (a static's and a definition's of a class's member are no names another file sees there)
+          case NodeKind::FunctionDecl:
+          case NodeKind::VariableDecl:
+          {
+            const QualifiedName& own = d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d)->name : static_cast<VariableDecl*>(d)->name;
+            if (own.parts.size() == 1 && own.last().symbol != UINT32_MAX && !(d->flags & DF_Static))
+              declaring[key + std::string(symbols.name(own.last().symbol))].insert(&in);
+            continue;
+          }
+          case NodeKind::UsingAliasDecl:
+            if (uint32_t symbol = static_cast<UsingAliasDecl*>(d)->name; symbol != UINT32_MAX)
+              declaring[key + std::string(symbols.name(symbol))].insert(&in);
+            continue;
           default: continue;
         }
         if (name->parts.size() != 1 || name->last().symbol == UINT32_MAX || name->last().hasTemplateArgs || (d->flags & DF_ExternC))
           continue;
         std::string qualified = key + std::string(symbols.name(name->last().symbol));
+        declaring[qualified].insert(&in);
         if (!source)
           declaredInHeaders.insert(qualified);
         else if (definition)
@@ -1585,6 +1619,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         for (const auto& [d, in] : definitions)
           ownTypes.insert(d);
     }
+    for (const OwnEnumeration& e : enumerations)
+      if (!declaredInHeaders.count(e.qualified) && std::any_of(e.enumerators.begin(), e.enumerators.end(), [&](const std::string& name)
+          { const auto& files = declaring[name]; return files.size() > 1; }))
+        ownTypes.insert(e.decl);
   }
   // C++: a constant a source file declares at a namespace's scope with no `static` and no `extern`, `const int DECIMALS
   // = 7;`, has internal linkage ([basic.link] 3): another file's of the name in that namespace is another one, and a
