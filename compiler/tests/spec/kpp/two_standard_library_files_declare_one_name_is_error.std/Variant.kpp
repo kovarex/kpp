@@ -1,0 +1,3 @@
+// Another file's tag of the same name: a second entity, which each use of std::inPlace took the first of, silently.
+struct VariantTag {};
+const VariantTag inPlace;

@@ -446,6 +446,12 @@
   // a's parameters standing for unique types (`<T, T, R...>` is, `<T, F, R...>` is not, either way).
   bool atLeastAsSpecialized(ClassDecl* a, ClassDecl* b, Decl* primary, int depth);
 
+  // The parameters of partial specialisation c that no argument it writes deduces: each one only in a non-deduced context
+  // (a value it decides, `F<BoolConstant<isInt<T>>>`; a qualified name, `F<typename T::Type>`) or in none. Such a
+  // specialization never matches ([temp.spec.partial.match] 3 makes it ill-formed): the checker's error. Empty when every
+  // parameter is deduced, or when the patterns do not convert (their own errors).
+  std::vector<Decl*> undeducedParams(ClassDecl* c, Decl* primary, int depth);
+
   bool argsDependent(const std::vector<const Ty*>& args);
   // Arguments of which one is no type or constant the checker could work out (an argument whose constant it could not
   // evaluate) and none is dependent: of a template with specializations, they name no class, never the primary's.

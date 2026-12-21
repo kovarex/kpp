@@ -3596,6 +3596,89 @@ auto GlobalScope::Impl::Walker::checkSpecializationTie(NamedType* t, const Looku
                                               impl.tiedSpecializationsText(tied, primary, 0));
 }
 
+auto GlobalScope::Impl::Walker::checkSpecializationDeducible(ClassDecl* c) -> void
+{
+  if (!file || activeSubst || c->templateParams.empty() || c->name.parts.size() != 1)
+    return;
+  Scope* scope = impl.lexicalScopeOf(c);
+  const std::vector<Entry>* entries = scope ? scope->find(c->name.last().symbol) : nullptr;
+  Decl* primary = entries ? Impl::primaryOf(*entries) : nullptr;
+  if (!primary || primary == c || primary->kind != NodeKind::ClassDecl || (primary->flags & DF_Specialization))
+    return;
+  std::vector<Decl*> undeduced = impl.undeducedParams(c, primary, 0);
+  if (undeduced.empty())
+    return;
+  reportUndeduced(c, c->name.last().symbol, undeduced);
+}
+
+auto GlobalScope::Impl::Walker::reportUndeduced(Decl* d, uint32_t symbol, const std::vector<Decl*>& undeduced) -> void
+{
+  std::string names;
+  for (Decl* p : undeduced)
+  {
+    uint32_t name = static_cast<TemplateParamDecl*>(p)->name;
+    names += (names.empty() ? "" : ", ") + (name == UINT32_MAX ? std::string("an unnamed one") : std::string(symbols.name(name)));
+  }
+  impl.reportCheckerError(file, d->token, "this partial specialization of " + impl.debugName(symbol) + " never matches: no argument it writes deduces " +
+                                              (undeduced.size() == 1 ? "its parameter " : "its parameters ") + names +
+                                              " (a value computed from it, a name qualified by it or a decltype deduces nothing), so no instance takes it");
+}
+
+auto GlobalScope::Impl::Walker::checkVariableSpecializationDeducible(VariableDecl* v) -> void
+{
+  if (probing || activeSubst || !file || file->isImported || v->templateParams.empty() || v->name.parts.size() != 1 ||
+      !v->name.last().hasTemplateArgs)
+    return;
+  // Its primary: the declaration of its name beside it that writes no arguments (variableSpecialization's).
+  VariableDecl* primary = nullptr;
+  impl.forEachDeclarationAt(impl.lexicalScopeOf(v), v->name.last().symbol, [&](Decl* d)
+  {
+    if (d && d != v && d->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(d)->name.empty() &&
+        !static_cast<VariableDecl*>(d)->name.last().hasTemplateArgs && !d->templateParams.empty())
+      primary = static_cast<VariableDecl*>(d);
+  });
+  if (!primary)
+    return;
+  LocalStack own;
+  for (Decl* p : v->templateParams)
+    own.push(static_cast<TemplateParamDecl*>(p)->name, p);
+  TypeContext sctx{impl.lexicalScopeOf(v), &own, nullptr, v->file ? v->file->tokens : nullptr, v->file ? v->file->text : std::string_view()};
+  Span<Node*> written = v->name.last().templateArgs;
+  std::vector<const Ty*> patterns;
+  std::vector<Decl*> deduced;
+  for (size_t i = 0; i < written.size(); ++i)
+  {
+    Node* a = written[i];
+    if (a && a->kind == NodeKind::PackType)
+    {
+      // (`count<T, Ts...>`: the pack its expansion names, or those its pattern does)
+      if (const Ty* t = impl.convertType(static_cast<PackType*>(a)->pattern, sctx, 1); t && t->isKnown())
+        Impl::isPackParam(t) ? deduced.push_back(t->decl) : Impl::packParamsIn(t, deduced);
+      else
+        return;
+      patterns.push_back(nullptr);
+      continue;
+    }
+    Decl* param = primary->templateParams[std::min(i, primary->templateParams.size() - 1)];
+    EarlierArguments earlier = EarlierArguments::of(primary->templateParams, Span<const Ty* const>{patterns.data(), uint32_t(patterns.size())});
+    const Ty* pattern = impl.templateArgument(a, param, sctx, 0, earlier.get());
+    patterns.push_back(pattern);
+    if (!pattern || !pattern->isKnown())
+      continue; // (a value its parameters decide, `v<BoolConstant<isInt<T>>>`: a non-deduced context)
+    Subst one;
+    one.ofSpecialization = true;
+    impl.deduceArgument(pattern, pattern, one, 1);
+    for (const Subst::Pair& q : one.pairs)
+      deduced.push_back(q.param);
+  }
+  std::vector<Decl*> undeduced;
+  for (Decl* p : v->templateParams)
+    if (std::find(deduced.begin(), deduced.end(), p) == deduced.end())
+      undeduced.push_back(p);
+  if (!undeduced.empty())
+    reportUndeduced(v, v->name.last().symbol, undeduced);
+}
+
 auto GlobalScope::Impl::Walker::checkUndecidedMember(NamedType* t, const Lookup& l) -> void
 {
   if (t->name.parts.size() < 2 || !l.decl || !file || inGenericTemplate() ||
@@ -17795,6 +17878,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         if (n.parts.size() == 1)
           checkNotNumberName(n.last().symbol, d->token, (d->flags & DF_Typedef) ? nullptr : d);
         checkSpecializationNames(d, n);
+        checkVariableSpecializationDeducible(static_cast<VariableDecl*>(d));
       }
       break;
     case NodeKind::UsingAliasDecl:
@@ -17916,6 +18000,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         for (Node* a : c->name.last().templateArgs)
           walkNode(a);
         inSpecializationPattern = savedPattern;
+        checkSpecializationDeducible(c);
       }
       // The class's own checks below (a struct's polymorphic base, its destructor's exception specification against its
       // bases' and members', a typed union's special members, its final bases) read the member lists of its bases and of its

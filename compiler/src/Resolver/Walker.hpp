@@ -649,6 +649,14 @@
     // specialized: ambiguous, a compile error as C++ has it ([temp.spec.partial.match] 1); the first
     // declared was taken.
     void checkSpecializationTie(NamedType* t, const Lookup& l);
+    // `template<class T> struct F<BoolConstant<isInt<T>>>`: a partial specialization one of whose parameters no argument
+    // it writes deduces never matches ([temp.spec.partial.match] 3: ill-formed), a compile error where it is declared. Until
+    // 2026-12-21 it was accepted, and F<BoolConstant<true>> took the primary, silently.
+    void checkSpecializationDeducible(ClassDecl* c);
+    // The same of a variable template's partial specialization (`template<class T> constexpr i32 v<BoolConstant<isInt<T>>>`),
+    // whose instances took the primary's value, silently.
+    void checkVariableSpecializationDeducible(VariableDecl* v);
+    void reportUndeduced(Decl* d, uint32_t symbol, const std::vector<Decl*>& undeduced);
     // Each part of a name's qualifier that names a class template's specialization (`S<const int,
     // int*>::v()`, `S<A, B>::Inner::f`): its arguments' count, kinds and values and its partial
     // specializations' tie, as a type name's are checked. A call's callee reached none: it was taken

@@ -1,0 +1,54 @@
+// spec: a partial specialization one of whose parameters no argument it writes deduces never matches, and is an error where it is declared ([temp.spec.partial.match] 3; clang: "class template partial specialization contains a template parameter that cannot be deduced"): T only in a value computed from it (`F<BoolConstant<isInt<T>>>`, what a conversion of `F<std::is_integral<T>>` wrote), in a name qualified by it (`G<typename T::Type>`), U in no argument at all; a variable template's partial specialization too (`w<BoolConstant<isInt<T>>>`)
+// error: partial_specialization_with_a_parameter_no_argument_deduces_is_error.kpp:18: error: this partial specialization of F never matches: no argument it writes deduces its parameter T
+// error: partial_specialization_with_a_parameter_no_argument_deduces_is_error.kpp:29: error: this partial specialization of G never matches: no argument it writes deduces its parameter T
+// error: partial_specialization_with_a_parameter_no_argument_deduces_is_error.kpp:40: error: this partial specialization of H never matches: no argument it writes deduces its parameter U
+// error: partial_specialization_with_a_parameter_no_argument_deduces_is_error.kpp:48: error: this partial specialization of w never matches: no argument it writes deduces its parameter T
+// found by thread "Clear abseil's remaining error groups" (2026-12-21): F<BoolConstant<true>> took the primary, silently
+template<typename T>
+constexpr bool isInt = false;
+template<>
+constexpr bool isInt<i32> = true;
+
+template<typename X>
+struct F
+{
+  static constexpr i32 v = 0;
+};
+template<typename T>
+struct F<std::BoolConstant<isInt<T>>>
+{
+  static constexpr i32 v = 1;
+};
+
+template<typename X>
+struct G
+{
+  static constexpr i32 v = 0;
+};
+template<typename T>
+struct G<typename T::Type>
+{
+  static constexpr i32 v = 1;
+};
+
+template<typename X>
+struct H
+{
+  static constexpr i32 v = 0;
+};
+template<typename T, typename U>
+struct H<T*>
+{
+  static constexpr i32 v = 1;
+};
+
+template<typename X>
+constexpr i32 w = 0;
+template<typename T>
+constexpr i32 w<std::BoolConstant<isInt<T>>> = 1;
+
+i32 main()
+{
+  std::println(F<std::BoolConstant<true>>::v, " ", G<i32>::v, " ", H<i32*>::v, " ", w<std::BoolConstant<true>>);
+  return 0;
+}

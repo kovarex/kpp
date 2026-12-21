@@ -60,6 +60,8 @@ A <name>.files directory next to a snippet holds more kpp files of its program, 
 for what only several files show (a name private to its file); they are no snippets themselves.
 A <name>.library.NAME directory is a library of the snippet's program, scoped by NAME (`--library-root
 NAME DIR`, design.md 16), and a <name>.unscoped.NAME directory an unscoped one (`--unscoped-library-root`).
+A <name>.std directory is a standard library of the snippet's own, which it names (`// kpp: --std {here}/<name>.std`), for
+what only the library's own files show (two of them declaring one name).
 A <name>.project directory is a project (a build.kpp and its sources), copied into the snippet's build
 directory: a `// run:` snippet then runs from that copy, for what a command does inside a project.
 
@@ -644,8 +646,8 @@ def library_roots(path):
 
 
 def is_companion(directory):
-    """Whether a directory is (in) a snippet's companion: its .files, or one of its libraries."""
-    return any(re.search(r"\.(files|project|library\.\w+|unscoped\.\w+)$", part) for part in os.path.relpath(directory, SNIPPETS).split(os.sep))
+    """Whether a directory is (in) a snippet's companion: its .files, its .std, or one of its libraries."""
+    return any(re.search(r"\.(files|project|std|library\.\w+|unscoped\.\w+)$", part) for part in os.path.relpath(directory, SNIPPETS).split(os.sep))
 
 
 def run_command(path, info, libs, expected_path, result, work):

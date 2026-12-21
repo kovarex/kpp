@@ -166,6 +166,10 @@ Clang's model, one file at a time with every name declared before its use, canno
   call), so a partial specialization on arrays matches them, the more specialized of `T[N]` and `T[N][M]` taken. Two
   partial specializations that both match, neither more specialized than the other, are ambiguous: an error where the
   type is named.
+- A partial specialization of a class or variable template one of whose parameters no argument it writes deduces
+  (the parameter only in a value computed from it, `F<BoolConstant<isInt<T>>>`, in a name qualified by it, in a
+  decltype, or in no argument) never matches, and is an error where it is declared, as C++ makes it ill-formed
+  ([temp.spec.partial.match] 3).
 - A template argument that reads both as a function type and as a call or a built-in type's cast
   (`Holder<std::size(values)>`, `Pick<bool(flag)>`; the parser keeps both) is the call or the cast where a name of the
   type reading is no type (a function, a variable, an enumerator, a constant parameter), and the function type where
@@ -3545,7 +3549,8 @@ everywhere, which is section 2's "every project symbol is visible everywhere". A
   not a clash (they are one name, as in C++), and neither are two files' `private` names (section 15), which are
   local to their file; a program's function with the parameters of one of the standard library's is that function
   defined twice, an error.
-- Two files declaring one name, or a variable and a function of one name, are the same error, at the later file. Two
+- Two files declaring one name, or a variable and a function of one name, are the same error, at the later file; two
+  of the standard library's own files too (`... is declared here and at ..., both in the standard library`). Two
   declarations that are one entity are no clash: one type named twice (`typedef struct Cell {...} Cell;`, an alias
   written in two files), one constant written alike in two files with no other name in it (`const auto M_1_2_PI =
   0.159...;` from two libraries' macros), a variable template's partial specialisation.

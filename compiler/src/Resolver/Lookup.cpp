@@ -2336,6 +2336,46 @@ auto GlobalScope::Impl::atLeastAsSpecialized(ClassDecl* a, ClassDecl* b, Decl* p
   return matchPatterns(b, primary, patterns, deduced, depth);
 }
 
+auto GlobalScope::Impl::undeducedParams(ClassDecl* c, Decl* primary, int depth) -> std::vector<Decl*>
+{
+  std::vector<const Ty*> patterns;
+  std::vector<size_t> valueDependent;
+  if (c->templateParams.empty() || !specializationPatterns(c, primary, patterns, depth, &valueDependent))
+    return {};
+  // Each written pattern deduced from itself, the parameters standing for themselves: those it binds are deduced from it
+  // (the primary's defaults after the written ones deduce nothing, matchPatterns compares them).
+  std::vector<Decl*> deduced;
+  size_t written = std::min(patterns.size(), c->name.last().templateArgs.size());
+  for (size_t i = 0; i < written; ++i)
+  {
+    const Ty* pattern = patterns[i];
+    if (std::find(valueDependent.begin(), valueDependent.end(), i) != valueDependent.end())
+      continue;
+    if (!pattern || !pattern->isKnown())
+      return {};
+    if (isPackParam(pattern))
+    {
+      deduced.push_back(pattern->decl);
+      continue;
+    }
+    if (Node* a = c->name.last().templateArgs[i]; a && a->kind == NodeKind::PackType)
+    {
+      packParamsIn(pattern, deduced); // (`V<Box<Ts>...>`: each element of the expansion deduces its packs)
+      continue;
+    }
+    Subst one;
+    one.ofSpecialization = true;
+    deduceArgument(pattern, pattern, one, 1);
+    for (const Subst::Pair& q : one.pairs)
+      deduced.push_back(q.param);
+  }
+  std::vector<Decl*> out;
+  for (Decl* p : c->templateParams)
+    if (std::find(deduced.begin(), deduced.end(), p) == deduced.end())
+      out.push_back(p);
+  return out;
+}
+
 auto GlobalScope::Impl::argsDependent(const std::vector<const Ty*>& args) -> bool
 {
   for (const Ty* a : args)

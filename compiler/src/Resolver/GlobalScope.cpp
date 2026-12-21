@@ -1785,6 +1785,24 @@ std::vector<std::string> GlobalScope::topLevelClashes()
         std::sort(program.begin(), program.end(), [](const Decl* a, const Decl* b)
                   { return std::make_tuple(a->file->library.empty(), std::string_view(a->file->path), a->token) <
                            std::make_tuple(b->file->library.empty(), std::string_view(b->file->path), b->token); });
+        // Two of the standard library's own that are two entities (`const InPlaceTag inPlace;` in Optional.kpp and a
+        // second inPlace in another of its files): each file's uses took the first indexed, silently, since a clash was
+        // looked for only where the program declares the name. The second, in source order, is the error, as the program's.
+        std::vector<const Decl*> ofLibrary;
+        for (const Entry& e : entries)
+          if (e.decl->file && e.decl->file->isLibrary && claimsTopLevelName(e.decl) && !again(e.decl))
+            ofLibrary.push_back(e.decl);
+        std::sort(ofLibrary.begin(), ofLibrary.end(), [](const Decl* a, const Decl* b)
+                  { return std::make_tuple(std::string_view(a->file->path), a->token) < std::make_tuple(std::string_view(b->file->path), b->token); });
+        for (size_t k = 1; k < ofLibrary.size(); ++k)
+          for (size_t j = 0; j < k; ++j)
+            if (!together(ofLibrary[j], ofLibrary[k]))
+            {
+              out.push_back(whereIs(ofLibrary[k]) + ": error: '" + std::string(impl->symbols.name(symbol)) +
+                            "' is declared here and at " + whereIs(ofLibrary[j]) +
+                            ", both in the standard library; top-level names are global, rename one of them");
+              break;
+            }
         // The imported C headers' (`extern "C" import`) of the name, which every file sees as the
         // program's own are.
         std::vector<const Decl*> imported;
