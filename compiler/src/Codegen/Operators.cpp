@@ -879,13 +879,14 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
       if (classTy && isClass(classTy) && n->name.parts.size() == 1 && !thisArg.empty())
         if (int slot = slotOf(classTy, f, c); slot >= 0)
           indirect = virtualCallee(thisArg, classTy, slot, c);
-      if (!classTy && (f->flags & DF_Static) && n->name.parts.size() == 1 && !n->name.typeQualifier && currentClassTy && isClass(currentClassTy))
+      if (!classTy && (f->flags & DF_Static) && !(f->flags & DF_Friend) && n->name.parts.size() == 1 && !n->name.typeQualifier && currentClassTy && isClass(currentClassTy))
         if (Decl* owner = global.owningClass(f); owner && owner->kind == NodeKind::ClassDecl)
         {
           // `listOptions()` inside Item<Mode>: a static member of the class being emitted (or
           // of a base), with that instantiation's arguments. (Not `decltype(wide)::code()`, whose class is the one decltype
           // names, below: in a member of Pair<i8, i16> it called Pair<i8, i16>::code for a Pair<i32, i64> until 2026-12-02,
-          // silently.)
+          // silently. Nor a hidden friend, which is no member: its instance is the one the arguments
+          // name, below. Until 2026-12-21 a member of View<char16_t> called View<char16_t>'s friend for a View<char>, silently.)
           if (classDef(owner, c) == classDef(currentClassTy->decl, c))
             classTy = currentClassTy;
           else if (const Ty* chosen = calleeInstance(c, c))
