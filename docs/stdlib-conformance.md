@@ -8,12 +8,6 @@ then fails to compile, loudly) last.
 
 ## Behaviour that differs
 
-**isTriviallyDestructible of a polymorphic class** (the compiler's trait): false for a class with a virtual function,
-its own or a base's, where std::is_trivially_destructible_v is true when its destructor is implicit or defaulted: kpp
-makes that destructor virtual (design.md 23b), and no virtual destructor is trivial, as for `virtual ~X() = default`
-in C++. A class marked [[foreign_vtable]] keeps C++'s answer. Optional of such a class keeps its value as an object
-(classes/polymorphic_class_destructor_is_not_trivial).
-
 **conjunction and disjunction instantiate every B::value** (core/TypeTraits.kpp): they are folds, `(B::value && ...)`,
 where std::conjunction_v stops at the first false B and leaves the rest uninstantiated, so a later B whose ::value is
 ill-formed is an error here and none in C++. The value is the same. The classes Conjunction and Disjunction stop as

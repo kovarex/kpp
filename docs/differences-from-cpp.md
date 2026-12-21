@@ -592,8 +592,8 @@ Pinned make() { Pinned p; return p; }   // compiles: an error in C++
   whose destructor is not virtual is undefined behaviour.
 - **kpp:** a class with a virtual function, its own or a base's, always has a virtual destructor, written or not.
   `virtual ~X()` is allowed and redundant, and so is `~X() override` over a base whose destructor is virtual by the
-  rule. Such a destructor is not trivial, as no virtual one is: `std::isTriviallyDestructible<Shape>` is false where
-  C++ answers true. A derived class's destructor that may throw needs the base's to say `noexcept(false)`, as C++
+  rule. Such a destructor is trivial when it does nothing (implicit, every base and member trivially destructible), so
+  `std::isTriviallyDestructible<Shape>` answers as C++ does. A derived class's destructor that may throw needs the base's to say `noexcept(false)`, as C++
   requires of a virtual one.
 - **Status:** built ([design 23b](design.md)). A destructor virtual by the rule takes its vtable slot after the
   class's own virtual functions when it is implicit, where it is declared otherwise.
@@ -601,7 +601,7 @@ Pinned make() { Pinned p; return p; }   // compiles: an error in C++
   it gets no destructor in its vtable, and `delete` through a pointer to it is an error.
 - **Why:** deleting through a base always runs the right destructor.
 - **See:** specs `classes/polymorphic_class_destructor_is_virtual`,
-  `classes/polymorphic_class_destructor_is_not_trivial`, `interop/c_object_with_a_foreign_vtable_keeps_its_slots`.
+  `classes/polymorphic_class_destructor_that_does_nothing_is_trivial`, `interop/c_object_with_a_foreign_vtable_keeps_its_slots`.
 
 ### Required `this.` and `This` (built)
 
