@@ -651,7 +651,18 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
         return std::nullopt;
       const Ty* unit = types.unqualified(ft);
       if (unit->kind == TyKind::Enum)
-        unit = declaredUnderlying(unit);
+      {
+        // An enumeration without a fixed type whose enumerators fit in int (MSVC's always; declaredUnderlying names only a
+        // wider one): int, as the code generator's layout has it (enumUnderlying). Unreal's FMeshBatchElement has
+        // `EPrimitiveIdMode PrimitiveIdMode : PrimID_NumBits + 1;`; until 2026-12-21 its class had no layout here, and a
+        // requires clause asking `sizeof(FMeshBatchElement) > 0` was "cannot be evaluated".
+        bool notKnown = false;
+        const Ty* e = unit;
+        unit = declaredUnderlying(e, nullptr, &notKnown);
+        if (!unit && !notKnown && !types.isDependent(e) && e->decl && e->decl->kind == NodeKind::EnumDecl &&
+            !static_cast<EnumDecl*>(e->decl)->underlying)
+          unit = types.intType(32);
+      }
       if (unit && unit->kind == TyKind::Bool)
         unit = types.intType(8, true);
       std::optional<FieldBytes> uf = unit ? facts(unit) : std::nullopt;
