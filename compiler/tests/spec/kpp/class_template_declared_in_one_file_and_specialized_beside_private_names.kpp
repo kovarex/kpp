@@ -1,0 +1,32 @@
+// spec: a class template declared in one file and specialized in another beside that file's `private` names (design.md 15) is one template: an instance of the specialization is an instance of the template, so another template's partial specialization for `Ref<R (A)>` matches Ref<i32 (i32)>, and a function template's parameter `Ref<i32 (View<T>)>` takes and deduces from one
+// Unreal's TFunctionRef, declared in GenericPlatformProcess.h and specialized in Function.h beside private names (Lyra). Beside specializations_of_another_files_template_beside_private_names, here the pattern goes into the function type: comparing a pattern's form before substituting (2026-12-21) would drop these candidates if the specialization were not known as its template's
+template<typename T>
+struct View { T v; };
+
+template<typename T>
+i32 walk(View<T> v, const Ref<i32 (View<T>)> f) { return f(v); }
+
+template<typename T>
+i32 which([[maybe_unused]] const View<T>& v, [[maybe_unused]] const Ref<T (const View<T>&)> f) { return 1; }
+template<typename T, typename L>
+i32 which([[maybe_unused]] const View<T>& v, [[maybe_unused]] const L& f) { return 2; }
+
+template<typename T>
+struct Kind { static i32 kind() { return 0; } };
+template<typename R, typename A>
+struct Kind<Ref<R (A)>> { static i32 kind() { return 5; } };
+
+i32 byValue(View<i32> v) { return v.v; }
+i32 byReference(const View<i32>& v) { return v.v; }
+
+i32 main()
+{
+  Ref<i32 (View<i32>)> f;
+  f.fn = &byValue;
+  Ref<i32 (const View<i32>&)> g;
+  g.fn = &byReference;
+  View<i32> v{4};
+  Ref copy(f);
+  std::println(walk(v, f), " ", which(v, g), " ", Kind<Ref<i32 (i32)>>::kind(), " ", copy(v), " ", usesHidden());
+  return 0;
+}

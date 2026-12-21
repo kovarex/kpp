@@ -524,6 +524,11 @@
   // int&), where a function parameter's T takes the type referred to.
   void deduceArgument(const Ty* pattern, const Ty* arg, Subst& out, int depth);
 
+  // Whether arg has pattern's form: false where deduction fails before any argument is put into the pattern, which
+  // would name (and so check) an instance the program does not (`Opt<T>&` given a T*). exact: a template argument's
+  // pattern; else a call's.
+  bool patternFits(const Ty* pattern, const Ty* arg, bool exact, int depth = 0);
+
   // Structural template argument deduction: binds parameters of `pattern` from `arg`.
   // An array's qualifiers are its elements' ([basic.type.qualifier] 3): what a pattern's const (or
   // volatile) takes off its argument comes off the elements, so `const T&` against a const char[2]
