@@ -245,9 +245,14 @@ src/coffmerge.cpp merges two COFF objects of a module as src/elfmerge.cpp merges
 external name, an undefined name of the module's local ones taken for the other object's static symbol, a COMDAT
 section both have kept once with the sections associative to it, MinGW's `.pdata$` and `.xdata$` sections (which have
 no symbol) kept, the directives of both in one `.drectve`, and the big object form (`/bigobj`'s) where the sections pass
-65,279; CodeView in both objects, and what else it does not handle, is an error. TPDE's object and LLVM's of a module
-are merged so, and `KPP_TEST_SPLIT_COFF=1` (without TPDE) has LLVM compile every other function of each module of a
-Windows debug build into a second object and merges the two (spec kpp/coff_halves_merged), and
+65,279. CodeView in both objects is made one object's (src/coffmergecv.cpp, in a kpp with LLVM): the first's type
+stream with the second's records after it, each type index of the second's records raised past the first's records
+(LLVM's TypeIndexDiscovery), the second's file checksums and their names after the first's, its line tables and inline
+sites naming them where they are now, and the first's `S_OBJNAME`, `S_COMPILE3` and `S_BUILDINFO` alone; a record kind it
+does not know, and what else it does not handle, is an error. TPDE's object and LLVM's of a module are merged so, and
+`KPP_TEST_SPLIT_COFF=1` (without TPDE) has LLVM compile every other function of each module of a Windows debug build
+into a second object and merges the two, CodeView too with `--debug-info` (specs kpp/coff_halves_merged and
+kpp/coff_halves_merged_codeview), and
 `KPP_TEST_SPLIT_COFF=whole` compiles each module so prepared as one object, which the merged one is compared with.
 
 A module whose text is the last build's (its hash file) keeps its object, and the report counts it unchanged. A

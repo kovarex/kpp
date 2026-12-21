@@ -615,9 +615,10 @@ namespace
   // has its functions' code as one object would (and no half drops a function inlined into its callers that the other
   // half calls). Every other function definition is the second half's (a COMDAT's with the first of it; one of a COMDAT a
   // variable has too, the first's), and the second has the rest declared (keepOnly, as LLVM's beside TPDE's); the first
-  // has the module's variables, its own functions and the rest declared, and no debug information (TPDE's has none on
-  // Windows). A value of private linkage is made internal, and an unnamed one named: each object then names it in its
-  // symbol table, where the other's reference to it finds it (coffmerge's localNames). Two halves that do not merge are
+  // has the module's variables, its own functions and the rest declared, and the debug information of its variables and
+  // the types the unit keeps, as TPDE's object will have (with --debug-info both halves have CodeView, made one). A value
+  // of private linkage is made internal, and an unnamed one named: each object then names it in its symbol table, where
+  // the other's reference to it finds it (coffmerge's localNames). Two halves that do not merge are
   // written beside the module's path (.first.o, .second.o). whole (KPP_TEST_SPLIT_COFF=whole): the module so prepared is
   // one object, the split's to be compared with.
   bool emitSplit(llvm::Module& module, llvm::TargetMachine& machine, const llvm::Triple& triple, const Diagnostics& diagnostics,
@@ -660,7 +661,6 @@ namespace
     for (const llvm::Function* function : halves[0])
       firstKept.insert(llvm::cast<llvm::Function>(map[function]));
     keepOnly(*first, firstKept, true);
-    llvm::StripDebugInfo(*first);
     keepOnly(module, halves[1]);
     std::string objects[2];
     if (!emitWithLLVM(*first, machine, triple, diagnostics, objects[0], error) ||

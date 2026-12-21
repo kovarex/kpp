@@ -22,10 +22,9 @@
 // - The .drectve sections (the linker's directives, which a linker reads one of per object) are one, their texts in
 //   order; one @feat.00 (the two must say the same, absent being 0); the first's .file symbols.
 // - .llvm_addrsig is left out (its symbol indices are the input's): the linker takes every symbol as address-significant.
-// - CodeView: one of the two may have it (.debug$S, and .debug$T's types, whose indices are the object's own), kept as it
-//   is. Both is an error: an object's .debug$S sections share its string table and file checksums, and its types are one
-//   stream, so merging two halves' would take their types merged into one .debug$T (as a linker merges objects' into a
-//   PDB, type indices of the second rewritten in its symbol records), and their string tables and checksums made one.
+// - CodeView (.debug$S, and .debug$T's types, whose indices are the object's own): one of the two having it, it is kept as
+//   it is; both, it is made one (coffmergecv.hpp: one type stream, the second's indices raised past the first's, one
+//   string table and one table of file checksums), an error in a kpp without LLVM, whose CodeView library reads it.
 // - Not handled (an error): COFF line numbers, symbols of other storage classes than external, static, label, weak
 //   external and file (a function's .bf and .ef, a CLR token), common symbols both have, .llvm.call-graph-profile.
 bool mergeCoffObjects(std::string_view first, std::string_view second, const std::unordered_set<std::string_view>& localNames,

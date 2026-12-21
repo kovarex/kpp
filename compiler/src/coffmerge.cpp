@@ -1,6 +1,10 @@
 // Two COFF objects of one module made into one (coffmerge.hpp).
 #include "coffmerge.hpp"
 
+#ifdef KPP_WITH_LLVM
+#include "coffmergecv.hpp"
+#endif
+
 #include <cstdint>
 #include <cstring>
 #include <unordered_map>
@@ -415,8 +419,6 @@ bool mergeCoffObjects(std::string_view first, std::string_view second, const std
       else if (isCodeView(section.name))
         codeView[x] = true;
     }
-  if (codeView[0] && codeView[1])
-    return error = "both objects have CodeView (.debug$S, .debug$T), which the merge does not make one (coffmerge.hpp)", false;
   std::unordered_map<std::string_view, uint32_t> comdatOfFirst; // (by its leader's name: an external leader's)
   std::unordered_set<std::string_view> leaderlessOfFirst;        // (by the section's name)
   auto leaderless = [](const Section& section)
@@ -478,6 +480,66 @@ bool mergeCoffObjects(std::string_view first, std::string_view second, const std
           dropped[x][i] = changed = true;
       }
     }
+
+  // CodeView in both: made one (coffmergecv.cpp). The sections whose bytes change, by (object, section).
+  std::unordered_map<uint64_t, std::string> rewritten;
+  auto key = [](int x, uint32_t i) { return (uint64_t(x) << 32) | i; };
+  if (codeView[0] && codeView[1])
+  {
+#ifdef KPP_WITH_LLVM
+    CodeViewHalf halves[2];
+    uint32_t typesAt[2] = {NONE, NONE};
+    std::vector<uint32_t> symbolsAt[2];
+    for (int x = 0; x < 2; ++x)
+      for (uint32_t i = 0; i < in[x].sections.size(); ++i)
+      {
+        const Section& section = in[x].sections[i];
+        if (dropped[x][i] || !isCodeView(section.name))
+          continue;
+        if (section.name == ".debug$P" || section.name == ".debug$H")
+          return in[x].fail(error, "has " + std::string(section.name) + ", which the merge of two objects' CodeView does not write");
+        if (section.name == ".debug$T")
+        {
+          if (typesAt[x] != NONE)
+            return in[x].fail(error, "has two .debug$T sections");
+          if (section.characteristics & SCN_LNK_COMDAT || !section.relocations.empty())
+            return in[x].fail(error, "has a .debug$T section in a COMDAT or with relocations, which the merge does not handle");
+          typesAt[x] = i;
+          halves[x].hasTypes = true;
+          halves[x].types = section.data;
+          continue;
+        }
+        CodeViewSection symbols;
+        symbols.data = section.data;
+        symbols.comdat = (section.characteristics & SCN_LNK_COMDAT) != 0;
+        for (const Relocation& relocation : section.relocations)
+          symbols.relocations.push_back(relocation.address);
+        halves[x].symbols.push_back(std::move(symbols));
+        symbolsAt[x].push_back(i);
+      }
+    std::string types;
+    if (!mergeCodeView(halves[0], halves[1], types, error))
+      return false;
+    for (int x = 0; x < 2; ++x)
+      for (size_t k = 0; k < halves[x].symbols.size(); ++k)
+      {
+        CodeViewSection& symbols = halves[x].symbols[k];
+        if (!symbols.rewritten)
+          continue;
+        Section& section = in[x].sections[symbolsAt[x][k]];
+        for (size_t r = 0; r < section.relocations.size(); ++r)
+          section.relocations[r].address = symbols.relocations[r];
+        rewritten.emplace(key(x, symbolsAt[x][k]), std::move(symbols.bytes));
+      }
+    if (halves[0].hasTypes && halves[1].hasTypes) // (the second's records are the first's .debug$T's now)
+    {
+      rewritten.emplace(key(0, typesAt[0]), std::move(types));
+      dropped[1][typesAt[1]] = 1;
+    }
+#else
+    return error = "both objects have CodeView (.debug$S, .debug$T), which a kpp without LLVM does not make one (coffmerge.hpp)", false;
+#endif
+  }
 
   // The merged object's sections: the first's kept, then the second's, numbered from 1.
   std::vector<uint32_t> newSection[2] = {std::vector<uint32_t>(in[0].sections.size()), std::vector<uint32_t>(in[1].sections.size())};
@@ -665,6 +727,8 @@ bool mergeCoffObjects(std::string_view first, std::string_view second, const std
     auto [x, i] = order[k];
     const Section& section = in[x].sections[i];
     std::string_view data = x == directivesIn && i == directivesAt ? std::string_view(directives) : section.data;
+    if (auto anew = rewritten.find(key(x, i)); anew != rewritten.end())
+      data = anew->second;
     dataOf[k] = data;
     if (!data.empty())
     {
@@ -790,6 +854,11 @@ bool mergeCoffObjects(std::string_view first, std::string_view second, const std
       {
         length = uint32_t(directives.size());
         sum = checksum(directives);
+      }
+      if (auto anew = rewritten.find(key(w.x, uint32_t(symbol.section - 1))); anew != rewritten.end())
+      {
+        length = uint32_t(anew->second.size());
+        sum = checksum(anew->second);
       }
       uint32_t associated = defined.selection == SELECT_ASSOCIATIVE ? newSection[w.x][defined.associated - 1] : defined.associated;
       if (defined.selection == SELECT_ASSOCIATIVE && associated == 0)
