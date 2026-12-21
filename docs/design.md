@@ -4201,8 +4201,9 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
   overloads C++ finds alike, one that would take a literal 0 as a pointer is no candidate while another remains:
   `take(0)` with take(u64) and take(const char*) is take(u64), where C++ finds the two conversions alike and the call
   ambiguous. One that C++ prefers, its pointer conversion the better (`show(0)` with show(const char*) and show(Big),
-  Big made from a u64), stays the choice, and its 0 is the error above, never another overload's call. Imported C
-  keeps C's rule (its 0 and NULL are null pointers).
+  Big made from a u64), stays the choice, and its 0 is the error above, never another overload's call. So is the 0 of
+  `Name n = 0;` where C++ calls Name's converting constructor of a pointer, and Name has another taking a number, explicit
+  by default. Imported C keeps C's rule (its 0 and NULL are null pointers).
 - **A pointer converts without a cast only as in C++**: to the same type with added qualifiers (at every level as
   [conv.qual] allows: `T* const*` to `const T* const*`), to `void*` from an object pointer, from a derived class to
   its base; a function or array to a pointer to it. Any other (`f32*` to `i32*`, `const i32*` to `i32*`, one

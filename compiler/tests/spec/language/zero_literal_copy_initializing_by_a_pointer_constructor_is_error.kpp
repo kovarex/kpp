@@ -1,0 +1,32 @@
+// spec: the literal 0 that copy-initializes a class whose converting constructor takes a pointer is that constructor's null pointer in C++, an explicit constructor taking a number no candidate there ([over.match.copy] 1.1); kpp asks for nullptr (design.md, "The core language"), a variable, a member's initializer, an argument and a conditional's operand alike, and a constructor that converts the number is called with it
+// error: zero_literal_copy_initializing_by_a_pointer_constructor_is_error.kpp:20: error: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+// error: zero_literal_copy_initializing_by_a_pointer_constructor_is_error.kpp:27: error: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+// error: zero_literal_copy_initializing_by_a_pointer_constructor_is_error.kpp:29: error: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+// error: zero_literal_copy_initializing_by_a_pointer_constructor_is_error.kpp:30: error: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+// factorio: Unreal's ODSCThread.cpp, `FHashedName ShaderTypeHashedName = 0;` with FHashedName(const TCHAR*) beside explicit FHashedName(uint64): "by its constructor, which converts only when marked implicit", advice to call another constructor than C++'s
+struct Name
+{
+  u64 hash;
+  Name() : hash(0) {}
+  Name(u64 number) : hash(number) {}
+  implicit Name(const char* text) : hash(text ? 2 : 1) {}
+};
+struct Number
+{
+  double value;
+  Number(int v) : value(v + 100) {}
+  implicit Number(double v) : value(v) {}
+};
+struct Holder { Name name = 0; };
+u64 hashOf(Name name) { return name.hash; }
+int main()
+{
+  Name written = nullptr;
+  Number number = 0;
+  std::println(written.hash, " ", number.value);
+  Name zero = 0;
+  bool flag = number.value > 0;
+  Name chosen = flag ? written : 0;
+  std::println(zero.hash, " ", chosen.hash, " ", hashOf((0)), " ", Holder{}.name.hash);
+  return 0;
+}

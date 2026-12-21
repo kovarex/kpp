@@ -9573,6 +9573,13 @@ auto GlobalScope::Impl::Walker::checkExplicitCopy(const Ty* from, const Ty* to, 
     return;
   if (!to->isReference())
     checkCopiedFromVolatile(from, to, token);
+  auto isNumberZero = [&](const Expr* value) // (the literal 0, in parentheses too)
+  {
+    while (value && value->kind == NodeKind::ParenExpr)
+      value = static_cast<const ParenExpr*>(value)->inner;
+    return value && value->kind == NodeKind::LiteralExpr && static_cast<const LiteralExpr*>(value)->literalKind == TokenKind::Number &&
+           isZeroLiteral(spelling(static_cast<const LiteralExpr*>(value)));
+  };
   const Ty* t = types.unqualified(types.stripRef(to));
   const Ty* f = types.unqualified(types.stripRef(from));
   // The value's class's conversion operator that a direct-initialization takes and this one does not: one explicit by
@@ -9620,6 +9627,24 @@ auto GlobalScope::Impl::Walker::checkExplicitCopy(const Ty* from, const Ty* to, 
   bool ambiguous = false;
   FunctionDecl* ctor = impl.chooseConstructor(t, {from}, nullptr, nullptr, false, &ambiguous);
   Subst s = impl.substFor(t);
+  // The literal 0 for a constructor that converts a pointer, beside one explicit by default that takes the number: C++ has
+  // only the converting ones here ([over.match.copy] 1.1), and calls it with a null pointer. Unreal's `FHashedName Name =
+  // 0;` with `FHashedName(const TCHAR*)` beside `explicit FHashedName(uint64)`: nullptr is what it means.
+  if (isNumberZero(source) && (ctor || ambiguous))
+  {
+    std::vector<bool> nulls{true};
+    bool either = false;
+    FunctionDecl* converting = impl.chooseConstructor(t, {from}, &nulls, nullptr, true, &either);
+    if (converting && converting != ctor && !either && converting->templateParams.empty() && !converting->params.empty())
+      if (const Ty* pt = impl.declaredTypeOf(converting->params[0], s.empty() ? nullptr : &s, 0);
+          pt && types.unqualified(types.stripRef(pt))->kind == TyKind::Pointer)
+      {
+        noteZeroNull(const_cast<Expr*>(source), pt);
+        if (zeroNullWarningsOn())
+          const_cast<Expr*>(source)->ty = types.nullptrType(); // (built on: as the nullptr it is to be, codegen's constructor the same)
+        return;
+      }
+  }
   // `Outer2 o = 5;` with `Outer2(Inner)` and `Inner(int)`: the constructor takes the value only
   // through a conversion of its own, a second user-defined conversion, which no implicit
   // conversion has ([over.best.ics] 4; codegen made both).
@@ -9655,13 +9680,8 @@ auto GlobalScope::Impl::Walker::checkExplicitCopy(const Ty* from, const Ty* to, 
     // functions without a target, or the literal 0, a null pointer for a constructor taking one. Nor where the value as
     // an lvalue or as an rvalue converts: a caller's type may not say which it is (a return's, of `this.items` an lvalue
     // for `implicit Span(Array<U, N>&)`, of a local both, [class.copy.elision] 3).
-    const Expr* value = source;
-    while (value && value->kind == NodeKind::ParenExpr)
-      value = static_cast<const ParenExpr*>(value)->inner;
-    bool zero = value && value->kind == NodeKind::LiteralExpr && static_cast<const LiteralExpr*>(value)->literalKind == TokenKind::Number &&
-                isZeroLiteral(spelling(static_cast<const LiteralExpr*>(value)));
     if (impl.isText(t) || Impl::lambdaOf(f) || (f->decl && (f->decl->attributes & ATTR_Draft)) || f->kind == TyKind::Function ||
-        (f->kind == TyKind::Int && (!source || zero)) || (source && namesFunctionsWithoutTarget(const_cast<Expr*>(source))))
+        (f->kind == TyKind::Int && (!source || isNumberZero(source))) || (source && namesFunctionsWithoutTarget(const_cast<Expr*>(source))))
       return;
     for (const Ty* category : {types.lref(types.stripRef(from)), types.rref(types.stripRef(from))})
     {
