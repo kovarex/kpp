@@ -1,0 +1,58 @@
+// spec: a constexpr table whose rows hold a string, a static member function's address, an enum and a view of another constexpr array, made through forwarding functions that find the array's data and length (Unreal's MakeArrayView, GetData, GetNum), is constant data that points at that array
+// found converting Unreal Engine for Lyra's server: UHT's RigVMFunctions tables, 945 errors "the constexpr variable RigVMFunctions is no constant" in 197 files
+enum class Direction : unsigned char { Input, Output, IO, Hidden };
+struct Context { int calls = 0; };
+using FunctionPtr = void (*)(Context& context, int amount);
+struct Argument { const char16_t* name = nullptr; const char16_t* type = nullptr; Direction direction = Direction::Input; };
+template<typename T> constexpr auto dataImpl(T&& c) -> decltype(c.GetData()) { return c.GetData(); }
+template<typename T> requires (std::isPointer<decltype(+std::declval<T>())>) constexpr auto dataImpl(T&& c) { return +c; }
+template<typename T> constexpr auto numImpl(const T& c) -> decltype(c.Num()) { return c.Num(); }
+template<typename T> requires (std::isPointer<decltype(+std::declval<T>())>) constexpr auto numImpl(const T& c) -> unsigned long long { return sizeof(c) / sizeof(*c); }
+template<typename T> constexpr auto dataOf(T&& c) -> decltype(dataImpl((T&&)c)) { return dataImpl((T&&)c); }
+template<typename T> constexpr auto numOf(const T& c) -> decltype(numImpl(c)) { return numImpl(c); }
+template<typename R> struct Compatible { template<typename T> static constexpr decltype(auto) GetData(T&& a) { return dataOf(std::forward<T>(a)); } };
+template<typename E> struct View
+{
+  E* data; int count;
+  constexpr View() : data(nullptr), count(0) {}
+  template<typename R> constexpr View(R&& r) : data(Compatible<R>::GetData(std::forward<R>(r)))
+  {
+    const auto n = numOf(std::forward<R>(r));
+    this.count = (int)n;
+  }
+  constexpr E* GetData() const { return this.data; }
+  constexpr int Num() const { return this.count; }
+};
+template<typename R> constexpr auto makeView(R&& r) { return View<const Argument>(std::forward<R>(r)); }
+struct Function { const char16_t* method = nullptr; FunctionPtr function = nullptr; View<const Argument> parameters; };
+struct Unit { static void Execute(Context& c, int n) { c.calls += n; } static void Reset(Context& c, int n) { c.calls = n; } };
+struct Statics
+{
+  static inline constexpr Argument executeArguments[] = {
+    { .name = u"Start", .type = u"FVector", .direction = Direction::Input },
+    { .name = u"bHit", .type = u"bool", .direction = Direction::Output },
+    { .name = u"WorkData", .type = u"FWork", .direction = Direction::Hidden },
+  };
+  static inline constexpr Argument resetArguments[] = { { .name = u"To", .type = u"int32", .direction = Direction::IO }, };
+  static inline constexpr Function functions[] = {
+    { .method = u"Unit::Execute", .function = &Unit::Execute, .parameters = makeView(Statics::executeArguments), },
+    { .method = u"Unit::Reset", .function = &Unit::Reset, .parameters = makeView(Statics::resetArguments), },
+    { .method = u"Unit::None", .function = nullptr, },
+  };
+};
+static_assert(Statics::functions[0].parameters.count == 3 && Statics::functions[0].parameters.data == Statics::executeArguments);
+static_assert(Statics::functions[0].parameters.data[2].direction == Direction::Hidden && Statics::functions[1].function == &Unit::Reset);
+static_assert(Statics::functions[1].parameters.data[0].name[1] == u'o' && Statics::functions[2].parameters.data == nullptr);
+int main()
+{
+  Context c;
+  for (const Function& f : Statics::functions)
+  {
+    if (f.function)
+      f.function(c, 5);
+    std::println((int)f.method[6], ",", c.calls, ",", f.parameters.count);
+    for (int i = 0; i < f.parameters.count; ++i)
+      std::println((int)f.parameters.data[i].name[0], ",", (int)f.parameters.data[i].type[1], ",", (int)f.parameters.data[i].direction, ",", f.parameters.data == Statics::executeArguments);
+  }
+  return 0;
+}

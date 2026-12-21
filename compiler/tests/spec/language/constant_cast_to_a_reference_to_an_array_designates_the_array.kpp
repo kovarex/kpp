@@ -1,0 +1,52 @@
+// spec: at compile time an array cast to a reference to it (`(T&&)c`, `static_cast<T&&>(c)`), or named by the reference a function returns, is that array: where a pointer is wanted its first element's address, `&` its own address, an index its element, as at run time
+// found converting Unreal Engine for Lyra's server: its GetData hands an array on as `GetDataImpl((T&&)Container)`, "the constexpr variable RigVMFunctions is no constant"
+constexpr int values[] = { 1, 2, 3 };
+constexpr int other[] = { 4, 5, 6 };
+const int plain[] = { 7, 8, 9 };
+struct Holder
+{
+  int items[3] = { 10, 11, 12 };
+};
+constexpr Holder holder;
+using Three = const int (&)[3];
+template<typename T> constexpr const int* cast(T&& c) { return (T&&)c; }
+template<typename T> constexpr const int* staticCast(T&& c) { return static_cast<T&&>(c); }
+template<typename T> constexpr const int* twice(T&& c) { return cast((T&&)c); }
+template<typename T> constexpr const int* forwarded(T&& c) { return cast(std::forward<T>(c)); }
+constexpr Three same(Three a) { return a; }
+constexpr Three pick(bool b) { return b ? values : other; }
+
+constexpr const int* direct = (Three)values;
+constexpr const int* directStatic = static_cast<Three>(values);
+constexpr const int* byCast = cast(values);
+constexpr const int* byStaticCast = staticCast(values);
+constexpr const int* byTwo = twice(values);
+constexpr const int* byForward = forwarded(values);
+constexpr const int* ofPlain = cast(plain);
+constexpr const int* ofMember = cast(holder.items);
+constexpr const int* returned = same(values);
+constexpr const int* picked = pick(false);
+constexpr const int (*whole)[3] = &(Three)values;
+constexpr const int* element = &((Three)values)[2];
+constexpr const int* moved = (Three)values + 1;
+static_assert(byTwo == values && picked == other && ofPlain == plain && whole == &values);
+static_assert(((Three)values)[2] == 3 && pick(false)[1] == 5 && same(values)[0] == 1 && &pick(true)[1] == &values[1]);
+
+constexpr int ofLocal()
+{
+  int a[] = { 3, 4, 5 };
+  const int* p = twice(a);
+  a[1] = 40;
+  int (&r)[3] = (int (&)[3])a;
+  r[2] = 50;
+  return p[1] + a[2] + (p == a);
+}
+constexpr int local = ofLocal();
+
+int main()
+{
+  std::println(direct == values, " ", directStatic == values, " ", byCast == values, " ", byStaticCast == values, " ", byTwo == values, " ", byForward == values);
+  std::println(ofPlain == plain, " ", ofMember == holder.items, " ", returned == values, " ", picked == other, " ", whole == &values, " ", element == &values[2], " ", moved == &values[1]);
+  std::println(byTwo[2], " ", picked[2], " ", ofMember[1], " ", local, " ", ofLocal());
+  return 0;
+}

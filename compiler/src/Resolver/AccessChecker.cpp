@@ -1176,6 +1176,7 @@ auto GlobalScope::Impl::checkConstexprVariable(VariableDecl* v, const Ty* t, con
   exactLayoutOnly = true;
   layoutNeeded = false;
   constWhy().clear();
+  constUnevaluated() = ConstWhere{nullptr, UINT32_MAX};
   std::optional<ConstValue> value = constInitialize(t, v->init, ctx, 0);
   // A reference bound to a variable of static storage or a part of one (`constexpr const Tile& first = tiles[0];`): an
   // address constant ([expr.const] 13), whether or not a constant expression may read the value it refers to (a const
@@ -1192,6 +1193,7 @@ auto GlobalScope::Impl::checkConstexprVariable(VariableDecl* v, const Ty* t, con
         },
         0);
   std::string why = value ? std::string() : constWhy();
+  ConstWhere at = constUnevaluated();
   bool needed = layoutNeeded;
   exactLayoutOnly = outerExact;
   layoutNeeded = outerNeeded;
@@ -1200,6 +1202,14 @@ auto GlobalScope::Impl::checkConstexprVariable(VariableDecl* v, const Ty* t, con
   std::string message = "the constexpr variable " + std::string(symbols.name(v->name.last().symbol)) + " is no constant";
   if (!why.empty())
     message += ": " + why;
+  else
+  {
+    // No reason of C++'s: the evaluator's gap, at the expression it has no value of.
+    if (!at.file)
+      at.file = where;
+    if (std::string text = constExpressionText(at); !text.empty())
+      message += ": the compiler cannot evaluate " + text + " (" + constWhereText(at) + ")";
+  }
   if (inFunction)
   {
     std::lock_guard lock(checkerErrorsMutex);

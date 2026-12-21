@@ -1,0 +1,15 @@
+// spec: a cast to an enum's underlying type with the type in parentheses, `(std::UnderlyingType<Pin>)(value)`, C's form of the cast, is that cast, in a constant, at run time and of a template's parameter, as `std::UnderlyingType<Pin>(value)` is
+// found in Unreal Engine: ENUM_RANGE_BY_FIRST_AND_LAST's `std::underlying_type_t<E>` casts gave "'std::UnderlyingType' is not declared"
+enum class Pin : u8 { In, Out, Last };
+constexpr int count = int((std::UnderlyingType<Pin>)(Pin::Last)) + 1;
+constexpr std::UnderlyingType<Pin> big = (std::UnderlyingType<Pin>)(300);
+static_assert(count == 3 && big == 44);
+template<typename E> constexpr std::UnderlyingType<E> valueOf(E e) { return (std::UnderlyingType<E>)(e); }
+static_assert(valueOf(Pin::Out) == 1 && sizeof(valueOf(Pin::Out)) == 1);
+
+int main()
+{
+  Pin pin = Pin::Last;
+  std::println(int((std::UnderlyingType<Pin>)(pin)), " ", int(valueOf(pin)), " ", int(big));
+  return 0;
+}

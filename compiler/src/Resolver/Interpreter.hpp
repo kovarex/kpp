@@ -904,6 +904,9 @@
   // function, or a pointer to a member (`&Point::y`); nullopt for the address of a local of the run.
   // want: a function's, as constFunctionAddress's.
   std::optional<ConstValue> constAddressOf(Expr* operand, const TypeContext& ctx, int depth, const Ty* want = nullptr);
+  // The type and the operand of a C cast, a static_cast or a const_cast, which designates its operand's object where the
+  // type is a reference; nulls of any other expression.
+  static std::pair<Type*, Expr*> constReferenceCast(Expr* e);
   // What the variable `reference`, a reference to `type`, refers to, where its initializer designates a variable of static
   // storage or a part of one.
   std::optional<ConstDesignated> constReferredTo(const ConstTarget& reference, const Ty* type, const TypeContext& ctx, int depth);
@@ -914,6 +917,13 @@
   // The place among the statics of the variable of static storage (or the part of one) x designates, of the type the
   // function's reference result refers to.
   std::optional<ConstPlace> constStaticReferent(Expr* x, const TypeContext& ctx, int depth);
+  // Whether v is the address of the first element of an array of `array`'s type: what an expression naming that array
+  // reads as where a value is wanted.
+  bool constIsArrayDecayed(const ConstValue& v, const Ty* array, int depth);
+  // The array whose first element's address v is, where it is (null where v is none's of `array`'s type), and the binding of
+  // a reference of the type declared to it.
+  std::optional<ConstPlace> constArrayPlace(const ConstValue& v, const Ty* array, int depth);
+  ConstBinding constArrayAlias(uint32_t symbol, const ConstPlace& at, const Ty* declared);
 
   // An Address moved by n elements along the array it points into (`second - 1`); nullopt outside
   // the array, one past its end allowed.
@@ -1083,6 +1093,10 @@
   ConstWhere constHere(const Expr* e) { return ConstWhere{constRunningFile(), e->token}; }
   // The innermost statement of the outermost evaluation that failed (runBuild's "build.kpp:12").
   static ConstWhere& constFailedAt();
+  // The innermost expression of this thread's last evaluation that has no value (its file null: one outside the bodies the
+  // evaluation ran), and the source from its first token to the end of its statement or line.
+  static ConstWhere& constUnevaluated();
+  static std::string constExpressionText(const ConstWhere& w);
   // "Build.kpp:12": the file's name and the line.
   static std::string constWhereText(const ConstWhere& w);
 

@@ -1,0 +1,8 @@
+// spec: a constexpr variable whose initializer is no constant for no reason of the evaluator's own names the innermost expression that has no value, and where it is, in the function the initializer runs too
+// error: constexpr_variable_error_names_the_expression_without_a_value_is_error.kpp:6: error: the constexpr variable direct is no constant: the compiler cannot evaluate `counter + 1` (constexpr_variable_error_names_the_expression_without_a_value_is_error.kpp:6)
+// error: constexpr_variable_error_names_the_expression_without_a_value_is_error.kpp:7: error: the constexpr variable called is no constant: the compiler cannot evaluate `counter * factor` (constexpr_variable_error_names_the_expression_without_a_value_is_error.kpp:5)
+int counter = 3;
+constexpr int scaled(int factor) { return counter * factor; }
+constexpr int direct = counter + 1;
+constexpr int called = scaled(2);
+int main() { return direct + called; }

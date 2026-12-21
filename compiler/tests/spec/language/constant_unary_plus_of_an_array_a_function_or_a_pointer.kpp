@@ -1,0 +1,50 @@
+// spec: a unary `+` on an array, a function or a pointer is a constant ([expr.unary.op] 7): the address of the array's own first element (a member's, a row's, one of no constexpr, a local's inside the function run, a string literal's), the function's address, the pointer itself
+// found converting Unreal Engine for Lyra's server: its GetData of an array is `return +Container;`, so every table of a RigVM struct's functions was "the constexpr variable RigVMFunctions is no constant"
+constexpr int values[] = { 1, 2, 3 };
+const int plain[] = { 7, 8, 9 };
+struct Holder
+{
+  int items[3] = { 10, 11, 12 };
+  static constexpr int fixed[2] = { 20, 21 };
+  int rows[2][2] = { { 1, 2 }, { 3, 4 } };
+};
+constexpr Holder holder;
+constexpr int seven() { return 7; }
+template<typename T> constexpr auto plusOf(T&& c) { return +c; }
+template<typename T> constexpr auto plusForwarded(T&& c) { return +std::forward<T>(c); }
+
+constexpr const int* first = +values;
+constexpr const int* ofPlain = +plain;
+constexpr const int* ofMember = +holder.items;
+constexpr const int* ofStatic = +Holder::fixed;
+constexpr const int* ofRow = +holder.rows[1];
+constexpr const int* throughCall = plusOf(values);
+constexpr const int* throughForward = plusForwarded(values);
+constexpr const int* plainThroughCall = plusOf(plain);
+constexpr const int* second = +&values[1];
+constexpr const int* third = +(values + 2);
+constexpr const int* none = +(const int*)nullptr;
+constexpr int (*function)() = +seven;
+constexpr int (*functionAddress)() = +&seven;
+constexpr int (*functionThroughCall)() = plusOf(seven);
+constexpr const char* text = +"abc";
+static_assert(first == values && ofPlain == plain && throughCall == &values[0] && ofRow[1] == 4);
+static_assert(*+values == 1 && (+values)[1] == 2 && (+"abc")[1] == 'b' && function() == 7);
+
+constexpr int ofLocal()
+{
+  int a[] = { 3, 4, 5 };
+  int* p = +a;
+  p[1] = 40;
+  const int* q = plusForwarded(a);
+  return q[1] + a[1] + (p == q);
+}
+constexpr int local = ofLocal();
+
+int main()
+{
+  std::println(first == values, " ", ofPlain == plain, " ", ofMember == holder.items, " ", ofStatic == Holder::fixed, " ", ofRow == holder.rows[1]);
+  std::println(throughCall == values, " ", throughForward == values, " ", plainThroughCall == plain, " ", second == &values[1], " ", third == &values[2], " ", none == nullptr);
+  std::println(function == &seven, " ", functionAddress == &seven, " ", functionThroughCall == &seven, " ", text, " ", local, " ", ofLocal());
+  return 0;
+}
