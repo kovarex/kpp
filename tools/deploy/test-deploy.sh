@@ -5,8 +5,9 @@
 # Checks: an install refused without the migrations' table and with pending migrations, then --migrate
 # (without a database: --mark-applied and a package with a migration refused, then an install); the
 # program installed with mode 755 and its smoke tests; kpp-deploy.conf beside the script read; a broken
-# program put back by itself; --rollback; a wrong SHA-256. The last line says ALL PASSED or what
-# failed. gorating's and kpp-net's CI run it in their FreeBSD VMs; it runs on Linux too.
+# program put back by itself; --rollback; a wrong SHA-256; --if-new against releases in a made-up GitHub
+# (file:// URLs): the latest installed, then nothing and no output while it is installed, a broken one
+# rolled back once and not tried again. The last line says ALL PASSED or what failed. gorating's and kpp-net's CI run it in their FreeBSD VMs; it runs on Linux too.
 #   sh test-deploy.sh gorating-site.tar.gz "mysql -h 127.0.0.1 -u gorating -pX gorating_kpp_tests"
 #   TEST_DEPLOY_APP=deploy/kpp-deploy.conf sh test-deploy.sh kpp-net-site.tar.gz
 # The app's values come from TEST_DEPLOY_APP, its kpp-deploy.conf (none: the script's own, gorating's);
@@ -43,6 +44,8 @@ variant() # DIR NAME CHANGE
 
 # The app's values, as kpp-deploy.sh takes them; the made-up server's after them.
 PROGRAM=gorating.cgi
+REPOSITORY=kovarex/gorating
+ASSET=gorating-site.tar.gz
 app=""
 if [ -n "${TEST_DEPLOY_APP:-}" ]; then
   app=$(cd "$(dirname "$TEST_DEPLOY_APP")" && pwd)/$(basename "$TEST_DEPLOY_APP")
@@ -61,6 +64,8 @@ group=$(id -gn)
   if [ -n "$config" ]; then echo "CONFIG=$root/config.json"; else echo "CONFIG="; fi
   echo "CONFIG_GROUP=$group"
   echo "DATABASE=\"$database\""
+  echo "GITHUB=file://$root/github"
+  echo "GITHUB_API=file://$root/github-api"
 } > "$root/deploy.conf"
 export DEPLOY_CONF="$root/deploy.conf"
 deploy="sh $here/kpp-deploy.sh"
@@ -112,6 +117,31 @@ cmp -s "$root/public/$PROGRAM" "$root/state/releases/v2/site/public/$PROGRAM" &&
 # A wrong SHA-256 installs nothing.
 cp "$package" "$root/bad.tar.gz" && echo 0000 > "$root/bad.tar.gz.sha256"
 refused "a wrong SHA-256" "not the" $deploy --from "$root/bad.tar.gz" v4
+
+# --if-new: the made-up GitHub's latest release (RELEASE: TAG and its package's folder and name).
+release() # TAG DIR NAME
+{
+  mkdir -p "$root/github-api/repos/$REPOSITORY/releases" "$root/github/$REPOSITORY/releases/download/$1" &&
+    echo "{\"tag_name\": \"$1\"}" > "$root/github-api/repos/$REPOSITORY/releases/latest" &&
+    cp "$2/$3.tar.gz" "$root/github/$REPOSITORY/releases/download/$1/$ASSET" &&
+    cp "$2/$3.tar.gz.sha256" "$root/github/$REPOSITORY/releases/download/$1/$ASSET.sha256"
+}
+silent() # WHAT COMMAND...: the command must succeed and print nothing
+{
+  what=$1; shift
+  if "$@" > "$root/out.txt" 2>&1 && [ ! -s "$root/out.txt" ]; then echo "ok   $what"
+  else echo "FAIL $what:"; sed 's/^/    /' "$root/out.txt"; failed=$((failed + 1)); fi
+}
+mkdir "$root/good" && cp "$package" "$root/good/good.tar.gz" && sha "$package" > "$root/good/good.tar.gz.sha256"
+release v5 "$root/good" good
+check "--if-new installs the latest, v5" $deploy --if-new
+[ "$(cat "$root/state/current")" = "v5" ] && echo "ok   v5 current" || { echo "FAIL current is $(cat "$root/state/current")"; failed=$((failed + 1)); }
+silent "--if-new with v5 installed: nothing" $deploy --if-new
+release v6 "$root/broken" broken
+refused "--if-new: a broken v6 is rolled back" "failed its smoke test" $deploy --if-new
+[ "$(cat "$root/state/current")" = "v5" ] && echo "ok   v5 current after v6 failed" || { echo "FAIL current is $(cat "$root/state/current")"; failed=$((failed + 1)); }
+silent "--if-new: v6 failed before, not tried again" $deploy --if-new
+refused "--if-new with a VERSION" "no VERSION or --from" $deploy --if-new v6
 
 rm -rf "$root"
 if [ $failed -ne 0 ]; then echo "test-deploy: $failed FAILED"; exit 1; fi
