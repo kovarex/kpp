@@ -28,14 +28,27 @@ namespace tpde::elf {
 class AssemblerElf;
 } // namespace tpde::elf
 
+namespace tpde::coff {
+class AssemblerCoff;
+} // namespace tpde::coff
+
 namespace tpde_kir {
 
 /// kpp: a function compile_to_object compiled, as a debug information writer
-/// (kpp's tpdedwarf.cpp) is told of it.
+/// (kpp's KirDwarf.cpp, KirCodeView.cpp) is told of it.
 struct DebugFunction {
   const kir::Function *function;
   /// Its code's section (a tpde::SecRef's id) and where it is in it.
   uint32_t section, start, size;
+  /// Its frame: where its prologue ends (an offset in the section); whether
+  /// it has one, rbp then where its slots are counted from; the frame's size
+  /// below the return address, and the part of it the prologue pushes (rbp
+  /// and the callee-saved registers); and whether it allocates on the stack
+  /// as it runs.
+  uint32_t body_start = 0;
+  bool has_frame = false;
+  uint32_t frame_size = 0, saved_size = 0;
+  bool dynamic_alloca = false;
   /// The first code byte (offset in the section) of each instruction whose
   /// location differs from the one before it, in order, with the location's
   /// DILocation (its metadata node's number in the module).
@@ -51,7 +64,8 @@ struct DebugFunction {
   std::span<const std::pair<const kir::Value *, int32_t>> addresses;
 };
 
-/// kpp: writes a module's debug information into TPDE's object.
+/// kpp: writes a module's debug information into TPDE's object: DWARF into
+/// ELF's, CodeView into COFF's.
 class DebugWriter {
 public:
   virtual ~DebugWriter() = default;
@@ -60,6 +74,9 @@ public:
   /// symbol gives a global's symbol in it (a tpde::SymRef's id, 0: none).
   virtual void
       finish(tpde::elf::AssemblerElf &,
+             const std::function<uint32_t(const kir::GlobalValue *)> &symbol) = 0;
+  virtual void
+      finish(tpde::coff::AssemblerCoff &,
              const std::function<uint32_t(const kir::GlobalValue *)> &symbol) = 0;
 };
 

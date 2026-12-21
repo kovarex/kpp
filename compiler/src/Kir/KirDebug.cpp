@@ -89,6 +89,18 @@ namespace kir
       return names;
     }
 
+    const Names& callingConventions()
+    {
+      static const Names names = []
+      {
+        Names table;
+#define HANDLE_DW_CC(ID, NAME) table.emplace("DW_CC_" #NAME, ID);
+#include "llvm/BinaryFormat/Dwarf.def"
+        return table;
+      }();
+      return names;
+    }
+
     const Names& operations()
     {
       static const Names names = []
@@ -595,6 +607,8 @@ namespace kir
               type->name = string(value);
             else if (key == "file")
               type->file = as<DIFile>(value);
+            else if (key == "scope")
+              type->scope = as<DIScope>(value);
             else if (key == "line")
               type->line = unsigned(kir::number(value));
             else if (key == "size")
@@ -629,6 +643,8 @@ namespace kir
               llvm::cast<DICompositeType>(type)->identifier = string(value);
             else if (key == "types")
               llvm::cast<DISubroutineType>(type)->types = elements<DIType>(value, true);
+            else if (key == "cc" && llvm::isa<DISubroutineType>(type))
+              llvm::cast<DISubroutineType>(type)->cc = named(value, callingConventions());
           });
           return type;
         }
@@ -646,6 +662,16 @@ namespace kir
               subprogram->file = as<DIFile>(value);
             else if (key == "line")
               subprogram->line = unsigned(kir::number(value));
+            else if (key == "scopeLine")
+              subprogram->scopeLine = unsigned(kir::number(value));
+            else if (key == "scope")
+              subprogram->scope = as<DIScope>(value);
+            else if (key == "declaration")
+              subprogram->declaration = as<DISubprogram>(value);
+            else if (key == "virtualIndex")
+              subprogram->virtualIndex = unsigned(kir::number(value));
+            else if (key == "thisAdjustment")
+              subprogram->thisAdjustment = int(int64_t(kir::number(value)));
             else if (key == "type")
               subprogram->type = as<DISubroutineType>(value);
             else if (key == "flags")

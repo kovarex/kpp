@@ -1275,6 +1275,16 @@ void CompilerX64<Adaptor, Derived, BaseTy, Config>::finish_func(u32 func_idx) {
   this->assembler.sym_def(func_sym, func_sec, func_start_off, func_size);
   this->text_writer.eh_end_fde();
   this->text_writer.except_encode_func();
+  if (needs_stack_frame) { // kpp: (rbp's push counts as a saved register)
+    derived()->debug_frame(DebugFrame{
+        .prologue_size = prologue_size,
+        .has_frame = true,
+        .frame_size = 8 + num_saved_regs * 8 + rsp_adjustment,
+        .saved_size = 8 + num_saved_regs * 8,
+        .dynamic_alloca = this->stack.has_dynamic_alloca});
+  } else {
+    derived()->debug_frame(DebugFrame{});
+  }
   derived()->debug_function_done(func_idx, func_sec, func_start_off, func_size,
                                  func_prologue_alloc - prologue_size); // kpp
   if constexpr (writes_coff) {

@@ -13,6 +13,7 @@
 #include <llvm/ADT/StringMap.h>
 #include <llvm/BinaryFormat/Dwarf.h>
 #include <llvm/BinaryFormat/ELF.h>
+#include <llvm/Support/ErrorHandling.h>
 
 #include <algorithm>
 #include <cstring>
@@ -345,6 +346,12 @@ namespace
       for (auto [address, offset] : function.addresses)
         this->slots.push_back({address, offset, true});
       written.slotEnd = uint32_t(this->slots.size());
+    }
+
+    // (COFF's objects get CodeView: KirCodeView.cpp)
+    void finish(tpde::coff::AssemblerCoff&, const std::function<uint32_t(const kir::GlobalValue*)>&) override
+    {
+      llvm::report_fatal_error("KirDwarf: DWARF is written into ELF objects only");
     }
 
     void finish(tpde::elf::AssemblerElf& assembler, const std::function<uint32_t(const kir::GlobalValue*)>& symbolOf) override

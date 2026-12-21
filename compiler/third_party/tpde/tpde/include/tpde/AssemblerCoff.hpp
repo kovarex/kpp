@@ -133,6 +133,15 @@ public:
   /// defined in (a COMDAT of this object) is.
   void make_associative(SecRef, SymRef sym);
 
+  /// kpp: the symbol that leads the COMDAT a section is, or that an
+  /// associative section's is linked with: what a section that goes with it
+  /// is made associative to (LLVM's getCOMDATSymbol); invalid where the
+  /// section is no COMDAT or one no symbol leads.
+  SymRef comdat_key(SecRef ref) {
+    const SectionExtra &e = extra(ref);
+    return e.selection != 0 && !e.leaderless ? e.comdat_sym : SymRef();
+  }
+
   /// The section of a constructor (init) or destructor list's entries of a
   /// priority, as LLVM 19 names it (getCOFFStaticStructorSection): MSVC's
   /// `.CRT$XCU` (`.CRT$XCA00100`, `.CRT$XCT01000`, `.CRT$XTX`, ...), MinGW's

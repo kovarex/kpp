@@ -208,14 +208,14 @@ an object wants) and writes the DWARF of TPDE's functions itself (src/Kir/KirDwa
 parameters and locals, types, global variables), which gdb reads as it reads LLVM's and `llvm-dwarfdump --verify`
 finds no error in. A variable whose declaration names an address that is not a slot of the frame (a parameter passed
 by its address, a returned local built in the caller's storage, a lambda's capture, an over-aligned alloca) has that
-address kept in a slot of its own, written once its value is defined (the prologue's before the body), which the DWARF
-reads the variable through: `--debug-info` adds those writes to TPDE's code, which is otherwise the same.
-`KPP_TEST_UNPLACED_VARIABLES=1` warns of each variable of TPDE's functions its DWARF gives no place, which a debugger
-shows as optimized out (spec kpp/tpde_debug_info_places_declared_addresses). The build's report counts the functions
-each compiled (`TPDE N functions, LLVM M`). kir's reader reads a module's pieces where they are (above, "Codegen"):
-each definition's metadata numbers from its base, its placeholders through the module's tables, and the attributes
-the driver gives each definition after its parameters (` uwtable`) beside the text; LLVM's slice is cut from the
-pieces too. A module kir's reader does not read (it reads what kpp writes) is compiled from LLVM's module of its
+address kept in a slot of its own, written once its value is defined (the prologue's before the body), which the debug
+information reads the variable through: `--debug-info` adds those writes to TPDE's code, which is otherwise the same.
+`KPP_TEST_UNPLACED_VARIABLES=1` warns of each variable of TPDE's functions its DWARF or CodeView gives no place, which a
+debugger shows as optimized out (spec kpp/tpde_debug_info_places_declared_addresses). The build's report counts the
+functions each compiled (`TPDE N functions, LLVM M`). kir's reader reads a module's pieces where they are (above,
+"Codegen"): each definition's metadata numbers from its base, its placeholders through the module's tables, and the
+attributes the driver gives each definition after its parameters (` uwtable`) beside the text; LLVM's slice is cut from
+the pieces too. A module kir's reader does not read (it reads what kpp writes) is compiled from LLVM's module of its
 text, which a warning says.
 `KPP_KIR=off` has TPDE compile every module from LLVM's module of its whole text (the DWARF then src/tpdedwarf.cpp's),
 and `KPP_KIR=check` each module both ways, failing it where the two objects differ (written beside the module as
@@ -238,9 +238,13 @@ LLVM compiles each function that reaches a thread-local variable, each that is d
 outside a comdat (a C header's inline function), and of the functions with exception handling each with a dynamic or
 over-aligned alloca and each whose cleanup loops (an array's elements destroyed one by one).
 kpp merges the two COFF objects of a module (src/coffmerge.cpp, below); an alwaysinline function of LLVM's half is kept
-in its object, which TPDE's functions may call. TPDE's functions and the module's global variables (TPDE's object
-defines them) have no debug information on Windows: LLVM's half of the module keeps its functions' CodeView, so a
-debugger, and a stack trace read through dbghelp, names LLVM's functions and not TPDE's. CI's spec job `tpde` runs the specification so (Windows' debug build, MSVC's target).
+in its object, which TPDE's functions may call. kpp writes the CodeView of TPDE's functions itself
+(src/Kir/KirCodeView.cpp: LLVM's CodeViewDebug over kir's debug nodes, so that a module's type records are the ones LLVM
+writes for the same functions): their lines, frames, lexical blocks (an `S_BLOCK32` for each contiguous piece of a
+block's code), parameters and locals (an address kept in a slot, as above, read through a reference type), the types
+they name and the types the unit keeps. The module's global variables (TPDE's object defines them) and constants have no
+CodeView, and code kpp's inliner placed is at its own lines, with no inline site. CI's spec job `tpde` runs the
+specification so (Windows' debug build, MSVC's target).
 `KPP_TEST_FUNCLET_LAYOUT=1` beside `KPP_BACKEND=tpde` checks, in each module of a Windows build before TPDE compiles it,
 how TPDE lays out each function with Windows' funclets (its cleanups: the parent's blocks first, then each funclet's
 together, every loop but the whole function among the parent's; tpde-kir's `check_funclet_layout`): a note per module
