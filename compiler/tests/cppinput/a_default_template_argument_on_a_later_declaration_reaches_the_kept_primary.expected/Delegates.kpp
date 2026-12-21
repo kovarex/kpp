@@ -1,0 +1,31 @@
+struct FNotThreadSafeDelegateMode { static i32 mode() { return 1; } };
+struct FThreadSafeDelegateMode { static i32 mode() { return 2; } };
+
+template <typename Mode>
+class TScriptDelegate
+{
+public:
+  i32 mode() const { return Mode::mode(); }
+};
+
+// Unreal's DelegateSignatureImpl.inl: the default on a later declaration, the primary defined through its partial
+// specialization alone.
+
+template <typename RetValType, typename... ParamTypes, typename ThreadSafetyMode>
+class TDynamicDelegate<RetValType(ParamTypes...), ThreadSafetyMode> : public TScriptDelegate<ThreadSafetyMode>
+{
+public:
+  i32 arity() const { return i32(sizeof...(ParamTypes)); }
+};
+
+// Two declarations default two parameters, which C++ merges.
+
+template <typename A, typename B, typename C>
+class TTriple<A*, B, C>
+{
+public:
+  i32 sizes() const { return i32(sizeof(B) * 10 + sizeof(C)); }
+};
+
+// A class defined nowhere, named through pointers alone, its default on a later declaration.
+struct FDefaultTag;

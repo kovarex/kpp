@@ -527,6 +527,15 @@
               bool specializedOnly = def && def != c && def->kind == NodeKind::ClassDecl && !c->templateParams.empty() &&
                                      !static_cast<ClassDecl*>(def)->name.empty() && static_cast<ClassDecl*>(def)->name.last().hasTemplateArgs;
               bool definedInLeftOutFile = def && leftOutFiles && leftOutFiles->count(def->file);
+              // (the declaration kept as the class's primary takes the defaults its other declarations give, which go:
+              // ConvertToKpp's primaryDeclarations)
+              auto carryKeptTemplateDefaults = [&]
+              {
+                if (carriedTemplateDefaults)
+                  if (auto cd = carriedTemplateDefaults->find(c); cd != carriedTemplateDefaults->end())
+                    for (const CarriedTemplateDefault& carried : cd->second)
+                      carryTemplateDefault(c->templateParams, carried);
+              };
               // (a class ENUM or BITFIELD defines has a definition the resolver does not see: its
               // declaration goes as any other's)
               bool macroDefined = !def && macroClasses && macroClasses->count(global.qualifiedName(c));
@@ -549,6 +558,7 @@
               {
                 if (opaqueKept->insert(in.path.string() + "\n" + global.qualifiedName(c)).second)
                 {
+                  carryKeptTemplateDefaults();
                   uint32_t start = declStart(c);
                   while (start < text.size() && (text[start] == ' ' || text[start] == '\t'))
                     ++start;
@@ -567,6 +577,7 @@
                 // declaration is the class, an opaque type; kept once in the program. At global scope
                 // the name may also be a C library's type (SDL_Cursor, which the C import defines too)
                 // or a class a macro defines (BITFIELD): a declaration next to a definition is fine.
+                carryKeptTemplateDefaults();
                 counts.add(specializedOnly ? "primary templates only specialized kept" : "declarations of classes defined nowhere kept");
               }
               else if (namespaceScope)

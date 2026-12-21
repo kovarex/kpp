@@ -1,0 +1,2 @@
+# two declarations of one class template in two files, each giving its second parameter another default
+Large.cpp:3: error: Box's template parameter 2 defaults to `long long` here and to `short` at
