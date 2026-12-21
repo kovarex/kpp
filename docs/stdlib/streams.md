@@ -17,7 +17,8 @@ not compile.
   C++*: an IoStream converts to neither `Ios&` (it has two), only to `InStream&`, `OutStream&` and `IoStream&`.
 - `InFileStream`, `OutFileStream`, `FileStream` (std::ifstream, std::ofstream, std::fstream): a file read, written,
   or both, through C's stdio.
-- `StringStream` (std::stringstream, std::istringstream, std::ostringstream): a String read and written.
+- `StringStream`, `InStringStream`, `OutStringStream` (std::stringstream, std::istringstream, std::ostringstream): a
+  String read and written, only read, only written.
 - `cout`, `cerr`, `clog` (OutStreams over C's stdout and stderr) and `cin` (an InStream over stdin).
 - `IstreambufIterator<char>` (std::istreambuf_iterator): an input iterator over the bytes of an InStream.
 - `StreamSize`, `StreamOff` and `StreamPos` (std::streamsize, std::streamoff, std::streampos): a count of bytes, an
@@ -131,12 +132,15 @@ the end asks the file again after `clear()`, so a file that grew goes on.
 
 ## String streams
 
-A StringStream is made from a String (and a mode, in and out by default) or from a mode alone. `str()` is its text,
-`str(text)` starts it over, `view()` is a StringView of it. Reading starts at the text's beginning; writing does too,
-overwriting it (`StringStream s("abc"); s << "X";` holds "Xbc"), unless the mode has ate or app, then at its end. The
-places of reading and writing are two, each from 0 to the text's size; a seek outside that sets failbit. putback of a
-byte other than the one before replaces it where the mode has out. getline keeps a `\r` (a String has no lines of a
-file).
+A string stream is made from a String (and a mode) or from a mode alone: a StringStream's mode is in and out unless one
+is given, an InStringStream's always has in and an OutStringStream's always has out. An InStringStream is an InStream
+only and an OutStringStream an OutStream only, as C++'s istringstream and ostringstream are an istream and an ostream
+only, so a function overloaded for both (`check(InStream&)` and `check(OutStream&)`) takes either, and each converts to
+`Ios&`. `str()` is its text, `str(text)` starts it over, `view()` is a StringView of it. Reading starts at the text's
+beginning; writing does too, overwriting it (`StringStream s("abc"); s << "X";` holds "Xbc"), unless the mode has ate
+or app, then at its end. The places of reading and writing are two, each from 0 to the text's size; a seek outside
+that sets failbit. putback of a byte other than the one before replaces it where the mode has out. getline keeps a
+`\r` (a String has no lines of a file).
 
 ## Standard streams
 

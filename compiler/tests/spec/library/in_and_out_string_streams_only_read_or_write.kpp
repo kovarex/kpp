@@ -1,0 +1,55 @@
+// spec: std::InStringStream (std::istringstream) is an InStream only and std::OutStringStream (std::ostringstream) an OutStream only, as C++'s are an istream and an ostream only: a function overloaded for an InStream& and an OutStream& takes either, and each converts to Ios&; an InStringStream's mode always has in and an OutStringStream's always has out (ate starts the writes at the text's end, else they overwrite it); putback of another char fails in an InStringStream made without out and replaces the char before with it; str(), str(text) and view() are a StringStream's. Every line is what clang with libstdc++ prints
+// found by the OpenEXR thread (2026-12-21): ImfStdIO.cpp's `checkError(_is)` of an istringstream member, checkError being overloaded for an istream& and an ostream&, was ambiguous while both string streams converted to std::StringStream, which is both
+private bool checkError(std::InStream& is, std::StreamSize expected = 0)
+{
+  std::println("in: ", bool(is), " ", is.gcount() < expected);
+  return bool(is);
+}
+
+private void checkError(std::OutStream& os) { std::println("out: ", bool(os)); }
+private void describe(const std::Ios& s) { std::println("ios: good ", s.good(), " eof ", s.eof()); }
+
+i32 main()
+{
+  std::InStringStream in("abc 42");
+  std::String word;
+  i32 number = 0;
+  in >> word >> number;
+  std::println(word, " ", number);
+  checkError(in);
+  char buffer[8] = {};
+  in.read(buffer, 4);
+  checkError(in, 4);
+  describe(in);
+  in.clear();
+  in.str("7 8");
+  in >> number;
+  std::println(number, " ", in.view());
+
+  std::OutStringStream out;
+  out << 12 << ' ' << 3.5;
+  checkError(out);
+  describe(out);
+  std::println(out.str());
+  std::OutStringStream over("abcdef");
+  over << "XY";
+  std::OutStringStream atEnd("abc", std::Ios::ate);
+  atEnd << "XY";
+  std::OutStringStream again("old");
+  again.str("new text");
+  again << "N";
+  std::println(over.str(), " ", atEnd.str(), " ", again.str(), " ", again.view().size());
+
+  std::InStringStream readOnly("ab");
+  readOnly.get();
+  readOnly.putback('z');
+  std::println("putback other: ", readOnly.bad(), " ", readOnly.str());
+  std::InStringStream both("ab", std::Ios::in | std::Ios::out);
+  both.get();
+  both.putback('z');
+  std::println("putback other with out: ", both.bad(), " ", both.str());
+  std::InStringStream same("ab");
+  same.get();
+  same.putback('a');
+  std::println("putback same: ", same.good(), " ", char(same.get()));
+}

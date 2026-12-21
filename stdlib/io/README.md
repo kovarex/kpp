@@ -6,6 +6,6 @@ Streams over files, strings and the console, and their formatting: docs/stdlib/s
 - OutStream.kpp, InStream.kpp, IoStream.kpp: writing and reading, as std::ostream's and std::istream's inserters and
   extractors in the C locale (libstdc++'s rules).
 - Manipulators.kpp: `<ios>`'s and `<iomanip>`'s (hex, fixed and scientific are core/TextPieces.kpp's objects).
-- FileStreams.kpp, StringStream.kpp, StandardStreams.kpp: the streams over C's stdio files, a String, and stdin,
+- FileStreams.kpp, StringStreams.kpp, StandardStreams.kpp: the streams over C's stdio files, a String, and stdin,
   stdout and stderr.
 - StreamMisc.kpp: StreamSize and IstreambufIterator.

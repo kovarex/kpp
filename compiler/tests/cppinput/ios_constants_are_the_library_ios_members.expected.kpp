@@ -9,7 +9,7 @@ i32 main()
 {
 	std::Ios::sync_with_stdio(false);
 	i32 failures = 0;
-	std::StringStream os;
+	std::OutStringStream os;
 	os.setf(std::Ios::scientific, std::Ios::floatfield);
 	os.precision(3);
 	os << 1234.5;
@@ -32,7 +32,7 @@ i32 main()
 	if (os.str() != "1.234e+03 0XFF 42   |+   7") ++failures;
 	if ((os.flags() & std::Ios::showpos) != std::Ios::showpos) ++failures;
 
-	std::StringStream is(std::String("12 x"));
+	std::InStringStream is(std::String("12 x"));
 	i32 value = 0;
 	is >> value >> value;
 	if (!(is.rdstate() & std::Ios::failbit) || (is.rdstate() & std::Ios::badbit)) ++failures;

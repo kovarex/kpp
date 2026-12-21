@@ -1,0 +1,67 @@
+// cppinput: C++'s istringstream is an istream only and its ostringstream an ostream only, so they are the library's
+// InStringStream and OutStringStream (basic_istringstream<char> and basic_ostringstream<char> too), not its
+// StringStream, which is both: a function overloaded for an istream& and an ostream& takes each without ambiguity, as
+// OpenEXR's ImfStdIO.cpp's checkError of its StdISStream's and StdOSStream's members does.
+
+private bool checkError(std::InStream& is, std::StreamSize expected = 0)
+{
+	if (!is)
+		return is.gcount() >= expected;
+	return true;
+}
+
+private i32 checkError(std::OutStream& os) { return os ? 0 : 1; }
+
+class StdISStream
+{
+public:
+	bool read(char c[], i32 n)
+	{
+		this->_is.read(c, n);
+		return checkError(this->_is, n);
+	}
+	bool seekg(i32 pos)
+	{
+		this->_is.seekg(pos);
+		return checkError(this->_is);
+	}
+	std::String str() const { return this->_is.str(); }
+	void str(const std::String& s) { this->_is.str(s); }
+
+private:
+	std::InStringStream _is;
+};
+
+class StdOSStream
+{
+public:
+	i32 write(const char c[], i32 n)
+	{
+		this->_os.write(c, n);
+		return checkError(this->_os);
+	}
+	std::String str() const { return this->_os.str(); }
+
+private:
+	std::OutStringStream _os;
+};
+
+i32 main()
+{
+	i32 failures = 0;
+	StdOSStream out;
+	failures += out.write("abcd", 4);
+	StdISStream in;
+	in.str(out.str());
+	char buffer[4];
+	if (!in.read(buffer, 2) || buffer[1] != 'b') ++failures;
+	if (!in.seekg(1)) ++failures;
+	if (in.read(buffer, 4)) ++failures;
+	std::InStringStream typed("5");
+	std::OutStringStream written;
+	i32 five = 0;
+	typed >> five;
+	written << five;
+	if (written.str() != "5" || checkError(written) != 0) ++failures;
+	return failures;
+}

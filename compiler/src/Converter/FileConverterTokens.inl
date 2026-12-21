@@ -6339,7 +6339,7 @@
             static const std::map<std::string_view, std::string_view> charStreams = {
               {"basic_ios", "std::Ios"}, {"basic_istream", "std::InStream"}, {"basic_ostream", "std::OutStream"},
               {"basic_iostream", "std::IoStream"}, {"basic_stringstream", "std::StringStream"},
-              {"basic_istringstream", "std::StringStream"}, {"basic_ostringstream", "std::StringStream"},
+              {"basic_istringstream", "std::InStringStream"}, {"basic_ostringstream", "std::OutStringStream"},
               {"basic_ifstream", "std::InFileStream"}, {"basic_ofstream", "std::OutFileStream"}, {"basic_fstream", "std::FileStream"}};
             auto stream = charStreams.find(name);
             // (the token that closes the arguments: `>` after char, or the traits' `>>` or `> >`)
