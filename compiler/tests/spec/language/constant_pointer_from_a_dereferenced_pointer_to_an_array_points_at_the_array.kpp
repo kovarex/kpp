@@ -1,0 +1,33 @@
+// spec: a constant pointer made from a dereferenced pointer to an array (`*whole`, `*rows` and `*(rows + 1)` of an array of arrays, `return *p;` in a constexpr function) is the address of that array's first element ([conv.array]), at compile time as at run time
+// found reading array addresses for Unreal Engine's RigVM tables: the pointer pointed into a copy of the array, so `first == values` was false where C++ has true, silently
+constexpr int values[] = { 1, 2, 3 };
+constexpr int rows[2][3] = { { 1, 2, 3 }, { 4, 5, 6 } };
+constexpr const int (*whole)[3] = &values;
+constexpr const int* pointed(const int (*p)[3]) { return *p; }
+
+constexpr const int* first = *whole;
+constexpr const int* row = *rows;
+constexpr const int* secondRow = *(rows + 1);
+constexpr const int* called = pointed(&values);
+static_assert(first == values && *whole == values && row == rows[0] && secondRow == rows[1] && called == &values[0]);
+static_assert((*whole)[2] == 3 && sizeof(*whole) == sizeof(values));
+
+constexpr int ofLocal()
+{
+  int a[3] = { 1, 2, 3 };
+  int (*p)[3] = &a;
+  int* q = *p;
+  q[1] = 40;
+  int sum = 0;
+  for (int v : *p)
+    sum += v;
+  return a[1] * 100 + sum + (q == a);
+}
+constexpr int local = ofLocal();
+
+int main()
+{
+  std::println(first == values, " ", row == rows[0], " ", secondRow == rows[1], " ", called == values);
+  std::println(first[2], " ", secondRow[0], " ", local, " ", ofLocal());
+  return 0;
+}

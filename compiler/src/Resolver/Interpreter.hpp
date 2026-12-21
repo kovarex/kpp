@@ -904,6 +904,16 @@
   // function, or a pointer to a member (`&Point::y`); nullopt for the address of a local of the run.
   // want: a function's, as constFunctionAddress's.
   std::optional<ConstValue> constAddressOf(Expr* operand, const TypeContext& ctx, int depth, const Ty* want = nullptr);
+  // What the variable `reference`, a reference to `type`, refers to, where its initializer designates a variable of static
+  // storage or a part of one.
+  std::optional<ConstDesignated> constReferredTo(const ConstTarget& reference, const Ty* type, const TypeContext& ctx, int depth);
+  // a as a reference to `to` refers to it: itself, or its part of a base class; nullopt where such a reference converts it.
+  std::optional<ConstDesignated> constDesignatedAs(ConstDesignated a, const Ty* to, int depth);
+  // Whether e is a part (`.m`, `[i]`) of what a call's lvalue reference result refers to, nothing beside the call with a side effect.
+  bool constPartOfCall(Expr* e);
+  // The place among the statics of the variable of static storage (or the part of one) x designates, of the type the
+  // function's reference result refers to.
+  std::optional<ConstPlace> constStaticReferent(Expr* x, const TypeContext& ctx, int depth);
 
   // An Address moved by n elements along the array it points into (`second - 1`); nullopt outside
   // the array, one past its end allowed.

@@ -1,0 +1,41 @@
+// spec: in a constant expression `*` of an expression that is an array designates its first element ([conv.array], [expr.unary.op] 1), read or written: `**whole` of a pointer to an array, `**(rows + 1)` of an array of arrays, `*ref` of a reference to one, `*whole` and `*a` inside a constexpr function
+// (each was "no constant", unlike `*values` of the array's own name)
+constexpr int values[] = { 1, 2, 3 };
+constexpr int rows[2][3] = { { 1, 2, 3 }, { 4, 5, 6 } };
+constexpr const int (*whole)[3] = &values;
+constexpr const int (&ref)[3] = values;
+constexpr int viaPointer = **whole;
+constexpr int viaReference = *ref;
+constexpr int second = *(*whole + 1);
+constexpr int secondRow = **(rows + 1);
+static_assert(viaPointer == 1 && viaReference == 1 && second == 2 && secondRow == 4 && **rows == 1 && *rows[1] == 4);
+
+constexpr int written()
+{
+  int a[3] = { 1, 2, 3 };
+  int (*p)[3] = &a;
+  **p = 5;
+  *a += 1;
+  *(*p + 1) = 9;
+  ++**p;
+  return a[0] * 10 + a[1];
+}
+constexpr int writtenRows()
+{
+  int a[2][2] = { { 1, 2 }, { 3, 4 } };
+  **a = 7;
+  **(a + 1) = 8;
+  int (&row)[2] = *(a + 1);
+  *row += 3;
+  int* q = &**a;
+  return a[0][0] * 1000 + a[1][0] * 10 + (q == &a[0][0]);
+}
+constexpr int atCompileTime = written();
+constexpr int rowsAtCompileTime = writtenRows();
+
+int main()
+{
+  std::println(viaPointer, " ", viaReference, " ", second, " ", secondRow);
+  std::println(atCompileTime, " ", written(), " ", rowsAtCompileTime, " ", writtenRows());
+  return 0;
+}
