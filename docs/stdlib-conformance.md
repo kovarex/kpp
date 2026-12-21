@@ -19,6 +19,13 @@ where std::conjunction_v stops at the first false B and leaves the rest uninstan
 ill-formed is an error here and none in C++. The value is the same. The classes Conjunction and Disjunction stop as
 C++'s do.
 
+**The predicates' classes are one type** (core/TypeTraits.kpp): kpp has no class form of std::is_integral,
+is_pointer and the other predicates, and the converter writes one as `BoolConstant<isIntegral<T>>` only as an argument
+of std::conjunction, disjunction or negation and before `::` (stdlib/common.md "Type traits"), so `std::is_integral<int>`
+and `std::is_pointer<int*>` are both TrueType there, where C++'s are two classes derived from std::true_type. Their
+values, `::type` and conversions are C++'s. Elsewhere (a partial specialization's `F<std::is_integral<T>>`, which deduces
+T from the class) the name is not declared, an error.
+
 **`::operator new` in an optimized build** (core/Sizes.kpp): it is malloc, which an optimizer may remove when the
 block does not escape, and its BadAlloc with it: `::operator new(huge)` whose block nothing keeps returns where C++
 (which never elides a call of operator new by name) throws bad_alloc (library/global_operator_new_and_delete keeps the

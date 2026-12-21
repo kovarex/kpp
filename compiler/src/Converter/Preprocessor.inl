@@ -2839,6 +2839,9 @@
     // variant helpers
     {"holds_alternative", "std::holdsAlternative"}, {"get_if", "std::getIf"}, {"monostate", "std::Monostate"},
     {"in_place_index", "std::inPlaceIndex"}, {"in_place_type_t", "std::InPlaceType"},
+    {"in_place_type", "std::inPlaceType"}, {"in_place_index_t", "std::InPlaceIndex"}, {"in_place_t", "std::InPlaceTag"},
+    {"in_place", "std::inPlace"}, {"negation_v", "std::negation"}, {"terminate", "std::terminate"},
+    {"atto", "std::Atto"}, {"femto", "std::Femto"}, {"pico", "std::Pico"},
     {"variant_alternative_t", "std::VariantAlternative"}, {"variant_size_v", "std::variantSize"},
     // tuple helpers
     {"forward_as_tuple", "std::forwardAsTuple"}, {"tuple_size_v", "std::tupleSize"}, {"tuple_size", "std::TupleSize"}, {"tuple_element", "std::TupleElement"}, {"tuple_element_t", "std::TupleElementType"},

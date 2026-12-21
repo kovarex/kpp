@@ -141,6 +141,9 @@ their pops on an empty Vector, String, StringView, Deque, List or ForwardList; `
 fails). A release build checks none of it. Vector's and Array's iterators are pointers, so `*end()` of them is not
 checked.
 
+`terminate()` (std::terminate) calls the handler setTerminate installed, then ends the program by abort, as the default
+handler does; a handler that returns ends it so too.
+
 ## Comparison
 
 The sequences (Vector, Deque, List, ForwardList, Array, String, StringView, WString), the ordered
@@ -218,7 +221,7 @@ isStandardLayout (std::is_standard_layout_v, [class.prop] 3) and isPod (std::is_
 trivial and standard layout; the converter writes clang's `__is_pod(T)` as std::isPod). core/TypeTraits.kpp has
 IsConstructible (std::is_constructible, isConstructible as a type with `::value`, for conjunction and disjunction),
 IsEnum, IsConvertible and Negation (std::is_enum, std::is_convertible and std::negation: isEnum, isConvertible and
-`!B::value` so), isAssignable and IsAssignable (std::is_assignable_v and std::is_assignable: whether `declval<T>() =
+`!B::value` so), negation (std::negation_v: `!B::value`), isAssignable and IsAssignable (std::is_assignable_v and std::is_assignable: whether `declval<T>() =
 declval<U>()` is well-formed, a requires-expression), InvokeResult (std::invoke_result_t: invoke's result type),
 AddVolatile, conjunction and disjunction (std::conjunction_v, disjunction_v), Conjunction and Disjunction
 (std::conjunction and std::disjunction, the classes: derived from the first B whose `::value` is false, for Disjunction
@@ -240,3 +243,9 @@ one of its size (MakeSigned<u32> is i32), of a signed one itself, of a character
 integer type of its size, keeping const and volatile; of bool, a class or a float no type. MakeUnsigned
 (std::make_unsigned_t) is the same with unsigned types. TypeIdentity (std::type_identity_t) is T itself, where no argument
 deduces T: a parameter of it takes its T from the other parameters or the template's arguments.
+
+The predicates have no class of their own: C++'s `std::is_integral<T>` as an argument of std::conjunction, disjunction
+or negation, or before `::` (`::type`), is `BoolConstant<isIntegral<T>>`, with its `::value`, `::type` and conversion to
+bool, so two predicates true of their arguments are one type there, TrueType. The in-place tags are InPlaceType<T> and InPlaceIndex<I> (std::in_place_type_t,
+std::in_place_index_t), whose values are inPlaceType<T> and inPlaceIndex<I> (std::in_place_type, std::in_place_index),
+and InPlaceTag with its value inPlace (std::in_place_t, std::in_place; Optional's).

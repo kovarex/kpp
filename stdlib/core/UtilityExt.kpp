@@ -50,6 +50,13 @@ struct InPlaceIndex {};
 template<typename T>
 struct InPlaceType {};
 
+// The tags' values (std::in_place_type, std::in_place_index). The tag of a construction in place with no type named
+// (std::in_place_t, std::in_place) is Optional.kpp's InPlaceTag and inPlace.
+template<typename T>
+constexpr InPlaceType<T> inPlaceType = InPlaceType<T>();
+template<i32 I>
+constexpr InPlaceIndex<I> inPlaceIndex = InPlaceIndex<I>();
+
 struct PiecewiseConstruct_t {};
 const PiecewiseConstruct_t piecewiseConstruct;
 

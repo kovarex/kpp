@@ -69,14 +69,18 @@
     std::vector<std::pair<std::string, std::string>> aliasedNames;
   };
 
-  // Whether a written type is `std::in_place_type_t<...>`.
+  // Whether a written type is `std::in_place_type_t<...>`, also by another name of it: a namespace's that a
+  // using-declaration gives it (abseil's absl/utility.h, `using std::in_place_type_t;`, and its `explicit
+  // AnyInvocable(absl::in_place_type_t<T>, Args&&... args)`), or the bare name after `using namespace std;`. Until
+  // 2026-12-20 only `std::in_place_type_t` was, and a call of a class taking `absl::in_place_type_t<T>` was written as a
+  // construction of its alternative, SILENTLY: `Box typed(absl::in_place_type<i64>, 2)` was `Box typed(i64(2))`.
   bool isStdInPlaceTypeTag(Type* t, const SymbolTable& symbols)
   {
     if (!t || t->kind != NodeKind::NamedType)
       return false;
     const QualifiedName& n = static_cast<NamedType*>(t)->name;
-    return n.parts.size() == 2 && n.parts[0].symbol != UINT32_MAX && n.parts[1].symbol != UINT32_MAX &&
-           symbols.name(n.parts[0].symbol) == "std" && symbols.name(n.parts[1].symbol) == "in_place_type_t" && n.parts[1].hasTemplateArgs;
+    return !n.parts.empty() && n.last().symbol != UINT32_MAX && n.last().special == 0 && symbols.name(n.last().symbol) == "in_place_type_t" &&
+           n.last().hasTemplateArgs;
   }
 
   // The aliases of the classes that take std::in_place_type_t (Variants::inPlaceClasses), and those of them, once every

@@ -1,4 +1,4 @@
-// cppinput: std::IsEnum, std::IsConvertible and std::Negation named as classes, conjunction_v's arguments, convert to the
+// cppinput: std::IsEnum, std::IsConvertible and std::negation named as classes, conjunction_v's arguments, convert to the
 // library's IsEnum, IsConvertible and Negation, where they lost their std:: and were undeclared (OpenTTD's
 // core/enum_type.hpp, whose is_scoped_enum_v the requires clauses of its WindowNumber and drop-down lists name)
 

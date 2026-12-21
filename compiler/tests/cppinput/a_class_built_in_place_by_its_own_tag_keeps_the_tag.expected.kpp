@@ -1,6 +1,6 @@
 // A class that takes std::InPlaceType itself, as Blender's BLI_any.hh does (`template<typename T, typename... Args>
 // explicit Any(std::InPlaceType<T> /*tag*/, Args &&...args)`, which `Any(T &&value)` calls with
-// `std::in_place_type<T>`), keeps its tag: the type in its parameters, and the value in its constructions, in
+// `std::inPlaceType<T>`), keeps its tag: the type in its parameters, and the value in its constructions, in
 // parentheses and braces, through an alias of the class and in a placement new. A variant's construction in place still
 // builds its alternative, one that is a pointer by a cast of its argument.
 

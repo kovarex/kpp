@@ -1,7 +1,7 @@
 // A variant named by a typedef (OpenTTD's settings_internal.h: `typedef std::Variant<IntSettingDesc, BoolSettingDesc,
 // ...> SettingVariant;`) is a typed union as an alias's is, and a construction in place, in braces or parentheses
-// (`SettingVariant { std::in_place_type<BoolSettingDesc>, ... }`, written by table/settings.h's NSD macro), builds that
-// alternative: 427 errors in converted OpenTTD, "'std::in_place_type' is not declared". In parentheses the
+// (`SettingVariant { std::inPlaceType<BoolSettingDesc>, ... }`, written by table/settings.h's NSD macro), builds that
+// alternative: 427 errors in converted OpenTTD, "'std::inPlaceType' is not declared". In parentheses the
 // alternative's type once came out as a call, `DescVariant(::DescVariant::IntDesc("last", ...))`.
 
 struct Desc

@@ -6,8 +6,8 @@ What std::chrono converts to: `std::chrono::milliseconds` is `Milliseconds`, `st
 ## Ratio
 
 `Ratio<N, D>` is the fraction N/D, known at compile time: members `num` and `den`, the fraction in
-lowest terms with a positive denominator (`Ratio<2, -4>` has num -1 and den 2). `Nano`, `Micro`,
-`Milli`, `Centi`, `Deci`, `Kilo`, `Mega` are the usual ones.
+lowest terms with a positive denominator (`Ratio<2, -4>` has num -1 and den 2). `Atto`, `Femto`,
+`Pico`, `Nano`, `Micro`, `Milli`, `Centi`, `Deci`, `Kilo`, `Mega` are the usual ones.
 
 Ratios combine at compile time: `RatioAdd<R1, R2>`, `RatioSubtract`, `RatioMultiply`,
 `RatioDivide` (each a Ratio in lowest terms, given whenever it fits: common factors are divided out
