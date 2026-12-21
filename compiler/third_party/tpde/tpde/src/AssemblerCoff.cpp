@@ -209,6 +209,45 @@ void AssemblerCoff::sym_copy(SymRef dst, SymRef src, i64 offset) {
 
 namespace {
 
+/// A section's checksum as LLVM's WinCOFFObjectWriter writes it: JamCRC (the
+/// reflected CRC-32 polynomial, no final inversion) from 0, over its data as
+/// written (relocations' fields filled), 8 bytes a step (slicing by 8).
+struct ChecksumTables {
+  u32 t[8][256];
+  ChecksumTables() {
+    for (u32 i = 0; i < 256; ++i) {
+      u32 c = i;
+      for (int k = 0; k < 8; ++k) {
+        c = (c & 1) ? (c >> 1) ^ 0xedb88320u : c >> 1;
+      }
+      t[0][i] = c;
+    }
+    for (u32 i = 0; i < 256; ++i) {
+      for (int s = 1; s < 8; ++s) {
+        t[s][i] = (t[s - 1][i] >> 8) ^ t[0][t[s - 1][i] & 0xff];
+      }
+    }
+  }
+};
+
+u32 section_checksum(const u8 *data, size_t size) {
+  static const ChecksumTables tables;
+  const auto &t = tables.t;
+  u32 crc = 0;
+  for (; size >= 8; data += 8, size -= 8) {
+    u32 lo, hi;
+    std::memcpy(&lo, data, 4); // (little endian, as COFF's targets)
+    std::memcpy(&hi, data + 4, 4);
+    lo ^= crc;
+    crc = t[7][lo & 0xff] ^ t[6][(lo >> 8) & 0xff] ^ t[5][(lo >> 16) & 0xff] ^ t[4][lo >> 24] ^ t[3][hi & 0xff] ^
+          t[2][(hi >> 8) & 0xff] ^ t[1][(hi >> 16) & 0xff] ^ t[0][hi >> 24];
+  }
+  for (; size > 0; ++data, --size) {
+    crc = (crc >> 8) ^ t[0][(crc ^ *data) & 0xff];
+  }
+  return crc;
+}
+
 /// The section characteristics' bits of an alignment.
 u32 align_flags(u32 align) {
   assert(align != 0 && (align & (align - 1)) == 0 && align <= MAX_SECTION_ALIGN);
@@ -395,7 +434,8 @@ std::vector<u8> AssemblerCoff::build_object_file() {
   std::memcpy(out.data() + header_size, headers.data(), sizeof(SectionHeader) * section_count);
 
   // Each section's data, with each relocation's addend written in its field,
-  // and its relocations.
+  // and its relocations; the data's checksum for its definition's record.
+  std::vector<u32> checksums(sections.size());
   for (size_t i = 0; i < sections.size(); ++i) {
     if (!numbers[i]) {
       continue;
@@ -407,6 +447,9 @@ std::vector<u8> AssemblerCoff::build_object_file() {
       std::memcpy(data, sec.data.data(), sec.size());
     }
     if (sec.relocs.empty()) {
+      if (h.PointerToRawData) {
+        checksums[i] = section_checksum(data, sec.size());
+      }
       continue;
     }
     u8 *write = out.data() + h.PointerToRelocations;
@@ -467,6 +510,7 @@ std::vector<u8> AssemblerCoff::build_object_file() {
       std::memcpy(write, &r, sizeof(r));
       write += sizeof(Relocation);
     }
+    checksums[i] = section_checksum(data, sec.size());
   }
 
   // The symbols.
@@ -526,6 +570,7 @@ std::vector<u8> AssemblerCoff::build_object_file() {
     AuxSectionDefinition def{};
     def.Length = h.SizeOfRawData;
     def.NumberOfRelocations = h.NumberOfRelocations;
+    def.CheckSum = checksums[i];
     def.Number = u16(number);
     def.Selection = e.selection;
     def.NumberHighPart = u16(number >> 16);
