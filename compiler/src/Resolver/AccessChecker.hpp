@@ -288,6 +288,7 @@
     std::vector<const Ty*> held;                          // its fields' types (bases, data members): holdsClass's
     std::vector<std::pair<const Decl*, int64_t>> members; // each data member's offset (not a bit field's)
     std::vector<std::pair<const Ty*, int64_t>> bases;     // each base's offset
+    std::vector<std::pair<const Ty*, int64_t>> anonymous; // each anonymous struct's or union's offset (its members' own)
   };
   // A type's size and alignments as a field of a layout sees them (codegen's sizeOf, alignOf, llvmAlignOf,
   // requiredAlignment, overAlignedType), and its layout where it is a class or a closure.

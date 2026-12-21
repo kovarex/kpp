@@ -457,7 +457,8 @@ public:
   std::optional<std::pair<uint64_t, uint64_t>> classLayout(const Ty* t) const;
   // A class's layout as the front end has it for its constants (the code generator's, which checks each one a constant
   // took against its own): its size and alignment, whether it has a vtable pointer, each data member's offset (not a bit
-  // field's) and each base's. None for a type that is no complete class, or one that depends on a template's parameter.
+  // field's), each base's and each anonymous struct's or union's. None for a type that is no complete class, or one that
+  // depends on a template's parameter.
   struct ClassBytes
   {
     int64_t size = 0;
@@ -465,6 +466,7 @@ public:
     bool polymorphic = false;
     std::vector<std::pair<const Decl*, int64_t>> members;
     std::vector<std::pair<const Ty*, int64_t>> bases;
+    std::vector<std::pair<const Ty*, int64_t>> anonymous;
   };
   std::optional<ClassBytes> classBytes(const Ty* t);
   // A type's size and alignment as a field of a class's layout; none when it is not known.

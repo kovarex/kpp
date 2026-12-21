@@ -18116,6 +18116,9 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       // An out-of-line static member's declaration: in its class's scope, as its declared type is (declContextFor), C++'s
       // for what follows the name (`u8 Pools::table[SIZE] = {0};`, Unreal's FMallocBinned2::MemSizeToPoolIndex; until
       // 2026-11-22 the type was walked outside, "'SIZE' is not declared"), and its own file's private names, as a function's.
+      // The checks of its initializer too (narrowing, constexpr): until 2026-12-21 they ran outside, so that UHT's
+      // `NewProp_X = {..., offsetof(FFrameRate, X)}` of a Statics struct's own FFrameRate took the global one's layout,
+      // found no X there and refused the narrowing of an offset "which is no constant".
       if (v->name.parts.size() > 1)
       {
         locals.writtenIn = v->file;
@@ -18148,8 +18151,6 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         initTypeWalked = v->type;
       const Ty* initTy = walkExpr(v->init);
       initTypeWalked = nullptr;
-      scope = saved;
-      locals.writtenIn = savedWrittenIn;
       if (member && v->init && !bodyOf)
         recordFieldNames(v, v->init); // (a default initializer naming another field: `int b = this.a + 1;`)
       if ((impl.accessWarnings || impl.accessErrors) && !probing && !retypingElements && !bodyOf && returnFrames.empty())
@@ -18322,6 +18323,8 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         impl.checkConstexprVariable(v, type, ctx(), activeSubst && !plainElementWalks ? bodyOf : nullptr, file);
       }
       checkAbstractObject(v, deducedLocal ? deducedLocal : declared);
+      scope = saved;
+      locals.writtenIn = savedWrittenIn;
       break;
     }
     case NodeKind::ParamDecl: walkParam(static_cast<ParamDecl*>(d)); break;

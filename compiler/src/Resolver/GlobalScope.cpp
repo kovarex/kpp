@@ -744,7 +744,7 @@ std::optional<GlobalScope::ClassBytes> GlobalScope::classBytes(const Ty* t)
   std::shared_ptr<const Impl::ByteLayout> l = impl->byteLayoutOf(t, 0);
   if (!l)
     return std::nullopt;
-  return ClassBytes{l->size, l->align, l->polymorphic, l->members, l->bases};
+  return ClassBytes{l->size, l->align, l->polymorphic, l->members, l->bases, l->anonymous};
 }
 
 bool GlobalScope::layoutHoldsAny(const Ty* t, const std::vector<const Decl*>& classes)

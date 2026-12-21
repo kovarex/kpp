@@ -1516,6 +1516,10 @@ namespace
       uint32_t save = pos;
       size_t mark = scratch.size();
       size_t savedDiagnosticsForArg = out.diagnostics.size();
+      // `Holder<offsetof(S, b)>`: an expression, never the function type it also reads as (until 2026-12-21 that type,
+      // "'offsetof' is not declared").
+      if (atIdent() && at(P::LParen, 1) && (spelling() == "__builtin_offsetof" || (!isC() && spelling() == "offsetof")))
+        return parseExpressionNoGreater(sawLogical);
       if (Type* t = parseType())
       {
         // (Not at `>=`, which ends no list: a type followed by it is the start of a comparison, `Flag<N >= 2>`,

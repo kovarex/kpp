@@ -1,0 +1,39 @@
+// spec: the initializer of a static data member defined outside its class is checked in that class's scope, as it is walked and as C++ looks its names up ([basic.lookup.unqual] 13): a brace initialization's narrowing of `offsetof(FrameRate, numerator)` takes the class's own FrameRate (UHT's Statics struct with a mirror of the exported type), a constant that fits; and the value is that class's, as clang's
+// found: Unreal's Lyra, UHT's NoExportTypes.gen.cpp `Z_Construct_UScriptStruct_FFrameRate_Statics::NewProp_Numerator = {..., STRUCT_OFFSET(FFrameRate, Numerator)}` with a mirror struct FFrameRate in the Statics struct: "a brace initialization narrows uint64, which is no constant, to uint16" (106 errors): the checks after the initializer ran in the scope around the definition, where FrameRate is the global one, whose layout has no member the mirror's numerator is
+struct FrameRate
+{
+  i32 numerator = 0;
+  i32 denominator = 0;
+  i32 extra = 0;
+};
+
+struct PropertyParams
+{
+  const char* name;
+  u16 arrayDim;
+  u16 offset;
+};
+
+struct FrameRateStatics
+{
+  struct FrameRate
+  {
+    i32 denominator;
+    i64 numerator;
+  };
+
+  static const PropertyParams newPropNumerator;
+  static const PropertyParams newPropDenominator;
+  static const u8 size;
+};
+
+const PropertyParams FrameRateStatics::newPropNumerator = {"numerator", 1, offsetof(FrameRate, numerator)};
+const PropertyParams FrameRateStatics::newPropDenominator = {"denominator", 1, offsetof(FrameRate, denominator)};
+const u8 FrameRateStatics::size = {sizeof(FrameRate)};
+
+int main()
+{
+  std::println(FrameRateStatics::newPropNumerator.offset, " ", FrameRateStatics::newPropDenominator.offset, " ", FrameRateStatics::size, " ",
+               offsetof(FrameRate, numerator), " ", sizeof(FrameRate));
+  return 0;
+}

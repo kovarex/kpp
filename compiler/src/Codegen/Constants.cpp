@@ -235,6 +235,12 @@ auto codegen::Emitter::memberOffset(const Ty* t, Decl* m, Node* at, int depth) -
   auto start = [&](uint32_t index) { return fieldStart(info, index, at); };
   if (auto it = info.fieldIndex.find(m); it != info.fieldIndex.end())
     return info.isUnion ? 0 : start(it->second);
+  // A member of an anonymous struct or union (`union { struct { f32 R, G, B, A; }; f32 RGBA[4]; };`, Unreal's FLinearColor
+  // in UHT's `offsetof(FLinearColor, G)`): its place in that member, which is laid out under this class's arguments.
+  Span<const Ty*> classArgs = info.anonymous.empty() ? Span<const Ty*>{} : canonicalClass(t, at)->args;
+  for (const auto& [anon, index] : info.anonymous)
+    if (std::optional<uint64_t> inner = memberOffset(types.classType(anon, classArgs), m, at, depth + 1))
+      return (info.isUnion ? 0 : start(index)) + *inner;
   for (const auto& [base, index] : info.bases)
     if (index < info.fieldTypes.size())
       if (std::optional<uint64_t> inner = memberOffset(info.fieldTypes[index], m, at, depth + 1))

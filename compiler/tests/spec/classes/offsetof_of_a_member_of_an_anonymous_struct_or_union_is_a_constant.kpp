@@ -1,0 +1,111 @@
+// spec: offsetof of a member of an anonymous struct or union (`union { struct { f32 R, G, B, A; }; f32 RGBA[4]; }`) is a constant, its place in the anonymous member plus that member's place in the class, as the code generator lays it out: in an array's length, a template argument (`Holder<offsetof(Shape, asInt)>`, until 2026-12-21 read as a function type: "'offsetof' is not declared"), a brace initialization narrowed to u16 (UHT's property tables), an if constexpr; in a class template, after a vtable pointer, in a union, an anonymous struct after other members and aligned to 16; the same numbers as the addresses at run time and as clang's offsetof for the same declarations
+// found: Unreal's Lyra, UHT's `{..., STRUCT_OFFSET(FLinearColor, R)}` in NoExportTypes.gen.cpp: "a brace initialization narrows uint64, which is no constant, to uint16" (175 errors): the front end's layout kept no place for an anonymous member's own members, and the code generator's memberOffset none either
+struct LinearColor
+{
+  union
+  {
+    struct
+    {
+      f32 R;
+      f32 G;
+      f32 B;
+      f32 A;
+    };
+
+    f32 RGBA[4];
+  };
+};
+
+template <typename T>
+struct alignas(16) Vector4
+{
+  union
+  {
+    struct
+    {
+      T X;
+      T Y;
+      T Z;
+      T W;
+    };
+
+    T XYZW[4];
+  };
+};
+
+class Shape
+{
+public:
+  virtual ~Shape() {}
+
+  u8 kind = 0;
+
+  struct
+  {
+    u16 width;
+    u16 height;
+  };
+
+  union
+  {
+    i32 asInt;
+
+    struct
+    {
+      u8 low;
+      u8 high;
+    };
+  };
+};
+
+union Packed
+{
+  u64 bits;
+
+  struct
+  {
+    u32 lowWord;
+    u32 highWord;
+  };
+};
+
+struct PropertyParams
+{
+  const char* name;
+  u16 arrayDim;
+  u16 offset;
+};
+
+template <usize N>
+struct Holder
+{
+  u8 data[N];
+};
+
+const PropertyParams table[] = {
+  {"G", 1, offsetof(LinearColor, G)},
+  {"A", 1, offsetof(LinearColor, A)},
+  {"Z", 1, offsetof(Vector4<f64>, Z)},
+  {"W", 1, offsetof(Vector4<f32>, W)},
+  {"height", 1, offsetof(Shape, height)},
+  {"high", 1, offsetof(Shape, high)},
+  {"highWord", 1, offsetof(Packed, highWord)},
+};
+
+int main()
+{
+  u8 upToB[offsetof(LinearColor, B)];
+  Holder<offsetof(Shape, asInt)> h;
+  for (const PropertyParams& p : table)
+    std::print(p.name, "=", p.offset, " ");
+  std::println(sizeof(upToB), " ", sizeof(h.data));
+  if constexpr (offsetof(Vector4<f64>, W) == 24)
+    std::println("constant");
+  LinearColor c;
+  Vector4<f64> v;
+  Shape s;
+  Packed p;
+  auto at = [](const void* member, const void* object) { return usize(member) - usize(object); };
+  std::println(at(&c.G, &c), " ", at(&c.A, &c), " ", at(&v.Z, &v), " ", at(&s.height, &s), " ", at(&s.high, &s), " ", at(&p.highWord, &p));
+  return 0;
+}
