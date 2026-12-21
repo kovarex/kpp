@@ -1,0 +1,55 @@
+// spec: a hidden friend called by name in a member of a class template's instance is that of the instance its arguments name ([basic.lookup.argdep]), not of the instance the call is written in: `num(other)` in View<char16_t> for a View<char>, in a member, a member template, a static member, a constructor's initializer, a class deriving from another instance, and a constant expression; for the class's own instance its own; clang prints the same: `105 105 105 105 105 207 205 5 105`
+// a silent wrong answer until 2026-12-21: the class of the code calling it was taken, so that the argument was converted to it: 1205, 1205, 1205, and the converting constructor called itself until the stack ran out (found by thread "Make ensure take smart pointers" in Unreal's TStringView<char8_t>, whose constructor from a TStringView<char> reads `GetNum(InRange)`)
+template <typename C>
+class View
+{
+public:
+  View() = default;
+  View(i32 size) : size(size) {}
+  template <typename O> requires (!std::isSame<O, View<C>>)
+  implicit View(const O& other) : size(num(other)) {}
+
+  i32 ofChar(const View<char>& other) const { return num(other); }
+  template <typename O>
+  i32 ofAny(const O& other) const
+  {
+    return num(other);
+  }
+  static i32 ofStatic(const View<char>& other) { return num(other); }
+  i32 ofThis() const { return num(this); }
+
+  i32 size = 0;
+
+private:
+  friend constexpr i32 num(View view) { return view.size + i32(sizeof(C)) * 100; }
+};
+
+class Text : public View<char16_t>
+{
+public:
+  i32 ofBase(const View<char>& other) const { return num(other); }
+};
+
+template <typename T>
+struct Tagged
+{
+  constexpr Tagged() = default;
+  static constexpr i32 ofOther()
+  {
+    constexpr Tagged<i8> other;
+    return tag(other);
+  }
+  friend constexpr i32 tag(const Tagged&) { return i32(sizeof(T)) + 4; }
+};
+
+static_assert(Tagged<i64>::ofOther() == 5);
+
+i32 main()
+{
+  View<char> narrow(5);
+  View<char16_t> wide(7);
+  View<char16_t> converted(narrow);
+  std::print(wide.ofChar(narrow), " ", wide.ofAny(narrow), " ", View<char16_t>::ofStatic(narrow), " ", converted.size, " ");
+  std::println(Text().ofBase(narrow), " ", wide.ofThis(), " ", wide.ofAny(View<char16_t>(5)), " ", Tagged<i64>::ofOther(), " ", num(narrow));
+  return 0;
+}
