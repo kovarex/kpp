@@ -1,0 +1,36 @@
+// spec: in a constant expression a static member of the class a type trait gives, `std::Conditional<fits, Direct<R>, Boxed<R>>::take(value)`, `std::RemoveReference<T>::plain()`, is that class's, run under its template arguments: a function, a function template, a variable, one inherited from a base
+// (it was no constant where the class is a template's instance; Unreal Engine's TArrayView takes its data pointer from one)
+template<typename R> struct Direct
+{
+  static constexpr bool fits = sizeof(R) <= 4;
+  static constexpr int size = 100 + int(sizeof(R));
+  static constexpr int plain() { return 10 + int(sizeof(R)); }
+  template<typename T> static constexpr int take(T&& value) { return int(value) * int(sizeof(R)); }
+};
+template<typename R> struct Boxed
+{
+  static constexpr int size = 200 + int(sizeof(R));
+  static constexpr int plain() { return 20 + int(sizeof(R)); }
+  template<typename T> static constexpr int take(T&& value) { return -int(value) * int(sizeof(R)); }
+};
+template<typename R> struct Derived : Direct<R> {};
+constexpr int direct = std::Conditional<true, Direct<int>, Boxed<int>>::plain();
+constexpr int boxed = std::Conditional<false, Direct<int>, Boxed<int>>::plain();
+constexpr int stripped = std::RemoveReference<Direct<short>&>::plain();
+constexpr int size = std::Conditional<false, Direct<int>, Boxed<char>>::size;
+constexpr int inherited = std::Conditional<true, Derived<char>, Boxed<char>>::plain();
+template<typename R> constexpr int choose(R&& value) { return std::Conditional<Direct<R>::fits, Direct<R>, Boxed<R>>::take(value); }
+constexpr int small = choose(3);
+constexpr int large = choose(3.0);
+template<typename R> struct Holder
+{
+  int held;
+  constexpr Holder(R value) : held(std::Conditional<Direct<R>::fits, Direct<R>, Boxed<R>>::take(value)) {}
+};
+constexpr Holder<char> holder{ char(7) };
+int main()
+{
+  std::println(direct, " ", boxed, " ", stripped, " ", size, " ", inherited, " ", small, " ", large, " ", holder.held);
+  std::println(std::Conditional<true, Direct<int>, Boxed<int>>::plain(), " ", choose(3), " ", choose(3.0), " ", Holder<char>(char(7)).held);
+  return 0;
+}

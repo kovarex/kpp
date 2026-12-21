@@ -11187,8 +11187,13 @@ auto GlobalScope::Impl::Walker::parenthesisedTypeName(Expr* inner) -> NameExpr*
     return nullptr;
   auto* n = static_cast<NameExpr*>(inner);
   Lookup l = lookupHere(n->name);
+  // (a type function of the library's that the compiler computes too, `(std::UnderlyingType<E>)(value)`: "'std::UnderlyingType'
+  // is not declared", Unreal's ENUM_RANGE macros)
   if (l.found == Found::No)
-    return n->name.parts.size() == 1 && !n->name.parts[0].hasTemplateArgs && impl.builtinByName(n->name.parts[0].symbol) ? n : nullptr;
+    return (n->name.parts.size() == 1 && !n->name.parts[0].hasTemplateArgs && impl.builtinByName(n->name.parts[0].symbol)) ||
+               impl.typeTraitPart(n->name, scope, &locals, 0)
+             ? n
+             : nullptr;
   Decl* d = l.decl;
   bool type = d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
                     (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)) ||

@@ -1,0 +1,37 @@
+// spec: in a constant expression a call that returns a reference to an array designates that array, whichever a condition in the function chose: bound to a reference, a forwarding reference's parameter or a local `auto&`, its address taken, indexed, dereferenced
+// (`return b ? values : other;` was "a reference to the result of a call that refers to no object the evaluation holds")
+constexpr int values[] = { 1, 2, 3 };
+constexpr int other[] = { 4, 5, 6 };
+constexpr const int (&pick(bool first))[3] { return first ? values : other; }
+constexpr const int (&all())[3] { return values; }
+template<typename T> constexpr int sum(T&& array)
+{
+  int total = 0;
+  for (int v : array)
+    total += v;
+  return total * 100 + int(sizeof(array));
+}
+constexpr int sums = sum(pick(false)) - sum(all());
+constexpr const int (*address)[3] = &pick(false);
+constexpr const int* element = &pick(true)[1];
+constexpr int read = *pick(false) * 10 + pick(true)[2];
+constexpr int bound()
+{
+  const int (&q)[3] = pick(false);
+  const int (&r)[3] = all();
+  auto& t = pick(true);
+  return (&q == &other) * 1000 + *q * 100 + r[1] * 10 + *t;
+}
+constexpr int atCompileTime = bound();
+struct Base { int m[2]; int n; };
+struct Derived : Base { int extra; constexpr Derived(int a, int b) : Base{ { a, b }, a + b }, extra(9) {} };
+constexpr Derived derived{ 20, 30 };
+constexpr const Base& base() { return derived; }
+constexpr const int (&member)[2] = base().m;
+static_assert(address == &other && element == values + 1 && &member == &derived.m);
+
+int main()
+{
+  std::println(sums, " ", address == &other, " ", element == &values[1], " ", read, " ", atCompileTime, " ", bound(), " ", &member == &derived.m, " ", member[1]);
+  return 0;
+}
