@@ -55,6 +55,19 @@ QualifiedName InstanceCopier::name(const QualifiedName& q)
   return out;
 }
 
+// A name an expression or a type uses keeps the template's parts when none owns a node: nothing writes such a part after
+// parsing, and a copy would equal the original (a declaration's name is copied, as a closure's is renamed in place). A part
+// whose template arguments are set, even to none, is copied: a string literal's call chooses its form by writing it.
+QualifiedName InstanceCopier::usedName(const QualifiedName& q)
+{
+  for (const NamePart& part : q.parts)
+    if (part.templateArgs.data || part.convType)
+      return name(q);
+  QualifiedName out = q;
+  out.typeQualifier = type(q.typeQualifier);
+  return out;
+}
+
 Node* InstanceCopier::node(const Node* n)
 {
   if (!n)
@@ -78,7 +91,7 @@ Type* InstanceCopier::type(const Type* t)
     case NodeKind::NamedType:
     {
       auto* c = raw(static_cast<const NamedType*>(t));
-      c->name = name(c->name);
+      c->name = usedName(c->name);
       return c;
     }
     case NodeKind::BuiltinType: return raw(static_cast<const BuiltinType*>(t));
@@ -502,7 +515,7 @@ Expr* InstanceCopier::expr(const Expr* e)
     case NodeKind::NameExpr:
     {
       auto* c = raw(static_cast<const NameExpr*>(e));
-      c->name = name(c->name);
+      c->name = usedName(c->name);
       out = c;
       break;
     }
@@ -568,7 +581,7 @@ Expr* InstanceCopier::expr(const Expr* e)
     {
       auto* c = raw(static_cast<const MemberExpr*>(e));
       c->base = expr(c->base);
-      c->member = name(c->member);
+      c->member = usedName(c->member);
       c->dynamicMember = expr(c->dynamicMember);
       out = c;
       break;

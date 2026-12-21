@@ -69,6 +69,7 @@ private:
   Stmt* stmt(const Stmt* s);
   Decl* decl(const Decl* d);
   QualifiedName name(const QualifiedName& q);
+  QualifiedName usedName(const QualifiedName& q);
   template<typename T, typename F>
   Span<T> span(Span<T> s, F&& each);
   Span<Expr*> exprs(Span<Expr*> s);

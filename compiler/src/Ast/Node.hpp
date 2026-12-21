@@ -13,6 +13,8 @@
 
 #include "Arena.hpp"
 
+// 12 bytes at an alignment of 4: the field after a span takes what would be its tail padding, in every node.
+#pragma pack(push, 4)
 template<typename T>
 struct Span
 {
@@ -25,6 +27,7 @@ struct Span
   T* data = nullptr;
   uint32_t count = 0;
 };
+#pragma pack(pop)
 
 #define KPP_NODE_KINDS(X) \
   /* types */ \
