@@ -1125,8 +1125,9 @@ public:
   FunctionDecl* enumOperator(uint32_t punctuator, const Ty* lhs, const Ty* rhs, Decl* context);
   // Whether free operator f takes `lhs op rhs` strictly better than member operator member, which
   // C++ ranks together with the free ones ([over.match.oper]) and the resolver too: no worse for
-  // either operand, better for one. freeArgs: f's class's arguments (a hidden friend's); memberArgs:
-  // those of the class member was found in.
+  // either operand, better for one, where a member that lhs's class inherits converts it to the base ([over.match.funcs]
+  // 4). rhs null: a unary operator. freeArgs: f's class's arguments (a hidden friend's); memberArgs: those of the class
+  // member was found in.
   bool freeOperatorBeatsMember(FunctionDecl* f, const TemplateArgs& freeArgs, FunctionDecl* member, const TemplateArgs& memberArgs, const Ty* lhs,
                                const Ty* rhs);
   // Whether the implicit copy or move assignment of class lhs beats member, the operator= of lhs's class codegen found for

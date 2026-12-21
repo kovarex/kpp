@@ -1,0 +1,15 @@
+// spec: an inherited member operator that takes the right operand better than a free one which takes the object better is ambiguous with it, a compile error as in C++ ([over.match.best]): `d * 2` beside Base::operator*(int) and operator*(const D&, float); the member was called
+// error: inherited_member_operator_and_free_each_better_is_ambiguous.kpp:13: error: the operator * on D and int32 is ambiguous: the class's member operator* and a free one take the operands equally well
+struct Base
+{
+  int v;
+  int operator*(int) const { return 1; }
+};
+struct D : Base {};
+int operator*(const D&, float) { return 2; }
+int main()
+{
+  D d{1};
+  std::println(d * 2);
+  return 0;
+}

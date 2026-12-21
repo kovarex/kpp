@@ -1,0 +1,79 @@
+// spec: an operator a class inherits takes the object as the base that declares it, a conversion ([over.match.funcs] 4, [over.best.ics] 6), so a free operator taking the class itself, a friend or not, is better: `d * 0.5f` beside Base<float>::operator*(float) and `friend D operator*(const D&, float)` calls the friend, as `d *= 2.0f`, `-d`, `*d`, `++d`, `d++` and the class's own `==` do, at compile time alike; a member brought in by a using-declaration is the class's own, and stays called where it takes the operands better
+// factorio: Unreal's `AllottedGeometry.GetLocalSize() * 0.5f` (FDeprecateSlateVector2D, a TVector2<float> with friend operators): the base's was called, silently
+extern "C" int printf(const char* format, ...);
+template<class T> struct V
+{
+  T x;
+  constexpr V operator*(T k) const { return V{this.x * k}; }
+  constexpr V operator+(T k) const { return V{this.x + k}; }
+  constexpr V& operator*=(T k) { this.x *= k; return this; }
+  constexpr V operator-() const { return V{-this.x}; }
+  constexpr T operator*() const { return this.x; }
+  constexpr V& operator++() { this.x += 1; return this; }
+  constexpr V operator++(int) { V old = this; this.x += 1; return old; }
+  constexpr bool operator==(const V& o) const { return this.x == o.x; }
+  constexpr bool operator<(const V& o) const { return this.x < o.x; }
+};
+struct D : V<float>
+{
+  friend constexpr D operator*(const D& a, float k) { return D{a.x * k + 100}; }
+};
+constexpr D operator+(const D& a, float k) { return D{a.x + k + 100}; }
+constexpr D& operator*=(D& a, float k) { a.x = a.x * k + 100; return a; }
+constexpr D operator-(const D& a) { return D{100 - a.x}; }
+constexpr float operator*(const D& a) { return a.x + 100; }
+constexpr D& operator++(D& a) { a.x += 100; return a; }
+constexpr D operator++(D& a, int) { D old = a; a.x += 1000; return old; }
+constexpr bool operator==(const D& a, const D& b) { return a.x != b.x; }
+constexpr bool operator<(const D& a, const D& b) { return a.x > b.x; }
+
+// (a further base takes the operands no better than a nearer one's free operator)
+struct E : D
+{
+};
+
+// The member brought in: the class's own, as good as the free one for the object.
+struct U : V<float>
+{
+  using V<float>::operator*;
+};
+constexpr U operator*(const U& a, double k) { return U{float(a.x * k) + 100}; }
+
+constexpr float run()
+{
+  D d{1};
+  d *= 2.0f;
+  ++d;
+  d++;
+  return d.x;
+}
+constexpr D times = D{1} * 0.5f;
+constexpr D plus = D{1} + 0.5f;
+constexpr D minus = -D{1};
+constexpr float star = *D{1};
+constexpr float ran = run();
+constexpr bool same = D{1} == D{1};
+constexpr bool different = D{1} != D{1};
+constexpr bool less = D{1} < D{2};
+constexpr float far = (E{D{1}} * 0.5f).x;
+constexpr float own = (U{1} * 0.5f).x;
+
+int main()
+{
+  D d{1};
+  E e{D{1}};
+  U u{1};
+  printf("%g %g %g %g\n", times.x, plus.x, minus.x, star);
+  printf("%g %g %g %g\n", (d * 0.5f).x, (d + 0.5f).x, (-d).x, *d);
+  D c{1};
+  c *= 2.0f;
+  ++c;
+  c++;
+  printf("%g %g\n", ran, c.x);
+  printf("%d %d %d\n", int(same), int(different), int(less));
+  D two{2};
+  printf("%d %d %d\n", int(d == d), int(d != d), int(d < two));
+  printf("%g %g\n", far, own);
+  printf("%g %g\n", (e * 0.5f).x, (u * 0.5f).x);
+  return 0;
+}

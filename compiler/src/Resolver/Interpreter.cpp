@@ -1388,6 +1388,8 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
           Subst subst;
           FunctionDecl* f = constClassOperator(p->type, P::Star, {}, subst, depth, false, constObjectOf(u->operand, *p, object));
           std::optional<ConstValue> self = p;
+          if (std::optional<std::optional<ConstValue>> called = constFreeOverInherited(P::Star, f, subst, {constObjectOf(u->operand, *p, object)}, {*p}, {object}, ctx, depth))
+            return *called;
           return f && constDefinition(f) ? constCallOn(f, subst, {}, &self, depth + 1, object ? &*object : nullptr) : std::nullopt;
         }
         if (p && p->isAddress())
@@ -1419,6 +1421,8 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
           return scalar ? constArith().unary(*op, *scalar) : std::nullopt;
         }
         std::optional<ConstValue> self = v;
+        if (std::optional<std::optional<ConstValue>> called = constFreeOverInherited(*op, f, subst, {constObjectOf(u->operand, *v)}, {*v}, {std::nullopt}, ctx, depth))
+          return *called;
         return f && constDefinition(f) ? constCallOn(f, subst, {}, &self, depth + 1) : std::nullopt;
       }
       if (v && u->call == OperatorCall::Undecided && !verifyInterpreterDecisions())
@@ -4035,6 +4039,39 @@ auto GlobalScope::Impl::constClassOperator(const Ty* t, P op, const std::vector<
   return f && !ambiguous ? f : nullptr;
 }
 
+auto GlobalScope::Impl::constFreeBeatingInherited(P op, FunctionDecl* member, const Subst& memberSubst, const std::vector<const Ty*>& operandTypes,
+                                                  const TypeContext& ctx, Subst& args) -> FunctionDecl*
+{
+  if (!member || operandTypes.empty() || operatorObjectRank(member, operandTypes[0], nullptr) == 0)
+    return nullptr;
+  FunctionDecl* free = constFreeFunction(opSymbols[uint32_t(op)], operandTypes, ctx.scope, true, &args);
+  size_t arity = operandTypes.size();
+  return free && freeOperatorBeatsMember(free, args, member, memberSubst, operandTypes[0], arity == 2 ? operandTypes[1] : nullptr, arity) ? free : nullptr;
+}
+
+auto GlobalScope::Impl::constFreeOverInherited(P op, FunctionDecl* member, const Subst& memberSubst, const std::vector<const Ty*>& operandTypes,
+                                               const std::vector<ConstValue>& operands, std::vector<std::optional<ConstPlace>> places, const TypeContext& ctx,
+                                               int depth) -> std::optional<std::optional<ConstValue>>
+{
+  Subst args; // (a friend's class arguments, then a template's own as the operands deduce them)
+  FunctionDecl* free = constFreeBeatingInherited(op, member, memberSubst, operandTypes, ctx, args);
+  if (!free)
+    return std::nullopt;
+  size_t arity = operandTypes.size();
+  if (!free->templateParams.empty())
+  {
+    deduceCall(free, declaredTypeOf(free, args.empty() ? nullptr : &args, 0), operandTypes, args);
+    fillDefaultTemplateArgs(free, args);
+  }
+  if (!constDefinition(free))
+    return std::optional<ConstValue>();
+  places.resize(arity);
+  std::vector<uint8_t> categories;
+  for (const std::optional<ConstPlace>& p : places)
+    categories.push_back(p ? 1 : 0);
+  return constCallOn(free, args, operands, nullptr, depth + 1, nullptr, &places, &categories);
+}
+
 auto GlobalScope::Impl::constObjectOf(Expr* e, const ConstValue& v, const std::optional<ConstPlace>& place) -> const Ty*
 {
   if (!e || !v.type)
@@ -4085,6 +4122,8 @@ auto GlobalScope::Impl::constMemberwiseOrder(const ConstValue& l, const ConstVal
   {
     Subst subst;
     FunctionDecl* spaceship = constClassOperator(l.type, P::Spaceship, {r.type}, subst, depth);
+    if (Subst freeArgs; constFreeBeatingInherited(P::Spaceship, spaceship, subst, {l.type, r.type}, ctx, freeArgs))
+      return std::nullopt;
     if (!spaceship)
     {
       // No <=> of its own: C++'s synthesized three-way comparison, equal by ==, else less by <.
@@ -4410,7 +4449,7 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
       // below)
       else if (((f = constClassOperator(a.type, o, {constOperandType(b, bo)}, subst, depth)) ||
                 (f = constClassOperator(a.type, o, {constOperandType(b, bo)}, subst, depth, true))) &&
-               !memberOperatorExact(f, subst, constOperandType(b, bo), 2))
+               !memberOperatorExact(f, subst, constOperandType(a, ao), constOperandType(b, bo), 2))
       {
         // The member and the free operators ranked together, as the checker ranks them
         // (freeOperatorBeatsMember): a free one taking the operands strictly better is called.
@@ -4524,6 +4563,8 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
       // (a template beside a function that ties with it, its constraint not asked here: the function)
       if (!f && ofClass)
         f = constClassOperator(a.type, P::Spaceship, {constOperandType(b, reversed ? lo : ro)}, subst, depth);
+      if (Subst freeArgs; constFreeBeatingInherited(P::Spaceship, f, subst, {constOperandType(a, reversed ? ro : lo), constOperandType(b, reversed ? lo : ro)}, ctx, freeArgs))
+        f = nullptr;
       if (!f)
       {
         // A free operator<=>, a function template's under what the operands deduce, a friend of a class template's
@@ -10399,6 +10440,13 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
       FunctionDecl* f = object ? constClassOperator(p->type, P::Star, {}, subst, depth, false, constObjectOf(operand, *p, object)) : nullptr;
       if (!f || !f->templateParams.empty() || !constDefinition(f))
         return std::nullopt;
+      if (std::optional<std::optional<ConstValue>> called = constFreeOverInherited(P::Star, f, subst, {constObjectOf(operand, *p, object)}, {*p}, {object}, ctx, depth))
+      {
+        // (its value alone: what a free operator* refers to is no place here)
+        if (ran)
+          *ran = *called;
+        return std::nullopt;
+      }
       if (constReturnsLRef(f, subst))
         return constCallPlace(f, subst, {}, *object, depth + 1, nullptr, nullptr, ran);
       if (ran)
@@ -11795,6 +11843,14 @@ auto GlobalScope::Impl::constAssign(BinaryExpr* b, const TypeContext& ctx, int d
     const Ty* rightType = b->rhs->ty && b->rhs->ty->isKnown() && !types.isDependent(b->rhs->ty) ? b->rhs->ty : constTypeOfValue(*r);
     Subst subst;
     FunctionDecl* f = constClassOperator(target, op, {argumentType(b->rhs, rightType, types)}, subst, depth, op == P::Assign, types.lref(target));
+    if (op != P::Assign)
+      if (std::optional<std::optional<ConstValue>> called = constFreeOverInherited(op, f, subst, {types.lref(target), argumentType(b->rhs, rightType, types)},
+                                                                                   {*old, *r}, {place, rightPlace}, ctx, depth))
+      {
+        if (where)
+          *where = place;
+        return *called ? constRead(*place) : std::nullopt;
+      }
     if (f && !constDefaulted(f) && constDefinition(f))
     {
       // Run on the object where it is, the right operand referred to where it is: an lvalue's
@@ -12068,7 +12124,7 @@ auto GlobalScope::Impl::constUndecidedEnumComparison(P op, const ConstValue& l, 
     }
     Subst classArgs;
     std::vector<FunctionDecl*> tied;
-    FunctionDecl* free = own && memberOperatorExact(own, Subst{}, second, 2) ? nullptr
+    FunctionDecl* free = own && memberOperatorExact(own, Subst{}, first, second, 2) ? nullptr
                                                                             : constFreeFunction(symbol, {first, second}, ctx.scope, true, &classArgs, &tied);
     if (own)
     {
@@ -12211,6 +12267,16 @@ auto GlobalScope::Impl::constIncrement(UnaryExpr* u, bool increment, const TypeC
       args.push_back(ConstValue::integer(0, types.intType()));
     }
     FunctionDecl* f = constClassOperator(old->type, op, argTypes, subst, depth, false, constObjectOf(u->operand, *old, place));
+    std::vector<const Ty*> operandTypes{constObjectOf(u->operand, *old, place)};
+    std::vector<ConstValue> operands{*old};
+    operandTypes.insert(operandTypes.end(), argTypes.begin(), argTypes.end());
+    operands.insert(operands.end(), args.begin(), args.end());
+    if (std::optional<std::optional<ConstValue>> called = constFreeOverInherited(op, f, subst, operandTypes, operands, {place, std::nullopt}, ctx, depth))
+    {
+      if (where && !u->postfix)
+        *where = place;
+      return !*called || u->postfix ? *called : constRead(*place);
+    }
     if (!f || !constDefinition(f))
     {
       if (constWhy().empty())
@@ -12282,7 +12348,10 @@ auto GlobalScope::Impl::constRangeForIterators(RangeForStmt* r, const TypeContex
   Subst derefSubst, stepSubst;
   FunctionDecl* deref = constClassOperator(iterator, P::Star, {}, derefSubst, depth);
   FunctionDecl* step = constClassOperator(iterator, P::PlusPlus, {}, stepSubst, depth);
-  if (!deref || !step || !constDefinition(deref) || !constDefinition(step))
+  Subst freeArgs;
+  if (!deref || !step || !constDefinition(deref) || !constDefinition(step) ||
+      constFreeBeatingInherited(P::Star, deref, derefSubst, {types.lref(iterator)}, ctx, freeArgs) ||
+      constFreeBeatingInherited(P::PlusPlus, step, stepSubst, {types.lref(iterator)}, ctx, freeArgs))
   {
     if (constWhy().empty())
       constWhy() = "a range-for over iterators of " + types.toString(iterator, &symbols) + " without operator* and prefix operator++ the evaluator can run";

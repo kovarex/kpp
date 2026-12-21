@@ -14061,7 +14061,7 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
     // operator+(const A&, double): the free one, where the member was, silently another function
     // than C++'s; classes/operator_member_and_free_ranked_together).
     Subst freeSubst;
-    if (FunctionDecl* free = impl.memberOperatorExact(member, memberSubst, rhs, arity) ? nullptr : findFree(true, freeSubst))
+    if (FunctionDecl* free = impl.memberOperatorExact(member, memberSubst, lhs, rhs, arity) ? nullptr : findFree(true, freeSubst))
     {
       int better = impl.compareFreeWithMember(free, freeSubst, member, memberSubst, lhs, rhs, arity);
       if (better == 1)
