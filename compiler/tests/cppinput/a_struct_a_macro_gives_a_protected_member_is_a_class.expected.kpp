@@ -1,0 +1,21 @@
+// A struct whose members a macro's use gives an access label, protected or private (ThorVG's thorvg.h: `struct Saver
+// final { ~Saver(); ... _TVG_DECLARE_PRIVATE_BASE(Saver); };`, its first macro's text `protected: A(const A&) =
+// delete; ...`, which another macro's text calls): a class in kpp, which refuses such a label in a struct.
+
+class Saver final
+{
+public:
+  ~Saver() {}
+  static Saver* gen() { return new Saver; }
+  protected: Saver(const Saver&) = delete; const Saver& operator=(const Saver&) = delete; Saver(); public: i32 value;
+};
+
+Saver::Saver() : value(7) {}
+
+i32 main()
+{
+  Saver* saver = Saver::gen();
+  i32 value = saver->value;
+  delete saver;
+  return value == 7 ? 0 : 1;
+}

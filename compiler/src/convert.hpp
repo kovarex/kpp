@@ -165,6 +165,7 @@ std::string writeOutHeaderMacros(const std::filesystem::path& overridesDir, cons
                                  const std::vector<std::string*>& texts);
 // C++: the object-like macros whose every definition in the texts is specifier words (Cycles' `#define ccl_device static
 // inline`), nothing, or such macros, for the parse to take as macros whatever their case (Converter/SourceEdits.inl);
+// the texts are those the parse reads, as the configuration leaves them, whose dropped branches define nothing;
 // with specializations, those of them whose every definition begins with `template<>`, for the parse to read as that header;
 // with nothingFunctions, the function-like macros whose every definition is nothing, for the parse to pass over with their
 // arguments where it passes over a macro of specifier words.

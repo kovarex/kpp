@@ -1079,7 +1079,6 @@ int compile(int argc, char** argv)
         // (and the headers that every #include of them reads inside one namespace written inside it: glog's
         // log_severity.h, which logging.h includes inside `namespace google {`)
         writeHeadersInTheirIncludersNamespace(editPaths, editTexts);
-        options.specifierMacros = cppSpecifierMacroNames(editTexts, &options.specializationMacros, &options.nothingFunctionMacros);
         braceMacros = cppBraceMacroNames(editTexts, &codeBraceMacros);
       }
     }
@@ -1102,6 +1101,17 @@ int compile(int argc, char** argv)
       if (const std::string* edited = configuration->editedText(k))
         files[cppFiles[k]].text = *edited;
       configured[cppFiles[k]] = configuration->configuredText(k);
+    }
+    // (C++: the macros of specifier words, which the parse takes for macros whatever their case, Cycles' ccl_device, from
+    // the definitions of the texts the parse reads: a definition in a branch the configuration drops is none of them.
+    // ThorVG's `#define TVG_API __global`, Sun's compiler's, kept `struct TVG_API Paint {` from being a class: the parse
+    // read a variable Paint of the type `struct TVG_API`, its body an initializer.)
+    if (!options.cSources)
+    {
+      std::vector<std::string*> parsedTexts;
+      for (size_t i : cppFiles)
+        parsedTexts.push_back(configured[i].empty() ? &files[i].text : &configured[i]);
+      options.specifierMacros = cppSpecifierMacroNames(parsedTexts, &options.specializationMacros, &options.nothingFunctionMacros);
     }
     options.configuration = configuration.get();
   }

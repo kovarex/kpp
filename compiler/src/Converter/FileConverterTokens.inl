@@ -3726,13 +3726,55 @@
       }
     }
 
+    // Whether the use of the file's function-like macro at offset at, among a class's members, writes a `private:` or
+    // `protected:` label: its text does, or that of a macro it names (ThorVG's `_TVG_DECLARE_PRIVATE_BASE(Saver);`, whose
+    // text calls _TVG_DECLARE_PRIVATE, `protected: A(const A&) = delete; ...`). The parse keeps the use whole, so the
+    // members after the label are not known to be protected.
+    bool macroUseWritesAccessLabel(uint32_t at) const
+    {
+      auto use = std::lower_bound(localMacroUses.begin(), localMacroUses.end(), at,
+                                  [](const LocalMacroUse& u, uint32_t offset) { return u.begin < offset; });
+      if (use == localMacroUses.end() || use->begin != at)
+        return false;
+      std::set<std::string> seen;
+      std::function<bool(const std::string&)> writes = [&](const std::string& body)
+      {
+        for (size_t k = 0; k < body.size();)
+        {
+          if (!isIdentChar(body[k]))
+          {
+            ++k;
+            continue;
+          }
+          size_t e = k;
+          while (e < body.size() && isIdentChar(body[e]))
+            ++e;
+          std::string word = body.substr(k, e - k);
+          size_t next = body.find_first_not_of(" \t\r\n\\", e);
+          if ((word == "private" || word == "protected") && next != std::string::npos && body[next] == ':' &&
+              body.compare(next, 2, "::") != 0)
+            return true;
+          if (auto named = localMacros.find(word); named != localMacros.end() && seen.insert(word).second)
+            for (const LocalMacro& m : named->second)
+              if (writes(m.body))
+                return true;
+          k = e;
+        }
+        return false;
+      };
+      seen.insert(use->macro->name);
+      return writes(use->macro->body);
+    }
+
     void structAsClass(ClassDecl* c)
     {
       if (in.c || c->keyword != Kw::struct_ || !c->isDefinition || c->isClosure || (c->flags & DF_Friend))
         return;
       bool privateMember = false, privateBase = false, polymorphicBase = false;
       for (Decl* m : c->members)
-        privateMember = privateMember || (m && !(m->flags & DF_Friend) && (m->access == Access::Private || m->access == Access::Protected));
+        privateMember = privateMember ||
+                        (m && !(m->flags & DF_Friend) && (m->access == Access::Private || m->access == Access::Protected)) ||
+                        (m && m->kind == NodeKind::MacroDecl && macroUseWritesAccessLabel(toks[m->token].offset));
       for (const ClassDecl::Base& b : c->bases)
       {
         privateBase = privateBase || b.access == Access::Private || b.access == Access::Protected;
