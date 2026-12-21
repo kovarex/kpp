@@ -2312,8 +2312,9 @@ auto GlobalScope::Impl::triviallyDestructible(const Ty* t, int depth) -> std::op
     return std::nullopt;
   if (FunctionDecl* d = eligibleDestructor(def, s.cls); d && ((d->flags & DF_Delete) || !defaultedWhereDeclared(d) || (d->flags & (DF_Virtual | DF_Override))))
     return false;
-  if (hasVirtualDestructor(s.cls))
-    return false; // (a polymorphic class's, virtual by kpp's rule: design.md 23b)
+  // (A destructor virtual only by kpp's rule, a polymorphic class's implicit one, design.md 23b, does nothing when its
+  // parts do nothing, so it is trivial as C++'s non-virtual one is: one written virtual, the class's own or a base's, is
+  // none, by the destructor's flags above and the base's own answer below.)
   if (std::optional<bool> boxed = boxesAnyAlternative(s.cls, def); !boxed || *boxed)
     return boxed ? std::optional<bool>(false) : std::nullopt; // (an `inline(N)` union frees its boxed alternative: design.md 8.5)
   std::vector<const Ty*> parts;

@@ -2843,9 +2843,10 @@ deliberate difference from C++.
 - The slot, where no base has one: a declared destructor takes it where it is declared, as one written `virtual` does,
   so the word changes no layout; an implicit one after the class's own virtual functions. The functions declared
   before it keep their slots, so a C table of them still matches.
-- Such a destructor is not trivial ([class.dtor] 8: no virtual one is): isTriviallyDestructible<Shape> is false where
-  C++ answers true, as for `virtual ~Shape() = default`. A deleted one's slot is null, as a pure function's, a derived
-  class's too.
+- Such a destructor, virtual only by this rule, is trivial when it does nothing (implicit, every base and member
+  trivially destructible): isTriviallyDestructible<Shape> is true, as C++ answers for the class it reads, so code that
+  skips a trivial destruction skips one that does nothing. One written `virtual`, the class's own or a base's, is not
+  trivial ([class.dtor] 8), as in C++. A deleted one's slot is null, as a pure function's, a derived class's too.
 - An override that may throw of such a destructor, noexcept as its class's parts make it, is an error ([except.spec]
   4), as for one written virtual: the base says `noexcept(false)`, or the override does not throw.
 

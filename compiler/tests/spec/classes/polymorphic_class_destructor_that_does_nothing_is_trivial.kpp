@@ -1,0 +1,97 @@
+// spec: a polymorphic class's destructor, virtual by kpp's rule (design.md 23b), is trivial when it does nothing: isTriviallyDestructible is true for a class with a virtual function (a pure one too) and no destructor written, its own or a base's, when every base and member is trivially destructible, as C++ answers for the same classes; one written `virtual ~X() = default`, its own or a base's, is not trivial, as in C++, nor is a derived class's whose own destructor does something or whose member has one; a class marked [[foreign_vtable]] keeps its trivial one, a class with no virtual function is unchanged; the destructor stays virtual (delete through the base runs the derived one), and Optional destroys a value whose destructor does something; clang prints the same (its twin deletes through a Counted*, as C++'s non-virtual destructor needs)
+// found by the Lyra thread K3 (2026-12-20): Unreal's RHI breadcrumb allocator asserts std::is_trivially_destructible of TRHIBreadcrumb, a final class with virtual functions and no destructor written, 113 errors in Lyra's tree; kovarex 2026-12-21: such a destructor counts as trivial when it does nothing
+i32 destroyed = 0;
+
+class Shape
+{
+public:
+  virtual i32 sides() const { return 0; }
+};
+class Square : public Shape
+{
+public:
+  i32 sides() const override { return 4; }
+
+  i32 side = 2;
+};
+class Abstract
+{
+public:
+  virtual i32 f() const = 0;
+};
+class Counted : public Shape
+{
+public:
+  ~Counted() { ++destroyed; }
+  i32 sides() const override { return 3; }
+};
+class HoldsCounted : public Shape
+{
+public:
+  Counted counted;
+};
+class Written
+{
+public:
+  virtual ~Written() = default;
+  virtual i32 f() const { return 1; }
+};
+class FromWritten : public Written
+{
+public:
+  i32 f() const override { return 2; }
+};
+class [[foreign_vtable]] Unknown
+{
+public:
+  virtual i32 release() = 0;
+};
+class Device : public Unknown
+{
+public:
+  virtual i32 create() = 0;
+};
+class Plain
+{
+public:
+  i32 f() const { return 2; }
+};
+// Unreal's TRHIBreadcrumb: final, a polymorphic base, a private tuple base and a reference member.
+class Node
+{
+public:
+  virtual void trace() const = 0;
+
+  Node* parent = nullptr;
+};
+class Breadcrumb final : public Node, private std::Tuple<i32, const char*>
+{
+public:
+  Breadcrumb(const i32& value) : std::Tuple<i32, const char*>(value, "x"), value(value) {}
+  void trace() const override {}
+
+  const i32& value;
+};
+static_assert(std::isTriviallyDestructible<Shape>);
+static_assert(std::isTriviallyDestructible<Breadcrumb>);
+static_assert(!std::isTriviallyDestructible<Counted>);
+static_assert(!std::isTriviallyDestructible<Written>);
+
+i32 main()
+{
+  std::println(std::isTriviallyDestructible<Shape>, " ", std::isTriviallyDestructible<Square>, " ", std::isTriviallyDestructible<Abstract>, " ",
+               std::isTriviallyDestructible<Breadcrumb>);
+  std::println(std::isTriviallyDestructible<Counted>, " ", std::isTriviallyDestructible<HoldsCounted>, " ", std::isTriviallyDestructible<Written>, " ",
+               std::isTriviallyDestructible<FromWritten>);
+  std::println(std::isTriviallyDestructible<Unknown>, " ", std::isTriviallyDestructible<Device>, " ", std::isTriviallyDestructible<Plain>, " ",
+               std::isTriviallyCopyable<Shape>);
+  Shape* shape = new Counted();
+  delete shape;
+  i32 byDelete = destroyed;
+  {
+    std::Optional<Counted> counted = Counted();
+  }
+  std::Optional<Square> square = Square();
+  std::println(byDelete, " ", destroyed > byDelete, " ", square->sides(), " ", square.hasValue());
+  return 0;
+}

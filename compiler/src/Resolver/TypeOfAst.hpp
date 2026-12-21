@@ -358,8 +358,8 @@
   // deleted copy assignment); null otherwise.
   const Ty* closureWithCaptures(const Ty* t);
 
-  // isTriviallyDestructible: no user-provided, deleted or virtual destructor (a polymorphic class's is virtual:
-  // hasVirtualDestructor), and every base and member trivially destructible.
+  // isTriviallyDestructible: no user-provided, deleted or written virtual destructor, and every base and member trivially
+  // destructible; one virtual only by kpp's rule (a polymorphic class's implicit one, hasVirtualDestructor) is trivial.
   std::optional<bool> triviallyDestructible(const Ty* t, int depth = 0);
 
   // A destructor's exception specification ([except.spec] 8): what a noexcept-specifier says, defaulted or

@@ -3362,8 +3362,8 @@ void GlobalScope::reportUnusedFields(const std::vector<std::unique_ptr<ParsedFil
     if (t->kind != TyKind::Class)
       return true;
     ClassDecl* def = impl.classDefinition(t);
-    if (!def || def->isTypedUnion || impl.triviallyDestructible(t) != std::optional<bool>(true))
-      return false;
+    if (!def || def->isTypedUnion || impl.triviallyDestructible(t) != std::optional<bool>(true) || impl.polymorphicClass(t) != std::optional<bool>(false))
+      return false; // (a polymorphic class's construction sets its vtable)
     for (Decl* m : membersRead(def))
       if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) && !defaultedWhereDeclared(static_cast<FunctionDecl*>(m)))
         return false;
