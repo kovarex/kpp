@@ -1,0 +1,29 @@
+// spec: a constant std::InitializerList of structs in a program compiled as one module (`--modules 1`, and the one file `--emit-llvm` writes): the elements' types are defined before the constant that holds them
+// kpp: --modules 1
+// (OpenTTD's `constexpr std::initializer_list<NWidgetPart>` lists, a type and a union with constructors: clang refused the
+// one module's IR, "initializer with struct type has wrong # elements". A build of several modules had the types first.)
+struct Point { i32 x; i32 y; };
+struct Flat { i32 a; u8 b; };
+struct Part
+{
+  u8 kind;
+  union Data
+  {
+    Point size;
+    u64 whole;
+    constexpr Data() : size() {}
+    implicit constexpr Data(Point p) : size(p) {}
+  } u;
+  constexpr Part(u8 kind) : kind(kind), u() {}
+  constexpr Part(u8 kind, Point p) : kind(kind), u(p) {}
+};
+constexpr std::InitializerList<Part> parts = {Part{1, Point{3, 4}}, Part{2}, Part{3, Point{5, 6}}};
+constexpr std::InitializerList<Flat> flats = {{7, 8}, {9, 10}};
+i32 main()
+{
+  for (const Part& p : parts)
+    std::println(p.kind, " ", p.u.size.x, " ", p.u.size.y);
+  for (const Flat& f : flats)
+    std::println(f.a, " ", f.b);
+  return 0;
+}

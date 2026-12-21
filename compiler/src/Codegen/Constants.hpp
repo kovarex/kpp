@@ -301,7 +301,7 @@
     // The shared declarations without those of functions this module defines: a `declare` next to
     // the `define` is a redefinition to LLVM (a call site whose definition was not found declares
     // the function as external).
-    // The shared declarations as module k carries them; without the type definitions when types is
+    // The shared declarations as module k carries them, the type definitions first; without those when types is
     // false (moduleText writes those the module uses). An instance piece's (programNames: what its
     // program piece defines) keep the declarations of those.
     std::string declsFor(unsigned k, bool types = true, const NameViewKeySet* programNames = nullptr);
