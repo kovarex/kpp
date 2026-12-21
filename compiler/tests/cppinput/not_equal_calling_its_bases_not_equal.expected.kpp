@@ -9,6 +9,7 @@ class Vec3
 {
 public:
 	T x, y, z;
+	Vec3() = delete;
 	constexpr Vec3(T a, T b, T c) : x(a), y(b), z(c) {}
 	template <class S>
 	constexpr bool operator==(const Vec3<S>& v) const { return this->x == v.x && this->y == v.y && this->z == v.z; }
@@ -18,6 +19,7 @@ template <class T>
 class Euler : public Vec3<T>
 {
 public:
+	Euler() = delete;
 	constexpr Euler(T a, T b, T c, i32 order) : Vec3<T>(a, b, c), _order(order) {}
 	constexpr i32 order() const { return this->_order; }
 

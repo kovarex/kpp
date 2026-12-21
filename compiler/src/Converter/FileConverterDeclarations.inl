@@ -563,6 +563,7 @@
               break;
             }
             structAsClass(c);
+            deleteMissingDefaultConstructor(c);
             if (carriedTemplateDefaults)
               if (auto cd = carriedTemplateDefaults->find(c); cd != carriedTemplateDefaults->end())
                 for (const CarriedTemplateDefault& carried : cd->second)
@@ -2329,6 +2330,153 @@
         if ((p == 0 || !isIdentChar(text[p - 1])) && (p + word.size() == text.size() || !isIdentChar(text[p + word.size()])))
           return true;
       return false;
+    }
+
+    // Whether C++ default-constructs a class by its constructor f ([class.default.ctor] 1): every parameter that is no pack
+    // has a default argument (none at all, C's `T(...)` too). A constructor template is called with no arguments where
+    // each of its template parameters that is no pack has a default (`template<class U = int> T(U u = 0)`;
+    // `template<class U> T(U u = U())` deduces no U, and clang's is_default_constructible is false).
+    static bool defaultConstructor(const FunctionDecl* f)
+    {
+      for (Decl* p : f->params)
+        if (!static_cast<ParamDecl*>(p)->defaultValue && !static_cast<ParamDecl*>(p)->isPack)
+          return false;
+      for (Decl* p : f->templateParams)
+        if (p->kind == NodeKind::TemplateParamDecl && !static_cast<TemplateParamDecl*>(p)->defaultArg &&
+            !static_cast<TemplateParamDecl*>(p)->isPack)
+          return false;
+      return true;
+    }
+
+    // A class that declares constructors and no default one has none in C++ ([class.default.ctor] 1: a user-declared
+    // constructor of any kind, a copy or move constructor or a template too, keeps the implicit one from being declared);
+    // kpp keeps the implicit one beside them (design.md 29), so `std::isDefaultConstructible<T>`, a requires clause or an
+    // `if constexpr` on `T()` would answer otherwise than C++, with no error. The conversion writes `T() = delete;` before
+    // its first constructor, in their access section (kovarex 2026-12-21, Lyra's IsImplicitlyConstructibleTests). Nothing
+    // where kpp has none either or C++ has one after all:
+    // - a constructor that takes no arguments (defaultConstructor), or a deleted or defaulted `T()`;
+    // - `using Base::Base;`: inherited constructors are not the class's own, and a base's that takes no arguments
+    //   default-constructs it in C++ (clang: `struct D : B { using B::B; D(char*); }` is default-constructible by B's
+    //   `B(int = 0)` or `B()`);
+    // - a reference data member, or a const one of a scalar type, without a default member initializer: kpp deletes the
+    //   implicit constructor itself, as C++ does ([class.default.ctor] 2). A member or base of a class with no default
+    //   constructor deletes it too, but which classes those are is the resolver's to say: the line is written there, and it
+    //   answers as kpp would without it;
+    // - a macro's use the parse kept whole among the members (MacroDecl), or a member it could not read (ErrorDecl), or a
+    //   local macro's use among them that names the class: each may declare a constructor.
+    void deleteMissingDefaultConstructor(ClassDecl* c)
+    {
+      if (in.c || !c->isDefinition || c->name.empty() || c->name.last().symbol == UINT32_MAX)
+        return;
+      FunctionDecl* first = nullptr;
+      for (Decl* m : c->members)
+        switch (m->kind)
+        {
+          case NodeKind::FunctionDecl:
+          {
+            auto* f = static_cast<FunctionDecl*>(m);
+            if (!(f->flags & DF_Constructor) || (f->flags & DF_Friend))
+              break;
+            if (defaultConstructor(f))
+              return;
+            if (!first || f->token < first->token)
+              first = f;
+            break;
+          }
+          case NodeKind::UsingNameDecl:
+            if (inheritsConstructors(static_cast<UsingNameDecl*>(m), c))
+              return;
+            break;
+          case NodeKind::VariableDecl:
+          {
+            auto* v = static_cast<VariableDecl*>(m);
+            if ((v->flags & (DF_Static | DF_Typedef)) || v->init || !v->type)
+              break;
+            Type* t = v->type;
+            if (t->kind == NodeKind::LRefType || t->kind == NodeKind::RRefType)
+              return;
+            if (t->kind == NodeKind::ConstType && static_cast<ConstType*>(t)->isConst)
+              if (Type* inner = static_cast<ConstType*>(t)->inner;
+                  inner && (inner->kind == NodeKind::BuiltinType || inner->kind == NodeKind::PointerType))
+                return;
+            break;
+          }
+          case NodeKind::MacroDecl:
+          case NodeKind::ErrorDecl:
+            return;
+          default:
+            break;
+        }
+      if (!first)
+        return;
+      std::string name(symbols.name(c->name.last().symbol));
+      // (a macro's use among the members, which the parse does not read, that may declare a constructor: one whose text or
+      // definition names the class, `WITH_DEFAULT(Labelled)` of `#define WITH_DEFAULT(Name) Name() = default; ...`; not
+      // Blender's MEM_CXX_CLASS_ALLOC_FUNCS("name") beside them)
+      uint32_t open = c->token;
+      while (open < c->endToken && open < toks.size() && !toks[open].is(P::LBrace))
+        ++open;
+      if (open >= c->endToken || open >= toks.size())
+        return;
+      uint32_t bodyBegin = toks[open].offset, bodyEnd = toks[c->endToken - 1].offset;
+      for (auto use = std::lower_bound(localMacroUses.begin(), localMacroUses.end(), bodyBegin,
+                                       [](const LocalMacroUse& u, uint32_t offset) { return u.begin <= offset; });
+           use != localMacroUses.end() && use->begin < bodyEnd; ++use)
+      {
+        bool inMember = std::any_of(c->members.begin(), c->members.end(), [&](Decl* m)
+                                    {
+                                      // (from its first word after the uses of declaration macros before it, which the parse
+                                      // reads as its own words: `WITH_DEFAULT(Labelled) Labelled(int length)`)
+                                      return m->endToken > m->token && toks[declFirstToken(m)].offset <= use->begin &&
+                                             use->begin < endOffset(m->endToken - 1);
+                                    });
+        if (!inMember && (containsWord(text.substr(use->begin, use->end - use->begin), name) || containsWord(use->macro->body, name)))
+          return;
+      }
+      std::string line = name + "() = delete;";
+      // Before the declaration's first word, which follows the member before it (or the class's `{`) and the access
+      // specifiers and stray `;` after that: so its template header and attributes stay with it, a header of several
+      // lines with a requires clause too (Unreal's UE_REQUIRES written out: `template <\n typename U\n > requires
+      // (...)\n TStringPointer(U&&)`, where the line went between the header and the constructor), and the line is in
+      // the constructor's section.
+      uint32_t from = open + 1;
+      for (Decl* m : c->members)
+        if (m != first && m->endToken <= first->token && m->endToken > from)
+          from = m->endToken;
+      while (from < first->token)
+      {
+        if (toks[from].is(P::Semi))
+          ++from;
+        else if ((toks[from].is(Kw::public_) || toks[from].is(Kw::protected_) || toks[from].is(Kw::private_)) && from + 1 < toks.size() &&
+                 toks[from + 1].is(P::Colon))
+          from += 2;
+        else
+          break;
+      }
+      uint32_t at = toks[from].offset, lineStart = at;
+      while (lineStart > 0 && (text[lineStart - 1] == ' ' || text[lineStart - 1] == '\t'))
+        --lineStart;
+      if (lineStart == 0 || text[lineStart - 1] == '\n')
+      {
+        // (above the `//` lines right above it, which are the constructor's, not after the member before it)
+        uint32_t floor = from > open + 1 ? endOffset(from - 1) : endOffset(open), place = lineStart;
+        while (place > floor + 1)
+        {
+          uint32_t previous = place - 1; // (the `\n` ending the line above)
+          while (previous > floor && text[previous - 1] != '\n')
+            --previous;
+          size_t word = previous;
+          while (word < place && (text[word] == ' ' || text[word] == '\t'))
+            ++word;
+          if (previous <= floor || text.compare(word, 2, "//") != 0)
+            break;
+          place = previous;
+        }
+        insertBefore(place, std::string(text.substr(lineStart, at - lineStart)) + line + "\n"); // (before an `implicit ` there)
+      }
+      else
+        insertBefore(at, line + " ");
+      counts.add("default constructors C++ does not have deleted (`T() = delete;` beside the class's other constructors)");
     }
 
     bool convertingConstructor(FunctionDecl* f)

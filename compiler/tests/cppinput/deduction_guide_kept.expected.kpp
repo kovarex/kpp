@@ -6,6 +6,7 @@
 template <typename T>
 struct Text
 {
+  Text() = delete;
   implicit Text(T v) : value(v) {}
   T value;
 };
@@ -15,6 +16,7 @@ Text(const char*) -> Text<std::String>;
 template <typename T>
 struct Range
 {
+  Range() = delete;
   template <typename R>
   implicit Range(const R& r) : count(i32(r.size())) {}
   i32 count;

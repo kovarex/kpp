@@ -9,6 +9,7 @@ namespace geometry
 struct Half
 {
 	u16 bits;
+	Half() = delete;
 	implicit constexpr Half(u16 value) : bits(value) {}
 };
 }

@@ -7,6 +7,7 @@ namespace Geometry
 class FAllocator
 {
 public:
+	FAllocator() = delete;
 	implicit FAllocator(i32 InWidth) : Width(InWidth) {}
 	// One more than the other's width, to tell it from a copy
 	FAllocator& operator=(const FAllocator& Other)

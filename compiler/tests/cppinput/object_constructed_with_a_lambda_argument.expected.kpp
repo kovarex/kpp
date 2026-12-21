@@ -11,6 +11,7 @@ namespace Phase
 i32 registered = 0;
 struct Registrar
 {
+  Registrar() = delete;
   Registrar(Phase::Kind phase, void (*run)())
   {
     registered = i32(phase);

@@ -8,6 +8,7 @@ template <i32 N, typename... T> struct Desc
 {
 	const char* name;
 	i32 made;
+	Desc() = delete;
 	Desc(const char* n, i32 m) : name(n), made(m) {}
 };
 

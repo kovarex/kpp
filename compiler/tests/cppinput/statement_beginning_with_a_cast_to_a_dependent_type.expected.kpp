@@ -8,6 +8,7 @@
 struct Domain
 {
 	i32 id;
+	Domain() = delete;
 	implicit Domain(i32 i) : id(i) {}
 	void fill(i32& out) const { out = this->id * 2; }
 	const Domain* self() const { return this; }

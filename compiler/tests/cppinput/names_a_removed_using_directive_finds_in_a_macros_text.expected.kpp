@@ -10,6 +10,7 @@ struct Source
 {
   const char *name;
   i32 length;
+  Source() = delete;
   Source(const char *name, i32 length) : name(name), length(length) {}
 };
 

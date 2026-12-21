@@ -44,7 +44,7 @@ struct Tally
   i32 total = 0;
 };
 
-struct Meters { i32 value; implicit Meters(i32 v) : value(v) {} Meters(const Meters &other) : value(other.value + 1) {} implicit(!false) Meters(const char *text) : value(text[0] - '0') {} };
+struct Meters { i32 value; Meters() = delete; implicit Meters(i32 v) : value(v) {} Meters(const Meters &other) : value(other.value + 1) {} implicit(!false) Meters(const char *text) : value(text[0] - '0') {} };
 
 private i32 length(Meters m) { return m.value; }
 

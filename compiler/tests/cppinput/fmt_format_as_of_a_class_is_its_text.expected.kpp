@@ -12,6 +12,7 @@ class StringRefBase {
   const char *data_;
   i32 size_;
 
+  StringRefBase() = delete;
   StringRefBase(const char *data, i32 size) : data_(data), size_(size) {}
 
  public:
@@ -22,6 +23,7 @@ class StringRefBase {
 
 class StringRefNull : public StringRefBase {
  public:
+  StringRefNull() = delete;
   implicit StringRefNull(const char *str) : StringRefBase(str, i32(std::StringView(str).size())) {}
   void appendTo(std::String &out) const { out << format_as(StringRef(*this)); }
 };
@@ -30,12 +32,14 @@ class Name {
  public:
   std::String text;
 
+  Name() = delete;
   Name(const char *str) : text(str) {}
   void appendTo(std::String &out) const { out << format_as(*this); }
 };
 
 class StringRef : public StringRefBase {
  public:
+  StringRef() = delete;
   implicit StringRef(StringRefNull other) : StringRefBase(other.data(), other.size()) {}
   implicit StringRef(const char *str) : StringRefBase(str, i32(std::StringView(str).size())) {}
   implicit StringRef(const Name &name) : StringRefBase(name.text.data(), i32(name.text.size())) {}
@@ -52,6 +56,7 @@ class Key {
  public:
   i32 id;
 
+  Key() = delete;
   implicit Key(i32 id) : id(id) {}
   void appendTo(std::String &out) const { out << format_as(*this); }
 };

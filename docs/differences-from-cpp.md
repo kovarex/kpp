@@ -699,6 +699,8 @@ struct Celsius { implicit Celsius(double degrees); };
   and the other traits answer by it (`std::isTrivial<T>` and `std::isPod<T>` too, so a class with only other
   constructors is trivial where C++ has it not). Where a class has none, `T x;` and `new T` are the checker's error
   naming why. A kpp enum with constructors keeps its implicit default the same way, which makes the zero value.
+  `--convert` writes `T() = delete;` in a C++ class that declares constructors and no default one, so converted code
+  keeps C++'s answers.
 - **Why:** a `T() = default;` written back only to keep `T x;` working is noise, as with the union enum class's
   creators below; nothing is dropped, nothing is written back.
 - **See:** [design 29][d29]; specs `classes/implicit_default_constructor_beside_others`,

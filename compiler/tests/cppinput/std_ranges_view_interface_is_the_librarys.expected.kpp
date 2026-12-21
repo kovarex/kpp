@@ -38,6 +38,7 @@ private:
 template <typename Titer>
 class BackwardsView : public std::ViewInterface<BackwardsIterator<Titer>> {
 public:
+	BackwardsView() = delete;
 	BackwardsView(std::ViewableRange auto &&range, Titer middle) : first(std::begin(range)), middle(middle) {}
 	auto begin() const { return BackwardsIterator<Titer>{this->middle}; }
 	auto end() const { return BackwardsIterator<Titer>{this->first}; }
@@ -49,6 +50,7 @@ private:
 
 class Window : public std::ViewInterface<Window> {
 public:
+	Window() = delete;
 	Window(const std::Vector<i32> &values, usize from, usize to) : values(&values), from(from), to(to) {}
 	auto begin() const { return this->values->begin() + this->from; }
 	auto end() const { return this->values->begin() + this->to; }

@@ -6,6 +6,7 @@
 class Point
 {
 public:
+  Point() = delete;
   Point(i32 index) : index(index) {}
   i32 index;
 };
@@ -13,6 +14,7 @@ public:
 class PointIterator
 {
 public:
+  PointIterator() = delete;
   PointIterator(Point* a, Point* b, f32 t) : A(a), B(b), T(t) {}
   virtual ~PointIterator() {}
   virtual bool operator==(const PointIterator& b) const { return ((this->A == b.A) && (this->B == b.B) && (this->T == b.T)); }
@@ -26,6 +28,7 @@ private:
 class EdgeIterator
 {
 public:
+  EdgeIterator() = delete;
   EdgeIterator(Point* current) : current(current) {}
   virtual ~EdgeIterator() {}
   virtual bool operator==(const EdgeIterator& b) const { return ((this->current) == (b.current)); }
@@ -44,6 +47,7 @@ public:
 class IndexIterator : public NestedIterator
 {
 public:
+  IndexIterator() = delete;
   IndexIterator(i32 index) : index(index) {}
 
   bool operator==(const NestedIterator& it) const override

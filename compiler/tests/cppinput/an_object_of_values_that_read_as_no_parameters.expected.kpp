@@ -4,10 +4,11 @@
 // a template parameter's member (ceres' `ParameterDims::kNumParameters`).
 private const auto LARGE = 20;
 i32 made = 0;
-struct Lock { i32 value; Lock(i32 v) : value(v) {} };
+struct Lock { i32 value; Lock() = delete; Lock(i32 v) : value(v) {} };
 struct Guard
 {
   i32 value;
+  Guard() = delete;
   Guard(Lock lock) : value(lock.value) { ++made; }
   Guard(Lock lock, i32 more) : value(lock.value + more) { ++made; }
 };

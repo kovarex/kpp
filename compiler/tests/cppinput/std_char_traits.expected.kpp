@@ -20,6 +20,7 @@ class StringRef {
   i64 size_;
 
  public:
+  StringRef() = delete;
   implicit constexpr StringRef(const char *str) : data_(str), size_(str ? i64(std::CharTraits<char>::length(str)) : 0) {}
   constexpr i64 size() const { return this->size_; }
   constexpr const char *data() const { return this->data_; }

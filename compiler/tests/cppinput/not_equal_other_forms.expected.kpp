@@ -6,6 +6,7 @@
 class Color
 {
 public:
+  Color() = delete;
   Color(f32 InR, f32 InG) : R(InR), G(InG) {}
   bool operator==(const Color& ColorB) const { return this->R == ColorB.R && this->G == ColorB.G; }
 
@@ -16,6 +17,7 @@ private:
 class Handle
 {
 public:
+  Handle() = delete;
   Handle(i32* InPtr) : Ptr(InPtr) {}
   bool IsValid() const { return this->Ptr != nullptr; }
   operator bool() const { return this->IsValid(); }
@@ -28,6 +30,7 @@ private:
 class Callable
 {
 public:
+  Callable() = delete;
   Callable(bool InBound) : Bound(InBound) {}
   operator bool() const { return this->Bound; }
   bool operator==(decltype(nullptr)) const { return !*this; }
@@ -44,6 +47,7 @@ struct Null
 class Cursor
 {
 public:
+  Cursor() = delete;
   Cursor(i32 InIndex, i32* InChecks) : Index(InIndex), Checks(InChecks) {}
   bool operator==(const Cursor& Rhs) const
   {

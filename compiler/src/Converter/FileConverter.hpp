@@ -2440,30 +2440,16 @@
       return name;
     }
 
-    // A macro's expansion written in a class's body (className, "" for none) with `implicit` before the converting
-    // constructors and the conversion operators it declares there, and in the classes it defines, as the parse's are
-    // (convertingConstructor): shader_tool's ast.hh writes each node's constructors with `#define NODE_COMMON(Type)
-    // ... Type() = default; Type(const Node &node) : Node(...) {}` in its struct (`struct Expr : Node { NODE_COMMON(Expr);
-    // };`), and Blender's DNA_DEFINE_CXX_METHODS(Mesh) a Mesh's from a dna::internal::ShallowDataConstRef<Mesh>, which C++
-    // takes by a copy-initialization (`Expr e = node;`, `Tex tex = dna::shallow_copy(...)`): until 2026-12-14 left
-    // explicit, as kpp's constructors are unless marked, and "copy-initialising Expr from Node by its constructor, which
-    // converts only when marked implicit" (257 of Blender's errors). A declaration starts the expansion where the use
-    // starts one (atDeclaration), or follows a `;`, a `{`, a `}` or an access specifier's `:` in it, after its specifiers
-    // (`constexpr`, `inline`, attributes, a template's head: `template<typename T> implicit Wrap(T value)`). A constructor
-    // converts where it takes an argument, the rest of its parameters defaults, and is no copy or move constructor (its
-    // first parameter of another type than its class's name, with const and references: `Mesh(const Mesh &other)` is
-    // not, `Mesh(const dna::internal::ShallowDataConstRef<Mesh> ref)` is), or a template or a pack takes it. One marked
-    // `explicit` loses the word, and `explicit(condition)` is implicit(...) of the condition turned round, as the parse's
-    // (writeExplicitByDefault; until 2026-12-14 kept, "constructors are explicit by default: remove `explicit`"). marked
-    // counts those marked `implicit`, unmarked those whose `explicit` went.
-    static std::string implicitInClassExpansion(const std::string& s, const std::string& className, bool atDeclaration, int& marked, int& unmarked)
+    // A macro's expansion as pieces: words and numbers, string and character literals, punctuators (`::`, `->`, `&&`
+    // ... as one), without spaces and comments (implicitInClassExpansion, deletedDefaultInClassExpansion).
+    struct ExpansionPiece
     {
-      struct Piece
-      {
-        size_t begin, end;
-        bool word;
-      };
-      std::vector<Piece> pieces;
+      size_t begin, end;
+      bool word;
+    };
+    static std::vector<ExpansionPiece> expansionPieces(const std::string& s)
+    {
+      std::vector<ExpansionPiece> pieces;
       for (size_t i = 0; i < s.size();)
       {
         char c = s[i];
@@ -2512,6 +2498,28 @@
           i += length;
         }
       }
+      return pieces;
+    }
+
+    // A macro's expansion written in a class's body (className, "" for none) with `implicit` before the converting
+    // constructors and the conversion operators it declares there, and in the classes it defines, as the parse's are
+    // (convertingConstructor): shader_tool's ast.hh writes each node's constructors with `#define NODE_COMMON(Type)
+    // ... Type() = default; Type(const Node &node) : Node(...) {}` in its struct (`struct Expr : Node { NODE_COMMON(Expr);
+    // };`), and Blender's DNA_DEFINE_CXX_METHODS(Mesh) a Mesh's from a dna::internal::ShallowDataConstRef<Mesh>, which C++
+    // takes by a copy-initialization (`Expr e = node;`, `Tex tex = dna::shallow_copy(...)`): until 2026-12-14 left
+    // explicit, as kpp's constructors are unless marked, and "copy-initialising Expr from Node by its constructor, which
+    // converts only when marked implicit" (257 of Blender's errors). A declaration starts the expansion where the use
+    // starts one (atDeclaration), or follows a `;`, a `{`, a `}` or an access specifier's `:` in it, after its specifiers
+    // (`constexpr`, `inline`, attributes, a template's head: `template<typename T> implicit Wrap(T value)`). A constructor
+    // converts where it takes an argument, the rest of its parameters defaults, and is no copy or move constructor (its
+    // first parameter of another type than its class's name, with const and references: `Mesh(const Mesh &other)` is
+    // not, `Mesh(const dna::internal::ShallowDataConstRef<Mesh> ref)` is), or a template or a pack takes it. One marked
+    // `explicit` loses the word, and `explicit(condition)` is implicit(...) of the condition turned round, as the parse's
+    // (writeExplicitByDefault; until 2026-12-14 kept, "constructors are explicit by default: remove `explicit`"). marked
+    // counts those marked `implicit`, unmarked those whose `explicit` went.
+    static std::string implicitInClassExpansion(const std::string& s, const std::string& className, bool atDeclaration, int& marked, int& unmarked)
+    {
+      std::vector<ExpansionPiece> pieces = expansionPieces(s);
       auto is = [&](size_t k, const char* t) { return k < pieces.size() && s.compare(pieces[k].begin, pieces[k].end - pieces[k].begin, t) == 0 &&
                                                       strlen(t) == pieces[k].end - pieces[k].begin; };
       auto text = [&](size_t k) { return s.substr(pieces[k].begin, pieces[k].end - pieces[k].begin); };
@@ -2725,6 +2733,204 @@
       std::string out = s;
       for (auto it = edits.rbegin(); it != edits.rend(); ++it)
         out.replace(it->begin, it->end - it->begin, it->text);
+      return out;
+    }
+
+    // A macro's expansion with `T() = delete;` before the first constructor of each class it defines that declares
+    // constructors and no default one, as the parse's classes have it (deleteMissingDefaultConstructor): a constructor is
+    // one that follows a `;`, a `{`, a `}` or an access specifier's `:` in the class's own braces, after its specifiers
+    // and a template's head, and a default one takes no arguments (no parameters but `void`, or each a default or a pack:
+    // `=` or `...` outside brackets, and a template's parameters each a default or a pack). A `using X::Y;` in the class
+    // may inherit constructors, and a class with one gets nothing. A class around the use is the parse's (a use in it
+    // is no member it reads: nothing is written there). deleted counts the lines written.
+    static std::string deletedDefaultInClassExpansion(const std::string& s, int& deleted)
+    {
+      std::vector<ExpansionPiece> pieces = expansionPieces(s);
+      auto is = [&](size_t k, const char* t) { return k < pieces.size() && s.compare(pieces[k].begin, pieces[k].end - pieces[k].begin, t) == 0 &&
+                                                      strlen(t) == pieces[k].end - pieces[k].begin; };
+      auto text = [&](size_t k) { return s.substr(pieces[k].begin, pieces[k].end - pieces[k].begin); };
+      // (from an open bracket at k, its close at the same depth; pieces.size() where none. Angles only with angles.)
+      auto closing = [&](size_t k, bool angles)
+      {
+        int depth = 0;
+        for (size_t j = k; j < pieces.size(); ++j)
+        {
+          if (is(j, "(") || is(j, "[") || is(j, "{") || (angles && is(j, "<")))
+            ++depth;
+          else if (is(j, ")") || is(j, "]") || is(j, "}") || (angles && is(j, ">")))
+            --depth;
+          else if (angles && is(j, ">>"))
+            depth -= 2;
+          if (depth <= 0)
+            return j;
+        }
+        return pieces.size();
+      };
+      auto opening = [&](size_t k)
+      {
+        int depth = 0;
+        for (size_t j = k + 1; j-- > 0;)
+        {
+          if (is(j, ")") || is(j, "]") || is(j, "}") || is(j, ">"))
+            ++depth;
+          else if (is(j, ">>"))
+            depth += 2;
+          else if (is(j, "(") || is(j, "[") || is(j, "{") || is(j, "<"))
+            --depth;
+          if (depth <= 0)
+            return depth == 0 ? j : pieces.size();
+        }
+        return pieces.size();
+      };
+      // Whether each piece list in [from, to), split at the commas outside brackets, has a default or is a pack.
+      auto eachDefaulted = [&](size_t from, size_t to)
+      {
+        int depth = 0;
+        bool defaulted = false, any = false;
+        for (size_t j = from; j < to; ++j)
+        {
+          any = true;
+          if (is(j, "(") || is(j, "[") || is(j, "{") || (!defaulted && is(j, "<")))
+            ++depth;
+          else if (is(j, ")") || is(j, "]") || is(j, "}") || (!defaulted && is(j, ">")))
+            --depth;
+          else if (!defaulted && is(j, ">>"))
+            depth -= 2;
+          else if (depth == 0 && (is(j, "=") || is(j, "...")))
+            defaulted = true;
+          else if (depth == 0 && is(j, ","))
+          {
+            if (!defaulted)
+              return false;
+            defaulted = false;
+          }
+        }
+        return !any || defaulted || (to == from + 1 && is(from, "void"));
+      };
+      struct Frame
+      {
+        std::string name; // (the class the brace opens, "" for none)
+        size_t firstConstructor = SIZE_MAX;
+        bool hasDefault = false, inherits = false;
+      };
+      std::vector<Frame> frames;
+      std::vector<std::pair<size_t, std::string>> inserts; // (offset in s, text)
+      for (size_t k = 0; k < pieces.size(); ++k)
+      {
+        if (is(k, "{"))
+        {
+          std::vector<std::string> head;
+          for (size_t j = k; j-- > 0 && !is(j, ";") && !is(j, "{") && !is(j, "}");)
+            head.insert(head.begin(), text(j));
+          frames.push_back({classHeadName(head)});
+          continue;
+        }
+        if (is(k, "}"))
+        {
+          if (frames.empty())
+            continue;
+          Frame frame = frames.back();
+          frames.pop_back();
+          if (!frame.name.empty() && frame.firstConstructor != SIZE_MAX && !frame.hasDefault && !frame.inherits)
+          {
+            inserts.push_back({frame.firstConstructor, frame.name + "() = delete; "});
+            ++deleted;
+          }
+          continue;
+        }
+        if (frames.empty() || frames.back().name.empty())
+          continue;
+        Frame& frame = frames.back();
+        if (is(k, "using"))
+        {
+          size_t end = k;
+          bool qualified = false, alias = false;
+          while (end < pieces.size() && !is(end, ";") && !is(end, "{") && !is(end, "}"))
+          {
+            qualified = qualified || is(end, "::");
+            alias = alias || is(end, "=");
+            ++end;
+          }
+          if (qualified && !alias && !is(k + 1, "namespace"))
+            frame.inherits = true;
+          continue;
+        }
+        if (!pieces[k].word || text(k) != frame.name || !is(k + 1, "("))
+          continue;
+        // (its specifiers before it, back to where its declaration starts)
+        size_t first = k, templateOpen = SIZE_MAX, templateClose = SIZE_MAX;
+        while (first > 0)
+        {
+          size_t p = first - 1;
+          if (pieces[p].word && (text(p) == "inline" || text(p) == "constexpr" || text(p) == "consteval" || text(p) == "explicit" ||
+                                 text(p) == "implicit"))
+            first = p;
+          else if (is(p, "]") && p > 0 && is(p - 1, "]") && opening(p) != pieces.size())
+            first = opening(p);
+          else if (is(p, ")") && opening(p) != pieces.size() && opening(p) > 0 &&
+                   (is(opening(p) - 1, "explicit") || is(opening(p) - 1, "implicit") || is(opening(p) - 1, "__attribute__")))
+            first = opening(p) - 1;
+          else if ((is(p, ">") || is(p, ">>")) && opening(p) != pieces.size() && opening(p) > 0 && is(opening(p) - 1, "template"))
+          {
+            templateOpen = opening(p);
+            templateClose = p;
+            first = templateOpen - 1;
+          }
+          else
+            break;
+        }
+        auto startsDeclaration = [&](size_t at)
+        {
+          return at > 0 && (is(at - 1, ";") || is(at - 1, "{") || is(at - 1, "}") ||
+                            (is(at - 1, ":") && at >= 2 && (is(at - 2, "public") || is(at - 2, "protected") || is(at - 2, "private"))));
+        };
+        bool declarationStart = startsDeclaration(first);
+        // (a template's head and a requires clause before it, `template <typename U> requires (...) && C<U> T(U&&)`:
+        // back over whole brackets to where the declaration starts, which is the head's `template`)
+        if (!declarationStart && templateOpen == SIZE_MAX)
+        {
+          size_t back = first;
+          bool clause = false;
+          while (back > 0 && !startsDeclaration(back))
+          {
+            size_t p = back - 1;
+            if (is(p, ")") || is(p, "]") || is(p, "}") || is(p, ">") || is(p, ">>"))
+            {
+              size_t open = opening(p);
+              if (open == pieces.size())
+                break;
+              back = open;
+            }
+            else
+            {
+              clause = clause || is(p, "requires");
+              back = p;
+            }
+          }
+          if (clause && startsDeclaration(back) && is(back, "template") && is(back + 1, "<"))
+          {
+            templateOpen = back + 1;
+            templateClose = closing(templateOpen, true);
+            first = back;
+            declarationStart = templateClose != pieces.size();
+          }
+        }
+        size_t close = closing(k + 1, false);
+        // (not a member that a function returns the class from, `Node (*make)(int);`)
+        if (!declarationStart || close == pieces.size() || is(k + 2, "*") || is(k + 2, "&") || is(close + 1, "(") || is(close + 1, "["))
+          continue;
+        if (eachDefaulted(k + 2, close) && (templateOpen == SIZE_MAX || eachDefaulted(templateOpen + 1, templateClose)))
+          frame.hasDefault = true;
+        if (frame.firstConstructor == SIZE_MAX)
+          frame.firstConstructor = pieces[first].begin;
+      }
+      if (inserts.empty())
+        return s;
+      // (a nested class closes before the class around it, whose first constructor may come after it)
+      std::sort(inserts.begin(), inserts.end());
+      std::string out = s;
+      for (auto it = inserts.rbegin(); it != inserts.rend(); ++it)
+        out.insert(it->first, it->second);
       return out;
     }
 
@@ -3034,6 +3240,10 @@
                   counts.add("implicit added to the converting constructors and conversion operators of a macro's expansion", marked);
                 if (unmarked)
                   counts.add("explicit removed from the constructors and conversion operators of a macro's expansion", unmarked);
+                int deleted = 0;
+                expansion = deletedDefaultInClassExpansion(expansion, deleted);
+                if (deleted)
+                  counts.add("default constructors C++ does not have deleted in the classes a macro's expansion defines", deleted);
               }
               // A statement macro in the do/while form, used as a statement (`blueprintAssert(x);`):
               // its body without the wrapper, which only made the use one statement. The use's `;`

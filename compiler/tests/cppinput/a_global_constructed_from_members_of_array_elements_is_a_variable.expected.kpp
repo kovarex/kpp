@@ -6,6 +6,7 @@
 
 struct Destructor
 {
+  Destructor() = delete;
   Destructor(char *current, char *original) : current(current), original(original) {}
   char *current;
   char *original;

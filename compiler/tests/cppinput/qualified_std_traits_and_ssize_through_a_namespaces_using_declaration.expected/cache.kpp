@@ -5,6 +5,7 @@ inline namespace toml11_4_4_0
 template<typename F>
 struct syntax_cache
 {
+    syntax_cache() = delete;
     syntax_cache(F f) : f_(std::move(f)) {}
     i32 get() const { return this->f_(2); }
     F f_;

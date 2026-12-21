@@ -45,6 +45,7 @@ public:
 class IndexIterator : public Nested
 {
 public:
+  IndexIterator() = delete;
   IndexIterator(i32 index) : index(index) {}
   bool operator==(const Nested& it) const override
   {
@@ -60,6 +61,7 @@ template<class Traits> class point_iterator
 {
 public:
   typedef point_iterator<Traits> Self;
+  point_iterator() = delete;
   point_iterator(i32 at) : at(at) {}
   virtual ~point_iterator() {}
   virtual bool operator==(const Self& b) const { return this->at == b.at; }

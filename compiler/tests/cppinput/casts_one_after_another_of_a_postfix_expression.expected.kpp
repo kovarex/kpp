@@ -14,6 +14,7 @@ struct Holder
 
 struct Box
 {
+  Box() = delete;
   implicit Box(i32 k) : kind(k + 100) {}
 
   i32 kind = 0;

@@ -6,6 +6,7 @@
 
 class Box {
  public:
+  Box() = delete;
   template<typename T, typename... Args>
   Box(std::InPlaceType<T> /*tag*/, Args &&...args)
       : size_(i32(sizeof(T))), value_(i32(T(std::forward<Args>(args)...)))

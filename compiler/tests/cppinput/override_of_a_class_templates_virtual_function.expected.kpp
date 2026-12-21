@@ -10,6 +10,7 @@
 class Expression
 {
 public:
+  Expression() = delete;
   Expression(i32 value, Expression* left) : value(value), left(left) {}
 
   template<typename T> class Walker;

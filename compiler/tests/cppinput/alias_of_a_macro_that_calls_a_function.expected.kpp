@@ -6,6 +6,7 @@ i32 made = 0;
 
 struct Message
 {
+  Message() = delete;
   implicit Message(i32 line) : line(line) { ++made; }
 
   i32 line;

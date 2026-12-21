@@ -3225,6 +3225,16 @@ A class that cannot be default-constructed is the checker's error where it is as
 a global, a static member's definition, an array of T) and `new T`. docs/differences-from-cpp.md, "A class keeps its
 implicit default constructor".
 
+`--convert` keeps C++'s answer: a C++ class (a class, struct or union, a class template, its partial and explicit
+specializations, a nested or local class, one a macro's expansion defines) that declares constructors and no default
+one gets `T() = delete;` before its first constructor, in that constructor's access section. Any constructor declared
+in the class takes the default one away, a copy, move or template one too; a default one takes no arguments (each
+parameter a default or a pack, C's `...`, and a template's parameters each a default or a pack). Nothing is written
+where C++ has one after all or kpp has none either: a class with a constructor that takes no arguments (a deleted or
+defaulted `T()` too), with `using Base::Base;` (a base's constructor that takes none default-constructs it in C++), with
+a reference member or a const scalar one without a default member initializer, or with a macro's use among its members
+that the parse does not read and that names the class (it may declare the default one).
+
 ### 30. A struct keeps its member-wise construction beside its constructors
 Writing a constructor that only takes every member in order and stores it is busywork, so a struct's aggregate
 construction is not dropped by the constructors it declares (C++ [dcl.init.aggr] 1.1 makes a class with any

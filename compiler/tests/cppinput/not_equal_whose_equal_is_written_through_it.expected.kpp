@@ -18,6 +18,7 @@ inline bool operator==(const RawMaskIterator& a, const RawMaskIterator& b)
 class SlotIterator
 {
 public:
+  SlotIterator() = delete;
   SlotIterator(const i32* slots, long total, long current) : slots_(slots), total_slots_(total), current_slot_(current) {}
 
   friend bool operator==(const SlotIterator& a, const SlotIterator& b)
@@ -36,6 +37,7 @@ private:
 class Material
 {
 public:
+  Material() = delete;
   Material(f32 shininess, i32 priority) : Shininess(shininess), Priority(priority) {}
   f32 diffuse(i32 i) const { return this->Diffuse[i]; }
   void setDiffuse(i32 i, f32 value) { this->Diffuse[i] = value; }

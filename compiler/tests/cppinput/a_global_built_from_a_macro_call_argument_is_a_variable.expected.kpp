@@ -12,6 +12,7 @@ template<typename T> struct Span
 {
   const T *data;
   usize size;
+  Span() = delete;
   Span(const T *data, usize size) : data(data), size(size) {}
   implicit Span(std::InitializerList<T> list) : data(list.begin()), size(list.size()) {}
 };
@@ -20,6 +21,7 @@ template<typename T> struct Range
 {
   const T *data;
   usize size;
+  Range() = delete;
   Range(const T *data, usize size) : data(data), size(size) {}
 };
 
