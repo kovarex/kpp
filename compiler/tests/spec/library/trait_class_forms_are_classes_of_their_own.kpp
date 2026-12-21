@@ -1,0 +1,39 @@
+// spec: each boolean trait has a class form (std::IsIntegral, std::IsPointer, std::IsBaseOf, std::IsInvocable, ...: std::is_integral and the rest), derived from BoolConstant of the trait's value as C++'s are from std::bool_constant: a partial specialization deduces T from one, a call given one picks a template's f(U) over f(TrueType), an overload of TrueType and FalseType picks by its value, it is a base, a conjunction's argument and a bool; clang and g++ print the same
+// found by the thread of kpp PR 655 (2026-12-21): with a partial specialization that no argument deduces an error, the converter's `F<std::BoolConstant<isIntegral<T>>>` for C++'s `F<std::is_integral<T>>` became one, and tag dispatch `f(std::is_integral<T>())` was a bool
+template<typename T>
+struct Kind
+{
+  static constexpr i32 value = 0;
+};
+
+template<typename T>
+struct Kind<std::IsIntegral<T>>
+{
+  static constexpr i32 value = 1;
+};
+
+template<typename U>
+i32 pick(U) { return 1; }
+i32 pick(std::TrueType) { return 2; }
+i32 tag(std::TrueType) { return 4; }
+i32 tag(std::FalseType) { return 5; }
+
+template<typename T>
+struct Small : std::IsIntegral<T> {};
+
+template<typename T>
+i32 flag()
+{
+  if (std::IsFloatingPoint<T>())
+    return 6;
+  return std::Conjunction<std::IsIntegral<T>, std::IsSigned<T>>::value ? 7 : 8;
+}
+
+i32 main()
+{
+  std::println(Kind<std::IsIntegral<i64>>::value, " ", Kind<i64>::value, " ", pick(std::IsIntegral<i32>()), " ",
+               tag(std::IsIntegral<i32>()), " ", tag(std::IsPointer<i32>{}), " ", Small<char>::value, " ", flag<f64>(), " ",
+               flag<i32>(), " ", flag<u32>(), " ", std::isBaseOf<std::TrueType, std::IsVoid<void>>, " ",
+               std::IsInvocableR<i64, i32 (*)(i32), i16>::value);
+  return 0;
+}

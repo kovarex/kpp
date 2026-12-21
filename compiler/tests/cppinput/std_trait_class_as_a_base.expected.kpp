@@ -5,10 +5,10 @@
 // std::isFloatingPoint<T> ;`: no class, and each `is_float_like<T>` named "not a template" (42 errors of Imath's check)
 
 template <class T>
-struct is_float_like : public std::BoolConstant<std::isFloatingPoint<T>> {};
+struct is_float_like : public std::IsFloatingPoint<T> {};
 
 template <class T>
-struct is_int_like : std::BoolConstant<std::isIntegral<T>>
+struct is_int_like : std::IsIntegral<T>
 {
 };
 
@@ -19,7 +19,7 @@ struct Empty
 {
 };
 
-struct Marked : Empty, std::BoolConstant<std::isFloatingPoint<f64>>
+struct Marked : Empty, std::IsFloatingPoint<f64>
 {
   i32 tag = 3;
 };

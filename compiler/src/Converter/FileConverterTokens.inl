@@ -6408,8 +6408,8 @@
           }
           if (name.compare(0, 3, "is_") == 0 && variable != stdNames.end() && n + 1 < toks.size() && toks[n + 1].is(P::Less))
           {
-            // `std::is_member_function_pointer<T>()` and `std::is_const<T>::value`: the trait's
-            // value, which is the compiler's isMemberFunctionPointer<T>; kpp has no class form.
+            // `std::is_const<T>::value`: the trait's value, the compiler's isConst<T>; and `std::is_const<T>()` the same
+            // where the trait has no class form (stdNames: std::IsConst).
             uint32_t j = n + 2;
             int depth = 0;
             uint32_t closeEnd = UINT32_MAX; // (the end of the `>` that closes the trait's arguments, the first of a `>>`)
@@ -6440,7 +6440,9 @@
             bool call = !base && j + 2 < toks.size() &&
                         ((toks[j + 1].is(P::LParen) && toks[j + 2].is(P::RParen)) || (toks[j + 1].is(P::LBrace) && toks[j + 2].is(P::RBrace)));
             bool value = j + 2 < toks.size() && toks[j + 1].is(P::ColonColon) && spelling(j + 2) == "value";
-            if (call || value)
+            // (a call, `std::is_integral<T>()`, of a trait that has a class form stays the class's object, as C++'s: a
+            // template's `f(U)` takes it before `f(std::true_type)`, which a bool would not reach)
+            if (value || (call && it == stdNames.end()))
             {
               to = variable->second;
               it = variable;

@@ -2,16 +2,16 @@
 // in-place tags' values: each as C++ has it.
 
 template <class T>
-using IsNumber = std::Disjunction<std::BoolConstant<std::isIntegral<T>>, std::BoolConstant<std::isFloatingPoint<T>>>;
+using IsNumber = std::Disjunction<std::IsIntegral<T>, std::IsFloatingPoint<T>>;
 
 template <class T, class U>
-constexpr bool bothPointers = std::Conjunction<std::BoolConstant<std::isPointer<T>>, std::BoolConstant<std::isPointer<U>>>::value;
+constexpr bool bothPointers = std::Conjunction<std::IsPointer<T>, std::IsPointer<U>>::value;
 
 template <class R, class F>
-constexpr bool returns = std::Disjunction<std::BoolConstant<std::isInvocableR<R, F>>, std::BoolConstant<std::isVoid<R>>>::value;
+constexpr bool returns = std::Disjunction<std::IsInvocableR<R, F>, std::IsVoid<R>>::value;
 
 template <class T>
-using Signed = std::BoolConstant<std::isSigned<T>>::type;
+using Signed = std::IsSigned<T>::type;
 
 i32 one() { return 1; }
 
@@ -28,7 +28,7 @@ i32 main() {
   bool pointers = bothPointers<i32 *, char *> && !bothPointers<i32 *, i32>;
   bool invocable = returns<long, i32 (*)()> && !returns<i32 *, i32 (*)()>;
   bool sign = Signed<i32>::value && !Signed<u32>::value;
-  bool negated = std::negation<std::BoolConstant<std::isPointer<i32>>> && !std::negation<std::BoolConstant<std::isUnsigned<u32>>>;
+  bool negated = std::negation<std::IsPointer<i32>> && !std::negation<std::IsUnsigned<u32>>;
   Box typed(std::InPlaceType<i64>(), 2);
   Box plain(std::inPlace, 5);
   i64 femto = std::Femto::den, pico = std::Pico::den, atto = std::Atto::den;

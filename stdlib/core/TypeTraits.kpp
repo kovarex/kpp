@@ -40,6 +40,109 @@ constexpr bool isAssignable = requires(T&& t, U&& u) { static_cast<T&&>(t) = sta
 template<typename T, typename U>
 struct IsAssignable : BoolConstant<isAssignable<T, U>> {};
 
+// The class form of each other boolean trait, std::is_integral and the rest: derived from BoolConstant of the trait's
+// value, as C++'s are from std::bool_constant, so each is a class of its own. A partial specialization deduces T from
+// one (`F<std::is_integral<T>>`), a call given one picks a template's `f(U)` over `f(TrueType)` as C++'s does, and a
+// conjunction, a base or `::type` takes it as it takes BoolConstant.
+template<typename T>
+struct IsArray : BoolConstant<isArray<T>> {};
+template<typename T>
+struct IsSigned : BoolConstant<isSigned<T>> {};
+template<typename T>
+struct IsUnsigned : BoolConstant<isUnsigned<T>> {};
+template<typename T>
+struct IsPointer : BoolConstant<isPointer<T>> {};
+template<typename T>
+struct IsIntegral : BoolConstant<isIntegral<T>> {};
+template<typename T>
+struct IsFloatingPoint : BoolConstant<isFloatingPoint<T>> {};
+template<typename Base, typename Derived>
+struct IsBaseOf : BoolConstant<isBaseOf<Base, Derived>> {};
+template<typename T>
+struct IsTriviallyCopyable : BoolConstant<isTriviallyCopyable<T>> {};
+template<typename T>
+struct IsArithmetic : BoolConstant<isArithmetic<T>> {};
+template<typename T>
+struct IsFundamental : BoolConstant<isFundamental<T>> {};
+template<typename T>
+struct IsTriviallyDestructible : BoolConstant<isTriviallyDestructible<T>> {};
+template<typename T>
+struct IsTriviallyCopyAssignable : BoolConstant<isTriviallyCopyAssignable<T>> {};
+template<typename T>
+struct IsTriviallyCopyConstructible : BoolConstant<isTriviallyCopyConstructible<T>> {};
+template<typename T>
+struct IsTriviallyDefaultConstructible : BoolConstant<isTriviallyDefaultConstructible<T>> {};
+template<typename T>
+struct IsReference : BoolConstant<isReference<T>> {};
+template<typename T>
+struct IsClass : BoolConstant<isClass<T>> {};
+template<typename T>
+struct IsNullPointer : BoolConstant<isNullPointer<T>> {};
+template<typename T>
+struct IsVoid : BoolConstant<isVoid<T>> {};
+template<typename T>
+struct IsFunction : BoolConstant<isFunction<T>> {};
+template<typename T>
+struct IsAbstract : BoolConstant<isAbstract<T>> {};
+template<typename T>
+struct IsFinal : BoolConstant<isFinal<T>> {};
+template<typename T>
+struct IsPolymorphic : BoolConstant<isPolymorphic<T>> {};
+template<typename T>
+struct IsMoveAssignable : BoolConstant<isMoveAssignable<T>> {};
+template<typename T>
+struct IsMoveConstructible : BoolConstant<isMoveConstructible<T>> {};
+template<typename T>
+struct IsNothrowMoveAssignable : BoolConstant<isNothrowMoveAssignable<T>> {};
+template<typename T>
+struct IsNothrowMoveConstructible : BoolConstant<isNothrowMoveConstructible<T>> {};
+template<typename T>
+struct IsNothrowCopyConstructible : BoolConstant<isNothrowCopyConstructible<T>> {};
+template<typename T>
+struct IsNothrowDefaultConstructible : BoolConstant<isNothrowDefaultConstructible<T>> {};
+template<typename T>
+struct IsNothrowCopyAssignable : BoolConstant<isNothrowCopyAssignable<T>> {};
+template<typename T>
+struct IsTriviallyMoveAssignable : BoolConstant<isTriviallyMoveAssignable<T>> {};
+template<typename T>
+struct IsTriviallyMoveConstructible : BoolConstant<isTriviallyMoveConstructible<T>> {};
+template<typename F, typename... Args>
+struct IsInvocable : BoolConstant<isInvocable<F, Args...>> {};
+template<typename R, typename F, typename... Args>
+struct IsInvocableR : BoolConstant<isInvocableR<R, F, Args...>> {};
+template<typename T>
+struct IsCopyConstructible : BoolConstant<isCopyConstructible<T>> {};
+template<typename T>
+struct IsCopyAssignable : BoolConstant<isCopyAssignable<T>> {};
+template<typename T>
+struct IsMemberPointer : BoolConstant<isMemberPointer<T>> {};
+template<typename T>
+struct IsMemberFunctionPointer : BoolConstant<isMemberFunctionPointer<T>> {};
+template<typename T>
+struct IsMemberObjectPointer : BoolConstant<isMemberObjectPointer<T>> {};
+template<typename T>
+struct IsLvalueReference : BoolConstant<isLvalueReference<T>> {};
+template<typename T>
+struct IsRvalueReference : BoolConstant<isRvalueReference<T>> {};
+template<typename T>
+struct IsVolatile : BoolConstant<isVolatile<T>> {};
+template<typename T>
+struct IsObject : BoolConstant<isObject<T>> {};
+template<typename T>
+struct IsScalar : BoolConstant<isScalar<T>> {};
+template<typename T>
+struct IsEmpty : BoolConstant<isEmpty<T>> {};
+template<typename T>
+struct IsDefaultConstructible : BoolConstant<isDefaultConstructible<T>> {};
+template<typename T>
+struct IsAggregate : BoolConstant<isAggregate<T>> {};
+template<typename T>
+struct IsPod : BoolConstant<isPod<T>> {};
+template<typename T>
+struct IsStandardLayout : BoolConstant<isStandardLayout<T>> {};
+template<typename T>
+struct IsTrivial : BoolConstant<isTrivial<T>> {};
+
 // std::invoke_result_t: the type of invoke(f, args...) for an F and Args (a callable's result, a member pointer's too).
 template<typename F, typename... Args>
 using InvokeResult = decltype(invoke(declval<F>(), declval<Args>()...));

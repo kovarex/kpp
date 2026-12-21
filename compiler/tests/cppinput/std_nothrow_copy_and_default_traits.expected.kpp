@@ -1,4 +1,4 @@
-// cppinput: std::is_nothrow_copy_constructible, std::is_nothrow_default_constructible and std::is_nothrow_copy_assignable,
+// cppinput: std::IsNothrowCopyConstructible, std::IsNothrowDefaultConstructible and std::IsNothrowCopyAssignable,
 // as classes (`::value`) and as _v variables, convert to the library's isNothrowCopyConstructible,
 // isNothrowDefaultConstructible and isNothrowCopyAssignable, where they lost their std:: and were undeclared (TBB's
 // raii_guard, whose static_assert was "a condition the compiler cannot evaluate yet" in kpp's check of Blender)

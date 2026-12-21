@@ -1,0 +1,43 @@
+// cppinput: a trait's class (<type_traits>'s is_integral, is_pointer, is_base_of, ...) is the library's class form
+// of it (IsIntegral), a class of its own derived from BoolConstant: a partial
+// specialization deduces T from it, a call given one picks a template over the true_type overload, a tag picks
+// true_type's or false_type's, and it is a base, a conjunction's argument and a bool. `::value` is the trait's value.
+// As abseil's traits and tag dispatch use them (hash.h's conjunction of is_integral and others).
+
+template <typename T>
+struct Kind {
+	static constexpr i32 value = 0;
+};
+template <typename T>
+struct Kind<std::IsIntegral<T>> {
+	static constexpr i32 value = 1;
+};
+
+template <typename U>
+i32 Pick(U) { return 1; }
+i32 Pick(std::TrueType) { return 2; }
+i32 Tag(std::TrueType) { return 4; }
+i32 Tag(std::FalseType) { return 5; }
+
+template <typename T>
+struct Small : std::IsIntegral<T> {};
+
+template <typename T>
+i32 Flag()
+{
+	if (std::IsFloatingPoint<T>()) return 6;
+	return std::Conjunction<std::IsIntegral<T>, std::IsSigned<T>>::value ? 7 : 8;
+}
+
+i32 main()
+{
+	i32 failures = 0;
+	if (Kind<std::IsIntegral<long>>::value != 1) ++failures;
+	if (Pick(std::IsIntegral<i32>()) != 1) ++failures;
+	if (Tag(std::IsIntegral<i32>()) != 4) ++failures;
+	if (Tag(std::IsPointer<i32>{}) != 5) ++failures;
+	if (!Small<char>::value) ++failures;
+	if (Flag<f64>() != 6 || Flag<i32>() != 7 || Flag<u32>() != 8) ++failures;
+	if (!std::isBaseOf<std::TrueType, std::IsVoid<void>>) ++failures;
+	return failures;
+}

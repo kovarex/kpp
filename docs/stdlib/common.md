@@ -227,9 +227,12 @@ design.md 30). And isTrivial (std::is_trivial_v, [class.prop] 2: trivially copya
 constructor; a class with only other constructors is trivial, as it keeps its implicit default one, design.md 29),
 isStandardLayout (std::is_standard_layout_v, [class.prop] 3) and isPod (std::is_pod_v, deprecated in C++20 but there:
 trivial and standard layout; the converter writes clang's `__is_pod(T)` as std::isPod). core/TypeTraits.kpp has
-IsConstructible (std::is_constructible, isConstructible as a type with `::value`, for conjunction and disjunction),
-IsEnum, IsConvertible and Negation (std::is_enum, std::is_convertible and std::negation: isEnum, isConvertible and
-`!B::value` so), negation (std::negation_v: `!B::value`), isAssignable and IsAssignable (std::is_assignable_v and std::is_assignable: whether `declval<T>() =
+each boolean trait's class form, named as the trait in UpperCamelCase (IsIntegral, IsPointer, IsBaseOf<Base, Derived>,
+IsInvocable<F, Args...>, IsInvocableR<R, F, Args...>, IsConstructible, IsEnum, IsConvertible, IsAssignable, ...:
+std::is_integral and the rest): a class of its own derived from BoolConstant of the trait's value, as C++'s is from
+std::bool_constant, so a partial specialization deduces T from it and a call given one picks a template's `f(U)`
+over `f(TrueType)` (IsSame and IsConst: derived from FalseType, and from TrueType by a partial specialization). Also Negation
+(std::negation: `!B::value` so), negation (std::negation_v: `!B::value`), isAssignable and IsAssignable (std::is_assignable_v and std::is_assignable: whether `declval<T>() =
 declval<U>()` is well-formed, a requires-expression), InvokeResult (std::invoke_result_t: invoke's result type),
 AddVolatile, conjunction and disjunction (std::conjunction_v, disjunction_v), Conjunction and Disjunction
 (std::conjunction and std::disjunction, the classes: derived from the first B whose `::value` is false, for Disjunction
