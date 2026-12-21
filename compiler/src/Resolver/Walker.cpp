@@ -16095,26 +16095,7 @@ auto GlobalScope::Impl::Walker::builtinOperatorRefused(P op, const Ty* l, const 
     return p && p->kind == TyKind::Function;
   };
   auto sameFunction = [](const Ty* a, const Ty* b) { return sameFunctionButNoexcept(a, b); };
-  auto similar = [&](const Ty* a, const Ty* b) { return similarTypes(types, a, b); };
-  // Two pointers of a composite pointer type ([expr.type] 4): to similar types, one to void and the other to an object,
-  // to a class and a class derived from it (classes not both defined, or with a base not known, are not decided here),
-  // or to functions of one type but for noexcept.
-  auto composite = [&](const Ty* a, const Ty* b) {
-    const Ty* pa = pointee(a);
-    const Ty* pb = pointee(b);
-    if (!pa || !pb)
-      return false;
-    if (pa->kind == TyKind::Function || pb->kind == TyKind::Function)
-      return pa->kind == TyKind::Function && pb->kind == TyKind::Function && sameFunction(pa, pb);
-    if (pa->kind == TyKind::Void || pb->kind == TyKind::Void || similar(pa, pb))
-      return true;
-    if (pa->kind != TyKind::Class || pb->kind != TyKind::Class)
-      return false;
-    if (impl.isBaseClass(pa, pb) || impl.isBaseClass(pb, pa))
-      return true;
-    return !impl.classDefinition(pa) || !impl.classDefinition(pb) || hasUnknownBase(impl.classScopeOf(pa), 0) ||
-           hasUnknownBase(impl.classScopeOf(pb), 0);
-  };
+  auto composite = [&](const Ty* a, const Ty* b) { return compositePointerFormed(a, b); };
   // `p == 0` (in a body the literal's own error says to write nullptr: noteZeroNull)
   auto zero = [&](Expr* e) { return nullPointerConstant(e); };
   bool numbers = l->isArithmetic() && r && r->isArithmetic();
@@ -16267,6 +16248,103 @@ auto GlobalScope::Impl::Walker::builtinOperatorRefused(P op, const Ty* l, const 
       return rule.empty() ? rule : refused(rule);
     }
   }
+}
+
+auto GlobalScope::Impl::Walker::compositePointerFormed(const Ty* a, const Ty* b) -> bool
+{
+  auto pointee = [&](const Ty* t) -> const Ty* {
+    t = types.unqualified(types.stripRef(t));
+    if ((t->kind == TyKind::Pointer || t->kind == TyKind::Array) && t->inner)
+      return types.unqualified(t->inner);
+    return t->kind == TyKind::Function ? t : nullptr;
+  };
+  const Ty* pa = pointee(a);
+  const Ty* pb = pointee(b);
+  if (!pa || !pb)
+    return false;
+  if (pa->kind == TyKind::Function || pb->kind == TyKind::Function)
+    return pa->kind == TyKind::Function && pb->kind == TyKind::Function && sameFunctionButNoexcept(pa, pb);
+  if (pa->kind == TyKind::Void || pb->kind == TyKind::Void || similarTypes(types, pa, pb))
+    return true;
+  if (pa->kind != TyKind::Class || pb->kind != TyKind::Class)
+    return false;
+  if (impl.isBaseClass(pa, pb) || impl.isBaseClass(pb, pa))
+    return true;
+  return !impl.classDefinition(pa) || !impl.classDefinition(pb) || hasUnknownBase(impl.classScopeOf(pa), 0) ||
+         hasUnknownBase(impl.classScopeOf(pb), 0);
+}
+
+auto GlobalScope::Impl::Walker::conditionalRefused(const Ty* a, const Ty* b, Expr* ae, Expr* be) -> std::string
+{
+  // Until 2026-12-21 a conditional of two such operands that C++ refuses had the then branch's type: `false ? a : b` of
+  // pointers to two unrelated classes was a pointer to the first, so std::CommonType<A*, B*> was A* where C++ has none,
+  // a requirement that probes it held, and a constant `false ? 1 : Color::Green` was the integer 1. (Code generation
+  // refused such a conditional in a body, as a conversion without a cast.)
+  if (file && file->isImported) // (a C header's own: C's rules)
+    return {};
+  auto ruled = [&](const Ty* t) {
+    if (!t || !t->isKnown() || types.isDependent(t) || Impl::mentionsUnknown(t))
+      return false;
+    switch (t->kind)
+    {
+      case TyKind::Void: case TyKind::Bool: case TyKind::Char: case TyKind::Int: case TyKind::Float: case TyKind::Nullptr:
+      case TyKind::Pointer: case TyKind::Array: case TyKind::Function: case TyKind::MemberPointer: case TyKind::Enum:
+        return true;
+      default:
+        return false;
+    }
+  };
+  a = a ? types.unqualified(types.stripRef(a)) : nullptr;
+  b = b ? types.unqualified(types.stripRef(b)) : nullptr;
+  if (!ruled(a) || !ruled(b))
+    return {};
+  // An array and a function as the pointers they decay to ([expr.cond] 7).
+  auto decayed = [&](const Ty* t) {
+    if (t->kind == TyKind::Array && t->inner)
+      return types.pointer(t->inner);
+    return t->kind == TyKind::Function ? types.pointer(t) : t;
+  };
+  const Ty* da = decayed(a);
+  const Ty* db = decayed(b);
+  if (da == db)
+    return {};
+  std::string pair = "the branches of ?: (" + types.toString(a, &symbols) + " and " + types.toString(b, &symbols) + ") have no common ";
+  if (a->kind == TyKind::Void || b->kind == TyKind::Void)
+    return pair + "type: a void branch meets only another void branch or a throw ([expr.cond] 2)";
+  // An enum class's value and an explicit type's convert to no other type but by a cast (design.md 33); an enumeration's
+  // to an integer, as C++'s ([expr.cond] 7.2).
+  auto own = [](const Ty* t) {
+    return t->kind == TyKind::Enum && t->decl && t->decl->kind == NodeKind::EnumDecl &&
+           (static_cast<EnumDecl*>(t->decl)->isClass || static_cast<EnumDecl*>(t->decl)->isExplicitType);
+  };
+  auto number = [&](const Ty* t) { return t->isArithmetic() || (t->kind == TyKind::Enum && !own(t)); };
+  if (own(da) || own(db))
+    return pair + "type: an enum class's value or an explicit type's converts to another type only by a cast ([expr.cond] 7); cast "
+                  "the branch to the type meant";
+  if (number(da) && number(db))
+    return {};
+  // A pointer, a pointer to a member or std::nullptr_t beside nullptr or a literal 0 (whose own error in kpp says to write
+  // nullptr: noteZeroNull): the pointer ([expr.cond] 7.3, 7.4, 7.5).
+  auto integral = [](const Ty* t) { return t->kind == TyKind::Bool || t->kind == TyKind::Char || t->kind == TyKind::Int; };
+  auto address = [](const Ty* t) { return t->kind == TyKind::Pointer || t->kind == TyKind::MemberPointer || t->kind == TyKind::Nullptr; };
+  bool nullA = da->kind == TyKind::Nullptr || (integral(da) && nullPointerConstant(ae));
+  bool nullB = db->kind == TyKind::Nullptr || (integral(db) && nullPointerConstant(be));
+  if ((address(da) && nullB) || (nullA && address(db)))
+    return {};
+  if (da->kind == TyKind::MemberPointer && db->kind == TyKind::MemberPointer)
+    return {}; // (not decided here)
+  if (da->kind == TyKind::Pointer && db->kind == TyKind::Pointer)
+  {
+    if (compositePointerFormed(da, db))
+      return {};
+    auto function = [](const Ty* t) { return t->inner && t->inner->kind == TyKind::Function; };
+    if (function(da) != function(db))
+      return pair + "pointer type: a pointer to a function and a pointer to an object or void meet in none in C++ ([expr.type] 4); "
+                    "cast one to the type meant";
+    return pair + "pointer type: neither points to a class the other's derives from, nor to void ([expr.type] 4); cast one to "
+                  "the type meant";
+  }
+  return pair + "type: C++ converts neither to the other ([expr.cond] 7); cast one to the type meant";
 }
 
 auto GlobalScope::Impl::Walker::staticCastRefused(Expr* operand, const Ty* from, const Ty* to) -> std::string
@@ -17144,8 +17222,8 @@ auto GlobalScope::Impl::Walker::noteZeroNull(Expr* e, const Ty* target) -> void
   if (!file || file->isImported || probing) // (a template's own walk too: `T*` is a pointer whatever T is)
     return;
   target = target ? types.unqualified(types.stripRef(target)) : nullptr;
-  if (!target || (target->kind != TyKind::Pointer && target->kind != TyKind::MemberPointer))
-    return;
+  if (!target || (target->kind != TyKind::Pointer && target->kind != TyKind::MemberPointer && target->kind != TyKind::Nullptr))
+    return; // (a std::nullptr_t too: `c ? nullptr : 0`)
   while (e && e->kind == NodeKind::ParenExpr)
     e = static_cast<ParenExpr*>(e)->inner;
   if (!e || e->kind != NodeKind::LiteralExpr || static_cast<LiteralExpr*>(e)->literalKind != TokenKind::Number)
@@ -20075,11 +20153,20 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       // `target ? &target[i] : 0`: a literal 0 beside a pointer would be that pointer (design.md, "The core language").
       noteZeroNull(c->else_, a->kind == TyKind::Array ? types.decay(a) : a);
       noteZeroNull(c->then, b->kind == TyKind::Array ? types.decay(b) : b);
-      // `info ? info->buffer : nullptr`: the other branch's type, an array decayed to a pointer.
+      // `false ? a : b` of pointers to unrelated classes, an integer beside a pointer, an enum class's value beside an
+      // integer: no common type, an error as C++'s, and in a requirement's probe or a substitution no valid expression.
+      if (std::string refused = conditionalRefused(then, other, c->then, c->else_); !refused.empty() && !claimedTwice(c->then) && !claimedTwice(c->else_))
+      {
+        if (!substituting) // (there a substitution failure)
+          reportHere(c->token, refused);
+        return record(e, unknown(Why::Operator));
+      }
+      // `info ? info->buffer : nullptr`: the other branch's type, an array decayed to a pointer; beside a literal 0, which
+      // conditionalRefused let through, a std::nullptr_t ([expr.cond] 7.5).
       if (a->kind == TyKind::Nullptr)
-        return record(e, b->kind == TyKind::Array ? types.decay(b) : other);
+        return record(e, b->kind == TyKind::Array ? types.decay(b) : b->isArithmetic() ? types.unqualified(a) : other);
       if (b->kind == TyKind::Nullptr)
-        return record(e, a->kind == TyKind::Array ? types.decay(a) : then);
+        return record(e, a->kind == TyKind::Array ? types.decay(a) : a->isArithmetic() ? types.unqualified(b) : then);
       // Two arithmetic or unscoped enumeration operands of two types: the usual arithmetic
       // conversions ([expr.cond]/7.2): `c ? U200 : 0.1f` is a float, `c ? small : -7` an int.
       auto arithmeticOrEnum = [](const Ty* t) { return t->isArithmetic() || (t->kind == TyKind::Enum && !static_cast<EnumDecl*>(t->decl)->isClass); };
