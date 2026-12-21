@@ -1,0 +1,35 @@
+// spec: a class template's instance has its bases computed once, however many names are looked up in them: a chain of instances, each naming two members of the one before in its base's arguments, is as many computations as it has links
+// found looking for the shapes of Eigen's hang in Unreal's Lyra: before, each name converted the bases again, and a chain of 8 had not ended after 5 s
+extern "C" i32 printf(const char* format, ...);
+
+template<typename A, typename B>
+struct Mix
+{
+  using First = A;
+  using Second = B;
+  enum { same = 0 };
+};
+
+template<typename A>
+struct Mix<A, A>
+{
+  using First = A;
+  using Second = A;
+  enum { same = 1 };
+};
+
+template<i32 N>
+struct Level : Mix<typename Level<N - 1>::First, typename Level<N - 1>::Second> {};
+
+template<>
+struct Level<0>
+{
+  using First = i32;
+  using Second = i32;
+};
+
+int main()
+{
+  printf("%d %d\n", i32(Level<30>::same), i32(sizeof(typename Level<30>::Second)));
+  return 0;
+}

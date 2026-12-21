@@ -84,7 +84,7 @@
   // The direct bases of class type t, whose class's scope is cls, under t's arguments (baseInstances of each written
   // base, in order): for a t whose arguments are known, computed once per (t, cls) as a cached answer is
   // (CachedEvaluation: as if asked from the top, kept only when nothing tripped or was cut from outside, what it read
-  // replayed to each asker), and not while a static_assert is checked (exactLayoutOnly). Deduction against a class
+  // replayed to each asker), a static_assert's (exactLayoutOnly) as its own. Deduction against a class
   // template's pattern walks the argument's bases for every candidate (instantiationsOfBase): converting each base anew
   // was four fifths of the front end's samples converting Unreal's Core (2026-11-30).
   std::vector<const Ty*> directBaseInstances(const Ty* t, Scope* cls, int depth);
@@ -97,7 +97,7 @@
   struct DirectBasesShard
   {
     std::shared_mutex mutex;
-    std::map<std::pair<const Ty*, const Scope*>, DirectBases> answers;
+    std::map<std::tuple<const Ty*, const Scope*, bool>, DirectBases> answers; // (the bool: a static_assert's)
   };
   DirectBasesShard directBasesShards[64];
 
@@ -352,14 +352,14 @@
   // for each function it names, again and again: Unreal's BlankProgram asked for 25 M of them in its resolve, 785 k
   // different. Kept as the declaration's own type is: known, without auto or unknown parts, computed without a trip, a
   // cycle cut from outside or a lookup's guard (lookupCuts). Not a declaration in a function (a local's type, a local
-  // class's member), which its function's walk may still change, and none kept or used while a static_assert's condition
-  // is evaluated with the code generator's layout (exactLayoutOnly). Kept from the end of finishIndex; forgotten with the
+  // class's member), which its function's walk may still change. A static_assert's (exactLayoutOnly) are its own, none that
+  // needed a class's layout among them, and none is kept or used with the code generator's hooks. Kept from the end of finishIndex; forgotten with the
   // scope chains' answers (forgetKeptAnswers) and where an edit forgets walks or declared types.
   struct DeclaredAnswer
   {
-    bool same(const Decl* d, const ParsedFile* f, const Subst& s) const
+    bool same(const Decl* d, const ParsedFile* f, const Subst& s, bool inAssert) const
     {
-      if (decl != d || file != f || subst.failed != s.failed || subst.ofSpecialization != s.ofSpecialization || subst.pairs.size() != s.pairs.size())
+      if (decl != d || file != f || exact != inAssert || subst.failed != s.failed || subst.ofSpecialization != s.ofSpecialization || subst.pairs.size() != s.pairs.size())
         return false;
       for (size_t i = 0; i < s.pairs.size(); ++i)
         if (subst.pairs[i].param != s.pairs[i].param || subst.pairs[i].type != s.pairs[i].type)
@@ -370,12 +370,18 @@
     const Decl* decl;
     const ParsedFile* file;
     Subst subst;
+    bool exact; // a static_assert's (exactLayoutOnly)
     size_t hash;
     const Ty* type;
     std::vector<CollectedUse> uses;
     Nesting needed;
   };
-  static size_t declaredHash(const Decl* d, const ParsedFile* file, const Subst& s);
+  static size_t declaredHash(const Decl* d, const ParsedFile* file, const Subst& s, bool exact);
+  // The default of a class or alias template's parameter p under the arguments before it (ctx's substitution), kept as a
+  // declared type is: `template<typename T, typename A = typename Step1<T>::Type, typename B = typename Step1<T>::Type>
+  // struct Step2`, whose Step1 has two such defaults of its own, computed them twice as often for each step before.
+  // `holder`: the declaration that writes the default.
+  const Ty* defaultArgument(TemplateParamDecl* p, const Decl* holder, const TypeContext& ctx, int depth);
   // Whether two substitutions give the same arguments to the same parameters (null and empty alike: none), as
   // DeclaredAnswer::same compares them: a declaration's type computed under one is computed under the other.
   static bool sameArguments(const Subst* a, const Subst* b);

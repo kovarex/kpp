@@ -1939,6 +1939,7 @@ thread_local int GlobalScope::Impl::deepestCalls = 0;
 thread_local int GlobalScope::Impl::deepestLevels = 0;
 thread_local int GlobalScope::Impl::cachedLevels = 0;
 thread_local uint64_t GlobalScope::Impl::evaluationTrips = 0;
+thread_local uint64_t GlobalScope::Impl::outermostTrips = 0;
 thread_local GlobalScope::Impl::SubstTypeMemo* GlobalScope::Impl::substTypeMemo = nullptr;
 thread_local std::vector<GlobalScope::Impl::TypeInProgress> GlobalScope::Impl::typesInProgress;
 thread_local int GlobalScope::Impl::cycleCutAt = INT_MAX;

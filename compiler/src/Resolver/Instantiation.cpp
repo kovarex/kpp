@@ -206,21 +206,9 @@ auto GlobalScope::Impl::instantiationOfBase(const Ty* t, Scope* cls, Scope* in, 
     return t;
   if (!cls || depth > maxNestedLevels || cls->baseTypes.empty() || !cls->owner)
     return nullptr;
-  Subst own = substFor(t);
-  LocalStack params;
-  for (Decl* p : cls->templateParams)
-    params.push(static_cast<TemplateParamDecl*>(p)->name, p);
-  pushEnclosingTemplateParams(cls->owner->parent, params); // a class of a function template's body: `ElemProvider<ElemType>`
-  ParsedFile* file = cls->owner->file;
-  TypeContext ctx{cls->parent, &params, own.pairs.empty() ? nullptr : &own, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
-  for (Type* b : cls->baseTypes)
+  auto within = [&](const std::vector<const Ty*>& bases) -> const Ty*
   {
-    // An unqualified name's lookup searches no base that depends on the template's parameters
-    // ([temp.dep] 3; ensureBases' baseScopeDependent), whatever that base is in t.
-    if (unqualified && !params.items.empty())
-      if (const Ty* written = convertType(b, TypeContext{cls->parent, &params, nullptr}, depth + 1); written && types.isDependent(written))
-        continue;
-    for (const Ty* bt : baseInstances(b, ctx, depth + 1))
+    for (const Ty* bt : bases)
     {
       if (!bt || bt->kind != TyKind::Class || !bt->decl)
         continue;
@@ -233,6 +221,27 @@ auto GlobalScope::Impl::instantiationOfBase(const Ty* t, Scope* cls, Scope* in, 
       if (const Ty* found = instantiationOfBase(bt, bs, in, depth + 1))
         return found;
     }
+    return nullptr;
+  };
+  LocalStack params;
+  for (Decl* p : cls->templateParams)
+    params.push(static_cast<TemplateParamDecl*>(p)->name, p);
+  pushEnclosingTemplateParams(cls->owner->parent, params); // a class of a function template's body: `ElemProvider<ElemType>`
+  // (the kept bases: converted at each lookup, `Level<N> : Mix<typename Level<N - 1>::First, typename Level<N - 1>::Second>`
+  // took twice as long for each N)
+  if (!unqualified || params.items.empty())
+    return within(directBaseInstances(t, cls, depth + 1));
+  Subst own = substFor(t);
+  ParsedFile* file = cls->owner->file;
+  TypeContext ctx{cls->parent, &params, own.pairs.empty() ? nullptr : &own, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
+  for (Type* b : cls->baseTypes)
+  {
+    // An unqualified name's lookup searches no base that depends on the template's parameters
+    // ([temp.dep] 3; ensureBases' baseScopeDependent), whatever that base is in t.
+    if (const Ty* written = convertType(b, TypeContext{cls->parent, &params, nullptr}, depth + 1); written && types.isDependent(written))
+      continue;
+    if (const Ty* found = within(baseInstances(b, ctx, depth + 1)))
+      return found;
   }
   return nullptr;
 }
@@ -286,50 +295,42 @@ auto GlobalScope::Impl::lookupInBaseInstances(const Ty* t, Scope* cls, uint32_t 
 {
   if (!cls || depth > maxNestedLevels || cls->baseTypes.empty() || !cls->owner)
     return false;
-  Subst own = substFor(t);
-  LocalStack params;
-  for (Decl* p : cls->templateParams)
-    params.push(static_cast<TemplateParamDecl*>(p)->name, p);
-  pushEnclosingTemplateParams(cls->owner->parent, params);
-  ParsedFile* file = cls->owner->file;
-  TypeContext ctx{cls->parent, &params, own.pairs.empty() ? nullptr : &own, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
   bool any = false;
-  for (Type* b : cls->baseTypes)
-    for (const Ty* bt : baseInstances(b, ctx, depth + 1))
+  for (const Ty* bt : directBaseInstances(t, cls, depth + 1))
+  {
+    if (!bt || bt->kind != TyKind::Class || !bt->decl || bt == t || types.isDependent(bt))
+      continue;
+    Scope* bs = classScopeOf(bt);
+    if (!bs)
+      continue;
+    Lookup l;
+    lookupMember(bs, symbol, l, depth + 1);
+    lookupThroughBaseInstances(bt, symbol, l, depth + 1);
+    if (l.found == Found::No)
+      continue;
+    if (!any)
     {
-      if (!bt || bt->kind != TyKind::Class || !bt->decl || bt == t || types.isDependent(bt))
-        continue;
-      Scope* bs = classScopeOf(bt);
-      if (!bs)
-        continue;
-      Lookup l;
-      lookupMember(bs, symbol, l, depth + 1);
-      lookupThroughBaseInstances(bt, symbol, l, depth + 1);
-      if (l.found == Found::No)
-        continue;
-      if (!any)
-      {
-        out = l;
-        any = true;
-        continue;
-      }
-      // Two bases that have the name: one static member, type or enumerator reached twice is one
-      // name; anything else is ambiguous, as lookupInScope has it ([class.member.lookup] 6).
-      if (out.ambiguousWith || l.found == Found::Dependent || out.found == Found::Dependent || symbol == opSymbols[size_t(P::Assign)])
-        continue;
-      if (l.foundIn == out.foundIn && l.decl == out.decl && !isInstanceMember(l.decl))
-      {
-        if (sharedByInstances(l.foundIn)) // (two instances of a class template, maybe: Walker::reportTwoInstances asks)
-        {
-          out.twiceIn = cls;
-          out.twiceOf = l.foundIn;
-          out.twiceQualifier = false;
-        }
-        continue;
-      }
-      out.ambiguousWith = l.decl;
-      out.ambiguousIn = l.foundIn;
+      out = l;
+      any = true;
+      continue;
     }
+    // Two bases that have the name: one static member, type or enumerator reached twice is one
+    // name; anything else is ambiguous, as lookupInScope has it ([class.member.lookup] 6).
+    if (out.ambiguousWith || l.found == Found::Dependent || out.found == Found::Dependent || symbol == opSymbols[size_t(P::Assign)])
+      continue;
+    if (l.foundIn == out.foundIn && l.decl == out.decl && !isInstanceMember(l.decl))
+    {
+      if (sharedByInstances(l.foundIn)) // (two instances of a class template, maybe: Walker::reportTwoInstances asks)
+      {
+        out.twiceIn = cls;
+        out.twiceOf = l.foundIn;
+        out.twiceQualifier = false;
+      }
+      continue;
+    }
+    out.ambiguousWith = l.decl;
+    out.ambiguousIn = l.foundIn;
+  }
   return any;
 }
 
@@ -414,9 +415,11 @@ auto GlobalScope::Impl::directBaseInstances(const Ty* t, Scope* cls, int depth) 
         bases.push_back(bt);
     return bases;
   };
-  if (exactLayoutOnly || !t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
+  // (a static_assert's: its own, as memberConstant's)
+  const bool exact = exactLayoutOnly;
+  if ((exact && constHooks()) || !t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
     return compute(depth + 1);
-  std::pair<const Ty*, const Scope*> key{t, cls};
+  std::tuple<const Ty*, const Scope*, bool> key{t, cls, exact};
   DirectBasesShard& shard = directBasesShards[(std::hash<const void*>()(t) >> 4) % std::size(directBasesShards)];
   {
     std::shared_lock lock(shard.mutex);
@@ -428,12 +431,13 @@ auto GlobalScope::Impl::directBaseInstances(const Ty* t, Scope* cls, int depth) 
       return it->second.bases;
     }
   }
+  LayoutOfItsOwn layout;
   CollectUses collected;
   CachedEvaluation evaluation;
   if (!evaluation.ok)
     return {};
   std::vector<const Ty*> bases = compute(1);
-  if (!evaluation.tripped() && !evaluation.cutFromOutside())
+  if (!evaluation.tripped() && !evaluation.cutFromOutside() && !(exact && layoutNeeded))
   {
     std::unique_lock lock(shard.mutex);
     shard.answers.emplace(key, DirectBases{bases, collected.uses, evaluation.needed()});
@@ -2323,7 +2327,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
           }
           TypeContext dctx{lexicalScopeOf(holder), &own, &s, holder->file ? holder->file->tokens : nullptr,
                            holder->file ? holder->file->text : std::string_view()};
-          args.push_back(templateArgument(p->defaultArg, p, dctx, depth + 1)); // (another declaration's: a step of depth, as a hop through a name is)
+          args.push_back(defaultArgument(p, holder, dctx, depth + 1)); // (another declaration's: a step of depth, as a hop through a name is)
         }
       }
       // `Signal<>` of `template<typename... Args>`: written, its pack empty (no arguments at all).
@@ -2509,7 +2513,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
           if (!p->defaultArg)
             break;
           TypeContext dctx{lexicalScopeOf(u), &own, &s, u->file ? u->file->tokens : nullptr, u->file ? u->file->text : std::string_view()};
-          args.push_back(templateArgument(p->defaultArg, p, dctx, depth + 1)); // `= Less<K>`: K is an earlier parameter, bound in s
+          args.push_back(defaultArgument(p, u, dctx, depth + 1)); // `= Less<K>`: K is an earlier parameter, bound in s
           s.pairs.push_back({params[i], args.back()});
         }
         TypeContext actx{lexicalScopeOf(u), &own, &s, u->file ? u->file->tokens : nullptr, u->file ? u->file->text : std::string_view()};
@@ -3480,14 +3484,17 @@ auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*
   if (useCache)
     if (const Ty* cached = d->cachedType.load(std::memory_order_acquire))
       return cachedNestingFits(unpackNesting(d->typeNeeded.load(std::memory_order_relaxed))) ? cached : types.unknown();
-  // Under a substitution, the answer kept for the declaration, the substitution and the file (DeclaredAnswer). Not
-  // while a static_assert's condition is evaluated (exactLayoutOnly), as directBases' and variableTemplateValue's: there
-  // a class's size is the code generator's, which an answer computed with the ordinary layout would decide instead.
+  // Under a substitution, the answer kept for the declaration, the substitution and the file (DeclaredAnswer). A
+  // static_assert's answers are its own: there a class's size is the code generator's, which an answer computed with the
+  // ordinary layout would decide instead, and one that needed a size is not kept (as memberConstant's). Until 2026-12-21
+  // none was kept there, so a type written through several members of an instance, each of which reads several of the
+  // instance before it, was computed anew at each: Eigen's checks of `a * b * c` did not end.
   const ParsedFile* keptFile = lookupFile;
-  bool keep = !useCache && !exactLayoutOnly && answersKept.load(std::memory_order_relaxed) && !declaredInFunction(d);
-  size_t keptHash = keep ? declaredHash(d, keptFile, *subst) : 0;
+  const bool exact = exactLayoutOnly;
+  bool keep = !useCache && !(exact && constHooks()) && answersKept.load(std::memory_order_relaxed) && !declaredInFunction(d);
+  size_t keptHash = keep ? declaredHash(d, keptFile, *subst, exact) : 0;
   KeptShard<DeclaredAnswer>& keptShard = declaredShards[(keptHash >> 52) % std::size(declaredShards)];
-  auto same = [&](const DeclaredAnswer& a) { return a.same(d, keptFile, *subst); };
+  auto same = [&](const DeclaredAnswer& a) { return a.same(d, keptFile, *subst, exact); };
   if (keep)
     if (const DeclaredAnswer* hit = keptShard.find(keptHash, same))
     {
@@ -3534,6 +3541,7 @@ auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*
       if (auto it = substTypeMemo->types->find(memoKey); it != substTypeMemo->types->end())
       {
         replayUses(it->second.uses);
+        layoutNeeded = layoutNeeded || it->second.layout;
         return cachedNestingFits(it->second.needed) ? it->second.type : types.unknown();
       }
   }
@@ -3554,6 +3562,7 @@ auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*
 
     bool active;
   } memoScope(ownMemo);
+  LayoutOfItsOwn layout;
   // What computing it reads, for the askers a kept answer or the memo's entry answers.
   std::optional<CollectUses> collected;
   if (keep || !memoKey.empty())
@@ -3591,16 +3600,55 @@ auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*
   {
     if (!substTypeMemo->types)
       substTypeMemo->types.emplace();
-    substTypeMemo->types->emplace(std::move(memoKey), SubstTypeMemo::Entry{result, level.needed(), collected->uses});
+    substTypeMemo->types->emplace(std::move(memoKey), SubstTypeMemo::Entry{result, level.needed(), collected->uses, layoutNeeded});
   }
-  if (keep && result->isKnown() && !containsAuto(result) && !mentionsUnknown(result) && !level.tripped() && !cutFromOutside && lookupCuts == cuts)
-    keptShard.keep(std::make_unique<DeclaredAnswer>(DeclaredAnswer{d, keptFile, *subst, keptHash, result, collected->uses, level.needed()}), same);
+  if (keep && result->isKnown() && !containsAuto(result) && !mentionsUnknown(result) && !level.tripped() && !cutFromOutside && lookupCuts == cuts &&
+      !(exact && layoutNeeded))
+    keptShard.keep(std::make_unique<DeclaredAnswer>(DeclaredAnswer{d, keptFile, *subst, exact, keptHash, result, collected->uses, level.needed()}), same);
   if (useCache && result->isKnown() && !containsAuto(result) && !level.tripped() && !cutFromOutside)
     if (std::optional<uint32_t> needed = packNesting(level.needed()))
     {
       d->typeNeeded.store(*needed, std::memory_order_relaxed);
       d->cachedType.store(result, std::memory_order_release);
     }
+  return result;
+}
+
+auto GlobalScope::Impl::defaultArgument(TemplateParamDecl* p, const Decl* holder, const TypeContext& ctx, int depth) -> const Ty*
+{
+  const bool exact = exactLayoutOnly;
+  if (!ctx.subst || ctx.subst->empty() || (exact && constHooks()) || !answersKept.load(std::memory_order_relaxed) ||
+      holder->kind == NodeKind::FunctionDecl || declaredInFunction(holder))
+    return templateArgument(p->defaultArg, p, ctx, depth);
+  const Subst subst = *ctx.subst; // (the caller's grows with each default)
+  const ParsedFile* file = lookupFile;
+  const size_t hash = declaredHash(p, file, subst, exact);
+  KeptShard<DeclaredAnswer>& shard = declaredShards[(hash >> 52) % std::size(declaredShards)];
+  auto same = [&](const DeclaredAnswer& a) { return a.same(p, file, subst, exact); };
+  if (const DeclaredAnswer* hit = shard.find(hash, same))
+  {
+    replayUses(hit->uses);
+    return cachedNestingFits(hit->needed) ? hit->type : types.unknown();
+  }
+  // (a default that names its own template with too few arguments again: cut at once, as declaredTypeOf's cycles)
+  for (const TypeInProgress& t : typesInProgress)
+    if (t.decl == p && sameArguments(t.subst, &subst) && t.file == file)
+    {
+      cycleCutAt = std::min(cycleCutAt, t.level);
+      return types.unknown();
+    }
+  LayoutOfItsOwn layout;
+  CollectUses collected;
+  CachedEvaluation level;
+  if (!level.ok)
+    return types.unknown();
+  const uint64_t cuts = lookupCuts;
+  typesInProgress.push_back({p, &subst, file, cachedLevels});
+  const Ty* result = templateArgument(p->defaultArg, p, ctx, 0);
+  typesInProgress.pop_back();
+  if (result && result->isKnown() && !containsAuto(result) && !mentionsUnknown(result) && !level.tripped() && !level.cutFromOutside() && lookupCuts == cuts &&
+      !(exact && layoutNeeded))
+    shard.keep(std::make_unique<DeclaredAnswer>(DeclaredAnswer{p, file, subst, exact, hash, result, collected.uses, level.needed()}), same);
   return result;
 }
 
@@ -3617,11 +3665,11 @@ auto GlobalScope::Impl::sameArguments(const Subst* a, const Subst* b) -> bool
   return true;
 }
 
-auto GlobalScope::Impl::declaredHash(const Decl* d, const ParsedFile* file, const Subst& s) -> size_t
+auto GlobalScope::Impl::declaredHash(const Decl* d, const ParsedFile* file, const Subst& s, bool exact) -> size_t
 {
   uint64_t h = reinterpret_cast<uintptr_t>(d) * 0x9E3779B97F4A7C15ull;
   h = (h ^ reinterpret_cast<uintptr_t>(file)) * 0xFF51AFD7ED558CCDull;
-  h = (h ^ (uint64_t(s.failed) | uint64_t(s.ofSpecialization) << 1)) * 0xC4CEB9FE1A85EC53ull;
+  h = (h ^ (uint64_t(s.failed) | uint64_t(s.ofSpecialization) << 1 | uint64_t(exact) << 2)) * 0xC4CEB9FE1A85EC53ull;
   for (const Subst::Pair& p : s.pairs)
   {
     h = (h ^ reinterpret_cast<uintptr_t>(p.param)) * 0x9E3779B97F4A7C15ull;

@@ -2884,13 +2884,16 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
   // bound's parity: Unreal's TModels_V<CInsertable<FArchive&>, T>, asked by the operator<< candidates of each insertion it
   // checks, took Core's code generation from 2.5 minutes to more than 7.
   std::vector<const void*> key{source};
-  bool keep = !exactLayoutOnly; // (a static_assert's: as memberConstant's)
+  const bool exact = exactLayoutOnly;
+  bool keep = !(exact && constHooks()); // (a static_assert's: its own, as memberConstant's)
   for (const Subst::Pair& p : sourceSubst.pairs)
   {
     keep = keep && p.type && !types.isDependent(p.type);
     key.push_back(p.param);
     key.push_back(p.type);
   }
+  if (exact)
+    key.push_back(&inStaticAssert);
   // (the code generator's hook told each value it takes: ConstHooks::variable)
   auto told = [&](const ConstValue& value)
   {
@@ -2912,14 +2915,17 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
       told(hit->value);
       return hit->value;
     }
+  // (in progress whether for a static_assert or not)
+  auto arguments = [](const std::vector<const void*>& k) { return Span<const void* const>{k.data(), uint32_t(k.size() - (k.back() == &inStaticAssert ? 1 : 0))}; };
   for (const ValueInProgress& p : valuesInProgress)
-    if (*p.key == key)
+    if (Span<const void* const> a = arguments(*p.key), b = arguments(key); std::equal(a.begin(), a.end(), b.begin(), b.end()))
     {
       cycleCutAt = std::min(cycleCutAt, p.level);
       return std::nullopt;
     }
   if (!stackRoomLeft()) // (its expressions' depth starts afresh)
     return evaluationTrip("an evaluation nested deeper than the compiler's stack"), std::nullopt;
+  LayoutOfItsOwn layout;
   CollectUses collected;
   CachedEvaluation evaluation;
   if (!evaluation.ok)
@@ -2962,7 +2968,7 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
     value = constAsDeclared(constInitialize(declared, source->init, vctx, 1), declared);
   else if (source->init)
     value = constAsDeclared(constInitValue(source->init, vctx, 1, declared), declared);
-  if (value && keep && !evaluation.tripped() && !evaluation.cutFromOutside())
+  if (value && keep && !evaluation.tripped() && !evaluation.cutFromOutside() && !(exact && layoutNeeded))
     variableTemplateValues.keep(std::move(key), *value, collected.uses, evaluation.needed());
   if (value)
     told(*value);

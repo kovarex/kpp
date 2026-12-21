@@ -1,0 +1,40 @@
+// spec: which specialization of a class template a name's arguments pick is decided once for those arguments, also where the template is only declared (`struct Traits;`) and every class of it is a specialization's: a chain of types, each specialization asking the one before it twice, is as many matches as it has links
+// found in Unreal's Lyra: the check did not end on Eigen's `a = a * b * b;`, whose `traits` is only declared; every `traits<X>::member` matched all its specializations again, and each match the ones inside it
+extern "C" i32 printf(const char* format, ...);
+
+template<typename T> struct Traits;
+
+struct Leaf {};
+
+template<typename T>
+struct Wrap {};
+
+template<>
+struct Traits<Leaf>
+{
+  enum { small = 1, plain = 1 };
+};
+
+template<typename T> requires (Traits<T>::small == 1 && Traits<T>::plain == 1)
+struct Traits<Wrap<T>>
+{
+  enum { small = 1, plain = 1 };
+};
+
+template<i32 N>
+struct Chain
+{
+  using Type = Wrap<typename Chain<N - 1>::Type>;
+};
+
+template<>
+struct Chain<0>
+{
+  using Type = Leaf;
+};
+
+int main()
+{
+  printf("%d\n", i32(Traits<typename Chain<40>::Type>::plain));
+  return 0;
+}

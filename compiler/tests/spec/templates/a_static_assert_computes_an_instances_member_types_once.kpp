@@ -1,0 +1,75 @@
+// spec: a static assertion's condition computes a member type of a class template's instance once, however many of the member types it depends on name it, as any other constant expression does: a chain of instances, each reading two types of the one before, is as many computations as it has links
+// found in Unreal's Lyra: the check did not end on Eigen's products of products (`a = a * b * b;`), whose static assertions compare the Scalar of their traits. Before, a static assertion kept no such type, and a chain of 20 had not ended after 8 s
+extern "C" i32 printf(const char* format, ...);
+
+template<typename T> struct Traits;
+
+struct Leaf {};
+
+template<typename L, typename R>
+struct Product {};
+
+template<typename T, typename U>
+struct Same
+{
+  enum { value = 0 };
+};
+
+template<typename T>
+struct Same<T, T>
+{
+  enum { value = 1 };
+};
+
+template<bool B, typename T, typename U>
+struct Choose
+{
+  using Type = T;
+};
+
+template<typename T, typename U>
+struct Choose<false, T, U>
+{
+  using Type = U;
+};
+
+template<>
+struct Traits<Leaf>
+{
+  using Kind = i32;
+  using Index = i64;
+};
+
+template<typename L, typename R>
+struct Traits<Product<L, R>>
+{
+  using Left = Traits<L>;
+  using Right = Traits<R>;
+  using Kind = typename Choose<Same<typename Left::Kind, typename Right::Kind>::value, typename Left::Kind, typename Right::Index>::Type;
+  using Index = typename Choose<Same<typename Left::Index, typename Right::Index>::value, typename Left::Index, typename Right::Kind>::Type;
+};
+
+template<i32 N>
+struct Chain
+{
+  using Type = Product<typename Chain<N - 1>::Type, Leaf>;
+};
+
+template<>
+struct Chain<0>
+{
+  using Type = Leaf;
+};
+
+template<typename T>
+i32 kindSize(const T&)
+{
+  static_assert(Same<typename Traits<T>::Kind, i32>::value, "the leaves' kind");
+  return sizeof(typename Traits<T>::Kind);
+}
+
+int main()
+{
+  printf("%d\n", kindSize(typename Chain<30>::Type{}));
+  return 0;
+}
