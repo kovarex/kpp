@@ -1,0 +1,47 @@
+// spec: in a constant expression a reference variable designates what it refers to ([expr.type] 1): a pointer to it, to a member or to an array member's first element (`first.m`) is the object's own, whether the reference is of a base, to a scalar, to an array, made from another reference or a call, a static member or a class template's, or a function's own
+// (`constexpr const S& first = items[0]; constexpr const int* m = first.m;` pointed into a copy, silently)
+struct S { int m[2]; int n; };
+struct D : S { int extra; constexpr D(int a, int b) : S{ { a, b }, a + b }, extra(9) {} };
+constexpr S items[3] = { { { 1, 2 }, 3 }, { { 4, 5 }, 6 }, { { 7, 8 }, 9 } };
+constexpr D derived{ 20, 30 };
+constexpr int values[3] = { 1, 2, 3 };
+constexpr const S& first = items[0];
+constexpr const S& again = first;
+constexpr const S& part = derived;
+constexpr const int& number = items[1].n;
+constexpr const int (&array)[3] = values;
+constexpr const int* const pointer = values;
+constexpr const S& item(int i) { return items[i]; }
+constexpr const S& called = item(2);
+constexpr const S& temporary = S{ { 5, 6 }, 7 };
+constexpr const double& converted = values[1];
+template<typename T> struct Of { static constexpr const S& s = items[sizeof(T) == 1 ? 1 : 2]; static constexpr const int (&a)[2] = items[sizeof(T) == 1 ? 1 : 2].m; };
+struct Plain { static constexpr const S& s = items[1]; };
+constexpr const int* a1 = first.m;
+constexpr const int* a2 = again.m;
+constexpr const int* a3 = part.m;
+constexpr const int* a4 = &number;
+constexpr const int* a5 = array;
+constexpr const int* a6 = called.m;
+constexpr const int* a7 = Of<char>::s.m;
+constexpr const int* a8 = Of<int>::a;
+constexpr const int* a9 = Plain::s.m;
+constexpr const S* b1 = &first;
+constexpr const S* b2 = &part;
+constexpr const S* b3 = &Of<int>::s;
+constexpr const int (*b4)[3] = &array;
+constexpr const S& through() { return first; }
+constexpr const S* b5 = &through();
+constexpr int sum() { int s = 0; for (int v : array) s += v; const S& r = again; return s * 10 + (int)(&r == &items[0]) + first.n + temporary.n * 100 + (int)converted * 1000; }
+constexpr int c1 = sum();
+int main()
+{
+  constexpr const S& local = items[2];
+  constexpr const int* d1 = local.m;
+  static constexpr const S& kept = items[1];
+  constexpr const int* d2 = kept.m;
+  std::println(a1 == items[0].m, a2 == items[0].m, a3 == derived.m, a4 == &items[1].n, a5 == values, a6 == items[2].m, a7 == items[1].m, a8 == items[2].m, a9 == items[1].m);
+  std::println(b1 == items, b2 == &derived, b3 == &items[2], b4 == &values, b5 == items, d1 == items[2].m, d2 == items[1].m, c1 == sum(), pointer == values);
+  std::println(c1);
+  return 0;
+}
