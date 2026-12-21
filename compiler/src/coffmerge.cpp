@@ -526,6 +526,14 @@ bool mergeCoffObjects(std::string_view first, std::string_view second, const std
         CodeViewSection& symbols = halves[x].symbols[k];
         if (!symbols.rewritten)
           continue;
+        // (one left with its signature alone, as the second's own section is once its names of the object and the
+        // compiler are left out and its file checksums and strings join the first's, is left out too: link.exe takes an
+        // object with an empty .debug$S for one of corrupt debug information, LNK4209, and links it without any)
+        if (symbols.bytes.size() <= 4 && symbols.relocations.empty())
+        {
+          dropped[x][symbolsAt[x][k]] = 1;
+          continue;
+        }
         Section& section = in[x].sections[symbolsAt[x][k]];
         for (size_t r = 0; r < section.relocations.size(); ++r)
           section.relocations[r].address = symbols.relocations[r];
