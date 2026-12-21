@@ -31,7 +31,7 @@ from a `[first, last)` pair of `const char*`, `(count, c)` (count copies of c), 
 `(other, pos, count)` and `(other, pos)` (up to count bytes of other from pos, all the rest without count;
 OutOfRange when pos > other.size()). `"text"s` is a String of the literal's bytes, its zeros too (C++'s
 `operator""s`, found with no `using namespace std::literals`, which kpp has none of).
-Copy and move as in common.md.
+Copy and move as in common.md. Assigning a char (`s = c`) makes it the whole text, one byte, as `assign(1, c)`.
 
 Access:
 - `size()`, `length()`, `empty()`, `capacity()` (bytes that fit without allocating).

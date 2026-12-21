@@ -106,6 +106,9 @@ public:
     return this;
   }
 
+  // One char as the whole text (std::string's operator=(char)): `name = text[i];`.
+  String& operator=(char c) { return this.assign(1, c); }
+
   // Not found, or to the end: the largest size, as C++'s npos is the largest size_t, so that a
   // search result compares with sizes as in C++ (`min(s.find(x), s.size())`).
   static const ContainerSize npos = ContainerSize(-1);

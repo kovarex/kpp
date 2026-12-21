@@ -1,0 +1,23 @@
+// spec: a String assigned a char holds that one char, whatever it held before (std::string's operator=(char), as assign(1, c)); the assignment returns the String; a zero char is a String of one zero byte; a char of a String or a StringView assigns that char. Every line is what clang with libstdc++ prints
+// found by the OpenEXR thread (2026-12-21): Blender's openexr_api.cpp:990 `full_name = channelnames[channel];` (a std::string assigned a char of a StringRefNull) was "a char does not convert to const std::String&: no constructor of std::String takes one", and shader_tool's codegen 4 more of the same
+i32 main()
+{
+  std::String name = "channel";
+  name = 'R';
+  std::println(name, " ", name.size());
+  std::String text = "xyz";
+  std::String copy;
+  (copy = text[1]) << "+";
+  std::println(copy, " ", copy.size());
+  std::StringView view = "abc";
+  std::String fromView = "long enough to be on the heap, past the small buffer";
+  fromView = view[2];
+  std::println(fromView, " ", fromView.size());
+  std::String zero = "z";
+  zero = '\0';
+  std::println(zero.size(), " ", i32(zero[0]), " ", zero == std::String(1, '\0'));
+  std::String chained;
+  std::String other;
+  other = chained = 'q';
+  std::println(other, chained);
+}
