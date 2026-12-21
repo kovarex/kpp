@@ -400,3 +400,12 @@ TerminateHandlerFunction setTerminate(TerminateHandlerFunction handler) { return
 // The terminate handler as the exception runtime reads it (codegen's kpp_eh_terminate and
 // kpp_eh_unhandled), by a C name: the runtime is written as IR and names no kpp function.
 extern "C" TerminateHandlerFunction kpp_terminate_handler() { return installedTerminateHandler.load(); }
+
+// std::terminate: calls the handler setTerminate installed, then ends the program by abort, which is all the default
+// handler does (and what follows a handler that returns, where C++'s is undefined).
+[[noreturn]] void terminate()
+{
+  if (TerminateHandlerFunction handler = installedTerminateHandler.load())
+    handler();
+  ::abort();
+}

@@ -1,0 +1,18 @@
+namespace lib {
+}  // namespace lib
+
+// The in-place tags a library's namespace takes from std by using-declarations in a header (abseil's absl/utility.h),
+// named through that namespace in the file that includes it: std's tags and their values.
+
+struct Box {
+  i32 value = 0;
+  template <class T>
+  Box(std::InPlaceType<T>, i32 v) : value(v + i32(sizeof(T))) {}
+  Box(std::InPlaceTag, i32 v) : value(-v) {}
+};
+
+i32 main() {
+  Box typed(std::InPlaceType<i64>(), 2);
+  Box plain(std::inPlace, 5);
+  return typed.value == 10 && plain.value == -5 ? 0 : 1;
+}

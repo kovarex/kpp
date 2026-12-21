@@ -30,6 +30,8 @@ template<typename From, typename To>
 struct IsConvertible : BoolConstant<isConvertible<From, To>> {};
 template<typename B>
 struct Negation : BoolConstant<!B::value> {};
+template<typename B>
+constexpr bool negation = !bool(B::value);
 
 // std::is_assignable_v: whether `declval<T>() = declval<U>()` is well-formed (T an rvalue unless a reference: an int is
 // not assignable, an int& is), and std::is_assignable, the same as a type with `::value`.

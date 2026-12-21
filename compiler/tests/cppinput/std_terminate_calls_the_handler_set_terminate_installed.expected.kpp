@@ -1,0 +1,8 @@
+// std::terminate calls the handler std::setTerminate installed (which ends the program here, with 0), as C++'s does.
+
+void finish() { ::exit(0); }
+
+i32 main() {
+  std::setTerminate(finish);
+  std::terminate();
+}

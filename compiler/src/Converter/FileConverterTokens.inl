@@ -2080,6 +2080,31 @@
     // `auto make() -> Thing` under `using namespace shapes;` took another file's global Thing (cppinput
     // a_trailing_return_type_names_the_type_cpp_finds).
     bool afterMemberArrow(uint32_t i) const { return i > 0 && toks[i - 1].is(P::Arrow) && !trailingReturnTypes.count(i); }
+    // Whether the name that starts at token i is an argument of a conjunction, disjunction or negation (std's, or one a
+    // namespace takes from std by name, abseil's `conjunction<std::is_integral<T>, ...>` in namespace absl): the name before
+    // the `<` that encloses it, back over the template arguments before it (no `;` or braces between).
+    bool argumentOfLogicTrait(uint32_t i) const
+    {
+      for (int depth = 0; i > 0; --i)
+      {
+        const Token& t = toks[i - 1];
+        if (t.is(P::Semi) || t.is(P::LBrace) || t.is(P::RBrace))
+          return false;
+        if (t.is(P::Greater))
+          ++depth;
+        else if (t.is(P::Shr))
+          depth += 2;
+        else if (t.is(P::Less) && depth-- == 0)
+        {
+          if (i < 2 || toks[i - 2].getKind() != TokenKind::Identifier)
+            return false;
+          std::string_view name = spelling(i - 2);
+          return name == "conjunction" || name == "disjunction" || name == "negation" || name == "conjunction_v" ||
+                 name == "disjunction_v" || name == "negation_v";
+        }
+      }
+      return false;
+    }
     // Whether the name that starts at token i is a base of a class, in its head's list after the `:` (`struct is_float_like
     // : public std::is_floating_point<T> {}`, `class Node : Base<int>, std::is_x<T>`): what is before it, back to the
     // class's `struct`, `class` or `union`, is base specifiers (outside template arguments, no `;`, braces, parentheses,
@@ -6231,6 +6256,7 @@
             // value, which is the compiler's isMemberFunctionPointer<T>; kpp has no class form.
             uint32_t j = n + 2;
             int depth = 0;
+            uint32_t closeEnd = UINT32_MAX; // (the end of the `>` that closes the trait's arguments, the first of a `>>`)
             for (; j < toks.size(); ++j)
             {
               if (toks[j].is(P::Less))
@@ -6238,10 +6264,16 @@
               else if (toks[j].is(P::Greater) || toks[j].is(P::Shr))
               {
                 if (depth == 0)
+                {
+                  closeEnd = toks[j].offset + 1;
                   break;
+                }
                 depth -= toks[j].is(P::Shr) ? 2 : 1;
                 if (depth < 0)
+                {
+                  closeEnd = endOffset(j);
                   break;
+                }
               }
               else if (toks[j].is(P::Semi) || toks[j].getKind() == TokenKind::End)
                 break;
@@ -6267,6 +6299,22 @@
               it = variable;
               insert(endOffset(j), ">");
               counts.add("trait class as a base to BoolConstant of its value");
+            }
+            else if (!base && it == stdNames.end() && closeEnd != UINT32_MAX &&
+                     ((closeEnd == endOffset(j) && j + 1 < toks.size() && toks[j + 1].is(P::ColonColon)) || argumentOfLogicTrait(i)))
+            {
+              // Where a type stands, kpp having no class form of the trait, in two places: an argument of std::conjunction,
+              // disjunction or negation (`std::conjunction<std::is_integral<T>, ...>`, abseil's hash.h; `std::disjunction<
+              // std::is_invocable_r<R, F, P...>, ...>`, its any_invocable.h), and before `::` (`typename
+              // std::is_signed<T>::type`): the library's BoolConstant of the trait's value, as C++'s class is derived from
+              // std::bool_constant of it, with its ::value, ::type and conversion to bool. Not elsewhere, where the trait's
+              // own class may be what is matched (a partial specialization `F<std::is_integral<T>>` deduces T from it, from
+              // BoolConstant nothing): there the name stays, an error. Until 2026-12-20 it stayed everywhere, "'std::is_integral'
+              // is not declared".
+              to = "std::BoolConstant<" + variable->second;
+              it = variable;
+              insert(closeEnd, ">");
+              counts.add("trait class to BoolConstant of its value");
             }
           }
           counts.add(it == stdNames.end() ? "std::" + name + " (no mapping)" : "std renamed");
