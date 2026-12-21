@@ -116,8 +116,9 @@ as it was.
 
 ## File streams
 
-A file stream opens a file by a narrow name (a `const char*` or a String: its bytes, as fopen takes them) or by a wide
-one (`const wchar_t*`: its UTF-16 on Windows, its UTF-8 elsewhere; a name with no UTF-8 form opens nothing), in an
+A file stream opens a file by a narrow name (a `const char*` or a String: its bytes, as fopen takes them), by a wide
+one (`const wchar_t*`: its UTF-16 on Windows, its UTF-8 elsewhere; a name with no UTF-8 form opens nothing) or by a
+`filesystem::path` (its wide text, so the file its system calls name: [filesystem](filesystem.md)), in an
 `OpenMode` (`Ios::in`, `out`, `app`, `ate`, `trunc`, `binary`): an InFileStream adds in, an OutFileStream out, a
 FileStream takes it as given (in and out by default). The mode opens the file as C's fopen does (out and out|trunc
 `w`, app and out|app `a`, in `r`, in|out `r+`, in|out|trunc `w+`, in|app and in|out|app `a+`; another set opens nothing

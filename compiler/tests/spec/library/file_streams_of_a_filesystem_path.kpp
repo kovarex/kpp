@@ -1,0 +1,67 @@
+// spec: an InFileStream, an OutFileStream and a FileStream open a file by a filesystem::path, as std::ifstream's, std::ofstream's and std::fstream's of one, by the constructor (with a mode or without) and by open: the file the path names, the one std::filesystem's calls see, a name with a byte that is no UTF-8 too (off Windows); a missing file fails. Every line is what clang with libstdc++ prints
+// found by the OpenEXR thread (2026-12-21): ImfStdIO.cpp's `new ifstream (filesystem::u8path (filename), ios_base::in | ios_base::binary)` and its ofstream twin were "no constructor of std::InFileStream takes (std::filesystem::path, ...)"
+i32 main()
+{
+  std::filesystem::path name = std::filesystem::u8path("file_streams_of_a_filesystem_path_\xc3\xa9.out");
+  {
+    std::OutFileStream out(name, std::Ios::out | std::Ios::binary);
+    out << "written\n";
+    std::println("written: open ", out.is_open(), ", good ", out.good());
+  }
+  std::println("there: ", std::filesystem::exists(name), ", ", std::filesystem::file_size(name), " bytes");
+  {
+    std::InFileStream in(name, std::Ios::in | std::Ios::binary);
+    std::String line;
+    std::getline(in, line);
+    std::println("read: open ", in.is_open(), ", ", line);
+  }
+  {
+    std::OutFileStream out;
+    out.open(name, std::Ios::app);
+    out << "more\n";
+  }
+  {
+    std::InFileStream in;
+    in.open(name);
+    std::String first;
+    std::String second;
+    std::getline(in, first);
+    std::getline(in, second);
+    std::println("opened: ", first, " ", second);
+  }
+  {
+    std::FileStream both(name);
+    both.seekp(0);
+    both << "W";
+    both.seekg(0);
+    std::String line;
+    std::getline(both, line);
+    both.close();
+    both.open(name, std::Ios::in);
+    std::String again;
+    std::getline(both, again);
+    std::println("both: ", line, " ", again);
+  }
+  {
+    std::InFileStream missing(std::filesystem::path("file_streams_of_a_filesystem_path_missing.out"));
+    std::println("missing: open ", missing.is_open(), ", failed ", missing.fail());
+  }
+  if constexpr (config::platform != Platform::Windows) // (a Windows name is UTF-16: it has no byte that is no UTF-8)
+  {
+    std::filesystem::path raw("file_streams_of_a_filesystem_path_\xff.out");
+    {
+      std::OutFileStream out(raw);
+      out << "raw\n";
+    }
+    std::InFileStream in(raw);
+    std::String line;
+    std::getline(in, line);
+    std::println("no utf-8 byte: ", std::filesystem::exists(raw), " ", line);
+    std::filesystem::remove(raw);
+  }
+  else
+    std::println("no utf-8 byte: true raw");
+  std::filesystem::remove(name);
+  std::println("removed: ", !std::filesystem::exists(name));
+  return 0;
+}
