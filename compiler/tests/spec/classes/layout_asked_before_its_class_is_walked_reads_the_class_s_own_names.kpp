@@ -1,0 +1,33 @@
+// spec: a class's layout asked before the class is walked (an alignof, sizeof or offsetof in code above it or in another file, a requires clause asking `sizeof(T) > 0`) reads what is written in the class, a bit field's width, in the class's own scope: `This::Bits` is the class's constant, and a member enumerator hides a namespace's name of the same spelling (clang's output)
+// found in Lyra's server (2026-12-21): Unreal's FMapHandle (`uint16 StoreIndex : This::StoreIndexBits;`), whose layout an offsetof in another file asked first, had none: "the requires clause of TArrayView cannot be evaluated for ... FAssetData"; a name of the namespace's was "a compiler bug: ... Resolver/ByteLayout.cpp and Codegen/Layout.cpp differ"
+enum Sizes { HandleAlign = alignof(Tags::Handle), HandleSize = sizeof(Tags::Handle), PackedSize = sizeof(Tags::Packed) };
+template<typename T>
+  requires (sizeof(T) > 0)
+const char* sized() { return "sized"; }
+
+int main()
+{
+  std::println(int(HandleAlign), " ", int(HandleSize), " ", sized<Tags::Handle>(), " ", offsetof(Tags::Handle, num), " ", int(PackedSize), " ",
+               sizeof(Tags::Packed));
+  return 0;
+}
+
+namespace Tags
+{
+  const i32 Bits = 2;
+  struct Handle
+  {
+    static constexpr u32 Bits = 14;
+    u16 isValid : 1;
+    u16 index : This::Bits;
+    u16 num;
+    u32 begin;
+  };
+  struct Packed
+  {
+    enum { Bits = 6 };
+    u8 a : Bits;
+    u8 b : Bits;
+    u8 c : Bits;
+  };
+}

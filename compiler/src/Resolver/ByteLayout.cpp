@@ -280,6 +280,14 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
   DeclContext dc;
   declContextFor(c, dc);
   TypeContext ctx{dc.scope, &dc.params, sp, c->file ? c->file->tokens : nullptr, c->file ? c->file->text : std::string_view()};
+  // What is written in the class (a bit field's width, an array member's length, a `when` condition) is looked up in the
+  // class's own scope, as the walk of the class binds it: `u16 StoreIndex : This::StoreIndexBits;` names the class's
+  // constant. ctx stays the scope around the class, for its bases (`This` in a base clause is not the class). Until
+  // 2026-12-21 a layout asked before the class's own walk (an offsetof or alignof in another file, Unreal's FMapHandle
+  // and FNameEntryHeader) looked `This` up around the class, found nothing, and the class had no layout.
+  TypeContext inClass = ctx;
+  if (c->ownScope)
+    inClass.scope = c->ownScope;
   // The class's own declarations (its members' types, alignas, `when` conditions, bit widths) are evaluated afresh, at
   // depth 0, as the code generator evaluates them: the layouts around this one are no nesting of theirs, and convertType
   // stops at 40 levels (Unreal's `alignas(ElementType)` of an inline allocator's storage, a dozen layouts deep in a
@@ -294,7 +302,7 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
   {
     if (!m->when || m->whenKnown >= 0)
       return m->whenKnown != 0;
-    std::optional<int64_t> holds = constEval(m->when, ctx, 0);
+    std::optional<int64_t> holds = constEval(m->when, inClass, 0);
     if (!holds)
       return std::nullopt;
     return *holds != 0;
@@ -327,7 +335,7 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
       Expr* length = static_cast<ArrayType*>(declared)->size;
       if (!length)
         return true;
-      std::optional<int64_t> n = constEval(length, ctx, 0);
+      std::optional<int64_t> n = constEval(length, inClass, 0);
       return n && *n == 0;
     };
     bool lengthless = false, sized = false;
@@ -646,7 +654,7 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
     if (Expr* widthExpr = v->bitfield)
     {
       anyBitField = true;
-      std::optional<int64_t> w = constEval(widthExpr, ctx, 0);
+      std::optional<int64_t> w = constEval(widthExpr, inClass, 0);
       if (!w || *w < 0)
         return std::nullopt;
       const Ty* unit = types.unqualified(ft);
