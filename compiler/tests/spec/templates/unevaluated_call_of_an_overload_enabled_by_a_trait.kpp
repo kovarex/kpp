@@ -1,0 +1,58 @@
+// spec: a call in an unevaluated operand (`noexcept(f<int>(1))`, `decltype(f<int>(1))`, `requires { g<int>(1); }`) takes the overload the call itself takes: one enabled by a variable template that is false for the argument is no candidate; clang prints the same
+// found beside enable_if_on_an_overload_trait_of_a_parameter (2026-12-21): the condition was true while T was a parameter, so the operand was of the overload that C++ drops, silently (noexcept(f<int>(1)) true, sizeof(probe<int>(nullptr)) 1)
+struct Has
+{
+  using type = int;
+};
+
+template<typename T>
+char (&pick(typename T::type*))[3];
+template<typename T>
+char (&pick(...))[5];
+
+template<typename T>
+constexpr bool has = sizeof(pick<T>(nullptr)) == 3;
+
+template<bool B, typename R = void>
+struct On
+{
+};
+template<typename R>
+struct On<true, R>
+{
+  using type = R;
+};
+
+template<typename T>
+typename On<has<T>, char>::type f(int) noexcept
+{
+  return 'a';
+}
+template<typename T>
+long long f(long long)
+{
+  return 2;
+}
+
+template<typename T>
+typename On<has<T>, int>::type g(int)
+{
+  return 1;
+}
+
+template<typename T>
+constexpr bool callable = requires { g<T>(1); };
+
+template<typename T>
+char probe(decltype(g<T>(1))*);
+template<typename T>
+long long probe(...);
+
+int main()
+{
+  std::println(noexcept(f<Has>(1)), " ", noexcept(f<int>(1)));
+  std::println(sizeof(decltype(f<Has>(1))), " ", sizeof(decltype(f<int>(1))));
+  std::println(callable<Has>, " ", callable<int>);
+  std::println(sizeof(probe<Has>(nullptr)), " ", sizeof(probe<int>(nullptr)));
+  return 0;
+}
