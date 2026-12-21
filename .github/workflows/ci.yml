@@ -862,7 +862,8 @@ jobs:
           python3 compiler/tests/spec/run_spec.py --jobs "$(nproc)" ${{ matrix.flags }}
 
   # The back ends of linux_build's kpp that linux_spec's debug build does not take (TPDE without --debug-info): the spec
-  # with --debug-info (the DWARF kpp writes for TPDE's functions) and KPP_KIR=check (TPDE's object of each module from
+  # with --debug-info (the DWARF kpp writes for TPDE's functions, which llvm-dwarfdump --verify reads in each snippet's
+  # objects and program) and KPP_KIR=check (TPDE's object of each module from
   # kir compared with its object from LLVM's module, which LLVM's verifier checks too), and with KPP_BACKEND=clang (clang
   # on each module's text, as a kpp built without LLVM compiles), each in 2 parts (run_spec.py --shard): four jobs at once.
   linux_backends:
@@ -884,6 +885,20 @@ jobs:
         with:
           name: kpp-linux-compiler
           path: compiler/build
+
+      # llvm-dwarfdump, with which the debug-info run verifies each snippet's DWARF (run_spec.py finds it beside
+      # clang-19's). (apt with time limits, tried 3 times, as linux-tools' packages)
+      - name: llvm-dwarfdump
+        if: matrix.config == 'debug-info'
+        run: |
+          apt="-q -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
+          for attempt in 1 2 3; do
+            if timeout 300 sudo apt-get update $apt && timeout 600 sudo apt-get install -y $apt llvm-19; then break; fi
+            [ "$attempt" -lt 3 ] || { echo "apt-get failed 3 times"; exit 1; }
+            echo "apt-get attempt $attempt failed; again in 30 s"
+            sleep 30
+          done
+          /usr/lib/llvm-19/bin/llvm-dwarfdump --version | head -n 2
 
       - name: spec, ${{ matrix.config }}, part ${{ matrix.shard }}/2
         run: |

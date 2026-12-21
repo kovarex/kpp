@@ -13,6 +13,8 @@
 //   other object's local symbol of that name (each half of the module defines what it compiled and names the rest).
 // - A COMDAT group of the same signature in both is one group: its sections are both's, or, where both define the same
 //   symbol in it (a group each back end writes for itself, as DW.ref.__gxx_personality_v0), the first's alone.
+// - A DWARF section (.debug_*, outside groups) of the second joins the first's of the same name, its bytes after the
+//   first's, as a link joins them: a DWARF reader of an object reads one section of each name.
 // - .llvm_addrsig is left out (its symbol indices are the input's): the linker takes every symbol as address-significant.
 bool mergeElfObjects(std::string_view first, std::string_view second, const std::unordered_set<std::string_view>& localNames,
                      std::string& merged, std::string& error);

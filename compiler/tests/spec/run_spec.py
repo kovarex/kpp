@@ -109,8 +109,11 @@ lines of its own snippets against them, and its first part also fails on a line 
 
 --release and --debug-info build every snippet with that kpp option too (the release and the
 debug-info configurations), into build\\spec-release or build\\spec-debug-info,
-and write no spec-status.md, which is the debug build's. A snippet that prints its own configuration
-has the release build's output in <name>.release.expected, and a target's release output in
+and write no spec-status.md, which is the debug build's. On a Linux host --debug-info also has
+llvm-dwarfdump --verify read each snippet's objects and program (KPP_DWARFDUMP, else the one beside
+clang's, else llvm-dwarfdump-19 or llvm-dwarfdump; none stops the run): DWARF it does not read fails
+the snippet (TPDE's DWARF, and the object kpp makes of a module's TPDE and LLVM halves). A snippet
+that prints its own configuration has the release build's output in <name>.release.expected, and a target's release output in
 <name>.TARGET.release.expected (<name>.linux.release.expected), which wins over both.
 
 --target linux builds every snippet for Linux x86-64 (docs/design.md, "Targets and hosts") against a
@@ -152,7 +155,7 @@ link command are written, or its link wrote a Mach-O executable; macos-known-fai
 that do not build yet, as freebsd-known-failures.txt does (`build area/name  why`), for both targets.
 Nothing runs (macOS programs run on CI's macOS runners, design.md Q5). Skipped as for FreeBSD.
 """
-import argparse, hashlib, os, platform, re, shlex, shutil, subprocess, sys, concurrent.futures, threading, time
+import argparse, glob, hashlib, os, platform, re, shlex, shutil, subprocess, sys, concurrent.futures, threading, time
 
 # Streaming's barrier check in codegen (KPP_CHECK_BARRIER, docs/compile-speed.md, "Codegen"), on for every
 # snippet built here, spec.cmd's or not, until program pieces rely on it. With it codegen also checks
@@ -213,6 +216,30 @@ def clang():
         if not CLANG_FOUND:
             CLANG_FOUND.append(find_clang())
         return CLANG_FOUND[0]
+# llvm-dwarfdump, for a Linux --debug-info run's check of each build's DWARF (main, dwarf_error).
+DWARFDUMP = None
+def find_dwarfdump():
+    if os.environ.get("KPP_DWARFDUMP"):
+        return os.environ["KPP_DWARFDUMP"]
+    beside = os.path.join(os.path.dirname(os.path.realpath(shutil.which(clang()) or clang())), "llvm-dwarfdump")
+    if os.path.exists(beside):
+        return beside
+    return shutil.which("llvm-dwarfdump-19") or shutil.which("llvm-dwarfdump")
+
+def dwarf_error(exe):
+    """The first error llvm-dwarfdump --verify finds in a build's objects (EXE.N.o) and its program, or None. (An object
+    of a --release build is LLVM's bitcode, for the link's ThinLTO: no DWARF yet, and not read.)"""
+    for path in sorted(glob.glob(glob.escape(exe) + ".*.o")) + [exe]:
+        with open(path, "rb") as f:
+            if f.read(4) != b"\x7fELF":
+                continue
+        r = subprocess.run([DWARFDUMP, "--verify", path], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+        if r.returncode != 0:
+            lines = (r.stdout + r.stderr).splitlines()
+            first = next((l.strip() for l in lines if l.strip().startswith("error:")), f"exit code {r.returncode}")
+            return f"{os.path.basename(path)}: {first}"
+    return None
+
 # --target: the target the snippets are built for (None: this machine's, Windows), the clang flags
 # for their C sources, and how a program runs (under WSL for linux).
 TARGET = None
@@ -537,6 +564,11 @@ def build_and_run(path, area, name, work):
     if unwanted:
         result["status"] = "FAIL"; result["note"] = f"a warning that should not be: `{unwanted[0]}`"
         return finish(result)
+    if DWARFDUMP:
+        error = dwarf_error(exe)
+        if error:
+            result["status"] = "FAIL"; result["note"] = f"llvm-dwarfdump --verify: {error}"
+            return finish(result)
     if TARGET in MACOS_TARGETS and not NATIVE:
         # Built: its objects and link command (deferred), or a Mach-O executable.
         if not deferred:
@@ -1022,7 +1054,7 @@ def main():
     ap.add_argument("--doc", action="store_true")
     ap.add_argument("--check-doc", action="store_true")
     args = ap.parse_args()
-    global OUT, TARGET, C_TARGET_FLAGS, SNIPPETS, NATIVE
+    global OUT, TARGET, C_TARGET_FLAGS, SNIPPETS, NATIVE, DWARFDUMP
     if args.doc or args.check_doc:
         if args.snippets or args.target or args.filter or args.only or args.shard:
             print("--doc and --check-doc take no other option: docs/spec-status.md is the whole suite's, as Windows' run has it")
@@ -1087,6 +1119,11 @@ def main():
             EXTRA.append(option)
             OUT += option[1:]
             args.no_doc = True
+    if args.debug_info and NATIVE and TARGET in ("linux", "linux-arm64"):
+        DWARFDUMP = find_dwarfdump()
+        if not DWARFDUMP:
+            print("--debug-info on Linux: no llvm-dwarfdump to verify the DWARF (KPP_DWARFDUMP names one)")
+            print("spec: FAILED: no llvm-dwarfdump"); return 2
     if args.target == "windows-gnu":
         # Windows in the GNU dialect (design.md 17): the bundled toolchain's llvm-mingw, named by KPP_CLANG.
         TARGET = args.target

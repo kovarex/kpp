@@ -202,9 +202,11 @@ reader does not: each value's definition dominates its uses, a phi takes one val
 invokes' unwind edges reach a landing pad, an invoke unwinds to a pad, a pad is its block's first instruction after the
 phis, a switch names each value once. LLVM reads the text only for the functions
 it compiles, and then only the part of it they need (src/Kir/KirSlice.cpp: those functions, and the declarations,
-types and debug nodes they name). kpp merges the two objects of a module (src/elfmerge.cpp) and writes the DWARF of
-TPDE's functions itself (src/Kir/KirDwarf.cpp: lines, lexical blocks, parameters and locals, types, global
-variables), which gdb reads as it reads LLVM's. The build's report counts the functions each compiled (`TPDE N
+types and debug nodes they name). kpp merges the two objects of a module (src/elfmerge.cpp: each DWARF section of
+LLVM's object joins TPDE's of its name, as a link joins them, so that the object has one of each, as a DWARF reader of
+an object wants) and writes the DWARF of TPDE's functions itself (src/Kir/KirDwarf.cpp: lines, lexical blocks,
+parameters and locals, types, global variables), which gdb reads as it reads LLVM's and `llvm-dwarfdump --verify`
+finds no error in. The build's report counts the functions each compiled (`TPDE N
 functions, LLVM M`). kir's reader reads a module's pieces where they are (above, "Codegen"): each definition's
 metadata numbers from its base, its placeholders through the module's tables, and the attributes the driver gives each
 definition after its parameters (` uwtable`) beside the text; LLVM's slice is cut from the pieces too. A module kir's
