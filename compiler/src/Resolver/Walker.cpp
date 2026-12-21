@@ -17763,6 +17763,60 @@ auto GlobalScope::Impl::Walker::walkWhenCondition(Decl* d) -> void
     walkExpr(d->when);
 }
 
+// In a class template (or a class in one) the implicit `super` is named from the class's scope, where the template's
+// parameters are (Impl::implicitSuperOutsideTemplates), and the base clause from where the class is: a name in the base
+// that the class's scope finds otherwise, a member of the class or of a base (`struct Box {}` inside `template<typename T>
+// struct Holder : Box<T>`), would make super another type than the base, so it is an error.
+auto GlobalScope::Impl::Walker::checkSuperNamesItsBase(const UsingAliasDecl* super) -> void
+{
+  if (!file || file->isImported || probing || activeSubst || impl.implicitSuperOutsideTemplates(super) || !super->type)
+    return;
+  auto* c = static_cast<ClassDecl*>(super->parent);
+  if (!c->ownScope || !c->ownScope->parent)
+    return;
+  LocalStack params;
+  std::vector<const Decl*> chain;
+  for (const Decl* p = c; p; p = p->parent)
+    if (p->kind == NodeKind::FunctionDecl)
+      return; // (a class in a function body: its names are the function's locals first, in the class's scope too)
+    else
+      chain.push_back(p);
+  for (size_t i = chain.size(); i-- > 0;)
+    for (Decl* tp : chain[i]->templateParams)
+      params.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
+  forEachNode(super->type, [&](Node* n) {
+    if (n->kind != NodeKind::NamedType)
+      return;
+    const QualifiedName& name = static_cast<NamedType*>(n)->name;
+    if (name.empty() || name.global || name.typeQualifier || name.parts[0].symbol == UINT32_MAX || name.parts[0].symbol == impl.symThisType)
+      return;
+    uint32_t symbol = name.parts[0].symbol;
+    bool qualifier = name.parts.size() > 1;
+    Lookup inClass = impl.lookupUnqualified(symbol, c->ownScope, nullptr, 0, qualifier);
+    Lookup around = impl.lookupUnqualified(symbol, c->ownScope->parent, &params, 0, qualifier);
+    // (one entity, however each found it: the base's injected class name and an alias of the class, `using
+    // GenericTargetable = agui::GenericTargetable;` around a class deriving from it, or a using-declaration of it)
+    auto entity = [&](const Lookup& l) -> const void*
+    {
+      Decl* d = l.decl;
+      for (int hops = 0; d && d->kind == NodeKind::UsingNameDecl && hops < 8; ++hops) // (`using lf::LazyFunction;`: what it names)
+        d = impl.usingTarget(static_cast<UsingNameDecl*>(d), 0).decl;
+      if (d && ((d->kind == NodeKind::UsingAliasDecl && d->templateParams.empty()) || (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))))
+        if (const Ty* t = impl.declaredTypeOf(d, nullptr, 0); t && t->kind == TyKind::Class && t->decl)
+          d = t->decl;
+      if (d && d->kind == NodeKind::ClassDecl && d->ownScope)
+        return d->ownScope;
+      return d;
+    };
+    if (!inClass.ambiguousWith && entity(inClass) == entity(around))
+      return;
+    impl.reportCheckerError(file, n->token,
+                            "`super` names the first base, which the base clause names from around the class, but in the class template " +
+                                impl.namePartText(c->name.last()) + " '" + std::string(impl.symbols.name(symbol)) +
+                                "' is also a member of it or of a base: rename that member (design.md 23f)");
+  });
+}
+
 auto GlobalScope::Impl::Walker::checkNotThis(uint32_t symbol, uint32_t token) -> void
 {
   if (!file || file->isImported || probing || activeSubst)
@@ -18581,6 +18635,13 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
     case NodeKind::UsingAliasDecl:
     {
       Type* aliased = static_cast<UsingAliasDecl*>(d)->type;
+      // (the implicit `using super = FirstBase;`: its type is the base clause's node, walked with the bases, from where the
+      // class is; walked again here it would name the class's own members, Impl::lexicalScopeOf)
+      if ((d->flags & DF_Implicit) && static_cast<UsingAliasDecl*>(d)->name == impl.symSuper)
+      {
+        checkSuperNamesItsBase(static_cast<UsingAliasDecl*>(d));
+        break;
+      }
       checkNotLibrary(aliased, d->token);
       walkType(aliased);
       if (aliased && !(d->flags & DF_Implicit)) // (super's, the base's: its own error)

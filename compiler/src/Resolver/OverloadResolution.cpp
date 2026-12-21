@@ -4201,6 +4201,68 @@ auto GlobalScope::Impl::writtenNameNotFormed(FunctionDecl* f, const Subst& s) ->
   return nullptr;
 }
 
+auto GlobalScope::Impl::aliasNamesTrait(Decl* alias, int depth) -> bool
+{
+  if (!alias || alias->kind != NodeKind::UsingAliasDecl || alias->templateParams.empty() || depth > 8)
+    return false;
+  {
+    std::lock_guard lock(traitAliasMutex);
+    if (auto it = traitAliasAnswers.find(alias); it != traitAliasAnswers.end())
+      return it->second;
+  }
+  LocalStack own;
+  for (Decl* p : alias->templateParams)
+    own.push(static_cast<TemplateParamDecl*>(p)->name, p);
+  bool found = false;
+  forEachNode(static_cast<UsingAliasDecl*>(alias)->type, [&](Node* n) {
+    if (found || n->kind != NodeKind::NamedType)
+      return;
+    const QualifiedName& name = static_cast<NamedType*>(n)->name;
+    if (name.empty() || !name.last().hasTemplateArgs || name.last().symbol == UINT32_MAX)
+      return;
+    if (isTypeTraitName(name.last().symbol))
+      found = true;
+    else if (Lookup l = lookupQualified(name, lexicalScopeOf(alias), &own, 0); l.decl && l.decl != alias)
+      found = aliasNamesTrait(l.decl, depth + 1);
+  });
+  std::lock_guard lock(traitAliasMutex);
+  traitAliasAnswers.emplace(alias, found);
+  return found;
+}
+
+auto GlobalScope::Impl::signatureNamesTraitAlias(FunctionDecl* f) -> bool
+{
+  {
+    std::lock_guard lock(traitAliasMutex);
+    if (auto it = traitAliasAnswers.find(f); it != traitAliasAnswers.end())
+      return it->second;
+  }
+  LocalStack own;
+  for (Decl* p : f->templateParams)
+    own.push(static_cast<TemplateParamDecl*>(p)->name, p);
+  bool found = false;
+  auto look = [&](Type* t) {
+    if (t && !found)
+      forEachNode(t, [&](Node* n) {
+        if (found || n->kind != NodeKind::NamedType)
+          return;
+        const QualifiedName& name = static_cast<NamedType*>(n)->name;
+        if (name.empty() || !name.last().hasTemplateArgs || name.last().symbol == UINT32_MAX || isTypeTraitName(name.last().symbol))
+          return;
+        if (Lookup l = lookupQualified(name, lexicalScopeOf(f), &own, 0); l.decl)
+          found = aliasNamesTrait(l.decl, 0);
+      });
+  };
+  look(f->returnType);
+  look(f->trailingReturn);
+  for (Decl* p : f->params)
+    if (p && p->kind == NodeKind::ParamDecl)
+      look(static_cast<ParamDecl*>(p)->type);
+  std::lock_guard lock(traitAliasMutex);
+  traitAliasAnswers.emplace(f, found);
+  return found;
+}
+
 // Whether t names a member of a class (`typename X<...>::type`), anywhere in it.
 auto GlobalScope::Impl::namesDependentMember(const Ty* t, int depth) -> bool
 {
@@ -4373,7 +4435,8 @@ auto GlobalScope::Impl::candidateRejection(FunctionDecl* f, const std::vector<co
   }
   if (std::optional<int64_t> bound = nonPositiveArrayBound(f, deduced))
     return "with " + with + ", an array bound in its type is " + std::to_string(*bound) + ", which no array has";
-  if (namesDependentMember(ft) || signatureHasDecltype(f) || signatureNamesTrait(f, [&](uint32_t t) { return t != UINT32_MAX && isTypeTraitName(t); }))
+  if (namesDependentMember(ft) || signatureHasDecltype(f) || signatureNamesTrait(f, [&](uint32_t t) { return t != UINT32_MAX && isTypeTraitName(t); }) ||
+      signatureNamesTraitAlias(f))
     if (const Ty* typed = declaredTypeOf(f, &deduced, 0); typed && typed->kind == TyKind::Function)
     {
       if (!typed->inner || mentionsUnknown(typed->inner) || namesMissingMember(typed->inner))
@@ -4962,10 +5025,14 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
     if (ok && argsConcrete && !f->templateParams.empty() && nonPositiveArrayBound(f, deduced))
       ok = false;
     if (ok && argsConcrete && !f->templateParams.empty() && ft && ft->kind == TyKind::Function &&
-        (namesDependentMember(ft) || signatureHasDecltype(f) || signatureNamesTrait(f, [&](uint32_t t) { return t != UINT32_MAX && isTypeTraitName(t); })))
+        (namesDependentMember(ft) || signatureHasDecltype(f) || signatureNamesTrait(f, [&](uint32_t t) { return t != UINT32_MAX && isTypeTraitName(t); }) ||
+         signatureNamesTraitAlias(f)))
     {
       // (typed again under the deduced arguments, as the call's result is: the declaration's own
-      // typing leaves a value such as `sizeof(T) == 4` uncomputed)
+      // typing leaves a value such as `sizeof(T) == 4` uncomputed. So does an alias template of a trait,
+      // `Pres<A, U>*` with `using Pres = std::EnableIf<std::isBaseOf<U, S>>` (signatureNamesTraitAlias): until 2026-12-21
+      // never typed again, so a candidate whose EnableIf gives no type stayed one, and was called where C++ calls another,
+      // silently)
       const Ty* typed = declaredTypeOf(f, &deduced, 0);
       if (typed && typed->kind == TyKind::Function && (!typed->inner || mentionsUnknown(typed) || namesMissingMember(typed)))
         ok = false; // (a member the class does not have types as no type at all, or as that member of the class)

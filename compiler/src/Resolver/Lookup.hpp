@@ -43,6 +43,7 @@
   const ParsedFile* filePrivateTo(uint32_t symbol, const ParsedFile* from, Scope* s = nullptr);
 
   Scope* lexicalScopeOf(Decl* d);
+  bool implicitSuperOutsideTemplates(const Decl* d);
 
   // The declarations of symbol where a declaration whose lexical scope is lexical has its others (its redeclarations, a
   // template's specializations): lexical's and, when lexical is a file's private names (lexicalScopeOf: a top-level

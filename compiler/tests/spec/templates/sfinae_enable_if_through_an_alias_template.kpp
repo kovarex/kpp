@@ -1,0 +1,29 @@
+// spec: an alias template of EnableIf (C++'s `template <class U, class S> using preserves = typename std::enable_if<...>::type;`) that names no type under a candidate's deduced arguments drops the candidate, as EnableIf written in the signature does ([temp.deduct] 8): a parameter `Pres<A, U>* = nullptr` (until 2026-12-21 the candidate stayed, and was called instead of the plain overload C++ calls, silently), a member alias template and two constructor templates of abseil's civil_time, one of which converts implicitly
+struct A {};
+struct B : A {};
+template<typename U, typename S>
+using Pres = std::EnableIf<std::isBaseOf<U, S>>;
+template<typename U>
+int pick(U, Pres<A, U>* = nullptr) { return 1; }
+int pick(long) { return 2; }
+template<typename T>
+struct Time
+{
+  Time() {}
+  template<typename U, typename S>
+  using Preserves = std::EnableIf<std::isBaseOf<U, S>>;
+  template<typename U>
+  implicit Time(const Time<U>&, Preserves<T, U>* = nullptr) { this.which = 1; }
+  template<typename U>
+  Time(const Time<U>&, Preserves<U, T>* = nullptr) { this.which = 2; }
+  int which = 0;
+};
+int main()
+{
+  Time<A> a;
+  Time<B> b;
+  Time<A> fromB = b;
+  Time<B> fromA(a);
+  std::println(pick(B{}), " ", pick(1), " ", fromB.which, " ", fromA.which);
+  return 0;
+}

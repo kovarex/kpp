@@ -225,6 +225,13 @@
   bool namesMissingMember(const Ty* t, int depth = 0);
   // Whether t names a member of a class (`typename X<...>::type`), anywhere in it.
   bool namesDependentMember(const Ty* t, int depth = 0);
+  // Whether function template f's result or a parameter's type names an alias template whose type names a type trait
+  // (isTypeTraitName), itself or through another alias template: `Pres<A, U>*` with `using Pres = std::EnableIf<...>`,
+  // typed again under the deduced arguments as EnableIf written in the signature is. Kept per declaration.
+  bool signatureNamesTraitAlias(FunctionDecl* f);
+  bool aliasNamesTrait(Decl* alias, int depth);
+  std::mutex traitAliasMutex;
+  std::unordered_map<const Decl*, bool> traitAliasAnswers;
   // The first qualified name that function template f's result and parameter types write in a template argument list,
   // with a qualifier that names one of f's template parameters (`VoidT<T::type>*`, `typename AlwaysVoid<typename
   // T::type>::type`), that names nothing under the deduced arguments s (qualifiedNameForms), though the type it is written

@@ -759,6 +759,7 @@
     std::unordered_set<const Node*> thisRuleNoted; // the bare names required `this.` reported (bareMemberRule)
     // A declaration in kpp code named `This`, the keyword for the class around the code: an error (design.md 23c).
     void checkNotThis(uint32_t symbol, uint32_t token);
+    void checkSuperNamesItsBase(const UsingAliasDecl* super);
     void checkNotNumberName(uint32_t symbol, uint32_t token, const Decl* member);
     // The name of a scoped enum the scopes around declare with an enumerator spelled symbol, for "write
     // Direction::North"; empty when there is none.

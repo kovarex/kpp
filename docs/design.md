@@ -2983,6 +2983,11 @@ several bases kpp's is the first.
   naming another class would be a gotcha. Another base is named by its own name.
 - Being the class's own member, the built-in super hides the one its base has, so `super` is never the grandparent;
   in C++ a class without the alias inherits its base's.
+- Its type is the base clause's, named from where the class is, as the base clause names it ([class.derived] 2): a
+  member of the class (`struct Derived : Base { struct Base {}; }`) or of its bases never takes its place, and a base
+  named like a member two other bases reach is no ambiguity. In a class template (or a class in one) super is named in
+  the class, where the template's parameters are, so a name in the first base that the class's scope finds as another
+  entity is an error: "rename that member".
 - Not for a base that is a pack's expansion (`struct overloaded : Ts...`), and not in imported C. `super` where no
   class around the code has a base is "`super` names the first base of the class it is in, and this code is in no
   class with a base".

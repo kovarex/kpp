@@ -183,8 +183,30 @@ auto GlobalScope::Impl::filePrivateTo(uint32_t symbol, const ParsedFile* from, S
   return nullptr;
 }
 
+// The implicit `super` of a class that is no template and in none: in a template the class's scope is where its parameters
+// are, which the base clause names too, and the walker reports a name there that the class's own scope finds otherwise
+// (Walker::checkSuperNamesItsBase).
+auto GlobalScope::Impl::implicitSuperOutsideTemplates(const Decl* d) -> bool
+{
+  if (!d || d->kind != NodeKind::UsingAliasDecl || !(d->flags & DF_Implicit) || static_cast<const UsingAliasDecl*>(d)->name != symSuper || !d->parent ||
+      d->parent->kind != NodeKind::ClassDecl)
+    return false;
+  for (const Decl* p = d->parent; p; p = p->parent)
+    if (!p->templateParams.empty() || (p->flags & DF_Specialization) ||
+        (p->kind == NodeKind::ClassDecl && !static_cast<const ClassDecl*>(p)->instanceParams.empty()))
+      return false;
+  return true;
+}
+
 auto GlobalScope::Impl::lexicalScopeOf(Decl* d) -> Scope*
 {
+  // A class's implicit `super` (the parser's `using super = FirstBase;`) names its first base as the base clause does, from
+  // where the class is ([class.derived] 2: never one of the class's own members, nor of its bases): its type is the base
+  // clause's own node. Seen from the class's scope, `struct D : B { struct B {}; }` had super D::B, silently, and a base
+  // named like a member of another base (abseil's `struct minute_tag : second_tag, cctz::detail::minute_tag`) was
+  // "ambiguous" in its super alone. (In a template, implicitSuperOutsideTemplates.)
+  if (implicitSuperOutsideTemplates(d))
+    return lexicalScopeOf(d->parent);
   // A declaration in a namespace's block of a file with private names in that namespace is in the file's view of the
   // namespace, as a top-level one is in its view of the global scope: those names first (design.md 15).
   for (Decl* p = d ? d->parent : nullptr; p; p = p->parent)
