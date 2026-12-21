@@ -1,9 +1,4 @@
-typedef int int32;
-
-struct Count
-{
-	int n;
-};
+#include "types.h"
 
 extern int disabled;
 
