@@ -1,0 +1,27 @@
+// cppinput: the `T() = delete;` a class without a default constructor gets (a_class_without_a_default_constructor_has_it_deleted)
+// names the class as the conversion writes it: Eigen's ReturnByValue.h defines `#define Unusable
+// YOU_ARE_TRYING_TO_ACCESS_...` and then `class Unusable { Unusable(const Unusable&) {} ... };` in a class, so each use of
+// the name is written as the macro's expansion; until 2026-12-21 the deleted line kept the macro's name, `Unusable() =
+// delete;`, beside a class of another name (Blender's Eigen: "expected a member", ReturnByValue.kpp:74).
+
+struct Holder
+{
+// macro written out at its uses: Unusable
+  class YOU_ARE_TRYING_TO_ACCESS_A_COEFFICIENT_THAT_IS_NOT_THERE
+  {
+  public:
+    YOU_ARE_TRYING_TO_ACCESS_A_COEFFICIENT_THAT_IS_NOT_THERE() = delete;
+    YOU_ARE_TRYING_TO_ACCESS_A_COEFFICIENT_THAT_IS_NOT_THERE(const YOU_ARE_TRYING_TO_ACCESS_A_COEFFICIENT_THAT_IS_NOT_THERE&) {}
+    YOU_ARE_TRYING_TO_ACCESS_A_COEFFICIENT_THAT_IS_NOT_THERE& operator=(const YOU_ARE_TRYING_TO_ACCESS_A_COEFFICIENT_THAT_IS_NOT_THERE&) { return *this; }
+  };
+  const YOU_ARE_TRYING_TO_ACCESS_A_COEFFICIENT_THAT_IS_NOT_THERE* coefficient() const { return nullptr; }
+  static constexpr bool constructible = std::isDefaultConstructible<YOU_ARE_TRYING_TO_ACCESS_A_COEFFICIENT_THAT_IS_NOT_THERE>;
+  i32 value = 2;
+};
+
+i32 main()
+{
+  Holder holder;
+  std::print(holder.value, " ", i32(holder.coefficient() == nullptr ? 1 : 0), " ", i32(Holder::constructible ? 1 : 0), "\n");
+  return 0;
+}

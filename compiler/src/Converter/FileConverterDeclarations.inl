@@ -2433,7 +2433,26 @@
         if (!inMember && (containsWord(text.substr(use->begin, use->end - use->begin), name) || containsWord(use->macro->body, name)))
           return;
       }
-      std::string line = name + "() = delete;";
+      // (the class's name as the conversion writes it: where an object-like macro spells the constructor's name, its
+      // body, as each use of the name is written out; Eigen's ReturnByValue.h `#define Unusable YOU_ARE_TRYING_TO_...`
+      // before `class Unusable { Unusable(const Unusable&) {} ... };`, whose deleted line named the macro)
+      std::string written = name;
+      for (uint32_t k = first->token; k < first->endToken && k + 1 < toks.size(); ++k)
+      {
+        if (!toks[k + 1].is(P::LParen) || spelling(k) != name)
+          continue;
+        if (const std::string* body = objectMacroUseAt(name, toks[k].offset))
+        {
+          std::string expansion = fileRenamesIn(*body, toks[k].offset);
+          size_t b = expansion.find_first_not_of(" \t\r\n"), e = expansion.find_last_not_of(" \t\r\n");
+          std::string word = b == std::string::npos ? std::string() : expansion.substr(b, e - b + 1);
+          if (!word.empty() && !isdigit((unsigned char)word[0]) &&
+              std::all_of(word.begin(), word.end(), [](char ch) { return isalnum((unsigned char)ch) || ch == '_'; }))
+            written = word;
+        }
+        break;
+      }
+      std::string line = written + "() = delete;";
       // Before the declaration's first word, which follows the member before it (or the class's `{`) and the access
       // specifiers and stray `;` after that: so its template header and attributes stay with it, a header of several
       // lines with a requires clause too (Unreal's UE_REQUIRES written out: `template <\n typename U\n > requires
