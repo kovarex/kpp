@@ -1,0 +1,19 @@
+// spec: a cv-qualifier before the specifiers is the type's, as after them ([dcl.spec] 1: the specifiers in any order): `volatile static f32 scale;` is a static local of type volatile f32, as `const static` is const (`2 4 9`)
+// unreal: UnrealMathTest.cpp's `volatile static float ForceCompileFloat;`: "expected declaration (at 'volatile')"
+i32 bump()
+{
+  volatile static f32 scale;
+  volatile static i32 calls;
+  scale = scale + 0.5f;
+  calls = calls + 1;
+  return calls;
+}
+
+i32 main()
+{
+  const volatile static i32 limit = 9;
+  i32 first = bump();
+  bump();
+  std::println(first + 1, " ", bump() + 1, " ", limit);
+  return 0;
+}
