@@ -1,4 +1,4 @@
-// spec: an InFileStream, an OutFileStream and a FileStream open a file by a filesystem::path, as std::ifstream's, std::ofstream's and std::fstream's of one, by the constructor (with a mode or without) and by open: the file the path names, the one std::filesystem's calls see, a name with a byte that is no UTF-8 too (off Windows); a missing file fails. Every line is what clang with libstdc++ prints
+// spec: an InFileStream, an OutFileStream and a FileStream open a file by a filesystem::path, as std::ifstream's, std::ofstream's and std::fstream's of one, by the constructor (with a mode or without) and by open: the file the path names, the one std::filesystem's calls see, a name with a byte that is no UTF-8 too (on Linux and FreeBSD); a missing file fails. Every line is what clang with libstdc++ prints
 // found by the OpenEXR thread (2026-12-21): ImfStdIO.cpp's `new ifstream (filesystem::u8path (filename), ios_base::in | ios_base::binary)` and its ofstream twin were "no constructor of std::InFileStream takes (std::filesystem::path, ...)"
 i32 main()
 {
@@ -46,7 +46,9 @@ i32 main()
     std::InFileStream missing(std::filesystem::path("file_streams_of_a_filesystem_path_missing.out"));
     std::println("missing: open ", missing.is_open(), ", failed ", missing.fail());
   }
-  if constexpr (config::platform != Platform::Windows) // (a Windows name is UTF-16: it has no byte that is no UTF-8)
+  // (a Windows name is UTF-16, and a Mac's file system takes only UTF-8 names: neither has a name with a byte that is no
+  // UTF-8)
+  if constexpr (config::platform != Platform::Windows && config::platform != Platform::Mac)
   {
     std::filesystem::path raw("file_streams_of_a_filesystem_path_\xff.out");
     {
