@@ -1,0 +1,32 @@
+// spec: in a Windows debug build with --debug-info by TPDE (KPP_BACKEND=tpde, x86-64), a module whose object merges TPDE's functions with the ones it leaves to LLVM (here: one that reads a thread-local variable) keeps no .debug$S emptied by the merge: LLVM's own section, its records of the object's and the compiler's names left out and its file checksums and strings joined to TPDE's, is left out of the merged object, as link.exe takes an object with an empty .debug$S for one of corrupt debug information (LNK4209) and links it without any (`1 2 3`, `sum 6`)
+// found by CI's spec tpde (2026-12-21): with TPDE's own CodeView every merged module's object kept an empty .debug$S, and link.exe linked those without debug information, saying so (LNK4209) in the server's step snippets' output in a varying order
+// target: windows (COFF: TPDE's object and LLVM's merged; link.exe's warning on Windows, windows-gnu's lld under Wine in the cloud)
+// arch: x86_64 (TPDE's processor)
+// env: KPP_BACKEND=tpde
+// kpp: --debug-info --modules 2
+// no-warning: LNK4209
+thread_local i32 calls = 0;
+
+i32 nextCall()
+{
+  calls += 1;
+  return calls;
+}
+
+i32 sumTo(i32 last)
+{
+  i32 sum = 0;
+  for (i32 i = 1; i <= last; ++i)
+    sum += i;
+  return sum;
+}
+
+i32 main()
+{
+  i32 first = nextCall();
+  i32 second = nextCall();
+  i32 third = nextCall();
+  std::println(first, " ", second, " ", third);
+  std::println("sum ", sumTo(third));
+  return 0;
+}
