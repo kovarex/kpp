@@ -8,6 +8,7 @@ enum class Mode { Plain, Bold };
 struct Style {
   i32 size = 0;
   Mode mode = Mode::Plain;
+  Style() = delete;
   Style(i32 size, Mode mode) : size(size), mode(mode) {}
   Style(i32 size) : size(size) {}
 };
