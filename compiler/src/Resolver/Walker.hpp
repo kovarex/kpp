@@ -1556,6 +1556,8 @@
     // with format's `FormatString(const char*)`, design.md 14): that conversion is an immediate
     // invocation.
     void checkImmediateConversion(Expr* arg, const Ty* param);
+    std::optional<ConstValue> constructFromStaticArray(Expr* arg, const std::function<std::optional<ConstValue>(const ConstValue&, const std::vector<std::optional<ConstPlace>>*)>& construct,
+                                                       bool& isStatic);
 
     // The piece count a call gives its Text parameter at k (a pack expansion its elements); SIZE_MAX
     // when it is not known here (the Text passed through, a pack's element in a pattern).
