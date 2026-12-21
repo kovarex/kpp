@@ -60,7 +60,8 @@ into an x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR), on Linux (clang) or W
     writes theirs) take the relocations of a constant's and of a call's address from the assembler (`R_X64_PC32`,
     `R_X64_CALL`: AssemblerElfX64's are ELF's), and DataSection befriends AssemblerCoff. `comdat_key` names the symbol
     that leads a section's COMDAT (which the section's `.debug$S` is made associative to), and a SECTION relocation
-    against an unnamed local symbol (CodeView's section index) adds no offset to its field.
+    against an unnamed local symbol (CodeView's section index) adds no offset to its field. Each section's definition
+    record holds its data's checksum as LLVM's writes it (JamCRC from 0, over the data as written).
   - Windows x64's calling convention: x64/CompilerX64.hpp's CCAssignerWin64 passes an argument by its position in rcx,
     rdx, r8 and r9 or xmm0 to xmm3, the rest on the stack past the 32 bytes of shadow space every call reserves, a
     variadic call's floating-point value in the integer register too, and returns a value in rax or xmm0 and an sret

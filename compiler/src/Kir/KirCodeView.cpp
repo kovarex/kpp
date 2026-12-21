@@ -507,22 +507,23 @@ namespace
       this->emitStringTable(main);
       this->emitBuildInfo(main);
 
-      // The sections, in the order of their first use: the module's .debug$S, then a COMDAT one for each COMDAT that
-      // has functions, then .debug$T.
+      // The sections: the module's .debug$S, .debug$T, then a COMDAT .debug$S for each COMDAT that has functions, in
+      // the order of their first use (as LLVM's object writer numbers them: the associative sections after the others,
+      // so the types come before every function's symbols, as in MSVC's and clang's objects).
       for (auto& [key, content] : this->sections)
       {
         tpde::SecRef section = this->createSection(".debug$S");
         if (key)
           assembler.make_associative(section, tpde::SymRef(key));
         this->fill(section, content);
-      }
-      if (!this->typeTable.empty())
-      {
-        Section types;
-        types.u32(llvm::COFF::DEBUG_SECTION_MAGIC);
-        for (llvm::ArrayRef<uint8_t> record : this->typeTable.records())
-          types.append(record.data(), record.size());
-        this->fill(this->createSection(".debug$T"), types);
+        if (!key && !this->typeTable.empty())
+        {
+          Section types;
+          types.u32(llvm::COFF::DEBUG_SECTION_MAGIC);
+          for (llvm::ArrayRef<uint8_t> record : this->typeTable.records())
+            types.append(record.data(), record.size());
+          this->fill(this->createSection(".debug$T"), types);
+        }
       }
     }
 
