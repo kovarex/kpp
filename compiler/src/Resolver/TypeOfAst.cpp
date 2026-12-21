@@ -197,7 +197,10 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
         // no `W<T, U*>` until 2026-11-08), each argument on its own, a parameter two deduce the
         // same from both.
         Subst one;
-        deduceArgument(pattern, args[i], one, 1);
+        if (patternFits(pattern, args[i], true))
+          deduceArgument(pattern, args[i], one, 1);
+        else
+          one.failed = true;
         ok = !one.failed;
         for (const Subst::Pair& q : one.pairs)
         {

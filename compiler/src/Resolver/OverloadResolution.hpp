@@ -421,6 +421,9 @@
   // A bound that is a literal (kpp's zero-length arrays) or that does not evaluate yet is none.
   std::optional<int64_t> nonPositiveArrayBound(FunctionDecl* f, const Subst& deduced);
 
+  // Whether each argument has the form of its parameter (patternFits) where that names one of own, the parameters
+  // deduction binds: what fails a deduction before the deduced arguments are put into f's type.
+  bool argumentFormsFit(Span<Decl*> own, FunctionDecl* f, const Ty* ft, const std::vector<const Ty*>& argTypes, const Subst& deduced, size_t given);
   // Whether each argument deduces what the call deduced ([temp.deduct.type] 2: a template
   // parameter deduced from two arguments gets the same type from each, else deduction fails):
   // deduceCall keeps a parameter's first deduction, so `f(1, 2.5)` of `template<class T> T f(T, T)`
@@ -509,9 +512,9 @@
   // no argument (`emplace(it, key)` over `emplace(it, key, values...)`).
   bool moreSpecialized(FunctionDecl* a, FunctionDecl* b, size_t count, const Subst* classSubst);
 
-  // Whether t names one of f's template parameters that deduction binds (not one the first
+  // Whether t names one of params, a template's parameters, that deduction binds (not one the first
   // `given` pairs of s, the class's and the explicit arguments, already bound; not under `T::x`).
-  bool namesDeducedParam(const Ty* t, FunctionDecl* f, const Subst& s, size_t given, int depth = 0);
+  bool namesDeducedParam(const Ty* t, Span<Decl*> params, const Subst& s, size_t given, int depth = 0);
 
   // A parameter whose type is an instantiation pattern of a class template that deduction reads
   // (`const GameOptional<B>&`, `Vector<T>*`) accepts as argument the instantiation deduced, no other of the

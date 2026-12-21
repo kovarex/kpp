@@ -1827,6 +1827,8 @@ auto GlobalScope::Impl::deduceFromGuides(ClassDecl* cls, const std::vector<const
     if (!ft || ft->kind != TyKind::Function)
       continue;
     Subst d = outer ? *outer : Subst{}; // (a member guide's: the enclosing instance's arguments, bound before deduction)
+    if (!argumentFormsFit(g->templateParams, g, ft, argTypes, d, d.pairs.size()))
+      continue;
     deduceCall(g, ft, argTypes, d);
     // What deduction leaves takes its default (`template<typename T, typename U = f64> G(T) -> G<T, U>;`): until
     // 2026-11-29 such a guide was no candidate, and `G g(1)` took the constructor's G<i32, i32>.
@@ -2048,6 +2050,8 @@ auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<con
     if (!ft || ft->kind != TyKind::Function)
       continue;
     Subst d = outer;
+    if (!argumentFormsFit(cls->templateParams, ctor, ft, argTypes, d, d.pairs.size()) || !argumentFormsFit(ctor->templateParams, ctor, ft, argTypes, d, d.pairs.size()))
+      continue;
     deduceCall(ctor, ft, argTypes, d);
     // A constructor template whose own parameters the arguments leave undeduced (and without
     // a default) failed deduction: no candidate. `template<class PrototypeType> Set(StringView,
@@ -4680,6 +4684,123 @@ auto GlobalScope::Impl::deduceClassArgs(Span<const Ty*> patterns, Span<const Ty*
     }
     if (i < args.size())
       deduceArgument(p, args[i], out, depth + 1);
+  }
+}
+
+// Whether arg can be what pattern is once its template parameters are deduced, told from their forms alone, before any type
+// is made of the deduced arguments ([temp.deduct.type] 8: a `T*` deduces nothing for an `Opt<T>`, which fails there). A
+// substitution first and a comparison after it made the instance the pattern would be (Opt<Big> of a Big* given for
+// `Opt<T>&` beside a `T*&`), whose static_asserts are checked as those of any instance the program names, so a program
+// that never names it failed. exact: a template argument, which nothing converts; else a call's argument or its pointee,
+// which may derive from the class the pattern names ([temp.deduct.call] 4). True where the forms do not decide it.
+auto GlobalScope::Impl::patternFits(const Ty* pattern, const Ty* arg, bool exact, int depth) -> bool
+{
+  if (!pattern || !arg || depth > 16 || !pattern->isKnown() || !arg->isKnown() || pattern == arg)
+    return true;
+  if (!exact)
+  {
+    pattern = types.stripRef(pattern);
+    arg = types.stripRef(arg);
+  }
+  if (arg->kind == TyKind::Param || arg->kind == TyKind::DependentMember || arg->kind == TyKind::Pack || arg->kind == TyKind::Auto || arg->isBraceList())
+    return true;
+  if (!types.isDependent(pattern))
+    return !exact || types.isDependent(arg) || mentionsUnknown(pattern) || mentionsUnknown(arg) || containsAuto(pattern) || sameArgument(pattern, arg);
+  auto qualifiersFit = [&](bool atLeast)
+  {
+    if (!exact || arg->kind == TyKind::Array || pattern->kind == TyKind::Array)
+      return true; // (an array's are its elements')
+    return atLeast ? (!pattern->isConst || arg->isConst) && (!pattern->isVolatile || arg->isVolatile)
+                   : pattern->isConst == arg->isConst && pattern->isVolatile == arg->isVolatile;
+  };
+  // Two lists of template arguments, position by position up to a pack on either side.
+  auto listFits = [&](Span<const Ty*> patterns, const std::vector<const Ty*>& given)
+  {
+    for (size_t i = 0; i < patterns.size(); ++i)
+    {
+      const Ty* p = patterns[i];
+      if (!p || p->kind == TyKind::Pack || isPackParam(p) || packUnderReferenceOrPointer(p) || i >= given.size() || !given[i] || given[i]->kind == TyKind::Pack ||
+          isPackParam(given[i]))
+        return true;
+      std::vector<Decl*> packs;
+      packParamsIn(p, packs);
+      if (!packs.empty())
+        return true; // (`Row<Opt<Ts>...>`: an expansion, or a pack inside one argument)
+      if (!patternFits(p, given[i], true, depth + 1))
+        return false;
+    }
+    return true;
+  };
+  switch (pattern->kind)
+  {
+    case TyKind::Param:
+      return !pattern->args.empty() || arg->kind == TyKind::Value || qualifiersFit(true);
+    case TyKind::LRef: case TyKind::RRef:
+      return arg->kind == pattern->kind && patternFits(pattern->inner, arg->inner, true, depth + 1);
+    case TyKind::Pointer:
+      if (!exact && (arg->kind == TyKind::Array || arg->kind == TyKind::Function))
+        return arg->kind == TyKind::Function || patternFits(pattern->inner, arg->inner, false, depth + 1);
+      return arg->kind == TyKind::Pointer && qualifiersFit(false) && patternFits(pattern->inner, arg->inner, exact, depth + 1);
+    case TyKind::Array:
+      if (!exact && arg->kind == TyKind::Pointer)
+        return patternFits(pattern->inner, arg->inner, false, depth + 1);
+      return arg->kind == TyKind::Array && (pattern->decl || arg->decl || !exact || (pattern->count == arg->count && pattern->value == arg->value)) &&
+             patternFits(pattern->inner, arg->inner, exact, depth + 1);
+    case TyKind::MemberPointer:
+      return arg->kind == TyKind::MemberPointer;
+    case TyKind::Function:
+    {
+      if (arg->kind == TyKind::Lambda)
+        return true;
+      if (arg->kind != TyKind::Function)
+        return false;
+      // A parameter `T&&` of the pattern may be an lvalue reference ([temp.deduct.type] 10), as deduceArgument has it.
+      auto parameterFits = [&](const Ty* p, const Ty* a)
+      {
+        return !p || !a || (p->kind == TyKind::RRef && a->kind == TyKind::LRef) || patternFits(p, a, true, depth + 1);
+      };
+      if (!parameterFits(pattern->inner, arg->inner))
+        return false;
+      for (size_t i = 0; i < pattern->args.size(); ++i)
+      {
+        std::vector<Decl*> packs;
+        packParamsIn(pattern->args[i], packs);
+        if (!packs.empty())
+          return true;
+        if (i >= arg->args.size() || !parameterFits(pattern->args[i], arg->args[i]))
+          return false;
+      }
+      return pattern->args.size() == arg->args.size();
+    }
+    case TyKind::Class:
+    {
+      if (!pattern->decl || pattern->args.empty() || pattern->decl->kind != NodeKind::ClassDecl)
+        return true;
+      if (arg->kind != TyKind::Class || !arg->decl)
+        return false;
+      if (!qualifiersFit(false))
+        return false;
+      if (isLibraryFunction(pattern->decl, false))
+        return true; // (`Function<T>` given an instance of its FunctionImpl<R, Args...>)
+      const Ty* a = types.unqualified(arg);
+      // a's arguments as the pattern's template has them, none where a is no instance of it.
+      auto argumentsAs = [&](const Ty* t)
+      {
+        return t->decl == pattern->decl ? std::vector<const Ty*>(t->args.begin(), t->args.end()) : primaryArgumentsOf(t, pattern->decl, depth + 1);
+      };
+      if (std::vector<const Ty*> given = argumentsAs(a); (a->decl == pattern->decl || !given.empty()) && listFits(pattern->args, given))
+        return true;
+      if (exact)
+        return false;
+      Scope* cls = classScopeOf(a);
+      if (!cls || cls->baseTypes.empty())
+        return types.isDependent(a);
+      std::vector<const Ty*> bases;
+      instantiationsOfBase(a, cls, pattern->decl, depth + 1, bases);
+      return std::any_of(bases.begin(), bases.end(), [&](const Ty* b) { return b && types.unqualified(b) != a && listFits(pattern->args, argumentsAs(types.unqualified(b))); });
+    }
+    default:
+      return true;
   }
 }
 

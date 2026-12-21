@@ -1,0 +1,70 @@
+// spec: a partial specialization whose pattern has another form than the arguments does not match before anything is put into it: `Same<Opt<T>, T*>` given <Big*, Big*> names no Opt<Big>, whose static_assert would fail ([temp.deduct.type] 8)
+// Unreal's TIsBitwiseConstructible<TObjectPtr<T>, T*> given two pointers to a class that is no UObject (Lyra: 829 errors): until 2026-12-21 the assertion of an instance the program never names was an error
+template<typename T>
+struct Opt
+{
+  static_assert(sizeof(T) == 1, "only a small type");
+  T* p;
+};
+
+template<typename T>
+struct Plain
+{
+  static_assert(!std::isConst<T>, "no const type");
+  T* p;
+};
+
+template<typename T, i32 N>
+struct Fixed
+{
+  static_assert(N != 3 || sizeof(T) == 1, "three of a small type only");
+  T* p;
+};
+
+template<typename A, typename B>
+struct Two { A* a; B* b; };
+
+struct Big { i32 a; i32 b; };
+
+template<typename T, typename A>
+struct Same { static constexpr i32 value = 1; };
+template<typename T>
+struct Same<T, T> { static constexpr i32 value = 2; };
+template<typename T>
+struct Same<Opt<T>, T*> { static constexpr i32 value = 3; };
+template<typename T>
+struct Same<T*, Opt<T>> { static constexpr i32 value = 4; };
+
+template<typename T>
+struct Kind { static constexpr i32 value = 1; };
+template<typename T>
+struct Kind<Two<Opt<T>, T>> { static constexpr i32 value = 2; }; // inside another class's arguments
+template<typename T>
+struct Kind<Plain<const T>*> { static constexpr i32 value = 3; }; // a const the argument has not
+template<typename T>
+struct Kind<Fixed<T, 3>*> { static constexpr i32 value = 4; }; // another constant
+template<typename T>
+struct Kind<Opt<T>(T)> { static constexpr i32 value = 5; }; // a function type's result
+
+template<typename... Ts>
+struct Packed { static constexpr i32 value = 1; };
+template<typename T, typename... Rest>
+struct Packed<T*, Opt<T>, Rest...> { static constexpr i32 value = 2; };
+
+template<typename T, typename A>
+constexpr i32 kind = 1;
+template<typename T>
+constexpr i32 kind<Opt<T>, T*> = 2;
+template<typename T>
+constexpr i32 kind<T*, Opt<T>> = 3;
+
+i32 main()
+{
+  std::println(Same<Big*, Big*>::value, " ", Same<Big*, i32>::value, " ", Same<Opt<u8>, u8*>::value, " ", Same<u8*, Opt<u8>>::value);
+  std::println(Kind<Two<Big*, Big>>::value, " ", Kind<Two<Opt<u8>, u8>>::value);
+  std::println(Kind<Plain<Big>*>::value, " ", Kind<Fixed<Big, 4>*>::value, " ", Kind<Fixed<u8, 3>*>::value);
+  std::println(Kind<Big*(Big)>::value, " ", Kind<Opt<u8>(u8)>::value);
+  std::println(Packed<Big*, Big*, i32>::value, " ", Packed<u8*, Opt<u8>, i32>::value);
+  std::println(kind<Big*, Big*>, " ", kind<Opt<u8>, u8*>, " ", kind<u8*, Opt<u8>>);
+  return 0;
+}

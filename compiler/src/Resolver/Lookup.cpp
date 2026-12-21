@@ -2434,6 +2434,8 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
         {
           if (isPackParam(args[j]))
             return false; // (partial ordering: another specialization's bare `Us...` is no `Box<Ts>`)
+          if (!patternFits(pattern, args[j], true))
+            return false;
           Subst one;
           one.ofSpecialization = true;
           for (const Subst::Pair& q : s.pairs)
@@ -2481,6 +2483,8 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
       return false;
     if (types.isDependent(pattern))
     {
+      if (!patternFits(pattern, args[i], true))
+        return false; // (`Bitwise<Opt<T>, T*>` given two Big*: no Opt<Big> is made to find that out)
       // Each argument deduces on its own, and a parameter two of them deduce must be the same type
       // from both ([temp.deduct.type] 2): `S<T, const T>` does not match S<const int, const int>
       // (T const int, then int). Until 2026-11-07 the first deduction stood and only the

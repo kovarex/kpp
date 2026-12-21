@@ -3751,10 +3751,38 @@ auto GlobalScope::Impl::equivalentParameters(FunctionDecl* a, FunctionDecl* b, c
   return (a->flags & (DF_Const | DF_Volatile | DF_RefQual)) == (b->flags & (DF_Const | DF_Volatile | DF_RefQual)) && a->refQualifier == b->refQualifier;
 }
 
+auto GlobalScope::Impl::argumentFormsFit(Span<Decl*> own, FunctionDecl* f, const Ty* ft, const std::vector<const Ty*>& argTypes, const Subst& deduced,
+                                          size_t given) -> bool
+{
+  if (!ft || ft->kind != TyKind::Function)
+    return true;
+  for (size_t i = 0; i < f->params.size() && i < ft->args.size() && i < argTypes.size(); ++i)
+  {
+    bool pack = static_cast<ParamDecl*>(f->params[i])->isPack;
+    if (pack && i + 1 < f->params.size())
+      return true; // (the parameters after it take other arguments than their places': deduceParams)
+    // Where every parameter it names is given its argument may convert, but for what a non-const lvalue reference binds: the
+    // class itself, one derived from it or what a conversion operator returns ([dcl.init.ref] 5.1): `swap<Big>(a, b)` made the
+    // Opt<Big> of `swap(Opt<T>&, T*&)` too.
+    const Ty* p = ft->args[i];
+    bool bindsAlone = p && p->kind == TyKind::LRef && p->inner && !p->inner->isConst;
+    bool deduces = namesDeducedParam(p, own, deduced, given);
+    if (!deduces && !bindsAlone)
+      continue;
+    for (size_t j = i; j < (pack ? argTypes.size() : i + 1); ++j)
+      if (const Ty* at = argTypes[j]; at && at->isKnown() && !types.isDependent(at) && !mentionsUnknown(at) &&
+                                      (deduces || !hasConversionOperator(types.unqualified(types.stripRef(at)))) && !patternFits(p, at, false))
+        return false;
+  }
+  return true;
+}
+
 auto GlobalScope::Impl::deductionsAgree(FunctionDecl* f, const Ty* ft, const std::vector<const Ty*>& argTypes, const Subst& deduced, size_t given) -> bool
 {
   if (!ft || ft->kind != TyKind::Function)
     return true;
+  if (!argumentFormsFit(f->templateParams, f, ft, argTypes, deduced, given))
+    return false;
   // Each argument's deduction on its own, from the given pairs (as deduceParams walks them; a
   // pack's elements deduce one by one there), against the call's.
   for (size_t i = 0; i < f->params.size() && i < ft->args.size() && i < argTypes.size(); ++i)
@@ -3919,21 +3947,21 @@ auto GlobalScope::Impl::moreSpecialized(FunctionDecl* a, FunctionDecl* b, size_t
   return !bAtLeast;
 }
 
-auto GlobalScope::Impl::namesDeducedParam(const Ty* t, FunctionDecl* f, const Subst& s, size_t given, int depth) -> bool
+auto GlobalScope::Impl::namesDeducedParam(const Ty* t, Span<Decl*> params, const Subst& s, size_t given, int depth) -> bool
 {
   if (!t || depth > 16 || t->kind == TyKind::DependentMember)
     return false;
   if (t->kind == TyKind::Param)
   {
-    bool own = std::find(f->templateParams.begin(), f->templateParams.end(), t->decl) != f->templateParams.end();
+    bool own = std::find(params.begin(), params.end(), t->decl) != params.end();
     for (size_t i = 0; own && i < given && i < s.pairs.size(); ++i)
       own = s.pairs[i].param != t->decl;
     return own;
   }
-  if (namesDeducedParam(t->inner, f, s, given, depth + 1))
+  if (namesDeducedParam(t->inner, params, s, given, depth + 1))
     return true;
   for (const Ty* a : t->args)
-    if (namesDeducedParam(a, f, s, given, depth + 1))
+    if (namesDeducedParam(a, params, s, given, depth + 1))
       return true;
   return false;
 }
@@ -3951,7 +3979,7 @@ auto GlobalScope::Impl::deducedClassFits(const Ty* written, const Ty* substitute
     p = types.unqualified(p->inner);
     a = types.unqualified(a->inner);
   }
-  if (w->kind != TyKind::Class || !w->decl || w->args.empty() || !namesDeducedParam(w, f, s, given))
+  if (w->kind != TyKind::Class || !w->decl || w->args.empty() || !namesDeducedParam(w, f->templateParams, s, given))
     return true;
   if (a->isBraceList() || a == p)
     return true;

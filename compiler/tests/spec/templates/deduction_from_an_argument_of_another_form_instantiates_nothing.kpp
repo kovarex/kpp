@@ -1,0 +1,67 @@
+// spec: a function template whose parameter has another form than its argument is no candidate before anything is put into it: `exchange(Opt<T>&, T*&)` given two Big* names no Opt<Big>, whose static_assert would fail ([temp.deduct.type] 8)
+// Unreal's Swap(TObjectPtr<T>&, T*&) beside Swap(T&, T&) (Lyra): until 2026-12-21 the assertion of an instance the program never names was an error
+template<typename T>
+struct Opt
+{
+  static_assert(sizeof(T) == 1, "only a small type");
+  T* p;
+};
+
+template<typename A, typename B>
+struct Two { A* a; B* b; };
+
+struct Big { i32 a; i32 b; };
+
+template<typename T>
+i32 exchange([[maybe_unused]] T& a, [[maybe_unused]] T& b) { return 1; }
+template<typename T>
+i32 exchange([[maybe_unused]] Opt<T>& a, [[maybe_unused]] T*& b) { return 2; }
+template<typename T>
+i32 exchange([[maybe_unused]] T*& a, [[maybe_unused]] Opt<T>& b) { return 3; }
+
+template<typename T>
+i32 pointed([[maybe_unused]] T* a, [[maybe_unused]] T b) { return 1; }
+template<typename T>
+i32 pointed([[maybe_unused]] Opt<T>* a, [[maybe_unused]] T b) { return 2; }
+
+template<typename T>
+i32 inside([[maybe_unused]] const T& a) { return 1; }
+template<typename T>
+i32 inside([[maybe_unused]] const Two<T, Opt<T>>& a) { return 2; }
+
+template<typename T>
+i32 operator+([[maybe_unused]] const T& a, [[maybe_unused]] const T& b) { return 1; }
+template<typename T>
+i32 operator+([[maybe_unused]] const Opt<T>& a, [[maybe_unused]] const T& b) { return 2; }
+
+template<typename T>
+struct Sized
+{
+  i32 size = sizeof(T);
+  template<typename A, typename B>
+  Sized([[maybe_unused]] const A& a, [[maybe_unused]] const B& b) {}
+};
+template<typename T>
+Sized(const Opt<T>&, const T&) -> Sized<u8>;
+template<typename T>
+Sized(const T&, const T&) -> Sized<i32>;
+
+i32 main()
+{
+  Big big{1, 2};
+  Big* p = &big;
+  Big* q = &big;
+  u8 small = 1;
+  u8* s = &small;
+  Opt<u8> o{&small};
+  std::println(exchange(p, q), " ", exchange(o, s), " ", exchange(s, o));
+  std::println(pointed(&big, big), " ", pointed(&o, small));
+  Two<Big, Big*> pointers{&big, &p};
+  Two<u8, Opt<u8>> options{&small, &o};
+  std::println(inside(pointers), " ", inside(options));
+  std::println(big + big, " ", o + small);
+  Sized fromBig(big, big);
+  Sized fromOpt(o, small);
+  std::println(fromBig.size, " ", fromOpt.size);
+  return 0;
+}
