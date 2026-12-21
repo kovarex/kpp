@@ -1801,6 +1801,22 @@ auto codegen::Emitter::memberQualifier(MemberExpr* m, Node* at) -> const Ty*
   return q && isClass(types.stripRef(q)) ? canonicalClass(types.unqualified(types.stripRef(q)), at) : nullptr;
 }
 
+auto codegen::Emitter::destructorQualifier(MemberExpr* m, const Ty* objectTy, Node* at) -> const Ty*
+{
+  if (m->member.parts.size() < 2)
+    return nullptr;
+  NamedType written{};
+  written.kind = NodeKind::NamedType;
+  written.token = m->token;
+  written.name = m->member;
+  written.name.parts.count -= 1;
+  TemplateArgs none;
+  const Ty* q = global.destructorQualifierIn(&written, objectTy, typingContext(), currentArgs ? *currentArgs : none);
+  if (!q || !isClass(q))
+    unsupported(at, "a destructor's name whose qualifier names no class");
+  return canonicalClass(q, at);
+}
+
 auto codegen::Emitter::implicitThisQualifier(NameExpr* n, Node* at) -> const Ty*
 {
   const Ty* q = qualifierType(n, at);

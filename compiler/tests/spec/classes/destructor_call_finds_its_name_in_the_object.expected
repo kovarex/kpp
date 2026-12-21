@@ -1,0 +1,24 @@
+~Derived
+~Base
+--
+~Derived
+~Base
+--
+~Base
+--
+~Base
+--
+~Holder 0
+~Base
+--
+~Pair
+~Holder 0
+~Base
+--
+~Holder 0
+~Base
+--
+~Holder<bool>
+~Derived
+~Base
+5 true

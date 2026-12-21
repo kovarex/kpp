@@ -1,0 +1,43 @@
+// spec: an explicit destructor call names the type of its object: another class, a base or a derived class, another number, another instance of a template, or no type at all is an error, and the class after the `~` of a qualified one is its qualifier's ([expr.prim.id.dtor], [class.dtor]); clang and g++ refuse each
+// error: destructor_call_naming_another_type_is_error.kpp:27: error: the destructor of Other is called on an object of another type, Mine: `~T` names the object's own type ([expr.prim.id.dtor])
+// error: destructor_call_naming_another_type_is_error.kpp:28: error: the destructor of Other is called on an object of another type, int32: `~T` names the object's own type ([expr.prim.id.dtor])
+// error: destructor_call_naming_another_type_is_error.kpp:29: error: the destructor of int64 is called on an object of another type, int32: `~T` names the object's own type ([expr.prim.id.dtor])
+// error: destructor_call_naming_another_type_is_error.kpp:30: error: the destructor of Base is called on an object of another type, Derived: a base's destructor alone is `Base::~Base()` ([expr.prim.id.dtor])
+// error: destructor_call_naming_another_type_is_error.kpp:31: error: the destructor of Derived is called on an object of another type, Base: `~T` names the object's own type ([expr.prim.id.dtor])
+// error: destructor_call_naming_another_type_is_error.kpp:32: error: no type Missing for the destructor ~Missing of an object of type Mine
+// error: destructor_call_naming_another_type_is_error.kpp:33: error: the destructor of Other is called on an object of another type, Base: `~T` names the object's own type ([expr.prim.id.dtor])
+// error: destructor_call_naming_another_type_is_error.kpp:34: error: the destructor of Derived is called on an object of another type, Base: `~T` names the object's own type ([expr.prim.id.dtor])
+// error: destructor_call_naming_another_type_is_error.kpp:35: error: the destructor of Other is called on an object of another type, Derived: `~T` names the object's own type ([expr.prim.id.dtor])
+// error: destructor_call_naming_another_type_is_error.kpp:36: error: the qualifier of ~Mine names no type: `object.Base::~Base()` runs the destructor of the class before the `::`
+// error: destructor_call_naming_another_type_is_error.kpp:37: error: the destructor of Mine is called on an object of another type, int32: `~T` names the object's own type ([expr.prim.id.dtor])
+// error: destructor_call_naming_another_type_is_error.kpp:38: error: the destructor of Box<int64> is called on an object of another type, Box<int32>: `~T` names the object's own type ([expr.prim.id.dtor])
+// found by a Lyra conversion thread beside `~decltype(x)` (2026-12-21): each of these ran the destructor of the object's own class, silently
+struct Mine { ~Mine() { std::println("mine"); } };
+struct Other { ~Other() { std::println("other"); } };
+class Base { public: virtual ~Base() { std::println("base"); } };
+class Derived : public Base { public: ~Derived() override { std::println("derived"); } };
+template<typename T>
+struct Box
+{
+  T value;
+  ~Box() { std::println("box"); }
+};
+void calls(Mine* mine, int n, Derived* derived, Base* base, Box<int>* box)
+{
+  mine->~Other();
+  n.~Other();
+  n.~i64();
+  derived->~Base();
+  base->~Derived();
+  mine->~Missing();
+  derived->Base::~Other();
+  derived->Base::~Derived();
+  derived->Other::~Other();
+  mine->Missing::~Mine();
+  n.Mine::~Mine();
+  box->~Box<i64>();
+}
+int main()
+{
+  return 0;
+}

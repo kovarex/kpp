@@ -2707,7 +2707,7 @@ std::optional<std::string> GlobalScope::runBuild(std::string_view configuration,
 
 // typeOfAstIn's and templateArgumentIn's context: the scope, parameters and aliases at node t written in context, under args.
 const Ty* GlobalScope::inTypeContextOf(Node* t, Decl* param, bool asArgument, Decl* context, const TemplateArgs& args, bool inClass,
-                                       const TemplateArgs* earlier)
+                                       const TemplateArgs* earlier, const Ty* destroyed)
 {
   Impl::DeclContext dc;
   impl->declContextFor(context, dc);
@@ -2751,6 +2751,8 @@ const Ty* GlobalScope::inTypeContextOf(Node* t, Decl* param, bool asArgument, De
     ctx.elementPacks = &args.elementPacks;
     ctx.elementIndex = args.elementIndex;
   }
+  if (destroyed)
+    return impl->destructorQualifier(static_cast<NamedType*>(t), destroyed, ctx, 0);
   Subst before = earlier ? toSubst(*earlier) : Subst{};
   return asArgument ? impl->templateArgument(t, param, ctx, 0, earlier ? &before : nullptr) : impl->convertType(static_cast<Type*>(t), ctx, 0);
 }
@@ -2758,6 +2760,11 @@ const Ty* GlobalScope::inTypeContextOf(Node* t, Decl* param, bool asArgument, De
 const Ty* GlobalScope::typeOfAstIn(Type* t, Decl* context, const TemplateArgs& args)
 {
   return inTypeContextOf(t, nullptr, false, context, args);
+}
+
+const Ty* GlobalScope::destructorQualifierIn(NamedType* qualifier, const Ty* object, Decl* context, const TemplateArgs& args)
+{
+  return inTypeContextOf(qualifier, nullptr, false, context, args, true, nullptr, object);
 }
 
 const Ty* GlobalScope::baseTypeIn(Type* t, ClassDecl* c, const TemplateArgs& args)

@@ -1972,6 +1972,66 @@ auto GlobalScope::Impl::Walker::dropsObjectQualifier(FunctionDecl* f, const Ty* 
          ((o->isConst && !(f->flags & DF_Const)) || (o->isVolatile && !(f->flags & DF_Volatile)));
 }
 
+auto GlobalScope::Impl::Walker::checkDestructorName(const MemberExpr* m, const Ty* object) -> void
+{
+  const NamePart& last = m->member.last();
+  const Ty* of = object ? types.unqualified(types.stripRef(object)) : nullptr;
+  if (last.special != 1 || last.symbol == UINT32_MAX || !of || !of->isKnown() || types.isDependent(of))
+    return;
+  if (of->kind == TyKind::Class && of->decl && (of->decl->attributes & ATTR_Draft))
+    return; // (an object of a type nothing declares, the error there)
+  auto anotherType = [&](const Ty* named, const Ty* destroyed) {
+    std::string why = destroyed == of && impl.derivesFrom(of, named) ? "a base's destructor alone is `Base::~Base()`" : "`~T` names the object's own type";
+    reportCheck(m->token, "the destructor of " + types.toString(named, &impl.symbols) + " is called on an object of another type, " +
+                            types.toString(destroyed, &impl.symbols) + ": " + why + " ([expr.prim.id.dtor])");
+  };
+  const Ty* destroyed = of; // the type whose destructor runs: the object's, or the base the name is qualified with
+  if (m->member.parts.size() > 1)
+  {
+    NamedType qualifier{};
+    qualifier.kind = NodeKind::NamedType;
+    qualifier.token = m->token;
+    qualifier.name = m->member;
+    qualifier.name.parts.count -= 1;
+    destroyed = impl.destructorQualifier(&qualifier, of, ctx(), 0);
+    if (destroyed && types.isDependent(destroyed))
+      return;
+    if (!destroyed)
+    {
+      reportCheck(m->token, "the qualifier of ~" + std::string(symbols.name(last.symbol)) + " names no type: `object.Base::~Base()` runs the destructor of the class before the `::`");
+      return;
+    }
+    if (destroyed != of && !impl.derivesFrom(of, destroyed))
+      return anotherType(destroyed, of);
+  }
+  // The name after the `~` is looked up in the class of the object (in the class the qualifier names, too) and where the call
+  // is; one of them is to find the type destroyed ([basic.lookup.qual.general] 4).
+  NamedType written{};
+  written.kind = NodeKind::NamedType;
+  written.token = m->token;
+  NamePart part{};
+  part.symbol = last.symbol;
+  part.templateArgs = last.templateArgs;
+  part.hasTemplateArgs = last.hasTemplateArgs;
+  written.name.parts.data = &part;
+  written.name.parts.count = 1;
+  const Ty* named = impl.typeNamedAtDestructor(&written, ctx(), 0);
+  if (named && (types.isDependent(named) || types.unqualified(named) == destroyed))
+    return;
+  for (const Ty* in : {destroyed, of})
+    if (const Ty* t = in->kind == TyKind::Class ? impl.typeNamedInClass(in, part, ctx(), 0) : nullptr; t && t->isKnown())
+    {
+      if (types.isDependent(t) || types.unqualified(t) == destroyed)
+        return;
+      named = t;
+    }
+  if (named)
+    anotherType(named, destroyed);
+  else
+    reportCheck(m->token, "no type " + std::string(symbols.name(last.symbol)) + " for the destructor ~" + std::string(symbols.name(last.symbol)) + " of an object of type " +
+                            types.toString(destroyed, &impl.symbols));
+}
+
 auto GlobalScope::Impl::Walker::checkConstObjectCall(FunctionDecl* f, const Ty* objectTy, uint32_t token) -> void
 {
   if (!dropsObjectQualifier(f, objectTy))
@@ -6639,6 +6699,7 @@ auto GlobalScope::Impl::Walker::typeOfMember(MemberExpr* m) -> const Ty*
       // obj.~Foo()
       checkDestroyedType(last, m->op == P::Arrow || m->op == P::SafeArrow ? objectForArrow(base, 0, m->base) : base, m->token);
       ++stats.membersBound;
+      checkDestructorName(m, m->op == P::Arrow || m->op == P::SafeArrow ? objectForArrow(base, 0, m->base) : base);
       return types.function(types.voidType(), {}, false);
     }
     return unknown(Why::Unsupported);
@@ -13436,6 +13497,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       checkDestroyedType(last, object, m->token);
       ++stats.membersBound;
       record(m, types.function(types.voidType(), {}, false));
+      checkDestructorName(m, object);
       return types.voidType();
     }
     if (last.special == 2 && P(last.opToken) == P::LParen && m->member.parts.size() == 1 && types.stripRef(object)->kind == TyKind::Lambda)
@@ -17356,7 +17418,7 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
           qualifier.token = m->token;
           qualifier.name = m->member;
           qualifier.name.parts.count -= 1;
-          object = typeOf(&qualifier);
+          object = impl.destructorQualifier(&qualifier, object, ctx(), 0);
         }
         std::optional<bool> mayThrow = object ? impl.destructorMayThrow(object) : std::nullopt;
         if (!mayThrow)

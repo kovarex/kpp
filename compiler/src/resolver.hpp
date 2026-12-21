@@ -895,6 +895,9 @@ public:
   // capturing a parameter pack lays out, whichever function needs the closure first.
   const Ty* typeInInstanceOf(Decl* d, const Decl* in);
   const Ty* typeOfAstIn(Type* t, Decl* context, const TemplateArgs& args);
+  // The type the qualifier of a destructor call's name names (`Base` of `object.Base::~Base()`), looked up in the class of
+  // the object (its type) first, then as typeOfAstIn does.
+  const Ty* destructorQualifierIn(NamedType* qualifier, const Ty* object, Decl* context, const TemplateArgs& args);
   // A base class written in c's base clause (c->bases[i].type) under args: its names looked up around c, with c's template
   // parameters, as the checker's lookups and layouts do and C++ does, never among c's members or its bases' (a member of a
   // base named as the base, typeOfAstIn's scope for a type written inside c).
@@ -1146,7 +1149,7 @@ public:
 private:
   struct Impl;
   const Ty* inTypeContextOf(Node* t, Decl* param, bool asArgument, Decl* context, const TemplateArgs& args, bool inClass = true,
-                            const TemplateArgs* earlier = nullptr);
+                            const TemplateArgs* earlier = nullptr, const Ty* destroyed = nullptr);
   // aliasNameOf's table, made again after the index changed or an alias's declared type was forgotten (under
   // Impl::aliasNamesMutex).
   void makeAliasNames();

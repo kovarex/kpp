@@ -223,6 +223,8 @@
     Value implicitAssignment(const std::string& addr, const Ty* objectTy, const Ty* target, Expr* arg, Node* at);
 
     const Ty* memberQualifier(MemberExpr* m, Node* at);
+    // The class `Base` of `object.Base::~Base()`, null for a name without a qualifier; an error when it names no class.
+    const Ty* destructorQualifier(MemberExpr* m, const Ty* objectTy, Node* at);
     // The class a member named with no object is qualified with (`Right::pad` in a member
     // function), if it names one of its own.
     const Ty* implicitThisQualifier(NameExpr* n, Node* at);

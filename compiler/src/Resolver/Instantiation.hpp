@@ -49,6 +49,16 @@
   // struct Const : T` over a Map) is searched as the class it is for t: its scope has no such base.
   const Ty* memberTypeOf(const Ty* t, uint32_t symbol, int depth);
 
+  // The type part names looked up in class type t: t itself by its own name, a member type of t or of a base, a base by its
+  // name (`p->~Vector<int>()` where only the class of the object knows a Vector); only types are found. Its template
+  // arguments are the naming code's (writtenIn). Null when t has none.
+  const Ty* typeNamedInClass(const Ty* t, const NamePart& part, const TypeContext& writtenIn, int depth);
+  // The type a name in a destructor call names where the call is, null when nothing there declares one.
+  const Ty* typeNamedAtDestructor(NamedType* name, const TypeContext& ctx, int depth);
+  // The type the qualifier of a destructor call's name names, `A::B` of `object.A::B::~B()`: looked up in the class of the
+  // object, then where the call is ([basic.lookup.qual.general] 2). Null when neither has it.
+  const Ty* destructorQualifier(NamedType* qualifier, const Ty* object, const TypeContext& ctx, int depth);
+
   // The instantiation of the base class whose scope is `in` that class type t (scope cls)
   // derives from (`Prototype<ItemID>` for ItemPrototype and Prototype's scope), t itself when in
   // is cls; null when in is no base of it. unqualified: through the bases an unqualified name's

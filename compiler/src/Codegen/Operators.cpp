@@ -1054,7 +1054,7 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
       if (isClass(objectTy))
       {
         // `p->~Base()` is a virtual call, `p->Base::~Base()` runs that destructor on that part.
-        const Ty* qualifier = memberQualifier(m, c);
+        const Ty* qualifier = destructorQualifier(m, objectTy, c);
         if (std::string moved; qualifier && qualifier != canonicalClass(objectTy, c))
         {
           if (!baseAddress(objectTy, qualifier, addr, moved, c))

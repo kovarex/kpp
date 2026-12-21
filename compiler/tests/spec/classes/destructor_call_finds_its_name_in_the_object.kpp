@@ -1,0 +1,78 @@
+// spec: the name after the `~` of an explicit destructor call is looked up in the class of its object as well as where the call is ([basic.lookup.qual.general] 4): a class or a class template of a namespace the call does not name, a member alias, a base before `::`, which runs that base's destructor alone; clang and g++ print the same
+// found beside destructor_call_naming_another_type_is_error (2026-12-21): `derived->Base::~Base()` with Base known in Derived's class only ran the whole destructor of Derived, silently
+namespace shapes
+{
+  class Base
+  {
+  public:
+    virtual ~Base() { std::println("~Base"); }
+  };
+  class Derived : public Base
+  {
+  public:
+    using Self = Derived;
+    ~Derived() override { std::println("~Derived"); }
+  };
+  template<typename T>
+  class Holder : public Base
+  {
+  public:
+    T value = T();
+    ~Holder() override { std::println("~Holder ", this.value); }
+  };
+  template<typename T>
+  class Pair : public Holder<T>
+  {
+  public:
+    ~Pair() override { std::println("~Pair"); }
+  };
+  template<>
+  class Holder<bool>
+  {
+  public:
+    ~Holder() { std::println("~Holder<bool>"); }
+  };
+}
+enum class Color { Red, Green };
+template<typename T>
+void destroy(T* object)
+{
+  object->~T();
+}
+int main()
+{
+  alignas(16) u8 place[64] = {};
+  auto* derived = new (place) shapes::Derived();
+  derived->~Derived();
+  std::println("--");
+  derived = new (place) shapes::Derived();
+  derived->~Self();
+  std::println("--");
+  derived = new (place) shapes::Derived();
+  derived->Base::~Base();
+  std::println("--");
+  derived = new (place) shapes::Derived();
+  derived->shapes::Base::~Base();
+  std::println("--");
+  auto* pair = new (place) shapes::Pair<int>();
+  pair->Holder::~Holder();
+  std::println("--");
+  pair = new (place) shapes::Pair<int>();
+  pair->~Pair<int>();
+  std::println("--");
+  pair = new (place) shapes::Pair<int>();
+  pair->Holder<int>::~Holder<int>();
+  std::println("--");
+  auto* special = new (place) shapes::Holder<bool>();
+  special->~Holder();
+  destroy(new (place) shapes::Derived());
+  using Number = const int;
+  int number = 5;
+  number.~Number();
+  Color color = Color::Green;
+  color.~Color();
+  destroy(&number);
+  destroy(&color);
+  std::println(number, " ", noexcept(derived->Base::~Base()));
+  return 0;
+}

@@ -394,6 +394,9 @@
     bool dropsObjectQualifier(FunctionDecl* f, const Ty* objectTy);
 
     void checkConstObjectCall(FunctionDecl* f, const Ty* objectTy, uint32_t token);
+    // `object.~T()`, `object.Base::~Base()`: the name after the `~` names the type of the object, or the base its qualifier
+    // names, which the code generator destroys; another type, or no type, is an error.
+    void checkDestructorName(const MemberExpr* m, const Ty* object);
     // A call on a const or volatile object (objectTy) whose overloads (pickOverload's arguments) took
     // none: the one an unqualified object would have taken, a member function without the qualifier, is the error
     // checkConstObjectCall reports (`items.push_back(1)` in a const member function, push_back's

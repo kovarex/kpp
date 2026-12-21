@@ -200,6 +200,61 @@ auto GlobalScope::Impl::memberTypeOf(const Ty* t, uint32_t symbol, int depth) ->
   return nullptr;
 }
 
+auto GlobalScope::Impl::typeNamedInClass(const Ty* t, const NamePart& part, const TypeContext& writtenIn, int depth) -> const Ty*
+{
+  Scope* inside = classScopeOf(t);
+  if (!inside || part.symbol == UINT32_MAX || depth > maxNestedLevels)
+    return nullptr;
+  const auto* own = t->decl->kind == NodeKind::ClassDecl ? static_cast<const ClassDecl*>(t->decl) : nullptr;
+  if (own && !part.hasTemplateArgs && !own->name.empty() && own->name.last().symbol == part.symbol)
+    return t; // (its injected name; a specialization's scope holds none of its own)
+  Lookup l;
+  lookupMember(inside, part.symbol, l, depth + 1);
+  lookupThroughBaseInstances(t, part.symbol, l, depth + 1);
+  if (l.found == Found::No || !l.decl)
+    return part.hasTemplateArgs ? nullptr : memberTypeOf(t, part.symbol, depth + 1);
+  bool type = l.decl->kind == NodeKind::ClassDecl || l.decl->kind == NodeKind::EnumDecl || l.decl->kind == NodeKind::UsingAliasDecl ||
+              (l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef));
+  if (!type)
+    return nullptr;
+  Subst under = memberSubst(t, l.foundIn, depth + 1);
+  NamePart named{};
+  named.symbol = part.symbol;
+  named.templateArgs = part.templateArgs;
+  named.hasTemplateArgs = part.hasTemplateArgs;
+  return typeOfTypeDecl(l.decl, l, named, TypeContext{inside, nullptr, &under}, depth + 1, &writtenIn);
+}
+
+auto GlobalScope::Impl::typeNamedAtDestructor(NamedType* name, const TypeContext& ctx, int depth) -> const Ty*
+{
+  const NamePart& first = name->name.parts[0];
+  if (name->name.parts.size() == 1 && !typeTraitPart(name->name, ctx.scope, ctx.locals, depth) &&
+      lookupTypeName(name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex).found == Found::No)
+    return first.hasTemplateArgs ? nullptr : builtinByName(first.symbol);
+  const Ty* t = convertType(name, ctx, depth + 1);
+  const Ty* of = t;
+  while (of && of->kind == TyKind::DependentMember)
+    of = of->inner;
+  bool undeclared = of && of->kind == TyKind::Class && of->decl && (of->decl->attributes & ATTR_Draft); // (convertType's class for a name nothing declares)
+  return t && t->isKnown() && !undeclared ? t : nullptr;
+}
+
+auto GlobalScope::Impl::destructorQualifier(NamedType* qualifier, const Ty* object, const TypeContext& ctx, int depth) -> const Ty*
+{
+  const Ty* t = object ? types.unqualified(types.stripRef(object)) : nullptr;
+  if (t && t->kind == TyKind::Class && !qualifier->name.global && !qualifier->name.typeQualifier)
+    for (const NamePart& part : qualifier->name.parts)
+    {
+      t = t && t->kind == TyKind::Class ? typeNamedInClass(t, part, ctx, depth + 1) : nullptr;
+      t = t ? types.unqualified(types.stripRef(t)) : nullptr;
+    }
+  else
+    t = nullptr;
+  if (!t || !t->isKnown())
+    t = typeNamedAtDestructor(qualifier, ctx, depth);
+  return t ? types.unqualified(types.stripRef(t)) : nullptr;
+}
+
 auto GlobalScope::Impl::instantiationOfBase(const Ty* t, Scope* cls, Scope* in, int depth, bool unqualified) -> const Ty*
 {
   if (cls == in)
