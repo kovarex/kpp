@@ -2005,6 +2005,9 @@ and GNU stat), installs one:
   previous program and static files back by itself;
 - `--rollback` does the same by hand (the replaced program stays as `PROGRAM.failed`); `--status` names the installed
   version and the migrations applied. The database is never rolled back.
+- `--if-new` installs the latest release only when it is neither installed nor tried before, and otherwise does
+  nothing and prints nothing: a scheduled task on the server (NearlyFreeSpeech.NET's "Scheduled Tasks", which mail
+  what a run prints) deploys each new release by itself, and a release that failed (rolled back) is not tried again.
 
 The app's settings are the script's first lines (gorating.com's: its repository, asset, web root, program,
 configuration, the database client's defaults file, the smoke paths), changed by a file that sets them: the one
