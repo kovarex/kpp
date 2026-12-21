@@ -1,0 +1,56 @@
+// spec: a data member's bit width and alignas written with a name of its class (`u16 storeIndex : This::STORE_INDEX_BITS;`, `alignas(This::TAIL_ALIGN) u8 tail;`) are read in the class's scope by the front end's layout too, also where a constant asks for the layout before the class is walked (a type alias and a template argument above it, a brace initialization narrowed to u16 as UHT's tables have it): sizes and offsets as at run time and as clang's
+// found: Unreal's Lyra, FMapHandle (AssetDataTagMap.h) and FNameEntryHeader (NameTypes.h): their layouts read the width in the scope around the class, where `This` names nothing, when the walk had not resolved it yet; so every class holding one (FAssetData, its UHT tables, 36 errors) had "a brace initialization narrows uint64, which is no constant, to uint16"
+using Bytes = u8[sizeof(store::MapHandle) + offsetof(store::MapHandle, num)];
+
+template <usize N>
+struct Holder
+{
+  u8 data[N];
+};
+
+struct PropertyParams
+{
+  const char* name;
+  u16 offset;
+};
+
+Holder<offsetof(store::MapHandle, tail)> tailHolder;
+const PropertyParams params[] = {{"num", offsetof(store::MapHandle, num)}, {"tail", offsetof(store::MapHandle, tail)},
+                                 {"next", offsetof(store::NameEntry, next)}};
+
+namespace store
+{
+  struct alignas(u64) MapHandle
+  {
+    static constexpr u32 STORE_INDEX_BITS = 14;
+    static constexpr u32 TAIL_ALIGN = 8;
+
+    u16 isValid : 1;
+    u16 hasNumberlessKeys : 1;
+    u16 storeIndex : This::STORE_INDEX_BITS;
+    u16 num;
+    u32 pairBegin;
+    alignas(This::TAIL_ALIGN) u8 tail;
+  };
+
+  struct NameEntry
+  {
+    u16 isWide : 1;
+    static constexpr inline u32 PROBE_HASH_BITS = 5;
+    u16 probeHash : This::PROBE_HASH_BITS;
+    u16 len : 10;
+    u16 next;
+  };
+}
+
+int main()
+{
+  Bytes bytes;
+  std::print(sizeof(bytes), " ", sizeof(tailHolder.data), " ", sizeof(store::MapHandle), " ", sizeof(store::NameEntry));
+  for (const PropertyParams& p : params)
+    std::print(" ", p.name, "=", p.offset);
+  store::MapHandle handle;
+  store::NameEntry entry;
+  std::println(" ", usize(&handle.num) - usize(&handle), " ", usize(&handle.tail) - usize(&handle), " ", usize(&entry.next) - usize(&entry));
+  return 0;
+}

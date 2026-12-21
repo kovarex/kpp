@@ -1517,12 +1517,14 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
   return std::nullopt;
 }
 
-auto GlobalScope::Impl::constDeclaredAlign(ClassDecl* cls, Expr* alignment, const Subst* sp, int depth, bool limit) -> std::optional<int64_t>
+auto GlobalScope::Impl::constDeclaredAlign(ClassDecl* cls, Expr* alignment, const Subst* sp, int depth, bool limit, Scope* in) -> std::optional<int64_t>
 {
   if (!alignment)
     return 1;
   DeclContext dc;
   declContextFor(cls, dc);
+  if (in)
+    dc.scope = in;
   TypeContext ctx2{dc.scope, &dc.params, sp, cls->file ? cls->file->tokens : nullptr, cls->file ? cls->file->text : std::string_view()};
   // `alignas(uint32)`, `alignas(T)`: a name of a type (a class, an enumeration, an alias, a typedef, a type
   // parameter) is C++'s alignas(alignof(type)) ([dcl.align] 3), as the code generator's alignmentValue reads

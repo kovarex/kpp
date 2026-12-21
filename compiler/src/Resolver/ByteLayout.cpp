@@ -280,6 +280,13 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
   DeclContext dc;
   declContextFor(c, dc);
   TypeContext ctx{dc.scope, &dc.params, sp, c->file ? c->file->tokens : nullptr, c->file ? c->file->text : std::string_view()};
+  // Its members' bit widths, alignas and `when` conditions are read in its own scope, as C++ looks them up and the walk
+  // resolves them: `u16 storeIndex : This::STORE_INDEX_BITS;` (Unreal's FMapHandle, FNameEntryHeader) asked for before the
+  // walk had resolved the width found no `This` around the class (until 2026-12-21 no layout: every class holding one had no
+  // constant offset, "narrows uint64, which is no constant" in UHT's tables).
+  TypeContext memberCtx = ctx;
+  if (c->ownScope)
+    memberCtx.scope = c->ownScope;
   // The class's own declarations (its members' types, alignas, `when` conditions, bit widths) are evaluated afresh, at
   // depth 0, as the code generator evaluates them: the layouts around this one are no nesting of theirs, and convertType
   // stops at 40 levels (Unreal's `alignas(ElementType)` of an inline allocator's storage, a dozen layouts deep in a
@@ -294,15 +301,15 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
   {
     if (!m->when || m->whenKnown >= 0)
       return m->whenKnown != 0;
-    std::optional<int64_t> holds = constEval(m->when, ctx, 0);
+    std::optional<int64_t> holds = constEval(m->when, memberCtx, 0);
     if (!holds)
       return std::nullopt;
     return *holds != 0;
   };
   // An alignas, under the class's arguments: a power of two (1 for none and for alignas(0)), else none.
-  auto alignmentOf = [&](Expr* alignment) -> std::optional<int64_t>
+  auto alignmentOf = [&](Expr* alignment, Scope* in = nullptr) -> std::optional<int64_t>
   {
-    std::optional<int64_t> a = constDeclaredAlign(c, alignment, sp, 0);
+    std::optional<int64_t> a = constDeclaredAlign(c, alignment, sp, 0, false, in);
     if (!a || !powerOfTwo(*a))
       return std::nullopt;
     return a;
@@ -327,7 +334,7 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
       Expr* length = static_cast<ArrayType*>(declared)->size;
       if (!length)
         return true;
-      std::optional<int64_t> n = constEval(length, ctx, 0);
+      std::optional<int64_t> n = constEval(length, memberCtx, 0);
       return n && *n == 0;
     };
     bool lengthless = false, sized = false;
@@ -383,7 +390,7 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
       required = std::max(required, f->requiredAlign);
       if (isDataMember(m) && static_cast<VariableDecl*>(m)->alignment)
       {
-        std::optional<int64_t> declared = alignmentOf(static_cast<VariableDecl*>(m)->alignment);
+        std::optional<int64_t> declared = alignmentOf(static_cast<VariableDecl*>(m)->alignment, memberCtx.scope);
         if (!declared)
           return std::nullopt;
         align = std::max(align, *declared);
@@ -649,7 +656,7 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
     if (Expr* widthExpr = v->bitfield)
     {
       anyBitField = true;
-      std::optional<int64_t> w = constEval(widthExpr, ctx, 0);
+      std::optional<int64_t> w = constEval(widthExpr, memberCtx, 0);
       if (!w || *w < 0)
         return std::nullopt;
       const Ty* unit = types.unqualified(ft);
@@ -784,7 +791,7 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
       uint32_t i = fieldIndex[m];
       if (v->alignment)
       {
-        std::optional<int64_t> a = alignmentOf(v->alignment);
+        std::optional<int64_t> a = alignmentOf(v->alignment, memberCtx.scope);
         if (!a)
           return std::nullopt;
         declaredAt[i] = std::max(declaredAt[i], *a);
