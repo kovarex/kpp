@@ -1263,20 +1263,37 @@ auto codegen::Emitter::declsFor(unsigned k, bool types, const NameViewKeySet* pr
   std::string out;
   const std::string& decls = this->decls.text;
   out.reserve(decls.size()); // (it grew from nothing to nearly all of it in every module, each step a copy)
-  size_t pos = 0;
-  while (pos < decls.size())
+  auto forEachLine = [&](auto&& f)
   {
-    size_t end = decls.find('\n', pos);
-    if (end == std::string::npos)
-      end = decls.size();
-    std::string_view line(decls.data() + pos, end - pos);
-    if (!(!types && isTypeLine(line)) && !declarationLeftOut(k, line, programNames, out))
+    for (size_t pos = 0; pos < decls.size();)
     {
-      out.append(line);
-      out += '\n';
+      size_t end = decls.find('\n', pos);
+      if (end == std::string::npos)
+        end = decls.size();
+      f(std::string_view(decls.data() + pos, end - pos));
+      pos = end + 1;
     }
-    pos = end + 1;
-  }
+  };
+  auto write = [&](std::string_view line)
+  {
+    out.append(line);
+    out += '\n';
+  };
+  // The types first, as in moduleText: LLVM reads a constant of a struct only after the struct's type line, and the sorted
+  // declarations have a literal's (`$.data.X = comdat any`) before the types. Until 2026-12-21 a program written as one
+  // module (--emit-llvm, --modules 1) with a constant list of structs was refused, "initializer with struct type has wrong
+  // # elements" (OpenTTD's NWidgetPart lists).
+  if (types)
+    forEachLine([&](std::string_view line)
+    {
+      if (isTypeLine(line))
+        write(line);
+    });
+  forEachLine([&](std::string_view line)
+  {
+    if (!isTypeLine(line) && !declarationLeftOut(k, line, programNames, out))
+      write(line);
+  });
   return out;
 }
 
