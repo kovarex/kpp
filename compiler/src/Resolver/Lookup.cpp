@@ -2333,7 +2333,7 @@ auto GlobalScope::Impl::appendDefaultPatterns(Decl* primary, std::vector<const T
         s.pairs.push_back(p);
     TypeContext dctx{lexicalScopeOf(holder), &own, &s, holder->file ? holder->file->tokens : nullptr,
                      holder->file ? holder->file->text : std::string_view()};
-    const Ty* t = templateArgument(p->defaultArg, p, dctx, depth + 1);
+    const Ty* t = defaultArgument(p, holder, dctx, depth + 1);
     if (!t || !t->isKnown())
     {
       if (undecided)
@@ -3251,15 +3251,19 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       // the answer (resolveSpecialization's). Until 2026-12-01 matched anew at each mention: `CommandTraits<Tcmd>::CbArgs`
       // compared the 146 explicit specializations' arguments in each of the 3,942 instances OpenTTD's network command
       // dispatch table makes: its check took 38.9 s before this, 12.6 s after.
-      bool known = outer.empty() && step.overloads && step.decl == primary && primary && primary->kind == NodeKind::ClassDecl &&
-                   (primary->attributes & ATTR_Specialized) && !args.empty();
+      // (Of a primary template that is only declared, `template<typename T> struct traits;`, the lookup gives a specialization
+      // for its scope: the same there. Until 2026-12-21 each mention of one was matched anew, and what its patterns, default
+      // arguments and members name matched within, so that the time grew exponentially with the depth of a type whose traits
+      // ask its parts' traits: `a * b * c` of Eigen's matrices did not end.)
+      bool known = outer.empty() && step.overloads && step.decl && primary && primary->kind == NodeKind::ClassDecl &&
+                   (step.decl == primary || (step.decl->flags & DF_Specialization)) && (primary->attributes & ATTR_Specialized) && !args.empty();
       for (const Ty* a : args)
         known = known && a && a->isKnown() && !types.isDependent(a) && !mentionsUnknown(a);
       if (const Ty* t = known ? typeOfTypeDecl(step.decl, step, part, actx, depth + 1) : nullptr;
           t && t->kind == TyKind::Class && t->decl && (t->decl == primary || (t->decl->flags & DF_Specialization)) && !types.isDependent(t) &&
           !mentionsUnknown(t))
       {
-        if (t->decl != primary)
+        if (t->decl != step.decl)
         {
           step.decl = t->decl;
           step.scope = t->decl->ownScope;

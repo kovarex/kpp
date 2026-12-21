@@ -2127,7 +2127,6 @@ auto GlobalScope::Impl::memberConstant(Decl* d, const TypeContext& ctx, const Su
   // A static_assert's answers are its own (a class's layout is left to the code generator there), and one that needed a
   // layout is not kept (layoutNeeded), as a constant function's result is (keptCallKey). Until 2026-12-20 none was kept: a
   // chain of 6 instances was "an evaluation of more than a million steps", and ceres' checks of Eigen's expressions did not end.
-  static const char inStaticAssert = 0;
   if (exact)
     key.push_back(&inStaticAssert);
   if (const MemberConstant* hit = memberConstants.find(key))
@@ -2137,15 +2136,7 @@ auto GlobalScope::Impl::memberConstant(Decl* d, const TypeContext& ctx, const Su
       return std::nullopt;
     return hit->value;
   }
-  struct LayoutOfItsOwn
-  {
-    LayoutOfItsOwn() : outer(layoutNeeded) { layoutNeeded = false; }
-    ~LayoutOfItsOwn() { layoutNeeded = outer || layoutNeeded; }
-    LayoutOfItsOwn(const LayoutOfItsOwn&) = delete;
-    LayoutOfItsOwn& operator=(const LayoutOfItsOwn&) = delete;
-
-    bool outer;
-  } layout;
+  LayoutOfItsOwn layout;
   CollectUses collected;
   CachedEvaluation evaluation;
   if (!evaluation.ok)

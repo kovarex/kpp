@@ -3925,14 +3925,20 @@ cached computations nested in one another count as a third bound, 4096. So is a 
 template's type under its arguments; a written type's own parts (a pointee, a template argument) take no step of
 depth, only a name leading to another declaration's text does (the parser bounds how deep a written type nests). A
 declaration keeps how much deeper its type's computation nested beside the type (Decl::typeNeeded), and a type under
-a substitution, kept in no declaration, is computed once within the outermost such computation. A declaration whose
+a substitution, kept in no declaration, is computed once within the outermost such computation, and a known one is kept
+by the declaration, the arguments and the file its names are looked up for, as a template parameter's default, a class
+instance's bases and a variable template's value are; a static_assert's are kept apart (its layouts are the code
+generator's), and one that needed a layout is not kept. A declaration whose
 type is asked while it is being computed, under the same arguments if any (a C struct's member `UOW UOW;`, the name
 finding the member before the typedef; a class template's member whose return type names its class's next instance's,
 `S<n - 1>::next`, in the template's own check, where `n - 1` is not known), has no type there, at once, and the
 computation takes the name's other meaning; a computation a cycle was
-cut through from outside it is not kept (it holds for the way in, not for every asker). Past 4096 levels the
+cut through from outside it is not kept (it holds for the way in, not for every asker). Nor has a template
+parameter's default that is asked while it is being computed under the same arguments. Past 4096 levels the
 variable whose type it is gets the error "the type of d: ... nested more than 4096 deep" (clang's bound is 1024
-nested instantiations). The code generator emits a static member of a class template's instance where an
+nested instantiations). Since nothing computed while it tripped is cached, a recursion with no end that names itself
+twice would try each of its ways to a bound: after 256 trips within one outermost cached computation nothing more is
+computed in it. The code generator emits a static member of a class template's instance where an
 initializer first names it, inside the startup function of the member being built, so such members nest too: past
 1024, one inside the next, the next is an error, "static members of class templates' instances nested more than 1024
 deep", and is not built (`static i32 value = N + Count<N - 1>::value;` asked from Count<-1>; clang stops at the same

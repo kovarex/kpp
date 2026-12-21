@@ -257,6 +257,21 @@
     const ConstHooks* hooks = constHooks(); // and the code generator's hooks are not its
   };
 
+  // Around a kept answer's computation: whether it needed a class's layout (layoutNeeded) by itself, whatever was computed
+  // before it. While a static_assert is checked such an answer is not kept, and the others are kept as answers of
+  // their own (inStaticAssert in their key): memberConstant, declaredTypeOf, directBaseInstances, variableInstanceValue.
+  // None is with the code generator's hooks (constHooks), which lend it a layout.
+  struct LayoutOfItsOwn
+  {
+    LayoutOfItsOwn() : outer(layoutNeeded) { layoutNeeded = false; }
+    ~LayoutOfItsOwn() { layoutNeeded = outer || layoutNeeded; }
+    LayoutOfItsOwn(const LayoutOfItsOwn&) = delete;
+    LayoutOfItsOwn& operator=(const LayoutOfItsOwn&) = delete;
+
+    bool outer;
+  };
+  static constexpr char inStaticAssert = 0;
+
   // An alignas(N) written in class cls (on it, or on one of its data members), N under the class's
   // arguments; 1 when there is none or N is 0 (no effect), nothing when N is no constant. A typed union's
   // inline(N) limit too (limit: 0 is no limit's value either, nothing).
@@ -401,6 +416,11 @@
   static thread_local int nameEvaluations, cachedLevels;
   static thread_local int deepestNames, deepestCalls, deepestLevels; // the most nested so far in the innermost CachedEvaluation
   static thread_local uint64_t evaluationTrips;
+  // The trips before the outermost CachedEvaluation, and how many one may have: past them nothing more is computed inside it.
+  // Nothing that tripped is kept, so a recursion without an end that names itself twice (`template<i32 N, typename A =
+  // typename Both<N - 1>::Type, typename B = typename Both<N - 1>::Type> struct Both;`) tried each of its 2^levels ways.
+  static thread_local uint64_t outermostTrips;
+  static constexpr uint64_t maxTrips = 256;
   static void evaluationTrip(const char* why);
   static bool enterName(); // ++nameEvaluations; false (a trip) past the bound or the stack
   static bool enterCall(); // ++constCalls(); likewise
@@ -434,7 +454,9 @@
       deepestNames = names;
       deepestCalls = calls;
       deepestLevels = ++cachedLevels;
-      ok = cachedLevels <= maxNestedLevels;
+      if (cachedLevels == 1)
+        outermostTrips = evaluationTrips;
+      ok = cachedLevels <= maxNestedLevels && evaluationTrips - outermostTrips < maxTrips;
       if (!ok)
         evaluationTrip(levelsTooDeep());
       constSteps() = 0;
@@ -511,6 +533,7 @@
       const Ty* type;
       Nesting needed;
       std::vector<CollectedUse> uses;
+      bool layout; // it needed a class's layout (layoutNeeded), as each asker it answers does
     };
     std::optional<std::map<std::vector<const void*>, Entry>> types; // made at the first entry (most computations keep none)
     int rootLevel = 0; // the outermost computation's level
