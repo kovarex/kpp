@@ -353,13 +353,15 @@
   // different. Kept as the declaration's own type is: known, without auto or unknown parts, computed without a trip, a
   // cycle cut from outside or a lookup's guard (lookupCuts). Not a declaration in a function (a local's type, a local
   // class's member), which its function's walk may still change. A static_assert's (exactLayoutOnly) are its own, none that
-  // needed a class's layout among them, and none is kept or used with the code generator's hooks. Kept from the end of finishIndex; forgotten with the
-  // scope chains' answers (forgetKeptAnswers) and where an edit forgets walks or declared types.
+  // needed a class's layout among them, and none is kept or used with the code generator's hooks. Kept from the end of
+  // finishIndex; forgotten with the scope chains' answers (forgetKeptAnswers) and where an edit forgets walks or declared
+  // types.
   struct DeclaredAnswer
   {
     bool same(const Decl* d, const ParsedFile* f, const Subst& s, bool inAssert) const
     {
-      if (decl != d || file != f || exact != inAssert || subst.failed != s.failed || subst.ofSpecialization != s.ofSpecialization || subst.pairs.size() != s.pairs.size())
+      if (decl != d || file != f || exact != inAssert || subst.failed != s.failed || subst.ofSpecialization != s.ofSpecialization ||
+          subst.pairs.size() != s.pairs.size())
         return false;
       for (size_t i = 0; i < s.pairs.size(); ++i)
         if (subst.pairs[i].param != s.pairs[i].param || subst.pairs[i].type != s.pairs[i].type)
