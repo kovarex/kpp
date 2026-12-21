@@ -98,6 +98,18 @@ public:
   bool has_error() const { return error; }
 };
 
+/// kpp: a compiled function's frame, for debug information: the prologue's
+/// size, whether it sets up a frame pointer, the frame's size from the return
+/// address down (the callee-saved registers included) and that part, and
+/// whether the function allocates on the stack at run time.
+struct DebugFrame {
+  u32 prologue_size = 0;
+  bool has_frame = false;
+  u32 frame_size = 0;
+  u32 saved_size = 0;
+  bool dynamic_alloca = false;
+};
+
 /// The base class for the compiler.
 /// It implements the main platform independent compilation logic and houses the
 /// analyzer
@@ -630,6 +642,9 @@ public:
   void debug_static_alloca(IRValueRef, i32) {}
 
   void debug_epilogue(u32) {}
+
+  /// kpp: and, told before debug_function_done, its frame (DebugFrame).
+  void debug_frame(const DebugFrame &) {}
 
   void debug_function_done(u32, SecRef, u32, u32, u32) {}
 

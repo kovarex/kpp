@@ -20,9 +20,11 @@ into an x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR), on Linux (clang) or W
   contributors; fadec under the BSD 3-Clause License, Copyright (c) 2018, Alexis Engelke (deps/fadec/LICENSE).
 - kpp's changes, each marked `kpp` where it is:
   - Debug information: hooks in tpde/include/tpde/CompilerBase.hpp and x64/CompilerX64.hpp (a static alloca's frame
-    offset, where the epilogue starts, where the function ended up and the prologue bytes removed after its body), and
-    in tpde-llvm/src/LLVMCompilerBase.hpp a row of a line table where an instruction's location changes, given to
-    `LLVMCompiler::debug_writer` (tpde-llvm/include/tpde-llvm/LLVMCompiler.hpp's DebugWriter, src/tpdedwarf.cpp's).
+    offset, where the epilogue starts, where the function ended up and the prologue bytes removed after its body, and
+    its frame, `debug_frame`'s DebugFrame: where the prologue ends, whether rbp is set, the frame's size and the pushed
+    registers' part of it, a dynamic alloca), and in tpde-llvm/src/LLVMCompilerBase.hpp a row of a line table where an
+    instruction's location changes, given to `LLVMCompiler::debug_writer`
+    (tpde-llvm/include/tpde-llvm/LLVMCompiler.hpp's DebugWriter, src/tpdedwarf.cpp's).
     With a debug writer, an address a variable's declaration names that is no static alloca with a slot (an argument,
     a capture's field, an over-aligned or dynamic alloca) is written into a slot of the frame of its own once defined
     (`debug_find_addresses`, `debug_store_address`: its liveness counts the write as a use, at its definition, the
@@ -56,7 +58,9 @@ into an x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR), on Linux (clang) or W
     associative to its COMDAT, MinGW's `.pdata$name` and `.xdata$name` COMDATs that no symbol leads, as GCC's), each
     field relocated by ADDR32NB. x64/CompilerX64.hpp and the encoder's templates (tpde-encodegen/src/x64/Target.cpp
     writes theirs) take the relocations of a constant's and of a call's address from the assembler (`R_X64_PC32`,
-    `R_X64_CALL`: AssemblerElfX64's are ELF's), and DataSection befriends AssemblerCoff.
+    `R_X64_CALL`: AssemblerElfX64's are ELF's), and DataSection befriends AssemblerCoff. `comdat_key` names the symbol
+    that leads a section's COMDAT (which the section's `.debug$S` is made associative to), and a SECTION relocation
+    against an unnamed local symbol (CodeView's section index) adds no offset to its field.
   - Windows x64's calling convention: x64/CompilerX64.hpp's CCAssignerWin64 passes an argument by its position in rcx,
     rdx, r8 and r9 or xmm0 to xmm3, the rest on the stack past the 32 bytes of shadow space every call reserves, a
     variadic call's floating-point value in the integer register too, and returns a value in rax or xmm0 and an sret
@@ -142,7 +146,9 @@ into an x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR), on Linux (clang) or W
   reached from the parent's code, a funclet with a loop, an invoke, a return or inline assembly in a funclet, a
   funclet's value used outside it, a dynamic or over-aligned alloca); a token (a pad's value) has no parts and no
   liveness. `KirCompiler::check_funclet_layout` (src/KirFuncletLayout.cpp) checks the layout of a module's functions
-  (kpp's KPP_TEST_FUNCLET_LAYOUT).
+  (kpp's KPP_TEST_FUNCLET_LAYOUT). Its DebugWriter (include/tpde-kir/KirCompiler.hpp: each function's rows, slots and
+  frame) writes DWARF into an ELF object and CodeView into a COFF one (`finish` for each assembler: kpp's
+  src/Kir/KirDwarf.cpp and src/Kir/KirCodeView.cpp).
 
 To update: take TPDE's new commit and fadec's commit its deps/fadec names, copy the files listed above over these
 (keeping kpp's changes, found by `kpp` in the code), bring tpde.cmake's source lists in line with TPDE's

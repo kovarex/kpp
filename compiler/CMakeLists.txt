@@ -211,11 +211,11 @@ elseif (KPP_LLVM_DIR)
   set_source_files_properties(src/backend.cpp src/irreader.cpp src/cppwriter.cpp src/coffmergecv.cpp PROPERTIES COMPILE_OPTIONS "-fno-rtti")
 endif()
 # TPDE (third_party/tpde), the back end KPP_BACKEND=tpde selects, in a kpp with LLVM on an x86-64 host, Linux's or
-# Windows': it writes x86-64 ELF.
+# Windows': it writes x86-64 ELF and COFF.
 if (KPP_LLVM_DIR AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
   include(third_party/tpde/tpde.cmake)
   # kir (src/Kir): kpp's own reading of its module texts, which TPDE compiles from (tpde-kir) without LLVM's module.
-  set(kpp_kir_sources src/Kir/Kir.cpp src/Kir/KirReader.cpp src/Kir/KirDebug.cpp src/Kir/KirDwarf.cpp src/Kir/KirSlice.cpp src/Kir/KirVerify.cpp)
+  set(kpp_kir_sources src/Kir/Kir.cpp src/Kir/KirReader.cpp src/Kir/KirDebug.cpp src/Kir/KirDwarf.cpp src/Kir/KirCodeView.cpp src/Kir/KirSlice.cpp src/Kir/KirVerify.cpp)
   target_sources(kpp PRIVATE src/elfmerge.cpp src/tpdedwarf.cpp ${kpp_kir_sources})
   if (NOT MSVC)
     set_source_files_properties(src/tpdedwarf.cpp ${kpp_kir_sources} PROPERTIES COMPILE_OPTIONS "-fno-rtti")

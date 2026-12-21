@@ -195,6 +195,7 @@ struct KirCompilerBase : public KirCompiler,
   /// (those the prologue defines: arguments, over-aligned static allocas;
   /// written before the body's first instruction)
   std::vector<const kir::Value *> debug_declared_entry;
+  tpde::DebugFrame debug_frame_of;
 
   enum class LibFunc {
     divti3,
@@ -503,6 +504,7 @@ public:
     debug_declared.clear();
     debug_addresses.clear();
     debug_declared_entry.clear();
+    debug_frame_of = {};
 
     // Reuse/release memory for stored constants from previous function
     const_allocator.reset();
@@ -699,6 +701,8 @@ public:
     }
   }
 
+  void debug_frame(const tpde::DebugFrame &frame) { debug_frame_of = frame; }
+
   void debug_function_done(
       u32, SecRef section, u32 start, u32 size, u32 removed) {
     if (!this->debug_writer) {
@@ -712,6 +716,11 @@ public:
         .section = section.id(),
         .start = start,
         .size = size,
+        .body_start = start + debug_frame_of.prologue_size,
+        .has_frame = debug_frame_of.has_frame,
+        .frame_size = debug_frame_of.frame_size,
+        .saved_size = debug_frame_of.saved_size,
+        .dynamic_alloca = debug_frame_of.dynamic_alloca,
         .rows = debug_rows,
         .slots = debug_slots,
         .addresses = debug_addresses,
@@ -6903,26 +6912,18 @@ bool KirCompilerBase<Adaptor, Derived, Config>::compile_to_object(
     kir::Module &mod, std::vector<uint8_t> &buf) {
   this->failed_functions.clear(); // kpp
   this->internal_error.clear();    // kpp
-  if constexpr (is_coff) { // kpp: (debug_writer writes DWARF into ELF)
-    if (this->debug_writer) {
-      TPDE_LOG_ERR("COFF: no debug information is written");
-      return false;
-    }
-  }
   if (this->adaptor->mod) {
     derived()->reset();
   }
   if (!compile(mod)) {
     return false;
   }
-  if constexpr (!is_coff) {
-    if (this->debug_writer) { // kpp
-      this->debug_writer->finish(
-          this->assembler, [&](const kir::GlobalValue *global) -> uint32_t {
-            auto it = global_syms.find(global);
-            return it == global_syms.end() ? 0 : it->second.id();
-          });
-    }
+  if (this->debug_writer) { // kpp: (DWARF into ELF, CodeView into COFF)
+    this->debug_writer->finish(
+        this->assembler, [&](const kir::GlobalValue *global) -> uint32_t {
+          auto it = global_syms.find(global);
+          return it == global_syms.end() ? 0 : it->second.id();
+        });
   }
 
   llvm::TimeTraceScope time_scope("TPDE_EmitObj");

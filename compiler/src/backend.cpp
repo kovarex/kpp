@@ -18,6 +18,7 @@ bool compileModule(std::string_view, const BackendOptions&, std::string&, std::s
 #include "irreader.hpp"
 #ifdef KPP_WITH_TPDE
 #include "Kir/Kir.hpp"
+#include "Kir/KirCodeView.hpp"
 #include "Kir/KirDwarf.hpp"
 #include "Kir/KirNames.hpp"
 #include "elfmerge.hpp"
@@ -1181,10 +1182,11 @@ namespace
     {
       for (; declared < llvmHalf.size(); ++declared)
         llvmHalf[declared]->setLinkage(kir::GlobalValue::AvailableExternallyLinkage);
-      // (TPDE writes no DWARF of its own; on Windows none, nor CodeView: its functions have no debug information)
+      // (its functions' debug information: kir's, DWARF in ELF, CodeView in COFF)
       std::vector<std::string> unplaced;
+      std::vector<std::string>* unplacedOut = options.unplacedVariables ? &unplaced : nullptr;
       std::unique_ptr<tpde_kir::DebugWriter> debug =
-        coff ? nullptr : kirDebugWriter(module, options.unplacedVariables ? &unplaced : nullptr);
+        coff ? kirCodeViewWriter(module, unplacedOut) : kirDebugWriter(module, unplacedOut);
       compiler->debug_writer = debug.get();
       compiler->function_sections = options.functionSections;
       bool compiled = compiler->compile_to_object(module, tpdeObject);

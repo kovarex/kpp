@@ -4,6 +4,3 @@
 #   build area/name  why   the snippet does not build
 # A known failure is reported as "known"; one that starts working fails the run until its line goes, and so
 # does a line naming no snippet.
-fails kpp/coff_halves_merged_codeview  TPDE's functions have no CodeView on Windows: dbghelp names none of them
-fails kpp/debug_names_spell_a_specialisation_by_its_arguments  TPDE's functions have no CodeView on Windows: dbghelp names none of them
-fails kpp/folded_code_named_as_no_instance  TPDE's functions have no CodeView on Windows: dbghelp names none of them

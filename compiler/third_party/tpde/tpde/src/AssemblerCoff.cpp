@@ -424,9 +424,12 @@ std::vector<u8> AssemblerCoff::build_object_file() {
       } else if (symbol_index[id] != NONE) {
         index = symbol_index[id];
       } else {
-        // (an unnamed local symbol: its section's symbol and its offset there)
+        // (an unnamed local symbol: its section's symbol and its offset there;
+        // kpp: but a section index's field, which is its section's)
         index = section_index[symbols[id].section];
-        addend += symbols[id].value;
+        if (reloc.type != IMAGE_REL_AMD64_SECTION) {
+          addend += symbols[id].value;
+        }
       }
       if (index == NONE) {
         TPDE_FATAL("a relocation's symbol is in a section that is not written");
