@@ -4377,6 +4377,28 @@ namespace
         d.nameInParentheses = &d == parameterDeclarator && !d.isFunction && d.name.parts.size() == 1;
         return;
       }
+      // A function's name in parentheses in the C++ the converter reads, `static T (min)()` or `T (Limits<T>::max)()`: C++
+      // code keeps min and max from Windows' macros so (Eigen's NumTraits and array methods), and the parentheses change
+      // nothing else. In a body `T (name)(args)` is a call of what `T(name)` gives, which the statement's guess tells.
+      if (dialect == Dialect::Cpp && !isC() && scope != Scope::Local && at(P::LParen) && (atIdent(1) || at(P::ColonColon, 1)))
+      {
+        uint32_t save = pos;
+        size_t mark = scratch.size();
+        advance(); // (
+        if (parseQualifiedName(d.name, true) && at(P::RParen) && at(P::LParen, 1))
+        {
+          advance(); // )
+          if (looksLikeParameterList(scope))
+          {
+            d.isFunction = true;
+            parseFunctionSuffix(d);
+          }
+          return;
+        }
+        restore(save);
+        scratch.resize(mark);
+        d.name = {};
+      }
       // A name and its bounds in parentheses, which change nothing: `BoundVert *(r_internal[3])` is an array of three
       // pointers, as `BoundVert *r_internal[3]` is (Blender's bmesh_bevel.cc, a parameter of find_face_internal_boundverts;
       // until 2026-12-15 "expected ')' after parameters (at '(')"). What follows the `)` ends the declarator.
@@ -11315,6 +11337,8 @@ namespace
           if (called && called->kind == NodeKind::BinaryExpr && !static_cast<BinaryExpr*>(called)->isKeyword &&
               (P(static_cast<BinaryExpr*>(called)->op) == P::DotStar || P(static_cast<BinaryExpr*>(called)->op) == P::ArrowStar))
             static_cast<BinaryExpr*>(called)->called = true;
+          if (called && called->kind == NodeKind::MemberExpr)
+            c->callee = called; // `(box.min)(x)` is `box.min(x)` ([expr.prim.paren]; C++ code keeps Windows' min and max macros out so)
           size_t mark = scratch.size();
           parseExpressionList(P::RParen);
           c->args = makeSpan<Expr*>(mark);

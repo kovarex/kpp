@@ -3700,6 +3700,7 @@ runs the command above, which builds nothing, and commits the file with it.
 
 | Snippet | Construct | Status | Factorio | Note |
 |---|---|---|---|---|
+| `expressions/a_member_functions_name_in_parentheses_is_called.kpp` | a member function named in parentheses is called as without them ([expr.prim.paren]): `(box.min)()` is `box.min()`, as C++ headers write it so that a macro named min does not replace it | pass |  |  |
 | `expressions/address_of_reference_cast_to_second_base.kpp` | the address of `static_cast<B&>(d)` with B a base of D that is not at offset 0 (D : A, B) is the address of d's B part, as `B& b = static_cast<B&>(d)` binds it; casting back down with `static_cast<D&>(b)` gives d again | pass |  |  |
 | `expressions/alternative_tokens_are_their_primary_tokens.kpp` | an alternative token is its primary token in all but spelling ([lex.digraph] 2): `a and b` calls a class's operator&&, `not a` its operator!, `bitand`, `bitor`, `xor`, `compl` and `not_eq` are &, \|, ^, ~ and != with a class's operators and in folds, and `and_eq`, `or_eq`, `xor_eq` are &=, \|=, ^= | pass |  |  |
 | `expressions/ambiguous_call_is_error.kpp` | a call that two overloads take equally well is an error, as in C++, never one of them taken silently: pick(int64, int32) and pick(int32, int64) given two int32s | pass |  |  |
