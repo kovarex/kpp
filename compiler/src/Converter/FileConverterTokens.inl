@@ -4760,6 +4760,37 @@
       for (uint32_t i = 0; i + 2 < toks.size(); ++i)
       {
         const Token& t = toks[i];
+        if (!in.c && t.is(P::Amp) && i > 0)
+        {
+          // `(state & std::ios::failbit) == 0` and `!= 0`: a stream's flags (FormatFlags, IoState, OpenMode) are a `flags`
+          // type, which has no comparison with an integer (design.md, Flags), so the test is the set's own:
+          // `!(state).hasAny(std::Ios::failbit)` and `(state).hasAny(std::Ios::failbit)`. The parenthesis must hold the `&`
+          // and be no call's. Another form of a flags test against an integer stays an error.
+          uint32_t ios = toks[i + 1].getKind() == TokenKind::Identifier && spelling(i + 1) == "std" && toks[i + 2].is(P::ColonColon) ? i + 3 : i + 1;
+          uint32_t close = ios + 3;
+          if (close + 2 < toks.size() && (spelling(ios) == "ios" || spelling(ios) == "ios_base") && toks[ios + 1].is(P::ColonColon) &&
+              toks[ios + 2].getKind() == TokenKind::Identifier && toks[close].is(P::RParen) &&
+              (toks[close + 1].is(P::EqEq) || toks[close + 1].is(P::NotEq)) && spelling(close + 2) == "0" && (ios == i + 3 || stdFoundBare(ios)))
+          {
+            uint32_t open = i - 1;
+            for (int depth = 0; open > 0; --open)
+              if (toks[open].is(P::RParen))
+                ++depth;
+              else if (toks[open].is(P::LParen) && depth-- == 0)
+                break;
+            bool call = open > 0 && (toks[open - 1].getKind() == TokenKind::Identifier || toks[open - 1].is(P::RParen) ||
+                                     toks[open - 1].is(P::RBracket) || toks[open - 1].is(P::Greater));
+            if (toks[open].is(P::LParen) && open < i - 1 && !call)
+            {
+              if (toks[close + 1].is(P::EqEq))
+                insert(toks[open].offset, "!");
+              replace(endOffset(i - 1), endOffset(close + 2) - endOffset(i - 1), ").hasAny(std::Ios::" + std::string(spelling(ios + 2)) + ")");
+              counts.add("tests of a stream's flags against 0 written as hasAny");
+              i = close + 2;
+              continue;
+            }
+          }
+        }
         if (in.c && t.getKind() == TokenKind::Keyword && spelling(i) != keywordSpelling(Kw(t.id)))
         {
           // A C macro of one keyword (zutil.h's `local`, static): the keyword. One of storage words that
@@ -6157,6 +6188,27 @@
               continue;
             }
             counts.add("std::chrono::" + std::string(spelling(n + 2)) + " (no mapping)");
+          }
+          if (name == "remove" && n + 2 < toks.size() && toks[n + 1].is(P::LParen))
+          {
+            // `std::remove(path)` of <cstdio>, of one argument (<algorithm>'s takes three): C's remove, which kpp's
+            // library declares as C's (clib/CStdio.kpp).
+            uint32_t j = n + 2;
+            bool comma = false;
+            for (int depth = 0; j < toks.size(); ++j)
+              if (toks[j].is(P::LParen) || toks[j].is(P::LBrace) || toks[j].is(P::LBracket))
+                ++depth;
+              else if ((toks[j].is(P::RParen) || toks[j].is(P::RBrace) || toks[j].is(P::RBracket)) && depth-- == 0)
+                break;
+              else if (depth == 0 && toks[j].is(P::Comma))
+                comma = true;
+            if (!comma && j > n + 2)
+            {
+              replace(t.offset, endOffset(n) - t.offset, "remove");
+              counts.add("std::remove of one argument written as C's remove");
+              i = n;
+              continue;
+            }
           }
           auto it = stdNames.find(name);
           // (A name stdNames has not keeps its `std::`, unless it is C's (cStandardLibraryName): written bare, it took a

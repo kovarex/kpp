@@ -1,0 +1,37 @@
+// cppinput: a test of a stream's flags against 0, `(is.rdstate() & std::Ios::failbit) == 0` and `!= 0`, is written as the
+// set's own test, `!(is.rdstate()).hasAny(std::Ios::failbit)` and `(is.rdstate()).hasAny(std::Ios::failbit)`: kpp's stream
+// flags (FormatFlags, IoState, OpenMode) are a `flags` type, which has no comparison with an integer. Through ios and
+// ios_base, a bare ios after `using namespace std;`, and an expression of its own on the left. As OpenEXR checks a
+// stream's state and abseil and ceres a stream's format flags. And `std::remove(path)` of <cstdio>, of one argument, is
+// C's remove, not the algorithm's.
+
+private bool failed(std::InStream& is) { return (is.rdstate()).hasAny(std::Ios::failbit); }
+
+namespace formats {
+private bool showsBase(const std::OutStream& os) { return (os.flags()).hasAny(std::Ios::showbase); }
+}
+
+i32 main()
+{
+	i32 failures = 0;
+	std::StringStream is(std::String("12 x"));
+	i32 value = 0;
+	is >> value;
+	if (!(is.rdstate()).hasAny(std::Ios::failbit) && !failed(is)) {} else ++failures;
+	is >> value;
+	if (!(is.rdstate()).hasAny(std::Ios::failbit) || !failed(is)) ++failures;
+	if (((is.rdstate() | std::Ios::eofbit)).hasAny(std::Ios::badbit)) ++failures;
+
+	std::StringStream os;
+	if (formats::showsBase(os)) ++failures;
+	os.setf(std::Ios::showbase);
+	if (!formats::showsBase(os)) ++failures;
+
+	const char* name = "stream_flag_tests_against_zero.tmp";
+	{
+		std::OutFileStream out(name);
+		out << "x";
+	}
+	if (remove(name) != 0) ++failures;
+	return failures;
+}
