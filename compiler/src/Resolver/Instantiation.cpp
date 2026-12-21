@@ -4949,15 +4949,32 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
       }
       break;
     case TyKind::Class:
+    {
+      // `Function<T>` (T a parameter) given FunctionImpl<R, Args...>: T is the signature R(Args...).
+      auto deduceSignature = [&](const Ty* impl)
+      {
+        std::vector<const Ty*> params;
+        for (size_t i = 1; i < impl->args.size(); ++i)
+          if (!spliceIfPack(impl->args[i], params))
+            params.push_back(impl->args[i]);
+        deduce(pattern->args[0], types.function(impl->args[0], Span<const Ty*>{params.data(), uint32_t(params.size())}, false), out, depth + 1);
+      };
+      Lookup implLookup;
       if (a->kind == TyKind::Class && pattern->args.size() == 1 && !a->args.empty() && a->decl != pattern->decl &&
           isLibraryFunction(pattern->decl, false) && isLibraryFunction(a->decl, true))
+        deduceSignature(a);
+      else if (a->kind == TyKind::Class && a->decl && pattern->args.size() == 1 && isLibraryFunction(pattern->decl, false) &&
+               !out.ofSpecialization && lookupInScope(stdlibScope(), functionImplSymbolId(), implLookup, 0) && implLookup.scope &&
+               implLookup.scope->owner)
       {
-        // `Function<T>` (T a parameter) given FunctionImpl<R, Args...>: T is the signature R(Args...).
-        std::vector<const Ty*> params;
-        for (size_t i = 1; i < a->args.size(); ++i)
-          if (!spliceIfPack(a->args[i], params))
-            params.push_back(a->args[i]);
-        deduce(pattern->args[0], types.function(a->args[0], Span<const Ty*>{params.data(), uint32_t(params.size())}, false), out, depth + 1);
+        // And given a class deriving from one ([temp.deduct.call] 4.3): T from that base, when it has one such base. Until
+        // 2026-12-20 none was looked for, so `which(const Function<F>&)` beside `which(...)` called the other one given a
+        // class deriving from Function<i32(i32)>, silently.
+        std::vector<const Ty*> bases;
+        instantiationsOfBase(a, classScopeOf(a), implLookup.scope->owner, depth + 1, bases);
+        bases.erase(std::remove(bases.begin(), bases.end(), a), bases.end());
+        if (bases.size() == 1 && !bases[0]->args.empty())
+          deduceSignature(bases[0]);
       }
       else if (a->kind == TyKind::Class && a->decl == pattern->decl)
         deduceClassArgs(pattern->args, a->args, out, depth);
@@ -4968,8 +4985,8 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
         // the primary template's arguments it stands for (Owner<int, Del<int>>).
         deduceClassArgs(pattern->args, Span<const Ty*>{given.data(), uint32_t(given.size())}, out, depth);
       }
-      else if (a->kind == TyKind::Class && a->decl && pattern->decl && pattern->decl->ownScope && !pattern->args.empty() &&
-               !out.ofSpecialization)
+      else if (a->kind == TyKind::Class && a->decl && pattern->decl && (pattern->decl->ownScope || pattern->decl->kind == NodeKind::ClassDecl) &&
+               !pattern->args.empty() && !out.ofSpecialization)
       {
         // `const Opt<T>&` given a class derived from Opt<int>: T from that base, as C++ has it.
         // Of several bases of the template, direct or not (Holder<2, int>, Holder<1, double> of
@@ -5026,6 +5043,7 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
         }
       }
       break;
+    }
     case TyKind::Enum:
       // `const NamedBool<Tag>&` given NamedBool<DragBuildTag>, an enumeration template's instance; an enumeration of a
       // class template's instance (`typename Flag<T>::Enum`) is a non-deduced context, as in C++.
