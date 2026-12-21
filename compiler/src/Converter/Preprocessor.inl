@@ -2753,7 +2753,7 @@
     {"stoi", "std::stoi"}, {"stod", "std::stod"}, {"stoul", "std::stoul"}, {"stoull", "std::stoull"}, {"stof", "std::stof"}, {"stoll", "std::stoll"},
     {"from_chars", "std::fromChars"}, {"from_chars_result", "std::FromCharsResult"},
     {"to_chars", "std::toChars"}, {"to_chars_result", "std::ToCharsResult"},
-    {"allocator", "std::Allocator"}, {"any", "std::Any"}, {"any_cast", "std::anyCast"}, {"make_any", "std::makeAny"}, {"bad_any_cast", "std::BadAnyCast"},
+    {"allocator", "std::Allocator"}, {"allocator_traits", "std::AllocatorTraits"}, {"any", "std::Any"}, {"any_cast", "std::anyCast"}, {"make_any", "std::makeAny"}, {"bad_any_cast", "std::BadAnyCast"},
     {"regex", "std::Regex"}, {"regex_error", "std::RegexError"}, {"regex_constants", "std::regexConstants"}, {"regex_match", "std::regexMatch"},
     {"regex_search", "std::regexSearch"}, {"regex_replace", "std::regexReplace"}, {"match_results", "std::MatchResults"}, {"smatch", "std::SMatch"},
     {"cmatch", "std::CMatch"}, {"sub_match", "std::SubMatch"}, {"ssub_match", "std::SSubMatch"}, {"csub_match", "std::CSubMatch"},
@@ -2846,7 +2846,7 @@
     // tuple helpers
     {"forward_as_tuple", "std::forwardAsTuple"}, {"tuple_size_v", "std::tupleSize"}, {"tuple_size", "std::TupleSize"}, {"tuple_element", "std::TupleElement"}, {"tuple_element_t", "std::TupleElementType"},
     {"tuple_cat", "std::tupleCat"},
-    {"piecewise_construct", "std::piecewiseConstruct"},
+    {"piecewise_construct", "std::piecewiseConstruct"}, {"piecewise_construct_t", "std::PiecewiseConstruct_t"},
     // iterator tags
     {"input_iterator_tag", "std::InputIteratorTag"},
     {"forward_iterator_tag", "std::ForwardIteratorTag"},

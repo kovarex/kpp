@@ -39,6 +39,14 @@ not fit in a usize (C++'s bad_array_new_length, a bad_alloc); `deallocate(p, n)`
 An allocator of one type converts to one of another, and two are equal. The library's containers take none: they
 have no allocator parameter (each container's page).
 
+`AllocatorTraits<A>` (std::allocator_traits, stdlib/core/AllocatorTraits.kpp) is what a class written over an
+allocator asks of it, with C++'s member names: each member is A's own where A declares it, otherwise C++'s default
+(`pointer` value_type*, `size_type` usize, `difference_type` i64, the three `propagate_on_container_*` false,
+`is_always_equal` whether A is empty, `rebind_alloc<T>` A's `rebind<T>::other`, otherwise the template A is an instance
+of with T for its first argument); `allocate` (with a hint where A takes one), `deallocate`, `max_size` and
+`select_on_container_copy_construction` are A's where it has them, `construct` and `destroy` A's, otherwise constructAt
+and destroyAt.
+
 Every element a container holds, and every element stableSort sets aside, is at an address of its
 type's alignment, as std::allocator's are: the blocks and nodes for a type aligned to more than
 malloc's 16 bytes (`struct alignas(64)`) are taken with that alignment, as a new-expression of the

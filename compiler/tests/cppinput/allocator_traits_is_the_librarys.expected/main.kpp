@@ -1,0 +1,53 @@
+// cppinput: C++'s allocator_traits (<memory>) is the library's AllocatorTraits, with C++'s member names, also through
+// a header's using-declaration in another namespace: as Blender's abseil keeps arrays and tables over an allocator
+// (container/fixed_array.h's AllocatorTraits alias of it with its allocate, construct, destroy and deallocate, and
+// memory/memory.h's using-declaration of it in namespace absl, named with absl:: and its rebind_alloc).
+// piecewise_construct_t is the library's PiecewiseConstruct_t.
+
+template <typename T, typename A = std::Allocator<T>>
+class Fixed {
+	using AllocatorTraits = std::AllocatorTraits<A>;
+
+public:
+	using value_type = AllocatorTraits::value_type;
+	using pointer = AllocatorTraits::pointer;
+	using size_type = AllocatorTraits::size_type;
+
+	Fixed() = delete;
+	Fixed(size_type n) : n_(n)
+	{
+		this->data_ = AllocatorTraits::allocate(this->alloc_, n);
+		for (size_type i = 0; i < n; ++i) AllocatorTraits::construct(this->alloc_, this->data_ + i, value_type(i * 2));
+	}
+	~Fixed()
+	{
+		for (size_type i = 0; i < this->n_; ++i) AllocatorTraits::destroy(this->alloc_, this->data_ + i);
+		AllocatorTraits::deallocate(this->alloc_, this->data_, this->n_);
+	}
+	value_type At(size_type i) const { return this->data_[i]; }
+	static_assert(sizeof(value_type) == sizeof(T), "value_type is T");
+
+private:
+	A alloc_;
+	pointer data_;
+	size_type n_;
+};
+
+template <class Alloc>
+using Rebound = std::AllocatorTraits<Alloc>::rebind_alloc<long>;
+
+i32 Pick(std::PiecewiseConstruct_t, i32 a) { return a; }
+
+i32 main()
+{
+	i32 failures = 0;
+	Fixed<i32> f(4);
+	if (f.At(3) != 6) ++failures;
+	Rebound<std::Allocator<char>> r;
+	long *p = r.allocate(1);
+	*p = 5;
+	if (*p != 5) ++failures;
+	r.deallocate(p, 1);
+	if (Pick(std::piecewiseConstruct, 9) != 9) ++failures;
+	return failures;
+}

@@ -1,0 +1,80 @@
+// spec: std::AllocatorTraits<A> (std::allocator_traits) gives each member A's own where A declares it, otherwise C++'s default: pointer value_type*, size_type usize, difference_type i64, propagate_on_container_* false, is_always_equal whether A is empty, rebind_alloc<T> A's rebind<T>::other, otherwise A's template with T for its first argument; allocate (with a hint where A takes one), deallocate, construct and destroy A's where it has them, otherwise constructAt and destroyAt; max_size the most objects a usize counts; clang and g++ print the same
+// found by the abseil thread (2026-12-21): Blender's abseil, container/fixed_array.h's and container/internal/raw_hash_set.h's `std::allocator_traits<A>` ("'allocator_traits' is not declared", and the static asserts after it)
+struct Counting
+{
+  using value_type = i32;
+  using size_type = u32;
+  using propagate_on_container_move_assignment = std::TrueType;
+
+  i32* allocate(u32 n) { ++this.taken; return new i32[n]; }
+  void deallocate(i32* p, u32) { delete[] p; }
+  template<typename T, typename... Args>
+  void construct(T* p, Args&&... args) { ::new (p) T(std::forward<Args>(args)...); ++this.built; }
+
+  i32 taken = 0;
+  i32 built = 0;
+};
+
+template<typename T, typename Extra>
+struct Tagged
+{
+  using value_type = T;
+  T* allocate(usize n) { return std::Allocator<T>().allocate(n); }
+  void deallocate(T* p, usize n) { std::Allocator<T>().deallocate(p, n); }
+};
+
+struct Item
+{
+  i32 a = 0;
+  i32 b = 0;
+  ~Item() { ++Item::destroyed; }
+  static i32 destroyed = 0;
+};
+
+template<typename T>
+struct Rebinding
+{
+  using value_type = T;
+  template<typename U>
+  struct rebind { using other = Rebinding<U>; };
+  T* allocate(usize n) { return std::Allocator<T>().allocate(n); }
+  void deallocate(T* p, usize n) { std::Allocator<T>().deallocate(p, n); }
+};
+
+template<typename T, i32 N>
+struct Sized
+{
+  using value_type = T;
+  template<typename U>
+  struct rebind { using other = Sized<U, N>; };
+  T* allocate(usize n) { return std::Allocator<T>().allocate(n); }
+  void deallocate(T* p, usize n) { std::Allocator<T>().deallocate(p, n); }
+};
+
+i32 main()
+{
+  using Std = std::AllocatorTraits<std::Allocator<Item>>;
+  std::Allocator<Item> alloc;
+  Item* p = Std::allocate(alloc, 2);
+  Std::construct(alloc, p, 3, 4);
+  Std::construct(alloc, p + 1);
+  std::println(p->a, " ", p->b, " ", p[1].a, " ", std::isSame<Std::pointer, Item*>, " ", std::isSame<Std::size_type, usize>,
+               " ", Std::is_always_equal::value, " ", Std::propagate_on_container_copy_assignment::value);
+  Std::destroy(alloc, p);
+  Std::destroy(alloc, p + 1);
+  Std::deallocate(alloc, p, 2);
+  std::println(Item::destroyed, " ", std::isSame<Std::rebind_alloc<i64>, std::Allocator<i64>>, " ",
+               Std::max_size(alloc) == ~usize(0) / sizeof(Item));
+  using Own = std::AllocatorTraits<Counting>;
+  Counting c;
+  i32* q = Own::allocate(c, 3, nullptr);
+  Own::construct(c, q, 7);
+  std::println(*q, " ", c.taken, " ", c.built, " ", std::isSame<Own::size_type, u32>, " ",
+               Own::propagate_on_container_move_assignment::value, " ", std::isSame<Own::difference_type, i64>);
+  Own::deallocate(c, q, 3);
+  std::println(std::isSame<std::AllocatorTraits<Tagged<i8, f32>>::rebind_alloc<i16>, Tagged<i16, f32>>);
+  std::println(std::isSame<std::AllocatorTraits<Rebinding<i8>>::rebind_alloc<i16>, Rebinding<i16>>, " ",
+               std::isSame<std::AllocatorTraits<Sized<i8, 4>>::rebind_alloc<i16>, Sized<i16, 4>>, " ",
+               std::isSame<std::AllocatorTraits<Sized<i8, 4>>::rebind_traits<f64>::value_type, f64>);
+  return 0;
+}
