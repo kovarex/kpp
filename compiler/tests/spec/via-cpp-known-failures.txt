@@ -13,3 +13,4 @@ fails kpp/debug_info_describes_global_variables_and_enumerators  the PDB has the
 fails kpp/debug_names_spell_a_specialisation_by_its_arguments  the PDB has the C++ back end's classes and functions, as the C++ compiler names them
 fails kpp/tpde_windows_catches_by_scope_table  TPDE's scope tables: the C++ back end's functions are the C++ compiler's, with __CxxFrameHandler's data where the snippet reads __C_specific_handler's scope table
 fails kpp/tpde_windows_cleanup_funclets  TPDE's funclets: the C++ back end's functions are the C++ compiler's, with __CxxFrameHandler's data where the snippet reads __C_specific_handler's scope table
+fails kpp/tpde_windows_locals_read_by_dbghelp  TPDE's CodeView: the C++ back end's functions are the C++ compiler's, whose debug information names the generated C++'s variables (a0, t17, kpp_lp), not the snippet's

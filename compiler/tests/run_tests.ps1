@@ -72,6 +72,10 @@ Add 'lto' (PsCheck 'tests\lto.ps1') -seconds 8
 Add 'sections' (PsCheck 'tests\sections.ps1') -seconds 2
 Add 'debug info' (PsCheck 'tests\debuginfo.ps1') -seconds 8
 Add 'natvis' (PsCheck 'tests\natvis.ps1') -seconds 2
+# The same with KPP_BACKEND=tpde (TPDE's functions, whose CodeView kpp writes: docs/compile-speed.md, "The back end"),
+# when this kpp has TPDE.
+Add 'debug info tpde' ((PsCheck 'tests\debuginfo.ps1') + @('-Backend', 'tpde')) -seconds 8 -skip @{ 3 = 'debug info tpde (no TPDE in this kpp)' }
+Add 'natvis tpde' ((PsCheck 'tests\natvis.ps1') + @('-Backend', 'tpde')) -seconds 2 -skip @{ 3 = 'natvis tpde (no TPDE in this kpp)' }
 # Paths near MAX_PATH: kpp's error for a too long --exe, the spec runner's short names (tests\longpaths.ps1).
 Add 'long paths' (PsCheck 'tests\longpaths.ps1') -seconds 9
 # --target (tests\targets.ps1): Linux run under WSL, skipped without it (3) or when it does not answer

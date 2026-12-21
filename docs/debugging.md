@@ -71,7 +71,13 @@ kpp --debug-info --exe out.exe program.kpp
 `tests\debuginfo.ps1` (run by run_tests.cmd) builds `tests\debuginfo\lines.kpp`, runs it and checks the lines of each
 of its functions in the PDB (llvm-pdbutil) against `lines.expected`, then `tests\debuginfo\values.kpp` as one module
 and as 64, and its variables and types in the PDB against `values.expected`, then `tests\debuginfo\tests.kpp` with
-`--tests`, its tests' and runner's names and file; determinism.ps1 checks that the IR with `--debug-info` does not
+`--tests`, its tests' and runner's names and file. With `-Backend tpde` (run_tests' `debug info tpde`) it builds them
+with `KPP_BACKEND=tpde`, TPDE's functions with the CodeView kpp writes ([compile-speed.md](compile-speed.md), "The back
+end"), values.kpp as 2 modules and 64 (a build of one module is clang's), against `lines.tpde.expected` (TPDE lays out a
+loop's blocks in another order and writes no code, so no line, for a `do`'s branch to its body) and
+`values.tpde.expected` (a lambda's captures, read through a slot holding their address, have a reference to their type,
+and the globals and constants of TPDE's modules have no CodeView);
+natvis.ps1 takes `-Backend tpde` too. determinism.ps1 checks that the IR with `--debug-info` does not
 depend on the thread count. The spec's language/throw_from_handler_cleans_up_enclosing_scope builds with
 `--debug-info`: LLVM's verifier checks a handler's cleanups only in a module with debug information.
 

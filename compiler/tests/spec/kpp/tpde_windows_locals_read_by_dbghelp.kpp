@@ -1,0 +1,171 @@
+// spec: on Windows x64 a debug build's TPDE (KPP_BACKEND=tpde) with --debug-info describes its functions' variables in the PDB so that dbghelp, which Visual Studio reads them through, finds each one in scope at the code running and reads its value at the place it names, from the frame the unwind tables give: parameters (an i32, a struct and a String passed by value, which Win64 passes by address: the debug information reads them through that address), locals of every size, a loop's `i` in each of two loops (each loop's own, and the other's not in scope), a local of a block inside the second loop, and the same function's variables from the cleanup funclet that destroys its locals while an exception passes (`first loop: big 987654321012, byValue 77, i 2, ...`, `funclet: big 987654321012, byValue 77, ...`); a release build reads none (`release: locals not read`)
+// found by task C5 of TPDE's Windows port (2026-12-21): Wine's dbghelp, the cloud's, reads a frame-pointer-relative variable at rsp whatever its function's frame says, so only real Windows checks where TPDE's frames put them
+// arch: x86_64 (TPDE's processor)
+// env: KPP_BACKEND=tpde
+// target: windows (dbghelp.h and the PDB, windows.h's RtlVirtualUnwind)
+// kpp: --debug-info --lib -ldbghelp
+extern "C" import "windows.h";
+extern "C" import "dbghelp.h";
+
+struct Pair
+{
+  i32 first = 0;
+  i64 second = 0;
+};
+
+struct Thrown
+{
+  i32 value = 0;
+};
+
+// The frame whose variables eachLocal reads: its rbp and rsp, as the unwind gave them.
+u64 frameRbp = 0;
+u64 frameRsp = 0;
+// Whether this runs under Wine, whose dbghelp names rsp (335) for a variable at the frame pointer.
+bool underWine = false;
+std::Vector<std::String> seen;
+
+// One variable dbghelp lists, read at its register (334 rbp, 335 rsp) plus its offset; by its name, as this snippet's
+// functions declare it. A variable at no such place is listed with what dbghelp says of it.
+private BOOL eachLocal(SYMBOL_INFO* info, ULONG, void*)
+{
+  std::String name = std::StringView(info->Name);
+  if (!(info->Flags & SYMFLAG_REGREL) || (info->Register != 334 && info->Register != 335))
+  {
+    seen.push_back(std::toString(name, " at flags ", std::hex(u64(info->Flags)), " register ", u64(info->Register)));
+    return TRUE;
+  }
+  u64 base = info->Register == 334 || underWine ? frameRbp : frameRsp;
+  usize at = usize(i64(base) + i64(info->Address));
+  std::String line = name;
+  line << " ";
+  if (name == "byValue")
+    line << (*(Pair**)at)->second;
+  else if (name == "text")
+    line << **(std::String**)at;
+  else if (name == "pair")
+    line << ((Pair*)at)->second;
+  else if (name == "big")
+    line << *(i64*)at;
+  else if (name == "guard")
+    line << *(i32*)at;
+  else if (info->Size == 4)
+    line << *(i32*)at;
+  else
+    line << "of " << u64(info->Size) << " bytes";
+  seen.push_back(line);
+  return TRUE;
+}
+
+// Prints the variables dbghelp has for the frame `up` frames above this function's caller (0: the caller's), sorted by
+// name.
+[[noinline]] void readLocals(i32 up, std::StringView title)
+{
+  if constexpr (!config::debug)
+  {
+    (void)up;
+    return;
+  }
+  CONTEXT context = {};
+  RtlCaptureContext(&context);
+  for (i32 frame = 0; frame <= up; ++frame)
+  {
+    DWORD64 base = 0;
+    RUNTIME_FUNCTION* entry = RtlLookupFunctionEntry(context.Rip, &base, nullptr);
+    if (!entry)
+    {
+      std::println(title, ": no function entry");
+      return;
+    }
+    void* handlerData = nullptr;
+    DWORD64 establisher = 0;
+    RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, context.Rip, entry, &context, &handlerData, &establisher, nullptr);
+  }
+  frameRbp = context.Rbp;
+  frameRsp = context.Rsp;
+  HANDLE process = GetCurrentProcess();
+  static bool started = false;
+  if (!started)
+  {
+    char directory[MAX_PATH] = {};
+    for (DWORD i = GetModuleFileNameA(nullptr, directory, MAX_PATH); i > 0; --i)
+      if (directory[i - 1] == '\\')
+      {
+        directory[i - 1] = 0;
+        break;
+      }
+    if (!SymInitialize(process, directory, TRUE))
+    {
+      std::println(title, ": no SymInitialize");
+      return;
+    }
+    started = true;
+    underWine = GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version") != nullptr;
+  }
+  IMAGEHLP_STACK_FRAME frame = {};
+  frame.InstructionOffset = context.Rip - 1;
+  frame.FrameOffset = context.Rbp;
+  frame.StackOffset = context.Rsp;
+  SymSetContext(process, &frame, nullptr);
+  seen.clear();
+  if (!SymEnumSymbols(process, 0, nullptr, &eachLocal, nullptr))
+  {
+    std::println(title, ": SymEnumSymbols failed ", u64(GetLastError()));
+    return;
+  }
+  std::sort(seen.begin(), seen.end());
+  std::String line = title;
+  line << ":";
+  for (usize i = 0; i < seen.size(); ++i)
+    line << (i == 0 ? " " : ", ") << seen[i];
+  std::println(line);
+}
+
+// A local whose destructor reads its function's variables: run by the cleanup funclet while an exception passes
+// (readLocals, then this destructor, then the funclet).
+struct Reader
+{
+  ~Reader() { readLocals(1, "funclet"); }
+
+  i32 mark = 99;
+};
+
+[[noinline]] void thrower(i32 value)
+{
+  throw Thrown(value);
+}
+
+[[noinline]] i32 probe(i32 parameter, Pair byValue, std::String text)
+{
+  Reader guard;
+  i32 small = 1234567;
+  i64 big = 987654321012;
+  Pair pair(7, 4242);
+  for (i32 i = 0; i < 3; ++i)
+    if (i == 2)
+      readLocals(0, "first loop");
+  for (i32 i = 10; i < 12; ++i)
+  {
+    i32 inner = i * 100;
+    if (i == 11)
+      readLocals(0, "second loop");
+    small += inner;
+  }
+  thrower(small + i32(big % 10) + pair.first + parameter + i32(byValue.second) + i32(text.size()) + guard.mark);
+  return 0;
+}
+
+int main()
+{
+  if constexpr (!config::debug)
+    std::println("release: locals not read");
+  try
+  {
+    probe(5, Pair(1, 77), "kept text");
+  }
+  catch (const Thrown& thrown)
+  {
+    std::println("thrown ", thrown.value);
+  }
+  return 0;
+}

@@ -1,0 +1,4 @@
+first loop: big 987654321012, byValue 77, guard 99, i 2, pair 4242, parameter 5, small 1234567, text kept text
+second loop: big 987654321012, byValue 77, guard 99, i 11, inner 1100, pair 4242, parameter 5, small 1235567, text kept text
+funclet: big 987654321012, byValue 77, guard 99, pair 4242, parameter 5, small 1236667, text kept text
+thrown 1236866

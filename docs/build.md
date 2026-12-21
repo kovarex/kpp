@@ -1743,9 +1743,9 @@ game's source.
   under WSL (skipped with a notice when WSL does not answer). What it leaves out runs here on every push.
 - **spec:** `compiler\tests\spec.cmd --no-doc --shard I/N` in debug and `--via-cpp` (2 shards each), `--release`,
   `--debug-info` and windows-gnu (`--target windows-gnu --release`, what an installation's `kpp --release` builds; 4
-  shards each), and tpde (the debug build with `KPP_BACKEND=tpde`, TPDE's functions beside LLVM's in each module's
-  object, [compile-speed.md](compile-speed.md), "The back end"; one shard; the snippets
-  compiler/tests/spec/tpde-windows-known-failures.txt lists are known): 17 jobs. A shard is every Nth snippet of the sorted list (run_spec.py), so each gets a share of every
+  shards each), and tpde (the debug build with `KPP_BACKEND=tpde` and `--debug-info`, TPDE's functions and their CodeView beside
+  LLVM's in each module's object, [compile-speed.md](compile-speed.md), "The back end"; 2 shards; the snippets
+  compiler/tests/spec/tpde-windows-known-failures.txt lists are known): 18 jobs. A shard is every Nth snippet of the sorted list (run_spec.py), so each gets a share of every
   area; each ends with its own `spec: ALL PASSED (...; shard I/N)` line and exit code, and the run is green only when
   all of them are. The `--debug-info` shards read each module the back end inside kpp compiles with kpp's reader of
   its IR and with LLVM's parser, and fail where the two differ (`KPP_IR_READER=check`,
