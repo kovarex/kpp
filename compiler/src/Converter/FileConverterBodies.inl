@@ -40,6 +40,47 @@
       return macro != objectMacros.end() && macroHoldsAt(macro->first, toks[s->token].offset) && isFallthroughAttribute(macro->second);
     }
 
+    // A switch whose every case label is a stream's format flag (`switch (flags & std::ios::basefield) { case std::ios::hex:
+    // ...`, abseil's int128.cc): C++ switches on fmtflags' integer, which the library's FormatFlags is only by bits(), as
+    // kpp switches on no flags type. The condition and each label are written as their bits: `switch ((flags &
+    // std::Ios::basefield).bits()) { case std::Ios::hex.bits():`, the same integers C++ compares. A switch with any
+    // other label stays as written.
+    void switchOnStreamFlags(SwitchStmt* sw)
+    {
+      static const std::set<std::string_view> formatFlags = {"dec", "hex", "oct", "fixed", "scientific", "left", "right",
+        "internal", "boolalpha", "showbase", "showpoint", "showpos", "skipws", "unitbuf", "uppercase", "basefield",
+        "adjustfield", "floatfield"};
+      if (in.c || sw->init || !sw->body || sw->body->kind != NodeKind::BlockStmt || sw->token + 1 >= toks.size() ||
+          !toks[sw->token].is(Kw::switch_) || !toks[sw->token + 1].is(P::LParen))
+        return;
+      uint32_t close = closingParenToken(sw->token + 1);
+      if (close == UINT32_MAX)
+        return;
+      std::vector<uint32_t> names; // each label's flag's name token
+      for (Stmt* st : static_cast<BlockStmt*>(sw->body)->stmts)
+      {
+        if (st->kind == NodeKind::DefaultStmt)
+          continue;
+        if (st->kind != NodeKind::CaseStmt)
+          continue;
+        auto* c = static_cast<CaseStmt*>(st);
+        // `case std::ios::NAME:` or `case std::ios_base::NAME:`, alone
+        uint32_t k = c->token;
+        if (c->rangeEnd || !c->moreValues.empty() || k + 6 >= toks.size() || !toks[k].is(Kw::case_) || spelling(k + 1) != "std" ||
+            !toks[k + 2].is(P::ColonColon) || (spelling(k + 3) != "ios" && spelling(k + 3) != "ios_base") ||
+            !toks[k + 4].is(P::ColonColon) || !formatFlags.count(spelling(k + 5)) || !toks[k + 6].is(P::Colon))
+          return;
+        names.push_back(k + 5);
+      }
+      if (names.empty())
+        return;
+      insert(endOffset(sw->token + 1), "(");
+      insert(toks[close].offset, ").bits()");
+      for (uint32_t n : names)
+        insert(endOffset(n), ".bits()");
+      counts.add("switches on a stream's format flags written on their bits");
+    }
+
     void walkSwitchBody(Stmt* body, Decl* owner)
     {
       if (!body || body->kind != NodeKind::BlockStmt)
@@ -1486,6 +1527,7 @@
         case NodeKind::SwitchStmt:
         {
           auto* sw = static_cast<SwitchStmt*>(s);
+          switchOnStreamFlags(sw);
           walkStmt(sw->init, owner);
           walkNode(sw->cond, owner);
           walkSwitchBody(sw->body, owner);
