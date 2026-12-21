@@ -28,7 +28,8 @@ bool inLambda = false;
 std::Vector<std::String> seen;
 
 // One variable dbghelp lists, read at its register (334 rbp, 335 rsp) plus its offset; by its name, as this snippet's
-// functions declare it. A variable at no such place is listed with what dbghelp says of it.
+// functions declare it (Windows' dbghelp gives no local's size). A variable at no such place is listed with what dbghelp
+// says of it.
 private BOOL eachLocal(SYMBOL_INFO* info, ULONG, void*)
 {
   std::String name = std::StringView(info->Name);
@@ -53,12 +54,10 @@ private BOOL eachLocal(SYMBOL_INFO* info, ULONG, void*)
     line << **(std::String**)at;
   else if (name == "pair")
     line << ((Pair*)at)->second;
-  else if (name == "guard")
-    line << *(i32*)at;
-  else if (info->Size == 4)
-    line << *(i32*)at;
+  else if (name == "peek")
+    line << "(a closure)";
   else
-    line << "of " << u64(info->Size) << " bytes";
+    line << *(i32*)at; // (the i32s; SYMBOL_INFO's Size is no variable's size on Windows)
   seen.push_back(line);
   return TRUE;
 }
