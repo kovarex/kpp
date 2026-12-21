@@ -4784,6 +4784,14 @@ auto GlobalScope::Impl::compareOperandConversions(const Ty* operand, int rankA, 
   if (rankA >= 3 && rankB >= 3)
     if (int order = compareUserDefined(operand, paramA, rankA + 1, paramB, rankB + 1); order != 2)
       return order;
+  // (an object converted to two of its bases: the nearer is the better, [over.ics.rank] 4.4)
+  if (rankA == 2 && rankB == 2 && paramA && paramB)
+  {
+    const Ty* a = types.unqualified(types.stripRef(paramA));
+    const Ty* b = types.unqualified(types.stripRef(paramB));
+    if (a->kind == TyKind::Class && b->kind == TyKind::Class && a != b)
+      return isBaseClass(b, a) ? -1 : isBaseClass(a, b) ? 1 : 0;
+  }
   return rankA < rankB ? -1 : rankA > rankB ? 1 : 0;
 }
 
@@ -5529,21 +5537,57 @@ auto GlobalScope::Impl::chooseEnumComparison(P op, std::vector<EnumComparisonCan
   return std::nullopt;
 }
 
-auto GlobalScope::Impl::memberOperatorRanks(FunctionDecl* f, const Subst& subst, const Ty* rhs, size_t arity, std::vector<const Ty*>* params)
-  -> std::vector<int>
+auto GlobalScope::Impl::operatorObjectRank(FunctionDecl* f, const Ty* lhs, const Ty** param) -> int
+{
+  if (param)
+    *param = nullptr;
+  const Ty* cls = lhs ? types.unqualified(types.stripRef(lhs)) : nullptr;
+  Decl* owner = f ? owningClassOf(f) : nullptr;
+  if (!cls || cls->kind != TyKind::Class || !cls->isKnown() || types.isDependent(cls) || !owner || owner->kind != NodeKind::ClassDecl || cls->decl == owner)
+    return 0;
+  ClassDecl* def = classDefinition(cls);
+  if (!def || def == owner)
+    return 0;
+  // (a using-declaration's: a member of the class it is written in, [over.match.funcs] 4)
+  Decl* declaring = owner;
+  if (uint32_t symbol = usingSymbol(f); symbol != UINT32_MAX && owner->ownScope && def->ownScope)
+  {
+    std::vector<std::pair<UsingNameDecl*, Scope*>> usings;
+    usingsOnPath(def->ownScope, owner->ownScope, symbol, usings);
+    for (auto [u, in] : usings)
+    {
+      if (in == def->ownScope)
+        return 0;
+      if (in->owner && declaring == owner)
+        declaring = in->owner; // (the first on the way: the nearest)
+    }
+  }
+  const Ty* base = baseOfClass(cls, declaring);
+  if (!base)
+    base = baseOfClass(cls, owner);
+  if (!base || types.unqualified(base) == cls)
+    return 0;
+  if (param)
+    *param = types.lref(types.qualified(types.unqualified(base), true, false));
+  return 2; // (a derived-to-base conversion, as conversionRank's 3 is in memberOperatorRanks')
+}
+
+auto GlobalScope::Impl::memberOperatorRanks(FunctionDecl* f, const Subst& subst, const Ty* lhs, const Ty* rhs, size_t arity,
+                                             std::vector<const Ty*>* params) -> std::vector<int>
 {
   if (!f || !f->templateParams.empty())
     return {};
   const Ty* ft = declaredTypeOf(f, subst.empty() ? nullptr : &subst, 0);
   if (!ft || ft->kind != TyKind::Function || (arity == 2 && ft->args.empty()))
     return {};
-  // The object binds the implicit object parameter as the free operator's first parameter binds
-  // it (a reference to its class, or to the base declaring the member): taken as no conversion,
-  // which the free one's first operand has to match to be better. Exact and qualification ranks
-  // are one here: their order is C++'s tie-breakers', not ranked against a member.
-  std::vector<int> ranks{0};
+  // The object binds the implicit object parameter, a reference to the class declaring the member: no conversion for an
+  // object of that class, a derived-to-base one for an inherited member, which a free operator taking the object's own
+  // class beats ([over.match.funcs] 4, [over.best.ics] 6; operatorObjectRank). Exact and qualification ranks are one here:
+  // their order is C++'s tie-breakers', not ranked against a member.
+  const Ty* objectParam = nullptr;
+  std::vector<int> ranks{operatorObjectRank(f, lhs, &objectParam)};
   if (params)
-    *params = {nullptr};
+    *params = {objectParam};
   if (arity == 2)
   {
     ranks.push_back(std::max(1, conversionRank(rhs, ft->args[0])) - 1);
@@ -5565,34 +5609,41 @@ auto GlobalScope::Impl::binaryOperatorRanks(FunctionDecl* f, const Subst& subst,
     std::vector<const Ty*> operands;
     if (!member)
       operands.push_back(lhs);
-    operands.push_back(rhs);
+    if (rhs)
+      operands.push_back(rhs);
     deduceCall(f, declaredTypeOf(f, deduced.empty() ? nullptr : &deduced, 0), operands, deduced);
     for (Decl* p : f->templateParams)
       if (const Ty* bound = deduced.find(p); !bound || !bound->isKnown() || types.isDependent(bound))
         return {};
   }
   const Ty* ft = declaredTypeOf(f, deduced.empty() ? nullptr : &deduced, 0);
-  if (!ft || ft->kind != TyKind::Function || types.isDependent(ft) || mentionsUnknown(ft) || ft->args.size() < (member ? 1u : 2u))
+  if (!ft || ft->kind != TyKind::Function || types.isDependent(ft) || mentionsUnknown(ft) || ft->args.size() < (member ? 0u : 1u) + (rhs ? 1u : 0u))
     return {};
-  std::vector<int> ranks;
-  if (member)
-    ranks = {0, std::max(1, conversionRank(rhs, ft->args[0])) - 1};
-  else
-    ranks = {std::max(1, conversionRank(lhs, ft->args[0])) - 1, std::max(1, conversionRank(rhs, ft->args[1])) - 1};
+  const Ty* objectParam = nullptr;
+  std::vector<int> ranks{member ? operatorObjectRank(f, lhs, &objectParam) : std::max(1, conversionRank(lhs, ft->args[0])) - 1};
+  if (rhs)
+    ranks.push_back(std::max(1, conversionRank(rhs, ft->args[member ? 0 : 1])) - 1);
   for (int r : ranks)
     if (r >= NotViable - 1)
       return {};
   if (params)
-    *params = member ? std::vector<const Ty*>{nullptr, ft->args[0]} : std::vector<const Ty*>{ft->args[0], ft->args[1]};
+  {
+    *params = {member ? objectParam : ft->args[0]};
+    if (rhs)
+      params->push_back(ft->args[member ? 0 : 1]);
+  }
   return ranks;
 }
 
-auto GlobalScope::Impl::memberOperatorExact(FunctionDecl* f, const Subst& subst, const Ty* rhs, size_t arity) -> bool
+auto GlobalScope::Impl::memberOperatorExact(FunctionDecl* f, const Subst& subst, const Ty* lhs, const Ty* rhs, size_t arity) -> bool
 {
+  // (an inherited member converts the object to the base that declares it)
+  if (operatorObjectRank(f, lhs, nullptr) != 0)
+    return false;
   // (a template's specialization is not: a non-template free operator taking the operands as well beats it)
   if (f && !f->templateParams.empty())
     return arity < 2;
-  std::vector<int> ranks = memberOperatorRanks(f, subst, rhs, arity);
+  std::vector<int> ranks = memberOperatorRanks(f, subst, lhs, rhs, arity);
   return ranks.empty() || arity < 2 || ranks[1] == 0;
 }
 
@@ -5655,47 +5706,50 @@ auto GlobalScope::Impl::compareFreeWithMember(FunctionDecl* free, const Subst& f
   // A template's specialization is ranked by the operands it deduces from (binaryOperatorRanks); of
   // two alike, the non-template wins ([over.match.best] 2.4: `out << 3` with a member `template<class
   // T> Out& operator<<(const T&)` beside `Out& operator<<(Out&, int)` called the member;
-  // language/non_template_operator_beats_member_template). Two templates are not ranked here.
+  // language/non_template_operator_beats_member_template). Two templates are ranked by their operands' conversions
+  // alone: which of two taking them alike is more specialized is not decided here (2).
   bool freeTemplate = free && !free->templateParams.empty();
   bool memberTemplate = member && !member->templateParams.empty();
-  if (arity != 2 || !free || !member || (freeTemplate && memberTemplate))
+  if ((arity != 1 && arity != 2) || !free || !member)
     return 2;
   std::vector<const Ty*> memberParams, freeParams;
-  std::vector<int> mine = memberTemplate ? binaryOperatorRanks(member, memberSubst, true, lhs, rhs, &memberParams)
-                                         : memberOperatorRanks(member, memberSubst, rhs, arity, &memberParams);
-  if (mine.size() != 2)
+  std::vector<int> mine = memberTemplate ? binaryOperatorRanks(member, memberSubst, true, lhs, arity == 2 ? rhs : nullptr, &memberParams)
+                                         : memberOperatorRanks(member, memberSubst, lhs, rhs, arity, &memberParams);
+  if (mine.size() != arity)
     return 2;
-  int first, second;
+  std::vector<int> theirs;
   if (freeTemplate)
   {
-    std::vector<int> theirs = binaryOperatorRanks(free, freeSubst, false, lhs, rhs, &freeParams);
-    if (theirs.size() != 2)
-      return -1; // (the free one does not take them, or is not known to)
-    first = theirs[0];
-    second = theirs[1];
+    theirs = binaryOperatorRanks(free, freeSubst, false, lhs, arity == 2 ? rhs : nullptr, &freeParams);
+    if (theirs.size() != arity)
+      return memberTemplate ? 2 : -1; // (the free one does not take them, or is not known to)
   }
   else
   {
     const Ty* ft = declaredTypeOf(free, freeSubst.empty() ? nullptr : &freeSubst, 0);
-    if (!ft || ft->kind != TyKind::Function || ft->args.size() != 2)
+    if (!ft || ft->kind != TyKind::Function || ft->args.size() != arity)
       return 2;
-    first = std::max(1, conversionRank(lhs, ft->args[0])) - 1;
-    second = std::max(1, conversionRank(rhs, ft->args[1])) - 1;
-    if (first >= NotViable - 1 || second >= NotViable - 1)
-      return -1; // (the free one does not take them)
-    freeParams = {ft->args[0], ft->args[1]};
+    for (size_t i = 0; i < arity; ++i)
+    {
+      theirs.push_back(std::max(1, conversionRank(i ? rhs : lhs, ft->args[i])) - 1);
+      if (theirs.back() >= NotViable - 1)
+        return -1; // (the free one does not take them)
+      freeParams.push_back(ft->args[i]);
+    }
   }
   // Two user-defined conversions of an operand by two functions are alike, whatever binds the value (compareUserDefined):
   // `s == r` of a String and a RefNull whose `operator String()` the member's `const String&` takes, beside operator==(Ref,
   // Ref) whose constructors convert both, calls the member, which takes s as it is. Until 2026-12-15 the value taken by
   // value ranked above the one bound to a `const String&`, so the free one tied with it there ("ambiguous"), and with the
   // operands reversed won, silently another function than C++'s (classes/operator_conversions_by_two_functions_are_alike).
-  int left = compareOperandConversions(lhs, first, freeParams[0], mine[0], memberParams[0]);
-  int right = compareOperandConversions(rhs, second, freeParams[1], mine[1], memberParams[1]);
+  int left = compareOperandConversions(lhs, theirs[0], freeParams[0], mine[0], memberParams[0]);
+  int right = arity == 2 ? compareOperandConversions(rhs, theirs[1], freeParams[1], mine[1], memberParams[1]) : 0;
   if (left <= 0 && right <= 0 && (left < 0 || right < 0))
     return 1;
   if (left >= 0 && right >= 0 && (left > 0 || right > 0))
     return -1;
+  if (freeTemplate && memberTemplate)
+    return 2;
   if (left == 0 && right == 0 && freeTemplate != memberTemplate)
     return memberTemplate ? 1 : -1;
   return 0;

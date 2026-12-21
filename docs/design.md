@@ -3774,6 +3774,14 @@ in a member or friend of a derived class.
   for a class without a definition. A loader asks it: a struct's own `(Deserialiser&)` constructor loads it, else it
   is default-constructed and loaded field by field.
 
+**An operator a class inherits takes the object as its base.** A class's member operators and the free ones are ranked
+together ([over.match.oper]), and the object of a member that a base declares is converted to that base, a conversion
+as any argument's ([over.match.funcs] 4, [over.best.ics] 6): `size * 0.5f` of a class with `friend Size operator*(const
+Size&, float)`, whose base has an operator*(float), calls the friend, and so do `size *= 2.0f`, `-size`, `size == other`
+and what the language compares by itself (a defaulted == of a class holding it, a range-for's `begin != end`). A member
+that a using-declaration brings in is the class's own. A free operator better for one operand and worse for the other
+is ambiguous with the member: an error.
+
 **A comparison's operators and its rewritten candidates are ranked together.** `a == b`, `a != b` and the relations
 rank the operators that take the operands as written beside the rewritten candidates, forward and reversed, as C++
 ranks them all ([over.match.oper] 3.4, [over.match.best]). A tie among the operators that take the operands is an

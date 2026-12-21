@@ -1587,6 +1587,8 @@ auto codegen::Emitter::iteratorLoop(RangeForStmt* f, Value begin, Value end) -> 
   {
     compare = findMemberFunction(begin.ty, "operator==", argTypes, begin.ty, f, &in);
     negate = true;
+    if (freeOperatorBeats(compare, in, P::EqEq, types.lref(types.stripRef(begin.ty)), isClass(end.ty) ? types.lref(types.stripRef(end.ty)) : end.ty, f))
+      compare = nullptr;
   }
   std::string cL, bL, sL, eL;
   if (!compare)
@@ -1665,6 +1667,14 @@ auto codegen::Emitter::iteratorLoop(RangeForStmt* f, Value begin, Value end) -> 
   // language/range_for_break_and_continue_destroy_the_loop_variable).
   size_t outside = scopes.size();
   pushScope();
+  // (`*it` and `++it` are the iterator's own operators or its bases'; a free one better than an inherited one is no call made here)
+  for (auto [name, op] : {std::pair<const char*, P>{"operator*", P::Star}, {"operator++", P::PlusPlus}})
+  {
+    const Ty* declaring = nullptr;
+    FunctionDecl* inherited = findMemberFunction(begin.ty, name, {}, begin.ty, f, &declaring);
+    if (freeOperatorBeats(inherited, declaring, op, types.lref(types.stripRef(begin.ty)), nullptr, f))
+      unsupported(f, "a range-for over " + types.toString(types.stripRef(begin.ty), &symbols) + ", whose free " + name + " takes it better than the one it inherits");
+  }
   // The loop variable from `*it`: a reference binds to the element, a value copies it.
   auto* v = static_cast<VariableDecl*>(f->var);
   const Ty* vt = declType(v);

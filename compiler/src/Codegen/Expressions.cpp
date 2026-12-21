@@ -2824,7 +2824,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
     // On the object's const as the checker typed it (`~blankPosition` of a const one captured by
     // reference: `const BaseClass& operator~() const`).
     const Ty* object = constObject(u->operand) ? types.qualified(ct, true, ct->isVolatile) : ct;
-    if (FunctionDecl* member = findMemberFunction(ct, operatorName(op), {}, object, u, &in))
+    if (FunctionDecl* member = findMemberFunction(ct, operatorName(op), {}, object, u, &in); member && !freeOperatorBeats(member, in, op, operand, nullptr, u))
       verifyOperatorCall(u, OperatorCall::Function, member, true);
     else
     {
@@ -3263,14 +3263,8 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
     // them together, as the checker does (classes/operator_member_and_free_ranked_together).
     if (member && op != P::Assign && b->lhs->ty && b->rhs->ty && b->lhs->ty->isKnown() && b->rhs->ty->isKnown())
     {
-      const Ty* la = argumentType(b->lhs, b->lhs->ty, types);
-      const Ty* ra = argumentType(b->rhs, b->rhs->ty, types);
-      if (FunctionDecl* f = global.findFreeOperator(uint32_t(op), la, ra, currentFunction))
-      {
-        const Ty* friendOf = friendClass(f, {la, ra}, b);
-        if (global.freeOperatorBeatsMember(f, friendOf ? global.classArgsOf(friendOf) : TemplateArgs{}, member, global.classArgsOf(foundIn), la, ra))
-          member = nullptr;
-      }
+      if (freeOperatorBeats(member, foundIn, op, argumentType(b->lhs, b->lhs->ty, types), argumentType(b->rhs, b->rhs->ty, types), b))
+        member = nullptr;
     }
     if (member)
     {
@@ -3563,6 +3557,8 @@ auto codegen::Emitter::orderOfObjects(const std::string& a, const std::string& b
   const Ty* foundIn = nullptr;
   std::vector<const Ty*> argTypes{types.lref(types.qualified(t, true, false))};
   FunctionDecl* op = findMemberFunction(t, "operator<=>", argTypes, t, at, &foundIn);
+  if (freeOperatorBeats(op, foundIn, P::Spaceship, argTypes[0], argTypes[0], at))
+    op = nullptr;
   if (ClassDecl* u = typedUnionOf(t, at); u && (!op || (op->flags & DF_Default)))
     return typedUnionOrder(u, a, b, t, at); // the alternative held, then its values (design.md 8.5)
   if (!op)
@@ -3688,10 +3684,27 @@ auto codegen::Emitter::orderOfArrays(const std::string& a, const std::string& b,
   return load(slot, types.intType(8), at);
 }
 
+auto codegen::Emitter::freeOperatorBeats(FunctionDecl* member, const Ty* foundIn, P op, const Ty* first, const Ty* second, Node* at) -> bool
+{
+  FunctionDecl* f = member && foundIn ? global.findFreeOperator(uint32_t(op), first, second, currentFunction) : nullptr;
+  if (!f)
+    return false;
+  std::vector<const Ty*> operands{first};
+  if (second)
+    operands.push_back(second);
+  const Ty* friendOf = friendClass(f, operands, at);
+  return global.freeOperatorBeatsMember(f, friendOf ? global.classArgsOf(friendOf) : TemplateArgs{}, member, global.classArgsOf(foundIn), first, second);
+}
+
 auto codegen::Emitter::rewrittenComparison(BinaryExpr* b, P op, const Ty* lt, const Ty* rt) -> std::optional<Value>
 {
   Expr* rhsExpr = b->rhs;
   Span<Expr*> one{&rhsExpr, 1};
+  auto freeBeats = [&](FunctionDecl* member, const Ty* foundIn, P which, Expr* first, Expr* second)
+  {
+    return member && first->ty && second && second->ty && first->ty->isKnown() && second->ty->isKnown() &&
+           freeOperatorBeats(member, foundIn, which, argumentType(first, first->ty, types), argumentType(second, second->ty, types), b);
+  };
   auto reversed = [&]() -> std::optional<Value>
   {
     // `3 == id` through Id::operator==(int): the operands the other way round.
@@ -3700,7 +3713,8 @@ auto codegen::Emitter::rewrittenComparison(BinaryExpr* b, P op, const Ty* lt, co
     if (rt && isClass(rt))
     {
       const Ty* foundIn = nullptr;
-      if (findMemberFunction(types.unqualified(rt), "operator==", argTypesOf(left), types.unqualified(rt), b, &foundIn, true))
+      if (FunctionDecl* member = findMemberFunction(types.unqualified(rt), "operator==", argTypesOf(left), types.unqualified(rt), b, &foundIn, true);
+          member && !freeBeats(member, foundIn, P::EqEq, b->rhs, b->lhs))
         return callRvalue(operatorCall(rvalue(b->rhs), "operator==", left, b, true), b);
     }
     // `a == b` through a free operator==(const B&, const A&), function templates among them: the
@@ -3749,7 +3763,8 @@ auto codegen::Emitter::rewrittenComparison(BinaryExpr* b, P op, const Ty* lt, co
   {
     std::string name = operatorName(which);
     const Ty* foundIn = nullptr;
-    if (isClass(lt) && findMemberFunction(types.unqualified(lt), name, argTypesOf(one), types.unqualified(lt), b, &foundIn, true))
+    if (FunctionDecl* member = isClass(lt) ? findMemberFunction(types.unqualified(lt), name, argTypesOf(one), types.unqualified(lt), b, &foundIn, true) : nullptr;
+        member && !freeBeats(member, foundIn, which, b->lhs, b->rhs))
       return callRvalue(operatorCall(rvalue(b->lhs), name, one, b, true, operatorResult(b)), b);
     if (b->lhs->ty && b->rhs && b->rhs->ty && b->lhs->ty->isKnown() && b->rhs->ty->isKnown())
       if (std::optional<Value> free = freeCall(which, b->lhs, b->rhs))
@@ -3779,7 +3794,9 @@ auto codegen::Emitter::rewrittenComparison(BinaryExpr* b, P op, const Ty* lt, co
     Expr* lhsExpr = b->lhs;
     Span<Expr*> left{&lhsExpr, 1};
     const Ty* foundIn = nullptr;
-    if (rt && isClass(rt) && findMemberFunction(types.unqualified(rt), "operator<=>", argTypesOf(left), types.unqualified(rt), b, &foundIn, true))
+    if (FunctionDecl* member = rt && isClass(rt) ? findMemberFunction(types.unqualified(rt), "operator<=>", argTypesOf(left), types.unqualified(rt), b, &foundIn, true)
+                                                 : nullptr;
+        member && !freeBeats(member, foundIn, P::Spaceship, b->rhs, b->lhs))
       return threeWayResultHolds(swapped, callRvalue(operatorCall(rvalue(b->rhs), "operator<=>", left, b, true), b), b);
     // `2 < o` through a free operator<=>(const O&, int).
     if (b->lhs->ty && b->rhs && b->rhs->ty && b->lhs->ty->isKnown() && b->rhs->ty->isKnown())
@@ -3882,7 +3899,8 @@ auto codegen::Emitter::rewrittenComparison(BinaryExpr* b, P op, const Ty* lt, co
       Span<Expr*> left{&lhsExpr, 1};
       const Ty* foundIn = nullptr;
       std::optional<Value> reversedCall;
-      if (findMemberFunction(types.unqualified(rt), "operator<=>", argTypesOf(left), types.unqualified(rt), b, &foundIn, true))
+      if (FunctionDecl* member = findMemberFunction(types.unqualified(rt), "operator<=>", argTypesOf(left), types.unqualified(rt), b, &foundIn, true);
+          member && !freeBeats(member, foundIn, P::Spaceship, b->rhs, b->lhs))
         reversedCall = callRvalue(operatorCall(rvalue(b->rhs), "operator<=>", left, b, true), b);
       else if (b->lhs->ty && b->rhs->ty && b->lhs->ty->isKnown() && b->rhs->ty->isKnown())
         reversedCall = freeCall(P::Spaceship, b->rhs, b->lhs); // `2 <=> m` through a free operator<=>(const M&, int)

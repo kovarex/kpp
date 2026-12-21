@@ -638,18 +638,22 @@
   // C++ ranks a class's member operator and the free ones together ([over.match.oper]); the checker
   // (Walker::operatorFunction) and the interpreter's own lookup rank them so: the member, unless a
   // free one takes the operands strictly better (classes/operator_member_and_free_ranked_together).
-  // The ranks of member operator f (of the class subst instantiates): the object's binding to its
-  // implicit object parameter as no conversion, then rhs to its parameter (arity 2), exact and
+  // The rank of the object lhs bound to member operator f's implicit object parameter, as memberOperatorRanks has them: 0
+  // where lhs's class declares f, or brings it in by a using-declaration, 2 (a conversion) where a base of it does; param
+  // gets the base, null for none.
+  int operatorObjectRank(FunctionDecl* f, const Ty* lhs, const Ty** param);
+  // The ranks of member operator f (of the class subst instantiates): the object's binding to its implicit object
+  // parameter (operatorObjectRank), then rhs to its parameter (arity 2), exact and
   // qualification as one rank; empty for a template or a type not known (not ranked then). params, when given, gets the
-  // parameter each operand converts to (null for the object), as compareOperandConversions takes them.
-  std::vector<int> memberOperatorRanks(FunctionDecl* f, const Subst& subst, const Ty* rhs, size_t arity, std::vector<const Ty*>* params = nullptr);
-  // The ranks of binary operator f on lhs and rhs, as memberOperatorRanks has them (a member's object
-  // as no conversion), a template's parameters bound in subst; empty where f takes them not or its
-  // type is not known. params as memberOperatorRanks'.
+  // parameter each operand converts to (null for an object of its own class), as compareOperandConversions takes them.
+  std::vector<int> memberOperatorRanks(FunctionDecl* f, const Subst& subst, const Ty* lhs, const Ty* rhs, size_t arity,
+                                       std::vector<const Ty*>* params = nullptr);
+  // The ranks of operator f on lhs and rhs (null: a unary one's), as memberOperatorRanks has them, a template's parameters
+  // bound in subst; empty where f takes them not or its type is not known. params as memberOperatorRanks'.
   std::vector<int> binaryOperatorRanks(FunctionDecl* f, const Subst& subst, bool member, const Ty* lhs, const Ty* rhs,
                                        std::vector<const Ty*>* params = nullptr);
   // Whether member operator f takes the operands with no conversion (no free one can be better).
-  bool memberOperatorExact(FunctionDecl* f, const Subst& subst, const Ty* rhs, size_t arity);
+  bool memberOperatorExact(FunctionDecl* f, const Subst& subst, const Ty* lhs, const Ty* rhs, size_t arity);
   // Whether class def's implicit copy or move assignment beats f, the operator= def declares that lookup chose for the right
   // operand rhs (self: the left operand's class; subst: the arguments f is read under): taking rhs as it is, an exact match,
   // against a non-template operator= that needs a conversion ([class.copy.assign] 1, 2, 4; [over.match.best]). The
@@ -657,14 +661,13 @@
   bool implicitAssignmentBeats(ClassDecl* def, const Ty* self, FunctionDecl* f, const Subst& subst, const Ty* rhs);
   // Whether free operator free (freeSubst: its class's arguments, a friend's) takes lhs and rhs
   // strictly better than member operator member: no worse for either operand, better for one, or as
-  // well where the member is a template's specialization and the free one is not. Not a unary operator
-  // (a member is kept there).
+  // well where the member is a template's specialization and the free one is not. rhs null, arity 1: a unary operator.
   bool freeOperatorBeatsMember(FunctionDecl* free, const Subst& freeSubst, FunctionDecl* member, const Subst& memberSubst, const Ty* lhs,
                                const Ty* rhs, size_t arity);
   // How free operator free and member operator member compare on lhs and rhs ([over.match.best]):
   // 1 the free one is better, -1 the member, 0 neither (the same ranks, or each better for one
   // operand: ambiguous, as C++ has it; of the same ranks, the non-template is better when the other is a
-  // template's specialization), 2 not ranked (two templates, a unary operator, a type not known).
+  // template's specialization), 2 not ranked (two templates that take them alike, a type not known).
   int compareFreeWithMember(FunctionDecl* free, const Subst& freeSubst, FunctionDecl* member, const Subst& memberSubst, const Ty* lhs,
                             const Ty* rhs, size_t arity);
 

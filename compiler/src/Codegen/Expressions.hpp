@@ -249,6 +249,10 @@
     // operator<=> is defaulted as `(a <=> b) == 0`. Null when the class has none of those either.
     std::optional<Value> rewrittenComparison(BinaryExpr* b, P op, const Ty* lt, const Ty* rt);
 
+    // Whether a free operator takes the operands (second null for a unary one) better than the member found in foundIn: C++
+    // ranks them together, and an inherited member's object is a conversion to its base (GlobalScope::freeOperatorBeatsMember).
+    bool freeOperatorBeats(FunctionDecl* member, const Ty* foundIn, P op, const Ty* first, const Ty* second, Node* at);
+
     // The address `object.*member` / `pointer->*member` denotes: the object plus the offset.
     std::string memberPointerAddress(BinaryExpr* b);
 

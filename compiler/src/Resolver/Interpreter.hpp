@@ -475,6 +475,18 @@
   // Whether the operator of a class is `= default` (`operator<=>`, `operator==`).
   static bool constDefaulted(FunctionDecl* f) { return f && (f->flags & DF_Default) && !f->body; }
 
+  // The free operator that takes the operands better than member, the operator found for a class that inherits it (args: a
+  // friend's class arguments), null where none does: the member is called.
+  FunctionDecl* constFreeBeatingInherited(P op, FunctionDecl* member, const Subst& memberSubst, const std::vector<const Ty*>& operandTypes, const TypeContext& ctx,
+                                          Subst& args);
+
+  // The free operator called on a class operand whose class inherits member, the operator found for it: what running it on
+  // operands (their places where they have one) gives, nullopt within for no constant. nullopt: the member is called. The
+  // operators whose member is found alone, `-d`, `*d`, `++d`, `d += 1`; the binary ones are ranked in constBinaryValues.
+  std::optional<std::optional<ConstValue>> constFreeOverInherited(P op, FunctionDecl* member, const Subst& memberSubst, const std::vector<const Ty*>& operandTypes,
+                                                                  const std::vector<ConstValue>& operands, std::vector<std::optional<ConstPlace>> places,
+                                                                  const TypeContext& ctx, int depth);
+
   // An operator a class declares for op, or `= default` (a defaulted `<=>` implies `==`). templates:
   // operator templates too (Less<void>'s operator()), their own parameters the caller's to bind.
   // object: the object as overload resolution takes it (constObjectOf), for `&` beside `&&`; null: t, its category not known.

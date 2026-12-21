@@ -1810,6 +1810,8 @@ auto codegen::Emitter::objectsEqual(const std::string& a, const std::string& b, 
   const Ty* foundIn = nullptr;
   std::vector<const Ty*> argTypes{types.lref(types.qualified(t, true, false))};
   FunctionDecl* op = findMemberFunction(t, "operator==", argTypes, t, at, &foundIn);
+  if (freeOperatorBeats(op, foundIn, P::EqEq, argTypes[0], argTypes[0], at))
+    op = nullptr;
   if (op && !(op->flags & DF_Default))
   {
     TemplateArgs args = global.classArgsOf(foundIn);
