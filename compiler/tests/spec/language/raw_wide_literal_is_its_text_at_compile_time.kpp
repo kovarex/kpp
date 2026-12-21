@@ -1,0 +1,21 @@
+// spec: a constant evaluation reads a wide raw string literal (`uR"(...)"`, `LR"(...)"`, `UR"x(...)x"`) as the program does: the characters between its parentheses, a backslash one of them; it read `(ab)`, silently, the parentheses with the text, so an array made of one had too many elements, and one with a backslash was no constant
+// factorio: Unreal's `FString::Printf(uR"(\{\s*...%s...)", ...)`, whose format is checked when compiling
+consteval i32 unitAt(const char16_t* text, i32 i) { return text[i]; }
+consteval i32 unitAt(const wchar_t* text, i32 i) { return text[i]; }
+consteval i32 unitAt(const char32_t* text, i32 i) { return text[i]; }
+template<typename Char, i32 N>
+consteval i32 units(const Char (&text)[N]) { return text[N - 1] == 0 ? N - 1 : -1; }
+
+i32 main()
+{
+  constexpr i32 utf16 = unitAt(uR"(ab)", 0), wide = unitAt(LR"(\d+)", 1), utf32 = unitAt(UR"x(")c)x", 2);
+  std::println(utf16 == u'a', " ", wide == L'd', " ", utf32 == U'c');
+  std::println(units(uR"(ab)"), " ", units(LR"(\{%s\})"), " ", units(UR"x(")c)x"), " ", units(uR"(a
+b)"));
+  constexpr const char16_t text[] = uR"(\n)";
+  static_assert(text[0] == u'\\' && text[1] == u'n');
+  const char16_t made[] = uR"-(ab)-";
+  wchar_t changed[] = LR"-(ab)-";
+  std::println(sizeof(made) / sizeof(char16_t), " ", sizeof(changed) / sizeof(wchar_t), " ", &made[0], " ", &changed[0]);
+  return 0;
+}

@@ -5068,7 +5068,7 @@ auto GlobalScope::Impl::constString(LiteralExpr* l, const TypeContext& ctx) -> s
       size_t open = spelled.find('"');
       if (open == std::string_view::npos)
         return std::nullopt;
-      spelled = spelled.substr(open);
+      spelled = spelled.substr(open > 0 && spelled[open - 1] == 'R' ? open - 1 : open); // (a raw one's R stays: `uR"(\d+)"`)
     }
     size_t quote = spelled.rfind('"');
     if (quote != std::string_view::npos && quote + 1 < spelled.size())
