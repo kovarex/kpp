@@ -275,15 +275,15 @@ auto GlobalScope::Impl::filePrivateTo(uint32_t symbol, const ParsedFile* from, S
 
 // The implicit `super` of a class that is no template and in none: in a template the class's scope is where its parameters
 // are, which the base clause names too, and the walker reports a name there that the class's own scope finds otherwise
-// (Walker::checkSuperNamesItsBase).
+// (Walker::checkSuperNamesItsBase). A full specialization (`template<> class TVector<FReal, 3> : public Math::TVector<FReal>`)
+// has no parameters: it is a class as any other, and its base clause's `FReal` is the one around it, never the base's member.
 auto GlobalScope::Impl::implicitSuperOutsideTemplates(const Decl* d) -> bool
 {
   if (!d || d->kind != NodeKind::UsingAliasDecl || !(d->flags & DF_Implicit) || static_cast<const UsingAliasDecl*>(d)->name != symSuper || !d->parent ||
       d->parent->kind != NodeKind::ClassDecl)
     return false;
   for (const Decl* p = d->parent; p; p = p->parent)
-    if (!p->templateParams.empty() || (p->flags & DF_Specialization) ||
-        (p->kind == NodeKind::ClassDecl && !static_cast<const ClassDecl*>(p)->instanceParams.empty()))
+    if (!p->templateParams.empty() || (p->kind == NodeKind::ClassDecl && !static_cast<const ClassDecl*>(p)->instanceParams.empty()))
       return false;
   return true;
 }

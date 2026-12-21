@@ -3028,7 +3028,8 @@ several bases kpp's is the first.
   member of the class (`struct Derived : Base { struct Base {}; }`) or of its bases never takes its place, and a base
   named like a member two other bases reach is no ambiguity. In a class template (or a class in one) super is named in
   the class, where the template's parameters are, so a name in the first base that the class's scope finds as another
-  entity is an error: "rename that member".
+  entity is an error: "rename that member". A full specialization (`template<> class Vec<Real, 3> : math::Vec<Real>`)
+  has no parameters and is named as any class is.
 - Not for a base that is a pack's expansion (`struct overloaded : Ts...`), and not in imported C. `super` where no
   class around the code has a base is "`super` names the first base of the class it is in, and this code is in no
   class with a base".
