@@ -14,7 +14,7 @@ private bool showsBase(const std::OutStream& os) { return (os.flags()).hasAny(st
 i32 main()
 {
 	i32 failures = 0;
-	std::StringStream is(std::String("12 x"));
+	std::InStringStream is(std::String("12 x"));
 	i32 value = 0;
 	is >> value;
 	if (!(is.rdstate()).hasAny(std::Ios::failbit) && !failed(is)) {} else ++failures;
@@ -22,7 +22,7 @@ i32 main()
 	if (!(is.rdstate()).hasAny(std::Ios::failbit) || !failed(is)) ++failures;
 	if (((is.rdstate() | std::Ios::eofbit)).hasAny(std::Ios::badbit)) ++failures;
 
-	std::StringStream os;
+	std::OutStringStream os;
 	if (formats::showsBase(os)) ++failures;
 	os.setf(std::Ios::showbase);
 	if (!formats::showsBase(os)) ++failures;

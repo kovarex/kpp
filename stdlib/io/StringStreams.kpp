@@ -1,0 +1,156 @@
+// Streams over a String (std::stringstream, std::istringstream and std::ostringstream): StringStream reads and
+// writes it, InStringStream only reads it and OutStringStream only writes it, so that each converts to the stream
+// bases C++'s does (an istringstream is an istream, not an ostream). str() is the text, and str(text) starts it over.
+// The places of reading and writing are two, each 0 to size(). As std's, writing starts at the beginning of the text
+// the stream was made with, overwriting it (`StringStream s("abc"); s << "X";` holds "Xbc"), unless the mode has ate
+// or app (then at its end). getline keeps a '\r' (a String has no lines of a file).
+
+// What a string stream keeps of its text (std::stringbuf): the text, the mode and the two places.
+class StringStreamText
+{
+public:
+  String text;
+  OpenMode mode = Ios::in | Ios::out;
+
+  StringStreamText(const String& text, OpenMode mode) : text(text), mode(mode) { this.startOver(); }
+  StringStreamText(OpenMode mode) : mode(mode) {}
+
+  StringView view() const { return StringView(this.text.data(), this.text.size()); }
+
+  void str(const String& text)
+  {
+    this.text = text;
+    this.startOver();
+  }
+
+  i32 nextByte()
+  {
+    if (this.getAt == this.text.size())
+      return -1;
+    return (u8)this.text[this.getAt++];
+  }
+
+  i32 peekByte() const { return this.getAt == this.text.size() ? -1 : (i32)(u8)this.text[this.getAt]; }
+
+  ContainerSize readBytes(char* buffer, ContainerSize count)
+  {
+    ContainerSize got = std::min(count, this.text.size() - this.getAt);
+    for (ContainerSize i = 0; i < got; ++i)
+      buffer[i] = this.text[this.getAt + i];
+    this.getAt += got;
+    return got;
+  }
+
+  // Back over the byte last read; another char given replaces it where the stream writes (std::stringbuf's
+  // pbackfail).
+  bool ungetByte(i32 c)
+  {
+    if (this.getAt == 0)
+      return false;
+    if (c != -1 && c != (u8)this.text[this.getAt - 1])
+    {
+      if (!(this.mode & Ios::out))
+        return false;
+      this.text[this.getAt - 1] = (char)c;
+    }
+    --this.getAt;
+    return true;
+  }
+
+  StreamPos seekRead(StreamOff offset, SeekDir dir) { return this.seek(this.getAt, offset, dir); }
+
+  void writeBytes(const char* data, ContainerSize count)
+  {
+    ContainerSize over = std::min(count, this.text.size() - this.putAt);
+    for (ContainerSize i = 0; i < over; ++i)
+      this.text[this.putAt + i] = data[i];
+    this.text.append(data + over, count - over);
+    this.putAt += count;
+  }
+
+  StreamPos seekWrite(StreamOff offset, SeekDir dir) { return this.seek(this.putAt, offset, dir); }
+
+private:
+  void startOver()
+  {
+    this.getAt = 0;
+    this.putAt = (this.mode & (Ios::ate | Ios::app)) ? this.text.size() : 0;
+  }
+
+  // A place outside the text fails.
+  StreamPos seek(ContainerSize& at, StreamOff offset, SeekDir dir)
+  {
+    i64 from = dir == SeekDir::Beg ? 0 : dir == SeekDir::Cur ? (i64)at : (i64)this.text.size();
+    i64 to = from + offset;
+    if (to < 0 || to > (i64)this.text.size())
+      return -1;
+    at = (ContainerSize)to;
+    return to;
+  }
+
+  ContainerSize putAt = 0;
+  ContainerSize getAt = 0;
+};
+
+// std::stringstream: a String read and written, in|out unless a mode is given.
+class StringStream : public IoStream
+{
+public:
+  StringStream(const String& text, OpenMode mode = Ios::in | Ios::out) : buffer(text, mode) {}
+  StringStream(OpenMode mode) : buffer(mode) {}
+
+  String str() const { return this.buffer.text; }
+  StringView view() const { return this.buffer.view(); }
+  void str(const String& text) { this.buffer.str(text); }
+
+  i32 nextByte() override { return this.buffer.nextByte(); }
+  i32 peekByte() override { return this.buffer.peekByte(); }
+  ContainerSize readBytes(char* data, ContainerSize count) override { return this.buffer.readBytes(data, count); }
+  bool ungetByte(i32 c) override { return this.buffer.ungetByte(c); }
+  StreamPos seekRead(StreamOff offset, SeekDir dir) override { return this.buffer.seekRead(offset, dir); }
+  void writeBytes(const char* data, ContainerSize count) override { this.buffer.writeBytes(data, count); }
+  StreamPos seekWrite(StreamOff offset, SeekDir dir) override { return this.buffer.seekWrite(offset, dir); }
+
+private:
+  StringStreamText buffer = StringStreamText(Ios::in | Ios::out);
+};
+
+// std::istringstream: a String read; the mode always has in (another char put back replaces the one before only
+// where it has out too).
+class InStringStream : public InStream
+{
+public:
+  InStringStream(const String& text, OpenMode mode = Ios::in) : buffer(text, mode | Ios::in) {}
+  InStringStream(OpenMode mode) : buffer(mode | Ios::in) {}
+
+  String str() const { return this.buffer.text; }
+  StringView view() const { return this.buffer.view(); }
+  void str(const String& text) { this.buffer.str(text); }
+
+  i32 nextByte() override { return this.buffer.nextByte(); }
+  i32 peekByte() override { return this.buffer.peekByte(); }
+  ContainerSize readBytes(char* data, ContainerSize count) override { return this.buffer.readBytes(data, count); }
+  bool ungetByte(i32 c) override { return this.buffer.ungetByte(c); }
+  StreamPos seekRead(StreamOff offset, SeekDir dir) override { return this.buffer.seekRead(offset, dir); }
+
+private:
+  StringStreamText buffer = StringStreamText(Ios::in);
+};
+
+// std::ostringstream: a String written; the mode always has out.
+class OutStringStream : public OutStream
+{
+public:
+  OutStringStream(const String& text, OpenMode mode = Ios::out) : buffer(text, mode | Ios::out) {}
+  OutStringStream(OpenMode mode) : buffer(mode | Ios::out) {}
+
+  String str() const { return this.buffer.text; }
+  StringView view() const { return this.buffer.view(); }
+  void str(const String& text) { this.buffer.str(text); }
+
+  void writeBytes(const char* data, ContainerSize count) override { this.buffer.writeBytes(data, count); }
+  StreamPos seekWrite(StreamOff offset, SeekDir dir) override { return this.buffer.seekWrite(offset, dir); }
+
+private:
+  StringStreamText buffer = StringStreamText(Ios::out);
+};

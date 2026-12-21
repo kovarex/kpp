@@ -14,7 +14,7 @@ i32 Base(std::Ios::fmtflags flags) {
   return base;
 }
 i32 main() {
-  std::StringStream os;
+  std::OutStringStream os;
   os << std::hex;
   i32 failures = 0;
   if (Base(os.flags()) != 16) ++failures;
