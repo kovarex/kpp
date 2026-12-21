@@ -1,0 +1,14 @@
+namespace lib
+{
+enum class Kind { Small, Large };
+class Handle
+{
+public:
+  Handle() = delete;
+  Handle(i32 value) : value(value) {}
+  i32 check() const;
+  // Found only by an argument of the class: lib has no nameOf for a file that sees no other declaration of it.
+  friend const char* nameOf(const Handle& handle);
+  i32 value;
+};
+}
