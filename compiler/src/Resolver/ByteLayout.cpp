@@ -390,7 +390,10 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
         written = std::max(written, *declared);
         required = std::max(required, *declared);
       }
-      out.members.push_back({m, 0});
+      if (isAnonymous(m))
+        out.anonymous.push_back({ft, 0});
+      else
+        out.members.push_back({m, 0});
     }
     if (lengthless && !sized)
       return std::nullopt; // (such an array alone in a union: the code generator's error)
@@ -903,6 +906,8 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
   for (Decl* m : fieldDecls)
     if (!isAnonymous(m))
       out.members.push_back({m, place[fieldIndex[m]]});
+    else
+      out.anonymous.push_back({fieldTypes[fieldIndex[m]], place[fieldIndex[m]]});
   for (const auto& [m, index] : fieldIndex)
     if (std::none_of(out.members.begin(), out.members.end(), [&](const auto& p) { return p.first == m; }) && !isAnonymous(const_cast<Decl*>(m)))
       out.members.push_back({m, place[index]}); // (a bit field after the first of its unit: the unit's place)

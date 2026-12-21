@@ -4836,7 +4836,7 @@ struct Queries
     for (const auto& [base, offset] : bytes->bases)
     {
       std::optional<GlobalScope::ClassBytes> b = global.classBytes(base);
-      bool empty = b && b->members.empty() && b->bases.empty() && !b->polymorphic && b->size <= 1;
+      bool empty = b && b->members.empty() && b->bases.empty() && b->anonymous.empty() && !b->polymorphic && b->size <= 1;
       baseHasPointer = baseHasPointer || (b && b->polymorphic && offset == 0);
       parts.push_back({offset, empty ? 0 : b ? b->size : 0, 1, "base " + this->typeText(base) + (empty ? "  (empty: no bytes of its own)" : b && b->polymorphic ? "  (its vtable pointer first)" : "")});
     }
@@ -4855,6 +4855,12 @@ struct Queries
       std::optional<std::pair<int64_t, int64_t>> size = type ? global.fieldSizeAndAlign(type) : std::nullopt;
       parts.push_back({offset, size ? size->first : 0, 2,
                        (type ? this->typeText(type) + " " : std::string()) + declarationName(const_cast<Decl*>(member), *this->program.symbols) + (size ? "" : "  (size not known)")});
+    }
+    for (const auto& [anonymous, offset] : bytes->anonymous)
+    {
+      std::optional<GlobalScope::ClassBytes> a = global.classBytes(anonymous);
+      bool isUnion = anonymous->decl && anonymous->decl->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(anonymous->decl)->keyword == Kw::union_;
+      parts.push_back({offset, a ? a->size : 0, 2, std::string(isUnion ? "anonymous union" : "anonymous struct") + (a ? "" : "  (size not known)")});
     }
     std::stable_sort(parts.begin(), parts.end(), [](const Part& a, const Part& b) { return std::tie(a.offset, a.order) < std::tie(b.offset, b.order); });
     std::string out = "class " + shown + "  " + this->place(definition) + ": size " + std::to_string(bytes->size) + ", alignment " + std::to_string(bytes->align);

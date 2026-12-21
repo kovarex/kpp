@@ -1888,6 +1888,14 @@ auto GlobalScope::Impl::constFieldOffset(const Ty* t, Decl* m, int depth) -> std
       noteFrontOffset(t, m, offset);
       return offset;
     }
+  // A member of an anonymous struct or union (Unreal's FLinearColor, `union { struct { f32 R, G, B, A; }; f32 RGBA[4]; }`):
+  // its place in that member. (Until 2026-12-21 none: `offsetof(FLinearColor, G)` was no constant.)
+  for (const auto& [anonymous, offset] : l->anonymous)
+    if (std::optional<int64_t> inner = constFieldOffset(anonymous, m, depth + 1))
+    {
+      noteFrontOffset(t, m, offset + *inner);
+      return offset + *inner;
+    }
   for (const auto& [base, offset] : l->bases)
     if (std::optional<int64_t> inner = constFieldOffset(base, m, depth + 1))
     {

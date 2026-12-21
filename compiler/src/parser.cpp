@@ -1540,6 +1540,10 @@ namespace
       // RenderingThread.cpp `case FRenderCommandFunctionVariant::IndexOfType<TUniqueFunction<void(FRHICommandListImmediate&)>>():`
       // was "expected expression" until 2026-12-20)
       size_t savedErrorsForArg = allErrors.size();
+      // `Holder<offsetof(S, b)>`: an expression, never the function type it also reads as (until 2026-12-21 that type,
+      // "'offsetof' is not declared").
+      if (atIdent() && at(P::LParen, 1) && (spelling() == "__builtin_offsetof" || (!isC() && spelling() == "offsetof")))
+        return parseExpressionNoGreater(sawLogical);
       if (Type* t = parseType())
       {
         // (Not at `>=`, which ends no list: a type followed by it is the start of a comparison, `Flag<N >= 2>`,
