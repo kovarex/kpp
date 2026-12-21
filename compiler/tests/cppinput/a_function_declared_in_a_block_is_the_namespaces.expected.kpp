@@ -13,6 +13,7 @@
 struct Mask
 {
 	i32 bits;
+	Mask() = delete;
 	implicit Mask(i32 b) : bits(b) {}
 	Mask operator^(const Mask& other) const { return Mask(this->bits ^ other.bits); }
 };
