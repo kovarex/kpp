@@ -3284,79 +3284,148 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         inputOf[in.parsed] = &in;
     // std:: names in carried text, mapped as the token pass maps them.
     auto mapStd = [&](std::string value) { return mapStdText(std::move(value)); };
-    // The defaults of a template's parameters on a declaration that goes, for the definition's
-    // parameters that have none.
+    // The default a template's declaration gives its parameter i, as its file writes it (from the token after the
+    // parameter's `=`), its std:: names mapped; none when it gives none or its end is not found.
+    auto templateDefaultOf = [&](Decl* declaration, size_t i) -> std::optional<CarriedTemplateDefault>
+    {
+      auto it = inputOf.find(declaration->file);
+      if (it == inputOf.end() || !it->second->tokens || i >= declaration->templateParams.size())
+        return std::nullopt;
+      const ConvertInput& in = *it->second;
+      const std::vector<Token>& tk = *in.tokens;
+      auto* p = static_cast<TemplateParamDecl*>(declaration->templateParams[i]);
+      if (!p->defaultArg)
+        return std::nullopt;
+      // (from the token after the parameter's `=`, as its file writes the default: the default's node can stand inside
+      // it, a call's at its parenthesis and an operation's at its operator, so that until 2026-12-14 `int Factor =
+      // SCALED(3)` was carried as `(3)` and `int Offset = 2 + 3` as `+ 3`, silently; the `=` is the first at the
+      // parameter's own depth, after a template template parameter's header and its defaults)
+      uint32_t from = UINT32_MAX, brackets = 0, angles = 0;
+      for (uint32_t k = p->token; k < p->defaultArg->token && k < tk.size(); ++k)
+        if (tk[k].is(P::LParen) || tk[k].is(P::LBracket) || tk[k].is(P::LBrace))
+          ++brackets;
+        else if ((tk[k].is(P::RParen) || tk[k].is(P::RBracket) || tk[k].is(P::RBrace)) && brackets > 0)
+          --brackets;
+        else if (brackets == 0 && tk[k].is(P::Less))
+          ++angles;
+        else if (brackets == 0 && tk[k].is(P::Greater) && angles > 0)
+          --angles;
+        else if (brackets == 0 && tk[k].is(P::Shr) && angles > 0)
+          angles -= std::min<uint32_t>(angles, 2);
+        else if (brackets == 0 && angles == 0 && tk[k].is(P::Assign))
+        {
+          from = k + 1;
+          break;
+        }
+      if (from == UINT32_MAX)
+        return std::nullopt;
+      uint32_t k = from;
+      int depth = 0;
+      bool splitShr = false;
+      for (; k < tk.size(); ++k)
+      {
+        if (tk[k].is(P::Less) || tk[k].is(P::LParen) || tk[k].is(P::LBracket))
+          ++depth;
+        else if (tk[k].is(P::RParen) || tk[k].is(P::RBracket))
+          --depth;
+        else if (tk[k].is(P::Greater))
+        {
+          if (depth == 0)
+            break;
+          --depth;
+        }
+        else if (tk[k].is(P::Shr))
+        {
+          if (depth <= 1)
+          {
+            splitShr = depth == 1; // `std::less<K>>`: the first > closes the default
+            break;
+          }
+          depth -= 2;
+        }
+        else if (tk[k].is(P::Comma) && depth == 0)
+          break;
+        else if (tk[k].is(P::Semi))
+          break;
+      }
+      if (k >= tk.size() || k <= from)
+        return std::nullopt;
+      uint32_t a = tk[from].offset;
+      uint32_t b = splitShr ? tk[k].offset + 1 : tk[k - 1].offset + tk[k - 1].length;
+      return CarriedTemplateDefault{i, mapStd(std::string(in.text.substr(a, b - a))), declaration->file, a, b};
+    };
+    // A carried default's text without its spaces (two defaults are the same when these are), on one line, and its place.
+    auto bareText = [](const std::string& text)
+    {
+      std::string bare;
+      for (char ch : text)
+        if (!isspace((unsigned char)ch))
+          bare += ch;
+      return bare;
+    };
+    auto lineText = [](const std::string& text)
+    {
+      std::string line;
+      for (char ch : text)
+        if (!isspace((unsigned char)ch))
+          line += ch;
+        else if (!line.empty() && line.back() != ' ')
+          line += ' ';
+      while (!line.empty() && line.back() == ' ')
+        line.pop_back();
+      return line;
+    };
+    auto placeOf = [&](const CarriedTemplateDefault& given)
+    {
+      auto it = inputOf.find(const_cast<ParsedFile*>(given.file));
+      if (it == inputOf.end())
+        return std::string("?");
+      const ConvertInput& in = *it->second;
+      size_t line = 1 + std::count(in.text.begin(), in.text.begin() + std::min<size_t>(given.begin, in.text.size()), '\n');
+      return relativeTo(in.path, rootKeys) + ":" + std::to_string(line);
+    };
+    std::set<std::string> reportedTemplateDefaults; // (each two places once)
+    // The defaults of a template's parameters on a declaration that goes, for the parameters of the one that stays (its
+    // definition, or the declaration kept as its primary) that have none. A default given once is carried once, however
+    // many declarations give it; another default of the same parameter is an error: C++ gives each file's uses the
+    // default its own declarations say, and kpp's one template has one.
     auto carryTemplateDefaults = [&](Decl* declaration, Decl* def)
     {
       if (def->templateParams.size() != declaration->templateParams.size())
         return;
-      auto it = inputOf.find(declaration->file);
-      if (it == inputOf.end() || !it->second->tokens)
-        return;
-      const ConvertInput& in = *it->second;
-      const std::vector<Token>& tk = *in.tokens;
       for (size_t i = 0; i < declaration->templateParams.size(); ++i)
       {
-        auto* p = static_cast<TemplateParamDecl*>(declaration->templateParams[i]);
-        if (!p->defaultArg || static_cast<TemplateParamDecl*>(def->templateParams[i])->defaultArg)
+        std::optional<CarriedTemplateDefault> given = templateDefaultOf(declaration, i);
+        if (!given)
           continue;
-        // (from the token after the parameter's `=`, as its file writes the default: the default's node can stand inside
-        // it, a call's at its parenthesis and an operation's at its operator, so that until 2026-12-14 `int Factor =
-        // SCALED(3)` was carried as `(3)` and `int Offset = 2 + 3` as `+ 3`, silently; the `=` is the first at the
-        // parameter's own depth, after a template template parameter's header and its defaults)
-        uint32_t from = UINT32_MAX, brackets = 0, angles = 0;
-        for (uint32_t k = p->token; k < p->defaultArg->token && k < tk.size(); ++k)
-          if (tk[k].is(P::LParen) || tk[k].is(P::LBracket) || tk[k].is(P::LBrace))
-            ++brackets;
-          else if ((tk[k].is(P::RParen) || tk[k].is(P::RBracket) || tk[k].is(P::RBrace)) && brackets > 0)
-            --brackets;
-          else if (brackets == 0 && tk[k].is(P::Less))
-            ++angles;
-          else if (brackets == 0 && tk[k].is(P::Greater) && angles > 0)
-            --angles;
-          else if (brackets == 0 && tk[k].is(P::Shr) && angles > 0)
-            angles -= std::min<uint32_t>(angles, 2);
-          else if (brackets == 0 && angles == 0 && tk[k].is(P::Assign))
-          {
-            from = k + 1;
-            break;
-          }
-        if (from == UINT32_MAX)
-          continue;
-        uint32_t k = from;
-        int depth = 0;
-        bool splitShr = false;
-        for (; k < tk.size(); ++k)
+        std::optional<CarriedTemplateDefault> first;
+        if (static_cast<TemplateParamDecl*>(def->templateParams[i])->defaultArg)
+          first = templateDefaultOf(def, i);
+        else
+          for (const CarriedTemplateDefault& carried : carriedTemplateDefaults[def])
+            if (carried.index == i)
+              first = carried;
+        if (!first && !static_cast<TemplateParamDecl*>(def->templateParams[i])->defaultArg)
         {
-          if (tk[k].is(P::Less) || tk[k].is(P::LParen) || tk[k].is(P::LBracket))
-            ++depth;
-          else if (tk[k].is(P::RParen) || tk[k].is(P::RBracket))
-            --depth;
-          else if (tk[k].is(P::Greater))
-          {
-            if (depth == 0)
-              break;
-            --depth;
-          }
-          else if (tk[k].is(P::Shr))
-          {
-            if (depth <= 1)
-            {
-              splitShr = depth == 1; // `std::less<K>>`: the first > closes the default
-              break;
-            }
-            depth -= 2;
-          }
-          else if (tk[k].is(P::Comma) && depth == 0)
-            break;
-          else if (tk[k].is(P::Semi))
-            break;
-        }
-        if (k >= tk.size() || k <= from)
+          carriedTemplateDefaults[def].push_back(*given);
           continue;
-        uint32_t a = tk[from].offset;
-        uint32_t b = splitShr ? tk[k].offset + 1 : tk[k - 1].offset + tk[k - 1].length;
-        carriedTemplateDefaults[def].push_back({i, mapStd(std::string(in.text.substr(a, b - a))), declaration->file, a, b});
+        }
+        if (!first || bareText(first->text) == bareText(given->text))
+          continue;
+        // (reported once for each two places, from the one that comes first, whichever way the carrying went)
+        std::string here = placeOf(*given), there = placeOf(*first);
+        std::string hereText = lineText(given->text), thereText = lineText(first->text);
+        if (there < here)
+        {
+          std::swap(here, there);
+          std::swap(hereText, thereText);
+        }
+        if (!reportedTemplateDefaults.insert(here + "\n" + there + "\n" + std::to_string(i)).second)
+          continue;
+        fprintf(stderr, "%s: error: %s's template parameter %zu defaults to `%s` here and to `%s` at %s: C++ gives each file's uses the "
+                        "default its own declarations say, and kpp's one template has one\n",
+                here.c_str(), global.qualifiedName(def).c_str(), i + 1, hereText.c_str(), thereText.c_str(), there.c_str());
+        ++convertErrors;
       }
     };
     // A parameter's default argument as its file writes it (after the `=`: the expression node's token can sit inside
@@ -3420,13 +3489,19 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           line += ' ';
       return line;
     };
-    std::function<void(Span<Decl*>)> scan = [&](Span<Decl*> decls)
+    // The declarations of each class template that the program defines nowhere, or through its partial specializations
+    // alone: one of them stays as its primary template (FileConverter, opaqueKept), whichever file is converted first,
+    // and it takes the defaults the others give. Keyed by its name, and by its file in an anonymous namespace, where
+    // each file keeps its own.
+    std::map<std::string, std::vector<ClassDecl*>> primaryDeclarations;
+    std::function<void(Span<Decl*>, const ParsedFile*)> scan = [&](Span<Decl*> decls, const ParsedFile* anonymousIn)
     {
       for (Decl* d : decls)
       {
         if (d->kind == NodeKind::NamespaceDecl)
         {
-          scan(static_cast<NamespaceDecl*>(d)->decls);
+          auto* n = static_cast<NamespaceDecl*>(d);
+          scan(n->decls, anonymousIn ? anonymousIn : n->name == UINT32_MAX && n->nested.empty() ? n->file : nullptr);
           continue;
         }
         if (d->kind == NodeKind::ClassDecl)
@@ -3437,7 +3512,19 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           if (c->isDefinition || c->templateParams.empty())
             continue;
           Decl* defDecl = global.definitionOf(c);
-          if (defDecl && defDecl != c && defDecl->kind == NodeKind::ClassDecl)
+          // (Unreal's `template <typename FuncType, typename ThreadSafetyMode> class TDynamicDelegate;` in
+          // Concepts/DynamicDelegate.h, kept, and the declaration giving ThreadSafetyMode its default in
+          // DelegateSignatureImpl.inl, which went: "TDynamicDelegate takes 2 template arguments, 1 given", 712 times in Lyra)
+          bool specializedOnly = defDecl && defDecl != c && defDecl->kind == NodeKind::ClassDecl &&
+                                 !static_cast<ClassDecl*>(defDecl)->name.empty() && static_cast<ClassDecl*>(defDecl)->name.last().hasTemplateArgs;
+          if (!defDecl || defDecl == c || specializedOnly)
+          {
+            std::string key = global.qualifiedName(c);
+            if (anonymousIn)
+              key = anonymousIn->path + "\n" + key;
+            primaryDeclarations[key].push_back(c);
+          }
+          else if (defDecl->kind == NodeKind::ClassDecl)
             carryTemplateDefaults(c, defDecl);
           continue;
         }
@@ -3511,7 +3598,13 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     };
     for (const ConvertInput& in : inputs)
       if (in.parsed && !in.parsed->isImported)
-        scan(in.parsed->decls);
+        scan(in.parsed->decls, nullptr);
+    // (each declaration takes the defaults of the others, so that the one kept has them all, as C++ merges them)
+    for (const auto& [name, declarations] : primaryDeclarations)
+      for (ClassDecl* kept : declarations)
+        for (ClassDecl* other : declarations)
+          if (other != kept)
+            carryTemplateDefaults(other, kept);
   }
   ScopeNames scopeNames;
   ScopeNames scopeTypeNames; // (each scope's names of namespaces and types, what a name before `::` finds)
