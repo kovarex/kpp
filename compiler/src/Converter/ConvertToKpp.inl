@@ -5470,9 +5470,13 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   NotEqualsAcross notEqualsAcross;
   for (const auto& [key, text] : joinedTexts)
   {
-    noteNotEqualsAcross(text, notEqualsAcross);
+    noteNotEqualsAcross(text, notEqualsAcross, false);
     noteClassHeads(text, notEqualsAcross);
   }
+  for (const auto& [key, text] : joinedTexts)
+    noteNotEqualsAcross(text, notEqualsAcross, true);
+  for (const auto& [key, text] : joinedTexts)
+    noteNotEqualDecisions(text, notEqualsAcross);
   for (auto& [key, pieces] : outputs)
   {
     std::filesystem::path outPath = outDir / outputKey(key);
@@ -5502,7 +5506,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     OverrideFile* ov = overrideFor(key);
     std::string text = std::move(joinedTexts[key]);
     std::vector<std::string> notEqualReview;
-    text = withNotEqualsDropped(text, total, notEqualReview, &notEqualsAcross);
+    text = withNotEqualsDropped(text, total, notEqualReview, notEqualsAcross);
     text = withSuiteHeadersResolved(std::move(text), total);
     // (before the long lines are split: a test's name may be a long string)
     bool catchTests = std::any_of(pieces.begin(), pieces.end(), [](const Piece& p) { return p.catchTests; });
