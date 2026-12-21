@@ -138,7 +138,7 @@ public:
   }
 
   // A floating value as std::num_put writes it, through C's conversion its flags pick: fixed %f, scientific %e,
-  // both (hexfloat) %a without the precision, neither %g; showpos '+', showpoint '#', uppercase the capital
+  // both (hexfloat) %a without the precision (hexFloating), neither %g; showpos '+', showpoint '#', uppercase the capital
   // conversion (but %f's). An infinity and a NaN are "inf" and "nan" (capitals with E, G and A), signed as C's, on
   // every target.
   OutStream& insertFloating(double value)
@@ -148,7 +148,7 @@ public:
     FormatFlags flags = this.flags();
     FormatFlags field = flags & Ios::floatfield;
     bool upper = (flags & Ios::uppercase) && field != Ios::fixed;
-    char conversion = field == Ios::fixed ? 'f' : field == Ios::scientific ? 'e' : field == Ios::floatfield ? 'a' : 'g';
+    char conversion = field == Ios::fixed ? 'f' : field == Ios::scientific ? 'e' : 'g';
     if (upper)
       conversion = char(conversion - 'a' + 'A');
     char text[64];
@@ -166,6 +166,13 @@ public:
       this.endOutput();
       return this;
     }
+    if (field == Ios::floatfield)
+    {
+      i32 n = This::hexFloating(value, flags, text);
+      this.padded(text, ContainerSize(n), true);
+      this.endOutput();
+      return this;
+    }
     char format[8];
     i32 f = 0;
     format[f++] = '%';
@@ -173,15 +180,12 @@ public:
       format[f++] = '+';
     if (flags & Ios::showpoint)
       format[f++] = '#';
-    if (field != Ios::floatfield)
-    {
-      format[f++] = '.';
-      format[f++] = '*';
-    }
+    format[f++] = '.';
+    format[f++] = '*';
     format[f++] = conversion;
     format[f] = '\0';
     i32 precision = this.precision() < 0 ? 6 : this.precision() > 100000 ? 100000 : (i32)this.precision();
-    i32 n = field == Ios::floatfield ? snprintf(text, 64, format, value) : snprintf(text, 64, format, precision, value);
+    i32 n = snprintf(text, 64, format, precision, value);
     if (n < 64)
       this.padded(text, ContainerSize(n), true);
     else
@@ -189,10 +193,7 @@ public:
       // (1e308 has 309 digits before the point)
       String large;
       large.resize(ContainerSize(n) + 1);
-      if (field == Ios::floatfield)
-        snprintf(large.data(), usize(n) + 1, format, value);
-      else
-        snprintf(large.data(), usize(n) + 1, format, precision, value);
+      snprintf(large.data(), usize(n) + 1, format, precision, value);
       this.padded(large.data(), ContainerSize(n), true);
     }
     this.endOutput();
@@ -200,6 +201,47 @@ public:
   }
 
 private:
+  // A finite value as glibc's %a writes it, on every target (the UCRT's keeps the trailing zeros): "0x1.8p+1", the
+  // mantissa's trailing zeros dropped, a subnormal as "0x0.0004p-1022", zero as "0x0p+0"; showpos '+', showpoint the
+  // point, uppercase "0X1.8P+1". Returns the length written to text.
+  static i32 hexFloating(double value, FormatFlags flags, char* text)
+  {
+    bool upper = bool(flags & Ios::uppercase);
+    const char* digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
+    u64 bits = bitCast<u64>(value);
+    u64 mantissa = bits & ((u64(1) << 52) - 1);
+    i32 biased = i32((bits >> 52) & 0x7ff);
+    i32 n = 0;
+    if (bits >> 63)
+      text[n++] = '-';
+    else if (flags & Ios::showpos)
+      text[n++] = '+';
+    text[n++] = '0';
+    text[n++] = upper ? 'X' : 'x';
+    text[n++] = biased == 0 ? '0' : '1';
+    i32 exponent = biased == 0 ? (mantissa == 0 ? 0 : -1022) : biased - 1023;
+    i32 shown = 13;
+    while (shown > 0 && ((mantissa >> (4 * (13 - shown))) & 0xf) == 0)
+      --shown;
+    if (shown > 0 || (flags & Ios::showpoint))
+      text[n++] = '.';
+    for (i32 i = 0; i < shown; ++i)
+      text[n++] = digits[(mantissa >> (4 * (12 - i))) & 0xf];
+    text[n++] = upper ? 'P' : 'p';
+    text[n++] = exponent < 0 ? '-' : '+';
+    u32 magnitude = u32(exponent < 0 ? -exponent : exponent);
+    char reversed[8];
+    i32 count = 0;
+    do
+    {
+      reversed[count++] = char('0' + magnitude % 10);
+      magnitude /= 10;
+    } while (magnitude != 0);
+    while (count > 0)
+      text[n++] = reversed[--count];
+    return n;
+  }
+
   // Writes text within the width and sets the width back to 0. A number (internal) takes the fill after its sign or
   // its "0x" when the stream is internal-adjusted, as std::num_put's padding.
   void padded(const char* text, ContainerSize size, bool internal)

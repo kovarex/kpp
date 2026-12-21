@@ -123,9 +123,8 @@ takes a string_view only explicitly): a conditional of a String and a StringView
 any two classes converting to each other ([expr.cond] 4.3), where C++'s is the string_view; `crashlog ?
 std::StringView(path) : directory()` names the type meant. A WString and a WStringView the same.
 
-**Streams on Windows** (io/OutStream.kpp, io/FileStreams.kpp): hexfloat writes the C library's `%a`, the UCRT's on
-Windows, which keeps the trailing zeros that glibc's (the specification's) drops; a file stream seeks and tells through
-fseek and ftell, whose offset is a long, 32 bits on Windows, so a place past 2 GB there fails.
+**File streams on Windows** (io/FileStreams.kpp): a file stream seeks and tells through fseek and ftell, whose offset
+is a long, 32 bits on Windows, so a place past 2 GB there fails.
 
 ## Missing types and API
 

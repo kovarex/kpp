@@ -49,5 +49,8 @@ Station
 Team
 Tree
 Usage
+std::FormatFlags
+std::IoState
+std::OpenMode
 std::regexConstants::MatchFlagType
 std::regexConstants::SyntaxOptionType

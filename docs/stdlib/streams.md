@@ -67,9 +67,10 @@ that are also the text pieces `hex(x)`, `fixed(x, decimals)` and `scientific(x, 
   with showbase (none for 0), in capitals with uppercase. A bool is `1` and `0`, as a long, or `true` and `false`
   with boolalpha.
 - A floating value (`f32` as its `f64`): C's `%g` at the precision (a negative one as 6, 0 as 1); `%f` with fixed,
-  `%e` with scientific, `%a` without the precision with both; showpos `+`, showpoint `#`, uppercase the capital
-  conversion but `%f`'s. An infinity and a NaN are `inf` and `nan` with their sign (and `+` with showpos), `INF` and
-  `NAN` with uppercase but under fixed, on every target.
+  `%e` with scientific, `%a` without the precision with both (glibc's form, the mantissa's trailing zeros dropped:
+  `0x1.9p+3`); showpos `+`, showpoint `#`, uppercase the capital conversion but `%f`'s. An infinity and a NaN are `inf`
+  and `nan` with their sign (and `+` with showpos), `INF` and `NAN` with uppercase but under fixed. Each is the same on
+  every target.
 - A pointer (`const void*`): its address in hexadecimal after `0x`, whatever the stream's base and case; a null one
   `0`. `nullptr` is `nullptr`.
 - `in.rdbuf()`: the rest of the stream `in`, copied byte by byte, which leaves `in`'s state as it was (as a stream

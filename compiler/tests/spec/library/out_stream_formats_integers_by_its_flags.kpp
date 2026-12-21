@@ -1,8 +1,8 @@
-// spec: `<<` writes an integer as std::ostream does, by the stream's flags: dec, hex and oct (a signed value's bits of its own type, i16 to i64 and long), showbase ("0x", "0", none for 0), uppercase, showpos (signed types in decimal only), and the width with the fill, left, right and internal (after the sign or the "0x"), the width applying to the next output alone; a bool as 1 and 0, or true and false with boolalpha; chars and strings padded too; a pointer in hexadecimal after "0x", a null one "0", and nullptr as its name; flags(), setf() and unsetf() give the flags before. Every line is what clang with libstdc++ prints
+// spec: `<<` writes an integer as std::ostream does, by the stream's flags: dec, hex and oct (a signed value's bits of its own type, i16 to i64; a long, 32 bits on Windows, prints a value that fits), showbase ("0x", "0", none for 0), uppercase, showpos (signed types in decimal only), and the width with the fill, left, right and internal (after the sign or the "0x"), the width applying to the next output alone; a bool as 1 and 0, or true and false with boolalpha; chars and strings padded too; a pointer in hexadecimal after "0x", a null one "0", and nullptr as its name; flags(), setf() and unsetf() give the flags before. Every line is what clang with libstdc++ prints
 // found by the Blender libraries' threads (2026-12-20): Imath's 21 setw, OpenColorIO's and ceres' stream formatting (setw, setfill, setprecision, hex, showpos), 1,119 errors of kpp's check of Blender's conversion naming streams
 int main()
 {
-  std::cout << 42 << " " << -42 << " " << std::hex << 255 << " " << -1 << " " << (i16)-1 << " " << (i64)-1 << " " << (long)-2
+  std::cout << 42 << " " << -42 << " " << std::hex << 255 << " " << -1 << " " << (i16)-1 << " " << (i64)-1 << " " << (long)254
             << " " << (u16)65535 << std::dec << "\n";
   std::cout << std::oct << 8 << " " << -8 << " " << std::showbase << 8 << " " << 0 << std::dec << "\n";
   std::cout << std::hex << 255 << " " << 0 << " " << std::uppercase << 255 << " " << (u64)0xabcdef << std::nouppercase
