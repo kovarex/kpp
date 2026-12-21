@@ -911,6 +911,10 @@ static std::string withNotEqualsDropped(const std::string& text, Counts& counts,
         break;
       t = p;
     }
+    // (a requires clause's own braces stop there: `template <...> requires (requires { a == b; }) bool operator!=(...)`)
+    for (uint32_t k = t; k <= (f->returnType ? f->returnType->token : f->token); ++k)
+      if (uint32_t head = constrainedTemplateHead(toks, k); head < t)
+        return head;
     return t;
   };
   // the `!=` of `operator!=` (f->endToken when not found)
