@@ -1,0 +1,8 @@
+class Stream
+{
+public:
+  i32 total() const { return this.window; }
+
+private(library):
+  i32 window = 15;
+};

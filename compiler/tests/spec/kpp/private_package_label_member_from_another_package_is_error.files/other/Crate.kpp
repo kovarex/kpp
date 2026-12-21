@@ -1,0 +1,1 @@
+i32 crate(const Inserter& inserter) { return inserter.lift + inserter.grip(); }

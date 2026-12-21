@@ -2081,7 +2081,7 @@ means the same.
 | package | `private(package)` | the files of the declaring file's directory and of its subdirectories (its package and their packages, "Code packages") | built (below) |
 | namespace | `private(namespace)`, in a named namespace's block | code in that namespace and in the namespaces inside it, in any file | not built yet |
 | file | `private`, or `private(file)` | the declaring file's code | built (below) |
-| class | `private:`, or `private(class):` | the class's members and friends | built (C++) |
+| class | `private:`, or `private(class):` | the class's members and friends; with an audience on the label, `private(package):`, that audience's code too | built (C++), the label's audience (below) |
 | derived classes | `protected:` | the class and the classes deriving from it | built (C++) |
 | functions or classes | `private(Inserter::update, Belt)` | those functions' bodies (every overload of a name) and those classes' members; on a class's label, the class too | not built yet |
 
@@ -2113,8 +2113,9 @@ The whole syntax is read; an audience not built yet is an error that names what 
 - `private(namespace)` and a list at namespace scope are "private(namespace) is not built yet: write private for a name
   of its file, or nothing for the program's"; an operator or a using-directive of a package or a library is "an
   operator of a package or a library is not built yet: write private for an operator of its file, or nothing for the
-  program's" ("a using-directive of a package or a library ..."); an audience on a class's label other than `class` is
-  "an audience on a class's label is not built yet: write private:".
+  program's" ("a using-directive of a package or a library ..."); a list on a class's label is "a list of functions
+  and classes as private's audience is not built yet: write private:, or private(file):, private(package): or
+  private(library):".
 - An unknown audience is an error ("private's audience is file, package, library, namespace, class (on a class's
   label) or a list of functions and classes"), and so are several ("a declaration has one audience"),
   `private(class)` before a namespace's declaration, `private(namespace)` in the global namespace ("the global
@@ -2122,13 +2123,37 @@ The whole syntax is read; an audience not built yet is an error that names what 
   private"), and an audience before a class's member or a local, as bare `private` there is (below).
 
 Not built yet, in this order, each a change of its own:
-1. Audiences on class labels: `private(file):`, `private(package):`, `private(library):`; `kpp query members` shows
-   each member's audience, and `--access-warnings` counts the uses an audience allows, as it counts friends'.
-2. Function and class lists, `private(Inserter::update, Belt)`, at namespace scope and on labels.
-3. The namespace audience.
-4. A package's and a library's operators and using-directives, as the file's are.
-5. The converter writes a C library's names outside its interface headers (interface.txt) `private(library)`, so the
+1. Function and class lists, `private(Inserter::update, Belt)`, at namespace scope and on labels.
+2. The namespace audience.
+3. A package's and a library's operators and using-directives, as the file's are.
+4. The converter writes a C library's names outside its interface headers (interface.txt) `private(library)`, so the
    language refuses a user's use of them, which only the converter knows of now.
+
+**Audiences on a class's label: `private(file):`, `private(package):`, `private(library):`.**
+
+- The members below such a label are private, and the code of that audience may name them beside the class's own code
+  and its friends': for `private(file):` the code of the file the class is written in, for `private(package):` that of
+  the files of that file's package and of the packages under it, for `private(library):` that of its library's files
+  (the program's files, for a class of the program). Code is where it is written: a function's body, a member's, a
+  lambda's, a global's initializer, in any class or none; a template's body where the template is written, in each of
+  its instances, whichever file's code makes them. A derived class's members are no audience of their own: they name
+  such a member where their file is of the audience, as any code does.
+- Naming one outside its class, its friends and its audience is an error that names the audience: "Inserter::lift is
+  private to its class and to package src/entity, named in the function crate" ("to src/entity/Inserter.kpp", "to
+  library zlib", "to the program's files"). Lookup and overload resolution are C++'s: the member is found and chosen
+  first, and refused after.
+- A class's implicit or defaulted copy, move and default constructor and assignment call a base's or a member's private
+  one under such a label where the class is written in the audience, as they call one of a class that declares them its
+  friend: a class of the file holds a member whose copy constructor is under `private(file):`, and is copied. A trait
+  asks from outside every class and audience, as C++'s asks from a context unrelated to the class ([meta.unary.prop]
+  9): `std::isCopyConstructible` of the member's class is false.
+- A using-declaration under such a label makes what it names visible to that audience. The unused private field's error
+  passes over a data member under such a label, as over the members of a class with friends: its audience's code, in
+  any of its files, may name it.
+- `kpp query members` shows each member's access with its audience (`private(package) i32 lift = 4`).
+  `--access-warnings` writes each use an audience allows as a note ("..., which that audience allows"), and counts them
+  beside the uses friends allow.
+- The compile server builds from scratch when a label's audience changes, as when its access changes.
 
 **The package and library audiences: `private(package)` and `private(library)` at namespace scope.**
 

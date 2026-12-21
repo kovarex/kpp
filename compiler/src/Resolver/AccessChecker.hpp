@@ -17,6 +17,8 @@
   std::map<std::string, AccessViolation> accessViolations;
   std::set<std::string> accessFriendUses;      // the uses a friend declaration allows, `path:line: note: ...`, each once
   std::unordered_set<Decl*> accessFriendsUsed; // the friend declarations that allowed one
+  // The uses the audience of a class's label allows (`private(package):`, design.md 15), `path:line: note: ...`, each once.
+  std::set<std::string> accessAudienceUses;
 
   // The classes whose private members the code of d may name: the class d is a member of and the
   // classes around it, also through the function d is local to (a local class's members, like a
@@ -50,6 +52,8 @@
   // RollingStock* names Vehicle's driver as RollingStock's, [class.access.base] 5); self: the class
   // template instance the code is in, whose bases its arguments choose. member is set when the
   // answer took the friends (allowed then by grantedBy, else denied), for a warning's message.
+  // from: the code's file (fn's where not given), for a member under a label with an audience, `private(package):`
+  // (design.md 15), which allows the code of that audience (byAudience).
   struct AccessDecision
   {
     bool allowed = true;
@@ -57,9 +61,17 @@
     Decl* owner = nullptr;  // its class
     bool isProtected = false;
     Decl* grantedBy = nullptr; // the friend declaration that allows it
+    bool byAudience = false;   // allowed by the audience of member's label
   };
   AccessDecision accessOf(Decl* used, FunctionDecl* fn, const std::vector<Scope*>& context, Scope* naming, const Ty* self,
-                          const Ty* namingType = nullptr);
+                          const Ty* namingType = nullptr, const ParsedFile* from = nullptr);
+
+  // Whether the code of file from is in the audience a class's label gives member beside its class (Decl::labelAudience,
+  // design.md 15): `private(file):` its file's, `private(package):` its package's and those of the packages under it,
+  // `private(library):` its library's (the program's files, for the program's). False for a member without one.
+  static bool labelAudienceHolds(const Decl* member, const ParsedFile* from);
+  // That audience as an error names it: the file's path, `package src/entity`, `library zlib`, `the program's files`.
+  static std::string labelAudienceShown(const Decl* member);
 
   // A use of the declaration used at node at, in the code of d (fn: the function it is in, if any)
   // whose context classes are context: what accessOf denies (`Account::balance is private, named in

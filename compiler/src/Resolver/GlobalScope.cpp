@@ -3497,8 +3497,10 @@ void GlobalScope::reportUnusedFields(const std::vector<std::unique_ptr<ParsedFil
     auto found = named.find(c);
     for (Decl* m : c->members)
     {
+      // (one under a label with an audience, `private(package):`, is that audience's code's too, in any of its files, as
+      // a friend's: design.md 15)
       if (!m || m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef | DF_Extern)) || (m->attributes & ATTR_MaybeUnused) ||
-          !(m->access == Access::Private || (m->access == Access::Default && c->keyword == Kw::class_)))
+          !(m->access == Access::Private || (m->access == Access::Default && c->keyword == Kw::class_)) || m->labelAudience)
         continue;
       auto* v = static_cast<VariableDecl*>(m);
       if (v->name.parts.size() != 1 || v->name.parts[0].symbol == UINT32_MAX || v->when)
@@ -6411,6 +6413,7 @@ std::vector<std::string> GlobalScope::accessReport(const std::vector<ParsedFile*
   {
     std::lock_guard lock(impl->accessMutex);
     out.insert(out.end(), impl->accessFriendUses.begin(), impl->accessFriendUses.end());
+    out.insert(out.end(), impl->accessAudienceUses.begin(), impl->accessAudienceUses.end());
     for (const auto& [message, v] : impl->accessViolations)
     {
       out.push_back(message);
@@ -6428,7 +6431,8 @@ std::vector<std::string> GlobalScope::accessReport(const std::vector<ParsedFile*
     summary = "access: " + std::to_string(impl->accessViolations.size()) + " uses of private or protected members their code may not name (" +
               list(byGroup) + "; " + std::to_string(impl->accessViolations.size() - protectedUses) + " private, " + std::to_string(protectedUses) +
               " protected; " + list(byKind) + "), " + std::to_string(impl->accessFriendUses.size()) + " more that " +
-              std::to_string(impl->accessFriendsUsed.size()) + " of the " + std::to_string(counts.friends) + " friend declarations allow\n";
+              std::to_string(impl->accessFriendsUsed.size()) + " of the " + std::to_string(counts.friends) + " friend declarations allow, " +
+              std::to_string(impl->accessAudienceUses.size()) + " more that the audiences of class labels allow\n";
   }
   for (const auto& [group, n] : counts.byGroup)
     summary += "structs (" + group + "): " + std::to_string(n[0]) + " structs and " + std::to_string(n[1]) + " classes; " +

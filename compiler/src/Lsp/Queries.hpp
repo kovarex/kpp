@@ -1350,6 +1350,10 @@ struct Queries
     Access a = member->access;
     if (a == Access::Default)
       a = owner->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(owner)->keyword == Kw::class_ ? Access::Private : Access::Public;
+    if (a == Access::Private && member->labelAudience) // (`private(package):`, design.md 15: the label's audience)
+      return member->labelAudience == AUDIENCE_File      ? "private(file)"
+             : member->labelAudience == AUDIENCE_Package ? "private(package)"
+                                                         : "private(library)";
     return a == Access::Private ? "private" : a == Access::Protected ? "protected" : "public";
   }
 
@@ -1420,7 +1424,7 @@ struct Queries
         if (!wantFilter.empty() && lower(own).find(wantFilter) == std::string::npos)
           continue;
         const char* access = accessWord(m, owner);
-        if (base && strcmp(access, "private") == 0)
+        if (base && strncmp(access, "private", 7) == 0)
           continue;
         if ((m->flags & DF_Constructor) && base)
           continue;

@@ -28,6 +28,8 @@ body Doubling.kpp@00000000::twice
 declaration tilesOf
 callers tilesOf
 body src/geometry@package::tilesOf
+# A class's members under `private(package):` show the label's audience.
+members TileGrid
 # A member a base declares: Shape's grow, through Circle (which has none).
 declaration geometry::Circle::grow
 members Box

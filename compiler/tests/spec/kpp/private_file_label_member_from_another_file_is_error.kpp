@@ -1,0 +1,18 @@
+// spec: a member under `private(file):` named in another file than its class's is an error that names its audience, a data member, a function and a nested type, in a function and in a derived class's member: they are private to their class and to its file (design.md 15)
+// error: private_file_label_member_from_another_file_is_error.kpp:15: error: Inserter::lift is private to its class and to
+// error: private_file_label_member_from_another_file_is_error.kpp:15: error: Inserter::grip is private to its class and to
+// error: private_file_label_member_from_another_file_is_error.kpp:16: error: Inserter::Hand is private to its class and to
+// error: private_file_label_member_from_another_file_is_error.kpp:10: error: Inserter::lift is private to its class and to
+// error: named in Gripper::squeeze
+class Gripper : public Inserter
+{
+public:
+  i32 squeeze() const { return this.lift; }
+};
+int main()
+{
+  Inserter inserter;
+  std::println(inserter.lift + inserter.grip(), " ", pickInItsFile(inserter));
+  Inserter::Hand hand;
+  return hand.fingers;
+}

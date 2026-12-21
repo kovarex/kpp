@@ -1,0 +1,82 @@
+// spec: a compile server's builds after edits that change a class's label between `private:` and the audiences `private(file):`, `private(package):` and `private(library):`, and move the function that names its member to another file, are a build from scratch's (an error, `5`, an error, an error naming the file, one naming the package, then `5`; design.md 15)
+//--- step: a private member named outside its class
+class Belt
+{
+private:
+  i32 speed = 5;
+};
+i32 read(const Belt& belt) { return belt.speed; }
+int main()
+{
+  std::println(read(Belt()));
+  return 0;
+}
+// error: Belt::speed is private, named in the function read
+//--- step: its label private(file):, the function in its file
+class Belt
+{
+private(file):
+  i32 speed = 5;
+};
+i32 read(const Belt& belt) { return belt.speed; }
+int main()
+{
+  std::println(read(Belt()));
+  return 0;
+}
+// expect: 5
+//--- step: private: again
+class Belt
+{
+private:
+  i32 speed = 5;
+};
+i32 read(const Belt& belt) { return belt.speed; }
+int main()
+{
+  std::println(read(Belt()));
+  return 0;
+}
+// error: Belt::speed is private, named in the function read
+//--- step: private(file): with the function in another file
+class Belt
+{
+private(file):
+  i32 speed = 5;
+};
+int main()
+{
+  std::println(read(Belt()));
+  return 0;
+}
+// error: Belt::speed is private to its class and to
+//--- file: a.kpp
+i32 read(const Belt& belt) { return belt.speed; }
+//--- step: private(package):, the other file in another package
+class Belt
+{
+private(package):
+  i32 speed = 5;
+};
+int main()
+{
+  std::println(read(Belt()));
+  return 0;
+}
+// error: Belt::speed is private to its class and to package
+//--- file: a.kpp
+i32 read(const Belt& belt) { return belt.speed; }
+//--- step: private(library):, both files the program's
+class Belt
+{
+private(library):
+  i32 speed = 5;
+};
+int main()
+{
+  std::println(read(Belt()));
+  return 0;
+}
+// expect: 5
+//--- file: a.kpp
+i32 read(const Belt& belt) { return belt.speed; }

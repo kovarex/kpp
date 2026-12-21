@@ -1,0 +1,17 @@
+// spec: a class's members under `private(library):` are private to their class and to its library (design.md 15): a scoped library's files name its classes' such members, in every package of the library, and the program's files, one library, name the program's classes' (`165 300`)
+// factorio: none
+class Counter
+{
+public:
+  i32 one() const { return this.count; }
+
+private(library):
+  i32 count = 3;
+};
+int main()
+{
+  zlib::Stream stream;
+  Counter counter;
+  std::println(stream.total(), " ", used(counter));
+  return 0;
+}

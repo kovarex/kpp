@@ -1,0 +1,21 @@
+class Inserter
+{
+public:
+  i32 reach() const { return this.lift + this.grip(); }
+
+private(file):
+  struct Hand
+  {
+    i32 fingers = 3;
+  };
+
+  i32 grip() const { return 2; }
+
+  i32 lift = 4;
+};
+
+i32 pickInItsFile(const Inserter& inserter)
+{
+  Inserter::Hand hand;
+  return hand.fingers + inserter.grip() + inserter.lift;
+}

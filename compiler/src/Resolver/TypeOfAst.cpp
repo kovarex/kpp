@@ -1876,10 +1876,12 @@ auto GlobalScope::Impl::constructibleFromSelf(const Ty* t, bool move, TraitForm 
       for (Scope* s : *context)
         if (s == def->ownScope)
           return true;
-      return grantingFriend(def, fn, *context) != nullptr;
+      return grantingFriend(def, fn, *context) != nullptr || (fn && labelAudienceHolds(chosen, fn->file));
     };
+    // (the class whose implicit one builds it: its friend, or a class of the audience of the constructor's label)
     if (chosen->access == Access::Private || (depth == 0 && chosen->access == Access::Protected))
-      if (!callerReaches() && (!from || !from->ownScope || !grantingFriend(def, nullptr, {from->ownScope})))
+      if (!callerReaches() && (!from || !from->ownScope || !grantingFriend(def, nullptr, {from->ownScope})) &&
+          !(from && labelAudienceHolds(chosen, from->file)))
         return false;
     if (std::optional<bool> d = declaredSpecial(chosen, form, u))
       return d;
@@ -2207,7 +2209,8 @@ auto GlobalScope::Impl::assignableFromSelf(const Ty* t, bool move, TraitForm for
     // (A base's or member's private one is out of reach of the class whose implicit or defaulted one assigns it, which
     // is then deleted ([class.copy.assign] 7), unless its class declares that class its friend; until 2026-12-01 its
     // access was never asked, and std::isCopyAssignable of a class holding a member assigned privately true.)
-    if (depth > 0 && chosen->access == Access::Private && (!from || !from->ownScope || !grantingFriend(def, nullptr, {from->ownScope})))
+    if (depth > 0 && chosen->access == Access::Private && (!from || !from->ownScope || !grantingFriend(def, nullptr, {from->ownScope})) &&
+        !(from && labelAudienceHolds(chosen, from->file)))
       return false;
     if (std::optional<bool> d = declaredSpecial(chosen, form, u))
       return d;
@@ -2604,7 +2607,8 @@ auto GlobalScope::Impl::defaultConstructible(const Ty* t, int depth, ClassDecl* 
     // (one the class keeps private, or protected from all but its derived classes, unless it declares the constructing
     // class its friend: until 2026-11-22 none for a friend too, "FTask has no default constructor")
     if (f->access == Access::Private || (depth == 0 && f->access == Access::Protected))
-      if (!constructing || !constructing->ownScope || !grantingFriend(def, nullptr, {constructing->ownScope}))
+      if ((!constructing || !constructing->ownScope || !grantingFriend(def, nullptr, {constructing->ownScope})) &&
+          !(constructing && labelAudienceHolds(f, constructing->file)))
         return false;
     if (!defaultedWhereDeclared(f))
       return true; // a user-provided default constructor (one defaulted after its declaration too: never deleted, C++ rejects it)

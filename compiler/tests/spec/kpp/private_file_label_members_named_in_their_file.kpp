@@ -1,0 +1,42 @@
+// spec: a class's members under `private(file):` are private to their class and to its file (design.md 15): the file's functions, another class's members, a global's initializer and a lambda name them, a function, a data member, a static one and a nested type, as the class's own code does (`6 7 40 7`)
+class Inserter
+{
+public:
+  Inserter(i32 lift) : lift(lift) {}
+
+  i32 reach() const { return this.lift + this.grip(); }
+
+private(file):
+  struct Hand
+  {
+    i32 fingers = 3;
+  };
+
+  i32 grip() const { return 2; }
+
+  static i32 made = 7;
+  i32 lift = 0;
+};
+
+class Crane
+{
+public:
+  i32 hoist(const Inserter& inserter) const { return inserter.lift * 10; }
+};
+
+i32 pick(const Inserter& inserter)
+{
+  Inserter::Hand hand;
+  auto twice = [&] { return inserter.grip() * 2; };
+  return hand.fingers + twice();
+}
+
+i32 madeCount = Inserter::made;
+
+int main()
+{
+  Inserter inserter(4);
+  Crane crane;
+  std::println(inserter.reach(), " ", pick(inserter), " ", crane.hoist(inserter), " ", madeCount);
+  return 0;
+}

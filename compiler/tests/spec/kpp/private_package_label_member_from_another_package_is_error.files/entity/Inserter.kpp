@@ -1,0 +1,10 @@
+class Inserter
+{
+public:
+  i32 reach() const { return this.lift + this.grip(); }
+
+private(package):
+  i32 grip() const { return 2; }
+
+  i32 lift = 4;
+};

@@ -108,6 +108,14 @@ private(package) i32 tilesOf(i32 side)
   return side * side;
 }
 
+> members TileGrid
+class TileGrid  src/geometry/Tiles.kpp:10
+fields:
+  16 private(package) i32 cells = 4
+  19 private i32 rows = 2
+methods:
+  13 public i32 area() const
+
 > declaration geometry::Circle::grow
 function geometry::Shape::grow  src/geometry/Shape.kpp:9
   virtual void grow(i32 by)

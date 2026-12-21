@@ -1,0 +1,1 @@
+i32 used(const Counter& counter) { return counter.count * 100; }

@@ -1,0 +1,1 @@
+i32 inner(const Stream& stream) { return stream.window * 10; }

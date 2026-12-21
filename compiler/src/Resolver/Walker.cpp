@@ -7857,7 +7857,7 @@ auto GlobalScope::Impl::Walker::listInitializationRefused(const Ty* t, Span<Expr
       for (Scope* s = scope; s; s = s->parent)
         if (s->kind == ScopeKind::Class)
           context.push_back(s);
-      return !impl.accessOf(f, fn, context, impl.classScopeOf(k), nullptr, k).allowed;
+      return !impl.accessOf(f, fn, context, impl.classScopeOf(k), nullptr, k, fn ? fn->file : probedFile ? probedFile : file).allowed;
     };
     const Ty* list = nullptr;
     const Ty* listElement = nullptr;

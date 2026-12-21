@@ -5,3 +5,18 @@ private(package) i32 tilesOf(i32 side)
 }
 
 i32 tileCount(i32 side) { return tilesOf(side); }
+
+// A grid of tiles, whose cells the geometry package's code counts.
+class TileGrid
+{
+public:
+  i32 area() const { return this.cells * this.rows; }
+
+private(package):
+  i32 cells = 4;
+
+private:
+  i32 rows = 2;
+};
+
+i32 cellsOf(const TileGrid& grid) { return grid.cells; }

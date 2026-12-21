@@ -753,6 +753,7 @@ namespace
       T* d = node<T>(token);
       d->parent = currentParent;
       d->access = currentAccess;
+      d->labelAudience = currentAccess == Access::Private ? currentAudience : uint8_t(0);
       d->file = &out;
       if (externC)
         d->flags |= DF_ExternC;
@@ -3642,12 +3643,13 @@ namespace
           if (!at(Kw::public_) && inStruct())
             out.structRule.push_back({pos, "a struct's members are all public (a struct is a public value type, design.md \"struct and class\"): make it a class"});
           currentAccess = at(Kw::public_) ? Access::Public : at(Kw::private_) ? Access::Private : Access::Protected;
+          currentAudience = 0;
           advance();
           advance();
           return;
         }
-        // `private(class):` is `private:`; the other audiences on a label are planned (design.md 15): said, and read as
-        // private
+        // `private(class):` is `private:`; `private(file):`, `private(package):` and `private(library):` make the members
+        // below private to their class and to that audience (design.md 15); a list is planned: said, and read as private
         if (int end = (isKpp() && scope == Scope::Class && at(Kw::private_) && at(P::LParen, 1)) ? audienceEnd(1) : 0;
             end && at(P::Colon, end))
         {
@@ -3656,16 +3658,24 @@ namespace
             out.structRule.push_back({pos, "a struct's members are all public (a struct is a public value type, design.md \"struct and class\"): make it a class"});
           advance();
           const char* planned = nullptr;
+          currentAudience = 0;
           switch (readAudience())
           {
             case Audience::Class:
             case Audience::Bad:
               break;
             case Audience::File:
+              currentAudience = AUDIENCE_File;
+              break;
             case Audience::Package:
+              currentAudience = AUDIENCE_Package;
+              break;
             case Audience::Library:
+              currentAudience = AUDIENCE_Library;
+              break;
             case Audience::List:
-              planned = "an audience on a class's label is not built yet: write private: (design.md 15)";
+              planned = "a list of functions and classes as private's audience is not built yet: write private:, or private(file):, "
+                        "private(package): or private(library): (design.md 15)";
               break;
             case Audience::Namespace:
               planned = "private(namespace) is a namespace's declaration's audience, not a class's label's: write private: "
@@ -3827,6 +3837,7 @@ namespace
             c->bases = makeSpanOf(std::vector<ClassDecl::Base>{b});
             Decl* savedParent = currentParent;
             Access savedAccess = currentAccess;
+            uint8_t savedAudience = std::exchange(currentAudience, uint8_t(0)); // (a label's audience is its class's)
             uint32_t savedClassName = currentClassName;
             currentParent = c;
             currentAccess = Access::Public;
@@ -3845,6 +3856,7 @@ namespace
             checkWhenClash(c);
             currentParent = savedParent;
             currentAccess = savedAccess;
+            currentAudience = savedAudience;
             currentClassName = savedClassName;
             pushDecl(c);
             return;
@@ -6088,6 +6100,7 @@ namespace
       c->isDefinition = true;
       Decl* savedParent = currentParent;
       Access savedAccess = currentAccess;
+      uint8_t savedAudience = std::exchange(currentAudience, uint8_t(0)); // (a label's audience is its class's)
       uint32_t savedClassName = currentClassName;
       currentParent = c;
       currentAccess = Access::Public;
@@ -6494,6 +6507,7 @@ namespace
       checkMembersDeclaredOnce(c);
       currentParent = savedParent;
       currentAccess = savedAccess;
+      currentAudience = savedAudience;
       currentClassName = savedClassName;
       expect(P::RBrace, "expected '}' to close the union enum");
       skipAttributes();
@@ -7705,6 +7719,7 @@ namespace
       c->isDefinition = true;
       Decl* savedParent = currentParent;
       Access savedAccess = currentAccess;
+      uint8_t savedAudience = std::exchange(currentAudience, uint8_t(0)); // (a label's audience is its class's)
       uint32_t savedClassName = currentClassName;
       currentParent = c;
       currentAccess = keyword == Kw::class_ ? Access::Private : Access::Public;
@@ -7766,6 +7781,7 @@ namespace
             out.structRule.push_back({m->token, "a struct has no virtual functions (a struct is a public value type, design.md \"struct and class\"): make it a class"});
       currentParent = savedParent;
       currentAccess = savedAccess;
+      currentAudience = savedAudience;
       currentClassName = savedClassName;
       expect(P::RBrace, "expected '}' to close class");
       // GCC's attributes after the closing brace are the class's, as after its keyword: `struct S { ... }
@@ -11556,6 +11572,9 @@ namespace
     Decl* currentParent = nullptr;
     uint32_t currentClassName = UINT32_MAX;
     Access currentAccess = Access::Default;
+    // The audience of the class's label read last, `private(package):` (design.md 15): AUDIENCE_File, AUDIENCE_Package,
+    // AUDIENCE_Library, or 0 (none, a label without one): the members under it have it beside their class.
+    uint8_t currentAudience = 0;
     bool inRecovery = false;
     // Every error() as it was called, a recovery's own too (diagnostics keeps the first of each): a
     // C struct's body that had one is one the import could not read in full (the safety net in

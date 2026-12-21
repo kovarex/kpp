@@ -178,9 +178,37 @@ auto GlobalScope::Impl::accessGroup(const ParsedFile* file) -> const char*
   return path.find("\\tests\\") != std::string::npos || path.find("\\unittest++\\") != std::string::npos ? "tests" : "game";
 }
 
-auto GlobalScope::Impl::accessOf(Decl* used, FunctionDecl* fn, const std::vector<Scope*>& context, Scope* naming, const Ty* self,
-                                 const Ty* namingType) -> AccessDecision
+auto GlobalScope::Impl::labelAudienceHolds(const Decl* member, const ParsedFile* from) -> bool
 {
+  if (!member->labelAudience || !from || !member->file)
+    return false;
+  if (member->labelAudience == AUDIENCE_File)
+    return from == member->file || from->path == member->file->path; // (a compile server's file parsed again is the same file)
+  const Audience* a = member->file->audience;
+  if (member->labelAudience == AUDIENCE_Library)
+    while (a && a->wider)
+      a = a->wider;
+  return a && a->holds(from->audience);
+}
+
+auto GlobalScope::Impl::labelAudienceShown(const Decl* member) -> std::string
+{
+  if (!member->file)
+    return {};
+  if (member->labelAudience == AUDIENCE_File)
+    return member->file->path;
+  const Audience* a = member->file->audience;
+  if (member->labelAudience == AUDIENCE_Library)
+    while (a && a->wider)
+      a = a->wider;
+  return a ? a->shown() : std::string();
+}
+
+auto GlobalScope::Impl::accessOf(Decl* used, FunctionDecl* fn, const std::vector<Scope*>& context, Scope* naming, const Ty* self,
+                                 const Ty* namingType, const ParsedFile* from) -> AccessDecision
+{
+  if (!from && fn)
+    from = fn->file;
   AccessDecision a;
   Decl* member = used;
   if (member->kind == NodeKind::EnumeratorDecl && member->parent && member->parent->kind == NodeKind::EnumDecl)
@@ -237,7 +265,7 @@ auto GlobalScope::Impl::accessOf(Decl* used, FunctionDecl* fn, const std::vector
     usingsOnPath(naming, owner->ownScope, symbol, usings);
     for (auto [u, in] : usings)
     {
-      if (u->access == Access::Public)
+      if (u->access == Access::Public || labelAudienceHolds(u, from))
         return a;
       for (Scope* s : context)
         if (s == in || (u->access == Access::Protected && isBaseScope(in, s)))
@@ -247,6 +275,12 @@ auto GlobalScope::Impl::accessOf(Decl* used, FunctionDecl* fn, const std::vector
   a.member = member;
   a.owner = owner;
   a.isProtected = isProtected;
+  // A member under `private(package):` (design.md 15): the code of its audience may name it, beside its class's.
+  if (labelAudienceHolds(member, from))
+  {
+    a.byAudience = true;
+    return a;
+  }
   // (owner's instance whose member is named, as the object's type has it: a friend its template's parameter names is the
   // argument's class)
   const Ty* ownerType = namingType ? baseOfClass(namingType, owner) : nullptr;
@@ -318,9 +352,9 @@ auto GlobalScope::Impl::usingsOnPath(Scope* naming, Scope* owner, uint32_t symbo
 auto GlobalScope::Impl::checkAccessUse(Decl* used, Node* at, Decl* d, FunctionDecl* fn, const std::vector<Scope*>& context, Scope* naming, const Ty* self,
                                        const Ty* namingType) -> std::string
 {
-  AccessDecision a = accessOf(used, fn, context, naming, self, namingType);
+  AccessDecision a = accessOf(used, fn, context, naming, self, namingType, d->file);
   if (!a.member)
-    return {}; // (allowed without a friend)
+    return {}; // (allowed without a friend or an audience)
   Decl* member = a.member;
   bool isProtected = a.isProtected;
   std::string where = locationOf(d->file, at->token);
@@ -332,7 +366,16 @@ auto GlobalScope::Impl::checkAccessUse(Decl* used, Node* at, Decl* d, FunctionDe
     in = accessName(cls) + "::" + namePartText(fn->name.last());
   else if (fn && !cls)
     in = "the function " + in;
-  std::string use = name + " is " + (isProtected ? "protected" : "private") + ", named in " + in;
+  std::string use = name + " is " + (isProtected                ? std::string("protected")
+                                     : member->labelAudience ? "private to its class and to " + labelAudienceShown(member)
+                                                             : std::string("private")) +
+                    ", named in " + in;
+  if (a.byAudience)
+  {
+    std::lock_guard lock(accessMutex);
+    accessAudienceUses.insert(where + ": note: " + use + ", which that audience allows");
+    return {};
+  }
   if (f)
   {
     std::lock_guard lock(accessMutex);

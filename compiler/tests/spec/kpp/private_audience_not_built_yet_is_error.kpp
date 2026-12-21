@@ -1,16 +1,13 @@
-// spec: the audiences design.md 15 plans beside the file's, the package's and the library's are errors until they are built, each naming what to write instead: private(namespace) and a list of functions and classes at namespace scope, an operator and a using-directive of a package or a library, and an audience on a class's label but private(class):
+// spec: the audiences design.md 15 plans beside the file's, the package's and the library's are errors until they are built, each naming what to write instead: private(namespace) and a list of functions and classes at namespace scope, an operator and a using-directive of a package or a library, and a list of functions and classes on a class's label
 // factorio: none
-// error: private_audience_not_built_yet_is_error.kpp:19: error: private(namespace) is not built yet: write private for a name of its file, or nothing for the program's (design.md 15)
-// error: private_audience_not_built_yet_is_error.kpp:21: error: an operator of a package or a library is not built yet: write private for an operator of its file, or nothing for the program's (design.md 15)
-// error: private_audience_not_built_yet_is_error.kpp:22: error: an operator of a package or a library is not built yet
-// error: private_audience_not_built_yet_is_error.kpp:27: error: a using-directive of a package or a library is not built yet: write private for one of its file, or nothing for the program's (design.md 15)
-// error: private_audience_not_built_yet_is_error.kpp:28: error: a using-directive of a package or a library is not built yet
-// error: private_audience_not_built_yet_is_error.kpp:29: error: a list of functions and classes as private's audience is not built yet: write private for a name of its file, or nothing for the program's (design.md 15)
-// error: private_audience_not_built_yet_is_error.kpp:30: error: a list of functions and classes as private's audience is not built yet
-// error: private_audience_not_built_yet_is_error.kpp:34: error: an audience on a class's label is not built yet: write private: (design.md 15)
-// error: private_audience_not_built_yet_is_error.kpp:36: error: an audience on a class's label is not built yet
-// error: private_audience_not_built_yet_is_error.kpp:38: error: an audience on a class's label is not built yet
-// error: private_audience_not_built_yet_is_error.kpp:40: error: an audience on a class's label is not built yet
+// error: private_audience_not_built_yet_is_error.kpp:16: error: private(namespace) is not built yet: write private for a name of its file, or nothing for the program's (design.md 15)
+// error: private_audience_not_built_yet_is_error.kpp:18: error: an operator of a package or a library is not built yet: write private for an operator of its file, or nothing for the program's (design.md 15)
+// error: private_audience_not_built_yet_is_error.kpp:19: error: an operator of a package or a library is not built yet
+// error: private_audience_not_built_yet_is_error.kpp:24: error: a using-directive of a package or a library is not built yet: write private for one of its file, or nothing for the program's (design.md 15)
+// error: private_audience_not_built_yet_is_error.kpp:25: error: a using-directive of a package or a library is not built yet
+// error: private_audience_not_built_yet_is_error.kpp:26: error: a list of functions and classes as private's audience is not built yet: write private for a name of its file, or nothing for the program's (design.md 15)
+// error: private_audience_not_built_yet_is_error.kpp:27: error: a list of functions and classes as private's audience is not built yet
+// error: private_audience_not_built_yet_is_error.kpp:31: error: a list of functions and classes as private's audience is not built yet: write private:, or private(file):, private(package): or private(library): (design.md 15)
 class Belt
 {
 };
@@ -31,18 +28,12 @@ private(Inserter::update, Belt) i32 handSpeed = 3;
 class Inserter
 {
 public:
-private(file):
-  i32 a = 1;
-private(package):
-  i32 b = 2;
-private(library):
-  i32 c = 3;
 private(Belt):
   i32 d = 4;
 
 public:
   void update() {}
-  i32 sum() const { return this.a + this.b + this.c + this.d; }
+  i32 sum() const { return this.d; }
 };
 int main()
 {
