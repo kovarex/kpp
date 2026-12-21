@@ -1,0 +1,2 @@
+private(package) i32 tick(i32 t) { return t + 10000; }
+i32 gripMeasures() { return measure(Meters{1}) + measure(Feet{2}) + tick(0) + geometry::area(Feet{1}); }

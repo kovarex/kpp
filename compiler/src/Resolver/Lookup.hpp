@@ -42,6 +42,36 @@
   // s is given, the first in file order, for the error of naming it (null: none).
   const ParsedFile* filePrivateTo(uint32_t symbol, const ParsedFile* from, Scope* s = nullptr);
 
+  // The audiences file is in between itself and the program (design.md 15): its package's, made with the packages around
+  // it and its library's (by the index, one file a thread).
+  const Audience* audienceOf(const ParsedFile& file);
+  // The scope of a's names in the namespace s, made with the first of them (by the index).
+  Scope* audienceScopeMade(const Audience* a, Scope* s);
+  // own (a's names in a namespace) made an inline scope of a's names in the namespace around, where own's namespace is a
+  // named inline one of it (linkInlinePrivate's, for an audience; again by finishIndex).
+  void linkInlineAudience(const Audience* a, Scope* own);
+  // The audience of a declaration's names that is a package's or a library's (Decl::audience), else null.
+  const Audience* audienceOfDecl(const Decl* d);
+  // Whether any file declares a name of a package or a library: the lookups consult those scopes only then (set by the index).
+  std::atomic<bool> anyAudience{false};
+  // The scopes of the names of the packages and the library file is in (file->audience's chain) in the namespace s, the
+  // narrowest first, each given to each until one returns true (then true): the names a lookup from file finds at s after
+  // its file's private ones and before s's own (design.md 15).
+  template<class Each>
+  bool eachAudienceScopeIn(const ParsedFile* file, const Scope* s, Each&& each)
+  {
+    if (!file || !s || !anyAudience.load(std::memory_order_relaxed))
+      return false;
+    for (const Audience* a = file->audience; a; a = a->wider)
+      if (Scope* own = a->scopeIn(s))
+        if (each(own))
+          return true;
+    return false;
+  }
+  // An audience's (other than one from is in) that declares symbol in the namespace s (the global scope, or a scoped
+  // library's, at the top level), the first by its name, for the error of naming it (null: none).
+  const Audience* audienceHiding(uint32_t symbol, const ParsedFile* from, Scope* s);
+
   Scope* lexicalScopeOf(Decl* d);
   bool implicitSuperOutsideTemplates(const Decl* d);
 
@@ -62,6 +92,27 @@
 
   // lookupInScope in lexical, and where it finds nothing beyond a file's private names (forEachDeclarationAt).
   bool lookupAt(Scope* lexical, uint32_t symbol, Lookup& out, int depth, bool withUsing = true);
+
+  // Where a package's or a library's declaration is (design.md 15): the scope of its audience's names in its namespace, else
+  // null (a declaration of the program or of its file: its lexical scope says where).
+  Scope* audienceHome(const Decl* d);
+  // forEachDeclarationAt for the declarations of symbol where d has its others: d's audience's names first, where it is a
+  // package's or a library's, then those beside its lexical scope.
+  template<class Each>
+  void forEachDeclarationOf(Decl* d, uint32_t symbol, Each&& each)
+  {
+    if (Scope* home = audienceHome(d))
+      if (const std::vector<Entry>* entries = home->find(symbol))
+        for (const Entry& e : *entries)
+          each(e.decl);
+    forEachDeclarationAt(lexicalScopeOf(d), symbol, each);
+  }
+  // A package's or a library's template's specializations (and deduction guides) in another file of its package, or of its
+  // library, are its audience's as it is (design.md 15; those in its own file the parser gave its audience): moved there from
+  // the namespace the index put them in, by finishIndex. One in a package under the template's is an error.
+  void specializationsToTheirAudience();
+  // lookupAt from d's lexical scope, and first in its audience's names where it is a package's or a library's.
+  bool lookupAtDeclaration(Decl* d, uint32_t symbol, Lookup& out, int depth, bool withUsing = true);
 
   // Where a free operator's lookup (the walk's operatorFunction, codegen's GlobalScope::findFree, the
   // interpreter's constFreeFunction) starts from for an operand of the class or enum d: the scope around it
@@ -84,9 +135,16 @@
   // headers declare; kept for the run, as mergeOverloads' sets. l itself where it found anything but functions, or
   // that scope declares no other function of the name. A call the private function takes and a global one takes
   // better is the walk's error (Walker::reportPrivateTakenOver).
+  // A package's or a library's functions likewise (design.md 15): those of the audiences wider than the one l found them
+  // in, narrowest first, then the namespace's, each set less what a narrower one declares again.
   std::mutex privateBesideGlobalsMutex;
-  std::map<std::pair<const void*, const void*>, std::unique_ptr<std::vector<Entry>>> privateBesideGlobalsSets;
+  std::map<std::vector<const void*>, std::unique_ptr<std::vector<Entry>>> privateBesideGlobalsSets;
+  // Of each set made: each function's level, 0 the narrowest (l's), each wider audience one more.
+  std::unordered_map<const std::vector<Entry>*, std::vector<uint8_t>> privateBesideGlobalsLevels;
   Lookup privateBesideGlobals(const Lookup& l, uint32_t symbol, int depth);
+  // The functions of a set privateBesideGlobals made (joined) of a narrower level than f's (one not in it: the widest's), whose
+  // taking a call f takes better is the walk's error (Walker::reportPrivateTakenOver); none for another set.
+  std::vector<Entry> narrowerThan(const std::vector<Entry>* joined, const Decl* f);
 
   // Resolves a type to the scope it denotes (class/enum/namespace scope), following aliases.
   Scope* scopeOfType(Type* type, Scope* context, const LocalStack* locals, int depth);

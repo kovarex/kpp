@@ -279,6 +279,12 @@ void runParse(Build& build)
       parsed[i]->path = files[i].path.string();
       parsed[i]->index = uint32_t(i);
       parsed[i]->lambdaTag = i < build.lambdaTags.size() ? build.lambdaTags[i] : 0;
+      if (i < build.packages.size()) // (the driver's own sources are in no package)
+      {
+        const PackageOf& of = build.packages[i];
+        parsed[i]->package = of.under.empty() ? of.rootName : of.rootName + "/" + of.under;
+        parsed[i]->packageRoot = of.rootDir.generic_string();
+      }
       std::string library = options.libraryRoot.string();
       parsed[i]->isLibrary = !library.empty() && parsed[i]->path.compare(0, library.size(), library) == 0;
       // The standard library is the scoped library std (design.md 16), but for C's names, which clib/ declares.

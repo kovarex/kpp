@@ -24,6 +24,10 @@ callees quadruple
 # The tagged name, as an older answer or the IR writes it: the tag picks that file's, and another file's tag finds none.
 body Doubling.kpp@7435d6d3::twice
 body Doubling.kpp@00000000::twice
+# A package's function (private(package)): its declaration says its audience, and its name has no package's tag.
+declaration tilesOf
+callers tilesOf
+body src/geometry@package::tilesOf
 # A member a base declares: Shape's grow, through Circle (which has none).
 declaration geometry::Circle::grow
 members Box

@@ -1167,8 +1167,7 @@ int compile(int argc, char** argv)
       {
         build->options = options;
         build->keepable = options.repeat == 1 && options.convertDir.empty() && !options.dumpTokens && !options.packages;
-        if (options.packages)
-          build->packages = pathPackages;
+        build->packages = pathPackages; // (each file's package is an audience too, design.md 15)
         runParse(*build);
       }
       if (options.dumpTokens)

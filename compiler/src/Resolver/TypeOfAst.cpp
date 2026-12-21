@@ -137,7 +137,7 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
   // (forEachDeclarationAt; until 2026-12-01 the private names' alone there, none, and `width<f64>` was the template's 4
   // where `template<> constexpr i32 width<f64> = 8;` gives 8, silently).
   std::vector<Decl*> beside;
-  forEachDeclarationAt(lexicalScopeOf(primary), primary->name.last().symbol, [&](Decl* d) { beside.push_back(d); });
+  forEachDeclarationOf(primary, primary->name.last().symbol, [&](Decl* d) { beside.push_back(d); });
   struct Match { VariableDecl* v; Subst s; std::vector<const Ty*> patterns; };
   std::vector<Match> matches;
   for (Decl* d : beside)
@@ -769,7 +769,7 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
     if ((of->flags & DF_Specialization) && !static_cast<ClassDecl*>(of)->name.empty())
     {
       Lookup l;
-      if (lookupAt(lexicalScopeOf(of), static_cast<ClassDecl*>(of)->name.last().symbol, l, 0) && l.overloads)
+      if (lookupAtDeclaration(of, static_cast<ClassDecl*>(of)->name.last().symbol, l, 0) && l.overloads)
         if (Decl* primary = primaryOf(*l.overloads))
           of = primary;
     }
@@ -779,7 +779,7 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
     {
       Lookup l;
       if (d->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(d)->name.empty() &&
-          lookupAt(lexicalScopeOf(d), static_cast<ClassDecl*>(d)->name.last().symbol, l, 0) && l.scope && l.scope->owner)
+          lookupAtDeclaration(d, static_cast<ClassDecl*>(d)->name.last().symbol, l, 0) && l.scope && l.scope->owner)
         return l.scope->owner;
       return d;
     };

@@ -73,6 +73,13 @@ struct ParsedFile
   // files and its libraries', not the standard library's (converted when the meaning becomes the default).
   bool thisReference = true;
   Scope* privateScope = nullptr; // Its `private` top-level names (design.md 15), set by the resolver's index.
+  // Its code package (design.md "Code packages", set by the driver): its directory's path from its root, the root's name
+  // first (`src/entity`), and the root's directory, which tells two roots of one name apart. Empty for the sources the
+  // driver writes, which are in none.
+  std::string package, packageRoot;
+  // The audiences it is in (design.md 15): its package's, whose wider ones are the packages around it and then its
+  // library's (set by the resolver's index; a file in no package: its library's).
+  const struct Audience* audience = nullptr;
   // Its `private` names in a namespace (design.md 15), by the namespace's scope: each a scope around them whose parent is
   // the namespace's, set by the resolver's index.
   std::vector<std::pair<Scope*, Scope*>> namespacePrivateScopes;

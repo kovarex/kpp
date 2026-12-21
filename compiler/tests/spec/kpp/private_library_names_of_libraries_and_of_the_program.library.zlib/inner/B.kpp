@@ -1,0 +1,5 @@
+private(library) i32 inner()
+{
+  Window window;
+  return window.bits;
+}

@@ -1,0 +1,21 @@
+private(package) template <typename T> struct Box
+{
+  T value;
+  T get() const { return this.value * 100; }
+};
+private(package) template <typename T> T scale(T x) { return x * 1000; }
+private(package) class Shape
+{
+public:
+  static i32 made = 70;
+  virtual i32 sides() const { return 40; }
+};
+private(package) i32 helper() { return 500; }
+i32 fromOther()
+{
+  Box<i32> b{10};
+  Shape s;
+  const Shape& r = s;
+  return b.get() + scale(3) + r.sides() + Shape::made;
+}
+i32 viaOther() { return withHelper(1000) + helper(); }

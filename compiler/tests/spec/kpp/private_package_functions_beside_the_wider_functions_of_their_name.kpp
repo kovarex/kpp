@@ -1,0 +1,25 @@
+// spec: a package's `private(package)` function beside the program's functions of its name, and beside its files' `private` ones, overloads them (design.md 15): in its package's files a call takes whichever of them fits it, at the top level and in a namespace; one of the same parameters hides the wider one, and a package under it hides it in turn; other files see the program's functions only
+// factorio: none; the game and the converted libraries write private, a name of its file
+struct Meters
+{
+  i32 v = 0;
+};
+struct Feet
+{
+  i32 v = 0;
+};
+struct Inches
+{
+  i32 v = 0;
+};
+i32 measure(Meters m) { return m.v; }
+i32 tick(i32 t) { return t + 1; }
+namespace geometry
+{
+  i32 area(Meters m) { return m.v * 2; }
+}
+int main()
+{
+  std::println(beltMeasures(), " ", gripMeasures(), " ", tick(1), " ", measure(Meters{4}), " ", geometry::area(Meters{3}));
+  return 0;
+}

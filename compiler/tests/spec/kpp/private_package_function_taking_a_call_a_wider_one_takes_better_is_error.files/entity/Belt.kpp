@@ -1,0 +1,2 @@
+private(package) i32 kind(const Base& b) { return b.id + 10; }
+i32 beltKind(const Derived& d) { return kind(d); }

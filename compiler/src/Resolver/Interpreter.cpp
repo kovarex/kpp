@@ -2825,10 +2825,10 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
       l.overloads = nullptr;
     // (the file's private functions beside the global ones of their name, as the walk has them: privateBesideGlobals)
     const std::vector<Entry>* privateOnly = nullptr;
-    if (l.foundIn && l.foundIn->privateTo) // (a qualified call's too: `N::helper(x)`)
+    if (l.foundIn && (l.foundIn->privateTo || l.foundIn->audience)) // (a qualified call's too: `N::helper(x)`; a package's too)
       if (Lookup both = privateBesideGlobals(l, callee->name.last().symbol, depth + 1); both.overloads != l.overloads)
       {
-        privateOnly = l.overloads;
+        privateOnly = both.overloads;
         l = both;
       }
     std::vector<const Ty*> argTypes;
@@ -2852,11 +2852,11 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
       FunctionDecl* chosen = candidates.empty() ? nullptr : chooseAmong(candidates, argTypes, nullptr, nullptr, ambiguous);
       if (!chosen || ambiguous)
         return std::nullopt;
-      if (privateOnly && !chosen->filePrivate)
+      if (std::vector<Entry> narrower = privateOnly ? narrowerThan(privateOnly, chosen) : std::vector<Entry>(); !narrower.empty())
       {
-        // (a call the private function takes too: the walk's error, Walker::reportPrivateTakenOver, and no constant)
+        // (a call a narrower audience's function takes too: the walk's error, Walker::reportPrivateTakenOver, and no constant)
         std::vector<FunctionDecl*> own;
-        for (const Entry& e : *privateOnly)
+        for (const Entry& e : narrower)
           own.push_back(static_cast<FunctionDecl*>(e.decl));
         bool ownTied = false;
         if (chooseAmong(own, argTypes, nullptr, nullptr, ownTied) || ownTied)

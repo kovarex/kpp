@@ -168,6 +168,96 @@ auto GlobalScope::Impl::linkInlinePrivate(ParsedFile& file, Scope* own) -> void
     aroundOwn->inlineScopes.push_back(own);
 }
 
+auto GlobalScope::Impl::audienceOf(const ParsedFile& file) -> const Audience*
+{
+  // A library's files are one audience, the program's another; a file's package is its directory, in those around it
+  // up to its root's, each its root's name and the path under it (`src`, `src/entity`, `src/entity/inserter`), each of one
+  // library and one root's directory: a library's root and the program's of one name are two packages.
+  std::string library = libraryOfFile(&file);
+  std::lock_guard lock(audienceMutex);
+  std::unique_ptr<Audience>& made = libraryAudiences[library];
+  if (!made)
+  {
+    made = std::make_unique<Audience>();
+    made->library = true;
+    made->name = library;
+  }
+  const Audience* wider = made.get();
+  if (file.package.empty())
+    return wider;
+  for (size_t from = 0;;)
+  {
+    size_t slash = file.package.find('/', from);
+    std::string path = file.package.substr(0, slash);
+    std::unique_ptr<Audience>& package = packageAudiences[{library, file.packageRoot, path}];
+    if (!package)
+    {
+      package = std::make_unique<Audience>();
+      package->name = path;
+      package->root = file.packageRoot;
+      package->wider = wider;
+    }
+    wider = package.get();
+    if (slash == std::string::npos)
+      return wider;
+    from = slash + 1;
+  }
+}
+
+auto GlobalScope::Impl::audienceScopeMade(const Audience* a, Scope* s) -> Scope*
+{
+  std::lock_guard lock(audienceMutex);
+  if (Scope* own = a->scopeIn(s))
+    return own;
+  Scope* own = new Scope(ScopeKind::Namespace, s, nullptr, 8); // (no owner, as a file's private scope)
+  own->audience = a;
+  const_cast<Audience*>(a)->scopes.push_back({s, own});
+  audienceScopes.push_back({a, own});
+  anyAudience.store(true, std::memory_order_relaxed);
+  return own;
+}
+
+auto GlobalScope::Impl::linkInlineAudience(const Audience* a, Scope* own) -> void
+{
+  // A named inline namespace's names are the enclosing namespace's too (Scope::inlineScopes), and so are an audience's
+  // there for its files, as a file's private ones are (linkInlinePrivate).
+  Scope* s = own->parent;
+  Scope* around = s ? s->parent : nullptr;
+  if (!around || around->kind != ScopeKind::Namespace || around->privateTo || around->audience)
+    return;
+  {
+    std::lock_guard lock(around->shards[0].mutex); // (the indexer's lock of inlineScopes)
+    if (std::find(around->inlineScopes.begin(), around->inlineScopes.end(), s) == around->inlineScopes.end())
+      return;
+  }
+  Scope* aroundOwn = audienceScopeMade(a, around);
+  std::lock_guard lock(audienceMutex);
+  if (std::find(aroundOwn->inlineScopes.begin(), aroundOwn->inlineScopes.end(), own) == aroundOwn->inlineScopes.end())
+    aroundOwn->inlineScopes.push_back(own);
+}
+
+auto GlobalScope::Impl::audienceOfDecl(const Decl* d) -> const Audience*
+{
+  if (!d || !d->audience || !d->file || !d->file->audience)
+    return nullptr;
+  const Audience* a = d->file->audience;
+  if (d->audience == AUDIENCE_Library)
+    while (a->wider)
+      a = a->wider;
+  return a;
+}
+
+auto GlobalScope::Impl::audienceHiding(uint32_t symbol, const ParsedFile* from, Scope* s) -> const Audience*
+{
+  if (!anyAudience.load(std::memory_order_relaxed) || !s)
+    return nullptr;
+  const Audience* found = nullptr;
+  for (auto& [a, own] : audienceScopes)
+    if (own->parent == s && own->find(symbol) && !(from && a->holds(from->audience)) && (!found || a->shown() < found->shown()))
+      found = a;
+  return found;
+}
+
 auto GlobalScope::Impl::filePrivateTo(uint32_t symbol, const ParsedFile* from, Scope* s) -> const ParsedFile*
 {
   if (s && s != &root && !s->library)
@@ -244,6 +334,96 @@ auto GlobalScope::Impl::lookupAt(Scope* lexical, uint32_t symbol, Lookup& out, i
   return lookupInScope(lexical->parent, symbol, out, depth, withUsing);
 }
 
+auto GlobalScope::Impl::audienceHome(const Decl* d) -> Scope*
+{
+  const Audience* a = audienceOfDecl(d);
+  if (!a)
+    return nullptr;
+  Scope* ns = d->parent && d->parent->kind == NodeKind::NamespaceDecl && d->parent->ownScope ? d->parent->ownScope : &root;
+  return a->scopeIn(ns);
+}
+
+auto GlobalScope::Impl::lookupAtDeclaration(Decl* d, uint32_t symbol, Lookup& out, int depth, bool withUsing) -> bool
+{
+  if (Scope* home = audienceHome(d))
+  {
+    if (lookupInScope(home, symbol, out, depth, withUsing))
+      return true;
+    out = Lookup();
+  }
+  return lookupAt(lexicalScopeOf(d), symbol, out, depth, withUsing);
+}
+
+auto GlobalScope::Impl::specializationsToTheirAudience() -> void
+{
+  auto specialization = [](const Decl* d)
+  {
+    if (!d || d->filePrivate || d->audience)
+      return false;
+    if (d->kind == NodeKind::DeductionGuideDecl || (d->flags & DF_Specialization))
+      return true;
+    return (d->kind == NodeKind::FunctionDecl && !static_cast<const FunctionDecl*>(d)->name.empty() &&
+            static_cast<const FunctionDecl*>(d)->name.last().hasTemplateArgs) ||
+           (d->kind == NodeKind::VariableDecl && !static_cast<const VariableDecl*>(d)->name.empty() &&
+            static_cast<const VariableDecl*>(d)->name.last().hasTemplateArgs);
+  };
+  auto primary = [&](const Entry& e) { return e.decl && !e.decl->templateParams.empty() && !specialization(e.decl) && !(e.decl->flags & DF_Specialization); };
+  // (what to move, collected first: a scope's map is not changed while it is read)
+  struct Move
+  {
+    Scope* from;
+    Scope* to;
+    uint32_t symbol;
+    Entry entry;
+  };
+  std::vector<Move> moves;
+  for (auto& [audience, own] : audienceScopes)
+  {
+    Scope* ns = own->parent;
+    for (uint32_t i = 0; ns && i < own->shardCount; ++i)
+      for (const auto& [symbol, entries] : own->shards[i].map)
+      {
+        if (std::none_of(entries.begin(), entries.end(), primary))
+          continue;
+        const std::vector<Entry>* around = ns->find(symbol);
+        if (!around)
+          continue;
+        for (const Entry& e : *around)
+        {
+          if (!specialization(e.decl) || !e.decl->file || !audience->holds(e.decl->file->audience))
+            continue;
+          // (the template its file sees of the name: one of a narrower audience than this one's, or its file's own, is its)
+          bool nearer = false;
+          for (const Audience* a = e.decl->file->audience; a && a != audience; a = a->wider)
+            if (Scope* theirs = a->scopeIn(ns); theirs && theirs->find(symbol))
+              nearer = true;
+          if (Scope* mine = filePrivateScopeIn(e.decl->file, ns); mine && mine->find(symbol))
+            nearer = true;
+          if (nearer)
+            continue;
+          if (!audience->library && e.decl->file->audience != audience)
+            reportCheckerError(e.decl->file, e.decl->token,
+                               "'" + std::string(symbols.name(symbol)) + "' is a template of " + audience->shown() +
+                                   ": a specialization of it is written in that package's files, not in a package under it (design.md 15)");
+          // (moved all the same: its template is found, and this is its one error)
+          moves.push_back({ns, own, symbol, e});
+        }
+      }
+  }
+  for (const Move& m : moves)
+  {
+    Scope::Shard& shard = m.from->shardFor(m.symbol);
+    std::vector<Entry>& entries = shard.map[m.symbol];
+    entries.erase(std::remove_if(entries.begin(), entries.end(), [&](const Entry& e) { return e.decl == m.entry.decl && e.scope == m.entry.scope; }),
+                  entries.end());
+    if (entries.empty())
+      shard.map.erase(m.symbol);
+    m.to->add(m.symbol, m.entry.decl, m.entry.scope);
+    // (named in the IR by its audience, as its template's are: filePrivatePrefix)
+    m.entry.decl->audience = m.to->audience->library ? AUDIENCE_Library : AUDIENCE_Package;
+  }
+}
+
 auto GlobalScope::Impl::operandScopeOf(Decl* d) -> Scope*
 {
   // (until 2026-12-01 the file's private scope for any class of it, so that another file's `item == 3` called that
@@ -284,13 +464,34 @@ auto GlobalScope::Impl::privateBesideGlobals(const Lookup& l, uint32_t symbol, i
     return true;
   };
   Scope* own = l.foundIn;
-  if (l.found != Found::Global || !own || !own->privateTo || !own->parent || !onlyFunctions(l))
+  if (l.found != Found::Global || !own || !(own->privateTo || own->audience) || !own->parent || !onlyFunctions(l))
     return l;
-  Lookup global;
-  if (!lookupInScope(own->parent, symbol, global, depth + 1, false))
-    return l;
-  global = withNamespaceUsings(global, depth + 1); // (a scoped library's `using other::scale;`: the functions it names)
-  if (!onlyFunctions(global) || global.overloads == l.overloads)
+  // The audiences wider than own's, narrowest first (design.md 15): a file's packages and library, a package's packages
+  // around it and its library, in own's namespace; then the namespace's own functions. Each one's functions join those
+  // narrower than it, up to one that declares anything else of the name.
+  std::vector<Scope*> levels;
+  if (anyAudience.load(std::memory_order_relaxed))
+    for (const Audience* a = own->privateTo ? own->privateTo->audience : own->audience->wider; a; a = a->wider)
+      if (Scope* wider = a->scopeIn(own->parent))
+        levels.push_back(wider);
+  levels.push_back(own->parent);
+  std::vector<const void*> key{l.overloads};
+  std::vector<const std::vector<Entry>*> sets;
+  std::vector<Scope*> setLevels; // (sets[i]'s scope)
+  for (Scope* level : levels)
+  {
+    Lookup look;
+    if (!lookupInScope(level, symbol, look, depth + 1, false))
+      continue;
+    if (level == own->parent)
+      look = withNamespaceUsings(look, depth + 1); // (a scoped library's `using other::scale;`: the functions it names)
+    if (!onlyFunctions(look) || look.overloads == l.overloads)
+      break;
+    key.push_back(look.overloads);
+    sets.push_back(look.overloads);
+    setLevels.push_back(level);
+  }
+  if (sets.empty())
     return l;
   // (a set made before: its functions, or null where the private ones hide every global one)
   auto with = [&](const std::vector<Entry>* set)
@@ -300,20 +501,61 @@ auto GlobalScope::Impl::privateBesideGlobals(const Lookup& l, uint32_t symbol, i
       out.overloads = set;
     return out;
   };
-  std::pair<const void*, const void*> key{l.overloads, global.overloads};
   {
     std::lock_guard lock(privateBesideGlobalsMutex);
     if (auto it = privateBesideGlobalsSets.find(key); it != privateBesideGlobalsSets.end())
       return with(it->second.get());
   }
+  // (outside the lock: it types the functions) Each level's functions less those a narrower level declares again with their
+  // parameters, as hideGlobalsRedeclared has it for a file's: what a file's private function hides, a package's hides too.
   std::vector<Entry> all(*l.overloads);
-  all.insert(all.end(), global.overloads->begin(), global.overloads->end());
-  hideGlobalsRedeclared(all, own); // (outside the lock: it types the functions)
+  std::vector<uint8_t> level(all.size(), 0);
+  for (size_t i = 0; i < sets.size(); ++i)
+    for (const Entry& e : *sets[i])
+    {
+      bool hidden = false;
+      if (e.decl && e.decl->kind == NodeKind::FunctionDecl && homeScope(static_cast<FunctionDecl*>(e.decl)) == setLevels[i])
+        for (const Entry& n : all)
+          if (n.decl && n.decl->kind == NodeKind::FunctionDecl && (n.decl->filePrivate || n.decl->audience) &&
+              sameFunction(static_cast<FunctionDecl*>(n.decl), static_cast<FunctionDecl*>(e.decl), true))
+          {
+            hidden = true;
+            break;
+          }
+      if (hidden)
+        continue;
+      all.push_back(e);
+      level.push_back(uint8_t(std::min<size_t>(i + 1, 255)));
+    }
   std::lock_guard lock(privateBesideGlobalsMutex);
   std::unique_ptr<std::vector<Entry>>& kept = privateBesideGlobalsSets[key];
   if (!kept && all.size() > l.overloads->size())
+  {
     kept = std::make_unique<std::vector<Entry>>(std::move(all));
+    privateBesideGlobalsLevels[kept.get()] = std::move(level);
+  }
   return with(kept.get());
+}
+
+auto GlobalScope::Impl::narrowerThan(const std::vector<Entry>* joined, const Decl* f) -> std::vector<Entry>
+{
+  std::vector<Entry> narrower;
+  if (!joined || !f)
+    return narrower;
+  std::lock_guard lock(privateBesideGlobalsMutex);
+  auto it = privateBesideGlobalsLevels.find(joined);
+  if (it == privateBesideGlobalsLevels.end() || it->second.size() != joined->size() || joined->empty())
+    return narrower;
+  const std::vector<uint8_t>& level = it->second;
+  // (one not among them, argument-dependent lookup's: as the widest, the namespace's)
+  uint8_t of = *std::max_element(level.begin(), level.end());
+  for (size_t i = 0; i < joined->size(); ++i)
+    if ((*joined)[i].decl == f)
+      of = level[i];
+  for (size_t i = 0; i < joined->size(); ++i)
+    if (level[i] < of)
+      narrower.push_back((*joined)[i]);
+  return narrower;
 }
 
 auto GlobalScope::Impl::scopeOfType(Type* type, Scope* context, const LocalStack* locals, int depth) -> Scope*
@@ -399,7 +641,8 @@ auto GlobalScope::Impl::scopeOfEntry(const Entry& e, int depth) -> Scope*
     uint32_t symbol = d->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(d)->name.parts[0].symbol
                                                      : static_cast<EnumDecl*>(d)->name.parts[0].symbol;
     Scope* lexical = lexicalScopeOf(d);
-    for (Scope* s : {lexical, lexical->privateTo ? lexical->parent : nullptr})
+    // (a package's or a library's class is defined in its audience's names, design.md 15)
+    for (Scope* s : {audienceHome(d), lexical, lexical->privateTo ? lexical->parent : nullptr})
       if (const std::vector<Entry>* entries = s ? s->find(symbol) : nullptr)
       {
         Entry best = pick(*entries);
@@ -711,7 +954,7 @@ auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, in
     // specialization without bases had none either, and in a class derived from it `Traits::range` was the primary's.
     if (s->owner && s->owner->kind == NodeKind::ClassDecl && (s->owner->flags & DF_Specialization))
       if (const QualifiedName& cn = static_cast<ClassDecl*>(s->owner)->name; !cn.empty() && cn.last().symbol == symbol)
-        if (Lookup home; lookupAt(lexicalScopeOf(s->owner), symbol, home, depth + 1, false) && home.decl && home.decl->kind == NodeKind::ClassDecl)
+        if (Lookup home; lookupAtDeclaration(s->owner, symbol, home, depth + 1, false) && home.decl && home.decl->kind == NodeKind::ClassDecl)
         {
           out = home;
           out.injectedOf = s;
@@ -1258,10 +1501,16 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
       if (inLocals(from, frames ? locals->classFrames[frames - 1].floor : 0))
         return out;
     }
+    // A package's or a library's names (design.md 15), around its class or its function's code: searched at the namespace
+    // they stand before, after the file's private names there, as all of the audience's code has them.
+    if (s->audience)
+      continue;
     // The file's private names (design.md 15) hide the global ones of the same spelling (in a
     // scoped library's file, the library's: design.md 16), and those it declares in a namespace the
-    // namespace's.
-    if (s == &root || s->library || (s->kind == ScopeKind::Namespace && !s->privateTo && anyNamespacePrivate.load(std::memory_order_relaxed)))
+    // namespace's; then its packages' and its library's names, the narrowest first.
+    if (s == &root || s->library ||
+        (s->kind == ScopeKind::Namespace && !s->privateTo &&
+         (anyNamespacePrivate.load(std::memory_order_relaxed) || anyAudience.load(std::memory_order_relaxed))))
     {
       if (!privateFileKnown)
         privateFile = privateFileFor(context, locals), privateFileKnown = true;
@@ -1272,6 +1521,8 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
         if (out.absent)
           return absentStop(out);
       }
+      if (eachAudienceScopeIn(privateFile, s, [&](Scope* own) { return (lookupInScope(own, symbol, out, depth, false) && found(out)) || out.absent; }))
+        return found(out) ? out : absentStop(out);
     }
     if (!usingsTried && s->kind == ScopeKind::Namespace)
     {
@@ -1332,6 +1583,17 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
           privateFile = privateFileFor(context, locals), privateFileKnown = true;
         if (Scope* mine = filePrivateScopeIn(privateFile, u))
           hit = lookupInScope(mine, symbol, one, depth + 1, false) && found(one);
+      }
+      // (and its packages' and its library's names there, design.md 15)
+      if (!hit && u != &root && !u->library && anyAudience.load(std::memory_order_relaxed))
+      {
+        if (!privateFileKnown)
+          privateFile = privateFileFor(context, locals), privateFileKnown = true;
+        hit = eachAudienceScopeIn(privateFile, u, [&](Scope* theirs)
+        {
+          one = Lookup{};
+          return lookupInScope(theirs, symbol, one, depth + 1, false) && found(one);
+        });
       }
       if (!hit)
       {
@@ -1830,6 +2092,7 @@ auto GlobalScope::Impl::forgetMergedOverloads() -> void
     for (auto& [key, set] : privateBesideGlobalsSets)
       retiredOverloads.push_back(std::move(set));
     privateBesideGlobalsSets.clear();
+    privateBesideGlobalsLevels.clear();
   }
   std::lock_guard lock(usingOverloadsMutex);
   for (auto& [key, set] : usingOverloads)
@@ -2682,6 +2945,10 @@ auto GlobalScope::Impl::lookupInScopeOrPrivate(Scope* s, Scope* context, uint32_
   if (s == &root || s->library || (s->kind == ScopeKind::Namespace && !s->privateTo && anyNamespacePrivate.load(std::memory_order_relaxed)))
     if (Scope* own = filePrivateScopeIn(privateFileFor(context, locals), s); own && lookupInScope(own, symbol, out, depth, false))
       return true;
+  // (`ns::helper`, `::helper`: a package's or a library's in the namespace, for its code, design.md 15)
+  if (s->kind == ScopeKind::Namespace && !s->privateTo && !s->audience && anyAudience.load(std::memory_order_relaxed))
+    if (eachAudienceScopeIn(privateFileFor(context, locals), s, [&](Scope* own) { return lookupInScope(own, symbol, out, depth, false); }))
+      return true;
   return lookupMember(s, symbol, out, depth); // (`X::name`: a member of X, never X's template parameter of that name)
 }
 
@@ -2933,7 +3200,7 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       // beyond them: lookupAt; until 2026-12-01 none there, and `Count<I - 1>` was the primary's instance for every I).
       Lookup entries = step;
       if (!entries.overloads && primary && (primary->attributes & ATTR_Specialized))
-        if (Lookup home; lookupAt(lexicalScopeOf(primary), part.symbol, home, depth + 1, false) && home.overloads)
+        if (Lookup home; lookupAtDeclaration(primary, part.symbol, home, depth + 1, false) && home.overloads)
         {
           entries = home;
           if (primary->kind == NodeKind::ClassDecl)

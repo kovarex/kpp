@@ -15,17 +15,27 @@ struct Diagnostic
 
 #include "ParsedFile.hpp"
 
+// The library a file is of, as an audience names it (design.md 15): its name, "std" for the standard library's files (its
+// clib/ ones too), empty for the program's.
+inline std::string libraryOfFile(const ParsedFile* file) { return file->isLibrary ? std::string("std") : file->library; }
+
 // What tells apart the entities two files declare private under one name (design.md 15), put
 // before a qualified name (a symbol's, a type's in the IR): "<file name>@<its file's tag>::" for a
 // private declaration (at the top level or in a namespace) and what is declared in it, else nothing. The tag is the one that
 // names the file's lambdas (ParsedFile::lambdaTag: a hash of its name under its root, unique in the
 // program), so the names are the same wherever the sources are (in the IR, the PDB, the modules'
 // hashes); a file without one (the converter's parses) takes the hash of its path.
+// A package's or a library's name (Decl::audience) puts "<package's path>@package::" (`src/entity@package::helper`) or
+// "<library's name>@library::" ("program@library::" for the program's files) before it.
 inline std::string filePrivatePrefix(const Decl* d)
 {
   const Decl* top = d;
-  while (top && !top->filePrivate && top->parent && !(top->file && top->parent == (const Decl*)top->file->libraryNamespace))
+  while (top && !top->filePrivate && !top->audience && top->parent && !(top->file && top->parent == (const Decl*)top->file->libraryNamespace))
     top = top->parent;
+  if (top && top->file && top->audience == AUDIENCE_Package)
+    return top->file->package + "@package::";
+  if (top && top->file && top->audience == AUDIENCE_Library)
+    return (libraryOfFile(top->file).empty() ? std::string("program") : libraryOfFile(top->file)) + "@library::";
   if (!top || !top->filePrivate || !top->file)
     return std::string();
   const std::string& path = top->file->path;

@@ -3976,6 +3976,9 @@ auto GlobalScope::Impl::homeScope(FunctionDecl* f) -> Scope*
   // A file with private names sees the global scope through its own (lexicalScopeOf), where a declaration not private
   // itself is the global scope's: one function with another file's declaration of it (until 2026-11-29 two, whose
   // calls were "ambiguous": Unreal's ReportCrash, declared in ExceptionHandling.h and defined beside private helpers).
+  // (a package's or a library's function is in the scope of its audience's names, design.md 15)
+  if (Scope* home = audienceHome(f))
+    return home;
   Scope* lexical = lexicalScopeOf(f);
   if (lexical && lexical->privateTo && !f->filePrivate && lexical->parent)
     return lexical->parent;

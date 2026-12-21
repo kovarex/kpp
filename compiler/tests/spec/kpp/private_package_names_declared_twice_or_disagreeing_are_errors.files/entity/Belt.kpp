@@ -1,0 +1,12 @@
+private(package) i32 speed() { return 1; }
+i32 limit;
+
+private(package) i32 limit = 3;
+
+private(package) i32 area(i32 side);
+
+private i32 area(i32 side) { return side * side; }
+
+private(library) i32 lift();
+
+private(package) i32 lift() { return 4; }

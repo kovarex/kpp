@@ -1,0 +1,59 @@
+// spec: a compile server's builds after edits that add a `private(package)` function in another file of a package that a call there then takes, make it a global function, make it the package's again and take it out are a build from scratch's (`20 20`, `200 20`, `200 200`, `200 20`, then `20 20`, design.md 15): a package's function added or taken out needs the whole index, so the server builds such an edit from scratch
+//--- step: the first build
+i32 scale(i64 x) { return i32(x) * 10; }
+int main()
+{
+  std::println(fromA(), " ", scale(2));
+  return 0;
+}
+// expect: 20 20
+//--- file: a.kpp
+i32 fromA() { return scale(2); }
+//--- step: a package's function added in another file of the package, which the call there takes
+i32 scale(i64 x) { return i32(x) * 10; }
+int main()
+{
+  std::println(fromA(), " ", scale(2));
+  return 0;
+}
+// expect: 200 20
+//--- file: a.kpp
+i32 fromA() { return scale(2); }
+//--- file: b.kpp
+private(package) i32 scale(i32 x) { return x * 100; }
+//--- step: the package's function made global
+i32 scale(i64 x) { return i32(x) * 10; }
+int main()
+{
+  std::println(fromA(), " ", scale(2));
+  return 0;
+}
+// expect: 200 200
+//--- file: a.kpp
+i32 fromA() { return scale(2); }
+//--- file: b.kpp
+i32 scale(i32 x) { return x * 100; }
+//--- step: made the package's again
+i32 scale(i64 x) { return i32(x) * 10; }
+int main()
+{
+  std::println(fromA(), " ", scale(2));
+  return 0;
+}
+// expect: 200 20
+//--- file: a.kpp
+i32 fromA() { return scale(2); }
+//--- file: b.kpp
+private(package) i32 scale(i32 x) { return x * 100; }
+//--- step: taken out
+i32 scale(i64 x) { return i32(x) * 10; }
+int main()
+{
+  std::println(fromA(), " ", scale(2));
+  return 0;
+}
+// expect: 20 20
+//--- file: a.kpp
+i32 fromA() { return scale(2); }
+//--- file: b.kpp
+i32 unrelated() { return 0; }

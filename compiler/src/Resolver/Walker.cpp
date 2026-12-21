@@ -741,6 +741,10 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
                                     ? impl.filePrivateTo(name.parts[name.parts.size() - 1].symbol, file, q.scope)
                                     : nullptr)
       message = "'" + spelledName + "' is private to " + owner->path;
+    else if (const Audience* theirs = !enumeration && q.scope && name.parts[name.parts.size() - 1].symbol != UINT32_MAX
+                                        ? impl.audienceHiding(name.parts[name.parts.size() - 1].symbol, file, q.scope)
+                                        : nullptr)
+      message = "'" + spelledName + "' is private to " + theirs->shown();
     else if (uint32_t last = name.parts[name.parts.size() - 1].symbol; !enumeration && last != UINT32_MAX)
       if (std::string camel = camelCaseNamed(q.scope ? q.scope : q.decl->ownScope, symbols.name(last)); !camel.empty())
         message += "; did you mean " + spelledName.substr(0, spelledName.size() - symbols.name(last).size()) + camel + "?";
@@ -769,6 +773,15 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
   // Another file's private name (design.md 15): in a namespace around the code, the innermost first, else at the top level.
   // (Not in a namespace for `::name`, which names the global namespace's: deg_builder_stack.cc's `stream << ::left;`, in
   // namespace blender::deg, was "'left' is private to mathutils_noise.kpp", whose `left` is blender's.)
+  // (or another package's or library's, design.md 15, in a namespace around the code, the innermost first)
+  auto audienceHidingAround = [&](uint32_t symbol, bool global) -> const Audience*
+  {
+    for (Scope* s = global ? &impl.root : scope; s; s = s->parent)
+      if (s->kind == ScopeKind::Namespace && !s->privateTo && !s->audience)
+        if (const Audience* theirs = impl.audienceHiding(symbol, file, s))
+          return theirs;
+    return nullptr;
+  };
   auto privateToAnotherFile = [&](uint32_t symbol) -> const ParsedFile*
   {
     if (impl.anyNamespacePrivate.load(std::memory_order_relaxed) && !name.global)
@@ -789,6 +802,8 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
   }
   else if (const ParsedFile* owner = privateToAnotherFile(name.parts[0].symbol))
     message = "'" + std::string(spelled) + "' is private to " + owner->path;
+  else if (const Audience* theirs = audienceHidingAround(name.parts[0].symbol, name.global))
+    message = "'" + std::string(spelled) + "' is private to " + theirs->shown();
   else if (std::string member = memberThroughBaseInstances(name.parts[0].symbol); !member.empty())
     message = member;
   else if (std::string helper = suiteHelperNamed(name.parts[0].symbol, UINT32_MAX); !helper.empty())
@@ -953,7 +968,7 @@ auto GlobalScope::Impl::Walker::declaredNoReturn(FunctionDecl* g) -> bool
   if (g->name.parts.size() != 1 || g->name.last().special || g->name.last().symbol == UINT32_MAX)
     return false;
   bool noReturn = false;
-  impl.forEachDeclarationAt(impl.lexicalScopeOf(g), g->name.last().symbol, [&](Decl* d)
+  impl.forEachDeclarationOf(g, g->name.last().symbol, [&](Decl* d)
   {
     noReturn = noReturn || (d && d != g && d->kind == NodeKind::FunctionDecl && (d->attributes & ATTR_NoReturn) &&
                             impl.sameFunction(g, static_cast<FunctionDecl*>(d)));
@@ -6440,7 +6455,7 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
         {
           auto* spec = static_cast<ClassDecl*>(u->decl);
           Lookup all;
-          Decl* primary = !spec->name.empty() && impl.lookupAt(impl.lexicalScopeOf(spec), spec->name.last().symbol, all, 0) && all.overloads
+          Decl* primary = !spec->name.empty() && impl.lookupAtDeclaration(spec, spec->name.last().symbol, all, 0) && all.overloads
                             ? Impl::primaryOf(*all.overloads) : nullptr;
           if (std::vector<const Ty*> args = primary ? impl.primaryArgumentsOf(u, primary, 0) : std::vector<const Ty*>{}; !args.empty())
           {
@@ -6874,9 +6889,19 @@ auto GlobalScope::Impl::Walker::reportPrivateTakenOver(CallExpr* c, const NamePa
   std::string message = "the call of " + impl.namePartText(name) + " with (";
   for (size_t i = 0; i < argTypes.size(); ++i)
     message += (i ? ", " : "") + types.toString(argTypes[i], &impl.symbols);
-  message += ") takes this file's private " + described(own) + ", and the global " + described(global) +
-             " better: rename the private function, or convert the arguments to its parameters (C++ calls the global one only where the file "
-             "includes its declaration, design.md 15)";
+  // (a package's or a library's function beside a wider one alike, design.md 15)
+  auto whose = [](const FunctionDecl* f, bool narrower)
+  {
+    return f->audience == AUDIENCE_Package   ? std::string("the package's private(package) ")
+           : f->audience == AUDIENCE_Library ? std::string("the library's private(library) ")
+           : narrower                        ? std::string("this file's private ")
+                                             : std::string("the global ");
+  };
+  message += ") takes " + whose(own, true) + described(own) + ", and " + whose(global, false) + described(global) +
+             " better: rename the private function, or convert the arguments to its parameters" +
+             (!own->audience && !global->audience && !global->filePrivate
+                  ? " (C++ calls the global one only where the file includes its declaration, design.md 15)"
+                  : " (design.md 15)");
   reportHere(c->token, message);
 }
 
@@ -8018,8 +8043,8 @@ auto GlobalScope::Impl::Walker::addArgumentDependentCandidates(Lookup& l, uint32
     impl.associatedNamespaces(a, namespaces, 0, nullptr, &unnamed);
   for (Scope* ns : namespaces)
   {
-    if (ns == l.foundIn || (l.foundIn && l.foundIn->privateTo && l.foundIn->parent == ns))
-      continue; // (ordinary lookup got that far: a file's `private` names stand before the global ones)
+    if (ns == l.foundIn || (l.foundIn && (l.foundIn->privateTo || l.foundIn->audience) && l.foundIn->parent == ns))
+      continue; // (ordinary lookup got that far: a file's `private` names, a package's, a library's stand before the global ones)
     // In the global namespace, or a namespace the file declares private names in, as ordinary lookup has it: this file's
     // `private` functions first (design.md 15), beside the namespace's own of the name (privateBesideGlobals; until
     // 2026-12-13 those were none where the file had a private function of the name), and a call one of them takes and a
@@ -8028,6 +8053,9 @@ auto GlobalScope::Impl::Walker::addArgumentDependentCandidates(Lookup& l, uint32
     if (ns == &impl.root || impl.anyNamespacePrivate.load(std::memory_order_relaxed))
       if (Scope* own = Impl::filePrivateScopeIn(impl.privateFileFor(scope, &locals), ns); own && own->find(symbol))
         in = own;
+    // (then its packages' and its library's, design.md 15, the narrowest first; another audience's are no candidates)
+    if (in == ns)
+      impl.eachAudienceScopeIn(impl.privateFileFor(scope, &locals), ns, [&](Scope* theirs) { return theirs->find(symbol) && (in = theirs); });
     Lookup found;
     if (!impl.lookupInScope(in, symbol, found, 0, false) || !found.decl || found.decl->kind != NodeKind::FunctionDecl || found.foundIn != in ||
         !impl.keepArgumentDependent(found, unnamed)) // (not an unnamed namespace's function, unless an argument's class is of it)
@@ -8036,7 +8064,7 @@ auto GlobalScope::Impl::Walker::addArgumentDependentCandidates(Lookup& l, uint32
       if (Lookup both = impl.privateBesideGlobals(found, symbol, 0); both.overloads != found.overloads)
       {
         if (privateOnly && !*privateOnly)
-          *privateOnly = found.overloads;
+          *privateOnly = both.overloads;
         found = both;
       }
     l = l.found == Found::No ? found : impl.mergeOverloads(l, found);
@@ -12970,11 +12998,13 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
     // `ScaleGUITrad(r.left)`, its static ScaleGUITrad(const RectPadding&) beside zoom_func.h's ScaleGUITrad(int), was
     // "no overload of ScaleGUITrad takes (uint8)" (kpp/private_function_beside_the_global_functions_of_its_name).
     // A qualified call's too (`N::helper(x)`, `::helper(x)`: until 2026-12-13 the private functions alone).
+    // A package's or a library's functions likewise, beside the wider audiences' and the global ones (design.md 15).
+    // privateOnly: the functions joined, whose levels say which are narrower than the one a call chooses (narrowerThan).
     const std::vector<Entry>* privateOnly = nullptr;
-    if (l.found == Found::Global && l.foundIn && l.foundIn->privateTo)
+    if (l.found == Found::Global && l.foundIn && (l.foundIn->privateTo || l.foundIn->audience))
       if (Lookup both = impl.privateBesideGlobals(l, n->name.last().symbol, 0); both.overloads != l.overloads)
       {
-        privateOnly = l.overloads;
+        privateOnly = both.overloads;
         l = both;
       }
     // Argument-dependent lookup, as C++ has it: an unqualified call also finds the functions of
@@ -13164,13 +13194,14 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       // (kpp/private_function_taking_a_call_a_global_function_takes_better_is_error). A function a private
       // using-declaration names (`private using Tracking::clamp;`) is the file's candidate as a private function is, though
       // no private function itself (kpp/private_using_declaration_names_in_its_file_only).
-      if (privateOnly && f && !ambiguous && !f->filePrivate &&
-          std::none_of(privateOnly->begin(), privateOnly->end(), [&](const Entry& e) { return e.decl == f; }))
+      // A package's function that a library's or a global one takes better likewise, and a file's that a package's does
+      // (design.md 15): the functions of a narrower audience than the one chosen.
+      if (std::vector<Entry> narrower = privateOnly && f && !ambiguous ? impl.narrowerThan(privateOnly, f) : std::vector<Entry>(); !narrower.empty())
       {
         bool privateTied = false;
-        FunctionDecl* own = pickOverload(d, privateOnly, argTypes, classSubst, nullptr, privateTied, &n->name.last(), c->args, nullptr);
+        FunctionDecl* own = pickOverload(d, &narrower, argTypes, classSubst, nullptr, privateTied, &n->name.last(), c->args, nullptr);
         if (own || privateTied)
-          reportPrivateTakenOver(c, n->name.last(), argTypes, own ? own : static_cast<FunctionDecl*>(privateOnly->front().decl), f, classSubst);
+          reportPrivateTakenOver(c, n->name.last(), argTypes, own ? own : static_cast<FunctionDecl*>(narrower.front().decl), f, classSubst);
       }
       if (!f)
       {

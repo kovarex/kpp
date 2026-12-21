@@ -264,8 +264,17 @@ auto GlobalScope::Impl::indexDecl(Decl* d, Scope* scope) -> void
       ns->ownScope = target;
       // A file's private names in a named namespace (design.md 15) are a scope of the file's own whose parent is the
       // namespace's: the file's view of the namespace, as its top-level private names are its view of the global scope.
+      // A package's or a library's names there (design.md 15) are the scope of that audience's names in the namespace, made
+      // as a file's.
       for (Decl* m : ns->decls)
-        indexDecl(m, m->filePrivate && target != scope && ns->file ? namespacePrivateScopeMade(*ns->file, target) : target);
+        if (const Audience* a = target != scope ? audienceOfDecl(m) : nullptr)
+        {
+          Scope* own = audienceScopeMade(a, target);
+          linkInlineAudience(a, own);
+          indexDecl(m, own);
+        }
+        else
+          indexDecl(m, m->filePrivate && target != scope && ns->file ? namespacePrivateScopeMade(*ns->file, target) : target);
       break;
     }
     case NodeKind::ClassDecl:

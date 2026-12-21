@@ -2407,7 +2407,7 @@ namespace
 
     // The first token of a declaration with what is written before its own first token (Decl::token): its template
     // headers (`template<class T>`, `template<class T> requires Small<T>`, a member template's two), its attributes
-    // (`[[nodiscard]]`, `alignas(16)`, `__attribute__((...))`), `extern "C"`, `private` and `when (...)`.
+    // (`[[nodiscard]]`, `alignas(16)`, `__attribute__((...))`), `extern "C"`, `private`, `private(package)` and `when (...)`.
     uint32_t prefixedStart(const KeptProgram& program, const std::vector<Token>& tokens, const Decl* d)
     {
       // (the bracket that opens the one closing at close, UINT32_MAX for none)
@@ -2443,7 +2443,7 @@ namespace
           }
         if (before.is(P::RParen))
           if (uint32_t k = opening(start - 1, P::LParen, P::RParen); k != UINT32_MAX && k > 0 &&
-              (tokens[k - 1].is(Kw::when_) || tokens[k - 1].is(Kw::alignas_) ||
+              (tokens[k - 1].is(Kw::when_) || tokens[k - 1].is(Kw::alignas_) || tokens[k - 1].is(Kw::private_) ||
                (tokens[k - 1].getKind() == TokenKind::Identifier && program.symbols->name(tokens[k - 1].id).substr(0, 2) == "__")))
           {
             start = k - 1;

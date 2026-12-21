@@ -1,0 +1,6 @@
+private(package) i32 helper() { return 3; }
+i32 handSteps()
+{
+  Lane lane;
+  return doubled(lane.speed) * 100 + helper() * 10 + geometry::area() / 20;
+}

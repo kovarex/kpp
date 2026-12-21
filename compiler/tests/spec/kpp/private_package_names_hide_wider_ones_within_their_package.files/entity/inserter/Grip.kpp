@@ -1,0 +1,2 @@
+private i32 helper() { return 4; }
+i32 handPrivate() { return helper(); }

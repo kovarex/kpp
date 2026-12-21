@@ -332,9 +332,12 @@ struct Queries
     return mark != std::string::npos && rest.compare(mark, 2, "__") == 0 ? rest.substr(0, mark) : rest;
   }
 
-  // A private declaration's file tag (`Helper.kpp@ec3386b1`), the first part of its qualified name: no code writes it.
+  // A private declaration's file tag (`Helper.kpp@ec3386b1`), the first part of its qualified name: no code writes it. A
+  // package's or a library's declaration's tag (`src/entity@package`, `zlib@library`: design.md 15) likewise.
   static bool isFileTag(std::string_view part)
   {
+    if ((part.ends_with("@package") || part.ends_with("@library")) && part.size() > 8)
+      return true;
     size_t at = part.find(".kpp@");
     if (at == std::string_view::npos || part.size() != at + 5 + 8)
       return false;

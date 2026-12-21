@@ -1,0 +1,11 @@
+// spec: a package's name is one entity in all its files, so two of its files that each define it are an error, as for the program's names; and every declaration of an entity says one audience (design.md 15): `private(package)` beside no audience, beside `private` or beside `private(library)` is an error, in either order
+// factorio: none
+// error: Belt.kpp:4: error: 'limit' is declared private(package) here and without private at
+// error: Belt.kpp:8: error: 'area' is declared private here and private(package) at
+// error: Belt.kpp:12: error: 'lift' is declared private(package) here and private(library) at
+// error: Belt.kpp:10: in the files of its audience a name has one audience, which the other declaration's would hide or be hidden by: write the same private(...) on each declaration, or rename one (design.md 15)
+// error: Lane.kpp:1: error: the function speed is defined twice (first at
+int main()
+{
+  return 0;
+}

@@ -1,0 +1,11 @@
+private(package) i32 measure(Feet f) { return f.v * 10; }
+private(package) i32 tick(i32 t) { return t + 100; }
+namespace geometry
+{
+  private(package) i32 area(Feet f) { return f.v * 20; }
+}
+private i32 measure(Inches i) { return i.v * 1000; }
+i32 beltMeasures()
+{
+  return measure(Meters{1}) + measure(Feet{2}) + measure(Inches{3}) + tick(0) + geometry::area(Meters{5}) + geometry::area(Feet{6});
+}

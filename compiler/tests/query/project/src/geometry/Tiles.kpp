@@ -1,0 +1,7 @@
+// The tiles of a side, for the geometry package's code alone.
+private(package) i32 tilesOf(i32 side)
+{
+  return side * side;
+}
+
+i32 tileCount(i32 side) { return tilesOf(side); }

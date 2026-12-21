@@ -91,6 +91,23 @@ nothing is named Doubling.kpp@00000000::twice in the program of <project> (branc
   suite Twice  src/ShapeTests.kpp:68
 [exit 1]
 
+> declaration tilesOf
+function tilesOf  src/geometry/Tiles.kpp:2
+  private(package) i32 tilesOf(i32 side)
+  // The tiles of a side, for the geometry package's code alone.
+
+> callers tilesOf
+1 function uses tilesOf
+tileCount  src/geometry/Tiles.kpp:7
+
+> body src/geometry@package::tilesOf
+function tilesOf  src/geometry/Tiles.kpp:2-5
+1 // The tiles of a side, for the geometry package's code alone.
+private(package) i32 tilesOf(i32 side)
+{
+  return side * side;
+}
+
 > declaration geometry::Circle::grow
 function geometry::Shape::grow  src/geometry/Shape.kpp:9
   virtual void grow(i32 by)

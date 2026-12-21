@@ -41,7 +41,7 @@ auto GlobalScope::Impl::templateDefaultHolder(Decl* def, size_t i) -> Decl*
   if (def->kind != NodeKind::ClassDecl || static_cast<ClassDecl*>(def)->name.parts.size() != 1)
     return nullptr;
   Decl* holder = nullptr;
-  forEachDeclarationAt(lexicalScopeOf(def), static_cast<ClassDecl*>(def)->name.last().symbol, [&](Decl* d)
+  forEachDeclarationOf(def, static_cast<ClassDecl*>(def)->name.last().symbol, [&](Decl* d)
   {
     if (!holder && d && d != def && d->kind == NodeKind::ClassDecl && !(d->flags & DF_Specialization) &&
         d->templateParams.size() == def->templateParams.size() && static_cast<TemplateParamDecl*>(d->templateParams[i])->defaultArg)
@@ -2379,7 +2379,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
       // arguments, names the template, whose specialisations they may pick (where it is declared).
       Lookup entries = l;
       if (!entries.overloads && lastPart.hasTemplateArgs && (def->attributes & ATTR_Specialized) && lastPart.symbol != UINT32_MAX)
-        if (Lookup home; lookupAt(lexicalScopeOf(def), lastPart.symbol, home, depth + 1, false) && home.overloads)
+        if (Lookup home; lookupAtDeclaration(def, lastPart.symbol, home, depth + 1, false) && home.overloads)
           entries = home;
       // The primary's instance these arguments name, whose match is cached as resolveSpecialization's is (the same answer:
       // the specialization, unknown for an argument not worked out, or the instance itself), for known arguments. Until
@@ -2394,7 +2394,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
       {
         Lookup home;
         const QualifiedName& name = static_cast<ClassDecl*>(def)->name;
-        cacheable = !name.empty() && lookupAt(lexicalScopeOf(def), name.last().symbol, home, 1) && home.overloads && home.overloads == entries.overloads;
+        cacheable = !name.empty() && lookupAtDeclaration(def, name.last().symbol, home, 1) && home.overloads && home.overloads == entries.overloads;
       }
       const Ty* cached = nullptr;
       if (cacheable)
@@ -2884,7 +2884,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
             if (n->elaborated && n->name.parts.size() == 1 && !first.hasTemplateArgs)
             {
               Scope* in = target;
-              while (in->parent && in->privateTo)
+              while (in->parent && (in->privateTo || in->audience)) // (or a package's or a library's)
                 in = in->parent;
               return types.classType(getOrCreateTag(in, sym), {});
             }
@@ -4822,7 +4822,7 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
     {
       auto* c = static_cast<ClassDecl*>(a->decl);
       Lookup l;
-      if (lookupAt(lexicalScopeOf(c), c->name.last().symbol, l, 0) && l.overloads) // (beyond a file's private names too)
+      if (lookupAtDeclaration(c, c->name.last().symbol, l, 0) && l.overloads) // (beyond a file's private names too)
         if (Decl* primary = primaryOf(*l.overloads); primary && primary != c)
           if (std::vector<const Ty*> args = primaryArgumentsOf(a, primary, depth + 1); !args.empty())
             a = types.classType(primary, Span<const Ty*>{args.data(), uint32_t(args.size())});
@@ -5364,7 +5364,7 @@ auto GlobalScope::Impl::functionSpecializationFor(FunctionDecl* f, const Subst& 
         static_cast<FunctionDecl*>(d)->body && functionSymbol(static_cast<FunctionDecl*>(d)->name) == symbol)
       candidates.push_back(static_cast<FunctionDecl*>(d));
   };
-  forEachDeclarationAt(lexicalScopeOf(f), symbol, consider); // (in a file with private names, beyond them too)
+  forEachDeclarationOf(f, symbol, consider); // (in a file with private names, beyond them too)
   if (f->parent && f->parent->kind == NodeKind::ClassDecl && f->parent->ownScope)
     for (FunctionDecl* m : f->parent->ownScope->outOfLineMembers) // `template<> void Box::put<int>(int)`
       consider(m);
@@ -5426,7 +5426,7 @@ auto GlobalScope::Impl::specializedTemplateOf(FunctionDecl* spec) -> FunctionDec
   if (symbol == UINT32_MAX)
     return nullptr;
   FunctionDecl* found = nullptr;
-  forEachDeclarationAt(lexicalScopeOf(spec), symbol, [&](Decl* d)
+  forEachDeclarationOf(spec, symbol, [&](Decl* d)
   {
     auto* f = d && d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d) : nullptr;
     if (found || !f || f == spec || f->templateParams.empty() || (f->flags & DF_Specialization))
@@ -5668,7 +5668,7 @@ auto GlobalScope::Impl::resolveSpecialization(const Ty* classTy, int /*depth*/) 
   Lookup l;
   // (in a file with private names, beyond them too: lookupAt; until 2026-12-01 none there, and such an instance stayed the
   // primary's where its arguments pick a specialization)
-  if (!lookupAt(lexicalScopeOf(d), name.last().symbol, l, 1) || !l.overloads)
+  if (!lookupAtDeclaration(d, name.last().symbol, l, 1) || !l.overloads)
     return classTy;
   std::vector<const Ty*> args(classTy->args.begin(), classTy->args.end());
   // A member template's instance: the enclosing instance's arguments first, bound to the enclosing template's parameters
@@ -5750,7 +5750,7 @@ auto GlobalScope::Impl::partialSpecializationSelf(const Ty* t, int depth) -> con
   if (named.empty())
     return nullptr;
   Lookup l;
-  if (!lookupAt(lexicalScopeOf(primary), static_cast<ClassDecl*>(primary)->name.last().symbol, l, 1) || !l.overloads)
+  if (!lookupAtDeclaration(primary, static_cast<ClassDecl*>(primary)->name.last().symbol, l, 1) || !l.overloads)
     return nullptr;
   for (const Entry& e : *l.overloads)
   {

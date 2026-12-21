@@ -27,6 +27,14 @@
   std::vector<std::pair<const ParsedFile*, Scope*>> privateScopes; // each file's private names (design.md 15), as indexFile made them
   // Each file's private names in a namespace (design.md 15), as the index made them (namespacePrivateScopeMade).
   std::vector<std::pair<const ParsedFile*, Scope*>> namespacePrivateScopes;
+  // The packages and libraries as audiences (design.md 15: private(package), private(library)), made by the index for each
+  // file's (audienceOf), under audienceMutex: by its library and its root's directory and path, by its name.
+  std::mutex audienceMutex;
+  std::map<std::tuple<std::string, std::string, std::string>, std::unique_ptr<Audience>> packageAudiences;
+  std::map<std::string, std::unique_ptr<Audience>> libraryAudiences;
+  // The scopes of their names, in each namespace (audienceScopeMade), sorted as the private ones by finishIndex: by the
+  // audience's name, then the namespace's first declaration.
+  std::vector<std::pair<const Audience*, Scope*>> audienceScopes;
   Scope* stdScope = nullptr;          // the standard library's names, std (design.md 16); null without a standard library (--no-std)
   // Where the compiler finds what it names in the standard library: std, or the global scope without one.
   Scope* stdlibScope() { return stdScope ? stdScope : &root; }

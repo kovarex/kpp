@@ -50,7 +50,7 @@
     std::vector<ResolveStats> stats;
     std::vector<int> fileLibrary; // (files[i]'s: its options.libraryRoots entry, -1 for the program's; the files the driver adds are the program's)
     std::vector<uint32_t> lambdaTags; // (files[i]'s: what names its lambdas' closures, ParsedFile::lambdaTag; lambdaTags)
-    std::vector<PackageOf> packages; // --packages: files[i]'s code package (packages.hpp)
+    std::vector<PackageOf> packages; // files[i]'s code package (packages.hpp): an audience (design.md 15), and --packages' listing
     // What the reports print that a later build of the kept program cannot recompute.
     std::string importsLine, indexLine;
     std::map<std::string, ConfigDeclared> configDeclared; // the config:: constants its sources declare (configDeclarations)

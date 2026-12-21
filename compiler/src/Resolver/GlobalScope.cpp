@@ -119,8 +119,11 @@ void GlobalScope::indexFile(ParsedFile& file)
       std::lock_guard lock(impl->deferredMutex);
       impl->privateScopes.push_back({&file, file.privateScope});
     }
+  // Its package's and its library's names (design.md 15) are the scopes of those audiences' names, which their files' lookups
+  // see after their own private ones.
+  file.audience = impl->audienceOf(file);
   for (Decl* d : file.decls)
-    impl->indexDecl(d, d->filePrivate ? file.privateScope : top);
+    impl->indexDecl(d, d->filePrivate ? file.privateScope : d->audience ? impl->audienceScopeMade(impl->audienceOfDecl(d), top) : top);
   if (!file.absentDecls.empty())
   {
     // The namespace-scope declarations a false `when` dropped (design.md 19): names lookups stop at.
@@ -218,6 +221,8 @@ void GlobalScope::finishIndex()
   std::stable_sort(impl->deferredQualified.begin(), impl->deferredQualified.end(), byDecl);
   std::stable_sort(impl->deferredFunctions.begin(), impl->deferredFunctions.end(), byDecl);
   std::stable_sort(impl->deferredVariables.begin(), impl->deferredVariables.end(), byDecl);
+  if (impl->anyAudience.load(std::memory_order_relaxed))
+    impl->specializationsToTheirAudience();
   // The entries in declaration order before the qualified definitions below are looked up, as a lookup takes a name's
   // first entry (with several threads indexing, the first to arrive; a qualified class defined in a class template's
   // partial specialization went to that one: a name in its body found that entry's member in one run and nothing in the
@@ -228,6 +233,8 @@ void GlobalScope::finishIndex()
     for (auto& [file, own] : impl->privateScopes)
       impl->sortEntries(own, ordered, true);
     for (auto& [file, own] : impl->namespacePrivateScopes)
+      impl->sortEntries(own, ordered, true);
+    for (auto& [audience, own] : impl->audienceScopes)
       impl->sortEntries(own, ordered, true);
   }
   // `struct A::B { ... }`: resolve A, then index B inside it. Repeat for nested chains.
@@ -352,6 +359,20 @@ void GlobalScope::finishIndex()
   }
   std::stable_sort(impl->namespacePrivateScopes.begin(), impl->namespacePrivateScopes.end(),
                    [](const auto& a, const auto& b) { return a.first->index < b.first->index; });
+  // (an audience's names in an inline namespace likewise; then the audiences' scopes by audience, then by namespace)
+  for (size_t i = 0; i < impl->audienceScopes.size(); ++i)
+  {
+    auto [audience, own] = impl->audienceScopes[i];
+    impl->linkInlineAudience(audience, own);
+  }
+  auto placeOf = [](const Scope* s)
+  {
+    const Decl* o = s->parent ? s->parent->owner : nullptr;
+    return std::make_tuple(o ? 1 : 0, o && o->file ? o->file->index : 0u, o ? o->token : 0u);
+  };
+  std::sort(impl->audienceScopes.begin(), impl->audienceScopes.end(), [&](const auto& a, const auto& b)
+            { return std::make_tuple(a.first->library, std::string_view(a.first->name), std::string_view(a.first->root), placeOf(a.second)) <
+                     std::make_tuple(b.first->library, std::string_view(b.first->name), std::string_view(b.first->root), placeOf(b.second)); });
   {
     std::unordered_set<Scope*> ordered;
     impl->sortEntries(&impl->root, ordered, true);
@@ -359,11 +380,15 @@ void GlobalScope::finishIndex()
       impl->sortEntries(own, ordered, true);
     for (auto& [file, own] : impl->namespacePrivateScopes)
       impl->sortEntries(own, ordered, true);
+    for (auto& [audience, own] : impl->audienceScopes)
+      impl->sortEntries(own, ordered, true);
   }
   impl->collectTemplateParamNames(&impl->root);
   for (auto& [file, own] : impl->privateScopes)
     impl->collectTemplateParamNames(own);
   for (auto& [file, own] : impl->namespacePrivateScopes)
+    impl->collectTemplateParamNames(own);
+  for (auto& [audience, own] : impl->audienceScopes)
     impl->collectTemplateParamNames(own);
   for (auto& [f, context] : impl->deferredFunctions)
     for (Decl* p : f->templateParams)
@@ -447,6 +472,8 @@ void GlobalScope::finishIndex()
     impl->sortEntries(own, seen);
   for (auto& [file, own] : impl->namespacePrivateScopes)
     impl->sortEntries(own, seen);
+  for (auto& [audience, own] : impl->audienceScopes)
+    impl->sortEntries(own, seen);
   impl->collectTemplateParamNames(&impl->root);
   // A file's private names are in its own scope, which no entry of the global scope reaches: their templates' parameters
   // too (until 2026-11-30 `private template<i32 N>` kept N a constrained type parameter, so `times<5>(2)` had no candidate,
@@ -454,6 +481,8 @@ void GlobalScope::finishIndex()
   for (auto& [file, own] : impl->privateScopes)
     impl->collectTemplateParamNames(own);
   for (auto& [file, own] : impl->namespacePrivateScopes)
+    impl->collectTemplateParamNames(own);
+  for (auto& [audience, own] : impl->audienceScopes)
     impl->collectTemplateParamNames(own);
   // An out-of-line static data member of a class template (`template <typename E, E First> i32 Range<E, First>::count =
   // ...;`), which no scope's entry is: its constant parameters of a named type, as a member function's (outOfLineMembers);
@@ -681,7 +710,7 @@ void GlobalScope::mergeDefaultArguments(FunctionDecl* f)
         add(m);
   }
   else if (f->name.parts.size() == 1)
-    impl->forEachDeclarationAt(impl->lexicalScopeOf(f), symbol, add);
+    impl->forEachDeclarationOf(f, symbol, add);
   // (As in C++ ([dcl.fct.default] 4): an instance's defaults are its declaration's, in terms of that
   // declaration's template parameters.)
   if (declarations.size() > 1 && (!f->templateParams.empty() || isTemplateContext(f)))
@@ -1756,6 +1785,9 @@ std::vector<std::string> GlobalScope::topLevelClashes()
     namespaces.push_back(own);
   for (auto& [file, own] : impl->namespacePrivateScopes)
     namespaces.push_back(own);
+  // Each package's and library's (design.md 15), likewise: two files' of one package clash, two packages' never meet.
+  for (auto& [audience, own] : impl->audienceScopes)
+    namespaces.push_back(own);
   for (Scope* scope : namespaces)
     for (uint32_t i = 0; i < scope->shardCount; ++i)
       for (const auto& [symbol, entries] : scope->shards[i].map)
@@ -1874,24 +1906,60 @@ std::vector<std::string> GlobalScope::topLevelClashes()
       default: return false;
     }
   };
+  // So with a package's or a library's (design.md 15): its declaration and one of a wider audience (or none) in a file of
+  // its audience are one entity, which has one audience.
+  auto audienceWord = [](const Decl* d)
+  {
+    return d->filePrivate                     ? "private"
+           : d->audience == AUDIENCE_Package  ? "private(package)"
+           : d->audience == AUDIENCE_Library  ? "private(library)"
+                                              : "without private";
+  };
+  std::vector<std::pair<Scope*, std::vector<Scope*>>> narrowAndWider; // (a scope of narrower names, the wider ones beside it)
   for (const auto* scopes : {&impl->privateScopes, &impl->namespacePrivateScopes})
     for (const auto& [file, own] : *scopes)
-      for (uint32_t i = 0; own->parent && i < own->shardCount; ++i)
-        for (const auto& [symbol, entries] : own->shards[i].map)
-          if (const std::vector<Entry>* around = own->parent->find(symbol))
+      if (own->parent)
+      {
+        std::vector<Scope*> wider;
+        impl->eachAudienceScopeIn(file, own->parent, [&](Scope* theirs) { return wider.push_back(theirs), false; });
+        wider.push_back(own->parent);
+        narrowAndWider.push_back({own, std::move(wider)});
+      }
+  for (const auto& [audience, own] : impl->audienceScopes)
+    if (own->parent)
+    {
+      std::vector<Scope*> wider;
+      for (const Audience* a = audience->wider; a; a = a->wider)
+        if (Scope* theirs = a->scopeIn(own->parent))
+          wider.push_back(theirs);
+      wider.push_back(own->parent);
+      narrowAndWider.push_back({own, std::move(wider)});
+    }
+  auto within = [](const Scope* own, const Decl* d)
+  {
+    return own->privateTo ? d->file == own->privateTo : d->file && own->audience->holds(d->file->audience);
+  };
+  for (const auto& [own, wider] : narrowAndWider)
+    for (uint32_t i = 0; i < own->shardCount; ++i)
+      for (const auto& [symbol, entries] : own->shards[i].map)
+        for (Scope* level : wider)
+          if (const std::vector<Entry>* around = level->find(symbol))
             for (const Entry& p : entries)
               for (const Entry& g : *around)
-                if (p.decl && g.decl && p.decl->file == file && g.decl->file == file && p.decl->filePrivate &&
-                    !g.decl->filePrivate && oneEntity(p.decl, g.decl))
+                if (p.decl && g.decl && within(own, p.decl) && within(own, g.decl) && (p.decl->filePrivate || p.decl->audience) &&
+                    (p.decl->filePrivate != g.decl->filePrivate || p.decl->audience != g.decl->audience) && oneEntity(p.decl, g.decl))
                 {
-                  bool privateLater = p.decl->token > g.decl->token;
+                  bool privateLater = std::make_pair(p.decl->file->index, p.decl->token) > std::make_pair(g.decl->file->index, g.decl->token);
                   const Decl* later = privateLater ? p.decl : g.decl;
                   const Decl* earlier = privateLater ? g.decl : p.decl;
+                  bool fileAlone = !p.decl->audience && !g.decl->audience;
                   out.push_back(whereIs(later) + ": error: '" + std::string(impl->symbols.name(symbol)) + "' is declared " +
-                                (privateLater ? "private" : "without private") + " here and " +
-                                (privateLater ? "without private" : "private") + " at " + whereIs(earlier) +
-                                ": its declarations are one entity, a name of its file or the program's: write private on each "
-                                "of them, or on none (design.md 15)");
+                                audienceWord(later) + " here and " + audienceWord(earlier) + " at " + whereIs(earlier) +
+                                (fileAlone ? ": its declarations are one entity, a name of its file or the program's: write private on "
+                                             "each of them, or on none (design.md 15)"
+                                           : ": in the files of its audience a name has one audience, which the other declaration's "
+                                             "would hide or be hidden by: write the same private(...) on each declaration, or rename one "
+                                             "(design.md 15)"));
                   break;
                 }
   std::sort(out.begin(), out.end());
@@ -2166,7 +2234,7 @@ Decl* GlobalScope::definitionOf(Decl* d)
       uint32_t symbol = impl->functionSymbol(f->name);
       const Ty* ft = impl->matchedType(f);
       Decl* definition = nullptr;
-      impl->forEachDeclarationAt(impl->lexicalScopeOf(f), symbol, [&](Decl* d)
+      impl->forEachDeclarationOf(f, symbol, [&](Decl* d)
       {
         if (!definition && d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->body &&
             impl->typeAs(static_cast<FunctionDecl*>(d), f) == ft)
@@ -2698,7 +2766,7 @@ Decl* GlobalScope::primaryTemplateOf(ClassDecl* spec)
   if (!spec || spec->name.empty() || spec->name.last().symbol == UINT32_MAX)
     return nullptr;
   Lookup l;
-  if (!impl->lookupAt(impl->lexicalScopeOf(spec), spec->name.last().symbol, l, 0) || !l.overloads)
+  if (!impl->lookupAtDeclaration(spec, spec->name.last().symbol, l, 0) || !l.overloads)
     return nullptr;
   return Impl::primaryOf(*l.overloads);
 }

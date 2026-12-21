@@ -1,0 +1,12 @@
+// spec: `private(package)` names a name of its code package (design.md 15): the files of its directory and of those under it see it, and inside them it hides the program's name of its spelling (a package under it hides it in turn, a file's private name hides both); files of another package see the program's name, at the top level, in a namespace (`geometry::area`, `::area`) and as a class, and a package's class and template are used in a package under it
+// factorio: none; the game and the converted libraries write private, a name of its file
+i32 helper() { return 1; }
+namespace geometry
+{
+  i32 area() { return 10; }
+}
+int main()
+{
+  std::println(helper(), " ", geometry::area(), " ", beltSpeed(), " ", handSteps(), " ", handPrivate(), " ", otherValue());
+  return 0;
+}

@@ -1,0 +1,8 @@
+// spec: two packages' `private(package)` class templates and function templates of one name instantiated with the same arguments, and their classes of one name with virtual functions and a static data member, are each package's own (their instances, vtables and statics apart, design.md 15); a global template calling its package's helper does so wherever it is instantiated, beside another package's helper of that name
+// factorio: none; the converted libraries' internals are to be private(library)
+int main()
+{
+  std::println(fromEntity(), " ", fromOther());
+  std::println(withHelper(100), " ", viaOther());
+  return 0;
+}

@@ -2071,8 +2071,8 @@ means the same.
 | Audience | Written | Who may name it | |
 |---|---|---|---|
 | program | nothing | every file; a scoped library's users as `zlib::name` | built |
-| library | `private(library)` | every file of the declaring library, its tests included; in the program, the program's files | not built yet |
-| package | `private(package)` | the files of the declaring file's directory and of its subdirectories (its package and their packages, "Code packages") | not built yet |
+| library | `private(library)` | every file of the declaring library, its tests included; in the program, the program's files | built (below) |
+| package | `private(package)` | the files of the declaring file's directory and of its subdirectories (its package and their packages, "Code packages") | built (below) |
 | namespace | `private(namespace)`, in a named namespace's block | code in that namespace and in the namespaces inside it, in any file | not built yet |
 | file | `private`, or `private(file)` | the declaring file's code | built (below) |
 | class | `private:`, or `private(class):` | the class's members and friends | built (C++) |
@@ -2104,9 +2104,11 @@ means the same.
 
 The whole syntax is read; an audience not built yet is an error that names what to write instead:
 - `private(file)` is `private`, and `private(class):` is `private:`.
-- `private(package)`, `private(library)`, `private(namespace)` and a list at namespace scope are "private(package) is
-  not built yet: write private for a name of its file, or nothing for the program's"; an audience on a class's label
-  other than `class` is "an audience on a class's label is not built yet: write private:".
+- `private(namespace)` and a list at namespace scope are "private(namespace) is not built yet: write private for a name
+  of its file, or nothing for the program's"; an operator or a using-directive of a package or a library is "an
+  operator of a package or a library is not built yet: write private for an operator of its file, or nothing for the
+  program's" ("a using-directive of a package or a library ..."); an audience on a class's label other than `class` is
+  "an audience on a class's label is not built yet: write private:".
 - An unknown audience is an error ("private's audience is file, package, library, namespace, class (on a class's
   label) or a list of functions and classes"), and so are several ("a declaration has one audience"),
   `private(class)` before a namespace's declaration, `private(namespace)` in the global namespace ("the global
@@ -2114,14 +2116,44 @@ The whole syntax is read; an audience not built yet is an error that names what 
   private"), and an audience before a class's member or a local, as bare `private` there is (below).
 
 Not built yet, in this order, each a change of its own:
-1. The package and library audiences at namespace scope: the lookup chain, the clash and hiding rule, the IR's tags,
-   `kpp query` showing each declaration's audience, and the compile server.
-2. Audiences on class labels: `private(file):`, `private(package):`, `private(library):`; `kpp query members` shows
+1. Audiences on class labels: `private(file):`, `private(package):`, `private(library):`; `kpp query members` shows
    each member's audience, and `--access-warnings` counts the uses an audience allows, as it counts friends'.
-3. Function and class lists, `private(Inserter::update, Belt)`, at namespace scope and on labels.
-4. The namespace audience.
+2. Function and class lists, `private(Inserter::update, Belt)`, at namespace scope and on labels.
+3. The namespace audience.
+4. A package's and a library's operators and using-directives, as the file's are.
 5. The converter writes a C library's names outside its interface headers (interface.txt) `private(library)`, so the
    language refuses a user's use of them, which only the converter knows of now.
+
+**The package and library audiences: `private(package)` and `private(library)` at namespace scope.**
+
+- A file's package is its directory under the source root it was found in (a file given alone: its directory), the
+  root itself the top-level one ("Code packages"); two roots are two packages, also when one's directory is under the
+  other's. A package's audience is its files and those of the packages under it. A file's library is the library root
+  it was found in, the standard library for its files, and the program for the program's files, the program's own
+  roots and all its packages: so `private(library)` in the program's files says a name its libraries do not see.
+- The rules of the file audience below hold for them, at their level: such a name is declared in its namespace, seen
+  bare, as `geometry::name` and `::name` and by argument-dependent lookup in its audience's files alone, where it hides
+  the wider names of its spelling, and naming it elsewhere is "'helper' is private to package src/entity" ("to library
+  zlib", "to the program's files"). Lookup asks, from a file, its private names, then its package's, its parent
+  packages', its library's, then the namespace's; a package under another hides the other's name in turn. A
+  scoped library's name is not found as `zlib::name` by its users either.
+- Functions join along the chain: a call in a package's files has the package's functions, its parent packages' and
+  its library's beside the program's of the name, each hiding the wider one of its parameters; a call that the
+  narrower function takes and a wider one takes better is the file's error, naming both ("takes the package's
+  private(package) int32(const Base&) ..., and the global int32(const Derived&) ... better").
+- A package's or a library's name is one entity in all its files: two of its files that define it are the clash
+  error, as for the program's names, and its declarations state one audience ("'limit' is declared private(package)
+  here and without private at PATH:LINE: in the files of its audience a name has one audience, which the other
+  declaration's would hide or be hidden by: write the same private(...) on each declaration, or rename one").
+- A specialization, unmarked, of a package's or a library's template, written in a file of its audience that sees no
+  narrower template of the name, is the template's: one in a package under the template's package is an error ("'Traits'
+  is a template of package src/entity: a specialization of it is written in that package's files, not in a package
+  under it").
+- In the IR a package's names carry its path (`src/entity@package::helper`) and a library's its name
+  (`zlib@library::helper`, `program@library::helper`), so two packages' or libraries' functions, globals, classes,
+  vtables and template instances of one name stay apart. `kpp query` shows the declaration with its audience.
+- The compile server rebuilds in full when a package's or a library's function is added or removed, or a declaration's
+  audience changes; body edits stay incremental.
 
 **The file audience: `private` at namespace scope.**
 
@@ -3588,7 +3620,7 @@ everywhere, which is section 2's "every project symbol is visible everywhere". A
 - Moving between packages is a file move: since names are global, no reference anywhere changes. A rename of a class
   is the only refactor that touches its users.
 - The package is a field of the file, found once when the file list is built. Name lookup does not look at it, so it
-  costs the front end nothing. A package is also a name's audience, `private(package)` (section 15, not built yet).
+  costs the front end nothing. A package is also a name's audience, `private(package)` (section 15).
 - Not built yet: the editor's package tree (package, its files, the types and free functions each declares, the
   description on hover), symbol search that shows and narrows by the package path (`Inserter: src > entity`; `entity
   ins` finds `Inserter`), and `packageof(T)`, a constant descriptor (`name`, `description`, `parent`) with which the

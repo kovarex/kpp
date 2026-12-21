@@ -1,0 +1,11 @@
+// spec: a specialization of a package's `private(package)` template written in another file of that package, unmarked, is the package's (design.md 15): a class template's explicit and partial specializations and a function template's explicit one are used by the package's files, while the program's template of that name, seen by other files, keeps its own
+// factorio: none; the converted libraries write private, a name of its file, whose specializations are in its file
+template <typename T> struct Traits
+{
+  static i32 id() { return 0; }
+};
+int main()
+{
+  std::println(beltIDs(), " ", Traits<f64>::id(), " ", Traits<i32*>::id());
+  return 0;
+}

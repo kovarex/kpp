@@ -4,6 +4,41 @@
 
 inline std::atomic<uint32_t> nextScopeId{0};
 
+struct Scope;
+
+// An audience between a file and the program (design.md 15): a code package, the files of its directory and of the
+// directories under it, or a library, its files (the program's are one). Made by the resolver's index, one for each
+// package of a file and each library, and never freed while the program is (a compile server keeps them as it keeps the
+// program's scopes).
+struct Audience
+{
+  bool library = false;
+  std::string name;                // a package's path from its root (`src/entity`), a library's name ("": the program's files)
+  std::string root;                // a package's root directory: two roots of one name are two packages
+  const Audience* wider = nullptr; // the package around a package, a top-level package's library; a library's none
+  // Its names in each namespace (each at most one file declares a name there for: made by the index under its lock): the
+  // namespace's scope, and the scope of the names, whose parent is the namespace's.
+  std::vector<std::pair<Scope*, Scope*>> scopes;
+
+  // As an error names it: `package src/entity`, `library zlib`, `the program's files`.
+  std::string shown() const { return library ? (name.empty() ? std::string("the program's files") : "library " + name) : "package " + name; }
+  // Its names in the namespace s (null: none).
+  Scope* scopeIn(const Scope* s) const
+  {
+    for (const auto& [ns, own] : scopes)
+      if (ns == s)
+        return own;
+    return nullptr;
+  }
+  bool holds(const Audience* narrower) const
+  {
+    for (const Audience* a = narrower; a; a = a->wider)
+      if (a == this)
+        return true;
+    return false;
+  }
+};
+
 struct Scope
 {
   // Symbol table, sharded for the heavily shared namespace scopes.
@@ -86,6 +121,7 @@ struct Scope
   Decl* owner; // Null for the global namespace; one of possibly several NamespaceDecls otherwise.
   uint32_t name = UINT32_MAX;
   const ParsedFile* privateTo = nullptr; // a file's private names (design.md 15): that file
+  const Audience* audience = nullptr;    // a package's or a library's names in a namespace (design.md 15): that audience
   bool library = false; // a scoped library's names, the namespace of its name (design.md 16)
   uint32_t id = nextScopeId.fetch_add(1, std::memory_order_relaxed); // what a lookup in it is recorded with (memberName)
   std::unique_ptr<Shard[]> shards;

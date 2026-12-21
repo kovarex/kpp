@@ -39,6 +39,9 @@ constexpr uint16_t ATTR_MaybeUnused = 8192; // [[maybe_unused]] on a variable, p
 // at startup in its place among the globals' constructors (Emitter::ctorsText), a whole function a compile server adds and removes.
 constexpr uint16_t ATTR_Startup = 32768;
 constexpr uint8_t ATTR_MemberSpecialization = 128; // `template<> R UpdateBuffer::f()` through an alias of a class template's instance (finishIndex)
+// Decl::audience (design.md 15): the program's (nothing written, or a file's: Decl::filePrivate), a code package's (its
+// directory and those under it) or a library's (its files; the program's files are one).
+constexpr uint8_t AUDIENCE_Program = 0, AUDIENCE_Package = 1, AUDIENCE_Library = 2;
 constexpr uint8_t BUILTIN_EnumCount = 1, BUILTIN_EnumValues = 2, BUILTIN_EnumStr = 3, BUILTIN_EnumFromStr = 4, BUILTIN_EnumEnumeratorName = 5, BUILTIN_EnumIsValid = 6; // Decl::builtin: generated enum members
 
 struct Decl : Node
@@ -57,6 +60,9 @@ struct Decl : Node
   Scope* ownScope = nullptr;  // Set by the resolver for namespaces, classes and enums.
   std::atomic<const Ty*> cachedType{nullptr}; // Declared type, filled lazily by the type checker (non-dependent only).
   uint16_t attributes = 0;    // ATTR_* bits (in the padding before endToken: no larger a Decl).
+  // `private(package)`, `private(library)` at namespace scope (design.md 15): AUDIENCE_*, the name's audience when it is wider
+  // than its file (filePrivate) and narrower than the program (in the padding before endToken: no larger a Decl).
+  uint8_t audience = 0;
   uint32_t endToken = 0;      // One past the declaration's last token (set when the parser finishes it).
   uint8_t builtin = 0;        // BUILTIN_*: a member the compiler generates (no body/initializer in the AST).
   bool filePrivate = false;   // `private` at file scope (design.md 15): a name its own file alone sees.

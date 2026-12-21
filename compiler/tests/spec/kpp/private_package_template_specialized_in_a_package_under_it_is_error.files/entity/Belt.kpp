@@ -1,0 +1,5 @@
+private(package) template <typename T> struct Traits
+{
+  static i32 id() { return 1; }
+};
+i32 beltID() { return Traits<f64>::id(); }

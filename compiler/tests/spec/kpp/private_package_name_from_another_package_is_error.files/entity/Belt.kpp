@@ -1,0 +1,9 @@
+private(package) i32 beltOnly() { return 5; }
+private(package) struct Lane
+{
+  i32 speed = 7;
+};
+namespace geometry
+{
+  private(package) i32 area() { return 20; }
+}

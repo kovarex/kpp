@@ -202,6 +202,9 @@ bool bodiesOnly(Build& kept, size_t i, std::string text, ChangedFile& out, std::
   out.parsed->path = old.path;
   out.parsed->index = old.index;
   out.parsed->lambdaTag = old.lambdaTag;
+  out.parsed->package = old.package;
+  out.parsed->packageRoot = old.packageRoot;
+  out.parsed->audience = old.audience;
   out.parsed->isLibrary = old.isLibrary;
   out.parsed->thisReference = old.thisReference;
   out.parsed->library = old.library;
@@ -943,7 +946,7 @@ bool plainConstant(const DeclaredMember& d, const std::vector<Token>& tokens, co
   if ((d.container && d.container->kind != NodeKind::NamespaceDecl) || d.templated || v->isTemplate || !v->templateParams.empty() ||
       v->parent != d.container || !(v->flags & DF_Constexpr) ||
       (v->flags & (DF_Static | DF_Typedef | DF_Friend | DF_ThreadLocal | DF_Extern | DF_ExternC | DF_Inline)) || v->name.parts.size() != 1 ||
-      !v->structuredBindings.empty() || v->when || v->builtin || v->filePrivate || v->tupleBinding)
+      !v->structuredBindings.empty() || v->when || v->builtin || v->filePrivate || v->audience || v->tupleBinding)
     return false;
   for (const DeclaredMember* other : same)
     if (other != &d && other->v->token == v->token)
@@ -963,6 +966,13 @@ uint32_t withAttributes(const std::vector<Token>& tokens, uint32_t start)
     if (start >= 1 && tokens[start - 1].is(Kw::private_))
     {
       --start;
+      more = true;
+      continue;
+    }
+    // (`private(package)`, `private(library)`: design.md 15)
+    if (start >= 4 && tokens[start - 1].is(P::RParen) && tokens[start - 3].is(P::LParen) && tokens[start - 4].is(Kw::private_))
+    {
+      start -= 4;
       more = true;
       continue;
     }
@@ -1068,7 +1078,7 @@ bool plainClass(const DeclaredClass& d, const std::vector<Token>& tokens)
   const ClassDecl* c = d.c;
   if (!c->isDefinition || c->parent != d.container || c->name.parts.size() != 1 || c->name.last().special || c->name.last().hasTemplateArgs || c->isTemplate ||
       !c->templateParams.empty() || !c->instanceParams.empty() || c->keyword == Kw::union_ || c->isTypedUnion || c->isClosure || c->lambda ||
-      c->filePrivate || !c->flagBits.empty() || !c->absentMembers.empty() || c->when || c->builtin ||
+      c->filePrivate || c->audience || !c->flagBits.empty() || !c->absentMembers.empty() || c->when || c->builtin ||
       (c->flags & (DF_Friend | DF_ExternC | DF_Specialization)) || (c->attributes & (ATTR_Deprecated | ATTR_ForeignVtable)))
     return false;
   // (`class X { ... };` alone: no declarator after it, `struct { ... } x;`, which declares an object too)
@@ -1214,7 +1224,7 @@ bool plainEnum(const EnumDecl* e)
 {
   if (!e->isKpp || !e->isClass || !e->isDefinition || e->isExplicitType || (e->parent && e->parent->kind != NodeKind::NamespaceDecl) ||
       e->name.parts.size() != 1 || e->name.last().hasTemplateArgs || e->isTemplate || !e->templateParams.empty() || e->number != UINT32_MAX ||
-      e->when || e->filePrivate || e->builtin || (e->flags & (DF_Friend | DF_ExternC | DF_Specialization)) || e->enumerators.empty())
+      e->when || e->filePrivate || e->audience || e->builtin || (e->flags & (DF_Friend | DF_ExternC | DF_Specialization)) || e->enumerators.empty())
     return false;
   for (const Decl* d : e->enumerators)
     if (!d || d->kind != NodeKind::EnumeratorDecl || d->when)
@@ -1348,6 +1358,9 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
   out.parsed->path = old.path;
   out.parsed->index = old.index;
   out.parsed->lambdaTag = old.lambdaTag;
+  out.parsed->package = old.package;
+  out.parsed->packageRoot = old.packageRoot;
+  out.parsed->audience = old.audience;
   out.parsed->isLibrary = old.isLibrary;
   out.parsed->thisReference = old.thisReference;
   out.parsed->library = old.library;
@@ -1579,7 +1592,7 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
   // is not the same: its name moves between the program's index and its file's private scope, so it is taken out and added.
   auto sameDeclaration = [](const FunctionDecl* a, const FunctionDecl* b)
   {
-    if (a->builtin != b->builtin || a->filePrivate != b->filePrivate || a->name.parts.size() != b->name.parts.size())
+    if (a->builtin != b->builtin || a->filePrivate != b->filePrivate || a->audience != b->audience || a->name.parts.size() != b->name.parts.size())
       return false;
     if (a->name.empty())
       return true;
@@ -1791,6 +1804,13 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
       for (const DeclaredFunction* d : *list)
         if (!d->container)
           return why = "an added or removed function is a top-level one of a scoped library", false;
+  // A package's or a library's function (design.md 15) is in the scope of its audience's names, which other files' code
+  // looks through too: a whole index takes it, as any audience added, taken out or changed.
+  for (const auto* list : {&added, &removed})
+    for (const DeclaredFunction* d : *list)
+      for (const Decl* p = d->f; p; p = p->parent)
+        if (p->audience)
+          return why = "an added or removed function is a package's or a library's (private(package), private(library))", false;
   for (const DeclaredFunction* d : removed)
     out.removed.push_back({d->f, d->container});
   for (const DeclaredMember* d : addedMembers)

@@ -1,0 +1,38 @@
+// spec: a compile server's builds after edits of the bodies of a package's and a library's functions, and of a function calling them, are incremental builds whose programs are a build from scratch's (`1203`, `2403`, then `2404`, design.md 15): the package's and the library's scopes are kept, and what read their names is walked again
+// steps: incremental
+//--- step: the first build
+int main()
+{
+  std::println(fromA());
+  return 0;
+}
+// expect: 1203
+//--- file: a.kpp
+i32 fromA() { return scale(2) + shared(); }
+//--- file: b.kpp
+private(package) i32 scale(i32 x) { return x * 600; }
+private(library) i32 shared() { return 3; }
+//--- step: the package's function's body edited
+int main()
+{
+  std::println(fromA());
+  return 0;
+}
+// expect: 2403
+//--- file: a.kpp
+i32 fromA() { return scale(2) + shared(); }
+//--- file: b.kpp
+private(package) i32 scale(i32 x) { return x * 1200; }
+private(library) i32 shared() { return 3; }
+//--- step: the library's function's body and its caller's edited
+int main()
+{
+  std::println(fromA());
+  return 0;
+}
+// expect: 2404
+//--- file: a.kpp
+i32 fromA() { return scale(2) + shared() + 2; }
+//--- file: b.kpp
+private(package) i32 scale(i32 x) { return x * 1200; }
+private(library) i32 shared() { return 2; }

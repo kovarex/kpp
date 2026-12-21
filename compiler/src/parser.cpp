@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cstring>
 #include <optional>
+#include <map>
 #include <set>
 #include <string>
 #include <type_traits>
@@ -213,17 +214,25 @@ namespace
             all.push_back({path, d});
       };
       walk(walk, out.decls);
-      std::set<std::pair<std::vector<uint32_t>, uint32_t>> privateTemplates;
+      // (a package's or a library's template too, design.md 15: its specializations in its file have its audience; those of
+      // another file the resolver's index moves to it, specializationsToTheirAudience)
+      std::map<std::pair<std::vector<uint32_t>, uint32_t>, uint8_t> privateTemplates; // -> the template's AUDIENCE_*, or 255: its file's
       for (const auto& [where, d] : all)
-        if (d->filePrivate && !d->templateParams.empty() && !belongs(d))
+        if ((d->filePrivate || d->audience) && !d->templateParams.empty() && !belongs(d))
           if (uint32_t name = templateName(d); name != UINT32_MAX)
-            privateTemplates.insert({where, name});
+            privateTemplates.insert({{where, name}, d->filePrivate ? uint8_t(255) : d->audience});
       if (privateTemplates.empty())
         return;
       for (const auto& [where, d] : all)
-        if (!d->filePrivate && belongs(d))
-          if (uint32_t name = templateName(d); name != UINT32_MAX && privateTemplates.count({where, name}))
-            d->filePrivate = true;
+        if (!d->filePrivate && !d->audience && belongs(d))
+          if (uint32_t name = templateName(d); name != UINT32_MAX)
+            if (auto it = privateTemplates.find({where, name}); it != privateTemplates.end())
+            {
+              if (it->second == 255)
+                d->filePrivate = true;
+              else
+                d->audience = it->second;
+            }
     }
   public:
     bool isC() const { return dialect == Dialect::C; }
@@ -3131,6 +3140,8 @@ namespace
       pendingGnuReturnsTwice = false;
       // `private int helper();` at file scope: the declaration's names are its file's own (design.md 15).
       bool filePrivate = false;
+      // `private(package) i32 helper();`, `private(library) ...`: its package's, its library's (design.md 15), AUDIENCE_*.
+      uint8_t audience = AUDIENCE_Program;
       uint32_t privateToken = pos;
       // (after attributes too, in C++'s order of them and `static`, `[[noreturn]] private void fail()`: they are the
       // declaration's, carried to it as a template header carries those after it; SDL3's converted `#ifdef __clang__
@@ -3169,12 +3180,10 @@ namespace
                         "private(file) for a name of its file (design.md 15)";
               break;
             case Audience::Package:
-              planned = "private(package) is not built yet: write private for a name of its file, or nothing for the program's "
-                        "(design.md 15)";
+              audience = filePrivate ? AUDIENCE_Package : AUDIENCE_Program;
               break;
             case Audience::Library:
-              planned = "private(library) is not built yet: write private for a name of its file, or nothing for the program's "
-                        "(design.md 15)";
+              audience = filePrivate ? AUDIENCE_Library : AUDIENCE_Program;
               break;
             case Audience::Namespace:
               planned = namedNamespace ? "private(namespace) is not built yet: write private for a name of its file, or nothing "
@@ -3189,14 +3198,16 @@ namespace
           }
           if (planned)
             out.diagnostics.push_back({privateToken, planned});
+          if (audience)
+            filePrivate = false;
         }
         // (a test and a suite declare no name either, and are read before the declarations below; until 2026-12-20 `private
         // test` and `private suite` were taken, and meant nothing)
         bool test = atIdent(kwTest) && (at(TokenKind::String, 1) || (atIdent(1) && (at(P::LBrace, 2) || at(P::Colon, 2))));
         bool suite = atIdent(kwTestSuite) && atIdent(1) && (at(P::LBrace, 2) || atIdent(kwDepends, 2) || atIdent(kwTags, 2));
-        if (filePrivate && isKpp() && test)
+        if ((filePrivate || audience) && isKpp() && test)
           out.diagnostics.push_back({privateToken, "private is for a declaration that declares a name, and a test declares none (design.md 15)"});
-        else if (filePrivate && isKpp() && suite)
+        else if ((filePrivate || audience) && isKpp() && suite)
           out.diagnostics.push_back({privateToken, "private is for a declaration that declares a name, and a suite declares none: its "
                                                    "names are its own already, seen by its tests (design.md 15)"});
       }
@@ -3217,16 +3228,39 @@ namespace
         return;
       }
       parseDeclarationInner(scope, {});
-      if (filePrivate && !inRecovery)
+      if ((filePrivate || audience) && !inRecovery)
         for (size_t i = mark; i < scratch.size(); ++i)
         {
           Decl* d = static_cast<Decl*>(scratch[i]);
+          bool isOperator = d->kind == NodeKind::FunctionDecl && !static_cast<FunctionDecl*>(d)->name.empty() &&
+                            static_cast<FunctionDecl*>(d)->name.last().special == 2;
           if (d->kind == NodeKind::NamespaceDecl || d->kind == NodeKind::ImportDecl || (d->flags & DF_ExternC))
-            out.diagnostics.push_back({d->token, "a private declaration declares a name of its file: no namespace, import or extern \"C\""});
+            out.diagnostics.push_back({d->token, audience == AUDIENCE_Package   ? "a private(package) declaration declares a name of its package: no namespace, import or extern \"C\""
+                                                 : audience == AUDIENCE_Library ? "a private(library) declaration declares a name of its library: no namespace, import or extern \"C\""
+                                                                                : "a private declaration declares a name of its file: no namespace, import or extern \"C\""});
           else if (const char* none = privateDeclaresNoName(d))
           {
             out.diagnostics.push_back({privateToken, none});
             continue; // (read as written without it: no other error follows from it)
+          }
+          // (a package's or a library's operator would need the rules a file's private operator has, at every audience: not
+          // built yet, design.md 15; nor a using-directive's audience wider than its file)
+          else if (audience && isOperator)
+          {
+            out.diagnostics.push_back({privateToken, "an operator of a package or a library is not built yet: write private for an operator "
+                                                     "of its file, or nothing for the program's (design.md 15)"});
+            continue;
+          }
+          else if (audience && d->kind == NodeKind::UsingDirectiveDecl)
+          {
+            out.diagnostics.push_back({privateToken, "a using-directive of a package or a library is not built yet: write private for one "
+                                                     "of its file, or nothing for the program's (design.md 15)"});
+            continue;
+          }
+          if (audience)
+          {
+            d->audience = audience;
+            continue;
           }
           // (an operator's candidates are the operands' namespaces' and the file's top-level private ones: one private in a
           // namespace would be no candidate, or another's that is no candidate in C++)
