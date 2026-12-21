@@ -1,0 +1,18 @@
+private i32 helper() { return 1; }
+
+template <typename T>
+struct G<typename T::Type>
+{
+  static i32 v() { return helper(); }
+};
+
+template <typename X>
+struct H
+{
+  static constexpr i32 v = 0;
+};
+template <typename T, typename U>
+struct H<T*>
+{
+  static constexpr i32 v = 1;
+};

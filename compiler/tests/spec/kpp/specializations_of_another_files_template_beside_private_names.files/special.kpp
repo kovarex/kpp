@@ -1,0 +1,42 @@
+namespace Color
+{
+  constexpr i32 RED = 1;
+}
+
+private using namespace Color;
+
+private i32 helper() { return RED + 1; }
+
+template <typename R>
+class Call<R()>
+{
+public:
+  static i32 id() { return helper(); }
+  i32 size() { return i32(sizeof(Call)); }
+  i32 ownId() { return Call::id(); }
+  i32 five[5]{};
+};
+
+template <>
+class Call<i8>
+{
+public:
+  static i32 id() { return 3; }
+  i32 size() { return i32(sizeof(Call)); }
+  i32 ownId() { return Call::id(); }
+  i32 three[3]{};
+};
+
+namespace Traits
+{
+  private constexpr i32 TWO = 2;
+
+  template <typename T>
+  struct Of<T*>
+  {
+    static i32 id() { return TWO; }
+    i32 size() { return i32(sizeof(Of)); }
+    i32 ownId() { return Of::id(); }
+    i32 five[5]{};
+  };
+}

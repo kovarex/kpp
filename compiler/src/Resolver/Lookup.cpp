@@ -424,6 +424,30 @@ auto GlobalScope::Impl::specializationsToTheirAudience() -> void
   }
 }
 
+auto GlobalScope::Impl::specializes(ClassDecl* c, Decl* primary) -> bool
+{
+  if (!c || c->name.empty() || !primary || primary->kind != NodeKind::ClassDecl || static_cast<ClassDecl*>(primary)->name.empty())
+    return false;
+  uint32_t symbol = c->name.last().symbol;
+  if (static_cast<ClassDecl*>(primary)->name.last().symbol != symbol)
+    return false;
+  Scope* from = lexicalScopeOf(c);
+  Scope* home = lexicalScopeOf(primary);
+  bool ofAnAudience = audienceHome(c) || audienceHome(primary); // (a package's or a library's names: those, wherever their files look from)
+  if (from == home && !ofAnAudience)
+    return true;
+  if (!from || !home || (!from->privateTo && !home->privateTo && !ofAnAudience))
+    return false;
+  // (beyond c's file's private names only where they declare none of the name, lookupAt: a file's private template hides the
+  // global one its specializations there would otherwise be of)
+  Lookup l;
+  if (!lookupAtDeclaration(c, symbol, l, 0, false))
+    return false;
+  if (!l.overloads)
+    return l.decl == primary;
+  return std::any_of(l.overloads->begin(), l.overloads->end(), [&](const Entry& e) { return e.decl == primary; });
+}
+
 auto GlobalScope::Impl::operandScopeOf(Decl* d) -> Scope*
 {
   // (until 2026-12-01 the file's private scope for any class of it, so that another file's `item == 3` called that
@@ -3145,8 +3169,7 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
         !step.decl->templateParams.empty())
       for (Scope* s = context; s; s = s->parent)
         if (s->kind == ScopeKind::Class && s->owner && s->owner->kind == NodeKind::ClassDecl && (s->owner->flags & DF_Specialization) &&
-            !static_cast<ClassDecl*>(s->owner)->name.empty() && static_cast<ClassDecl*>(s->owner)->name.last().symbol == part.symbol &&
-            lexicalScopeOf(s->owner) == lexicalScopeOf(step.decl) && s->owner->ownScope)
+            specializes(static_cast<ClassDecl*>(s->owner), step.decl) && s->owner->ownScope)
         {
           step.decl = s->owner;
           step.scope = s->owner->ownScope;

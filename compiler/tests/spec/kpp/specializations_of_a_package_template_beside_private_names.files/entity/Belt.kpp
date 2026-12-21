@@ -1,0 +1,22 @@
+private(package) template <typename F>
+struct Call
+{
+  static i32 id() { return 1; }
+};
+
+private(package) template <typename T>
+struct Kind
+{
+  static constexpr i32 value = 0;
+};
+template <typename F>
+struct Kind<Call<F>>
+{
+  static constexpr i32 value = 4;
+};
+
+std::String beltIDs()
+{
+  Call<i32()> call;
+  return std::format("{} {} {} {}", Kind<Call<i32()>>::value, call.ownId(), call.size(), Call<i8>::id());
+}

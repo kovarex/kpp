@@ -3615,9 +3615,8 @@ auto GlobalScope::Impl::Walker::checkSpecializationDeducible(ClassDecl* c) -> vo
 {
   if (!file || activeSubst || c->templateParams.empty() || c->name.parts.size() != 1)
     return;
-  Scope* scope = impl.lexicalScopeOf(c);
-  const std::vector<Entry>* entries = scope ? scope->find(c->name.last().symbol) : nullptr;
-  Decl* primary = entries ? Impl::primaryOf(*entries) : nullptr;
+  Lookup l;
+  Decl* primary = impl.lookupAtDeclaration(c, c->name.last().symbol, l, 0, false) && l.overloads ? Impl::primaryOf(*l.overloads) : nullptr;
   if (!primary || primary == c || primary->kind != NodeKind::ClassDecl || (primary->flags & DF_Specialization))
     return;
   std::vector<Decl*> undeduced = impl.undeducedParams(c, primary, 0);
@@ -10518,8 +10517,8 @@ auto GlobalScope::Impl::Walker::kppDeclSpelling(Decl* d, const std::vector<const
     if (d->kind != NodeKind::ClassDecl || !d->templateParams.empty() || !args.empty() || c->name.parts.size() != 1)
       return {};
     Scope* scope = impl.lexicalScopeOf(c);
-    const std::vector<Entry>* entries = scope ? scope->find(n.last().symbol) : nullptr;
-    Decl* primary = entries ? Impl::primaryOf(*entries) : nullptr;
+    Lookup l;
+    Decl* primary = impl.lookupAtDeclaration(c, n.last().symbol, l, 0, false) && l.overloads ? Impl::primaryOf(*l.overloads) : nullptr;
     if (!primary || primary == d || (primary->flags & DF_Specialization))
       return {};
     TypeContext sctx{scope, nullptr, nullptr, c->file ? c->file->tokens : nullptr, c->file ? c->file->text : std::string_view()};

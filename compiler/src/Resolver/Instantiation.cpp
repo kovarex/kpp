@@ -2367,8 +2367,8 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         // own scope holds no name of its own, as `Spec<int>` there means the template).
         if (!lastPart.hasTemplateArgs)
           for (Scope* s = ctx.scope; s; s = s->parent)
-            if (s->owner && s->owner->kind == NodeKind::ClassDecl && (s->owner->flags & DF_Specialization) && !static_cast<ClassDecl*>(s->owner)->name.empty() &&
-                static_cast<ClassDecl*>(s->owner)->name.last().symbol == lastPart.symbol && lexicalScopeOf(s->owner) == lexicalScopeOf(def))
+            if (s->owner && s->owner->kind == NodeKind::ClassDecl && (s->owner->flags & DF_Specialization) &&
+                specializes(static_cast<ClassDecl*>(s->owner), def))
             {
               const Ty* self = selfType(s->owner);
               return self && own ? substitute(self, *own) : self;
@@ -5731,8 +5731,7 @@ auto GlobalScope::Impl::primaryArgumentsOf(const Ty* t, Decl* primary, int depth
   std::vector<const Ty*> out;
   auto* c = t && t->kind == TyKind::Class && t->decl && t->decl->kind == NodeKind::ClassDecl && (t->decl->flags & DF_Specialization)
               ? static_cast<ClassDecl*>(t->decl) : nullptr;
-  if (!c || c->name.empty() || !primary || primary->kind != NodeKind::ClassDecl || static_cast<ClassDecl*>(primary)->name.empty() ||
-      static_cast<ClassDecl*>(primary)->name.last().symbol != c->name.last().symbol || lexicalScopeOf(primary) != lexicalScopeOf(c))
+  if (!specializes(c, primary))
     return out;
   std::vector<const Ty*> patterns;
   if (!specializationPatterns(c, primary, patterns, depth))

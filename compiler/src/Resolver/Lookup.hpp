@@ -114,6 +114,12 @@
   // lookupAt from d's lexical scope, and first in its audience's names where it is a package's or a library's.
   bool lookupAtDeclaration(Decl* d, uint32_t symbol, Lookup& out, int depth, bool withUsing = true);
 
+  // Whether the specialization c is one of the class template primary: of its name, among the declarations primary's name
+  // finds from c. The two may be written in two files, whose views of the namespace around them (lexicalScopeOf) differ
+  // where one has private names (design.md 15). Until 2026-12-21 the views were compared, so that a specialization in a
+  // file with any private name, or a private using-directive, and its template in another were none of each other, silently.
+  bool specializes(ClassDecl* c, Decl* primary);
+
   // Where a free operator's lookup (the walk's operatorFunction, codegen's GlobalScope::findFree, the
   // interpreter's constFreeFunction) starts from for an operand of the class or enum d: the scope around it
   // (lexicalScopeOf), where a file's private names (design.md 15) stand for the global scope they hide

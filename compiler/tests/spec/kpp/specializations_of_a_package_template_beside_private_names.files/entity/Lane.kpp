@@ -1,0 +1,10 @@
+private i32 helper() { return 2; }
+
+template <typename R>
+struct Call<R()>
+{
+  static i32 id() { return helper(); }
+  i32 ownId() { return Call::id(); }
+  i32 size() { return i32(sizeof(Call)); }
+  i32 five[5]{};
+};

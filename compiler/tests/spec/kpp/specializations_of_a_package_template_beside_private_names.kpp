@@ -1,0 +1,7 @@
+// spec: a `private(package)` class template's specializations in another file of its package, which has private names of its own, are the package template's (design.md 15): an instance of one is an instance of its template for another template's partial specialization (`Kind<Call<i32()>>`), and the template's bare name in it is the specialization, as a type and as a qualifier (`sizeof(Call)`, `Call::id()`); `4 2 20 1`
+// found by the wave 2 thread "Make ensure take smart pointers" (2026-12-21), beside specializations_of_another_files_template_beside_private_names: a specialization in a file with private names was none of its template's, silently for the partial specialization
+i32 main()
+{
+  std::println(beltIDs());
+  return 0;
+}
