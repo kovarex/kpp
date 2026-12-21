@@ -1,0 +1,4 @@
+const char* nameOf(lib::Kind kind) { return kind == lib::Kind::Small ? "small" : "large"; }
+i32 widthOf(i32 value) { return value + 1; }
+i32 depthOf(i32 value) { return value + 2; }
+i32 sizeOf(i32 value) { return value + 4; }

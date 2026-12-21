@@ -5704,6 +5704,20 @@
             }
           }
         }
+        if (t.getKind() == TokenKind::Identifier && bareCallAt.count(i))
+        {
+          // A bare call of a function that kpp would find another file's declaration before (hiddenFunctionFinding):
+          // qualified as C++ finds it. A call the converter does not know that for stays as written, and is counted.
+          if (std::string to = hiddenFunctionFinding(std::string(spelling(i)), i); to == "?")
+            counts.add("bare calls beside a declaration of the name that only another file has in a namespace around them, left as written: "
+                       "what C++ finds there the conversion does not know");
+          else if (!to.empty())
+          {
+            insert(t.offset, to);
+            counts.add("bare calls of a function hidden by a declaration that only another file has in a namespace around them, qualified");
+            continue;
+          }
+        }
         if (t.getKind() == TokenKind::Identifier && i + 2 < toks.size() && toks[i + 1].is(P::LParen) && toks[i + 2].is(P::RParen) &&
             (spelling(i) == "__builtin_LINE" || spelling(i) == "__builtin_FILE" || spelling(i) == "__builtin_COLUMN" || spelling(i) == "__builtin_FUNCTION"))
         {

@@ -4860,6 +4860,237 @@
       }
       return false;
     }
+    // Whether the converter knows a type in full: a built-in one, a class or an enumeration of the program's, a std one,
+    // and pointers, references and arrays of them; no template parameter, placeholder or name the parse did not resolve.
+    // For a call of name: nor a class template's instance of an argument whose namespace declares a function of the name,
+    // which C++ finds by it ([basic.lookup.argdep] 3.2).
+    bool typeKnownFor(const std::string& name, Type* t, int depth = 0) const
+    {
+      for (; t && depth < 16; ++depth)
+        switch (t->kind)
+        {
+          case NodeKind::ConstType: t = static_cast<ConstType*>(t)->inner; break;
+          case NodeKind::LRefType: t = static_cast<LRefType*>(t)->referenced; break;
+          case NodeKind::RRefType: t = static_cast<RRefType*>(t)->referenced; break;
+          case NodeKind::PointerType: t = static_cast<PointerType*>(t)->pointee; break;
+          case NodeKind::ArrayType: t = static_cast<ArrayType*>(t)->element; break;
+          case NodeKind::BuiltinType: return true;
+          case NodeKind::NamedType:
+          {
+            auto* named = static_cast<NamedType*>(t);
+            for (const NamePart& part : named->name.parts)
+              for (Node* argument : part.templateArgs)
+              {
+                if (!argument)
+                  return false;
+                bool isType = argument->kind == NodeKind::NamedType || argument->kind == NodeKind::ConstType || argument->kind == NodeKind::PointerType ||
+                              argument->kind == NodeKind::BuiltinType || argument->kind == NodeKind::LRefType || argument->kind == NodeKind::RRefType;
+                if (!isType && argument->kind != NodeKind::LiteralExpr)
+                  return false;
+                if (isType && (!typeKnownFor(name, static_cast<Type*>(argument), depth + 1) || namespaceOfTypeDeclares(name, static_cast<Type*>(argument))))
+                  return false;
+              }
+            Decl* d = global.throughUsing(named->resolved);
+            if (!d)
+            {
+              // (std's, whose namespace has a function of a name stdNames has; and C's exact integers)
+              if (!exactIntegerName(named).empty())
+                return true;
+              return !named->name.parts.empty() && named->name.parts[0].symbol != UINT32_MAX && symbols.name(named->name.parts[0].symbol) == "std" &&
+                     !stdNames.count(name);
+            }
+            if (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl)
+              return true;
+            if (d->kind == NodeKind::UsingAliasDecl)
+              t = static_cast<UsingAliasDecl*>(d)->type;
+            else if (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
+              t = static_cast<VariableDecl*>(d)->type;
+            else
+              return false;
+            break;
+          }
+          default: return false;
+        }
+      return false;
+    }
+    // Whether the namespace of a type's class or enumeration declares a function of the name.
+    bool namespaceOfTypeDeclares(const std::string& name, Type* t) const
+    {
+      while (t && (t->kind == NodeKind::ConstType || t->kind == NodeKind::PointerType || t->kind == NodeKind::LRefType || t->kind == NodeKind::RRefType))
+        t = t->kind == NodeKind::ConstType   ? static_cast<ConstType*>(t)->inner
+          : t->kind == NodeKind::PointerType ? static_cast<PointerType*>(t)->pointee
+          : t->kind == NodeKind::LRefType    ? static_cast<LRefType*>(t)->referenced
+                                             : static_cast<RRefType*>(t)->referenced;
+      Decl* d = t && t->kind == NodeKind::NamedType ? global.throughUsing(static_cast<NamedType*>(t)->resolved) : nullptr;
+      if (!d || !namespaceFunctionDecls)
+        return false;
+      std::string qualified = global.qualifiedName(d);
+      for (size_t cut = qualified.rfind("::"); cut != std::string::npos; cut = cut ? qualified.rfind("::", cut - 1) : std::string::npos)
+        if (namespaceFunctionDecls->count(qualified.substr(0, cut + 2) + name))
+          return true;
+      return false;
+    }
+    // Whether the converter knows the type of a call of name's argument (typeKnownFor), and so which functions C++ finds
+    // by it (argumentFoundFunction).
+    bool argumentKnownFor(const std::string& name, Expr* e, int depth = 0)
+    {
+      while (e && e->kind == NodeKind::ParenExpr)
+        e = static_cast<ParenExpr*>(e)->inner;
+      if (!e || depth > 16)
+        return false;
+      switch (e->kind)
+      {
+        case NodeKind::LiteralExpr: return true;
+        case NodeKind::UnaryExpr:
+          if (auto* unary = static_cast<UnaryExpr*>(e); !unary->isKeyword)
+            return argumentKnownFor(name, unary->operand, depth + 1);
+          return false;
+        case NodeKind::BinaryExpr:
+          if (auto* binary = static_cast<BinaryExpr*>(e); !binary->isKeyword)
+            return argumentKnownFor(name, binary->lhs, depth + 1) && argumentKnownFor(name, binary->rhs, depth + 1);
+          return false;
+        case NodeKind::ConditionalExpr:
+          return argumentKnownFor(name, static_cast<ConditionalExpr*>(e)->then, depth + 1) &&
+                 argumentKnownFor(name, static_cast<ConditionalExpr*>(e)->else_, depth + 1);
+        case NodeKind::NameExpr:
+          if (Decl* d = global.throughUsing(static_cast<NameExpr*>(e)->resolved); d && d->kind == NodeKind::EnumeratorDecl)
+            return true;
+          [[fallthrough]];
+        default: return typeKnownFor(name, plainTypeOf(e));
+      }
+    }
+    // The scopes C++ looks a bare name written at offset up in, from the innermost namespace around it outwards, as
+    // ScopeNames keys: a member function's class's namespaces, where its definition stands elsewhere, else those of the
+    // namespace blocks and qualified definitions around it (classes among them, which declare no name in a namespace).
+    std::vector<std::string> namespacesAround(uint32_t offset) const
+    {
+      std::string key;
+      for (const ScopeRange& r : scopeRanges)
+        if (r.begin <= offset && offset < r.end && r.key.size() > key.size())
+          key = r.key;
+      const MemberBody* innermost = nullptr;
+      for (const MemberBody& b : memberBodies)
+        if (b.begin <= offset && offset < b.end && (!innermost || b.end - b.begin < innermost->end - innermost->begin))
+          innermost = &b;
+      if (innermost)
+        key = global.qualifiedName(innermost->cls) + "::";
+      std::vector<std::string> out;
+      while (!key.empty())
+      {
+        out.push_back(key);
+        size_t cut = key.size() < 3 ? std::string::npos : key.rfind("::", key.size() - 3);
+        key = cut == std::string::npos ? std::string() : key.substr(0, cut + 2);
+      }
+      return out;
+    }
+    // A bare call of name at token i that C++ finds in a namespace around it, or in the global one, where kpp, which sees
+    // the whole program, finds before it a declaration of the name in a namespace nearer to the call that no file of this
+    // one's translation unit has (unitDeclares): that one hides the function C++ calls. Returns the qualifier that names
+    // C++'s function (`::`, `lib::`), "?" where the converter does not know that C++ finds just that one, or "" where kpp
+    // finds what C++ finds. Unreal's `LexToString(CasType)` in UE::IoStore calls the global LexToString(EOnDemandInstallCasType);
+    // IoStoreOnDemandInternals.cpp defines UE::IoStore's LexToString(const FOnDemandContentHandle&), a friend its header
+    // declares in the class alone, where only an argument of the class finds it ([namespace.memdef] 3). The call did not
+    // convert its argument there; with a type that does, `widthOf(3)` beside another file's lib::widthOf(double), it called
+    // that one, silently (cppinput/a_function_only_another_file_declares_hides_no_global_one).
+    // Not a call of a function that C++ finds by an argument too (argumentFoundFunction), which the qualified name would
+    // lose: it stays bare.
+    std::string hiddenFunctionFinding(const std::string& name, uint32_t i)
+    {
+      if (in.c || !namespaceNameFiles || !namespaceFunctionDecls || !scopeNames || !includedInputs || inputIndex >= includedInputs->size())
+        return std::string();
+      auto call = bareCallAt.find(i);
+      if (call == bareCallAt.end())
+        return std::string();
+      uint32_t offset = toks[i].offset;
+      // (another file's declaration, that kpp finds from this one: no function of an unnamed namespace, nor a static one,
+      // which are their file's own there)
+      auto seenFromOutside = [&](const std::string& scope)
+      {
+        auto functions = namespaceFunctionDecls->find(scope + name);
+        if (functions == namespaceFunctionDecls->end())
+          return true; // (a type or a variable)
+        for (const FunctionDecl* f : functions->second)
+        {
+          bool own = (f->flags & DF_Static) != 0;
+          for (const Decl* p = f->parent; p && !own; p = p->parent)
+            own = p->kind == NodeKind::NamespaceDecl && static_cast<const NamespaceDecl*>(p)->name == UINT32_MAX &&
+                  static_cast<const NamespaceDecl*>(p)->nested.empty();
+          if (!own)
+            return true;
+        }
+        return false;
+      };
+      bool hidden = false;
+      std::string to;
+      for (const std::string& scope : namespacesAround(offset))
+      {
+        // (its inline namespaces' names are its own)
+        std::vector<std::string> levels{scope};
+        if (inlineNamespaces)
+          for (const std::string& key : *inlineNamespaces)
+            if (key.size() > scope.size() && key.compare(0, scope.size(), scope) == 0 && inlineBetween(scope, key))
+              levels.push_back(key);
+        for (const std::string& level : levels)
+          if (namespaceNameFiles->count(level + name))
+          {
+            if (unitDeclares(level, name))
+              to = scope;
+            else if (seenFromOutside(level))
+              hidden = true;
+          }
+        if (!to.empty())
+          break;
+      }
+      if (!hidden)
+        return std::string();
+      for (const auto* locals : {&localNames, &localTypeNames, &closerEnumerators, &localClassMembers})
+        if (auto l = locals->find(name); l != locals->end())
+          for (auto [declared, end] : l->second)
+            if (declared <= offset && offset < end)
+              return std::string();
+      // (a member of a class around it, and in a class's body outside its functions a friend's name too)
+      if (classMemberNamedAt(name, offset))
+        return std::string();
+      bool inBody = std::any_of(memberBodies.begin(), memberBodies.end(), [&](const MemberBody& b) { return b.begin <= offset && offset < b.end; });
+      if (!inBody)
+        for (const ScopeRange& r : scopeRanges)
+          if (r.begin <= offset && offset < r.end && !namespaceNameFiles->count(r.key + name))
+            if (auto it = scopeNames->find(r.key); it != scopeNames->end() && it->second.count(name) && r.classBody)
+              return std::string();
+      if (argumentFoundFunction(name, i))
+        return std::string();
+      // (a using-directive's or a using-declaration's, and the library's)
+      if (directiveFinding(name, offset, false, true) || usingDeclaredAt(name, offset, std::string()) || stdFoundBare(i))
+        return "?";
+      if (namespaceDirectives)
+        for (const std::string& scope : namespacesAround(offset))
+          if (auto nominated = namespaceDirectives->find(scope); nominated != namespaceDirectives->end())
+            for (const std::string& key : nominated->second)
+              if (namespaceFinds(key, name, false, true))
+                return "?";
+      if (to.empty())
+      {
+        // (the global one: this file's translation unit's, or C's)
+        bool program = globalFunctionFiles && globalFunctionFiles->count(name);
+        if (program ? !unitDeclaresGlobalFunction(name) : !cStandardLibraryName(name) || stdNames.count(name))
+          return "?";
+        to = "::";
+      }
+      for (Expr* argument : call->second->args)
+        if (!argumentKnownFor(name, argument))
+          return "?";
+      return to;
+    }
+    // Whether every namespace of key below scope (ScopeNames keys) is an inline one.
+    bool inlineBetween(const std::string& scope, const std::string& key) const
+    {
+      for (size_t at = key.find("::", scope.size()); at != std::string::npos; at = key.find("::", at + 2))
+        if (!inlineNamespaces->count(key.substr(0, at + 2)))
+          return false;
+      return true;
+    }
+    // The program's inline namespaces, as ScopeNames keys (convertToKpp).
+    const std::set<std::string>* inlineNamespaces = nullptr;
     // The names the converted files declare variable templates by (parenthesizeVariableTemplatesBeforeOperators).
     const std::set<std::string>* variableTemplateNames = nullptr;
     // The converted files' classes and aliases by their own name (convertToKpp), for the fixture of a

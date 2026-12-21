@@ -1286,6 +1286,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // The files that declare each function of the global namespace's, by name (FileConverter::globalFunctionFiles): what a
   // translation unit declares, as namespaceNameFiles is a named namespace's.
   std::unordered_map<std::string, std::vector<uint32_t>> globalFunctionFiles;
+  std::set<std::string> inlineNamespaces; // (ScopeNames keys: FileConverter::inlineNamespaces)
   auto collectNamespaceFunctions = [&](auto& self, Span<Decl*> decls, const std::string& prefix, uint32_t file) -> void
   {
     for (Decl* d : decls)
@@ -1293,6 +1294,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       {
         auto* n = static_cast<NamespaceDecl*>(d);
         std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
+        if (n->isInline && !name.empty())
+          inlineNamespaces.insert(prefix + name + "::");
         self(self, n->decls, name.empty() ? prefix : prefix + name + "::", file); // (an anonymous namespace's are its namespace's)
       }
       else if (auto* f = static_cast<FunctionDecl*>(d); d->kind == NodeKind::FunctionDecl && !f->name.empty() &&
@@ -5003,6 +5006,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.namespaceFunctions = &namespaceFunctions;
     fc.globalFunctionFiles = &globalFunctionFiles;
     fc.namespaceFunctionDecls = &namespaceFunctionDecls;
+    fc.inlineNamespaces = &inlineNamespaces;
     fc.variableTemplateNames = &variableTemplateNames;
     fc.fmtFormatFunctions = &fmtFormatFunctions;
     fc.fmtFormatFunctionNames = &fmtFormatFunctionNames;

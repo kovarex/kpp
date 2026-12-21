@@ -2383,6 +2383,13 @@ by one, again at every upstream update.
   (`lib::anim::key`, `::lib::anim` where a namespace around the code declares `lib`), where a namespace around the code
   declares a namespace of that name that neither the file nor a header it includes, directly or not, declares: kpp sees
   every file's namespaces, and would find that one.
+- A bare call of a function that the translation unit declares (the file or a header it includes, directly or not) in a
+  namespace around the code, or in the global one, or of a C library function, is written with that namespace
+  (`lib::widthOf(3)`, `::widthOf(3)`) where another file declares the name in a namespace nearer to the call: C++ does
+  not see that declaration, and kpp, which sees every file's, would find it alone, an error or a call of the other
+  function. A call that C++ makes of a function found by an argument stays as it is written, and so does one where the
+  conversion does not know what C++ finds (an argument's type it does not know, a template parameter's among them; a
+  using-directive or a using-declaration of the name around the code), which the report counts.
 - A source file's using-directive at namespace scope goes, and the names it finds are written qualified by its
   namespace (those a use of a function-like macro of the namespace's file declares there too: Eigen's Matrix2d of
   EIGEN_MAKE_TYPEDEFS), unless C++ finds a declaration of the name before them: a local, an enumerator (a scoped
