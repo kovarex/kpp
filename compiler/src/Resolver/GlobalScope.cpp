@@ -2504,6 +2504,9 @@ const Ty* GlobalScope::typeOfDeclIn(Decl* d, const TemplateArgs& args)
   if (args.empty())
     return typeOfDecl(d);
   Subst s = toSubst(args);
+  // Code generation asks on threads of no file: the names of an instance's signature are its file's (a private(package)
+  // class template there was a class of no template, `const ?<int8>&`).
+  FileOfLookups ofFile(lookupFile ? nullptr : d->file);
   const Ty* t = impl->declaredTypeOf(d, &s, 0);
   if (d->kind == NodeKind::VariableDecl && d->parent && d->parent->kind == NodeKind::FunctionDecl && Impl::mentionsUnknown(t))
     if (const Ty* cached = d->cachedType.load(std::memory_order_acquire); cached && !Impl::mentionsUnknown(cached) && !impl->containsAuto(cached))
