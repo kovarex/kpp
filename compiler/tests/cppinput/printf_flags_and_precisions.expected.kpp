@@ -1,0 +1,33 @@
+// cppinput: a printf format's ` ` and `#` flags, an integer's and a text's precision, `+` of an unsigned value, `%lc`:
+// each the piece that writes C's text, which the case compares with snprintf's own (Unreal's log lines: `%#06x`,
+// `% d`, `%.4d`, `%.3u`); such a call stayed ssprintf, which kpp has none of
+extern "C" int snprintf(char* buffer, size_t size, const char* format, ...);
+private i32 failures = 0;
+template <class... Values> void same(const std::String& pieces, const char* format, Values... values)
+{
+  char buffer[128];
+  snprintf(buffer, sizeof(buffer), format, values...);
+  failures += pieces != buffer;
+}
+i32 main()
+{
+  for (i32 x : {0, 7, -7, 12345})
+  {
+    u32 u = u32(x);
+    i64 wide = x;
+    same(std::toString(std::withSpace(x), "|", std::alignRight(std::withSpace(x), 5), "|", std::zeroPadded(std::withSpace(x), 5), "|", std::withSign(x), "|", std::alignLeft(std::withSign(x), 6), "|"), "% d|% 5d|% 05d|%+ d|%-+6i|", x, x, x, x, x);
+    same(std::toString(std::minDigits(x, 4), "|", std::alignRight(std::minDigits(x, 3), 8), "|", std::alignLeft(std::minDigits(x, 3), 8), "|", std::alignRight(std::minDigits(x, 3), 8), "|", std::minDigits(x, 0), "|", std::withSign(std::minDigits(x, 2))), "%.4d|%8.3d|%-8.3d|%08.3d|%.0d|%+.2d", x, x, x, x, x, x);
+    same(std::toString(std::minDigits(u, 3), "|", u, "|", u, "|", std::withSpace(wide), "|", std::minDigits(wide, 6)), "%.3u|% u|%+u|% lld|%.6lld", u, u, u, usize(wide), usize(wide));
+    same(std::toString(std::withPrefix(std::hex(u)), "|", std::zeroPadded(std::withPrefix(std::hex(u)), 6), "|", std::zeroPadded(std::withPrefix(std::hex(u)), 3), "|", std::withPrefix(std::hexUpper(u)), "|", std::withPrefix(std::octal(u)), "|", std::alignRight(std::withPrefix(std::hex(u)), 10), "|", std::alignLeft(std::withPrefix(std::hex(u)), 10), "|"), "%#x|%#06x|%#03x|%#X|%#o|%#10x|%#-10x|", u, u, u, u, u, u, u);
+    same(std::toString(std::hex(u, 4), "|", std::withPrefix(std::hexUpper(u, 4)), "|", std::alignRight(std::hex(u, 4), 8), "|", std::alignRight(std::hex(u, 4), 8), "|", std::minDigits(std::hex(u), 0), "|", std::octal(u, 3)), "%.4x|%#.4X|%8.4x|%08.4x|%.0x|%.3o", u, u, u, u, u, u);
+    same(std::toString(std::withSpace(std::fixed(x * 1.5, 6)), "|", std::withSpace(std::fixed(x * 1.5, 1)), "|", std::withSpace(std::significant(x * 1.5, 6)), "|", std::zeroPadded(std::withSpace(std::fixed(x * 1.5, 2)), 10)), "% f|% .1f|% g|% 010.2f", x * 1.5, x * 1.5, x * 1.5, x * 1.5);
+  }
+  const char* name = "abcdef";
+  same(std::toString(std::counted(name, 3), "|", std::alignRight(std::counted(name, 2), 5), "|", std::alignLeft(std::counted(name, 2), 5), "|", name, "|", std::counted(name, 9)), "%.3s|%5.2s|%-5.2s|% s|%.9s", name, name, name, name, name);
+  std::String text = "abcdef";
+  same(std::toString(std::counted(text.c_str(), 3), "|", text), "%.3s|%s", text.c_str(), text.c_str());
+  same(std::toString(std::wideChar(L'a'), std::wideChar(wchar_t('b')), "|", char('c')), "%lc%lc|%c", L'a', wchar_t('b'), 'c');
+  if (std::toString(std::wideChar(u'\u20ac'), "|", std::alignRight(std::wideChar(u'x'), 4)) != "\u20ac|   x")
+    ++failures;
+  return failures;
+}

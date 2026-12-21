@@ -2827,10 +2827,11 @@
     // becomes toString(...) or print(...) of pieces, the text C printed: the format's text between
     // its conversions as literals, each conversion its argument as the piece that writes it so
     // (`%u` uint32_t(x), the 32 bits printf reads; `%s` p itself (C text is a piece), or the String a c_str() came
-    // from; `%5.2f` alignRight(fixed(x, 2), 5); `%08x` hex(x, 8); `%p` address(p)). A conversion
-    // outside that leaves the call as it is (counted): `*` widths, precision on integers and
-    // strings, the ' ' and '#' flags but for `%#0Nx`, %E %G %a %n, wide strings. A `*` width is
-    // the argument before the value, which the piece takes as its width (LuaHelper's `%*c`).
+    // from; `%5.2f` alignRight(fixed(x, 2), 5); `%08x` hex(x, 8); `%#06x` zeroPadded(withPrefix(hex(x)), 6);
+    // `% d` withSpace(x); `%.4d` minDigits(x, 4); `%.8s` counted(p, 8); `%lc` wideChar(x); `%p` address(p)). A
+    // conversion outside that leaves the call as it is (counted): the ' flag, `#` on a floating conversion, %E %G
+    // %a %n, long double. A `*` width or precision is the argument before the value, which the piece takes after it
+    // (LuaHelper's `%*c`, Unreal's `"%*ls%ls", Depth * 2, TEXT(""), *Name`).
     struct PrintfConversion
     {
       std::string flags, length;
@@ -2841,6 +2842,17 @@
       bool starPrecision = false;
       std::string precisionText; // that argument's text
       char conversion = 0;
+      bool flag(char f) const { return flags.find(f) != std::string::npos; }
+      // Whether trio, the game's formatter, is not known to write the form as C does: a call with one is left to it.
+      bool notTrios() const
+      {
+        return flag(' ') || flag('#') || (flag('0') && starWidth) || (length == "l" && conversion == 'c') || (precision >= 0 && strchr("diuxXos", conversion)) ||
+               (starPrecision && conversion != 's') || (flag('+') && !strchr("difeg", conversion));
+      }
+      std::string form() const // as the format has it, but for its numbers
+      {
+        return "%" + flags + (starWidth ? "*" : width >= 0 ? "N" : "") + (starPrecision ? ".*" : precision >= 0 ? ".N" : "") + length + conversion;
+      }
     };
     // The format's raw text (its literals' contents, escapes as written) cut at its conversions:
     // segments[k] before conversions[k], the last after the last. False when it holds a conversion
@@ -2910,27 +2922,13 @@
         }
         c.conversion = raw[p];
         k = p;
-        if (c.starPrecision && c.conversion != 's')
+        // (`#` of a floating conversion keeps the zeros %g drops; of `*` or no digits, C's text of a 0 is another; a
+        // precision of %c and %p C does not define)
+        if (!strchr("diuxXocsfegp", c.conversion) || c.flag('\'') || c.length == "L" || (c.flag('#') && strchr("fegp", c.conversion)) ||
+            (c.flag('#') && strchr("xXo", c.conversion) && (c.starPrecision || c.precision == 0)) ||
+            ((c.precision >= 0 || c.starPrecision) && strchr("cp", c.conversion)) || (c.flag('0') && c.starPrecision && strchr("diuxXo", c.conversion)))
         {
-          unsupported = "`*` precision on %" + std::string(1, c.conversion);
-          return false;
-        }
-        if (!strchr("diuxXocsfegp", c.conversion) || c.flags.find(' ') != std::string::npos || c.flags.find('\'') != std::string::npos ||
-            (c.length == "L") || (c.length == "l" && c.conversion == 'c'))
-        {
-          unsupported = std::string("%") + c.flags + (c.length) + c.conversion;
-          return false;
-        }
-        if (c.precision >= 0 && strchr("diuxXocsp", c.conversion))
-        {
-          unsupported = "precision on %" + std::string(1, c.conversion);
-          return false;
-        }
-        // (`#`: C's prefix depends on the value, none for 0 (`%#06x` of 0 is 000000), which a conversion
-        // could write only by reading the argument twice; printf prints it right)
-        if (c.flags.find('#') != std::string::npos)
-        {
-          unsupported = "the # flag";
+          unsupported = c.form();
           return false;
         }
         segments.push_back(segment);
@@ -3047,9 +3045,12 @@
     bool printfPiece(const PrintfConversion& c, Expr* arg, uint32_t argEnd, bool trio, std::string& open, std::string& close, uint32_t& cStrDot,
                      const std::string& widthText = std::string(), bool* longDecides = nullptr)
     {
-      // (a `*` width: its argument's text; with the `0` flag, which pads after a sign, none)
-      if (c.starWidth && (widthText.empty() || c.flags.find('0') != std::string::npos))
+      // (a `*` width or precision: its argument's text)
+      if ((c.starWidth && widthText.empty()) || (c.starPrecision && c.precisionText.empty()) || (trio && c.notTrios()))
         return false;
+      // (an integer's precision, its fewest digits, which turns the `0` flag off: C17 7.21.6.1)
+      std::string digits = c.starPrecision ? c.precisionText : c.precision >= 0 ? std::to_string(c.precision) : std::string();
+      bool zeros = c.flag('0') && !c.flag('-') && (digits.empty() || !strchr("diuxXo", c.conversion));
       Expr* plain = arg;
       while (plain && plain->kind == NodeKind::ParenExpr)
         plain = static_cast<ParenExpr*>(plain)->inner;
@@ -3121,6 +3122,8 @@
             *longDecides = cast(32) != cast(64);
           if (cast(longBits))
             valueOpen = castOpen(type), valueClose = ")";
+          if (!digits.empty())
+            valueOpen = "std::minDigits(" + valueOpen, valueClose += ", " + digits + ")";
           break;
         }
         case 'x':
@@ -3140,25 +3143,32 @@
           bool same = asItIs(longBits);
           valueOpen = name + (same ? "" : castOpen(type));
           valueClose = std::string(same ? "" : ")");
-          if (c.flags.find('0') != std::string::npos && c.width > 0 && c.flags.find('-') == std::string::npos)
+          // (hex(x, digits), its zeros counted as digits: the `0` flag's width where no prefix is among them)
+          if (zeros && c.width > 0 && !c.flag('#'))
           {
             valueClose += ", " + std::to_string(c.width) + ")";
             open = valueOpen, close = valueClose;
             return true;
           }
+          if (c.precision > 0)
+            valueClose += ", " + digits;
           valueClose += ")";
+          if (c.starPrecision || c.precision == 0)
+            valueOpen = "std::minDigits(" + valueOpen, valueClose += ", " + digits + ")";
+          if (c.flag('#'))
+            valueOpen = "std::withPrefix(" + valueOpen, valueClose += ")";
           break;
         }
         case 'c':
-          if (exact != "char")
+          if (c.length == "l")
+            valueOpen = "std::wideChar(", valueClose = ")";
+          else if (exact != "char")
             valueOpen = "char(", valueClose = ")";
           break;
         case 's':
-          if (c.starPrecision)
+          if (!digits.empty())
           {
-            if (c.precisionText.empty())
-              return false;
-            valueOpen = "std::counted(", valueClose = ", " + c.precisionText + ")";
+            valueOpen = "std::counted(", valueClose = ", " + digits + ")";
             break;
           }
           // (`%ls`, wide C text: a wchar_t pointer is a piece itself, as a char pointer is; another type fails to compile)
@@ -3219,15 +3229,17 @@
         case 'e':
         case 'g':
         {
+          // (a `*` one as it is: below 0 it is 6, as C has it)
           int precision = c.precision < 0 ? 6 : c.precision;
           if (c.conversion == 'g' && precision == 0)
             precision = 1;
+          std::string decimals = c.starPrecision ? digits : std::to_string(precision);
           // (ssprintf's text is trio's, CommonUtil's StringUtil.cpp: the game's TrioPieces.kpp)
           if (trio)
             valueOpen = std::string(c.conversion == 'f' ? "trioFixed(" : c.conversion == 'e' ? "trioScientific(" : "trioSignificant(");
           else
             valueOpen = std::string(c.conversion == 'f' ? "std::fixed(" : c.conversion == 'e' ? "std::scientific(" : "std::significant(");
-          valueClose = ", " + std::to_string(precision) + ")";
+          valueClose = ", " + decimals + ")";
           break;
         }
         case 'p':
@@ -3235,19 +3247,16 @@
           break;
         default: return false;
       }
-      if (c.flags.find('+') != std::string::npos)
-      {
-        if (!strchr("difeg", c.conversion))
-          return false;
-        valueOpen = "std::withSign(" + valueOpen, valueClose += ")";
-      }
+      // (the flags of a signed conversion alone, `+` before ` `: any other ignores them)
+      if ((c.flag('+') || c.flag(' ')) && strchr("difeg", c.conversion))
+        valueOpen = (c.flag('+') ? "std::withSign(" : "std::withSpace(") + valueOpen, valueClose += ")";
       // (a `*` width's argument as the width: negative, it aligns left, as printf's does)
       std::string width = c.starWidth ? widthText : c.width > 0 ? std::to_string(c.width) : std::string();
       if (!width.empty())
       {
-        if (c.flags.find('-') != std::string::npos)
+        if (c.flag('-'))
           valueOpen = "std::alignLeft(" + valueOpen, valueClose += ", " + width + ")";
-        else if (c.flags.find('0') != std::string::npos && strchr("diufeg", c.conversion))
+        else if (zeros && strchr("diufegxXo", c.conversion))
           valueOpen = "std::zeroPadded(" + valueOpen, valueClose += ", " + width + ")";
         else
           valueOpen = "std::alignRight(" + valueOpen, valueClose += ", " + width + ")";
@@ -3473,7 +3482,7 @@
               PrintfConversion conversion = conversions[n];
               conversion.precisionText = precisionText;
               // (C text, a literal or a pointer, is a piece itself)
-              ok = printfPiece(conversion, nullptr, 0, !printLike, o, cl, noDot, widthText);
+              ok = printfPiece(conversion, nullptr, 0, !printLike && scopedLibraries && scopedLibraries->count("trio"), o, cl, noDot, widthText);
               if (ok)
               {
                 if (!segments[n].empty())
@@ -4086,6 +4095,32 @@
       replace(toks[close].offset, toks[close].length, "](" + parameters + "auto&&...) mutable -> decltype(auto) { return std::invoke(" + invoked + "); }");
       counts.add("std::bind written as a lambda");
     }
+    // The `*` widths and precisions of printf calls that are expressions (`"%*s", depth * 2, ""`), [begin, end) offsets:
+    // a piece takes them after its value, so its closing text has a mark, `\x01INDEX\x01`, that applyPrintfStars writes
+    // the argument's converted text for.
+    std::vector<std::pair<uint32_t, uint32_t>> printfStars;
+    // The marks' texts, now that the rewrites inside those arguments are known (run() calls it): the innermost first, as
+    // a printf call inside another's `*` argument is part of that argument's text.
+    void applyPrintfStars()
+    {
+      std::vector<size_t> order(printfStars.size());
+      for (size_t k = 0; k < order.size(); ++k)
+        order[k] = k;
+      std::stable_sort(order.begin(), order.end(),
+                       [&](size_t a, size_t b) { return printfStars[a].second - printfStars[a].first < printfStars[b].second - printfStars[b].first; });
+      for (size_t index : order)
+      {
+        std::string mark = "\x01" + std::to_string(index) + "\x01", written;
+        bool applied = false;
+        for (Edit& e : edits)
+          for (size_t at = e.text.find(mark); at != std::string::npos; at = e.text.find(mark, at + written.size()))
+          {
+            if (!applied)
+              written = applyEdits(edits, printfStars[index].first, printfStars[index].second, true), applied = true;
+            e.text.replace(at, mark.size(), written);
+          }
+      }
+    }
     bool rewritePrintfCall(CallExpr* call)
     {
       if (call->args.empty())
@@ -4281,8 +4316,9 @@
         last + 1 < toks.size() && toks[last + 1].is(P::Comma) ? argumentRanges(last + 2) : std::vector<std::pair<uint32_t, uint32_t>>();
       if (to.empty() && conversions.empty() && ranges.empty() && raw.find('%') == std::string::npos && call->args.size() == formatIndex + 1)
         return false;
-      // (a `*` width reads an argument before its value: the value's range, and the width's text,
-      // one name or number, which the piece takes)
+      // (a `*` width or precision reads an argument before its value: the value's range, and that argument's text, which
+      // the piece takes: a number as it is, another expression a mark that applyPrintfStars writes the converted text
+      // for: a member named alone gets its `this.` too)
       size_t stars = 0;
       for (const PrintfConversion& c : conversions)
         stars += c.starWidth + c.starPrecision;
@@ -4295,24 +4331,22 @@
         ranges.clear();
         for (size_t k = 0, r = 0; k < conversions.size(); ++k)
         {
-          if (conversions[k].starWidth)
+          for (std::string* star : {conversions[k].starWidth ? &widthTexts[k] : nullptr, conversions[k].starPrecision ? &conversions[k].precisionText : nullptr})
           {
+            if (!star)
+              continue;
             auto [b, e] = all[r++];
-            if (e == b + 1 && (toks[b].getKind() == TokenKind::Identifier || toks[b].getKind() == TokenKind::Number))
-              widthTexts[k] = std::string(spelling(b));
+            if (e == b)
+              widthsKnown = false;
+            else if (e == b + 1 && toks[b].getKind() == TokenKind::Number)
+              *star = std::string(spelling(b));
             else if (e == b + 2 && toks[b].is(P::Minus) && toks[b + 1].getKind() == TokenKind::Number)
-              widthTexts[k] = "-" + std::string(spelling(b + 1));
+              *star = "-" + std::string(spelling(b + 1));
             else
-              widthsKnown = false;
-          }
-          if (conversions[k].starPrecision)
-          {
-            // (any expression, `View.Len()`: its text, which the piece takes as the count)
-            auto [b, e] = all[r++];
-            if (e > b)
-              conversions[k].precisionText = std::string(text.substr(toks[b].offset, endOffset(e - 1) - toks[b].offset));
-            else
-              widthsKnown = false;
+            {
+              *star = "\x01" + std::to_string(printfStars.size()) + "\x01";
+              printfStars.push_back({toks[b].offset, endOffset(e - 1)});
+            }
           }
           valueArgument[k] = r;
           ranges.push_back(all[r++]);
@@ -4347,7 +4381,7 @@
         {
           if (runtimeFormat())
             return true;
-          counts.add("printf calls left as they are (a + flag on %" + std::string(1, conversions[k].conversion) + ")");
+          counts.add("printf calls left as they are (" + conversions[k].form() + ")");
           return false;
         }
         // A piece whose cast C's long chooses (`%lu` of a size_t: cast to Windows' 32-bit long, as it is

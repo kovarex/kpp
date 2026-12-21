@@ -42,14 +42,23 @@ a converted printf specifier becomes.
 - `scientific(x, digits)`: one digit, the point, `digits` more and an exponent of at least two
   digits, as `%.Ne`: `scientific(1234.5, 2)` is `1.23e+03`.
 - `withSign(piece)`: the piece's text with a `+` before it unless it starts with `-` (C's `+` flag):
-  `withSign(fixed(1.25, 1))` is `+1.2`.
+  `withSign(fixed(1.25, 1))` is `+1.2`. `withSpace(piece)`: the same with a space (C's ` ` flag).
+- `minDigits(x, digits)`: an integer with zeros after its sign up to `digits` digits, as an integer conversion's
+  precision (`%.4d`): `minDigits(-5, 3)` is `-005`. With 0 digits the number 0 is no text, as in C; a negative count is
+  none given.
+- `withPrefix(hex(x))`, of `hexUpper(x)` and `octal(x)` too: C's `#` flag, `0x` or `0X` before the digits of a value that
+  is not 0, a `0` before octal ones: `withPrefix(hex(255))` is `0xff`, `withPrefix(hex(0))` `0`, `withPrefix(octal(8))`
+  `010`.
 - `alignRight(x, width)`, `alignRight(x, width, fill)`, `alignLeft(...)`: the text of any piece `x`
   in `width` characters, `fill` (a space by default) before it or after it (`%5d`, `%8s`, `%-8s`).
   A negative width is that many characters aligned left, as printf's `*` width taken from an
-  argument: `alignRight(7, -4)` is `7   ` (`printf("%*d", -4, 7)`).
+  argument: `alignRight(7, -4)` is `7   ` (`printf("%*d", -4, 7)`). The width counts the bytes of the text, as C's, and
+  of a char16_t text (`const char16_t*`, counted's and wideChar's of one) its UTF-16 code units, as Unreal's printf
+  counts its TCHARs: `alignRight(u"é", 3)` is two spaces and `é`, `alignRight("é", 3)` one.
 - `zeroPadded(x, width)`: the text of `x` zero-padded to `width` after its sign (C's `0` flag):
   `zeroPadded(-5, 4)` is `-005`, `zeroPadded(withSign(3), 4)` `+003`. An infinity or a NaN is padded with spaces
-  before it, as the flag does: `zeroPadded(fixed(-inf, 2), 8)` is `    -inf`.
+  before it, as the flag does: `zeroPadded(fixed(-inf, 2), 8)` is `    -inf`. The zeros follow a prefix too:
+  `zeroPadded(withPrefix(hex(31)), 6)` is `0x001f` (`%#06x`). A negative width aligns left with spaces (`%0*d`).
 - `address(p)`: a pointer as 16 uppercase hexadecimal digits, no prefix, as MSVC's `%p`. It and
   `pointer(p)` are the only ways to print a pointer, but a pointer to C text (a char, wchar_t, char16_t or char32_t
   one): any other pointer is no piece by itself.
@@ -57,6 +66,8 @@ a converted printf specifier becomes.
   `const char32_t*`), fewer where its zero comes first, all of it for a negative n, as C's `%.*s`; a wide, UTF-16 or
   UTF-32 text's n code units as UTF-8, as its pointer's piece. A null text stops at a release_assert, as a C text piece
   does.
+- `wideChar(x)`: one char16_t, char32_t or wchar_t as UTF-8, as C's `%lc`: a zero is no text, and a unit that is no
+  character by itself (a surrogate) U+FFFD.
 
 These are what a converted {fmt} field becomes where printf has no specifier for it:
 
