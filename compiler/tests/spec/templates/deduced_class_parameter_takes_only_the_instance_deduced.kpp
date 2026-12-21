@@ -1,0 +1,84 @@
+// spec: a parameter whose type is a class template's instance that deduction reads takes the instance deduced or a class derived from it ([temp.deduct.call] 4), never another instance through a converting constructor: `f(const Row<T, i64>&)` is no candidate for a Row<Big, i32>, nor `f(const View<const T>&)` for a View<Big>
+// found looking at Unreal's TObjectPtr (Lyra); until 2026-12-21 each such call converted its argument, silently, where C++ takes the other function
+template<typename A>
+struct View
+{
+  A* p = nullptr;
+  View() {}
+  template<typename U>
+  implicit View([[maybe_unused]] const View<U>& other) {}
+};
+
+template<typename A, typename B>
+struct Row
+{
+  i32 converted = 0;
+  Row() {}
+  template<typename C, typename D>
+  implicit Row([[maybe_unused]] const Row<C, D>& other) : converted(1) {}
+};
+
+template<typename A, i32 N>
+struct Fixed
+{
+  i32 converted = 0;
+  Fixed() {}
+  template<typename C, i32 M>
+  implicit Fixed([[maybe_unused]] const Fixed<C, M>& other) : converted(1) {}
+};
+
+template<typename T>
+struct Opt { T* p; };
+
+struct Big { i32 a = 0; };
+struct Derived : Row<Big, i32> {};
+struct Fits : Row<Big, i64> {};
+
+template<typename T>
+i32 constant([[maybe_unused]] const View<const T>& v) { return 2; }
+i32 constant(...) { return 1; }
+
+template<typename T>
+i32 second([[maybe_unused]] const Row<T, i64>& r) { return 2; }
+i32 second(...) { return 1; }
+
+template<typename T>
+i32 byValue([[maybe_unused]] Row<T, i64> r) { return 2; }
+i32 byValue(...) { return 1; }
+
+template<typename T>
+i32 same([[maybe_unused]] const Row<T, T>& r) { return 2; }
+i32 same(...) { return 1; }
+
+template<typename T>
+i32 nested([[maybe_unused]] const Row<Opt<T>, T>& r) { return 2; }
+i32 nested(...) { return 1; }
+
+template<typename T>
+i32 three([[maybe_unused]] const Fixed<T, 3>& f) { return 2; }
+i32 three(...) { return 1; }
+
+i32 main()
+{
+  View<Big> view;
+  View<const Big> constView;
+  Row<Big, i32> row;
+  Row<Big, i64> wide;
+  Row<i64, i32> mixed;
+  Row<i32, i32> alike;
+  Row<Big*, Big> pointers;
+  Row<Opt<Big>, Big> options;
+  Fixed<Big, 4> four;
+  Fixed<Big, 3> three3;
+  Derived derived;
+  Fits fits;
+  std::println(constant(view), " ", constant(constView));
+  std::println(second(row), " ", second(derived), " ", second(wide), " ", second(fits));
+  std::println(byValue(row), " ", byValue(wide));
+  std::println(same(mixed), " ", same(alike));
+  std::println(nested(pointers), " ", nested(options));
+  std::println(three(four), " ", three(three3));
+  // (an argument given explicitly deduces nothing: there the converting constructor makes the parameter, as in C++)
+  std::println(second<Big>(row));
+  return 0;
+}
