@@ -12824,8 +12824,11 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         (l.foundIn->kind == ScopeKind::Namespace || l.foundIn->kind == ScopeKind::Class))
     {
       Lookup target = impl.lookupQualified(static_cast<UsingNameDecl*>(l.decl)->name, impl.lexicalScopeOf(l.decl), nullptr, 0);
+      // A namespace's object (`using lib::twice;` then `twice(4)`): the object, called as its qualified name calls it (its
+      // operator(), or the function its pointer holds); until 2026-12-20 codegen's "taking the address of twice".
       if (Decl* t = target.decl; t && (t->kind == NodeKind::ClassDecl || t->kind == NodeKind::EnumDecl || t->kind == NodeKind::UsingAliasDecl ||
-                                       (t->kind == NodeKind::VariableDecl && (t->flags & DF_Typedef))))
+                                       (t->kind == NodeKind::VariableDecl && (t->flags & DF_Typedef)) ||
+                                       (t->kind == NodeKind::VariableDecl && l.foundIn->kind == ScopeKind::Namespace)))
       {
         classUsing = l.foundIn->kind == ScopeKind::Class;
         l = target;

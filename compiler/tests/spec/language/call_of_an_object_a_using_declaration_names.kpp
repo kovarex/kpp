@@ -1,0 +1,25 @@
+// spec: a call of a name that a using-declaration brings in from a namespace, where the name is an object, calls that object: its operator() (a function object's), or the function a pointer holds; the same call through the qualified name, `lib::twice(4)`, does the same. C++ prints `8 10 12 | 12 7`
+// found adding C++'s streams to the library (2026-12-20): `using std::hex;` then `hex(-1)`, std::hex being an object that is both the manipulator and the text piece, was codegen's "taking the address of hex" (the call's name stayed the using-declaration, a value of no type)
+struct Twice
+{
+  i32 operator()(i32 x) const { return 2 * x; }
+};
+
+i32 addOne(i32 x) { return x + 1; }
+
+namespace lib
+{
+  const Twice twice;
+  i32 (*const next)(i32) = addOne;
+}
+
+using lib::twice;
+using lib::next;
+
+i32 main()
+{
+  i32 a = twice(4);
+  auto b = twice(5);
+  std::println(a, " ", b, " ", twice(6), " | ", lib::twice(6), " ", next(6));
+  return 0;
+}
