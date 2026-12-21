@@ -35,7 +35,7 @@ int main() {
   Box typed(std::in_place_type<long long>, 2);
   Box plain(std::in_place, 5);
   long long femto = std::femto::den, pico = std::pico::den, atto = std::atto::den;
-  std::printf("%d %d %d %d %d %d %d %lld %lld %lld\n", numbers, pointers, invocable, sign, negated, typed.value, plain.value,
+  printf("%d %d %d %d %d %d %d %lld %lld %lld\n", numbers, pointers, invocable, sign, negated, typed.value, plain.value,
               femto, pico, atto);
   return numbers && pointers && invocable && sign && negated && typed.value == 10 && plain.value == -5 &&
                  femto == 1000000000000000LL && pico == 1000000000000LL && atto == 1000000000000000000LL
