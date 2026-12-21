@@ -1,0 +1,64 @@
+// spec: an explicit destructor call names the type as `~decltype(x)` too ([expr.prim.id.dtor]): a member's, a number's (which does nothing), in a template and in a constant
+struct Counted
+{
+  static int alive;
+  Counted() { ++Counted::alive; }
+  ~Counted() { --Counted::alive; }
+};
+int Counted::alive = 0;
+struct Shared
+{
+  Counted graph;
+  int number;
+  static void destroy(void* at)
+  {
+    static_cast<decltype(Shared::graph)*>(at)->~decltype(Shared::graph)();
+    int n = 3;
+    n.~decltype(Shared::number)();
+  }
+};
+template<typename T>
+struct Slot
+{
+  union
+  {
+    T value;
+    int none;
+  };
+  constexpr Slot() : none(0) {}
+  constexpr ~Slot() {}
+  constexpr void fill(const T& from) { new (&this.value) T(from); }
+  constexpr void clear() { this.value.~decltype(this.value)(); }
+};
+struct Note
+{
+  int* count;
+  constexpr Note(int* counted) : count(counted) {}
+  constexpr Note(const Note& other) : count(other.count) {}
+  constexpr ~Note() { ++*this.count; }
+};
+constexpr int destroyed()
+{
+  int count = 0;
+  Slot<Note> slot;
+  {
+    Note note(&count);
+    slot.fill(note);
+  }
+  slot.clear();
+  return count;
+}
+static_assert(destroyed() == 2);
+int main()
+{
+  alignas(Counted) char space[sizeof(Counted)];
+  new (space) Counted();
+  std::println(Counted::alive);
+  Shared::destroy(space);
+  std::println(Counted::alive);
+  Slot<Counted> slot;
+  slot.fill(Counted());
+  slot.clear();
+  std::println(Counted::alive, " ", destroyed());
+  return 0;
+}

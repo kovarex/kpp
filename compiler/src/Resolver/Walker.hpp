@@ -390,6 +390,7 @@
     // Whether f, a member function, lacks a const or a volatile its object (objectTy) has: no
     // candidate in C++, whose implicit object parameter `C&` such an object does not bind
     // ([over.match.funcs]/4-5). A static member, a constructor or a destructor takes any object.
+    void checkDestroyedType(const NamePart& destructor, const Ty* object, uint32_t token); // `p->~decltype(x)()`: x's type is the object's
     bool dropsObjectQualifier(FunctionDecl* f, const Ty* objectTy);
 
     void checkConstObjectCall(FunctionDecl* f, const Ty* objectTy, uint32_t token);

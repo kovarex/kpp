@@ -11415,6 +11415,24 @@ namespace
             continue;
           }
           accept(Kw::template_);
+          if (at(P::Tilde) && at(Kw::decltype_, 1) && at(P::LParen, 2))
+          {
+            // `p->~decltype(member)()`: the destructor of the type decltype gives ([expr.prim.id.dtor]), which the walk
+            // compares with the object's (Walker::checkDestroyedType).
+            advance();
+            DecltypeType* type = node<DecltypeType>(pos);
+            advance();
+            advance();
+            type->expr = parseExpression();
+            expect(P::RParen, "expected ')' after decltype");
+            NamePart destructor;
+            destructor.special = 1;
+            destructor.convType = type;
+            m->member.parts.data = arena.array(&destructor, 1);
+            m->member.parts.count = 1;
+            e = m;
+            continue;
+          }
           if (!parseQualifiedName(m->member, false))
           {
             error("expected member name");

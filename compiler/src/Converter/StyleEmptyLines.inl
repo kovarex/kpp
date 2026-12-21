@@ -382,8 +382,22 @@ inline std::string withSlipsSpelledOut(const std::string& text)
       std::string_view above = trimmed(code[previousCode]);
       if (above.substr(0, 1) == "}")
         above = trimmed(above.substr(1));
-      bool header = (word(above, 0, "if") || (word(above, 0, "else") && word(trimmed(above.substr(4)), 0, "if"))) && endsWith(above, ")") &&
-                    above.find("constexpr") == std::string_view::npos;
+      // (the line is the head whole: its last `)` closes the condition. `if (enabled) write(1,` over lines that macros
+      // left empty ends with `)` too, and its `;` ends the call)
+      std::string_view head = word(above, 0, "else") ? trimmed(above.substr(4)) : above;
+      bool header = false;
+      if (word(head, 0, "if") && trimmed(head.substr(2)).substr(0, 1) == "(")
+      {
+        int depth = 0;
+        for (size_t k = head.find('('); k < head.size(); ++k)
+          if (head[k] == '(')
+            ++depth;
+          else if (head[k] == ')' && --depth == 0)
+          {
+            header = k + 1 == head.size();
+            break;
+          }
+      }
       if (header || above == "else")
       {
         size_t at = code[i].find(';');

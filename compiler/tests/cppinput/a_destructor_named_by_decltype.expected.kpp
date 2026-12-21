@@ -1,0 +1,28 @@
+// cppinput: a destructor called by the type decltype gives, `p->~decltype(Graph)()`: UE::UAF's shared data destroys the
+// members a macro names so (67 of Lyra's; until 2026-12-21 "expected member name (at '~')").
+
+struct Counted
+{
+	static i32 alive;
+	Counted() { ++alive; }
+	~Counted() { --alive; }
+};
+i32 Counted::alive = 0;
+
+struct Shared
+{
+	Counted Graph;
+	i32 Number;
+
+	static void build(void* at) { new (static_cast<char*>(at) + offsetof(Shared, Graph)) decltype(Graph)(); new (static_cast<char*>(at) + offsetof(Shared, Number)) decltype(Number)(); }
+	static void destroy(void* at) { reinterpret_cast<decltype(Graph)*>(static_cast<char*>(at) + offsetof(Shared, Graph))->~decltype(Graph)(); reinterpret_cast<decltype(Number)*>(static_cast<char*>(at) + offsetof(Shared, Number))->~decltype(Number)(); }
+};
+
+i32 main()
+{
+	alignas(Shared) char space[sizeof(Shared)];
+	Shared::build(space);
+	i32 built = Counted::alive;
+	Shared::destroy(space);
+	return built == 1 && Counted::alive == 0 ? 0 : 1;
+}

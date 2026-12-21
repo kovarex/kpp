@@ -1967,14 +1967,16 @@ static std::string resolveInlineBodies(std::string text, Counts& counts)
   // The bodies, by id, with the indentation of their definition's first line.
   std::map<std::string, std::pair<std::string, std::string>> bodies;
   std::map<std::string, std::pair<size_t, size_t>> definitionRanges;
-  // The `//` lines right above a definition (no blank line between): its comment, which goes with
-  // the body, above the declaration.
+  // The `//` lines right above a definition that starts its line (no blank line between): its comment, which goes with
+  // the body, above the declaration. (Of several definitions on one line, a macro's, the first one's.)
   auto commentAbove = [&](size_t at, size_t& from)
   {
     size_t lineStart = text.rfind('\n', at);
     lineStart = lineStart == std::string::npos ? 0 : lineStart + 1;
     from = lineStart;
     std::vector<std::string> lines;
+    if (text.find_first_not_of(" \t", lineStart) < at)
+      return lines;
     while (from > 0)
     {
       size_t prevEnd = from - 1, prevStart = text.rfind('\n', prevEnd == 0 ? 0 : prevEnd - 1);
@@ -2049,11 +2051,14 @@ static std::string resolveInlineBodies(std::string text, Counts& counts)
   std::string out;
   out.reserve(text.size());
   size_t from = 0;
+  // Where each run copied from the text stands in out, for a place of the text before what was last copied.
+  std::vector<std::pair<size_t, size_t>> copies;
+  std::map<size_t, size_t> written; // the comments written above a line, by its start
   for (size_t at = text.find("/*kpp:inline:"); at != std::string::npos; at = text.find("/*kpp:inline:", at + 1))
   {
     size_t idEnd = text.find("*/", at);
     std::string id = text.substr(at + 13, idEnd - at - 13);
-    size_t copied = from;
+    copies.push_back({from, out.size()});
     out.append(text, from, at - from);
     from = idEnd + 2;
     auto body = bodies.find(id);
@@ -2063,12 +2068,18 @@ static std::string resolveInlineBodies(std::string text, Counts& counts)
     // The declaration's first line, whose indentation the body takes and above which its comment goes: the
     // mark is on the line of its `;`, which for a declaration over several lines is a continuation line
     // (`int padded(int left,` / `             int right = 1) const;`). Each `(` left open before a line's start
-    // takes the search to its own line.
+    // takes the search to its own line, up to a `;` of an earlier line (a `)` of a comment opens nothing).
     size_t lineStart = text.rfind('\n', at);
     lineStart = lineStart == std::string::npos ? 0 : lineStart + 1;
-    for (size_t k = at, open = 0; k > copied;)
+    const size_t ownLine = lineStart;
+    for (size_t k = at, open = 0; k > 0;)
     {
       --k;
+      if (text[k] == ';' && k < ownLine)
+      {
+        lineStart = ownLine;
+        break;
+      }
       if (text[k] == ')')
         ++open;
       else if (text[k] == '(' && open > 0)
@@ -2078,7 +2089,7 @@ static std::string resolveInlineBodies(std::string text, Counts& counts)
       if (open > 0 && k < lineStart)
       {
         size_t previous = k == 0 ? std::string::npos : text.rfind('\n', k - 1);
-        lineStart = previous == std::string::npos || previous < copied ? copied : previous + 1;
+        lineStart = previous == std::string::npos ? 0 : previous + 1;
       }
     }
     std::string indent = lineIndent(lineStart);
@@ -2088,7 +2099,15 @@ static std::string resolveInlineBodies(std::string text, Counts& counts)
       std::string lines;
       for (const std::string& line : comment)
         lines += indent + line + "\n";
-      out.insert(out.size() - (at - lineStart), lines);
+      // (in the run that has the line's start: declarations before this one on its line, a macro's, may have taken their
+      // bodies already, so the start's place is not at - lineStart before out's end. Until 2026-12-21 it was taken for that,
+      // and the comment split a word of them, `publ// Feature range` in Unreal's NFORDenoise shaders)
+      auto run = std::upper_bound(copies.begin(), copies.end(), lineStart, [](size_t place, const auto& copy) { return place < copy.first; });
+      size_t& before = written[lineStart];
+      out.insert((run - 1)->second + (lineStart - (run - 1)->first) + before, lines);
+      before += lines.size();
+      for (; run != copies.end(); ++run)
+        run->second += lines.size();
     }
     const std::string& defIndent = body->second.second;
     std::string moving;
