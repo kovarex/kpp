@@ -62,6 +62,11 @@ struct DebugFunction {
   /// its value was defined (the prologue's: before the body's first
   /// instruction), as a debugger reads the variable through the slot.
   std::span<const std::pair<const kir::Value *, int32_t>> addresses;
+  /// COFF: of those addresses, each that is a reference variable's place in
+  /// an object the caller made (a lambda's capture by reference): the slot,
+  /// rbp plus this, holding the reference read from it once the address was
+  /// defined, which CodeView names as the variable itself.
+  std::span<const std::pair<const kir::Value *, int32_t>> references;
 };
 
 /// kpp: writes a module's debug information into TPDE's object: DWARF into

@@ -95,6 +95,11 @@ struct KirCompilerX64 : tpde::x64::CompilerX64<KirAdaptor,
 
   void load_address_of_var_reference(AsmReg dst, tpde::AssignmentPartRef ap);
 
+  /// kpp: dst = the pointer at src (KirCompilerBase::debug_store_address).
+  void debug_load_pointer(AsmReg dst, AsmReg src) {
+    ASM(MOV64rm, dst, FE_MEM(src, 0, FE_NOREG, 0));
+  }
+
   tpde::CCAssigner *get_ccassigner(kir::CallingConv::ID cc,
                                    kir::FunctionType *ft);
 

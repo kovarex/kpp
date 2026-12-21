@@ -58,7 +58,7 @@ function inspect(const game::Point&, int32, game::Mode, std::StringView)
 function inspect::__lambda_ec11f6bb_0::operator()(int32)
   parameter k int
   local sum int&
-  local mask game::Mask&&
+  local mask game::Mask&
 function Qualified::bothOne
   member of Qualified
   parameter this const volatile Qualified*

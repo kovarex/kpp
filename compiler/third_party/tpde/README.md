@@ -29,7 +29,10 @@ into an x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR), on Linux (clang) or W
     a capture's field, an over-aligned or dynamic alloca) is written into a slot of the frame of its own once defined
     (`debug_find_addresses`, `debug_store_address`: its liveness counts the write as a use, at its definition, the
     prologue's values' before the body's first instruction; such a getelementptr fuses with no instruction), and
-    `DebugFunction::addresses` gives the writer each slot, which it reads the variable through.
+    `DebugFunction::addresses` gives the writer each slot, which it reads the variable through. tpde-kir's COFF also
+    keeps, for a reference variable whose place is a field of an object an argument points to (a lambda's capture by
+    reference), the reference read from that field in a second slot (`debug_reference_in_callers_object`,
+    `DebugFunction::references`), which CodeView names as the variable itself.
   - `LLVMCompiler::failed_functions`: the functions compile_to_elf could not compile, which kpp gives to LLVM.
   - `LLVMCompiler::function_sections`: a section of its own for each function and global variable, as clang's
     -ffunction-sections -fdata-sections, so that the linker drops those nothing uses.

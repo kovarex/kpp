@@ -216,9 +216,8 @@ function UniqueNames([string]$name)
   return @($script:records.Keys | Where-Object { $script:records[$_][0] -match $pattern } |
            ForEach-Object { if (($script:records[$_] -join ' ') -match 'unique name: `([^`]*)`') { $Matches[1] } else { '(none)' } } | Sort-Object -Unique)
 }
-# (TPDE's: a lambda's captures and a variable at an address no frame slot holds are read through a slot holding
-# their address, so their type is a reference to the declared one, and its module's globals and constants have no
-# CodeView yet: debuginfo\values.tpde.expected.)
+# (TPDE's: a lambda's captures by value, read through a slot holding their address, are of a reference to their
+# declared type, and its module's globals and constants have no CodeView yet: debuginfo\values.tpde.expected.)
 $valuesExpected = "values$(if ($Backend -eq 'tpde') { '.tpde' }).expected"
 $expectedValues = @(Get-Content (Join-Path $PSScriptRoot "debuginfo\$valuesExpected"))
 foreach ($modules in $moduleCounts)

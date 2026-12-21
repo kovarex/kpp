@@ -472,6 +472,7 @@ namespace
       }
       written.slots.assign(function.slots.begin(), function.slots.end());
       written.addresses.assign(function.addresses.begin(), function.addresses.end());
+      written.references.assign(function.references.begin(), function.references.end());
     }
 
     void finish(tpde::elf::AssemblerElf&, const std::function<uint32_t(const kir::GlobalValue*)>&) override
@@ -549,6 +550,7 @@ namespace
       std::vector<Row> rows;
       std::vector<std::pair<const kir::AllocaInst*, int32_t>> slots;
       std::vector<std::pair<const kir::Value*, int32_t>> addresses; // (slots that hold a declared address: DebugFunction's)
+      std::vector<std::pair<const kir::Value*, int32_t>> references; // (slots that hold a declared reference: DebugFunction's)
     };
 
     // A global variable the unit describes: its symbol where TPDE's object defines it, or a constant's expression.
@@ -2068,8 +2070,11 @@ namespace
     // A variable: its S_LOCAL, and where it is from..to, at an offset from rbp (S_DEFRANGE_FRAMEPOINTER_REL): its alloca's
     // slot, or for storage that is no alloca with a slot (an argument's memory, a capture's field, the returned value's, an
     // over-aligned alloca's) the slot TPDE keeps its address in, read through a reference type, as LLVM's debug build
-    // describes an address it keeps on the stack. A reference reads through one address at its start alone: a variable at
-    // an offset from a kept address, or behind a second one, is written without a place, as LLVM writes it.
+    // describes an address it keeps on the stack; a reference variable whose place is in an object the caller made (a
+    // lambda's capture by reference) is the slot TPDE keeps the reference itself in, of its declared type, as LLVM's
+    // (whose type would otherwise be a reference to a reference). A reference reads through one address at its start
+    // alone: a variable at an offset from a kept address, or behind a second one, is written without a place, as LLVM
+    // writes it.
     void emitLocalVariable(Section& out, const Function& function, const Declared& declared, bool parameter, uint32_t from, uint32_t to)
     {
       int64_t expressionOffset = 0;
@@ -2081,6 +2086,14 @@ namespace
       if (const auto* alloca = llvm::dyn_cast_if_present<kir::AllocaInst>(declared.address))
         for (const auto& [allocated, offset] : function.slots)
           if (allocated == alloca && offset != 0)
+          {
+            slot = offset;
+            ownSlot = true;
+            break;
+          }
+      if (!ownSlot && declared.address && shape == Shape::Offset && expressionOffset == 0)
+        for (const auto& [address, offset] : function.references)
+          if (address == declared.address && offset != 0)
           {
             slot = offset;
             ownSlot = true;

@@ -11,6 +11,8 @@
 #include <llvm/ADT/SmallString.h>
 #include <llvm/ADT/SmallVector.h>
 #include "Kir/Kir.hpp"
+#include "Kir/KirDebug.hpp"
+#include <llvm/BinaryFormat/Dwarf.h>
 #include <llvm/Support/AtomicOrdering.h>
 #include <llvm/Support/Casting.h>
 #include <llvm/Support/TimeProfiler.h>
@@ -195,6 +197,15 @@ struct KirCompilerBase : public KirCompiler,
   /// (those the prologue defines: arguments, over-aligned static allocas;
   /// written before the body's first instruction)
   std::vector<const kir::Value *> debug_declared_entry;
+  /// kpp: COFF: those of the declared addresses that are a reference
+  /// variable's place in an object its caller made (a lambda's capture by
+  /// reference: a field of the closure an argument points to), whose
+  /// reference TPDE also keeps in a slot of its own, read once the address is
+  /// defined (DebugFunction::references): CodeView names no place read
+  /// through a slot, so the variable is the slot's reference itself, of its
+  /// declared type, as LLVM's is.
+  llvm::SmallPtrSet<const kir::Value *, 4> debug_referenced;
+  std::vector<std::pair<const kir::Value *, i32>> debug_references;
   tpde::DebugFrame debug_frame_of;
 
   enum class LibFunc {
@@ -504,6 +515,8 @@ public:
     debug_declared.clear();
     debug_addresses.clear();
     debug_declared_entry.clear();
+    debug_referenced.clear();
+    debug_references.clear();
     debug_frame_of = {};
 
     // Reuse/release memory for stored constants from previous function
@@ -662,6 +675,11 @@ public:
           liveness.ref_count == 0) {
         continue;
       }
+      if constexpr (is_coff) {
+        if (debug_reference_in_callers_object(record)) {
+          debug_referenced.insert(address);
+        }
+      }
       if (!debug_declared.insert(address).second) {
         continue;
       }
@@ -675,6 +693,28 @@ public:
     }
   }
 
+  /// kpp: whether a declaration's variable is a reference (its declared type
+  /// a C++ reference, its expression empty) whose place is a field of an
+  /// object an argument points to, which the caller made before the call (a
+  /// lambda's capture by reference), so that the reference it holds is the
+  /// same for the whole function and may be read where its address is
+  /// defined.
+  bool debug_reference_in_callers_object(const kir::DebugRecord &record) {
+    auto *gep = llvm::dyn_cast<kir::GetElementPtrInst>(record.location);
+    if (!gep || !llvm::isa<kir::Argument>(gep->getPointerOperand()) ||
+        !(record.expression.empty() ||
+          record.expression == "!DIExpression()")) {
+      return false;
+    }
+    auto *variable = llvm::dyn_cast_or_null<kir::DILocalVariable>(
+        this->adaptor->mod->debugNode(record.variable));
+    auto *type = variable ? llvm::dyn_cast_or_null<kir::DIDerivedType>(
+                                variable->getType())
+                          : nullptr;
+    return type && (type->getTag() == llvm::dwarf::DW_TAG_reference_type ||
+                    type->getTag() == llvm::dwarf::DW_TAG_rvalue_reference_type);
+  }
+
   bool debug_declared_has(const kir::Value *value) const {
     return !debug_declared.empty() && debug_declared.contains(value);
   }
@@ -684,8 +724,19 @@ public:
   void debug_store_address(const kir::Value *value) {
     auto [ref, part] = this->val_ref_single(value);
     const i32 slot = this->allocate_stack_slot(8);
-    derived()->spill_reg(part.load_to_reg(), slot, 8);
+    const AsmReg address = part.load_to_reg();
+    derived()->spill_reg(address, slot, 8);
     debug_addresses.emplace_back(value, slot);
+    if constexpr (is_coff) {
+      if (!debug_referenced.empty() && debug_referenced.contains(value)) {
+        ScratchReg scratch{this};
+        const AsmReg reference = scratch.alloc_gp();
+        derived()->debug_load_pointer(reference, address);
+        const i32 referenceSlot = this->allocate_stack_slot(8);
+        derived()->spill_reg(reference, referenceSlot, 8);
+        debug_references.emplace_back(value, referenceSlot);
+      }
+    }
   }
 
   void debug_static_alloca(IRValueRef value, i32 frame_off) {
@@ -724,6 +775,7 @@ public:
         .rows = debug_rows,
         .slots = debug_slots,
         .addresses = debug_addresses,
+        .references = debug_references,
     });
   }
 

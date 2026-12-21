@@ -241,13 +241,14 @@ kpp merges the two COFF objects of a module (src/coffmerge.cpp, below); an alway
 in its object, which TPDE's functions may call. kpp writes the CodeView of TPDE's functions itself
 (src/Kir/KirCodeView.cpp: LLVM's CodeViewDebug over kir's debug nodes, so that a module's type records are the ones LLVM
 writes for the same functions): their lines, frames, lexical blocks (an `S_BLOCK32` for each contiguous piece of a
-block's code), parameters and locals (an address kept in a slot, as above, read through a reference type), the types
-they name and the types the unit keeps, and the module's global variables (TPDE's object defines them, so LLVM's half
-describes none), thread locals and static members' constants. Code kpp's inliner placed is at its own lines, with no
-inline site. CI's spec job `tpde` runs the specification so with `--debug-info` (Windows' debug build, MSVC's target),
-and run_tests' `debug info tpde` and `natvis tpde` check its PDB as tests\debuginfo.ps1 and tests\natvis.ps1 check
-LLVM's (docs/debugging.md); spec kpp/tpde_windows_locals_read_by_dbghelp reads a function's variables through dbghelp,
-from the loops, a block and its cleanup funclet.
+block's code), parameters and locals (an address kept in a slot, as above, read through a reference type; a lambda's
+capture by reference is the reference TPDE keeps in a slot of its own, of its declared type), the types they name and
+the types the unit keeps, and the module's global variables (TPDE's object defines them, so LLVM's half describes none),
+thread locals and static members' constants. Code kpp's inliner placed is at its own lines, with no inline site. CI's
+spec job `tpde` runs the specification so with `--debug-info` (Windows' debug build, MSVC's target), and run_tests'
+`debug info tpde` and `natvis tpde` check its PDB as tests\debuginfo.ps1 and tests\natvis.ps1 check LLVM's
+(docs/debugging.md); spec kpp/tpde_windows_locals_read_by_dbghelp reads a function's variables through dbghelp, from
+the loops, a block and its cleanup funclet.
 `KPP_TEST_FUNCLET_LAYOUT=1` beside `KPP_BACKEND=tpde` checks, in each module of a Windows build before TPDE compiles it,
 how TPDE lays out each function with Windows' funclets (its cleanups: the parent's blocks first, then each funclet's
 together, every loop but the whole function among the parent's; tpde-kir's `check_funclet_layout`): a note per module

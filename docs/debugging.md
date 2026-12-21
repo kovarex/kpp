@@ -75,9 +75,8 @@ and as 64, and its variables and types in the PDB against `values.expected`, the
 with `KPP_BACKEND=tpde`, TPDE's functions with the CodeView kpp writes ([compile-speed.md](compile-speed.md), "The back
 end"), values.kpp as 2 modules and 64 (a build of one module is clang's), against `lines.tpde.expected` (TPDE lays out a
 loop's blocks in another order and writes no code, so no line, for a `do`'s branch to its body) and
-`values.tpde.expected` (a lambda's captures, read through a slot holding their address, have a reference to their type,
-and the globals and constants of TPDE's modules have no CodeView);
-natvis.ps1 takes `-Backend tpde` too. determinism.ps1 checks that the IR with `--debug-info` does not
+`values.tpde.expected` (a lambda's captures by value, read through a slot holding their address, have a reference to
+their type, and the globals and constants of TPDE's modules have no CodeView); natvis.ps1 takes `-Backend tpde` too. determinism.ps1 checks that the IR with `--debug-info` does not
 depend on the thread count. The spec's language/throw_from_handler_cleans_up_enclosing_scope builds with
 `--debug-info`: LLVM's verifier checks a handler's cleanups only in a module with debug information.
 

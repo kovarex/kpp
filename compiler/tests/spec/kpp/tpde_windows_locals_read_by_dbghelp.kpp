@@ -1,4 +1,4 @@
-// spec: on Windows x64 a debug build's TPDE (KPP_BACKEND=tpde) with --debug-info describes its functions' variables in the PDB so that dbghelp, which Visual Studio reads them through, finds each one in scope at the code running and reads its value at the place it names, from the frame the unwind tables give: parameters (an i32, a struct and a String passed by value, which Win64 passes by address: the debug information reads them through that address), locals of every size, a loop's `i` in each of two loops (each loop's own, and the other's not in scope), a local of a block inside the second loop, and the same function's variables from the cleanup funclet that destroys its locals while an exception passes (`first loop: big 987654321012, byValue 77, i 2, ...`, `funclet: big 987654321012, byValue 77, ...`); a release build reads none (`release: locals not read`)
+// spec: on Windows x64 a debug build's TPDE (KPP_BACKEND=tpde) with --debug-info describes its functions' variables in the PDB so that dbghelp, which Visual Studio reads them through, finds each one in scope at the code running and reads its value at the place it names, from the frame the unwind tables give: parameters (an i32, a struct and a String passed by value, which Win64 passes by address: the debug information reads them through that address), locals of every size, a loop's `i` in each of two loops (each loop's own, and the other's not in scope), a local of a block inside the second loop, a lambda's captures by reference and by value (`lambda: viaCopy 1236669, viaReference 987654321013`), and the same function's variables from the cleanup funclet that destroys its locals while an exception passes (`first loop: big 987654321012, byValue 77, i 2, ...`, `funclet: big 987654321012, byValue 77, ...`); a release build reads none (`release: locals not read`)
 // found by task C5 of TPDE's Windows port (2026-12-21): Wine's dbghelp, the cloud's, reads a frame-pointer-relative variable at rsp whatever its function's frame says, so only real Windows checks where TPDE's frames put them
 // arch: x86_64 (TPDE's processor)
 // env: KPP_BACKEND=tpde
@@ -23,6 +23,8 @@ u64 frameRbp = 0;
 u64 frameRsp = 0;
 // Whether this runs under Wine, whose dbghelp names rsp (335) for a variable at the frame pointer.
 bool underWine = false;
+// Whether the frame is a lambda's, whose captures are read through the reference its debug information names.
+bool inLambda = false;
 std::Vector<std::String> seen;
 
 // One variable dbghelp lists, read at its register (334 rbp, 335 rsp) plus its offset; by its name, as this snippet's
@@ -39,14 +41,18 @@ private BOOL eachLocal(SYMBOL_INFO* info, ULONG, void*)
   usize at = usize(i64(base) + i64(info->Address));
   std::String line = name;
   line << " ";
-  if (name == "byValue")
+  if (inLambda && name == "viaReference")
+    line << **(i64**)at;
+  else if (inLambda && name == "viaCopy")
+    line << **(i32**)at;
+  else if (name == "big" || name == "viaReference")
+    line << *(i64*)at;
+  else if (name == "byValue")
     line << (*(Pair**)at)->second;
   else if (name == "text")
     line << **(std::String**)at;
   else if (name == "pair")
     line << ((Pair*)at)->second;
-  else if (name == "big")
-    line << *(i64*)at;
   else if (name == "guard")
     line << *(i32*)at;
   else if (info->Size == 4)
@@ -141,6 +147,8 @@ struct Reader
   i32 small = 1234567;
   i64 big = 987654321012;
   Pair pair(7, 4242);
+  i64 viaReference = 987654321013;
+  i32 viaCopy = 1236669;
   for (i32 i = 0; i < 3; ++i)
     if (i == 2)
       readLocals(0, "first loop");
@@ -151,6 +159,14 @@ struct Reader
       readLocals(0, "second loop");
     small += inner;
   }
+  auto peek = [&viaReference, viaCopy]()
+  {
+    inLambda = true;
+    readLocals(0, "lambda");
+    inLambda = false;
+    return viaReference + viaCopy;
+  };
+  small += i32(peek() % 2);
   thrower(small + i32(big % 10) + pair.first + parameter + i32(byValue.second) + i32(text.size()) + guard.mark);
   return 0;
 }
