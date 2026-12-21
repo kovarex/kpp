@@ -1,0 +1,63 @@
+// spec: two function templates enabled by a variable template and by its negation (`Enable<models<C, T>, R>::Type` beside `Enable<!models<C, T>, R>::Type`), models a `sizeof` of an overloaded call that T decides (Unreal's TModels_V and FixupParams): the one whose condition holds under the call's T is the only candidate; clang prints the same
+// found by Lyra's networking code (2026-12-21): `Enable<models<C, T>, R>` typed with T still a parameter took models' initializer without its arguments, true whatever T is, so the first was a candidate for every T, "the call of fixup with (Params) is ambiguous" (294 errors, every replicated property)
+struct Params
+{
+  int a = 1;
+};
+
+struct CFragment
+{
+  template<typename T, typename...>
+  auto Requires(T* item) -> decltype(item->makeFragment());
+};
+
+template<typename C, typename... Ts>
+char (&resolve(decltype(&C::template Requires<Ts...>)*))[2];
+template<typename C, typename... Ts>
+char (&resolve(...))[1];
+
+template<typename C, typename... Args>
+constexpr bool models = sizeof(resolve<C, Args...>(nullptr)) == 2;
+
+template<bool Predicate, typename R = void>
+class Enable;
+template<typename R>
+class Enable<true, R>
+{
+public:
+  using Type = R;
+};
+template<typename R>
+class Enable<false, R>
+{
+};
+
+template<typename T>
+typename Enable<models<CFragment, T>, const Params>::Type fixup(const Params& p)
+{
+  Params made(p);
+  made.a += T::makeFragment();
+  return made;
+}
+
+template<typename T>
+typename Enable<!models<CFragment, T>, const Params&>::Type fixup(const Params& p)
+{
+  return p;
+}
+
+struct FastArray
+{
+  static int makeFragment() { return 100; }
+};
+
+struct Plain
+{
+};
+
+int main()
+{
+  Params p;
+  std::println(fixup<FastArray>(p).a, " ", fixup<Plain>(p).a, " ", fixup<bool>(p).a, " ", fixup<bool>(Params()).a);
+  return 0;
+}

@@ -1017,9 +1017,17 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
       // `EnableIf<std::conjunction<IsA<Ts>...>>`: a variable template named with its arguments, its value for them (until
       // 2026-11-22 its initializer without them, no value: Unreal's FCompositeBuffer constructor, `std::enable_if_t<
       // std::conjunction_v<CanAppendBufferType<std::decay_t<BufferTypes>>...>>* = nullptr`, was no candidate)
+      // Where they give none, no value yet, never the initializer's without them: `On<models<C, T>, R>::type f()` with T still
+      // a parameter took the overload models' `sizeof(resolve<C, T>(nullptr)) == 2` finds without T for true whatever T is, so
+      // f was a candidate for every T (Unreal's FixupParams, TEnableIf<TModels_V<...>> beside its `!`, was ambiguous), and
+      // `noexcept(f<bool>(1))` or `decltype(f<bool>(1))` was silently of the overload C++ drops.
       if (an.last().hasTemplateArgs && l.decl->kind == NodeKind::VariableDecl && !l.decl->templateParams.empty())
         if (VariableDecl* primary = primaryVariableTemplate(l))
+        {
           v = variableTemplateValue(primary, an.last(), ctx, depth + 1, an.parts.size() > 1 ? (qs.pairs.empty() ? nullptr : &qs) : ctx.subst);
+          if (!v)
+            return types.unknown();
+        }
       if (!v)
         v = !qs.pairs.empty() && l.decl->kind == NodeKind::EnumeratorDecl ? memberConstant(l.decl, ctx, qs)
                                                                           : constValueOfDecl(l.decl, ctx, depth, qs.pairs.empty() ? nullptr : &qs);
