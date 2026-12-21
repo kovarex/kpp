@@ -70,7 +70,8 @@ struct NamePart
   Span<Node*> templateArgs;     // Type* or Expr*.
   bool hasTemplateArgs = false;
   // Special names:
-  uint8_t special = 0; // 0 none, 1 destructor (~symbol), 2 operator (opToken = punctuator/keyword id), 3 conversion operator (convType)
+  uint8_t special = 0; // 0 none, 1 destructor (~symbol), 2 operator (opToken = punctuator/keyword id), 3 conversion operator (convType);
+                       // a destructor named `~decltype(x)` has convType and no symbol
   uint32_t opToken = 0;
   Type* convType = nullptr;
 };

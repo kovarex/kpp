@@ -1,0 +1,34 @@
+// Unreal's DECLARE_SHADER_TYPE and IMPLEMENT_SHADER_TYPE, each written out on one line
+
+class Shader
+{
+	// Gives it back
+	//--------------------------------------------------------------------------------------------------------------------
+	// Feature range adjustment
+	public: static i32& getStatic() { static i32 s = 5; return s; } private: static i32 registration; public: static Shader* construct() { return new Shader(); } static i32 id(i32 p) { return p + 1; }; private: static i32 destroy(i32 object)
+	{
+		return object;
+	} public: static i32 layout() { return destroy(7); } const i32& typeLayout() const { return this->value; } static constexpr i32 base = 11833350; private: static Shader*& other();
+	public: Shader() = default;
+	i32 value = 3;
+};
+
+class Mixer
+{
+	public: static i32 level; i32 once() const { return level; } i32 twice() const { return 2 * level; }
+};
+
+// cppinput: several member functions defined on one line, as a macro writes them (Unreal's IMPLEMENT_SHADER_TYPE), move
+// into their class, declared on one line too: the comment above the line goes with the first of them, above the
+// declarations' line. Until 2026-12-21 each took it, and its place was counted wrongly once an earlier declaration of the
+// line had its body: the comment split a word (`publ`, the comment, `ic:`), 54 errors in Lyra's NFORDenoise.
+
+;; i32 Shader::registration = 4;
+
+// The level, whose comment stays with it
+i32 Mixer::level = 3;
+i32 main()
+{
+	Shader shader;
+	return Shader::getStatic() + Shader::id(2) + Shader::layout() + shader.typeLayout() + Mixer().twice() == 24 ? 0 : 1;
+}

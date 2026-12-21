@@ -1951,6 +1951,19 @@ auto GlobalScope::Impl::Walker::reportCheck(uint32_t token, const std::string& m
     impl.reportCheckerError(file, token, message);
 }
 
+auto GlobalScope::Impl::Walker::checkDestroyedType(const NamePart& destructor, const Ty* object, uint32_t token) -> void
+{
+  if (!destructor.convType)
+    return;
+  walkType(destructor.convType);
+  const Ty* named = typeOf(destructor.convType);
+  const Ty* o = object ? types.unqualified(types.stripRef(object)) : nullptr;
+  if (!named || !named->isKnown() || !o || !o->isKnown() || types.isDependent(named) || types.isDependent(o) || types.unqualified(named) == o)
+    return;
+  reportCheck(token, "the destructor of " + types.toString(named, &impl.symbols) + " is called on an object of another type, " +
+                         types.toString(o, &impl.symbols) + ": ~decltype(x) names the object's own type ([expr.prim.id.dtor])");
+}
+
 auto GlobalScope::Impl::Walker::dropsObjectQualifier(FunctionDecl* f, const Ty* objectTy) -> bool
 {
   const Ty* o = objectTy ? types.stripRef(objectTy) : nullptr;
@@ -6625,6 +6638,7 @@ auto GlobalScope::Impl::Walker::typeOfMember(MemberExpr* m) -> const Ty*
     if (last.special == 1)
     {
       // obj.~Foo()
+      checkDestroyedType(last, m->op == P::Arrow || m->op == P::SafeArrow ? objectForArrow(base, 0, m->base) : base, m->token);
       ++stats.membersBound;
       return types.function(types.voidType(), {}, false);
     }
@@ -13360,6 +13374,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
     }
     if (last.special == 1)
     {
+      checkDestroyedType(last, object, m->token);
       ++stats.membersBound;
       record(m, types.function(types.voidType(), {}, false));
       return types.voidType();
@@ -20450,6 +20465,11 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       if (a != b && (a->kind == TyKind::Array || a->kind == TyKind::Pointer) && (b->kind == TyKind::Array || b->kind == TyKind::Pointer))
         if (const Ty* composite = impl.compositePointer(types.decay(a), types.decay(b)))
           return record(e, composite);
+      // `!size ? 0 : p`: the literal 0, noted above, is the pointer's null ([expr.cond] 7.3); as the then branch's type the
+      // conditional was an int, and `other ? 0 : (!size ? 0 : p)` around it an int beside a pointer, an error whose own 0
+      // was never noted.
+      if (a->isArithmetic() && (b->kind == TyKind::Array || b->kind == TyKind::Pointer || b->kind == TyKind::MemberPointer || b->kind == TyKind::Function))
+        return record(e, b->kind == TyKind::Array || b->kind == TyKind::Function ? types.decay(b) : types.unqualified(b));
       // Two functions, one noexcept: an lvalue of the other's type, the noexcept one's reference converting.
       if (a != b && a->kind == TyKind::Function && (impl.losesNoexcept(a, b) || impl.losesNoexcept(b, a)))
         return record(e, types.lref(types.withNoexcept(a, false)));
