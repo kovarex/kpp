@@ -1,4 +1,5 @@
-// File streams (std::ifstream, std::ofstream, std::fstream): InStream, OutStream and IoStream over a C stdio file.
+// File streams (std::ifstream, std::ofstream, std::fstream): InStream, OutStream and IoStream over a C stdio file, opened
+// by a narrow name, a wide one or a filesystem::path.
 //
 // There is no text mode, on any platform: a file is its bytes, Ios::binary or not. A file opens in the mode std's
 // filebuf gives each OpenMode (out and out|trunc "w", app and out|app "a", in "r", in|out "r+", in|out|trunc "w+",
@@ -201,11 +202,14 @@ public:
   // A wide name, std::ifstream's of a `const filesystem::path::value_type*`, which C++ has on Windows and kpp, whose
   // path is wide on every target, has everywhere: its UTF-16 on Windows, its UTF-8 elsewhere (platform::openWide).
   InFileStream(const wchar_t* filename, OpenMode mode = Ios::in) { this.open(filename, mode); }
+  // A filesystem::path (std::ifstream's of one): its wide text, as a path names its file in every system call.
+  InFileStream(const filesystem::path& filename, OpenMode mode = Ios::in) { this.open(filename.c_str(), mode); }
   InFileStream(InFileStream&& other) : InStream(std::move(other)), file(std::move(other.file)) {}
 
   void open(const char* filename, OpenMode mode = Ios::in) { this.opened(this.file.open(filename, mode | Ios::in)); }
   void open(const String& filename, OpenMode mode = Ios::in) { this.open(filename.c_str(), mode); }
   void open(const wchar_t* filename, OpenMode mode = Ios::in) { this.opened(this.file.open(filename, mode | Ios::in)); }
+  void open(const filesystem::path& filename, OpenMode mode = Ios::in) { this.open(filename.c_str(), mode); }
   bool is_open() const { return this.file.handle != nullptr; }
   bool isOpen() const { return this.file.handle != nullptr; }
 
@@ -243,11 +247,13 @@ public:
   OutFileStream(const String& filename, OpenMode mode = Ios::out) { this.open(filename.c_str(), mode); }
   // A wide name, as InFileStream's (OpenTTD's ini.cpp on Windows: `std::ofstream os(OTTD2FS(file_new).c_str());`).
   OutFileStream(const wchar_t* filename, OpenMode mode = Ios::out) { this.open(filename, mode); }
+  OutFileStream(const filesystem::path& filename, OpenMode mode = Ios::out) { this.open(filename.c_str(), mode); }
   OutFileStream(OutFileStream&& other) : OutStream(std::move(other)), file(std::move(other.file)) {}
 
   void open(const char* filename, OpenMode mode = Ios::out) { this.opened(this.file.open(filename, mode | Ios::out)); }
   void open(const String& filename, OpenMode mode = Ios::out) { this.open(filename.c_str(), mode); }
   void open(const wchar_t* filename, OpenMode mode = Ios::out) { this.opened(this.file.open(filename, mode | Ios::out)); }
+  void open(const filesystem::path& filename, OpenMode mode = Ios::out) { this.open(filename.c_str(), mode); }
   bool is_open() const { return this.file.handle != nullptr; }
   bool isOpen() const { return this.file.handle != nullptr; }
 
@@ -288,10 +294,12 @@ public:
   FileStream(const char* filename, OpenMode mode = Ios::in | Ios::out) { this.open(filename, mode); }
   FileStream(const String& filename, OpenMode mode = Ios::in | Ios::out) { this.open(filename.c_str(), mode); }
   FileStream(const wchar_t* filename, OpenMode mode = Ios::in | Ios::out) { this.open(filename, mode); }
+  FileStream(const filesystem::path& filename, OpenMode mode = Ios::in | Ios::out) { this.open(filename.c_str(), mode); }
 
   void open(const char* filename, OpenMode mode = Ios::in | Ios::out) { this.opened(this.file.open(filename, mode)); }
   void open(const String& filename, OpenMode mode = Ios::in | Ios::out) { this.open(filename.c_str(), mode); }
   void open(const wchar_t* filename, OpenMode mode = Ios::in | Ios::out) { this.opened(this.file.open(filename, mode)); }
+  void open(const filesystem::path& filename, OpenMode mode = Ios::in | Ios::out) { this.open(filename.c_str(), mode); }
   bool is_open() const { return this.file.handle != nullptr; }
   bool isOpen() const { return this.file.handle != nullptr; }
 
