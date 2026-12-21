@@ -4,7 +4,7 @@
 #define max(a, b) (((a) > (b)) ? (a) : (b))
 
 // Function names in parentheses, as Eigen and the standard library headers write min and max so that a macro of that name
-// does not replace them: static, const and template members, out-of-class definitions, free and namespace functions, and
+// does not replace them: static, const and template members, out-of-class definitions, operators, free and namespace functions, and
 // the calls (`T (min)() const`, `T (Array<T>::first)() const`, `(array.min)()`).
 struct Half
 {
@@ -33,6 +33,10 @@ struct Array
   template<typename U> T (sum)(U other) const;
   T (first)() const;
   const Array& (self)() const { return *this; }
+  inline const Array (operator-)(const Array& other) const { return Array{a - other.a, b - other.b}; }
+  template<typename U> friend inline const Array (operator*)(const U& scale, const Array& array) { return Array{T(scale * array.a), T(scale * array.b)}; }
+  T (operator())(int at) const { return at ? b : a; }
+  const T& (operator[])(int at) const { return at ? b : a; }
 };
 
 template<typename T>
@@ -74,9 +78,13 @@ int main()
   ok += array.sum(2.0) == 10;
   ok += (array.self)().b == 5;
   ok += (array.first)() == 3;
+  ok += (array - Array<int>{1, 1}).b == 4;
+  ok += (2 * array).a == 6;
+  ok += array(1) == 5;
+  ok += array[0] == 3;
   ok += (min)(7, 6) == 6;
   ok += (numext::max)(7, 8) == 8;
   ok += min(1, 2) == 1;
   printf("%d\n", ok);
-  return ok == 11 ? 0 : 1;
+  return ok == 15 ? 0 : 1;
 }

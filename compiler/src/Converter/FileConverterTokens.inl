@@ -4967,7 +4967,15 @@
               break;
             close += 2;
           }
-        if (t.is(P::LParen) && i > 0 && close + 1 < toks.size() && toks[i + 1 + macro].getKind() == TokenKind::Identifier &&
+        // (an operator's: Eigen's EIGEN_MAKE_CWISE_BINARY_OP writes `(METHOD)(` with METHOD `operator-`)
+        bool named = i + 1 + macro < toks.size() && toks[i + 1 + macro].getKind() == TokenKind::Identifier;
+        if (!in.c && t.is(P::LParen) && i + 5 < toks.size() && toks[i + 1].getKind() == TokenKind::Keyword && spelling(i + 1) == "operator" &&
+            toks[i + 2].getKind() == TokenKind::Punctuator)
+        {
+          named = true;
+          close = i + (toks[i + 2].is(P::LParen) || toks[i + 2].is(P::LBracket) ? 4 : 3);
+        }
+        if (t.is(P::LParen) && i > 0 && close + 1 < toks.size() && named &&
             toks[close].is(P::RParen) && toks[close + 1].is(P::LParen) && !inFunctionBody(t.offset) && !inDeclarationExpression(i))
         {
           static const std::set<std::string_view> typeWords = {"void", "char", "short", "int", "long", "float", "double", "bool", "signed",
@@ -4986,7 +4994,7 @@
               remove(toks[i + 1].offset, toks[i + 1].length);
             remove(toks[close].offset, toks[close].length);
             counts.add("parenthesized declarator names unwrapped");
-            if (close == i + 2 + macro) // (a qualified name's parts are converted as they are outside parentheses)
+            if (close == i + 2 + macro) // (a qualified name's parts and an operator's are converted as they are outside parentheses)
               i = close;
             continue;
           }

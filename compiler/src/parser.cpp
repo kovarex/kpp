@@ -4378,9 +4378,9 @@ namespace
         return;
       }
       // A function's name in parentheses in the C++ the converter reads, `static T (min)()` or `T (Limits<T>::max)()`: C++
-      // code keeps min and max from Windows' macros so (Eigen's NumTraits and array methods), and the parentheses change
-      // nothing else. In a body `T (name)(args)` is a call of what `T(name)` gives, which the statement's guess tells.
-      if (dialect == Dialect::Cpp && !isC() && scope != Scope::Local && at(P::LParen) && (atIdent(1) || at(P::ColonColon, 1)))
+      // code keeps min and max from Windows' macros so (Eigen's NumTraits and array methods), and its macros write an operator's
+      // so (`(operator-)(const T& x) const`); the parentheses change nothing else. In a body `T (name)(args)` is a call of what `T(name)` gives, which the statement's guess tells.
+      if (dialect == Dialect::Cpp && !isC() && scope != Scope::Local && at(P::LParen) && (atIdent(1) || at(P::ColonColon, 1) || at(Kw::operator_, 1)))
       {
         uint32_t save = pos;
         size_t mark = scratch.size();
