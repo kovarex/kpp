@@ -3,6 +3,7 @@
 struct Event
 {
   i32 when_;
+  Event() = delete;
   Event(i32 when_) : when_(when_) {}
   i32 twice() const { return when_ * 2 + this->when_; }
 };
