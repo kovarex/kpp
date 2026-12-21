@@ -1105,10 +1105,12 @@ int compile(int argc, char** argv)
     // (C++: the macros of specifier words, which the parse takes for macros whatever their case, Cycles' ccl_device, from
     // the definitions of the texts the parse reads: a definition in a branch the configuration drops is none of them.
     // ThorVG's `#define TVG_API __global`, Sun's compiler's, kept `struct TVG_API Paint {` from being a class: the parse
-    // read a variable Paint of the type `struct TVG_API`, its body an initializer.)
+    // read a variable Paint of the type `struct TVG_API`, its body an initializer. And the build's predefined macros,
+    // whose own #define a header's `#ifndef` drops: gflags.h's GFLAGS_DLL_DECL, an empty -D flag of Blender's build.)
     if (!options.cSources)
     {
-      std::vector<std::string*> parsedTexts;
+      std::string predefined = convertPredefinedMacroText();
+      std::vector<std::string*> parsedTexts = {&predefined};
       for (size_t i : cppFiles)
         parsedTexts.push_back(configured[i].empty() ? &files[i].text : &configured[i]);
       options.specifierMacros = cppSpecifierMacroNames(parsedTexts, &options.specializationMacros, &options.nothingFunctionMacros);

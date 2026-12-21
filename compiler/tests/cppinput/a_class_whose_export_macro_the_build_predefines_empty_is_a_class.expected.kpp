@@ -1,0 +1,20 @@
+// A class's export macro that the build predefines (an empty -D flag), whose own definition its file's `#ifndef`
+// drops (gflags.h's `#ifndef GFLAGS_DLL_DECL` / `#define GFLAGS_DLL_DECL`, Blender's build giving -DGFLAGS_DLL_DECL=):
+// a macro of specifier words, so `class FLAGS_DLL_DECL FlagRegisterer {` is read as the class it is.
+
+class  FlagRegisterer
+{
+public:
+  FlagRegisterer() = delete;
+  implicit FlagRegisterer(i32 value) : value(value) {}
+  i32 twice() const { return this->value * 2; }
+
+private:
+  i32 value;
+};
+
+i32 main()
+{
+  FlagRegisterer registerer(4);
+  return registerer.twice() == 8 ? 0 : 1;
+}

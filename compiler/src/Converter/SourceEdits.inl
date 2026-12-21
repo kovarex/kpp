@@ -4591,6 +4591,27 @@ std::string writeOutHeaderMacros(const std::filesystem::path& overridesDir, cons
   return errors;
 }
 
+// The build's predefined macros (buildDefines: the compiler's, --convert-predefines FILE's and the -D flags among them),
+// as #define lines, one to a macro: for cppSpecifierMacroNames beside the configured texts, in which a header's own
+// definition of a macro the build predefines is dropped (gflags.h's `#ifndef GFLAGS_DLL_DECL` / `#define GFLAGS_DLL_DECL`,
+// the macro an empty -D flag of Blender's build).
+std::string convertPredefinedMacroText()
+{
+  std::string text;
+  for (const auto& [name, entry] : buildDefines())
+  {
+    if (!isFunctionMacroEntry(entry))
+    {
+      text += "#define " + name + " " + entry + "\n";
+      continue;
+    }
+    size_t mark = entry.find(functionMacroMark, 1);
+    if (mark != std::string::npos)
+      text += "#define " + name + "(" + entry.substr(1, mark - 1) + ") " + entry.substr(mark + 1) + "\n";
+  }
+  return text;
+}
+
 // C++: the object-like macros whose every definition in the texts is specifier words, those of storage, linkage or
 // inlining and attributes (Cycles' `#define ccl_device static inline`, `#define ccl_device_inline static inline
 // __attribute__((always_inline))` and `static __forceinline`, ufbx's ufbx_inline), an explicit specialization's

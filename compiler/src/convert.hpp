@@ -163,6 +163,9 @@ int writeHeadersInTheirIncludersNamespace(const std::vector<std::filesystem::pat
 // reads the code they make (Converter/SourceEdits.inl). Returns the errors, empty if none.
 std::string writeOutHeaderMacros(const std::filesystem::path& overridesDir, const std::vector<std::filesystem::path>& paths,
                                  const std::vector<std::string*>& texts);
+// The build's predefined macros, its -D flags among them, as #define lines (Converter/SourceEdits.inl): a text for
+// cppSpecifierMacroNames beside the configured ones, which leave out a header's definition of a macro the build predefines.
+std::string convertPredefinedMacroText();
 // C++: the object-like macros whose every definition in the texts is specifier words (Cycles' `#define ccl_device static
 // inline`), nothing, or such macros, for the parse to take as macros whatever their case (Converter/SourceEdits.inl);
 // the texts are those the parse reads, as the configuration leaves them, whose dropped branches define nothing;
