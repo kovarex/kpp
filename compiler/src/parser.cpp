@@ -4596,6 +4596,31 @@ namespace
     // parameter type".
     bool startsNoParameter(int i) const { return at(Kw::new_, i) || (at(P::Amp, i) && (atIdent(i + 1) || at(P::ColonColon, i + 1))); }
 
+    // At token i: a type named by a name (qualified, with template arguments) with no `*` or `&` after it, then a name
+    // that a `,`, `)`, `=` or `[` follows: a parameter's type and name, `int32 count` or `TArray<int32> items`.
+    bool namedTypeAndNameAhead(int i)
+    {
+      if (!atIdent(i) && !at(P::ColonColon, i))
+        return false;
+      uint32_t save = pos;
+      size_t mark = scratch.size();
+      bool savedRecovery = inRecovery;
+      size_t savedDiagnostics = out.diagnostics.size();
+      size_t savedErrors = allErrors.size();
+      uint32_t nodes = out.nodeCount;
+      pos += i;
+      Type* t = parseType();
+      bool result = t && !inRecovery && t->kind == NodeKind::NamedType && atIdent() &&
+                    (at(P::Comma, 1) || at(P::RParen, 1) || at(P::Assign, 1) || (at(P::LBracket, 1) && !at(P::LBracket, 2)));
+      restore(save);
+      scratch.resize(mark);
+      inRecovery = savedRecovery;
+      out.diagnostics.resize(savedDiagnostics);
+      allErrors.resize(savedErrors);
+      out.nodeCount = nodes;
+      return result;
+    }
+
     bool looksLikeParameterList(Scope scope)
     {
       // kpp's own sources (design.md 22, the most vexing parse): in a body `T x(...)` is a variable,
@@ -4626,6 +4651,11 @@ namespace
       // Local: `T x(args);` is a variable, `T f(int);` a function (rare). Guess: parameter list if
       // empty or starts with a builtin type keyword / const / `void`.
       if (at(P::RParen, 1) || (at(P::Ellipsis, 1) && at(P::RParen, 2))) // (`int16 UObjectTestOverload(...);`, Unreal's SharedPointer.h)
+        return true;
+      // A first parameter that is a named type and a name, `void OnDisregardForGCSetDisabled(int32 NumObjects);` in a body
+      // (Unreal's UObjectArray.cpp), `void f(ns::Q q, ...)`: two names in a row are no expression. Until 2026-12-21 a
+      // declaration in a body was a function only where a keyword began its parameters, "expected ')' (at 'NumObjects')".
+      if (!isKpp() && namedTypeAndNameAhead(1))
         return true;
       const Token& t = tok(1);
       if (t.getKind() == TokenKind::Keyword && (isBuiltinTypeKeyword(Kw(t.id)) || t.is(Kw::const_)))

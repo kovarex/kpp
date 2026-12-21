@@ -4,9 +4,17 @@
 // every body, so the declaration goes, as an extern one's does. Until 2026-12-20 it moved before the function around it,
 // a private function of the file: beside the definition below, "declared without private here and private there"; with
 // the definition in another file, a private function that nothing defined. One that the program declares nowhere else
-// still moves (function_declared_in_a_body).
+// still moves (function_declared_in_a_body). Until 2026-12-21 one whose first parameter's type was a name, `int32 NumObjects`,
+// was a variable to the parse, "expected ')' (at 'NumObjects')".
 
 // macro written out at its uses: AUTORTFM_DISABLE
+
+typedef i32 int32Ofa_function_declared_in_a_block_is_the_namespaces;
+
+private struct Count
+{
+	i32 n;
+};
 
 i32 seen = 0;
 i32 disabled = 0;
@@ -27,7 +35,7 @@ namespace gc
 i32 collect(i32 n)
 {
 	{
-		return collectedHere(n);
+		return collectedHere(Count{n}, 1);
 	}
 }
 } // namespace gc
@@ -40,5 +48,5 @@ i32 main()
 	array.close(5);
 	i32 collected = gc::collect(3);
 	std::print(disabled, " ", seen, " ", collected, "\n");
-	return disabled == 5 && seen == 6 && collected == 6 ? 0 : 1;
+	return disabled == 5 && seen == 6 && collected == 7 ? 0 : 1;
 }

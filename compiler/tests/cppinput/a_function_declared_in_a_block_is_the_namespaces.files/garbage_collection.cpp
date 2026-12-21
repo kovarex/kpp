@@ -1,8 +1,15 @@
+typedef int int32;
+
+struct Count
+{
+	int n;
+};
+
 extern int disabled;
 
-void onDisregardSetDisabled(int objects) { disabled = objects; }
+void onDisregardSetDisabled(int32 objects) { disabled = objects; }
 
 namespace gc
 {
-int collectedHere(int n) { return n * 2; }
+int collectedHere(Count count, int32 more) { return count.n * 2 + more; }
 } // namespace gc
