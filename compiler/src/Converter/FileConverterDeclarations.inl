@@ -3076,18 +3076,33 @@
     }
 
     // Where the line starts of a `template<...>` header whose closing `>` is the last token before offset, with only white
-    // space between them, and whose `template` starts its line: a header over several lines (UINT32_MAX: none such).
+    // space between them, and whose `template` starts its line: a header over several lines (UINT32_MAX: none such). One
+    // with a requires clause too, whatever the clause ends in: Unreal's UE_REQUIRES written out ends in a concept's `>`,
+    // whose `<` is no header's (the forward declarations of WeakFieldPtr.h's operator== left their headers to the class
+    // after them, "TWeakFieldPtr takes 7 template arguments").
     uint32_t templateHeaderLineBefore(uint32_t offset) const
     {
       auto at = std::lower_bound(toks.begin(), toks.end(), offset, [](const Token& t, uint32_t o) { return t.offset < o; });
       if (at == toks.begin())
         return UINT32_MAX;
       uint32_t close = uint32_t(at - toks.begin()) - 1;
-      if (!toks[close].is(P::Greater) && !toks[close].is(P::Shr))
-        return UINT32_MAX;
       for (uint32_t c = toks[close].offset + toks[close].length; c < offset; ++c)
         if (!isspace((unsigned char)text[c]))
           return UINT32_MAX;
+      auto lineOf = [&](uint32_t head) -> uint32_t
+      {
+        uint32_t lineStart = toks[head].offset;
+        while (lineStart > 0 && text[lineStart - 1] != '\n')
+          --lineStart;
+        for (uint32_t c = lineStart; c < toks[head].offset; ++c)
+          if (!isspace((unsigned char)text[c]))
+            return UINT32_MAX;
+        return lineStart;
+      };
+      if (uint32_t head = constrainedTemplateHead(toks, close + 1); head != UINT32_MAX)
+        return lineOf(head);
+      if (!toks[close].is(P::Greater) && !toks[close].is(P::Shr))
+        return UINT32_MAX;
       uint32_t k = close;
       for (int depth = toks[close].is(P::Shr) ? 2 : 1; depth > 0;)
       {
@@ -3111,13 +3126,7 @@
       }
       if (k == 0 || !toks[k - 1].is(Kw::template_))
         return UINT32_MAX;
-      uint32_t lineStart = toks[k - 1].offset;
-      while (lineStart > 0 && text[lineStart - 1] != '\n')
-        --lineStart;
-      for (uint32_t c = lineStart; c < toks[k - 1].offset; ++c)
-        if (!isspace((unsigned char)text[c]))
-          return UINT32_MAX;
-      return lineStart;
+      return lineOf(k - 1);
     }
 
     // Whether the line [lineStart, lineEnd) is specifiers of the declaration below it and nothing else: words of storage,

@@ -122,6 +122,7 @@ namespace
 #include "Converter/Overrides.inl"
 #include "Converter/MacroKinds.inl"
 #include "Converter/ParamNamePlace.inl"
+#include "Converter/TemplateHead.inl"
 #include "Converter/NativeTests.inl"
 #include "Converter/CatchTests.inl"
 #include "Converter/AlignContinuations.inl"
