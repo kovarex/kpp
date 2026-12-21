@@ -4,8 +4,9 @@
 // lines of TPDE's functions are the records LLVM writes for the same module. Where TPDE's code is not LLVM's, the records
 // describe TPDE's: its frames (rbp set by every prologue, each declared alloca in a slot at an offset from it), its
 // lexical blocks (one S_BLOCK32 for each contiguous piece of a block's code, which TPDE's layout splits more often than
-// LLVM's), its line rows. Not written yet: global variables, constants and static members' values, and inline sites (code
-// kpp's inliner placed is at its own lines, as in KirDwarf).
+// LLVM's), its line rows; and the module's global variables (TPDE's object defines them all: LLVM's half describes
+// none), its constants and its classes' static members' values. Not written: inline sites (code kpp's inliner placed is
+// at its own lines, as in KirDwarf).
 #include "Kir/KirCodeView.hpp"
 
 #include "Kir/Kir.hpp"
@@ -23,12 +24,14 @@
 #include <llvm/BinaryFormat/Dwarf.h>
 #include <llvm/Config/llvm-config.h>
 #include <llvm/DebugInfo/CodeView/CodeView.h>
+#include <llvm/DebugInfo/CodeView/CodeViewRecordIO.h>
 #include <llvm/DebugInfo/CodeView/ContinuationRecordBuilder.h>
 #include <llvm/DebugInfo/CodeView/GlobalTypeTableBuilder.h>
 #include <llvm/DebugInfo/CodeView/SymbolRecord.h>
 #include <llvm/DebugInfo/CodeView/TypeIndex.h>
 #include <llvm/DebugInfo/CodeView/TypeRecord.h>
 #include <llvm/Support/Allocator.h>
+#include <llvm/Support/BinaryStreamWriter.h>
 #include <llvm/Support/ErrorHandling.h>
 
 #include <algorithm>
@@ -487,16 +490,18 @@ namespace
       this->emitCompilerInformation(main);
       main.endSubsection(compilerInfo);
 
+      this->collectGlobalVariableInfo(symbolOf);
       for (const Function& function : this->functions)
         this->emitDebugInfoForFunction(function, symbolOf);
 
-      // The types the unit keeps (emitDebugInfoForRetainedTypes): the complete records of classes that other modules' records
-      // name only by a forward reference. (LLVM lowers the global variables' types before them, collectDebugInfoForGlobals:
-      // not written yet.)
+      // The global variables' types (collectDebugInfoForGlobals), then the types the unit keeps (emitDebugInfoForRetainedTypes):
+      // the complete records of classes that other modules' records name only by a forward reference.
+      this->collectDebugInfoForGlobals();
       for (const kir::Metadata* retained : this->unit.getRetainedTypes())
         if (const auto* type = llvm::dyn_cast<kir::DIType>(retained))
           this->getTypeIndex(type);
       this->setCurrentSubprogram(nullptr);
+      this->emitDebugInfoForGlobals();
       if (!this->globalUDTs.empty())
       {
         uint32_t symbolsEnd = main.beginSubsection(cv::DebugSubsectionKind::Symbols);
@@ -507,9 +512,9 @@ namespace
       this->emitStringTable(main);
       this->emitBuildInfo(main);
 
-      // The sections: the module's .debug$S, .debug$T, then a COMDAT .debug$S for each COMDAT that has functions, in
-      // the order of their first use (as LLVM's object writer numbers them: the associative sections after the others,
-      // so the types come before every function's symbols, as in MSVC's and clang's objects).
+      // The sections: the module's .debug$S, .debug$T, then a COMDAT .debug$S for each COMDAT that has functions or
+      // variables, in the order of their first use (as LLVM's object writer numbers them: the associative sections after
+      // the others, so the types come before every function's symbols, as in MSVC's and clang's objects).
       for (auto& [key, content] : this->sections)
       {
         tpde::SecRef section = this->createSection(".debug$S");
@@ -544,6 +549,15 @@ namespace
       std::vector<Row> rows;
       std::vector<std::pair<const kir::AllocaInst*, int32_t>> slots;
       std::vector<std::pair<const kir::Value*, int32_t>> addresses; // (slots that hold a declared address: DebugFunction's)
+    };
+
+    // A global variable the unit describes: its symbol where TPDE's object defines it, or a constant's expression.
+    struct GlobalVariable
+    {
+      const kir::DIGlobalVariable* variable;
+      const kir::GlobalVariable* global;
+      uint32_t symbol;
+      const kir::DIExpression* constant;
     };
 
     struct LineEntry
@@ -612,11 +626,11 @@ namespace
         this->assembler->reloc_sec(section, tpde::SymRef(relocation.symbol), relocation.type, relocation.offset, relocation.addend);
     }
 
-    // The .debug$S a function's records go in: the module's, or for a function in a COMDAT one associative to it, which
-    // the COMDAT's functions share (switchToDebugSectionForSymbol).
-    Section& sectionFor(const Function& function)
+    // The .debug$S the records of what a section holds go in: the module's, or for a section in a COMDAT one associative to
+    // it, which the COMDAT's functions and variables share (switchToDebugSectionForSymbol).
+    Section& sectionFor(tpde::SecRef section)
     {
-      tpde::SymRef key = this->assembler->comdat_key(tpde::SecRef(function.section));
+      tpde::SymRef key = this->assembler->comdat_key(section);
       if (!key.valid())
         return this->sections[0].second;
       auto [entry, added] = this->comdatSections.try_emplace(key.id(), uint32_t(this->sections.size()));
@@ -1128,14 +1142,14 @@ namespace
       }
     }
 
-    // An enumerator's value: LLVM's CodeView writes each as unsigned, of the width LLVM reads it with; for a negative
-    // value of a signed enumeration, that is not its value (-1 is 1 there, LLVM reading `-1` as one bit), so it is
-    // written as a signed number, as MSVC writes it.
+    // An enumerator's value, as LLVM 19 writes it: unsigned, at the width LLVM's parser reads it with, a negative value's
+    // fewest bits (`value: -1` is one bit, written as 1). kpp's IR for Windows writes a negative enumerator of a signed
+    // enumeration as its bits at the enumeration's width, unsigned (Codegen/DebugInfo.cpp), which both write alike.
     static llvm::APSInt enumeratorValue(const kir::DIEnumerator* enumerator)
     {
       llvm::APInt value = enumerator->getValue();
       if (!enumerator->isUnsigned() && value.isNegative())
-        return llvm::APSInt(value, false);
+        value = value.trunc(value.getSignificantBits());
       return llvm::APSInt(value, true);
     }
 
@@ -1171,8 +1185,10 @@ namespace
     {
       if (!member->getName().empty())
       {
-        // (LLVM also collects a static member's constant here, for an S_CONSTANT: not written yet)
         info.members.push_back({member, 0});
+        // (a static member with a value: an S_CONSTANT beside the module's global variables)
+        if (member->isStaticMember() && member->getConstantValue())
+          this->staticConstMembers.push_back(member);
         return;
       }
       // (an unnamed member: a nested struct or union, whose fields are the record's, or none)
@@ -1571,6 +1587,196 @@ namespace
       }
     }
 
+    // Global variables (collectGlobalVariableInfo, emitDebugInfoForGlobals): the unit's list, in its order. A variable
+    // this object defines is an S_GDATA32 (S_GTHREAD32 of a thread local) in the module's .debug$S, or where it is in a
+    // COMDAT in the .debug$S associative to it; one the unit describes by a constant expression alone is an S_CONSTANT.
+
+    // An expression's elements, as LLVM's DIExpression holds them: each operation followed by its operands.
+    static llvm::SmallVector<uint64_t, 6> elementsOf(const kir::DIExpression* expression)
+    {
+      llvm::SmallVector<uint64_t, 6> elements;
+      if (expression)
+        for (const kir::DIExpression::ExprOperand& operation : expression->expr_ops())
+        {
+          elements.push_back(operation.getOp());
+          for (unsigned i = 0; i < operation.getNumArgs(); ++i)
+            elements.push_back(operation.getArg(i));
+        }
+      return elements;
+    }
+
+    // An expression that is a constant (DIExpression::isConstant): `DW_OP_consts C` or `DW_OP_constu C`, then
+    // DW_OP_stack_value and a fragment.
+    static bool isConstant(llvm::ArrayRef<uint64_t> elements)
+    {
+      if ((elements.size() != 2 && elements.size() != 3 && elements.size() != 6) ||
+          (elements[0] != dw::DW_OP_consts && elements[0] != dw::DW_OP_constu))
+        return false;
+      if (elements.size() == 2)
+        return true;
+      return elements[2] == dw::DW_OP_stack_value && (elements.size() == 3 || elements[3] == dw::DW_OP_LLVM_fragment);
+    }
+
+    // Whether a constant of the type is written unsigned (DebugHandlerBase::isUnsignedDIType).
+    static bool isUnsignedDIType(const kir::DIType* type)
+    {
+      if (const auto* composite = llvm::dyn_cast<kir::DICompositeType>(type))
+      {
+        if (composite->getTag() != dw::DW_TAG_enumeration_type)
+          return true;
+        type = composite->getBaseType();
+        if (!type)
+          return false;
+      }
+      if (const auto* derived = llvm::dyn_cast<kir::DIDerivedType>(type))
+      {
+        unsigned tag = derived->getTag();
+        if (tag == dw::DW_TAG_pointer_type || tag == dw::DW_TAG_ptr_to_member_type || tag == dw::DW_TAG_reference_type ||
+            tag == dw::DW_TAG_rvalue_reference_type)
+          return true;
+        return derived->getBaseType() && isUnsignedDIType(derived->getBaseType());
+      }
+      const auto* basic = llvm::dyn_cast<kir::DIBasicType>(type);
+      if (!basic)
+        return false;
+      unsigned encoding = basic->getEncoding();
+      return encoding == dw::DW_ATE_unsigned || encoding == dw::DW_ATE_unsigned_char || encoding == dw::DW_ATE_UTF ||
+             encoding == dw::DW_ATE_boolean || encoding == dw::DW_ATE_unsigned_fixed ||
+             basic->getTag() == dw::DW_TAG_unspecified_type;
+    }
+
+    static bool isFloatDIType(const kir::DIType* type)
+    {
+      if (llvm::isa<kir::DICompositeType>(type))
+        return false;
+      if (const auto* derived = llvm::dyn_cast<kir::DIDerivedType>(type))
+      {
+        unsigned tag = derived->getTag();
+        if (tag == dw::DW_TAG_pointer_type || tag == dw::DW_TAG_ptr_to_member_type || tag == dw::DW_TAG_reference_type ||
+            tag == dw::DW_TAG_rvalue_reference_type)
+          return false;
+        return derived->getBaseType() && isFloatDIType(derived->getBaseType());
+      }
+      const auto* basic = llvm::dyn_cast<kir::DIBasicType>(type);
+      return basic && basic->getEncoding() == dw::DW_ATE_float;
+    }
+
+    void collectGlobalVariableInfo(const std::function<uint32_t(const kir::GlobalValue*)>& symbolOf)
+    {
+      llvm::DenseMap<const kir::Metadata*, const kir::GlobalVariable*> globalOf;
+      for (const kir::GlobalVariable* global : this->module.globals())
+        for (unsigned i = 0; i < global->debugExpressionCount; ++i)
+          if (const kir::Metadata* expression = this->module.debugNode(global->debugExpressions[i]))
+            globalOf[expression] = global;
+      for (const kir::DIGlobalVariableExpression* expression : this->unit.getGlobalVariables())
+      {
+        const kir::DIGlobalVariable* variable = expression->getVariable();
+        if (!variable || variable->getName().empty())
+          continue; // (a string literal's: nothing CodeView can say of it)
+        llvm::SmallVector<uint64_t, 6> elements = elementsOf(expression->getExpression());
+        if (elements.size() == 2 && elements[0] == dw::DW_OP_plus_uconst)
+          this->globalVariableOffsets.try_emplace(variable, elements[1]);
+        const kir::GlobalVariable* global = globalOf.lookup(expression);
+        if (!global && isConstant(elements))
+          this->globalVariables.push_back({variable, nullptr, 0, expression->getExpression()});
+        if (!global || global->isDeclarationForLinker())
+          continue;
+        // (LLVM writes a variable of a function's scope among its locals: kpp's IR has none, a static local being the unit's)
+        if (llvm::isa_and_nonnull<kir::DILocalScope>(variable->getScope()))
+          llvm::report_fatal_error(llvm::Twine("KirCodeView: global variable ") + variable->getName() + " in a function's scope");
+        uint32_t symbol = symbolOf(global);
+        if (!symbol)
+          llvm::report_fatal_error(llvm::Twine("KirCodeView: no symbol for ") + global->getName());
+        (global->hasComdat() ? this->comdatVariables : this->globalVariables).push_back({variable, global, symbol, nullptr});
+      }
+    }
+
+    // The variables' types and names, before the unit's retained types (collectDebugInfoForGlobals).
+    void collectDebugInfoForGlobals()
+    {
+      for (const std::vector<GlobalVariable>* list : {&this->globalVariables, &this->comdatVariables})
+        for (const GlobalVariable& global : *list)
+        {
+          this->getCompleteTypeIndex(global.variable->getType());
+          this->getFullyQualifiedName(global.variable->getScope(), global.variable->getName());
+        }
+    }
+
+    void emitDebugInfoForGlobals()
+    {
+      if (!this->globalVariables.empty() || !this->staticConstMembers.empty())
+      {
+        Section& main = this->sections[0].second;
+        uint32_t symbols = main.beginSubsection(cv::DebugSubsectionKind::Symbols);
+        for (const GlobalVariable& global : this->globalVariables)
+          this->emitDebugInfoForGlobal(main, global);
+        this->emitStaticConstMemberList(main);
+        main.endSubsection(symbols);
+      }
+      for (const GlobalVariable& global : this->comdatVariables)
+      {
+        Section& out = this->sectionFor(this->assembler->sym_section(tpde::SymRef(global.symbol)));
+        uint32_t symbols = out.beginSubsection(cv::DebugSubsectionKind::Symbols);
+        this->emitDebugInfoForGlobal(out, global);
+        out.endSubsection(symbols);
+      }
+    }
+
+    void emitDebugInfoForGlobal(Section& out, const GlobalVariable& global)
+    {
+      const kir::DIGlobalVariable* variable = global.variable;
+      const kir::DIScope* scope = variable->getScope();
+      if (const kir::DIDerivedType* member = variable->getStaticDataMemberDeclaration()) // (a static data member's: its class)
+        scope = member->getScope();
+      std::string name = llvm::isa_and_nonnull<kir::DILocalScope>(scope) ? variable->getName().str()
+                                                                        : this->getFullyQualifiedName(scope, variable->getName());
+      if (global.global)
+      {
+        bool local = variable->isLocalToUnit();
+        cv::SymbolKind kind = global.global->isThreadLocal() ? (local ? cv::SymbolKind::S_LTHREAD32 : cv::SymbolKind::S_GTHREAD32)
+                                                             : (local ? cv::SymbolKind::S_LDATA32 : cv::SymbolKind::S_GDATA32);
+        uint32_t record = out.beginRecord(kind);
+        out.u32(this->getCompleteTypeIndex(variable->getType()).getIndex());
+        auto offset = this->globalVariableOffsets.find(variable);
+        out.secrel(global.symbol, offset == this->globalVariableOffsets.end() ? 0 : int32_t(offset->second));
+        out.sectionIndex(global.symbol);
+        out.name(name, 12);
+        out.endRecord(record);
+        return;
+      }
+      const kir::DIType* type = variable->getType();
+      llvm::APSInt value(llvm::APInt(64, elementsOf(global.constant)[1]), isFloatDIType(type) || isUnsignedDIType(type));
+      this->emitConstantSymbolRecord(out, type, value, name);
+    }
+
+    void emitConstantSymbolRecord(Section& out, const kir::DIType* type, llvm::APSInt& value, const std::string& name)
+    {
+      uint32_t record = out.beginRecord(cv::SymbolKind::S_CONSTANT);
+      out.u32(this->getTypeIndex(type).getIndex());
+      uint8_t data[10]; // (an encoded integer's most)
+      llvm::BinaryStreamWriter writer(data, llvm::endianness::little);
+      cv::CodeViewRecordIO io(writer);
+      llvm::cantFail(io.mapEncodedInteger(value));
+      out.append(data, writer.getOffset());
+      out.name(name);
+      out.endRecord(record);
+    }
+
+    // The values of the static members of the classes lowered (emitStaticConstMemberList; by index: a type lowered here may
+    // add more).
+    void emitStaticConstMemberList(Section& out)
+    {
+      for (size_t i = 0; i < this->staticConstMembers.size(); ++i)
+      {
+        const kir::DIDerivedType* member = this->staticConstMembers[i];
+        unsigned bits = member->constantBits ? member->constantBits : 64;
+        llvm::APInt bitsOfValue(bits, uint64_t(*member->getConstantValue()), true);
+        llvm::APSInt value(bitsOfValue, isUnsignedDIType(member->getBaseType()));
+        std::string name = this->getFullyQualifiedName(member->getScope(), member->getName());
+        this->emitConstantSymbolRecord(out, member->getBaseType(), value, name);
+      }
+    }
+
     // A function's symbols and lines (emitDebugInfoForFunction), its lines first: LLVM writes nothing of a function
     // without a line (endFunctionImpl).
 
@@ -1654,7 +1860,7 @@ namespace
       uint32_t symbol = symbolOf(&code);
       if (!symbol)
         llvm::report_fatal_error(llvm::Twine("KirCodeView: no symbol for ") + code.getName());
-      Section& out = this->sectionFor(function);
+      Section& out = this->sectionFor(tpde::SecRef(function.section));
       this->setCurrentSubprogram(subprogram);
       llvm::StringRef linkageName = code.getName();
       if (linkageName.starts_with("\1"))
@@ -1958,6 +2164,9 @@ namespace
     TypeIndex vbpType;
     const kir::DISubprogram* currentSubprogram = nullptr;
     std::vector<std::pair<std::string, const kir::DIType*>> localUDTs, globalUDTs;
+    std::vector<GlobalVariable> globalVariables, comdatVariables;
+    llvm::DenseMap<const kir::DIGlobalVariable*, uint64_t> globalVariableOffsets;
+    std::vector<const kir::DIDerivedType*> staticConstMembers;
   };
 }
 

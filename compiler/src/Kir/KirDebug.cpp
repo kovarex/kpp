@@ -584,6 +584,8 @@ namespace kir
               unit->retainedTypes = elements<Metadata>(value, true);
             else if (key == "enums")
               unit->enumTypes = elements<DICompositeType>(value, false);
+            else if (key == "globals")
+              unit->globals = elements<DIGlobalVariableExpression>(value, false);
           });
           return unit;
         }
@@ -635,6 +637,7 @@ namespace kir
               {
                 derived->hasConstant = true; // (`i32 5`)
                 derived->constant = int64_t(kir::number(trimmed(value.substr(space + 1))));
+                derived->constantBits = unsigned(kir::number(value.substr(1, space - 1)));
               }
             }
             else if (key == "elements")
@@ -732,6 +735,8 @@ namespace kir
               global->local = value == "true";
             else if (global && key == "isDefinition")
               global->definition = value == "true";
+            else if (global && key == "declaration")
+              global->declaration = as<DIDerivedType>(value);
           });
           return variable;
         }

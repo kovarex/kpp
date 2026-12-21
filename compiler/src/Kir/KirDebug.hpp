@@ -111,6 +111,8 @@ namespace kir
 
   struct DIType;
   struct DICompositeType;
+  struct DIDerivedType;
+  struct DIGlobalVariableExpression;
 
   struct DICompileUnit : DIScope
   {
@@ -127,6 +129,7 @@ namespace kir
     DebugEmissionKind emissionKind = NoDebug;
     llvm::ArrayRef<Metadata*> retainedTypes;
     llvm::ArrayRef<DICompositeType*> enumTypes;
+    llvm::ArrayRef<DIGlobalVariableExpression*> globals;
 
     llvm::StringRef getProducer() const { return producer; }
     unsigned getSourceLanguage() const { return language; }
@@ -134,6 +137,7 @@ namespace kir
     DebugEmissionKind getEmissionKind() const { return emissionKind; }
     llvm::ArrayRef<Metadata*> getRetainedTypes() const { return retainedTypes; }
     llvm::ArrayRef<DICompositeType*> getEnumTypes() const { return enumTypes; }
+    llvm::ArrayRef<DIGlobalVariableExpression*> getGlobalVariables() const { return globals; }
     static bool classof(const Metadata* node) { return node->kind == DICompileUnitKind; }
   };
 
@@ -173,6 +177,7 @@ namespace kir
     Metadata* extraData = nullptr; // (a pointer to member's class)
     bool hasConstant = false;      // (a static member's value: `extraData: i32 5`; a bit field's storage's offset, a virtual
     int64_t constant = 0;          //   base's offset of its vbptr: an integer of extraData too)
+    unsigned constantBits = 0;     // (the integer's width: 32 of `i32 5`)
 
     DIType* getBaseType() const { return baseType; }
     DIType* getClassType() const;
@@ -339,8 +344,10 @@ namespace kir
     using DIVariable::DIVariable;
     llvm::StringRef linkageName;
     bool local = false, definition = true;
+    DIDerivedType* declaration = nullptr; // (a static data member's: its member in the class)
 
     bool isLocalToUnit() const { return local; }
+    DIDerivedType* getStaticDataMemberDeclaration() const { return declaration; }
     bool isDefinition() const { return definition; }
     static bool classof(const Metadata* node) { return node->kind == DIGlobalVariableKind; }
   };

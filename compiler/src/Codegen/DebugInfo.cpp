@@ -366,7 +366,12 @@ auto codegen::Emitter::debugTypeText(const Ty* t, const std::string& spelling) -
           // rejects an unsigned enumerator with a negative value).
           int64_t value = enumeratorValue(en, t);
           std::string valueText = std::to_string(value);
-          if (underlying && underlying->isUnsigned)
+          // CodeView's (LLVM 19's lowerTypeEnum) writes every enumerator unsigned, at the width LLVM's parser reads its value
+          // with: `value: -1` is one bit, and -1 would be written as 1. On Windows a negative enumerator of a signed enumeration
+          // is written as its bits at the enumeration's width, unsigned (-1 of an i32 one: 4294967295), the record clang-cl
+          // writes; DWARF takes an enumerator's sign from the enumeration's type, so other targets keep the signed value.
+          bool asUnsigned = underlying && (underlying->isUnsigned || (value < 0 && sh.target.windows()));
+          if (asUnsigned)
           {
             uint64_t bits = uint64_t(value);
             if (underlying->bits && underlying->bits < 64)
@@ -374,7 +379,7 @@ auto codegen::Emitter::debugTypeText(const Ty* t, const std::string& spelling) -
             valueText = std::to_string(bits);
           }
           append(enumerators, debugId(next++), " = !DIEnumerator(name: ", metadataString(sym(en->name)), ", value: ", valueText,
-                         (underlying && underlying->isUnsigned ? ", isUnsigned: true" : ""), ")\n");
+                         (asUnsigned ? ", isUnsigned: true" : ""), ")\n");
         }
         std::string shown; // (its name in the debugger's spelling: an enumeration in a specialisation's instance)
         {
