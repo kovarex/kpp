@@ -12261,6 +12261,23 @@ auto GlobalScope::Impl::Walker::checkImmediate(FunctionDecl* f, uint32_t token, 
   reportTextError(token, "the call of consteval " + name + " is no constant" + (why.empty() ? std::string() : ": " + why));
 }
 
+// An array of static storage (`static inline constexpr TCHAR Format[] = ...`) given to a class's converting constructor: a
+// reference to an array refers to the variable, as constArguments binds it. The argument's value is its first element's
+// address, which a `const CharType (&Fmt)[N]` does not take. Within an evaluation (constStaticPlace); isStatic says whether
+// arg is one.
+auto GlobalScope::Impl::Walker::constructFromStaticArray(Expr* arg, const std::function<std::optional<ConstValue>(const ConstValue&, const std::vector<std::optional<ConstPlace>>*)>& construct,
+                                                         bool& isStatic) -> std::optional<ConstValue>
+{
+  if (types.unqualified(types.stripRef(arg->ty))->kind != TyKind::Array || !impl.constPure(arg))
+    return std::nullopt;
+  std::vector<std::optional<ConstPlace>> places{impl.constStaticPlace(arg, ctx(), 0)};
+  if (!places[0])
+    return std::nullopt;
+  isStatic = true;
+  std::optional<ConstValue> held = impl.constRead(*places[0]);
+  return construct(held ? *held : ConstValue::unset(places[0]->type), &places);
+}
+
 auto GlobalScope::Impl::Walker::checkImmediateConversion(Expr* arg, const Ty* param) -> void
 {
   const Ty* cls = param ? types.unqualified(types.stripRef(param)) : nullptr;
@@ -12288,22 +12305,27 @@ auto GlobalScope::Impl::Walker::checkImmediateConversion(Expr* arg, const Ty* pa
     return;
   checkImmediate(ctor, arg->token, [&]() -> std::optional<ConstValue>
   {
-    std::optional<ConstValue> value = impl.constValue(arg, ctx(), 0);
-    if (!value)
-      return std::nullopt;
-    if (ctor->templateParams.empty())
-      return impl.constRunConstructor(ctor, cls, {*value}, 0);
-    // (a constructor template, `template <int32 N> consteval TCheckedFormatStringPrivate(const CharType (&Fmt)[N])`,
-    // Unreal's format check: its parameters as the argument deduces them, as the evaluator's construction does; it ran
-    // with N unbound, no constant)
-    Subst own = subst;
-    impl.deduceCall(ctor, impl.declaredTypeOf(ctor, subst.empty() ? nullptr : &subst, 0), {argumentType(arg, arg->ty, types)}, own);
-    if (!impl.fillDefaultTemplateArgs(ctor, own))
-      return std::nullopt;
-    for (Decl* p : ctor->templateParams)
-      if (const Ty* bound = own.find(p); !bound || !bound->isKnown() || types.isDependent(bound))
+    auto construct = [&](const ConstValue& value, const std::vector<std::optional<ConstPlace>>* places) -> std::optional<ConstValue> {
+      if (ctor->templateParams.empty())
+        return impl.constRunConstructor(ctor, cls, {value}, 0, nullptr, nullptr, places);
+      // (a constructor template, `template <int32 N> consteval TCheckedFormatStringPrivate(const CharType (&Fmt)[N])`,
+      // Unreal's format check: its parameters as the argument deduces them, as the evaluator's construction does; it ran
+      // with N unbound, no constant)
+      Subst own = subst;
+      impl.deduceCall(ctor, impl.declaredTypeOf(ctor, subst.empty() ? nullptr : &subst, 0), {argumentType(arg, arg->ty, types)}, own);
+      if (!impl.fillDefaultTemplateArgs(ctor, own))
         return std::nullopt;
-    return impl.constRunConstructor(ctor, cls, {*value}, 0, &own);
+      for (Decl* p : ctor->templateParams)
+        if (const Ty* bound = own.find(p); !bound || !bound->isKnown() || types.isDependent(bound))
+          return std::nullopt;
+      return impl.constRunConstructor(ctor, cls, {value}, 0, &own, nullptr, places);
+    };
+    bool isStatic = false;
+    std::optional<ConstValue> made = impl.constOutermost([&] { return constructFromStaticArray(arg, construct, isStatic); }, 0);
+    if (isStatic)
+      return made;
+    std::optional<ConstValue> value = impl.constValue(arg, ctx(), 0);
+    return value ? construct(*value, nullptr) : std::nullopt;
   });
 }
 
@@ -12386,7 +12408,12 @@ auto GlobalScope::Impl::Walker::checkTextPieces(FunctionDecl* f, const Ty* ft, S
         FunctionDecl* ctor = impl.chooseAmong(ctors, {argumentType(arg, arg->ty, types)}, subst.empty() ? nullptr : &subst, nullptr, ambiguous);
         if (!ctor || ambiguous)
           return std::nullopt;
-        value = impl.constRunConstructor(ctor, cls, {*value}, 0);
+        auto construct = [&](const ConstValue& from, const std::vector<std::optional<ConstPlace>>* places) {
+          return impl.constRunConstructor(ctor, cls, {from}, 0, nullptr, nullptr, places);
+        };
+        bool isStatic = false;
+        std::optional<ConstValue> made = constructFromStaticArray(arg, construct, isStatic);
+        value = isStatic ? made : construct(*value, nullptr);
         if (!value)
           return std::nullopt;
       }

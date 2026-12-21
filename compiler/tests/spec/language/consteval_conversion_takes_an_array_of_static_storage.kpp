@@ -1,0 +1,44 @@
+// spec: the implicit conversion of a constexpr array of static storage (a global, a static member) by a consteval constructor that takes a reference to an array is a constant, as that of a literal and of a local array is
+// factorio: Unreal's `FString::Printf(PathNotFoundFormat, *InPath)` of a `static inline constexpr TCHAR PathNotFoundFormat[]`, 18 calls in LyraServer ("the call of consteval TCheckedFormatStringPrivate::TCheckedFormatStringPrivate is no constant")
+template<typename Char>
+struct Checked
+{
+  const Char* text;
+  i32 fields = 0;
+
+  template<i32 N>
+  consteval implicit Checked(const Char (&format)[N])
+    : text{format}
+  {
+    for (const Char* at = format; *at; ++at)
+      this.fields += *at == Char('%');
+  }
+};
+
+struct Second
+{
+  char c;
+  consteval implicit Second(const char (&text)[4])
+    : c{text[1]} {}
+};
+
+i32 fields(Checked<char16_t> format) { return format.fields * 10 + i32(format.text[0] - u'0'); }
+i32 fieldsOfNarrow(Checked<char> format) { return format.fields * 10 + i32(format.text[0] - '0'); }
+char second(Second s) { return s.c; }
+
+constexpr const char16_t Global[] = u"1 %s %d";
+constexpr const char Narrow[] = "2 %s";
+constexpr const char Three[] = "abc";
+struct Holder
+{
+  static inline constexpr const char16_t Member[] = u"3 %s %s %s";
+};
+
+i32 main()
+{
+  constexpr const char Local[] = "xyz";
+  static constexpr const char16_t StaticLocal[] = u"5";
+  std::println(fields(u"6 %%"), " ", fields(StaticLocal), " ", fields(Global), " ", fields(Holder::Member), " ", fieldsOfNarrow(Narrow), " ",
+               second(Three), " ", second(Local));
+  return 0;
+}
