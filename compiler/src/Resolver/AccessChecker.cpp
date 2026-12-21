@@ -1925,8 +1925,8 @@ auto GlobalScope::Impl::constMemberOffset(Expr* e, const TypeContext& ctx, int d
         return std::nullopt;
       field = l.decl;
     }
-    if (field->flags & (DF_Static | DF_Typedef))
-      return std::nullopt;
+    if ((field->flags & (DF_Static | DF_Typedef)) || static_cast<VariableDecl*>(field)->bitfield)
+      return std::nullopt; // (a bit-field has no offset: the walk's error)
     std::optional<int64_t> at = constFieldOffset(current, field, depth + 1);
     if (!at)
       return std::nullopt;

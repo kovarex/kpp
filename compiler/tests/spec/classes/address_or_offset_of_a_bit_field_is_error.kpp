@@ -1,0 +1,31 @@
+// spec: a bit-field has no address of its own, so `&entry.len` and offsetof(NameEntry, len) are errors, as C++'s ([expr.unary.op] 3: clang's "address of bit-field requested", "cannot compute offset of bit-field"), in a function, in a constant and in a brace initialization narrowed to u16 as UHT's tables have it
+// found: offsetof's checks for Unreal's Lyra (UHT's property tables): `offsetof(NameEntry, probeHash)` was 0 and `&entry.len` the address of its storage unit, whose bytes it shares with its neighbours, silently
+// error: address_or_offset_of_a_bit_field_is_error.kpp:24: error: the address of the bit-field len: a bit-field has no address of its own, nor an offset offsetof gives (C++ refuses both, [expr.unary.op] 3)
+// error: address_or_offset_of_a_bit_field_is_error.kpp:25: error: the address of the bit-field probeHash: a bit-field has no address of its own, nor an offset offsetof gives (C++ refuses both, [expr.unary.op] 3)
+// error: address_or_offset_of_a_bit_field_is_error.kpp:26: error: the address of the bit-field len: a bit-field has no address of its own, nor an offset offsetof gives (C++ refuses both, [expr.unary.op] 3)
+// error: address_or_offset_of_a_bit_field_is_error.kpp:31: error: the address of the bit-field isWide: a bit-field has no address of its own, nor an offset offsetof gives (C++ refuses both, [expr.unary.op] 3)
+struct NameEntry
+{
+  u16 isWide : 1;
+  u16 probeHash : 5;
+  u16 len : 10;
+  u16 next;
+};
+
+struct PropertyParams
+{
+  const char* name;
+  u16 offset;
+};
+
+int main()
+{
+  NameEntry entry;
+  u16* length = &entry.len;
+  const PropertyParams params[] = {{"probeHash", offsetof(NameEntry, probeHash)}};
+  u8 bytes[offsetof(NameEntry, len) + 1];
+  std::println(usize(length), " ", params[0].offset, " ", sizeof(bytes), " ", offsetof(NameEntry, next));
+  return 0;
+}
+
+const usize WIDE_AT = offsetof(NameEntry, isWide);

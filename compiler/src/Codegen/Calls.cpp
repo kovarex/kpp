@@ -2431,7 +2431,14 @@ auto codegen::Emitter::scalarReferenceTarget(const Ty* refTy, Expr* value, Node*
   // `const uint8_t& bound = data.progress;`: a temporary holding the bit-field's value, as C++
   // binds it (the field has no address; its storage unit's holds its neighbours too).
   if (bindsBitField(value) && want->isKnown() && !types.isDependent(want) && scalar(want))
+  {
+    // (a non-const lvalue reference binds no bit-field, [dcl.init.ref] 5: until 2026-12-21 `u16& r = e.bits; r = 7;` changed
+    // a temporary, silently)
+    if (refTy->kind == TyKind::LRef && !referenced->isConst)
+      fail(at, "the reference of type " + types.toString(refTy, &symbols) + " given a bit-field: a non-const lvalue reference binds no bit-field (C++ refuses it, "
+                   "[dcl.init.ref] 5), and it would change a temporary of its value");
     return temporary();
+  }
   // `int& r = object;`, `const int& r = object;`: the lvalue its conversion operator gives, else a
   // temporary of what it gives by value. (Until 2026-11-06 the object's own address, read as an
   // int: its first member's value, or the bytes of a double.)
