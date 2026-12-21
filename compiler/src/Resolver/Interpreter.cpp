@@ -417,7 +417,7 @@ auto GlobalScope::Impl::keptEnumerators(const Ty* enumType) -> std::shared_ptr<c
   return it->second;
 }
 
-auto GlobalScope::Impl::declaredUnderlying(const Ty* t, const Subst* local) -> const Ty*
+auto GlobalScope::Impl::declaredUnderlying(const Ty* t, const Subst* local, bool* notKnown) -> const Ty*
 {
   static thread_local ThreadCopy<const Ty*> copy;
   std::unordered_map<const Ty*, const Ty*>& mine = copy.of(cacheOwner.load(std::memory_order_relaxed));
@@ -460,7 +460,11 @@ auto GlobalScope::Impl::declaredUnderlying(const Ty* t, const Subst* local) -> c
     auto* e = static_cast<EnumDecl*>(def);
     for (const EnumeratorValues* f = enumeratorValues; f; f = f->outer)
       if (f->e == e && (f->type == t || types.isDependent(t)))
+      {
+        if (notKnown)
+          *notKnown = true;
         return nullptr;
+      }
     int64_t low = 0, high = 0;
     TypeContext ctx{e->ownScope ? e->ownScope : lexicalScopeOf(e), nullptr, nullptr, e->file ? e->file->tokens : nullptr,
                     e->file ? e->file->text : std::string_view()};
@@ -473,7 +477,11 @@ auto GlobalScope::Impl::declaredUnderlying(const Ty* t, const Subst* local) -> c
       std::optional<ConstValue> v = constValueOfDecl(m, ctx, 1, own);
       *outer = saved; // (an enumerator that does not evaluate is the enumeration's error)
       if (!v || v->kind != ConstValue::Kind::Int)
+      {
+        if (notKnown)
+          *notKnown = true;
         return nullptr; // (of a template, or not known yet)
+      }
       low = std::min(low, v->i), high = std::max(high, v->i);
     }
     if (low < INT32_MIN || high > INT32_MAX)

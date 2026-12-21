@@ -61,7 +61,8 @@
   // what it has asked (threadCopy) and takes no lock again for it.
   std::shared_mutex underlyingMutex;
   std::unordered_map<const Ty*, const Ty*> underlyingTypes;
-  const Ty* declaredUnderlying(const Ty* t, const Subst* local = nullptr); // local: of a function's instance, for an enumeration in its body
+  const Ty* declaredUnderlying(const Ty* t, const Subst* local = nullptr, bool* notKnown = nullptr); // local: of a function's instance, for an
+  // enumeration in its body; notKnown: set where the null is no int (enumerators not known yet), not where they fit in int
   // ConstArith::enumRange: the range of values of an enumeration declared without an underlying
   // type, from its enumerators' values; nullopt for one declared with, an instance's (a class
   // template's member enum), or one whose enumerators are being evaluated or do not evaluate.

@@ -1,0 +1,37 @@
+// spec: a bit field whose type is an enumeration without a fixed type is laid out with that enumeration's int (or the wider type its enumerators need off Windows) in the front end's constants too, so sizeof of its class is a constant, and a requires clause asking `sizeof(T) > 0` of it evaluates (clang's output)
+// found in Lyra's server (2026-12-21): Unreal's FMeshBatchElement has `EPrimitiveIdMode PrimitiveIdMode : PrimID_NumBits + 1;`, and "the requires clause of DestructItems cannot be evaluated for ElementType = FMeshBatchElement"
+enum Mode { ModeA, ModeB, ModeC, NumBits = 2 };
+enum Wide { WideLow = -1, WideHigh = 0x7fffffff };
+enum Big { BigHigh = 0xffffffffu };
+enum class Scoped { X, Y };
+struct Element
+{
+  void* data;
+  Mode mode : NumBits + 1;
+  unsigned count : 4;
+  Wide wide : 3;
+  Big big : 5;
+  Scoped scoped : 2;
+  int last;
+};
+struct Small
+{
+  Mode mode : 2;
+};
+template<typename T, typename S>
+  requires (sizeof(T) > 0 && std::isTriviallyDestructible<T>)
+const char* destructItems(S) { return "trivial"; }
+template<typename T, typename S>
+  requires (sizeof(T) > 0 && !std::isTriviallyDestructible<T>)
+const char* destructItems(S) { return "destruct"; }
+char elementBytes[sizeof(Element)];
+static_assert(alignof(Element) == alignof(void*) && sizeof(Small) == 4);
+
+int main()
+{
+  Element e{};
+  e.mode = ModeC;
+  std::println(destructItems<Element>(1), " ", destructItems<Small>(1), " ", sizeof(elementBytes) == sizeof(Element), " ", sizeof(Small), " ",
+               int(e.mode));
+  return 0;
+}
