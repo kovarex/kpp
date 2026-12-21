@@ -1847,6 +1847,16 @@
     // or unknown type, and where classes are not both defined or a base is not known. operand: a literal 0, and a C
     // header's constant of one, is a null pointer constant. A cast that casts away const is checkCastConst's.
     std::string staticCastRefused(Expr* operand, const Ty* from, const Ty* to);
+    // Whether two pointers (or arrays or functions, as the pointers they decay to) have a composite pointer type ([expr.type]
+    // 4): to similar types, one to void and the other to an object, to a class and a class derived from it (classes not
+    // both defined, or with a base not known, are not decided here: true), or to functions of one type but for noexcept.
+    bool compositePointerFormed(const Ty* a, const Ty* b);
+    // Why the conditional `c ? x : y`, of branches of the types a and b (ae and be), has no type in C++, in an error's words,
+    // or empty where it has one ([expr.cond] 2, 7): rules on scalars, void and enumerations (an enum class and an explicit
+    // type meet only their own type, design.md 33), empty for a class, a closure, a vector, a dependent or unknown type,
+    // two pointers to members, and in a C header. ae and be: a literal 0, and a C header's constant of one, is a null
+    // pointer constant.
+    std::string conditionalRefused(const Ty* a, const Ty* b, Expr* ae, Expr* be);
     // Whether e is a literal 0, a null pointer constant ([conv.ptr] 1), or a C header's constant whose value is a literal
     // 0, as the import makes a constant of such a macro, for C++ reads the macro's literal where it is written: X11's
     // `#define None 0L` (`context != None`), OpenXR's XR_NULL_HANDLE, which is `0` outside C++.
