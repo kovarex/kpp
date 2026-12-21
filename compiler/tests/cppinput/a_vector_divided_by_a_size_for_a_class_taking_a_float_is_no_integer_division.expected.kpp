@@ -8,6 +8,7 @@
 
 struct float3
 {
+  float3() = delete;
   implicit float3(f32 v) : x(v), y(v), z(v) {}
   float3(f32 x, f32 y, f32 z) : x(x), y(y), z(z) {}
   float3 operator+(const float3& o) const { return float3(this->x + o.x, this->y + o.y, this->z + o.z); }

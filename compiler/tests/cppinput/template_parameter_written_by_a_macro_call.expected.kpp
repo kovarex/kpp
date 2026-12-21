@@ -22,6 +22,7 @@ class Vec2
 {
 public:
 	T x, y;
+	Vec2() = delete;
 	constexpr Vec2(T a, T b) : x(a), y(b) {}
 
 	template <typename V, std::EnableIf<(has_xy<V>::value), i32> = 0>

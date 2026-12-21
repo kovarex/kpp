@@ -2,6 +2,7 @@
 
 struct Obj
 {
+  Obj() = delete;
   implicit Obj(i32 type) : type(type)
   {
     { raw = 0; }

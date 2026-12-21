@@ -12,6 +12,7 @@ class StringFlagDestructor
   void *defvalue_storage_;
 
 public:
+  StringFlagDestructor() = delete;
   StringFlagDestructor(void *current, void *defvalue) : current_storage_(current), defvalue_storage_(defvalue) {}
   ~StringFlagDestructor()
   {

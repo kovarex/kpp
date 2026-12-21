@@ -16,6 +16,7 @@ i32 widest(const std::Vector<i32>& sides) { return max(sides[0], sides[1], sides
 class Box
 {
 public:
+  Box() = delete;
   Box(const std::String& name) : name(name) {}
 
   i32 total() const

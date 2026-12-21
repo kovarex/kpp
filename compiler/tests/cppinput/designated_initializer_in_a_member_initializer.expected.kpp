@@ -8,6 +8,7 @@ struct Either
 struct Name
 {
   Either either;
+  Name() = delete;
   implicit Name(const char* literal) : either{.ansi = literal}
   {
   }

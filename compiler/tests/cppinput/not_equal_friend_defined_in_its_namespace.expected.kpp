@@ -6,6 +6,7 @@ namespace Paths
   class Path
   {
   public:
+    Path() = delete;
     Path(i32 v) : Value(v) {}
     friend bool operator==(const Path& Lhs, const Path& Rhs);
 

@@ -1432,6 +1432,7 @@
               packClass(c); // (FileHelper.cpp's BITMAPFILEHEADER, under #pragma pack(push, 1) in CreateBitmap)
               if (c->isDefinition && !in.c)
               {
+                deleteMissingDefaultConstructor(c);
                 classStack.push_back(c);
                 convertDecls(c->members, false, nameText(c->name, symbols) + "::");
                 classStack.pop_back();

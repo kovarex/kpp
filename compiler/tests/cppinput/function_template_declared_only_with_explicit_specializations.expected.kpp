@@ -28,6 +28,7 @@ FHash HashName<ECase::Sensitive>(i32 Name)
 template<ECase Sensitivity>
 struct FValue
 {
+  FValue() = delete;
   implicit FValue(i32 InName) : Hash(HashName<Sensitivity>(InName)) {}
 
   FHash Hash;

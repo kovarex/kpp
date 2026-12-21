@@ -3,6 +3,7 @@ std::String logged;
 class LogMessage
 {
 public:
+  LogMessage() = delete;
   LogMessage(const char* severity, i32 line) : severity(severity), line(line) {}
   ~LogMessage()
   {

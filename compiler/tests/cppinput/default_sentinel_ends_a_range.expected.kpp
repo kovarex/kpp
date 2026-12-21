@@ -5,6 +5,7 @@
 
 class TileIterator {
 public:
+	TileIterator() = delete;
 	TileIterator(u32 tile, u32 last) : tile(tile), last(last) {}
 	u32 operator*() const { return this->tile; }
 
@@ -23,6 +24,7 @@ private:
 
 class Row {
 public:
+	Row() = delete;
 	Row(u32 first, u32 count) : first(first), count(count) {}
 	TileIterator begin() const { return TileIterator(this->first, this->first + this->count - 1); }
 	std::DefaultSentinel end() const { return std::DefaultSentinel(); }

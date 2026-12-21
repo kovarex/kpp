@@ -9,6 +9,7 @@
 struct float3
 {
   f32 x, y, z;
+  float3() = delete;
   float3(f32 x, f32 y, f32 z) : x(x), y(y), z(z) {}
 };
 

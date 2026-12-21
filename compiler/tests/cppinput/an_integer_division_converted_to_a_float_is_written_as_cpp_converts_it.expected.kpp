@@ -24,6 +24,7 @@ struct Scene
 class Size
 {
 public:
+  Size() = delete;
   Size(f32 width, f64 height) : width(width), height(height) {}
 
   f32 width;

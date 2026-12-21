@@ -12,6 +12,7 @@ template <typename T>
 struct Vec2
 {
     T x, y;
+    Vec2() = delete;
     Vec2(T inX, T inY) : x(inX), y(inY) {}
     static const Vec2<T> unit45;
 };
@@ -19,6 +20,7 @@ struct Vec2
 struct Grid
 {
     i32 columns, rows;
+    Grid() = delete;
     Grid(i32 c, i32 r) : columns(c), rows(r) {}
 };
 

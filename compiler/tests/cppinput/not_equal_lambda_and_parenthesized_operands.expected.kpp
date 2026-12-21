@@ -12,6 +12,7 @@ void check(bool condition, F message)
 class Cursor
 {
 public:
+  Cursor() = delete;
   Cursor(i32 InIndex, i32* InChecks) : Index(InIndex), Checks(InChecks) {}
   bool operator==(const Cursor& Rhs) const
   {

@@ -9,6 +9,7 @@ class raii_guard
 public:
   static_assert(std::isNothrowCopyConstructible<Func> && std::isNothrowMoveConstructible<Func>,
                 "Throwing an exception during the Func copy or move construction cause an unexpected behavior.");
+  raii_guard() = delete;
   implicit raii_guard(Func f) noexcept : my_func(f) {}
   Func my_func;
 };

@@ -4,6 +4,7 @@
 class BigInt
 {
 public:
+  BigInt() = delete;
   BigInt(i32 InValue) : Value(InValue) {}
   bool IsEqual(const BigInt& Other) const { return this->Value == Other.Value; }
   bool operator==(const BigInt& Rhs) const { return this->IsEqual(Rhs); }
@@ -15,6 +16,7 @@ private:
 class ConfigValue
 {
 public:
+  ConfigValue() = delete;
   ConfigValue(i32 InValue) : Value(InValue) {}
   bool operator==(const ConfigValue& Other) const { return this->Value == Other.Value; }
 

@@ -1,6 +1,7 @@
 namespace materialx {
 class NodeParser {
  public:
+  NodeParser() = delete;
   implicit NodeParser(i32 value) : value_(value) {}
   virtual ~NodeParser() = default;
   virtual i32 compute() = 0;

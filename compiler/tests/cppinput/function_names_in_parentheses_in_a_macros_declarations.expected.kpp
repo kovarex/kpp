@@ -7,6 +7,7 @@ template <typename T>
 struct Box
 {
   T value;
+  Box() = delete;
   implicit Box(T v) : value(v) {}
   i32 operator()(i32 x) const { return i32(this->value) + x; }
 };

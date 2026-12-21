@@ -5,6 +5,7 @@
 
 struct Parameter
 {
+  Parameter() = delete;
   implicit Parameter(i32 v) : value(v) {}
   i32 value;
 };

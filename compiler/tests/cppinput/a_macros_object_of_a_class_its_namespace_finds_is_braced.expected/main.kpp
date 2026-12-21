@@ -18,6 +18,7 @@ struct Slot
 class Tally
 {
 public:
+  Tally() = delete;
   Tally(i32 *first, i32 *second) : first(first), second(second) {}
   i32 *first;
   i32 *second;
