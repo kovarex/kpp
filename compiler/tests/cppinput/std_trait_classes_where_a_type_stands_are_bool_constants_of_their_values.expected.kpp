@@ -31,8 +31,7 @@ i32 main() {
   Box typed(std::InPlaceType<i64>(), 2);
   Box plain(std::inPlace, 5);
   i64 femto = std::Femto::den, pico = std::Pico::den, atto = std::Atto::den;
-  ::printf("%d %d %d %d %d %d %d %lld %lld %lld\n", numbers, pointers, invocable, sign, negated, typed.value, plain.value,
-              usize(femto), usize(pico), usize(atto));
+  std::print(i32(numbers), " ", i32(pointers), " ", i32(invocable), " ", i32(sign), " ", i32(negated), " ", typed.value, " ", plain.value, " ", femto, " ", pico, " ", atto, "\n");
   return numbers && pointers && invocable && sign && negated && typed.value == 10 && plain.value == -5 &&
                  femto == 1000000000000000LL && pico == 1000000000000LL && atto == 1000000000000000000LL
              ? 0
