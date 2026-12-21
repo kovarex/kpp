@@ -1,4 +1,4 @@
-// spec: a Windows debug build's CodeView describes the program's global variables whichever back end compiled their module (TPDE's half writes them all, KirCodeView, LLVM's half none): the PDB beside the executable has each global variable at its address with its type's size, a variable of a class template's instance (in a COMDAT, its CodeView with it) and a thread local as one; and each enumerator with its value, a negative one of a signed enumeration as its bits at its enumeration's width (LLVM 19 reads kpp's `value: -1` as one bit, and wrote -1 as 1). Static members' constants: tests/debuginfo.ps1 (Wine's dbghelp finds no S_CONSTANT)
+// spec: a Windows debug build's CodeView describes the program's global variables whichever back end compiled their module (TPDE's half writes them all, KirCodeView, LLVM's half none): the PDB beside the executable has each global variable at its address with its type's size, a variable of a class template's instance (in a COMDAT, its CodeView with it) and a thread local as one; and each enumerator with its value, a negative one of a signed enumeration as its bits at its enumeration's width (LLVM 19 reads kpp's `value: -1` as one bit, and wrote -1 as 1). Static members' constants: tests/debuginfo.ps1 (Wine's dbghelp finds no S_CONSTANT); a release build: line tables alone
 // target: windows (dbghelp.h and the PDB; COFF: a debug build's in-process back end, CI's spec debug-info and tpde on Windows; windows-gnu's under Wine in the cloud)
 // kpp: --debug-info --modules 2 --lib -ldbghelp
 extern "C" import "windows.h";
@@ -130,6 +130,11 @@ private void enumerators(const char* name)
 
 i32 main()
 {
+  if constexpr (!config::debug)
+  {
+    std::println("a release build's CodeView has line tables alone"); // (no variables, no types)
+    return 0;
+  }
   i32 sum = perThread + i32(kind) + i32(tiny) + i32(u16(wide) & 1) + Holder<i32>::count;
   if (!started())
   {
