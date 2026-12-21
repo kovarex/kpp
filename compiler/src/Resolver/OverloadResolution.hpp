@@ -514,8 +514,8 @@
   bool namesDeducedParam(const Ty* t, FunctionDecl* f, const Subst& s, size_t given, int depth = 0);
 
   // A parameter whose type is an instantiation pattern of a class template that deduction reads
-  // (`const GameOptional<B>&`, `Vector<T>*`) accepts as argument that template's instantiation
-  // (the deduced one) or a class derived from it, nothing converted to it. written: the declared
+  // (`const GameOptional<B>&`, `Vector<T>*`) accepts as argument the instantiation deduced, no other of the
+  // template, or a class derived from it, nothing converted to it ([temp.deduct.call] 4). written: the declared
   // parameter type, substituted: with the deduced arguments, arg: the argument's type.
   bool deducedClassFits(const Ty* written, const Ty* substituted, const Ty* arg, FunctionDecl* f, const Subst& s, size_t given);
 

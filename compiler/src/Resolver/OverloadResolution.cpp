@@ -3957,9 +3957,21 @@ auto GlobalScope::Impl::deducedClassFits(const Ty* written, const Ty* substitute
     return true;
   if (a->kind != TyKind::Class || !a->decl || p->kind != TyKind::Class)
     return false;
+  // The instance deduced, not another of its template, which only a converting constructor makes one: `f(const Box<T, i64>&)`
+  // is no candidate for a Box<Big, i32>, nor `f(const View<const T>&)` for a View<Big>. (An instance written two ways, its
+  // constants of two types or by its specialization, is one.)
+  if (a->decl == p->decl && (mentionsUnknown(a) || mentionsUnknown(p) || types.isDependent(a) || types.isDependent(p)))
+    return true; // (not told yet)
+  if (resolveSpecialization(a, 0) == resolveSpecialization(p, 0))
+    return true;
+  bool same = a->decl == p->decl && a->args.size() == p->args.size();
+  for (size_t i = 0; same && i < a->args.size(); ++i)
+    same = sameArgument(a->args[i], p->args[i]);
+  if (same)
+    return true;
   // (a base the scopes do not link, an instance's that a template parameter names: `Iter<Field>` of `template<class T> class
   // Iter : public T` given to `Buffer<T>` derives from Buffer<View> through Field; until 2026-11-29 no candidate)
-  return a->decl == p->decl || isBaseScope(classScopeOf(p), classScopeOf(a)) || isBaseClass(p, a);
+  return isBaseClass(p, a);
 }
 
 auto GlobalScope::Impl::homeScope(FunctionDecl* f) -> Scope*
