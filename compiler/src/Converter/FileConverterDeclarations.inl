@@ -329,13 +329,13 @@
           else
             writePrivate(d);
         }
-        // (and a class or enumeration of its own another source file defines too, of its name in its namespace, ownTypes;
-        // not one a typedef declares, `typedef struct Head { ... } Head;`, whose alias the file's name renames, and the
-        // class with it: fileAliasRenames)
+        // (and a class or enumeration of its own another source file defines too, of its name in its namespace, or one of
+        // whose enumerators another file declares, ownTypes; not one a typedef declares, `typedef struct Head { ... } Head;`,
+        // whose alias the file's name renames, and the class with it: fileAliasRenames)
         else if (!in.c && namespaceScope && !isHeader() && ownTypes && ownTypes->count(d) && !declaredByTypedef(d))
         {
           writePrivate(d);
-          counts.add("C++ classes and enumerations another source file defines too written private");
+          counts.add("C++ classes and enumerations whose name, or an enumerator, another file has too written private");
         }
         // (and a constant of its own, which has internal linkage without `static`, whose name another file spells, ownConstants)
         else if (!in.c && namespaceScope && !isHeader() && ownConstants && ownConstants->count(d))
