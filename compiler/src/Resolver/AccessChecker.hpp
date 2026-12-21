@@ -260,7 +260,8 @@
   // An alignas(N) written in class cls (on it, or on one of its data members), N under the class's
   // arguments; 1 when there is none or N is 0 (no effect), nothing when N is no constant. A typed union's
   // inline(N) limit too (limit: 0 is no limit's value either, nothing).
-  std::optional<int64_t> constDeclaredAlign(ClassDecl* cls, Expr* alignment, const Subst* sp, int depth, bool limit = false);
+  // (in: the scope its names are looked up in, a member's alignas its class's; none: the class's, its own alignas's)
+  std::optional<int64_t> constDeclaredAlign(ClassDecl* cls, Expr* alignment, const Subst* sp, int depth, bool limit = false, Scope* in = nullptr);
   // Whether the alternative (a storage member of typed union u, of type altTy) is kept on the heap:
   // u is `inline(N)` and altTy is larger than N bytes (design.md 8.5, "inline(N)"); none when not known.
   std::optional<bool> constBoxedAlternative(ClassDecl* u, const Ty* altTy, const Subst* sp, int depth);
