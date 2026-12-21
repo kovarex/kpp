@@ -6,6 +6,7 @@ namespace lib {
 
 struct Box {
   i32 value = 0;
+  Box() = delete;
   template <class T>
   Box(std::InPlaceType<T>, i32 v) : value(v + i32(sizeof(T))) {}
   Box(std::InPlaceTag, i32 v) : value(-v) {}
