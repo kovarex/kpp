@@ -3079,6 +3079,7 @@
             f->body->token < toks.size() && f->endToken > 0 && f->endToken <= toks.size())
           if (Decl* cls = global.owningClass(f))
             memberBodies.push_back({toks[f->body->token].offset, endOffset(f->endToken - 1), cls});
+        collectStreamClassRange(n);
         if (n->kind == NodeKind::NameExpr)
           nameExprTokens.insert(n->token);
         else if (n->kind == NodeKind::LabelStmt)
@@ -4419,6 +4420,9 @@
     // it includes bring in (convertToKpp: a header's `using namespace std;` or `using std::NAME;` outside functions and
     // classes, in the namespace it is written in): where C++ finds std's names bare (stdFoundBare).
     std::vector<std::pair<uint32_t, uint32_t>> stdDirectiveRanges;
+    // The tokens of this file's classes derived from a stream of the library, and of their member functions defined
+    // outside them, from the first to one past the last, where C++ finds `ios_base` bare (streamBaseNameAt).
+    std::vector<std::pair<uint32_t, uint32_t>> streamClassRanges;
     std::vector<std::pair<uint32_t, uint32_t>> ownStdBlocks; // (of them, the program's own blocks of namespace std)
     const std::vector<StdNamesFound>* headerStdNames = nullptr;
     // The program's namespaces of a name that a namespace declares inside another namespace of the name's (Blender's

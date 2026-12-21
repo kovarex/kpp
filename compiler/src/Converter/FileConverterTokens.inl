@@ -2183,6 +2183,73 @@
         return false;
       return stdFoundAt(std::string(spelling(i)), toks[i].offset, i + 1 < toks.size() && toks[i + 1].is(P::ColonColon), i);
     }
+    // Whether a class derives from a stream of the library (`class fstream : public std::fstream`, or `: public fstream`
+    // after `using namespace std;`, the name declared by nothing of the program), directly or through classes of the
+    // program.
+    bool derivesFromStdStream(const ClassDecl* c, int depth) const
+    {
+      static const std::set<std::string_view> streams = {
+        "ios_base", "ios", "basic_ios", "istream", "ostream", "iostream", "basic_istream", "basic_ostream", "basic_iostream",
+        "ifstream", "ofstream", "fstream", "basic_ifstream", "basic_ofstream", "basic_fstream", "istringstream",
+        "ostringstream", "stringstream", "basic_istringstream", "basic_ostringstream", "basic_stringstream"};
+      if (!c || depth > 16)
+        return false;
+      for (const ClassDecl::Base& b : c->bases)
+      {
+        if (!b.type || b.type->kind != NodeKind::NamedType)
+          continue;
+        auto* named = static_cast<const NamedType*>(b.type);
+        const QualifiedName& name = named->name;
+        if (name.empty() || name.last().symbol == UINT32_MAX)
+          continue;
+        bool written = name.parts.size() == 1 && !named->resolved;
+        if (name.parts.size() == 2 && name.parts[0].symbol != UINT32_MAX && symbols.name(name.parts[0].symbol) == "std")
+          written = true;
+        if (written && streams.count(symbols.name(name.last().symbol)))
+          return true;
+        if (named->resolved)
+          if (Decl* def = global.definitionOf(named->resolved); def && def->kind == NodeKind::ClassDecl &&
+                                                                 derivesFromStdStream(static_cast<const ClassDecl*>(def), depth + 1))
+            return true;
+      }
+      return false;
+    }
+    // (run's walk, for each node: streamClassRanges)
+    void collectStreamClassRange(Node* n)
+    {
+      if (in.c || (n->kind != NodeKind::ClassDecl && n->kind != NodeKind::FunctionDecl) || static_cast<Decl*>(n)->endToken == 0)
+        return;
+      const ClassDecl* cls = nullptr;
+      if (n->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(n)->isDefinition)
+        cls = static_cast<ClassDecl*>(n);
+      else if (n->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(n)->name.parts.size() >= 2)
+        if (Decl* owner = global.owningClass(static_cast<Decl*>(n)))
+          if (Decl* def = global.definitionOf(owner); def && def->kind == NodeKind::ClassDecl)
+            cls = static_cast<const ClassDecl*>(def);
+      if (cls && derivesFromStdStream(cls, 0))
+        streamClassRanges.push_back({n->token, static_cast<Decl*>(n)->endToken});
+    }
+    // Whether the bare `ios_base` at token i is the library's, as C++ finds it in a class derived from a stream of the
+    // library and in that class's member functions defined outside it: the injected name of the stream's base std::ios_base
+    // ([class.pre] 2), which kpp's class (std::FileStream, ...) has not. Blender's blenlib fstream, derived from
+    // std::fstream, writes `ios_base::openmode mode = ios_base::in | ios_base::out` (4 "not declared" until 2026-12-21).
+    // Not where a local, or a member of the class, of the name hides it; a namespace's ios_base around the class does not,
+    // as C++ looks in the class and its bases first.
+    bool streamBaseNameAt(uint32_t i) const
+    {
+      if (streamClassRanges.empty() || toks[i].getKind() != TokenKind::Identifier || spelling(i) != "ios_base" ||
+          (i > 0 && (toks[i - 1].is(P::Dot) || afterMemberArrow(i) || toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Tilde))))
+        return false;
+      if (!std::any_of(streamClassRanges.begin(), streamClassRanges.end(), [&](const auto& r) { return r.first <= i && i < r.second; }))
+        return false;
+      uint32_t offset = toks[i].offset;
+      for (const auto* locals : {&localNames, &localTypeNames})
+        if (auto l = locals->find("ios_base"); l != locals->end())
+          for (auto [declared, end] : l->second)
+            if (declared <= offset && offset < end)
+              return false;
+      return !declaredNameAt(i) && !classMemberNamedAt("ios_base", offset);
+    }
     // stdFoundBare's rules for a bare name at offset, before `::` or not: those of its place, and with token, the name's
     // token, those of the token too (a name declared there, a member reached through `.` or `->`, offsetof's member). A
     // name in a macro's text written out at offset has no token (qualifyDirectiveNames, which looks at the text itself).
@@ -5885,12 +5952,14 @@
         bool qualifiedStd = t.getKind() == TokenKind::Identifier && spelling(i) == "std" && toks[i + 1].is(P::ColonColon) &&
                             toks[i + 2].getKind() == TokenKind::Identifier;
         uint32_t qualifiedOther = qualifiedStd ? UINT32_MAX : stdFoundQualified(i);
-        if (qualifiedStd || qualifiedOther != UINT32_MAX || stdFoundBare(i))
+        if (qualifiedStd || qualifiedOther != UINT32_MAX || stdFoundBare(i) || streamBaseNameAt(i))
         {
           const uint32_t n = qualifiedStd ? i + 2 : qualifiedOther != UINT32_MAX ? qualifiedOther : i;
           std::string name(spelling(n));
           if (qualifiedOther != UINT32_MAX)
             counts.add("std names qualified with a namespace whose header's using-declaration or directive finds them converted as the library's");
+          else if (!qualifiedStd && streamBaseNameAt(i))
+            counts.add("bare ios_base in classes derived from a stream of the library converted as the library's");
           else if (!qualifiedStd)
             counts.add("bare std names a using-directive or a header's using-declaration finds converted as the library's");
           if (qualifiedStd && variants && !variants->all.empty() && (name == "get" || name == "holds_alternative" || name == "get_if" || name == "visit"))
