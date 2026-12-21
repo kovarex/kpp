@@ -15822,6 +15822,19 @@ auto GlobalScope::Impl::Walker::typeOfUnaryOperator(UnaryExpr* u, OperatorCall& 
   P op = P(u->op);
   if (op == P::Amp && !u->postfix && t && impl.isText(t) && !inGenericTemplate())
     reportTextError(u->token, textStored("pointed to"));
+  // `&s.bits`, and offsetof(S, bits) (`&((S*)nullptr)->bits`): a bit-field has no address of its own, and C++ refuses both
+  // ([expr.unary.op] 3, [support.types.layout] 1). Until 2026-12-21 they gave its storage unit's address and offset, silently.
+  if (op == P::Amp && !u->postfix)
+  {
+    const Expr* named = u->operand;
+    while (named && named->kind == NodeKind::ParenExpr)
+      named = static_cast<const ParenExpr*>(named)->inner;
+    if (named && named->kind == NodeKind::MemberExpr)
+      if (Decl* d = static_cast<const MemberExpr*>(named)->resolved;
+          d && d->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(d)->bitfield && !(d->flags & DF_Static) && !static_cast<VariableDecl*>(d)->name.empty())
+        reportTextError(u->token, "the address of the bit-field " + std::string(symbols.name(static_cast<VariableDecl*>(d)->name.last().symbol)) +
+                                      ": a bit-field has no address of its own, nor an offset offsetof gives (C++ refuses both, [expr.unary.op] 3)");
+  }
   if (op == P::Ellipsis)
     return t;
   if (!s || !s->isKnown())
