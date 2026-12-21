@@ -4404,7 +4404,8 @@ namespace
     bool startsNoParameter(int i) const { return at(Kw::new_, i) || (at(P::Amp, i) && (atIdent(i + 1) || at(P::ColonColon, i + 1))); }
 
     // At token i: a type named by a name (qualified, with template arguments) with no `*` or `&` after it, then a name
-    // that a `,`, `)`, `=` or `[` follows: a parameter's type and name, `int32 count` or `TArray<int32> items`.
+    // that a `,`, `)`, `=` or `[` follows: a parameter's type and name, `int32 count` or `TArray<int32> items`. Not a
+    // type that kpp's `T^` ends: in C++ `a ^ b` is an exclusive or.
     bool namedTypeAndNameAhead(int i)
     {
       if (!atIdent(i) && !at(P::ColonColon, i))
@@ -4417,7 +4418,7 @@ namespace
       uint32_t nodes = out.nodeCount;
       pos += i;
       Type* t = parseType();
-      bool result = t && !inRecovery && t->kind == NodeKind::NamedType && atIdent() &&
+      bool result = t && !inRecovery && t->kind == NodeKind::NamedType && !toks[pos - 1].is(P::Caret) && atIdent() &&
                     (at(P::Comma, 1) || at(P::RParen, 1) || at(P::Assign, 1) || (at(P::LBracket, 1) && !at(P::LBracket, 2)));
       restore(save);
       scratch.resize(mark);
