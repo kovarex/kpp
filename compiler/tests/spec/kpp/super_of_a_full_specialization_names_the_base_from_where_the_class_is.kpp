@@ -1,0 +1,37 @@
+// spec: a full specialization (`template<> class Vec<Real, 3> : public math::Vec<Real>`) has no parameters, so its `super` names the first base from where the class is, as any class's does (design.md 23f): a name in its base clause that the base also has as a member (Unreal's Chaos::TVector over UE::Math::TVector, whose `using FReal = T;` meets Chaos's FReal) is no error, and in the body the name is the base's member as in C++
+namespace math
+{
+  template<typename T>
+  struct Vec
+  {
+    using Real = T;
+
+    T x = 0;
+  };
+}
+
+namespace physics
+{
+  using Real = f64;
+
+  template<typename T, i32 n>
+  class Vec
+  {
+  };
+
+  template<>
+  class Vec<Real, 3> : public math::Vec<Real>
+  {
+  public:
+    Real twice() const { return this.x * 2; }
+    i32 size() const { return i32(sizeof(super::Real)); }
+  };
+}
+
+i32 main()
+{
+  physics::Vec<f64, 3> v;
+  v.x = 1.5;
+  std::println(v.twice(), " ", v.size());
+  return 0;
+}
