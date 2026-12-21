@@ -3190,6 +3190,8 @@
         }
         std::stable_sort(edits.begin(), edits.end(), byOffset);
       }
+      // printf's `*` widths and precisions, now that the rewrites inside them are known
+      applyPrintfStars();
       // {fmt}'s calls whose fields read their arguments out of order, now that the rewrites inside them are known
       applyFmtReordered(byOffset);
       // Local macros, now that their arguments' rewrites are known: each use becomes one replacement,

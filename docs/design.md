@@ -1910,8 +1910,13 @@ format), each conversion its argument as the piece that writes it:
   read by `%u` keeps its `u32(x)`.
 - `%s` is the String a `.c_str()` came from, C text the pointer itself (a `.c_str()` or `.what()` call's whatever the
   class), and an unknown type's `(const char*)(x)`, as printf read it. `%5.2f` is `alignRight(fixed(x, 2), 5)`, `%08x`
-  `hex(x, 8)`, `%#010x` `"0x", hex(x, 8)`, `%c` `char(x)`, `%p` `address(p)`. A `*` width is the argument before the
-  value, the piece's width. `::` goes before a library name that a member, local or parameter hides.
+  `hex(x, 8)`, `%#x` `withPrefix(hex(x))`, `%#010x` `zeroPadded(withPrefix(hex(x)), 10)`, `% d` `withSpace(x)`, `%.4d`
+  `minDigits(x, 4)`, `%.8s` `counted(p, 8)`, `%c` `char(x)`, `%lc` `wideChar(x)`, `%p` `address(p)`. A `*` width or
+  precision is the argument before the value, any expression, which the piece takes after it: `"%*s", depth * 2, name` is
+  `alignRight(name, depth * 2)`. A flag that C ignores for the conversion (`+` of `%u`) writes nothing. In a program with
+  trio the ` ` and `#` flags, a precision of an integer or a literal one of text, a `*` one of a number, `%0*d`, `%lc`
+  and `+` of an unsigned conversion stay calls of ssprintf, whose text is trio's. `::` goes before a library name that a
+  member, local or parameter hides.
 - std::to_string is chosen by the overload C++ calls for its argument: an integer's is `toString(x)`, a floating
   value's `toString(fixed(x, 6))` (std::to_string writes C's `%f`), and a value whose type the converter does not know
   a template of the program's that picks among those by the type the compiler knows.
@@ -1922,8 +1927,8 @@ format), each conversion its argument as the piece that writes it:
   C-variadic, its calls too. A format chosen at run time passes as one piece of a run-time formatting call, or the
   format alone as C text.
 - Left as C writes them, each counted in the conversion report: a write into a buffer (`snprintf`, `sprintf`), a
-  conversion without a piece (the ' ' and `'` flags, `%E` `%G` `%a`, precision on integers and strings, wide strings),
-  and calls inside macros whose expansion the rewrite does not see.
+  conversion without a piece (the `'` flag, `#` of a floating conversion, `%E` `%G` `%a`, `%Lf`), and calls inside
+  macros whose expansion the rewrite does not see.
 
 **{fmt} as pieces.** A `fmt::format` call with a literal format, `FMT_STRING(literal)`, `fmt::runtime(literal)` (whose
 fields the pieces check when compiling, where {fmt} checks them when it runs) or a macro that is its one argument
