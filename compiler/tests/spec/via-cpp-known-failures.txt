@@ -9,6 +9,7 @@ build interop/gcc_asm_statements  GCC's asm statements: the writer writes the co
 build kpp/server_asm_statement_moved_and_edited  GCC's asm statement, as interop/gcc_asm_statements
 fails kpp/folded_code_named_as_no_instance  the C++ back end folds no instances: each caller is its own function, named by the C++ compiler
 fails kpp/coff_halves_merged_codeview  the PDB has the C++ back end's functions, as the C++ compiler names them: no module's object is two merged halves
+fails kpp/debug_info_describes_global_variables_and_enumerators  the PDB has the C++ compiler's CodeView of the C++ back end's code: dbghelp finds no size for origin's type there (the snippet checks the CodeView kpp's own back ends write)
 fails kpp/debug_names_spell_a_specialisation_by_its_arguments  the PDB has the C++ back end's classes and functions, as the C++ compiler names them
 fails kpp/tpde_windows_catches_by_scope_table  TPDE's scope tables: the C++ back end's functions are the C++ compiler's, with __CxxFrameHandler's data where the snippet reads __C_specific_handler's scope table
 fails kpp/tpde_windows_cleanup_funclets  TPDE's funclets: the C++ back end's functions are the C++ compiler's, with __CxxFrameHandler's data where the snippet reads __C_specific_handler's scope table
