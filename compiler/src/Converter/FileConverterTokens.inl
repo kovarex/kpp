@@ -5027,8 +5027,24 @@
         // nothing on Linux, `__cdecl` on Windows, which means nothing on x64): it goes too.
         uint32_t macro = in.c && t.is(P::LParen) && i + 4 < toks.size() && toks[i + 1].getKind() == TokenKind::Identifier &&
                                  isAllCapsName(spelling(i + 1)) && toks[i + 2].getKind() == TokenKind::Identifier ? 1 : 0;
-        if (t.is(P::LParen) && i > 0 && i + 3 + macro < toks.size() && toks[i + 1 + macro].getKind() == TokenKind::Identifier &&
-            toks[i + 2 + macro].is(P::RParen) && toks[i + 3 + macro].is(P::LParen) && !inFunctionBody(t.offset) && !inDeclarationExpression(i))
+        // (a qualified name too, a member function's defined outside its class: `template<typename T> T (Limits<T>::max)()`)
+        uint32_t close = i + 2 + macro;
+        if (!in.c && t.is(P::LParen))
+          while (close + 2 < toks.size() && (toks[close].is(P::ColonColon) || toks[close].is(P::Less)))
+          {
+            if (toks[close].is(P::Less))
+            {
+              uint32_t end = ::closingAngle(toks, close);
+              if (end >= toks.size() - 1 || !toks[end + 1].is(P::ColonColon))
+                break;
+              close = end + 1;
+            }
+            if (toks[close + 1].getKind() != TokenKind::Identifier)
+              break;
+            close += 2;
+          }
+        if (t.is(P::LParen) && i > 0 && close + 1 < toks.size() && toks[i + 1 + macro].getKind() == TokenKind::Identifier &&
+            toks[close].is(P::RParen) && toks[close + 1].is(P::LParen) && !inFunctionBody(t.offset) && !inDeclarationExpression(i))
         {
           static const std::set<std::string_view> typeWords = {"void", "char", "short", "int", "long", "float", "double", "bool", "signed",
                                                                "unsigned", "const", "volatile", "auto"};
@@ -5044,9 +5060,10 @@
               remove(t.offset, t.length);
             if (macro)
               remove(toks[i + 1].offset, toks[i + 1].length);
-            remove(toks[i + 2 + macro].offset, toks[i + 2 + macro].length);
+            remove(toks[close].offset, toks[close].length);
             counts.add("parenthesized declarator names unwrapped");
-            i += 2 + macro;
+            if (close == i + 2 + macro) // (a qualified name's parts are converted as they are outside parentheses)
+              i = close;
             continue;
           }
         }
