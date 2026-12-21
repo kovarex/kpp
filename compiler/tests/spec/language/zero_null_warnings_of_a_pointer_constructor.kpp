@@ -1,0 +1,26 @@
+// spec: --zero-null-warnings: a literal 0 that a class's constructor converting a pointer takes as a null pointer, beside one explicit by default that takes a number, is a warning, for fix-null.py to write nullptr, and the program builds and runs as C++ reads it: the pointer's constructor called
+// kpp: --zero-null-warnings --diagnostic-columns
+// warning: zero_null_warnings_of_a_pointer_constructor.kpp:14:15: warning: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+// warning: zero_null_warnings_of_a_pointer_constructor.kpp:18:41: warning: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+struct Name
+{
+  u64 hash;
+  Name() : hash(0) {}
+  Name(u64 number) : hash(number + 10) {}
+  implicit Name(const char* text) : hash(text ? 2 : 1) {}
+};
+struct Holder
+{
+  Name name = 0;
+};
+u64 hashOf(Name name)
+{
+  Name chosen = name.hash == 1 ? name : 0;
+  return chosen.hash;
+}
+int main()
+{
+  Name none;
+  std::println(Holder{}.name.hash, " ", hashOf(none), " ", Name(0ull).hash);
+  return 0;
+}
