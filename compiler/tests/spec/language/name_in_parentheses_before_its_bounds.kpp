@@ -1,0 +1,18 @@
+// spec: a declarator's name in parentheses before its bounds, `Vector4(rows)[3]`, is its name and bounds ([dcl.decl] 4: the parentheses change nothing): an array of three, a parameter here (`10 8`)
+// unreal: StaticMeshResources.h's `void SetInstanceTransformInternal(int32 InstanceIndex, FVector4f(Transform)[3]) const`: "expected ')' after parameters (at '(')"
+struct Vector4
+{
+  f32 x = 0;
+  f32 y = 0;
+};
+
+f32 sum(Vector4(rows)[3]) { return rows[0].x + rows[1].y + rows[2].x; }
+f32 corner(const Vector4(grid)[2][2], i32 n) { return grid[1][1].x * n; }
+
+i32 main()
+{
+  Vector4 v[3] = {Vector4(1, 2), Vector4(3, 4), Vector4(5, 6)};
+  Vector4 g[2][2] = {{Vector4(1, 1), Vector4(2, 2)}, {Vector4(3, 3), Vector4(4, 4)}};
+  std::println(sum(v), " ", corner(g, 2));
+  return 0;
+}

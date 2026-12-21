@@ -1,0 +1,23 @@
+// spec: a local whose specifiers follow its type, `Desc<2, T...> static const d(...);`, is a static local, as `static const Desc<2, T...> d(...);` is ([dcl.spec] 1): built once, the same object in each call (`breadcrumb 1 true`)
+// unreal: RHIBreadcrumbs.h's RHI_BREADCRUMB_PRIVATE_DEFINE, `TRHIBreadcrumbDesc<...> static const Desc(...);`: "expected ';' after expression (at 'static')"
+template <i32 N, typename... T> struct Desc
+{
+  const char* name;
+  i32 made;
+};
+
+i32 built = 0;
+
+template <typename... V> const Desc<2, V...>* describe(V...)
+{
+  Desc<2, V...> static const d("breadcrumb", ++built);
+  return &d;
+}
+
+i32 main()
+{
+  const Desc<2, i32, f64>* a = describe(1, 2.0);
+  const Desc<2, i32, f64>* b = describe(3, 4.0);
+  std::println(a->name, " ", built, " ", a == b);
+  return 0;
+}
