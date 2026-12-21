@@ -3632,7 +3632,8 @@ auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*
   }
   if (keep && result->isKnown() && !containsAuto(result) && !mentionsUnknown(result) && !level.tripped() && !cutFromOutside && lookupCuts == cuts &&
       !(exact && layoutNeeded))
-    keptShard.keep(std::make_unique<DeclaredAnswer>(DeclaredAnswer{d, keptFile, *subst, exact, keptHash, result, collected->uses, level.needed()}), same);
+    keptShard.keep(std::make_unique<DeclaredAnswer>(DeclaredAnswer{d, keptFile, *subst, exact, keptHash, result, collected->uses, level.needed()}),
+                   same);
   if (useCache && result->isKnown() && !containsAuto(result) && !level.tripped() && !cutFromOutside)
     if (std::optional<uint32_t> needed = packNesting(level.needed()))
     {
@@ -3674,8 +3675,8 @@ auto GlobalScope::Impl::defaultArgument(TemplateParamDecl* p, const Decl* holder
   typesInProgress.push_back({p, &subst, file, cachedLevels});
   const Ty* result = templateArgument(p->defaultArg, p, ctx, 0);
   typesInProgress.pop_back();
-  if (result && result->isKnown() && !containsAuto(result) && !mentionsUnknown(result) && !level.tripped() && !level.cutFromOutside() && lookupCuts == cuts &&
-      !(exact && layoutNeeded))
+  if (result && result->isKnown() && !containsAuto(result) && !mentionsUnknown(result) && !level.tripped() && !level.cutFromOutside() &&
+      lookupCuts == cuts && !(exact && layoutNeeded))
     shard.keep(std::make_unique<DeclaredAnswer>(DeclaredAnswer{p, file, subst, exact, hash, result, collected.uses, level.needed()}), same);
   return result;
 }

@@ -2916,7 +2916,8 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
       return hit->value;
     }
   // (in progress whether for a static_assert or not)
-  auto arguments = [](const std::vector<const void*>& k) { return Span<const void* const>{k.data(), uint32_t(k.size() - (k.back() == &inStaticAssert ? 1 : 0))}; };
+  auto arguments = [](const std::vector<const void*>& k)
+  { return Span<const void* const>{k.data(), uint32_t(k.size() - (k.back() == &inStaticAssert ? 1 : 0))}; };
   for (const ValueInProgress& p : valuesInProgress)
     if (Span<const void* const> a = arguments(*p.key), b = arguments(key); std::equal(a.begin(), a.end(), b.begin(), b.end()))
     {
