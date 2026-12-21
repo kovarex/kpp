@@ -3,12 +3,14 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #pragma once
 
+#include <llvm/ADT/SmallPtrSet.h>
 #include <llvm/ADT/SmallString.h>
 #include <llvm/ADT/SmallVector.h>
 #include <llvm/Analysis/ConstantFolding.h>
 #include <llvm/IR/Comdat.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/DebugInfoMetadata.h>
+#include <llvm/IR/DebugProgramInstruction.h>
 #include <llvm/IR/GlobalIFunc.h>
 #include <llvm/IR/GlobalObject.h>
 #include <llvm/IR/GlobalValue.h>
@@ -175,6 +177,15 @@ struct LLVMCompilerBase : public LLVMCompiler,
   std::vector<std::pair<u32, const llvm::DILocation *>> debug_rows;
   std::vector<std::pair<const llvm::AllocaInst *, i32>> debug_slots;
   const llvm::DILocation *debug_return = nullptr;
+  /// kpp: the addresses the function's variable declarations name that are
+  /// no static allocas with a slot (debug_find_addresses), each kept in a
+  /// slot of the frame for debug_writer once defined
+  /// (DebugFunction::addresses).
+  llvm::SmallPtrSet<const llvm::Value *, 8> debug_declared;
+  std::vector<std::pair<const llvm::Value *, i32>> debug_addresses;
+  /// (those the prologue defines: arguments, over-aligned static allocas;
+  /// written before the body's first instruction)
+  std::vector<const llvm::Value *> debug_declared_entry;
 
   enum class LibFunc {
     divti3,
@@ -447,6 +458,9 @@ public:
     debug_rows.clear(); // kpp
     debug_slots.clear();
     debug_return = nullptr;
+    debug_declared.clear();
+    debug_addresses.clear();
+    debug_declared_entry.clear();
 
     // Reuse/release memory for stored constants from previous function
     const_allocator.reset();
@@ -508,6 +522,85 @@ public:
     }
   }
 
+  /// kpp: the addresses the function's variable declarations name that are
+  /// no static allocas with a slot (an argument, a capture's field: a
+  /// getelementptr; an over-aligned or dynamic alloca), whose values TPDE
+  /// writes into slots of the frame (debug_store_address), so that a debugger
+  /// finds the variable there for the whole function, as an alloca's; each
+  /// such value's liveness counts the write as one more use, at its
+  /// definition (the prologue's: the body's first instruction).
+  void debug_find_addresses() {
+    auto declared = [&](const llvm::Value *address) {
+      if (!address || !address->getType()->isPointerTy()) {
+        return;
+      }
+      if (auto *inst = llvm::dyn_cast<llvm::Instruction>(address)) {
+        // (a static alloca's place is its slot, unless the prologue allocates
+        // it (CompilerBase::compile_func: over-aligned or too large); a phi, a
+        // terminator or a token is no value written after its instruction)
+        if (llvm::isa<llvm::AllocaInst>(inst) &&
+            this->adaptor->inst_fused(inst) &&
+            this->adaptor->val_alloca_align(inst) <= 16 &&
+            this->adaptor->val_alloca_size(inst) <=
+                Derived::MaxStaticAllocaSize) {
+          return;
+        }
+        if (llvm::isa<llvm::PHINode>(inst) ||
+            inst->isTerminator() || inst->getType()->isTokenTy()) {
+          return;
+        }
+      } else if (!llvm::isa<llvm::Argument>(address)) {
+        return;
+      }
+      const u32 idx = u32(this->adaptor->val_local_idx(address));
+      if (idx >= this->analyzer.liveness.size()) {
+        return;
+      }
+      auto &liveness = this->analyzer.liveness[idx];
+      // (not defined in a block the function reaches)
+      if (liveness.epoch != this->analyzer.liveness_epoch ||
+          liveness.ref_count == 0) {
+        return;
+      }
+      if (!debug_declared.insert(address).second) {
+        return;
+      }
+      ++liveness.ref_count;
+      // (a static alloca is no instruction compiled: the prologue defines it)
+      if (llvm::isa<llvm::Argument>(address) ||
+          (llvm::isa<llvm::AllocaInst>(address) &&
+           this->adaptor->inst_fused(llvm::cast<llvm::Instruction>(address)))) {
+        debug_declared_entry.push_back(address);
+      }
+    };
+    for (const llvm::BasicBlock &block : *this->adaptor->cur_func) {
+      for (const llvm::Instruction &inst : block) {
+        for (llvm::DbgVariableRecord &record :
+             llvm::filterDbgVars(inst.getDbgRecordRange())) {
+          if (record.isDbgDeclare()) {
+            declared(record.getVariableLocationOp(0));
+          }
+        }
+        if (auto *declare = llvm::dyn_cast<llvm::DbgDeclareInst>(&inst)) {
+          declared(declare->getAddress());
+        }
+      }
+    }
+  }
+
+  bool debug_declared_has(const llvm::Value *value) const {
+    return !debug_declared.empty() && debug_declared.contains(value);
+  }
+
+  /// kpp: writes a declared address's value into a slot of its own, the use
+  /// debug_find_addresses counted.
+  void debug_store_address(const llvm::Value *value) {
+    auto [ref, part] = this->val_ref_single(value);
+    const i32 slot = this->allocate_stack_slot(8);
+    derived()->spill_reg(part.load_to_reg(), slot, 8);
+    debug_addresses.emplace_back(value, slot);
+  }
+
   void debug_static_alloca(IRValueRef value, i32 frame_off) {
     if (this->debug_writer) {
       debug_slots.emplace_back(llvm::cast<llvm::AllocaInst>(value), frame_off);
@@ -536,6 +629,7 @@ public:
         .size = size,
         .rows = debug_rows,
         .slots = debug_slots,
+        .addresses = debug_addresses,
     });
   }
 
@@ -645,6 +739,9 @@ void LLVMCompilerBase<Adaptor, Derived, Config>::analysis_end() {
   if (time_entry) {
     llvm::timeTraceProfilerEnd(time_entry);
     time_entry = llvm::timeTraceProfilerBegin("TPDE_CodeGen", "");
+  }
+  if (this->debug_writer) { // kpp
+    debug_find_addresses();
   }
 }
 
@@ -1599,12 +1696,25 @@ bool LLVMCompilerBase<Adaptor, Derived, Config>::compile_inst(
 
   if (this->debug_writer) [[unlikely]] { // kpp
     debug_instruction(i);
+    if (!debug_declared_entry.empty()) {
+      // (the body's first instruction: the slots of what the prologue defined)
+      for (const llvm::Value *value : debug_declared_entry) {
+        debug_store_address(value);
+      }
+      debug_declared_entry.clear();
+    }
   }
 
   const ValInfo &val_info = this->adaptor->val_info(i);
   assert(i->getOpcode() < fns.size());
   const auto [compile_fn, arg] = fns[i->getOpcode()];
-  return (derived()->*compile_fn)(i, val_info, arg);
+  if (!(derived()->*compile_fn)(i, val_info, arg)) {
+    return false;
+  }
+  if (debug_declared_has(i)) [[unlikely]] { // kpp
+    debug_store_address(i);
+  }
+  return true;
 }
 
 template <typename Adaptor, typename Derived, typename Config>
@@ -4443,13 +4553,16 @@ bool LLVMCompilerBase<Adaptor, Derived, Config>::compile_gep(
       first_idx = false;
     }
 
-    if (!gep->hasOneUse()) {
+    // (kpp: a declared address is a value of its own, written into its slot
+    // after its instruction: debug_store_address)
+    if (!gep->hasOneUse() || debug_declared_has(gep)) {
       break;
     }
 
     // Try to fuse next instruction
     next_val = gep->getNextNode();
-    if (gep->use_begin()->getUser() != next_val) {
+    if (gep->use_begin()->getUser() != next_val ||
+        debug_declared_has(next_val)) {
       next_val = nullptr;
       break;
     }

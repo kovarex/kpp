@@ -21,6 +21,7 @@ struct AllocaInst;
 struct Function;
 struct GlobalValue;
 struct Module;
+struct Value;
 } // namespace kir
 
 namespace tpde::elf {
@@ -42,6 +43,12 @@ struct DebugFunction {
   /// Each static alloca's place in the frame: rbp plus this, once the
   /// prologue has run.
   std::span<const std::pair<const kir::AllocaInst *, int32_t>> slots;
+  /// Each address a variable's declaration names that is no static alloca
+  /// in slots (an argument, a capture's field, an over-aligned or dynamic
+  /// alloca): the slot of the frame, rbp plus this, TPDE wrote it into once
+  /// its value was defined (the prologue's: before the body's first
+  /// instruction), as a debugger reads the variable through the slot.
+  std::span<const std::pair<const kir::Value *, int32_t>> addresses;
 };
 
 /// kpp: writes a module's debug information into TPDE's object.

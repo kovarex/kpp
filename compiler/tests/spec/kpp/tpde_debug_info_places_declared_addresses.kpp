@@ -1,0 +1,69 @@
+// spec: in a debug build with --debug-info by TPDE (linux x86-64), a variable whose declaration names an address that is not a slot of the frame has a place in the debug information, as one in an alloca of its own has: a returned local built in the caller's storage (its sret argument) and a lambda's captures, by value and by reference (fields of the lambda's object), and a local aligned to more than 16 bytes, which TPDE's prologue allocates; TPDE keeps each such address in a slot of the frame, written once its value is defined (an argument's before the body), and the debug information reads the variable through it, so a debugger shows them where it showed them optimized out; the program runs as without the slots (`made 5`, `sum made 33`, `scaled 331`, `331 30 9`)
+// found by task C4 of TPDE's Windows port (2026-12-21): with --debug-info, 13,297 variables of TPDE's functions in the game's linux build had no place (by-address parameters, sret results, captures, 5 over-aligned allocas), 0 now; KPP_TEST_UNPLACED_VARIABLES names each one TPDE's debug information places nowhere
+// target: linux (TPDE's debug information on linux, its DWARF; Windows' CodeView is written by LLVM alone)
+// arch: x86_64 (TPDE's processor)
+// env: KPP_TEST_UNPLACED_VARIABLES=1
+// kpp: --debug-info
+// no-warning: TPDE's debug information places variable
+struct Big
+{
+  i64 a = 0;
+  i64 b = 0;
+  i64 c = 0;
+  std::String name;
+};
+
+[[noinline]] i64 sum(Big big, i32 extra)
+{
+  i64 total = big.a + big.b + big.c + extra;
+  std::println("sum ", big.name, " ", total);
+  return total;
+}
+
+[[noinline]] Big made(i64 seed)
+{
+  Big result;
+  result.a = seed;
+  result.b = seed * 2;
+  result.c = seed * 3;
+  result.name = "made";
+  std::println("made ", result.a);
+  return result;
+}
+
+struct alignas(64) Lane
+{
+  i64 value = 0;
+};
+
+class Counter
+{
+public:
+  i64 addAll(const std::Vector<i64>& values)
+  {
+    std::forEach(values.begin(), values.end(), [&this](i64 value) { this.total += value; });
+    return this.total;
+  }
+
+  i64 total = 0;
+};
+
+int main()
+{
+  i32 factor = 7;
+  i64 offset = 100;
+  auto scaled = [&factor, offset](i64 x)
+  {
+    i64 y = x * factor + offset;
+    std::println("scaled ", y);
+    return y;
+  };
+  Big big = made(5);
+  i64 s = sum(big, 3);
+  i64 t = scaled(s);
+  Counter counter;
+  Lane lane;
+  lane.value = 9;
+  std::println(t, " ", counter.addAll(std::Vector<i64>{5, 10, 15}), " ", lane.value);
+  return 0;
+}

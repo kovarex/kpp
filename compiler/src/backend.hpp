@@ -55,6 +55,10 @@ struct BackendOptions
   // module's functions with Windows' exception-handling pads are analyzed as TPDE analyzes a function, and checked
   // (tpde_kir::KirCompiler::check_funclet_layout): a note says what was found, a broken rule fails the module.
   bool funcletLayoutCheck = false;
+  // KPP_TEST_UNPLACED_VARIABLES (a test of the debug information TPDE's functions have): with tpde, a warning names each
+  // variable of TPDE's functions that its debug information (KirDwarf) gives no place, as a debugger would show it
+  // "optimized out".
+  bool unplacedVariables = false;
 };
 
 // Whether this kpp was built with LLVM's back end in it.

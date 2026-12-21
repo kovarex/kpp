@@ -23,6 +23,11 @@ into an x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR), on Linux (clang) or W
     offset, where the epilogue starts, where the function ended up and the prologue bytes removed after its body), and
     in tpde-llvm/src/LLVMCompilerBase.hpp a row of a line table where an instruction's location changes, given to
     `LLVMCompiler::debug_writer` (tpde-llvm/include/tpde-llvm/LLVMCompiler.hpp's DebugWriter, src/tpdedwarf.cpp's).
+    With a debug writer, an address a variable's declaration names that is no static alloca with a slot (an argument,
+    a capture's field, an over-aligned or dynamic alloca) is written into a slot of the frame of its own once defined
+    (`debug_find_addresses`, `debug_store_address`: its liveness counts the write as a use, at its definition, the
+    prologue's values' before the body's first instruction; such a getelementptr fuses with no instruction), and
+    `DebugFunction::addresses` gives the writer each slot, which it reads the variable through.
   - `LLVMCompiler::failed_functions`: the functions compile_to_elf could not compile, which kpp gives to LLVM.
   - `LLVMCompiler::function_sections`: a section of its own for each function and global variable, as clang's
     -ffunction-sections -fdata-sections, so that the linker drops those nothing uses.

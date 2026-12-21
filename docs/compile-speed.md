@@ -206,11 +206,17 @@ types and debug nodes they name). kpp merges the two objects of a module (src/el
 LLVM's object joins TPDE's of its name, as a link joins them, so that the object has one of each, as a DWARF reader of
 an object wants) and writes the DWARF of TPDE's functions itself (src/Kir/KirDwarf.cpp: lines, lexical blocks,
 parameters and locals, types, global variables), which gdb reads as it reads LLVM's and `llvm-dwarfdump --verify`
-finds no error in. The build's report counts the functions each compiled (`TPDE N
-functions, LLVM M`). kir's reader reads a module's pieces where they are (above, "Codegen"): each definition's
-metadata numbers from its base, its placeholders through the module's tables, and the attributes the driver gives each
-definition after its parameters (` uwtable`) beside the text; LLVM's slice is cut from the pieces too. A module kir's
-reader does not read (it reads what kpp writes) is compiled from LLVM's module of its text, which a warning says.
+finds no error in. A variable whose declaration names an address that is not a slot of the frame (a parameter passed
+by its address, a returned local built in the caller's storage, a lambda's capture, an over-aligned alloca) has that
+address kept in a slot of its own, written once its value is defined (the prologue's before the body), which the DWARF
+reads the variable through: `--debug-info` adds those writes to TPDE's code, which is otherwise the same.
+`KPP_TEST_UNPLACED_VARIABLES=1` warns of each variable of TPDE's functions its DWARF gives no place, which a debugger
+shows as optimized out (spec kpp/tpde_debug_info_places_declared_addresses). The build's report counts the functions
+each compiled (`TPDE N functions, LLVM M`). kir's reader reads a module's pieces where they are (above, "Codegen"):
+each definition's metadata numbers from its base, its placeholders through the module's tables, and the attributes
+the driver gives each definition after its parameters (` uwtable`) beside the text; LLVM's slice is cut from the
+pieces too. A module kir's reader does not read (it reads what kpp writes) is compiled from LLVM's module of its
+text, which a warning says.
 `KPP_KIR=off` has TPDE compile every module from LLVM's module of its whole text (the DWARF then src/tpdedwarf.cpp's),
 and `KPP_KIR=check` each module both ways, failing it where the two objects differ (written beside the module as
 `.kir.o` and `.llvm.o`) or kir's reader does not read the text; codegen then hands each module over as both its text

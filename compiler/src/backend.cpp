@@ -1182,11 +1182,17 @@ namespace
       for (; declared < llvmHalf.size(); ++declared)
         llvmHalf[declared]->setLinkage(kir::GlobalValue::AvailableExternallyLinkage);
       // (TPDE writes no DWARF of its own; on Windows none, nor CodeView: its functions have no debug information)
-      std::unique_ptr<tpde_kir::DebugWriter> debug = coff ? nullptr : kirDebugWriter(module);
+      std::vector<std::string> unplaced;
+      std::unique_ptr<tpde_kir::DebugWriter> debug =
+        coff ? nullptr : kirDebugWriter(module, options.unplacedVariables ? &unplaced : nullptr);
       compiler->debug_writer = debug.get();
       compiler->function_sections = options.functionSections;
       bool compiled = compiler->compile_to_object(module, tpdeObject);
       compiler->debug_writer = nullptr;
+      if (compiled)
+        for (const std::string& variable : unplaced)
+          fprintf(stderr, "%s: warning: TPDE's debug information places variable %s nowhere\n", options.path.c_str(),
+                  variable.c_str());
       if (!compiler->internal_error.empty())
       {
         // (TPDE's check of what it wrote failed: an error, never a function left to LLVM in silence)

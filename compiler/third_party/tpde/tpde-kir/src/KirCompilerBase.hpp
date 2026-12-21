@@ -186,6 +186,15 @@ struct KirCompilerBase : public KirCompiler,
   std::vector<std::pair<u32, u32>> debug_rows;
   std::vector<std::pair<const kir::AllocaInst *, i32>> debug_slots;
   u32 debug_return = 0;
+  /// kpp: the addresses the function's variable declarations name that are
+  /// no static allocas with a slot (debug_find_addresses), each kept in a
+  /// slot of the frame for debug_writer once defined
+  /// (DebugFunction::addresses).
+  llvm::SmallPtrSet<const kir::Value *, 8> debug_declared;
+  std::vector<std::pair<const kir::Value *, i32>> debug_addresses;
+  /// (those the prologue defines: arguments, over-aligned static allocas;
+  /// written before the body's first instruction)
+  std::vector<const kir::Value *> debug_declared_entry;
 
   enum class LibFunc {
     divti3,
@@ -491,6 +500,9 @@ public:
     debug_rows.clear(); // kpp
     debug_slots.clear();
     debug_return = 0;
+    debug_declared.clear();
+    debug_addresses.clear();
+    debug_declared_entry.clear();
 
     // Reuse/release memory for stored constants from previous function
     const_allocator.reset();
@@ -604,6 +616,76 @@ public:
     }
   }
 
+  /// kpp: the addresses the function's variable declarations name that are
+  /// no static allocas with a slot (an argument, a capture's field: a
+  /// getelementptr; an over-aligned or dynamic alloca), whose values TPDE
+  /// writes into slots of the frame (debug_store_address), so that a debugger
+  /// finds the variable there for the whole function, as an alloca's; each
+  /// such value's liveness counts the write as one more use, at its
+  /// definition (the prologue's: the body's first instruction).
+  void debug_find_addresses() {
+    const kir::Function *func = this->adaptor->cur_func;
+    for (unsigned i = 0; i < func->debugRecordCount; ++i) {
+      const kir::DebugRecord &record = func->debugRecords[i];
+      const kir::Value *address = record.location;
+      if (record.kind != kir::DebugRecord::Declare || !address ||
+          !address->getType()->isPointerTy()) {
+        continue;
+      }
+      if (auto *inst = llvm::dyn_cast<kir::Instruction>(address)) {
+        // (a static alloca's place is its slot, unless the prologue allocates
+        // it (CompilerBase::compile_func: over-aligned or too large); a phi, a
+        // terminator or a token is no value written after its instruction)
+        if (llvm::isa<kir::AllocaInst>(inst) &&
+            this->adaptor->inst_fused(inst) &&
+            this->adaptor->val_alloca_align(inst) <= 16 &&
+            this->adaptor->val_alloca_size(inst) <=
+                Derived::MaxStaticAllocaSize) {
+          continue;
+        }
+        if (llvm::isa<kir::PHINode>(inst) ||
+            inst->isTerminator() || this->adaptor->is_token_inst(inst)) {
+          continue;
+        }
+      } else if (!llvm::isa<kir::Argument>(address)) {
+        continue;
+      }
+      const u32 idx = u32(this->adaptor->val_local_idx(address));
+      if (idx >= this->analyzer.liveness.size()) {
+        continue;
+      }
+      auto &liveness = this->analyzer.liveness[idx];
+      // (not defined in a block the function reaches)
+      if (liveness.epoch != this->analyzer.liveness_epoch ||
+          liveness.ref_count == 0) {
+        continue;
+      }
+      if (!debug_declared.insert(address).second) {
+        continue;
+      }
+      ++liveness.ref_count;
+      // (a static alloca is no instruction compiled: the prologue defines it)
+      if (llvm::isa<kir::Argument>(address) ||
+          (llvm::isa<kir::AllocaInst>(address) &&
+           this->adaptor->inst_fused(llvm::cast<kir::Instruction>(address)))) {
+        debug_declared_entry.push_back(address);
+      }
+    }
+  }
+
+  bool debug_declared_has(const kir::Value *value) const {
+    return !debug_declared.empty() && debug_declared.contains(value);
+  }
+
+  /// kpp: writes a declared address's value into a slot of its own, the use
+  /// debug_find_addresses counted.
+  void debug_store_address(const kir::Value *value) {
+    auto [ref, part] = this->val_ref_single(value);
+    const i32 slot = this->allocate_stack_slot(8);
+    derived()->spill_reg(part.load_to_reg(), slot, 8);
+    debug_addresses.emplace_back(value, slot);
+  }
+
   void debug_static_alloca(IRValueRef value, i32 frame_off) {
     if (this->debug_writer) {
       debug_slots.emplace_back(llvm::cast<kir::AllocaInst>(value), frame_off);
@@ -632,6 +714,7 @@ public:
         .size = size,
         .rows = debug_rows,
         .slots = debug_slots,
+        .addresses = debug_addresses,
     });
   }
 
@@ -764,6 +847,9 @@ void KirCompilerBase<Adaptor, Derived, Config>::analysis_end() {
   if (time_entry) {
     llvm::timeTraceProfilerEnd(time_entry);
     time_entry = llvm::timeTraceProfilerBegin("TPDE_CodeGen", "");
+  }
+  if (this->debug_writer) { // kpp
+    debug_find_addresses();
   }
 }
 
@@ -2008,12 +2094,25 @@ bool KirCompilerBase<Adaptor, Derived, Config>::compile_inst(
 
   if (this->debug_writer) [[unlikely]] { // kpp
     debug_instruction(i);
+    if (!debug_declared_entry.empty()) {
+      // (the body's first instruction: the slots of what the prologue defined)
+      for (const kir::Value *value : debug_declared_entry) {
+        debug_store_address(value);
+      }
+      debug_declared_entry.clear();
+    }
   }
 
   const ValInfo &val_info = this->adaptor->val_info(i);
   assert(i->getOpcode() < fns.size());
   const auto [compile_fn, arg] = fns[i->getOpcode()];
-  return (derived()->*compile_fn)(i, val_info, arg);
+  if (!(derived()->*compile_fn)(i, val_info, arg)) {
+    return false;
+  }
+  if (debug_declared_has(i)) [[unlikely]] { // kpp
+    debug_store_address(i);
+  }
+  return true;
 }
 
 template <typename Adaptor, typename Derived, typename Config>
@@ -4858,13 +4957,15 @@ bool KirCompilerBase<Adaptor, Derived, Config>::compile_gep(
       first_idx = false;
     }
 
-    if (!gep->hasOneUse()) {
+    // (kpp: a declared address is a value of its own, written into its slot
+    // after its instruction: debug_store_address)
+    if (!gep->hasOneUse() || debug_declared_has(gep)) {
       break;
     }
 
     // Try to fuse next instruction
     next_val = gep->getNextNode();
-    if (gep->getSingleUser() != next_val) {
+    if (gep->getSingleUser() != next_val || debug_declared_has(next_val)) {
       next_val = nullptr;
       break;
     }

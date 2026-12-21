@@ -296,7 +296,8 @@ namespace
   constexpr int LINE_RANGE = 14;
   constexpr int OPCODE_BASE = 13;
 
-  // A variable's declaration: its storage (an alloca, for a debug build's variables), and the expression from there.
+  // A variable's declaration: its storage (an alloca, for most of a debug build's variables; an argument or a capture's
+  // field, whose address TPDE keeps in a slot), and the expression from there.
   struct Declared
   {
     const kir::DILocalVariable* variable;
@@ -307,7 +308,8 @@ namespace
   class KirDwarf final : public tpde_kir::DebugWriter
   {
   public:
-    KirDwarf(kir::Module& module, const kir::DICompileUnit& unit) : module(module), unit(unit)
+    KirDwarf(kir::Module& module, const kir::DICompileUnit& unit, std::vector<std::string>* unplaced)
+      : module(module), unit(unit), unplaced(unplaced)
     {
       this->directories.push_back(llvm::StringRef());
       this->directoryIndices[llvm::StringRef()] = 0;
@@ -338,7 +340,10 @@ namespace
       }
       written.rowEnd = uint32_t(this->rows.size());
       written.firstSlot = uint32_t(this->slots.size());
-      this->slots.insert(this->slots.end(), function.slots.begin(), function.slots.end());
+      for (auto [alloca, offset] : function.slots)
+        this->slots.push_back({alloca, offset, false});
+      for (auto [address, offset] : function.addresses)
+        this->slots.push_back({address, offset, true});
       written.slotEnd = uint32_t(this->slots.size());
     }
 
@@ -442,6 +447,14 @@ namespace
     {
       uint32_t offset;
       const kir::DILocation* location; // (none: the function's prologue)
+    };
+
+    // A place in a function's frame, rbp plus offset: a static alloca's, or one TPDE keeps an address in (holdsAddress).
+    struct Slot
+    {
+      const kir::Value* address;
+      int32_t offset;
+      bool holdsAddress;
     };
 
     struct Function
@@ -699,23 +712,25 @@ namespace
       }
     }
 
-    // A variable's location: where its alloca is in the frame (rbp's offset), and the operations of its expression.
+    // A variable's location: where its alloca is in the frame (rbp's offset), or the slot its address is kept in (an
+    // argument's, a capture's field's: read through it), and the operations of its expression.
     bool locationOf(const Declared& variable, const Function& function, Section& expression)
     {
-      const auto* alloca = llvm::dyn_cast_if_present<kir::AllocaInst>(variable.address);
-      if (!alloca)
+      if (!variable.address)
         return false;
-      const std::pair<const kir::AllocaInst*, int32_t>* slot = nullptr;
+      const Slot* slot = nullptr;
       for (uint32_t i = function.firstSlot; i < function.slotEnd; ++i)
-        if (this->slots[i].first == alloca)
+        if (this->slots[i].address == variable.address)
         {
           slot = &this->slots[i];
           break;
         }
-      if (!slot || slot->second == 0)
+      if (!slot || slot->offset == 0)
         return false;
       expression.u8(dw::DW_OP_fbreg);
-      expression.sleb(slot->second);
+      expression.sleb(slot->offset);
+      if (slot->holdsAddress)
+        expression.u8(dw::DW_OP_deref);
       return appendExpression(variable.expression, expression);
     }
 
@@ -756,7 +771,11 @@ namespace
       this->info.uleb(variable.getLine());
       this->typeRef(variable.getType());
       if (!located)
+      {
+        if (this->unplaced)
+          this->unplaced->push_back("`" + variable.getName().str() + "` of `" + function.subprogram->getName().str() + "`");
         return;
+      }
       this->info.uleb(expression.size());
       this->info.append(expression);
     }
@@ -1192,10 +1211,11 @@ namespace
 
     kir::Module& module;
     const kir::DICompileUnit& unit;
+    std::vector<std::string>* unplaced;
     tpde::elf::AssemblerElf* assembler = nullptr;
     std::vector<Function> functions;
     std::vector<Row> rows;
-    std::vector<std::pair<const kir::AllocaInst*, int32_t>> slots;
+    std::vector<Slot> slots;
     Section info, ranges, addresses;
     uint32_t abbrevSymbol = 0, lineSymbol = 0, rangesSymbol = 0, voidType = 0;
     llvm::DenseMap<uint32_t, uint32_t> textSymbols;
@@ -1209,7 +1229,7 @@ namespace
   };
 }
 
-std::unique_ptr<tpde_kir::DebugWriter> kirDebugWriter(kir::Module& module)
+std::unique_ptr<tpde_kir::DebugWriter> kirDebugWriter(kir::Module& module, std::vector<std::string>* unplaced)
 {
   const std::vector<uint32_t>* units = module.getNamedMetadata("llvm.dbg.cu");
   if (!units || units->empty())
@@ -1217,5 +1237,5 @@ std::unique_ptr<tpde_kir::DebugWriter> kirDebugWriter(kir::Module& module)
   const auto* unit = llvm::dyn_cast_or_null<kir::DICompileUnit>(module.debugNode((*units)[0]));
   if (!unit || unit->getEmissionKind() == kir::DICompileUnit::NoDebug)
     return nullptr;
-  return std::make_unique<KirDwarf>(module, *unit);
+  return std::make_unique<KirDwarf>(module, *unit, unplaced);
 }
