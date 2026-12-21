@@ -52,6 +52,13 @@ if ((CompileServers).Count -eq 0) { Fail 'no compile server of the installed kpp
 $lsp = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq "$app\kpp.exe" -and $_.CommandLine -match '--lsp' })
 if ($lsp.Count -ne 1) { Fail "$($lsp.Count) language servers of the installed kpp before the second install, 1 expected" }
 
+# Files an earlier release had and this one has not: a stale stdlib file (as stdlib\io\Stream.kpp after its split) and a
+# folder of its own in bin\ go with the second install; a file of the user's at the top of the folder stays.
+Set-Content -Encoding ascii "$app\stdlib\stale-file.kpp" 'class OutStream {}'
+New-Item -ItemType Directory -Force "$app\bin\stale-folder" | Out-Null
+Set-Content -Encoding ascii "$app\bin\stale-folder\stale.txt" 'stale'
+Set-Content -Encoding ascii "$app\users-file.txt" 'kept'
+
 $before = Get-Date
 $second = Install $Setup "$work\second.log"
 if ($second -ne 'exit 0') { Fail "the second install, kpp.exe in use: $second"; Get-Content "$work\second.log" -Tail 40 }
@@ -60,6 +67,9 @@ $now = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match '-
 if ($now.Count -ne 1 -or $now[0].ExecutablePath -ne "$app\kpp.exe") { Fail "the language servers after the second install: $(($now | ForEach-Object { $_.ExecutablePath }) -join ', '), one of $app\kpp.exe expected" }
 elseif ($now[0].CreationDate -lt $before) { Fail "the language server after the second install was started before it ($($now[0].CreationDate)): the old kpp still serves" }
 if ((CompileServers).Count -ne 0) { Fail 'a compile server of the old kpp still runs after the second install' }
+foreach ($stale in "$app\stdlib\stale-file.kpp", "$app\bin\stale-folder") { if (Test-Path $stale) { Fail "$stale, which the release does not have, is left after the second install" } }
+if (-not (Test-Path "$app\users-file.txt")) { Fail 'the second install deleted users-file.txt at the top of the folder' }
+Remove-Item -Force -ErrorAction SilentlyContinue "$app\users-file.txt"
 $left = @(Get-ChildItem $app -Filter 'kpp.exe.*.old')
 if ($left.Count -ne 0) { Fail "renamed kpp.exe left: $($left.Name -join ', ')" }
 Get-Content $starts
@@ -71,6 +81,6 @@ if ($missed.Count -ne 0) { Fail "the language server was started again while kpp
 Stop-Process -Id $editorProcess.Id -Force -ErrorAction SilentlyContinue
 Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match '--lsp' -and $_.ExecutablePath -and $_.ExecutablePath.StartsWith("$app\", [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 & "$app\kpp.exe" --stop-all-servers | Out-Null
-if ($failed -eq 0) { 'ok   install-test: the setup over a kpp in use (a language server its editor starts again at once, a compile server) installs, and the new kpp serves' }
+if ($failed -eq 0) { 'ok   install-test: the setup over a kpp in use (a language server its editor starts again at once, a compile server) installs, removes the files its release has not, and the new kpp serves' }
 'the second install''s log:'; Get-Content "$work\second.log" -Tail 80
 exit $failed

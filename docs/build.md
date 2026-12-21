@@ -1553,7 +1553,11 @@ project files for an editor ("Project files for an IDE" above).
   again). The renamed file goes then, or at the next install or the uninstall when a build still ran it. Windows'
   Restart Manager is off (CloseApplications=no), since it would stop the language servers before the copy.
   tools\release\install-test.ps1, in CI's package job, installs the setup twice with an editor's stand-in restarting
-  `kpp --lsp` and a compile server running.
+  `kpp --lsp` and a compile server running, and checks that files planted between the installs in `stdlib\` and
+  `bin\` are gone.
+- **Over an older kpp:** the installer deletes each folder the release has (`stdlib\`, `projectlib\`, `libraries\`,
+  `docs\`, `bin\`, `include\`, `lib\`, ...) and `sysroots\freebsd-x86_64` before it copies the files, so a file the
+  new release no longer has does not stay behind. The files at the top of the folder and other folders stay.
 - **`kpp --version`** prints the version and commit kpp was built from ("Versions" below), the compiler's path, the
   toolchain a build takes without `--toolchain` and whether Visual Studio's is here, the back end, the sysroots, the
   standard library, the official libraries beside kpp and the allocator ("The allocator" above). `kpp --help` lists

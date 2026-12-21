@@ -57,16 +57,32 @@ Source: "{#Source}\*"; DestDir: "{app}"; Excludes: "\sysroots,\bin\ld64.lld.exe"
 Source: "{app}\bin\ld.lld.exe"; DestDir: "{app}\bin"; DestName: "ld64.lld.exe"; Flags: external ignoreversion; Components: main
 Source: "{#Source}\sysroots\freebsd-x86_64\*"; DestDir: "{app}\sysroots\freebsd-x86_64"; Flags: recursesubdirs ignoreversion; Components: freebsd
 
-[InstallDelete]
-Type: filesandordirs; Name: "{app}\sysroots\freebsd-x86_64"; Components: not freebsd
 #else
 [Files]
 Source: "{#Source}\*"; DestDir: "{app}"; Excludes: "\bin\ld64.lld.exe"; Flags: recursesubdirs ignoreversion
 Source: "{app}\bin\ld.lld.exe"; DestDir: "{app}\bin"; DestName: "ld64.lld.exe"; Flags: external ignoreversion
 #endif
 
-; Earlier releases' name for the VS Code extension, which opened in Visual Studio's installer.
+; An install leaves the release's folders as the release has them: every folder of the package (and the FreeBSD sysroot,
+; which goes when its component is not chosen) is deleted before the files are copied, so a file an earlier release had
+; and this one has not is gone (an old stdlib\io\Stream.kpp left beside the files it was split into declared everything
+; twice). The files at the top of {app} and folders the release has not stay.
+#define FindHandle
+#define FindResult
+#define FolderName
+#sub DeleteReleaseFolder
+  #expr FolderName = FindGetFileName(FindHandle)
+  #if FolderName != "." && FolderName != ".." && FolderName != "sysroots" && DirExists(Source + "\" + FolderName)
+Type: filesandordirs; Name: "{app}\{#FolderName}"
+  #endif
+#endsub
 [InstallDelete]
+#for {FindHandle = FindResult = FindFirst(Source + "\*", faDirectory); FindResult; FindResult = FindNext(FindHandle)} DeleteReleaseFolder
+#if FindHandle
+  #expr FindClose(FindHandle)
+#endif
+Type: filesandordirs; Name: "{app}\sysroots\freebsd-x86_64"
+; Earlier releases' name for the VS Code extension, which opened in Visual Studio's installer.
 Type: files; Name: "{app}\kpp.vsix"
 
 ; The old kpp.exe an install renamed aside (SetKppAside) and a build still ran then.
