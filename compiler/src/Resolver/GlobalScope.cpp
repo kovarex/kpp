@@ -2143,6 +2143,7 @@ std::vector<const Ty*> GlobalScope::forgetTypesFromWalks(const std::vector<const
 
 thread_local const std::vector<Token>* GlobalScope::Impl::fallbackTokens = nullptr;
 thread_local bool GlobalScope::Impl::exactLayoutOnly = false;
+thread_local bool GlobalScope::Impl::constRequired = false;
 thread_local bool GlobalScope::Impl::argumentsByTypeAllowed = false;
 thread_local GlobalScope::Impl::ArgumentsByType GlobalScope::Impl::lastArgumentsByType;
 thread_local bool GlobalScope::Impl::layoutNeeded = false;
@@ -2855,6 +2856,16 @@ std::optional<ConstValue> GlobalScope::keptVariableTemplateValue(VariableDecl* s
 std::optional<bool> GlobalScope::keptTraitValue(std::string_view name, const std::vector<const Ty*>& args)
 {
   return impl->keptTraitValue(name, args);
+}
+
+bool GlobalScope::constantRequired(const VariableDecl* v, const VariableDecl* def, const Ty* t)
+{
+  if (((v->flags | def->flags) & DF_Constexpr) != 0)
+    return true;
+  // `static const int size = A * B;` in its class: an integral (or enumeration) member's initializer there is a
+  // constant expression ([class.static.data] 4); one outside the class, or a const variable's, may be built at startup.
+  bool inClass = def->init && def->parent && def->parent->kind == NodeKind::ClassDecl && (def->flags & DF_Static);
+  return inClass && t && t->isConst && (t->kind == TyKind::Int || t->kind == TyKind::Char || t->kind == TyKind::Bool || t->kind == TyKind::Enum);
 }
 
 std::string GlobalScope::constantReason()

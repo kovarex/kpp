@@ -73,7 +73,7 @@ auto codegen::Emitter::variableTemplateArgs(NameExpr* n, VariableDecl* v, Node* 
       t = global.templateArgumentIn(arg, param, context, currentArgs ? *currentArgs : none, &args); // `tally<Color::Red>`: a name the parser read as a type
     else if (uint8_t(arg->kind) <= uint8_t(NodeKind::PackType))
       t = global.typeOfAstIn(static_cast<Type*>(arg), context, currentArgs ? *currentArgs : none);
-    else if (std::optional<int64_t> c = evalConst(static_cast<Expr*>(arg)))
+    else if (std::optional<int64_t> c = requiredInteger(static_cast<Expr*>(arg)))
     {
       if (const Ty* of = valueParamType(param, arg, context, currentArgs ? *currentArgs : none))
         t = types.valueType(of, *c);
@@ -106,7 +106,7 @@ auto codegen::Emitter::variableTemplateArgs(NameExpr* n, VariableDecl* v, Node* 
         ConstContextScope inTemplate(*this, v);
         ArgsScope withArgs(*this, &args);
         currentFile = v->file ? v->file : currentFile;
-        std::optional<int64_t> c = evalConst(static_cast<Expr*>(param->defaultArg));
+        std::optional<int64_t> c = requiredInteger(static_cast<Expr*>(param->defaultArg));
         currentFile = saved;
         if (const Ty* of = c ? valueParamType(param, param->defaultArg, v, args) : nullptr)
           t = types.valueType(of, *c);
@@ -125,16 +125,6 @@ auto codegen::Emitter::variableTemplateArgs(NameExpr* n, VariableDecl* v, Node* 
 auto codegen::Emitter::foldArith() -> ConstArith
 {
   return ConstArith{types, ConstMode::Fold, nullptr, [this](const Ty* e) { return e->decl ? enumUnderlying(e) : nullptr; }};
-}
-
-auto codegen::Emitter::constantRequired(const VariableDecl* v, const VariableDecl* def, const Ty* t) -> bool
-{
-  if (((v->flags | def->flags) & DF_Constexpr) != 0)
-    return true;
-  // `static const int size = A * B;` in its class: an integral (or enumeration) member's initializer there is a
-  // constant expression ([class.static.data] 4); one outside the class, or a const variable's, may be built at startup.
-  bool inClass = def->init && def->parent && def->parent->kind == NodeKind::ClassDecl && (def->flags & DF_Static);
-  return inClass && t && t->isConst && (t->kind == TyKind::Int || t->kind == TyKind::Char || t->kind == TyKind::Bool || t->kind == TyKind::Enum);
 }
 
 auto codegen::Emitter::foldHooks(Node* at, bool& layoutFailed) -> ConstHooks
@@ -259,8 +249,34 @@ auto codegen::Emitter::evalConst(Expr* e, int) -> std::optional<int64_t>
   return v->i;
 }
 
+auto codegen::Emitter::requiredInteger(Expr* e) -> std::optional<int64_t>
+{
+  Restore requiredRestore(requiredConstant);
+  requiredConstant = true;
+  GlobalScope::clearConstantReason();
+  return evalConst(e);
+}
+
+auto codegen::Emitter::notConstant(Node* at, const std::string& what) -> void
+{
+  if (std::string why = GlobalScope::constantReason(); !why.empty())
+    fail(at, what + ": " + why);
+  unsupported(at, what);
+}
+
+auto codegen::Emitter::lengthReason(Type* declared) -> std::string
+{
+  for (; declared && declared->kind == NodeKind::ArrayType; declared = static_cast<ArrayType*>(declared)->element)
+    if (Expr* length = static_cast<ArrayType*>(declared)->size; length && !requiredInteger(length))
+      if (std::string why = GlobalScope::constantReason(); !why.empty())
+        return ": " + why;
+  return {};
+}
+
 auto codegen::Emitter::evalCondition(Expr* e) -> std::optional<bool>
 {
+  Restore requiredRestore(requiredConstant);
+  requiredConstant = true;
   std::optional<ConstValue> v = foldConst(e);
   return v && (v->isScalar() || v->isPointer()) ? std::optional<bool>(v->truthy()) : std::nullopt;
 }
@@ -1017,10 +1033,10 @@ auto codegen::Emitter::conditionHolds(FunctionDecl* f) -> bool
   ParsedFile* saved = currentFile;
   currentFile = f->file;
   ConstContextScope context(*this, f);
-  std::optional<int64_t> v = evalConst(f->condition);
+  std::optional<int64_t> v = requiredInteger(f->condition);
   currentFile = saved;
   if (!v)
-    unsupported(f, "a conditional(...) whose condition is not a compile-time constant");
+    notConstant(f, "a conditional(...) whose condition is not a compile-time constant");
   return *v != 0;
 }
 

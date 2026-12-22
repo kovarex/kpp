@@ -74,7 +74,7 @@ auto codegen::Emitter::addressedTemplateArgs(FunctionDecl* f, NameExpr* n, Expr*
     {
       // `checkArray<16>`: a constant argument, its parameter's type.
       Decl* param = i < f->templateParams.size() ? f->templateParams[i] : nullptr;
-      std::optional<int64_t> v = evalConst(static_cast<Expr*>(arg));
+      std::optional<int64_t> v = requiredInteger(static_cast<Expr*>(arg));
       if (const Ty* of = v ? valueParamType(param, arg, typingContext(), currentArgs ? *currentArgs : none) : nullptr)
         t = types.valueType(of, *v);
       else
@@ -711,8 +711,10 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         const Ty* t = types.stripRef(declType(d));
         if (!d->templateParams.empty() && isConstValue(static_cast<VariableDecl*>(d))) // (another is an object, read as one: variableTemplateObject)
         {
+          GlobalScope::clearConstantReason();
           if (std::optional<Value> value = variableTemplateConstant(e, t))
             return *value;
+          const std::string why = GlobalScope::constantReason();
           // (a class object: its constant object, whose address is its value as a class object's is)
           if (const Ty* object = withCurrentArgs(types.unqualified(types.stripRef(e->ty))); object && isClass(object))
             return {variableTemplateObject(n, static_cast<VariableDecl*>(d), e), object};
@@ -720,6 +722,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
             fprintf(stderr, "DEBUG vt file=%s ctx=%s args=%d constContext=%s\n", currentFile ? currentFile->path.c_str() : "null",
                     typingContext() ? nodeKindName(typingContext()->kind) : "null", currentArgs ? int(currentArgs->pairs.size()) : -1,
                     constContext ? nodeKindName(constContext->kind) : "null");
+          if (!why.empty())
+            fail(e, "a variable template whose value is not a constant (" + writtenName(d) + "): " + why);
           unsupported(e, "a variable template whose value is not a constant");
         }
         if (t && t->isConst && (t->kind == TyKind::Int || t->kind == TyKind::Enum || t->kind == TyKind::Char || t->kind == TyKind::Bool))

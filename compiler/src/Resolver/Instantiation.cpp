@@ -1181,6 +1181,8 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
     earlier = ctx.subst;
     earlierNames = ctx.locals;
   }
+  Restore requiredRestore(constRequired);
+  constRequired = true;
   if (arg->kind == NodeKind::FunctionType && static_cast<FunctionType*>(arg)->asCall && param && param->kind == NodeKind::TemplateParamDecl &&
       !static_cast<TemplateParamDecl*>(param)->isType)
     arg = static_cast<FunctionType*>(arg)->asCall; // `Frac<gcd(N, M)>`: a call, for a constant parameter

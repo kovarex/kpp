@@ -308,7 +308,7 @@ auto GlobalScope::Impl::constArith() -> ConstArith
 {
   auto range = [this](const Ty* e) { return enumValueRange(e); };
   if (const ConstHooks* h = constHooks())
-    return ConstArith{types, h->mode, &constWhy(), h->underlying ? h->underlying : [this](const Ty* e) { return declaredUnderlying(e); }, range};
+    return ConstArith{types, constRequired ? ConstMode::Required : h->mode, &constWhy(), h->underlying ? h->underlying : [this](const Ty* e) { return declaredUnderlying(e); }, range};
   return ConstArith{types, ConstMode::Required, &constWhy(), [this](const Ty* e) { return declaredUnderlying(e); }, range};
 }
 
@@ -492,6 +492,8 @@ auto GlobalScope::Impl::declaredUnderlying(const Ty* t, const Subst* local, bool
 
 auto GlobalScope::Impl::constEval(Expr* e, const TypeContext& ctx, int depth) -> std::optional<int64_t>
 {
+  Restore requiredRestore(constRequired);
+  constRequired = true;
   std::optional<ConstValue> v = constValue(e, ctx, depth);
   if (!v || v->kind != ConstValue::Kind::Int)
     return std::nullopt; // a floating value, an object, a pointer: no integer constant (a bound, a template argument)
@@ -654,6 +656,8 @@ auto GlobalScope::Impl::constOperandValue(Expr* e, std::optional<ConstValue> v, 
 
 auto GlobalScope::Impl::constCondition(Expr* e, const TypeContext& ctx, int depth) -> std::optional<bool>
 {
+  Restore requiredRestore(constRequired);
+  constRequired = true;
   return constTruthOf(e, constValue(e, ctx, depth), depth);
 }
 
@@ -13126,7 +13130,7 @@ auto GlobalScope::Impl::keptCallKey(FunctionDecl* f, const std::vector<ConstValu
   key.push_back(reinterpret_cast<uintptr_t>(f));
   key.push_back((exactLayoutOnly ? 1 : 0) |
                 (!hooks ? 0
-                        : 2 | (hooks->mode == ConstMode::Required ? 4 : 0) | (hooks->underlying ? 8 : 0) | (hooks->layout ? 16 : 0) |
+                        : 2 | (hooks->mode == ConstMode::Required || constRequired ? 4 : 0) | (hooks->underlying ? 8 : 0) | (hooks->layout ? 16 : 0) |
                               (hooks->offset ? 32 : 0) | (hooks->ran ? 64 : 0) | (hooks->read ? 128 : 0) | (hooks->variable ? 256 : 0)));
   if (fctx.subst)
     for (const Subst::Pair& p : fctx.subst->pairs)

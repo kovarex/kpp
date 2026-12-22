@@ -16,6 +16,14 @@
   // null: the checker's own evaluations are Required, with its own layouts.
   static const ConstHooks*& constHooks();
 
+  // Set while what is evaluated is a constant that C++ requires, whoever asks for it: the initializer of a constexpr variable
+  // or of a static const integral member in its class, a variable template's value, an enumerator's value, an array's bound, a
+  // width, a template argument, a condition. A signed overflow fails it with its reason then, where the code generator's folds
+  // of run-time code (ConstMode::Fold) wrap as the code it emits does. Until 2026-12-22 such a constant had the arithmetic of
+  // whoever asked first: `Product<4000000000000000000, 3>::value + 1` and `squared<999999999999>` were of the wrapped
+  // product, silently, and `i32 cells[N * N > 0 ? 2 : 3];` of the class template's instance took it for its bound.
+  static thread_local bool constRequired;
+
   // The evaluator runs a function's body (def: the definition it is written in): what the current
   // unit computes depends on that body now (USE_RanBody), as does the code generator's text when it
   // asked (its hooks' ran: an incremental build emits that text again after an edit of the body).

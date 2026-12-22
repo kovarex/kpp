@@ -3107,6 +3107,8 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
 
     SignaturesOfItsOwn signatures;
   } inProgress(&key);
+  Restore requiredRestore(constRequired);
+  constRequired = constRequired || (source->flags & DF_Constexpr) != 0;
   LocalStack sourceOwn(source);
   pushEnclosingTemplateParams(source, sourceOwn);
   TypeContext vctx = contextOf(source, sourceOwn, &sourceSubst);

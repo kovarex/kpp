@@ -75,7 +75,7 @@ auto codegen::Emitter::boxesAlternative(ClassDecl* u, const TemplateArgs& args, 
     ConstContextScope context(*this, u);
     ParsedFile* saved = currentFile;
     currentFile = u->file ? u->file : currentFile;
-    limit = evalConst(u->inlineLimit);
+    limit = requiredInteger(u->inlineLimit);
     currentFile = saved;
   }
   if (!limit || *limit <= 0)

@@ -1566,6 +1566,8 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
     {
       ElementSubsts element;
       const TypeContext own = contextOfLocal(v, ctx, element);
+      Restore requiredRestore(constRequired);
+      constRequired = constRequired || (v->flags & DF_Constexpr) != 0;
       return constInitialize(constDeducedType(v, convertType(v->type, own, depth + 1)), def->init, own, depth + 1);
     }
     // A namespace's or a class's constant: what is computed of it depends on its initializer, as on a body run (a compile
@@ -1593,7 +1595,10 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
         return known->second;
     }
     Expr* init = constInitializerOf(def, ofClass.empty() ? nullptr : &ofClass);
-    std::optional<ConstValue> value = constInitialize(constDeducedType(v, convertType(v->type, declared, depth + 1), init), init, ictx, depth + 1);
+    const Ty* declaredType = convertType(v->type, declared, depth + 1);
+    Restore requiredRestore(constRequired);
+    constRequired = constRequired || constantRequired(v, def, declaredType);
+    std::optional<ConstValue> value = constInitialize(constDeducedType(v, declaredType, init), init, ictx, depth + 1);
     if (std::vector<ConstBinding>* temps = constTempList(); evaluating && value && temps && constHasListArray(*temps))
       value = constReleaseListArrays(*value, *temps, depth); // (the variable's: it outlives what reads it here)
     if (evaluating && value)
@@ -1607,6 +1612,8 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
     auto* e = static_cast<EnumDecl*>(d->parent);
     if (!e || e->kind != NodeKind::EnumDecl)
       return std::nullopt;
+    Restore requiredRestore(constRequired);
+    constRequired = true;
     // In the enum's own scope: `GENERIC = NOTHING` names an earlier enumerator of an enum class.
     // Of the instance it is named through (`Flag<A>::Enum`, `Tm<3>::value`, its value written from
     // the template's parameters: `enum { value = N * 2 };`); the enum alone where none is bound.
@@ -1813,6 +1820,8 @@ auto GlobalScope::Impl::constDeclaredAlign(ClassDecl* cls, Expr* alignment, cons
       return constAlignOf(types.stripRef(t), depth + 1);
     }
   }
+  Restore requiredRestore(constRequired);
+  constRequired = true;
   std::optional<ConstValue> v = constValue(alignment, ctx2, depth + 1);
   if (!v || v->kind != ConstValue::Kind::Int || v->i < 0 || (v->i == 0 && limit))
     return std::nullopt;

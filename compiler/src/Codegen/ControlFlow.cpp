@@ -161,9 +161,9 @@ auto codegen::Emitter::forEachConstexprElement(ForConstexprStmt* f, const std::f
         elements.push_back(element);
         continue;
       }
-      std::optional<int64_t> v = evalConst(e);
+      std::optional<int64_t> v = requiredInteger(e);
       if (!v)
-        unsupported(e, "a for constexpr element that is not a constant");
+        notConstant(e, "a for constexpr element that is not a constant");
       elements.push_back(types.valueType(elementTy, *v));
     }
   }
@@ -672,7 +672,7 @@ auto codegen::Emitter::switchStatement(SwitchStmt* sw) -> void
       // (`case A, B, C:`: each value a case of the one block; a value twice is the checker's error, Walker::checkCaseValues)
       auto addValue = [&](Expr* value)
       {
-        auto v = evalConst(value);
+        auto v = requiredInteger(value);
         // A label of class type, `case SToken(u8"+"):` (uLang's VerseGrammar): converted to the switched type by its class's
         // conversion function, a converted constant expression ([stmt.switch] 2, [expr.const] 12), as a copy-initialization
         // converts it (until 2026-12-02 "a case label that is not a constant").
@@ -690,7 +690,7 @@ auto codegen::Emitter::switchStatement(SwitchStmt* sw) -> void
             v = converted->i;
         }
         if (!v)
-          unsupported(value, "a case label that is not a constant");
+          notConstant(value, "a case label that is not a constant");
         if (!covered.insert(*v).second)
           fail(value, "the case value " + std::to_string(*v) + " is a label of this switch twice");
         append(cases, "    ", llType(ct, sw), " ", decimal(*v), ", label %", l, "\n");

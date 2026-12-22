@@ -38,8 +38,6 @@
     // it with its reason as the checker's does, never wrapping as the emitted code's arithmetic would (until
     // 2026-11-07 `static constexpr i64 value = A * B;` of an instance printed the wrapped product).
     bool requiredConstant = false;
-    // Whether v (defined by def, of type t as this instance has it) is such a variable.
-    static bool constantRequired(const VariableDecl* v, const VariableDecl* def, const Ty* t);
 
     // The byte offset of data member m in an object of class t as laid out (offsetof), m declared
     // in t or in one of its bases; nullopt when it is in neither.
@@ -47,8 +45,20 @@
 
     std::optional<int64_t> evalConst(Expr* e, int = 0);
 
-    // A condition folded at compile time (if constexpr, static_assert): any scalar constant, a
-    // floating one included.
+    // An integer constant that C++ requires (requiredConstant): a case's value, an alignment, a bit field's width, a template
+    // argument. Its failure's reason is notConstant's.
+    std::optional<int64_t> requiredInteger(Expr* e);
+
+    // The error for an expression that has to be a constant and is none, said at `at`: with the reason its evaluation gave
+    // (requiredInteger, foldConst after clearConstantReason), or, with none, as a constant the compiler cannot evaluate yet.
+    [[noreturn]] void notConstant(Node* at, const std::string& what);
+
+    // Why a declared array's length (its own, or its elements') is no constant, for the end of its error: `: signed overflow
+    // in int64 (multiplication)`; nothing where the evaluation gave no reason.
+    std::string lengthReason(Type* declared);
+
+    // A condition folded at compile time (if constexpr, static_assert, a member's `when`), a constant that C++ requires: any
+    // scalar constant, a floating one included.
     std::optional<bool> evalCondition(Expr* e);
 
     // A folded value given type t (a declaration's): converted when t is an arithmetic or

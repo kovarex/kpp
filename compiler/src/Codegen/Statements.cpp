@@ -811,7 +811,7 @@ auto codegen::Emitter::declareLocal(VariableDecl* v, Expr* given) -> void
   for (const Ty* a = types.unqualified(t); a && a->kind == TyKind::Array; a = types.unqualified(a->inner))
     if (a->count == 0)
       fail(v, "the local " + (v->name.empty() ? std::string("[bindings]") : sym(v->name.last().symbol)) +
-                  " is an array whose length is no constant the compiler could evaluate");
+                  " is an array whose length is no constant the compiler could evaluate" + lengthReason(v->type));
   // (`thread_local SignalsVector signals;` is static too: the function returns a reference to it.)
   if ((v->flags & (DF_Static | DF_ThreadLocal)) && !(v->flags & DF_Typedef))
   {

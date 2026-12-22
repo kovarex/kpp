@@ -887,7 +887,7 @@ auto codegen::Emitter::preEvaluateGlobal(VariableDecl* v, Node* at, const Ty* cl
   Restore<ParsedFile*> fileRestore(currentFile);
   currentFile = def->file;
   Restore<bool> requiredRestore(requiredConstant);
-  requiredConstant = constantRequired(v, def, t);
+  requiredConstant = GlobalScope::constantRequired(v, def, t);
   if (!value)
   {
     // No initializer: a class's default initialization, as globalForOnce asks constantData for it
@@ -1374,7 +1374,7 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
   ParsedFile* saved = currentFile;
   currentFile = def->file;
   Restore<bool> requiredRestore(requiredConstant);
-  requiredConstant = constantRequired(v, def, t);
+  requiredConstant = GlobalScope::constantRequired(v, def, t);
   // `thread_local IntrusiveList<CrashHookBase> CrashHooks::hooks;`: one per thread (TLS), built by
   // each thread at its first use (emitGlobalConstructor's perThread).
   bool threadLocal = ((v->flags | def->flags) & DF_ThreadLocal) != 0;

@@ -45,8 +45,37 @@ template<typename R1, typename R2>
 constexpr bool ratioEqual = R1::num == R2::num && R1::den == R2::den;
 template<typename R1, typename R2>
 constexpr bool ratioNotEqual = !ratioEqual<R1, R2>;
+
+// Whether a / b < c / d (b and d above 0): the whole parts, then the fractions left, turned over, so that no product is
+// formed, which can be past i64 (3037000500 / 1 and 1 / 3037000500).
+private constexpr bool ratioBefore(i64 a, i64 b, i64 c, i64 d)
+{
+  for (bool before = true;; before = !before)
+  {
+    i64 p = a / b, r = a % b, q = c / d, s = c % d;
+    if (r < 0)
+    {
+      r += b;
+      --p;
+    }
+    if (s < 0)
+    {
+      s += d;
+      --q;
+    }
+    if (p != q)
+      return (p < q) == before;
+    if (r == 0 || s == 0)
+      return before ? r < s : s < r;
+    a = b;
+    b = r;
+    c = d;
+    d = s;
+  }
+}
+
 template<typename R1, typename R2>
-constexpr bool ratioLess = R1::num * R2::den < R2::num * R1::den;
+constexpr bool ratioLess = ratioBefore(R1::num, R1::den, R2::num, R2::den);
 template<typename R1, typename R2>
 constexpr bool ratioLessEqual = !ratioLess<R2, R1>;
 template<typename R1, typename R2>

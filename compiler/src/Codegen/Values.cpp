@@ -1208,8 +1208,11 @@ auto codegen::Emitter::variableTemplateObject(NameExpr* n, VariableDecl* v, Node
   // evaluator's, whichever module names it first. Until 2026-12-01 "a variable template whose value is not a constant".
   if (const Ty* t = withCurrentArgs(types.unqualified(types.stripRef(n->ty))); t && isClass(t))
   {
+    GlobalScope::clearConstantReason();
     std::optional<ConstValue> c = foldConst(n);
-    std::optional<std::string> text = c && c->isObject() ? constantText(*c, t, at) : std::nullopt;
+    if (!c)
+      notConstant(at, "a variable template whose value is not a constant (" + writtenName(v) + ", an object of " + types.toString(t, &symbols) + ")");
+    std::optional<std::string> text = c->isObject() ? constantText(*c, t, at) : std::nullopt;
     if (!text)
       unsupported(at, "a variable template whose value is not a constant (" + writtenName(v) + ", an object of " + types.toString(t, &symbols) + ")");
     if (declaredNames.claim(name))

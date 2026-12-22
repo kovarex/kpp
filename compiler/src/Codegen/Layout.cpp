@@ -165,11 +165,13 @@ auto codegen::Emitter::alignmentValue(Expr* alignment, Decl* owner, const Templa
   ConstContextScope context(*this, owner);
   ParsedFile* saved = currentFile;
   currentFile = owner && owner->file ? owner->file : currentFile;
-  std::optional<int64_t> v = evalConst(alignment);
+  std::optional<int64_t> v = requiredInteger(alignment);
   currentFile = saved;
   if (v && *v == 0)
     return 1; // alignas(0) has no effect (the resolver's constDeclaredAlign)
-  if (!v || *v <= 0 || (*v & (*v - 1)))
+  if (!v)
+    notConstant(at, "the alignment of " + what + ", which is not a constant power of two");
+  if (*v <= 0 || (*v & (*v - 1)))
     unsupported(at, "the alignment of " + what + ", which is not a constant power of two");
   return uint64_t(*v);
 }
@@ -656,6 +658,17 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
                    (p && p->isType ? " is a type the compiler could not resolve" : " is a constant the compiler could not evaluate"));
     }
   TemplateArgs args = global.classArgsOf(key);
+  // The error for a member array (written with its length) whose length has no value.
+  auto lengthNotConstant = [&](Decl* m)
+  {
+    Restore fileRestore(currentFile);
+    currentFile = c->file ? c->file : currentFile;
+    ArgsScope lengthArgs(*this, &args);
+    ConstContextScope lengthContext(*this, c);
+    fail(at, "the layout of " + types.toString(key, &symbols) + ": the member " + memberName(m) +
+                 " is an array whose length is no constant the compiler could evaluate" +
+                 (m->kind == NodeKind::VariableDecl ? lengthReason(static_cast<VariableDecl*>(m)->type) : std::string()));
+  };
   if (c->keyword == Kw::union_)
   {
     // A union is one block of storage; every member lives at its start.
@@ -681,7 +694,7 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
       {
         ArgsScope lengthArgs(*this, &args);
         ConstContextScope lengthContext(*this, c);
-        n = evalConst(length);
+        n = requiredInteger(length);
       }
       currentFile = savedFile;
       return n && *n == 0;
@@ -717,8 +730,7 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
         if (a->count == 0 && !(c->file && c->file->isImported))
         {
           if (a != types.unqualified(ft) || !zeroLength(m))
-            fail(at, "the layout of " + types.toString(key, &symbols) + ": the member " + memberName(m) +
-                         " is an array whose length is no constant the compiler could evaluate");
+            lengthNotConstant(m);
           withoutLength = true;
         }
       if (!withoutLength)
@@ -740,11 +752,11 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
         {
           ArgsScope widthArgs(*this, &args);
           ConstContextScope widthContext(*this, c);
-          w = evalConst(widthExpr);
+          w = requiredInteger(widthExpr);
         }
         currentFile = savedFile;
         if (!w)
-          unsupported(m, "a bit field whose width is not a constant");
+          notConstant(m, "a bit field whose width is not a constant");
         const Ty* unit = types.unqualified(ft);
         if (unit->kind == TyKind::Enum)
           unit = enumUnderlying(unit);
@@ -997,8 +1009,7 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
         auto* declared = static_cast<VariableDecl*>(m)->type;
         bool unbounded = a == types.unqualified(ft) && declared && declared->kind == NodeKind::ArrayType && !static_cast<ArrayType*>(declared)->size;
         if (!unbounded)
-          fail(at, "the layout of " + types.toString(key, &symbols) + ": the member " + memberName(m) +
-                       " is an array whose length is no constant the compiler could evaluate");
+          lengthNotConstant(m);
         bool last = true;
         for (auto after = std::find(c->members.begin(), c->members.end(), m) + 1; after != c->members.end(); ++after)
           last = last && !((*after)->kind == NodeKind::VariableDecl && !((*after)->flags & (DF_Static | DF_Typedef | DF_Friend))) &&
@@ -1038,11 +1049,11 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
       {
         ArgsScope widthArgs(*this, &args);
         ConstContextScope widthContext(*this, c);
-        w = evalConst(widthExpr);
+        w = requiredInteger(widthExpr);
       }
       currentFile = savedFile;
       if (!w)
-        unsupported(m, "a bit field whose width is not a constant");
+        notConstant(m, "a bit field whose width is not a constant");
       if (*w < 0)
         fail(m, "the layout of " + types.toString(key, &symbols) + ": the bit field " + memberName(m) + " has a negative width (" + std::to_string(*w) + ")");
       const Ty* unit = types.unqualified(ft);
