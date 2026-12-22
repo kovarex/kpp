@@ -2868,6 +2868,11 @@
     // conversion writes them. Until 2026-12-20 the carried text was the declaration's as written, the macro's name
     // left unexpanded, "'FASTFLOAT_ENABLE_IF' is not declared", and each call of from_chars ambiguous between the two
     // overloads. Another file's declaration gives its text with std:: names mapped (mapStdText).
+    // Its names are looked up where the declaration is, as C++ does, and where the definition stands outside of the
+    // namespace that has one, it is written with it: `template <Mode M = Mode::Fast> int speed(int n);` in namespace
+    // geo::mesh, defined as `template <geo::Mode M> int mesh::speed(int n)` after a source file's `using namespace geo;`
+    // (as Unreal's UVUnwrapMeshUtil is). Until 2026-12-22 the bare name, "not declared", or a global one of the name,
+    // silently.
     void carryTemplateDefault(Span<Decl*> params, const CarriedTemplateDefault& carried)
     {
       if (carried.index >= params.size())
@@ -2875,10 +2880,42 @@
       uint32_t end = templateParameterEnd(params[carried.index]->token);
       if (end == UINT32_MAX)
         return;
-      if (carried.file && carried.file == in.parsed && carried.begin < carried.end && carried.end <= text.size())
+      const uint32_t at = toks[params[carried.index]->token].offset;
+      const bool sameFile = carried.file && carried.file == in.parsed && carried.begin < carried.end && carried.end <= text.size();
+      std::vector<ScopeRange> ranges;
+      std::vector<char> units;
+      VariantScopes scopes = variantScopesHere();
+      if (!sameFile && carried.file && carried.file->tokens && !carried.names.empty())
+      {
+        collectScopeRanges(carried.file->decls, "", *carried.file->tokens, symbols, ranges);
+        scopes.ranges = &ranges;
+        auto directives = variants ? variants->directives.find(carried.file) : decltype(variants->directives.end()){};
+        scopes.directives = !variants || directives == variants->directives.end() ? nullptr : &directives->second;
+        if (includedInputs && carried.input < includedInputs->size())
+        {
+          units = unitFilesOf(carried.input, *includedInputs, readBeforeInEveryUnit);
+          scopes.file = uint32_t(carried.input);
+          scopes.unitFiles = &units;
+        }
+      }
+      std::string written = carried.text;
+      for (size_t n = carried.names.size(); n-- > 0;)
+      {
+        const CarriedTemplateDefault::Name& name = carried.names[n];
+        const std::string scope = variantNameScope(name.name, name.offset, scopes);
+        if (scope.empty() || !namespaceFiles || !namespaceFiles->count(scope) ||
+            std::any_of(scopeRanges.begin(), scopeRanges.end(), [&](const ScopeRange& r) { return r.begin <= at && at < r.end && r.key == scope; }))
+          continue;
+        counts.add("names in carried default template arguments qualified by their namespace");
+        if (!sameFile)
+          written.insert(name.at, writtenAt(scope, at));
+        else if (std::none_of(edits.begin(), edits.end(), [&](const Edit& e) { return e.offset == name.offset && !e.text.empty(); }))
+          insert(name.offset, writtenAt(scope, at)); // (the declaration goes, and its text with it)
+      }
+      if (sameFile)
         sameFileTemplateDefaults.push_back({endOffset(end - 1), carried.begin, carried.end});
       else
-        insert(endOffset(end - 1), " = " + carried.text);
+        insert(endOffset(end - 1), " = " + written);
       counts.add("default template arguments carried from forward declarations");
     }
 

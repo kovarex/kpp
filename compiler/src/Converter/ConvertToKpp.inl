@@ -3613,7 +3613,25 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         return std::nullopt;
       uint32_t a = tk[from].offset;
       uint32_t b = splitShr ? tk[k].offset + 1 : tk[k - 1].offset + tk[k - 1].length;
-      return CarriedTemplateDefault{i, mapStd(std::string(in.text.substr(a, b - a))), declaration->file, a, b};
+      CarriedTemplateDefault given{i, std::string(), declaration->file, a, b, size_t(&in - inputs.data()), {}};
+      uint32_t copied = a;
+      auto copyTo = [&](uint32_t offset)
+      {
+        given.text += mapStd(std::string(in.text.substr(copied, offset - copied)));
+        copied = offset;
+      };
+      for (uint32_t n = from; n < k; ++n)
+      {
+        const std::string_view name = in.text.substr(tk[n].offset, tk[n].length);
+        if (tk[n].getKind() != TokenKind::Identifier || name == "std" || tk[n - 1].is(P::ColonColon) || tk[n - 1].is(P::Dot) || tk[n - 1].is(P::Arrow) ||
+            std::any_of(declaration->templateParams.begin(), declaration->templateParams.end(), [&](Decl* q)
+                        { return static_cast<TemplateParamDecl*>(q)->name != UINT32_MAX && symbols.name(static_cast<TemplateParamDecl*>(q)->name) == name; }))
+          continue;
+        copyTo(tk[n].offset);
+        given.names.push_back({std::string(name), given.text.size(), tk[n].offset});
+      }
+      copyTo(b);
+      return given;
     };
     // A carried default's text without its spaces (two defaults are the same when these are), on one line, and its place.
     auto bareText = [](const std::string& text)
