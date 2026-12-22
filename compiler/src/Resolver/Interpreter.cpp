@@ -736,12 +736,12 @@ auto GlobalScope::Impl::constDynamicCast(NamedCastExpr* c, const TypeContext& ct
     return std::nullopt;
   if (v->kind == ConstValue::Kind::Int && v->i == 0)
     return v; // a null pointer stays null
-  if (!v->isAddress() || !v->target || !v->target->storage)
-    return constCastValue(c->type, c->operand, ctx, depth); // (no object of the run: as a static_cast)
-  std::optional<ConstPlace> place = constStoragePlace(*v, "a dynamic_cast of", depth);
+  std::optional<ConstPlace> place = v->isAddress() && v->target && v->target->storage ? constStoragePlace(*v, "a dynamic_cast of", depth) : constPointeePlace(*v, depth);
   if (!place)
     return std::nullopt;
   ConstPlace whole = constDynamicPlace(*place, depth);
+  if (!constRead(whole))
+    return std::nullopt; // (a variable of static storage whose value no constant expression reads: `Square square;`)
   const Ty* want = types.unqualified(u->inner);
   if (want->kind == TyKind::Void)
     return ConstValue::address(t, constStorageTarget(whole)); // the complete object's address
@@ -1085,7 +1085,17 @@ auto GlobalScope::Impl::constValue(Expr* e, const TypeContext& ctx, int depth) -
   // (the innermost expression that has no value names the place a refusal without a reason of its own gives; one whose
   // failure the evaluation went on without is forgotten)
   const ConstWhere before = constUnevaluated();
-  std::optional<ConstValue> v = constOutermost([&] { return constValueIn(e, ctx, depth); }, depth);
+  std::optional<ConstValue> v = constOutermost(
+    [&]
+    {
+      std::optional<ConstValue> value = constValueIn(e, ctx, depth);
+      // (`static_cast<const Shape&>(square)`: the object it is a part of, for a virtual call on it)
+      if (value && value->basePart && !value->target && constPolymorphic(value->type))
+        if (std::optional<ConstPlace> place = constObjectPlace(e, ctx, depth))
+          value->target = std::make_shared<const ConstTarget>(constStorageTarget(*place));
+      return value;
+    },
+    depth);
   if (v)
     constUnevaluated() = before;
   else if (e && constUnevaluated().file == before.file && constUnevaluated().token == before.token)
@@ -2577,7 +2587,8 @@ auto GlobalScope::Impl::constArguments(Span<Expr*> args, const TypeContext& ctx,
     if (once)
     {
       setCallPlaceRan(false);
-      called = constPlaceOf(category == 2 && source && source != a ? source : a, ctx, depth + 1, false, &calledValue); // (no call run for a place: a reference's is above)
+      // (no call run for a place: a reference's is above; of `step(state) ? a : b` the one picked)
+      called = constPlaceOf(category == 2 && source && source != a ? source : a, ctx, depth + 1, bare && bare->kind == NodeKind::ConditionalExpr, &calledValue);
       if (!called && !calledValue && constCallPlaceRan)
         return false; // evaluated, and its result is no place the run holds: never a second time
     }
@@ -2610,7 +2621,7 @@ auto GlobalScope::Impl::constArguments(Span<Expr*> args, const TypeContext& ctx,
     values.push_back(*v);
     if (places)
     {
-      places->push_back(called ? called : once ? std::nullopt : constPlaceOf(a, ctx, depth + 1));
+      places->push_back(called ? called : once ? constReferredPlace(*v, depth) : constPlaceOf(a, ctx, depth + 1));
       // `addr(FIRST)`: a variable of static storage duration, which a reference parameter refers to there (`&r` is FIRST's
       // address, as in C++). It held a copy of the value, whose address was the evaluation's: no constant.
       if (!places->back() && !called && !calledValue && !once && category == 1)
@@ -2863,11 +2874,17 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
     if (!object || !object->isObject() || !object->type || object->type->isBraceList())
       return std::nullopt;
     auto* f = static_cast<FunctionDecl*>(member->target->decl);
-    if (f->flags & (DF_Virtual | DF_Override))
-      f = constOverrider(f, object->type, 0);
-    if (!f || !f->templateParams.empty() || !constDefinition(f))
+    Subst subst = memberSubst(member->target->owner ? member->target->owner : types.unqualified(object->type), f->parent ? f->parent->ownScope : nullptr, 0);
+    bool unknown = false;
+    if (std::optional<ConstOverride> g = constOverride(f, &subst, *base, depth, unknown))
+    {
+      f = g->function;
+      subst = std::move(g->subst);
+      base = std::move(g->place);
+      object = constRead(*base);
+    }
+    if (unknown || !object || !f->templateParams.empty() || !constDefinition(f))
       return std::nullopt;
-    Subst subst = memberSubst(types.unqualified(object->type), f->parent ? f->parent->ownScope : nullptr, 0);
     std::vector<ConstValue> args;
     std::vector<std::optional<ConstPlace>> places;
     std::vector<uint8_t> categories;
@@ -3366,12 +3383,12 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
   // `size()` called in a member function: on the same object, whose changes stay.
   std::optional<ConstPlace> self = f->parent && f->parent->kind == NodeKind::ClassDecl && !(f->flags & (DF_Static | DF_Constructor)) ? constThisPlace(ctx)
                                                                                                                                       : std::nullopt;
-  if (!self)
-    return constRun(f, values, fctx, depth, nullptr, &places, &categories, nullptr, returnPlace);
-  std::optional<ConstValue> object = constRead(*self);
   // `A::f()`, `super::update()` (named with its class): that function, run on the object's part of
   // its class, no virtual call ([class.virtual] 16).
   bool qualified = callee->name.parts.size() > 1;
+  if (!self)
+    return qualified || constRunsOnUnknown(f) ? constRun(f, values, fctx, depth, nullptr, &places, &categories, nullptr, returnPlace) : std::nullopt;
+  std::optional<ConstValue> object = constRead(*self);
   if ((qualified || instance) && object && object->isObject() && object->type && f->parent)
   {
     const Ty* holder = object->type;
@@ -3399,13 +3416,9 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
   }
   if (!object)
     return std::nullopt;
+  // (in its place, where a virtual call in it runs the whole object's class's function: `super::area()`)
   constQualifiedCall() = qualified;
-  if (returnPlace)
-    return constRun(f, values, fctx, depth, &object, &places, &categories, &*self, returnPlace);
-  std::optional<ConstValue> r = constRun(f, values, fctx, depth, &object, &places, &categories);
-  if (r && object && self->writable() && !(f->flags & DF_Const))
-    constWrite(*self, *object);
-  return r;
+  return constRun(f, values, fctx, depth, &object, &places, &categories, &*self, returnPlace);
 }
 
 auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int depth) -> std::optional<ConstValue>
@@ -3644,11 +3657,21 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
   // runs on it as `this`, and what it changes in a local stays.
   std::optional<ConstPlace> place;
   std::optional<ConstValue> held;
+  std::optional<ConstValue> ran; // (what a call giving the object by reference refers to, where the run holds no place of it)
   if (m->base->kind == NodeKind::ThisExpr && m->op == P::Arrow)
     place = constThisPlace(ctx);
   else if (m->op == P::Dot)
-    place = constPlaceOf(m->base, ctx, depth + 1, true);
-  if (!place && m->op == P::Dot && constPure(m->base))
+  {
+    setCallPlaceRan(false);
+    place = constPlaceOf(m->base, ctx, depth + 1, true, &ran);
+    Expr* object = m->base;
+    while (object->kind == NodeKind::ParenExpr)
+      object = static_cast<ParenExpr*>(object)->inner;
+    if (!place && !ran && constCallPlaceRan && m->base->ty && (m->base->ty->kind == TyKind::LRef || object->kind == NodeKind::ConditionalExpr) &&
+        !constPure(m->base))
+      return std::nullopt; // (it ran, and gave nothing: never run twice)
+  }
+  if (!place && !ran && m->op == P::Dot && constPure(m->base))
     place = constStaticPlace(m->base, ctx, depth + 1); // `FIRST.self()`: on FIRST, `&this` its address
   std::optional<ConstValue> pointer;
   if (through)
@@ -3669,7 +3692,7 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
       if (!(place = constStoragePlace(*pointer, "a use of", depth)))
         return std::nullopt;
   }
-  if (!place && !pointer && m->op == P::Dot && m->base->kind != NodeKind::ThisExpr)
+  if (!place && !pointer && !ran && m->op == P::Dot && m->base->kind != NodeKind::ThisExpr)
   {
     // `make().size()`: the object is a temporary of the full expression, which the function
     // runs on there (and which ends with it).
@@ -3687,14 +3710,15 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
     held = constRead(*place);
   else
   {
-    held = pointer ? pointer : constValue(m->base, ctx, depth + 1);
+    held = pointer ? pointer : ran ? ran : constValue(m->base, ctx, depth + 1);
     if (held && m->op == P::Arrow)
       held = held->isAddress() ? constReadTarget(*held, depth + 1) : held->isPointer() ? constDeref(*held) : std::nullopt;
   }
   if (held && !held->isObject())
     held.reset();
-  if (!held)
-    return constRun(f, values, fctx, depth, nullptr, &places, &categories); // what the object's type decides (Array::size of a run-time array)
+  if (!held) // what the object's type decides (Array::size of a run-time array)
+    return qualified || (m->op == P::Dot && constWholeObject(m->base, ctx)) || constRunsOnUnknown(f)
+             ? constRun(f, values, fctx, depth, nullptr, &places, &categories) : std::nullopt;
   if ((qualified || instance) && held->type && f->parent)
   {
     // (the qualifier's part first, the part declaring f within it: `object.Pair<2, short>::own()`)
@@ -4031,6 +4055,56 @@ auto GlobalScope::Impl::constCallOn(FunctionDecl* f, const Subst& subst, const s
   return constRun(f, args, fctx, depth, self, places, categories, selfPlace, returnPlace);
 }
 
+auto GlobalScope::Impl::constPolymorphic(const Ty* t, int depth) -> bool
+{
+  const ConstClassLayout* layout = depth <= maxNestedLevels ? constLayoutOf(t, depth) : nullptr;
+  return layout && (layout->declaresVirtual ||
+                    std::any_of(layout->bases.begin(), layout->bases.end(), [&](const Ty* base) { return constPolymorphic(base, depth + 1); }));
+}
+
+auto GlobalScope::Impl::constWholeObject(Expr* e, const TypeContext& ctx) -> bool
+{
+  Expr* source = nullptr;
+  if (!e || constCategory(e, source) == 0)
+    return e && source->kind != NodeKind::ThisExpr;
+  if (source->kind == NodeKind::IndexExpr)
+  {
+    const Ty* of = static_cast<IndexExpr*>(source)->base->ty;
+    return of && types.unqualified(types.stripRef(of))->kind == TyKind::Array;
+  }
+  Decl* d = source->kind == NodeKind::NameExpr   ? static_cast<NameExpr*>(source)->resolved
+          : source->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(source)->resolved
+                                                 : nullptr;
+  const Ty* t = d && (d->kind == NodeKind::ParamDecl || d->kind == NodeKind::VariableDecl) ? declaredTypeOf(d, ctx.subst, 0) : nullptr;
+  return t && t->kind == TyKind::Class && t->isKnown() && !types.isDependent(t) && !mentionsUnknown(t);
+}
+
+auto GlobalScope::Impl::constRunsOnUnknown(FunctionDecl* f) -> bool
+{
+  if (!(f->flags & (DF_Virtual | DF_Override)))
+    return true;
+  if (constWhy().empty())
+    constWhy() = "a virtual call on an object whose own class the evaluator does not know there";
+  return false;
+}
+
+auto GlobalScope::Impl::constObjectPlace(Expr* e, const TypeContext& ctx, int depth) -> std::optional<ConstPlace>
+{
+  if (!constPure(e))
+    return std::nullopt;
+  std::optional<ConstPlace> place = constPlaceOf(e, ctx, depth + 1, true);
+  if (!place)
+    place = constStaticPlace(e, ctx, depth + 1);
+  if (std::optional<ConstValue> address = place ? std::nullopt : constAddressOf(e, ctx, depth + 1)) // (`owner.shape`, a reference member's)
+    place = constPointeePlace(*address, depth);
+  return place ? std::optional<ConstPlace>(constResolve(*place)) : std::nullopt;
+}
+
+auto GlobalScope::Impl::constReferredPlace(const ConstValue& v, int depth) -> std::optional<ConstPlace>
+{
+  return v.isObject() && v.target && v.type ? constPointeePlace(ConstValue::address(types.pointer(v.type), *v.target), depth) : std::nullopt;
+}
+
 auto GlobalScope::Impl::constTruth(const ConstValue& v, int depth) -> std::optional<bool>
 {
   if (v.isScalar() || v.isPointer() || v.isAddress() || v.isMemberPointer())
@@ -4046,14 +4120,6 @@ auto GlobalScope::Impl::constTruth(const ConstValue& v, int depth) -> std::optio
   if (!op || !cls || !constDefinition(op))
     return std::nullopt;
   std::optional<ConstValue> self = v;
-  if (types.unqualified(cls) != t)
-  {
-    std::optional<std::vector<size_t>> path = constBasePath(t, cls, depth);
-    std::optional<ConstValue> part = path ? constPart(v, *path) : std::nullopt;
-    if (!part)
-      return std::nullopt;
-    self = part;
-  }
   std::optional<ConstValue> r = constCallOn(op, subst, {}, &self, depth + 1);
   return r && r->isScalar() ? std::optional<bool>(r->truthy()) : std::nullopt;
 }
@@ -4076,13 +4142,6 @@ auto GlobalScope::Impl::constByConversionOperator(const ConstValue& v, const Ty*
     return std::nullopt;
   }
   std::optional<ConstValue> self = v;
-  if (types.unqualified(cls) != from)
-  {
-    std::optional<std::vector<size_t>> path = constBasePath(from, cls, depth);
-    self = path ? constPart(v, *path) : std::nullopt; // (a base's operator: run on that part)
-    if (!self)
-      return std::nullopt;
-  }
   std::optional<ConstValue> r = constCallOn(op, subst, {}, &self, depth + 1);
   return r ? constAsDeclared(r, t) : std::nullopt; // (then the standard conversion to t)
 }
@@ -4159,7 +4218,7 @@ auto GlobalScope::Impl::constMemberwiseEqual(const ConstValue& l, const ConstVal
     return std::nullopt;
   for (size_t i = 0; i < l.parts->size(); ++i)
   {
-    std::optional<ConstValue> same = constBinaryValues(P::EqEq, (*l.parts)[i], (*r.parts)[i], ctx, depth + 1);
+    std::optional<ConstValue> same = constBinaryValues(P::EqEq, constPartAt(l, i), constPartAt(r, i), ctx, depth + 1);
     std::optional<bool> b = same ? constTruth(*same, depth + 1) : std::nullopt;
     if (!b)
       return std::nullopt;
@@ -4207,7 +4266,7 @@ auto GlobalScope::Impl::constMemberwiseOrder(const ConstValue& l, const ConstVal
   }
   for (size_t i = 0; i < l.parts->size(); ++i)
   {
-    std::optional<int> o = constMemberwiseOrder((*l.parts)[i], (*r.parts)[i], ctx, depth + 1);
+    std::optional<int> o = constMemberwiseOrder(constPartAt(l, i), constPartAt(r, i), ctx, depth + 1);
     if (!o || *o != 0)
       return o;
   }
@@ -4781,39 +4840,98 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
   return std::nullopt;
 }
 
-auto GlobalScope::Impl::constOverrider(FunctionDecl* f, const Ty* t, int depth) -> FunctionDecl*
+auto GlobalScope::Impl::constSelfPart(FunctionDecl* f, const Subst* subst, const Ty* t) -> std::optional<std::vector<size_t>>
 {
-  if (!f || !(f->flags & (DF_Virtual | DF_Override)) || f->name.empty() || !t || depth > maxNestedLevels)
-    return f;
-  const ConstClassLayout* layout = constLayoutOf(t, depth);
-  if (!layout)
-    return f;
-  if (layout->decl == f->parent)
-    return f;
-  for (Decl* m : membersRead(layout->decl))
+  if (!f->parent || f->parent->kind != NodeKind::ClassDecl)
+    return std::nullopt;
+  std::vector<size_t> path;
+  std::function<bool(const Ty*, int)> toInstance = [&](const Ty* at, int depth) -> bool
   {
-    if (m->kind != NodeKind::FunctionDecl || m == f)
-      continue;
-    auto* g = static_cast<FunctionDecl*>(m);
-    // (not a member function template of its name and parameters: an instance of it overrides nothing, [temp.mem] 4)
-    if (g->name.empty() || g->name.last().symbol != f->name.last().symbol || g->params.size() != f->params.size() || (g->flags & DF_Static) ||
-        ((g->flags & (DF_Const | DF_Volatile)) != (f->flags & (DF_Const | DF_Volatile))) || g->refQualifier != f->refQualifier ||
-        !g->templateParams.empty())
-      continue;
-    bool same = true;
-    for (size_t i = 0; i < g->params.size() && same; ++i)
+    const ConstClassLayout* layout = depth <= maxNestedLevels ? constLayoutOf(at, depth) : nullptr;
+    if (!layout)
+      return false;
+    if (layout->decl == f->parent && std::all_of(layout->subst.pairs.begin(), layout->subst.pairs.end(), [&](const Subst::Pair& own) {
+          const Ty* bound = subst ? subst->find(own.param) : nullptr;
+          return !bound || bound == own.type;
+        }))
+      return true;
+    for (size_t b = 0; b < layout->bases.size(); ++b)
     {
-      const Ty* a = declaredTypeOf(g->params[i], layout->subst.empty() ? nullptr : &layout->subst, 0);
-      const Ty* b = declaredTypeOf(f->params[i], nullptr, 0);
-      same = a && b && types.unqualified(types.stripRef(a)) == types.unqualified(types.stripRef(b));
+      path.push_back(b);
+      if (toInstance(layout->bases[b], depth + 1))
+        return true;
+      path.pop_back();
     }
-    if (same)
-      return g;
+    return false;
+  };
+  if (toInstance(t, 0) || constBaseDeclaring(t, f->parent, path, 0))
+    return path;
+  return std::nullopt;
+}
+
+auto GlobalScope::Impl::constPointeePlace(const ConstValue& p, int depth) -> std::optional<ConstPlace>
+{
+  if (!p.isAddress() || !p.target)
+    return std::nullopt;
+  if (p.target->storage)
+    return constStoragePlace(p, "a use of", depth);
+  return p.target->decl && p.target->decl->kind == NodeKind::VariableDecl && constAddressDereferenceable(p, depth)
+           ? constStaticTargetPlace(*p.target, constPointedType(p, depth), depth) : std::nullopt;
+}
+
+auto GlobalScope::Impl::constOverride(FunctionDecl* f, const Subst* subst, const ConstPlace& at, int depth, bool& unknown) -> std::optional<ConstOverride>
+{
+  unknown = false;
+  if (!(f->flags & (DF_Virtual | DF_Override)) || (f->flags & DF_Destructor) || f->name.empty())
+    return std::nullopt;
+  const ConstPlace part = constResolve(at);
+  bool followed = false;
+  ConstPlace place = constDynamicPlace(part, depth, &followed);
+  std::optional<ConstValue> object = constRead(place);
+  if (!object || !object->isObject() || !object->type || object->type->isBraceList())
+    return std::nullopt;
+  if (object->basePart && (place.path.empty() || !followed))
+  {
+    unknown = !constRunsOnUnknown(f);
+    return std::nullopt;
   }
-  for (const Ty* b : layout->bases)
-    if (FunctionDecl* g = constOverrider(f, b, depth + 1); g != f)
-      return g;
-  return f;
+  // The steps from the whole object to its part of f's class, each into a base, and the classes they lead through.
+  std::vector<size_t> steps(part.path.begin() + place.path.size(), part.path.end());
+  std::vector<const Ty*> classes{types.unqualified(object->type)};
+  auto lead = [&](size_t from)
+  {
+    for (size_t k = from; k < steps.size(); ++k)
+    {
+      const ConstClassLayout* layout = constLayoutOf(classes.back(), 0);
+      if (!layout || steps[k] >= layout->bases.size())
+        return false;
+      classes.push_back(types.unqualified(layout->bases[steps[k]]));
+    }
+    return true;
+  };
+  if (!lead(0))
+    return std::nullopt;
+  const size_t given = steps.size();
+  if (std::optional<std::vector<size_t>> own = constSelfPart(f, subst, classes.back()))
+    steps.insert(steps.end(), own->begin(), own->end());
+  if (steps.empty() || !lead(given))
+    return std::nullopt;
+  const std::string name = overrideName(f), key = overrideKey(f, classes.back());
+  for (size_t k = 0; k < steps.size(); ++k)
+  {
+    const ConstClassLayout* layout = constLayoutOf(classes[k], 0);
+    for (Decl* m : membersRead(layout->decl))
+    {
+      // (not a member function template of its name and parameters: an instance of it overrides nothing, [temp.mem] 4)
+      auto* g = m->kind == NodeKind::FunctionDecl && m->templateParams.empty() ? static_cast<FunctionDecl*>(m) : nullptr;
+      if (!g || (g->flags & (DF_Static | DF_Constructor | DF_Destructor)) || g->name.empty() || overrideName(g) != name || overrideKey(g, classes[k]) != key)
+        continue;
+      place.type = classes[k];
+      return ConstOverride{g, layout->subst, std::move(place)};
+    }
+    place.path.push_back(steps[k]);
+  }
+  return std::nullopt;
 }
 
 auto GlobalScope::Impl::constDyingPlaces() -> std::vector<ConstPlace>&
@@ -4828,22 +4946,32 @@ auto GlobalScope::Impl::constQualifiedCall() -> bool&
   return qualified;
 }
 
-auto GlobalScope::Impl::constDynamicPlace(const ConstPlace& place, int depth) -> ConstPlace
+auto GlobalScope::Impl::constDynamicPlace(const ConstPlace& place, int depth, bool* followed) -> ConstPlace
 {
+  if (followed)
+    *followed = true;
   ConstPlace p = constResolve(place);
   if (p.path.empty() || !p.env || p.index >= p.env->size())
     return p;
   // Which of the path's steps are into a base part: the types along it from the binding's object.
   const ConstBinding& b = p.binding();
   const Ty* t = b.value.isObject() && b.value.type ? b.value.type : b.type;
+  const ConstValue* at = &b.value;
   std::vector<bool> intoBase;
   for (size_t k = 0; k < p.path.size() && t; ++k)
   {
     t = types.unqualified(types.stripRef(t));
+    at = at && at->isObject() && p.path[k] < at->parts->size() ? &(*at->parts)[p.path[k]] : nullptr;
     if (t->kind == TyKind::Array)
     {
       intoBase.push_back(false);
       t = t->inner;
+      continue;
+    }
+    if (at && (t->kind == TyKind::Lambda || t->kind == TyKind::Pack)) // (a closure's captured copy, a parameter pack's element)
+    {
+      intoBase.push_back(false);
+      t = at->type;
       continue;
     }
     const ConstClassLayout* layout = t->kind == TyKind::Class ? constLayoutOf(t, depth + 1) : nullptr;
@@ -4854,7 +4982,11 @@ auto GlobalScope::Impl::constDynamicPlace(const ConstPlace& place, int depth) ->
     t = i < nb ? layout->bases[i] : i - nb < layout->fieldTypes.size() ? layout->fieldTypes[i - nb] : nullptr;
   }
   if (intoBase.size() != p.path.size())
+  {
+    if (followed)
+      *followed = false;
     return p; // (a path the layouts do not lead along: as it is)
+  }
   auto dying = [&](size_t length) {
     for (const ConstPlace& d : constDyingPlaces())
       if (d.env == p.env && d.index == p.index && d.path.size() == length && std::equal(d.path.begin(), d.path.end(), p.path.begin()))
@@ -4992,6 +5124,8 @@ auto GlobalScope::Impl::constLayoutOf(const Ty* t, int /*depth*/) -> const Const
     {
       if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor))
         layout->constructors.push_back(static_cast<FunctionDecl*>(m));
+      if (m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Virtual | DF_Override | DF_Pure)))
+        layout->declaresVirtual = true;
       if (m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->name.empty() && static_cast<ClassDecl*>(m)->isDefinition)
       {
         // An anonymous struct or union member: one part, its own class's object.
@@ -5068,25 +5202,80 @@ auto GlobalScope::Impl::constFieldPath(const Ty* t, Decl* field, int depth) -> s
   return found;
 }
 
+auto GlobalScope::Impl::constFieldPath(const Ty* t, const ConstTarget& member) -> std::optional<std::vector<size_t>>
+{
+  std::optional<std::vector<size_t>> path = member.owner && member.owner->kind == TyKind::Class ? constBasePath(t, member.owner, 0) : std::nullopt;
+  std::optional<std::vector<size_t>> field = constFieldPath(path ? member.owner : t, member.decl, 0);
+  if (path && field)
+    field->insert(field->begin(), path->begin(), path->end());
+  return field;
+}
+
 auto GlobalScope::Impl::constPart(const ConstValue& v, const std::vector<size_t>& path) -> std::optional<ConstValue>
 {
   const ConstValue* at = &v;
+  const ConstValue* of = nullptr;
   for (size_t index : path)
   {
     if (!at->isObject() || index >= at->parts->size())
       return std::nullopt;
+    of = at;
     at = &(*at->parts)[index];
   }
   if (at->isUnset())
     return std::nullopt;
-  return *at;
+  if (!of)
+    return *at;
+  ConstValue part = constPartAt(*of, path.back());
+  if (part.basePart && v.target)
+  {
+    ConstTarget there = *v.target;
+    there.path.insert(there.path.end(), path.begin(), path.end());
+    part.target = std::make_shared<const ConstTarget>(std::move(there));
+  }
+  return part;
+}
+
+auto GlobalScope::Impl::constPartAt(const ConstValue& v, size_t index) -> ConstValue
+{
+  ConstValue part = (*v.parts)[index];
+  if (!part.isObject())
+    return part;
+  part.target = nullptr;
+  const ConstClassLayout* layout = constLayoutOf(v.type, 0);
+  const size_t bases = layout ? layout->bases.size() : 0;
+  if (layout && index >= bases && index - bases < layout->fieldTypes.size() && layout->fieldTypes[index - bases]->isReference())
+    return part; // (what a reference member refers to, held as its value)
+  part.basePart = index < bases;
+  if (part.basePart && v.target)
+  {
+    ConstTarget at = *v.target;
+    at.path.push_back(index);
+    part.target = std::make_shared<const ConstTarget>(std::move(at));
+  }
+  return part;
+}
+
+auto GlobalScope::Impl::constSliced(const ConstValue& v, const std::vector<size_t>& path) -> std::optional<ConstValue>
+{
+  std::optional<ConstValue> part = constPart(v, path);
+  if (part && part->isObject())
+  {
+    part->basePart = false;
+    part->target = nullptr;
+  }
+  return part;
 }
 
 auto GlobalScope::Impl::constSetPart(ConstValue& v, const std::vector<size_t>& path, size_t from, const ConstValue& part) -> bool
 {
   if (from == path.size())
   {
+    const bool basePart = v.basePart;
     v = part;
+    v.basePart = basePart; // (the object written is where it was)
+    if (v.isObject())
+      v.target = nullptr;
     return true;
   }
   if (!v.isObject() || path[from] >= v.parts->size())
@@ -5597,7 +5786,7 @@ auto GlobalScope::Impl::constCopyConstruct(const Ty* t, const ConstValue& v, con
 {
   t = types.unqualified(types.stripRef(t));
   if (!constCopyRunsCode(t) || !v.isObject())
-    return v;
+    return constSliced(v, {});
   if (t->kind == TyKind::Array)
   {
     std::vector<ConstValue> elements;
@@ -5668,7 +5857,7 @@ auto GlobalScope::Impl::constCopyConstruct(const Ty* t, const ConstValue& v, con
       part->bits = i < layout->bases.size() ? 0 : layout->fieldBits[i - layout->bases.size()];
       part->readOnly = part->readOnly || !moving; // (the implicit copy constructor's `const T& other`: its members are const)
     }
-    std::optional<ConstValue> e = (*v.parts)[i].isObject() ? constCopyConstruct(partType, (*v.parts)[i], part, moving, depth + 1)
+    std::optional<ConstValue> e = (*v.parts)[i].isObject() ? constCopyConstruct(partType, constPartAt(v, i), part, moving, depth + 1)
                                                           : std::optional<ConstValue>((*v.parts)[i]);
     if (!e)
       return std::nullopt;
@@ -5758,7 +5947,7 @@ auto GlobalScope::Impl::constAssignObject(const ConstPlace& place, const Ty* t, 
     std::optional<ConstPlace> to = partOf(place, i, partType);
     if (i >= layout->bases.size())
       to->bits = 0; // (the value's part is already fitted to a bit field)
-    if (!constAssignObject(*to, partType, (*v.parts)[i], partOf(from, i, partType), category, depth + 1))
+    if (!constAssignObject(*to, partType, constPartAt(v, i), partOf(from, i, partType), category, depth + 1))
       return false;
   }
   return true;
@@ -5988,8 +6177,9 @@ auto GlobalScope::Impl::constInitializeIn(const Ty* t, Expr* init, const TypeCon
     std::optional<ConstValue> value = constValue(init, ctx, depth + 1);
     if (otherClass(value))
       return converted(*value);
-    // (a reference to an array keeps the array's place, constConvertTo: `return a;` of `const Tile (&)[3]`)
-    return constConvertTo(value, u->kind == TyKind::Array ? t : u, depth);
+    // (a reference to an array keeps the array's place, constConvertTo: `return a;` of `const Tile (&)[3]`; one to a class the
+    // object it refers to, which is no new object of that class: `return this;` of a `const Shape&`)
+    return constConvertTo(value, t->isReference() ? t : u, depth);
   }
   if (u && u->kind == TyKind::Vector && init->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(init)->designators.empty())
   {
@@ -6384,14 +6574,10 @@ auto GlobalScope::Impl::constConvertTo(std::optional<ConstValue> v, const Ty* t,
     return constAsDeclared(v, t);
   }
   if (v->isObject() && v->type && types.unqualified(types.stripRef(v->type)) == u)
-    return v;
+    return t->isReference() ? v : constSliced(*v, {});
   if (v->isObject() && v->type)
     if (std::optional<std::vector<size_t>> base = constBasePath(v->type, u, 0); base && !base->empty())
-    {
-      if (t->isReference())
-        return v; // a reference to a base refers to the whole object: its virtual functions stay its class's
-      return constPart(*v, *base); // a copy of the base subobject (slicing)
-    }
+      return t->isReference() ? constPart(*v, *base) : constSliced(*v, *base); // (a reference refers to the object's part)
   return constConstruct(u, {*v}, true, depth);
 }
 
@@ -6551,14 +6737,14 @@ auto GlobalScope::Impl::constConstruct(const Ty* t, const std::vector<ConstValue
     return given && constTemplateTakes(t, given, implicitOnly, nullptr);
   };
   if (args.size() == 1 && args[0].isObject() && args[0].type && types.unqualified(types.stripRef(args[0].type)) == t && !takenByTemplate())
-    return args[0];
+    return constSliced(args[0], {});
   // `B b = d;`, `B(makeD())`, `Out{d, 5}` with d of a class derived from B, which declares no
   // constructor: B's implicit copy constructor given d's base part, a copy of it (slicing), not
   // B's members initialized from d (no constant: "a conversion of D to int32").
   if (args.size() == 1 && args[0].isObject() && args[0].type && !args[0].type->isBraceList() && layout->constructors.empty() &&
       !constInheritsConstructors(*layout))
     if (std::optional<std::vector<size_t>> base = constBasePath(args[0].type, t, depth + 1); base && !base->empty())
-      return constPart(args[0], *base);
+      return constSliced(args[0], *base);
   if (layout->decl && layout->decl->isTypedUnion)
     return constTypedUnion(t, *layout, args, depth);
   // An aggregate's values fill its bases and members in order, as does a struct's where no constructor it declares
@@ -6681,7 +6867,7 @@ auto GlobalScope::Impl::constConstruct(const Ty* t, const std::vector<ConstValue
   // constant where a class declares constructors).
   if (!ctor && !ambiguous && !inheritedFrom && args.size() == 1 && args[0].isObject() && args[0].type && !args[0].type->isBraceList())
     if (std::optional<std::vector<size_t>> base = constBasePath(args[0].type, t, depth + 1); base && !base->empty())
-      return constPart(args[0], *base);
+      return constSliced(args[0], *base);
   // A value of another class that converts to t by a conversion function ([over.match.copy] 1.2): that function, as codegen
   // runs it (constructInto's `converts`), unless the constructor the value chooses takes the value's class, or a base of it,
   // as it is; the copy or move constructor, which would take the function's t, and a constructor that needs another
@@ -7134,9 +7320,9 @@ auto GlobalScope::Impl::constDesignated(Expr* x, const TypeContext& ctx, int dep
       if (m->dynamicMember || m->member.parts.size() != 1)
         return std::nullopt;
       std::optional<ConstDesignated> base;
-      if (m->op == P::Dot)
+      if (m->op == P::Dot && m->base->kind != NodeKind::ThisExpr)
         base = constDesignated(m->base, ctx, depth + 1);
-      else if (m->op == P::Arrow && m->base->kind == NodeKind::ThisExpr)
+      else if (m->base->kind == NodeKind::ThisExpr)
       {
         // `&this->storage.value`: a part of the object the function runs on.
         std::optional<ConstPlace> self = constThisPlace(ctx);
@@ -7155,9 +7341,9 @@ auto GlobalScope::Impl::constDesignated(Expr* x, const TypeContext& ctx, int dep
         return std::nullopt;
       base->target.path.insert(base->target.path.end(), path->begin(), path->end());
       base->type = constPartType(cls, *path, path->size(), depth + 1);
-      if (base->type && base->type->isReference() && !base->target.storage)
+      if (base->type && base->type->isReference())
       {
-        // `holder.tile` of a constant's reference member: what it refers to.
+        // `holder.tile` of a reference member: what it refers to.
         std::optional<ConstValue> part = constReadTarget(ConstValue::address(types.pointer(base->type->inner), base->target), depth + 1);
         if (part && constRefersTo(*part, base->type))
           return ConstDesignated{*part->target, base->type->inner};
@@ -7211,17 +7397,14 @@ auto GlobalScope::Impl::constDesignated(Expr* x, const TypeContext& ctx, int dep
     case NodeKind::CastExpr:
     case NodeKind::NamedCastExpr:
     {
-      // `(T&&)c`, `static_cast<const Tile (&)[3]>(tiles)`: its operand's object, where the cast changes no more than its
-      // const (one to a base's part or to another type: no designation here).
+      // `(T&&)c`, `static_cast<const Tile (&)[3]>(tiles)`, `static_cast<const Shape&>(SQUARE)`: its operand's object or its base's
+      // part of it (one to another type: no designation here).
       auto [written, operand] = constReferenceCast(x);
       const Ty* t = written ? convertType(written, ctx, depth + 1) : nullptr;
       if (!t || !t->isReference() || !t->inner || !t->inner->isKnown() || types.isDependent(t))
         return std::nullopt;
       std::optional<ConstDesignated> a = constDesignated(operand, ctx, depth + 1);
-      if (!a || !a->type || unqualifiedDeep(types.unqualified(a->type)) != unqualifiedDeep(types.unqualified(t->inner)))
-        return std::nullopt;
-      a->type = t->inner;
-      return a;
+      return a && a->type ? constDesignatedAs(std::move(*a), t->inner, depth) : std::nullopt;
     }
     default:
       return std::nullopt;
@@ -7590,12 +7773,21 @@ auto GlobalScope::Impl::constAddressOf(Expr* operand, const TypeContext& ctx, in
     // local): its address. Only of an operand without side effects, which a designation that
     // failed above may have evaluated already, or of a call, which it did not (`&pick(FIRST)`, run
     // once here: what its reference result refers to).
-    // So of a member of what a call refers to (`&item(1).n`), whose designation above evaluated nothing.
+    // So of a member of what a call refers to (`&item(1).n`) and of a cast of it, whose designation above evaluated nothing.
     Expr* object = x;
-    while (object && (object->kind == NodeKind::ParenExpr || (object->kind == NodeKind::MemberExpr && static_cast<MemberExpr*>(object)->op == P::Dot)))
-      object = object->kind == NodeKind::ParenExpr ? static_cast<ParenExpr*>(object)->inner : static_cast<MemberExpr*>(object)->base;
-    bool ofCall = object && object->kind == NodeKind::CallExpr && (object == x || (object->ty && object->ty->kind == TyKind::LRef));
-    std::optional<ConstPlace> at = constPure(x) || ofCall ? constPlaceOf(x, ctx, depth + 1, true) : std::nullopt;
+    for (Expr* inner = x; inner;)
+    {
+      object = inner;
+      inner = object->kind == NodeKind::ParenExpr                                                          ? static_cast<ParenExpr*>(object)->inner
+            : object->kind == NodeKind::MemberExpr && static_cast<MemberExpr*>(object)->op == P::Dot ? static_cast<MemberExpr*>(object)->base
+                                                                                                     : constReferenceCast(object).second;
+    }
+    bool ofCall = object && ((object->kind == NodeKind::CallExpr && (object == x || (object->ty && object->ty->kind == TyKind::LRef))) ||
+                             object->kind == NodeKind::ConditionalExpr); // (`&(step(state) ? a : b)`)
+    std::optional<ConstValue> ran;
+    std::optional<ConstPlace> at = constPure(x) || ofCall ? constPlaceOf(x, ctx, depth + 1, true, &ran) : std::nullopt;
+    if (!at && ran)
+      at = constReferredPlace(*ran, depth);
     if (!at || !at->type || at->type->isReference() || !constAddressable(*at))
       return std::nullopt;
     return ConstValue::address(types.pointer(at->type), constStorageTarget(*at));
@@ -7634,10 +7826,16 @@ auto GlobalScope::Impl::constAddressDereferenceable(const ConstValue& p, int dep
 
 auto GlobalScope::Impl::constReadTarget(const ConstValue& p, int depth) -> std::optional<ConstValue>
 {
+  // (an object of a class with virtual functions with where it is: a cast of it to a base has its own class to find)
+  auto standing = [&](std::optional<ConstValue> v) {
+    if (v && v->isObject() && (v->basePart || constPolymorphic(v->type)))
+      v->target = p.target;
+    return v;
+  };
   if (p.isAddress() && p.target && p.target->storage)
   {
     std::optional<ConstPlace> place = constStoragePlace(p, "a read of", depth);
-    return place ? constRead(*place) : std::nullopt;
+    return place ? standing(constRead(*place)) : std::nullopt;
   }
   if (!p.isAddress() || !p.target || !p.target->decl || p.target->decl->kind != NodeKind::VariableDecl || !constAddressDereferenceable(p, depth))
     return std::nullopt;
@@ -7658,9 +7856,7 @@ auto GlobalScope::Impl::constReadTarget(const ConstValue& p, int depth) -> std::
     TypeContext none{lexicalScopeOf(t.decl), nullptr, nullptr};
     v = constValueOfDecl(t.decl, none, depth + 1, s.empty() ? nullptr : &s);
   }
-  if (!v)
-    return std::nullopt;
-  return t.path.empty() ? v : constPart(*v, t.path);
+  return standing(v && !t.path.empty() ? constPart(*v, t.path) : v);
 }
 
 auto GlobalScope::Impl::constAddressArith(P op, const ConstValue& l, const ConstValue& r, int depth) -> std::optional<ConstValue>
@@ -8049,7 +8245,7 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
       if (captures[i].byRef)
         for (const ConstValue& element : *part.parts)
         {
-          std::optional<ConstPlace> place = element.isAddress() ? constStoragePlace(element, "a use of", depth) : std::nullopt;
+          std::optional<ConstPlace> place = constPointeePlace(element, depth);
           if (!place)
             return std::nullopt;
           b.packPlaces.push_back(constResolve(*place));
@@ -8072,7 +8268,7 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
     }
     if (captures[i].isThis || captures[i].byRef)
     {
-      std::optional<ConstPlace> at = part.isAddress() ? constStoragePlace(part, "a use of", depth) : std::nullopt;
+      std::optional<ConstPlace> at = constPointeePlace(part, depth); // (a local's, or what a reference to a constant refers to)
       if (!at)
         return std::nullopt;
       ConstPlace resolved = constResolve(*at);
@@ -8132,20 +8328,10 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
       type = closureTy->args[i];
     if (type && containsAuto(type))
       return std::nullopt;
-    if (type && type->isReference() && i < places.size() && places[i] && places[i]->type && type->inner &&
-        types.unqualified(types.stripRef(places[i]->type)) == types.unqualified(type->inner))
-    {
-      // `[](int& x) { ++x; }` given a local: a reference to it (it was a copy, read only).
-      ConstPlace resolved = constResolve(*places[i]);
-      ConstBinding alias{p->name, ConstValue::unset(type)};
-      alias.type = places[i]->type;
-      alias.writable = !type->inner->isConst && !places[i]->readOnly;
-      alias.aliasEnv = resolved.env;
-      alias.aliasIndex = resolved.index;
-      alias.aliasPath = resolved.path;
-      env.push_back(std::move(alias));
+    // `[](int& x) { ++x; }`, `[](const Shape& s) { return s.sides(); }` given a local: a reference to it or to its base part, as a
+    // function's parameter is.
+    if (type && type->isReference() && i < values.size() && constBindParameter(p, type, i, values, nullptr, fctx, depth, &places, &categories, env))
       continue;
-    }
     std::optional<ConstValue> v = i < values.size() ? constConvertTo(values[i], type, 1)
                                 : p->defaultValue ? constInitialize(type, p->defaultValue, fctx, 1) : std::nullopt;
     if (!v)
@@ -8276,7 +8462,7 @@ auto GlobalScope::Impl::constMemberPointerRead(BinaryExpr* b, const TypeContext&
   std::optional<ConstValue> member = object ? constValue(b->rhs, ctx, depth + 1) : std::nullopt;
   if (!object || !object->isObject() || !member || !member->isMemberPointer() || member->target->decl->kind != NodeKind::VariableDecl)
     return std::nullopt;
-  std::optional<std::vector<size_t>> path = constFieldPath(object->type, member->target->decl, 0);
+  std::optional<std::vector<size_t>> path = constFieldPath(object->type, *member->target);
   return path ? constPart(*object, *path) : std::nullopt;
 }
 
@@ -8941,6 +9127,8 @@ auto GlobalScope::Impl::constOperandOf(Expr* e, const ConstValue& v, const TypeC
     o.place = constMaterialize(v, v.type); // `name() + "/in"`: a temporary of the full expression
   else if (constPure(source))
     o.place = constPlaceOf(source, ctx, depth + 1);
+  if (!o.place)
+    o.place = constReferredPlace(v, depth);
   return o;
 }
 
@@ -9108,7 +9296,9 @@ auto GlobalScope::Impl::constStorageTarget(const ConstPlace& place) -> ConstTarg
     t.path = std::move(at.path);
     return t;
   }
-  static thread_local uint64_t serials = 0;
+  // (numbers of its own per thread: a value kept beyond its evaluation may name an object of it, which is none of another's)
+  static std::atomic<uint64_t> threads{0};
+  static thread_local uint64_t serials = threads++ << 40;
   ConstBinding& b = place.binding();
   if (!b.serial)
     b.serial = ++serials;
@@ -9783,6 +9973,8 @@ auto GlobalScope::Impl::constMaterialize(const ConstValue& v, const Ty* t) -> st
   if (!list)
     return std::nullopt;
   ConstBinding b{0, v};
+  if (v.isObject())
+    b.value.target = nullptr; // (it stands here)
   b.type = types.unqualified(types.stripRef(t));
   b.owns = true;
   list->push_back(std::move(b));
@@ -10529,6 +10721,8 @@ auto GlobalScope::Impl::constArrowOf(Expr* e, const ConstValue& v, const TypeCon
     return std::nullopt;
   std::optional<ConstPlace> place = e && constPure(e) ? constPlaceOf(e, ctx, depth + 1) : std::nullopt;
   if (!place)
+    place = constReferredPlace(v, depth);
+  if (!place)
     place = constMaterialize(v, v.type);
   std::optional<ConstValue> self = place ? constRead(*place) : std::optional<ConstValue>(v);
   return constCallOn(arrow, subst, {}, &self, depth + 1, place ? &*place : nullptr);
@@ -10576,6 +10770,8 @@ auto GlobalScope::Impl::constCallObjectValue(const ConstValue& object, std::opti
       return constCallClosure(l, *self, c, ctx, depth, place ? &*place : nullptr); // `twice(5)`: a closure's body, its captures bound
   if (!self->isObject() || !self->type || self->type->isBraceList() || types.unqualified(types.stripRef(self->type))->kind != TyKind::Class)
     return std::nullopt;
+  if (!place)
+    place = constReferredPlace(*self, depth);
   if (!place)
     place = constMaterialize(*self, self->type);
   std::vector<ConstValue> values;
@@ -10647,9 +10843,10 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
     // `c ? a : b` of two lvalues (an lvalue itself): the place of the one the condition picks, which
     // a reference bound to it refers to (`const int& r = c ? a : b;` followed a's later changes at run
     // time and was a copy here: language/consteval_reference_to_conditional_lvalue). A condition
-    // with no side effect only, evaluated again by a caller that finds no place.
+    // with a side effect only for a caller that takes a value in the place's stead (ran), never to evaluate it again.
     auto* c = static_cast<ConditionalExpr*>(e);
-    if (!c->then || !c->else_ || !c->then->ty || !c->else_->ty || !constPure(c->cond))
+    const bool pure = constPure(c->cond);
+    if (!c->then || !c->else_ || !c->then->ty || !c->else_->ty || (!pure && !(calls && ran)))
       return std::nullopt;
     Expr* source = nullptr;
     if (constCategory(c->then, source) != 1 || constCategory(c->else_, source) != 1 ||
@@ -10657,7 +10854,19 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
       return std::nullopt; // (a prvalue, of the two types' common one)
     std::optional<ConstValue> cond = constValue(c->cond, ctx, depth + 1);
     std::optional<bool> holds = cond ? constTruth(*cond, depth + 1) : std::nullopt;
-    return holds ? constPlaceOf(*holds ? c->then : c->else_, ctx, depth + 1, calls, ran) : std::nullopt;
+    Expr* picked = !holds ? nullptr : *holds ? c->then : c->else_;
+    if (pure)
+      return picked ? constPlaceOf(picked, ctx, depth + 1, calls, ran) : std::nullopt;
+    setCallPlaceRan(false);
+    std::optional<ConstPlace> place = picked ? constPlaceOf(picked, ctx, depth + 1, calls, ran) : std::nullopt;
+    if (picked && !place && !*ran && !constCallPlaceRan)
+    {
+      place = constPure(picked) ? constStaticPlace(picked, ctx, depth + 1) : std::nullopt;
+      if (!place)
+        *ran = constValue(picked, ctx, depth + 1);
+    }
+    setCallPlaceRan(true); // (the condition was evaluated here: never a second time)
+    return place;
   }
   // (`**whole = 5`, whole a pointer to an array: `*whole` converts to the pointer to its first element)
   auto dereferencesArray = [&](Expr* x) {
@@ -10695,6 +10904,8 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
     }
     if (calls && p && p->isObject() && p->type && !p->type->isBraceList() && types.unqualified(types.stripRef(p->type))->kind == TyKind::Class)
     {
+      if (!object)
+        object = constReferredPlace(*p, depth);
       if (!object)
         object = constMaterialize(*p, p->type);
       Subst subst;
@@ -10797,13 +11008,12 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
     std::optional<ConstValue> object = constRead(*base);
     if (!object || !object->isObject())
       return std::nullopt;
-    Decl* d = member->target->decl;
-    std::optional<std::vector<size_t>> path = constFieldPath(object->type, d, 0);
+    std::optional<std::vector<size_t>> path = constFieldPath(object->type, *member->target);
     if (!path)
       return std::nullopt;
     base->path.insert(base->path.end(), path->begin(), path->end());
     base->type = constPartType(object->type, *path, path->size(), 0);
-    base->bits = constBitsOf(object->type, d);
+    base->bits = constBitsOf(member->target->owner ? member->target->owner : object->type, member->target->decl);
     return constThroughReference(*base, depth);
   }
   if (e->kind == NodeKind::IndexExpr)
@@ -10852,10 +11062,12 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
         *ran = constPart(*baseRan, {size_t(at->i)}); // (an element of an array a call gave as its value alone)
         return std::nullopt;
       }
-    // (`return tiles[i++];`: an element of a variable of static storage, its index evaluated once)
-    if (!base && !baseRan && calls && x->base && x->base->ty && types.unqualified(types.stripRef(x->base->ty))->kind == TyKind::Array && constPure(x->base) &&
-        !constPure(x->args[0]))
-      base = constStaticPlace(x->base, ctx, depth + 1);
+    // (`return tiles[i++];`: an element of a variable of static storage, its index evaluated once; `SQUARES[1].area()` of a static
+    // std::Array of a class with virtual functions: the element where it stands)
+    if (!base && !baseRan && calls && x->base && x->base->ty && constPure(x->base))
+      if (const Ty* of = types.unqualified(types.stripRef(x->base->ty)); of->kind == TyKind::Array ? !constPure(x->args[0])
+                                                                                                   : of->kind == TyKind::Class && constPolymorphic(e->ty))
+        base = constStaticPlace(x->base, ctx, depth + 1);
     std::optional<ConstValue> array = base ? constRead(*base) : std::nullopt;
     if (base && calls && !array && base->type && types.unqualified(base->type)->kind == TyKind::Array && base->env == &constStatics().bindings)
       if (std::optional<ConstValue> index = constPure(x->args[0]) ? constValue(x->args[0], ctx, depth + 1) : std::nullopt;
@@ -10976,9 +11188,14 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
     if (!t || !t->isReference() || !t->inner || !t->inner->isKnown() || types.isDependent(t))
       return std::nullopt;
     std::optional<ConstPlace> at = constPlaceOf(c->operand, ctx, depth + 1, calls, ran);
+    if (!at && constPure(c->operand))
+      at = constStaticPlace(c->operand, ctx, depth + 1);
     if (!at || !at->type)
       return std::nullopt;
-    std::optional<ConstPlace> part = constDynamicPart(constDynamicPlace(*at, depth), types.unqualified(t->inner), depth);
+    const ConstPlace whole = constDynamicPlace(*at, depth);
+    std::optional<ConstPlace> part = constDynamicPart(whole, types.unqualified(t->inner), depth);
+    if (!part && !constRead(whole))
+      return std::nullopt;
     if (!part)
     {
       if (constWhy().empty())
@@ -11054,11 +11271,39 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
     auto* m = c->callee && c->callee->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(c->callee) : nullptr;
     if (!m || !m->base || m->dynamicMember || m->member.parts.size() != 1)
       return std::nullopt;
+    // (a result by value: no place, and nothing evaluated for it here, since its value's evaluation runs the object and the
+    // arguments: `item.more(++k).plain()` counted k twice, silently)
+    const bool typed = e->ty && e->ty->isKnown() && !types.isDependent(e->ty);
+    if (typed && !e->ty->isReference())
+      return std::nullopt;
+    std::optional<ConstValue> held; // (what the object's expression gave, no place of the run's)
     std::optional<ConstPlace> base = m->base->kind == NodeKind::ThisExpr && m->op == P::Arrow ? constThisPlace(ctx)
-                                   : m->op == P::Dot                                         ? constPlaceOf(m->base, ctx, depth + 1, true)
+                                   : m->op == P::Dot                                         ? constPlaceOf(m->base, ctx, depth + 1, true, &held)
                                                                                               : std::nullopt;
-    if (!base && m->op == P::Dot && constPure(m->base))
+    if (!base && held)
+      base = constReferredPlace(*held, depth);
+    if (!base && !held && m->op == P::Dot && constPure(m->base))
       base = constStaticPlace(m->base, ctx, depth + 1); // `FIRST.lastRef()`: a part of FIRST
+    if (Expr* source = nullptr; !base && typed && m->op == P::Dot && constTempList() && constCategory(m->base, source) == 0)
+    {
+      // `Square().self()`: the object made, a temporary of the full expression.
+      std::optional<ConstValue> made = constValue(m->base, ctx, depth + 1);
+      setCallPlaceRan(true); // (evaluated here: never a second time)
+      if (made && made->isObject() && made->type && types.unqualified(made->type)->kind == TyKind::Class)
+        base = constMaterialize(*made, made->type);
+    }
+    if (!base && typed && m->op == P::Arrow)
+    {
+      // `shape->self()`, `last(shapes)->self()`: the object pointed at, one of a copy the run holds as a value a temporary of its own.
+      std::optional<ConstValue> p = constValue(m->base, ctx, depth + 1);
+      if (!constPure(m->base))
+        setCallPlaceRan(true); // (evaluated here: never a second time)
+      if (p)
+        base = constPointeePlace(*p, depth);
+      if (std::optional<ConstValue> pointed = p && !base && p->isPointer() ? constDeref(*p) : std::nullopt; pointed && pointed->isObject() && pointed->type)
+        if ((base = constMaterialize(*pointed, pointed->type)))
+          base->binding().owns = false; // (no object of the run's: nothing to destroy)
+    }
     std::optional<ConstValue> object = base ? constRead(*base) : std::nullopt;
     if (!object || !object->isObject() || !object->type || object->type->isBraceList())
       return std::nullopt;
@@ -11069,13 +11314,16 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
       argTypes.push_back(a && a->ty && !constIsExpansion(a) ? argumentType(a, a->ty, types) : nullptr);
     Decl* chosen = m->resolved && m->resolved->kind == NodeKind::FunctionDecl ? m->resolved : nullptr;
     FunctionDecl* f = constPlaceMember(object->type, m->member.parts[0].symbol, c->args.size(), base->writable(), subst, depth + 1, chosen, &argTypes);
-    if (f && (f->flags & DF_Virtual))
-      if (FunctionDecl* g = constOverrider(f, object->type, 0); g != f && constDefinition(g))
-      {
-        f = g;
-        subst = memberSubst(types.unqualified(object->type), g->parent ? g->parent->ownScope : nullptr, 0);
-      }
     if (!f)
+      return std::nullopt;
+    bool unknown = false;
+    if (std::optional<ConstOverride> g = constOverride(f, &subst, *base, depth, unknown))
+    {
+      f = g->function;
+      subst = std::move(g->subst);
+      base = std::move(g->place);
+    }
+    if (unknown)
       return std::nullopt;
     std::vector<ConstValue> args;
     std::vector<std::optional<ConstPlace>> places;
@@ -11297,23 +11545,33 @@ auto GlobalScope::Impl::constReferenceTo(Expr* x, const Ty* reference, const Typ
   Expr* source = nullptr;
   if (!x || !referent || constCategory(x, source) == 0)
     return std::nullopt; // a prvalue: a temporary, which the member keeps a copy of (as before)
+  // (`const Shape& shape;` given a Circle: the circle's Shape part)
+  auto referred = [&](const ConstTarget& object, const Ty* type) -> std::optional<ConstValue> {
+    std::optional<ConstDesignated> part = type ? constDesignatedAs(ConstDesignated{object, types.stripRef(type)}, referent, depth + 1) : std::nullopt;
+    return ConstValue::address(types.pointer(referent), part ? std::move(part->target) : object);
+  };
   std::optional<ConstValue> ran;
   setCallPlaceRan(false);
   std::optional<ConstPlace> at = constPlaceOf(x, ctx, depth + 1, true, &ran);
   if (at && constAddressable(*at))
-    return std::optional<ConstValue>(ConstValue::address(types.pointer(referent), constStorageTarget(*at)));
+    return referred(constStorageTarget(*at), at->type);
+  // What x's value refers to where the value says (ConstValue::target), else the value.
+  auto held = [&](const std::optional<ConstValue>& v) -> std::optional<std::optional<ConstValue>> {
+    std::optional<ConstValue> value = constConvertTo(v, reference, depth + 1);
+    if (value && value->isObject() && value->target)
+      return std::optional<ConstValue>(ConstValue::address(types.pointer(referent), *value->target));
+    return std::optional<std::optional<ConstValue>>(value);
+  };
   if (ran)
-    return std::optional<ConstValue>(constConvertTo(ran, referent, depth + 1)); // (a call that ran: its value, never run again)
+    return held(ran); // (a call that ran: never run again)
   if (!at && constCallPlaceRan)
     return std::optional<std::optional<ConstValue>>(std::optional<ConstValue>()); // it ran, and gave nothing: never run twice
   if (!at && constPure(x))
     if (std::optional<ConstValue> a = constAddressOf(x, ctx, depth + 1);
         a && a->isAddress() && a->target && a->target->decl && a->target->decl->kind == NodeKind::VariableDecl)
-    {
-      ConstValue r = *a; // a global's, or a part of one: read through as the constant it is
-      r.type = types.pointer(referent);
-      return std::optional<ConstValue>(r);
-    }
+      return referred(*a->target, a->type ? types.unqualified(a->type)->inner : nullptr); // a global's, or a part of one: read through as the constant it is
+  if (constPolymorphic(referent, depth))
+    return held(constValue(x, ctx, depth + 1)); // (no copy of the base's part, which would be an object of its own)
   return std::nullopt;
 }
 
@@ -11464,12 +11722,8 @@ auto GlobalScope::Impl::constOperatorCall(const ConstValue& object, uint32_t nam
   FunctionDecl* f = chooseAmong(candidates, argTypes, subst.empty() ? nullptr : &subst, refQualified ? objectType : types.unqualified(object.type), ambiguous);
   if (!f || ambiguous || !f->templateParams.empty())
     return std::nullopt;
-  LocalStack params;
-  for (const Subst::Pair& p : subst.pairs)
-    params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
-  TypeContext fctx = contextOf(f, params, subst.empty() ? nullptr : &subst);
   std::optional<ConstValue> self = object;
-  return constRun(f, values, fctx, depth, &self, &places, &categories);
+  return constCallOn(f, subst, values, &self, depth, nullptr, &places, &categories);
 }
 
 auto GlobalScope::Impl::constRun(FunctionDecl* f, const std::vector<ConstValue>& args, TypeContext fctx, int depth, std::optional<ConstValue>* self, const std::vector<std::optional<ConstPlace>>* places, const std::vector<uint8_t>* categories, const ConstPlace* selfPlace, std::optional<ConstPlace>* returnPlace) -> std::optional<ConstValue>
@@ -11508,38 +11762,59 @@ auto GlobalScope::Impl::constRun(FunctionDecl* f, const std::vector<ConstValue>&
     constQualifiedCall() = qualified;
     return constRun(f, packed, fctx, depth, self, &packedPlaces, &packedCategories, selfPlace, returnPlace);
   }
+  // An object a reference refers to, its value at hand: where it is.
+  if (std::optional<ConstPlace> at = self && *self && !selfPlace ? constReferredPlace(**self, depth) : std::nullopt)
+  {
+    constQualifiedCall() = qualified;
+    *self = constRead(*at);
+    return *self ? constRun(f, args, fctx, depth, self, places, categories, &*at, returnPlace) : std::nullopt;
+  }
+  // `this` is the object's part of f's class: a member of a class derived from it, the same template's another instance too, hides
+  // or repeats that class's in the whole object (`four.middle()` of a Rank<4> ran Mid's `this.at` on the Rank<4>'s `at`, the
+  // Rank<2>'s at run time). An object of no place the run holds has one for the call.
+  if (self && *self && (*self)->isObject() && (*self)->type && !(*self)->type->isBraceList())
+    if (std::optional<std::vector<size_t>> path = constSelfPart(f, fctx.subst, (*self)->type); path && !path->empty())
+    {
+      std::vector<ConstBinding> held;
+      ConstFrame frame(&held);
+      if (!selfPlace)
+      {
+        held.push_back(constBinding(constHiddenSymbol, **self, (*self)->type));
+        held.back().value.basePart = (*self)->basePart;
+      }
+      const ConstPlace whole = selfPlace ? *selfPlace : ConstPlace{&held, 0, {}, (*self)->type};
+      ConstPlace at = whole;
+      at.path.insert(at.path.end(), path->begin(), path->end());
+      at.bits = 0;
+      std::optional<ConstValue> part = constRead(at);
+      if (!part || !part->isObject())
+        return std::nullopt;
+      at.type = part->type;
+      constQualifiedCall() = qualified;
+      std::optional<ConstValue> r = constRun(f, args, fctx, depth, &part, places, categories, &at, returnPlace);
+      *self = constRead(whole); // (the object as the call left it)
+      if (returnPlace && *returnPlace && (*returnPlace)->env == &held)
+        return std::nullopt; // (a reference into the object that ends with the call)
+      return r;
+    }
   // A virtual function runs as the object's own class overrides it: the most-derived object's, which
   // a base part's place leads to (`const A* a = &b; a->f()` ran A::f at compile time, B::f at run
   // time: language/consteval_virtual_call_through_base_pointer), its overrider run on its part of
   // the class that declares it. Not one named with its class (`A::f()` in B's override of f ran B's
   // again, until calls nested 512 deep: language/consteval_qualified_call_is_no_virtual_call).
-  if (!qualified && self && *self && selfPlace && (f->flags & (DF_Virtual | DF_Override)) && !(f->flags & DF_Destructor))
-  {
-    ConstPlace whole = constDynamicPlace(*selfPlace, depth);
-    std::optional<ConstValue> object = whole.path.size() < constResolve(*selfPlace).path.size() ? constRead(whole) : std::nullopt;
-    if (object && object->isObject() && object->type && !object->type->isBraceList())
-      if (FunctionDecl* g = constOverrider(f, object->type, 0); g != f && constDefinition(g))
-      {
-        std::vector<size_t> path;
-        const Ty* owner = g->parent ? constBaseDeclaring(object->type, g->parent, path, 0) : nullptr;
-        if (!owner)
-          return std::nullopt;
-        ConstPlace at = whole;
-        at.path.insert(at.path.end(), path.begin(), path.end());
-        at.type = owner;
-        std::optional<ConstValue> part = constRead(at);
-        Subst subst = memberSubst(types.unqualified(object->type), g->parent->ownScope, 0);
-        std::optional<ConstValue> r = part ? constCallOn(g, subst, args, &part, depth + 1, &at, places, categories, returnPlace) : std::nullopt;
-        *self = constRead(*selfPlace); // (the object as the call left it)
-        return r;
-      }
-  }
-  if (!qualified && self && *self)
-    if (FunctionDecl* g = constOverrider(f, (*self)->type, 0); g != f && constDefinition(g))
+  if (!qualified && self && *self && !selfPlace && (*self)->basePart && !constRunsOnUnknown(f))
+    return std::nullopt;
+  bool unknown = false;
+  if (!qualified && self && *self && selfPlace)
+    if (std::optional<ConstOverride> g = constOverride(f, fctx.subst, *selfPlace, depth, unknown))
     {
-      Subst subst = memberSubst(types.unqualified((*self)->type), g->parent ? g->parent->ownScope : nullptr, 0);
-      return constCallOn(g, subst, args, self, depth + 1, selfPlace, places, categories, returnPlace);
+      std::optional<ConstValue> object = constRead(g->place);
+      std::optional<ConstValue> r = object ? constCallOn(g->function, g->subst, args, &object, depth + 1, &g->place, places, categories, returnPlace) : std::nullopt;
+      *self = constRead(*selfPlace); // (the object as the call left it)
+      return r;
     }
+  if (unknown)
+    return std::nullopt;
   // A call whose result is kept (keptCalls): that result, else its run, its result kept where it may be.
   std::vector<uint64_t> key;
   if ((self && *self) || returnPlace || !keptCallKey(f, args, fctx, categories, key))
@@ -11698,7 +11973,7 @@ auto GlobalScope::Impl::keptCallKeyOf(const ConstValue& v, std::vector<uint64_t>
 {
   if (depth > 8 || key.size() > 4096)
     return false;
-  key.push_back(uint64_t(v.kind));
+  key.push_back(uint64_t(v.kind) | (v.basePart ? 256 : 0));
   key.push_back(reinterpret_cast<uintptr_t>(v.type));
   auto parts = [&]() -> bool
   {
@@ -11926,6 +12201,7 @@ auto GlobalScope::Impl::constRunCall(FunctionDecl* f, const std::vector<ConstVal
   else if (self && *self)
   {
     env.push_back(constBinding(constThisSymbol, **self, (*self)->type));
+    env.back().value.basePart = (*self)->basePart;
     env.back().writable = !(f->flags & DF_Const);
   }
   const Ty* returns = f->returnType ? convertType(f->returnType, declared, depth + 1) : nullptr;
@@ -11969,12 +12245,20 @@ auto GlobalScope::Impl::constBindParameter(ParamDecl* p, const Ty* type, size_t 
                                             const std::vector<std::optional<ConstPlace>>* places, const std::vector<uint8_t>* categories, std::vector<ConstBinding>& env) -> bool
 {
   bool given = i < args.size() && !isDefaultArgumentMark(args[i]); // (a DefaultArgumentExpr's mark: its default, design.md 32)
+  // An object a reference refers to, its value at hand: where it is.
+  if (type && type->isReference() && given && !(places && i < places->size() && (*places)[i]))
+    if (std::optional<ConstPlace> at = constReferredPlace(args[i], depth))
+    {
+      std::vector<std::optional<ConstPlace>> found(i + 1);
+      found[i] = std::move(at);
+      return constBindParameter(p, type, i, args, defaultValue, fctx, depth, &found, categories, env);
+    }
   // A reference to an array given one by its first element's address alone (`sum(pick(true))`, pick returning a reference to
   // an array): that array, where it is.
   if (type && type->isReference() && type->inner && types.unqualified(type->inner)->kind == TyKind::Array && given && !(places && i < places->size() && (*places)[i]))
     if (std::optional<ConstPlace> at = constArrayPlace(args[i], types.unqualified(type->inner), depth + 1))
     {
-      env.push_back(constArrayAlias(p->name, *at, type));
+      env.push_back(constAlias(p->name, *at, type));
       env.back().decl = p;
       return true;
     }
@@ -12024,8 +12308,13 @@ auto GlobalScope::Impl::constBindParameter(ParamDecl* p, const Ty* type, size_t 
     first.path.push_back(0);
     return constConvertTo(ConstValue::address(types.pointer(array->inner), std::move(first)), type, depth + 1);
   };
+  // A base part of an object of no place the run holds: the object made one of its own, whose part the reference refers to.
+  // Another instance of the object's template declares the same members, so the part's cannot be told from the object's
+  // (`two(Rank<4>())` of `const Rank<2>&` with `struct Rank<N> : Rank<N - 1>`: until 2026-12-21 the parameter held the whole
+  // object, whose `at` was the Rank<4>'s, at compile time alone).
+  const bool partOfValue = basePart && !basePart->empty() && !(places && i < places->size() && (*places)[i]) && args[i].isObject() && args[i].type;
   if (type && type->isReference() && given && !args[i].isUnset() &&
-      ((!basePart && types.unqualified(type->inner)->kind == TyKind::Class) ||
+      ((!basePart && types.unqualified(type->inner)->kind == TyKind::Class) || partOfValue ||
        (basePart && !(places && i < places->size() && (*places)[i]) && prvalue && args[i].isObject() && args[i].type && constDestroyRunsCode(args[i].type))))
   {
     // `const Text& t` given `Text("a")`, or a StringView where a `const String&` is wanted: a
@@ -12037,9 +12326,12 @@ auto GlobalScope::Impl::constBindParameter(ParamDecl* p, const Ty* type, size_t 
     std::optional<ConstValue> v = basePart ? std::optional<ConstValue>(args[i]) : fromArray();
     if (!v && !basePart)
       v = constConvertTo(args[i], types.unqualified(type->inner), depth + 1);
-    std::optional<ConstPlace> at = v && v->isObject() && v->type && constDestroyRunsCode(v->type) ? constMaterialize(*v, basePart ? v->type : type->inner) : std::nullopt;
+    std::optional<ConstPlace> at =
+      v && v->isObject() && v->type && (partOfValue || constDestroyRunsCode(v->type)) ? constMaterialize(*v, basePart ? v->type : type->inner) : std::nullopt;
     if (at)
     {
+      if (partOfValue && !prvalue)
+        at->binding().owns = false; // (an object that lives on, held by its value)
       ConstBinding alias{p->name, ConstValue::unset(type)};
       alias.type = basePart && !basePart->empty() ? types.unqualified(type->inner) : at->type;
       alias.writable = !(type->inner && type->inner->isConst);
@@ -12137,7 +12429,7 @@ auto GlobalScope::Impl::constBindParameter(ParamDecl* p, const Ty* type, size_t 
   return true;
 }
 
-auto GlobalScope::Impl::constArrayAlias(uint32_t symbol, const ConstPlace& at, const Ty* declared) -> ConstBinding
+auto GlobalScope::Impl::constAlias(uint32_t symbol, const ConstPlace& at, const Ty* declared) -> ConstBinding
 {
   ConstBinding alias{symbol, ConstValue::unset(declared)};
   alias.type = at.type;
@@ -12155,6 +12447,12 @@ auto GlobalScope::Impl::constBinding(uint32_t symbol, const ConstValue& v, const
   // (A pointer's too: `int* p = nullptr` holds addresses later.)
   bool pointer = t && t->kind == TyKind::Pointer && t->isKnown() && !types.isDependent(t) && !containsAuto(t);
   b.type = t && (t->isArithmetic() || t->kind == TyKind::Enum || pointer) ? t : v.type;
+  if (b.value.isObject())
+  {
+    if (declared && !declared->isReference())
+      b.value.basePart = false; // (an object of its own)
+    b.value.target = nullptr; // (it stands here)
+  }
   b.writable = !(declared && declared->isReference() && !(declared->inner && declared->inner->isConst)) &&
                !(declared && !declared->isReference() && declared->isConst);
   return b;
@@ -12597,7 +12895,8 @@ auto GlobalScope::Impl::constEnumOperatorArgs(FunctionDecl* f, const std::vector
 
 auto GlobalScope::Impl::constIncrement(UnaryExpr* u, bool increment, const TypeContext& ctx, int depth, std::optional<ConstPlace>* where) -> std::optional<ConstValue>
 {
-  std::optional<ConstPlace> place = constPlaceOf(u->operand, ctx, depth + 1, true);
+  std::optional<ConstValue> ran;
+  std::optional<ConstPlace> place = constPlaceOf(u->operand, ctx, depth + 1, true, &ran);
   if (!place || !place->writable())
     return std::nullopt;
   std::optional<ConstValue> old = constRead(*place);
@@ -12762,6 +13061,8 @@ auto GlobalScope::Impl::constRangeForIterators(RangeForStmt* r, const TypeContex
       if (declared && declared->isReference())
         env.back().writable = false;
     }
+    if (name != constHiddenSymbol && declared && !containsAuto(declared))
+      env.back().decl = static_cast<VariableDecl*>(r->var); // (its declared type an argument's, as constRangeFor has it)
     if (name == constHiddenSymbol && !constBindNames(static_cast<VariableDecl*>(r->var), env, env.size() - 1, ctx, depth))
       return ConstFlow::Failed; // `for (const auto& [key, value] : map)`: the names in the element
     ConstFlow flow = constStatement(r->body, ctx, env, result, depth + 1);
@@ -13028,14 +13329,18 @@ auto GlobalScope::Impl::constRangeFor(RangeForStmt* r, const TypeContext& ctx, s
   if (!structured && v->name.parts.size() != 1)
     return ConstFlow::Failed;
   uint32_t name = structured ? constHiddenSymbol : v->name.parts[0].symbol;
-  std::optional<ConstPlace> range = constPlaceOf(r->range, ctx, depth + 1, true);
+  std::optional<ConstValue> ran;
+  setCallPlaceRan(false);
+  std::optional<ConstPlace> range = constPlaceOf(r->range, ctx, depth + 1, true, &ran);
+  if (!range && !ran && constCallPlaceRan && !constPure(r->range))
+    return ConstFlow::Failed; // (it ran, and gave nothing: never run twice)
   // An array of static storage (`for (i32 n : numbers)`): its elements where it is, as a local array's, for its value
   // where a value is wanted is its first element's address (constValueIn).
   if (!range && r->range->ty && types.unqualified(types.stripRef(r->range->ty))->kind == TyKind::Array && constPure(r->range))
     range = constStaticPlace(r->range, ctx, depth + 1);
   if (!range)
   {
-    std::optional<ConstValue> value = constValue(r->range, ctx, depth + 1);
+    std::optional<ConstValue> value = ran ? ran : constValue(r->range, ctx, depth + 1);
     if (!value || !value->isObject())
       return ConstFlow::Failed;
     env.push_back(constBinding(constRangeSymbol, *value, value->type)); // the temporary the loop holds
@@ -13149,6 +13454,8 @@ auto GlobalScope::Impl::constRangeFor(RangeForStmt* r, const TypeContext& ctx, s
       if (declared && declared->isReference())
         env.back().writable = false; // what begin() points at: a copy, which may only be read
     }
+    if (!structured && declared && !containsAuto(declared))
+      env.back().decl = v; // (`for (const Shape& s : squares) area(s);`: an argument of the declared type, no Square)
     if (structured && !constBindNames(v, env, env.size() - 1, ctx, depth))
       return ConstFlow::Failed;
     ConstFlow flow = constStatement(r->body, ctx, env, result, depth + 1);
@@ -13179,6 +13486,11 @@ auto GlobalScope::Impl::constDeclare(VariableDecl* v, const TypeContext& ctx, st
     if (!structured && at < env.size())
       env[at].decl = v;
     return !structured || constBindNames(v, env, at, ctx, depth) ? ConstFlow::Next : ConstFlow::Failed;
+  };
+  // (a reference's value: the object it refers to, where the value says)
+  auto referring = [&](const ConstValue& value, const Ty* declared) {
+    std::optional<ConstPlace> at = constReferredPlace(value, depth);
+    env.push_back(at ? constAlias(symbol, *at, declared) : constBinding(symbol, value, declared));
   };
   const Ty* type = v->type ? constDeducedType(v, convertType(v->type, ctx, depth + 1)) : nullptr;
   if (structured && type && !type->isReference() && v->init && v->init->ty && types.unqualified(types.stripRef(v->init->ty))->kind == TyKind::Array)
@@ -13221,13 +13533,13 @@ auto GlobalScope::Impl::constDeclare(VariableDecl* v, const TypeContext& ctx, st
       if (type->inner)
         if (std::optional<ConstPlace> array = constArrayPlace(*ran, types.unqualified(type->inner), depth + 1))
         {
-          env.push_back(constArrayAlias(symbol, *array, type)); // (a reference to an array of static storage: the array)
+          env.push_back(constAlias(symbol, *array, type)); // (a reference to an array of static storage: the array)
           return named(env.size() - 1);
         }
       std::optional<ConstValue> value = constConvertTo(ran, type, depth + 1);
       if (!value)
         return ConstFlow::Failed;
-      env.push_back(constBinding(symbol, *value, type));
+      referring(*value, type);
       return named(env.size() - 1);
     }
     if (!at && constCallPlaceRan)
@@ -13314,7 +13626,7 @@ auto GlobalScope::Impl::constDeclare(VariableDecl* v, const TypeContext& ctx, st
     std::optional<ConstValue> value = constInitialize(type, init, ctx, depth + 1);
     if (!value)
       return ConstFlow::Failed;
-    env.push_back(constBinding(symbol, *value, type));
+    referring(*value, type);
     Expr* source = nullptr;
     env.back().owns = constCategory(init, source) == 0; // `const T& r = make();`: the temporary lives as r
     if (env.back().owns && type->kind == TyKind::RRef && !(type->inner && type->inner->isConst))
@@ -13615,6 +13927,31 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
         }
         *ctx.returnPlace = resolved;
         return ConstFlow::Returned;
+      }
+      if (ctx.returnType && ctx.returnType->isReference() && constPolymorphic(ctx.returnType))
+      {
+        // A reference to an object of a class with virtual functions, its value asked for: with where the object is, which tells
+        // its own class (`-shape.self()`, `self() const { return this; }`).
+        Expr* value = static_cast<ReturnStmt*>(s)->value;
+        std::optional<ConstValue> ran;
+        setCallPlaceRan(false);
+        std::optional<ConstPlace> at = constPlaceOf(value, ctx, depth + 1, true, &ran);
+        if (!at && !ran && constPure(value))
+          at = constObjectPlace(value, ctx, depth);
+        if (!at && !ran && constCallPlaceRan)
+          return ConstFlow::Failed; // (it ran, and gave nothing: never run twice)
+        if (at)
+        {
+          const ConstPlace there = constResolve(*at);
+          ran = constRead(there);
+          if (ran && ran->isObject() && there.env != ctx.env)
+            ran->target = std::make_shared<const ConstTarget>(constStorageTarget(there));
+        }
+        if (at || ran)
+        {
+          result = constConvertTo(ran, ctx.returnType, depth + 1);
+          return result ? ConstFlow::Returned : ConstFlow::Failed;
+        }
       }
       if (ctx.namedReturn && constOwnLocal(static_cast<ReturnStmt*>(s)->value, ctx))
       {

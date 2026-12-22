@@ -2078,14 +2078,22 @@ auto GlobalScope::Impl::constCastValue(Type* type, Expr* operand, const TypeCont
   if (t && t->isReference() && v->type && !v->isScalar())
   {
     // `(T&&)value` (forward, move): the same object, another value category; an array of the
-    // element type the target names without its length (`const char(&)[]`), or an object of a
-    // class derived from the target's, stays what it is.
+    // element type the target names without its length (`const char(&)[]`) stays what it is. Of an object of a
+    // class derived from the target's, its part of that class, a temporary's where it lives to the full expression's end.
     const Ty* want = types.unqualified(types.stripRef(t));
     const Ty* have = types.unqualified(types.stripRef(v->type));
     bool same = want == have || (want->kind == TyKind::Array && have->kind == TyKind::Array && (!want->count || want->count == have->count) &&
                                  want->inner && have->inner && types.unqualified(want->inner) == types.unqualified(have->inner));
-    if (same || (want->kind == TyKind::Class && have->kind == TyKind::Class && constBasePath(have, want, 0)))
+    if (same)
       return v;
+    if (std::optional<std::vector<size_t>> base = want->kind == TyKind::Class && have->kind == TyKind::Class ? constBasePath(have, want, 0) : std::nullopt)
+    {
+      Expr* source = nullptr;
+      if (!v->target && constPolymorphic(have) && constCategory(operand, source) == 0)
+        if (std::optional<ConstPlace> made = constMaterialize(*v, have))
+          v->target = std::make_shared<const ConstTarget>(constStorageTarget(*made));
+      return constPart(*v, *base);
+    }
   }
   return form == CastForm::Reinterpret ? constConverted(v, t) : constCastTo(v, t, depth); // (`(u8)token`: its conversion function)
 }

@@ -272,6 +272,8 @@
           constWhy() = "a pointer to " + constStorageName(*escaped) + " in the result, whose lifetime ends with the evaluation";
         return std::nullopt;
       }
+    if (v && v->isObject())
+      v->target = nullptr; // (an object of the evaluation it was)
     return v;
   }
 
@@ -458,6 +460,20 @@
   // A function chosen for an object (or for none): run with these arguments, `this` the object.
   std::optional<ConstValue> constCallOn(FunctionDecl* f, const Subst& subst, const std::vector<ConstValue>& args, std::optional<ConstValue>* self, int depth, const ConstPlace* selfPlace = nullptr, const std::vector<std::optional<ConstPlace>>* places = nullptr, const std::vector<uint8_t>* categories = nullptr, std::optional<ConstPlace>* returnPlace = nullptr);
 
+  // Whether an object of class t has a virtual function, its own or a base's.
+  bool constPolymorphic(const Ty* t, int depth = 0);
+  // Whether the object e names is of e's class itself, whose virtual functions its type alone tells, and no base's part of another
+  // class's object: a variable, a data member or an array's element that is no reference, or a prvalue.
+  bool constWholeObject(Expr* e, const TypeContext& ctx);
+  // Whether f runs on an object whose own class is not known, a base's part (ConstValue::basePart) or none at all: what f's class
+  // alone decides (`numbers.size()` of a run-time Array), so no virtual function, the reason kept (constWhy).
+  bool constRunsOnUnknown(FunctionDecl* f);
+  // Where the object e names stands, held by the run or a variable of static storage's: e evaluated again, where that has no side
+  // effect.
+  std::optional<ConstPlace> constObjectPlace(Expr* e, const TypeContext& ctx, int depth);
+  // Where the object v is the value of stands, told by v (ConstValue::target), while it lives.
+  std::optional<ConstPlace> constReferredPlace(const ConstValue& v, int depth);
+
   // Whether an object is true in a condition (`if (optional)`, `!*this`): its conversion to bool
   // (or to an arithmetic type), explicit or not, its own or a base's.
   std::optional<bool> constTruth(const ConstValue& v, int depth);
@@ -524,14 +540,23 @@
   // node: the expression evaluated, whose operator function the checker recorded (design.md 24), or null.
   std::optional<ConstValue> constBinaryValues(P op, const ConstValue& l, const ConstValue& r, const TypeContext& ctx, int depth, const ConstOperand* lo = nullptr, const ConstOperand* ro = nullptr, std::optional<ConstPlace>* returned = nullptr, const BinaryExpr* node = nullptr);
 
-  // The function a virtual call on an object of dynamic type t runs: the final overrider of f
-  // (the most derived class's function of its name and parameter types), or f.
-  FunctionDecl* constOverrider(FunctionDecl* f, const Ty* t, int depth);
+  // The path from an object of class t to its part of the class f is a member of, the instance whose arguments subst binds (of
+  // several bases of one template, that one: `struct Rank<N> : Rank<N - 1>`), empty where t is that class; nullopt when t has none.
+  std::optional<std::vector<size_t>> constSelfPart(FunctionDecl* f, const Subst* subst, const Ty* t);
+  // The object a pointer points at: where the run holds it, or a variable of static storage (or a part of one); nullopt for another.
+  std::optional<ConstPlace> constPointeePlace(const ConstValue& p, int depth);
+  // The function a virtual call of f on the object at `at` runs in its place ([class.virtual] 2): the override in the most derived of
+  // the classes the object's part of f's class lies in, with that class's arguments and its part of the object; nullopt when that is
+  // f itself. (A function of f's name and parameters in a class beside those overrides another base's.) unknown: set where the run
+  // holds that object as a base's part of one it does not know (constRunsOnUnknown), so that no function may run.
+  struct ConstOverride;
+  std::optional<ConstOverride> constOverride(FunctionDecl* f, const Subst* subst, const ConstPlace& at, int depth, bool& unknown);
   // The object a virtual call on the object at place runs on: the most-derived object that one is
   // a base part of (`const A* a = &b; a->f()` is b's), the place with its trailing base steps left
   // out, short of an object a destructor runs on (a base's destructor's calls are its own class's,
-  // [class.cdtor] 4). constDyingPlaces: the places of the destructors running now.
-  ConstPlace constDynamicPlace(const ConstPlace& place, int depth);
+  // [class.cdtor] 4). constDyingPlaces: the places of the destructors running now. followed: false where a step leads through a
+  // value no layout describes, the place as it is.
+  ConstPlace constDynamicPlace(const ConstPlace& place, int depth, bool* followed = nullptr);
 
   // `dynamic_cast<T*>(p)` ([expr.dynamic.cast]): the complete object p points at (its
   // most-derived one, constDynamicPlace) when it is a T, else its part of class T when T is a base
@@ -571,6 +596,7 @@
     std::vector<uint8_t> fieldBits; // a bit field's width, 0 for a whole member
     std::vector<FunctionDecl*> constructors;
     bool ok = false;
+    bool declaresVirtual = false; // a member function of the class itself is virtual (constPolymorphic)
     // A member is an anonymous struct or union: its field is null, its type that class's, its
     // members reached through it (constFieldPath). No aggregate initialization goes through one.
     bool anonymous = false;
@@ -610,9 +636,15 @@
   // The parts to follow from an object of class t to its data member field (through the bases it
   // is declared in), or nullopt.
   std::optional<std::vector<size_t>> constFieldPath(const Ty* t, Decl* field, int depth);
+  // The path from an object of class t to the data member a pointer to member names, in its part of the class the pointer names it of.
+  std::optional<std::vector<size_t>> constFieldPath(const Ty* t, const ConstTarget& member);
 
   // The value at path inside v, or nullopt when a part on the way is no object or is unset.
-  static std::optional<ConstValue> constPart(const ConstValue& v, const std::vector<size_t>& path);
+  std::optional<ConstValue> constPart(const ConstValue& v, const std::vector<size_t>& path);
+  // The part of the object v at index, an object of its own where that is a base's (ConstValue::basePart).
+  ConstValue constPartAt(const ConstValue& v, size_t index);
+  // The base's part of v at path as a new object: `Shape shape = square;` (slicing).
+  std::optional<ConstValue> constSliced(const ConstValue& v, const std::vector<size_t>& path);
 
   // v with the part at path replaced by part: new parts along the path, the rest shared. Parts no
   // other value shares (the binding's own) are written in place: an element written into a long
@@ -919,10 +951,10 @@
   // Whether v is the address of the first element of an array of `array`'s type: what an expression naming that array
   // reads as where a value is wanted.
   bool constIsArrayDecayed(const ConstValue& v, const Ty* array, int depth);
-  // The array whose first element's address v is, where it is (null where v is none's of `array`'s type), and the binding of
-  // a reference of the type declared to it.
+  // The array whose first element's address v is, where it is (null where v is none's of `array`'s type).
   std::optional<ConstPlace> constArrayPlace(const ConstValue& v, const Ty* array, int depth);
-  ConstBinding constArrayAlias(uint32_t symbol, const ConstPlace& at, const Ty* declared);
+  // The binding of a reference of the type declared to an array or a class object where it is.
+  ConstBinding constAlias(uint32_t symbol, const ConstPlace& at, const Ty* declared);
 
   // An Address moved by n elements along the array it points into (`second - 1`); nullopt outside
   // the array, one past its end allowed.
@@ -1030,6 +1062,13 @@
     bool readOnly = false;    // reached through something const (a reference to const)
     bool mutablePart = false; // a mutable member's (or within one), which a const path does not make read-only
     uint8_t bits = 0;         // a bit field's width, which a stored value is fitted to
+  };
+
+  struct ConstOverride // (constOverride)
+  {
+    FunctionDecl* function;
+    Subst subst;
+    ConstPlace place;
   };
 
   // An operand of a binary operator: where its object is (an lvalue's place, a prvalue's
@@ -1353,14 +1392,14 @@
   std::optional<std::optional<ConstValue>> constPlacedOperand(Expr* e, const TypeContext& ctx, int depth, std::optional<ConstPlace>& place);
 
   // The value at a place, unset included.
-  static std::optional<ConstValue> constPartOrUnset(const ConstPlace& place);
+  std::optional<ConstValue> constPartOrUnset(const ConstPlace& place);
 
   // Whether p (resolved) is in memory the evaluation freed, the reason kept (a reference into a
   // Vector's block that a push_back reallocated: what it refers to is gone).
   static bool constFreedPlace(const ConstPlace& p, const char* use);
 
   // The value at a place, nullopt while unset.
-  static std::optional<ConstValue> constRead(const ConstPlace& place);
+  std::optional<ConstValue> constRead(const ConstPlace& place);
 
   // A value stored at a place (its parts on the way copied).
   bool constWrite(const ConstPlace& place, const ConstValue& v);

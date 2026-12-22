@@ -3921,6 +3921,10 @@ special). Any function with a body may run, marked `constexpr` or not.
   expressions (over template packs and function parameter packs), `.*` and `->*`, `dynamic_cast`, class template
   argument deduction, `"type"sv`. The walk types number literals with the same function, so a literal's type and
   value cannot disagree.
+- A member function runs on the object where it stands, a part of a larger one included: a virtual call runs the
+  override of the object's own class, also through a reference or a pointer to a base of it, and a reference bound to
+  a base's part refers to that part. An object whose own class is not known (what a reference bound at run time refers
+  to) runs no virtual function: such a call is no constant.
 - Statements: local declarations, assignment and compound assignment, `++`/`--`, `if`/`else`, `switch`, `for`,
   `while`, `do`, range-for over arrays, brace lists and objects with begin/end, `break`, `continue`, `return`, `if
   constexpr`, `for constexpr`, `static_assert`, `assert`. A block's classes, enumerations and aliases, `using enum`,

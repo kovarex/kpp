@@ -1,0 +1,75 @@
+// spec: a global's initializer (const or not) and a static local's that call through a reference or a pointer to a base run the object's own override, as every call does, whether the compiler evaluates the initializer or the program does as it starts: directly, through a member function of the base, an operator, a conversion, a function given the reference, a struct's member and an array's element
+// found by the visibility lists' thread (2026-12-22): with `Shape& shape = square;` the initializer `i32 sides = shape.sides();` was evaluated at compile time as Shape's own function, a silent wrong value in code with no constexpr in it (`1 2` where the program computes `4 8`)
+class Shape
+{
+public:
+  virtual i32 sides() const { return 1; }
+  i32 twice() const { return 2 * this.sides(); }
+  i32 operator-() const { return -this.sides(); }
+  i32 operator()(i32 n) const { return n * this.sides(); }
+  bool operator==(const Shape& other) const { return this.sides() == other.sides(); }
+  operator bool() const { return this.sides() == 4; }
+  const Shape& self() const { return this; }
+  virtual ~Shape() {}
+};
+class Square : public Shape
+{
+public:
+  virtual i32 sides() const override { return 4; }
+};
+struct Box
+{
+  const Shape& shape;
+  const Shape* pointer;
+  Square own;
+};
+
+i32 twiceOf(const Shape& shape) { return shape.twice(); }
+i32 twiceAt(const Shape* shape) { return shape->twice(); }
+
+Square square;
+Shape circle;
+Shape& reference = square;
+const Shape& constant = square;
+Shape* const POINTER = &square;
+Shape* made = new Square();
+Box box{square, &square};
+Square squares[2];
+Shape* table[2] = {&square, &circle};
+
+i32 direct = reference.sides();
+i32 throughBase = reference.twice();
+const i32 ofConstant = constant.sides();
+const bool four = reference.sides() == 4;
+i32 pointed = POINTER->sides();
+const i32 pointedAtRunTime = made->twice();
+i32 minus = -reference;
+i32 called = reference(10);
+bool same = reference == square;
+i32 converted = reference ? 1 : 2;
+i32 chained = reference.self().sides();
+i32 given = twiceOf(reference);
+i32 givenPointer = twiceAt(&reference);
+const i32 ofMember = box.shape.sides();
+const i32 ofMemberPointer = box.pointer->twice();
+const i32 ofOwnMember = box.own.twice();
+const i32 ofElement = squares[1].twice();
+const i32 ofTable = table[0]->twice() * 10 + table[1]->twice();
+
+i32 inFunction(const Shape& shape)
+{
+  static const i32 kept = shape.twice();
+  static i32 counted = shape.sides();
+  const i32 local = shape.sides();
+  return kept * 100 + counted * 10 + local;
+}
+
+i32 main()
+{
+  std::println(direct, " ", throughBase, " ", ofConstant, " ", four, " ", pointed, " ", pointedAtRunTime);
+  std::println(minus, " ", called, " ", same, " ", converted, " ", chained, " ", given, " ", givenPointer);
+  std::println(ofMember, " ", ofMemberPointer, " ", ofOwnMember, " ", ofElement, " ", ofTable);
+  std::println(inFunction(reference));
+  delete made;
+  return 0;
+}

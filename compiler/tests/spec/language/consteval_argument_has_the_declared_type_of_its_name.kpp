@@ -1,0 +1,110 @@
+// spec: at compile time an argument that names a reference to a base is of the base's type, as at run time, whatever object it refers to: a function template deduces T from it and an overload is chosen by it (the variable of a range-for over an array or a container, a local, a parameter, a capture, a generic lambda's argument), while a virtual call on it runs the object's own override
+// found by the visibility lists' thread (2026-12-22): the variable of `for (const Base& each : many)` was typed by its element, so T was Derived and the overload Derived's (`202 202 24` where the program prints 102 102 16, a silent wrong answer)
+class Base
+{
+public:
+  constexpr Base() {}
+
+  constexpr virtual i32 value() const { return 1; }
+
+  i32 number = 5;
+};
+class Derived : public Base
+{
+public:
+  constexpr Derived() {}
+
+  constexpr virtual i32 value() const override { return 2; }
+
+  i64 other = 6;
+};
+
+constexpr i32 pick(const Base& o) { return 100 + o.value(); }
+constexpr i32 pick(const Derived& o) { return 200 + o.value(); }
+
+template<class T>
+constexpr i32 through(const T& o) { return pick(o); }
+
+template<class T>
+constexpr i32 forwarded(T&& o) { return pick(o); }
+
+template<class T>
+constexpr bool isBase(const T&) { return std::isSame<T, Base>; }
+
+constexpr i32 loop()
+{
+  Derived many[2] = {};
+  i32 total = 0;
+  for (const Base& each : many)
+    total = total * 1000 + through(each) + (isBase(each) ? 0 : 500);
+  return total;
+}
+
+constexpr i32 loopForwarded()
+{
+  Derived many[1] = {};
+  for (const Base& each : many)
+    return forwarded(each);
+  return 0;
+}
+
+constexpr i32 loopOverContainer()
+{
+  std::Vector<Derived> many(2);
+  i32 total = 0;
+  for (const Base& each : many)
+    total = total * 1000 + through(each) + (isBase(each) ? 0 : 500);
+  return total;
+}
+
+constexpr i32 loopByValue()
+{
+  Derived many[1] = {};
+  for (Base each : many)
+    return through(each);
+  return 0;
+}
+
+constexpr i32 loopDeduced()
+{
+  Derived many[1] = {};
+  for (const auto& each : many)
+    return through(each);
+  return 0;
+}
+
+constexpr i32 genericLambda()
+{
+  Derived many[1] = {};
+  auto lambda = [](const auto& o) { return pick(o); };
+  for (const Base& each : many)
+    return lambda(each);
+  return 0;
+}
+
+constexpr i32 local()
+{
+  Derived one;
+  const Base& each = one;
+  auto lambda = [&]() { return through(each); };
+  return through(each) * 1000 + lambda();
+}
+
+constexpr i32 parameter(const Base& o) { return through(o); }
+
+constexpr i32 LOOP = loop();
+constexpr i32 LOOP_FORWARDED = loopForwarded();
+constexpr i32 LOOP_OVER_CONTAINER = loopOverContainer();
+constexpr i32 LOOP_BY_VALUE = loopByValue();
+constexpr i32 LOOP_DEDUCED = loopDeduced();
+constexpr i32 GENERIC_LAMBDA = genericLambda();
+constexpr i32 LOCAL = local();
+constexpr i32 PARAMETER = parameter(Derived());
+
+i32 main()
+{
+  std::println(LOOP, " ", LOOP_FORWARDED, " ", LOOP_OVER_CONTAINER, " ", LOOP_BY_VALUE, " ", LOOP_DEDUCED, " ", GENERIC_LAMBDA, " ", LOCAL, " ", PARAMETER);
+  std::println(loop(), " ", loopForwarded(), " ", loopOverContainer(), " ", loopByValue(), " ", loopDeduced(), " ", genericLambda(), " ", local(), " ",
+               parameter(Derived()));
+  return 0;
+}

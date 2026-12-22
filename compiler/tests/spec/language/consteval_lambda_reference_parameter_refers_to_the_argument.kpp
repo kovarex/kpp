@@ -1,0 +1,84 @@
+// spec: at compile time a lambda's reference parameter refers to its argument, as a function's does: to the base part of an object of a derived class (a change of the object is seen through it, a write through it changes the object, a virtual call on it runs the object's own override), and a reference captured by reference to the object it refers to, a constant too
+// found by the visibility lists' thread (2026-12-22): the parameter `const Base& b` given a Derived was a copy of its base part (`5` where the program reads the 9 written since, a silent wrong answer), a write through one no constant
+class Base
+{
+public:
+  constexpr Base() {}
+
+  constexpr virtual i32 value() const { return 1; }
+  constexpr i32 through() const { return this.value() * 10 + this.number; }
+
+  i32 number = 5;
+};
+class Derived : public Base
+{
+public:
+  constexpr Derived() {}
+
+  constexpr virtual i32 value() const override { return 2; }
+
+  i32 other = 6;
+};
+struct Plain
+{
+  i32 n = 1;
+};
+struct Wider : public Plain
+{
+  i32 m = 2;
+};
+constexpr Derived DERIVED;
+
+constexpr i32 seen()
+{
+  Derived d;
+  Wider w;
+  auto ofBase = [&d](const Base& b) { d.number = 9; return b.number; };
+  auto ofPlain = [&w](const Plain& p) { w.n = 8; return p.n; };
+  return ofBase(d) * 10 + ofPlain(w);
+}
+
+constexpr i32 written()
+{
+  Derived d;
+  Wider w;
+  auto toBase = [](Base& b) { b.number = 7; };
+  auto toPlain = [](Plain& p) { p.n = 6; };
+  toBase(d);
+  toPlain(w);
+  return d.through() * 10 + w.n;
+}
+
+constexpr i32 virtually()
+{
+  Derived d;
+  auto lambda = [](const Base& b) { return b.through(); };
+  return lambda(d) * 100 + lambda(Derived());
+}
+
+constexpr i32 converted()
+{
+  auto lambda = [](const i64& n) { return i32(n * 2); };
+  i32 three = 3;
+  return lambda(three);
+}
+
+constexpr i32 captured()
+{
+  const Base& constant = DERIVED;
+  auto lambda = [&constant](i32 n) { return n + constant.through(); };
+  return lambda(100);
+}
+
+constexpr i32 SEEN = seen();
+constexpr i32 WRITTEN = written();
+constexpr i32 VIRTUALLY = virtually();
+constexpr i32 CONVERTED = converted();
+constexpr i32 CAPTURED = captured();
+
+i32 main()
+{
+  std::println(SEEN, " ", WRITTEN, " ", VIRTUALLY, " ", CONVERTED, " ", CAPTURED);
+  std::println(seen(), " ", written(), " ", virtually(), " ", converted(), " ", captured());
+  return 0;
+}

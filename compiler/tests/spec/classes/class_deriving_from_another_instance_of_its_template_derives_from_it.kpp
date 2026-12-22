@@ -70,10 +70,11 @@ i32 caught(i32 which)
 }
 
 constexpr i32 PICKED = pick(Rank<2>());
+constexpr i32 PICKED_BY = pickBy(Rank<4>());
 
 i32 main()
 {
-  std::println(pick(Rank<0>()), " ", pick(Rank<1>()), " ", pick(Rank<2>()), " ", pick(Rank<3>()), " ", pick(Rank<5>()), " ", PICKED);
+  std::println(pick(Rank<0>()), " ", pick(Rank<1>()), " ", pick(Rank<2>()), " ", pick(Rank<3>()), " ", pick(Rank<5>()), " ", PICKED, " ", PICKED_BY);
   Rank<4> four;
   std::println(pickBy(four), " ", pickBy(Rank<1>()), " ", pickPointer(&four), " ", static_cast<Rank<1>&>(four).at, " ", four.at);
   std::Vector<i32> values{1, 2, 3};
