@@ -3753,19 +3753,37 @@ auto GlobalScope::Impl::Walker::checkSpecializationTie(NamedType* t, const Looku
   for (const Ty* a : args)
     if (!a->isKnown() || types.isDependent(a) || Impl::mentionsUnknown(a))
       return;
+  // Of a member template of a class template, the enclosing instance's arguments, which its defaults and its specializations'
+  // patterns may name (`Outer<i64>::Inner<i32, Num<12>>` with `Inner<T, Num<sizeof(T) + sizeof(R)>>`): the qualifier's, or
+  // those of the instance whose code names it.
+  Subst outer;
+  if (size_t n = Impl::enclosingParamCount(primary))
+  {
+    const TypeContext here = ctx();
+    const Subst from = t->name.qualified() ? impl.qualifierSubst(t->name, here, 0, l.foundIn) : impl.baseSubstForUnqualified(l, here, 0);
+    const Span<Decl*> params = Impl::effectiveParams(primary);
+    for (size_t i = 0; i < n && i < params.size(); ++i)
+    {
+      const Ty* a = from.find(params[i]);
+      if (!a && activeSubst)
+        a = activeSubst->find(params[i]);
+      if (!a || !a->isKnown() || types.isDependent(a) || Impl::mentionsUnknown(a))
+        return;
+      outer.pairs.push_back({params[i], a});
+    }
+  }
+  const Subst* enclosing = outer.empty() ? nullptr : &outer;
   // The parameters not written take their defaults, which pick among the specializations as written arguments do: a default
   // that gives no constant the compiler could evaluate, or no type it could resolve, names none of the classes either. Until
   // 2026-12-14 the lookup's appendDefaultPatterns stopped at it and the name was the primary's, silently: Blender's Eigen,
   // converted, defaulted conservative_resize_like_impl's IsVector to `&& bool(OtherDerived::IsVectorAtCompileTime)`, so its
   // specialization for vectors was never taken, and `bool V = D::Missing` or `typename U = typename D::Missing`, C++'s errors
-  // where the name is written, took the primary. (Not a member template of a class template: its defaults may name the
-  // enclosing class's arguments, which the lookup has and this check does not.)
-  if (Impl::enclosingParamCount(primary) == 0)
+  // where the name is written, took the primary. (So did a member template's until 2026-12-22.)
   {
     std::vector<const Ty*> full = args;
     TemplateParamDecl* failed = nullptr;
     Impl::constWhy().clear();
-    impl.appendDefaultPatterns(primary, full, 0, nullptr, &failed);
+    impl.appendDefaultPatterns(primary, full, 0, enclosing, &failed);
     if (failed)
     {
       size_t index = full.size();
@@ -3780,8 +3798,12 @@ auto GlobalScope::Impl::Walker::checkSpecializationTie(NamedType* t, const Looku
       return;
     }
   }
+  // (not in a requirement or a substitution, where a tie is the instance's error: matched again at each mention in a
+  // constraint, a chain of classes whose constraints ask one another took twice as long for each)
+  if (probing || substituting)
+    return;
   std::vector<ClassDecl*> tied;
-  impl.matchSpecialization(l, args, 0, &tied);
+  impl.matchSpecialization(l, args, 0, &tied, enclosing);
   if (tied.size() < 2)
     return;
   const Ty* named = types.classType(primary, Span<const Ty*>{args.data(), uint32_t(args.size())});

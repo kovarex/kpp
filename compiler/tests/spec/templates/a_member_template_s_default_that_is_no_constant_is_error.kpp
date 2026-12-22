@@ -1,0 +1,14 @@
+// spec: [temp.param] 14, [temp.class.spec.match] 1: a default argument of a class template's member template may name the enclosing template's parameters, and picks among the specializations as a written argument does: one that gives no constant for the enclosing arguments names no class; found 2026-12-22 while the enclosing arguments were given to the check: `Outer<None>::In<i32>` was the general template's, silently
+// error: a_member_template_s_default_that_is_no_constant_is_error.kpp:13: error: In<int32, <unknown>>: the default argument for B, which picks among In's specializations, is a constant the compiler could not evaluate
+struct None { };
+struct Has { static constexpr bool flag = true; };
+template<typename R> struct Outer
+{
+  template<typename T, bool B = R::flag> struct In { static constexpr i32 value = 0; };
+  template<typename T> struct In<T, true> { static constexpr i32 value = 1; };
+};
+i32 main()
+{
+  std::println(Outer<Has>::In<i32>::value);
+  std::println(Outer<None>::In<i32>::value);
+}
