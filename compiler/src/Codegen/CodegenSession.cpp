@@ -6450,11 +6450,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   std::erase_if(sh.debugClassesUndefined, [&](uint64_t key) { return sh.debugClassesDefined.count(key) != 0; });
   std::vector<unsigned> which;
   std::vector<bool> linesOnly(sh.moduleCount, false); // (texts changed in their lines alone, debug or assert lines: linesOnlyModules)
-  // (before the merge below, which sorts by text: those not written by addDefinition, a shared function homed now, main's)
+  // (before the merge below, which sorts by text: those not written by addDefinition, a shared function homed now, main's.
+  // The kept ones, hundreds of thousands, are outlines since the build that made them.)
   if (!sh.definitionTexts)
-    for (std::vector<Shared::Definition>& defs : sh.definitions)
-      for (Shared::Definition& d : defs)
-        Shared::outlineText(d, sh.fullDebugInfo);
+    for (unsigned k = 0; k < sh.moduleCount; ++k)
+      for (size_t i = dropped[k].keptDefinitions; i < sh.definitions[k].size(); ++i)
+        Shared::outlineText(sh.definitions[k][i], sh.fullDebugInfo);
   for (unsigned k = 0; k < sh.moduleCount; ++k)
   {
     Dropped& was = dropped[k];

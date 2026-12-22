@@ -25,10 +25,12 @@ public:
   auto emplace(Args&&... args) { return made().emplace(std::forward<Args>(args)...); }
   bool empty() const { return !map || map->empty(); }
   size_t size() const { return map ? map->size() : 0; }
-  typename Map::iterator begin() { return map ? map->begin() : none().begin(); }
-  typename Map::iterator end() { return map ? map->end() : none().end(); }
-  typename Map::const_iterator begin() const { return map ? map->cbegin() : none().cbegin(); }
-  typename Map::const_iterator end() const { return map ? map->cend() : none().cend(); }
+  // Without a map, iterators made of nothing, which are equal ([forward.iterators] 2): a check after an edit goes over the maps
+  // of every instance, and a loop over an empty one must cost no more than the test of its pointer.
+  typename Map::iterator begin() { return map ? map->begin() : typename Map::iterator(); }
+  typename Map::iterator end() { return map ? map->end() : typename Map::iterator(); }
+  typename Map::const_iterator begin() const { return map ? map->cbegin() : typename Map::const_iterator(); }
+  typename Map::const_iterator end() const { return map ? map->cend() : typename Map::const_iterator(); }
 
 private:
   Map& made()
@@ -36,12 +38,6 @@ private:
     if (!map)
       map = std::make_unique<Map>();
     return *map;
-  }
-  // (never written: its iterators alone are taken)
-  static Map& none()
-  {
-    static Map empty;
-    return empty;
   }
 
   std::unique_ptr<Map> map;
