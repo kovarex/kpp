@@ -584,10 +584,12 @@
   {
     Subst element;
     Subst whole;
+    std::optional<LocalStack> before; // (contextOfLocal's: localsBefore)
   };
   static bool boundToElement(const Decl* d, const Subst* subst, ElementSubsts& out);
   // ctx for the type or the initializer of d, a declaration of a function's body named where ctx is: ctx itself, or, for one
-  // in such a lambda, the element's and not that of an expansion in the lambda's body which names d.
+  // in such a lambda, the element's and not that of an expansion in the lambda's body which names d; and the locals declared
+  // before d for an alias whose type names d's own name.
   static TypeContext contextOfLocal(const Decl* d, const TypeContext& ctx, ElementSubsts& room);
 
   // The parameter packs that s binds to packs and the pattern n names (by name, in its names and

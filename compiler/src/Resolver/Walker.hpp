@@ -334,8 +334,10 @@
     // The code walked is d's from here to the end of the block, unless a function's body around d is: that function's.
     struct CodeOf
     {
-      CodeOf(Walker& w, const Decl* d) : locals(w.locals), outer(w.locals.code), known(w.locals.codeKnown)
+      CodeOf(Walker& w, const Decl* d) : locals(w.locals), outer(w.locals.code), typeOf(w.locals.typeOf), known(w.locals.codeKnown)
       {
+        if (const Decl* alias = LocalStack::aliasOf(d))
+          this->locals.typeOf = alias;
         if (w.bodyOf)
           return;
         this->locals.code = d;
@@ -344,6 +346,7 @@
       ~CodeOf()
       {
         this->locals.code = this->outer;
+        this->locals.typeOf = this->typeOf;
         this->locals.codeKnown = this->known;
       }
       CodeOf(const CodeOf&) = delete;
@@ -351,6 +354,7 @@
 
       LocalStack& locals;
       const Decl* outer;
+      const Decl* typeOf;
       bool known;
     };
 
