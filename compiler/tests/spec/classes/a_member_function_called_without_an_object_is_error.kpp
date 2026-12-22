@@ -1,0 +1,36 @@
+// spec: [over.call.func] 3: a call of a member function that is not static, named by its class (`Field::get()`), needs an object of the class: one error for each in a static member, in another class, in a function and in a lambda of one; in a member of the class or of a derived one it is the object's, and a static function, or one chosen among the overloads, needs none
+// error: a_member_function_called_without_an_object_is_error.kpp:16: error: get is a member function that is not static, called without an object ([over.call.func] 3)
+// error: a_member_function_called_without_an_object_is_error.kpp:20: error: get is a member function that is not static, called without an object ([over.call.func] 3)
+// error: a_member_function_called_without_an_object_is_error.kpp:27: error: get is a member function that is not static, called without an object ([over.call.func] 3)
+// error: a_member_function_called_without_an_object_is_error.kpp:29: error: get is a member function that is not static, called without an object ([over.call.func] 3)
+// error: a_member_function_called_without_an_object_is_error.kpp:30: error: both is a member function that is not static, called without an object ([over.call.func] 3)
+// error: a_member_function_called_without_an_object_is_error.kpp:34: error: get is a member function that is not static, called without an object ([over.call.func] 3)
+struct Field
+{
+  i32 count = 4;
+  i32 get() const { return 1; }
+  static i32 made() { return 2; }
+  i32 both(i32) { return 3; }
+  static i32 both(i8*) { return 4; }
+  i32 bare() { return This::get() + this.get(); }
+  static i32 inStatic() { return This::get(); }
+};
+struct Other
+{
+  i32 inside() { return Field::get(); }
+  static i32 inStatic() { return Field::made(); }
+};
+struct Derived : Field
+{
+  i32 inside() { return Field::get() + Field::made(); }
+  i32 inLambda() { return [&]() { return Field::get(); }(); }
+  static i32 inStatic() { return Field::get(); }
+};
+i32 none() { return Field::get(); }
+i32 chosen() { return Field::both(1); }
+i32 chosenStatic() { return Field::both(nullptr); }
+i32 main()
+{
+  auto l = []() { return Field::get(); };
+  return l();
+}
