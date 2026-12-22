@@ -1758,7 +1758,7 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       // 2026-11-08 no constant: `int arr[sizeof(C) + 1]` in a class template was "no constant").
       if (t && types.stripRef(t)->kind == TyKind::Value && types.stripRef(t)->inner && types.stripRef(t)->inner->kind != TyKind::Value)
         t = types.stripRef(t)->inner;
-      if (!t || !t->isKnown() || types.isDependent(t))
+      if (!t || !t->isKnown() || types.isDependent(t) || types.stripRef(t)->kind == TyKind::Pack) // (a pattern walked with its pack whole)
         return std::nullopt;
       std::optional<int64_t> n = s->sizeofKind == Kw::alignof_ ? constAlignOf(types.stripRef(t), depth + 1) : constSizeOf(types.stripRef(t), depth + 1);
       if (!n && constWhy().empty() && arrayWithoutLength(types.stripRef(t)))
@@ -1908,7 +1908,8 @@ static std::optional<P> compoundAssignmentBase(P op)
 
 auto GlobalScope::Impl::constNamesPack(Expr* e, const TypeContext& ctx) -> bool
 {
-  if (e && ctx.subst && packNamedIn(e, *ctx.subst))
+  Subst whole; // (a fold in a pattern evaluated for one element of the pack: until 2026-12-22 no constant there)
+  if (const Subst* packs = withPacksWhole(ctx, whole); e && packs && packNamedIn(e, *packs))
     return true;
   if (!e || !ctx.env)
     return false;
@@ -2247,11 +2248,12 @@ auto GlobalScope::Impl::constName(NameExpr* n, const TypeContext& ctx) -> std::o
     {
       // (a member of a class template's instance: `Wrapper<1>::val<2>` the qualifier's arguments, and nothing else when the
       // qualifier names none; `val<2>` in the class's own code the instance's, through a derived class the base's)
-      Subst outer;
+      Subst outer, whole;
+      const Span<Decl*> own = classParamsOf(primary);
       if (n->name.parts.size() > 1 || n->name.typeQualifier)
         outer = qualifierSubst(n->name, ctx, 1, l.foundIn);
       else if ((outer = baseSubstForUnqualified(l, ctx, 1)).pairs.empty() && ctx.subst)
-        outer = *ctx.subst;
+        outer = *withPacksWhole(ctx, whole, &own);
       return variableTemplateValue(primary, n->name.last(), ctx, 1, outer.pairs.empty() ? nullptr : &outer);
     }
   {
@@ -2393,11 +2395,8 @@ auto GlobalScope::Impl::constPacksIn(Expr* pattern, const TypeContext& ctx) -> s
     // local `constexpr usize sizes[] = { sizeOf<Args>... };` read in a fold's or an expansion's template argument
     // (`args.get<sizes[0]>()...`) was no constant: Unreal's TVariant VisitApplyEncoded, whose decltype(auto) result
     // was never deduced.
-    Subst probe = *ctx.subst;
-    if (ctx.wholePacks && ctx.wholePacks != ctx.subst)
-      for (Subst::Pair& q : probe.pairs)
-        if (const Ty* whole = ctx.wholePacks->find(q.param); whole && whole->kind == TyKind::Pack && q.type && q.type->kind != TyKind::Pack)
-          q.type = whole;
+    Subst whole;
+    Subst probe = *withPacksWhole(ctx, whole);
     for (int guard = 0; guard < 8; ++guard)
     {
       Decl* pack = packNamedIn(pattern, probe);
@@ -3478,14 +3477,21 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
     if (among)
       bound = friendArgs;
   }
+  if (ctx.subst) // called from inside an instance: its class's arguments stay
+  {
+    // (`count()` in an expansion's pattern: the class's with its packs whole. Until 2026-12-22 one element's, silently. Bound
+    // before f's own, whose default arguments may name them.)
+    Subst whole;
+    const Span<Decl*> own = classParamsOf(f);
+    for (const Subst::Pair& p : withPacksWhole(ctx, whole, &own)->pairs)
+      if (!bound.find(p.param) && constCallerArgumentStays(p.param, f) &&
+          std::find(f->templateParams.begin(), f->templateParams.end(), p.param) == f->templateParams.end())
+        bound.pairs.push_back(p);
+  }
   for (const Subst::Pair& p : bound.pairs)
     params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
   if (!constBindTemplate(f, given, c, values, ctx, depth, bound, params, &categories, &elementTypes))
     return std::nullopt;
-  if (ctx.subst) // called from inside an instance: its class's arguments stay
-    for (const Subst::Pair& p : ctx.subst->pairs)
-      if (!bound.find(p.param) && constCallerArgumentStays(p.param, f))
-        bound.pairs.push_back(p);
   for (Decl* p : effectiveParams(f->parent && f->parent->kind == NodeKind::ClassDecl ? f->parent : nullptr))
     if (!bound.find(p))
       return std::nullopt; // a member of a class template named with no instance
@@ -8138,7 +8144,9 @@ auto GlobalScope::Impl::constInstanceOf(Decl* d, const QualifiedName& name, cons
   Span<Decl*> params = cls ? effectiveParams(cls) : Span<Decl*>{};
   if (params.empty())
     return nullptr;
-  Subst s = name.qualified() ? qualifierSubst(name, ctx, depth + 1, lexicalScopeOf(d)) : ctx.subst ? *ctx.subst : Subst{};
+  Subst whole;
+  const Subst* own = withPacksWhole(ctx, whole, &params);
+  Subst s = name.qualified() ? qualifierSubst(name, ctx, depth + 1, lexicalScopeOf(d)) : own ? *own : Subst{};
   for (Decl* p : params)
     if (!s.find(p))
       return nullptr;
