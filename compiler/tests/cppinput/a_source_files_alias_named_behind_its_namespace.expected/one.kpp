@@ -1,0 +1,62 @@
+// cppinput: an alias of a source file that another file declares too, named behind its namespace's name
+// Two source files' aliases of one name at a namespace's scope get their file's name after them in kpp, whose names are the
+// program's, and so does one that a header of the same namespace declares, which the file does not read: here Permutation,
+// Domain and Text. Named behind their namespace (`tone::Domain`, `game::tone::Domain`, through a namespace alias, a
+// using-directive or from the global one, `::Text`) they are the same aliases, in a macro's expansion too; Unreal's
+// ConsoleSlateDebugger.cpp names its `using TString = TStringBuilder<64>;` so. Until 2026-12-22 they kept their old name
+// there: "not declared", or, silently, the header's.
+namespace game
+{
+namespace tone
+{
+using DomainOfone = Pair<i32, 3>;
+using PermutationOfone = DomainOfone;
+private i32 take(DomainOfone d) { return d.value + d.count; }
+struct Holder
+{
+  using Domain = Pair<char, 100>;
+  Domain own;
+};
+template<typename T> struct Of
+{
+  using Domain = Pair<T, 200>;
+};
+}
+struct Shader
+{
+  using Selected = tone::DomainOfone;
+  Selected selected;
+  tone::Holder::Domain held;
+  tone::Of<i32>::Domain made;
+};
+}
+using TextOfone = Pair<long, 7>;
+// macro written out at its uses: COUNT_OF_DOMAIN
+// macro written out at its uses: HELD_COUNT
+namespace shades = game::tone;
+i32 one()
+{
+  game::Shader shader;
+  if (shader.selected.count != 3 || shader.held.count != 100 || shader.made.count != 200)
+    return 1;
+  game::tone::DomainOfone domain;
+  ::game::tone::DomainOfone second;
+  shades::DomainOfone third;
+  if (game::tone::take(domain) != 4 || second.count + third.count != 6)
+    return 2;
+  ::TextOfone text;
+  if (text.count != 7 || sizeof(::TextOfone::Value) != sizeof(long))
+    return 3;
+  if ((game::tone::DomainOfone().count + ::TextOfone().count) != 10 || (game::tone::PermutationOfone().count) != 3 || (shades::PermutationOfone().count) != 3 || (game::tone::Holder::Domain().count - game::tone::Of<i32>::Domain().count) != -100)
+    return 4;
+  if (i32 i = 1)
+  {
+    using game::tone::DomainOfone;
+    DomainOfone local[2];
+    if (local[i].count != 3)
+      return 5;
+  }
+  using namespace game;
+  tone::PermutationOfone fourth;
+  return fourth.count == 3 ? 0 : 6;
+}

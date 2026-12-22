@@ -5536,7 +5536,8 @@
     // mallocn_guarded_impl.cc and mallocn_lockfree_impl.cc each define MemHead and MemHeadAligned, and their MEMNEXT and
     // MEMHEAD_ALIGN_PADDING name them (until 2026-12-14 only C's expansions were renamed: "'MemHead' is not declared", 33
     // errors of kpp's check of Blender's conversion). Not a member's name, after `.` or `->`, as the code's tokens, nor an
-    // alias a scope around offset declares again (fileAliasHiddenAt). And in C an enumerator of an enumeration in a
+    // alias a scope around offset declares again (fileAliasHiddenAt), but one behind its namespace's name (fileAliasRenamedIn).
+    // And in C an enumerator of an enumeration in a
     // struct, qualified by the struct's name as the code's uses are (cQualifyStructEnumerators): ec_local.h's SETPRECOMP
     // pastes `PCT_##type`, PCT_ec of struct ec_group_st's `enum { PCT_none, ..., PCT_ec } pre_comp_type;`, and
     // ssl_local.h's SSL_IS_FIRST_HANDSHAKE names SSL_HRR_PENDING, "not declared" in kpp.
@@ -5548,6 +5549,11 @@
       std::string out;
       out.reserve(expansion.size());
       bool member = false; // (the last token was `.`, `->` or `::`)
+      // The namespace's name that the last tokens are, `a::b`, "" for none, and whether a `::` behind it, or behind no name
+      // (the global one's), was the last; none where what is before the `::` is no plain name (`Holder<int>::`).
+      std::string names;
+      std::optional<std::string> qualifier;
+      char before = 0;
       for (size_t i = 0; i < expansion.size();)
       {
         char ch = expansion[i];
@@ -5568,6 +5574,8 @@
           out.append(expansion, i, end - i);
           i = end;
           member = false;
+          names.clear();
+          before = ch;
           continue;
         }
         if (isdigit((unsigned char)ch))
@@ -5578,15 +5586,25 @@
           out.append(expansion, i, end - i);
           i = end;
           member = false;
+          names.clear();
+          before = '0';
           continue;
         }
         if (!(isalpha((unsigned char)ch) || ch == '_'))
         {
           out += ch;
-          if (ch == '.' || (ch == '>' && i > 0 && expansion[i - 1] == '-') || (ch == ':' && i > 0 && expansion[i - 1] == ':'))
+          const bool colons = ch == ':' && i > 0 && expansion[i - 1] == ':';
+          if (ch == '.' || (ch == '>' && i > 0 && expansion[i - 1] == '-') || colons)
             member = true;
           else if (!isspace((unsigned char)ch))
             member = false;
+          if (colons)
+            qualifier = names.empty() && (before == '>' || before == ')') ? std::optional<std::string>() : names;
+          else if (!isspace((unsigned char)ch) && !(ch == ':' && i + 1 < expansion.size() && expansion[i + 1] == ':'))
+          {
+            names.clear();
+            before = ch;
+          }
           ++i;
           continue;
         }
@@ -5601,6 +5619,11 @@
         if (!member && !renamed)
           if (auto found = fileAliasRenames.find(word); found != fileAliasRenames.end() && !fileAliasHiddenAt(word, offset))
             renamed = &found->second;
+        const bool behind = i >= 2 && member && out.find_last_not_of(" \t\n") != std::string::npos && out[out.find_last_not_of(" \t\n")] == ':';
+        if (behind && qualifier)
+          renamed = fileAliasRenamedIn(*qualifier, word, offset);
+        names = behind ? (qualifier ? *qualifier + "::" + word : std::string()) : lookupKeyword(word) == UINT32_MAX ? word : std::string();
+        before = behind && !qualifier ? '>' : 'a';
         std::string qualifier = member || renamed || !in.c ? std::string() : cStructEnumeratorQualifier(word, offset);
         if (renamed)
         {

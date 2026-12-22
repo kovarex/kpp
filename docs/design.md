@@ -2407,7 +2407,8 @@ by one, again at every upstream update.
   `typedef struct MemHead {...} MemHead;`), or a C++ source file's whose name another file declares as a class or an
   enumeration at a namespace's scope (`using LaplacianSystem = BLaplacianSystem;` beside a header's `struct
   LaplacianSystem`; not an alias of a class of its file of that name), gets its file's name after it
-  (`MemHeadOfmallocn_guarded_impl`), wherever the file names it: in its code, and in the text its macros write there.
+  (`MemHeadOfmallocn_guarded_impl`), wherever the file names it: in its code, bare or behind its namespace's name
+  (`debugging::MemHead`, an alias's or a using-directive's namespace too), and in the text its macros write there.
 - C++: a source file's class or enumeration at a namespace's scope that another source file defines too, of its name in
   its namespace (an inline namespace's names are its enclosing one's), and that no header declares, is `private`: C++
   keeps each in its translation unit, and kpp's one scope would make the name ambiguous in both files. One a typedef
