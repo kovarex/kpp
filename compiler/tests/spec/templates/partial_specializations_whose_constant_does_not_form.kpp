@@ -1,0 +1,47 @@
+// spec: [temp.class.spec.match] 3, [temp.deduct] 8: a partial specialization or a function whose computed constant does not form for the arguments (`T::count` of a T without count, whose count is a type, or whose count is private) does not match, and is no error; an array of another length, and of none, does not either
+// found 2026-12-22 by comparing small programs with clang: the specialization never matched, silently, and a pointer to an array of another length was an error where C++ takes the function for the rest
+template<i32 N> struct Num { static constexpr i32 value = N; };
+struct Counted { static constexpr i32 count = 7; };
+struct Typed { using count = i32; };
+class Hidden { static constexpr i32 count = 7; };
+template<typename T, typename U> struct Q5 { static constexpr i32 value = 0; };
+template<typename T> struct Q5<T, Num<T::count>> { static constexpr i32 value = 1; };
+template<typename T, typename U = Num<T::count>> struct D1 { static constexpr i32 value = 0; };
+template<typename T> struct D1<Q5<T, i32>> { static constexpr i32 value = 1; };
+template<typename T, i32 N> struct Q5<T, i8[N]> { static constexpr i32 value = 1 + N; };
+template<typename T> constexpr i32 v5 = 0;
+template<typename T, typename U> constexpr i32 v6 = 0;
+template<typename T> constexpr i32 v6<T, Num<T::count>> = 1;
+template<typename T> constexpr i32 v6<T, i8[T::count]> = 2;
+template<typename T> i32 f4(T, i8 (*)[(sizeof(T) > 1 ? 1 : 2)]) { return 1; }
+i32 f4(...) { return 0; }
+template<typename T> i32 f5(T, i8 (&)[sizeof(T)]) { return 1; }
+i32 f5(...) { return 0; }
+template<typename T> i32 f6(T, Num<sizeof(T)>*) { return 1; }
+i32 f6(...) { return 0; }
+template<typename T> i32 f7(T, const Num<T::count>&) { return 1; }
+template<typename T> i32 f7(T, ...) { return 0; }
+i32 main()
+{
+  std::println(Q5<Counted, Num<7>>::value);
+  std::println(Q5<Counted, Num<8>>::value);
+  std::println(Q5<Typed, Num<7>>::value);
+  std::println(Q5<Hidden, Num<7>>::value);
+  std::println(Q5<Counted, i8[3]>::value);
+  std::println(D1<Counted>::value);
+  std::println(v6<Counted, Num<7>>);
+  std::println(v6<Counted, Num<8>>);
+  std::println(v6<Typed, Num<7>>);
+  std::println(v6<Hidden, Num<7>>);
+  std::println(v6<Counted, i8[7]>);
+  std::println(v6<Counted, i8[8]>);
+  std::println(v6<Counted, i8[]>);
+  i8 one[1]; std::println(f4(i32(1), &one));
+  i8 two[2]; std::println(f4(i32(1), &two));
+  i8 four[4]; std::println(f5(i32(1), four));
+  i8 five[5]; std::println(f5(i32(1), five));
+  Num<4> n4; std::println(f6(i32(1), &n4));
+  Num<5> n5; std::println(f6(i32(1), &n5));
+  Num<7> n7; std::println(f7(Counted(), n7));
+  Num<8> n8; std::println(f7(Counted(), n8));
+}

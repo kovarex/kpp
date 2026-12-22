@@ -3994,7 +3994,9 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
             return types.dependentArray(element, bound ? bound->decl : l.decl);
         }
       }
-      return types.array(element, n && *n > 0 ? uint32_t(*n) : 0, n && *n == 0); // (`T[0]`: a type of its own)
+      // (`T[0]`: a type of its own. A bound written and not known, `i8[sizeof(T)]` in the template itself, is no `i8[]`:
+      // until 2026-12-22 it was, so that `P<T, i8[sizeof(T)]>` matched `P<i32, i8[]>` and not `P<i32, i8[4]>`, silently.)
+      return !n && a->size ? types.undecidedArray(element) : types.array(element, n && *n > 0 ? uint32_t(*n) : 0, n && *n == 0);
     }
     case NodeKind::FunctionType:
     {
@@ -5110,7 +5112,7 @@ auto GlobalScope::Impl::mentionsUnknown(const Ty* t, int depth, bool drafts) -> 
 {
   if (!t || depth > 16)
     return false;
-  if (!t->isKnown() || (drafts && t->kind == TyKind::Class && t->decl && (t->decl->attributes & ATTR_Draft)))
+  if (!t->isKnown() || t->isUndecidedArray() || (drafts && t->kind == TyKind::Class && t->decl && (t->decl->attributes & ATTR_Draft)))
     return true;
   if (t->isBraceList() && t->inner && t->inner->args.empty())
     return false; // (`{}`: a list of no elements, whose element's type is none)
@@ -6027,7 +6029,7 @@ auto GlobalScope::Impl::patternFits(const Ty* pattern, const Ty* arg, bool exact
     case TyKind::Array:
       if (!exact && arg->kind == TyKind::Pointer)
         return patternFits(pattern->inner, arg->inner, false, depth + 1);
-      return arg->kind == TyKind::Array && (pattern->decl || arg->decl || !exact || (pattern->count == arg->count && pattern->value == arg->value)) &&
+      return arg->kind == TyKind::Array && (pattern->decl || arg->decl || !exact || pattern->isUndecidedArray() || (pattern->count == arg->count && pattern->value == arg->value)) &&
              patternFits(pattern->inner, arg->inner, exact, depth + 1);
     case TyKind::MemberPointer:
       return arg->kind == TyKind::MemberPointer;
@@ -7598,6 +7600,18 @@ auto GlobalScope::Impl::primaryArgumentsOf(const Ty* t, Decl* primary, int depth
   std::vector<const Ty*> made;
   for (size_t i = 0; i < patterns.size(); ++i)
   {
+    // `Row<Num<sizeof(Ts)>...>`: the pattern of an expansion that a value decides, each element's.
+    if (known && i < written.size() && written[i] && written[i]->kind == NodeKind::PackType && std::find(byValue.begin(), byValue.end(), i) != byValue.end())
+    {
+      Type* pattern = static_cast<PackType*>(written[i])->pattern;
+      const EarlierArguments earlier = EarlierArguments::of(primary->templateParams, Span<const Ty* const>{made.data(), uint32_t(made.size())}, &s);
+      std::vector<const Ty*> elements;
+      if (forEachElement(pattern, sctx, [&](const TypeContext& ectx) { elements.push_back(templateArgument(pattern, parameterFor(primary, i), ectx, depth + 1, earlier.get())); }))
+      {
+        made.insert(made.end(), elements.begin(), elements.end());
+        continue;
+      }
+    }
     const Ty* sub = substitute(patterns[i], s, depth + 1);
     // `Traits<T *, EnableIf<isObject<T>>>`, `Row<T, N + 1>`: what the generic type does not hold, from what is written, under the
     // arguments. Until 2026-12-23 the instance had no such argument, so that nothing was deduced from it: `Is<Traits<T>>` took

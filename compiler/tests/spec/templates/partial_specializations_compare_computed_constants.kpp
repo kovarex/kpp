@@ -1,0 +1,66 @@
+// spec: [temp.class.spec.match] 2, [temp.deduct.partial]: the constant that a partial specialization computes of its parameters is compared with the one given, whatever expression gives it: sizeof, a member, a conditional, `&&`, a sum and a negation, and a number of the parameters themselves (`Num<N + 1>`); a function's parameter of such a type too
+// found 2026-12-22 by comparing small programs with clang: none of the specializations that write such a constant as the argument of another template matched, silently
+struct A { static constexpr i32 count = 3; };
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<bool N> struct Flag { static constexpr bool value = N; };
+template<typename T, typename = void> struct P1 { static constexpr i32 value = 0; };
+template<typename T> struct P1<T, Num<sizeof(T)>> { static constexpr i32 value = 1; };
+template<typename T, typename = void> struct P2 { static constexpr i32 value = 0; };
+template<typename T> struct P2<T, Num<T::count>> { static constexpr i32 value = 1; };
+template<typename T, typename = void> struct P3 { static constexpr i32 value = 0; };
+template<typename T> struct P3<T, Num<(sizeof(T) > 0 ? 1 : 2)>> { static constexpr i32 value = 1; };
+template<typename T, typename = void> struct P4 { static constexpr i32 value = 0; };
+template<typename T> struct P4<T, Num<T::count + 1>> { static constexpr i32 value = 1; };
+template<typename T, typename = void> struct P5 { static constexpr i32 value = 0; };
+template<typename T> struct P5<T, Flag<(sizeof(T) > 1)>> { static constexpr i32 value = 1; };
+template<typename T, typename = void> struct P6 { static constexpr i32 value = 0; };
+template<typename T> struct P6<T, Flag<(sizeof(T) > 1 && sizeof(T) < 9)>> { static constexpr i32 value = 1; };
+template<typename T, typename = void> struct P7 { static constexpr i32 value = 0; };
+template<typename T> struct P7<T, Num<(sizeof(T) > 1 ? 1 : T::count)>> { static constexpr i32 value = 1; };
+template<typename T, i32 N> struct P8 { static constexpr i32 value = 0; };
+template<typename T> struct P8<T, i32(sizeof(T))> { static constexpr i32 value = 1; };
+template<typename T, i32 N> struct P9 { static constexpr i32 value = 0; };
+template<typename T> struct P9<T, (sizeof(T) > 1 ? 1 : 2)> { static constexpr i32 value = 1; };
+template<typename T, typename = void> struct Pa { static constexpr i32 value = 0; };
+template<typename T> struct Pa<T, i8[sizeof(T)]> { static constexpr i32 value = 1; };
+template<typename T, typename = void> struct Pb { static constexpr i32 value = 0; };
+template<typename T> struct Pb<T, i8[(sizeof(T) > 1 ? 1 : 2)]> { static constexpr i32 value = 1; };
+template<typename T, typename = void> struct Pc { static constexpr i32 value = 0; };
+template<typename T> struct Pc<T, Num<-T::count>> { static constexpr i32 value = 1; };
+template<i32 N, typename = void> struct Pd { static constexpr i32 value = 0; };
+template<i32 N> struct Pd<N, Num<N + 1>> { static constexpr i32 value = 1; };
+template<i32 N, typename = void> struct Pe { static constexpr i32 value = 0; };
+template<i32 N> struct Pe<N, Num<(N > 1 ? 5 : 6)>> { static constexpr i32 value = 1; };
+template<i32 N, i32 M> struct Pf { static constexpr i32 value = 0; };
+template<i32 N> struct Pf<N, (N > 1 ? 5 : 6)> { static constexpr i32 value = 1; };
+template<typename T> i32 f1(T, Num<sizeof(T)>) { return 1; }
+template<typename T> i32 f1(T, ...) { return 0; }
+template<typename T> i32 f2(T, Num<(sizeof(T) > 1 ? 1 : 2)>) { return 1; }
+template<typename T> i32 f2(T, ...) { return 0; }
+template<typename T> i32 f3(T, Num<(sizeof(T) > 1 ? 1 : 2)>*) { return 1; }
+template<typename T> i32 f3(T, ...) { return 0; }
+template<typename T> i32 f4(T, i8 (*)[(sizeof(T) > 1 ? 1 : 2)]) { return 1; }
+template<typename T> i32 f4(T, ...) { return 0; }
+struct S1 { }; struct S4 { i32 v = 1; };
+i32 main()
+{
+  std::println(P1<i32, Num<4>>::value, P1<i32, Num<3>>::value, P1<i8, Num<1>>::value);
+  std::println(P2<A, Num<3>>::value, P2<A, Num<4>>::value, P2<S1, Num<3>>::value);
+  std::println(P3<A, Num<1>>::value, P3<A, Num<2>>::value);
+  std::println(P4<A, Num<4>>::value, P4<A, Num<3>>::value);
+  std::println(P5<i32, Flag<true>>::value, P5<i32, Flag<false>>::value, P5<i8, Flag<false>>::value);
+  std::println(P6<i32, Flag<true>>::value, P6<i32, Flag<false>>::value, P6<i8, Flag<false>>::value);
+  std::println(P7<A, Num<3>>::value, P7<A, Num<1>>::value);
+  std::println(P8<i32, 4>::value, P8<i32, 1>::value);
+  std::println(P9<i32, 1>::value, P9<i32, 2>::value, P9<i8, 2>::value);
+  std::println(Pa<i32, i8[4]>::value, Pa<i32, i8[1]>::value);
+  std::println(Pb<i32, i8[1]>::value, Pb<i32, i8[2]>::value, Pb<i8, i8[2]>::value);
+  std::println(Pc<A, Num<-3>>::value, Pc<A, Num<3>>::value);
+  std::println(Pd<1, Num<2>>::value, Pd<1, Num<1>>::value);
+  std::println(Pe<1, Num<6>>::value, Pe<2, Num<5>>::value, Pe<2, Num<6>>::value);
+  std::println(Pf<1, 6>::value, Pf<2, 5>::value, Pf<2, 6>::value);
+  std::println(f1(i32(1), Num<4>()), f1(i32(1), Num<3>()));
+  std::println(f2(i32(1), Num<1>()), f2(i32(1), Num<2>()), f2(i8(1), Num<2>()));
+  std::println(f3(i32(1), static_cast<Num<1>*>(nullptr)), f3(i32(1), static_cast<Num<2>*>(nullptr)));
+  i8 one[1], two[2]; std::println(f4(i32(1), &one), f4(i32(1), &two));
+}

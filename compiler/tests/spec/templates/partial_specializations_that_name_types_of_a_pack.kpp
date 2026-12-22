@@ -1,0 +1,38 @@
+// spec: [temp.class.spec.match] 2, [temp.variadic] 5, [temp.deduct] 8: a partial specialization may write an expansion that names a type or a member of each of a pack's types, `std::VoidT<typename P::type...>`, `std::VoidT<List<typename P::type*...>>`, `std::VoidT<Box<typename P::type>...>`, `std::VoidT<decltype(P::number)...>`: it matches where every element forms, for no element too
+// found 2026-12-22 by comparing small programs with clang: such a specialization matched no pack, silently, but for one with a decltype or with the pack itself
+struct A { static constexpr i32 number = 3; struct type { }; using alias = i32; };
+struct B { static constexpr i32 number = 4; struct type { }; using alias = i64; };
+struct None { };
+template<typename T> struct Box { };
+template<typename... Ts> struct List { };
+template<typename T, typename U> struct Two { };
+template<typename V, typename... P> struct Types { static constexpr i32 value = 0; };
+template<typename... P> struct Types<std::VoidT<typename P::type...>, P...> { static constexpr i32 value = 1; };
+template<typename V, typename... P> struct Aliases { static constexpr i32 value = 0; };
+template<typename... P> struct Aliases<std::VoidT<typename P::alias...>, P...> { static constexpr i32 value = 1; };
+template<typename V, typename... P> struct Boxes { static constexpr i32 value = 0; };
+template<typename... P> struct Boxes<std::VoidT<Box<typename P::type>...>, P...> { static constexpr i32 value = 1; };
+template<typename V, typename... P> struct InList { static constexpr i32 value = 0; };
+template<typename... P> struct InList<std::VoidT<List<i32, typename P::type*...>>, P...> { static constexpr i32 value = 1; };
+template<typename V, typename... P> struct Pairs { static constexpr i32 value = 0; };
+template<typename... P> struct Pairs<std::VoidT<Two<P, typename P::type>...>, P...> { static constexpr i32 value = 1; };
+template<typename V, typename... P> struct Function { static constexpr i32 value = 0; };
+template<typename... P> struct Function<std::VoidT<void (*)(typename P::type...)>, P...> { static constexpr i32 value = 1; };
+template<typename V, typename... P> struct Members { static constexpr i32 value = 0; };
+template<typename... P> struct Members<std::VoidT<decltype(P::number)...>, P...> { static constexpr i32 value = 1; };
+template<typename V, typename... P> struct Whole { static constexpr i32 value = 0; };
+template<typename... P> struct Whole<std::VoidT<List<const P&...>>, P...> { static constexpr i32 value = 1; };
+template<typename V, typename T, typename... P> struct Beside { static constexpr i32 value = 0; };
+template<typename T, typename... P> struct Beside<std::VoidT<typename T::type, Two<T, typename P::type>...>, T, P...> { static constexpr i32 value = 1; };
+template<typename... P> void row(const char* name)
+{
+  std::println(name, " ", Types<void, P...>::value, Aliases<void, P...>::value, Boxes<void, P...>::value, InList<void, P...>::value, Pairs<void, P...>::value, Function<void, P...>::value,
+               Members<void, P...>::value, Whole<void, P...>::value, " ", Beside<void, A, P...>::value, Beside<void, None, P...>::value);
+}
+i32 main()
+{
+  row<A, B>("both");
+  row<A, None>("one of two");
+  row<None>("none of one");
+  row<>("empty");
+}

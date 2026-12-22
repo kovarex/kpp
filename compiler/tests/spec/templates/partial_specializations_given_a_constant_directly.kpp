@@ -1,0 +1,26 @@
+// spec: [temp.class.spec.match] 2, [temp.deduct] 8: a constant that a partial specialization computes of its parameters for a parameter of the template itself (`R<T, (sizeof(T) > 0 ? 1 : T::count)>`, `S<T, T::count>`, `x<T, i32(sizeof(T)) + 0 * T::count>`) has to form as a whole: for a T without count, whose count is private or a type, the specialization does not match; of a class and of a variable (clang refuses to write one whose expression has a type of the parameters')
+// found 2026-12-22 by comparing small programs with g++: its value alone was compared, so `R<T, (sizeof(T) > 0 ? 1 : T::count)>` matched every T, silently
+struct A { static constexpr i32 count = 1; };
+struct B { };
+class C { static constexpr i32 count = 1; };
+struct D { using count = i32; };
+template<typename T, i32 N> struct R { static constexpr i32 value = 0; };
+template<typename T> struct R<T, (sizeof(T) > 0 ? 1 : T::count)> { static constexpr i32 value = 1; };
+template<typename T, i32 N> struct S { static constexpr i32 value = 0; };
+template<typename T> struct S<T, T::count> { static constexpr i32 value = 1; };
+template<typename T, i32 N> constexpr i32 v = 0;
+template<typename T> constexpr i32 v<T, (sizeof(T) > 0 ? 1 : T::count)> = 1;
+template<typename T, i32 N> constexpr i32 w = 0;
+template<typename T> constexpr i32 w<T, T::count> = 1;
+template<typename T, i32 N> constexpr i32 x = 0;
+template<typename T> constexpr i32 x<T, i32(sizeof(T)) + 0 * T::count> = 1;
+template<typename T, i32... Ns> struct P { static constexpr i32 value = 0; };
+template<typename T, typename... Ts> struct Q { static constexpr i32 value = 0; };
+i32 main()
+{
+  std::println(R<A, 1>::value, R<B, 1>::value, R<C, 1>::value, R<D, 1>::value, R<A, 2>::value);
+  std::println(S<A, 1>::value, S<B, 1>::value, S<C, 1>::value, S<D, 1>::value, S<A, 2>::value);
+  std::println(v<A, 1>, v<B, 1>, v<C, 1>, v<D, 1>, v<A, 2>);
+  std::println(w<A, 1>, w<B, 1>, w<C, 1>, w<D, 1>, w<A, 2>);
+  std::println(x<A, 1>, x<B, 1>, x<C, 1>, x<D, 1>, x<A, 2>);
+}
