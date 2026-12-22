@@ -230,18 +230,13 @@ auto codegen::Emitter::templatePacksOf(Decl* param) -> std::vector<Decl*>
 auto codegen::Emitter::parameterPacksNamedIn(Node* pattern) -> std::vector<Decl*>
 {
   std::vector<Decl*> out;
-  forEachNodeExcept(pattern, [&](Node* n) {
-    // (`sizeof(v)`: the parser read the name as a type's)
-    Decl* d = n->kind == NodeKind::NameExpr    ? static_cast<NameExpr*>(n)->resolved
-              : n->kind == NodeKind::NamedType ? static_cast<NamedType*>(n)->resolved
-                                               : nullptr;
-    if (isParameterPack(d) && std::find(out.begin(), out.end(), d) == out.end())
-      out.push_back(d);
-  }, [&](Node* n) {
-    // (an expansion inside the pattern expands its own packs, whole)
-    return n->kind == NodeKind::FoldExpr || (n->kind == NodeKind::SizeofExpr && static_cast<SizeofExpr*>(n)->isPack) ||
-           (n->kind == NodeKind::UnaryExpr && isPackExpansion(static_cast<UnaryExpr*>(n)));
-  });
+  if (pattern)
+    forEachPatternName(pattern, [&](Node* n)
+    {
+      Decl* d = n->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(n)->resolved : static_cast<NamedType*>(n)->resolved;
+      if (isParameterPack(d) && std::find(out.begin(), out.end(), d) == out.end())
+        out.push_back(d);
+    });
   return out;
 }
 
@@ -389,7 +384,11 @@ auto codegen::Emitter::typePacksIn(Node* n, std::vector<Decl*>& out, int depth) 
     case NodeKind::NamedType:
     {
       auto* t = static_cast<NamedType*>(n);
-      if (!named(t->resolved) && !parameter(t->resolved))
+      Decl* d = t->resolved;
+      // (in a requirement, which is walked as a copy: `requires { requires sizeof(Ts) == 4; }`)
+      if (!d && t->name.parts.size() == 1)
+        d = packCalled(t->name);
+      if (!named(d) && !parameter(d))
         inName(t->name);
       return;
     }
