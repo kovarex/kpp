@@ -1,0 +1,25 @@
+// cppinput: the destructor of a std class called on an object names the class as kpp does: `text->~basic_string()` and,
+// after a `using std::String;`, `text->~string()` are `~String()`, as `~vector()` is `~Vector()`. Blender's test of its
+// linear allocator destroys the strings that it made so.
+
+struct Loud
+{
+  ~Loud() { std::print("gone\n"); }
+};
+
+i32 main()
+{
+  alignas(std::String) u8 room[sizeof(std::String)];
+  std::String* text = new (room) std::String("a text that is long enough for the heap to hold it");
+  std::print(i32(text->size()), "\n");
+  text->~String();
+  std::String& second = *new (room) std::String("second");
+  std::print(second, "\n");
+  second.~String();
+  alignas(std::Vector<Loud>) u8 more[sizeof(std::Vector<Loud>)];
+  std::Vector<Loud>* loud = new (more) std::Vector<Loud>(2);
+  loud->~Vector();
+  std::UniquePtr<Loud>* owner = new (more) std::UniquePtr<Loud>(new Loud);
+  owner->~UniquePtr();
+  return 0;
+}

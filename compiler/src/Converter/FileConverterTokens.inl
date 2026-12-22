@@ -6099,7 +6099,8 @@
             }
           }
         if (t.getKind() == TokenKind::Identifier && !stdUsingNames.empty() &&
-            !(i > 0 && (toks[i - 1].is(P::Dot) || afterMemberArrow(i) || toks[i - 1].is(P::ColonColon))))
+            !(i > 0 && (toks[i - 1].is(P::Dot) || afterMemberArrow(i) || toks[i - 1].is(P::ColonColon))) &&
+            !(i > 1 && toks[i - 1].is(P::Tilde) && (toks[i - 2].is(P::Dot) || toks[i - 2].is(P::Arrow)))) // (`s->~string()`: below)
           if (auto used = stdUsingNames.find(std::string(spelling(i)));
               used != stdUsingNames.end() && i < used->second.end && !declaredNameAt(i) &&
               !memberBeforeStdUsing(std::string(spelling(i)), used->second, t.offset) &&
@@ -6343,8 +6344,10 @@
         if (t.getKind() == TokenKind::Identifier && i >= 2 && toks[i - 1].is(P::Tilde) && (toks[i - 2].is(P::Dot) || toks[i - 2].is(P::Arrow)) &&
             i + 1 < toks.size() && (toks[i + 1].is(P::LParen) || toks[i + 1].is(P::Less)))
         {
-          // `value.~vector()`: the destructor of a std class, by the class's kpp name.
-          auto it = stdNames.find(std::string(spelling(i)));
+          // `value.~vector()`: the destructor of a std class, by the class's kpp name (std::string's by its template's
+          // name too, `text.~basic_string()`, blenlib's linear allocator's test: until 2026-12-22 left as written).
+          std::string name(spelling(i));
+          auto it = stdNames.find(name == "basic_string" ? "string" : name);
           if (it != stdNames.end() && isupper((unsigned char)lastComponent(it->second)[0]))
           {
             replace(t.offset, endOffset(i) - t.offset, lastComponent(it->second));
