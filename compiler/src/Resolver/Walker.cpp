@@ -7205,7 +7205,7 @@ auto GlobalScope::Impl::Walker::reachesClassScope(Scope* cls, Scope* target, int
 
 auto GlobalScope::Impl::Walker::thisReachesClassScope(Scope* target) -> bool
 {
-  if (!target || !thisType || thisType->kind != TyKind::Pointer || !thisType->inner)
+  if (!target || !hasObject() || thisType->kind != TyKind::Pointer || !thisType->inner)
     return false;
   const Ty* self = types.unqualified(thisType->inner);
   Scope* cls = impl.classScopeOf(self);
