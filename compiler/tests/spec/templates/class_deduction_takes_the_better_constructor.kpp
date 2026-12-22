@@ -1,0 +1,95 @@
+// spec: a class template's arguments are deduced from the better of its constructors that take what is given, as a call chooses a function ([over.match.class.deduct] 1, [over.match.best] 2): by the conversions, then the more specialized one, then one that is no template; a constructor better than every deduction guide decides before them, and a guide where neither is better (every assertion holds, as in clang)
+// found by Blender's GArray and BitVector (2026-12-22): `GArray data(type, size, noInitialization);` was a GArray<NoInitialization>, by the constructor that takes an allocator third and stands first, and `BitVector visited(size);` a BitVector<64, i64>: until then the first constructor that takes the arguments decided
+struct NoInitialization {};
+struct Heap {};
+
+template<typename Allocator = Heap>
+struct Store
+{
+  Store(Allocator allocator = {}) : how(1) { (void)allocator; }
+  Store(i64 size, Allocator allocator = {}) : how(2) { (void)size, (void)allocator; }
+  Store(i64 size, NoInitialization, Allocator allocator = {}) : how(3) { (void)size, (void)allocator; }
+
+  i32 how;
+};
+
+template<typename T, typename U = f64>
+struct Ranked
+{
+  Ranked(i64, T) {}
+  Ranked(U, T) {}
+};
+
+template<typename T, typename U = f64>
+struct Plain
+{
+  template<typename V>
+  Plain(i32, T, V)
+  {
+  }
+  Plain(U, T, i32) {}
+};
+
+template<typename T>
+struct Guided
+{
+  Guided(i32, f64) {}
+  Guided(T, i32) {}
+};
+template<typename A, typename B>
+Guided(A, B) -> Guided<A*>;
+
+template<typename T>
+struct Tied
+{
+  Tied(const T&) {}
+  Tied(i32) {}
+};
+template<typename T>
+Tied(const T&) -> Tied<T*>;
+
+template<typename T>
+struct Held // (the class's own `T&&` is no forwarding reference: [temp.deduct.call] 3)
+{
+  Held(const T&) : moved(false) {}
+  Held(T&&) : moved(true) {}
+
+  bool moved;
+};
+template<typename... Ts>
+struct All
+{
+  All(Ts&&...) : moved(true) {}
+  All(const Ts&...) : moved(false) {}
+
+  bool moved;
+};
+
+i32 main()
+{
+  i64 size = 5;
+  Store a(size);
+  Store b(size, NoInitialization());
+  Store c = Store(NoInitialization());
+  Store d;
+  static_assert(std::isSame<decltype(a), Store<Heap>> && std::isSame<decltype(b), Store<Heap>>);
+  static_assert(std::isSame<decltype(c), Store<NoInitialization>> && std::isSame<decltype(d), Store<Heap>>);
+  std::println(a.how, " ", b.how, " ", c.how, " ", d.how);
+  Ranked r(1, 2u);
+  static_assert(std::isSame<decltype(r), Ranked<u32, i32>>);
+  Plain p(1, 2, 3);
+  static_assert(std::isSame<decltype(p), Plain<i32, i32>>);
+  Guided special(1, 2);
+  Guided general(1, 2.5);
+  static_assert(std::isSame<decltype(special), Guided<i32>> && std::isSame<decltype(general), Guided<i32*>>);
+  Tied tied(1);
+  static_assert(std::isSame<decltype(tied), Tied<i32*>>);
+  Held copied(size);
+  Held taken(i64(7));
+  static_assert(std::isSame<decltype(copied), Held<i64>> && std::isSame<decltype(taken), Held<i64>>);
+  All some(size, 2.5);
+  All both(1, 2.5);
+  static_assert(std::isSame<decltype(some), All<i64, f64>> && std::isSame<decltype(both), All<i32, f64>>);
+  std::println(copied.moved, " ", taken.moved, " ", some.moved, " ", both.moved);
+  return 0;
+}

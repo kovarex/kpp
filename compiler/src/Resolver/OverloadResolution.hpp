@@ -146,8 +146,8 @@
   // ([over.ics.rank] 3.2.5, 3.2.6, 4.4). The less qualified target of one type (`pick(spider)` with a Spider* takes
   // pick(Entity*) over pick(const Entity*), an object of a derived class binds `Base&` over `const Base&`), the nearer
   // base of two classes (pick(Unit*) over pick(Entity*) for Unit deriving from Entity), a class's pointer over void*.
-  // -1: paramA's conversion is the better, 1: paramB's, 0: neither. Calls (chooseAmong) and deduction guides
-  // (deduceFromGuides) both rank by it.
+  // -1: paramA's conversion is the better, 1: paramB's, 0: neither. Calls (chooseAmong) and class template argument
+  // deduction (betterCandidate) both rank by it.
   int relatedTargetsOrder(const Ty* argument, const Ty* paramA, const Ty* paramB);
   // Of two user-defined conversions of argument arg (conversionRank's 4 or 5, rankA to paramA and rankB to paramB): -1
   // paramA's is the better, 1 paramB's, 0 neither ([over.ics.rank] 3.3: two by one conversion function compare by their

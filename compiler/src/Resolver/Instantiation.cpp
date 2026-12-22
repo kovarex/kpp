@@ -1866,15 +1866,41 @@ auto GlobalScope::Impl::takesArgumentCount(const FunctionDecl* f, size_t count) 
   return count >= required && (pack || count <= f->params.size());
 }
 
-auto GlobalScope::Impl::deduceFromGuides(ClassDecl* cls, const std::vector<const Ty*>& argTypes, bool copyInit, std::vector<int>& ranks,
+auto GlobalScope::Impl::betterCandidate(const DeductionCandidate& a, const DeductionCandidate& b, const std::vector<const Ty*>& argTypes) -> bool
+{
+  // Their conversions of the arguments first ([over.match.best] 2.1), as a call's candidates' (chooseAmong): the ranks,
+  // and of two of one rank to related types C++'s tie-breakers (relatedTargetsOrder). An object of a class derived from
+  // Array binds `Span(Array<T, N>&)` and `Span(const Array<T, N>&)` alike as a conversion to its base, and the first
+  // takes it, adding no const ([over.ics.rank] 3.2.6), where until 2026-12-02 the second, the more specialized, did:
+  // OpenTTD's `std::span span{collection}` of a TypedIndexContainer was a span of const elements, silently.
+  bool aBetter = false, bBetter = false;
+  for (size_t i = 0; i < a.ranks.size() && i < b.ranks.size(); ++i)
+  {
+    int order = a.ranks[i] < b.ranks[i] ? -1 : a.ranks[i] > b.ranks[i] ? 1 : 0;
+    const Ty* argument = argTypes[i] ? types.unqualified(types.stripRef(argTypes[i])) : nullptr;
+    if (order == 0 && a.ranks[i] >= 1 && a.ranks[i] <= 3 && argument && argument->kind != TyKind::Nullptr && i < a.type->args.size() && i < b.type->args.size())
+      order = relatedTargetsOrder(argument, a.type->args[i], b.type->args[i]);
+    aBetter = aBetter || order < 0;
+    bBetter = bBetter || order > 0;
+  }
+  if (aBetter != bBetter)
+    return aBetter;
+  // Of two that match alike, the more specialized ([over.match.best] 2.5): `ScopedLock(AdoptLock, M&...)` over
+  // `ScopedLock(M&...)` given adoptLock and two mutexes (the first declared won, which the second took only while `M&...`
+  // decayed the const AdoptLock and could not bind it). Of two alike either way, the one whose constraints subsume the
+  // other's (2.6): `template<Small U> G(U)` over `template<class U> G(U)` given a short.
+  if (moreSpecialized(a.f, b.f, argTypes.size(), nullptr))
+    return true;
+  return !moreSpecialized(b.f, a.f, argTypes.size(), nullptr) && constraintsSubsume(a.f, b.f) && !constraintsSubsume(b.f, a.f);
+}
+
+auto GlobalScope::Impl::deduceFromGuides(ClassDecl* cls, const std::vector<const Ty*>& argTypes, bool copyInit, DeductionCandidate& best,
                                          const Subst* outer) -> const Ty*
 {
   auto it = guidesOf.find(cls);
   if (it == guidesOf.end())
     return nullptr;
-  const Ty* best = nullptr;
-  FunctionDecl* bestGuide = nullptr;
-  const Ty* bestParams = nullptr; // (bestGuide's type under its deduced arguments)
+  const Ty* chosen = nullptr;
   for (FunctionDecl* g : it->second)
   {
     if ((copyInit && (g->flags & DF_Explicit)) || !takesArgumentCount(g, argTypes.size()))
@@ -1911,52 +1937,16 @@ auto GlobalScope::Impl::deduceFromGuides(ClassDecl* cls, const std::vector<const
     if (!result || result->kind != TyKind::Class || !result->isKnown() || types.isDependent(result) || mentionsUnknown(result) ||
         (result->decl != cls && !primaryArgumentsOf(result, cls, 0)))
       continue;
-    std::vector<int> r;
+    DeductionCandidate candidate{g, inst, {}};
     for (size_t i = 0; i < argTypes.size() && i < inst->args.size(); ++i)
-      r.push_back(conversionRank(argTypes[i], inst->args[i]));
-    if (std::any_of(r.begin(), r.end(), [](int x) { return x >= NotViable; }))
+      candidate.ranks.push_back(conversionRank(argTypes[i], inst->args[i]));
+    if (std::any_of(candidate.ranks.begin(), candidate.ranks.end(), [](int x) { return x >= NotViable; }) ||
+        (chosen && !betterCandidate(candidate, best, argTypes)))
       continue;
-    // Of two guides that match alike, the more specialized ([over.match.best] 2.5):
-    // `ScopedLock(AdoptLock, M&...)` over `ScopedLock(M&...)` given adoptLock and two mutexes
-    // (the first declared won, which the second took only while `M&...` decayed the const
-    // AdoptLock and could not bind it).
-    // Of two alike either way, the one whose constraints subsume the other's ([over.match.best] 2.6):
-    // `template<Small U> G(U)` over `template<class U> G(U)` given a short.
-    auto beats = [&](FunctionDecl* a, FunctionDecl* b)
-    {
-      if (moreSpecialized(a, b, argTypes.size(), nullptr))
-        return true;
-      return !moreSpecialized(b, a, argTypes.size(), nullptr) && constraintsSubsume(a, b) && !constraintsSubsume(b, a);
-    };
-    // Their conversions of the arguments first ([over.match.best] 2.1), as a call's candidates' (chooseAmong): the ranks,
-    // and of two of one rank to related types C++'s tie-breakers (relatedTargetsOrder). An object of a class derived from
-    // Array binds `Span(Array<T, N>&)` and `Span(const Array<T, N>&)` alike as a conversion to its base, and the first
-    // takes it, adding no const ([over.ics.rank] 3.2.6), where until 2026-12-02 the second, the more specialized, did:
-    // OpenTTD's `std::span span{collection}` of a TypedIndexContainer was a span of const elements, silently. -1: g's
-    // the better, 1: best's.
-    auto conversions = [&]() -> int
-    {
-      bool gBetter = false, bestBetter = false;
-      for (size_t i = 0; i < r.size() && i < ranks.size(); ++i)
-      {
-        int order = r[i] < ranks[i] ? -1 : r[i] > ranks[i] ? 1 : 0;
-        const Ty* argument = argTypes[i] ? types.unqualified(types.stripRef(argTypes[i])) : nullptr;
-        if (order == 0 && r[i] >= 1 && r[i] <= 3 && argument && argument->kind != TyKind::Nullptr && i < inst->args.size() &&
-            i < bestParams->args.size())
-          order = relatedTargetsOrder(argument, inst->args[i], bestParams->args[i]);
-        gBetter = gBetter || order < 0;
-        bestBetter = bestBetter || order > 0;
-      }
-      return gBetter && !bestBetter ? -1 : bestBetter && !gBetter ? 1 : 0;
-    };
-    if (int order = best ? conversions() : -1; order > 0 || (order == 0 && !beats(g, bestGuide)))
-      continue;
-    best = result;
-    bestGuide = g;
-    bestParams = inst;
-    ranks = std::move(r);
+    chosen = result;
+    best = std::move(candidate);
   }
-  return best;
+  return chosen;
 }
 
 auto GlobalScope::Impl::classConstraintsHold(ClassDecl* cls, const Subst& d) -> bool
@@ -1968,18 +1958,6 @@ auto GlobalScope::Impl::classConstraintsHold(ClassDecl* cls, const Subst& d) -> 
     return true;
   std::optional<bool> holds = constraintValue(cls->requiresClause, cls, d);
   return !holds || *holds;
-}
-
-auto GlobalScope::Impl::strictlyBetter(const std::vector<int>& a, const std::vector<int>& b) -> bool
-{
-  bool better = false;
-  for (size_t i = 0; i < a.size() && i < b.size(); ++i)
-  {
-    if (a[i] > b[i])
-      return false;
-    better = better || a[i] < b[i];
-  }
-  return better;
 }
 
 auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<const Ty*>& argTypes, bool copyInit) -> const Ty*
@@ -2048,8 +2026,10 @@ auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<con
       }
     }
   }
-  std::vector<int> guideRanks;
-  const Ty* fromGuide = deduceFromGuides(cls, argTypes, copyInit, guideRanks, outer.empty() ? nullptr : &outer);
+  DeductionCandidate best; // (a guide's, until a constructor is better)
+  const Ty* fromGuide = deduceFromGuides(cls, argTypes, copyInit, best, outer.empty() ? nullptr : &outer);
+  std::vector<const Ty*> fromConstructor;
+  FunctionDecl* bestConstructor = nullptr;
   // The class's arguments from what d deduced: what it does not say takes its default, a pack is empty.
   auto argumentsFrom = [&](Subst& d, std::vector<const Ty*>& args)
   {
@@ -2105,6 +2085,19 @@ auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<con
     const Ty* ft = declaredTypeOf(ctor, outer.empty() ? nullptr : &outer, 0);
     if (!ft || ft->kind != TyKind::Function)
       continue;
+    // `T&&` of the class's own T is no forwarding reference here ([temp.deduct.call] 3), so it takes no lvalue but a
+    // function: `Optional o(position)` is by `Optional(const T&)`, never an Optional<Position&> by `Optional(T&&)`.
+    bool lvalueRefused = false;
+    for (size_t i = 0; i < argTypes.size() && !ctor->params.empty(); ++i)
+    {
+      const size_t p = std::min(i, size_t(ctor->params.size() - 1)); // (a pack's pattern for each of its elements)
+      const Ty* pattern = p < ft->args.size() ? ft->args[p] : nullptr;
+      lvalueRefused = lvalueRefused || (pattern && pattern->kind == TyKind::RRef && pattern->inner->kind == TyKind::Param &&
+                                        std::find(cls->templateParams.begin(), cls->templateParams.end(), pattern->inner->decl) != cls->templateParams.end() &&
+                                        argTypes[i] && argTypes[i]->kind == TyKind::LRef && argTypes[i]->inner->kind != TyKind::Function);
+    }
+    if (lvalueRefused)
+      continue;
     Subst d = outer;
     if (!argumentFormsFit(cls->templateParams, ctor, ft, argTypes, d, d.pairs.size()) || !argumentFormsFit(ctor->templateParams, ctor, ft, argTypes, d, d.pairs.size()))
       continue;
@@ -2139,17 +2132,25 @@ auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<con
     if (!classConstraintsHold(cls, d) || !constraintsHold(ctor, d))
       continue;
     bool ok = true;
-    std::vector<int> ranks;
-    const Ty* inst = substitute(ft, d); // (as a whole: `M&... values` becomes one parameter for each element)
-    for (size_t i = 0; i < argTypes.size() && i < inst->args.size() && ok; ++i)
+    DeductionCandidate candidate{ctor, substitute(ft, d), {}}; // (as a whole: `M&... values` becomes one parameter for each element)
+    for (size_t i = 0; i < argTypes.size() && i < candidate.type->args.size() && ok; ++i)
     {
-      ranks.push_back(conversionRank(argTypes[i], inst->args[i]));
-      ok = ranks.back() < NotViable;
+      candidate.ranks.push_back(conversionRank(argTypes[i], candidate.type->args[i]));
+      ok = candidate.ranks.back() < NotViable;
     }
-    if (ok)
-      // (The arguments may pick a specialization: `W w(&a)` is W<int*>, an instance of W<T*> if there is one.)
-      return fromGuide && !strictlyBetter(ranks, guideRanks) ? fromGuide : resolveSpecialization(types.classType(cls, Span<const Ty*>{args.data(), uint32_t(args.size())}), 0);
+    // The better of all that take the arguments, as a call's functions ([over.match.class.deduct] 1). Until 2026-12-22 the
+    // first constructor decided: `GArray(type, size, noInitialization)` was a GArray whose allocator is a NoInitialization,
+    // by `GArray(const CPPType&, i64, Allocator = {})`, not by the constructor that names the class (Blender).
+    if (!ok || (best.f && !betterCandidate(candidate, best, argTypes) &&
+                !(bestConstructor && ctor->templateParams.empty() && !bestConstructor->templateParams.empty() && !betterCandidate(best, candidate, argTypes))))
+      continue;
+    best = std::move(candidate);
+    bestConstructor = ctor;
+    fromConstructor = std::move(args);
   }
+  if (bestConstructor)
+    // (The arguments may pick a specialization: `W w(&a)` is W<int*>, an instance of W<T*> if there is one.)
+    return resolveSpecialization(types.classType(cls, Span<const Ty*>{fromConstructor.data(), uint32_t(fromConstructor.size())}), 0, true);
   // A class of no constructor has the guide of `C()` ([over.match.class.deduct] 1.2).
   if (!fromGuide && !hasConstructor && argTypes.empty())
   {
