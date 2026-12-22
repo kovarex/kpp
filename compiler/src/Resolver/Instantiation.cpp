@@ -1003,10 +1003,10 @@ auto GlobalScope::Impl::qualifierSubst(const QualifiedName& name, const TypeCont
   // The qualifier as a type: `Vector<int>::`, or `VT::` with `using VT = Vector<int>`.
   QualifiedName prefix = name;
   prefix.parts.count -= 1;
-  // `std::Conditional<C, A<T>, B<T>>::make(x)`, a member of the class the trait gives (`::Type` is the trait's own):
-  // under that class's arguments (until 2026-12-21 none: no constant).
-  if (auto* of = foundIn && foundIn->owner && foundIn->owner->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(foundIn->owner) : nullptr;
-      of && !(of->file && of->file->isLibrary && !of->name.empty() && of->name.last().symbol == prefix.last().symbol) &&
+  // `std::Conditional<C, A<T>, B<T>>::make(x)`, a member of the class or the enumeration the trait gives (`::Type` is the
+  // trait's own): under that class's arguments (until 2026-12-21 none: no constant).
+  auto* of = foundIn && foundIn->owner && foundIn->owner->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(foundIn->owner) : nullptr;
+  if (foundIn && !(of && of->file && of->file->isLibrary && !of->name.empty() && of->name.last().symbol == prefix.last().symbol) &&
       typeTraitPart(prefix, ctx.scope, ctx.locals, depth + 1))
   {
     NamedType written{};
@@ -1014,11 +1014,11 @@ auto GlobalScope::Impl::qualifierSubst(const QualifiedName& name, const TypeCont
     written.name = prefix;
     const Ty* q = convertType(&written, ctx, depth + 1);
     q = q ? types.unqualified(types.stripRef(q)) : nullptr;
-    if (q && q->kind == TyKind::Class && !types.isDependent(q))
+    if (q && (q->kind == TyKind::Class || q->kind == TyKind::Enum) && !types.isDependent(q))
     {
       if (qualifierOut)
         *qualifierOut = q;
-      return memberSubst(q, foundIn, depth);
+      return q->kind == TyKind::Enum ? substFor(q) : memberSubst(q, foundIn, depth);
     }
   }
   Lookup l = lookupQualified(prefix, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex);
