@@ -2194,6 +2194,7 @@ auto GlobalScope::Impl::deduceFromGuides(ClassDecl* cls, const std::vector<const
 
 auto GlobalScope::Impl::classConstraintsHold(ClassDecl* cls, const Subst& d) -> bool
 {
+  OrdinaryLayout ordinary; // (constraintsHold's)
   for (Decl* p : cls->templateParams)
     if (std::optional<bool> holds = typeConstraintHolds(static_cast<TemplateParamDecl*>(p), cls, d, 1); holds && !*holds)
       return false;

@@ -3609,6 +3609,10 @@ auto GlobalScope::Impl::constraintsHold(FunctionDecl* f, const Subst& deduced) -
   // The template parameters' type-constraints first, then the requires clause, as C++ conjoins
   // them ([temp.constr.decl] 3). One that cannot be told while an argument is not known holds for
   // now; for known arguments it is an error, as an unevaluable requires clause is.
+  // The candidate is chosen here: a class's size that they ask (`sizeof(T) == 0` of Unreal's CContiguousRange) is not left
+  // to the code generator, as a static assertion's own is. Until 2026-12-22 it was one's that asks for the overload in a
+  // trait (`static_assert(!std::isConvertible<Buffer&, View>)`): "the constraint on R of View cannot be evaluated".
+  OrdinaryLayout ordinary;
   for (Decl* tp : f->templateParams)
   {
     auto* p = static_cast<TemplateParamDecl*>(tp);
