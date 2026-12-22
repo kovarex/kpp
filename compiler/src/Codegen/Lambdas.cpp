@@ -1717,6 +1717,7 @@ auto codegen::Emitter::callClosure(Value closure, Span<Expr*> callArgs, const st
     Restore<const Ty*> classRestore(currentClassTy);
     if (enclosing)
       currentClassTy = enclosing;
+    UnevaluatedPacks packs(*this, params);
     argument(pt, value, value);
   }
   sig += ")";

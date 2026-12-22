@@ -87,6 +87,40 @@
     // The same of l, the lambda of type t (a generic one's instance's copy), whose closure was made for args.
     Span<Decl*> parametersOfDefault(LambdaExpr* l, const Ty* t, size_t i, const TemplateArgs& args);
 
+    // While it lives, the code emitted is a default argument of one of params, under the arguments of the function called: it
+    // names them in unevaluated operands alone ([dcl.fct.default] 9), a pack too, `(0 + ... + i32(sizeof(values)))`, whose
+    // elements have their types here, and no place.
+    struct UnevaluatedPacks
+    {
+      UnevaluatedPacks(Emitter& e, Span<Decl*> params) : e(e)
+      {
+        for (Decl* d : params)
+          if (d && d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->isPack)
+            if (const Ty* pack = e.declType(d); pack && pack->kind == TyKind::Pack)
+            {
+              auto found = e.packLocals.find(d); // (a call of the function in its own body, which has them)
+              outer.push_back({d, found != e.packLocals.end() ? std::optional(std::move(found->second)) : std::nullopt});
+              std::vector<Local>& elements = e.packLocals[d];
+              elements.clear();
+              for (const Ty* element : pack->args)
+                elements.push_back({std::string(), element, false});
+            }
+      }
+      ~UnevaluatedPacks()
+      {
+        for (auto& [d, elements] : outer)
+          if (elements)
+            e.packLocals[d] = std::move(*elements);
+          else
+            e.packLocals.erase(d);
+      }
+      UnevaluatedPacks(const UnevaluatedPacks&) = delete;
+      UnevaluatedPacks& operator=(const UnevaluatedPacks&) = delete;
+
+      Emitter& e;
+      std::vector<std::pair<Decl*, std::optional<std::vector<Local>>>> outer;
+    };
+
     // The statements a pack expansion's elements retype instead of the whole function (retypeForElement's path): from
     // the body down to the statement being emitted (requestingStatement), which holds the pattern, walked whole, and
     // beside them the declarations; an expansion of n elements retyped the function n + 1 times, as a `for constexpr`
