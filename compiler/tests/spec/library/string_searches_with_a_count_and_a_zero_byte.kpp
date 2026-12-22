@@ -1,0 +1,29 @@
+// spec: std::string's searches of the first n bytes of a text, rfind(s, pos, n) and the four find_..._of(s, pos, n), and a set given as a String is all its bytes, a zero byte too; String's, StringView's reverse_iterator and const_reverse_iterator are the types rbegin() and rend() give; the output is what libstdc++ prints for the same program
+// found by OpenImageIO's ustring.h, converted with Blender, whose searches hand (s, pos, n) to its std::string: until 2026-12-22 "no overload of std::String::rfind takes (const char*, uint64, uint64)"; and a set's bytes after a zero byte were left out, SILENTLY
+extern "C" int printf(const char* format, ...);
+int main()
+{
+  const std::String s = "one two, one three";
+  // the first n bytes of the text
+  printf("%lld %lld %lld\n", (i64)s.rfind("one!", std::String::npos, 3), (i64)s.rfind("one!", 8, 3), (i64)s.rfind("one!", 18, 4));
+  printf("%lld %lld %lld\n", (i64)s.find_first_of("wt,", 0, 2), (i64)s.find_first_of("wt,", 6, 2), (i64)s.find_first_of("wt,", 0, 0));
+  printf("%lld %lld %lld\n", (i64)s.find_last_of("e,t", std::String::npos, 1), (i64)s.find_last_of("e,t", 11, 2), (i64)s.find_last_of("e,t", 1, 3));
+  printf("%lld %lld\n", (i64)s.find_first_not_of("eno ", 0, 3), (i64)s.find_first_not_of("eno ", 0, 4));
+  printf("%lld %lld\n", (i64)s.find_last_not_of("ehrt", std::String::npos, 3), (i64)s.find_last_not_of("ehrt", std::String::npos, 4));
+  // a set with a zero byte in it
+  const std::String z("ab\0cd", 5), set("\0d", 2), none("\0", 1);
+  printf("%lld %lld\n", (i64)z.find_first_of(set), (i64)z.find_first_of(none));
+  printf("%lld %lld\n", (i64)z.find_last_of(set), (i64)z.find_last_of(none));
+  printf("%lld %lld\n", (i64)z.find_first_not_of(std::String("ab\0", 3)), (i64)z.find_last_not_of(std::String("d\0c", 3)));
+  // the iterators' types
+  i32 count = 0;
+  for (std::String::const_reverse_iterator i = s.rbegin(); i != s.rend(); ++i)
+    count += *i == 'e';
+  std::String t = "abc";
+  std::String::reverse_iterator r = t.rbegin();
+  *r = 'x';
+  std::StringView v = "view";
+  std::StringView::const_reverse_iterator w = v.rbegin();
+  printf("%d %s %c\n", count, t.c_str(), *w);
+  return 0;
+}

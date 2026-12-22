@@ -5,6 +5,8 @@ class StringView
 public:
   using iterator = const char*;
   using const_iterator = const char*;
+  using reverse_iterator = ReverseIterator<const char*>;
+  using const_reverse_iterator = ReverseIterator<const char*>;
   using value_type = char;
   using size_type = ContainerSize;
   using difference_type = i64;

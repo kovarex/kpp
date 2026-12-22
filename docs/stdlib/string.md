@@ -69,11 +69,12 @@ forms that take a position return a position:
 Searching (each returns an index or npos; `from` is where the search starts):
 - `find(text, from)`, `find(c, from)`, `find(text, from, n)` (the n bytes at text): first occurrence at
   or after from. An empty text is found at from when from <= size().
-- `rfind(text, from)`, `rfind(c, from)`: the last occurrence starting at or before from (anywhere
-  when from is npos or omitted). `find_first_of(set)`, `find_first_not_of(set)`,
-  `find_last_of(set)`, `find_last_not_of(set)`: first/last byte that is (not) in set;
-  `find_first_not_of(c)`, `find_last_not_of(c)`: first/last byte other than c; each takes a `from` too
-  (set or c), as C++'s pos: the last ones search at or before it.
+- `rfind(text, from)`, `rfind(c, from)`, `rfind(text, from, n)` (the n bytes at text): the last occurrence
+  starting at or before from (anywhere when from is npos or omitted). `find_first_of(set)`,
+  `find_first_not_of(set)`, `find_last_of(set)`, `find_last_not_of(set)`: first/last byte that is (not) in
+  set, a String's bytes (zero bytes too) or a C text's; `find_first_not_of(c)`, `find_last_not_of(c)`:
+  first/last byte other than c; each takes a `from` too (set or c), as C++'s pos: the last ones search at
+  or before it; and `(set, from, n)`, the set of the n bytes at set.
 - `startsWith(prefix)`, `endsWith(suffix)` (kpp additions), and C++20's `starts_with(x)` and
   `ends_with(x)` of a text (a String, a StringView, a literal) or a char; StringView has the same.
 

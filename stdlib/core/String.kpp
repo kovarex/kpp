@@ -22,6 +22,8 @@ public:
 
   using iterator = char*;
   using const_iterator = const char*;
+  using reverse_iterator = ReverseIterator<char*>;
+  using const_reverse_iterator = ReverseIterator<const char*>;
   using value_type = char;
   using size_type = ContainerSize;
   using difference_type = i64;
@@ -469,6 +471,8 @@ public:
   ContainerSize rfind(const char* needle) const { return this.rfind(needle, This::npos); }
   ContainerSize rfind(const String& needle, ContainerSize from) const { return this.rfindBytes(needle.data(), needle.size(), from); }
   ContainerSize rfind(const String& needle) const { return this.rfindBytes(needle.data(), needle.size(), This::npos); }
+  // With the count bytes at needle (std's rfind(s, pos, n)).
+  ContainerSize rfind(const char* needle, ContainerSize from, ContainerSize count) const { return this.rfindBytes(needle, count, from); }
 
   // The last byte at or before `from` (the whole string without it) that is in set, or npos.
   ContainerSize find_last_of(const char* set, ContainerSize from = This::npos) const
@@ -480,7 +484,10 @@ public:
     return This::npos;
   }
 
-  ContainerSize find_last_of(const String& set, ContainerSize from = This::npos) const { return this.find_last_of(set.c_str(), from); }
+  // (a String's set is all its bytes, a zero byte among them too)
+  ContainerSize find_last_of(const String& set, ContainerSize from = This::npos) const { return this.find_last_of(set.data(), from, set.size()); }
+  // With the set of the count bytes at set, as the other three below (std's find_last_of(s, pos, n)).
+  ContainerSize find_last_of(const char* set, ContainerSize from, ContainerSize count) const { return StringView(this).find_last_of(set, from, count); }
   ContainerSize find_last_of(char c, ContainerSize from = This::npos) const { return this.rfind(c, from); }
 
   // Up to count bytes from pos into dest; the number copied. OutOfRange when pos > size().
@@ -562,9 +569,12 @@ public:
   }
 
   ContainerSize find_first_of(StringView set) const { return this.find_first_of(set, 0); }
-  ContainerSize find_first_of(const String& set) const { return this.find_first_of(set.c_str()); }
-  ContainerSize find_first_not_of(const String& set, ContainerSize from = 0) const { return this.find_first_not_of(set.c_str(), from); }
-  ContainerSize find_last_not_of(const String& set, ContainerSize from = This::npos) const { return this.find_last_not_of(set.c_str(), from); }
+  ContainerSize find_first_of(const String& set) const { return this.find_first_of(set.data(), 0, set.size()); }
+  ContainerSize find_first_not_of(const String& set, ContainerSize from = 0) const { return this.find_first_not_of(set.data(), from, set.size()); }
+  ContainerSize find_last_not_of(const String& set, ContainerSize from = This::npos) const { return this.find_last_not_of(set.data(), from, set.size()); }
+  ContainerSize find_first_of(const char* set, ContainerSize from, ContainerSize count) const { return StringView(this).find_first_of(set, from, count); }
+  ContainerSize find_first_not_of(const char* set, ContainerSize from, ContainerSize count) const { return StringView(this).find_first_not_of(set, from, count); }
+  ContainerSize find_last_not_of(const char* set, ContainerSize from, ContainerSize count) const { return StringView(this).find_last_not_of(set, from, count); }
 
   ContainerSize find_first_of(const char* set) const
   {
