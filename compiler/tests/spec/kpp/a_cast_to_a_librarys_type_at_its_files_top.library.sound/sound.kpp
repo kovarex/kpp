@@ -1,0 +1,17 @@
+typedef double real;
+using Whole = i32;
+using Byte = u8;
+const real invalid = (real)-1;
+const real half = (real)-7 / 2;
+constexpr real product = (real)-7 / 2 * 2;
+constexpr Whole none = (Whole)-2 * 3;
+const i32 masked = (Byte)-1 / 2;
+real inFunction() { return (real)-7 / 2; }
+struct Level { real level = (real)-7 / 2; static constexpr i32 least = (Byte)-1 / 2; };
+// (values here, whatever the program's names of the same letters are)
+const i32 volume = 10;
+const i32 lower = (volume)-1;
+constexpr i32 step = 4;
+constexpr i32 next = (step)+1;
+const i32 mask = 12;
+const i32 bits = (mask)&6;

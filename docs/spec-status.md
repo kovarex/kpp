@@ -3013,6 +3013,7 @@ runs the command above, which builds nothing, and commits the file with it.
 
 | Snippet | Construct | Status | Factorio | Note |
 |---|---|---|---|---|
+| `kpp/a_cast_to_a_librarys_type_at_its_files_top.kpp` | design.md 16, 22: `(name) - x` at the top of a scoped library's file is a cast where the library has a type of that name, `(real)-7 / 2` -3.5, and the operation where it has a value, whatever a name of the program's is | pass |  |  |
 | `kpp/alias_beside_another_files_class_of_its_name_is_error.kpp` | an alias at the top level and another file's class of its name are two declarations of one name, an error ("top-level names are global, rename one of them") in either file's order, and no code is made: never each file's code reading one of the two, which compiles silently when the members it uses are in both | pass |  |  |
 | `kpp/an_alias_template_declared_again_differently_is_error.kpp` | two alias templates of one name whose types or parameters differ are two declarations of the name, an error (C++ refuses them in one file, "type alias template redefinition with different types", and takes each file's own silently) | pass |  |  |
 | `kpp/an_alias_template_declared_again_is_one.kpp` | an alias template declared again with the same parameters and the same type, in another file or in its own, is one template, as in C++ and as an alias that is none is: whatever its parameters are called, a type's, a constant's or a pack's | pass |  |  |
