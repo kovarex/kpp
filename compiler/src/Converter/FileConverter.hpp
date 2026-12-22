@@ -4242,6 +4242,7 @@
     const std::string* bitfieldMacro = nullptr; // BITFIELD's definition among the inputs (collectBitfieldMacro)
     const std::set<std::string>* braceableClasses = nullptr; // collectBraceableClasses
     const std::set<std::string>* otherTypeNames = nullptr;   // collectBraceableClasses's others
+    const std::set<std::string>* polymorphicClasses = nullptr; // collectPolymorphicClasses
     const InlineBodies* inlineBodies = nullptr; // collectInlineBodies
     const SuperAliases* superAliases = nullptr; // collectSuperAliases
     // The files the conversion leaves out: a class defined only in one of them is defined nowhere

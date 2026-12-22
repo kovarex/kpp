@@ -83,6 +83,39 @@ static void collectBraceableClasses(Span<Decl*> decls, GlobalScope& global, cons
       others.insert(qualified(d, u->name.last().symbol));
 }
 
+// Whether the class has a virtual function, its own or a base's.
+static bool hasVirtualFunction(const ClassDecl* c, GlobalScope& global, int depth = 0)
+{
+  if (!c || depth > 16)
+    return false;
+  for (const Decl* m : c->members)
+    if (m && m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Virtual | DF_Override | DF_Final | DF_Pure)))
+      return true;
+  for (const ClassDecl::Base& b : c->bases)
+    if (b.type && b.type->kind == NodeKind::NamedType)
+      if (Decl* named = static_cast<NamedType*>(b.type)->resolved)
+        if (Decl* def = global.definitionOf(named);
+            def && def->kind == NodeKind::ClassDecl && hasVirtualFunction(static_cast<ClassDecl*>(def), global, depth + 1))
+          return true;
+  return false;
+}
+
+// The program's classes with virtual functions, their own or a base's, by qualified name: the base that a macro's text
+// gives a struct it defines is one of them by its name alone (structsWrittenClasses).
+static void collectPolymorphicClasses(Span<Decl*> decls, GlobalScope& global, std::set<std::string>& out)
+{
+  for (Decl* d : decls)
+    if (d->kind == NodeKind::NamespaceDecl)
+      collectPolymorphicClasses(static_cast<NamespaceDecl*>(d)->decls, global, out);
+    else if (d->kind == NodeKind::ClassDecl)
+    {
+      auto* c = static_cast<ClassDecl*>(d);
+      if (c->isDefinition && !c->name.empty() && hasVirtualFunction(c, global))
+        out.insert(global.qualifiedName(c));
+      collectPolymorphicClasses(c->members, global, out);
+    }
+}
+
 // Whether a text names a not-equal operator (withNotEqualsDropped and noteNotEqualsAcross read only those).
 static bool mentionsNotEqualOperator(const std::string& text)
 {

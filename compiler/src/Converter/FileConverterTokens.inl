@@ -813,8 +813,161 @@
       std::string rescanned = untagged(rescanMacros(expandMacroOnce(m, args, spellings, useOffset), useOffset, m.name), true);
       std::string text = this->renameOutsideArguments(withFileAndLine(rescanned, useOffset), useOffset);
       // (without its pragma operators of diagnostics, as a `#pragma` line goes: diagnosticPragmaEnd)
-      text = parenthesizeShiftsAfterLessText(withTestMarksResolved(withoutDiagnosticPragmas(text)));
+      text = structsWrittenClasses(parenthesizeShiftsAfterLessText(withTestMarksResolved(withoutDiagnosticPragmas(text))), useOffset);
       return atDeclarationScope(useOffset) ? bracedObjects(std::move(text), useOffset) : text;
+    }
+    // The structs that a macro's expansion defines and kpp has as classes, by structAsClass's rule read in the text, which
+    // the parse does not see: one with a virtual function, a `private:` or `protected:` label, a base that is not public or
+    // one that has virtual functions is a `class`, `public:` first and `public` before each base written without an access.
+    // Blender's depsgraph defines a struct for each of its components so, `#define DEG_COMPONENT_NODE_DECLARE_GENERIC(name)
+    // struct name##ComponentNode : public ComponentNode { DEG_COMPONENT_NODE_DECLARE; }`. A base is known by its name, found
+    // from the use's namespaces outwards (polymorphicClasses).
+    std::string structsWrittenClasses(std::string text, uint32_t useOffset)
+    {
+      if (in.c || text.find("struct") == std::string::npos)
+        return text;
+      // (code[k]: text[k] is no comment's or literal's character)
+      std::vector<uint8_t> code;
+      auto readCode = [&]()
+      {
+        code.assign(text.size(), 1);
+        for (size_t k = 0; k < text.size(); ++k)
+        {
+          size_t end = commentEnd(text, k);
+          if (end == std::string::npos && (text[k] == '"' || (text[k] == '\'' && !isDigitSeparator(text, k))))
+          {
+            for (end = k + 1; end < text.size() && text[end] != text[k];)
+              end += text[end] == '\\' ? 2 : 1;
+            end = std::min(end + 1, text.size());
+          }
+          if (end == std::string::npos)
+            continue;
+          std::fill(code.begin() + k, code.begin() + end, 0);
+          k = end - 1;
+        }
+      };
+      auto wordEnd = [&](size_t k)
+      {
+        while (k < text.size() && isIdentChar(text[k]))
+          ++k;
+        return k;
+      };
+      auto polymorphic = [&](const std::string& name)
+      {
+        std::vector<std::string> scope = namespacesAt(useOffset).value_or(std::vector<std::string>());
+        for (size_t n = scope.size() + 1; polymorphicClasses && n-- > 0;)
+        {
+          std::string candidate;
+          for (size_t k = 0; k < n; ++k)
+            candidate += scope[k] + "::";
+          candidate += name;
+          if (polymorphicClasses->count(candidate))
+            return true;
+          if ((braceableClasses && braceableClasses->count(candidate)) || (otherTypeNames && otherTypeNames->count(candidate)))
+            return false;
+        }
+        return false;
+      };
+      readCode();
+      // (from the last to the first, so that a struct is read before the one it stands in)
+      for (size_t at = text.rfind("struct"); at != std::string::npos; at = at == 0 ? std::string::npos : text.rfind("struct", at - 1))
+      {
+        if (!code[at] || (at > 0 && isIdentChar(text[at - 1])) || wordEnd(at) != at + 6)
+          continue;
+        // Its head, up to the `{`: a definition's has no `;`, `=`, `*`, `&` or parentheses but an alignas' or an attribute's.
+        std::vector<size_t> bases;
+        size_t open = std::string::npos;
+        int depth = 0;
+        for (size_t k = at + 6; k < text.size() && open == std::string::npos; ++k)
+        {
+          if (!code[k])
+            continue;
+          char c = text[k];
+          if (c == '(' && depth == 0 && bases.empty())
+          {
+            size_t end = text.find_last_not_of(" \t\r\n", k - 1) + 1, begin = end;
+            while (begin > 0 && isIdentChar(text[begin - 1]))
+              --begin;
+            std::string word = text.substr(begin, end - begin);
+            if (word != "alignas" && word != "__attribute__" && word != "__declspec")
+              break;
+          }
+          if (c == '<' || c == '(' || c == '[')
+            ++depth;
+          else if (c == '>' || c == ')' || c == ']')
+            --depth;
+          if (depth < 0)
+            break;
+          if (depth > 0)
+            continue;
+          if (c == ';' || c == '=' || c == '*' || c == '&' || c == '}' || (c == ',' && bases.empty()))
+            break;
+          if (c == '{')
+            open = k;
+          else if (c == ':' && k + 1 < text.size() && text[k + 1] == ':')
+            ++k;
+          else if ((c == ':' && bases.empty()) || c == ',')
+            bases.push_back(k + 1);
+        }
+        if (open == std::string::npos)
+          continue;
+        // Its members say a virtual function or a label, or a base is not public or has virtual functions.
+        bool isClass = false;
+        depth = 0;
+        for (size_t k = open; k < text.size() && !isClass; ++k)
+        {
+          if (!code[k])
+            continue;
+          if (text[k] == '{' || text[k] == '(')
+            ++depth;
+          else if ((text[k] == '}' || text[k] == ')') && --depth == 0)
+            break;
+          if (!isIdentChar(text[k]))
+            continue;
+          size_t end = wordEnd(k);
+          std::string_view word = std::string_view(text).substr(k, end - k);
+          size_t next = text.find_first_not_of(" \t\r\n", end);
+          isClass = depth == 1 && (word == "virtual" || word == "override" ||
+                                   ((word == "private" || word == "protected") && next != std::string::npos && text[next] == ':' &&
+                                    text.compare(next, 2, "::") != 0));
+          k = end - 1;
+        }
+        std::vector<size_t> withoutAccess;
+        for (size_t base : bases)
+        {
+          size_t k = text.find_first_not_of(" \t\r\n", base);
+          bool access = false;
+          for (;;)
+          {
+            std::string word = text.substr(k, wordEnd(k) - k);
+            if (word != "public" && word != "virtual" && word != "private" && word != "protected")
+              break;
+            access = access || word != "virtual";
+            isClass = isClass || word == "private" || word == "protected";
+            k = text.find_first_not_of(" \t\r\n", k + word.size());
+          }
+          if (!access)
+            withoutAccess.push_back(k);
+          if (text.compare(k, 2, "::") == 0)
+            k += 2;
+          size_t end = k;
+          while (end < text.size() && (isIdentChar(text[end]) || text.compare(end, 2, "::") == 0))
+            end += text[end] == ':' ? 2 : 1;
+          isClass = isClass || polymorphic(text.substr(k, end - k));
+        }
+        if (!isClass)
+          continue;
+        size_t first = text.find_first_not_of(" \t\r\n", open + 1);
+        size_t label = first == std::string::npos ? first : text.find_first_not_of(" \t\r\n", wordEnd(first));
+        if (first == std::string::npos || text.substr(first, wordEnd(first) - first) != "public" || label == std::string::npos || text[label] != ':')
+          text.insert(open + 1, " public:");
+        for (size_t k = withoutAccess.size(); k-- > 0;)
+          text.insert(withoutAccess[k], "public ");
+        text.replace(at, 6, "class");
+        counts.add("structs of macro texts written as classes (design.md \"struct and class\")");
+        readCode();
+      }
+      return text;
     }
     // Whether the text at offset stands at namespace or class scope, outside every function body:
     // where kpp reads `T f(...)` as a function (in a body it is an object, and a macro's

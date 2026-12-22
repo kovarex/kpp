@@ -3747,7 +3747,9 @@ allowed, in templates and local structs too. Imported C structs, unions and type
 members and bases start private, as in C++. The converter writes a C++ struct that breaks the rule (a private or
 protected member, a base that is not public, a virtual function, a polymorphic base, followed across files) as a
 class: `class`, then `public:` first so that the members keep their access, and `public` before each base written
-without an access. It keeps friend declarations and hidden friends as written.
+without an access. A struct that a macro's text defines is written so where the macro's use is written out (Blender's
+`#define DEG_COMPONENT_NODE_DECLARE_GENERIC(name) struct name##ComponentNode : public ComponentNode { ... }`), its bases
+known by their names. It keeps friend declarations and hidden friends as written.
 
 **Access is checked as in C++**, private and protected, with friend classes and friend functions. A use of a private
 or protected member that its code may not name is an error: in a function's or variable's walk an error of that
