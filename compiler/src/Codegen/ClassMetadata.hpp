@@ -494,11 +494,14 @@
     bool returnsNamedReturn(Expr* e);
 
     // A bit field's value: the storage unit shifted and masked (sign-extended for signed types).
-    Value loadBitfield(const std::string& addr, const BitfieldInfo& bits, const Ty* memberTy, Node* at);
+    Value loadBitfield(const std::string& unitAddr, const BitfieldInfo& bits, const Ty* memberTy, Node* at);
+
+    // The address of the integer that holds a bit field, unitAddr being its storage unit's (BitfieldInfo::offset).
+    std::string bitfieldAddress(const std::string& unitAddr, const BitfieldInfo& bits);
 
     // Writes a bit field v, already of the member's type: the other bits of the storage unit stay
     // as they are.
-    void storeBitfield(Value v, const std::string& addr, const BitfieldInfo& bits, Node* at);
+    void storeBitfield(Value v, const std::string& unitAddr, const BitfieldInfo& bits, Node* at);
 
     // The bit fields that share first's storage unit, in declaration order (first among them).
     std::vector<Decl*> unitMembers(const StructInfo& info, ClassDecl* c, Decl* first);

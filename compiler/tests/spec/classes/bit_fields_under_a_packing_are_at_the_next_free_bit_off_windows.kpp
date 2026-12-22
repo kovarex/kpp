@@ -1,0 +1,90 @@
+// spec: off Windows a bit field of a [[packed(N)]] class (C++'s #pragma pack(N)), whatever N is, 16 too, is at the next free bit, across its type's boundaries; a named one gives the class its type's alignment, at most N; one of width 0 pads to its type's own (design.md, bit fields). Fields that so share more than 8 bytes are read and written each in its own. The bytes, sizes and alignments are clang's and g++'s
+// found in Unreal's Lyra server on Linux (FCachedMeshDrawCommandInfo, under pack(4)): "the layout of FCachedMeshDrawCommandInfo: bit fields under #pragma pack off Windows are not supported", and no value of sizeof in a requires clause. Where N changed no member's alignment the fields were laid out as without it, silently (until 2026-12-22)
+// target: linux (Windows' targets lay bit fields out as MSVC does)
+template<usize Size>
+struct Number
+{
+  static constexpr usize value = Size;
+};
+
+struct [[packed(4)]] Command
+{
+  u64 sortKey;
+  i32 index;
+  u8 pass : 7;
+  u8 fill : 2;
+  u32 state : 21;
+};
+
+struct [[packed(16)]] Wide
+{
+  u16 a : 11;
+  u16 b : 11;
+  u16 c : 11;
+};
+
+struct Plain
+{
+  u16 a : 11;
+  u16 b : 11;
+  u16 c : 11;
+};
+
+struct [[packed(1)]] Long
+{
+  u8 first : 3;
+  u64 second : 63;
+  u32 third : 31;
+  i64 fourth : 60;
+};
+
+struct [[packed(2)]] Padded
+{
+  u8 a : 3;
+  u64 : 0;
+  u8 b : 3;
+};
+
+union [[packed(2)]] Value
+{
+  u32 small : 9;
+  u32 large : 17;
+};
+
+void show(const char* name, const void* object, usize size)
+{
+  std::print(name);
+  for (usize i = 0; i < size; ++i)
+    std::print(" ", i32(((const u8*)object)[i]));
+  std::println();
+}
+
+const Long constant{5, (u64(1) << 62) | 1, 0x7fffffff, -2};
+
+i32 main()
+{
+  std::println(sizeof(Command), " ", alignof(Command), " ", sizeof(Wide), " ", alignof(Wide), " ", sizeof(Plain), " ", alignof(Plain));
+  std::println(sizeof(Long), " ", alignof(Long), " ", sizeof(Padded), " ", alignof(Padded), " ", sizeof(Value), " ", alignof(Value));
+  std::println(Number<sizeof(Command)>::value, " ", Number<sizeof(Long)>::value, " ", Number<alignof(Padded)>::value, " ", Number<sizeof(Value)>::value);
+  Command command{1, 2, 3, 1, 0x1fffff};
+  show("command", &command, sizeof(command));
+  Wide wide{0, 0x7ff, 1};
+  show("wide", &wide, sizeof(wide));
+  Plain plain{0, 0x7ff, 1};
+  show("plain", &plain, sizeof(plain));
+  show("constant", &constant, sizeof(constant));
+  Long made{};
+  made.fourth = -1;
+  show("fourth", &made, sizeof(made));
+  made.third |= 0x55555555;
+  made.fourth -= 1000;
+  made.second = made.third;
+  show("made", &made, sizeof(made));
+  std::println(i64(made.fourth), " ", u32(made.third), " ", u64(made.second), " ", u64(constant.second), " ", i64(constant.fourth));
+  Long copy = made;
+  copy.first = 7;
+  std::println(i64(copy.fourth), " ", i32(copy.first), " ", i32(made.first));
+  Padded padded{1, 2};
+  show("padded", &padded, sizeof(padded));
+  return 0;
+}

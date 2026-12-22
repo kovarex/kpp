@@ -1,0 +1,80 @@
+// spec: bit fields that share more than 8 bytes, or that lie across their types' boundaries, under a packing off Windows are used as any others: compound assignments, increments, a default initializer, comparisons (a defaulted == too), constants read at compile time and an array of them, structured bindings, `new`, as a base and as a member of a class (design.md, bit fields). The output is clang's
+// found with the layout of bit fields under #pragma pack (2026-12-22), which was an error off Windows until then
+// target: linux (Windows' targets lay bit fields out as MSVC does)
+enum class Color : u8 { Red, Green, Blue = 5 };
+enum Plain { None, Some = 3 };
+struct [[packed(1)]] Tight
+{
+  u8 first : 3;
+  u64 long_ : 60;
+  i64 negative : 59 = -7;
+  bool flag : 1;
+  Color color : 3;
+  Plain plain : 2;
+  u32 last : 31;
+  bool operator==(const Tight&) const = default;
+};
+struct Aligned
+{
+  alignas(8) u8 a;
+  u16 b : 13;
+  mutable u16 c : 2;
+  bool operator==(const Aligned&) const = default;
+};
+struct Holder : Tight
+{
+  u8 after = 9;
+  Tight inner[2];
+};
+constexpr Tight constant{5, (u64(1) << 59) | 3, -7, true, Color::Blue, Plain::Some, 0x7fffffff};
+static_assert(constant.negative == -7 && constant.long_ == ((u64(1) << 59) | 3) && constant.last == 0x7fffffff);
+static_assert(constant == Tight{5, (u64(1) << 59) | 3, -7, true, Color::Blue, Plain::Some, 0x7fffffff});
+const Tight table[] = {constant, {}, {1, 2, 3, false, Color::Green, Plain::None, 4}};
+void show(const void* object, usize n)
+{
+  char text[200] = {};
+  for (usize i = 0; i < n; ++i)
+  {
+    u8 byte = ((const u8*)object)[i];
+    text[2 * i] = "0123456789abcdef"[byte >> 4];
+    text[2 * i + 1] = "0123456789abcdef"[byte & 15];
+  }
+  std::println("", (const char*)text);
+}
+i32 main()
+{
+  std::println("", sizeof(Tight), " ", alignof(Tight), " ", sizeof(Aligned), " ", alignof(Aligned), " ", sizeof(Holder));
+  for (const Tight& t : table)
+    show(&t, sizeof(t));
+  Tight t{};
+  t.long_ += 100;
+  ++t.long_;
+  t.negative -= 1000;
+  t.negative--;
+  t.last |= 0x55555555;
+  t.flag = !t.flag;
+  t.color = Color::Blue;
+  t.plain = Plain::Some;
+  t.first = 7;
+  show(&t, sizeof(t));
+  std::println("", u64(t.long_), " ", i64(t.negative), " ", t.flag, " ", i32(t.color), " ", i32(t.plain), " ", u32(t.last), " ", i32(t.first));
+  Tight copy = t;
+  std::println("", copy == t, " ", copy == constant);
+  copy.negative = 5;
+  std::println("", copy == t);
+  auto [first, long_, negative, flag, color, plain, last] = t;
+  std::println("", i32(first), " ", u64(long_), " ", i64(negative), " ", flag, " ", i32(color), " ", i32(plain), " ", u32(last));
+  Holder h{};
+  h.inner[1] = t;
+  h.long_ = 77;
+  show(&h, sizeof(h));
+  const Aligned a{1, 1234, 3};
+  a.c = 1;
+  show(&a, 3);
+  std::println("", a == Aligned{1, 1234, 1});
+  Tight* made = new Tight{1, 2, 3, true, Color::Red, Plain::None, 4};
+  made->long_ ^= made->long_ << 7;
+  show(made, sizeof(Tight));
+  delete made;
+  return 0;
+}

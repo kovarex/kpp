@@ -59,6 +59,21 @@ auto codegen::Emitter::fieldStart(StructInfo& info, uint32_t index, Node* at) ->
   return offset;
 }
 
+// The bits of value that bit field place holds, set in the bytes of its storage unit, [start, start + size) of out (little-endian, as
+// LLVM's integer is); false where the unit ends before them.
+static bool setBitfield(std::vector<uint8_t>& out, uint64_t start, uint64_t size, const codegen::BitfieldInfo& place, uint64_t value)
+{
+  for (uint32_t b = 0; b < place.width && b < 64; ++b)
+    if ((value >> b) & 1)
+    {
+      uint64_t bit = uint64_t(place.offset) * 8 + place.shift + b;
+      if (bit / 8 >= size)
+        return false;
+      out[start + bit / 8] |= uint8_t(1u << (bit % 8));
+    }
+  return true;
+}
+
 auto codegen::Emitter::constantBytes(const ConstValue& v, const Ty* t, std::vector<uint8_t>& out, uint64_t offset, Node* at, int depth) -> bool
 {
   if (!t || depth > maxClassNesting)
@@ -199,16 +214,8 @@ auto codegen::Emitter::constantBytes(const ConstValue& v, const Ty* t, std::vect
             continue;
           if (part.kind != ConstValue::Kind::Int)
             return false;
-          uint64_t unitBytes = sizeOf(info.fieldTypes[index], at);
-          uint32_t shift = bits->second.shift, width = bits->second.width;
-          for (uint32_t b = 0; b < width && b < 64; ++b)
-            if ((uint64_t(part.i) >> b) & 1)
-            {
-              uint64_t bit = uint64_t(shift) + b;
-              if (bit / 8 >= unitBytes)
-                return false;
-              out[at0 + bit / 8] |= uint8_t(1u << (bit % 8));
-            }
+          if (!setBitfield(out, at0, sizeOf(info.fieldTypes[index], at), bits->second, uint64_t(part.i)))
+            return false;
           continue;
         }
         if (info.fieldTypes[index]->isReference())
@@ -487,8 +494,7 @@ auto codegen::Emitter::classConstant(const ConstValue& v, const Ty* t, Node* at,
   std::vector<const Ty*> fieldTypes = info.fieldTypes;
   std::vector<bool> zeroSize = info.zeroSize;
   std::vector<std::string> fields(fieldTypes.size());
-  std::vector<uint64_t> units(fieldTypes.size(), 0); // bit fields' storage units
-  std::vector<bool> unit(fieldTypes.size(), false);
+  std::vector<std::vector<uint8_t>> units(fieldTypes.size()); // the bytes of bit fields' storage units, none for another field
   // Zero, holding a pointer to a data member: each field's zero, -1 at such a pointer (storeZero's).
   for (size_t i = 0; unset && i < fieldTypes.size(); ++i)
     if (!zeroSize[i] && holdsDataMemberPointer(fieldTypes[i], at))
@@ -518,10 +524,9 @@ auto codegen::Emitter::classConstant(const ConstValue& v, const Ty* t, Node* at,
     {
       if (part.kind != ConstValue::Kind::Int && part.kind != ConstValue::Kind::Unset)
         return std::nullopt;
-      uint32_t shift = bits->second.shift, width = bits->second.width;
-      uint64_t mask = width >= 64 ? ~0ull : (1ull << width) - 1;
-      units[index] |= ((part.kind == ConstValue::Kind::Int ? uint64_t(part.i) : 0) & mask) << shift;
-      unit[index] = true;
+      units[index].resize(size_t(sizeOf(fieldTypes[index], at)));
+      if (part.kind == ConstValue::Kind::Int && !setBitfield(units[index], 0, units[index].size(), bits->second, uint64_t(part.i)))
+        return std::nullopt;
       continue;
     }
     if (fieldTypes[index]->isReference())
@@ -535,14 +540,21 @@ auto codegen::Emitter::classConstant(const ConstValue& v, const Ty* t, Node* at,
   bool allZero = true;
   for (size_t i = 0; i < fieldTypes.size(); ++i)
   {
-    std::string value = unit[i] ? std::to_string(int64_t(units[i])) : fields[i].empty() ? "zeroinitializer" : fields[i]; // padding and empty bases: zero
-    if (unit[i] && fieldTypes[i]->kind == TyKind::Array)
+    std::string value = fields[i].empty() ? "zeroinitializer" : fields[i]; // padding and empty bases: zero
+    if (!units[i].empty() && fieldTypes[i]->kind == TyKind::Array)
     {
       // A byte array's unit (SysV's, off Windows): its bytes, little-endian.
       value = "[";
-      for (uint32_t b = 0; b < fieldTypes[i]->count; ++b)
-        append(value, (b ? ", i8 " : "i8 "), decimal(int((units[i] >> (8 * b)) & 0xff)));
+      for (size_t b = 0; b < units[i].size(); ++b)
+        append(value, (b ? ", i8 " : "i8 "), decimal(int(units[i][b])));
       value += "]";
+    }
+    else if (!units[i].empty())
+    {
+      uint64_t integer = 0;
+      for (size_t b = units[i].size(); b-- > 0;)
+        integer = integer << 8 | units[i][b];
+      value = std::to_string(int64_t(integer));
     }
     allZero = allZero && zeroText(value);
     append(out, (i ? ", " : ""), (zeroSize[i] ? std::string("[0 x i8]") : llType(fieldTypes[i], at)), " ", value);

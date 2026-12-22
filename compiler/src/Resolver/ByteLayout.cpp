@@ -364,6 +364,25 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
   std::optional<int64_t> classAlignment = alignmentOf(c->alignment);
   if (!classAlignment)
     return std::nullopt;
+  // The integer type that a bit field declared of type ft has its size and alignment from, or null.
+  auto bitfieldUnit = [&](const Ty* ft) -> const Ty*
+  {
+    const Ty* unit = types.unqualified(ft);
+    if (unit->kind == TyKind::Enum)
+    {
+      // An enumeration without a fixed type whose enumerators fit in int (MSVC's always; declaredUnderlying names only a
+      // wider one): int, as the code generator's layout has it (enumUnderlying). Unreal's FMeshBatchElement has
+      // `EPrimitiveIdMode PrimitiveIdMode : PrimID_NumBits + 1;`; until 2026-12-21 its class had no layout here, and a
+      // requires clause asking `sizeof(FMeshBatchElement) > 0` was "cannot be evaluated".
+      bool notKnown = false;
+      const Ty* e = unit;
+      unit = declaredUnderlying(e, nullptr, &notKnown);
+      if (!unit && !notKnown && !types.isDependent(e) && e->decl && e->decl->kind == NodeKind::EnumDecl &&
+          !static_cast<EnumDecl*>(e->decl)->underlying)
+        unit = types.intType(32);
+    }
+    return unit && unit->kind == TyKind::Bool ? types.intType(8, true) : unit;
+  };
   Span<Decl*> members = membersRead(c);
   ByteLayout out;
   if (c->keyword == Kw::union_)
@@ -371,6 +390,7 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
     // One block of storage, every member at its start (buildStruct's union): integers of the union's alignment up to
     // i128, over-aligned past 16.
     int64_t size = 1, align = 1, required = 1, written = 1; // written: the alignments written on its members
+    int64_t bitFields = 1;                                  // the alignment its bit fields give it off Windows
     // An array without a length, `u8 data[0]` or `u8 data[]`, beside the union's other members: no size of its own
     // (buildStruct's union). Its length as declared, under the class's arguments: absent or 0.
     auto zeroLength = [&](Decl* m)
@@ -426,6 +446,28 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
           withoutLength = true;
         }
       (withoutLength ? lengthless : sized) = true;
+      if (Expr* widthExpr = isDataMember(m) ? static_cast<VariableDecl*>(m)->bitfield : nullptr)
+      {
+        // (its bytes at the union's start, as the code generator has them; until 2026-12-22 a member of its whole type)
+        const Ty* unit = bitfieldUnit(ft);
+        std::optional<FieldBytes> uf = unit ? facts(unit) : std::nullopt;
+        std::optional<int64_t> w = constEval(widthExpr, memberCtx, 0);
+        if (!uf || !w || *w < 0 || *w > uf->size * 8)
+          return std::nullopt;
+        auto* v = static_cast<VariableDecl*>(m);
+        bool named = !v->name.empty(), packed = c->pack || packedByGcc(c) || (m->attributes & ATTR_Packed);
+        if (*w > 0)
+          size = std::max(size, windowsTarget || (named && !packed) ? uf->size : (*w + 7) / 8);
+        if (*w > 0 && named && !windowsTarget && (!(c->attributes & ATTR_Packed) || packedByGcc(c)))
+        {
+          std::optional<int64_t> declared = alignmentOf(v->alignment, memberCtx.scope);
+          if (!declared)
+            return std::nullopt;
+          bitFields = std::max(bitFields, int64_t(bitfieldAlignBits(c, m, uint64_t(uf->align) * 8, v->alignment ? uint64_t(*declared) * 8 : 0) / 8));
+        }
+        out.members.push_back({m, 0});
+        continue;
+      }
       std::optional<FieldBytes> f = facts(ft);
       if (!f)
         return std::nullopt;
@@ -457,8 +499,8 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
     // A packed union has the alignments written on its members (GCC's packed), and on MSVC's target one that GCC's
     // attribute packs (an imported C union too) has its members' required alignments as well, as clang lays it out there.
     if (c->attributes & ATTR_Packed)
-      align = msvcAbi && (c->gnuPacked || (c->file && c->file->isImported)) ? required : written;
-    align = std::max(align, *classAlignment); // (its own alignment, a packed one's too, in its storage)
+      align = msvcAbi && packedByGcc(c) ? required : c->pack && !msvcAbi ? std::min<int64_t>(written, c->pack) : written;
+    align = std::max({align, bitFields, *classAlignment}); // (its own alignment, a packed one's too, in its storage)
     int64_t unit = std::min<int64_t>(align, 16), total = roundUp(size, align);
     out.llvmAlign = unit;
     out.requiredAlign = required;
@@ -481,7 +523,6 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
   std::vector<std::pair<const Ty*, uint32_t>> bases; // in declaration order: the base's class and its field
   std::vector<std::pair<uint32_t, int64_t>> zeroWidthAligned;
   int64_t bitFieldAlign = 0;
-  bool anyBitField = false;
   std::vector<const Ty*> baseKeys;
   for (const ClassDecl::Base& b : c->bases)
     for (const Ty* bt : baseInstances(b.type, ctx, 0)) // (a pack of bases: each element)
@@ -592,15 +633,31 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
   int bitUnitIndex = -1;    // the storage field the current run of bit fields shares (MSVC's rules)
   int64_t bitUnitBits = 0;  // its size in bits
   int64_t bitUsed = 0;
-  // Off Windows, SysV's rules (the target's C): the next free bit while a run of bit fields goes on, the storage unit
-  // open (its field, its first and end byte).
-  bool sysvBits = !windowsTarget && !(c->attributes & ATTR_Packed);
+  // Off Windows, SysV's rules (the target's C), but for a [[packed]] class: the next free bit while a run of bit fields
+  // goes on, the storage unit open (its field, its first and end byte).
+  bool sysvBits = !windowsTarget && (!(c->attributes & ATTR_Packed) || packedByGcc(c));
   bool sysvRun = false;
   int64_t sysvNextBit = 0;
   int sysvUnit = -1;
   int64_t sysvUnitStart = 0, sysvUnitEnd = 0;
   bool failed = false;
-  // Where the fields end as LLVM places them (an empty base takes no byte unless the first data member is of its class).
+  // The alignment a field is placed at off Windows, as the code generator's buildStruct has it (placedAt).
+  auto placedAt = [&](size_t i, const FieldBytes& bytes) -> int64_t
+  {
+    bool base = std::any_of(bases.begin(), bases.end(), [&](const auto& b) { return b.second == i; });
+    int64_t align = packedByGcc(c) && !base ? 1 : bytes.align;
+    for (Decl* m : fieldDecls)
+      if (auto* v = static_cast<VariableDecl*>(m); m->kind == NodeKind::VariableDecl && !v->bitfield && fieldIndex[m] == i)
+      {
+        if (m->attributes & ATTR_Packed)
+          align = 1;
+        std::optional<int64_t> written = alignmentOf(v->alignment, memberCtx.scope);
+        failed = failed || !written;
+        align = std::max(align, written.value_or(1));
+      }
+    return c->pack ? std::min<int64_t>(align, c->pack) : align;
+  };
+  // Where the fields end (an empty base takes no byte unless the first data member is of its class).
   auto layoutEnd = [&]() -> int64_t
   {
     const Ty* firstMember = firstMemberClass();
@@ -625,7 +682,7 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
         failed = true;
         return 0;
       }
-      end = roundUp(end, ff->llvmAlign) + ff->size;
+      end = roundUp(end, placedAt(i, *ff)) + ff->size;
     }
     return end;
   };
@@ -683,6 +740,8 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
     if (isOverlapping(m))
     {
       fieldDecls.push_back(m); // (its field is among the first)
+      bitUnitIndex = -1;       // (bit fields before and after it share no unit)
+      endRun();
       continue;
     }
     const Ty* ft = declaredTypeOf(m, sp, 0);
@@ -702,41 +761,31 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
       }
     if (Expr* widthExpr = v->bitfield)
     {
-      anyBitField = true;
       std::optional<int64_t> w = constEval(widthExpr, memberCtx, 0);
       if (!w || *w < 0)
         return std::nullopt;
-      const Ty* unit = types.unqualified(ft);
-      if (unit->kind == TyKind::Enum)
-      {
-        // An enumeration without a fixed type whose enumerators fit in int (MSVC's always; declaredUnderlying names only a
-        // wider one): int, as the code generator's layout has it (enumUnderlying). Unreal's FMeshBatchElement has
-        // `EPrimitiveIdMode PrimitiveIdMode : PrimID_NumBits + 1;`; until 2026-12-21 its class had no layout here, and a
-        // requires clause asking `sizeof(FMeshBatchElement) > 0` was "cannot be evaluated".
-        bool notKnown = false;
-        const Ty* e = unit;
-        unit = declaredUnderlying(e, nullptr, &notKnown);
-        if (!unit && !notKnown && !types.isDependent(e) && e->decl && e->decl->kind == NodeKind::EnumDecl &&
-            !static_cast<EnumDecl*>(e->decl)->underlying)
-          unit = types.intType(32);
-      }
-      if (unit && unit->kind == TyKind::Bool)
-        unit = types.intType(8, true);
+      const Ty* unit = bitfieldUnit(ft);
       std::optional<FieldBytes> uf = unit ? facts(unit) : std::nullopt;
-      if (!uf)
-        return std::nullopt;
+      if (!uf || ((m->attributes & ATTR_Packed) && !sysvBits))
+        return std::nullopt; // (a packed bit field in MSVC's units: the code generator's error)
       if (sysvBits)
       {
         // SysV: the next free bit, unless the field would straddle a boundary of its type's size (or is of width 0: it
         // pads to its type's alignment and holds nothing); bit fields sharing a byte share a storage unit; a named one
-        // gives the class its type's alignment.
+        // gives the class its type's alignment. One packed by GCC's attribute or under #pragma pack crosses such
+        // boundaries; an alignment written on it is its first bit's too (buildStruct).
         int64_t typeBits = uf->size * 8, alignBits = uf->align * 8;
         int64_t bit = sysvRun ? sysvNextBit : layoutEnd() * 8;
         int64_t width = *w;
-        if (failed || width > typeBits)
+        std::optional<int64_t> declared = alignmentOf(v->alignment, memberCtx.scope);
+        if (failed || width > typeBits || !declared)
           return std::nullopt;
-        if (width == 0 || (bit % alignBits) + width > typeBits)
+        int64_t written = v->alignment ? *declared * 8 : 0;
+        alignBits = width ? int64_t(bitfieldAlignBits(c, m, uint64_t(alignBits), uint64_t(written))) : std::max(alignBits, written);
+        if (width == 0 || (!c->pack && (bit % alignBits) + width > typeBits))
           bit = roundUp(bit, alignBits);
+        else if (written && (!c->pack || written <= c->pack * 8))
+          bit = roundUp(bit, written);
         sysvRun = true;
         if (width == 0)
         {
@@ -760,7 +809,7 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
         fieldIndex[m] = uint32_t(sysvUnit);
         sysvNextBit = bit + width;
         if (!v->name.empty())
-          bitFieldAlign = std::max(bitFieldAlign, uf->align);
+          bitFieldAlign = std::max(bitFieldAlign, alignBits / 8);
         continue;
       }
       if (*w == 0)
@@ -840,14 +889,14 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
   // too, and a member's own) keeps its type's required alignment (an aligned struct's, an SSE vector's, an array of
   // them), as clang lays it out there (MicrosoftRecordLayoutBuilder, as under #pragma pack); Itanium's layout, windows-gnu's
   // too, packs it to 1. A [[packed]] class's members have 1 on every target.
-  std::vector<bool> keepsRequired(n, classPacked && msvcAbi && (c->gnuPacked || (c->file && c->file->isImported)));
+  std::vector<bool> keepsRequired(n, msvcAbi && packedByGcc(c));
   bool packedMember = false;
   for (Decl* m : members)
     if (isDataMember(m) && fieldIndex.count(m))
     {
       auto* v = static_cast<VariableDecl*>(m);
       uint32_t i = fieldIndex[m];
-      if (v->alignment)
+      if (v->alignment && (!v->bitfield || windowsTarget)) // (off Windows a bit field's unit has its place already)
       {
         std::optional<int64_t> a = alignmentOf(v->alignment, memberCtx.scope);
         if (!a)
@@ -861,6 +910,15 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
         keepsRequired[i] = msvcAbi;
       }
     }
+  // (GCC's attribute packs the data members alone: a base keeps its alignment, but on MSVC's target)
+  bool alignedBase = false;
+  if (packedByGcc(c) && !msvcAbi)
+    for (auto& [base, i] : bases)
+      if (!zero[i] && f[i].align > 1)
+      {
+        packedField[i] = false;
+        alignedBase = true;
+      }
   auto alignmentUnderPack = [&](size_t i)
   {
     int64_t own = std::max(f[i].align, declaredAt[i]);
@@ -873,8 +931,6 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
     for (size_t i = 0; i < n; ++i)
       if (!zero[i] && alignmentUnderPack(i) < std::max(f[i].align, declaredAt[i]))
         packedTo = c->pack;
-    if (!windowsTarget && anyBitField && (packedTo || bitFieldAlign > c->pack))
-      return std::nullopt; // (bit fields under #pragma pack off Windows: the code generator's error)
     packed = packed || packedTo;
   }
   packed = packed || packedMember;
@@ -885,7 +941,7 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
   out.llvmAlign = natural;
   std::vector<int64_t> place(n, 0); // each field's offset
   bool laidOut = false;
-  bool needed = packedTo != 0 || packedMember;
+  bool needed = packedTo != 0 || packedMember || alignedBase;
   for (size_t i = 0; i < n; ++i)
     needed = needed || declaredAt[i] > (packed ? 1 : f[i].llvmAlign);
   if (!classPacked) // (a packed class's bit fields keep MSVC's units, at alignment 1)
@@ -918,7 +974,11 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
     else
       vptrShift = 0;
   }
-  int64_t declaredClass = std::max<int64_t>(*classAlignment, classPacked ? 1 : bitFieldAlign);
+  bool unitsPacked = classPacked && !sysvBits; // (MSVC's units in a packed class ask for no alignment)
+  int64_t declaredClass = std::max<int64_t>(*classAlignment, unitsPacked ? 1 : bitFieldAlign);
+  for (auto& [base, i] : bases)
+    if (zero[i]) // (an empty base takes no bytes, but its alignment is the class's too, whatever packs the class)
+      declaredClass = std::max(declaredClass, f[i].align);
   if (needed || declaredClass > natural)
   {
     // The fields with the padding before each written out where LLVM would not put it.
@@ -926,8 +986,9 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
     for (size_t i = 0; i < n; ++i)
     {
       bool none = zero[i];
+      int64_t written = c->pack && !msvcAbi ? std::min<int64_t>(declaredAt[i], c->pack) : declaredAt[i];
       int64_t want = none            ? 1
-                     : packedField[i] ? std::max<int64_t>({1, declaredAt[i], keepsRequired[i] ? f[i].requiredAlign : 1})
+                     : packedField[i] ? std::max<int64_t>({1, written, keepsRequired[i] ? f[i].requiredAlign : 1})
                      : packedTo       ? alignmentUnderPack(i)
                                       : std::max(f[i].align, declaredAt[i]);
       int64_t at = roundUp(offset, want);
