@@ -100,12 +100,45 @@
   // headers' in system) and calls of function-like macros (in macros) that give string literals, expanded:
   // luaconf.h's `LUA_QL("%s")` with `#define LUA_QL(x) "'" x "'"` is `"'" "%s" "'"`, SDL_stdinc.h's
   // `#define SDL_PRIu32 PRIu32` inttypes.h's `"u"`. Empty when the body is anything else.
+  // With defined, the texts of all the object-like macros of the file so far, also one that names a macro that is nothing
+  // (oneTBB's `"libirml" DEBUG_SUFFIX ".so.1"`), and one whose function-like macros write an argument as a string
+  // (OpenImageIO's `OIIO_MAKE_VERSION_STRING(OIIO_VERSION_MAJOR, ...)`, `#a "." #b` in the macro it calls): an argument
+  // is expanded before it goes in, as the preprocessor does it, but for one after `#`. Where one after `#` came from
+  // another macro's parameter and still has a name in it, which may be a macro of another file's: empty.
   std::string stringMacroText(const std::string& body, const std::map<std::string, std::string>& objects,
                               const std::map<std::string, std::pair<std::vector<std::string>, std::string>>& macros,
-                              const std::map<std::string, std::string>* system = nullptr, int depth = 0)
+                              const std::map<std::string, std::string>* system = nullptr, int depth = 0,
+                              const std::map<std::string, std::string>* defined = nullptr)
   {
     if (depth > 8)
       return "";
+    // (an argument with the file's object-like macros replaced in it, through one another)
+    std::function<std::string(const std::string&, int)> expandedArgument = [&](const std::string& argument, int level)
+    {
+      std::string result;
+      for (size_t q = 0; q < argument.size();)
+        if (argument[q] == '"' || argument[q] == '\'')
+        {
+          size_t r = q + 1;
+          while (r < argument.size() && argument[r] != argument[q])
+            r += argument[r] == '\\' ? 2 : 1;
+          result += argument.substr(q, r + 1 - q);
+          q = r + 1;
+        }
+        else if (isIdentChar(argument[q]))
+        {
+          size_t r = q;
+          while (r < argument.size() && isIdentChar(argument[r]))
+            ++r;
+          std::string word = argument.substr(q, r - q);
+          auto d = defined->find(word);
+          result += d == defined->end() || level > 8 ? word : expandedArgument(d->second, level + 1);
+          q = r;
+        }
+        else
+          result += argument[q++];
+      return result;
+    };
     std::string out;
     size_t i = 0;
     auto skipSpace = [&]()
@@ -134,8 +167,11 @@
         i = e;
         skipSpace();
         std::string text;
+        auto d = defined ? defined->find(name) : objects.end();
         if (auto o = objects.find(name); o != objects.end() && isStringLiterals(o->second))
           text = o->second;
+        else if (defined && d != defined->end() && d->second.empty())
+          continue; // (a macro that is nothing)
         else if (o == objects.end() && system && system->count(name))
           text = system->at(name);
         else if (auto m = macros.find(name); m != macros.end() && i < body.size() && body[i] == '(')
@@ -180,9 +216,26 @@
                 ++r;
               std::string word = macroBody.substr(q, r - q);
               auto param = std::find(params.begin(), params.end(), word);
-              expanded += param == params.end() ? word : args[param - params.begin()];
+              expanded += param == params.end() ? word : defined ? expandedArgument(args[param - params.begin()], 0) : args[param - params.begin()];
               q = r;
             }
+            else if (defined && macroBody[q] == '#' && macroBody.compare(q, 2, "##") != 0)
+            {
+              // (`#a`: the argument as the use has it)
+              size_t r = macroBody.find_first_not_of(" \t", q + 1), e = r;
+              while (e < macroBody.size() && isIdentChar(macroBody[e]))
+                ++e;
+              auto param = r == std::string::npos ? params.end() : std::find(params.begin(), params.end(), macroBody.substr(r, e - r));
+              if (param == params.end())
+                return "";
+              const std::string& argument = args[param - params.begin()];
+              if (depth > 0 && std::any_of(argument.begin(), argument.end(), [](char c) { return isalpha((unsigned char)c) || c == '_'; }))
+                return "";
+              expanded += stringize(argument);
+              q = e;
+            }
+            else if (defined && macroBody.compare(q, 2, "##") == 0)
+              return "";
             else if (macroBody[q] == '"')
             {
               size_t r = q + 1;
@@ -194,7 +247,7 @@
             else
               expanded += macroBody[q++];
           }
-          text = stringMacroText(expanded, objects, macros, system, depth + 1);
+          text = stringMacroText(expanded, objects, macros, system, depth + 1, defined);
         }
         if (text.empty())
           return "";

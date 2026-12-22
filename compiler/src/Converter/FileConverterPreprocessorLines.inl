@@ -652,7 +652,9 @@
           counts.add("C macro constants written out at their uses");
           return std::string();
         }
-        if (constant && (quotes == 0 || quotes == 2))
+        // (in C++ a string of several literals too: OpenImageIO's OIIO_INTRO_STRING, made of its version's string; until
+        // 2026-12-22 a TODO line, its uses in code the literals)
+        if (constant && (quotes == 0 || quotes == 2 || (!in.c && isStringLiterals(body))))
         {
           // Its function-like macros expanded, as at a use (lgc.h's `#define WHITEBITS
           // bit2mask(WHITE0BIT, WHITE1BIT)`), without their pragma operators of diagnostics, as expandMacro writes a use

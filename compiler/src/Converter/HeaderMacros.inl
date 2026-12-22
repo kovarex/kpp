@@ -278,6 +278,8 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
       varyingAndSeveralTexts.insert(severalTexts.begin(), severalTexts.end());
       varying = &varyingAndSeveralTexts;
     }
+    // The file's object-like macros so far, each with its text (stringMacroText), but for those of several texts.
+    std::map<std::string, std::string> fileObjects;
     size_t textLine = 0;
     for (size_t pos = 0; pos < text.size();)
     {
@@ -326,6 +328,7 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
         if (n != std::string::npos)
         {
           macros.erase(line.substr(n, e - n));
+          fileObjects.erase(line.substr(n, e - n));
           if (objects)
             objects->erase(line.substr(n, e - n));
           if (values)
@@ -356,6 +359,8 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
           std::string body = line.substr(nameEnd);
           size_t a = body.find_first_not_of(" \t"), b = body.find_last_not_of(" \t");
           body = a == std::string::npos ? std::string() : body.substr(a, b - a + 1);
+          if (!severalTexts.count(line.substr(p, nameEnd - p)))
+            fileObjects[line.substr(p, nameEnd - p)] = body;
           // A value (`#define UE_INV_SQRT_2 (0.7071f)`, `#define COUNT 4`, `-1`): no type starts with a digit, a
           // parenthesis or an operator, so a declaration given it in parentheses is an object (objectOfMacroArguments).
           if (!body.empty() && (values || definedValues) && (isdigit((unsigned char)body[0]) || strchr("(-+~!'\".", body[0])))
@@ -432,7 +437,7 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
           // Made of string macros and literals (lua.h's `#define LUA_RELEASE LUA_VERSION "."
           // LUA_VERSION_RELEASE`, luaconf.h's `#define LUA_QS LUA_QL("%s")`): their literals.
           if (!isStringLiterals(body) && objects && !placeOfUse && !namesVaryingValue(body, severalTexts))
-            if (std::string literals = stringMacroText(body, *objects, macros, systemStrings); !literals.empty())
+            if (std::string literals = stringMacroText(body, *objects, macros, systemStrings, 0, &fileObjects); !literals.empty())
               body = literals;
           if (!isStringLiterals(body) && !isQualifiedName(body) && (isSplicedMacroBody(body) || isStreamInsertionBody(body)) &&
               objects && !namesVaryingValue(body, severalTexts))
