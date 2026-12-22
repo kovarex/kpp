@@ -4580,6 +4580,13 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
         l.decl = entry.decl;
         break;
       }
+  // A variable template's specialization declared before the template, in a file read earlier (Blender's
+  // is_trivial_extended_v<GVArrayImpl_For_GSpan_final> of BLI_generic_virtual_array.kpp, its template in
+  // BLI_memory_utils.kpp): the name is the template's (until 2026-12-22 "is a variable, not a template").
+  if (l.decl && l.decl->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(l.decl)->name.empty() &&
+      static_cast<VariableDecl*>(l.decl)->name.last().hasTemplateArgs)
+    if (VariableDecl* primary = impl.primaryVariableTemplate(l))
+      l.decl = primary;
   e->resolved = l.decl;
   // A template-id naming a variable: `println(ll < u, " ", sc >> 1)` reads `ll<u, " ", sc>` and then
   // `> 1` (design.md 22: the token after the `>` decides), which is an error, never the variable with
