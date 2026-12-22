@@ -1,0 +1,42 @@
+// spec: design.md 3 ([temp.expl.spec], [temp.arg.explicit] 4, [temp.deduct.decl]): an explicit specialization of a function template with a parameter pack is the one that calls with its arguments run: the pack's elements written, none of them (`which<>`), deduced from its parameters, a prefix written and the rest deduced, constants, after other parameters, in a class, in a constant
+// found 2026-12-22 by the Lyra thread (Metasound's GetLiteralArgTypeFromDecayed<bool>): `which<bool>()` ran the template, silently, and `template<> i32 which<>()` was "no function template which of its scope has its type"
+template<typename... A> constexpr i32 which() { return 0; }
+template<> constexpr i32 which<bool>() { return 1; }
+template<> constexpr i32 which<i32>() { return 2; }
+template<> constexpr i32 which<i32, bool>() { return 3; }
+template<> constexpr i32 which<>() { return 4; }
+template<typename... A> i32 forward() { return which<A...>(); }
+
+template<typename F, typename... A> i32 after(F) { return 10; }
+template<> i32 after<i32, bool>(i32) { return 11; }
+template<> i32 after<i32, bool, u8>(i32) { return 12; }
+template<> i32 after<i32>(i32) { return 13; }
+
+template<typename... A> i32 given(A...) { return 20; }
+template<> i32 given(i32 a, bool b) { return 21 + a * 100 + i32(b) * 1000; }
+template<> i32 given<u8>(u8 a) { return 22 + a * 100; }
+template<> i32 given<i16>(i16 a, u8 b) { return 23 + a * 100 + b * 1000; }
+template<> i32 given() { return 24; }
+
+template<i32... n> i32 values() { return 30; }
+template<> i32 values<1, 2>() { return 31; }
+template<> i32 values<>() { return 32; }
+
+struct Holder
+{
+  template<typename... A> static i32 make(const A&...) { return 40; }
+  template<typename... A> i32 count() const { return i32(sizeof...(A)); }
+};
+template<> i32 Holder::make<i32, i32>(const i32& a, const i32& b) { return 41 + a * 100 + b * 1000; }
+template<> i32 Holder::count<bool>() const { return 50; }
+
+static_assert(which<bool>() == 1 && which<i32, bool>() == 3 && which<>() == 4 && which<u8>() == 0);
+
+i32 main()
+{
+  std::println(which<bool>(), which<i32>(), which<i32, bool>(), which<u8>(), which<bool, i32>(), which<>(), " ", forward<i32, bool>(), forward<bool>(), forward<>());
+  std::println(after<i32, bool>(1), " ", after<i32, bool, u8>(1), " ", after<i32>(1), " ", after<i32, u8>(1), " ", after(1), " ", after(true));
+  std::println(given(1, true), " ", given(u8(1)), " ", given(i16(1), u8(2)), " ", given(), " ", given(1));
+  std::println(values<1, 2>(), " ", values<>(), " ", values<1>(), " ", values<2, 1>());
+  std::println(Holder::make(1, 2), " ", Holder::make(1), " ", Holder{}.count<bool>(), " ", Holder{}.count<bool, i32>());
+}
