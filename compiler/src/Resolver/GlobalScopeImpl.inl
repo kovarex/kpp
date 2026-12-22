@@ -203,6 +203,8 @@
   // A class template's deduction guides, each as a function (template) returning the class it
   // deduces: built by finishIndex (single-threaded), only read after.
   std::unordered_map<Decl*, std::vector<FunctionDecl*>> guidesOf;
+  // Each guide that names a class template, with it (one that names none is an error of finishIndex's, and is not walked).
+  std::unordered_map<const Decl*, Decl*> guideClasses;
   std::vector<std::unique_ptr<FunctionDecl>> guideFunctions;
   std::unordered_map<FunctionDecl*, std::vector<Scope*>> localTypesOfOutOfLine; // Scopes of classes and enums declared in their bodies.
   std::vector<Scope*> scopesWithUsingEnums; // `using enum E;` in them: resolved once by finishIndex, before parallel lookups

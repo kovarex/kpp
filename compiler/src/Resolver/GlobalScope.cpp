@@ -544,11 +544,29 @@ void GlobalScope::finishIndex()
   std::stable_sort(impl->deferredGuides.begin(), impl->deferredGuides.end(), byDecl);
   for (auto& [g, context] : impl->deferredGuides)
   {
+    if (!g->target)
+      continue; // (the parser's error)
     const LocalStack ofFile(g->file);
     Lookup l = impl->lookupQualified(g->name, context, &ofFile, 0);
     Decl* cls = l.overloads ? Impl::primaryOf(*l.overloads) : l.decl;
-    if (!cls || cls->kind != NodeKind::ClassDecl || cls->templateParams.empty() || !g->target)
+    const std::string name(impl->symbols.name(g->name.last().symbol));
+    if (!cls || cls->kind != NodeKind::ClassDecl || cls->templateParams.empty())
+    {
+      // Errors in C++ too ([temp.deduct.guide] 3): until 2026-12-22 a guide of no class template, another file's private one
+      // (design.md 15) among them, and one that gives another class were dropped, silently.
+      const bool declared = l.found != Found::No;
+      std::string hidden = declared ? std::string() : impl->hiddenBy(g->name.last().symbol, g->file, context, nullptr);
+      impl->reportCheckerError(g->file, g->token,
+                               "'" + name + "' is " + (declared ? "no class template" : hidden.empty() ? "not declared" : "private to " + hidden) +
+                                 " (a deduction guide names its class template)");
       continue;
+    }
+    const QualifiedName* gives = g->target->kind == NodeKind::NamedType ? &static_cast<NamedType*>(g->target)->name : nullptr;
+    if (!gives || gives->empty() || gives->last().symbol != g->name.last().symbol || !gives->last().hasTemplateArgs)
+    {
+      impl->reportCheckerError(g->file, g->token, "a deduction guide of '" + name + "' gives an instance of it: '" + name + "(...) -> " + name + "<...>;'");
+      continue;
+    }
     auto f = std::make_unique<FunctionDecl>();
     f->kind = NodeKind::FunctionDecl;
     f->token = g->token;
@@ -575,6 +593,7 @@ void GlobalScope::finishIndex()
     f->trailingReturn = g->target;
     f->requiresClause = g->requiresClause; // `template<class U> requires Small<U> G(U) -> G<char>;`
     impl->guidesOf[cls].push_back(f.get());
+    impl->guideClasses[g] = cls;
     impl->guideFunctions.push_back(std::move(f));
   }
   impl->deferredGuides.clear();

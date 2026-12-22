@@ -18589,6 +18589,26 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       thisType = savedThis;
       break;
     }
+    case NodeKind::DeductionGuideDecl:
+    {
+      // Its names as those of a function's declaration: until 2026-12-22 a guide that names what is not declared, or what is
+      // private to other code (design.md 15), was no candidate, silently.
+      auto* g = static_cast<DeductionGuideDecl*>(d);
+      if (!impl.guideClasses.count(g))
+        break; // (finishIndex's error: it names no class template)
+      NamesScope names(*this, "the guide's parameters");
+      for (Decl* p : g->params)
+      {
+        walkParam(static_cast<ParamDecl*>(p), false);
+        checkTypeNamesNoVariable(static_cast<ParamDecl*>(p)->type, p->token);
+        checkDeclaredOnce(p, static_cast<ParamDecl*>(p)->name, p->token);
+      }
+      ++declaredTypes;
+      walkType(g->target);
+      --declaredTypes;
+      walkExpr(g->requiresClause);
+      break;
+    }
     case NodeKind::VariableDecl:
     {
       auto* v = static_cast<VariableDecl*>(d);

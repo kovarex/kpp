@@ -4258,14 +4258,17 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
 - **Class template argument deduction, as in C++.** `Box b("hi")` deduces the class's arguments from a constructor,
   from a deduction guide (`Box(const char*) -> Box<String>;`, `template<typename... Ts> Overload(Ts...) ->
   Overload<Ts...>;`), or, for an aggregate, from its bases and data members in order (C++20; a pack of bases, `struct
-  Overload : Ts...`, takes the remaining elements). A guide competes with the constructors by its conversions and
-  wins a tie; an explicit guide is no candidate for copy-initialisation (`T x = ...`). A guide's constant template
+  Overload : Ts...`, takes the remaining elements). A guide competes with the constructors by its conversions and wins
+  a tie; an explicit guide is no candidate for copy-initialisation (`T x = ...`). A guide's constant template
   parameter of a named type (`template<typename T, Count N> Fixed(T (&)[N]) -> Fixed<T, N>;`) is a constant, as a
-  function template's, and so is an out-of-line static data member definition's. With nothing to deduce from (`NP
-  p;`, `NP()`, `new NP`) a pack is empty and a parameter takes its default, a class of no constructor having the
-  guide of `C()`; a template's own walk leaves `NP p;` to its instances, as the name inside the class is the injected
-  one, in a specialization that specialization. A variable whose arguments are deduced keeps its declaration's const
-  and volatile (`const Box b{1};` is a const Box<i32>).
+  function template's, and so is an out-of-line static data member definition's. A guide names a class template that
+  its file sees and gives an instance of it; any other is an error ("'Box' is not declared (a deduction guide names
+  its class template)", "is private to PATH", "is no class template", "a deduction guide of 'Box' gives an instance of
+  it: 'Box(...) -> Box<...>;'"), as is what is not declared among its own names. With nothing to deduce from (`NP p;`,
+  `NP()`, `new NP`) a pack is empty and a parameter takes its default, a class of no constructor having the guide of
+  `C()`; a template's own walk leaves `NP p;` to its instances, as the name inside the class is the injected one, in a
+  specialization that specialization. A variable whose arguments are deduced keeps its declaration's const and
+  volatile (`const Box b{1};` is a const Box<i32>).
 - **Packs of bases.** A pack of base classes (`struct Overload : Ts...`) is a base per element of its pack, and so is
   the expansion of a pattern, `struct Many : Leaf<A>...` ([temp.variadic] 5), whose `Leaf<A>(a)...` (or `Ts(ts)...`)
   initializes each base from the pattern's element.
