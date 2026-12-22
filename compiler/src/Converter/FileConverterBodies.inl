@@ -2151,6 +2151,20 @@
         case NodeKind::NameofExpr: walkExpr(static_cast<NameofExpr*>(e)->operand, owner); break;
         case NodeKind::NoexceptExpr: walkExpr(static_cast<NoexceptExpr*>(e)->operand, owner); break;
         case NodeKind::NewExpr:
+          // `new (T)`, a type in parentheses with no initializer: `new T`, as kpp's parentheses there hold the place
+          if (auto* n = static_cast<NewExpr*>(e); n->type && n->placement.empty())
+          {
+            uint32_t open = n->token;
+            while (open < toks.size() && !toks[open].is(Kw::new_))
+              ++open;
+            uint32_t close = ++open < toks.size() && toks[open].is(P::LParen) ? closingParenToken(open) : UINT32_MAX;
+            if (close < toks.size())
+            {
+              replace(toks[open].offset, 1, toks[open].offset == endOffset(open - 1) ? " " : "");
+              remove(toks[close].offset, 1);
+              counts.add("parentheses around the type of a new removed");
+            }
+          }
           walkExprs(static_cast<NewExpr*>(e)->placement, owner);
           walkExprs(static_cast<NewExpr*>(e)->args, owner);
           break;

@@ -10786,9 +10786,14 @@ namespace
         uint32_t nodes = out.nodeCount;
         advance();
         Type* t = parseType();
-        if (t && at(P::RParen) && !at(P::LParen, 1) && !at(P::LBrace, 1) && !atIdent(1))
+        // `new (T);`, which nothing that could be the type follows: C++'s new of T (in kpp the parentheses hold a place). Until
+        // 2026-12-22 "expected type after new", ControlRigProfiling.cpp's `FCounterTree* Child = new(FCounterTree);`.
+        if (t && !isKpp() && !inRecovery && at(P::RParen) &&
+            (at(P::Semi, 1) || at(P::Comma, 1) || at(P::RParen, 1) || at(P::RBrace, 1) || at(P::RBracket, 1) || at(P::Colon, 1)))
         {
-          // new (T) is rare; treat as placement unless clearly a type.
+          advance();
+          n->type = t;
+          return n;
         }
         restore(save);
         out.nodeCount = nodes;
