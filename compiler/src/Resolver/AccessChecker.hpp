@@ -131,7 +131,7 @@
   // Whether code (writtenForms), under ctx's arguments, may access what the names in expression e name, e typed anew; the
   // members that the parts of written name n name through a class that naming's parameters decide (null: any class), its last
   // part's too unless that names functions; and constant value of a template's or an array's, made its value if known. note:
-  // why not. type: e's type (null: too deep to follow, unknown: e has none).
+  // why not. type: given for decltype's operand e, set to e's type (null: too deep to follow, unknown: e has none).
   bool expressionAccessible(Expr* e, Decl* code, const TypeContext& ctx, FormingNote* note, const Ty** type = nullptr);
   bool nameAccessible(const QualifiedName& name, uint32_t token, Decl* code, const Subst* naming, const TypeContext& ctx, int depth, FormingNote* note);
   bool constantAccessible(Node* value, const Ty* made, Decl* code, const TypeContext& ctx, int depth, FormingNote* note);

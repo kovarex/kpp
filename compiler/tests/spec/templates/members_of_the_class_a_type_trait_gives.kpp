@@ -55,7 +55,7 @@ template<typename T> i32 taken(...) { return 0; }
 
 template<typename T> void print(const char* name)
 {
-  std::println(name, " ", named<T*>(), typed<T*>(), nested<T*>(), HasRow<T*> ? 1 : 0, Detect<T*>::value, overloaded<T*>(nullptr), taken<T*>(nullptr));
+  std::println(name, " ", named<T*>(), used<T*>(), typed<T*>(), nested<T*>(), HasRow<T*> ? 1 : 0, Detect<T*>::value, overloaded<T*>(nullptr), taken<T*>(nullptr));
 }
 template<typename T> void all(const char* name)
 {
@@ -69,7 +69,6 @@ i32 main()
   all<Derived<i8>>("derived");
   print<Scoped>("scoped");
   print<Nothing>("nothing");
-  std::println(used<Plain*>(), used<Table<i16, 4>*>(), used<Derived<i8>*>(), used<Scoped*>());
   std::println(chosen<Plain>(), " ", chosen<Scoped>(), " ", chosen<Table<i64, 1>>());
   std::println(i32(std::RemovePointer<Plain*>::Row), " ", std::RemovePointer<Plain*>::count, " ", std::RemovePointer<Table<i8, 2>*>::made(1));
 }
