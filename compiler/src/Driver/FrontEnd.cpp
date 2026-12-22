@@ -2,6 +2,7 @@
 // (Driver.hpp). A translation unit of its own since 2026-11-05 (main.cpp split, stage 2), moved
 // without a change.
 #include "Driver.hpp"
+#include <algorithm>
 #include <fstream>
 #include <random>
 
@@ -338,6 +339,9 @@ void runParse(Build& build)
         parsed[i]->library = root.name;
         if (root.scoped)
           parsed[i]->libraryScope = symbols.intern(root.name);
+        // (--this-reference-library: a library written in kpp beside a program that --this-pointer reads)
+        if (std::ranges::find(options.thisReferenceLibraries, root.name) != options.thisReferenceLibraries.end())
+          parsed[i]->thisReference = true;
       }
       parsed[i]->cSource = options.cSources && isCSource(files[i].path);
       if (dialectOfPath(parsed[i]->path) == Dialect::Cpp)
