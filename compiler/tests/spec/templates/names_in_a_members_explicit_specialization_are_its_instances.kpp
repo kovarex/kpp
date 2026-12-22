@@ -1,0 +1,52 @@
+// spec: the code of an explicit specialization of a class template's member (`template<> u64 Format<f64>::at(i64)`, a static data member's initializer, a lambda in it) is that instance's, so a name in it is found in the instance's bases, those that depend on the template's parameters too, before a namespace's ([temp.expl.spec] 6, [class.member.lookup]); the output is clang's
+// found by Blender's conversion (2026-12-22, fast_float.h's binary_format<double>::exact_power_of_ten, "'powers_of_ten' is not declared"): where a namespace had the type or the enumerator too, that one was taken, silently
+template<typename T> struct Tables;
+template<> struct Tables<f64>
+{
+  static constexpr u64 limits[] = {10, 20, 30};
+  static i32 shared() { return 64; }
+  using Word = u64;
+  enum { count = 3 };
+  i32 held = 5;
+};
+template<> struct Tables<f32>
+{
+  static constexpr u64 limits[] = {1, 2, 3};
+  static i32 shared() { return 32; }
+  using Word = u32;
+  enum { count = 2 };
+  i32 held = 6;
+};
+template<typename T> struct Common { static T one() { return T(1) / 2; } T kept = T(3); static const i32 width = sizeof(T); };
+using Word = u8;
+constexpr i32 count = 1;
+
+template<typename T>
+struct Format : Tables<T>, Common<T>
+{
+  static constexpr u64 at(i64 power);
+  i32 all() const;
+  f64 parts() const;
+  static const i32 bits;
+  i32 own = 1;
+};
+
+template<>
+constexpr u64 Format<f64>::at(i64 power) { return static_cast<void>(This::limits[0]), This::limits[power]; }
+template<>
+constexpr u64 Format<f32>::at(i64 power) { return This::limits[power]; }
+template<>
+i32 Format<f64>::all() const { auto words = [] { return i32(sizeof(Word)) * 1000 + count; }; return This::shared() + this.held + i32(sizeof(Word)) * 100 + this.own + words(); }
+template<>
+f64 Format<f64>::parts() const { Word w = 1; return This::one() + this.kept + This::width + f64(w << 40 != 0); }
+template<>
+const i32 Format<f64>::bits = i32(sizeof(Word)) + This::shared() + This::width + count;
+template<>
+const i32 Format<f32>::bits = i32(sizeof(Word)) + This::shared() + This::width + count;
+
+int main()
+{
+  Format<f64> f;
+  std::println(Format<f64>::at(1), " ", Format<f32>::at(1), " ", f.all(), " ", f.parts(), " ", Format<f64>::bits, " ", Format<f32>::bits);
+  return 0;
+}

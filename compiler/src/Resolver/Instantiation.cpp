@@ -5566,6 +5566,29 @@ auto GlobalScope::Impl::specializedClassOf(Decl* d, const QualifiedName& name) -
   return t && t->kind == TyKind::Class && !types.isDependent(t) ? t : nullptr;
 }
 
+auto GlobalScope::Impl::specializedMemberAround(const Decl* code) -> const Decl*
+{
+  for (const Decl* d = code; d && d->kind != NodeKind::NamespaceDecl; d = d->parent)
+    if ((d->flags & DF_Specialization) && d->templateParams.empty() &&
+        (d->kind == NodeKind::FunctionDecl ? isMemberSpecialization(static_cast<const FunctionDecl*>(d))
+                                           : d->kind == NodeKind::VariableDecl && static_cast<const VariableDecl*>(d)->name.parts.size() > 1))
+      return d;
+  return nullptr;
+}
+
+auto GlobalScope::Impl::instanceOfMemberSpecialization(const Decl* d) -> const Ty*
+{
+  static thread_local std::vector<const Decl*> asked; // (the names in d's qualifier are looked up from d too)
+  if (std::find(asked.begin(), asked.end(), d) != asked.end())
+    return nullptr;
+  asked.push_back(d);
+  TokenScope tokenScope(d->file ? d->file->tokens : nullptr, d->file ? d->file->text : std::string_view());
+  const Ty* written = specializedClassOf(const_cast<Decl*>(d), d->kind == NodeKind::FunctionDecl ? static_cast<const FunctionDecl*>(d)->name
+                                                                                                 : static_cast<const VariableDecl*>(d)->name);
+  asked.pop_back();
+  return written && !written->args.empty() ? written : nullptr;
+}
+
 auto GlobalScope::Impl::variableDefinitionFor(VariableDecl* v, const Subst* s) -> VariableDecl*
 {
   if (s && !s->pairs.empty() && v->parent && v->parent->kind == NodeKind::ClassDecl)

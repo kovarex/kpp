@@ -1,0 +1,36 @@
+// In an explicit specialization of a class template's member, a bare name is found in the instance's bases, a dependent
+// one's too (fast_float's binary_format<double>), before a namespace's of the same name.
+template <typename T> struct Tables;
+template <> struct Tables<f64>
+{
+  static constexpr i32 limits[] = {10, 20, 30};
+  static i32 shared() { return 64; }
+  i32 held = 5;
+};
+template <> struct Tables<f32>
+{
+  static constexpr i32 limits[] = {1, 2, 3};
+  static i32 shared() { return 32; }
+  i32 held = 6;
+};
+constexpr i32 limits[] = {7, 8, 9};
+i32 shared() { return 1; }
+
+template <typename T>
+struct Format : Tables<T>
+{
+  static i32 at(i32 power);
+  i32 all() const;
+  i32 own = 1;
+};
+template <> i32 Format<f64>::at(i32 power) { return limits[power]; }
+template <> i32 Format<f32>::at(i32 power) { return limits[power]; }
+template <> i32 Format<f64>::all() const { return shared() + this->held + this->own; }
+template <> i32 Format<f32>::all() const { return shared() + this->held + this->own; }
+
+i32 main()
+{
+  Format<f64> d;
+  Format<f32> f;
+  return d.at(1) == 20 && f.at(1) == 2 && d.all() == 70 && f.all() == 39 && limits[0] == 7 && ::shared() == 1 ? 0 : 1;
+}

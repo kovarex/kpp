@@ -600,6 +600,11 @@
   // The class instantiation an explicit member specialisation is written for (`Button<RecipeID>`
   // with its defaults), or null.
   const Ty* specializedClassOf(FunctionDecl* f) { return specializedClassOf(f, f->name); }
+  // The explicit specialization of a class template's member for one instance, a function (isMemberSpecialization) or a static
+  // data member, that code is or is declared in (a lambda, a local class), null where there is none; and that instance
+  // (`Format<f64>` of `template<> u64 Format<f64>::at(i64)`).
+  static const Decl* specializedMemberAround(const Decl* code);
+  const Ty* instanceOfMemberSpecialization(const Decl* d);
   const Ty* specializedClassOf(Decl* d, const QualifiedName& name);
 
   // The definition of static data member v for the instance of its class with arguments s: the

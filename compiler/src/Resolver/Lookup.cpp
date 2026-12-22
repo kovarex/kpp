@@ -1245,11 +1245,21 @@ auto GlobalScope::Impl::basesVaryByInstance(Scope* s, int depth) -> bool
   return false;
 }
 
-auto GlobalScope::Impl::lookupInClassAround(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withTemplateParams) -> bool
+auto GlobalScope::Impl::lookupInClassAround(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withTemplateParams, const Ty* instance) -> bool
 {
   const bool found = lookupInScope(s, symbol, out, depth, true, true, withTemplateParams);
-  if (s->kind != ScopeKind::Class || !s->owner || s->owner->kind != NodeKind::ClassDecl || out.absent || out.found == Found::Dependent ||
-      (found && (!out.foundIn || out.foundIn == s || out.foundIn->kind != ScopeKind::Class)) || !basesVaryByInstance(s, depth))
+  if (s->kind != ScopeKind::Class || !s->owner || s->owner->kind != NodeKind::ClassDecl || out.absent ||
+      (found && (!out.foundIn || out.foundIn == s || out.foundIn->kind != ScopeKind::Class)))
+    return found;
+  // (`template<> u64 Format<f64>::at(i64 power) { return limits[power]; }`: the member of the base Tables<f64>, which until
+  // 2026-12-22 a global `limits` was taken for, silently: fast_float's binary_format)
+  if (instance && classScopeOf(instance) == s && !(out.decl && out.decl->kind == NodeKind::TemplateParamDecl))
+  {
+    out = Lookup{};
+    lookupThroughBaseInstances(instance, symbol, out, depth + 1);
+    return out.found != Found::No;
+  }
+  if (out.found == Found::Dependent || !basesVaryByInstance(s, depth))
     return found;
   // Until 2026-12-22 the scopes' answer was taken, silently: in `struct Row : Via<char>` with `template<typename T> struct
   // Via : Traits<T>` and a specialization Traits<char>, `type` was the primary Traits's, and in `struct Cell :
@@ -1688,8 +1698,10 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
   };
   // Past the locals, the scope chain's answer, kept for the name, the context and the file (keptChain), unless the
   // locals take part in it: a local class's frames past whose scope the search comes, a block's using-directive; or the
-  // code does, of whose function or class the answer is (a name private to a list).
-  if (!chainAsked && !frames && !listed && answersKept.load(std::memory_order_relaxed) &&
+  // code does, of whose function or class the answer is (a name private to a list), or which is one instance's (an explicit
+  // specialization of a class template's member).
+  const Decl* specialization = locals ? specializedMemberAround(locals->code) : nullptr;
+  if (!chainAsked && !frames && !listed && !specialization && answersKept.load(std::memory_order_relaxed) &&
       !(locals && std::any_of(locals->items.begin(), locals->items.end(), [](const LocalStack::Item& i) { return i.symbol == LocalStack::usingDirective; })))
     return keptChain(symbol, context, locals, qualifierOnly, namespaceOnly);
   // A using-directive makes the nominated namespace's names visible as if declared in the nearest namespace enclosing
@@ -1771,7 +1783,7 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
       // on its template parameters, which C++ looks for where the template is written ([temp.dep] 3;
       // design.md 23c: `this->x` reaches them). (Until 2026-11-07 the primary template's member was
       // taken, ahead of the global C++ takes: J's silent wrong answer.)
-      if (lookupInScope(s, symbol, out, depth, true, true) && found(out))
+      if (lookupInClassAround(s, symbol, out, depth, true, specialization ? instanceOfMemberSpecialization(specialization) : nullptr) && found(out))
         return out;
       if (out.absent)
         return absentStop(out);
