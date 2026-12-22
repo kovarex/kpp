@@ -3179,15 +3179,23 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
   const Ty* object = declared && !declared->isReference() ? types.unqualified(declared) : nullptr;
   if (object && object->kind != TyKind::Class && object->kind != TyKind::Array)
     object = nullptr;
+  // A lambda in the initializer is a type of each instance's own, which a copy typed under the arguments has, as a class
+  // template's static member's (constInitializerOf). Until 2026-12-22 it was the template's own for all of them: the pointer
+  // to its function in `template<typename T> constexpr Handler handler{[](i32 v) -> i32 { return v + i32(sizeof(T)); }};`
+  // was one instance's for every T, silently. (Any other's stays the declaration's: the copy's reads are an instance's, which
+  // a compile server's edit cannot check again.)
+  bool lambda = false;
+  forEachNode(source->init, [&](Node* n) { lambda = lambda || n->kind == NodeKind::LambdaExpr; });
+  Expr* init = lambda ? constInitializerOf(source, &sourceSubst) : source->init;
   std::optional<ConstValue> value;
   if (VariableDecl* concept_ = conceptOf(source))
     value = conceptInstanceValue(concept_, sourceSubst);
-  else if (object && !source->init)
+  else if (object && !init)
     value = types.isDependent(object) ? std::nullopt : constEmpty(object, true, 1);
-  else if (object && (object->kind == TyKind::Array || source->init->kind == NodeKind::BraceInitExpr))
-    value = constAsDeclared(constInitialize(declared, source->init, vctx, 1), declared);
-  else if (source->init)
-    value = constAsDeclared(constInitValue(source->init, vctx, 1, declared), declared);
+  else if (object && (object->kind == TyKind::Array || init->kind == NodeKind::BraceInitExpr))
+    value = constAsDeclared(constInitialize(declared, init, vctx, 1), declared);
+  else if (init)
+    value = constAsDeclared(constInitValue(init, vctx, 1, declared), declared);
   if (std::vector<ConstBinding>* temps = constTempList(); value && temps && constHasListArray(*temps))
     value = constReleaseListArrays(*value, *temps, 1); // (the variable's: it outlives what reads it here)
   if (value && keep && !evaluation.tripped() && !evaluation.cutFromOutside() && !(exact && layoutNeeded))
