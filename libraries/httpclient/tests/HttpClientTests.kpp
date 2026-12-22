@@ -107,12 +107,8 @@ bool httpClientThrows(std::StringView url, std::StringView expected)
 
 test errors
 {
-  i32 port = 0;
-  {
-    net::TcpListener listener = net::TcpListener::listen("127.0.0.1", 0);
-    port = listener.port();
-  }
-  check(httpClientThrows(std::toString("http://127.0.0.1:", port, "/"), "127.0.0.1"));
+  // (port 4: it has no service, and no system hands it out)
+  check(httpClientThrows("http://127.0.0.1:4/", "127.0.0.1"));
   check(httpClientThrows("ftp://example.test/", "not an http or https address"));
   check(httpClientThrows("http://user@example.test/", "user name"));
   check(httpClientThrows("http://example.test:99999/", "port"));
