@@ -237,7 +237,8 @@
   // ambiguous with, not its functions (one overload set with the directive's). With namespaces, the keys of the
   // namespaces among them, as against the classes'; with types, each scope's names of namespaces and types (classes,
   // enumerations, aliases, typedefs), what a name before `::` finds ([basic.lookup.qual] 1). A declaration written out of
-  // its namespace's block (around: the scope whose block these are written in) is a name of its namespace.
+  // its namespace's block (around: the scope whose block these are written in) is a name of its namespace. A friend's name
+  // is none of its class's ([class.friend] 11, [namespace.memdef] 3).
   void collectScopeNames(Span<Decl*> decls, const std::string& prefix, const SymbolTable& symbols, ScopeNames& out,
                          std::set<std::string>* namespaces = nullptr, ScopeNames* types = nullptr, const Decl* around = nullptr)
   {
@@ -252,6 +253,8 @@
     };
     for (Decl* d : decls)
     {
+      if (d->flags & DF_Friend)
+        continue;
       if (definedOutOfItsBlock(d, around))
       {
         std::string key;

@@ -1,0 +1,6 @@
+namespace store
+{
+  i32 hashOf(f64 value) { return 500 + i32(value); }
+  i32 used() { return hashOf(3.0); }
+}
+i32 fromOther() { return store::used(); }

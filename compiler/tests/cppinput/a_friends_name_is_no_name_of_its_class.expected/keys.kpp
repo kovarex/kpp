@@ -1,0 +1,13 @@
+inline i32 hashOf(u64 value) { return i32(value) + 1; }
+inline i32 hashOf(i32 value) { return value + 2; }
+namespace store
+{
+  struct Key
+  {
+    u64 value;
+    friend i32 hashOf(const Key& key) { return ::hashOf(key.value) * 2; }
+    i32 both() const { using ::hashOf; return ::hashOf(this->value) + hashOf(*this); }
+    friend i32 mixed(const Key& key, i32 more);
+  };
+  inline i32 mixed(const Key& key, i32 more) { return hashOf(key) + ::hashOf(more); }
+}

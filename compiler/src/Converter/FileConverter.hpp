@@ -711,7 +711,7 @@
     // around it inside `at`, any file's, as kpp sees them all.
     bool declaredInside(const std::string& name, uint32_t offset, const std::string& at) const
     {
-      for (const auto* locals : {&localNames, &localTypeNames, &closerEnumerators, &localClassMembers})
+      for (const auto* locals : {&localNames, &localTypeNames, &closerEnumerators, &localClassMembers, &friendNames})
         if (auto l = locals->find(name); l != locals->end())
           for (auto [declared, end] : l->second)
             if (declared <= offset && offset < end)
@@ -914,7 +914,7 @@
     // not blender's).
     bool declaredCloser(const std::string& name, uint32_t offset, const std::string& at = std::string(), bool unit = false) const
     {
-      for (const auto* locals : {&localNames, &localTypeNames, &closerEnumerators, &localClassMembers})
+      for (const auto* locals : {&localNames, &localTypeNames, &closerEnumerators, &localClassMembers, &friendNames})
         if (auto l = locals->find(name); l != locals->end())
           for (auto [declared, end] : l->second)
             if (declared <= offset && offset < end)
@@ -3158,8 +3158,18 @@
           bodyBlocks.push_back({toks[b->token].offset, toks[b->endToken].offset, b});
         if (auto* f = static_cast<FunctionDecl*>(n); n->kind == NodeKind::FunctionDecl && f->body && !in.c &&
             f->body->token < toks.size() && f->endToken > 0 && f->endToken <= toks.size())
-          if (Decl* cls = global.owningClass(f))
+          if (Decl* cls = (f->flags & DF_Friend) ? nullptr : global.owningClass(f))
             memberBodies.push_back({toks[f->body->token].offset, endOffset(f->endToken - 1), cls});
+        if (n->kind == NodeKind::ClassDecl && !in.c)
+          for (Decl* m : static_cast<ClassDecl*>(n)->members)
+            if (auto* f = static_cast<FunctionDecl*>(m); m && m->kind == NodeKind::FunctionDecl && (m->flags & DF_Friend) && !f->name.empty())
+            {
+              // (the names in the body of a friend defined in the class are looked up as in a member's, [basic.lookup.unqual])
+              if (f->body && f->body->token < toks.size() && f->endToken > 0 && f->endToken <= toks.size())
+                memberBodies.push_back({toks[f->body->token].offset, endOffset(f->endToken - 1), static_cast<ClassDecl*>(n)});
+              if (uint32_t own = f->name.parts.size() == 1 && f->name.last().special == 0 ? declaratorOwnName(toks, f) : UINT32_MAX; own != UINT32_MAX)
+                friendNames[std::string(spelling(own))].push_back({toks[own].offset, endOffset(own)});
+            }
         collectStreamClassRange(n);
         if (n->kind == NodeKind::NameExpr)
           nameExprTokens.insert(n->token);
@@ -4268,7 +4278,7 @@
       std::function<bool(Span<Decl*>)> members = [&](Span<Decl*> ms)
       {
         for (Decl* m : ms)
-          switch (m->kind)
+          switch ((m->flags & DF_Friend) ? NodeKind::FriendDecl : m->kind) // (a friend is no member)
           {
             case NodeKind::VariableDecl:
               if (named(static_cast<VariableDecl*>(m)->name))
@@ -4401,6 +4411,9 @@
     std::map<std::string, std::vector<std::pair<uint32_t, uint32_t>>> localTypeNames;
     // The members of the file's local classes by name: where each class starts and ends (collectLocalClass).
     std::map<std::string, std::vector<std::pair<uint32_t, uint32_t>>> localClassMembers;
+    // The names of the friend functions that the file's classes declare, `begin` in `friend auto begin(const Names& names)`:
+    // where each is declared. There it is the function's own name, no use of the library's or of another declaration.
+    std::map<std::string, std::vector<std::pair<uint32_t, uint32_t>>> friendNames;
     // The enumerators C++ finds before a namespace's name of their spelling, by name: where each is found from and where
     // that ends. A scoped enumeration's in its own braces (`enum class DirectiveType { Define = TokenType::Define, If =
     // Define + 5 }`: the second Define the enumeration's, not lexit's, which the file's `using namespace lexit;` finds,
