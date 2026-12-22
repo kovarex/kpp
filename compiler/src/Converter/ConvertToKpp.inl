@@ -3890,6 +3890,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // The files that declare each name of a namespace's scope, by the namespace's ScopeNames key and the name
   // ("blender::Layer": animrig's evaluation_internal.hh): what a translation unit declares (FileConverter::unitDeclares).
   std::unordered_map<std::string, std::vector<uint32_t>> namespaceNameFiles;
+  NamespaceFiles namespaceFiles;
   std::deque<std::string> cppMacroDeclarationTexts;
   std::deque<LexResult> cppMacroDeclarationTokens;
   std::deque<ParsedFile> cppMacroDeclarationFiles;
@@ -3925,6 +3926,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
                 key.empty() && d->kind == NodeKind::FunctionDecl && f->name.parts.size() == 1 && f->name.last().symbol != UINT32_MAX)
               globalFunctionFiles[std::string(symbols.name(f->name.last().symbol))].push_back(uint32_t(&in - inputs.data()));
         }
+      for (const std::string& key : namespaces)
+        namespaceFiles[key].push_back(uint32_t(&in - inputs.data()));
       for (auto& [key, names] : own)
       {
         if (namespaces.count(key))
@@ -4016,6 +4019,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         for (const auto& [scope, names] : aliases)
         {
           scopeNames[scope];
+          namespaceFiles[scope].push_back(uint32_t(&in - inputs.data()));
           (source ? written : writtenDirectives)[scope].insert(names.begin(), names.end());
         }
       }
@@ -4026,7 +4030,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // own, which the file never reads.)
   for (const auto& [scope, names] : writtenDirectives)
     scopeNames[scope];
-  NamespaceDirectives namespaceDirectives = resolveNamespaceDirectives(writtenDirectives, scopeNames);
+  NamespaceDirectives namespaceDirectives = resolveNamespaceDirectives(writtenDirectives, namespaceFiles, inlineNamespaces);
   // What a header's `using namespace std;` or `using std::NAME;` outside functions and classes brings in, in the header
   // and in every file that includes it, directly or not, as C++'s translation units have it (FileConverter::stdFoundBare;
   // a source file's are its own: FileConverter::collectStdDirectiveRanges, stdUsingNames). And in the files an includer
@@ -4079,6 +4083,45 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       if (isHeader(h))
         collectStdNamesFound(inputs[h].parsed->decls, "", symbols, everyHeaders);
     const ScopeNames passedOn = passedOnStdNames(usingDeclarationTargets, everyHeaders, scopeNames);
+    // The namespaces that the using-directives at file scope of a header and of those it includes, directly or not, name:
+    // through them a directive after them may find its own (namespaceNominated). Each header's once asked.
+    std::map<size_t, std::vector<std::string>> fileScopeKeys;
+    std::function<const std::vector<std::string>&(size_t)> fileScopeKeysOf;
+    // The namespace that a header's using-directive at file scope names; none for std's. own: those before it in the header.
+    auto fileScopeNamespace = [&](size_t h, const UsingDirectiveDecl* d, const std::vector<std::string>& own) -> std::string
+    {
+      const std::string name = nameText(d->name, symbols);
+      const std::string_view bare = std::string_view(name).substr(name.compare(0, 2, "::") == 0 ? 2 : 0);
+      if (bare == "std" || bare.compare(0, 5, "std::") == 0)
+        return std::string();
+      std::vector<std::pair<std::string, std::string>> directives;
+      auto see = [&](const std::vector<std::string>& keys)
+      {
+        for (const std::string& key : keys)
+          directives.push_back({std::string(), key});
+      };
+      see(own);
+      for (size_t inc : includedInputs[h])
+        see(fileScopeKeysOf(inc));
+      return namespaceNominated(name, std::string(), std::move(directives), {&namespaceDirectives}, inlineNamespaces,
+                                [&](const std::string& k) { return k.compare(0, 2, "::") != 0 && namespaceFiles.count(k) != 0; });
+    };
+    fileScopeKeysOf = [&](size_t h) -> const std::vector<std::string>&
+    {
+      auto [known, first] = fileScopeKeys.try_emplace(h); // (a header that includes itself in a circle: what is known so far)
+      std::vector<std::string>& keys = known->second;
+      if (!first || !isHeader(h))
+        return keys;
+      for (Decl* d : inputs[h].parsed->decls)
+        if (d->kind == NodeKind::UsingDirectiveDecl)
+          if (const std::string key = fileScopeNamespace(h, static_cast<UsingDirectiveDecl*>(d), keys); !key.empty())
+            keys.push_back(key);
+      for (size_t inc : includedInputs[h])
+        for (const std::string& key : fileScopeKeysOf(inc))
+          if (std::find(keys.begin(), keys.end(), key) == keys.end())
+            keys.push_back(key);
+      return keys;
+    };
     for (size_t h = 0; h < inputs.size(); ++h)
     {
       if (!isHeader(h))
@@ -4089,7 +4132,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       // (a directive whose names are found at the global namespace's level, Eigen's of quadriflow's headers, hides no
       // global name there: kpp finds both, and C++'s overload resolution or ambiguity is kpp's)
       if (auto own = headerDirectives.find(&inputs[h]); own != headerDirectives.end())
-        for (const auto& [scope, keys] : resolveNamespaceDirectives(own->second, scopeNames))
+        for (const auto& [scope, keys] : resolveNamespaceDirectives(own->second, namespaceFiles, inlineNamespaces, &namespaceDirectives))
           for (const std::string& key : keys)
           {
             reach.all.push_back({scope, key});
@@ -4099,12 +4142,9 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       for (Decl* d : inputs[h].parsed->decls)
         if (d->kind == NodeKind::UsingDirectiveDecl)
         {
-          std::string name = nameText(static_cast<UsingDirectiveDecl*>(d)->name, symbols);
-          if (name.compare(0, 2, "::") == 0)
-            name = name.substr(2);
-          if (name != "std" && name.compare(0, 5, "std::") != 0 && scopeNames.count(name + "::") &&
-              std::find(reach.fileScope.begin(), reach.fileScope.end(), name + "::") == reach.fileScope.end())
-            reach.fileScope.push_back(name + "::");
+          if (const std::string key = fileScopeNamespace(h, static_cast<UsingDirectiveDecl*>(d), reach.fileScope);
+              !key.empty() && std::find(reach.fileScope.begin(), reach.fileScope.end(), key) == reach.fileScope.end())
+            reach.fileScope.push_back(key);
         }
         else if (d->kind == NodeKind::UsingNameDecl && !(d->flags & DF_ExternC))
         {
@@ -5149,6 +5189,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.scopeNames = &scopeNames;
     fc.scopeTypeNames = &scopeTypeNames;
     fc.namespaceNameFiles = &namespaceNameFiles;
+    fc.namespaceFiles = &namespaceFiles;
     fc.includedInputs = &includedInputs;
     fc.readBeforeInEveryUnit = &readBeforeInEveryUnit;
     fc.inputIndex = size_t(&in - inputs.data());
@@ -5157,7 +5198,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     if (auto own = sourceDirectives.find(&in); own != sourceDirectives.end() && !own->second.empty())
     {
       withOwnDirectives = namespaceDirectives;
-      for (const auto& [scope, keys] : resolveNamespaceDirectives(own->second, scopeNames))
+      for (const auto& [scope, keys] : resolveNamespaceDirectives(own->second, namespaceFiles, inlineNamespaces, &namespaceDirectives))
         withOwnDirectives[scope].insert(keys.begin(), keys.end());
       fc.namespaceDirectives = &withOwnDirectives;
     }

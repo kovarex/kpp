@@ -1,0 +1,33 @@
+// cppinput: a using-directive finds the names that using-declarations bring into its namespace as it finds the namespace's own
+// (Unreal's TasksTest.cpp: `using namespace Tasks;` finds UE::Tasks' ETaskPriority, which is LowLevelTasks'), where they hide
+// the outer namespaces' too: pick(1) in lib::tests is low::pick, never the global one
+namespace lib
+{
+  namespace tests
+  {
+    i32 launched() { return lib::tasks::launch(lib::tasks::Priority::High) + i32(lib::tasks::Priority::Low); }
+    i32 picked() { return lib::tasks::pick(1); }
+    i32 costs()
+    {
+      lib::tasks::Task task;
+      return task.size + cost(task);
+    }
+  }
+}
+i32 inFunction()
+{
+  using namespace lib::tasks;
+  Task task;
+  return task.size + i32(Priority::High);
+}
+i32 outside() { return pick(1); }
+i32 main()
+{
+  if (lib::tests::launched() != 301)
+    return 1;
+  if (lib::tests::picked() != 11)
+    return 2;
+  if (lib::tests::costs() != 12)
+    return 3;
+  return inFunction() == 9 && outside() == 21 ? 0 : 4;
+}

@@ -1,0 +1,3 @@
+private i32 scale() { return 5; }
+private i32 step() { return 2; }
+i32 fromOther() { return scale() + step(); }

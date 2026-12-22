@@ -1,0 +1,6 @@
+namespace lib
+{
+  struct Board { i32 cells = 9; };
+  namespace units { inline i32 scale() { return 10; } namespace fine { inline i32 step() { return 3; } } }
+}
+private using namespace lib;

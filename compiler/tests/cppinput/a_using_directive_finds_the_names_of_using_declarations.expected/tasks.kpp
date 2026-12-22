@@ -1,0 +1,18 @@
+namespace low
+{
+  enum class Priority { High = 3, Low = 1 };
+  struct Task { i32 size = 6; };
+  inline i32 pick(long value) { return i32(value) + 10; }
+  inline i32 cost(Task task) { return task.size; }
+}
+namespace lib
+{
+  namespace tasks
+  {
+    using low::Priority;
+    using low::pick;
+    using low::Task;
+    inline i32 launch(Priority priority) { return i32(priority) * 100; }
+  }
+}
+inline i32 pick(long value) { return i32(value) + 20; }

@@ -1,0 +1,30 @@
+// cppinput: a using-directive that names its namespace through another one, `using namespace lib;` and in a later block `using
+// namespace units;`, is of lib::units (Unreal's IntrinsicTriangulationMesh.cpp, whose FSurfacePoint is found so)
+
+namespace tracing
+{
+  i32 areaAt(const lib::Board& board, const lib::shapes::Point& scaled)
+  {
+    lib::shapes::corners::Corner corner;
+    return lib::shapes::areaOf(board.at) * lib::units::scale() + scaled.x + corner.angle;
+  }
+}
+
+  private i32 doubled() { return lib::units::scale() * 2; }
+
+i32 inFunction()
+{
+  using namespace lib::units;
+  return lib::units::scale() + 1;
+}
+i32 main()
+{
+  lib::Board board;
+  board.at.x = 3;
+  board.at.y = 4;
+  lib::shapes::Point scaled;
+  scaled.x = 5;
+  if (tracing::areaAt(board, scaled) != 215)
+    return 1;
+  return doubled() == 20 && inFunction() == 11 && fromOther() == 10 ? 0 : 2;
+}

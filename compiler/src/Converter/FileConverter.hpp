@@ -393,7 +393,6 @@
     struct DirectiveRange
     {
       uint32_t begin, end;  // the directive, to the end of its block (or of the file); or a later block of its namespace
-      uint32_t lineEnd;     // the end of the directive's line (a removed one goes with it)
       std::string key;      // the namespace's ScopeNames key
       bool removed = false; // a source file's directive outside any function
       std::string at;       // a removed one's: the namespace whose level its names are found at ("" the global one)
@@ -456,6 +455,64 @@
           around = sr.key;
       return around;
     }
+    // The ScopeNames key of the namespace that a using-directive's `name`, as written at offset, names (namespaceNominated),
+    // through the file's directives before it (directiveRanges, as far as they are collected), the headers' in the namespaces
+    // around and those at file scope that the file reads. Of two C++ takes the one that the translation unit declares: one
+    // of another file's, which kpp sees too, only where the unit has none. Until 2026-12-22 a directive's name was looked up
+    // in the scopes around alone: one that another directive finds stayed as it was written, naming nothing where the
+    // first one went (`using namespace UE::Geometry;` and `using namespace IntrinsicCorrespondenceUtils;` of
+    // IntrinsicTriangulationMesh.cpp), and `using namespace ::RewindDebugger;` in namespace UE::RewindDebugger was UE's.
+    std::string namespaceNamedAt(const std::string& name, uint32_t offset) const
+    {
+      if (!namespaceFiles || !inlineNamespaces)
+        return std::string();
+      std::string scope;
+      for (const ScopeRange& sr : scopeRanges)
+        if (!sr.classBody && sr.begin <= offset && offset < sr.end && sr.key.size() > scope.size())
+          scope = sr.key;
+      std::vector<std::pair<std::string, std::string>> directives;
+      for (const DirectiveRange& r : directiveRanges)
+      {
+        const std::string from = directiveNamespaceAround(r.begin);
+        if (offset < r.end || (r.removed && !from.empty() && scope.compare(0, from.size(), from) == 0)) // (a later block of its namespace)
+          directives.push_back({from, r.key});
+      }
+      if (fileScopeDirectives)
+        for (const std::string& key : *fileScopeDirectives)
+          directives.push_back({std::string(), key});
+      std::vector<const NamespaceDirectives*> nominated;
+      if (namespaceDirectives)
+        nominated.push_back(namespaceDirectives);
+      for (const bool unit : {true, false})
+        if (std::string key = namespaceNominated(name, scope, directives, nominated, *inlineNamespaces, [&](const std::string& k)
+            {
+              auto files = namespaceFiles->find(k);
+              if (files == namespaceFiles->end())
+                return false;
+              // (one of an unnamed namespace is its file's own)
+              return (!unit && k.compare(0, 2, "::") != 0) || std::any_of(files->second.begin(), files->second.end(), [&](uint32_t f) { return unitReads(f); });
+            }); !key.empty())
+          return key;
+      return std::string();
+    }
+    // A namespace's ScopeNames key as it is written before a name at offset, so that kpp finds that namespace: after `::` where a
+    // namespace, a class or a template around the code, any file's, declares a namespace or a type of its first name.
+    std::string writtenAt(const std::string& key, uint32_t offset) const
+    {
+      if (key.compare(0, 2, "::") == 0)
+        return key;
+      const std::string first = key.substr(0, key.find("::"));
+      if (auto l = localTypeNames.find(first); l != localTypeNames.end())
+        for (auto [declared, end] : l->second)
+          if (declared <= offset && offset < end)
+            return "::" + key;
+      const ScopeNames& names = scopeTypeNames ? *scopeTypeNames : *scopeNames;
+      for (const ScopeRange& r : scopeRanges)
+        if (r.begin <= offset && offset < r.end)
+          if (auto declared = names.find(r.key); declared != names.end() && declared->second.count(first))
+            return "::" + key;
+      return key;
+    }
     void collectDirectiveRanges()
     {
       if (!scopeNames)
@@ -488,28 +545,17 @@
           uint32_t j = i + 2;
           for (; j < toks.size() && !toks[j].is(P::Semi); ++j)
             name += spelling(j);
-          if (name.empty() || name == "std" || name.compare(0, 5, "std::") == 0 || j == toks.size())
+          const std::string_view bare = std::string_view(name).substr(name.compare(0, 2, "::") == 0 ? 2 : 0);
+          if (bare.empty() || bare == "std" || bare.compare(0, 5, "std::") == 0 || j == toks.size())
             continue;
-          if (name.compare(0, 2, "::") == 0)
-            name = name.substr(2);
-          // A name written in a namespace may be one of that namespace's own (or an enclosing
-          // one's): the innermost that the program declares names in.
-          std::vector<std::string> keys;
-          for (const ScopeRange& sr : scopeRanges)
-            if (!sr.classBody && sr.begin <= toks[i].offset && toks[i].offset < sr.end)
-              keys.push_back(sr.key + name + "::");
-          std::sort(keys.begin(), keys.end(), [](const std::string& a, const std::string& b) { return a.size() > b.size(); });
-          keys.push_back(name + "::");
-          for (const std::string& key : keys)
-            if (scopeNames->count(key))
-            {
-              pending.back().push_back(directiveRanges.size());
-              bool removed = namespaceBlocks.back() && !isHeader();
-              directiveRanges.push_back({toks[i].offset, UINT32_MAX, lineEndAfter(endOffset(j)), key, removed,
-                                         removed ? namespaceAroundBoth(namespaceAround(toks[i].offset), key) : std::string(),
-                                         isHeader() && pending.size() == 1});
-              break;
-            }
+          if (const std::string key = namespaceNamedAt(name, toks[i].offset); !key.empty())
+          {
+            pending.back().push_back(directiveRanges.size());
+            bool removed = namespaceBlocks.back() && !isHeader();
+            directiveRanges.push_back({toks[i].offset, UINT32_MAX, key, removed,
+                                       removed ? namespaceAroundBoth(namespaceAround(toks[i].offset), key) : std::string(),
+                                       isHeader() && pending.size() == 1});
+          }
           i = j;
         }
       }
@@ -858,6 +904,8 @@
                                                 (scopeTypeNames && typeNamedIn(scope, name))) &&
                                                (!unit || unitDeclares(scope, name)))
           return true;
+        if (!usingDeclarationSpaces(scope, name, beforeColons, unit).empty())
+          return true;
         if (namespaceDirectives)
           if (auto nominated = namespaceDirectives->find(scope); nominated != namespaceDirectives->end())
             for (const std::string& next : nominated->second)
@@ -868,6 +916,30 @@
             pending.push_back(std::move(next));
       }
       return false;
+    }
+    // The namespaces (ScopeNames keys, "(global)" the global one's) whose `name` a using-declaration in the namespace of the key
+    // `scope` declares there ([namespace.udecl] 1): `using LowLevelTasks::ETaskPriority;` in UE::Tasks, whose ETaskPriority
+    // `using namespace UE::Tasks;` finds. Until 2026-12-22 such a name stayed bare where the directive went. Not the library's
+    // (stdFoundBare). beforeColons and unit: namespaceFinds'; without unit, what kpp sees of every file's: a source file's
+    // is private to it.
+    std::set<std::string> usingDeclarationSpaces(const std::string& scope, const std::string& name, bool beforeColons, bool unit) const
+    {
+      std::set<std::string> out;
+      if (!usingDeclarationTargets)
+        return out;
+      auto declared = usingDeclarationTargets->find(scope);
+      if (declared == usingDeclarationTargets->end())
+        return out;
+      for (auto [at, end] = declared->second.equal_range(name); at != end; ++at)
+      {
+        const UsingDeclarationTarget& target = at->second;
+        if (unit ? !unitReads(target.file) : target.file != inputIndex && !(usingDeclarationNames && usingDeclarationNames->count(scope) && usingDeclarationNames->at(scope).count(name)))
+          continue;
+        const std::string space = usingDeclarationSpace(target, *scopeNames);
+        if (!space.empty() && (!beforeColons || typeNamedIn(space, name) || scopeNames->count((space == "(global)" ? std::string() : space) + name + "::")))
+          out.insert(space);
+      }
+      return out;
     }
     // The inline namespaces of the namespace of the ScopeNames key, and theirs: their names are its own too
     // ([namespace.def.general] 8). OpenImageIO's ImageSpec is OpenImageIO::v3_1's, which `using namespace OIIO;` finds.
@@ -888,14 +960,16 @@
       if (!namespaceNameFiles || !includedInputs || inputIndex >= includedInputs->size())
         return true;
       auto files = namespaceNameFiles->find(space + name);
-      if (files == namespaceNameFiles->end())
+      return files == namespaceNameFiles->end() || std::any_of(files->second.begin(), files->second.end(), [&](uint32_t file) { return unitReads(file); });
+    }
+    // Whether this file's translation unit (unitDeclares) has the input of that index; true where that is not known.
+    bool unitReads(uint32_t file) const
+    {
+      if (!includedInputs || inputIndex >= includedInputs->size())
         return true;
       if (unitFiles.empty())
         unitFiles = unitFilesOf(inputIndex, *includedInputs, readBeforeInEveryUnit);
-      for (uint32_t file : files->second)
-        if (unitFiles[file])
-          return true;
-      return false;
+      return file < unitFiles.size() && unitFiles[file];
     }
     // Whether an unqualified `name` written at offset finds a declaration of the program before a
     // global one: a local or parameter of the function around it declared before, or a member of
@@ -4228,6 +4302,7 @@
     // each file includes, and this file's index among them (convertToKpp): what its translation unit declares
     // (unitDeclares, which keeps the files it reaches in unitFiles once asked).
     const std::unordered_map<std::string, std::vector<uint32_t>>* namespaceNameFiles = nullptr;
+    const NamespaceFiles* namespaceFiles = nullptr; // (those that have a block of each namespace: namespaceNamedAt)
     const std::vector<std::vector<size_t>>* includedInputs = nullptr;
     // Each file's files that every translation unit reading it reads in full before it (convertToKpp): a header's
     // translation unit holds them too.
@@ -5596,6 +5671,8 @@
         pending.pop_back();
         if (auto it = scopeNames->find(scope); it != scopeNames->end() && it->second.count(name) && (!unit || unitDeclares(scope, name)))
           out.insert(scope);
+        for (const std::string& space : usingDeclarationSpaces(scope, name, false, unit))
+          out.insert(space == "(global)" ? std::string("::") : space);
         if (namespaceDirectives)
           if (auto nominated = namespaceDirectives->find(scope); nominated != namespaceDirectives->end())
             for (const std::string& next : nominated->second)
@@ -5702,13 +5779,7 @@
                      "what C++ finds there the conversion does not know");
     }
     // Whether every namespace of key below scope (ScopeNames keys) is an inline one.
-    bool inlineBetween(const std::string& scope, const std::string& key) const
-    {
-      for (size_t at = key.find("::", scope.size()); at != std::string::npos; at = key.find("::", at + 2))
-        if (!inlineNamespaces->count(key.substr(0, at + 2)))
-          return false;
-      return true;
-    }
+    bool inlineBetween(const std::string& scope, const std::string& key) const { return onlyInlineBetween(scope, key, *inlineNamespaces); }
     // The program's inline namespaces, as ScopeNames keys (convertToKpp).
     const std::set<std::string>* inlineNamespaces = nullptr;
     // The names the converted files declare variable templates by (parenthesizeVariableTemplatesBeforeOperators).

@@ -437,35 +437,135 @@
       }
   }
 
-  // Each directive collectNamespaceDirectives found as the ScopeNames key of the namespace it names, looked up as C++
-  // does, from the namespace it is written in outwards (`using namespace Math;` in UE::Geometry names UE::Math where UE
-  // has a Math), `::UE::Math` in the global namespace alone. One naming a namespace the program declares nothing in
-  // (std, a library's) is left out.
-  NamespaceDirectives resolveNamespaceDirectives(const std::map<std::string, std::set<std::string>>& written, const ScopeNames& scopeNames)
+  // The namespace around both of two ScopeNames keys ("a::b::" and "a::c::": "a::"), "" for the global one.
+  std::string namespaceAroundBoth(const std::string& a, const std::string& b)
+  {
+    size_t same = 0;
+    for (size_t i = 0; i + 1 < a.size() && i + 1 < b.size() && a[i] == b[i]; ++i)
+      if (a[i] == ':' && a[i + 1] == ':' && b[i + 1] == ':')
+        same = ++i + 1;
+    return a.substr(0, same);
+  }
+
+  // The files that have a block of each of the program's namespaces, or an alias of one, by its ScopeNames key.
+  using NamespaceFiles = std::unordered_map<std::string, std::vector<uint32_t>>;
+
+  // The ScopeNames key of the scope around the one of a key ("a::b::" -> "a::" -> "").
+  inline std::string keyAround(const std::string& key)
+  {
+    size_t cut = key.size() < 3 ? std::string::npos : key.rfind("::", key.size() - 3);
+    return cut == std::string::npos ? std::string() : key.substr(0, cut + 2);
+  }
+
+  // Whether every namespace of key below scope (ScopeNames keys) is an inline one.
+  inline bool onlyInlineBetween(const std::string& scope, const std::string& key, const std::set<std::string>& inlineNamespaces)
+  {
+    for (size_t at = key.find("::", scope.size()); at != std::string::npos; at = key.find("::", at + 2))
+      if (!inlineNamespaces.count(key.substr(0, at + 2)))
+        return false;
+    return true;
+  }
+
+  // The ScopeNames key of the namespace that a using-directive's `name`, as it is written in the namespace of the key scope,
+  // names, as C++ looks it up ([basic.lookup.udir] 1, [namespace.udir] 2 and 4): from there outwards, `::NAME` in the global
+  // namespace alone, at each level among that namespace's own namespaces and those of the namespaces whose names
+  // using-directives make found there: `directives`, each as the namespace it is written in and the one it names, those of
+  // the namespaces around (nominated: collected by namespace), and in turn those of the namespaces they name. A name's later
+  // parts are looked up in the namespace before them, its inline namespaces and those its directives name ([namespace.qual]
+  // 2). An inline namespace's names are its enclosing one's, those of an unnamed one at the top ("::") the file's. Empty where
+  // isNamespace, asked with a key, knows none.
+  template <typename IsNamespace>
+  std::string namespaceNominated(const std::string& name, const std::string& scope, std::vector<std::pair<std::string, std::string>> directives,
+                                 const std::vector<const NamespaceDirectives*>& nominated, const std::set<std::string>& inlineNamespaces,
+                                 const IsNamespace& isNamespace)
+  {
+    std::vector<std::string> parts;
+    const bool global = name.compare(0, 2, "::") == 0;
+    for (size_t start = global ? 2 : 0; start <= name.size();)
+    {
+      size_t end = std::min(name.find("::", start), name.size());
+      parts.push_back(name.substr(start, end - start));
+      start = end + 2;
+    }
+    auto own = [&](const std::string& key, const std::string& part) -> std::string
+    {
+      if (isNamespace(key + part + "::"))
+        return key + part + "::";
+      if (key.empty() && isNamespace("::" + part + "::"))
+        return "::" + part + "::";
+      for (auto it = inlineNamespaces.upper_bound(key); it != inlineNamespaces.end() && it->compare(0, key.size(), key) == 0; ++it)
+        if (onlyInlineBetween(key, *it, inlineNamespaces) && isNamespace(*it + part + "::"))
+          return *it + part + "::";
+      return std::string();
+    };
+    auto rest = [&](std::string key) // (from the first part's namespace)
+    {
+      for (size_t i = 1; i < parts.size() && !key.empty(); ++i)
+      {
+        std::vector<std::string> spaces{key};
+        std::string found;
+        for (size_t at = 0; at < spaces.size() && found.empty(); ++at)
+        {
+          found = own(spaces[at], parts[i]);
+          for (const NamespaceDirectives* directivesOf : nominated)
+            if (auto further = directivesOf->find(spaces[at]); further != directivesOf->end())
+              for (const std::string& next : further->second)
+                if (std::find(spaces.begin(), spaces.end(), next) == spaces.end())
+                  spaces.push_back(next);
+        }
+        key = found;
+      }
+      return key;
+    };
+    if (global)
+      return rest(own(std::string(), parts[0]));
+    for (std::string around = scope; !around.empty(); around = keyAround(around))
+      for (const NamespaceDirectives* directivesOf : nominated)
+        if (auto its = directivesOf->find(around); its != directivesOf->end())
+          for (const std::string& key : its->second)
+            directives.push_back({around, key});
+    std::set<std::pair<std::string, std::string>> seen(directives.begin(), directives.end());
+    for (size_t at = 0; at < directives.size(); ++at)
+      for (const NamespaceDirectives* directivesOf : nominated)
+        if (auto further = directivesOf->find(directives[at].second); further != directivesOf->end())
+          for (const std::string& key : further->second)
+            if (std::pair<std::string, std::string> next{directives[at].first, key}; seen.insert(next).second)
+              directives.push_back(std::move(next));
+    for (std::string around = scope;; around = keyAround(around))
+    {
+      if (std::string key = rest(own(around, parts[0])); !key.empty())
+        return key;
+      for (const auto& [from, to] : directives)
+        if (namespaceAroundBoth(from, to) == around)
+          if (std::string key = rest(own(to, parts[0])); !key.empty())
+            return key;
+      if (around.empty())
+        return std::string();
+    }
+  }
+
+  // Each directive collectNamespaceDirectives found as the ScopeNames key of the namespace it names (namespaceNominated:
+  // `using namespace Math;` in UE::Geometry names UE::Math where UE has a Math), through the others too, whatever their order,
+  // and those of `before`. One naming a namespace the program has no block of (std, a library's) is left out.
+  NamespaceDirectives resolveNamespaceDirectives(const std::map<std::string, std::set<std::string>>& written, const NamespaceFiles& namespaceFiles,
+                                                 const std::set<std::string>& inlineNamespaces, const NamespaceDirectives* before = nullptr)
   {
     NamespaceDirectives out;
-    for (const auto& [scope, names] : written)
-      for (const std::string& name : names)
-      {
-        std::string key;
-        if (name.compare(0, 2, "::") == 0)
-          key = name.substr(2) + "::";
-        else
-          for (std::string around = scope;;)
-          {
-            if (scopeNames.count(around + name + "::"))
-            {
-              key = around + name + "::";
-              break;
-            }
-            if (around.size() < 3)
-              break;
-            size_t cut = around.rfind("::", around.size() - 3); // ("UE::Geometry::" -> "UE::" -> "")
-            around = cut == std::string::npos ? std::string() : around.substr(0, cut + 2);
-          }
-        if (!key.empty() && key != scope && scopeNames.count(key))
-          out[scope].insert(key);
-      }
+    for (int round = 0; round < 8; ++round) // (`using namespace outer; using namespace inner;`: outer::inner through the first)
+    {
+      std::vector<const NamespaceDirectives*> known{&out};
+      if (before)
+        known.push_back(before);
+      NamespaceDirectives found;
+      for (const auto& [scope, names] : written)
+        for (const std::string& name : names)
+          if (std::string key = namespaceNominated(name, scope, {}, known, inlineNamespaces, [&](const std::string& k) { return namespaceFiles.count(k) != 0; });
+              !key.empty() && key != scope)
+            found[scope].insert(key);
+      if (found == out)
+        break;
+      out = std::move(found);
+    }
     return out;
   }
 
@@ -760,15 +860,6 @@
     bool classBody = false; // a class's definition (not a namespace, not an out-of-line member's scope)
     bool namespaceBlock = false; // a namespace's block
   };
-  // The namespace around both of two ScopeNames keys ("a::b::" and "a::c::": "a::"), "" for the global one.
-  std::string namespaceAroundBoth(const std::string& a, const std::string& b)
-  {
-    size_t same = 0;
-    for (size_t i = 0; i + 1 < a.size() && i + 1 < b.size() && a[i] == b[i]; ++i)
-      if (a[i] == ':' && a[i + 1] == ':' && b[i + 1] == ':')
-        same = ++i + 1;
-    return a.substr(0, same);
-  }
   // The `>` (or `>>`) closing the template arguments opened at the `<` token open; UINT32_MAX when none does.
   uint32_t closingAngle(const std::vector<Token>& toks, uint32_t open)
   {

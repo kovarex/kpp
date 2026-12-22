@@ -2520,7 +2520,8 @@ by one, again at every upstream update.
   none that it sees) stays as it is written, and the report counts it.
 - A source file's using-directive at namespace scope goes, and the names it finds are written qualified by its
   namespace as the directive names it, `OIIO::ImageSpec` after `using namespace OIIO;`, an alias of the namespace (those
-  of the namespace's inline namespaces too, and those a use of a function-like macro of the namespace's file declares
+  of the namespace's inline namespaces too, those that its using-declarations bring there, `tasks::Priority` of `using
+  low::Priority;`, and those a use of a function-like macro of the namespace's file declares
   there: Eigen's Matrix2d of EIGEN_MAKE_TYPEDEFS), unless C++ finds a declaration of the name
   before them: a local, an enumerator (a scoped enumeration's in its braces, a function body's enumeration's in its
   block, a `using enum`'s in its block, namespace or class, each after its definition or the declaration), or a member
@@ -2532,7 +2533,11 @@ by one, again at every upstream update.
   the file or a header it includes, directly or not: C++ finds the directive's names beside it, so a translation unit
   that compiles has one of the two, and kpp sees every file's. A directive in the block of an unnamed or an
   inline namespace, or in an `extern "C"` one, is the code's after that block too, in every later block of the namespace
-  around it.
+  around it. A directive may name its namespace through another (`using namespace lib;`, then `using namespace units;`
+  for lib::units): it is looked up as C++ does, after a leading `::` in the global namespace alone, the translation
+  unit's namespace before another file's. One in a function's body stays, its namespace written whole where a directive
+  that goes finds it, and so is the first namespace of a using-declaration's name (`using lib::limits::most;`). The
+  namespace is written after `::` where the code is in a namespace, a class or a template that declares its first name.
 - A header's using-directive at file scope is private, and every file that the translation units read after the header
   writes it private too, at its start: the files that include it, directly or not, and the files that every
   translation unit reading one of those reads after it. Global, it would be every file's in kpp's one program, where

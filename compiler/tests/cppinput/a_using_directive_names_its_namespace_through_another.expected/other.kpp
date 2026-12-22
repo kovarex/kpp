@@ -1,0 +1,5 @@
+namespace own
+{
+  i32 here() { return lib::units::scale(); }
+}
+i32 fromOther() { return own::here(); }

@@ -2196,13 +2196,17 @@
       return nullptr; // (before its first definition, or between an #undef and the next, as macroHoldsAt has it)
     }
 
+    // Whether toks[i] is the first name of a using-directive's namespace, `using namespace shapes::detail;`.
+    bool directiveNameAt(uint32_t i) const { return i >= 2 && toks[i - 1].is(Kw::namespace_) && toks[i - 2].is(Kw::using_); }
     // Whether toks[i] is the name a declaration declares rather than one it uses: after a class
     // key, `using`, `namespace` or `goto`, or after a type (a name, `>`, a pointer or reference)
     // and before what follows a declarator (`Set set(...)`: set, not Set). Never a name the parser
-    // read in an expression (`Scalar * PerpCW(V)`, `Valid && DistanceSquared(A, B)`: nameExprTokens).
+    // read in an expression (`Scalar * PerpCW(V)`, `Valid && DistanceSquared(A, B)`: nameExprTokens), nor a using-declaration's
+    // qualifier (`using Constants::InputNum;`) or a using-directive's namespace, which a removed directive may find (until
+    // 2026-12-22 both stayed as they were written, "'Constants' is not declared": Unreal's PCGFilterByIndexTest.cpp).
     bool declaredNameAt(uint32_t i) const
     {
-      if (i == 0 || nameExprTokens.count(i))
+      if (i == 0 || nameExprTokens.count(i) || directiveNameAt(i) || (toks[i - 1].is(Kw::using_) && i + 1 < toks.size() && toks[i + 1].is(P::ColonColon)))
         return false;
       const Token& before = toks[i - 1];
       if (before.is(Kw::class_) || before.is(Kw::struct_) || before.is(Kw::union_) || before.is(Kw::enum_) || before.is(Kw::using_) ||
@@ -5987,13 +5991,13 @@
           }
           if (removed != directiveRanges.end())
           {
-            remove(t.offset, removed->lineEnd - t.offset);
             if (removed->end == UINT32_MAX)
               counts.add("file-scope using-directives replaced by qualified names");
             else
               counts.add("using-directives in a source file's namespace blocks replaced by qualified names");
             while (i + 1 < toks.size() && !toks[i].is(P::Semi))
               ++i;
+            removeStatementText(t.offset, endOffset(i));
             continue;
           }
         }
@@ -6007,12 +6011,12 @@
           // translation unit). Not a destructor's name after its class (`FMesh::~FMesh()`, `p->~FMesh()`),
           // nor offsetof's member; a class's name after its class-key where it is a use (`struct Brush *`).
           std::string name(spelling(i));
-          if (const DirectiveRange* via = directiveFinding(name, t.offset, i + 1 < toks.size() && toks[i + 1].is(P::ColonColon), true);
+          if (const DirectiveRange* via = directiveFinding(name, t.offset, directiveNameAt(i) || (i + 1 < toks.size() && toks[i + 1].is(P::ColonColon)), true);
               via && (via->removed || (libraryTypes && libraryTypes->count(name)) || globalNamed(name)) &&
               !declaredCloser(name, t.offset, via->at, true) && (!declaredNameAt(i) || elaboratedTypeUseAt(i)) &&
               !declarationTypeQualifiers.count(i) && !enumeratorTokens.count(i)) // (qualified so above; an enumerator's own name)
           {
-            insert(t.offset, via->key);
+            insert(t.offset, writtenAt(via->key, t.offset));
             counts.add(via->removed ? "names of a removed using-directive qualified" : "names clashing with a global one qualified by their namespace");
             continue;
           }
@@ -6028,7 +6032,8 @@
           // library's (stdFoundBare), which stays as written, and the report counts it; a bare call's is
           // hiddenFunctionFinding's.
           std::string name(spelling(i));
-          if (std::string to = bareCallAt.count(i) ? std::string() : hiddenDirectiveFinding(name, t.offset, i + 1 < toks.size() && toks[i + 1].is(P::ColonColon));
+          if (std::string to = bareCallAt.count(i) ? std::string()
+                                                   : hiddenDirectiveFinding(name, t.offset, directiveNameAt(i) || (i + 1 < toks.size() && toks[i + 1].is(P::ColonColon)));
               !to.empty())
           {
             if (to == "?" || stdFoundBare(i))
@@ -6036,7 +6041,7 @@
                          "what C++ finds there the conversion does not know");
             else
             {
-              insert(t.offset, to);
+              insert(t.offset, writtenAt(to, t.offset));
               counts.add("names a header's using-directive finds where kpp finds another file's declaration before them, qualified by its namespace");
               continue;
             }
