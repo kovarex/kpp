@@ -2727,6 +2727,19 @@
       }
       if (dropped == 0)
         return;
+      // (all of them: the declaration is no template any more, its `template<...>` goes. OpenImageIO's span,
+      // `template<class Allocator> constexpr span(std::vector<T, Allocator>& v)`; until 2026-12-22 a todo, and no vector
+      // converted to a span)
+      uint32_t firstParam = d->templateParams[0]->token;
+      if (dropped == n && firstParam >= 2 && toks[firstParam - 1].is(P::Less) && toks[firstParam - 2].is(Kw::template_) && headerEnd + 1 < d->endToken)
+      {
+        uint32_t start = toks[firstParam - 2].offset, end = toks[headerEnd + 1].offset;
+        if (text.substr(endOffset(headerEnd), end - endOffset(headerEnd)).find_first_not_of(" \t\r\n") != std::string_view::npos)
+          end = endOffset(headerEnd); // (a comment after the header stays)
+        remove(start, end - start);
+        counts.add("template headers of allocator parameters dropped");
+        return;
+      }
       if (dropped == n)
       {
         todo(toks[d->token].offset, "every template parameter was used only in dropped allocator arguments");
