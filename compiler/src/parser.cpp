@@ -5721,6 +5721,7 @@ namespace
       {
         UsingNameDecl* u = decl<UsingNameDecl>(start);
         u->isEnum = isEnum;
+        ++usingNames;
         accept(Kw::typename_);
         uint32_t nameToken = pos;
         if (!parseQualifiedName(u->name, true))
@@ -8361,11 +8362,38 @@ namespace
         scratch.push_back(s);
     }
 
+    // Each using-declaration of a block, whose statements are the scratch's from mark, with the one of its last name before
+    // it there (UsingNameDecl::besideInBlock).
+    void linkUsingDeclarations(size_t mark)
+    {
+      std::vector<UsingNameDecl*> declared;
+      size_t head = SIZE_MAX;               // (a switch's: those before its first label, which are in scope in every group)
+      for (size_t i = mark; i < scratch.size(); ++i)
+      {
+        auto* s = static_cast<Stmt*>(scratch[i]);
+        if (isKpp() && (s->kind == NodeKind::CaseStmt || s->kind == NodeKind::DefaultStmt))
+        {
+          head = std::min(head, declared.size());
+          declared.resize(head); // each group is a scope of its own (design.md, No implicit fallthrough, rule 4)
+        }
+        if (s->kind == NodeKind::DeclStmt)
+          for (Decl* d : static_cast<DeclStmt*>(s)->decls)
+            if (auto* u = static_cast<UsingNameDecl*>(d); d->kind == NodeKind::UsingNameDecl && !u->isEnum && !u->name.empty() && u->name.last().symbol != UINT32_MAX)
+            {
+              auto same = std::find_if(declared.rbegin(), declared.rend(), [&](const UsingNameDecl* o) { return o->name.last().symbol == u->name.last().symbol; });
+              if (same != declared.rend())
+                u->besideInBlock = *same;
+              declared.push_back(u);
+            }
+      }
+    }
+
     Stmt* parseBlockAfter(BlockStmt* b)
     {
       if (!expect(P::LBrace, "expected '{'"))
         return b;
       size_t mark = scratch.size();
+      const size_t usingsBefore = usingNames;
       LocalNamesMark blockNames{localNames, localNames.size()};
       while (!at(P::RBrace) && !at(TokenKind::End))
       {
@@ -8375,6 +8403,8 @@ namespace
         if (s && isKpp() && (s->kind == NodeKind::CaseStmt || s->kind == NodeKind::DefaultStmt))
           localNames.resize(blockNames.mark); // each group is a scope of its own (design.md, No implicit fallthrough, rule 4)
       }
+      if (usingNames > usingsBefore + 1)
+        linkUsingDeclarations(mark);
       if (isKpp())
         implicitElses(mark, pos);
       b->stmts = makeSpan<Stmt*>(mark);
@@ -11611,6 +11641,7 @@ namespace
     // SizeType is a local type, and `(count) - 1` subtracts where count is a local variable, whatever the program's names
     // are (localNameKind). A block, a statement and (in kpp) a case label drop the names declared in them.
     std::vector<std::pair<uint32_t, bool>> localNames;
+    size_t usingNames = 0; // how many using-declarations it has parsed (parseBlockAfter)
     // The value variables of the for constexpr loops being parsed (`for constexpr (auto a :
     // alternatives(U))`): `a.type` names a type (design.md 8.5).
     std::vector<uint32_t> descriptorNames;

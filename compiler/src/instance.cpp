@@ -303,6 +303,8 @@ Decl* InstanceCopier::decl(const Decl* d)
       auto* c = raw(static_cast<const UsingNameDecl*>(d));
       decls[const_cast<Decl*>(d)] = c;
       c->name = name(c->name);
+      if (auto beside = decls.find(c->besideInBlock); beside != decls.end())
+        c->besideInBlock = static_cast<UsingNameDecl*>(beside->second);
       copy = c;
       break;
     }

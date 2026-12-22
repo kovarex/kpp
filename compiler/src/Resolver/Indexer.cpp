@@ -514,7 +514,11 @@ auto GlobalScope::Impl::indexFunctionLocalTypes(FunctionDecl* f, Scope* scope) -
 auto GlobalScope::Impl::localUsingTarget(UsingNameDecl* u, Scope* scope, const LocalStack* locals) -> Decl*
 {
   Lookup l = lookupQualified(u->name, scope, locals, 0);
-  return l.decl && l.decl->kind != NodeKind::FunctionDecl ? l.decl : nullptr;
+  // (functions that the namespace's own using-declaration names are functions too, and others may stand beside it,
+  // `namespace relay { using one::pick; int pick(char); }`: until 2026-12-22 `using relay::pick;` in a block brought in
+  // one's alone, and `pick('c')` called one's pick(int) without a word)
+  const Decl* named = throughUsing(l.decl, 0);
+  return named && named->kind != NodeKind::FunctionDecl ? l.decl : nullptr;
 }
 
 auto GlobalScope::Impl::usingEnumerator(Decl* d, int depth) -> Decl*

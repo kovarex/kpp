@@ -312,7 +312,15 @@ inline bool absentMemberInit(const ClassDecl* cls, const FunctionDecl::CtorInit&
 struct UsingAliasDecl : Decl { uint32_t name; Type* type; };
 struct UsingDirectiveDecl : Decl { QualifiedName name; };
 // isPack: `using Ts::operator()...;`, the name of each element of the pack Ts.
-struct UsingNameDecl : Decl { QualifiedName name; bool isEnum = false; bool isPack = false; };
+struct UsingNameDecl : Decl
+{
+  QualifiedName name;
+  bool isEnum = false;
+  bool isPack = false;
+  // The using-declaration of the same last name before it in the same block, whose functions are overloads of its own there
+  // ([namespace.udecl]).
+  UsingNameDecl* besideInBlock = nullptr;
+};
 // Whether a class's `using X::Y;` inherits a base's constructors rather than naming a member: `using Base::Base;`, or
 // its last name a base class's own (`using BaseType::TFutureBase;` in a class deriving from TFutureBase<ResultType>,
 // Unreal's Future.h, BaseType its alias); such a declaration is no name in the class.

@@ -1,0 +1,92 @@
+// spec: two using-declarations of one name in a block (`using one::pick; using two::pick;`) bring the functions of both, one overload set there, as C++'s [namespace.udecl] has it: a call takes the best of them wherever each stands (`1 2 3`), a global of the name is no candidate, a function that two of them bring is one (`1 4`), one that names a namespace's own using-declaration brings the functions beside it too (`14 14`), an inner block's hide the outer block's (`2 2`, then `1 2`), and those before a switch's first label are its groups' too; in a template, a call finds an argument's function beside them (`1 2 5`); clang prints the same
+namespace one
+{
+  int pick(int) { return 1; }
+}
+namespace two
+{
+  int pick(double) { return 2; }
+}
+namespace three
+{
+  int pick(const char*) { return 3; }
+}
+namespace relay
+{
+  using one::pick;
+  int pick(char) { return 4; }
+}
+namespace own
+{
+  struct Word { int size; };
+  int pick(const Word&) { return 5; }
+}
+int pick(char) { return 30; }
+int both()
+{
+  using one::pick;
+  using two::pick;
+  return pick(1) * 10 + pick(1.5);
+}
+int relayed()
+{
+  using relay::pick;
+  return pick(1) * 10 + pick('c');
+}
+int relayedFirst()
+{
+  using relay::pick;
+  using one::pick;
+  return pick(1) * 10 + pick('c');
+}
+int listed(int which)
+{
+  using three::pick, two::pick, one::pick;
+  switch (which)
+  {
+    case 1: return pick(1);
+    case 2: return pick(1.5);
+    default: return pick("three");
+  }
+}
+int switched(int which)
+{
+  switch (which)
+  {
+    using one::pick;
+    using two::pick;
+    case 1: return pick(1);
+    default: return pick(1.5);
+  }
+}
+template<typename T>
+int picked(const T& value)
+{
+  using one::pick;
+  using two::pick;
+  return pick(value);
+}
+int main()
+{
+  std::println(both(), " | ", listed(1), " ", listed(2), " ", listed(3), " | ", switched(1), " ", switched(2));
+  int first = 0, second = 0;
+  {
+    using one::pick;
+    using relay::pick;
+    first = pick(1);
+    second = pick('c');
+  }
+  std::println(first, " ", second, " | ", relayed(), " ", relayedFirst());
+  {
+    using one::pick;
+    using two::pick;
+    {
+      using two::pick;
+      std::println(pick(1), " ", pick(1.5));
+    }
+    auto inner = [](auto value) { return pick(value); };
+    std::println(inner(1), " ", inner(1.5));
+  }
+  std::println(picked(1), " ", picked(1.5), " ", picked(own::Word{7}), " | ", pick('c'));
+  return 0;
+}

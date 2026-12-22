@@ -1458,8 +1458,12 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
       {
         // A block's using-declaration of functions (Walker::declareLocal): the overload set it
         // names, which hides the outer scopes' functions of the name in the block
-        // ([namespace.udecl]; until 2026-11-05 the global function of the name was called).
-        Lookup target = usingTarget(static_cast<UsingNameDecl*>(d), depth + 1);
+        // ([namespace.udecl]; until 2026-11-05 the global function of the name was called),
+        // together with what the block's other ones of the name before it bring.
+        Lookup target = withNamespaceUsings(usingTarget(static_cast<UsingNameDecl*>(d), depth + 1), depth + 1);
+        for (auto* u = static_cast<UsingNameDecl*>(d)->besideInBlock; u; u = u->besideInBlock)
+          if (Lookup beside = usingTarget(u, depth + 1); beside.decl)
+            target = target.decl ? sameNameTogether(beside, target, depth + 1) : beside;
         if (!target.decl)
           continue;
         out = target;
@@ -1734,9 +1738,11 @@ auto GlobalScope::Impl::throughUsing(Decl* d, int depth) -> Decl*
 
 auto GlobalScope::Impl::sameNameTogether(const Lookup& a0, const Lookup& b0, int depth) -> Lookup
 {
-  if (a0.decl == b0.decl || (a0.scope && a0.scope == b0.scope))
+  if ((a0.decl == b0.decl && a0.overloads == b0.overloads) || (a0.scope && a0.scope == b0.scope))
     return a0;
-  if (Decl* entity = throughUsing(a0.decl, depth); entity && entity == throughUsing(b0.decl, depth))
+  Decl* entity = throughUsing(a0.decl, depth);
+  const bool one = entity && entity == throughUsing(b0.decl, depth);
+  if (one && entity->kind != NodeKind::FunctionDecl)
     return a0;
   // (a using-declaration of functions: the functions it names)
   Lookup a = withNamespaceUsings(a0, depth);
@@ -1752,7 +1758,16 @@ auto GlobalScope::Impl::sameNameTogether(const Lookup& a0, const Lookup& b0, int
     return true;
   };
   if (onlyFunctions(a) && onlyFunctions(b))
-    return mergeOverloads(a, b);
+  {
+    // (the one function first in both, and another beside it in one of them, `namespace relay { using one::pick; int
+    // pick(char); }` and one: until 2026-12-22 the first of the two lookups was all that was found, and a call of a char
+    // took one's pick(int) without a word where relay came second)
+    auto inA = [&](const Entry& e) { return std::any_of(a.overloads->begin(), a.overloads->end(), [&](const Entry& o) { return o.decl == e.decl; }); };
+    const bool noMore = one && (!a.overloads || !b.overloads || std::all_of(b.overloads->begin(), b.overloads->end(), inA));
+    return noMore ? a0 : mergeOverloads(a, b);
+  }
+  if (one)
+    return a0;
   Lookup out = a0;
   out.ambiguousWith = b0.decl;
   return out;
