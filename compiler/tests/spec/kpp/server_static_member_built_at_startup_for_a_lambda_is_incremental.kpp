@@ -1,0 +1,142 @@
+// spec: a static member of a class template's instance made for a lambda and built at the program's start (`Call<F>::size`, with a constructor and a destructor) follows an edit of the lambda's function in a compile server: it is built from the kept program, with the new lambda's value. Until 2026-12-22 the edit generated the program in full
+// steps: incremental
+//--- step: the program
+struct Entry
+{
+  Entry(i32 value) : value(value) { std::println("made ", value); }
+  ~Entry() { std::println("gone ", this.value); }
+  i32 value;
+};
+
+template<typename F>
+struct Call
+{
+  static Entry size;
+};
+
+template<typename F>
+Entry Call<F>::size = Entry(i32(sizeof(F)));
+
+template<typename F>
+i32 sizeOf(const F& f)
+{
+  i32 a = 0;
+  for (i32 k = 0; k < 2; ++k)
+    a += Call<F>::size.value;
+  return a + f();
+}
+
+i32 main()
+{
+  i64 one = 1, two = 2;
+  std::println(sizeOf([one, two] { return i32(one + two); }));
+  return 0;
+}
+// expect: made 16
+// expect: 35
+// expect: gone 16
+//--- step: the lambda's body edited
+struct Entry
+{
+  Entry(i32 value) : value(value) { std::println("made ", value); }
+  ~Entry() { std::println("gone ", this.value); }
+  i32 value;
+};
+
+template<typename F>
+struct Call
+{
+  static Entry size;
+};
+
+template<typename F>
+Entry Call<F>::size = Entry(i32(sizeof(F)));
+
+template<typename F>
+i32 sizeOf(const F& f)
+{
+  i32 a = 0;
+  for (i32 k = 0; k < 2; ++k)
+    a += Call<F>::size.value;
+  return a + f();
+}
+
+i32 main()
+{
+  i64 one = 1, two = 2;
+  std::println(sizeOf([one, two] { return i32(one + two + 1); }));
+  return 0;
+}
+// expect: made 16
+// expect: 36
+// expect: gone 16
+//--- step: it captures one variable less
+struct Entry
+{
+  Entry(i32 value) : value(value) { std::println("made ", value); }
+  ~Entry() { std::println("gone ", this.value); }
+  i32 value;
+};
+
+template<typename F>
+struct Call
+{
+  static Entry size;
+};
+
+template<typename F>
+Entry Call<F>::size = Entry(i32(sizeof(F)));
+
+template<typename F>
+i32 sizeOf(const F& f)
+{
+  i32 a = 0;
+  for (i32 k = 0; k < 2; ++k)
+    a += Call<F>::size.value;
+  return a + f();
+}
+
+i32 main()
+{
+  i64 one = 1;
+  std::println(sizeOf([one] { return i32(one + 1); }));
+  return 0;
+}
+// expect: made 8
+// expect: 18
+// expect: gone 8
+//--- step: undone
+struct Entry
+{
+  Entry(i32 value) : value(value) { std::println("made ", value); }
+  ~Entry() { std::println("gone ", this.value); }
+  i32 value;
+};
+
+template<typename F>
+struct Call
+{
+  static Entry size;
+};
+
+template<typename F>
+Entry Call<F>::size = Entry(i32(sizeof(F)));
+
+template<typename F>
+i32 sizeOf(const F& f)
+{
+  i32 a = 0;
+  for (i32 k = 0; k < 2; ++k)
+    a += Call<F>::size.value;
+  return a + f();
+}
+
+i32 main()
+{
+  i64 one = 1, two = 2;
+  std::println(sizeOf([one, two] { return i32(one + two); }));
+  return 0;
+}
+// expect: made 16
+// expect: 35
+// expect: gone 16

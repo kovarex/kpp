@@ -1,4 +1,5 @@
-// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "When codegen runs in full"): an enumerator taken out whose name other code names as a string (`Color::fromStr("Blue")`) leaves the string in that code's module, where a build from scratch defines it, and not among the shared declarations, where the enumeration's str() had it: codegen in full; put back, the string is the shared declarations' again
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): an enumerator taken out whose name other code names as a string (`Color::fromStr("Blue")`) leaves the string in that code's module, where a build from scratch defines it, and not among the shared declarations, where the enumeration's str() had it (until 2026-12-22 codegen in full); put back, the string is the shared declarations' again
+// steps: incremental
 //--- step: the program
 i32 main()
 {
@@ -20,7 +21,6 @@ i32 main()
   return 0;
 }
 // expect: false 2 Green
-// log: no more, which other code names
 //--- file: color.kpp
 enum class Color : u8
 {

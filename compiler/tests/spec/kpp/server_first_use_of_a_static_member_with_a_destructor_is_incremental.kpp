@@ -1,0 +1,110 @@
+// spec: the first use of a static member of a class template's instance with a destructor (`Registry<i32>::entry`) is built from the kept program by a compile server: destroyed at the end in the reverse order of a build from scratch's, and its last use taken out again. Until 2026-12-22 a first use of one generated the program in full
+// steps: incremental
+//--- step: the program
+struct Entry
+{
+  Entry(i32 value) : value(value) {}
+  ~Entry() { std::println("gone ", this.value); }
+  i32 value;
+};
+
+template<typename T>
+struct Registry
+{
+  static Entry entry;
+  static i32 ask() { return This::entry.value; }
+};
+
+template<typename T>
+Entry Registry<T>::entry = Entry(i32(sizeof(T)));
+
+i32 main()
+{
+  std::println(Registry<i64>::ask());
+  return 0;
+}
+// expect: 8
+// expect: gone 8
+//--- step: another instance's used
+struct Entry
+{
+  Entry(i32 value) : value(value) {}
+  ~Entry() { std::println("gone ", this.value); }
+  i32 value;
+};
+
+template<typename T>
+struct Registry
+{
+  static Entry entry;
+  static i32 ask() { return This::entry.value; }
+};
+
+template<typename T>
+Entry Registry<T>::entry = Entry(i32(sizeof(T)));
+
+i32 main()
+{
+  std::println(Registry<i64>::ask());
+  std::println(Registry<i32>::ask());
+  return 0;
+}
+// expect: 8
+// expect: 4
+// expect: gone 8
+// expect: gone 4
+//--- step: a line added
+struct Entry
+{
+  Entry(i32 value) : value(value) {}
+  ~Entry() { std::println("gone ", this.value); }
+  i32 value;
+};
+
+template<typename T>
+struct Registry
+{
+  static Entry entry;
+  static i32 ask() { return This::entry.value; }
+};
+
+template<typename T>
+Entry Registry<T>::entry = Entry(i32(sizeof(T)));
+
+i32 main()
+{
+  std::println(Registry<i64>::ask());
+  std::println(Registry<i32>::ask());
+  std::println("end");
+  return 0;
+}
+// expect: 8
+// expect: 4
+// expect: end
+// expect: gone 8
+// expect: gone 4
+//--- step: the first instance's last use gone
+struct Entry
+{
+  Entry(i32 value) : value(value) {}
+  ~Entry() { std::println("gone ", this.value); }
+  i32 value;
+};
+
+template<typename T>
+struct Registry
+{
+  static Entry entry;
+  static i32 ask() { return This::entry.value; }
+};
+
+template<typename T>
+Entry Registry<T>::entry = Entry(i32(sizeof(T)));
+
+i32 main()
+{
+  std::println(Registry<i32>::ask());
+  return 0;
+}
+// expect: 4
+// expect: gone 4

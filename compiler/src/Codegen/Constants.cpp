@@ -1093,8 +1093,13 @@ auto codegen::Emitter::addDefinition(const std::string& name, const std::string&
       definition.emitted = std::make_unique<Instantiation>(
         onDemand ? Instantiation{onDemandNow.writer, {}, nullptr, currentModule, "", "", 0} : emittingNow);
   }
-  else if (!ownItself && name == owner && !onDemand && (!emittingNow.args.empty() || emittingNow.classTy || !definition.layouts.empty()))
-    definition.emitted = std::make_unique<Instantiation>(emittingNow); // an instance, or a user of layouts: emitted again when they change
+  else if (!ownItself && name == owner && !onDemand &&
+           (!emittingNow.args.empty() || emittingNow.classTy || !definition.layouts.empty() || declaredInFunction(emittingNow.f)))
+    // An instance, or a user of layouts: emitted again when they change. And a member function of a class that a function
+    // declares, which goes with that function's body (rebuildModules, goneDecl). Until 2026-12-22 a static one that used no
+    // class had no record, and stayed: an edit of its body changed nothing, silently (spec
+    // kpp/server_static_member_function_of_a_local_class_follows_its_edit).
+    definition.emitted = std::make_unique<Instantiation>(emittingNow);
   else if (onDemand && !ownOperator && !definition.layouts.empty())
     definition.emitted = std::make_unique<Instantiation>(Instantiation{onDemandNow.writer, {}, nullptr, currentModule, "", "", 0});
   if (!ownItself && !ownOperator && !definition.emitted && !definition.positions.empty())
@@ -1432,6 +1437,7 @@ auto codegen::Emitter::prepareModuleTexts() -> void
   sh.homeNameDeclared.clear();
   sh.namedBySharedGlobals.clear();
   sh.namedBySharedDeclared.clear();
+  sh.sharedReferences.clear();
   // Three parts that share nothing, at once: the shared declarations' scans (the functions they declare and name, the type
   // lines) and the homed globals' on a thread each, beside the debug classes' definitions here, which take the emitters'
   // threads. Each part reads `decls`' text, finished before, and writes its own tables. (One after another, the scans were

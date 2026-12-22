@@ -1,0 +1,32 @@
+// spec: the first call of a C function is built from the kept program by a compile server: its declaration goes into the shared declarations where a build from scratch has it. Until 2026-12-22 it generated the program in full
+// steps: incremental
+//--- step: the program
+extern "C" i32 abs(i32 value);
+
+i32 main()
+{
+  i32 a = -4;
+  std::println(a);
+  return 0;
+}
+// expect: -4
+//--- step: a first call
+extern "C" i32 abs(i32 value);
+
+i32 main()
+{
+  i32 a = -4;
+  std::println(abs(a));
+  return 0;
+}
+// expect: 4
+//--- step: undone
+extern "C" i32 abs(i32 value);
+
+i32 main()
+{
+  i32 a = -4;
+  std::println(a);
+  return 0;
+}
+// expect: -4

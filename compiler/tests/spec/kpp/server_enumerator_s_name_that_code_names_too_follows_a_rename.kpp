@@ -1,0 +1,114 @@
+// spec: a string that is an enumerator's name and that code names too (`println("Left")`) stays the code's when the enumerator is renamed or its name comes back, and a compile server builds each of the edits from the kept program: the string is among the shared declarations while the enumeration's str() names it, else each module that names it defines it. Until 2026-12-22 such a rename generated the program in full
+// steps: incremental
+//--- step: the program
+enum class Side { Left, Right };
+
+void other()
+{
+  std::println("none");
+}
+
+i32 main()
+{
+  std::println(Side::Left.str());
+  other();
+  return 0;
+}
+// expect: Left
+// expect: none
+//--- step: the enumerator's name a string of code too
+enum class Side { Left, Right };
+
+void other()
+{
+  std::println("Left");
+}
+
+i32 main()
+{
+  std::println(Side::Left.str());
+  other();
+  return 0;
+}
+// expect: Left
+// expect: Left
+//--- step: the enumerator renamed
+enum class Side { Start, Right };
+
+void other()
+{
+  std::println("Left");
+}
+
+i32 main()
+{
+  std::println(Side::Start.str());
+  other();
+  return 0;
+}
+// expect: Start
+// expect: Left
+//--- step: renamed back
+enum class Side { Left, Right };
+
+void other()
+{
+  std::println("Left");
+}
+
+i32 main()
+{
+  std::println(Side::Left.str());
+  other();
+  return 0;
+}
+// expect: Left
+// expect: Left
+//--- step: the code's string gone
+enum class Side { Left, Right };
+
+void other()
+{
+  std::println("none");
+}
+
+i32 main()
+{
+  std::println(Side::Left.str());
+  other();
+  return 0;
+}
+// expect: Left
+// expect: none
+//--- step: the enumerator renamed alone
+enum class Side { Start, Right };
+
+void other()
+{
+  std::println("none");
+}
+
+i32 main()
+{
+  std::println(Side::Start.str());
+  other();
+  return 0;
+}
+// expect: Start
+// expect: none
+//--- step: its old name a string of code
+enum class Side { Start, Right };
+
+void other()
+{
+  std::println("Left");
+}
+
+i32 main()
+{
+  std::println(Side::Start.str());
+  other();
+  return 0;
+}
+// expect: Start
+// expect: Left

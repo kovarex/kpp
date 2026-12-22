@@ -574,10 +574,11 @@ namespace codegen
     std::unordered_map<const Ty*, NameWritten> namesWritten;
     // A variable template's object for some arguments (Emitter::variableTemplateObject: `@"isSmall<Holder>"`, defined in the
     // shared declarations by its first use), by its IR name: the variable template as it was named, the value's key in
-    // variableValues (empty: its fold took none), the type its definition gives it and the one its value is converted to, and
-    // which of the definitions it is (a scalar constant's, a class object's, a global's). A server's build makes its
-    // definition again with the value asked again, and puts it in the kept one's place where it changed (rebuildModules,
-    // constantLines).
+    // variableValues (empty: its fold took none), the type its definition gives it and the one its value is converted to,
+    // which of the definitions it is (a scalar constant's, a class object's, a global's), and the types its name holds (its
+    // arguments, the class it is a member of: made for a lambda's closure, it goes with that, globalsGone). A server's build
+    // makes its definition again with the value asked again, and puts it in the kept one's place where it changed
+    // (rebuildModules, constantLines).
     struct VariableObject
     {
       VariableDecl* v = nullptr;
@@ -585,8 +586,9 @@ namespace codegen
       const Ty* type = nullptr;
       const Ty* valueType = nullptr;
       enum class Kind : uint8_t { Scalar, Object, Global } kind = Kind::Scalar;
+      std::vector<const Ty*> named;
     };
-    std::map<std::string, VariableObject> variableObjects;
+    std::map<std::string, VariableObject, std::less<>> variableObjects;
     std::mutex variableValuesMutex; // (the four: emitters take them on every thread)
     NameKeyMap<std::string> threadLocalInits; // a thread_local global built per thread -> the function building it
     std::vector<NameKeySet> vtablesIn; // per module: the vtables it already has
@@ -661,6 +663,18 @@ namespace codegen
     // Each of those by its name: the member and the instance (--debug-info: an edit that moves the member's line makes its
     // DIGlobalVariable again, rebuildLLVM, as it does a global's).
     NameKeyMap<std::pair<VariableDecl*, const Ty*>> instanceGlobalMembers;
+    // A compile server's: the global constants that the text of the shared declarations still defines and nothing else here
+    // knows any more, a static member of a class template's instance or a variable template's object, made for a type that is
+    // no more (an old lambda's closure) or that no text names. A use makes one anew: its new definition takes the old one's
+    // place in the text, or the old one goes from it once no text is found to name it (rebuildModules).
+    std::set<std::string> globalsGone;
+    // Those, and the strings that such a constant or an edited enumeration's function named, that an edit's dropped texts named
+    // and no text emitted since does: whether another text does is asked by the first build without errors that writes its
+    // modules.
+    std::set<std::string> globalsUnchecked;
+    // The names of the types that are no more (`%closure.X`, `%struct.X`) whose lines that text still has: the line of another
+    // type of the name takes the old one's place.
+    std::set<std::string, std::less<>> typeLinesGone;
     NameSet declaredNames;                               // IR names with a declare/define line
     std::atomic<size_t> functions{0};                    // functions defined (result.functions once done)
     std::unordered_map<const Ty*, ClosureInfo> closures; // keyed by the lambda type (one per enclosing instantiation)

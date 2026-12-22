@@ -1,0 +1,90 @@
+// spec: a string that a constant static member made for a lambda names (`Labels<F>::name`) and code names too is defined where a build from scratch defines it after each edit in a compile server: among the shared declarations while the member names it, else in the modules whose code names it
+// steps: incremental
+//--- step: the program
+struct Name { const char* text; };
+
+template<typename F>
+struct Labels
+{
+  static constexpr Name name = {"first"};
+  static const Name* at() { return &This::name; }
+};
+
+template<typename F>
+const char* label(F) { return Labels<F>::at()->text; }
+
+i32 main()
+{
+  i32 a = 1;
+  std::println(label([a]() { return a; }));
+  std::println("first");
+  return 0;
+}
+// expect: first
+// expect: first
+//--- step: the lambda edited
+struct Name { const char* text; };
+
+template<typename F>
+struct Labels
+{
+  static constexpr Name name = {"first"};
+  static const Name* at() { return &This::name; }
+};
+
+template<typename F>
+const char* label(F) { return Labels<F>::at()->text; }
+
+i32 main()
+{
+  i32 a = 2;
+  std::println(label([a]() { return a; }));
+  std::println("first");
+  return 0;
+}
+// expect: first
+// expect: first
+//--- step: the code's string gone
+struct Name { const char* text; };
+
+template<typename F>
+struct Labels
+{
+  static constexpr Name name = {"first"};
+  static const Name* at() { return &This::name; }
+};
+
+template<typename F>
+const char* label(F) { return Labels<F>::at()->text; }
+
+i32 main()
+{
+  i32 a = 2;
+  std::println(label([a]() { return a; }));
+  std::println("second");
+  return 0;
+}
+// expect: first
+// expect: second
+//--- step: undone
+struct Name { const char* text; };
+
+template<typename F>
+struct Labels
+{
+  static constexpr Name name = {"first"};
+  static const Name* at() { return &This::name; }
+};
+
+template<typename F>
+const char* label(F) { return Labels<F>::at()->text; }
+
+i32 main()
+{
+  i32 a = 1;
+  std::println(label([a]() { return a; }));
+  std::println("first");
+  return 0;
+}
+// expect: first
+// expect: first

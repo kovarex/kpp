@@ -430,8 +430,8 @@ elsewhere it lists every root each build. Then, by what changed:
   module or in the shared definitions every module carries (a release build's); its own methods, emitted again; its
   values and its count where code took their addresses, constant data in every module; its debug type in the modules
   whose pieces hold it. A string of an enumerator's name that those functions name first goes into the shared
-  declarations, homed in one module as a build from scratch homes it; one they name no more leaves them, unless other
-  code names it (its module's own string in a build from scratch: codegen in full).
+  declarations, homed in one module as a build from scratch homes it; one that no shared text names any more leaves
+  them, and each module whose own code names it defines it itself.
 - **A template's body:** its instances are copied from the new body and checked again, each with its own
   arguments. An instance that their old checks asked for and nothing asks for now (the edit took out the call that
   made it) is taken out, with what only it asked for, once the edited files are walked again.
@@ -522,12 +522,18 @@ decided before, of a parameter of an arithmetic, pointer or enumeration type, it
 on demand (an instance, a defaulted function) that no text reaches any more, its last call edited out, is dropped with
 what only it named, since a build from scratch would not make it; so is a helper written once for the program (Windows'
 `kpp_destroy_unwinding`, which destroys an object whose destructor may throw while an exception unwinds) that no text
-names any more. Then it assembles again only the modules whose definitions changed, and the back end compiles only those
-whose text is new. A field's address is its offset in bytes (`getelementptr inbounds i8, ptr %p, i64 16`), not its
-number in its class's struct type, so code names a class's type to reach its fields no more (`StructInfo::fieldOffsets`):
-after a data member is added, the code that reaches only fields that kept their offsets is the text it was, and so is
-a module that holds no other (the game's Inserter given a data member in the middle of its others: 16 of its 33 debug
-modules compiled again).
+names any more, and so is a global made on demand (a static member of a class template's instance, a variable template's
+object), with the functions that build and destroy it. One made for an edited function's lambda
+(`FunctionOnHeap<closure>::operations`) goes with the old closure, and the first use of the new closure's, which has the
+same name, makes it anew. What the emission adds to the shared declarations, which every module takes its share of (the
+first use of such a global, of a string that one names, of a C function or of a type, the type of a closure that
+captures other variables now), goes into their text where a build from scratch has it, and the modules that define it
+or hold what changed are assembled again. Then it assembles again only the modules whose definitions changed, and the
+back end compiles only those whose text is new. A field's address is its offset in bytes
+(`getelementptr inbounds i8, ptr %p, i64 16`), not its number in its class's struct type, so code names a class's type
+to reach its fields no more (`StructInfo::fieldOffsets`): after a data member is added, the code that reaches only
+fields that kept their offsets is the text it was, and so is a module that holds no other (the game's Inserter given a
+data member in the middle of its others: 16 of its 33 debug modules compiled again).
 
 To find what an edit reaches, codegen asks every definition of the program, on all its threads. Each keeps the answers
 that do not change while it stays: whose instance it is, its text's hash, the names whose addresses the text takes, and
@@ -584,10 +590,11 @@ is the one codegen kept: it stays as it was, its layout and debug definition wit
 
 Codegen runs again in full on the kept program when it cannot follow a change by itself, and the log says why: a
 lambda or a local type was renumbered (one added or removed above another in its file: its name is its number in the
-file), an enumerator's name taken out of an enumeration that other code names as a string, a constant global (no constructor to emit again) of a class template, or whose new definition names what the
-old one did not (a new string literal) or is built at startup now (the function its initializer calls reads a global
-that is), read an edited function or constant, a global built at startup whose initializer is a constant now (its
-readers fold it), an enumeration with a value computed
+file), a C variable, or an enumeration's list of values or its count as an object, is used first, a constant global (no
+constructor to emit again) of a class template, or whose new definition names what the old one did not (a new string
+literal) or is built at startup now (the function its initializer calls reads a global that is), read an edited
+function or constant, a global built at startup whose initializer is a constant now (its readers fold it), an
+enumeration with a value computed
 by code (`Front = start()`) read an edited function (the code that uses its values holds them as numbers; one whose
 values are all written as numbers has its own functions emitted again), a declaration whose walk read a changed name
 has a default argument that is no literal or enumerator deciding what it decided before (its callers hold its value),
