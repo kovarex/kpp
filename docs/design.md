@@ -2123,11 +2123,11 @@ means the same.
   entity states the same one: `private` and `private(file)` are one audience.
 - Outside a class, a name is hidden from code outside its audience: it is not found there, and it clashes with nothing
   there. When nothing else is found, the error names the nearest hidden declaration ("'helper' is private to PATH"), for
-  `ns::helper` and argument-dependent lookup too. Within one namespace, two declarations of a name clash only where their
-  audiences overlap. Along file, package, its parent packages, library and program, the narrower one hides the wider one
-  within its own audience, and functions join as the file's do (below): the narrower function is a candidate beside the
-  wider ones and hides the one of its parameters. The namespace and function-list audiences hide nothing: an overlap
-  with one is the clash error.
+  `ns::helper`, argument-dependent lookup and what a using-declaration names (`using ::helper;`) too. Within one
+  namespace, two declarations of a name clash only where their audiences overlap. Along file, package, its parent
+  packages, library and program, the narrower one hides the wider one within its own audience, and functions join as the
+  file's do (below): the narrower function is a candidate beside the wider ones and hides the one of its parameters. The
+  namespace and function-list audiences hide nothing: an overlap with one is the clash error.
 - An audience hides a name, not its entity: a global function may take or return a type of a narrower audience, and a
   global class may derive from one. A template is made once for the program, and its body sees what its definition's
   place sees.
@@ -2272,11 +2272,12 @@ by one, again at every upstream update.
 
 - `private` goes before the whole declaration (`private template<typename T> struct Box {...};`) and applies to every
   name it declares: a function, a variable or constant, a class, an enum, an alias, a template. A private
-  using-declaration (`private using Tracking::Marker;`) declares its name in its file as what it names; the functions
-  it names are the file's candidates beside the global functions of their name, as its private functions are. A
-  private using-directive (`private using namespace Sky;`) finds its namespace's names for its file's code alone, as a
-  using-directive written there finds them for the whole program: at the level of the namespace around both, beside
-  that level's names (a type both declare is ambiguous, the functions of a name are one overload set). A
+  using-declaration (`private using Tracking::Marker;`) declares its name in its file as what it names, which is never
+  itself (`private using ::count;` names the global count); the functions it names are the file's candidates beside the
+  global functions of their name, as its private functions are. A private using-directive (`private using namespace
+  Sky;`) finds its namespace's names for its file's code alone, as a using-directive written there finds them for the
+  whole program: at the level of the namespace around both, beside that level's names (a type both declare is
+  ambiguous, the functions of a name are one overload set). A
   using-directive's namespace is looked up among namespaces alone, no variable, member or type of its name hiding it,
   and through the other using-directives that reach it, written before it or after it at namespace scope (`using
   namespace lib;` and `using namespace units;` for lib::units); one that names no namespace is an error ("'units' is
@@ -3791,7 +3792,10 @@ everywhere, which is section 2's "every project symbol is visible everywhere". A
 - A using-declaration (`using Gpu::float4;`) declares its name as what it names, so it is in the same check: beside a
   class, an alias of another type or a variable of the name it is the error, beside an alias of the same type or
   another using-declaration of the same entity it is one name, of functions it joins the functions of the name, and of
-  a member of its own namespace it declares that member again.
+  a member of its own namespace it declares that member again. One that names nothing is an error where it is written, as
+  in C++ ("'std::tan' is not declared", "'price' is private to PATH"), whatever else of the name is visible there, and so
+  is a `using enum` of a name that is no enumeration, or of one that is only declared ("`using enum` names an
+  enumeration, and 'Shape' is none").
 - A name local to its file in C++ is the program's in kpp unless it is written `private` (section 15): a name in an
   unnamed namespace that another declaration also claims is an error, "a name local to its file in C++ (static, or in
   an unnamed namespace) is the program's in kpp: write private for a name of its file (design.md 15), or rename one

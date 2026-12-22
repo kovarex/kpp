@@ -1,0 +1,12 @@
+// spec: `using enum Other = Mode;` is no declaration, as in C++: `using enum` names an enumeration, whose enumerators it brings, and an alias is written without `enum`
+// found beside language/using_enum_of_no_enumeration_is_error (2026-12-22): it was the alias, without a word, and brought no enumerator
+// error: using_enum_with_an_alias_s_type_is_error.kpp:6: error: `using enum` names an enumeration that is declared, and an alias is written without `enum`: `using NAME = TYPE;`
+enum class Mode : u8 { Idle, Busy };
+
+using enum Other = Mode;
+
+i32 main()
+{
+  std::println(i32(Other::Busy));
+  return 0;
+}

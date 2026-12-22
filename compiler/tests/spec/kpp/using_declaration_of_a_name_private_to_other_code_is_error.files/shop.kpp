@@ -1,0 +1,11 @@
+private i32 price(i32 x) { return x + 1; }
+private struct Till { i32 cash = 3; };
+private enum class Coin : u8 { Penny, Dime };
+
+namespace shop
+{
+  private i32 rebate(i32 x) { return x - 1; }
+  private(open) i32 opened(i32 x) { return x * 2; }
+
+  i32 open(i32 x) { return opened(x) + price(x) + rebate(x) + Till().cash + i32(Coin::Dime); }
+}

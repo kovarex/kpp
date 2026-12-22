@@ -1,0 +1,55 @@
+// spec: `using enum` through an alias of an enum that depends on the template's parameters is an error, as the enum named itself is (templates/using_enum_of_an_enum_that_depends_on_the_template_parameters_is_error) and in C++ ([enum.udecl] 1): a class's alias, a block's, and an alias template's instance; one of an alias of the class template's own enum, the same in every instance, stays accepted
+// found beside language/using_enum_of_no_enumeration_is_error (2026-12-22): Holder<i32[4]>'s B was the primary Base's, 1, where the specialization's is 0, and the two functions' the global B, 70, all without a word
+// error: using_enum_through_an_alias_of_a_dependent_enum_is_error.kpp:23: error: `using enum Mine` names an enum that depends on the template's parameters, which C++ does not allow ([enum.udecl] 1): name its enumerators through it, `Mine::X`
+// error: using_enum_through_an_alias_of_a_dependent_enum_is_error.kpp:31: error: `using enum Kind` names an enum that depends on the template's parameters, which C++ does not allow ([enum.udecl] 1): name its enumerators through it, `Kind::X`
+// error: using_enum_through_an_alias_of_a_dependent_enum_is_error.kpp:37: error: `using enum KindOf<T>` names an enum that depends on the template's parameters, which C++ does not allow ([enum.udecl] 1): name its enumerators through it, `KindOf<T>::X`
+template <typename T> struct Base
+{
+  enum class Kind : u8 { A, B };
+};
+
+template <typename T, u32 N> struct Base<T[N]>
+{
+  enum class Kind : u32 { B, A };
+};
+
+template <typename T> using KindOf = Base<T>::Kind;
+
+const u32 B = 70;
+
+template <typename T> struct Holder : Base<T>
+{
+  using Mine = Base<T>::Kind;
+  using enum Mine;
+
+  static u32 b() { return u32(B); }
+};
+
+template <typename T> u32 throughBlockAlias()
+{
+  using Kind = Base<T>::Kind;
+  using enum Kind;
+  return u32(B);
+}
+
+template <typename T> u32 throughAliasTemplate()
+{
+  using enum KindOf<T>;
+  return u32(B);
+}
+
+template <typename T> struct Own
+{
+  enum class Kind : u8 { C, D };
+
+  using Mine = Kind;
+  using enum Mine;
+
+  static u32 d() { return u32(D); }
+};
+
+i32 main()
+{
+  std::println(Holder<i32[4]>::b(), " ", throughBlockAlias<i32[4]>(), " ", throughAliasTemplate<i32[4]>(), " ", Own<i32>::d());
+  return 0;
+}

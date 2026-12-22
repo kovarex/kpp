@@ -596,8 +596,9 @@ auto GlobalScope::Impl::privateBesideGlobals(const Lookup& l, uint32_t symbol, i
   for (size_t i = 0; i < sets.size(); ++i)
     for (const Entry& e : *sets[i])
     {
-      bool hidden = false;
-      if (e.decl && e.decl->kind == NodeKind::FunctionDecl && homeScope(static_cast<FunctionDecl*>(e.decl)) == setLevels[i])
+      // (one function by two ways, a private using-declaration of the global one, `private using ::price;`, is one candidate)
+      bool hidden = std::any_of(all.begin(), all.end(), [&](const Entry& n) { return n.decl == e.decl; });
+      if (!hidden && e.decl && e.decl->kind == NodeKind::FunctionDecl && homeScope(static_cast<FunctionDecl*>(e.decl)) == setLevels[i])
         for (const Entry& n : all)
           if (n.decl && n.decl->kind == NodeKind::FunctionDecl && (n.decl->filePrivate || (n.decl->audience && n.decl->audience != AUDIENCE_List)) &&
               sameFunction(static_cast<FunctionDecl*>(n.decl), static_cast<FunctionDecl*>(e.decl), true))
@@ -3416,16 +3417,27 @@ auto GlobalScope::Impl::lookupQualified(const QualifiedName& name, Scope* contex
 
 auto GlobalScope::Impl::lookupInScopeOrPrivate(Scope* s, Scope* context, uint32_t symbol, Lookup& out, int depth, const LocalStack* locals) -> bool
 {
+  // A using-declaration does not find itself: what `private using ::price;` names is the global price, which its own name
+  // hides in its file, and `using ::price;` at the top level names none that is declared nowhere else. Until 2026-12-22 both
+  // found themselves, the first's name then unusable and nothing said of the second.
+  auto other = [&](bool found)
+  {
+    if (!found || !locals || !locals->code || out.decl != locals->code || out.decl->kind != NodeKind::UsingNameDecl ||
+        (out.overloads && out.overloads->size() > 1))
+      return found;
+    out = {};
+    return false;
+  };
   auto widest = [&]
   {
     if (s == &root || s->library || (s->kind == ScopeKind::Namespace && !s->privateTo && anyNamespacePrivate.load(std::memory_order_relaxed)))
-      if (Scope* own = filePrivateScopeIn(privateFileFor(context, locals), s); own && lookupInScope(own, symbol, out, depth, false))
+      if (Scope* own = filePrivateScopeIn(privateFileFor(context, locals), s); own && other(lookupInScope(own, symbol, out, depth, false)))
         return true;
     // (`ns::helper`, `::helper`: a package's or a library's in the namespace, for its code, design.md 15)
     if (s->kind == ScopeKind::Namespace && !s->privateTo && !s->audience && anyAudience.load(std::memory_order_relaxed))
-      if (eachAudienceScopeIn(privateFileFor(context, locals), s, [&](Scope* own) { return lookupInScope(own, symbol, out, depth, false); }))
+      if (eachAudienceScopeIn(privateFileFor(context, locals), s, [&](Scope* own) { return other(lookupInScope(own, symbol, out, depth, false)); }))
         return true;
-    return lookupMember(s, symbol, out, depth); // (`X::name`: a member of X, never X's template parameter of that name)
+    return other(lookupMember(s, symbol, out, depth)); // (`X::name`: a member of X, never X's template parameter of that name)
   };
   const bool found = widest();
   // (what is private to a list of functions and classes there beside it, for their code: it hides nothing, and nothing hides it)

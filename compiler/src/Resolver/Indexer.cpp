@@ -575,7 +575,7 @@ auto GlobalScope::Impl::usingEnumerator(Decl* d, int depth) -> Decl*
   if (!d || d->kind != NodeKind::UsingNameDecl)
     return nullptr;
   auto* u = static_cast<UsingNameDecl*>(d);
-  if (u->isEnum || u->name.parts.size() < 2)
+  if (u->isEnum || (u->name.parts.size() < 2 && !u->name.global)) // (`using ::Busy;`: an unscoped enumeration's of the global namespace)
     return nullptr;
   // The lookup of the target may find this using-declaration again: `using BaseType::TFutureBase;` (Unreal
   // Engine's Future.h, a base's constructors by the base's name) declares TFutureBase in the class whose

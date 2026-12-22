@@ -613,6 +613,17 @@ auto GlobalScope::Impl::Walker::partsText(const QualifiedName& name) const -> st
   return out;
 }
 
+auto GlobalScope::Impl::Walker::absentNamed(const QualifiedName& name) -> Decl*
+{
+  // (`::name`: the global namespace's, whatever a namespace around the code declares of the name, `using ::name;` itself)
+  const uint32_t symbol = name.parts[0].symbol;
+  if (name.global)
+    for (Scope* s : {impl.privateScopeFor(scope, &locals), &impl.root})
+      if (Decl* absent = s ? s->findAbsent(symbol) : nullptr)
+        return absent;
+  return impl.lookupUnqualified(symbol, scope, &locals, 0).absent;
+}
+
 auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint32_t token, const NameExpr* at, bool dependentCall) -> void
 {
   if (probing && undeclaredSink && !(at && at == undeclaredLater) && !name.parts.empty() && name.parts[0].symbol != UINT32_MAX)
@@ -834,10 +845,10 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
   std::string message = "'" + std::string(spelled) + "' is not declared";
   if (name.parts[0].symbol == impl.symThisType)
     message = "`This` names the class the code is in, and this code is in none";
-  else if (Lookup again = impl.lookupUnqualified(name.parts[0].symbol, scope, &locals, 0); again.absent)
+  else if (Decl* absent = absentNamed(name))
   {
     // A false `when` declaration's name (design.md 19), which stopped the lookup.
-    std::string condition = conditionText(again.absent);
+    std::string condition = conditionText(absent);
     message = "'" + std::string(spelled) + "' exists only when " + condition + " holds: use it inside `if constexpr (" + condition + ")` or a `when` on it";
   }
   else if (std::string hidden = impl.hiddenBy(name.parts[0].symbol, file, scope, name.global ? &impl.root : nullptr); !hidden.empty())
@@ -4657,8 +4668,8 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
     }
     if (target.decl && (target.decl->kind == NodeKind::VariableDecl || enumeratorInInstance))
       l = target;
-    else if (noneInInstance)
-      l = Lookup{};
+    else if (noneInInstance || (target.found == Found::No && l.foundIn->kind == ScopeKind::Namespace))
+      l = Lookup{}; // (a namespace's that names nothing, its own error, checkUsingNamesSomething, declares nothing here either)
   }
   // A name of several functions without template arguments is typed as its first plain function, not as a template declared
   // before it, whose type no argument deduces here: an operator's candidates are chosen by its operands' types, so `out << hex`
@@ -13232,6 +13243,10 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         classUsing = l.foundIn->kind == ScopeKind::Class;
         l = target;
       }
+      // (a namespace's that names nothing: until 2026-12-22 the call resolved to nothing without a word, and what took its
+      // value had the error, "std::println with 2 arguments, which takes 1")
+      else if (target.found == Found::No && l.foundIn->kind == ScopeKind::Namespace)
+        l = Lookup{};
     }
     if ((!l.decl || l.decl->kind != NodeKind::FunctionDecl) && l.found != Found::Dependent && n->name.qualified() &&
         n->name.last().special == 2 && P(n->name.last().opToken) == P::Assign && c->args.size() == 1 && thisType)
@@ -19243,27 +19258,15 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
     {
       auto* u = static_cast<UsingNameDecl*>(d);
       Lookup l = impl.lookupQualified(u->name, scope, &locals, 0);
-      checkUsingEnumOfDependentType(u, l);
       if (l.found == Found::No)
       {
         ++stats.typesUnresolved;
         countUnresolved(u->name, u->token);
-        // A name its namespace does not declare (`using std::tan;` where the library has no tan, `using nowhere::thing;`)
-        // is an error where it is written, as in C++ ([namespace.udecl] 1): until 2026-12-13 nothing was said, and a call
-        // of the name went to whatever else of it was visible. Eigen's numext::tan, `using std::tan; return tan(x);`,
-        // called itself until the stack ran out (exit 139), where C++ runs std::tan. A class's member (`using Base::f;`)
-        // is left to the member lookup, and an instance's walk to its template's own, which said it.
-        if (!u->isEnum && !u->isPack && u->name.parts.size() > 1 && !u->name.typeQualifier && !activeSubst)
-        {
-          QualifiedName qualifier = u->name;
-          qualifier.parts.count -= 1;
-          Lookup q = lookupHere(qualifier);
-          if (q.found == Found::No || (q.decl && q.decl->kind == NodeKind::NamespaceDecl && !q.ambiguousWith))
-            reportUndeclared(u->name, u->token, nullptr, false);
-        }
       }
       else
         ++stats.typesResolved;
+      if (!checkUsingEnumOfDependentType(u, l))
+        checkUsingNamesSomething(u, l);
       checkUsingDeclaredMember(u);
       break;
     }
@@ -19532,7 +19535,64 @@ auto GlobalScope::Impl::checkInstanceUsingDeclarations(const Ty* cls, ClassDecl*
       w.checkUsingDeclaredMember(static_cast<UsingNameDecl*>(m));
 }
 
-auto GlobalScope::Impl::Walker::checkUsingEnumOfDependentType(const UsingNameDecl* u, const Lookup& l) -> void
+auto GlobalScope::Impl::Walker::checkUsingNamesSomething(const UsingNameDecl* u, const Lookup& l) -> void
+{
+  if (activeSubst || probing || !file || file->isImported || u->isPack || u->name.empty() || u->name.typeQualifier) // (an instance's: its template's own walk said it)
+    return;
+  // (`namespace a { using b::count; } namespace b { using a::count; }`: each names the other's, and nothing declares one)
+  bool nothing = l.found == Found::No;
+  const Decl* next = u->isEnum ? nullptr : l.decl;
+  for (int hops = 0; !nothing && next && next->kind == NodeKind::UsingNameDecl && !static_cast<const UsingNameDecl*>(next)->isEnum && hops < 8; ++hops)
+  {
+    nothing = next == u;
+    next = impl.usingTarget(static_cast<const UsingNameDecl*>(next), 0).decl;
+  }
+  if (nothing)
+  {
+    // A name its namespace does not declare (`using std::tan;` where the library has no tan, `using nowhere::thing;`)
+    // is an error where it is written, as in C++ ([namespace.udecl] 1): until 2026-12-13 nothing was said, and a call
+    // of the name went to whatever else of it was visible. Eigen's numext::tan, `using std::tan; return tan(x);`,
+    // called itself until the stack ran out (exit 139), where C++ runs std::tan. Until 2026-12-22 nothing was said of the
+    // global namespace's (`using ::tan;`), private to other code or declared nowhere, of a class's or an enumeration's
+    // outside a class (`using Side::Middle;`), nor of a `using enum`'s. A class's `using Base::f;` is left to the member
+    // lookup (checkUsingDeclaredMember).
+    if (!u->isEnum && u->name.parts.size() > 1 && u->parent && u->parent->kind == NodeKind::ClassDecl)
+    {
+      QualifiedName qualifier = u->name;
+      qualifier.parts.count -= 1;
+      Lookup q = lookupHere(qualifier);
+      if (q.found != Found::No && (!q.decl || q.decl->kind != NodeKind::NamespaceDecl || q.ambiguousWith))
+        return;
+    }
+    reportUndeclared(u->name, u->token, nullptr, false);
+    return;
+  }
+  if (!u->isEnum || l.found == Found::Dependent)
+    return;
+  // `using enum Shape;` of a class, a variable, a namespace, `using enum Side;` of an enumeration that is only declared:
+  // there is no enumerator to bring ([enum.udecl] 1). Until 2026-12-22 nothing was said, and the names it was to bring were
+  // looked up without it.
+  Decl* named = l.scope && l.scope->owner && l.scope->owner->kind == NodeKind::EnumDecl ? l.scope->owner : impl.throughUsing(l.decl, 0);
+  if (named && (named->kind == NodeKind::UsingAliasDecl || (named->kind == NodeKind::VariableDecl && (named->flags & DF_Typedef))))
+  {
+    NamedType written{};
+    written.kind = NodeKind::NamedType;
+    written.token = u->token;
+    written.name = u->name;
+    const Ty* t = types.unqualified(typeOf(&written));
+    if (!t || !t->isKnown() || types.isDependent(t)) // (its own error)
+      return;
+    if (t->kind == TyKind::Enum)
+      named = t->decl;
+  }
+  if (!named || named->kind != NodeKind::EnumDecl)
+    impl.reportCheckerError(file, u->token, "`using enum` names an enumeration, and '" + partsText(u->name) + "' is none");
+  else if (!static_cast<EnumDecl*>(named)->isDefinition)
+    impl.reportCheckerError(file, u->token, "`using enum` brings an enumeration's enumerators, and '" + partsText(u->name) +
+                                              "' is only declared (no definition in the program)");
+}
+
+auto GlobalScope::Impl::Walker::checkUsingEnumOfDependentType(const UsingNameDecl* u, const Lookup& l) -> bool
 {
   // `using enum Base<T>::Kind;` (or `using enum E;` of a parameter) in a template: an enum that depends on the template's
   // parameters, which C++ does not allow ([enum.udecl] 1), and which each instance may have another of, a specialization's.
@@ -19540,29 +19600,35 @@ auto GlobalScope::Impl::Walker::checkUsingEnumOfDependentType(const UsingNameDec
   // primary's, so that `B` in Holder<i32[4]> was the primary Base's Kind::B, 1, where the specialization Base<T[N]>
   // declares its own B, 0, silently. An enum of a class around the declaration (`using enum Kind;` beside a class template's
   // own `enum class Kind`), which C++ rejects too, is the same in every instance (a specialization declares its own), and
-  // stays accepted, as before.
+  // stays accepted, as before. An alias of such an enum (`using Kind = Base<T>::Kind; using enum Kind;`, `using enum
+  // KindOf<T>;`) is one too: until 2026-12-22 its enumerators were the primary's in a class, and none in a block, where
+  // `B` was whatever else of the name was declared, both silently.
   if (!u->isEnum || activeSubst || probing || !file || file->isImported || u->name.empty() || !inGenericTemplate())
-    return;
-  bool dependent = l.found == Found::Dependent;
-  if (!dependent && u->name.parts.size() > 1)
+    return false;
+  auto ofClassAround = [&](const Decl* e)
   {
     bool own = false;
-    if (l.decl && l.decl->kind == NodeKind::EnumDecl)
-      for (Scope* s = scope; s && !own; s = s->parent)
-        own = s->kind == ScopeKind::Class && s->owner && l.decl->parent == s->owner;
-    if (!own)
-    {
-      NamedType written{};
-      written.kind = NodeKind::NamedType;
-      written.token = u->token;
-      written.name = u->name;
-      written.name.parts.count -= 1;
-      const Ty* q = typeOf(&written);
-      dependent = q && q->isKnown() && types.isDependent(q);
-    }
-  }
+    for (Scope* s = scope; s && !own; s = s->parent)
+      own = s->kind == ScopeKind::Class && s->owner && e->parent == s->owner;
+    return own;
+  };
+  auto depends = [&](uint32_t parts) // (the name's first parts)
+  {
+    NamedType written{};
+    written.kind = NodeKind::NamedType;
+    written.token = u->token;
+    written.name = u->name;
+    written.name.parts.count = parts;
+    const Ty* t = typeOf(&written);
+    return t && t->isKnown() && types.isDependent(t) && !(t->kind == TyKind::Enum && t->decl && ofClassAround(t->decl));
+  };
+  const uint32_t parts = u->name.parts.count;
+  const bool alias = l.decl && (l.decl->kind == NodeKind::UsingAliasDecl || (l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef)));
+  bool dependent = l.found == Found::Dependent;
+  if (!dependent && !(l.decl && l.decl->kind == NodeKind::EnumDecl && ofClassAround(l.decl)))
+    dependent = (parts > 1 && depends(parts - 1)) || (alias && depends(parts));
   if (!dependent)
-    return;
+    return false;
   // The name as written, from after `using enum` to its `;` (or the `,` of the next one).
   uint32_t first = u->token + 1;
   while (first < tokens.size() && (tokens[first].is(Kw::enum_) || tokens[first].is(Kw::typename_)))
@@ -19581,6 +19647,7 @@ auto GlobalScope::Impl::Walker::checkUsingEnumOfDependentType(const UsingNameDec
   impl.reportCheckerError(file, u->token,
                           "`using enum " + written + "` names an enum that depends on the template's parameters, which C++ does not "
                           "allow ([enum.udecl] 1): name its enumerators through it, `" + written + "::" + enumerator + "`");
+  return true;
 }
 
 auto GlobalScope::Impl::Walker::checkDeclaredOnce(Decl* d, uint32_t symbol, uint32_t token, bool binding) -> void

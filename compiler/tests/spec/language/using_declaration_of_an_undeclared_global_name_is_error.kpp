@@ -1,0 +1,60 @@
+// spec: `using ::name;` of a name that the global namespace does not declare is an error where it is written, as in C++ ([namespace.udecl] 1), at a namespace's scope, the top level's and a block's, in a template's body and a member function's: a call of the name is not left to whatever else of it is visible, here outer's scale. So is one of an enumeration or a class that has no such member, and one whose names lead back to it (`using b::count;` in a, `using a::count;` in b); a use of the name so declared is an error of its own, not of what takes its value
+// found making the helpers of the suite's programs private to lists of functions and classes (2026-12-22): `using ::price;` of a function that the code may not name said nothing, and neither did one of a name that nobody declares; only a named namespace's (`using std::tan;`) was looked at
+// error: using_declaration_of_an_undeclared_global_name_is_error.kpp:20: error: 'scale' is not declared
+// error: using_declaration_of_an_undeclared_global_name_is_error.kpp:24: error: 'b::count' is not declared
+// error: using_declaration_of_an_undeclared_global_name_is_error.kpp:25: error: 'a::count' is not declared
+// error: using_declaration_of_an_undeclared_global_name_is_error.kpp:27: error: 'missing' is not declared
+// error: using_declaration_of_an_undeclared_global_name_is_error.kpp:28: error: 'gone' is not declared
+// error: using_declaration_of_an_undeclared_global_name_is_error.kpp:38: error: 'inMember' is not declared
+// error: using_declaration_of_an_undeclared_global_name_is_error.kpp:45: error: 'Side::Middle' is not declared
+// error: using_declaration_of_an_undeclared_global_name_is_error.kpp:46: error: Box has no member 'nothing'
+// error: using_declaration_of_an_undeclared_global_name_is_error.kpp:51: error: 'inTemplate' is not declared
+// error: using_declaration_of_an_undeclared_global_name_is_error.kpp:57: error: 'inBlock' is not declared
+// error: using_declaration_of_an_undeclared_global_name_is_error.kpp:58: error: 'outer::inner::scale' is not declared
+namespace outer
+{
+  i32 scale(i32 x) { return x * 10; }
+
+  namespace inner
+  {
+    using ::scale;
+  }
+}
+
+namespace a { using b::count; }
+namespace b { using a::count; }
+
+using ::missing;
+private using ::gone;
+
+enum class Side : u8 { Left, Right };
+
+struct Box
+{
+  static const i32 seven = 7;
+
+  i32 get() const
+  {
+    using ::inMember;
+    return This::seven;
+  }
+};
+
+namespace named
+{
+  using Side::Middle;
+  using Box::nothing;
+}
+
+template <typename T> T same(T x)
+{
+  using ::inTemplate;
+  return x;
+}
+
+i32 main()
+{
+  using ::inBlock;
+  std::println("scaled ", outer::inner::scale(1), " ", same(2), " ", Box().get());
+  return 0;
+}

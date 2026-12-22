@@ -5919,6 +5919,8 @@ namespace
         return;
       }
       bool isEnum = accept(Kw::enum_);
+      if (isEnum && atIdent() && at(P::Assign, 1)) // (until 2026-12-22 the alias, silently: C++ has no such declaration)
+        error("`using enum` names an enumeration that is declared, and an alias is written without `enum`: `using NAME = TYPE;`");
       // (an alias's attributes stand after its name: `using Old [[deprecated("use New")]] = New;`, Unreal's ExternalMutex.h)
       if (atIdent() && (at(P::Assign, 1) || (at(P::LBracket, 1) && at(P::LBracket, 2))))
       {

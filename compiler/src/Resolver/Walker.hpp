@@ -336,6 +336,8 @@
     Scope* namespaceOfDirective(const UsingDirectiveDecl* u);
 
     void reportUndeclared(const QualifiedName& name, uint32_t token, const NameExpr* at = nullptr, bool dependentCall = false);
+    // The declaration of name, `name` or `::name`, whose `when` is false here (design.md 19), null for none.
+    Decl* absentNamed(const QualifiedName& name);
     // A name's parts, without their template arguments ("outer::Cell").
     std::string partsText(const QualifiedName& name) const;
     // The names a variable template specialization's arguments write (`hasBig<T, VoidT<typename T::Big>>`): one nothing
@@ -493,9 +495,13 @@
     // object, which an earlier binding of the declaration names too (`auto [a, a] = pair;`), not d declared again (a
     // variable is declared before its initializer and again after it).
     void checkDeclaredOnce(Decl* d, uint32_t symbol, uint32_t token, bool binding = false);
-    // `using enum Base<T>::Kind;` in a template's own walk: an error where the enum depends on the template's parameters
-    // and is no class's around the declaration (l: the declaration's lookup).
-    void checkUsingEnumOfDependentType(const UsingNameDecl* u, const Lookup& l);
+    // A using-declaration that names nothing (`using std::tan;` of a library without tan, `using ::price;` of a name private
+    // to other code) and a `using enum` of what is no enumeration are errors where they are written, as in C++ (l: the
+    // declaration's lookup).
+    void checkUsingNamesSomething(const UsingNameDecl* u, const Lookup& l);
+    // `using enum Base<T>::Kind;` in a template's own walk: an error (true) where the enum depends on the template's
+    // parameters and is no class's around the declaration (l: the declaration's lookup).
+    bool checkUsingEnumOfDependentType(const UsingNameDecl* u, const Lookup& l);
     // A class's `using Base::name;` of a name the class its qualifier names has no member of is an error, as in C++; a class
     // template's are judged in each instance (Impl::checkInstanceUsingDeclarations). namesBaseMember: one such, not of the
     // base's constructors, nor an operator's.
