@@ -2044,6 +2044,20 @@ auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<con
   if (argTypes.size() == 1 && argTypes[0])
     if (const Ty* a = types.unqualified(types.stripRef(argTypes[0])); a && a->kind == TyKind::Class && ((a->decl == cls && !a->args.empty()) || primaryArgumentsOf(a, cls, 0)))
       return a;
+  // An object of a class derived from an instance (Blender's `const Span indices = mr.indices;` of a VArraySpan<int>, which
+  // derives from Span<int>): that candidate deduces the base, where there is one ([temp.deduct.call] 4.3), by a
+  // derived-to-base conversion, so a constructor or a guide that takes the object better comes before it, below. Until
+  // 2026-12-22 there was none ("no constructor or deduction guide of Span deduces its arguments").
+  const Ty* derivedFrom = nullptr;
+  if (argTypes.size() == 1 && argTypes[0])
+    if (const Ty* a = types.unqualified(types.stripRef(argTypes[0])); a && a->kind == TyKind::Class && a->decl && !types.isDependent(a))
+    {
+      std::vector<const Ty*> bases;
+      instantiationsOfBase(a, classScopeOf(a), cls, 1, bases);
+      bases.erase(std::remove(bases.begin(), bases.end(), a), bases.end());
+      if (bases.size() == 1 && !bases[0]->args.empty())
+        derivedFrom = bases[0];
+    }
   // The library's Function from one callable, as C++'s deduction guides for std::function deduce it: a function (or a
   // pointer to one), a lambda, or a class whose one operator() is no template (`Function f = [base](int x) { return x +
   // base; };`, `Function g = &twice;`, `Function d = Doubler();`): Function<R(A...)>, which is FunctionImpl<R, A...>. A
@@ -2202,6 +2216,10 @@ auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<con
     bestConstructor = ctor;
     fromConstructor = std::move(args);
   }
+  // (the ranks: 3 is a derived-to-base conversion's; as good a guide comes before the copy deduction candidate, a
+  // constructor after it, [over.match.best] 2.10 and 2.11)
+  if (derivedFrom && (!best.f || best.ranks.empty() || best.ranks[0] > 3 || (best.ranks[0] == 3 && bestConstructor)))
+    return derivedFrom;
   if (bestConstructor)
     // (The arguments may pick a specialization: `W w(&a)` is W<int*>, an instance of W<T*> if there is one.)
     return resolveSpecialization(types.classType(cls, Span<const Ty*>{fromConstructor.data(), uint32_t(fromConstructor.size())}), 0, true);

@@ -1,0 +1,63 @@
+// spec: the arguments of a class template deduced from an object of a class derived from an instance of it: the copy deduction candidate deduces that base ([temp.deduct.call] 4.3), by a derived-to-base conversion, which a constructor or a guide that takes the object itself comes before; from an object derived through another class, from a const one, in a member, by `C c = object`, `C(object)` and `C c{object}`
+// found by Blender's conversion (2026-12-22, draw_cache_extract_mesh_render_data.cc's `const Span material_indices = mr.material_indices;` of a VArraySpan<int>)
+template<typename T>
+struct Span
+{
+  const T* data = nullptr;
+  i32 size = 0;
+  Span() = default;
+  constexpr Span(const T* start, i32 size) : data(start), size(size) {}
+  template<typename U> requires (std::isConvertible<const U*, const T*> && !std::isSame<U, T>)
+  implicit constexpr Span(Span<U> other) : data(other.data), size(other.size) {}
+  i32 sum() const { i32 s = 0; for (i32 i = 0; i < this.size; ++i) s += i32(this.data[i]); return s; }
+};
+
+template<typename T> struct ArraySpan : public Span<T>
+{
+  T owned[3] = {T(1), T(2), T(3)};
+  ArraySpan() : Span<T>(nullptr, 0) { this.data = this.owned; this.size = 3; }
+};
+struct Bytes : public ArraySpan<i8> {};
+
+template<typename T> struct Any
+{
+  i32 how;
+  Any() : how(0) {}
+  implicit Any(const T&) : how(1) {}
+};
+struct FromAny : public Any<i32> {};
+
+template<typename T> struct Guided
+{
+  i32 how = 0;
+  Guided() = default;
+  template<typename U> implicit Guided(const U&) : how(2) {}
+};
+template<typename U> Guided(const U&) -> Guided<U*>;
+struct FromGuided : public Guided<i32> {};
+
+struct Mesh
+{
+  ArraySpan<i32> indices;
+  Bytes bytes;
+};
+
+i32 main()
+{
+  Mesh mesh;
+  const Mesh& seen = mesh;
+  const Span a = seen.indices;
+  Span b = mesh.bytes;
+  auto c = Span(mesh.indices);
+  Span d{seen.bytes};
+  static_assert(std::isSame<decltype(a), const Span<i32>> && std::isSame<decltype(b), Span<i8>>);
+  static_assert(std::isSame<decltype(c), Span<i32>> && std::isSame<decltype(d), Span<i8>>);
+  FromAny any;
+  Any e = any;
+  static_assert(std::isSame<decltype(e), Any<FromAny>>);
+  FromGuided guided;
+  Guided f = guided;
+  static_assert(std::isSame<decltype(f), Guided<FromGuided*>>);
+  std::println(a.sum(), " ", b.sum(), " ", c.sum(), " ", d.sum(), " ", e.how, " ", f.how);
+  return 0;
+}
