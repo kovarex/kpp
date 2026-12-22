@@ -16218,18 +16218,19 @@ auto GlobalScope::Impl::Walker::foldElements(FoldExpr* f, bool right) -> const T
 
 auto GlobalScope::Impl::Walker::foldType(FoldExpr* f, const Ty* elements, bool right, const Ty* initType) -> const Ty*
 {
-  // The type of the operators' chain over the elements, each typed as its own element (a probe
-  // expansion of the pattern), as C++ instantiates `E1 op (E2 op (... op En))` ([temp.variadic] 10):
-  // `(args + ...)` of an int and a double is a double, `(... << args)` the first operand's promoted
-  // type, a comparison or a logical operator a bool, a comma its last operand. Until 2026-11-09 the
-  // first element's type: an int 3 for 1 + 2.5, a char -61 for 'a' + 'b' (thread J's pack generator).
-  // (Until 2026-12-22 a fold over a template's pack alone, `(Ts(1.5) + ...)`, still had its first element's: the int 2 for
-  // an int and a double, where C++ has 2.5, silently.)
-  // A class's or an enumeration's operand: the result of the operator function called at that step, whatever type that is
-  // (until 2026-12-22 the first operand's: `auto r = (a + ... + others)` of an operator+ returning another class was an
-  // error in code generation, its sizeof the wrong one). Null where no operator function takes such an operand, for pointer
-  // arithmetic and for the empty pack: the caller's rules.
+  // The type of the operators' chain over the elements, each typed as its own element (a probe expansion of the pattern), as
+  // C++ instantiates `E1 op (E2 op (... op En))` ([temp.variadic] 10): each step is the binary operator on the types of its
+  // operands, whichever function it calls or built-in operator it is, on a class's conversions too. Null for the empty pack
+  // of a unary fold and for an operand whose type is not known here: the caller's rules.
   Expr* init = right ? f->rhs : f->lhs;
+  auto decided = [&](OperatorCall call, bool mixed) {
+    if (!probesSharedNodes())
+    {
+      f->call = call;
+      f->mixed = mixed;
+    }
+  };
+  decided(OperatorCall::Undecided, false);
   if (init && !initType)
     return nullptr;
   P op = P(f->op);
@@ -16243,7 +16244,8 @@ auto GlobalScope::Impl::Walker::foldType(FoldExpr* f, const Ty* elements, bool r
       return types.boolType();
     return op == P::Comma ? types.voidType() : nullptr;
   }
-  if (isAssignmentOp(op))
+  const bool assignment = isAssignmentOp(op);
+  if (assignment)
   {
     // `((E1 op E2) op ...) op En`, `E1 op (E2 op (... op En))`: E1 assigned to last or first, each Ei of a right fold
     // too. Its result is E1, the object, where the built-in operator runs; a class's own operator says what it gives (below).
@@ -16262,36 +16264,26 @@ auto GlobalScope::Impl::Walker::foldType(FoldExpr* f, const Ty* elements, bool r
     if (types.stripRef(first)->kind != TyKind::Class)
       return oneOperand && !isLvalueExpression(right ? f->lhs : f->rhs) ? first : types.lref(types.stripRef(first));
   }
-  bool arithmeticOp = op == P::Plus || op == P::Minus || op == P::Star || op == P::Slash || op == P::Percent || op == P::Amp ||
-                      op == P::Pipe || op == P::Caret || op == P::Shl || op == P::Shr;
-  bool boolOp = op == P::EqEq || op == P::NotEq || op == P::Less || op == P::LessEq || op == P::Greater || op == P::GreaterEq ||
-                op == P::AndAnd || op == P::OrOr;
-  bool assignment = isAssignmentOp(op);
-  if (!arithmeticOp && !boolOp && !assignment && op != P::Comma)
-    return nullptr;
-  // An operand by the built-in operators' rules (no reference, no const), and as an operator function's argument (an
-  // lvalue a reference).
+  // An operand as an operator function's argument (an lvalue a reference), and as the built-in operators take it where that
+  // is another type (a bit field promotes by its width).
   struct Operand
   {
     const Ty* type;
-    const Ty* argument;
+    const Ty* promoted = nullptr;
   };
   Expr* pattern = right ? f->lhs : f->rhs;
   std::vector<Operand> operands;
   for (const Ty* t : elements->args)
-    operands.push_back({t, argumentType(pattern, t, types)});
+    operands.push_back({argumentType(pattern, t, types)});
   if (init)
-    operands.push_back({operandType(init, initType), argumentType(init, initType, types)}); // (a bit field promotes by its width)
-  auto own = [](const Ty* t) { return t->kind == TyKind::Class || t->kind == TyKind::Enum; };
-  for (Operand& operand : operands)
   {
-    if (!operand.type)
-      return nullptr;
-    const Ty* t = operand.type = types.unqualified(types.stripRef(operand.type));
-    if (!t->isKnown() || types.isDependent(t))
-      return nullptr;
-    bool scalar = t->kind == TyKind::Bool || t->kind == TyKind::Char || t->kind == TyKind::Int || t->kind == TyKind::Float;
-    if (!own(t) && (arithmeticOp ? !scalar : t->kind == TyKind::Lambda || t->kind == TyKind::Void))
+    const Ty* promoted = operandType(init, initType);
+    operands.push_back({argumentType(init, initType, types), promoted != initType ? promoted : nullptr});
+  }
+  for (const Operand& operand : operands)
+  {
+    const Ty* t = operand.type ? types.unqualified(types.stripRef(operand.type)) : nullptr;
+    if (!t || !t->isKnown() || types.isDependent(t) || t->kind == TyKind::Lambda || (t->kind == TyKind::Void && op != P::Comma))
       return nullptr;
   }
   Operand initOperand{};
@@ -16300,31 +16292,61 @@ auto GlobalScope::Impl::Walker::foldType(FoldExpr* f, const Ty* elements, bool r
     initOperand = operands.back();
     operands.pop_back();
   }
+  // `l op r` of two operands of these types, no expression of either walked again (held).
+  auto typeOfStep = [&](const Ty* l, const Ty* r, OperatorCall& call) -> const Ty*
+  {
+    ErrorExpr none = {}; // (what a holder's parenthesis holds: no name, no literal)
+    none.kind = NodeKind::ErrorExpr;
+    none.token = f->token;
+    ParenExpr holders[2] = {};
+    HeldExpr held[2] = {};
+    const Ty* given[2] = {l, r};
+    for (int i = 0; i < 2; ++i)
+    {
+      holders[i].kind = NodeKind::ParenExpr;
+      holders[i].token = f->token;
+      holders[i].inner = &none;
+      holders[i].ty = given[i];
+      held[i].kind = NodeKind::HeldExpr;
+      held[i].token = f->token;
+      held[i].holder = &holders[i];
+    }
+    BinaryExpr b = {};
+    b.kind = NodeKind::BinaryExpr;
+    b.token = f->token;
+    b.op = f->op;
+    b.lhs = &held[0];
+    b.rhs = &held[1];
+    FunctionDecl* callee = nullptr;
+    bool member = false;
+    return typeOfBinaryOperator(&b, call, callee, member);
+  };
+  size_t builtinSteps = 0, calledSteps = 0;
   auto step = [&](const Operand& a, const Operand& b) -> Operand
   {
-    auto value = [](const Ty* t) { return Operand{t, t}; };
-    if (!a.type || !b.type)
-      return value(nullptr);
-    // `(args , ...)` of a class with an operator, of its own: that operator's result, step by step, as C++
-    // instantiates `E0 , (E1 , E2)` (the chain's last call's type, Mark; it was void, so `(args , ...).v` failed);
-    // a comma of no operator of its own gives its right operand, a logical operator a bool.
-    if (own(a.type) || own(b.type))
-    {
-      const Ty* called = overloadedOperator(op, a.argument, b.argument, f->token, 2, false, a.argument);
-      if (called && called->isKnown() && !types.isDependent(called) && operatorCall != OperatorCall::Undecided)
-        return {types.unqualified(types.stripRef(called)), called};
-      if (op != P::Comma && op != P::AndAnd && op != P::OrOr)
-        return value(nullptr);
-    }
-    if (boolOp)
-      return value(types.boolType());
-    if (op == P::Comma)
-      return b;
+    if (!a.type || !b.type || !a.type->isKnown() || !b.type->isKnown())
+      return {!a.type || !a.type->isKnown() ? a.type : b.type}; // (the operand that is not formed: a step before)
+    OperatorCall call = OperatorCall::Undecided;
+    const Ty* t = nullptr;
     if (assignment)
-      return a;
-    if (op == P::Shl || op == P::Shr)
-      return value(promote(a.type));
-    return value(arithmetic(a.type, b.type));
+    {
+      t = overloadedOperator(op, a.type, b.type, f->token, 2, false, a.type);
+      call = operatorCall;
+      if (!t || !t->isKnown() || types.isDependent(t) || call == OperatorCall::Undecided)
+        t = a.type;
+    }
+    else
+      t = typeOfStep(a.type, b.type, call);
+    const bool called = call == OperatorCall::Function || call == OperatorCall::Rewritten;
+    ++(called ? calledSteps : builtinSteps);
+    if (!called && !assignment)
+    {
+      if (op == P::Comma)
+        return b; // (its right operand itself)
+      if (a.promoted || b.promoted)
+        t = typeOfStep(a.promoted ? a.promoted : a.type, b.promoted ? b.promoted : b.type, call);
+    }
+    return {t};
   };
   Operand acc{};
   if (right)
@@ -16343,7 +16365,11 @@ auto GlobalScope::Impl::Walker::foldType(FoldExpr* f, const Ty* elements, bool r
     for (; i < operands.size(); ++i)
       acc = step(acc, operands[i]);
   }
-  return acc.type && own(acc.type) ? acc.argument : acc.type;
+  if (!acc.type || !acc.type->isKnown())
+    return acc.type;
+  decided(calledSteps ? OperatorCall::Function : OperatorCall::Builtin, calledSteps && builtinSteps);
+  const Ty* t = types.unqualified(types.stripRef(acc.type));
+  return t->kind == TyKind::Class || t->kind == TyKind::Enum ? acc.type : t;
 }
 
 auto GlobalScope::Impl::Walker::typeOfUnary(UnaryExpr* u) -> const Ty*

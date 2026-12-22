@@ -1,0 +1,45 @@
+// spec: [temp.variadic] 10, [expr.arith.conv], design.md 6: `(... | v)` and `(v + ...)` of an unscoped enumeration are integers, of a flags type that type, of an explicit integer that type; a pointer plus integers is a pointer, a difference of pointers an i64 (an enumeration's fold was typed the enumeration and a difference of pointers a pointer: errors)
+enum Unscoped { Red, Green, Blue };
+enum Wide : i64 { Small = 1, Big = 5000000000 };
+using Index = explicit u16;
+flags Usage : u8 { Damaged, Marked, Frozen };
+
+constexpr i32 shown(i32 x) { return x; }
+constexpr i32 shown(i64 x) { return i32(x % 1000) + 500000; }
+constexpr i32 shown(Unscoped x) { return 100 + i32(x); }
+constexpr i32 shown(Wide x) { return 200 + i32(x); }
+constexpr i32 shown(Index x) { return 300 + i32(x); }
+constexpr i32 shown(Usage x) { return 400 + i32(x.bits()); }
+constexpr i32 shown(i32* x) { return 1000 + *x; }
+constexpr i32 shown(bool x) { return 2000 + i32(x); }
+
+template <typename... T>
+i32 pipes(T... v) { return shown((... | v)); }
+
+template <typename... T>
+i32 pipesRight(T... v) { return shown((v | ...)); }
+
+template <typename... T>
+i32 sum(T... v) { return shown((... + v)); }
+
+template <typename... T>
+i32 sumRight(T... v) { return shown((v + ...)); }
+
+template <typename... T>
+i32 minus(T... v) { return shown((... - v)); }
+
+template <typename... T>
+i32 from(i32* p, T... v) { return shown((p + ... + v)); }
+
+template <typename... T>
+i32 to(i32* p, T... v) { return shown((v + ... + p)); }
+
+i32 main()
+{
+  i32 cells[8] = {10, 11, 12, 13, 14, 15, 16, 17};
+  std::println(pipes(Red, Blue), " ", pipesRight(Red, Blue), " ", sum(Red, Blue), " ", sumRight(Small, Big), " ", sum(Green, 5));
+  std::println(sum(Index(2), Index(3)), " ", sumRight(Index(2), Index(3), Index(4)));
+  std::println(pipes(Usage::Damaged, Usage::Frozen));
+  std::println(from(cells, 1, 2), " ", to(cells, 1, 2));
+  std::println(minus(&cells[5], &cells[2]));
+}

@@ -1,0 +1,47 @@
+// spec: [expr.prim.req.simple], [temp.variadic] 10: `requires { (t + ...); }` holds where each step of the fold has an operator for its operands, a class's own, or the built-in one for what they convert to (it held for any class, silently); clang's output
+struct Plain
+{
+  i32 v = 0;
+};
+
+struct Added
+{
+  i32 v = 0;
+
+  Added operator+(const Added& o) const { return Added{this.v + o.v}; }
+};
+
+struct Meters
+{
+  i32 v = 0;
+
+  implicit operator i32() const { return this.v; }
+};
+
+template <typename... T>
+concept Addable = requires(T... t) { (t + ...); };
+
+template <typename... T>
+concept AddableTo = requires(i32 from, T... t) { (from + ... + t); };
+
+template <typename... T>
+concept Anded = requires(T... t) { (t && ...); };
+
+template <typename... T>
+concept Piped = requires(T... t) { (... | t); };
+
+template <typename... T>
+concept Less = requires(T... t) { (... < t); };
+
+template <typename... T>
+concept Listed = requires(T... t) { (t, ...); };
+
+i32 main()
+{
+  std::println(Addable<i32, f64>, " ", Addable<Plain, Plain>, " ", Addable<Added, Added>, " ", Addable<Added, i32>, " ", Addable<Meters, f64>, " ", Addable<Plain>);
+  std::println(AddableTo<i32, f64>, " ", AddableTo<Plain>, " ", AddableTo<Added>, " ", AddableTo<Meters>, " ", AddableTo<i32*>, " ", AddableTo<i32*, i32*>, " ", AddableTo<>);
+  std::println(Anded<i32, f64>, " ", Anded<Plain, bool>, " ", Anded<Meters, i32*>, " ", Anded<Added, Added>);
+  std::println(Piped<i32, bool>, " ", Piped<f64, i32>, " ", Piped<Plain, Plain>, " ", Piped<Meters, u8>);
+  std::println(Less<i32, f64>, " ", Less<Plain, Plain>, " ", Less<Meters, Meters>, " ", Less<i32*, i32*>, " ", Less<i32*, i32>);
+  std::println(Listed<Plain, Added>, " ", Listed<i32>);
+}

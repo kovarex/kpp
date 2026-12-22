@@ -1295,11 +1295,24 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       // and takes the built-in operator where none does. Until 2026-11-10 these three were the built-in ones
       // for every operand: a class's operator was never called, silently where the class converts to bool or
       // the comma fold's value is not used.
+      // The walk's word for it, read before its elements are typed below, one by one; foldCallsOperator's, which asks each
+      // operand's type for an operator of two such operands, only where no walk decided: `(v && ...)` of a Box and a Tag was
+      // the built-in one beside an `operator&&(Box, Tag)` until 2026-12-22, silently where both convert to bool.
       if (op == P::Comma || op == P::AndAnd || op == P::OrOr)
       {
-        std::vector<const Ty*> operandTypes;
-        eachOperand([&](Expr* x) { operandTypes.push_back(x->ty ? types.stripRef(x->ty) : nullptr); });
-        if (foldCallsOperator(f, op, operandTypes))
+        const bool mixed = f->mixed;
+        bool calls = f->call == OperatorCall::Function;
+        if (f->call == OperatorCall::Undecided)
+        {
+          std::vector<const Ty*> operandTypes;
+          eachOperand([&](Expr* x) { operandTypes.push_back(x->ty ? types.stripRef(x->ty) : nullptr); });
+          calls = foldCallsOperator(f, op, operandTypes);
+        }
+        // (foldOverOperators evaluates a right fold's operands before its first step, which is the innermost: the built-in
+        // operator evaluates what is right of it only where its left operand asks for it)
+        if (calls && mixed && right && op != P::Comma)
+          unsupported(e, "a right fold over " + std::string(op == P::AndAnd ? "`&&`" : "`||`") + " whose steps are the built-in operator and an operator function");
+        if (calls)
           return foldOverOperators(f, pattern, init, right, typePack);
       }
       if (op == P::Comma)

@@ -1,0 +1,41 @@
+// spec: [temp.variadic] 10: a fold whose initial value is a bool and whose elements are a class that converts to i32 and a bool: its type is the i32 its steps give, its operands evaluated once, at run time and in a constant (it was typed a bool, and the function for a bool chosen, silently); clang's output
+struct Cell
+{
+  i32 v = 0;
+
+  constexpr implicit operator i32() const { return this.v; }
+};
+
+constexpr i32 shown(i32 x) { return x; }
+constexpr i32 shown(bool x) { return 100 + i32(x); }
+
+template <typename... T>
+constexpr i32 times(T&&... v) { return shown((false * ... * v)); }
+
+template <typename... T>
+constexpr i32 timesComma(T&&... v)
+{
+  i32 n = 0;
+  return shown((false * ... * (++n, v))) * 10 + n;
+}
+
+template <typename... T>
+constexpr i32 less(T&&... v)
+{
+  i32 n = 0;
+  return shown((true - ... - (++n, v))) * 10 + n;
+}
+
+constexpr i32 A = times(Cell{1}, true);
+constexpr i32 B = timesComma(Cell{1}, true);
+constexpr i32 C = less(Cell{1}, true);
+
+i32 main()
+{
+  std::println(times(Cell{1}, true), " ", timesComma(Cell{1}, true), " ", less(Cell{1}, true));
+  std::println(A, " ", B, " ", C);
+  i32 n = 0;
+  Cell cell{1};
+  bool yes = true;
+  std::println(shown((false * (++n, cell)) * (++n, yes)), " ", shown(false * (++n, cell)), " ", shown(true - (++n, cell)));
+}

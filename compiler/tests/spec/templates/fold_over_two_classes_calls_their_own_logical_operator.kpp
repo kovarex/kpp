@@ -1,0 +1,39 @@
+// spec: [temp.variadic] 10, [over.match.oper]: `(v && ...)`, `(v || ...)` and `(v, ...)` of two classes call the operator that takes the one and the other, beside none that takes two of either, as in a constant (the built-in one was run where both convert to bool: `all(Box(3), Tag(4))` was true, not 34, silently); clang's output
+struct Tag
+{
+  i32 v = 0;
+
+  constexpr implicit Tag(i32 v) : v(v) {}
+  constexpr implicit operator bool() const { return this.v != 0; }
+};
+
+struct Box
+{
+  i32 v = 0;
+
+  constexpr implicit Box(i32 v) : v(v) {}
+  constexpr implicit operator bool() const { return this.v != 0; }
+};
+
+constexpr i32 operator&&(const Box& a, const Tag& b) { return a.v * 10 + b.v; }
+constexpr i32 operator||(const Box& a, const Tag& b) { return a.v * 100 + b.v; }
+constexpr i32 operator,(const Box& a, const Tag& b) { return a.v * 1000 + b.v; }
+
+template <typename... T>
+constexpr auto all(T... v) { return (v && ...); }
+
+template <typename... T>
+constexpr auto allLeft(T... v) { return (... && v); }
+
+template <typename... T>
+constexpr auto any(T... v) { return (v || ...); }
+
+template <typename... T>
+constexpr auto last(T... v) { return (v, ...); }
+
+i32 main()
+{
+  std::println(all(Box(3), Tag(4)), " ", allLeft(Box(3), Tag(4)), " ", any(Box(3), Tag(4)), " ", last(Box(3), Tag(4)));
+  constexpr i32 a = all(Box(3), Tag(4)), b = allLeft(Box(3), Tag(4)), c = any(Box(3), Tag(4)), d = last(Box(3), Tag(4));
+  std::println(a, " ", b, " ", c, " ", d);
+}
