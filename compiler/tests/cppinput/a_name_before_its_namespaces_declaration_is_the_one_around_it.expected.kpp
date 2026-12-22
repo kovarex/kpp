@@ -1,0 +1,72 @@
+// cppinput: a bare name that a namespace declares only further down in the file is, before that, what the scopes around the
+// namespace have ([basic.lookup.unqual] 1): it is written with the namespace C++ finds it in, as kpp's declarations have no
+// order. Blender's node_shader_tex_checker.cc, whose functions use DNA's struct NodeTexChecker and whose namespace declares a
+// class NodeTexChecker of its own below them: "NodeTexChecker has no member 'base'"; a type or a function that fits both was
+// the other one, silently.
+struct Checker
+{
+  i32 base = 7;
+};
+i32 scale(long x) { return i32(x); }
+
+namespace blender
+{
+struct Wave
+{
+  i32 size = 3;
+};
+template<typename T> struct Row
+{
+  T cells[2];
+};
+i32 pick(long) { return 1; }
+const i32 limit = 5;
+
+namespace nodes
+{
+private i32 init()
+{
+  ::Checker *tex = new ::Checker();                    // the global struct
+  const i32 base = tex->base + i32(sizeof(::Checker));
+  delete tex;
+  return base;                                     // 11
+}
+private i32 wave(const blender::Wave &w) { return w.size; }  // blender::Wave: 3
+private i32 picked() { return blender::pick(1) + ::scale(2); } // blender::pick and the global scale: 3
+private i32 numbers[blender::limit];                         // 5
+private template<typename T> i32 inTemplate(T)
+{
+  blender::Wave w;
+  return w.size + blender::pick(1);                         // 4
+}
+using Row = blender::Row<char>;                             // an alias is not in scope in its own type
+
+class Checker : public blender::Wave                        // blender::Wave
+{
+public:
+  i32 base() const { return 50 + this->size; }
+};
+struct Wave
+{
+  i32 size = 100;
+  f64 more = 0;
+};
+i32 pick(i32) { return 2; }
+i32 scale(i32 x) { return x * 10; }
+const i32 limit = 9;
+
+private i32 after()
+{
+  Checker c;
+  Wave w;
+  return c.base() + w.size + pick(1) + scale(2) + limit + i32(sizeof(Row)); // 53 + 100 + 2 + 20 + 9 + 2
+}
+i32 all()
+{
+  return init() == 11 && wave(blender::Wave()) == 3 && picked() == 3 && sizeof(numbers) == 5 * sizeof(i32) && inTemplate(1) == 4 &&
+         after() == 186;
+}
+} // namespace nodes
+} // namespace blender
+
+i32 main() { return blender::nodes::all() ? 0 : 1; }

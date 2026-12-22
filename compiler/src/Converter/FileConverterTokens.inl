@@ -6174,7 +6174,7 @@
             continue;
           }
         }
-        if (t.getKind() == TokenKind::Identifier && !readRanges.empty() &&
+        if (t.getKind() == TokenKind::Identifier && (!readRanges.empty() || laterNames().count(std::string(spelling(i)))) &&
             !(i > 0 && (toks[i - 1].is(P::ColonColon) || afterMemberArrow(i) || toks[i - 1].is(P::Dot) || toks[i - 1].is(Kw::template_))) &&
             !memberAccessAt(i) && !offsetofMemberAt(i) && (!declaredNameAt(i) || elaboratedTypeUseAt(i)) && !declarationTypeQualifiers.count(i) &&
             !enumeratorTokens.count(i) &&
@@ -6199,6 +6199,21 @@
               continue;
             }
           }
+          // Or that a namespace around it declares only further down in the file, where C++ finds an outer one: qualified by
+          // that one's. (A friend class that is not declared yet is the namespace's own, [namespace.memdef] 3.)
+          else if (!bareCallAt.count(i) && !(i > 1 && toks[i - 2].is(Kw::friend_)))
+            if (to = scopeBeforeLaterName(i); !to.empty())
+            {
+              if (to == "?" || stdFoundBare(i))
+                counts.add("names that a namespace around them declares only further down in the file, left as written: what C++ finds there the "
+                           "conversion does not know");
+              else
+              {
+                insert(t.offset, writtenAt(to, t.offset));
+                counts.add("names that a namespace around them declares only further down in the file, qualified by the namespace C++ finds them in");
+                continue;
+              }
+            }
         }
         bool besideAnothers = false; // (a call that stays bare: HiddenFunction::Found::BesideIt)
         if (t.getKind() == TokenKind::Identifier && bareCallAt.count(i))

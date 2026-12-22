@@ -859,6 +859,7 @@
     std::string key; // as ScopeNames has it
     bool classBody = false; // a class's definition (not a namespace, not an out-of-line member's scope)
     bool namespaceBlock = false; // a namespace's block
+    uint32_t body = 0; // of a class, its `{`: what stands before it, its bases, is looked up around the class
   };
   // The `>` (or `>>`) closing the template arguments opened at the `<` token open; UINT32_MAX when none does.
   uint32_t closingAngle(const std::vector<Token>& toks, uint32_t open)
@@ -1016,7 +1017,15 @@
         // (as ScopeNames names it: a nested class defined outside its class by its own name, one outside its namespace by both)
         const bool nested = d->parent && d->parent->kind == NodeKind::ClassDecl;
         std::string key = (outside.empty() || nested ? prefix : outside.back()) + nameText(*name, symbols) + "::";
-        out.push_back({begin, end, key, true});
+        // (its body's `{` the last outside any other, after those of a requires clause)
+        uint32_t body = begin;
+        int depth = 0;
+        for (uint32_t k = d->token; k < d->endToken; ++k)
+          if (toks[k].is(P::LBrace) && depth++ == 0)
+            body = toks[k].offset;
+          else if (toks[k].is(P::RBrace))
+            --depth;
+        out.push_back({begin, end, key, true, false, body});
         collectScopeRanges(static_cast<ClassDecl*>(d)->members, key, toks, symbols, out);
       }
       else if (name->parts.size() > 1)

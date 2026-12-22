@@ -981,6 +981,87 @@
         unitFiles = unitFilesOf(inputIndex, *includedInputs, readBeforeInEveryUnit);
       return file < unitFiles.size() && unitFiles[file];
     }
+    // The names of the namespaces this file opens that it alone declares there, where a scope around the namespace has one of
+    // the name too: by the name, each namespace (its ScopeNames key) with where the name's scope begins in the file, at its
+    // first declaration, an alias's and a typedef's after it ([basic.scope.pdecl]). (Of a source file, no other file of its
+    // translation unit declares the name there; of a header, none of the program.)
+    struct LaterName
+    {
+      std::string space;
+      uint32_t from;
+    };
+    const std::map<std::string, std::vector<LaterName>>& laterNames() const
+    {
+      if (namesDeclaredLater)
+        return *namesDeclaredLater;
+      namesDeclaredLater.emplace();
+      if (in.c || !in.parsed || !namespaceNameFiles || !scopeNames || !includedInputs || inputIndex >= includedInputs->size())
+        return *namesDeclaredLater;
+      const bool header = isHeader();
+      auto elsewhere = [&](const std::string& space, const std::string& name) // (or not known)
+      {
+        auto files = namespaceNameFiles->find(space + name);
+        return files == namespaceNameFiles->end() ||
+               std::any_of(files->second.begin(), files->second.end(), [&](uint32_t file) { return file != inputIndex && (header || unitReads(file)); });
+      };
+      auto around = [&](const std::string& space, const std::string& name)
+      {
+        for (std::string scope = space; !scope.empty();)
+        {
+          size_t cut = scope.size() < 3 ? std::string::npos : scope.rfind("::", scope.size() - 3);
+          scope = cut == std::string::npos ? std::string() : scope.substr(0, cut + 2);
+          if (scope.empty() ? globalNamed(name) || (globalFunctionFiles && globalFunctionFiles->count(name)) : scopeNamed(scope, name))
+            return true;
+        }
+        return false;
+      };
+      std::set<std::string> seen; // (a namespace's key and a name)
+      auto collect = [&](auto& self, NamespaceDecl* n, const std::string& prefix) -> void
+      {
+        const std::string own = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
+        const std::string space = namespaceKey(prefix, own);
+        for (Decl* d : n->decls)
+        {
+          if (d->kind == NodeKind::NamespaceDecl)
+          {
+            self(self, static_cast<NamespaceDecl*>(d), space);
+            continue;
+          }
+          ScopeNames names;
+          collectScopeNames(Span<Decl*>{&d, 1}, space, symbols, names, nullptr, nullptr, n);
+          auto declared = names.find(space);
+          if (declared == names.end() || d->token >= toks.size())
+            continue;
+          const bool alias = d->kind == NodeKind::UsingAliasDecl || (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef));
+          const uint32_t from = alias && d->endToken > d->token && d->endToken <= toks.size() ? endOffset(d->endToken - 1) : toks[d->token].offset;
+          for (const std::string& name : declared->second)
+            if (seen.insert(space + name).second && !elsewhere(space, name) && around(space, name))
+              (*namesDeclaredLater)[name].push_back({space, from});
+        }
+      };
+      for (Decl* d : in.parsed->decls)
+        if (d->kind == NodeKind::NamespaceDecl)
+          collect(collect, static_cast<NamespaceDecl*>(d), "");
+      return *namesDeclaredLater;
+    }
+    mutable std::optional<std::map<std::string, std::vector<LaterName>>> namesDeclaredLater;
+    // Whether the program declares `name` in the scope of the ScopeNames key.
+    bool scopeNamed(const std::string& key, const std::string& name) const
+    {
+      auto it = scopeNames->find(key);
+      return it != scopeNames->end() && it->second.count(name);
+    }
+    // Whether the namespace of the ScopeNames key declares `name` only after offset, further down in this file, so that C++
+    // finds what a scope around the namespace has there ([basic.lookup.unqual] 1), and kpp, whose declarations have no
+    // order, the namespace's. Blender's node_shader_tex_checker.cc has its functions use DNA's `struct NodeTexChecker` and
+    // then declares a class NodeTexChecker of its own in their namespace.
+    bool declaredLaterHere(const std::string& space, const std::string& name, uint32_t offset) const
+    {
+      const auto& later = laterNames();
+      auto it = later.find(name);
+      return it != later.end() &&
+             std::any_of(it->second.begin(), it->second.end(), [&](const LaterName& l) { return l.space == space && offset < l.from; });
+    }
     // Whether an unqualified `name` written at offset finds a declaration of the program before a
     // global one: a local or parameter of the function around it declared before, or a member of
     // a namespace or class around it (an out-of-line member's class, `void
@@ -5354,9 +5435,9 @@
       bool beside = false;          // (all of them beside it, where both are found: none hides it)
     };
     // What C++ finds of an unqualified name written at offset, where kpp, which sees the whole program, finds before it a
-    // declaration of the name in a namespace nearer to it that no file of this one's translation unit has (unitDeclares):
-    // that one hides C++'s. Or finds one beside it through a header's using-directive that the translation unit does not
-    // read (leakedRanges). Nothing where kpp finds C++'s alone.
+    // declaration of the name in a namespace nearer to it that no file of this one's translation unit has (unitDeclares),
+    // or that this file has only further down (declaredLaterHere): that one hides C++'s. Or finds one beside it through a
+    // header's using-directive that the translation unit does not read (leakedRanges). Nothing where kpp finds C++'s alone.
     // C++ takes the innermost scope around the name that has it, of the translation unit's: a namespace's own declarations
     // (its inline namespaces' too), what a using-declaration in it names, and what the using-directives whose names are
     // found at its level do ([basic.lookup.unqual], [namespace.udir] 2).
@@ -5411,7 +5492,8 @@
             if (key.size() > scope.size() && key.compare(0, scope.size(), scope) == 0 && inlineBetween(scope, key))
               level.spaces.push_back(key);
         for (const std::string& space : level.spaces)
-          if (namespaceNameFiles->count(space + name) && !unitDeclares(space, name) && seenFromOutside(space))
+          if (namespaceNameFiles->count(space + name) &&
+              (unitDeclares(space, name) ? declaredLaterHere(space, name, offset) : seenFromOutside(space)))
             level.others.insert(space);
         usingDeclarationsIn(scope, [&](const UsingDeclarationTarget& target)
         {
@@ -5434,7 +5516,7 @@
       for (const Level& level : levels)
       {
         for (const std::string& space : level.spaces)
-          if (namespaceNameFiles->count(space + name) && unitDeclares(space, name))
+          if (namespaceNameFiles->count(space + name) && unitDeclares(space, name) && !declaredLaterHere(space, name, offset))
             found.insert(level.scope);
         if (level.scope.empty() && globalFunctionFiles && globalFunctionFiles->count(name) && unitDeclaresGlobalFunction(name))
           found.insert("::");
@@ -5489,14 +5571,34 @@
       bool inBody = std::any_of(memberBodies.begin(), memberBodies.end(), [&](const MemberBody& b) { return b.begin <= offset && offset < b.end; });
       if (!inBody)
         for (const ScopeRange& r : scopeRanges)
-          if (r.begin <= offset && offset < r.end && !namespaceNameFiles->count(r.key + name))
-            if (auto it = scopeNames->find(r.key); it != scopeNames->end() && it->second.count(name) && r.classBody)
+          if (r.classBody && r.body <= offset && offset < r.end && !namespaceNameFiles->count(r.key + name))
+            if (auto it = scopeNames->find(r.key); it != scopeNames->end() && it->second.count(name))
               return std::nullopt;
       out.hiding = std::move(before);
       const bool program = (globalFunctionFiles && globalFunctionFiles->count(name)) || globalNamed(name);
       if (found.empty() && !out.library && !program && cStandardLibraryName(name) && !stdNames.count(name))
         found.insert("::"); // (C's)
+      // (a global class, alias or variable, before one that this file's namespace declares further down)
+      if (found.empty() && !out.library && globalNamed(name) &&
+          std::any_of(out.hiding.begin(), out.hiding.end(), [&](const std::string& space) { return declaredLaterHere(space, name, offset); }))
+        found.insert("::");
       return out;
+    }
+    // The namespace to write before the bare name at token i, no call's, that a namespace around it declares only further
+    // down in the file (declaredLaterHere): the one that C++ finds the name in. "" where there is none, "?" where the
+    // conversion does not know it.
+    std::string scopeBeforeLaterName(uint32_t i)
+    {
+      const std::string name(spelling(i));
+      const uint32_t offset = toks[i].offset;
+      const auto later = laterNames().find(name);
+      if (later == laterNames().end() || std::none_of(later->second.begin(), later->second.end(), [&](const LaterName& l) { return offset < l.from; }))
+        return std::string();
+      const std::optional<HiddenName> hidden = hiddenNameFinding(name, offset);
+      if (!hidden || std::none_of(hidden->hiding.begin(), hidden->hiding.end(),
+                                  [&](const std::string& space) { return declaredLaterHere(space, name, offset); }))
+        return std::string();
+      return hidden->found.size() == 1 && !hidden->library ? *hidden->found.begin() : std::string("?");
     }
     // Whether this file's translation unit (unitDeclares) has the file a declaration stands in.
     bool unitHas(const Decl* d) const
@@ -5678,7 +5780,7 @@
         {
           if (auto fs = namespaceFunctionDecls->find(space + name); fs != namespaceFunctionDecls->end())
             for (const FunctionDecl* f : fs->second)
-              if (unit ? unitHas(f) : !unitHas(f) && seenFromOtherFiles(f))
+              if (const bool later = declaredLaterHere(space, name, toks[i].offset); unit ? unitHas(f) && !later : later || (!unitHas(f) && seenFromOtherFiles(f)))
                 out.push_back(f);
         };
         add(written == "::" ? std::string() : written);
