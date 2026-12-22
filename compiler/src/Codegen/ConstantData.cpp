@@ -1033,8 +1033,9 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
     noteStartupRead(v, classTy, mine->second);
     return mine->second;
   }
-  // A constant written alike in two files is one global, which its first declaration defines (GlobalScope::definitionOf).
-  if (!classTy)
+  // A constant written alike in two files is one global, which its first declaration defines (GlobalScope::definitionOf; a
+  // class's member has its definition outside the class for one, and the member's own global).
+  if (!classTy && !(v->parent && v->parent->kind == NodeKind::ClassDecl))
     if (VariableDecl* first = variableDefinition(v); first != v)
     {
       std::string name = globalFor(first, at, nullptr);

@@ -1862,6 +1862,12 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
                  false;
   for (const DeclaredFunction* d : removed)
     out.removed.push_back({d->f, d->container});
+  // (A constant's name declared elsewhere in its namespace, by an `extern` declaration or by the constant written alike in
+  // another file, is one variable with that: which of them defines it is left to a whole index.)
+  std::unordered_set<const Decl*> removedConstants;
+  for (const DeclaredMember* d : removedMembers)
+    if (!d->container || d->container->kind == NodeKind::NamespaceDecl)
+      removedConstants.insert(d->v);
   for (const DeclaredMember* d : addedMembers)
   {
     // (a constant of a namespace: its kept namespace, or the top level; plainConstant)
@@ -1879,6 +1885,8 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
         return why = "an added or removed constant is a top-level one of a scoped library", false;
       if (!d->v->name.empty() && kept.global->namedByElaborated(d->v->name.last().symbol))
         return why = "an added or removed constant has an elaborated type specifier's name, which decides whether it declares a class", false;
+      if (!d->v->name.empty() && !kept.global->declaredOnlyBy(keptContainer, d->v->name.last().symbol, removedConstants))
+        return why = "an added constant's name is declared elsewhere in its namespace too", false;
       out.addedConstants.push_back({d->v, keptContainer});
       continue;
     }
@@ -1895,6 +1903,8 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
         return why = "an added or removed constant is a top-level one of a scoped library", false;
       if (!d->v->name.empty() && kept.global->namedByElaborated(d->v->name.last().symbol))
         return why = "an added or removed constant has an elaborated type specifier's name, which decides whether it declares a class", false;
+      if (!d->v->name.empty() && !kept.global->declaredOnlyBy(d->container, d->v->name.last().symbol, removedConstants))
+        return why = "a removed constant's name is declared elsewhere in its namespace too", false;
       out.removedConstants.push_back({d->v, d->container});
       continue;
     }

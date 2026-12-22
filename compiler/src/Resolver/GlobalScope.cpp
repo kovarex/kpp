@@ -4595,6 +4595,18 @@ std::vector<FunctionDecl*> GlobalScope::ranFromOwnBodies(const std::vector<Funct
 bool GlobalScope::takeOutInitializerCopies(const std::vector<const Decl*>& variables, std::string& why)
 {
   std::unordered_set<const Decl*> of(variables.begin(), variables.end());
+  // (a constant that another file writes too: whether the two are one, written alike, which the index decides)
+  for (const Decl* d : variables)
+    if (auto* v = static_cast<const VariableDecl*>(d); (!v->parent || v->parent->kind == NodeKind::NamespaceDecl) && v->name.parts.size() == 1 && v->file)
+    {
+      uint32_t symbol = v->name.last().symbol;
+      Scope::Shard& shard = (v->parent && v->parent->ownScope ? v->parent->ownScope : &impl->root)->shardFor(symbol);
+      std::lock_guard lock(shard.mutex);
+      auto declared = shard.map.find(symbol);
+      if (declared != shard.map.end() && std::ranges::any_of(declared->second, [&](const Entry& e)
+                                                              { return e.decl != v && e.decl->kind == NodeKind::VariableDecl && !(e.decl->flags & DF_Extern) && e.decl->templateParams.empty(); }))
+        return why = "an edited constant is written in another file too: " + impl->accessName(const_cast<Decl*>(d)), false;
+    }
   std::vector<std::vector<Impl::InstanceRecord*>> found(std::size(impl->instanceShards));
   forEachParallel(std::size(impl->instanceShards), [&](size_t i)
   {

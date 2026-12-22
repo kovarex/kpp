@@ -6092,7 +6092,7 @@
             if (spelling(i + 1) == "std" && known->second == "std::" + name &&
                 std::any_of(bodyBlocks.begin(), bodyBlocks.end(), [&](const BodyBlock& b) { return b.begin < t.offset && t.offset < b.end; }))
               for (uint32_t k = stdName + 2; k < end && !kept; ++k)
-                kept = toks[k].getKind() == TokenKind::Identifier && spelling(k) == name && mayFindByArgument(name, k);
+                kept = toks[k].getKind() == TokenKind::Identifier && spelling(k) == name && (mayFindByArgument(name, k) || foundBesideMember(name, k));
             if (kept)
               keptStdUsings.push_back({name, t.offset, used.lastEnd});
             else
@@ -6161,11 +6161,10 @@
             // declares its swap, until 2026-12-12 std::swap, silently: argumentFoundFunction.)
             if (argumentFoundFunction(std::string(spelling(i)), i))
             {
-              // (Not beside a member function of the name, which the using-declaration hides in C++ and which kpp's bare
-              // call would be, `this->swap(a, b)`: an error.)
-              auto* callee = static_cast<const NameExpr*>(bareCallAt.at(i)->callee);
-              if (callee->resolved && callee->resolved->parent && callee->resolved->parent->kind == NodeKind::ClassDecl &&
-                  callee->resolved->kind == NodeKind::FunctionDecl)
+              // (Beside a member function of the name the using-declaration, which hides it, stays: foundBesideMember. The
+              // call would be the member's without one, `this->swap(a, b)`: an error where none can stand.)
+              const std::string scope = scopeBefore(used->second.kppName, spelling(i));
+              if (foundBesideMember(std::string(spelling(i)), i) && (scope.empty() || !stdUsingWrittenAt(std::string(spelling(i)), t.offset, scope)))
                 error(t.offset, "'" + std::string(spelling(i)) + "' here is, as C++ finds it by an argument, a function of the program beside "
                                 "a member function of its name, which kpp's call would be: write the function's namespace before it");
               counts.add("calls of the program's function found by an argument beside a std using-declaration left bare");
