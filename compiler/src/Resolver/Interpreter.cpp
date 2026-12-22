@@ -2331,7 +2331,7 @@ auto GlobalScope::Impl::constName(NameExpr* n, const TypeContext& ctx) -> std::o
         functions += entry.decl && entry.decl->kind == NodeKind::FunctionDecl;
     return functions > 1 ? std::nullopt : constFunctionAddress(static_cast<FunctionDecl*>(f), n->name, ctx, 1);
   }
-  return constValueOfDecl(l.decl ? l.decl : n->resolved, ctx, 0);
+  return constantNamedAlone(l.decl ? l.decl : n->resolved, ctx, 0);
 }
 
 auto GlobalScope::Impl::constIsExpansion(const Expr* e) -> bool
