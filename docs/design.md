@@ -2474,12 +2474,16 @@ by one, again at every upstream update.
   there (a header, for other parameters too; a declaration in a block; a class's `friend`), or may (a macro whose text
   has the name where a declaration does, or that a use outside a function's body gives it; a declaration in an `#if`
   group that the conversion skips, whose macro the header's includer may define), where a header the file includes
-  names it (a template of the header finds it by an argument, `describe(value)`), where the file defines one out of its
-  namespace's block (`int lib::pick(int value) { ... }` has no place for the word), where another source file defines
-  one alike that has a static variable (one variable in C++), and where C++ or its library finds it by an argument
+  names it (a template of the header finds it by an argument, `describe(value)`), where another source file defines one
+  alike that has a static variable (one variable in C++), and where C++ or its library finds it by an argument
   without its name being written (`swap`, `begin`, `end`, `get`); so do a program's entry point, a function of a C
   library function's name in the global namespace, and one whose name a file spells that is C or that the parse has
   errors in.
+- C++: a file's own function that it defines out of its namespace's block (`static int lib::pick(int value) {...}`),
+  where the word has no place, is written in a block of it (`namespace lib { private i32 pick(i32 value) {...} }`),
+  those after one another in one. It stays the program's where its result names something that the namespace declares
+  too, which C++ looks up around the definition, where the namespace is an inline one, and where the file declares it in
+  no block of the namespace, which C++ asks for: the conversion does not see what declares it.
 - A source file's own name, a `static`, an anonymous namespace's or a using-declaration's, that a header only it
   includes names stays global, its `static` gone, where no other file spells it: C++ compiles the header's text in the
   file, and in kpp the header is a file of its own, from which a private name is hidden. (A header that declares a

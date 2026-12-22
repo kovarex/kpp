@@ -2330,7 +2330,8 @@ static std::string writtenType(const Type* t, const SymbolTable& symbols)
 //   and `end` of a range-based for, the `get` of structured bindings. And a program's entry point is no file's own.
 // - An inline function or a template that two source files define alike, one function in C++, where it has a static
 //   variable, which the two would each have.
-// - One defined out of its namespace's block, `int lib::pick(int value) {}`, which has no place for the word.
+// - One defined out of its namespace's block, `int lib::pick(int value) {}`, that its file declares in no block of it: C++
+//   has it declared before ([namespace.memdef] 2), so what declares it is where the conversion does not see it.
 // - A file that spells the name and that the parse has errors in, or C: what it declares, and in which namespace, the
 //   conversion does not know.
 static std::set<const Decl*> collectOwnFunctions(const std::vector<ConvertInput>& inputs, const std::vector<std::vector<size_t>>& includedInputs,
@@ -2405,7 +2406,7 @@ static std::set<const Decl*> collectOwnFunctions(const std::vector<ConvertInput>
       continue;
     std::map<uint32_t, std::vector<const FunctionDecl*>> definitions;     // (by their file)
     std::map<std::string, std::vector<const FunctionDecl*>> alike;        // (by their parameters)
-    std::set<std::pair<uint32_t, std::string>> defined, declared;
+    std::set<std::pair<uint32_t, std::string>> defined, declared, inBlocks, outOfBlocks;
     std::set<uint32_t> files, templates, specialized;
     bool own = true;
     for (const FunctionDecl* f : declarations)
@@ -2418,10 +2419,10 @@ static std::set<const Decl*> collectOwnFunctions(const std::vector<ConvertInput>
       }
       const uint32_t file = in->second;
       files.insert(file);
+      (outOfTheirBlocks.count(f) ? outOfBlocks : inBlocks).insert({file, parametersOf(f)});
       if (internal(f))
         continue;
-      if (f->name.parts.size() != 1 || !f->returnType || (f->flags & (DF_ExternC | DF_Constructor | DF_Destructor | DF_Conversion)) ||
-          outOfTheirBlocks.count(f)) // (which can say nothing of who sees it)
+      if (f->name.parts.size() != 1 || !f->returnType || (f->flags & (DF_ExternC | DF_Constructor | DF_Destructor | DF_Conversion)))
       {
         own = false;
         break;
@@ -2440,6 +2441,7 @@ static std::set<const Decl*> collectOwnFunctions(const std::vector<ConvertInput>
       }
     }
     own = own && !definitions.empty() && std::includes(defined.begin(), defined.end(), declared.begin(), declared.end()) &&
+          std::includes(inBlocks.begin(), inBlocks.end(), outOfBlocks.begin(), outOfBlocks.end()) &&
           std::includes(templates.begin(), templates.end(), specialized.begin(), specialized.end());
     for (auto a = alike.begin(); own && a != alike.end(); ++a)
       for (size_t k = 0; own && a->second.size() > 1 && k < a->second.size(); ++k)

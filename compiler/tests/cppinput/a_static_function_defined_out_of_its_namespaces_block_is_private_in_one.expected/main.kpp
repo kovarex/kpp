@@ -1,0 +1,50 @@
+// cppinput: a source file's function defined out of its namespace's block, `static int util::pick(int value) {...}`, is its file's
+// own as one in the block is: written private in a block of its own, one for those after one another (Unreal's
+// GenericConfigRules.cpp); and so is one that no other file declares, which a bare call of another file would find. One
+// that a header declares, or that nothing the conversion sees declares, stays the program's
+namespace util
+{
+  struct Row { i32 cells; };
+}
+
+namespace util
+{
+private i32 pick(i32 value, i32 by = 3) { return value * by + steps(value); }
+}
+
+// (the steps)
+namespace util
+{
+private i32 steps(i32 value)
+{
+  return value + 1;
+};
+
+private template<typename T>
+T twice(T value) { return value + value; }
+private util::Row* rowOf(i32 cells)
+{
+  static Row row;
+  row.cells = cells;
+  return &row;
+}
+}
+namespace util::deep
+{
+private i32 depth(i32 value) { return pick(value) + 100; }
+}
+namespace text
+{
+private i32 lengthOf(i32 value) { return value + 9; }
+}
+
+i32 main()
+{
+  if (util::pick(2) != 9 || util::pick(2, 5) != 13 || util::twice(4) != 8 || util::rowOf(6)->cells != 6)
+    return 1;
+  if (util::deep::depth(1) != 105 || text::lengthOf(1) != 10)
+    return 2;
+  if (outer::util::pick(1) != 41 || outer::util::modeOf(2) != outer::util::Mode::Two || outer::util::sizeOf(5) != 15)
+    return 4;
+  return fromOther() == 1007 && fromThird() == 52 ? 0 : 3;
+}

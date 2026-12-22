@@ -1282,6 +1282,50 @@
       counts.add("C++ anonymous namespaces unwrapped, their declarations private");
       return true;
     }
+    // The place of a function defined out of its namespace's block, `static int lib::pick(int value) {...}`: the tokens of its name
+    // and of the qualifier before it, and the namespace as the block it is written in names it. No name for any other function; no
+    // namespace where `namespace lib { private i32 pick(i32 value) {...} }` could be another function: its result names what the
+    // namespace declares too, which C++ looks up around the definition, or the namespace is inline, or its name is written otherwise.
+    struct OutOfItsBlock
+    {
+      uint32_t name = UINT32_MAX, qualifier = UINT32_MAX;
+      std::string space;
+    };
+    OutOfItsBlock outOfItsNamespacesBlock(const FunctionDecl* f, uint32_t first) const
+    {
+      OutOfItsBlock out;
+      if (in.c || !f->body || !f->parent || f->parent->kind != NodeKind::NamespaceDecl || f->name.parts.size() != 1 || f->name.last().special != 0)
+        return out;
+      uint32_t name = first, end = std::min<uint32_t>(f->body->token, uint32_t(toks.size()));
+      while (name + 1 < end && !(toks[name].getKind() == TokenKind::Identifier && toks[name].id == f->name.last().symbol && toks[name + 1].is(P::LParen)))
+        ++name;
+      uint32_t qualifier = name;
+      while (name + 1 < end && qualifier > first + 1 && toks[qualifier - 1].is(P::ColonColon) && toks[qualifier - 2].getKind() == TokenKind::Identifier)
+        qualifier -= 2;
+      if (qualifier == name)
+        return out;
+      out.name = name;
+      out.qualifier = qualifier;
+      std::string path, around = namespaceAround(toks[name].offset);
+      for (const std::string& part : namespaceNamesAround(f, symbols))
+        path += part + "::";
+      bool same = !toks[qualifier - 1].is(P::ColonColon) && path.compare(0, 2, "::") != 0 && path.find("::::") == std::string::npos &&
+                  path.size() > around.size() + 2 && path.compare(0, around.size(), around) == 0;
+      for (const Decl* p = f->parent; p; p = p->parent)
+        same = same && !(p->kind == NodeKind::NamespaceDecl && static_cast<const NamespaceDecl*>(p)->isInline);
+      for (const Edit& e : edits)
+        same = same && !(e.offset >= toks[qualifier].offset && e.offset < toks[name].offset);
+      if (scopeNames)
+        if (auto names = scopeNames->find(path); names != scopeNames->end())
+          for (uint32_t k = first; k < qualifier; ++k)
+            same = same && !(toks[k].getKind() == TokenKind::Identifier && !(k > 0 && toks[k - 1].is(P::ColonColon)) && names->second.count(std::string(spelling(k))));
+      if (same)
+        out.space = path.substr(around.size(), path.size() - around.size() - 2);
+      return out;
+    }
+    // The end of the block that writePrivate wrote around such a function, and its namespace: the next one's goes on in it.
+    uint32_t blockWrittenTo = UINT32_MAX;
+    std::string blockWrittenFor;
     // `private` before a declaration (design.md 15) and its `static` gone, also a `static` a keyword
     // macro writes (zstd's FORCE_INLINE_TEMPLATE, `static inline`), which drops the word from that
     // rewrite. Not a function's prototype or a type's forward declaration: the conversion removes
@@ -1390,6 +1434,31 @@
       }
       uint32_t first = dropStatic(d, start);
       std::string before;
+      // (a function defined out of its namespace's block, where the word cannot stand: in a block of its own, or in the one
+      // written for the function before it)
+      if (d->kind == NodeKind::FunctionDecl)
+        if (OutOfItsBlock out = outOfItsNamespacesBlock(static_cast<FunctionDecl*>(d), first); out.name != UINT32_MAX)
+        {
+          if (out.space.empty())
+          {
+            cPrivateAt.erase(start);
+            counts.add("C++ functions of a file defined out of their namespace's block left the program's: their result or namespace is not "
+                       "written the same in the block");
+            return;
+          }
+          remove(toks[out.qualifier].offset, toks[out.name].offset - toks[out.qualifier].offset);
+          auto closing = std::find_if(edits.begin(), edits.end(), [&](const Edit& e) { return e.offset == blockWrittenTo && e.length == 0 && e.text == "\n}"; });
+          bool goesOn = closing != edits.end() && blockWrittenFor == out.space &&
+                        std::all_of(text.begin() + blockWrittenTo, text.begin() + std::min(start, uint32_t(text.size())), [](char c) { return isspace((unsigned char)c) || c == ';'; });
+          if (goesOn)
+            edits.erase(closing);
+          else
+            before = "namespace " + out.space + "\n{\n";
+          blockWrittenTo = endOffset(d->endToken - 1);
+          blockWrittenFor = out.space;
+          insert(blockWrittenTo, "\n}");
+          counts.add("C++ functions of a file defined out of their namespace's block written private in it");
+        }
       // (a function defined `extern "C"` in an anonymous namespace, OpenEXR's `extern "C" void catchSigFpe (int sig,
       // siginfo_t* info, ucontext_t* ucon) {...}`, which its file gives sigaction: its name is its file's alone
       // ([basic.link] 4), and a private declaration is no extern "C" one. The words go, as a `static` does)
