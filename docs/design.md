@@ -4418,7 +4418,10 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
   from a deduction guide (`Box(const char*) -> Box<String>;`, `template<typename... Ts> Overload(Ts...) ->
   Overload<Ts...>;`), or, for an aggregate, from its bases and data members in order (C++20; a pack of bases, `struct
   Overload : Ts...`, takes the remaining elements). A guide competes with the constructors by its conversions and wins
-  a tie; an explicit guide is no candidate for copy-initialisation (`T x = ...`). A guide's constant template
+  a tie; an explicit guide is no candidate for copy-initialisation (`T x = ...`). A list in braces is first given whole
+  to the constructors and guides that take an InitializerList, `Box b{1, 2}` to `Box(std::InitializerList<T>)`, and only
+  where none of them takes it its elements to the others. Two that take the arguments equally well and give different
+  classes are an error that names both. A guide's constant template
   parameter of a named type (`template<typename T, Count N> Fixed(T (&)[N]) -> Fixed<T, N>;`) is a constant, as a
   function template's, and so is an out-of-line static data member definition's. A guide names a class template that
   its file sees and gives an instance of it; any other is an error ("'Box' is not declared (a deduction guide names
