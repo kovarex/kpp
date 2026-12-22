@@ -4063,8 +4063,23 @@
           if (first < toks.size() && !toks[first].is(Kw::public_) && !toks[first].is(Kw::private_) && !toks[first].is(Kw::protected_))
           {
             // (before the namespace that the token pass qualified the base's name with: until 2026-12-22 Unreal's
-            // `struct FMyTask final : ITaskContext` under a using-directive was `: UE::MovieScene::public ITaskContext`)
-            insertFirst(toks[first].offset, toks[first].length, "public ");
+            // `struct FMyTask final : ITaskContext` under a using-directive was `: UE::MovieScene::public ITaskContext`; and
+            // before what is written for the base's name or a part of it, which until then dropped it, silently: `struct
+            // Const : std::conditional_t<..., Value<T>, T>` was a class whose base is private)
+            uint32_t last = first;
+            for (int inner = 0; last + 1 < toks.size(); ++last)
+            {
+              const Token& next = toks[last + 1];
+              if (next.is(P::LParen) || next.is(P::LBracket) || next.is(P::Less))
+                ++inner;
+              else if (next.is(P::RParen) || next.is(P::RBracket) || next.is(P::Greater))
+                --inner;
+              else if (next.is(P::Shr))
+                inner -= 2;
+              else if (inner <= 0 && (next.is(P::LBrace) || next.is(P::Comma)))
+                break;
+            }
+            insertFirst(toks[first].offset, endOffset(last) - toks[first].offset, "public ");
             counts.add("struct bases written public (structs written as classes)");
           }
         }
