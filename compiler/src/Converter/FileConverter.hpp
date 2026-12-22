@@ -5669,15 +5669,18 @@
       const bool program = (globalFunctionFiles && globalFunctionFiles->count(name)) || globalNamed(name);
       if (found.empty() && !out.library && !program && cStandardLibraryName(name) && !stdNames.count(name))
         found.insert("::"); // (C's)
-      // (a global class, alias or variable, before one that this file's namespace declares further down)
-      if (found.empty() && !out.library && globalNamed(name) &&
+      // (a global class, alias or variable that this file's translation unit declares, before one that its namespace declares
+      // further down)
+      if (found.empty() && !out.library && globalNamed(name) && unitDeclares("(global)", name) &&
           std::any_of(out.hiding.begin(), out.hiding.end(), [&](const std::string& space) { return declaredLaterHere(space, name, offset); }))
         found.insert("::");
       return out;
     }
     // The namespace to write before the bare name at token i, no call's, that a namespace around it declares only further
     // down in the file (declaredLaterHere): the one that C++ finds the name in. "" where there is none, "?" where the
-    // conversion does not know it.
+    // conversion does not know it. A class that its class-key names there, and that C++ finds nowhere, is the namespace's
+    // ([basic.lookup.elab] 3): `typedef union Stream StreamT;` before that union (the LZ4 which Unreal's trace library holds in
+    // a namespace, beside LZ4's own global one in another file). (Until 2026-12-22 the global one, silently where it fits.)
     std::string scopeBeforeLaterName(uint32_t i)
     {
       const std::string name(spelling(i));
@@ -5688,6 +5691,8 @@
       const std::optional<HiddenName> hidden = hiddenNameFinding(name, offset);
       if (!hidden || std::none_of(hidden->hiding.begin(), hidden->hiding.end(),
                                   [&](const std::string& space) { return declaredLaterHere(space, name, offset); }))
+        return std::string();
+      if (hidden->found.empty() && !hidden->library && elaboratedTypeUseAt(i))
         return std::string();
       return hidden->found.size() == 1 && !hidden->library ? *hidden->found.begin() : std::string("?");
     }
