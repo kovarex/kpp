@@ -1,0 +1,19 @@
+// cppinput: a default template argument that a declaration gives, carried to the definition outside of its namespace, names
+// what C++ finds where the declaration is. Unreal's UVUnwrapMeshUtil.h declares such functions, defined in the .cpp file
+// after a using-directive. Until 2026-12-22 the argument was carried as it is written: "not declared", or a global one's
+// of the name, silently.
+
+enum class Mode { Slow = 1, Fast = 2 };
+struct Tag { static const i32 value = 1; };
+
+namespace geo
+{
+	enum class Mode { Slow = 10, Fast = 20 };
+	struct Tag { static const i32 value = 100; };
+	template <typename T> struct Twice { static const i32 value = 2 * T::value; };
+
+	namespace mesh
+	{
+		struct Own { static const i32 value = 1000; };
+	}
+}
