@@ -3901,6 +3901,12 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             if (static_cast<EnumeratorDecl*>(v)->name != UINT32_MAX)
               programNames.enumerators[std::string(symbols.name(e->name.last().symbol))].insert(
                   std::string(symbols.name(static_cast<EnumeratorDecl*>(v)->name)));
+        // (what a using-declaration names, which may be a class that the program only declares: until 2026-12-22 its
+        // declaration went, as named by no type, and the using-declaration named nothing, Blender's `using
+        // volume_grid::GVolumeGrid;` in a build without OpenVDB)
+        if (auto* u = static_cast<UsingNameDecl*>(n); n->kind == NodeKind::UsingNameDecl && !u->isEnum && !u->name.empty() &&
+                                                      u->name.last().symbol != UINT32_MAX)
+          programNames.unresolved.insert(u->name.last().symbol);
         if (n->kind == NodeKind::NameExpr)
         {
           // (what an expression's name is, a value: a macro body of that name is no type's)
