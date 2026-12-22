@@ -451,7 +451,7 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
           // `#define BVH_FUNCTION_FEATURES BVH_MOTION | BVH_HAIR`), and one that its kept lines define with more than one
           // text (severalTexts).
           if (placeOfUse || isStringLiterals(body) || isQualifiedName(body) || isSplicedMacroBody(body) || isStreamInsertionBody(body) ||
-              isFallthroughAttribute(body) || isOperationBody(body) || severalTexts.count(line.substr(p, nameEnd - p)) ||
+              isFallthroughAttribute(body) || isOperationBody(body) || isVoidValue(body) || severalTexts.count(line.substr(p, nameEnd - p)) ||
               (writtenOut && (writtenOut->count("*") || writtenOut->count(line.substr(p, nameEnd - p)))) ||
               (isAliasMacro(line.substr(p, nameEnd - p), body) && !macros.count(body)) ||
               // (and a name, of a namespace or after `::`, whose uses the conversion wrote out before it read the texts:

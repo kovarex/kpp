@@ -2344,7 +2344,8 @@ by one, again at every upstream update.
   around a use take its operands apart (`SUM * 3` is 7, `~FLAG` of `1u << 1` is `~1u << 1`); so is one whose text names
   such a macro, with that macro's text in it. A sign or another prefix operator before an operand (`-1`, `~0u`), a
   type's `*` or `&` (`Node *`), a template's angle brackets (`Limits<int>::value`) and a parenthesized operation are no
-  operation: such a macro is a constant as any other, also one whose parentheses hold a choice (`(a < b ? a : b)`).
+  operation: such a macro is a constant as any other, also one whose parentheses hold a choice (`(a < b ? a : b)`). One
+  whose text is a value of type void (`((void)0)`, `static_cast<void>(0)`), which no constant holds, is written out too.
 - An object-like macro whose text is case labels (`#define ANY_STRUCT_CASE case CURVE: case BAND: case PROFILE`, used as
   `ANY_STRUCT_CASE: {` among a switch's labels) is written out at its uses, in C++ and in C: where a use is a label, its
   labels side by side are one label listing their values (`case CURVE, BAND, PROFILE:`), as a switch's own are, and a

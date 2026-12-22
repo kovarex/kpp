@@ -528,6 +528,34 @@
     return false;
   }
 
+  // Whether an object-like macro's body is a value of type void, a cast to it, in any parentheses: `((void)0)`,
+  // `(void)sizeof(x)`, `static_cast<void>(0)`, `void(0)`. No constant is of that type: such a macro is written out at its
+  // uses (OpenImageIO's `#define OIIO_ABORT_IF_DEBUG (void)0`, the last operand of its assertions' comma expression; until
+  // 2026-12-22 `const auto OIIO_ABORT_IF_DEBUG = (void)0;`, "the variable ... is of type void, which holds no value").
+  bool isVoidValue(const std::string& body)
+  {
+    std::string text;
+    for (char c : directiveWithoutComments(body))
+      if (!isspace((unsigned char)c) && c != '\\')
+        text += c;
+    // (the parentheses around the whole text)
+    while (text.size() > 2 && text.front() == '(' && text.back() == ')')
+    {
+      int depth = 0;
+      size_t close = 0;
+      for (; close < text.size(); ++close)
+      {
+        depth += text[close] == '(' ? 1 : text[close] == ')' ? -1 : 0;
+        if (depth == 0)
+          break;
+      }
+      if (close + 1 != text.size())
+        break;
+      text = text.substr(1, text.size() - 2);
+    }
+    return (text.size() > 6 && text.compare(0, 6, "(void)") == 0) || text.compare(0, 18, "static_cast<void>(") == 0 || text.compare(0, 5, "void(") == 0;
+  }
+
   // Whether an object-like macro's body is an operation: an operator between two operands outside any brackets (`1 + 2`,
   // `1 << 4`, Cycles' `BVH_MOTION | BVH_HAIR`, `a ? b : c`), whose operands the operators around a use take apart, as the
   // preprocessor writes the text there: `SUM * 3` of `#define SUM 1 + 2` is `1 + 2 * 3`, 7, and `~FLAG` of `#define FLAG 1
@@ -1017,7 +1045,7 @@
   {
     if (isStringLiterals(text) || isQualifiedName(text))
       return false;
-    if (readsMemberOrElement(text) || isStreamInsertionBody(text) || namesPlaceOfUse(text) || isOperationBody(text) ||
+    if (readsMemberOrElement(text) || isStreamInsertionBody(text) || namesPlaceOfUse(text) || isOperationBody(text) || isVoidValue(text) ||
         (functionMacroNames && callsFunction(text, *functionMacroNames)) || (varyingNames && namesVaryingValue(text, *varyingNames)))
       return true;
     return depth < 8 && (namesMacroOfNoConstant(text, std::string(), objects, functionMacroNames, varyingNames, depth + 1, functions) ||

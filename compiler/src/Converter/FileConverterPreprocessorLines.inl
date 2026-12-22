@@ -490,7 +490,7 @@
       };
       if (!functionLike && (isSplicedMacroBody(body) || isStreamInsertionBody(body) || isFallthroughAttribute(body) ||
                             (!in.c && functions && splicedCallText(body, *functions)) ||
-                            (!in.c && placeOfUse()) || (!in.c && isOperationBody(body)) ||
+                            (!in.c && placeOfUse()) || (!in.c && (isOperationBody(body) || isVoidValue(body))) ||
                             (isAliasMacro(name, body) && !localMacroAt(body, offset)) ||
                             (!in.c && namespaceNameMacroNames.count(name) && isPlainName(body)) ||
                             (functionMacroNames && callsFunction(body, *functionMacroNames)) || (!in.c && readsMemberOrElement(body)) ||
@@ -527,7 +527,8 @@
         // that holds there (objectMacrosOfSeveralTexts: Cycles' bvh.h writes its traversal functions from shadow_all.h and
         // traversal.h in place, each named by the `#define BVH_FUNCTION_NAME bvh_intersect` before it, 12 such texts; until
         // 2026-12-14 each was `const auto BVH_FUNCTION_NAME = bvh_intersect;`, another declaration of the name, and every
-        // such function was named BVH_FUNCTION_NAME), and one that a source file declares something by (declaringMacros).
+        // such function was named BVH_FUNCTION_NAME), one that a source file declares something by (declaringMacros), and one
+        // whose text is a value of type void (isVoidValue).
         counts.add("spliced macros");
         definitionWrittenOut = true;
         // (its name alone: the text, the body, may be another on another platform, FileOperations'
