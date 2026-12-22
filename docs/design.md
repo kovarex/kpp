@@ -3718,7 +3718,8 @@ modules, and a release build, compile each such set once.
   sets they leave or join; a module's piece whose instances left out or aliases changed is assembled again (an
   instance left out is no part of its piece: an edit of its code alone assembles again the kept one's piece), and a
   build is what one from scratch gives (`--verify-incremental`; `KPP_CHECK_FOLD=1` in the server's environment folds
-  each build from scratch too and reports a difference).
+  each build from scratch too and reports a difference; `compiler/tests/random_edits.py` checks both after edits made at
+  random).
 - **In a release build** ThinLTO optimizes the code a set shares once. Its definitions are placed after the fold
   (compile-speed.md, "Release builds"): an instance left out is placed nowhere, a call of it counts as a call of the
   kept one, and the aliases are defined where the kept one is placed. A module that calls an instance left out imports
