@@ -1,0 +1,37 @@
+// cppinput: the names of a using-directive in a namespace's block, in functions and classes of the namespace defined after the block and outside it
+namespace service
+{
+  struct Sample { i32 x = 3; };
+  private i32 index(i32 v) { return v + 1; }
+}
+namespace client
+{
+  struct Shelf { i32 find(i32 v) const { return service::index(v) * 100; } static i32 count; };
+}
+namespace client
+{
+private i32 run(i32 v, const service::Sample& s)
+{
+  const service::Sample& t = s;
+  return service::index(v) + t.x;
+}
+}
+struct client::Box
+{
+  service::Sample s;
+  i32 at(i32 v) const { return service::index(v) * 10 + this->s.x; }
+};
+i32 client::Shelf::count = service::index(6);
+i32 main()
+{
+  service::Sample s;
+  if (client::run(1, s) != 5)
+    return 1;
+  if (client::Box().at(1) != 23)
+    return 2;
+  if (client::Shelf().find(2) != 300)
+    return 3;
+  if (client::Shelf::count != 7)
+    return 4;
+  return other() == 501 ? 0 : 5;
+}

@@ -513,6 +513,16 @@
             return "::" + key;
       return key;
     }
+    // Whether the range sr, after offset covered, is code of the namespace `around` (its ScopeNames key) or of one inside it, which
+    // finds the names that the using-directives and declarations of the namespace's block before it bring: another block of it, or
+    // a function or a class of theirs defined outside their blocks, from its own name on ([basic.lookup.unqual] 6, 7). Until
+    // 2026-12-22 a block alone: MotionDelayBuffer.cpp's `namespace MotionDelayClient_Impl { using namespace
+    // MotionDelayService_Impl; ... } static void MotionDelayClient_Impl::CalulateDelayTransform(...) {...}` kept the names of
+    // MotionDelayService_Impl bare, "'FPoseSample' is not declared", or another file's of that name, silently.
+    static bool laterIn(const ScopeRange& sr, const std::string& around, uint32_t covered)
+    {
+      return sr.begin >= covered && sr.key.compare(0, around.size(), around) == 0;
+    }
     void collectDirectiveRanges()
     {
       if (!scopeNames)
@@ -562,7 +572,7 @@
       for (const DirectiveRange& r : directiveRanges)
         if (r.removed)
           removedDirectivesIn[namespaceAround(r.begin)].emplace_back(r.begin, r.key);
-      // A removed directive in a namespace's block, in the file's later blocks of that namespace or of one inside it
+      // A removed directive in a namespace's block, in the file's later code of that namespace or of one inside it
       // (Blender's files reopen theirs: `namespace blender { ... } namespace blender::ed { ... }`).
       for (size_t d = 0, written = directiveRanges.size(); d < written; ++d)
       {
@@ -571,7 +581,7 @@
         std::string around = directiveNamespaceAround(directiveRanges[d].begin);
         uint32_t covered = directiveRanges[d].end;
         for (const ScopeRange& sr : scopeRanges)
-          if (sr.namespaceBlock && sr.begin >= covered && sr.key.compare(0, around.size(), around) == 0)
+          if (laterIn(sr, around, covered))
           {
             DirectiveRange later = directiveRanges[d];
             later.begin = sr.begin;
@@ -617,7 +627,7 @@
         std::string around = directiveNamespaceAround(toks[i].offset);
         uint32_t covered = endAt;
         for (const ScopeRange& sr : scopeRanges)
-          if (sr.namespaceBlock && sr.begin >= covered && !around.empty() && sr.key.compare(0, around.size(), around) == 0)
+          if (laterIn(sr, around, covered) && !around.empty())
           {
             stdDirectiveRanges.push_back({sr.begin, sr.end});
             covered = sr.end;
@@ -697,7 +707,7 @@
           std::string around = directiveNamespaceAround(toks[i].offset);
           uint32_t covered = endAt;
           for (const ScopeRange& sr : scopeRanges)
-            if (sr.namespaceBlock && sr.begin >= covered && !around.empty() && sr.key.compare(0, around.size(), around) == 0)
+            if (laterIn(sr, around, covered) && !around.empty())
             {
               ranges.push_back({sr.begin, sr.end});
               covered = sr.end;
@@ -3284,7 +3294,7 @@
               // (the names in the body of a friend defined in the class are looked up as in a member's, [basic.lookup.unqual])
               if (f->body && f->body->token < toks.size() && f->endToken > 0 && f->endToken <= toks.size())
                 memberBodies.push_back({toks[f->body->token].offset, endOffset(f->endToken - 1), static_cast<ClassDecl*>(n)});
-              if (uint32_t own = f->name.parts.size() == 1 && f->name.last().special == 0 ? declaratorOwnName(toks, f) : UINT32_MAX; own != UINT32_MAX)
+              if (uint32_t own = f->name.parts.size() == 1 && f->name.last().special == 0 ? declaratorOwnName(toks, f, f->name) : UINT32_MAX; own != UINT32_MAX)
                 friendNames[std::string(spelling(own))].push_back({toks[own].offset, endOffset(own)});
             }
         collectStreamClassRange(n);
