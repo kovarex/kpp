@@ -2973,12 +2973,29 @@
         replace(toks[last].offset, toks[last].length, std::string(spelling(last)) + ")");
       }
     }
+    // Whether the argument [first, end) is a literal, and no integer: texts, one floating number (after a sign or none) or
+    // nullptr.
+    bool literalOfNoInteger(uint32_t first, uint32_t end)
+    {
+      if (std::string text; formatAt(first, text) + 1 == end)
+        return true;
+      uint32_t at = first + (toks[first].is(P::Minus) || toks[first].is(P::Plus));
+      if (at + 1 != end)
+        return false;
+      std::string_view s = spelling(at);
+      if (toks[at].getKind() != TokenKind::Number)
+        return s == "nullptr";
+      bool hexadecimal = s.size() > 1 && (s[1] == 'x' || s[1] == 'X');
+      return s.find_first_of(hexadecimal ? ".pP" : ".eE") != std::string_view::npos;
+    }
     // A printf-style format at token i (a string literal, or adjacent ones, that is an argument and
     // has a `%`): each argument a 64-bit conversion reads (%zu, %llu, %I64u and their d/x kin) is
     // written size_t(...), the size_t C++ passes there, which a container size's int (kpp's
     // library) is not: the vararg would carry 32 bits where printf reads 64. By the format, not by
     // types, so that it holds where the converter has none (templates' instances, fixtures'
-    // members). Returns the last token of the literal.
+    // members). A literal that is no integer stays what it is, no size of a container (until 2026-12-22 `size_t("hi")`,
+    // an integer, silently: Unreal tests that its check of a format's arguments refuses such a text). Returns the last
+    // token of the literal.
     uint32_t widenFormatArguments(uint32_t i)
     {
       std::string format;
@@ -2991,7 +3008,7 @@
       {
         auto [at, end] = arguments[n];
         bool cast = toks[at].getKind() == TokenKind::Identifier && spelling(at) == "size_t" && toks[at + 1].is(P::LParen);
-        if (conversions[n].wide && !cast)
+        if (conversions[n].wide && !cast && !literalOfNoInteger(at, end))
         {
           { size_t before = edits.size(); castArgument(at, end, "size_t"); for (size_t e = before; e < edits.size(); ++e) widenedFormats[i].push_back(e); }
           counts.add("64-bit printf arguments written size_t");
