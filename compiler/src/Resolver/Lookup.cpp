@@ -2946,7 +2946,10 @@ auto GlobalScope::Impl::matchPatterns(ClassDecl* c, Decl* primary, const std::ve
         else
           s.pairs.push_back(q);
       }
-      if (const Ty* sub = substitute(pattern, s); !sameArgument(sub, args[i]))
+      // (partial ordering: another specialization's argument, which its own names may enter; `AssignOp<typename D::Scalar,
+      // typename X::Scalar>` with X deduced as LU<M, I> is the `AssignOp<typename D::Scalar, typename LU<M, I>::Scalar>` that
+      // the other writes. Until 2026-12-22 the two compared as each was, one entered, and the pair was ambiguous)
+      if (const Ty* sub = substitute(pattern, s); !sameArgument(sub, args[i]) && !(types.isDependent(args[i]) && settledType(sub) == settledType(args[i])))
       {
         // A pattern whose value the substitution cannot compute (`EnableIfT<(sizeof(T) > 2)>`, the member of an
         // EnableIf<sizeof(T) > 2>; for a constant parameter, `IsSame<T, int>::value`, which the template's own

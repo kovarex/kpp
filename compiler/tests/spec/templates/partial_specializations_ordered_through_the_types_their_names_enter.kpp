@@ -1,0 +1,36 @@
+// spec: of two partial specializations that match, the one that writes the other's member type of an instance (`AssignOp<typename D::Scalar, typename LU<M, I>::Scalar>`) is the more specialized one ([temp.class.order]): the parameter deduced as that instance names the same type, whether the member is the instance's own typedef, its base's, one that a specialized trait gives or a parameter's; a class's partial specializations and a variable's
+// found by Blender's conversion (2026-12-22, Eigen's Assignment for the inverse of a PartialPivLU beside the one for any inverse: "ambiguous")
+template<typename T> struct Traits;
+template<typename X> struct Inverse { X x; };
+template<typename A, typename B> struct AssignOp {};
+struct Dense {};
+template<typename D> struct Base { using Scalar = Traits<D>::Scalar; };
+template<typename M, typename I> struct LU : Base<LU<M, I>> { using Scalar = Traits<LU<M, I>>::Scalar; };
+template<typename M, typename I> struct QR : Base<QR<M, I>> { using B = Base<QR<M, I>>; using Scalar = B::Scalar; };
+template<typename M> struct Plain { using Scalar = M::Scalar; };
+template<typename M, typename I> struct Traits<LU<M, I>> { using Scalar = M::Scalar; };
+template<typename M, typename I> struct Traits<QR<M, I>> { using Scalar = M::Scalar; };
+struct Matrix { using Scalar = f64; };
+struct Matrix2 { using Scalar = f64; };
+
+template<typename D, typename S, typename F, typename K = Dense, typename Weak = void> struct Assignment { static i32 run() { return 0; } };
+template<typename D, typename X> struct Assignment<D, Inverse<X>, AssignOp<typename D::Scalar, typename X::Scalar>, Dense> { static i32 run() { return 1; } };
+template<typename D, typename M, typename I> struct Assignment<D, Inverse<LU<M, I>>, AssignOp<typename D::Scalar, typename LU<M, I>::Scalar>, Dense> { static i32 run() { return 2; } };
+template<typename D, typename M, typename I> struct Assignment<D, Inverse<QR<M, I>>, AssignOp<typename D::Scalar, typename QR<M, I>::Scalar>, Dense> { static i32 run() { return 3; } };
+template<typename D, typename M> struct Assignment<D, Inverse<Plain<M>>, AssignOp<typename D::Scalar, typename Plain<M>::Scalar>, Dense> { static i32 run() { return 4; } };
+
+template<typename D, typename S, typename F> constexpr i32 kind = 0;
+template<typename D, typename X> constexpr i32 kind<D, Inverse<X>, AssignOp<typename D::Scalar, typename X::Scalar>> = 1;
+template<typename D, typename M, typename I> constexpr i32 kind<D, Inverse<LU<M, I>>, AssignOp<typename D::Scalar, typename LU<M, I>::Scalar>> = 2;
+template<typename D, typename M> constexpr i32 kind<D, Inverse<Plain<M>>, AssignOp<typename D::Scalar, typename Plain<M>::Scalar>> = 4;
+
+template<typename D, typename S> i32 assign() { return Assignment<D, S, AssignOp<f64, f64>>::run(); }
+
+i32 main()
+{
+  std::println(assign<Matrix, Matrix2>(), " ", assign<Matrix, Inverse<Matrix2>>(), " ", assign<Matrix, Inverse<LU<Matrix2, i32>>>(), " ",
+               assign<Matrix, Inverse<QR<Matrix2, i32>>>(), " ", assign<Matrix, Inverse<Plain<Matrix2>>>());
+  std::println(kind<Matrix, Matrix2, AssignOp<f64, f64>>, " ", kind<Matrix, Inverse<Matrix2>, AssignOp<f64, f64>>, " ",
+               kind<Matrix, Inverse<LU<Matrix2, i32>>, AssignOp<f64, f64>>, " ", kind<Matrix, Inverse<Plain<Matrix2>>, AssignOp<f64, f64>>);
+  return 0;
+}

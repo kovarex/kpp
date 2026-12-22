@@ -281,8 +281,8 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
         else
           t.pairs.push_back(q);
       }
-      if (!sameArgument(substitute(b.patterns[i], t), a.patterns[i]))
-        return false;
+      if (const Ty* sub = substitute(b.patterns[i], t); !sameArgument(sub, a.patterns[i]) && settledType(sub) != settledType(a.patterns[i]))
+        return false; // (as a class's partial specializations, matchPatterns)
     }
     return true;
   };
