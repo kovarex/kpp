@@ -189,7 +189,7 @@
       // at the global namespace's scope "::", in a named namespace's block that one's "a::::"; a named namespace's in
       // it is "a::::b::", its declarations the file's own too)
       bool namedNamespace = namespaceScope && !prefix.empty() && prefix != "::" && !prefix.ends_with("::::");
-      bool unwrapped = namespaceScope && (prefix == "::" || (!unwrappedPrefix.empty() && (prefix == unwrappedPrefix || (namedNamespace && prefix.starts_with(unwrappedPrefix)))));
+      bool unwrapped = namespaceScope && !unwrappedPrefix.empty() && (prefix == unwrappedPrefix || (namedNamespace && prefix.starts_with(unwrappedPrefix)));
       size_t position = 0;
       for (Decl* d : decls)
       {

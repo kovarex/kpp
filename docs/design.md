@@ -2408,8 +2408,8 @@ by one, again at every upstream update.
   which stay the program's. So are its `static` functions and variables and its using-declarations in a named
   namespace's block and the declarations of an anonymous namespace there, unwrapped, but for operators, which stay the
   namespace's, their `static` gone. A named namespace inside an unwrapped anonymous one keeps its block, its
-  declarations each `private` in it. (An anonymous namespace that holds an unnamed or inline namespace or a
-  using-directive keeps its braces.) A constant
+  declarations each `private` in it. (An anonymous namespace that holds an unnamed or inline namespace, or a
+  using-directive that stays, keeps its braces.) A constant
   without `static` at namespace scope (`const int DECIMALS = 7;`, `constexpr`), which C++ keeps to its translation unit
   too, is `private` where a file that its own does not include spells its name; one that no other file names, and one
   the program declares `extern`, stay global. Not in a header (other files include it; a header's `static` goes), but
@@ -2476,7 +2476,9 @@ by one, again at every upstream update.
   are found in, the one around both the directive and the namespace it names. An enumerator's own name where it is
   declared stays as written. A declaration in that namespace itself counts only where the translation unit declares it,
   the file or a header it includes, directly or not: C++ finds the directive's names beside it, so a translation unit
-  that compiles has one of the two, and kpp sees every file's.
+  that compiles has one of the two, and kpp sees every file's. A directive in the block of an unnamed or an
+  inline namespace, or in an `extern "C"` one, is the code's after that block too, in every later block of the namespace
+  around it.
 - A header's using-directive at file scope is private, and every file that the translation units read after the header
   writes it private too, at its start: the files that include it, directly or not, and the files that every
   translation unit reading one of those reads after it. Global, it would be every file's in kpp's one program, where

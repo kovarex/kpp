@@ -1213,13 +1213,23 @@
         return d->kind != NodeKind::NamespaceDecl || namedNamespacesOnly(static_cast<NamespaceDecl*>(d));
       });
     }
+    // Whether the conversion takes a using-directive out: a source file's, the names it finds written qualified
+    // (collectDirectiveRanges), or std's (kpp has none).
+    bool directiveGoes(const Decl* d) const
+    {
+      if (nameText(static_cast<const UsingDirectiveDecl*>(d)->name, symbols) == "std")
+        return true;
+      return d->token < toks.size() && std::any_of(directiveRanges.begin(), directiveRanges.end(), [&](const DirectiveRange& r)
+                                                   { return r.removed && r.begin == toks[d->token].offset; });
+    }
     // The tokens of the `{` and after the `}` of an anonymous namespace whose braces cUnwrapAnonymousNamespace takes,
     // UINT32_MAX for one it leaves.
     std::pair<uint32_t, uint32_t> anonymousNamespaceToUnwrap(const NamespaceDecl* n) const
     {
       constexpr std::pair<uint32_t, uint32_t> none = {UINT32_MAX, UINT32_MAX};
       for (const Decl* inner : n->decls)
-        if (inner->kind == NodeKind::UsingDirectiveDecl || (inner->kind == NodeKind::NamespaceDecl && !namedNamespacesOnly(static_cast<const NamespaceDecl*>(inner))))
+        if ((inner->kind == NodeKind::UsingDirectiveDecl && !directiveGoes(inner)) ||
+            (inner->kind == NodeKind::NamespaceDecl && !namedNamespacesOnly(static_cast<const NamespaceDecl*>(inner))))
           return none;
       uint32_t open = n->token;
       while (open < toks.size() && !toks[open].is(P::LBrace))
@@ -1258,7 +1268,9 @@
     // C++: an anonymous namespace at a source file's global scope (Atlas.cpp's helpers, AppManager.cpp's
     // ConfirmationBoxConnectToServer) or a named namespace's: its braces go and its declarations are the file's private
     // ones (design.md 15), those of the named namespaces in it too, when it holds no unnamed or inline namespace and no
-    // using-directive (private is for a file's top level and its named namespaces' blocks).
+    // using-directive that stays (private is for a file's top level and its named namespaces' blocks). Until 2026-12-22
+    // one with a using-directive that went kept its braces, its names the program's (keyframes_general.cc's `namespace {
+    // using namespace blender::animrig; ...`), and at the file's top level its declarations had `private`, a parse error.
     bool cUnwrapAnonymousNamespace(NamespaceDecl* n)
     {
       auto [open, close] = anonymousNamespaceToUnwrap(n);

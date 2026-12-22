@@ -407,6 +407,44 @@
         return true;
       return i > 1 && toks[i - 1].getKind() == TokenKind::String && toks[i - 2].is(Kw::extern_);
     }
+    // Whether the code after the block that the `{` at token i opens finds the names of the block's using-directives and
+    // declarations too: an unnamed or an inline namespace's, which a using-directive of the namespace around it names
+    // ([namespace.unnamed] 1, [namespace.def.general] 8, [namespace.udir] 4), and an `extern "C"` one, which is no scope.
+    // OpenImageIO's formatspec.cpp says `namespace { using namespace pugi; ... }` and names pugi's xml_node after it.
+    bool seenAfterItsBlock(uint32_t i) const
+    {
+      if (!namespaceBraceAt(i))
+        return false;
+      if (toks[i - 1].getKind() == TokenKind::Identifier)
+        return i > 2 && toks[i - 2].is(Kw::namespace_) && toks[i - 3].is(Kw::inline_);
+      return true;
+    }
+    // Where the names that a using-directive or a using-declaration at token i brings end: at the `}` of the innermost
+    // block around it (open: the `{` of each) that the code after it does not see into (seenAfterItsBlock), or UINT32_MAX.
+    uint32_t endOfBlockAround(uint32_t i, const std::vector<uint32_t>& open) const
+    {
+      size_t block = open.size();
+      for (int depth = 0; i < toks.size(); ++i)
+        if (toks[i].is(P::LBrace))
+          ++depth;
+        else if (toks[i].is(P::RBrace) && depth > 0)
+          --depth;
+        else if (toks[i].is(P::RBrace) && (block == 0 || !seenAfterItsBlock(open[--block])))
+          return toks[i].offset;
+      return UINT32_MAX;
+    }
+    // namespaceAround's namespace, or, for an inline one, the one around it that is none: its later blocks see the names of
+    // an inline one's directives too.
+    std::string directiveNamespaceAround(uint32_t offset) const
+    {
+      std::string around = namespaceAround(offset);
+      while (inlineNamespaces && inlineNamespaces->count(around))
+      {
+        size_t cut = around.size() < 3 ? std::string::npos : around.rfind("::", around.size() - 3);
+        around = cut == std::string::npos ? std::string() : around.substr(0, cut + 2);
+      }
+      return around;
+    }
     // The ScopeNames key of the innermost namespace block around offset, "" for none.
     std::string namespaceAround(uint32_t offset) const
     {
@@ -422,19 +460,25 @@
         return;
       std::vector<std::vector<size_t>> pending(1); // per open block: the directives written directly in it
       std::vector<bool> namespaceBlocks(1, true);  // per open block: a namespace's (the file's own too)
+      std::vector<bool> seenAfter(1, false);       // per open block: seenAfterItsBlock
       for (uint32_t i = 0; i < toks.size(); ++i)
       {
         if (toks[i].is(P::LBrace))
         {
           pending.emplace_back();
           namespaceBlocks.push_back(namespaceBraceAt(i));
+          seenAfter.push_back(seenAfterItsBlock(i));
         }
         else if (toks[i].is(P::RBrace) && pending.size() > 1)
         {
-          for (size_t d : pending.back())
-            directiveRanges[d].end = toks[i].offset;
+          if (seenAfter.back())
+            pending[pending.size() - 2].insert(pending[pending.size() - 2].end(), pending.back().begin(), pending.back().end());
+          else
+            for (size_t d : pending.back())
+              directiveRanges[d].end = toks[i].offset;
           pending.pop_back();
           namespaceBlocks.pop_back();
+          seenAfter.pop_back();
         }
         else if (toks[i].is(Kw::using_) && i + 2 < toks.size() && toks[i + 1].is(Kw::namespace_))
         {
@@ -476,7 +520,7 @@
       {
         if (!directiveRanges[d].removed || directiveRanges[d].end == UINT32_MAX)
           continue;
-        std::string around = namespaceAround(directiveRanges[d].begin);
+        std::string around = directiveNamespaceAround(directiveRanges[d].begin);
         uint32_t covered = directiveRanges[d].end;
         for (const ScopeRange& sr : scopeRanges)
           if (sr.namespaceBlock && sr.begin >= covered && sr.key.compare(0, around.size(), around) == 0)
@@ -518,17 +562,11 @@
         uint32_t j = toks[i + 2].is(P::ColonColon) ? i + 3 : i + 2;
         if (j + 1 >= toks.size() || spelling(j) != "std" || !toks[j + 1].is(P::Semi))
           continue;
-        uint32_t end = j + 2;
-        for (int depth = 0; end < toks.size(); ++end)
-          if (toks[end].is(P::LBrace))
-            ++depth;
-          else if (toks[end].is(P::RBrace) && depth-- == 0)
-            break;
-        uint32_t endAt = end < toks.size() ? toks[end].offset : UINT32_MAX;
+        uint32_t endAt = endOfBlockAround(j + 2, open);
         stdDirectiveRanges.push_back({toks[i].offset, endAt});
         if (endAt == UINT32_MAX || open.empty() || !namespaceBraceAt(open.back()))
           continue;
-        std::string around = namespaceAround(toks[i].offset);
+        std::string around = directiveNamespaceAround(toks[i].offset);
         uint32_t covered = endAt;
         for (const ScopeRange& sr : scopeRanges)
           if (sr.namespaceBlock && sr.begin >= covered && !around.empty() && sr.key.compare(0, around.size(), around) == 0)
@@ -603,18 +641,12 @@
             break;
         if (alias || semi >= toks.size())
           continue;
-        uint32_t end = semi + 1;
-        for (int depth = 0; end < toks.size(); ++end)
-          if (toks[end].is(P::LBrace))
-            ++depth;
-          else if (toks[end].is(P::RBrace) && depth-- == 0)
-            break;
-        uint32_t endAt = end < toks.size() ? toks[end].offset : UINT32_MAX;
+        uint32_t endAt = endOfBlockAround(semi + 1, open);
         std::vector<std::pair<uint32_t, uint32_t>> ranges{{toks[i].offset, endAt}};
         const bool ofNamespace = open.empty() || namespaceBraceAt(open.back());
         if (endAt != UINT32_MAX && !open.empty() && ofNamespace)
         {
-          std::string around = namespaceAround(toks[i].offset);
+          std::string around = directiveNamespaceAround(toks[i].offset);
           uint32_t covered = endAt;
           for (const ScopeRange& sr : scopeRanges)
             if (sr.namespaceBlock && sr.begin >= covered && !around.empty() && sr.key.compare(0, around.size(), around) == 0)
