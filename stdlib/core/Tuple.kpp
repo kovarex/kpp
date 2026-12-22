@@ -382,9 +382,8 @@ const T& get(const Array<T, N>& a) { return a[I]; }
 template<i32 I, typename T, ContainerSize N> requires (I >= 0 && I < N)
 T&& get(Array<T, N>&& a) { return move(a[I]); }
 
-// Pair's members by index or by type (std::get on a pair). Pair is not tuple-like (no TupleSize): a
-// binding takes first and second directly, until a tuple-like binding works everywhere one of a Pair
-// does (templates/tuple_like_binding_in_a_template, language/tuple_like_binding_in_a_range_for_in_a_lambda).
+// Pair's members by index or by type (std::get on a pair): of a const pair, a const one, but a reference member is the
+// reference it is, as an element of a Tuple (`const auto [i, node] = Pair<i32, Node&>(...)` binds node to a Node&).
 template<i32 I, typename A, typename B> requires (I == 0 || I == 1)
 auto& get(Pair<A, B>& p)
 {
@@ -395,12 +394,12 @@ auto& get(Pair<A, B>& p)
 }
 
 template<i32 I, typename A, typename B> requires (I == 0 || I == 1)
-const auto& get(const Pair<A, B>& p)
+decltype(auto) get(const Pair<A, B>& p)
 {
   if constexpr (I == 0)
-    return p.first;
+    return (p.first);
   else
-    return p.second;
+    return (p.second);
 }
 
 template<i32 I, typename A, typename B> requires (I == 0 || I == 1)
