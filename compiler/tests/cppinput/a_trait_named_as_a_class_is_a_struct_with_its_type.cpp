@@ -68,9 +68,9 @@ int main()
   const int elements = std::is_same<Elem<Row<char, double>, 1>::type, double>::value + 2 * std::is_same<Elem<Row<Given, int>, 0>::type, Given>::value;
   const int bare = std::is_same<Bare<const volatile long>::type, long>::value + 2 * Bare<int>::size;
   printf("%d %d %d\n", forwarded, elements, bare);
-  const int own = std::is_same<Own::type, Given>::value + 2 * std::is_same<Plain::type, Given>::value;
+  const bool ofBase = std::is_same<Own::type, Given>::value, ofAlias = std::is_same<Plain::type, Given>::value;
   const int chosen = std::is_same<conj_expr_if<true, int>::type, int*>::value + 2 * std::is_same<conj_expr_if<false, int>::type, const int&>::value;
-  printf("%d %d\n", own, chosen);
+  printf("%d %d\n", ofBase + 2 * ofAlias, chosen);
   Given made = Values::make('a');
   double kept = Values::make(2.5);
   printf("%d %g\n", made.x, kept);

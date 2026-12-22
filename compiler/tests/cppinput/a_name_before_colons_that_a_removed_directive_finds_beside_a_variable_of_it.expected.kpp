@@ -1,0 +1,67 @@
+// cppinput: a name before `::` finds namespaces and types alone ([basic.lookup.qual] 1), so that one which a removed
+// using-directive finds is written qualified beside a data member, a parameter, a local variable, an enumerator or a
+// function of the same name: `metadata::Source &metadata;`, of a class in Blender's shader tool. A type of the name in
+// the class around it hides it. Until 2026-12-22 each of these left the name as written, a type that kpp did not know.
+
+namespace lib
+{
+namespace metadata
+{
+struct Source
+{
+  i32 size = 3;
+};
+inline i32 doubled(i32 value) { return value * 2; }
+}
+namespace color
+{
+struct Rgb
+{
+  i32 red = 7;
+};
+}
+}
+
+namespace tool
+{
+enum Kind { color = 40, plain };
+
+struct Context
+{
+  lib::metadata::Source &metadata;
+  i32 calls = 0;
+
+  Context(lib::metadata::Source &metadata) : metadata(metadata) {}
+  i32 size(const lib::color::Rgb &rgb) const { return lib::metadata::doubled(this->metadata.size) + rgb.red + color + this->calls; }
+};
+
+struct Own
+{
+  struct metadata
+  {
+    struct Source
+    {
+      i32 size = 100;
+    };
+  };
+  metadata::Source source;
+};
+
+i32 local()
+{
+  lib::metadata::Source metadata;
+  metadata.size = 5;
+  lib::metadata::Source other;
+  return metadata.size * 10 + other.size;
+}
+}
+
+i32 main()
+{
+  lib::metadata::Source source;
+  tool::Context context(source);
+  source.size = 8;
+  const i32 size = context.size(lib::color::Rgb()), own = tool::Own().source.size;
+  std::print(size, " ", tool::local(), " ", own, "\n");
+  return 0;
+}
