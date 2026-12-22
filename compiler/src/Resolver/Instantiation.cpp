@@ -1153,21 +1153,27 @@ auto GlobalScope::Impl::functionArgument(const Lookup& l, Decl* param, int depth
     bool member = f->parent && f->parent->kind == NodeKind::ClassDecl && !(f->flags & (DF_Static | DF_Friend));
     return member == (pt->kind == TyKind::MemberPointer) && (!ofClass || selfType(f->parent) == ofClass);
   };
+  // (Until 2026-12-22 the first of the parameter's type, whatever its constraints: `Call<&Set<i64>::pick>` of a pick() requires
+  // (sizeof(T) == 4) beside one requires (sizeof(T) != 4) called the wrong one, silently.)
+  std::vector<FunctionOfTarget> matching;
   for (Decl* f : candidates)
     if (const Ty* t = namedFunctionType(f, declaredTypeOf(f, of, depth + 1), of); (t == wanted || losesNoexcept(t, wanted)) && pointedTo(f))
-    {
-      // `&Pool::finish` for `void (Type::*Fn)()` where the parameter's type names no class (Type's argument not known here,
-      // or not given: a caller converting this argument alone): the pointer is to a member of the function's own (the
-      // earlier argument, as C++ converts none to another class here). Until 2026-11-30 of <unknown>, so that
-      // `Deleter<Pool, &Pool::finish>` was "a class not instantiated yet" for everything of it (Unreal's LowLevelTasks::TDeleter).
-      if (pt->kind == TyKind::MemberPointer && (pt->args.empty() || !pt->args[0] || !pt->args[0]->isKnown() || types.isDependent(pt->args[0])))
-      {
-        const Ty* cls = f->parent && f->parent->kind == NodeKind::ClassDecl && !(f->flags & DF_Static) ? selfType(f->parent) : nullptr;
-        return cls && cls->isKnown() && !types.isDependent(cls) ? types.functionValue(types.memberPointer(wanted, cls), f) : types.unknown();
-      }
-      return types.functionValue(pt->kind == TyKind::MemberPointer ? pt : types.pointer(wanted), f, pt->kind == TyKind::MemberPointer ? nullptr : instance);
-    }
-  return types.unknown();
+      matching.push_back({static_cast<FunctionDecl*>(f), own});
+  bool several = false;
+  const size_t best = chooseForTarget(matching, wanted->args.size(), nullptr, several);
+  if (best == matching.size())
+    return types.unknown();
+  FunctionDecl* f = matching[best].function;
+  // `&Pool::finish` for `void (Type::*Fn)()` where the parameter's type names no class (Type's argument not known here,
+  // or not given: a caller converting this argument alone): the pointer is to a member of the function's own (the
+  // earlier argument, as C++ converts none to another class here). Until 2026-11-30 of <unknown>, so that
+  // `Deleter<Pool, &Pool::finish>` was "a class not instantiated yet" for everything of it (Unreal's LowLevelTasks::TDeleter).
+  if (pt->kind == TyKind::MemberPointer && (pt->args.empty() || !pt->args[0] || !pt->args[0]->isKnown() || types.isDependent(pt->args[0])))
+  {
+    const Ty* cls = f->parent && f->parent->kind == NodeKind::ClassDecl && !(f->flags & DF_Static) ? selfType(f->parent) : nullptr;
+    return cls && cls->isKnown() && !types.isDependent(cls) ? types.functionValue(types.memberPointer(wanted, cls), f) : types.unknown();
+  }
+  return types.functionValue(pt->kind == TyKind::MemberPointer ? pt : types.pointer(wanted), f, pt->kind == TyKind::MemberPointer ? nullptr : instance);
 }
 
 auto GlobalScope::Impl::staticMemberInstance(const Lookup& l, const QualifiedName& written, const TypeContext& ctx, int depth) -> const Ty*
@@ -1437,10 +1443,17 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
           candidates.push_back(l.decl);
         if (!wanted && candidates.size() != 1)
           return types.unknown();
+        std::vector<FunctionOfTarget> matching;
+        std::vector<const Ty*> typed;
         for (Decl* f : candidates)
           if (const Ty* t = namedFunctionType(f, declaredTypeOf(f, &s, depth + 1), &s); !wanted || t == wanted || losesNoexcept(t, wanted))
-            return types.functionValue(types.memberPointer(wanted ? wanted : t, instance), f);
-        return types.unknown();
+          {
+            matching.push_back({static_cast<FunctionDecl*>(f), s});
+            typed.push_back(wanted ? wanted : t);
+          }
+        bool several = false;
+        const size_t best = chooseForTarget(matching, wanted ? wanted->args.size() : 0, nullptr, several);
+        return best < matching.size() ? types.functionValue(types.memberPointer(typed[best], instance), matching[best].function) : types.unknown();
       }
     if (l.decl && l.decl->kind == NodeKind::FunctionDecl)
       return functionArgument(l, param, depth, earlier, earlierNames,
