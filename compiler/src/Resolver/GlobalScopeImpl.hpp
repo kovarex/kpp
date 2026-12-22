@@ -176,6 +176,13 @@ struct Dependencies
     tidied = true;
     return list;
   }
+  // Whether the unit asks for instance (kind: USE_Instance or USE_ClassInstance) as its list is now.
+  bool asksFor(uint8_t kind, const void* instance)
+  {
+    std::lock_guard lock(mutex);
+    const DependencyList& now = read();
+    return std::binary_search(now.uses.begin(), now.uses.end(), std::pair<uint8_t, const void*>{kind, instance});
+  }
   void noteRewrite(void* at, size_t size)
   {
     std::lock_guard lock(mutex);
@@ -203,13 +210,14 @@ struct Dependencies
   std::unique_ptr<std::vector<Rewrite>> rewrites;
 };
 
-// A compile server's index of who asks for each class and function instance, made at its first edit that may leave an instance
-// no one asks for (GlobalScope::dropUnusedInstances), and kept from then on by every unit's merge (Dependencies::add): an edit
-// finds whether its candidates are still asked for by following the askers back to a walk or a declared type, instead of
-// following every unit's requests forward from every walk (kovarex, 2026-12-19: 0.5 to 0.65 s of each edit of a game test on 4
-// threads). An asker is kept until its target is pruned, and checked against its list as it is now: one that no longer asks for
-// it, or is no instance in the tables (dropped) and no root, leads nowhere. Units taken out are kept (GlobalScope's
-// forgottenUnits), so that an asker is never freed memory.
+// A compile server's index of who asks for each class and function instance, made at its first edit that needs it (one that may
+// leave an instance no one asks for, GlobalScope::dropUnusedInstances, or drops one that others may ask for,
+// recheckInstancesOf), and kept from then on by every unit's merge (Dependencies::add): an edit finds whether its candidates
+// are still asked for by following the askers back to a walk or a declared type, instead of following every unit's requests
+// forward from every walk (kovarex, 2026-12-19: 0.5 to 0.65 s of each edit of a game test on 4 threads). An asker is kept
+// until its target is pruned, and checked against its list as it is now: one that no longer asks for it, or is no instance in
+// the tables (dropped) and no root, leads nowhere. Units taken out are kept (GlobalScope's forgottenUnits), so that an asker is
+// never freed memory.
 struct InstanceAskers
 {
   struct Askers

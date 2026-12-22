@@ -12,6 +12,12 @@
   // call repeats unchanged; without it the entries of a namespace are also read once (one variable's
   // declarations, a C function's redeclarations, the C functions, the specialised templates).
   void sortEntries(Scope* scope, std::unordered_set<Scope*>& seen, bool orderOnly = false);
+  // One name's part of it, but for the scopes the name's entries own, and one scope's, but for its names.
+  void sortName(Scope* scope, uint32_t symbol, std::vector<Entry>& entries, bool orderOnly);
+  void sortRelations(Scope* scope);
+  // The same for what an edit's indexing added alone: the names it noted (NotedEntries), and the definitions outside their
+  // classes that it attached. Every other name is as the last sort left it (an entry taken out leaves the others in order).
+  void sortAdded(const std::vector<std::pair<Scope*, uint32_t>>& added, const std::vector<FunctionDecl*>& attached);
 
   // Entries that open a scope are preferred (definition over forward declaration, primary
   // template over specialisation).

@@ -22,8 +22,8 @@ void noteAskers(uint8_t program, Dependencies* unit, const DependencyList& part)
 GlobalScope::GlobalScope(SymbolTable& symbols) : impl(new Impl(symbols))
 {
   impl->outer = this;
-  // A number no other GlobalScope alive has (Dependencies::program); 0, none, when 255 are (each edit's dropUnusedInstances then
-  // makes the index of instances' askers anew, for itself).
+  // A number no other GlobalScope alive has (Dependencies::program); 0, none, when 255 are (whatever needs the index of
+  // instances' askers then makes it anew, for itself: indexAskers).
   std::lock_guard numbers(programNumbersMutex);
   for (uint32_t n = 1; n < std::size(instanceAskers) && !impl->program; ++n)
     if (!programNumbersTaken[n])
@@ -3573,15 +3573,31 @@ void GlobalScope::reportUnusedFields(const std::vector<std::unique_ptr<ParsedFil
   impl.fieldChecksWereOn = unusedFieldChecksOn();
   if (!unusedFieldChecksOn())
     return;
-  // What the walk units named, by class (Walker::recordFieldNames).
-  std::unordered_map<const Decl*, std::unordered_set<uint32_t>> named;
-  for (Impl::FieldNamesShard& shard : impl.fieldNames)
+  // What the walk units named (Walker::recordFieldNames), each class's names in one of the parts, sorted.
+  using FieldName = std::pair<const Decl*, uint32_t>;
+  constexpr size_t parts = std::extent_v<decltype(impl.fieldNames)>;
+  const unsigned threads = files.size() < 256 ? 1 : std::max(1u, std::thread::hardware_concurrency()); // (a small program is read sooner than threads start)
+  auto partOf = [](const Decl* cls) { return (reinterpret_cast<uintptr_t>(cls) >> 6) % parts; };
+  std::vector<std::vector<FieldName>> byShard[parts], named(parts);
+  parallelFor(parts, threads, [&](size_t s)
   {
-    std::lock_guard lock(shard.mutex);
-    for (const auto& [unit, list] : shard.map)
-      for (const auto& [cls, symbol] : list)
-        named[cls].insert(symbol);
-  }
+    byShard[s].resize(parts);
+    std::lock_guard lock(impl.fieldNames[s].mutex);
+    for (const auto& [unit, list] : impl.fieldNames[s].map)
+      for (const FieldName& name : list)
+        byShard[s][partOf(name.first)].push_back(name);
+  });
+  parallelFor(parts, threads, [&](size_t p)
+  {
+    for (std::vector<std::vector<FieldName>>& shard : byShard)
+      named[p].insert(named[p].end(), shard[p].begin(), shard[p].end());
+    std::sort(named[p].begin(), named[p].end());
+  });
+  auto isNamed = [&](const ClassDecl* c, uint32_t symbol)
+  {
+    const std::vector<FieldName>& names = named[partOf(c)];
+    return std::binary_search(names.begin(), names.end(), FieldName(c, symbol));
+  };
   // What another configuration's code spells, which the parser dropped for this one (a false `when` at namespace or class
   // scope, a declaration-scope `if constexpr` branch not taken: ParsedFile::droppedTokens), by file: a field that code
   // in its class's files names is used there, by its spelling (`when (config::steam) void Window::notify() { this.taskBar...
@@ -3635,7 +3651,9 @@ void GlobalScope::reportUnusedFields(const std::vector<std::unique_ptr<ParsedFil
         return false;
     return true;
   };
-  auto check = [&](ClassDecl* c)
+  // The private fields of c that nothing names, to be reported unless their types' objects do something of their own.
+  using Unnamed = std::vector<std::pair<ClassDecl*, VariableDecl*>>;
+  auto unnamedOf = [&](ClassDecl* c, Unnamed& out)
   {
     if (!c->isDefinition || c->isClosure || c->isTypedUnion || c->keyword == Kw::union_ || c->name.empty() || !c->file || c->file->isImported)
       return;
@@ -3651,7 +3669,6 @@ void GlobalScope::reportUnusedFields(const std::vector<std::unique_ptr<ParsedFil
                                    op == P::Spaceship)
             return;
     }
-    auto found = named.find(c);
     for (Decl* m : c->members)
     {
       // (one under a label with an audience, `private(package):`, is that audience's code's too, in any of its files, as
@@ -3662,8 +3679,30 @@ void GlobalScope::reportUnusedFields(const std::vector<std::unique_ptr<ParsedFil
       auto* v = static_cast<VariableDecl*>(m);
       if (v->name.parts.size() != 1 || v->name.parts[0].symbol == UINT32_MAX || v->when)
         continue;
-      if ((found != named.end() && found->second.count(v->name.parts[0].symbol)) || spelledInFilesOf(c, v->name.parts[0].symbol))
-        continue;
+      if (!isNamed(c, v->name.parts[0].symbol) && !spelledInFilesOf(c, v->name.parts[0].symbol))
+        out.push_back({c, v});
+    }
+  };
+  auto visit = [&](auto& self, Span<Decl*> decls, Unnamed& out) -> void
+  {
+    for (Decl* d : decls)
+      if (d && d->kind == NodeKind::NamespaceDecl)
+        self(self, static_cast<NamespaceDecl*>(d)->decls, out);
+      else if (d && d->kind == NodeKind::ClassDecl)
+      {
+        self(self, static_cast<ClassDecl*>(d)->members, out);
+        unnamedOf(static_cast<ClassDecl*>(d), out);
+      }
+  };
+  std::vector<Unnamed> unnamed(files.size());
+  parallelFor(files.size(), threads, [&](size_t i)
+  {
+    if (files[i] && !files[i]->isImported)
+      visit(visit, files[i]->decls, unnamed[i]);
+  });
+  for (const Unnamed& ofFile : unnamed)
+    for (const auto& [c, v] : ofFile)
+    {
       const Ty* t = impl.declaredTypeOf(v, nullptr, 0);
       if (!t || !t->isKnown() || types.isDependent(t) || Impl::mentionsUnknown(t) || impl.containsAuto(t) || !plain(t, 0))
         continue;
@@ -3674,21 +3713,6 @@ void GlobalScope::reportUnusedFields(const std::vector<std::unique_ptr<ParsedFil
                                   " is never used: remove it, or keep it with [[maybe_unused]]",
                               true);
     }
-  };
-  std::function<void(Span<Decl*>)> visit = [&](Span<Decl*> decls)
-  {
-    for (Decl* d : decls)
-      if (d && d->kind == NodeKind::NamespaceDecl)
-        visit(static_cast<NamespaceDecl*>(d)->decls);
-      else if (d && d->kind == NodeKind::ClassDecl)
-      {
-        visit(static_cast<ClassDecl*>(d)->members);
-        check(static_cast<ClassDecl*>(d));
-      }
-  };
-  for (const std::unique_ptr<ParsedFile>& f : files)
-    if (f && !f->isImported)
-      visit(f->decls);
 }
 
 void GlobalScope::resolveDone()
@@ -4354,11 +4378,20 @@ bool GlobalScope::checkerPlaceLost()
 
 ResolveStats GlobalScope::instanceStatsAtResolveEnd()
 {
+  // (each thread adds up a part of them: what is added gives the same in any order)
   std::lock_guard lock(impl->instanceStatsMutex);
+  const std::vector<Impl::InstanceContribution>& list = impl->instanceContributions;
+  const size_t chunk = 4096;
+  std::vector<ResolveStats> parts((list.size() + chunk - 1) / chunk);
+  forEachParallel(parts.size(), [&](size_t p)
+  {
+    for (size_t n = p * chunk; n < std::min(list.size(), (p + 1) * chunk); ++n)
+      if (!list[n].late)
+        parts[p].add(*list[n].stats);
+  });
   ResolveStats total;
-  for (const Impl::InstanceContribution& c : impl->instanceContributions)
-    if (!c.late)
-      total.add(*c.stats);
+  for (const ResolveStats& part : parts)
+    total.add(part);
   return total;
 }
 
@@ -4401,36 +4434,29 @@ std::vector<FunctionDecl*> GlobalScope::ranFromOwnBodies(const std::vector<Funct
 bool GlobalScope::takeOutInitializerCopies(const std::vector<const Decl*>& variables, std::string& why)
 {
   std::unordered_set<const Decl*> of(variables.begin(), variables.end());
-  std::unordered_set<const void*> drop;
-  for (Impl::InstanceShard& shard : impl->instanceShards)
+  std::vector<std::vector<Impl::InstanceRecord*>> found(std::size(impl->instanceShards));
+  forEachParallel(std::size(impl->instanceShards), [&](size_t i)
   {
+    Impl::InstanceShard& shard = impl->instanceShards[i];
     std::lock_guard lock(shard.mutex);
     for (auto& [key, record] : shard.map)
       if (record->of && of.count(record->of))
-      {
-        if (record->state.load() != 2)
-          return why = "the copy of an edited initializer is unfinished: " + impl->accessName(const_cast<Decl*>(record->of)), false;
-        drop.insert(record.get());
-      }
-  }
+        found[i].push_back(record.get());
+  });
+  for (const std::vector<Impl::InstanceRecord*>& ofShard : found)
+    for (const Impl::InstanceRecord* r : ofShard)
+      if (r->state.load() != 2)
+        return why = "the copy of an edited initializer is unfinished: " + impl->accessName(const_cast<Decl*>(r->of)), false;
+  std::unordered_set<const void*> drop, units;
+  for (const std::vector<Impl::InstanceRecord*>& ofShard : found)
+    for (Impl::InstanceRecord* r : ofShard)
+    {
+      drop.insert(r);
+      units.insert(&r->deps);
+      impl->takeOutInstance(r);
+    }
   if (drop.empty())
     return true;
-  std::unordered_set<const void*> units;
-  for (Impl::InstanceShard& shard : impl->instanceShards)
-  {
-    std::lock_guard lock(shard.mutex);
-    for (auto it = shard.map.begin(); it != shard.map.end();)
-      if (drop.count(it->second.get()))
-      {
-        units.insert(&it->second->deps);
-        impl->noteInstanceDropped(it->second.get());
-        impl->droppedInstances.push_back(std::move(it->second));
-        it = shard.map.erase(it);
-        Impl::instanceGeneration.fetch_add(1, std::memory_order_acq_rel); // (no thread's claimInstance answers with it now)
-      }
-      else
-        ++it;
-  }
   {
     std::lock_guard lock(impl->instanceStatsMutex);
     auto& list = impl->instanceContributions;
@@ -4492,38 +4518,43 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
   // the copy of a plain function the evaluator ran for codegen (a constant a global's initializer
   // or a body folds): until 2026-11-02 such a copy made every edit of the function a build from
   // scratch (the game's MapPosition::operator+, the wide edit: 1.9 s -> 20 to 60 s).
-  std::unordered_set<const Impl::InstanceRecord*> drop;
-  for (Impl::InstanceShard& shard : impl->instanceShards)
-  {
-    if (changed.empty() && removed.empty())
-      break; // (the readers alone, below: no instance is of a changed function, and no shard is read for one)
-    std::lock_guard lock(shard.mutex);
-    for (auto& [key, record] : shard.map)
-      if (ofRemoved(record.get()))
+  std::unordered_set<Impl::InstanceRecord*> drop;
+  std::vector<std::vector<Impl::InstanceRecord*>> found(std::size(impl->instanceShards));
+  if (!changed.empty() || !removed.empty()) // (else the readers alone, below: no instance is of a changed function)
+    forEachParallel(std::size(impl->instanceShards), [&](size_t i)
+    {
+      Impl::InstanceShard& shard = impl->instanceShards[i];
+      std::lock_guard lock(shard.mutex);
+      for (auto& [key, record] : shard.map)
+        if (ofRemoved(record.get()) || (record->recheck && changed.count(record->recheck->source)) || changed.count(record->of))
+          found[i].push_back(record.get());
+    });
+  for (const std::vector<Impl::InstanceRecord*>& ofShard : found)
+    for (Impl::InstanceRecord* record : ofShard)
+    {
+      if (ofRemoved(record))
       {
-        drop.insert(record.get());
+        drop.insert(record);
         std::lock_guard l(record->deps.mutex);
         for (auto& [kind, what] : record->deps.list.uses)
           if (kind == USE_Instance || kind == USE_ClassInstance)
             askedByRemoved.push_back(what);
+        continue;
       }
-      else if ((record->recheck && changed.count(record->recheck->source)) || changed.count(record->of))
-      {
-        if (record->state.load() != 2)
-          return why = "an instance of a changed function not finished" +
-                       (record->of ? ": " + impl->accessName(const_cast<Decl*>(record->of)) + " (" + Impl::locationOf(record->of->file, record->of->token) + ")"
-                                   : std::string()),
-                 false;
-        if (record->late)
-          drop.insert(record.get());
-        else if (!record->recheck)
-          return why = "an instance of a changed function with no record of how it was checked" +
-                       (record->of ? ": " + impl->accessName(const_cast<Decl*>(record->of)) : std::string()),
-                 false;
-        else
-          stale.push_back(record.get());
-      }
-  }
+      if (record->state.load() != 2)
+        return why = "an instance of a changed function not finished" +
+                     (record->of ? ": " + impl->accessName(const_cast<Decl*>(record->of)) + " (" + Impl::locationOf(record->of->file, record->of->token) + ")"
+                                 : std::string()),
+               false;
+      if (record->late)
+        drop.insert(record);
+      else if (!record->recheck)
+        return why = "an instance of a changed function with no record of how it was checked" +
+                     (record->of ? ": " + impl->accessName(const_cast<Decl*>(record->of)) : std::string()),
+               false;
+      else
+        stale.push_back(record);
+    }
   // The instances whose recorded reads met the change (invalidateReaders), checked again from their
   // templates' bodies as they are; a late one dropped, as above.
   size_t unrecorded = 0, unfinished = 0;
@@ -4549,51 +4580,22 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
   {
     // The late instances whose checks used a dropped one, transitively (only late ones can: an
     // instance of the resolve that used a late one would be late itself).
-    std::unordered_map<const void*, std::vector<Impl::InstanceRecord*>> users;
-    for (Impl::InstanceShard& shard : impl->instanceShards)
-    {
-      std::lock_guard lock(shard.mutex);
-      for (auto& [key, record] : shard.map)
-        if (record->late)
-        {
-          std::lock_guard l(record->deps.mutex);
-          for (auto& [kind, what] : record->deps.list.uses)
-            if (kind == USE_Instance)
-              users[what].push_back(record.get());
-        }
-    }
-    std::vector<const Impl::InstanceRecord*> pending(drop.begin(), drop.end());
+    impl->indexAskers();
+    std::vector<Impl::InstanceRecord*> pending(drop.begin(), drop.end());
     while (!pending.empty())
     {
-      const Impl::InstanceRecord* r = pending.back();
+      Impl::InstanceRecord* r = pending.back();
       pending.pop_back();
-      if (auto it = users.find(r); it != users.end())
-        for (Impl::InstanceRecord* u : it->second)
-          if (drop.insert(u).second)
-            pending.push_back(u);
+      for (Impl::InstanceRecord* u : impl->functionInstancesAsking(r))
+        if (u->late && drop.insert(u).second)
+          pending.push_back(u);
     }
-    for (Impl::InstanceShard& shard : impl->instanceShards)
-    {
-      std::lock_guard lock(shard.mutex);
-      for (auto it = shard.map.begin(); it != shard.map.end();)
-        if (drop.count(it->second.get()))
-        {
-          impl->noteInstanceDropped(it->second.get());
-          impl->droppedInstances.push_back(std::move(it->second));
-          it = shard.map.erase(it);
-          Impl::instanceGeneration.fetch_add(1, std::memory_order_acq_rel); // (no thread's claimInstance answers with it now)
-          if (dropped)
-            ++*dropped;
-        }
-        else
-          ++it;
-    }
-    {
-      std::lock_guard lock(impl->instanceStatsMutex);
-      auto& list = impl->instanceContributions;
-      list.erase(std::remove_if(list.begin(), list.end(), [&](const Impl::InstanceContribution& c) { return drop.count(static_cast<const Impl::InstanceRecord*>(c.owner)); }),
-                 list.end());
-    }
+    if (!impl->program)
+      impl->forgetAskers();
+    for (Impl::InstanceRecord* r : drop)
+      impl->takeOutInstance(r);
+    if (dropped)
+      *dropped += drop.size();
     for (const Impl::InstanceRecord* r : drop)
       oldCopyTypes(r);
     // (and the static_asserts their copies failed, which count once the copy is emitted: the new
@@ -4615,6 +4617,14 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
   }
   std::sort(stale.begin(), stale.end());
   stale.erase(std::unique(stale.begin(), stale.end()), stale.end());
+  if (!drop.empty() || !stale.empty())
+  {
+    // Their statistics go (those checked again add their new ones).
+    std::unordered_set<const void*> old(drop.begin(), drop.end());
+    old.insert(stale.begin(), stale.end());
+    std::lock_guard lock(impl->instanceStatsMutex);
+    std::erase_if(impl->instanceContributions, [&](const Impl::InstanceContribution& c) { return old.count(c.owner) != 0; });
+  }
   if (instancesOf)
   {
     // (the dropped records are kept in droppedInstances: their pointers still hold)
@@ -4650,12 +4660,7 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
           requestedBefore.insert(what);
     }
     {
-      // Its old statistics go; what it reads is recorded anew.
-      std::lock_guard lock(impl->instanceStatsMutex);
-      auto& list = impl->instanceContributions;
-      list.erase(std::remove_if(list.begin(), list.end(), [&](const Impl::InstanceContribution& c) { return c.owner == r; }), list.end());
-    }
-    {
+      // (what it reads is recorded anew)
       std::lock_guard lock(r->deps.mutex);
       r->deps.putBackRewrites();
       r->deps.list = DependencyList{};
@@ -4770,50 +4775,22 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
   // more_is_incremental).
   if (!requestedBefore.empty())
   {
-    // The units' lists are read until each of them is found asked for, those of the instances checked again first (the likeliest
-    // to ask for them again). Until 2026-12-14 every list was read: the game's edit that adds a data member to Inserter checks
-    // one instance again, which asks again for the 2 it asked for, and reading every list took 0.4 s of its 1.6 s of checks.
-    auto found = [&](Dependencies& d)
+    // Those of them that an instance checked again asks for again (most of them), and of the others those that another unit does.
+    for (Impl::InstanceRecord* r : stale)
     {
-      std::lock_guard lock(d.mutex);
-      for (auto& [kind, what] : d.list.uses)
+      std::lock_guard lock(r->deps.mutex);
+      for (auto& [kind, what] : r->deps.list.uses)
         requestedBefore.erase(what);
-      return requestedBefore.empty();
-    };
-    auto findAll = [&]
+      if (requestedBefore.empty())
+        break;
+    }
+    if (!requestedBefore.empty())
     {
-      for (Impl::InstanceRecord* r : stale)
-        if (found(r->deps))
-          return;
-      for (Impl::DeclDependencyShard& shard : impl->declDependencies)
-      {
-        std::lock_guard lock(shard.mutex);
-        for (auto& [key, deps] : shard.map)
-          if (found(*deps))
-            return;
-      }
-      {
-        std::lock_guard lock(impl->typeDependenciesMutex);
-        for (auto& deps : impl->typeDependencies)
-          if (found(*deps))
-            return;
-      }
-      for (Impl::InstanceShard& shard : impl->instanceShards)
-      {
-        std::lock_guard lock(shard.mutex);
-        for (auto& [key, record] : shard.map)
-          if (found(record->deps))
-            return;
-      }
-      for (Impl::InstShard& shard : impl->instShards)
-      {
-        std::lock_guard lock(shard.mutex);
-        for (auto& [key, inst] : shard.classes)
-          if (found(inst->deps))
-            return;
-      }
-    };
-    findAll();
+      impl->indexAskers();
+      std::erase_if(requestedBefore, [&](const void* what) { return impl->askedByAny(what); });
+      if (!impl->program)
+        impl->forgetAskers();
+    }
     if (!requestedBefore.empty() && !unasked)
       return why = "an instance an old template body asked for that nothing asks for now", false;
     if (unasked)
@@ -4953,12 +4930,13 @@ std::string GlobalScope::withAliasNames(const std::string& message)
 
 void GlobalScope::makeAliasNames()
 {
-  // (again once an edit indexed declarations anew, or forgot an alias's declared type: a constant's edit makes `using Label =
-  // Limited<MAXIMUM>;` name another instance. Until 2026-12-13 only the first: the table kept the instance the alias had named,
-  // so that a compile server's qualifiednameof wrote its alias for the old instance, which it names no more, and for the new
-  // instance the template's spelling, as the messages printed it, where a build from scratch writes the alias for the new one)
+  // (again once an edit indexed a class with aliases or took one out, or forgot an alias's declared type: a constant's edit
+  // makes `using Label = Limited<MAXIMUM>;` name another instance. Until 2026-12-13 only the first: the table kept the
+  // instance the alias had named, so that a compile server's qualifiednameof wrote its alias for the old instance, which it
+  // names no more, and for the new instance the template's spelling, as the messages printed it, where a build from scratch
+  // writes the alias for the new one)
   const uint64_t typesForgotten = impl->aliasTypesForgotten.load(std::memory_order_relaxed);
-  if (!impl->aliasNamesMade || impl->aliasNamesVersion != impl->indexVersion || impl->aliasNamesTypes != typesForgotten)
+  if (!impl->aliasNamesMade || impl->aliasNamesVersion != impl->aliasesVersion || impl->aliasNamesTypes != typesForgotten)
   {
     impl->messageAliasesMade = false;
     // Every namespace's and class's entries, from the global scope down (classes that are no template's), with each alias
@@ -5026,7 +5004,7 @@ void GlobalScope::makeAliasNames()
     for (auto& [aliased, closest] : found)
       impl->aliasNames[aliased] = closest.second.size() == 1 ? *closest.second.begin() : std::string();
     impl->aliasNamesMade = true;
-    impl->aliasNamesVersion = impl->indexVersion;
+    impl->aliasNamesVersion = impl->aliasesVersion;
     impl->aliasNamesTypes = typesForgotten;
   }
 }
@@ -5158,9 +5136,19 @@ void GlobalScope::forgetEnumerators(EnumDecl* e)
     }
 }
 
+// Whether c, or a class in it, declares an alias (makeAliasNames).
+static bool declaresAlias(const ClassDecl* c)
+{
+  return std::any_of(c->members.begin(), c->members.end(), [](const Decl* m)
+  {
+    return m && (m->kind == NodeKind::UsingAliasDecl || (m->kind == NodeKind::ClassDecl && declaresAlias(static_cast<const ClassDecl*>(m))));
+  });
+}
+
 void GlobalScope::unindexClass(ClassDecl* c)
 {
   ++impl->indexVersion;
+  impl->aliasesVersion += declaresAlias(c);
   {
     std::lock_guard lock(impl->takenOutMutex);
     forEachNode(c, [&](Node* n)
@@ -5323,7 +5311,10 @@ std::vector<const void*> GlobalScope::instancesUsedBy(const std::vector<const De
 bool GlobalScope::indexClasses(const std::vector<ClassDecl*>& added)
 {
   ++impl->indexVersion;
+  impl->aliasesVersion += std::any_of(added.begin(), added.end(), declaresAlias);
   impl->forgetKeptAnswers(); // (an answer may hold an entry this changes)
+  std::vector<std::pair<Scope*, uint32_t>> names;
+  NotedEntries noting(&names);
   for (ClassDecl* c : added)
     impl->indexDecl(c, containerScope(c->parent, impl->root));
   for (ClassDecl* c : added)
@@ -5332,8 +5323,7 @@ bool GlobalScope::indexClasses(const std::vector<ClassDecl*>& added)
   impl->attachOutOfLine(attached);
   bool whole = attached.empty() && impl->objectCandidates.empty() && impl->deferredQualified.empty() && impl->deferredVariables.empty();
   impl->objectCandidates.clear();
-  std::unordered_set<Scope*> seen;
-  impl->sortEntries(&impl->root, seen); // in declaration order, as finishIndex leaves them
+  impl->sortAdded(names, attached); // in declaration order, as finishIndex leaves them
   impl->forgetMergedOverloads();
   return whole;
 }
@@ -5389,12 +5379,13 @@ void GlobalScope::indexMembers(const std::vector<VariableDecl*>& added)
 {
   ++impl->indexVersion;
   impl->forgetKeptAnswers(); // (an answer may hold an entry this changes)
+  std::vector<std::pair<Scope*, uint32_t>> names;
+  NotedEntries noting(&names);
   for (VariableDecl* v : added)
     impl->indexDecl(v, containerScope(v->parent, impl->root));
   for (VariableDecl* v : added)
     impl->classifyLambdasIn(v); // (its lambdas' template parameters, as finishIndex tells a parsed file's)
-  std::unordered_set<Scope*> seen;
-  impl->sortEntries(&impl->root, seen);
+  impl->sortAdded(names, {});
   impl->forgetMergedOverloads();
 }
 
@@ -5408,7 +5399,8 @@ bool GlobalScope::indexFunctions(const std::vector<FunctionDecl*>& added)
 {
   ++impl->indexVersion;
   impl->forgetKeptAnswers(); // (an answer may hold an entry this changes)
-  std::vector<Scope*> privateOnes; // (the files' private scopes they went into, sorted below as finishIndex sorts them)
+  std::vector<std::pair<Scope*, uint32_t>> names;
+  NotedEntries noting(&names);
   for (FunctionDecl* f : added)
   {
     Scope* scope = containerScope(f->parent, impl->root);
@@ -5424,7 +5416,6 @@ bool GlobalScope::indexFunctions(const std::vector<FunctionDecl*>& added)
                   [](const auto& a, const auto& b) { return a.first->index < b.first->index; });
       }
       scope = file.privateScope;
-      privateOnes.push_back(scope);
     }
     else if (f->filePrivate && f->file && f->parent && f->parent->kind == NodeKind::NamespaceDecl && f->parent != f->file->libraryNamespace &&
              scope != &impl->root)
@@ -5433,7 +5424,6 @@ bool GlobalScope::indexFunctions(const std::vector<FunctionDecl*>& added)
       scope = impl->namespacePrivateScopeMade(*f->file, scope);
       std::stable_sort(impl->namespacePrivateScopes.begin(), impl->namespacePrivateScopes.end(),
                        [](const auto& a, const auto& b) { return a.first->index < b.first->index; });
-      privateOnes.push_back(scope);
     }
     impl->indexDecl(f, scope);
   }
@@ -5456,10 +5446,7 @@ bool GlobalScope::indexFunctions(const std::vector<FunctionDecl*>& added)
     Impl::TokenScope tokenScope(f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view());
     whole = whole && impl->declarationOfDefinition(f);
   }
-  std::unordered_set<Scope*> seen;
-  impl->sortEntries(&impl->root, seen); // in declaration order, as finishIndex leaves them
-  for (Scope* own : privateOnes)
-    impl->sortEntries(own, seen);
+  impl->sortAdded(names, attached); // in declaration order, as finishIndex leaves them
   impl->cFunctions.clear();
   impl->forgetMergedOverloads();
   return whole;
@@ -6249,6 +6236,31 @@ void GlobalScope::Impl::forgetAskers()
   forgottenUnits.clear();
 }
 
+// The function instances in the table that ask for instance now (InstanceAskers).
+auto GlobalScope::Impl::functionInstancesAsking(const void* instance) -> std::vector<InstanceRecord*>
+{
+  std::vector<InstanceRecord*> asking;
+  InstanceAskers::Shard& shard = askers->shardOf(instance);
+  std::lock_guard lock(shard.mutex);
+  if (auto it = shard.map.find(instance); it != shard.map.end())
+    for (Dependencies* unit : it->second.units)
+      if (auto owner = liveByUnit.find(unit); owner != liveByUnit.end() && live.at(owner->second).kind == USE_Instance && unit->asksFor(it->second.kind, instance))
+        asking.push_back(static_cast<InstanceRecord*>(const_cast<void*>(owner->second)));
+  return asking;
+}
+
+// Whether a root or an instance in the tables, whatever asks for that one, asks for instance now (InstanceAskers).
+bool GlobalScope::Impl::askedByAny(const void* instance)
+{
+  InstanceAskers::Shard& shard = askers->shardOf(instance);
+  std::lock_guard lock(shard.mutex);
+  auto it = shard.map.find(instance);
+  return it != shard.map.end() && std::any_of(it->second.units.begin(), it->second.units.end(), [&](Dependencies* unit)
+  {
+    return (unit->root || liveByUnit.count(unit)) && unit->asksFor(it->second.kind, instance);
+  });
+}
+
 // Whether a root (a walk, a declared type) asks for instance, itself or through live instances that ask for one another: its askers
 // followed back (InstanceAskers), each as it asks now. known: the answers found, also for the instances the search went through
 // when it found no root (none of them leads to one).
@@ -6278,13 +6290,7 @@ bool GlobalScope::Impl::askedFromARoot(const void* instance, std::unordered_map<
     for (Dependencies* unit : a.units)
     {
       ++askersLookedAt;
-      bool asks = false;
-      {
-        std::lock_guard l(unit->mutex);
-        DependencyList& list = unit->read();
-        asks = std::binary_search(list.uses.begin(), list.uses.end(), std::pair<uint8_t, const void*>{a.kind, target});
-      }
-      if (!asks)
+      if (!unit->asksFor(a.kind, target))
         continue;
       if (unit->root)
       {
@@ -6415,87 +6421,59 @@ void GlobalScope::dropUnusedInstances(const std::vector<const void*>& instances,
           unused.insert(instance);
       impl->memberUsers.erase(users);
     }
-  // The shards that hold them (each looked through once, in order, as the tables are).
-  std::vector<bool> instanceShardsHolding(std::size(impl->instanceShards)), classShardsHolding(Impl::instShardCount);
+  std::vector<Impl::InstanceRecord*> unusedFunctions;
+  std::vector<Impl::Instantiation*> unusedClasses;
   for (const void* p : unused)
     if (auto it = impl->live.find(p); it != impl->live.end())
     {
       if (it->second.kind == USE_Instance)
-        instanceShardsHolding[static_cast<const Impl::InstanceRecord*>(p)->shard] = true;
+        unusedFunctions.push_back(static_cast<Impl::InstanceRecord*>(const_cast<void*>(p)));
       else
-        classShardsHolding[(reinterpret_cast<uintptr_t>(static_cast<const Impl::Instantiation*>(p)->classTy) >> 4) % Impl::instShardCount] = true;
+        unusedClasses.push_back(static_cast<Impl::Instantiation*>(const_cast<void*>(p)));
     }
   // Out of the tables (kept: their addresses stay theirs), with their statistics and errors; the
   // report's counts lose what each added (not codegen's own, which the report never counted).
   std::unordered_set<const void*> drop;
   const size_t instancesBefore = impl->droppedInstances.size(), classesBefore = impl->droppedClasses.size();
-  for (size_t s = 0; s < std::size(impl->instanceShards); ++s)
+  impl->instancesTakenOut = unusedFunctions.size() + unusedClasses.size();
+  for (Impl::InstanceRecord* r : unusedFunctions)
   {
-    if (!instanceShardsHolding[s])
-      continue;
-    Impl::InstanceShard& shard = impl->instanceShards[s];
-    std::lock_guard lock(shard.mutex);
-    for (auto it = shard.map.begin(); it != shard.map.end();)
-      if (unused.count(it->second.get()))
-      {
-        impl->noteInstanceDropped(it->second.get());
-        ++impl->instancesTakenOut;
-        Impl::InstanceRecord* r = it->second.get();
-        if (!r->late)
-        {
-          dropped.bodies += (r->counted & 1) != 0;
-          dropped.functions += (r->counted & 2) != 0;
-        }
-        if (r->of)
-          templates.push_back(r->of);
-        if (r->recheck && r->recheck->source)
-          templates.push_back(r->recheck->source);
-        // The classes and enumerations its body declares go with it (localTypesOfCopy): the instance asked for again is a new
-        // copy. Until 2026-12-13 a function template's local struct, its instance no longer called and then called again, kept
-        // the old type's IR name, and the new one was named with `.2` after it (--verify-incremental: "what it wrote differs";
-        // spec kpp/server_local_struct_of_an_instance_used_again_keeps_its_name).
-        localTypesOfCopy(impl->types, r->body, r->lambda, droppedClasses);
-        drop.insert(r);
-        impl->droppedInstances.push_back(std::move(it->second));
-        it = shard.map.erase(it);
-        Impl::instanceGeneration.fetch_add(1, std::memory_order_acq_rel); // (no thread's claimInstance answers with it now)
-      }
-      else
-        ++it;
+    if (!r->late)
+    {
+      dropped.bodies += (r->counted & 1) != 0;
+      dropped.functions += (r->counted & 2) != 0;
+    }
+    if (r->of)
+      templates.push_back(r->of);
+    if (r->recheck && r->recheck->source)
+      templates.push_back(r->recheck->source);
+    // The classes and enumerations its body declares go with it (localTypesOfCopy): the instance asked for again is a new
+    // copy. Until 2026-12-13 a function template's local struct, its instance no longer called and then called again, kept
+    // the old type's IR name, and the new one was named with `.2` after it (--verify-incremental: "what it wrote differs";
+    // spec kpp/server_local_struct_of_an_instance_used_again_keeps_its_name).
+    localTypesOfCopy(impl->types, r->body, r->lambda, droppedClasses);
+    drop.insert(r);
+    impl->takeOutInstance(r);
   }
-  for (size_t s = 0; s < Impl::instShardCount; ++s)
+  for (Impl::Instantiation* c : unusedClasses)
   {
-    if (!classShardsHolding[s])
-      continue;
-    Impl::InstShard& shard = impl->instShards[s];
-    std::lock_guard lock(shard.mutex);
-    for (auto it = shard.classes.begin(); it != shard.classes.end();)
-      if (unused.count(it->second.get()))
-      {
-        impl->noteInstanceDropped(it->second.get());
-        ++impl->instancesTakenOut;
-        Impl::Instantiation* c = it->second.get();
-        if (!c->late && c->counted)
-          ++dropped.classes;
-        if (c->classTy && c->classTy->decl)
-          templates.push_back(c->classTy->decl);
-        if (c->classTy)
-        {
-          droppedClasses.push_back(c->classTy);
-          std::lock_guard taken(impl->takenOutMutex);
-          impl->droppedClassTypes.insert(c->classTy);
-        }
-        drop.insert(c);
-        impl->droppedClasses.push_back(std::move(it->second));
-        it = shard.classes.erase(it);
-      }
-      else
-        ++it;
+    if (!c->late && c->counted)
+      ++dropped.classes;
+    if (c->classTy && c->classTy->decl)
+      templates.push_back(c->classTy->decl);
+    if (c->classTy)
+    {
+      droppedClasses.push_back(c->classTy);
+      std::lock_guard taken(impl->takenOutMutex);
+      impl->droppedClassTypes.insert(c->classTy);
+    }
+    drop.insert(c);
+    impl->takeOutClass(c);
   }
+  if (!drop.empty())
   {
     std::lock_guard lock(impl->instanceStatsMutex);
-    auto& list = impl->instanceContributions;
-    list.erase(std::remove_if(list.begin(), list.end(), [&](const Impl::InstanceContribution& c) { return drop.count(c.owner) != 0; }), list.end());
+    std::erase_if(impl->instanceContributions, [&](const Impl::InstanceContribution& c) { return drop.count(c.owner) != 0; });
   }
   // (this call's are the last ones in the dropped lists, which keep every edit's)
   std::unordered_set<const void*> units;

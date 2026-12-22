@@ -2,6 +2,7 @@
 // "Compile-time evaluation: one interpreter"): a translation unit of its own since 2026-11-05 (resolver.cpp split, stage 2), moved without a change.
 #include "GlobalScopeImpl.hpp"
 #include "../gcc_atomics.hpp"
+#include "Parallel.hpp"
 
 #include <bit>
 
@@ -192,40 +193,27 @@ auto GlobalScope::Impl::forgetCachedAnswers(const std::function<bool(const Colle
         return true;
     return false;
   };
+  // Every cache's shards, on the machine's threads: the game's answers read so much that asking about each of their uses took
+  // 0.03 s of an edit that added a function, on one.
+  std::vector<std::function<void()>> parts;
+  auto forgetIn = [&](auto& shards, auto forget)
+  {
+    for (auto& shard : shards)
+      parts.push_back([&shard, forget]
+      {
+        std::unique_lock lock(shard.mutex);
+        forget(shard);
+      });
+  };
+  auto answers = [&](auto& shard) { std::erase_if(shard.answers, [&](const auto& e) { return meets(e.second.uses); }); };
   for (ConstantCache* cache : {&memberConstants, &variableTemplateValues})
-    for (ConstantCache::Shard& shard : cache->shards)
-    {
-      std::unique_lock lock(shard.mutex);
-      std::erase_if(shard.answers, [&](const auto& e) { return meets(e.second.uses); });
-    }
-  for (CallCache::Shard& shard : keptCalls.shards)
+    forgetIn(cache->shards, answers);
+  forgetIn(keptCalls.shards, answers);
+  forgetIn(specializationShards, answers);
+  forgetIn(constLayouts, [&](ConstLayoutShard& shard) { std::erase_if(shard.layouts, [&](const auto& e) { return meets(e.second->uses); }); });
+  forgetIn(directBasesShards, answers);
+  forgetIn(traitShards, [&](TraitShard& shard)
   {
-    std::unique_lock lock(shard.mutex);
-    std::erase_if(shard.answers, [&](const auto& e) { return meets(e.second.uses); });
-  }
-  for (SpecializationShard& shard : specializationShards)
-  {
-    std::unique_lock lock(shard.mutex);
-    std::erase_if(shard.answers, [&](const auto& e) { return meets(e.second.uses); });
-  }
-  {
-    for (ConstLayoutShard& shard : constLayouts)
-    {
-      std::unique_lock lock(shard.mutex);
-      std::erase_if(shard.layouts, [&](const auto& e) { return meets(e.second->uses); });
-    }
-    constLayoutsNumber = ++constLayoutNumbers; // (no thread's constLayoutOf answers with one now)
-    std::lock_guard lock(constLayoutsMutex);
-    uncachedConstLayouts.clear(); // (no asker finds one again)
-  }
-  for (DirectBasesShard& shard : directBasesShards)
-  {
-    std::unique_lock lock(shard.mutex);
-    std::erase_if(shard.answers, [&](const auto& e) { return meets(e.second.uses); });
-  }
-  for (TraitShard& shard : traitShards)
-  {
-    std::unique_lock lock(shard.mutex);
     for (auto it = shard.uses.begin(); it != shard.uses.end();)
       if (meets(it->second))
       {
@@ -234,7 +222,11 @@ auto GlobalScope::Impl::forgetCachedAnswers(const std::function<bool(const Colle
       }
       else
         ++it;
-  }
+  });
+  parallelFor(parts.size(), std::max(1u, std::thread::hardware_concurrency()), [&](size_t i) { parts[i](); });
+  constLayoutsNumber = ++constLayoutNumbers; // (no thread's constLayoutOf answers with one now)
+  std::lock_guard lock(constLayoutsMutex);
+  uncachedConstLayouts.clear(); // (no asker finds one again)
 }
 
 auto GlobalScope::Impl::replayUses(const std::vector<CollectedUse>& uses) -> void

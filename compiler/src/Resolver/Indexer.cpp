@@ -993,6 +993,7 @@ auto GlobalScope::Impl::indexLocalTypes(Stmt* s, Scope* scope, FunctionDecl* f, 
 
 auto GlobalScope::Impl::indexLocalType(Decl* d, Scope* scope) -> Scope*
 {
+  const NotedEntries none(nullptr); // (no scope lists it, so that sortEntries never comes to its names)
   Scope* own = nullptr;
   if (d->kind == NodeKind::ClassDecl)
   {

@@ -6,6 +6,18 @@ inline std::atomic<uint32_t> nextScopeId{0};
 
 struct Scope;
 
+// While one is alive, each entry its thread adds to a scope is noted in `to`, the scope and the name: what a compile server's
+// edit indexes, whose names alone are put in order again (GlobalScope::Impl::sortAdded).
+struct NotedEntries
+{
+  explicit NotedEntries(std::vector<std::pair<Scope*, uint32_t>>* to) : before(now) { now = to; }
+  ~NotedEntries() { now = before; }
+  NotedEntries(const NotedEntries&) = delete;
+
+  static inline thread_local std::vector<std::pair<Scope*, uint32_t>>* now = nullptr; // (null: none is noted)
+  std::vector<std::pair<Scope*, uint32_t>>* before;
+};
+
 // An audience other than a file and the program (design.md 15): a code package, the files of its directory and of the
 // directories under it; a library, its files (the program's are one); or a list of functions and classes, whose code it is
 // in whichever files. Made by the resolver's index, one for each package of a file, each library and each list a file writes
@@ -94,6 +106,8 @@ struct Scope
     Shard& shard = shardFor(symbol);
     std::lock_guard lock(shard.mutex);
     shard.map[symbol].push_back({decl, scope});
+    if (NotedEntries::now)
+      NotedEntries::now->push_back({this, symbol});
   }
 
   // Read-only lookup for phase 2.
@@ -136,6 +150,8 @@ struct Scope
     ns->name = symbol;
     ns->owner = makeOwner(ns);
     entries.push_back({ns->owner, ns});
+    if (NotedEntries::now)
+      NotedEntries::now->push_back({this, symbol});
     return ns;
   }
   Scope* getOrCreateNamespace(uint32_t symbol, Decl* owner)

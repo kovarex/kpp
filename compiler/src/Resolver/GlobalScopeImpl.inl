@@ -704,7 +704,8 @@
     LambdaExpr* lambda = nullptr;      // for a generic lambda's call operator: the copy of its body (checkLambdaInstance)
     Dependencies deps;                 // what its walk read (step 2 of the persistent compiler)
     uint8_t counted = 0;               // the report's counters it added to: 1 instBodies, 2 instFunctions (a server's edit that drops it takes them off)
-    uint8_t shard = 0;                 // its place in instanceShards (dropUnusedInstances takes it out of that one alone)
+    uint8_t shard = 0;                 // its place in instanceShards, and its key there (null once taken out: takeOutInstance)
+    const std::string* key = nullptr;
   };
   struct InstanceShard
   {
@@ -715,7 +716,7 @@
   // A thread's last answers of claimInstance by key (direct-mapped): an instance asked for again (92%
   // of the game's 1,288,637 requests) is found without its shard's lock and without allocating. An
   // entry holds for one generation of the table: one is a GlobalScope's life (a new one may reuse
-  // addresses) until a record leaves the table (recheckInstancesOf, dropUnusedInstances).
+  // addresses) until a record leaves the table (takeOutInstance).
   static inline std::atomic<uint64_t> instanceGeneration{1};
   struct InstanceCacheEntry
   {
@@ -726,9 +727,20 @@
     InstanceRecord* record = nullptr;
   };
   static constexpr size_t instanceCacheSize = 1024;
-  // Instances codegen made that a compile server's edit took out of the table (recheckInstancesOf):
-  // kept, not freed, so that no address the recorded reads mention is ever another record's.
+  // Instances a compile server's edit took out of the table: kept, not freed, so that no address the recorded reads mention is
+  // ever another record's.
   std::vector<std::unique_ptr<InstanceRecord>> droppedInstances;
+  void takeOutInstance(InstanceRecord* record)
+  {
+    noteInstanceDropped(record);
+    InstanceShard& shard = instanceShards[record->shard];
+    std::lock_guard lock(shard.mutex);
+    auto it = shard.map.find(*record->key);
+    droppedInstances.push_back(std::move(it->second));
+    shard.map.erase(it);
+    record->key = nullptr;
+    instanceGeneration.fetch_add(1, std::memory_order_acq_rel); // (no thread's claimInstance answers with it now)
+  }
 
   // The record of f's instantiation for subst with `this` of thisType (null: none), whatever the
   // order of subst's pairs; producer: the caller just claimed it and builds it. f: a function, or
@@ -793,11 +805,11 @@
       remember(it->second.get());
       return found(it->second.get());
     }
-    auto& slot = shard.map[std::string(keyView)];
-    slot = std::make_unique<InstanceRecord>();
+    auto& [ownKey, slot] = *shard.map.emplace(std::string(keyView), std::make_unique<InstanceRecord>()).first;
     slot->late = afterResolve.load(std::memory_order_relaxed) && !rewalking.load(std::memory_order_relaxed);
     slot->of = f;
     slot->shard = uint8_t(&shard - instanceShards);
+    slot->key = &ownKey;
     noteInstanceMade(slot.get(), USE_Instance, &slot->deps);
     // (Made by a rewalk: a build from scratch makes it too; what the old walks asked for and no one
     // uses now goes, GlobalScope::dropUnusedInstances.)
@@ -1098,6 +1110,15 @@
   // The ones a server's edit took out of the tables (dropUnusedInstances): kept, not freed, so that no
   // address the recorded reads mention is ever another record's.
   std::vector<std::unique_ptr<Instantiation>> droppedClasses;
+  void takeOutClass(Instantiation* instance)
+  {
+    noteInstanceDropped(instance);
+    InstShard& shard = instShards[(reinterpret_cast<uintptr_t>(instance->classTy) >> 4) % instShardCount];
+    std::lock_guard lock(shard.mutex);
+    auto it = shard.classes.find(instance->classTy);
+    droppedClasses.push_back(std::move(it->second));
+    shard.classes.erase(it);
+  }
   // Every instance walk's statistics (GlobalScope::instanceStats), not its asker's: an instance
   // first asked for by a probe (a requires-expression's, whose statistics are dropped) would
   // otherwise go uncounted in some runs and counted in others.
@@ -1130,10 +1151,10 @@
   }
 
   // This program's number for its units (Dependencies::program), and the index of who asks for each instance (InstanceAskers),
-  // made by GlobalScope::dropUnusedInstances at the first edit that needs it, with what it keeps beside it: every class and
-  // function instance in the tables (live) and by its unit (liveByUnit), the instances made since the closures and classes they
-  // name were noted (madeSinceNoted: closureUsers, memberUsers), and the walks taken out with their declarations
-  // (forgottenUnits: an asker the index holds is never freed).
+  // made at the first edit that needs it (indexAskers), with what it keeps beside it: every class and function instance in the
+  // tables (live) and by its unit (liveByUnit), the instances made since the closures and classes they name were noted
+  // (madeSinceNoted: closureUsers, memberUsers), and the walks taken out with their declarations (forgottenUnits: an asker the
+  // index holds is never freed).
   uint8_t program = 0;
   std::unique_ptr<InstanceAskers> askers;
   struct LiveInstance
@@ -1181,6 +1202,8 @@
   struct InstanceNames;
   void indexAskers();
   void forgetAskers();
+  std::vector<InstanceRecord*> functionInstancesAsking(const void* instance);
+  bool askedByAny(const void* instance);
   bool askedFromARoot(const void* instance, std::unordered_map<const void*, bool>& known);
   void noteInstanceMade(const void* instance, uint8_t kind, Dependencies* deps)
   {
@@ -1250,11 +1273,14 @@
   // GlobalScope::indexVersion: one more for each edit's indexing or unindexing of declarations.
   uint64_t indexVersion = 0;
   // GlobalScope::aliasNameOf: each template instance one alias names, by its type, with the alias as qualifiednameof writes
-  // it; an instance two or more name has an empty one. Made at the first ask, again after the index changed or an edit forgot
-  // an alias's declared type (aliasTypesForgotten, one more each time: invalidateReaders), which may name another instance now.
+  // it; an instance two or more name has an empty one. Made at the first ask, again after an edit indexed a class with aliases
+  // or took one out (aliasesVersion, one more each time: no other declaration an edit adds or takes out has an alias in it
+  // that a scope lists) or forgot an alias's declared type (aliasTypesForgotten, likewise: invalidateReaders), which may name
+  // another instance now.
+  uint64_t aliasesVersion = 0;
   std::mutex aliasNamesMutex;
   bool aliasNamesMade = false;
-  uint64_t aliasNamesVersion = 0;
+  uint64_t aliasNamesVersion = 0; // (aliasesVersion as it was made)
   uint64_t aliasNamesTypes = 0; // (aliasTypesForgotten as it was made)
   std::atomic<uint64_t> aliasTypesForgotten{0};
   std::unordered_map<const Ty*, std::string> aliasNames;

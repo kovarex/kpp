@@ -10,70 +10,58 @@ auto GlobalScope::Impl::declaredBefore(const Decl* a, const Decl* b) -> bool
   return (a ? a->token : 0) < (b ? b->token : 0);
 }
 
-auto GlobalScope::Impl::sortEntries(Scope* scope, std::unordered_set<Scope*>& seen, bool orderOnly) -> void
+auto GlobalScope::Impl::sortName(Scope* scope, uint32_t symbol, std::vector<Entry>& entries, bool orderOnly) -> void
 {
-  if (!seen.insert(scope).second)
+  if (entries.size() > 1)
+    std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return declaredBefore(a.decl, b.decl); });
+  if (orderOnly)
     return;
-  for (uint32_t i = 0; i < scope->shardCount; ++i)
-    for (auto& [symbol, entries] : scope->shards[i].map)
-    {
-      if (entries.size() > 1)
-        std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return declaredBefore(a.decl, b.decl); });
-      if (orderOnly)
-      {
-        for (const Entry& e : entries)
-          if (e.scope && e.scope->kind != ScopeKind::Enum)
-            sortEntries(e.scope, seen, true);
-        continue;
-      }
-      if (entries.size() > 1 && scope->kind == ScopeKind::Namespace)
-      {
-        // `extern T name;` and `T name;` in one namespace are one variable: the declaration's
-        // definition is the other (definitionOf), so that both name one global and the
-        // declaration is not taken for a C library's variable. So is one written `extern T name =
-        // value;`, a definition as in C++ (OpenTTD's `extern const TileTypeProcs _tile_type_water_procs
-        // = {...};`: until 2026-12-05 the declaration beside it was a C library's variable, and
-        // clang refused a module that had both).
-        VariableDecl* definition = nullptr;
-        for (const Entry& e : entries)
-          if (!definition && e.decl && e.decl->kind == NodeKind::VariableDecl &&
-              (!(e.decl->flags & DF_Extern) || static_cast<VariableDecl*>(e.decl)->init))
-            definition = static_cast<VariableDecl*>(e.decl);
-        if (definition)
-          for (const Entry& e : entries)
-            if (e.decl && e.decl->kind == NodeKind::VariableDecl && (e.decl->flags & DF_Extern) && !static_cast<VariableDecl*>(e.decl)->init)
-              variableDefinitions[e.decl] = definition;
-        // `extern "C" TValue* index2addr(lua_State*, int);` then `TValue* index2addr(...) {...}`:
-        // a later declaration of a function declared extern "C" with the same parameter types
-        // (finishIndex compares them) is that function, with its C linkage (as C++ has it). So is
-        // an earlier one: `double trio_nan();` then `extern "C" double trio_nan() {...}` (trio
-        // converted as C, where nothing has a linkage) is one function, C's, where C++ calls two
-        // linkages of one function ill-formed ([dcl.link]/5); calls to the prototype named a
-        // mangled function nothing defined.
-        for (const Entry& c : entries)
-          if (c.decl && c.decl->kind == NodeKind::FunctionDecl && (c.decl->flags & DF_ExternC))
-            for (const Entry& e : entries)
-              if (e.decl && e.decl != c.decl && e.decl->kind == NodeKind::FunctionDecl && !(e.decl->flags & DF_ExternC) &&
-                  e.decl->templateParams.empty() &&
-                  static_cast<FunctionDecl*>(e.decl)->params.size() == static_cast<FunctionDecl*>(c.decl)->params.size())
-                externCRedeclarations.push_back({static_cast<FunctionDecl*>(c.decl), static_cast<FunctionDecl*>(e.decl)});
-      }
-      if (scope->kind == ScopeKind::Namespace)
-        for (const Entry& e : entries)
-          if (e.decl && e.decl->kind == NodeKind::FunctionDecl && e.decl->templateParams.empty() && isCFunction(static_cast<FunctionDecl*>(e.decl)))
-            cFunctions[symbol].push_back(static_cast<FunctionDecl*>(e.decl));
-      bool specialized = false; // a class template's specialisations among them: its instances may be one (resolveSpecialization)
+  if (entries.size() > 1 && scope->kind == ScopeKind::Namespace)
+  {
+    // `extern T name;` and `T name;` in one namespace are one variable: the declaration's
+    // definition is the other (definitionOf), so that both name one global and the
+    // declaration is not taken for a C library's variable. So is one written `extern T name =
+    // value;`, a definition as in C++ (OpenTTD's `extern const TileTypeProcs _tile_type_water_procs
+    // = {...};`: until 2026-12-05 the declaration beside it was a C library's variable, and
+    // clang refused a module that had both).
+    VariableDecl* definition = nullptr;
+    for (const Entry& e : entries)
+      if (!definition && e.decl && e.decl->kind == NodeKind::VariableDecl &&
+          (!(e.decl->flags & DF_Extern) || static_cast<VariableDecl*>(e.decl)->init))
+        definition = static_cast<VariableDecl*>(e.decl);
+    if (definition)
       for (const Entry& e : entries)
-      {
-        specialized = specialized || (e.decl && e.decl->kind == NodeKind::ClassDecl && (e.decl->flags & DF_Specialization));
-        if (e.scope && e.scope->kind != ScopeKind::Enum)
-          sortEntries(e.scope, seen);
-      }
-      if (specialized)
+        if (e.decl && e.decl->kind == NodeKind::VariableDecl && (e.decl->flags & DF_Extern) && !static_cast<VariableDecl*>(e.decl)->init)
+          variableDefinitions[e.decl] = definition;
+    // `extern "C" TValue* index2addr(lua_State*, int);` then `TValue* index2addr(...) {...}`:
+    // a later declaration of a function declared extern "C" with the same parameter types
+    // (finishIndex compares them) is that function, with its C linkage (as C++ has it). So is
+    // an earlier one: `double trio_nan();` then `extern "C" double trio_nan() {...}` (trio
+    // converted as C, where nothing has a linkage) is one function, C's, where C++ calls two
+    // linkages of one function ill-formed ([dcl.link]/5); calls to the prototype named a
+    // mangled function nothing defined.
+    for (const Entry& c : entries)
+      if (c.decl && c.decl->kind == NodeKind::FunctionDecl && (c.decl->flags & DF_ExternC))
         for (const Entry& e : entries)
-          if (e.decl && e.decl->kind == NodeKind::ClassDecl && !(e.decl->flags & DF_Specialization))
-            e.decl->attributes |= ATTR_Specialized;
-    }
+          if (e.decl && e.decl != c.decl && e.decl->kind == NodeKind::FunctionDecl && !(e.decl->flags & DF_ExternC) &&
+              e.decl->templateParams.empty() &&
+              static_cast<FunctionDecl*>(e.decl)->params.size() == static_cast<FunctionDecl*>(c.decl)->params.size())
+            externCRedeclarations.push_back({static_cast<FunctionDecl*>(c.decl), static_cast<FunctionDecl*>(e.decl)});
+  }
+  if (scope->kind == ScopeKind::Namespace)
+    for (const Entry& e : entries)
+      if (e.decl && e.decl->kind == NodeKind::FunctionDecl && e.decl->templateParams.empty() && isCFunction(static_cast<FunctionDecl*>(e.decl)))
+        cFunctions[symbol].push_back(static_cast<FunctionDecl*>(e.decl));
+  // A class template's specialisations among them: its instances may be one (resolveSpecialization).
+  if (std::any_of(entries.begin(), entries.end(), [](const Entry& e)
+                  { return e.decl && e.decl->kind == NodeKind::ClassDecl && (e.decl->flags & DF_Specialization); }))
+    for (const Entry& e : entries)
+      if (e.decl && e.decl->kind == NodeKind::ClassDecl && !(e.decl->flags & DF_Specialization))
+        e.decl->attributes |= ATTR_Specialized;
+}
+
+auto GlobalScope::Impl::sortRelations(Scope* scope) -> void
+{
   std::stable_sort(scope->usingDirectives.begin(), scope->usingDirectives.end(), declaredBefore);
   std::stable_sort(scope->usingEnums.begin(), scope->usingEnums.end(), declaredBefore);
   std::stable_sort(scope->outOfLineMembers.begin(), scope->outOfLineMembers.end(), declaredBefore);
@@ -85,6 +73,43 @@ auto GlobalScope::Impl::sortEntries(Scope* scope, std::unordered_set<Scope*>& se
   // kpp/inline_namespaces_ambiguity_names_the_same_declarations_at_every_run).
   std::sort(scope->inlineScopes.begin(), scope->inlineScopes.end(),
             [&](const Scope* a, const Scope* b) { return symbols.name(a->name) < symbols.name(b->name); });
+}
+
+auto GlobalScope::Impl::sortEntries(Scope* scope, std::unordered_set<Scope*>& seen, bool orderOnly) -> void
+{
+  if (!seen.insert(scope).second)
+    return;
+  for (uint32_t i = 0; i < scope->shardCount; ++i)
+    for (auto& [symbol, entries] : scope->shards[i].map)
+    {
+      sortName(scope, symbol, entries, orderOnly);
+      for (const Entry& e : entries)
+        if (e.scope && e.scope->kind != ScopeKind::Enum)
+          sortEntries(e.scope, seen, orderOnly);
+    }
+  sortRelations(scope);
+}
+
+auto GlobalScope::Impl::sortAdded(const std::vector<std::pair<Scope*, uint32_t>>& added, const std::vector<FunctionDecl*>& attached) -> void
+{
+  std::vector<std::pair<Scope*, uint32_t>> names = added;
+  std::sort(names.begin(), names.end()); // (each name once: what sorting one does, no other's order changes)
+  names.erase(std::unique(names.begin(), names.end()), names.end());
+  std::vector<Scope*> scopes;
+  for (auto [scope, symbol] : names)
+  {
+    Scope::Shard& shard = scope->shardFor(symbol);
+    if (auto it = shard.map.find(symbol); it != shard.map.end())
+      sortName(scope, symbol, it->second, false);
+    scopes.push_back(scope);
+  }
+  for (FunctionDecl* f : attached)
+    if (auto it = outOfLineScope.find(f); it != outOfLineScope.end())
+      scopes.push_back(it->second);
+  std::sort(scopes.begin(), scopes.end());
+  scopes.erase(std::unique(scopes.begin(), scopes.end()), scopes.end());
+  for (Scope* scope : scopes)
+    sortRelations(scope);
 }
 
 auto GlobalScope::Impl::pick(const std::vector<Entry>& entries) -> Entry
