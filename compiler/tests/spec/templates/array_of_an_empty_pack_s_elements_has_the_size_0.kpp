@@ -1,0 +1,21 @@
+// spec: [expr.sizeof] 1, [temp.variadic] 5: a static array whose elements are the expansion of an empty pack has none, `sizeof` of it is 0 and a loop over it takes no step, as clang has it
+template <typename... T>
+struct Table
+{
+  static constexpr i32 sizes[] = {i32(sizeof(T))...};
+  static constexpr i32 count = i32(sizeof(This::sizes) / sizeof(i32));
+
+  static i32 total()
+  {
+    i32 sum = 0;
+    for (i32 size : This::sizes)
+      sum += size;
+    return sum;
+  }
+};
+
+i32 main()
+{
+  std::println(Table<i32, u8>::count, " ", Table<i32, u8>::total(), " ", sizeof(Table<i32, u8>::sizes));
+  std::println(Table<>::count, " ", Table<>::total(), " ", sizeof(Table<>::sizes));
+}

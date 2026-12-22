@@ -4072,7 +4072,14 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
             return x->ty;
           return typeOfSignatureExpression(x, ctx);
         };
-        t = types.array(t->inner, uint32_t(elementsFromValues(t->inner, values, typeOf, ctx.subst)));
+        size_t count = elementsFromValues(t->inner, values, typeOf, ctx.subst);
+        // (none known: every value an expansion of an empty pack, `T[0]`, as clang has it, whose size is 0)
+        bool none = count == 0 && !values.empty() && std::all_of(values.begin(), values.end(), [&](Expr* x) {
+          Decl* pack = constIsExpansion(x) && ctx.subst ? packNamedIn(static_cast<UnaryExpr*>(x)->operand, *ctx.subst) : nullptr;
+          const Ty* bound = pack ? ctx.subst->find(pack) : nullptr;
+          return bound && bound->kind == TyKind::Pack && bound->args.empty();
+        });
+        t = types.array(t->inner, uint32_t(count), none);
       }
       else if (t && t->kind == TyKind::Array && t->count == 0 && !t->isZeroBound() && v->init && v->init->kind == NodeKind::FunctionalCastExpr &&
                !static_cast<FunctionalCastExpr*>(v->init)->braced && !static_cast<FunctionalCastExpr*>(v->init)->args.empty())

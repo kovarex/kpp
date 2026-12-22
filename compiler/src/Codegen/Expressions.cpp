@@ -1252,6 +1252,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       if (named && named->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(named)->isPack && s->sizeofKind != Kw::alignof_)
         if (auto local = locals.find(named); local != locals.end() && local->second.ty && local->second.ty->isKnown())
           return {std::to_string(sizeOf(types.stripRef(local->second.ty), e)), types.sizeType()};
+      GlobalScope::clearConstantReason();
       auto v = evalConst(e);
       // `sizeof(n)` of a local whose type its initializer decides (`auto n = ...`) in a template's instance: the
       // parenthesized name is read as a type, which the instance's own type for the local is not (the declaration's is
@@ -1261,7 +1262,10 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         if (auto local = locals.find(named); local != locals.end() && local->second.ty && local->second.ty->isKnown())
           return {std::to_string(sizeOf(types.stripRef(local->second.ty), e)), types.sizeType()};
       if (!v)
-        unsupported(e, "this sizeof");
+      {
+        std::string why = GlobalScope::constantReason();
+        fail(e, why.empty() ? "codegen does not support this sizeof yet" : "this sizeof is no constant the compiler could evaluate: " + why);
+      }
       return {std::to_string(*v), types.sizeType()};
     }
     case NodeKind::FoldExpr:

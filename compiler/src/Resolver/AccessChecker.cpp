@@ -1798,9 +1798,19 @@ bool GlobalScope::classStartsWith(const Ty* cls, const Ty* base) { return impl->
 
 bool GlobalScope::classDerivesFrom(const Ty* cls, const Ty* base) { return impl->derivesFrom(cls, base); }
 
+auto GlobalScope::Impl::arrayWithoutLength(const Ty* t) -> bool
+{
+  for (t = types.unqualified(t); t && t->kind == TyKind::Array; t = types.unqualified(t->inner))
+    if (t->count == 0 && !t->isZeroBound())
+      return true;
+  return false;
+}
+
 auto GlobalScope::Impl::constSizeOf(const Ty* t, int depth) -> std::optional<int64_t>
 {
   if (!t || depth > maxNestedLevels)
+    return std::nullopt;
+  if (arrayWithoutLength(t))
     return std::nullopt;
   if (const ConstHooks* h = constHooks(); h && h->layout)
   {

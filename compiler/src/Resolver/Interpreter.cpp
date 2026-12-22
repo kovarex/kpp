@@ -1683,6 +1683,8 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       if (!t || !t->isKnown() || types.isDependent(t))
         return std::nullopt;
       std::optional<int64_t> n = s->sizeofKind == Kw::alignof_ ? constAlignOf(types.stripRef(t), depth + 1) : constSizeOf(types.stripRef(t), depth + 1);
+      if (!n && constWhy().empty() && arrayWithoutLength(types.stripRef(t)))
+        constWhy() = "an array without a length, or whose length is itself no constant, has no size";
       return n ? std::optional<ConstValue>(ConstValue::integer(*n, types.sizeType())) : std::nullopt;
     }
     case NodeKind::FoldExpr: return constFold(static_cast<FoldExpr*>(e), ctx, depth);

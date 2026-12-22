@@ -1,0 +1,20 @@
+// spec: [expr.sizeof] 1, [dcl.array] 1: an array member whose bound the compiler cannot evaluate has no size, in a sizeof that lays out no object of its class too (it was 0, silently)
+// error: sizeof_of_an_array_whose_bound_is_no_constant_is_error.kpp:16: error: this sizeof is no constant the compiler could evaluate: an array without a length, or whose length is itself no constant, has no size
+// error: sizeof_of_an_array_whose_bound_is_no_constant_is_error.kpp:18: error: this sizeof is no constant the compiler could evaluate: an array without a length, or whose length is itself no constant, has no size
+extern "C" import "stdlib.h";
+
+template <typename T>
+i32 slots() { return i32(sizeof(T)) + abs(-3); }
+
+template <typename T>
+struct Holder
+{
+  i32 cells[slots<T>()];
+  i32 rows[2][slots<T>()];
+};
+
+i32 cells() { return i32(sizeof(Holder<i32>().cells)); }
+
+i32 rows() { return i32(sizeof(Holder<i32>().rows)); }
+
+i32 main() { std::println(cells(), " ", rows()); }

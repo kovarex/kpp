@@ -304,6 +304,9 @@
   std::optional<bool> boxesAnyAlternative(const Ty* cls, ClassDecl* def);
 
   std::optional<int64_t> constSizeOf(const Ty* t, int depth);
+  // Whether t is an array, or an array of arrays, whose length is not written (`T[]`) or no constant the compiler could
+  // evaluate (`i32 cells[slots<T>()]`): it has no size ([expr.sizeof] 1), where `T[0]` has 0.
+  bool arrayWithoutLength(const Ty* t);
   // A class's or a closure's layout as the code generator makes it (Codegen/Layout.cpp: buildStruct, alignPadding and
   // fieldsSize; Codegen/Lambdas.cpp: a closure's fields its captures), for sizeof, alignof and offsetof in a constant
   // the front end evaluates without the code generator (a template argument, an array's length, an if constexpr, a
