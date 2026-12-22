@@ -1,0 +1,2 @@
+i32 index(i32 v) { return v; }
+i32 other() { return Sample().x + index(1); }

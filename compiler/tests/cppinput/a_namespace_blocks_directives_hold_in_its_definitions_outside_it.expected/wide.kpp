@@ -1,0 +1,1 @@
+struct Sample { i32 x = 500; };

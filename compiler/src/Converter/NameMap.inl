@@ -885,15 +885,14 @@
     }
     return UINT32_MAX;
   }
-  // The token of the qualified function name f is declared with that follows its qualifier: its own name, the `~` of a
-  // destructor, `operator` (`Collapse` in `EMeshResult UE::Geometry::FMesh::Collapse(int V) const`, not the
+  // The token of the qualified name that the function or variable d is declared with that follows its qualifier: its own name,
+  // the `~` of a destructor, `operator` (`Collapse` in `EMeshResult UE::Geometry::FMesh::Collapse(int V) const`, not the
   // `FMesh::FInfo` of `FMesh::FInfo FMesh::GetInfo()`); UINT32_MAX where it is not found.
-  uint32_t declaratorOwnName(const std::vector<Token>& toks, FunctionDecl* f)
+  uint32_t declaratorOwnName(const std::vector<Token>& toks, const Decl* d, const QualifiedName& name)
   {
-    const QualifiedName& name = f->name;
     const NamePart& own = name.last();
-    uint32_t end = std::min<uint32_t>(f->endToken, uint32_t(toks.size()));
-    for (uint32_t k = f->token; k < end; ++k)
+    uint32_t end = std::min<uint32_t>(d->endToken, uint32_t(toks.size()));
+    for (uint32_t k = d->token; k < end; ++k)
     {
       if (toks[k].is(P::LBrace))
         break;
@@ -930,10 +929,38 @@
     }
     return UINT32_MAX;
   }
-  // decls' scopes (a file's, toks its tokens), the outer ones before those inside them. around: the namespace's block or
-  // the class whose declarations they are (null at the file's top).
+  // The scopes that d is declared in and whose block it is not written in, by their ScopeNames keys, the outermost first:
+  // namespace lib and class Shelf of `struct lib::Shelf::Row {...}` outside them, whose names its code sees before those of the
+  // scopes around it ([class.nest] 1, [basic.lookup.unqual]). prefix: the key of the scope it is written in.
+  std::vector<std::string> scopesDefinedOutOf(const Decl* d, const std::string& prefix, const SymbolTable& symbols)
+  {
+    std::vector<const Decl*> scopes;
+    for (const Decl* p = d->parent; p; p = p->parent)
+      if (p->kind == NodeKind::NamespaceDecl || p->kind == NodeKind::ClassDecl)
+        scopes.push_back(p);
+    std::vector<std::string> out;
+    std::string key;
+    for (auto p = scopes.rbegin(); p != scopes.rend(); ++p)
+    {
+      std::string name;
+      if ((*p)->kind == NodeKind::ClassDecl)
+        name = nameText(static_cast<const ClassDecl*>(*p)->name, symbols);
+      else if (auto* n = static_cast<const NamespaceDecl*>(*p); !n->nested.empty() || n->name != UINT32_MAX)
+        name = !n->nested.empty() ? nameText(n->nested, symbols) : std::string(symbols.name(n->name));
+      for (size_t start = 0; start < name.size();)
+      {
+        size_t colon = std::min(name.find("::", start), name.size());
+        key += name.substr(start, colon - start) + "::";
+        if (prefix.compare(0, key.size(), key) != 0)
+          out.push_back(key);
+        start = colon + 2;
+      }
+    }
+    return out;
+  }
+  // decls' scopes (a file's, toks its tokens), the outer ones before those inside them.
   void collectScopeRanges(Span<Decl*> decls, const std::string& prefix, const std::vector<Token>& toks, const SymbolTable& symbols,
-                          std::vector<ScopeRange>& out, const Decl* around = nullptr)
+                          std::vector<ScopeRange>& out)
   {
     for (Decl* d : decls)
     {
@@ -947,7 +974,7 @@
         // (An unnamed namespace inside a named one is that one's scope, as ScopeNames has it: collectScopeNames.)
         if (name.empty() && !prefix.empty())
         {
-          collectScopeRanges(n->decls, prefix, toks, symbols, out, n);
+          collectScopeRanges(n->decls, prefix, toks, symbols, out);
           continue;
         }
         // (`namespace blender::compositor {` is blender's block too, whose names its code sees: the outer ones first,
@@ -958,19 +985,23 @@
           for (size_t colon = name.find("::"); colon != std::string::npos; colon = name.find("::", colon + 2))
             out.push_back({begin, end, prefix + name.substr(0, colon) + "::", false, true});
         out.push_back({begin, end, prefix + name + "::", false, true});
-        collectScopeRanges(n->decls, prefix + name + "::", toks, symbols, out, n);
+        collectScopeRanges(n->decls, prefix + name + "::", toks, symbols, out);
+        continue;
       }
-      else if (d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->isDefinition && !static_cast<ClassDecl*>(d)->name.empty())
-      {
-        std::string key = prefix + nameText(static_cast<ClassDecl*>(d)->name, symbols) + "::";
-        out.push_back({begin, end, key, true});
-        collectScopeRanges(static_cast<ClassDecl*>(d)->members, key, toks, symbols, out, d);
-      }
-      else if (d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->name.parts.size() == 1 && definedOutOfItsBlock(d, around))
-      {
-        // `Buf Algo::scaled(const Buf& a) {...}` outside namespace Algo, whose names the parameters and the body see before
-        // those of the namespaces around it (until 2026-12-22 a removed using-directive's was written for one, silently)
-        const NamePart& own = static_cast<FunctionDecl*>(d)->name.last();
+      if (d->kind == NodeKind::ClassDecl && (!static_cast<ClassDecl*>(d)->isDefinition || static_cast<ClassDecl*>(d)->name.empty()))
+        continue;
+      const QualifiedName* name = d->kind == NodeKind::FunctionDecl   ? &static_cast<FunctionDecl*>(d)->name
+                                  : d->kind == NodeKind::VariableDecl ? &static_cast<VariableDecl*>(d)->name
+                                  : d->kind == NodeKind::ClassDecl    ? &static_cast<ClassDecl*>(d)->name
+                                                                      : nullptr;
+      if (!name || name->parts.empty())
+        continue;
+      const NamePart& own = name->last();
+      // `Buf Algo::scaled(const Buf& a) {...}`, `struct Algo::Row {...}` or `int Algo::limit = count(3);` outside namespace Algo,
+      // whose names the code after its own name sees before those of the namespaces around it. (Until 2026-12-22 a removed
+      // using-directive's was written for one, silently.)
+      std::vector<std::string> outside = name->parts.size() == 1 ? scopesDefinedOutOf(d, prefix, symbols) : std::vector<std::string>();
+      if (!outside.empty())
         for (uint32_t k = d->token; k + 1 < d->endToken && !toks[k].is(P::LBrace); ++k)
           if (toks[k].is(P::ColonColon) && (own.special ? toks[k + 1].is(Kw::operator_)
                                                         : toks[k + 1].getKind() == TokenKind::Identifier && toks[k + 1].id == own.symbol))
@@ -978,26 +1009,25 @@
             begin = toks[k + 1].offset;
             break;
           }
-        std::string key;
-        for (const std::string& name : namespaceNamesAround(d, symbols))
-          for (size_t start = 0; start < name.size();)
-          {
-            size_t colon = std::min(name.find("::", start), name.size());
-            key += name.substr(start, colon - start) + "::";
-            if (prefix.compare(0, key.size(), key) != 0) // (not one whose block it stands in)
-              out.push_back({begin, end, key});
-            start = colon + 2;
-          }
+      for (const std::string& key : outside)
+        out.push_back({begin, end, key});
+      if (d->kind == NodeKind::ClassDecl)
+      {
+        // (as ScopeNames names it: a nested class defined outside its class by its own name, one outside its namespace by both)
+        const bool nested = d->parent && d->parent->kind == NodeKind::ClassDecl;
+        std::string key = (outside.empty() || nested ? prefix : outside.back()) + nameText(*name, symbols) + "::";
+        out.push_back({begin, end, key, true});
+        collectScopeRanges(static_cast<ClassDecl*>(d)->members, key, toks, symbols, out);
       }
-      else if (d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->name.parts.size() > 1)
+      else if (name->parts.size() > 1)
       {
         // `void NoiseExpressions::String::f(...) {...}`: the parameters and body see the class, from the function's
         // own name on; its return type before it does not ([basic.lookup.unqual] 8: `EMeshResult
-        // UE::Geometry::FDynamicMesh3::MergeEdges(...)`, Unreal's GeometryCore, after `using namespace UE::Geometry;`).
-        auto* f = static_cast<FunctionDecl*>(d);
-        if (uint32_t own = declaratorOwnName(toks, f); own != UINT32_MAX)
-          begin = toks[own].offset;
-        QualifiedName qualifier = f->name;
+        // UE::Geometry::FDynamicMesh3::MergeEdges(...)`, Unreal's GeometryCore, after `using namespace UE::Geometry;`). So does a
+        // static member's initializer (`int Shelf::count = limit + 1;`).
+        if (uint32_t at = declaratorOwnName(toks, d, *name); at != UINT32_MAX)
+          begin = toks[at].offset;
+        QualifiedName qualifier = *name;
         qualifier.parts.count -= 1;
         std::string scope = prefix;
         for (size_t i = 0; i < qualifier.parts.size(); ++i)

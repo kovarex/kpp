@@ -2579,9 +2579,10 @@ by one, again at every upstream update.
   are found in, the one around both the directive and the namespace it names. An enumerator's own name where it is
   declared stays as written. A declaration in that namespace itself counts only where the translation unit declares it,
   the file or a header it includes, directly or not: C++ finds the directive's names beside it, so a translation unit
-  that compiles has one of the two, and kpp sees every file's. A directive in the block of an unnamed or an
-  inline namespace, or in an `extern "C"` one, is the code's after that block too, in every later block of the namespace
-  around it. A directive may name its namespace through another (`using namespace lib;`, then `using namespace units;`
+  that compiles has one of the two, and kpp sees every file's. A directive in a namespace's block is the code's after that
+  block too: in every later block of the namespace, and in its functions and classes defined outside its blocks (`void
+  a::f() {...}`, from the name on). One in the block of an unnamed or an inline namespace, or in an `extern "C"` one, is
+  the namespace's around it. A directive may name its namespace through another (`using namespace lib;`, then `using namespace units;`
   for lib::units): it is looked up as C++ does, after a leading `::` in the global namespace alone, the translation
   unit's namespace before another file's. One in a function's body stays, its namespace written whole where a directive
   that goes finds it, and so is the first namespace of a using-declaration's name (`using lib::limits::most;`). The
