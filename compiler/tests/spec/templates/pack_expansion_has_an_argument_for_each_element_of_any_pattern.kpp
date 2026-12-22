@@ -1,0 +1,64 @@
+// spec: [temp.variadic] 5: a pack expansion in an instance has one argument for each element, of that element's type, whatever its pattern is made of: braces (`use(Number{args}...)`), a conditional, `sizeof(args)`, a member or a subscript of such a value, an init-capture's pack in any of them, and a pack beside an expansion inside the pattern, which expands its own; at run time and in a constant expression
+// found 2026-12-22 by comparing requirements over packs with clang: such a pattern was typed once, as one argument, and the call was made with every element, so `show(sizeof(args)...)` ran show<u64>(const u64&), which printed `8:4` for the two sizes 4 and 8, and what happened to be there for an empty pack, silently
+struct Number
+{
+  i32 v;
+  constexpr implicit Number(i32 x) : v(x) {}
+  constexpr implicit Number(f64) : v(77) {}
+};
+struct Two { i32 a; f64 b; };
+template<typename... F> constexpr i32 count(F&&...) { return i32(sizeof...(F)); }
+template<typename... F> constexpr i32 total(F... f) { return (i32(f) + ... + 0); }
+template<typename... F> void show(const F&... f)
+{
+  (std::print(i32(sizeof(F)), ":", i32(f), " "), ...);
+  std::print("| ");
+}
+constexpr i32 pick(i32) { return 1; }
+constexpr i32 pick(f64) { return 2; }
+
+template<typename... T> void each(T... args)
+{
+  show(Number{args}.v...);
+  show(sizeof(args)...);
+  show((sizeof(args) == 4 ? 1 : 2.5)...);
+  show(pick(true ? args : args)...);
+  show((&args)[0]...);
+  show(count(Number{args}...), total(Two{i32(args), f64(args)}.b...), total((sizeof(T) == 4 ? 10 : 20)...));
+  std::println("");
+  show([&](auto... b) { return count(total(args...) + b...); }(1, 2));
+  show([&](auto... b) { return total(Number{b}.v + total(args...)...); }(1, 2));
+  [...kept = args]
+  {
+    show(kept...);
+    show(Number{kept}.v...);
+    show(sizeof(kept)...);
+    show(pick(kept ? kept : kept)...);
+  }();
+  Number all[] = {Number{args}...};
+  std::println(sizeof(all) / sizeof(all[0]), " ", all[0].v);
+}
+
+template<typename... T> constexpr i32 atCompileTime(T... args)
+{
+  return total(sizeof(args)...) * 1000 + total((sizeof(args) == 4 ? 1 : 2)...) * 10 + total(pick(true ? args : args)...);
+}
+
+template<typename... T> void sizes(T... args)
+{
+  show(sizeof(args)...);
+  show(Number{args}.v...);
+}
+
+i32 main()
+{
+  sizes();
+  sizes(1, 2.5);
+  std::println("");
+  each(1, 2.5);
+  each(2.5, 1, 3);
+  each(5);
+  constexpr i32 known = atCompileTime(4, 2.5, 6);
+  i32 four = 4;
+  std::println(known, " ", atCompileTime(four, 2.5, 6));
+}

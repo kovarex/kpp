@@ -998,8 +998,10 @@
 
     // Argument types of a call; a pack expansion `args...` contributes one type per element.
     // Lvalues present themselves as lvalue references (argumentType).
-    // The parameter pack an expansion pattern expands (the first pack parameter named in it), or null.
+    // The parameter pack an expansion pattern expands (the first pack parameter named in it, or init-capture's pack), or null.
     Decl* packParamIn(Node* n, int depth = 0);
+    // The pack of its elements' types, under subst: an init-capture's as the walk of its lambda typed it.
+    const Ty* packType(Decl* pack, const Subst* subst);
     // Calls walk for each of the count elements of the packs given, which activeSubst binds whole and to that element then.
     void forEachElement(const std::vector<Decl*>& packs, size_t count, const std::function<void()>& walk);
     // Whether a pattern names a pack to expand, a function's (`args`) or a template's (`sizeof(Ts)`), in this instance.
