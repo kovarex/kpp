@@ -2477,10 +2477,14 @@
     // written in outwards, the first namespace around that declares its first name ending the search; a namespace is named
     // through the inline namespaces it is in too (toml's `toml::cxx::` of `toml::toml11_4_4_0::cxx::`: StdNamesFound's
     // visible). Only a name std has under a kpp name of the library, as stdFoundAt's; not one after `::`, `.` or `->`.
+    // Of a longer name the NAME may qualify the rest, a member of the library's class (abseil's compare.h, `using
+    // std::strong_ordering;`, and int128.h's `absl::strong_ordering::less`, left as written until 2026-12-22).
     uint32_t stdFoundQualified(uint32_t i) const
     {
       if (!headerStdNames || headerStdNames->empty() || toks[i].getKind() != TokenKind::Identifier ||
           (i > 0 && (toks[i - 1].is(P::Dot) || afterMemberArrow(i) || toks[i - 1].is(P::ColonColon) || toks[i - 1].is(P::Tilde))))
+        return UINT32_MAX;
+      if (spelling(i) == "std")
         return UINT32_MAX;
       std::string qualifier;
       uint32_t n = i;
@@ -2489,10 +2493,10 @@
       {
         qualifier += std::string(spelling(n)) + "::";
         n += 2;
+        if (stdQualifierFinds(qualifier, std::string(spelling(i)), std::string(spelling(n)), toks[i].offset))
+          return n;
       }
-      if (n == i || (n + 1 < toks.size() && toks[n + 1].is(P::ColonColon)) || spelling(i) == "std")
-        return UINT32_MAX;
-      return stdQualifierFinds(qualifier, std::string(spelling(i)), std::string(spelling(n)), toks[i].offset) ? n : UINT32_MAX;
+      return UINT32_MAX;
     }
     // The token of NAME in the using-declaration at token i, `using std::NAME;` or one of another namespace's `using
     // std::NAME;` (`using detail::enable_if_t;`), which names the library's; UINT32_MAX for another.

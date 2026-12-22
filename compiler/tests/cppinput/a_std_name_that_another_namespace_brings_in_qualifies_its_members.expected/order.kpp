@@ -1,0 +1,11 @@
+namespace absl {
+struct Half
+{
+  i32 v;
+};
+
+inline std::strong_ordering compare(const Half& a, const Half& b)
+{
+  return a.v < b.v ? std::strong_ordering::less : a.v > b.v ? std::strong_ordering::greater : std::strong_ordering::equal;
+}
+}
