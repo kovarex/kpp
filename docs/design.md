@@ -4074,7 +4074,10 @@ special). Any function with a body may run, marked `constexpr` or not.
   computes them), nullptr, a function or member pointer (to compare and to call), class objects (a value per part,
   bases first, then data members in declaration order), arrays, string literals (read-only char arrays), SSE vectors
   (below), and references and pointers into the interpreter's own objects (a local, a field, an element, a temporary
-  that a reference parameter is bound to; arithmetic and order within one array, one past the end included).
+  that a reference parameter is bound to; arithmetic and order within one array, one past the end included). Of a local
+  variable of the function that the constant is written in, which is no constant itself, the evaluation has the address
+  alone (`static_assert(std::size(names) == 3);` of a local array): reading its value is an error, and so is a constant
+  whose value holds that address, as in C++ ([expr.const] 5, 14).
 - Expressions: every operator on those values (literals with every suffix and escape, integral promotion and the
   usual arithmetic conversions, modular conversions between integer types, shifts in the promoted left type),
   conversions (implicit and the casts between arithmetic, enumeration and class types along bases), calls of
