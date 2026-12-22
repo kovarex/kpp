@@ -2375,7 +2375,15 @@ auto codegen::Emitter::initializeAggregateMember(const std::string& addr, const 
     return;
   }
   if (d->kind != NodeKind::VariableDecl)
+  {
+    // An anonymous struct or union no value is for: its members' default member initializers, as from `{}`. (Until
+    // 2026-12-22 it stayed zero, silently: `S s{1};` of `struct S { i32 x; struct { i32 y = 5; }; };` had y 0.)
+    if (needsConstruction(ft, at))
+      defaultConstruct(fieldAddr, ft, at);
+    if (!info.isUnion)
+      parts.built(fieldAddr, ft);
     return;
+  }
   auto* v = static_cast<VariableDecl*>(d);
   if (v->init && reference)
     withMemberInitializer(addr, t, v, [&](Expr* value) { bindReferenceMember(fieldAddr, ft->isReference() ? ft : declared, value, v); });

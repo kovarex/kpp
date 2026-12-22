@@ -1,0 +1,38 @@
+// spec: an anonymous struct or union that an aggregate's list gives no value is initialized as from `{}` ([dcl.init.aggr] 5.2): its members' default member initializers run, in a variable, a temporary, an array's element, a base and a constant (`1 5 7 0 9` six times, as clang)
+// found by Blender's Vulkan code (2026-12-22), reading designators of anonymous members: the members stayed zero, silently, where `S s{};` and `S s;` ran the initializers
+struct S
+{
+  i32 x;
+  union
+  {
+    i32 a = 5;
+    f32 b;
+  };
+  struct
+  {
+    i32 c = 7;
+    i32 d;
+  };
+  i32 e = 9;
+};
+struct Derived : S { i32 after; };
+
+void show(const S& s) { std::println(s.x, " ", s.a, " ", s.c, " ", s.d, " ", s.e); }
+
+S global{1};
+constexpr S fixed{1};
+static_assert(fixed.a == 5 && fixed.c == 7 && fixed.e == 9);
+
+i32 main()
+{
+  S s{1};
+  show(s);
+  show(S{.x = 1});
+  S row[2] = {{2}, {1}};
+  show(row[1]);
+  Derived derived{{1}, 3};
+  show(derived);
+  show(global);
+  show(fixed);
+  return 0;
+}
