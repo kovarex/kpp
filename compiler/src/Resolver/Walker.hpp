@@ -658,6 +658,8 @@
     void checkValueArgumentsFit(NamedType* t, const Lookup& found);
     // The message of such an argument of the parameter p of owner (a template's name, or empty).
     std::string valueNarrowingMessage(const std::string& narrows, const TemplateParamDecl* p, const std::string& owner);
+    // The same of one whose type does not convert to p's (Impl::argumentForms' mismatch).
+    std::string valueMismatchMessage(const std::string& mismatch, const TemplateParamDecl* p, const std::string& owner);
     // The template whose parameters the arguments of t's last part meet, as these checks have it (an alias's own name in
     // its type is what is around the alias; a class template's parameters are its primary's, an enclosing class template's
     // first, first of them, which the name does not write; a variable template's its primary's): null where t names no

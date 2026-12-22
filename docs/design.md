@@ -188,6 +188,11 @@ Clang's model, one file at a time with every name declared before its use, canno
   ([temp.arg.nontype] 2: `Pick<i32>`, `Pick<bool(Thing)>`), a class template's, an alias template's and a variable
   template's, in a type, in a qualifier and in an expression, and in an instance where the argument is one of the
   template's parameters (`Box<N>` of a constant N). A template template parameter takes a template.
+- A constant argument converts to its parameter's type as a converted constant expression does ([expr.const]): a
+  pointer to a function, to a member or to an object only by qualifications, a lost `noexcept` or nullptr, no scoped
+  enumerator to an integer, no integer to an enumeration or a pointer. Another one is an error where it is written,
+  "a template argument of type int64 Base::* does not convert to int32 Base::*, the type of Read's M"; a function
+  template it is written for is no candidate while the call has another.
 - **Class-type template parameters** (C++20 [temp.param] 6): `template<Fixed F>` takes a constant of the class, a
   named constexpr object or a brace list (`scaled<Fixed{3, 14}>()`). The argument is the object's value, its parts
   (bases, then data members) each an integer, bool, char or enumeration value or an object of such parts
