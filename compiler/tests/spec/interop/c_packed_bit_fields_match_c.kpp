@@ -1,0 +1,25 @@
+// spec: the bit fields of an imported C struct under #pragma pack, whatever its value, and of one that GCC's attribute packs are laid out as the target's C lays them out (c_packed_bit_fields_match_c.c): at the next free bit off Windows, in MSVC's units there; sizes and alignments are C's, the fields C writes read in kpp and the fields kpp writes read in C, a union's too (design.md, bit fields)
+// found converting curl 7.71.1 (2026-11-30) and in Unreal's Lyra server: until 2026-12-22 the layout of such a struct was an error off Windows, and one under a pack that changes no alignment was laid out as without it
+extern "C" import "c_packed_bit_fields_match_c.h";
+
+i32 main()
+{
+  std::println(i32(sizeof(SpecPackedByAttribute) * 100 + alignof(SpecPackedByAttribute)) == specSizes(0), " ",
+          i32(sizeof(SpecUnderPack2) * 100 + alignof(SpecUnderPack2)) == specSizes(1), " ",
+          i32(sizeof(SpecUnionUnderPack2) * 100 + alignof(SpecUnionUnderPack2)) == specSizes(2), " ",
+          i32(sizeof(SpecUnderPack16) * 100 + alignof(SpecUnderPack16)) == specSizes(3));
+  SpecPackedByAttribute attribute{};
+  specFillAttribute(&attribute);
+  std::println(i32(attribute.kind), " ", u32(attribute.low), " ", u32(attribute.high), " ", u64(attribute.wide), " ", i32(attribute.last));
+  SpecUnderPack2 two{};
+  specFillPack2(&two);
+  std::println(i32(two.first), " ", u64(two.wide), " ", i32(two.number), " ", i32(two.tail));
+  SpecUnderPack16 sixteen{};
+  specFillPack16(&sixteen);
+  std::println(u32(sixteen.a), " ", u32(sixteen.b), " ", u32(sixteen.c));
+  const SpecPackedByAttribute mine{100, 6, 0x15555555, 0x0fedcba987654321, 7};
+  const SpecUnderPack2 mineTwo{10, 0x123456789abcdef0, 7654321, 99};
+  const SpecUnderPack16 mineSixteen{2047, 1, 1024};
+  std::println(specSameAttribute(&mine), " ", specSamePack2(&mineTwo), " ", specSamePack16(&mineSixteen));
+  return 0;
+}

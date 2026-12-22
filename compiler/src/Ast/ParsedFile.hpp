@@ -208,3 +208,22 @@ struct ParsedFile
   // since replaced its token.
   uint32_t offsetNow(uint32_t offset, size_t editsThen) const;
 };
+
+// Whether GCC's packed attribute packs class c, in kpp code or in an imported C header: off Windows its bit fields are laid
+// out by GCC's rules, where a [[packed]] class keeps MSVC's units on every target.
+inline bool packedByGcc(const ClassDecl* c)
+{
+  return (c->attributes & ATTR_Packed) && (c->gnuPacked || (c->file && c->file->isImported));
+}
+
+// The alignment, in bits, that a bit field wider than 0 is laid out with off Windows, and that a named one gives its class: its
+// type's (ofType), a single bit where GCC's attribute packs it or its class, raised by the one written on it (0: none); under
+// #pragma pack at most the pragma's, whatever is packed (clang's LayoutBitField and GCC's update_alignment_for_field).
+inline uint64_t bitfieldAlignBits(const ClassDecl* c, const Decl* m, uint64_t ofType, uint64_t written)
+{
+  bool packed = !c->pack && (packedByGcc(c) || (m->attributes & ATTR_Packed));
+  uint64_t align = packed ? 1 : ofType;
+  if (written > align)
+    align = written;
+  return c->pack && align > c->pack * 8u ? c->pack * 8u : align;
+}
