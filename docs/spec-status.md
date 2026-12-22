@@ -4288,6 +4288,7 @@ runs the command above, which builds nothing, and commits the file with it.
 
 | Snippet | Construct | Status | Factorio | Note |
 |---|---|---|---|---|
+| `expressions/a_floating_subscript_index_is_error.kpp` | [expr.sub] 1: a built-in subscript's index is an integer, an unscoped enumeration's value or an object of a class that converts to one of them; a floating number, and a class that converts to one alone, is an error for an array and for a pointer | pass |  |  |
 | `expressions/a_member_functions_name_in_parentheses_is_called.kpp` | a member function named in parentheses is called as without them ([expr.prim.paren]): `(box.min)()` is `box.min()`, as C++ headers write it so that a macro named min does not replace it | pass |  |  |
 | `expressions/address_of_reference_cast_to_second_base.kpp` | the address of `static_cast<B&>(d)` with B a base of D that is not at offset 0 (D : A, B) is the address of d's B part, as `B& b = static_cast<B&>(d)` binds it; casting back down with `static_cast<D&>(b)` gives d again | pass |  |  |
 | `expressions/alternative_tokens_are_their_primary_tokens.kpp` | an alternative token is its primary token in all but spelling ([lex.digraph] 2): `a and b` calls a class's operator&&, `not a` its operator!, `bitand`, `bitor`, `xor`, `compl` and `not_eq` are &, \|, ^, ~ and != with a class's operators and in folds, and `and_eq`, `or_eq`, `xor_eq` are &=, \|=, ^= | pass |  |  |
