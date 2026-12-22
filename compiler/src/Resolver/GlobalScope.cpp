@@ -664,6 +664,19 @@ void GlobalScope::finishIndex()
   // C++: never a definition silently dropped (its calls would fail only at link time).
   for (FunctionDecl* f : attached)
   {
+    // `Box::get() { ... }`, a member with no type before it, is a constructor's definition, whose name is its class's own
+    // (`Alias::Box() { ... }` where an alias names the class): any other function lacks its return type.
+    if ((f->flags & DF_Constructor) && f->name.parts.size() > 1 && f->name.last().symbol != f->name.parts[f->name.parts.size() - 2].symbol)
+      if (Decl* cls = impl->owningClassOf(f); cls && (cls->kind == NodeKind::ClassDecl || cls->kind == NodeKind::EnumDecl))
+      {
+        const QualifiedName& own = cls->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(cls)->name : static_cast<EnumDecl*>(cls)->name;
+        if (own.empty() || own.last().symbol != f->name.last().symbol)
+        {
+          Impl::TokenScope tokenScope(f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view());
+          impl->reportCheckerError(f->file, f->token, qualifiedName(f) + " has no return type: only a constructor has none, and its name is its class's");
+          continue;
+        }
+      }
     if (Impl::isMemberSpecialization(f) || f->name.last().hasTemplateArgs || ((f->flags & DF_Specialization) && f->templateParams.empty()))
       continue; // `template<> R Button<RecipeID>::f()`, `template<> T* Pool::get()`: matched by their arguments
     Impl::TokenScope tokenScope(f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view());

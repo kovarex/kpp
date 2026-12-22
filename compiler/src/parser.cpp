@@ -4090,7 +4090,7 @@ namespace
         size_t mark = scratch.size();
         if (parseQualifiedName(name, true) && at(P::LParen))
         {
-          if (isConstructorLikeName(name, scope))
+          if (isConstructorLikeName(name, scope) || (scope == Scope::Namespace && name.parts.size() >= 2 && constructorByAliasAhead(templ)))
           {
             Declarator d;
             d.name = name;
@@ -4268,6 +4268,18 @@ namespace
           !static_cast<EnumDecl*>(currentParent)->name.empty() && last.symbol == static_cast<EnumDecl*>(currentParent)->name.last().symbol)
         return true;
       return false;
+    }
+
+    // At the `(` after a qualified name that no type stands before, at namespace scope: whether a constructor is declared
+    // there whose class an alias names, `template<> FragmentRegistry::Registry() : kind(7) {}` with `using FragmentRegistry
+    // = Registry<Fragment>;` (Unreal's MassBitSetRegistry.cpp; until 2026-12-22 "the declaration declares nothing"). Its body
+    // or initializers follow the parameters, or a `;` where it declares a specialization.
+    bool constructorByAliasAhead(const TemplateHeader& templ) const
+    {
+      int end = afterBalanced(0);
+      if (end && at(Kw::noexcept_, end))
+        end = at(P::LParen, end + 1) ? afterBalanced(end + 1) : end + 1;
+      return end && (at(P::LBrace, end) || at(P::Colon, end) || at(Kw::try_, end) || (at(P::Semi, end) && templ.present && templ.params.empty()));
     }
 
     // kpp's contextual specifiers (implicit, both_const, accumulate) are specifiers only before a
