@@ -1,0 +1,28 @@
+// cppinput: GCC's constructor attribute on a function's forward declaration, before its name or after its parameters, by
+// itself or through a macro: the conversion drops the declaration, and the definition takes the attribute, without which
+// the function never runs. A definition that has it keeps its own, and a parameter named constructor is no attribute.
+
+// macro written out at its uses: AT_START
+// macro written out at its uses: RUNS_AT_START
+
+private i32 order = 0;
+
+namespace registry
+{
+__attribute__((constructor)) void in_a_namespace() { std::print("in_a_namespace ", i32(++order), "\n"); }
+}
+
+private __attribute__((constructor)) void after_its_parameters() { std::print("after_its_parameters ", i32(++order), "\n"); }
+private __attribute__((constructor)) void before_its_name() { std::print("before_its_name ", i32(++order), "\n"); }
+private __attribute__((constructor)) void by_a_macro() { std::print("by_a_macro ", i32(++order), "\n"); }
+__attribute__((constructor)) void by_a_macro_of_a_macro() { std::print("by_a_macro_of_a_macro ", i32(++order), "\n"); }
+__attribute__((constructor)) void in_brackets() { std::print("in_brackets ", i32(++order), "\n"); }
+private __attribute__((constructor)) void on_both() { std::print("on_both ", i32(++order), "\n"); }
+private __attribute__((constructor)) void on_the_definition() { std::print("on_the_definition ", i32(++order), "\n"); }
+private i32 only_called(i32 constructor) { return constructor * 2; }
+
+i32 main()
+{
+  std::print("main ", order, " ", only_called(4), "\n");
+  return 0;
+}

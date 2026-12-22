@@ -3946,6 +3946,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       collectInlineBodies(in.parsed->decls, false, global, symbols, inlineBodies);
       collectNoreturn(in.parsed->decls, global, inlineBodies);
     }
+  std::map<std::string, std::string> macrosOfStartup = startupMacros(objectMacroTexts);
+  for (const ConvertInput& in : inputs)
+    if (in.parsed && !in.parsed->isImported)
+      collectStartup(in.parsed->decls, global, macrosOfStartup, inlineBodies);
   total.add("member function bodies written in their classes", inlineBodies.definitions.size());
   SuperAliases superAliases;
   for (const ConvertInput& in : inputs)

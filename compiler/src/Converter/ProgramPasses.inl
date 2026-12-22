@@ -3063,6 +3063,117 @@ static void collectNoreturn(Span<Decl*> decls, GlobalScope& global, InlineBodies
   }
 }
 
+// GCC's attribute that makes a function run at the program's startup or end, constructor or destructor, in a text,
+// `__attribute__((unused, constructor))` or `[[gnu::constructor]]`: `__attribute__((constructor))`, its arguments with
+// it, or nothing.
+static std::string startupAttributeIn(std::string_view written)
+{
+  std::string text;
+  for (char c : written)
+    if (!isspace((unsigned char)c))
+      text += c;
+  for (size_t at = 0; (at = text.find("structor", at)) != std::string::npos; at += 8)
+  {
+    size_t begin = at, end = at + 8;
+    while (begin > 0 && isIdentChar(text[begin - 1]))
+      --begin;
+    while (end < text.size() && isIdentChar(text[end]))
+      ++end;
+    std::string word = text.substr(begin, end - begin);
+    if (word.size() > 4 && word.starts_with("__") && word.ends_with("__"))
+      word = word.substr(2, word.size() - 4);
+    if (word != "constructor" && word != "destructor")
+      continue;
+    // (in an attribute's list, whose brackets are the nearest open ones: no parameter's name)
+    size_t open = begin;
+    for (int depth = 0; open > 0; --open)
+      if (char c = text[open - 1]; c == ')' || c == ']')
+        ++depth;
+      else if ((c == '(' || c == '[') && depth-- == 0)
+        break;
+    if (open < 2 || text[open - 1] != text[open - 2])
+      continue;
+    std::string_view before = std::string_view(text).substr(0, open - 2);
+    if (text[open - 1] == '(' ? !before.ends_with("__attribute__") && !before.ends_with("__attribute")
+                              : text.substr(open, begin - open).find("gnu") == std::string::npos)
+      continue;
+    std::string arguments = end < text.size() && text[end] == '(' ? text.substr(end, text.find(')', end) + 1 - end) : std::string();
+    return "__attribute__((" + word + arguments + "))";
+  }
+  return {};
+}
+
+// The program's object-like macros that have that attribute, `#define AT_START __attribute__((constructor))`, or a macro
+// that has it: each with the attribute.
+static std::map<std::string, std::string> startupMacros(const std::map<std::string, std::string>& macros)
+{
+  std::map<std::string, std::string> out;
+  for (const auto& [name, text] : macros)
+    if (std::string attribute = startupAttributeIn(text); !attribute.empty())
+      out.emplace(name, std::move(attribute));
+  for (size_t before = 0; before != out.size();)
+  {
+    before = out.size();
+    for (const auto& [name, text] : macros)
+      for (size_t k = 0, e = 0; k < text.size(); k = e + 1)
+      {
+        for (e = k; e < text.size() && isIdentChar(text[e]);)
+          ++e;
+        if (auto it = e > k ? out.find(text.substr(k, e - k)) : out.end(); it != out.end())
+        {
+          out.emplace(name, std::string(it->second));
+          break;
+        }
+      }
+  }
+  return out;
+}
+
+// That attribute of a function's declaration or definition, before its name or after its parameters, `static void init()
+// __attribute__((constructor));`, by itself or by a macro (startupMacros): among its tokens from the previous
+// declaration's end.
+static std::string startupAttribute(const FunctionDecl* f, const std::map<std::string, std::string>& macros)
+{
+  if (!f->file || !f->file->tokens || f->token >= f->file->tokens->size())
+    return {};
+  const std::vector<Token>& toks = *f->file->tokens;
+  uint32_t first = f->token, end = std::min(f->body ? f->body->token : f->endToken, uint32_t(toks.size()));
+  while (first > 0 && !toks[first - 1].is(P::Semi) && !toks[first - 1].is(P::LBrace) && !toks[first - 1].is(P::RBrace))
+    --first;
+  std::string text;
+  bool attributes = false;
+  for (uint32_t k = first; k < end; ++k)
+  {
+    std::string word(std::string_view(f->file->text).substr(toks[k].offset, toks[k].length));
+    auto macro = macros.find(word);
+    attributes = attributes || macro != macros.end() || word == "__attribute__" || word == "__attribute" || (word == "[" && text.ends_with("[ "));
+    text += (macro != macros.end() ? macro->second : word) + " ";
+  }
+  return attributes ? startupAttributeIn(text) : std::string();
+}
+
+// The definitions of the functions that run at the program's startup or end by the attribute of a declaration, which the
+// conversion drops: the definition takes it (kpp runs a function with the constructor attribute at startup, design.md,
+// "Globals", and says that the destructor attribute is not supported). Until 2026-12-22 it went with the declaration,
+// without a word, and the function never ran.
+static void collectStartup(Span<Decl*> decls, GlobalScope& global, const std::map<std::string, std::string>& macros, InlineBodies& out)
+{
+  for (Decl* d : decls)
+  {
+    if (d->kind == NodeKind::NamespaceDecl)
+      collectStartup(static_cast<NamespaceDecl*>(d)->decls, global, macros, out);
+    if (d->kind != NodeKind::FunctionDecl || static_cast<FunctionDecl*>(d)->body)
+      continue;
+    std::string attribute = startupAttribute(static_cast<FunctionDecl*>(d), macros);
+    if (attribute.empty())
+      continue;
+    Decl* def = global.definitionOf(d);
+    if (def && def != d && def->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(def)->body &&
+        startupAttribute(static_cast<FunctionDecl*>(def), macros).empty())
+      out.startup.emplace(def, std::move(attribute));
+  }
+}
+
 static void collectInlineBodies(Span<Decl*> decls, bool inTemplate, GlobalScope& global, const SymbolTable& symbols, InlineBodies& out)
 {
   for (Decl* d : decls)

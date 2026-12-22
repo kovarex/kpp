@@ -28,6 +28,9 @@ struct InlineBodies
   // The definitions whose declaration elsewhere says [[noreturn]] and they do not (collectNoreturn):
   // the declaration goes (a namespace's, which the definition stands for), so the definition says it.
   std::unordered_set<const Decl*> noreturn;
+  // And those whose declaration elsewhere has GCC's constructor or destructor attribute and they do not: the attribute,
+  // for the definition (collectStartup).
+  std::unordered_map<const Decl*, std::string> startup;
 };
 
 // The default arguments that a function's definition gives and its declaration in another file does not (collectDefinitionDefaults).

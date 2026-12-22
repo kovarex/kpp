@@ -671,18 +671,11 @@
             markInlineBody(f);
             // (a definition whose declaration says [[noreturn]], unless its body moves into that declaration)
             if (inlineBodies && inlineBodies->noreturn.count(f) && !inlineBodies->definitions.count(f))
-            {
-              uint32_t first = declFirstToken(f), start = declStart(f);
-              while (first > 0 && toks[first - 1].offset >= start)
-                --first;
-              if (spelling(first) == "template")
-                todo(toks[f->token].offset, "a template whose declaration says [[noreturn]], written without it");
-              else
-              {
-                insert(toks[first].offset, "[[noreturn]] ");
-                counts.add("[[noreturn]] carried from a declaration to the definition");
-              }
-            }
+              carryAttribute(f, "[[noreturn]]", "[[noreturn]]");
+            // (and one that GCC's constructor attribute of its declaration runs at startup: collectStartup)
+            if (inlineBodies)
+              if (auto startup = inlineBodies->startup.find(f); startup != inlineBodies->startup.end())
+                carryAttribute(f, startup->second, "GCC's constructor or destructor attribute");
             // (an interface header's function, defined in the library's files: listed in its file,
             // the interface's own record of it once the declaration goes)
             if (isScopeHeader && namespaceScope && !f->body && f->name.parts.size() == 1 && f->name.last().symbol != UINT32_MAX)
@@ -3624,6 +3617,27 @@
         start = prevStart;
       }
       return start;
+    }
+
+    // An attribute that a function's declaration elsewhere has, which the conversion drops, and its definition f does not:
+    // before the definition, after its `static`, which goes and whose `private ` comes before it. (Before whatever else the
+    // definition begins with is written as; dropped with the whole definition's removal. Until 2026-12-22 one whose first
+    // token is written otherwise, a `static` or an `int`, lost it: `[[noreturn]] static void fail();`, "the end of a
+    // function that returns a value is reached" where one called it.)
+    void carryAttribute(FunctionDecl* f, const std::string& attribute, const std::string& what)
+    {
+      uint32_t first = declFirstToken(f), start = declStart(f);
+      while (first > 0 && toks[first - 1].offset >= start)
+        --first;
+      if (spelling(first) == "template")
+      {
+        todo(toks[f->token].offset, "a template whose declaration says " + what + ", written without it");
+        return;
+      }
+      if (toks[first].is(Kw::static_))
+        ++first;
+      insertFirst(toks[first].offset, toks[f->body->token].offset - toks[first].offset, attribute + " ");
+      counts.add(what + " carried from a declaration to the definition");
     }
 
     // --- bodies: this-> and fallthrough ---
