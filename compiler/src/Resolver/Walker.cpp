@@ -1994,7 +1994,7 @@ auto GlobalScope::Impl::Walker::checkDestructorName(const MemberExpr* m, const T
     qualifier.token = m->token;
     qualifier.name = m->member;
     qualifier.name.parts.count -= 1;
-    destroyed = impl.destructorQualifier(&qualifier, of, ctx(), 0);
+    destroyed = impl.memberQualifier(&qualifier, of, ctx(), 0);
     if (destroyed && types.isDependent(destroyed))
       return;
     if (!destroyed)
@@ -6352,18 +6352,31 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
   const Ty* foundInBase = nullptr; // the instantiation of the base l was found in, once computed
   if (name && name->parts.size() > 1)
   {
-    // `obj.Base::member`: Base as the object's class sees it, else as the expression's context
-    // does (`prototype->Super::addValues(result)` with Super a template parameter).
+    NamedType written{};
+    written.kind = NodeKind::NamedType;
+    written.token = token;
+    written.name = *name;
+    written.name.parts.count -= 1;
+    // `obj.Base::member`: the member of the class Base names, among the members of the object's class and of its bases (their
+    // own names are), else where the expression is ([basic.lookup.qual.general] 6: `prototype->Super::addValues(result)` with
+    // Super a template parameter). Until 2026-12-21 what the code around the object's class names so came first: beside
+    // `using Kind = Car;`, `car.Kind::value()` with a local Kind of Car's base called Car's own value, silently.
+    if (!types.isDependent(t))
+    {
+      const Ty* object = types.unqualified(t);
+      const Ty* q = impl.memberQualifier(&written, object, ctx(), 0);
+      if (q && types.isDependent(q))
+      {
+        r.type = types.param(nullptr); // known once Super is
+        return r;
+      }
+      if (q && q->kind == TyKind::Class && (q == object || impl.derivesFrom(object, q)) && impl.classScopeOf(q))
+        return memberOf(q, symbol, nullptr, token, countMissing);
+    }
     const LocalStack ofFile(locals.writtenIn);
     l = impl.lookupQualified(*name, cls, &ofFile, 0);
     if (l.found == Found::No || !l.decl)
     {
-      QualifiedName qualifier = *name;
-      qualifier.parts.count -= 1;
-      NamedType written{};
-      written.kind = NodeKind::NamedType;
-      written.token = token;
-      written.name = qualifier;
       const Ty* q = typeOf(&written);
       if (q && q->isKnown() && types.isDependent(q))
       {
@@ -6392,12 +6405,6 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
       // that of the class the instance binds it to. Until 2026-12-01 the parameter itself, so the call had no function and
       // the code generator said "'at' of const Indexed<...> is no data member", or crashed naming `operator[]` (OpenTTD's
       // EnumClassIndexContainer).
-      QualifiedName qualifier = *name;
-      qualifier.parts.count -= 1;
-      NamedType written{};
-      written.kind = NodeKind::NamedType;
-      written.token = token;
-      written.name = qualifier;
       const Ty* q = typeOf(&written);
       q = q ? types.unqualified(types.stripRef(q)) : nullptr;
       if (q && q->kind == TyKind::Class && q->isKnown() && !types.isDependent(q))
@@ -6408,12 +6415,6 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
       // `m.Leaf<char>::value` with the bases Leaf<int> and Leaf<char>: the member of the class the
       // qualifier names, of which every instance of Leaf shares the scope it was found in. (Until
       // 2026-11-07 the first base of that scope's: an int read from the char's byte.)
-      QualifiedName qualifier = *name;
-      qualifier.parts.count -= 1;
-      NamedType written{};
-      written.kind = NodeKind::NamedType;
-      written.token = token;
-      written.name = qualifier;
       const Ty* q = typeOf(&written);
       q = q ? types.unqualified(types.stripRef(q)) : nullptr;
       const Ty* object = types.unqualified(t);
@@ -17422,7 +17423,7 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
           qualifier.token = m->token;
           qualifier.name = m->member;
           qualifier.name.parts.count -= 1;
-          object = impl.destructorQualifier(&qualifier, object, ctx(), 0);
+          object = impl.memberQualifier(&qualifier, object, ctx(), 0);
         }
         std::optional<bool> mayThrow = object ? impl.destructorMayThrow(object) : std::nullopt;
         if (!mayThrow)

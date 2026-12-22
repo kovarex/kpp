@@ -2741,7 +2741,7 @@ const Ty* GlobalScope::inTypeContextOf(Node* t, Decl* param, bool asArgument, De
     ctx.elementIndex = args.elementIndex;
   }
   if (destroyed)
-    return impl->destructorQualifier(static_cast<NamedType*>(t), destroyed, ctx, 0);
+    return impl->memberQualifier(static_cast<NamedType*>(t), destroyed, ctx, 0);
   Subst before = earlier ? toSubst(*earlier) : Subst{};
   return asArgument ? impl->templateArgument(t, param, ctx, 0, earlier ? &before : nullptr) : impl->convertType(static_cast<Type*>(t), ctx, 0);
 }

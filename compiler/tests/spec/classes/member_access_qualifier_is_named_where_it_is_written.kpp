@@ -1,0 +1,55 @@
+// spec: `object.Kind::member` finds Kind among the members of the object's class and of its bases, their own names with them, and where the expression is written when they have none ([basic.lookup.qual.general] 6): a local alias, a template parameter, an alias of the namespace around the code, over what the code around the class names so; clang prints the same
+// found reading the lookups (2026-12-21): what the code around the class names was taken first, so that beside `using Kind = Car;` a call `car.Kind::value()` with a local `using Kind = High;` called Car's own value, silently
+// factorio: none
+struct High
+{
+  constexpr i32 value() const { return 2; }
+  i32 number = 20;
+};
+
+struct Low
+{
+  constexpr i32 value() const { return 1; }
+  i32 number = 10;
+};
+
+struct Car : High, Low
+{
+  using Below = Low;
+
+  constexpr i32 value() const { return 3; }
+  i32 number = 30;
+};
+
+using Kind = Car;
+using Below = High;
+
+namespace garage
+{
+  using Kind = Low;
+
+  i32 inNamespace(Car car) { return car.Kind::value() * 100 + car.Kind::number; }
+}
+
+i32 local(Car car)
+{
+  using Kind = High;
+  return car.Kind::value() * 100 + car.Kind::number;
+}
+
+template<typename Kind>
+i32 parameter(Car* car) { return car->Kind::value() * 100 + car->Kind::number; }
+
+i32 main()
+{
+  Car car;
+  std::println(car.Kind::value(), " ", car.Kind::number, " ", local(car), " ", garage::inNamespace(car));
+  std::println(parameter<High>(&car), " ", parameter<Low>(&car), " ", parameter<Car>(&car));
+  std::println(car.Below::value(), " ", car.High::value(), " ", car.Car::value(), " ", car.garage::Kind::number, " ", car.::Below::number);
+  {
+    using Kind = Low;
+    constexpr i32 constant = Car().Kind::value();
+    std::println(constant);
+  }
+  return 0;
+}

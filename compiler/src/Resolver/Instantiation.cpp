@@ -236,7 +236,7 @@ auto GlobalScope::Impl::typeNamedAtDestructor(NamedType* name, const TypeContext
   return t && t->isKnown() && !undeclared ? t : nullptr;
 }
 
-auto GlobalScope::Impl::destructorQualifier(NamedType* qualifier, const Ty* object, const TypeContext& ctx, int depth) -> const Ty*
+auto GlobalScope::Impl::memberQualifier(NamedType* qualifier, const Ty* object, const TypeContext& ctx, int depth) -> const Ty*
 {
   const Ty* t = object ? types.unqualified(types.stripRef(object)) : nullptr;
   if (t && t->kind == TyKind::Class && !qualifier->name.global && !qualifier->name.typeQualifier)

@@ -55,9 +55,9 @@
   const Ty* typeNamedInClass(const Ty* t, const NamePart& part, const TypeContext& writtenIn, int depth);
   // The type a name in a destructor call names where the call is, null when nothing there declares one.
   const Ty* typeNamedAtDestructor(NamedType* name, const TypeContext& ctx, int depth);
-  // The type the qualifier of a destructor call's name names, `A::B` of `object.A::B::~B()`: looked up in the class of the
-  // object, then where the call is ([basic.lookup.qual.general] 2). Null when neither has it.
-  const Ty* destructorQualifier(NamedType* qualifier, const Ty* object, const TypeContext& ctx, int depth);
+  // The type the qualifier of a member access's name names, `A::B` of `object.A::B::member` and of `object.A::B::~B()`:
+  // looked up in the class of the object, then where the access is ([basic.lookup.qual.general] 6). Null when neither has it.
+  const Ty* memberQualifier(NamedType* qualifier, const Ty* object, const TypeContext& ctx, int depth);
 
   // The instantiation of the base class whose scope is `in` that class type t (scope cls)
   // derives from (`Prototype<ItemID>` for ItemPrototype and Prototype's scope), t itself when in
