@@ -18,6 +18,8 @@ creates.
   object is deleted exactly once and the control block freed exactly once. One SharedPtr object
   used from several threads at once, with at least one of them changing it, is a data race, as
   for any other object.
+- A `SharedPtr<T[]>` (or `SharedPtr<T[N]>`) owns an array made with `new[]`, deleted with `delete[]`: its pointers are
+  to an element, `element_type*`, and `p[i]` is an element.
 
 Members:
 - `SharedPtr()`, `SharedPtr(nullptr)`: no object, `use_count()` 0.
@@ -32,7 +34,7 @@ Members:
 - From `SharedPtr<U>` (copy or move) when a U* converts to T* (U derives from T, or T is const U):
   the same owners.
 - From `UniquePtr<U>&&` when a U* converts to T*: owns what the UniquePtr owned, which is left
-  empty.
+  empty. A `SharedPtr<T[]>` from a `UniqueArray<T>&&` the same.
 - `SharedPtr(other, object)`, other a `SharedPtr<U>` (copy or move): holds object and shares
   other's owners (std::shared_ptr's aliasing constructor), which keep alive, and in the end delete,
   what they own, not object: a member or a base of it, or the object cast. From an empty other it
@@ -44,12 +46,15 @@ Members:
 - `use_count()` / `useCount()`: the number of owners, 0 when empty. With other threads changing the
   owners the value can be out of date when it is read.
 - `swap(other)`.
-- `element_type`: T.
+- `element_type`: T, or the element of an array T. For an array the constructors and `reset` take a pointer to its
+  element type, not to a class deriving from it.
 
 `makeShared<T>(args...)`: a SharedPtr owning a new T made of the arguments, forwarded, in a block of its own with the
 global placement new (std::make_shared's `::new (pv) T(args...)`), and destroyed and given back the same way: T's own
 operator new and operator delete are never called, not when its constructor throws either
 (library/make_shared_never_calls_the_classs_operator_new). A `SharedPtr(new T(...))` deletes its object with `delete`.
+`makeShared<T[]>(n)`: a SharedPtr<T[]> owning n elements, value-initialized; C++'s forms with a value for the elements and
+of a T[N] are missing.
 
 `staticPointerCast<T>(p)`, `dynamicPointerCast<T>(p)`, `constPointerCast<T>(p)` and `reinterpretPointerCast<T>(p)`
 (std::static_pointer_cast ...): a SharedPtr<T> to p's object, its pointer cast as static_cast, dynamic_cast, const_cast or
