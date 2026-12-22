@@ -806,9 +806,9 @@ void kppLine(std::String& out, std::StringView key, std::StringView value)
   if (value.size() == 0)
     return;
   out.append(key.data(), key.size());
-  out.push_back(' ');
+  out.append(' ');
   out.append(value.data(), value.size());
-  out.push_back('\n');
+  out.append('\n');
 }
 
 // Whether name can be a framework's on the link's command line: letters, digits and _, and not empty.

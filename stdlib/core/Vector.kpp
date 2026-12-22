@@ -50,7 +50,12 @@ public:
       this.push_back(item);
   }
 
-  Vector(const Vector<T>& other) : Vector() { this.appendCopies(other.items, other.length); }
+  Vector(const Vector<T>& other) : Vector()
+  {
+    if (other.length != 0)
+      this.appendCopies(other.items, other.length);
+  }
+
   // count copies of value.
   Vector(ContainerSize count, const T& value) : Vector() { this.assign(count, value); }
   // Copies of [first, last).
@@ -69,10 +74,12 @@ public:
 
   ~Vector()
   {
-    if constexpr (!isTriviallyDestructible<T>)
-      this.truncate(0);
     if (this.items)
+    {
+      if constexpr (!isTriviallyDestructible<T>)
+        this.truncate(0);
       freeBytes(this.items, alignof(T));
+    }
   }
 
   Vector<T>& operator=(const Vector<T>& other)

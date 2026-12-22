@@ -11,6 +11,8 @@
 // member (the mark in smallChars while the heap fields are alive) is undefined behaviour in a
 // constant evaluation. The `if consteval` branches below are that path; the program holds none of
 // them, so its String is the same code and size as without them (design.md "isConstantEvaluated").
+// They call no small function of String's (isLarge, size): the evaluator runs each call it meets, and
+// running a build.kpp is mostly copying and appending texts.
 class String
 {
 public:
@@ -78,6 +80,11 @@ public:
 
   ~String()
   {
+    if consteval
+    {
+      free(this.heapChars);
+      return;
+    }
     if (this.isLarge())
       free(this.heapChars);
   }
@@ -124,7 +131,15 @@ public:
     return (u8)this.smallChars[String::markIndex] == String::largeMark;
   }
 
-  ContainerSize size() const noexcept { return this.isLarge() ? this.heapLength : ContainerSize((u8)this.smallChars[String::markIndex]); }
+  ContainerSize size() const noexcept
+  {
+    if consteval
+    {
+      return this.heapLength;
+    }
+    return this.isLarge() ? this.heapLength : ContainerSize((u8)this.smallChars[String::markIndex]);
+  }
+
   ContainerSize length() const noexcept { return this.size(); }
   // Characters that fit without allocating.
   ContainerSize capacity() const noexcept { return this.isLarge() ? this.heapCapacity : String::smallCapacity; }
@@ -132,8 +147,24 @@ public:
   const char* c_str() const noexcept { return this.data(); }
   // Its text, appended (design.md 14: the conversion every type has).
   void appendTo(String& out) const { out.append(this.data(), this.size()); }
-  char* data() noexcept { return this.isLarge() ? this.heapChars : this.smallChars; }
-  const char* data() const noexcept { return this.isLarge() ? this.heapChars : this.smallChars; }
+
+  char* data() noexcept
+  {
+    if consteval
+    {
+      return this.heapChars;
+    }
+    return this.isLarge() ? this.heapChars : this.smallChars;
+  }
+
+  const char* data() const noexcept
+  {
+    if consteval
+    {
+      return this.heapChars;
+    }
+    return this.isLarge() ? this.heapChars : this.smallChars;
+  }
 
   // A reference, as std::string's: `&s[i]` of a const String; s[s.size()] is the terminator, as C++'s.
   const char& operator[](ContainerSize index) const
@@ -764,6 +795,19 @@ public:
   {
     if (count == 0)
       return this;
+    if consteval
+    {
+      ContainerSize before = this.heapLength;
+      if (count > this.heapCapacity - before)
+      {
+        this.appendGrowing(bytes, count);
+        return this;
+      }
+      memcpy(this.heapChars + before, bytes, count);
+      this.heapLength = before + count;
+      this.heapChars[before + count] = 0;
+      return this;
+    }
     ContainerSize length = this.size();
     if (count > this.capacity() - length) // (length + count could wrap)
     {
@@ -805,6 +849,19 @@ public:
 
   String& append(char c)
   {
+    if consteval
+    {
+      ContainerSize length = this.heapLength;
+      if (length == this.heapCapacity)
+      {
+        this.appendGrowing(&c, 1);
+        return this;
+      }
+      this.heapChars[length] = c;
+      this.heapChars[length + 1] = 0;
+      this.heapLength = length + 1;
+      return this;
+    }
     if (this.isLarge())
     {
       ContainerSize length = this.heapLength;
@@ -885,7 +942,10 @@ private:
   {
     if consteval
     {
-      this.initialize("", 0); // a heap block holding the terminator
+      this.heapChars = (char*)malloc(1); // a heap block holding the terminator
+      this.heapChars[0] = 0;
+      this.heapLength = 0;
+      this.heapCapacity = 0;
       return;
     }
     this.smallChars[0] = 0;
@@ -992,6 +1052,21 @@ private:
   // is released only after they are copied.
   [[noinline]] void appendGrowing(const char* bytes, ContainerSize count)
   {
+    if consteval
+    {
+      ContainerSize before = this.heapLength, after = before + count, room = 2 * this.heapCapacity;
+      if (room < after)
+        room = after;
+      char* larger = (char*)malloc(room + 1);
+      memcpy(larger, this.heapChars, before);
+      memcpy(larger + before, bytes, count);
+      larger[after] = 0;
+      free(this.heapChars);
+      this.heapChars = larger;
+      this.heapLength = after;
+      this.heapCapacity = room;
+      return;
+    }
     ContainerSize length = this.size(), capacity = this.capacity();
     ContainerSize newLength = sizeSum(length, count, "string too long");
     ContainerSize newCapacity = grownCapacity(capacity, newLength, 0, "string too long");

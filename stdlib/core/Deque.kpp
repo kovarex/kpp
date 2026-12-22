@@ -127,7 +127,12 @@ public:
   static i32 blockSize() { return 1 << Deque::blockShift(); }
 
   // The slot at a position in the map's space.
-  static T* slotIn(T** map, ContainerSize position) { return map[position >> Deque::blockShift()] + (position & (Deque::blockSize() - 1)); }
+  static T* slotIn(T** map, ContainerSize position)
+  {
+    i32 shift = Deque::blockShift();
+    return map[position >> shift] + (position & ((1 << shift) - 1));
+  }
+
   T* slotAt(ContainerSize position) const { return Deque::slotIn(this.map, position); }
 
   ContainerSize size() const { return this.length; }

@@ -1252,7 +1252,7 @@ methods:
 
 ShapeList is an alias of std::Vector<geometry::Shape*> (src/main.kpp:1)
 class std::Vector  <std>/core/Vector.kpp:13
-95 members, 7962 characters listed: what gives one kind (fields, methods, types) or all of them (all), filter those whose names hold a text
+95 members, 7963 characters listed: what gives one kind (fields, methods, types) or all of them (all), filter those whose names hold a text
   types: 13
   fields: 3
   methods: 79
@@ -1456,9 +1456,9 @@ Depot
   last  written in Depot::receive  src/Depot.kpp:9
   received  written in Depot::note  src/Depot.kpp:16
 std::Vector
-  allocated  written in std::Vector::push_back  <std>/core/Vector.kpp:276
-  items  written in std::Vector::push_back  <std>/core/Vector.kpp:276
-  length  written in std::Vector::push_back  <std>/core/Vector.kpp:293
+  allocated  written in std::Vector::push_back  <std>/core/Vector.kpp:283
+  items  written in std::Vector::push_back  <std>/core/Vector.kpp:283
+  length  written in std::Vector::push_back  <std>/core/Vector.kpp:300
 calls deeper than depth 1, not followed (9)
 
 > effects Depot::receive --depth 0
@@ -1527,16 +1527,16 @@ calls it cannot follow (1): through a function pointer or a std::Function, whose
 Depot::receive calls 10 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
 depth 1 (2):
   Depot::note  src/Depot.kpp:14  (called at src/Depot.kpp:11)
-  std::Vector::push_back  <std>/core/Vector.kpp:262  (called at src/Depot.kpp:10)
+  std::Vector::push_back  <std>/core/Vector.kpp:269  (called at src/Depot.kpp:10)
 depth 2 (8):
-  std::OwnedBlock::release  <std>/core/Utility.kpp:156  (called in std::Vector::push_back at <std>/core/Vector.kpp:285)
-  std::OwnedBlock::~OwnedBlock  <std>/core/Utility.kpp:149  (called in std::Vector::push_back at <std>/core/Vector.kpp:283)
-  std::Vector::adoptBlock  <std>/core/Vector.kpp:943  (called in std::Vector::push_back at <std>/core/Vector.kpp:286)
-  std::Vector::moveToBlock  <std>/core/Vector.kpp:916  (called in std::Vector::push_back at <std>/core/Vector.kpp:273)
-  std::allocateElements  <std>/core/Sizes.kpp:125  (called in std::Vector::push_back at <std>/core/Vector.kpp:282)
-  std::growElementBytes  <std>/core/Vector.kpp:1056  (called in std::Vector::push_back at <std>/core/Vector.kpp:276)
-  std::move  <std>/core/Utility.kpp:6  (called in std::Vector::push_back at <std>/core/Vector.kpp:277)
-  std::vectorCapacityFor  <std>/core/Vector.kpp:1027  (called in std::Vector::push_back at <std>/core/Vector.kpp:273)
+  std::OwnedBlock::release  <std>/core/Utility.kpp:156  (called in std::Vector::push_back at <std>/core/Vector.kpp:292)
+  std::OwnedBlock::~OwnedBlock  <std>/core/Utility.kpp:149  (called in std::Vector::push_back at <std>/core/Vector.kpp:290)
+  std::Vector::adoptBlock  <std>/core/Vector.kpp:950  (called in std::Vector::push_back at <std>/core/Vector.kpp:293)
+  std::Vector::moveToBlock  <std>/core/Vector.kpp:923  (called in std::Vector::push_back at <std>/core/Vector.kpp:280)
+  std::allocateElements  <std>/core/Sizes.kpp:125  (called in std::Vector::push_back at <std>/core/Vector.kpp:289)
+  std::growElementBytes  <std>/core/Vector.kpp:1063  (called in std::Vector::push_back at <std>/core/Vector.kpp:283)
+  std::move  <std>/core/Utility.kpp:6  (called in std::Vector::push_back at <std>/core/Vector.kpp:284)
+  std::vectorCapacityFor  <std>/core/Vector.kpp:1034  (called in std::Vector::push_back at <std>/core/Vector.kpp:280)
 calls deeper than depth 2, not followed (8)
 
 unpack calls 2 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
