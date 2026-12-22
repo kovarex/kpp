@@ -158,6 +158,8 @@ namespace projects
       {"resource", InCLibrary, [](Reading& r, const std::string& v) { r.d.cLibraries.back().resources.push_back(v); }},
       {"language", InCLibrary, [](Reading& r, const std::string& v) { r.d.cLibraries.back().language = v; }},
       {"precompiled-header", InCLibrary, [](Reading& r, const std::string& v) { r.d.cLibraries.back().precompiled = v; }},
+      {"prefix-header", InCLibrary, [](Reading& r, const std::string& v) { r.d.cLibraries.back().prefix = v; }},
+      {"without-prefix-header", InCLibrary, [](Reading& r, const std::string& v) { r.d.cLibraries.back().unprefixed.push_back(v); }},
       {"objc-arc", InCLibrary, [](Reading& r, const std::string& v) { r.d.cLibraries.back().objcArc = v == "1"; }},
       {"framework", InProgram, [](Reading& r, const std::string& v) { r.d.programs.back().frameworks.push_back(v); }},
       {"weak-framework", InProgram, [](Reading& r, const std::string& v) { r.d.programs.back().weakFrameworks.push_back(v); }},

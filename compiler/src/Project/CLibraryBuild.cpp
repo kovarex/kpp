@@ -427,6 +427,10 @@ namespace projects
       std::string cppFlags = gnu ? " -std=" + language : " /EHsc /std:" + language;
       // What the objects are built with: the flags and the compiler (another toolchain's are built again).
       job.stamp = flags + cppFlags + (c.objcArc ? " -fobjc-arc" : "") + "\n" + platformClangPath() +(c.precompiled.empty() ? std::string() : "\nprecompiled " + c.precompiled);
+      if (!c.prefix.empty())
+        job.stamp += "\nprefix " + c.prefix;
+      for (const std::string& e : c.unprefixed)
+        job.stamp += "\nwithout " + e;
       bool flagsChanged = readText(job.directory / "flags.txt") != job.stamp;
       // Gone until all of this build's objects are made (written before the archive): a build that
       // fails part way leaves objects of the new flags beside the old ones, which the old flags'
@@ -438,25 +442,57 @@ namespace projects
       // directories give, built once per language, and used by each source whose first directive
       // includes it as written and that has no file of that name of its own beside it (which its
       // `#include "..."` would find first). The objects are those of the compiles without it.
+      // Or its prefix header (CLibrary::prefixHeader), built the same way and put before every source, but the ones
+      // whose first directive is no #include and the unprefixed ones.
+      const bool prefixed = !c.prefix.empty();
+      const std::string& headerName = prefixed ? c.prefix : c.precompiled;
+      if (prefixed && !c.precompiled.empty())
+      {
+        fprintf(stderr, "error: the C library %s has the precompiled header %s and the prefix header %s: clang takes one for a file\n", c.name.c_str(),
+                c.precompiled.c_str(), c.prefix.c_str());
+        return false;
+      }
       fs::path pchHeader;
-      if (!c.precompiled.empty())
+      if (!headerName.empty())
       {
         for (const std::string& i : forPlatform(c.includes, platform))
-          if (!i.empty() && i[0] != '=' && fs::is_regular_file(rooted(root, i) / c.precompiled, ec))
+          if (!i.empty() && i[0] != '=' && fs::is_regular_file(rooted(root, i) / headerName, ec))
           {
-            pchHeader = fs::absolute(rooted(root, i) / c.precompiled, ec).lexically_normal();
+            pchHeader = fs::absolute(rooted(root, i) / headerName, ec).lexically_normal();
             break;
           }
         if (pchHeader.empty())
         {
-          fprintf(stderr, "error: the C library %s: its precompiled header %s is in none of its include directories\n", c.name.c_str(),
-                  c.precompiled.c_str());
+          fprintf(stderr, "error: the C library %s: its %s header %s is in none of its include directories\n", c.name.c_str(),
+                  prefixed ? "prefix" : "precompiled", headerName.c_str());
           return false;
         }
       }
+      std::vector<fs::path> unprefixed; // (a file or a directory, as source() takes one)
+      for (const std::string& e : c.unprefixed)
+      {
+        unprefixed.push_back(fs::absolute(rooted(root, e), ec).lexically_normal());
+        if (!unprefixed.back().has_filename()) // (`DIR/`)
+          unprefixed.back() = unprefixed.back().parent_path();
+        if (!prefixed || !fs::exists(unprefixed.back(), ec))
+        {
+          fprintf(stderr, prefixed ? "error: the C library %s: withoutPrefixHeader's %s does not exist\n"
+                                   : "error: the C library %s has no prefix header that %s is compiled without\n", c.name.c_str(), e.c_str());
+          return false;
+        }
+      }
+      auto below = [](const fs::path& file, const fs::path& at)
+      {
+        return std::mismatch(at.begin(), at.end(), file.begin(), file.end()).first == at.end();
+      };
       auto usesHeader = [&](const fs::path& source)
       {
-        if (pchHeader.empty() || firstInclude(source) != c.precompiled)
+        if (pchHeader.empty())
+          return false;
+        const std::string first = firstInclude(source);
+        if (prefixed)
+          return !first.empty() && std::none_of(unprefixed.begin(), unprefixed.end(), [&](const fs::path& at) { return below(source, at); });
+        if (first != c.precompiled)
           return false;
         fs::path beside = source.parent_path() / c.precompiled;
         return !fs::exists(beside, ec) || fs::equivalent(beside, pchHeader, ec);
@@ -479,7 +515,7 @@ namespace projects
         pchFile[l] = job.directory / (name + ".pch");
         fs::path stub = job.directory / (name + (gnu ? (l ? ".hpp" : ".h") : (l ? ".cpp" : ".c")));
         fs::path deps = job.directory / (name + ".d"), log = job.directory / (name + ".log");
-        std::string include = "#include \"" + c.precompiled + "\"\n";
+        std::string include = "#include \"" + headerName + "\"\n";
         if (readText(stub) != include)
           if (FILE* f = host::openFile(stub, "wb"))
             fwrite(include.data(), 1, include.size(), f), fclose(f);
@@ -494,7 +530,7 @@ namespace projects
           p.command = quoteArg(platformClangPath()) + " " + flags + (l ? cppFlags : "") + (l ? " -x c++-header" : " -x c-header") + " -MD -MF" + quoteArg(deps.string()) +
                       " -o " + quoteArg(pchFile[l].string()) + " " + quoteArg(stub.string());
         else
-          p.command = quoteArg(platformClangPath()) + " --driver-mode=cl " + flags + (l ? cppFlags : "") + " /Yc" + quoteArg(c.precompiled) + " /Fp" +
+          p.command = quoteArg(platformClangPath()) + " --driver-mode=cl " + flags + (l ? cppFlags : "") + " /Yc" + quoteArg(headerName) + " /Fp" +
                       quoteArg(pchFile[l].string()) + " /clang:-MD /clang:-MF" + quoteArg(deps.string()) + " /Fo" +
                       quoteArg((job.directory / (name + ".obj")).string()) + " " + quoteArg(stub.string());
       }
@@ -517,7 +553,8 @@ namespace projects
         job.logs.push_back(job.directory / (stem + ".log"));
         job.usesPch.push_back(withPch ? pchIndex[l] : -1);
         std::string pch = !withPch ? std::string() : gnu ? " -include-pch " + quoteArg(pchFile[l].string())
-                                                         : " /Yu" + quoteArg(c.precompiled) + " /Fp" + quoteArg(pchFile[l].string());
+                                                         : (prefixed ? " /FI" + quoteArg(headerName) : std::string()) + " /Yu" + quoteArg(headerName) +
+                                                             " /Fp" + quoteArg(pchFile[l].string());
         // clang-cl is clang in its cl mode (no clang-cl.exe to ship).
         if (gnu)
           job.commands.push_back(quoteArg(platformClangPath()) + " " + flags + (cpp ? cppFlags : "") + objc + pch + " -MD -MF" + quoteArg(dependencies.string()) +
@@ -716,7 +753,8 @@ namespace projects
             fprintf(stderr, "%s", text.c_str());
           if (p.state->load() == 2)
           {
-            fprintf(stderr, "error: the C library %s: its precompiled header %s did not compile (above)\n", c.name.c_str(), c.precompiled.c_str());
+            fprintf(stderr, "error: the C library %s: its %s header %s did not compile (above)\n", c.name.c_str(),
+                    c.prefix.empty() ? "precompiled" : "prefix", (c.prefix.empty() ? c.precompiled : c.prefix).c_str());
             pchFailed = true;
           }
         }

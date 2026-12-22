@@ -919,8 +919,8 @@ void build(Project& project)
   directory of its flags' own. A configuration's `cFlag(FLAG)` adds a flag to every C library of its cells (`-flto`,
   `-fsanitize=address`).
 - **A library's entries are a short list:** sources, excludes, includes, defines, prebuilt libraries, resources, the
-  C++ standard, a precompiled header and `objcArc`. It has no free-form flag, so its build stays readable and the
-  registry (library-registry.md, "C dependencies") can take the same list.
+  C++ standard, a precompiled or a prefix header and `objcArc`. It has no free-form flag, so its build stays readable
+  and the registry (library-registry.md, "C dependencies") can take the same list.
 - **Other platforms.** A program built for another platform (its `--target`, build.kpp's or the command line's) has
   its C libraries built for that platform: clang for the target's triple with the target's sysroot (the program's
   `--sysroot`, else the one beside kpp), `-c -O2 -DNDEBUG -w -fno-stack-protector`, ELF objects and an archive
@@ -972,6 +972,16 @@ void build(Project& project)
   waits for it, and a header rebuilt (one of the files it read changed) recompiles every source that uses it. The
   objects are the same as without it, but for the COFF header's time stamp. Tests: tests/project.ps1's pch section;
   tests/targets/clibrary's numbers library uses one on every platform (targets.ps1, windowsgnu.ps1, CI's Linux host).
+- **A prefix header.** `openssl.prefixHeader("openssl_prefix.h")`, for a library whose files include the same headers,
+  each in an order of its own, and no common one first: a header of the project's own, in one of the library's include
+  directories, that includes the headers most files read. It is compiled once per language and put before every
+  source (`-include-pch`; clang-cl's `/FI` and `/Yu`), whose own `#include`s of those headers then have nothing left to
+  read. Unlike a precompiled header it is a change of what is compiled: a source sees every name of the prefix header, and
+  its headers in the prefix header's order. A source whose first directive is not an `#include` compiles without it (a
+  macro defined for the headers that follow comes too late for one already read), and so does what
+  `openssl.withoutPrefixHeader("libraries/openssl/crypto/bio")` names, a file or a directory. A library has a precompiled
+  header or a prefix header, not both. It is built, waited for and rebuilt as a precompiled header is. Tests:
+  tests/project.ps1's pch section, tests/targets/clibrary's prefixed library.
 
 ### Adding a library
 

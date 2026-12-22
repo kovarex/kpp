@@ -434,6 +434,8 @@ struct CLibrary
   std::Vector<std::String> resources; // .rc files, compiled into .res files the executables link
   std::String cppStandard;       // a C++ file's standard: c++17 (unset) or c++20
   std::String precompiled;       // its precompiled header, as its sources #include it (precompiledHeader)
+  std::String prefix;            // its prefix header (prefixHeader)
+  std::Vector<std::String> unprefixed; // files, or directories, compiled without it (withoutPrefixHeader)
   bool objcArcWanted = false;    // objcArc()
 
   void source(std::StringView path) { this.sources.push_back(path); }
@@ -448,6 +450,13 @@ struct CLibrary
   // The objects are the same as without it; a source that includes something else first, or has a
   // file of that name of its own beside it, is compiled as it is.
   void precompiledHeader(std::StringView header) { this.precompiled = header; }
+  // A header of the project's own, in one of the include directories, that every source is compiled after, built once: it
+  // includes the headers most of the library's files read, each file in an order of its own (OpenSSL's), which their own
+  // #includes then leave out. Unlike precompiledHeader's it changes what is compiled: a source sees all of it. One that
+  // needs something before a header names itself, or its directory, in withoutPrefixHeader; one whose first directive is
+  // no #include (a macro that its headers read) compiles without it as it is.
+  void prefixHeader(std::StringView header) { this.prefix = header; }
+  void withoutPrefixHeader(std::StringView path) { this.unprefixed.push_back(path); }
   // Its Objective-C and Objective-C++ files are compiled with automatic reference counting (-fobjc-arc),
   // as code written for it must be (SDL3's Cocoa files).
   void objcArc() { this.objcArcWanted = true; }
@@ -1212,6 +1221,8 @@ std::String kppDescribe(const Project& project, i32 part, i32 parts)
     kppLines(out, "resource", c.resources);
     kppLine(out, "language", c.cppStandard);
     kppLine(out, "precompiled-header", c.precompiled);
+    kppLine(out, "prefix-header", c.prefix);
+    kppLines(out, "without-prefix-header", c.unprefixed);
     if (c.objcArcWanted)
       kppLine(out, "objc-arc", "1");
     out.append("end\n");

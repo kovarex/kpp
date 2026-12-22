@@ -1,5 +1,6 @@
 extern "C" import "numbers.h";
 extern "C" import "included_for.h";
+extern "C" import "prefixed.h";
 
 // The include directory of the target's platform alone (build.kpp's cInclude(..., Platform::X)):
 // another platform's on the path too would give its INCLUDED_FOR, or none at all.
@@ -7,6 +8,8 @@ static_assert(INCLUDED_FOR == (config::platform == Platform::Windows ? 1 : confi
 
 int main()
 {
+  if (prefixed_first() != 1 || prefixed_defines() != 2 || prefixed_without() != 3)
+    return 1;
   std::println(scaled(14), " ", std::StringView(platform_name()), " ", cpp_sum(4));
   return 0;
 }

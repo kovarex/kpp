@@ -1333,6 +1333,8 @@ if (Run 'paths')
 # b.c defines a macro first and own\d.c has a pre.h of its own beside it, so both compile as they are.
 # The objects are those of the build without it (the COFF header's time stamp aside); an edit of the
 # header builds it again and recompiles what uses it; a header in no include directory is an error.
+# And its prefix header (CLibrary::prefixHeader), which a.c and c.cpp are compiled after without naming it; b.c, which
+# defines a macro first, and own\, which withoutPrefixHeader names, are not.
 if (Run 'pch')
 {
   $pch = Join-Path $work 'pch'
@@ -1377,6 +1379,24 @@ if (Run 'pch')
     Set-Content 'build.kpp' (& $describe "  pre.precompiledHeader(`"missing.h`");`n")
     $output = (Kpp @('release', '--no-server')) -join "`n"
     if ($code -eq 0 -or $output -notmatch 'the C library pre: its precompiled header missing\.h is in none of its include directories') { Fail "a header in no include directory: exit $code`n$output" }
+    Set-Content 'inc\fix.h' "#include `"pre.h`"`n#define FIXED 5"
+    Set-Content 'pre\a.c' "#include <string.h>`nint a_value(void) { return FIXED; }"
+    Set-Content 'pre\b.c' "#define FIXED 1`n#include `"pre.h`"`nint b_value(void) { return VALUE * FIXED; }"
+    Set-Content 'pre\own\d.c' "#include `"pre.h`"`n#ifdef FIXED`n#error the prefix header`n#endif`nint d_value(void) { return VALUE; }"
+    $prefix = "  pre.prefixHeader(`"fix.h`");`n  pre.withoutPrefixHeader(`"pre/own`");`n"
+    Set-Content 'build.kpp' (& $describe $prefix)
+    $output = @(Kpp @('release', '--no-server', '--run'))
+    if ($code -ne 0 -or $output[-1] -ne '5 8 8 100') { Fail "with a prefix header: exit $code, '$($output[-1])'`n$($output -join "`n")" }
+    Set-Content 'inc\fix.h' "#include `"pre.h`"`n#define FIXED 6"
+    $output = @(Kpp @('release', '--no-server', '--run'))
+    if ($code -ne 0 -or $output[-1] -ne '6 8 8 100') { Fail "the prefix header edited: exit $code, '$($output[-1])', not 6 8 8 100`n$($output -join "`n")" }
+    if (($output -join "`n") -notmatch 'pre: compiling 2 of 4 ') { Fail "the prefix header edited, and not the two files that use it compiled:`n$($output -join "`n")" }
+    Set-Content 'build.kpp' (& $describe ($prefix + "  pre.precompiledHeader(`"pre.h`");`n"))
+    $output = (Kpp @('release', '--no-server')) -join "`n"
+    if ($code -eq 0 -or $output -notmatch 'the C library pre has the precompiled header pre\.h and the prefix header fix\.h') { Fail "both headers: exit $code`n$output" }
+    Set-Content 'build.kpp' (& $describe "  pre.prefixHeader(`"fix.h`");`n  pre.withoutPrefixHeader(`"pre/none.c`");`n")
+    $output = (Kpp @('release', '--no-server')) -join "`n"
+    if ($code -eq 0 -or $output -notmatch "the C library pre: withoutPrefixHeader's pre/none\.c does not exist") { Fail "a file that is not there: exit $code`n$output" }
   }
   finally { Pop-Location }
 }
