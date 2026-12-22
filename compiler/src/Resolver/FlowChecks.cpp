@@ -760,6 +760,18 @@ private:
     return i;
   }
 
+  // Whether the variable that a call names its function through is no object of it: a static member function is called on
+  // none, so the variable is neither read nor assigned (Unreal's `const FIntVector DispatchCount =
+  // DispatchCount.DivideAndRoundUp(Size, 8);`, until 2026-12-22 "the local DispatchCount is read in its own initializer",
+  // and an enumeration's local that only such a call had named counted as assigned). A reference is followed.
+  static bool namesNoObject(const MemberExpr* m, const Callee& c)
+  {
+    Expr* base = strip(m->base);
+    Decl* named = base && base->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(base)->resolved : nullptr;
+    return c.function && (c.function->flags & DF_Static) && m->op == P::Dot && named && named->kind == NodeKind::VariableDecl && base->ty &&
+           !base->ty->isReference();
+  }
+
   // How a call takes its argument i.
   Taken argumentTaken(const Callee& c, size_t i)
   {
@@ -1590,7 +1602,9 @@ private:
         if (callee && callee->kind == NodeKind::MemberExpr)
         {
           auto* m = static_cast<MemberExpr*>(callee);
-          if (on == UINT32_MAX || object == Taken::Read)
+          if (this->namesNoObject(m, called))
+            on = UINT32_MAX;
+          else if (on == UINT32_MAX || object == Taken::Read)
             this->expr(m->base, flow);
           this->expr(m->dynamicMember, flow);
           conditional = m->op == P::SafeArrow;

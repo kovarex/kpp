@@ -1,0 +1,23 @@
+// spec: a member function that is not static, called on a local in the local's own initializer, reads it before it has a value, and so does a static one's argument and a reference that is followed to its object
+// error: local_called_through_in_its_own_initializer_is_error.kpp:14: error: the local a is read in its own initializer, before it has a value
+// error: local_called_through_in_its_own_initializer_is_error.kpp:15: error: the local b is read in its own initializer, before it has a value
+// error: local_called_through_in_its_own_initializer_is_error.kpp:16: error: the local c is read in its own initializer, before it has a value
+struct Extent
+{
+  i32 x = 0;
+  Extent grown() const { return this; }
+  static Extent same(const Extent& of) { return of; }
+  static Extent& kept(Extent& of) { return of; }
+};
+i32 f(Extent& given)
+{
+  Extent a = a.grown();
+  Extent b = b.same(b);
+  Extent& c = c.kept(given);
+  return a.x + b.x + c.x;
+}
+i32 main()
+{
+  Extent given;
+  return f(given);
+}

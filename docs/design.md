@@ -600,7 +600,8 @@ values): "kpp has no macros". The C and C++ that a conversion or an import reads
      after the first finds assigned what any pass may assign, a try's handler what its block may, a case what the
      case going on into it may. A read that only some paths reach unassigned is not judged: it reads the zero. Not
      judged: a class object, an array, a body with a goto or a label; sizeof's, decltype's and noexcept's operands and
-     `(void)x;` are no reads. Each local once, at its first such read; a template once, in its own walk; a lambda's
+     `(void)x;` are no reads, and a static member function called through the local (`x.divideUp(size, 8)`) neither
+     reads nor assigns it. Each local once, at its first such read; a template once, in its own walk; a lambda's
      body as its own (Walker::checkFlow, Resolver/FlowChecks.cpp). A local read in its own initializer is an error
      too, of any type ("the local x is read in its own initializer, before it has a value"; its address and sizeof are
      no reads), and so is a member of a scalar type that a constructor's initializers read before it is initialized
