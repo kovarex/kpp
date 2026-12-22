@@ -1,0 +1,3 @@
+using FCounterOfother = Counter<long>;
+FCounterOfother alone = FCounterOfother("alone", 9);
+long other() { return alone.value; }

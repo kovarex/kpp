@@ -1295,12 +1295,33 @@
       // using-directive or a using-declaration of std finds qualified as there: qualifyDirectiveNames), without the
       // declaration's own const. (Until 2026-12-15 written as C++ spelled it: freestyle's AppConfig.h `static const string
       // APPLICATION_NAME("APPNAME");` under `using namespace std;` was `const std::String APPLICATION_NAME =
-      // string("APPNAME");`, "'string' is not declared", 14 times in Blender's conversion, gflags' `argv0` too.)
+      // string("APPNAME");`, "'string' is not declared", 14 times in Blender's conversion, gflags' `argv0` too.) And an
+      // alias that another file declares too under the name this file's declaration of it is given (fileRenamesIn), as the
+      // declaration's own mention is: Unreal's Statistics.cpp `FCounterAtomicInt GCachePutCount(TEXT("..."), ...);` was
+      // `FCounterAtomicIntOfStatistics GCachePutCount = FCounterAtomicInt(...)`, "not declared", until 2026-12-22.
       uint32_t nameStart = open;
       if (nameStart > 0 && toks[nameStart - 1].getKind() == TokenKind::Identifier)
         --nameStart;
-      while (nameStart >= 2 && toks[nameStart - 1].is(P::ColonColon) && toks[nameStart - 2].getKind() == TokenKind::Identifier)
-        nameStart -= 2;
+      // (a member of a class template too, `const T Filter<T>::Null(Max<T>());`: until 2026-12-22 the class went into the
+      // type, `= T Filter<T>::(Max<T>())`, Unreal's RenderGraphDefinitions.h)
+      while (nameStart >= 2 && toks[nameStart - 1].is(P::ColonColon))
+      {
+        uint32_t qualifier = nameStart - 2;
+        if (toks[qualifier].is(P::Greater) || toks[qualifier].is(P::Shr))
+        {
+          int depth = 0;
+          for (;; --qualifier)
+          {
+            depth += toks[qualifier].is(P::Greater) ? 1 : toks[qualifier].is(P::Shr) ? 2 : toks[qualifier].is(P::Less) ? -1 : 0;
+            if (depth <= 0 || qualifier == 0)
+              break;
+          }
+          qualifier -= qualifier > 0;
+        }
+        if (toks[qualifier].getKind() != TokenKind::Identifier)
+          break;
+        nameStart = qualifier;
+      }
       uint32_t typeStart = t->token;
       std::string typeText = typeStart < nameStart ? std::string(text.substr(toks[typeStart].offset, endOffset(nameStart - 1) - toks[typeStart].offset)) : "";
       while (!typeText.empty() && isspace((unsigned char)typeText.back()))
@@ -1324,7 +1345,7 @@
         todo(toks[open].offset, "a namespace- or class-scope object initialized by parentheses whose type could not be written again: written as it was");
         return;
       }
-      insert(toks[open].offset, " = " + mapStdText(qualifyDirectiveNames(typeText, toks[typeStart].offset)));
+      insert(toks[open].offset, " = " + mapStdText(qualifyDirectiveNames(fileRenamesIn(typeText, toks[typeStart].offset), toks[typeStart].offset)));
       counts.add("namespace- and class-scope objects initialized by parentheses written `= T(args)` (a library class, an alias, a class with an InitializerList constructor)");
     }
 

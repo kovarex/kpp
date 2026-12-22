@@ -5537,7 +5537,7 @@
         {
           out += *renamed;
           counts.add(in.c ? "C statics and aliases another file declares too renamed with their file's name in macros' expansions"
-                          : "aliases another file declares too renamed with their file's name in macros' expansions");
+                          : "aliases another file declares too renamed with their file's name in macros' expansions and types written again");
         }
         else if (!qualifier.empty())
         {
