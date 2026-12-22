@@ -2118,6 +2118,7 @@ FunctionDecl* GlobalScope::enumOperator(uint32_t punctuator, const Ty* lhs, cons
 }
 
 const Ty* GlobalScope::typeOfDecl(Decl* d) { return impl->declaredTypeOf(d, nullptr, 0); }
+const Ty* GlobalScope::bindingType(const VariableDecl* v, uint32_t symbol, const Ty* object) { return impl->bindingType(v, symbol, object, nullptr); }
 
 std::vector<const Ty*> GlobalScope::forgetTypesFromWalks(const std::vector<const Decl*>& decls)
 {

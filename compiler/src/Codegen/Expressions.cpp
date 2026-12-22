@@ -1290,8 +1290,14 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       // the generic walk's), so no constant answered and code generation said "this sizeof" (Unreal's TArray::Append,
       // `sizeof(InCount)` of `auto InCount = GetNum(Source)`). The local as this function has it, as `sizeof n` is.
       if (!v && named && named->kind == NodeKind::VariableDecl && s->sizeofKind != Kw::alignof_)
-        if (auto local = locals.find(named); local != locals.end() && local->second.ty && local->second.ty->isKnown())
-          return {std::to_string(sizeOf(types.stripRef(local->second.ty), e)), types.sizeType()};
+        if (auto local = locals.find(named); local != locals.end())
+        {
+          const Ty* t = local->second.ty;
+          if (auto* object = static_cast<VariableDecl*>(named); t && t->isKnown() && !object->structuredBindings.empty() && s->type)
+            t = global.bindingType(object, static_cast<NamedType*>(s->type)->name.last().symbol, t); // (a binding's own type)
+          if (t && t->isKnown())
+            return {std::to_string(sizeOf(types.stripRef(t), e)), types.sizeType()};
+        }
       if (!v)
       {
         std::string why = GlobalScope::constantReason();

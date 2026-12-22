@@ -1,0 +1,79 @@
+// spec: [expr.sizeof] 1: `sizeof(n)` and `alignof(n)` of a local that a function template, its member or a generic lambda deduces (`auto n = f(value);`) is a constant of each instance: an array's bound, a static_assert's operand and a template argument take it
+template<i32 Size>
+struct Bytes { static constexpr i32 size = Size; };
+
+struct Text
+{
+  i64 parts[3];
+  i16& operator[](i32 index) { return this.shorts[index]; }
+  i16 shorts[4];
+};
+
+template<typename T>
+T twice(T value) { return value + value; }
+
+template<typename T>
+i32 bound(T value)
+{
+  auto n = twice(value);
+  const auto& same = n;
+  u8 bytes[sizeof(n)] = {};
+  u8 more[sizeof(same) * 2] = {};
+  static_assert(sizeof(n) == sizeof(T), "n is no T");
+  static_assert(alignof(n) == alignof(T));
+  (void)n; (void)same;
+  return i32(sizeof(bytes)) * 1000 + i32(sizeof(more)) * 10 + Bytes<sizeof(n)>::size;
+}
+
+template<typename T>
+i32 inLoops(const T& values)
+{
+  i32 sum = 0;
+  for (auto value : values)
+  {
+    u8 bytes[sizeof(value) + 1] = {};
+    static_assert(sizeof(value) <= 8);
+    (void)value;
+    sum += i32(sizeof(bytes));
+  }
+  for (auto [first, second] : {std::Pair<i8, i32>{1, 2}, std::Pair<i8, i32>{3, 4}})
+  {
+    u8 bytes[sizeof(first) + sizeof(second)] = {};
+    (void)first; (void)second;
+    sum += i32(sizeof(bytes)) * 100;
+  }
+  return sum;
+}
+
+template<typename T>
+struct Holder
+{
+  T value;
+  i32 run() const
+  {
+    auto copy = this.value;
+    auto list = Text{};
+    u8 bytes[sizeof(copy) + sizeof(list[0])] = {};
+    static_assert(sizeof(list) == 32 && sizeof(list.parts[0]) == 8);
+    (void)copy; (void)list;
+    return i32(sizeof(bytes));
+  }
+};
+
+i32 main()
+{
+  std::println(bound(i8(1)), " ", bound(1.5), " ", bound(i16(2)));
+  i32 three[3] = {1, 2, 3};
+  std::println(inLoops(three), " ", inLoops(std::Vector<i64>{1, 2}));
+  std::println(Holder<i8>{1}.run(), " ", Holder<Text>{}.run());
+  auto generic = [](auto value)
+  {
+    auto n = value;
+    u8 bytes[sizeof(n) + 1] = {};
+    static_assert(sizeof(n) <= 8);
+    (void)n;
+    return i32(sizeof(bytes));
+  };
+  std::println(generic(i8(1)), " ", generic(2.5));
+  return 0;
+}

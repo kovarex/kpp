@@ -4338,43 +4338,9 @@ auto GlobalScope::Impl::Walker::hiddenObjectType(VariableDecl* v) -> const Ty*
 
 auto GlobalScope::Impl::Walker::bindingType(VariableDecl* v, uint32_t symbol) -> const Ty*
 {
-  size_t index = v->structuredBindings.size();
-  for (size_t i = 0; i < v->structuredBindings.size(); ++i)
-    if (static_cast<NameExpr*>(v->structuredBindings[i])->name.last().symbol == symbol)
-      index = i;
-  if (index == v->structuredBindings.size())
-    return nullptr;
-  const Ty* t = hiddenObjectType(v);
-  if (!t)
-    return unknown(Why::Auto);
-  bool isConst = types.stripRef(t)->isConst;
-  const Ty* object = types.unqualified(types.stripRef(t));
-  if (object->kind == TyKind::Array)
-    return isConst ? types.qualified(object->inner, true, false) : object->inner;
-  if (object->kind == TyKind::Param)
-    return object; // the element of a range that depends on a template parameter
-  if (object->kind != TyKind::Class)
-    return unknown(Why::Unsupported);
-  // The class declaring the members: the object's, or the base all of them are in.
-  const Ty* holder = impl.bindingMembersClass(object);
-  Scope* cs = holder ? impl.classScopeOf(holder) : nullptr;
-  if (!cs || !cs->owner || cs->owner->kind != NodeKind::ClassDecl)
-    return unknown(Why::Unsupported);
-  size_t seen = 0;
-  for (Decl* m : membersRead(static_cast<ClassDecl*>(cs->owner)))
-  {
-    // (an unnamed bit field is no member: `unsigned : 0;` before `double y;` gave y's binding the
-    // type unsigned, and codegen read y's double through it)
-    if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef)) || static_cast<VariableDecl*>(m)->name.empty())
-      continue;
-    if (seen++ == index)
-    {
-      Subst s = holder->args.empty() ? Subst{} : impl.substFor(holder);
-      const Ty* mt = impl.declaredTypeOf(m, holder->args.empty() ? activeSubst : &s, 0);
-      return mt && isConst ? types.qualified(mt, true, false) : mt;
-    }
-  }
-  return unknown(Why::Unsupported);
+  const Ty* object = hiddenObjectType(v);
+  const Ty* t = impl.bindingType(v, symbol, object, activeSubst);
+  return t && t == types.unknown() ? unknown(object ? Why::Unsupported : Why::Auto) : t;
 }
 
 auto GlobalScope::Impl::Walker::deducedClass(const Ty* t, const std::vector<const Ty*>& argTypes, const Ty* list, uint32_t token) -> const Ty*
@@ -11853,7 +11819,7 @@ auto GlobalScope::Impl::Walker::subscriptsThroughOperator(Type* t) -> Expr*
   Decl* d = l.ambiguousWith ? nullptr : l.decl;
   if (!d || d->when || !((d->kind == NodeKind::ParamDecl && !static_cast<ParamDecl*>(d)->isPack) || (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef))))
     return nullptr;
-  const Ty* element = impl.declaredTypeOf(d, activeSubst, 0);
+  const Ty* element = impl.sizeofOperandType(d, named, activeSubst, &locals, 0);
   for (size_t k = 0; k < levels && element && element->isKnown() && !types.isDependent(element); ++k)
   {
     element = types.unqualified(types.stripRef(element));

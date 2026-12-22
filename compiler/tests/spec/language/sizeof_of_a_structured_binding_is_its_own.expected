@@ -1,0 +1,13 @@
+members: 4 4 1 8 1 8 1 8
+aligned: 4 1 8
+elements: 2 2 2
+of a base: 2 8
+of a pair: 1 8
+of a reference: 8 1
+tuple-like: 2 8 1
+an array: 20 4 5 1
+in a template: 118 888 18 18
+in a generic lambda: 44 18
+in a lambda that captures nothing: 9
+in a loop: 1 8
+a bound: 5

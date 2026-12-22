@@ -469,6 +469,64 @@ auto GlobalScope::Impl::bindingMembersClass(const Ty* t, int depth) -> const Ty*
   return found;
 }
 
+auto GlobalScope::Impl::bindingType(const VariableDecl* v, uint32_t symbol, const Ty* object, const Subst* subst) -> const Ty*
+{
+  size_t index = v->structuredBindings.size();
+  for (size_t i = 0; i < v->structuredBindings.size(); ++i)
+    if (static_cast<NameExpr*>(v->structuredBindings[i])->name.last().symbol == symbol)
+      index = i;
+  if (index == v->structuredBindings.size())
+    return nullptr;
+  if (!object || !object->isKnown())
+    return types.unknown();
+  const bool isConst = types.stripRef(object)->isConst;
+  object = types.unqualified(types.stripRef(object));
+  if (object->kind == TyKind::Array)
+    return isConst ? types.qualified(object->inner, true, false) : object->inner;
+  if (object->kind == TyKind::Param)
+    return object; // the element of a range that depends on a template parameter
+  if (object->kind != TyKind::Class)
+    return types.unknown();
+  // The class declaring the members: the object's, or the base all of them are in.
+  const Ty* holder = bindingMembersClass(object);
+  Scope* cs = holder ? classScopeOf(holder) : nullptr;
+  if (!cs || !cs->owner || cs->owner->kind != NodeKind::ClassDecl)
+    return types.unknown();
+  size_t seen = 0;
+  for (Decl* m : membersRead(static_cast<ClassDecl*>(cs->owner)))
+  {
+    // (an unnamed bit field is no member: `unsigned : 0;` before `double y;` gave y's binding the
+    // type unsigned, and codegen read y's double through it)
+    if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef)) || static_cast<VariableDecl*>(m)->name.empty())
+      continue;
+    if (seen++ == index)
+    {
+      Subst s = holder->args.empty() ? Subst{} : substFor(holder);
+      const Ty* mt = declaredTypeOf(m, holder->args.empty() ? subst : &s, 0);
+      return mt && isConst ? types.qualified(mt, true, false) : mt;
+    }
+  }
+  return types.unknown();
+}
+
+// Until 2026-12-22 the hidden object's type for a binding too: `auto [a, b] = pair; sizeof(a)` was the size of the pair, silently
+// (sizeof a, an expression, was right). And no type for a function template's `auto n = f(x);`, which an instance's
+// substitution gives its pattern alone: `u8 bytes[sizeof(n)]` and `static_assert(sizeof(n) == 4)` in it were "no constant".
+auto GlobalScope::Impl::sizeofOperandType(Decl* d, const NamedType* named, const Subst* subst, const LocalStack* locals, int depth) -> const Ty*
+{
+  const Ty* t = declaredTypeOf(d, subst, depth);
+  if (t && containsAuto(t))
+  {
+    if (const Ty* deduced = locals ? locals->deducedTypeOf(d) : nullptr)
+      t = deduced;
+    else if (const Ty* walked = d->cachedType.load(std::memory_order_acquire); walked && !containsAuto(walked) && !types.isDependent(walked))
+      t = walked;
+  }
+  if (d->kind != NodeKind::VariableDecl || static_cast<VariableDecl*>(d)->structuredBindings.empty())
+    return t;
+  return bindingType(static_cast<VariableDecl*>(d), named->name.last().symbol, t, subst);
+}
+
 auto GlobalScope::Impl::baseInstances(Type* b, const TypeContext& ctx, int depth) -> std::vector<const Ty*>
 {
   const Ty* bt = convertType(b, ctx, depth);
@@ -3160,7 +3218,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       Subst of;
       if (Decl* r = n->sizeofOperand ? sizeofOperandDecl(n, ctx, depth, &of) : nullptr;
           r && (r->kind == NodeKind::ParamDecl || (r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef))))
-        if (const Ty* vt = declaredTypeOf(r, of.pairs.empty() ? ctx.subst : &of, depth + 1); vt && vt->isKnown() && !containsAuto(vt))
+        if (const Ty* vt = sizeofOperandType(r, n, of.pairs.empty() ? ctx.subst : &of, ctx.locals, depth + 1); vt && vt->isKnown() && !containsAuto(vt))
           return vt;
       if (const NamePart* part = typeTraitPart(n->name, ctx.scope, ctx.locals, depth))
         if (const Ty* trait = typeTrait(*part, ctx, depth))
@@ -3509,7 +3567,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
               return types.unknown();
             return types.stripRef(ft->inner);
           };
-          const Ty* e = declaredTypeOf(r, of.pairs.empty() ? ctx.subst : &of, depth + 1);
+          const Ty* e = sizeofOperandType(r, named, of.pairs.empty() ? ctx.subst : &of, ctx.locals, depth + 1);
           // (the subscripts in the order written: the outermost array type is the first, parseArraySuffixes)
           for (Type* level = a; levels > 0 && e && e->isKnown(); --levels, level = static_cast<ArrayType*>(level)->element)
           {

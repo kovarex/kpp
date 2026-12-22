@@ -95,6 +95,16 @@
   // x and y in its base Vector2<double, Vector2D>); null when no class or several do.
   const Ty* bindingMembersClass(const Ty* t, int depth = 0);
 
+  // The type of the name symbol of `auto [a, b] = e;` (v), whose hidden object is of type object (a reference to it, or one of its
+  // own): the data member's, or the array element's, that it stands for, const where the object is. Null when symbol is no
+  // binding of v, unknown when the object has no such member. (A tuple-like binding names a variable of its own: tupleBindings.)
+  const Ty* bindingType(const VariableDecl* v, uint32_t symbol, const Ty* object, const Subst* subst);
+
+  // The type of the variable or parameter d that a sizeof operand's name (sizeofOperandDecl) names: its declared one (of an
+  // `auto` one what a walk deduced, that of locals or the one of d's own nodes), or, of a structured binding, whose declaration
+  // is that of the whole object, the binding's.
+  const Ty* sizeofOperandType(Decl* d, const NamedType* named, const Subst* subst, const LocalStack* locals, int depth);
+
   // The classes a base written as b names under ctx: itself, or each element of the pack a base
   // like `Ts...` expands to (`struct Overload : Ts...` with Ts = (F, G) has the bases F and G).
   std::vector<const Ty*> baseInstances(Type* b, const TypeContext& ctx, int depth);

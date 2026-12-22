@@ -774,6 +774,8 @@ public:
   // Queries for code generation (after resolveFile ran on every file).
   TypeTable& types();
   const Ty* typeOfDecl(Decl* d);                 // Declared (or deduced) canonical type.
+  // The type of the name symbol of `auto [a, b] = e;` (v), its hidden object being of type object: null when symbol is no binding of v.
+  const Ty* bindingType(const VariableDecl* v, uint32_t symbol, const Ty* object);
   const Ty* typeOfAst(Type* t, Decl* context);   // A written type, resolved in the context of a declaration.
   Decl* definitionOf(Decl* d);                   // Class/enum definition, or the out-of-line definition of a member function or a static data member.
   // The same for a member of a class template instantiation (classArgs: the class's arguments):
