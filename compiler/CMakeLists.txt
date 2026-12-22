@@ -104,6 +104,7 @@ add_executable(kpp
   src/natvis.cpp
   src/run.cpp
   src/host.cpp
+  src/elfinplace.cpp
   src/generate.cpp
   src/packages.cpp
   src/Project/Project.cpp
@@ -217,7 +218,7 @@ if (KPP_LLVM_DIR AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
   include(third_party/tpde/tpde.cmake)
   # kir (src/Kir): kpp's own reading of its module texts, which TPDE compiles from (tpde-kir) without LLVM's module.
   set(kpp_kir_sources src/Kir/Kir.cpp src/Kir/KirReader.cpp src/Kir/KirDebug.cpp src/Kir/KirDwarf.cpp src/Kir/KirCodeView.cpp src/Kir/KirSlice.cpp src/Kir/KirVerify.cpp)
-  target_sources(kpp PRIVATE src/elfmerge.cpp src/tpdedwarf.cpp ${kpp_kir_sources})
+  target_sources(kpp PRIVATE src/elfmerge.cpp src/elfplaces.cpp src/tpdedwarf.cpp ${kpp_kir_sources})
   if (NOT MSVC)
     set_source_files_properties(src/tpdedwarf.cpp ${kpp_kir_sources} PROPERTIES COMPILE_OPTIONS "-fno-rtti")
   endif()

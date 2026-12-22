@@ -2855,7 +2855,9 @@ no Windows SDK; on a Mac nothing but Apple's Command Line Tools.
   keeps an explicit `--toolchain msvc` until they are converted or rebuilt.
 - The incremental rebuild time is one of the most critical parts of kpp's advantage over C++, so a toolchain change is
   measured first (edit rebuilds, the release link, run time, executable and debug-info sizes); a slower edit loop
-  keeps the incremental link.exe as an explicit debug option, never a silent switch.
+  keeps the incremental link.exe as an explicit debug option, never a silent switch. For x86-64 Linux, whose lld links in
+  full each time, the same option has kpp change a debug executable in place ([compile-speed.md](compile-speed.md), "The
+  link").
 - The check: on a clean Windows (Windows Sandbox), the installer, `kpp new hello`, `kpp hello --run` work with nothing
   else installed; any header the bundled set lacks is listed, not guessed.
 

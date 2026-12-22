@@ -41,7 +41,7 @@ steps and nothing like make: a build of kpp code is only the choice of kpp's arg
 | `--clang-flags F` | more flags for clang's compile of the modules |
 | `--via-cpp` | each module written as C++ (`EXE.k.cpp`) and compiled as that, for a platform whose own C++ compiler builds the program ([cpp-backend.md](cpp-backend.md)); needs a kpp with LLVM in it |
 | `--sanitize L` | sanitizers, `address`, `thread` (clang's), `undefined` and `overflow` (kpp's own) ("Sanitizers" below); `config::sanitizeAddress`, `config::sanitizeThread`, `config::sanitizeUndefined` and `config::sanitizeOverflow` say which |
-| `--incremental-link` | debug builds only: link.exe `/INCREMENTAL`, so the next link redoes only changed objects; the modules have no section per function (the link keeps every function) |
+| `--incremental-link` | debug builds only: the next link redoes only the changed objects. For Windows it is link.exe's `/INCREMENTAL`; the modules have no section per function (the link keeps every function). For x86-64 Linux, on such a machine, it is kpp's own, which changes the executable in place ([compile-speed.md](compile-speed.md), "The link"). An error for another target |
 | `--subsystem S` | a Windows program's subsystem: `console` (the default) or `windows`, the GUI one, which opens no console window when the program starts (link.exe's `/SUBSYSTEM:WINDOWS` with main's entry named, `/ENTRY:mainCRTStartup` or wmain's; windows-gnu `--subsystem windows`). What it prints still reaches a redirection. A runtime failure of such a program (a failed assert, an unhandled exception) shows its report in an error dialog when its standard error is no file or pipe (design.md 36). Another target's build refuses it |
 | `--file-prefix-map FROM=TO` | the source paths the program's text holds (an assertion's message, a `CallerLocation`'s file) start with TO in place of the directory FROM, `/` between names; diagnostics and debug info keep theirs. kpp's release and final builds pass the standard library's as `stdlib`, each kpp library's as its name, and the project's as nothing (`src/main.kpp`), so that a release binary holds no path of the machine that built it |
 | `--no-inline` | kpp emits no trivial function into its callers (a diagnostic tool; inlining is on by default) |
@@ -58,7 +58,7 @@ unless `--optimize` or `--no-optimize` says otherwise (build.kpp's fastdebug is 
 |---|---|---|
 | `assert` | compiled in | compiles to nothing (`release_assert` stays) |
 | clang (`--optimize` decides) | `-O0` | `-O2`, ThinLTO when there are several modules (lld runs the back ends) |
-| link (`--optimize` decides) | link.exe, `--incremental-link` allowed | lld, whole program; `--incremental-link` is an error |
+| link (`--optimize` decides) | link.exe for Windows with Visual Studio's toolchain, else lld; `--incremental-link` allowed | lld, whole program; `--incremental-link` is an error |
 | debug info | only with `--debug-info` (CodeView line tables, a PDB) | the same |
 | kpp inlining of trivial functions | on | on |
 
@@ -320,7 +320,7 @@ compiler/src/Project/ and projectlib/Project.kpp; tests/project.ps1 in run_tests
   - `--rebuild` builds the cells asked for from scratch, and `--clean` only takes their kpp build state away: every
     compile server whose build writes the cell's executable stopped, then the executable and what kpp and the link
     write beside it deleted: under its name (`EXE.N.o` and `.hash`, the modules' objects; `.ll`; `.link.pending`,
-    `.command`, `.inputs` and the response files; `.debug`; the directory `EXE.versions`, the modules' earlier
+    `.link.state`, `.command`, `.inputs` and the response files; `.debug`; the directory `EXE.versions`, the modules' earlier
     objects) and under its stem (`.pdb`, `.ilk`, `.natvis`, `.lib`, `.exp`). It says how many files went. The C
     libraries' objects stay (`build\clib\`, shared by every cell: a Rebuild of one Visual Studio project rebuilds no
     other project, and `kpp measure`'s clean build keeps them too), and so does the opt-in shared object cache
@@ -1715,7 +1715,7 @@ Build Tools or Windows SDK.
   /Applications/Xcode.app/.../usr/bin/clang)` and `kpp: built app (debug, mac: Xcode's clang and Apple's linker,
   total ...)`. Without the option a Mac build links with lld. It is given on the command line (`kpp debug
   --toolchain xcode`) or among build.kpp's arguments, as any toolchain is.
-- **The link:** the bundled toolchain links with lld, debug builds too. `--incremental-link` (link.exe
+- **The link:** the bundled toolchain links with lld, debug builds too. On Windows `--incremental-link` (link.exe
   `/INCREMENTAL`, the debug edit loop's link) is Visual Studio's: with the bundled toolchain it is an error, and a
   project's debug build leaves it out. A program that links C++ libraries built by Visual Studio prefers `--toolchain
   msvc,bundled`: Visual Studio's, with `--incremental-link`, where it is here, else the bundled one, with which it

@@ -189,3 +189,10 @@ inline Target hostTarget()
 #endif
   return t;
 }
+
+// Whether a debug build for target links in place (--incremental-link, elfinplace.hpp): x86-64 Linux's, on such a machine.
+inline bool linksInPlace(const Target& target)
+{
+  const Target host = hostTarget();
+  return target.os == Target::Os::Linux && !target.arm64() && host.os == Target::Os::Linux && !host.arm64();
+}

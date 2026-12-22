@@ -6,7 +6,8 @@
 # - the program prints what this script works out for it;
 # - the fold, made from what the last one found, is what one from scratch gives (KPP_CHECK_FOLD=2), and in a second row of
 #   edits the whole build is (--verify-incremental).
-# usage: python3 compiler/tests/random_edits.py [KPP] [EDITS] [SEED]   (KPP: compiler/build/kpp without one)
+# usage: python3 compiler/tests/random_edits.py [KPP] [EDITS] [SEED] [OPTION...]   (KPP: compiler/build/kpp without one; the
+# options are the builds': --incremental-link)
 import os
 import random
 import subprocess
@@ -131,7 +132,7 @@ class Program:
                     out.write(text)
 
 
-def edits(kpp, count, seed, verify):
+def edits(kpp, count, seed, verify, options):
     with tempfile.TemporaryDirectory() as folder:
         source, temporary = os.path.join(folder, 'src'), os.path.join(folder, 'tmp')
         os.makedirs(source)
@@ -143,7 +144,7 @@ def edits(kpp, count, seed, verify):
                 if step:
                     change = 'edit %d of seed %d (%s)' % (step, seed, program.edit())
                 program.write(source)
-                build = subprocess.run([kpp, '--server', '--modules', '4', *(['--verify-incremental'] if verify else []), '--exe', './app', 'src'],
+                build = subprocess.run([kpp, '--server', *options, '--modules', '4', *(['--verify-incremental'] if verify else []), '--exe', './app', 'src'],
                                        cwd=folder, env=environment, stdin=subprocess.DEVNULL, capture_output=True, text=True)
                 said = [l for l in build.stdout.split('\n') + build.stderr.split('\n') if 'KPP_CHECK_' in l or '--verify-incremental' in l or ' error: ' in l]
                 folds += build.stderr.count('kpp: fold checked') + build.stdout.count('kpp: fold checked')
@@ -162,7 +163,7 @@ def main():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     kpp = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(root, 'build', 'kpp'))
     count, seed = int(sys.argv[2]) if len(sys.argv) > 2 else 100, int(sys.argv[3]) if len(sys.argv) > 3 else 1
-    failures = [f for f in (edits(kpp, count, seed, False), edits(kpp, count // 4, seed + 1, True)) if f]
+    failures = [f for f in (edits(kpp, count, seed, False, sys.argv[4:]), edits(kpp, count // 4, seed + 1, True, sys.argv[4:])) if f]
     for failure in failures:
         print('FAIL ' + failure)
     if not failures:

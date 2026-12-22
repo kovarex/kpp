@@ -327,13 +327,33 @@ literal, of which each module has its own copy, is a local symbol in the objects
 address that another object may define is read from the GOT with a relocation that lets lld compute the address in place
 of the read, where the executable defines the symbol, and leave its GOT entry out.
 
+**A link in place.** lld has no incremental link, so with `--incremental-link` (which a project's debug build passes) kpp
+itself links an edit's build for x86-64 Linux on such a machine: it changes the last link's executable instead of
+writing a new one. It lays out its objects for that. Each has one section of each kind (code, constants, data, unwind
+records, debug information), and in them each function and each global keeps the place it had in the object's last version,
+with room for more behind them. A full link takes these objects as any others. The next one writes the sections of the
+objects that changed over their last versions in the executable and relocates them with the addresses that the
+executable's symbol table has. A function that outgrew its place takes a new one and leaves a jump in the old one, which
+stays its address: the objects that did not change call it there. Beside the program's objects a full link gets a few
+empty ones, which are the room for the files that will be edited, since a file's first edit gives it an object of its own.
+
+The link is a full one where that does not do: another input than kpp's objects changed, an object has no room for what an
+edit added, the program uses a library's function that the executable has no entry for, the executable runs, or it has
+another name (a hard link; both stay as they are then). The compile server's log says why. `EXE.link.state` holds what the
+next link needs to know of the last one. An executable changed in place does what a full link's does, but it is not the
+same file: where its functions are depends on the edits since the last full link, and it still has what only the code
+before an edit used (a template's instance, a library's function in its imports). `KPP_CHECK_LINK=1` makes a full link
+beside each one in place, and fails the build where the two differ in more than that. (elfplaces.hpp, elfinplace.hpp;
+tests/link_in_place.py)
+
 ## The compile server
 
 A project's builds and `kpp --run` go through a compile server (`--no-server` builds in a process of its own), and
 so do `kpp query`'s questions; `kpp --server ARGS` builds any command line through one. The server keeps
 everything a build made (the files' text, tokens and syntax trees, the resolved program, the dependency record,
 codegen's session) and builds the next request from it, so an edit costs what it changes, not what the program is.
-Its output is what a build from scratch gives, byte for byte: every way it follows an edit is checked that way
+Its output is what a build from scratch gives, byte for byte (an executable that a link in place changed, but for where
+things are in it: "The link" above): every way it follows an edit is checked that way
 (`--verify-incremental`, tests/incremental.ps1 and the specification's `kpp/server_*` snippets, each built step by
 step through one server). What it cannot follow it builds from scratch, in the server.
 

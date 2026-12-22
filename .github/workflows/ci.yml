@@ -1348,6 +1348,12 @@ jobs:
       - name: a project's links
         run: python3 compiler/tests/project_links.py
 
+      # An edit's link that changes a debug build's executable in place (tests/link_in_place.py), each compared with a full one.
+      - name: links in place
+        run: |
+          python3 compiler/tests/link_in_place.py
+          KPP_CHECK_LINK=1 python3 compiler/tests/random_edits.py compiler/build/kpp 60 2 --incremental-link --debug-info
+
       # A compile server's builds of a small program edited at random (tests/random_edits.py): each prints what it should,
       # and its fold of equal instances is as one from scratch (docs/design.md 37).
       - name: builds after edits made at random

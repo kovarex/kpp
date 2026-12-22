@@ -174,13 +174,18 @@ answer of a debug build. A strong definition in one home module would make it th
 
 ## The edit's link
 
-A debug build's edit relinks with link.exe's incremental link (`--incremental-link`: `/INCREMENTAL /OPT:NOREF`), which
-updates the executable, its .ilk and the PDB in place. Most of such a link is the PDB's update, a cost per function of
-the whole program, whatever the edit changed. An `--incremental-link` build compiles its modules without
-`-ffunction-sections -fdata-sections`: its link keeps every function anyway, so a module's functions share one section
-instead of one each, and the PDB's section contributions and the .ilk are smaller. tests\sections.ps1 checks the
-sections and an edit loop. An unoptimized build for Linux or FreeBSD links without `--gc-sections` (lld's search for
-unused sections is serial, a part of every edit's link), and so its modules have no section per function either. A
+For Linux, kpp itself changes a debug executable in place after an edit, its debug information too
+([compile-speed.md](compile-speed.md), "The link"). Such an executable's symbols have the whole name of a file's private
+functions, with a `$` for the `@` (`inflate.kpp$3f0c9a12::helper(int32)`), since a linker takes what follows an `@` for
+the symbol's version and leaves it out.
+
+For Windows, a debug build's edit relinks with link.exe's incremental link (`--incremental-link`: `/INCREMENTAL
+/OPT:NOREF`), which updates the executable, its .ilk and the PDB in place. Most of such a link is the PDB's update, a
+cost per function of the whole program, whatever the edit changed. An `--incremental-link` build compiles its modules
+without `-ffunction-sections -fdata-sections`: its link keeps every function anyway, so a module's functions share one
+section instead of one each, and the PDB's section contributions and the .ilk are smaller. tests\sections.ps1 checks
+the sections and an edit loop. An unoptimized build for Linux or FreeBSD links without `--gc-sections` (lld's search
+for unused sections is serial, a part of every edit's link), and so its modules have no section per function either. A
 CodeView function's name keeps its parameter list, so a stack tells overloads apart (but for the code that folded
 instances share, design.md 37).
 

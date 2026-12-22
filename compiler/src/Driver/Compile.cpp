@@ -712,7 +712,7 @@ int compile(int argc, char** argv)
         return 2;
       }
     }
-    if (options.incrementalLink && bundledToolchain())
+    if (options.incrementalLink && options.target.windows() && bundledToolchain())
     {
       fprintf(stderr, "--incremental-link is Visual Studio's link.exe's, which the bundled toolchain does not have (its lld-link "
                       "links whole): add --toolchain msvc\n");
@@ -775,9 +775,9 @@ int compile(int argc, char** argv)
       fprintf(stderr, "--incremental-link is for an unoptimized build: an optimized build links whole (ThinLTO)\n");
       return 2;
     }
-    if (options.incrementalLink && !options.target.windows())
+    if (options.incrementalLink && !options.target.windows() && !linksInPlace(options.target))
     {
-      fprintf(stderr, "--incremental-link is link.exe's, for --target windows\n");
+      fprintf(stderr, "--incremental-link is link.exe's, for --target windows, and kpp's own for x86-64 Linux on such a machine\n");
       return 2;
     }
     // --emit-asm: beside a build that writes an executable from its modules' IR, each compiled from its text (a

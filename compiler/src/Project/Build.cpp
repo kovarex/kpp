@@ -2,6 +2,7 @@
 // around), running it and its tests, and kpp's commands on a project (act).
 // (Moved out of project.cpp on 2026-11-05 without a change.)
 #include "Project/Internal.hpp"
+#include "elfinplace.hpp"
 
 namespace projects
 {
@@ -138,13 +139,14 @@ namespace projects
     if (p.debugInfo)
       args.push_back("--debug-info");
     args.push_back(p.optimize ? "--optimize" : "--no-optimize");
-    // An unoptimized build for Windows links incrementally with Visual Studio's link.exe; the bundled
-    // toolchain's lld links whole, and so does ld.lld for Linux and FreeBSD. (A list, `msvc,bundled`,
-    // is the one of it this machine has.)
+    // An unoptimized build links incrementally: for Windows with Visual Studio's link.exe (the bundled toolchain's lld links
+    // whole; a list, `msvc,bundled`, is the one of it this machine has), for x86-64 Linux on Linux by kpp itself. ld.lld links
+    // whole for other targets.
     std::string toolchain = toolchainOf(p, request);
+    const bool linkExe = targetPlatform(p, request) == "windows" && toolchain != "bundled" &&
+                         (toolchain == "msvc" || (selectToolchain(compilerPath(), toolchain).empty() && !bundledToolchain()));
     // (not with a sanitizer: AddressSanitizer's runtime and link.exe's incremental link do not go together)
-    if (!p.optimize && p.sanitizers.empty() && targetPlatform(p, request) == "windows" && toolchain != "bundled" &&
-        (toolchain == "msvc" || (selectToolchain(compilerPath(), toolchain).empty() && !bundledToolchain())))
+    if (!p.optimize && p.sanitizers.empty() && (linkExe || linksInPlace(programTarget(p, request))))
       args.push_back("--incremental-link");
     for (const std::string& c : p.configs)
       args.push_back("--config"), args.push_back(c);
@@ -600,9 +602,21 @@ namespace projects
       // LNK1104 "cannot open file ..." unseen in the file). Cleared first, so that an earlier link's are never shown.
       fs::path linkOutput = exe.string() + ".link.txt";
       fs::remove(linkOutput, ec);
-      std::string line = readText(command);
+      const std::string line = readText(command);
       auto [program, response] = ownLinker(line);
-      int rc = linker.waits(program) ? linker.finish(readText(response)) : host::shell(line);
+      int rc = 0;
+      if (program.empty() || std::find(args.begin(), args.end(), "--incremental-link") == args.end())
+        rc = linker.waits(program) ? linker.finish(readText(response)) : host::shell(line);
+      else
+      {
+        // An edit's objects are written over their last versions in the executable where they can be (elfinplace.hpp).
+        const std::string arguments = readText(response);
+        const std::string own = line.substr(0, line.size() - response.size() - 4); // (`"ld.lld"`, without ` @"RESPONSE"`)
+        std::string why;
+        rc = ElfLinks(exe.string(), own, arguments).link([&] { return linker.waits(program) ? linker.finish(arguments) : host::shell(line); }, why);
+        if (getenv("KPP_STEP_TIMES"))
+          printf("kpp steps: linked %s%s\n", why.empty() ? "in place" : "in full: ", why.c_str());
+      }
       linkSeconds = since(linkStart);
       if (rc != 0)
       {

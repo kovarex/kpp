@@ -96,7 +96,7 @@
     bool sanitizeThread = false;   // --sanitize thread: ThreadSanitizer (Linux)
     bool sanitizeUndefined = false; // --sanitize undefined: kpp's own checks of undefined behaviour, through the assert hook
     bool sanitizeOverflow = false;  // --sanitize overflow: signed overflow, which kpp wraps, checked the same way
-    bool incrementalLink = false;  // --incremental-link: a debug build's link redoes only the objects that changed
+    bool incrementalLink = false;  // --incremental-link: a debug build's link redoes only the objects that changed (link.exe's, or linksInPlace)
     bool windowsSubsystem = false; // --subsystem windows: a Windows program for the GUI subsystem, no console window (console: the default)
     bool deferLink = false;        // --defer-link: the link command written for kpp to run (Project/Build.cpp), not run
     bool verifyIncremental = false; // --verify-incremental: a compile server's build checked against one from scratch (server.cpp);
