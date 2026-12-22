@@ -157,6 +157,10 @@ namespace host
   // returned at once, the process reaped beside what comes next. A child that ends without saying it: its exit code,
   // as run gives it. Windows: run's (its processes end as before).
   int runUntilDone(const std::string& program, const std::vector<std::string>& arguments, std::string& why);
+  // The same of a kpp process whose output is read (a build.kpp's description): command, the program and its arguments,
+  // its stdout into out, its stderr into the file errorsTo when given, else this process's. Its exit code; -1 when it
+  // could not be started. Windows: read and waited for to its end.
+  int readUntilDone(const std::vector<std::string>& command, const std::filesystem::path& errorsTo, std::string& out);
   // The child's side: takeDoneChannel at its start (the pipe kept from the processes it starts), sayDone(code) once
   // everything it writes is closed, right before it ends (its stdout and stderr let go too). Nothing without a channel.
   void takeDoneChannel();

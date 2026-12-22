@@ -633,7 +633,9 @@ void build(Project& project)
   version and minimumKpp, gives kpp its roots as the library's, with its scope ("Library scopes" below), and does the
   same for the libraries it uses, depth first. The descriptions are made before that, at once, each in a kpp of its
   own, a level at a time (the libraries the project uses, then those they use), where kpp finds a library first (all
-  but the registry's); one that fails or says anything is made again in its turn, which says it. A library rooted at
+  but the registry's); one that fails or says anything is made again in its turn, which says it. The first level starts
+  with the description of the project's own build.kpp, for the libraries its text names in quotes: a name that is no
+  use() costs a description nobody reads. A library rooted at
   its own directory (`root(".")`, a converted C library's) keeps its build.kpp out of its sources (kpp passes
   `--exclude`); the cell's kpp options apply to its roots too, so a cell's `--ext .kpp` leaves out the C headers
   beside a converted library's kpp. One name in two directories is an error: a program has one copy of each library.

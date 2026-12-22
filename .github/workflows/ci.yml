@@ -1197,6 +1197,35 @@ jobs:
           printf 'void build(Project& project)\n{\n  project.executable("app", {"src"});\n  project.use("greet");\n}\n' > build.kpp
           refused libraries/greet/build.kpp "the library greet needs kpp $next or later, and this is kpp $own"
 
+      # The libraries build.kpp names are described beside it (docs/compile-speed.md, "The build description"): each name in
+      # quotes in its text is a guess at one, a library used by its name and one local("...") gives among them. A guess
+      # that is none is not reported: libraries/broken, whose build.kpp does not compile, is named by the executable alone.
+      - name: libraries described beside build.kpp
+        run: |
+          kpp="$GITHUB_WORKSPACE/compiler/build/kpp"
+          mkdir -p /tmp/beside/src /tmp/beside/libraries/greet/src /tmp/beside/libraries/broken /tmp/beside/vendor/part/src && cd /tmp/beside
+          library() { printf 'void build(Project& project)\n{\n  Library& %s = project.library("%s");\n  %s.version = "1.0.0";\n}\n' "$1" "$1" "$1"; }
+          library greet > libraries/greet/build.kpp
+          library part > vendor/part/build.kpp
+          printf 'std::String greeting() { return "hello"; }\n' > libraries/greet/src/Greeting.kpp
+          printf 'std::String partName() { return "part"; }\n' > vendor/part/src/Part.kpp
+          echo 'nonsense;' > libraries/broken/build.kpp
+          printf 'void build(Project& project)\n{\n  project.executable("broken", {"src"});\n  project.use("greet");\n  project.use("part", local("vendor/part"));\n}\n' > build.kpp
+          printf 'i32 main()\n{\n  std::println(greet::greeting(), " ", part::partName());\n  return 0;\n}\n' > src/main.kpp
+          for server in --no-server ""; do
+            rm -rf build
+            "$kpp" $server --run > out.txt 2>&1 || { cat out.txt; exit 1; }
+            cat out.txt
+            grep -qx "hello part" out.txt
+            if grep -q nonsense out.txt; then echo "a library build.kpp only names was reported"; exit 1; fi
+          done
+          # used, it is
+          sed -i 's/  project.use("greet");/&\n  project.use("broken");/' build.kpp
+          if "$kpp" --no-server > out.txt 2>&1; then cat out.txt; echo "kpp built with a library that does not compile"; exit 1; fi
+          cat out.txt
+          grep -q "libraries/broken/build.kpp:1" out.txt
+          "$kpp" --stop-server
+
       # kpp publish on Linux (docs/build.md, "Publishing a library"): tests/project.ps1's section publish, which runs
       # with PowerShell on Linux too (the runner's pwsh): a release written into a store in a directory, its tree hash
       # tree_hash.py's, its signature OpenSSH's, what a release refuses, and a library's targets().

@@ -45,9 +45,12 @@ link instead of before it.
 A build from scratch first describes the build ([build.md](build.md), "How build.kpp runs"): build.kpp in the
 interpreter, then the build.kpp of each library it uses. The interpreter runs on one thread per evaluation, so the
 description is made in parts on up to 8 threads, each running build() and its share of the cells, and the used
-libraries' descriptions, each a kpp process of its own, are made at once, a level at a time. projectlib writes the
-description's lines with String's append rather than `<<`, whose pieces cost the interpreter more calls. The
-description and the libraries' are kept in build\kpp, so an edit build makes none of this again.
+libraries' descriptions, each a kpp process of its own, are made at once, a level at a time. The first level runs beside
+build.kpp's own description: the libraries named in quotes in its text, which are nearly always the ones it uses. The
+processes of a level share out the machine's threads, two at least for each, since a small build.kpp gains nothing from
+more, and on POSIX kpp goes on once a process says it is done, beside the operating system's taking back of its memory.
+projectlib writes the description's lines with String's append rather than `<<`, whose pieces cost the interpreter more
+calls. The description and the libraries' are kept in build\kpp, so an edit build makes none of this again.
 
 ### The front end in parallel
 

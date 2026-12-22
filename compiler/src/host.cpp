@@ -438,6 +438,23 @@ namespace host
   int runCommandLine(const std::string& commandLine, const Run& how, std::string& why) { return runProcess(std::wstring(), commandLine, how, why); }
 
   int runUntilDone(const std::string& program, const std::vector<std::string>& arguments, std::string& why) { return run(program, arguments, Run{}, why); }
+
+  int readUntilDone(const std::vector<std::string>& command, const fs::path& errorsTo, std::string& out)
+  {
+    std::string line; // (cmd's: a word in quotes where cmd would read it as more than a word)
+    for (const std::string& word : command)
+      line += (line.empty() ? "" : " ") + (word.empty() || word.find_first_of(" \t&|<>^") != std::string::npos ? "\"" + word + "\"" : word);
+    if (!errorsTo.empty())
+      line += " 2>\"" + errorsTo.string() + "\"";
+    FILE* pipe = openPipe(line, "rb");
+    if (!pipe)
+      return -1;
+    char buffer[4096];
+    for (size_t n; (n = fread(buffer, 1, sizeof buffer, pipe)) > 0;)
+      out.append(buffer, n);
+    return closePipe(pipe);
+  }
+
   void takeDoneChannel() {}
   void sayDone(int) {}
 
@@ -838,15 +855,27 @@ namespace host
 
   int runCommandLine(const std::string& commandLine, const Run& how, std::string& why) { return spawnAndWait({"/bin/sh", "-c", commandLine}, how, why); }
 
-  int runUntilDone(const std::string& program, const std::vector<std::string>& arguments, std::string& why)
+  static bool closedInChildren(int (&ends)[2]) // (a pipe, neither end of which a process started meanwhile keeps)
   {
-    int done[2];
 #if defined(__APPLE__)
-    if (pipe(done) != 0 || fcntl(done[0], F_SETFD, FD_CLOEXEC) != 0 || fcntl(done[1], F_SETFD, FD_CLOEXEC) != 0)
+    return pipe(ends) == 0 && fcntl(ends[0], F_SETFD, FD_CLOEXEC) == 0 && fcntl(ends[1], F_SETFD, FD_CLOEXEC) == 0;
 #else
-    if (pipe2(done, O_CLOEXEC) != 0)
+    return pipe2(ends, O_CLOEXEC) == 0;
 #endif
-      return run(program, arguments, Run{}, why);
+  }
+
+  // runUntilDone and readUntilDone (out: what the process prints, read until it lets its stdout go, as sayDone does).
+  static int untilDone(const std::string& program, const std::vector<std::string>& arguments, std::string* out, const fs::path& errorsTo, std::string& why)
+  {
+    int done[2], printed[2] = {-1, -1};
+    if (!closedInChildren(done))
+      return out ? -1 : run(program, arguments, Run{}, why);
+    if (out && !closedInChildren(printed))
+    {
+      close(done[0]);
+      close(done[1]);
+      return -1;
+    }
     // The write end, and only it, goes to the child (posix_spawn's dup2 onto a descriptor without O_CLOEXEC), its number
     // in the child's environment; the parent's copy closed once it is started, so that the read below ends with the
     // child (and with whatever it started that kept the pipe, which takeDoneChannel prevents).
@@ -854,6 +883,10 @@ namespace host
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
     posix_spawn_file_actions_adddup2(&actions, done[1], childEnd);
+    if (out)
+      posix_spawn_file_actions_adddup2(&actions, printed[1], 1);
+    if (!errorsTo.empty())
+      posix_spawn_file_actions_addopen(&actions, 2, errorsTo.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
     std::vector<std::string> variables;
     for (char** e = environ; *e; ++e)
       if (strncmp(*e, "KPP_DONE_FD=", 12) != 0)
@@ -870,11 +903,22 @@ namespace host
     int error = posix_spawnp(&pid, program.c_str(), &actions, nullptr, args.data(), env.data());
     posix_spawn_file_actions_destroy(&actions);
     close(done[1]);
+    if (out)
+      close(printed[1]);
     if (error != 0)
     {
       close(done[0]);
+      if (out)
+        close(printed[0]);
       why = strerror(error);
       return -1;
+    }
+    if (out)
+    {
+      char buffer[65536];
+      for (size_t n; (n = readStream(Stream(printed[0]), buffer, sizeof buffer)) > 0;)
+        out->append(buffer, n);
+      close(printed[0]);
     }
     unsigned char said[4];
     size_t got = 0;
@@ -898,6 +942,17 @@ namespace host
     if (WIFEXITED(status))
       return WEXITSTATUS(status);
     return WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 1;
+  }
+
+  int runUntilDone(const std::string& program, const std::vector<std::string>& arguments, std::string& why)
+  {
+    return untilDone(program, arguments, nullptr, {}, why);
+  }
+
+  int readUntilDone(const std::vector<std::string>& command, const fs::path& errorsTo, std::string& out)
+  {
+    std::string why;
+    return untilDone(command[0], {command.begin() + 1, command.end()}, &out, errorsTo, why);
   }
 
   namespace
