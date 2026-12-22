@@ -1,0 +1,27 @@
+// spec: what an alias or a typedef of a class template gives the template in its type is asked for each instance where it has the template's own name too, `typedef Many<T, N>* Many;`, as where it has another
+// error: an_aliass_own_name_in_its_type_does_not_hide_a_refused_argument_is_error.kpp:13: error: Many<int32, -1>: the requires clause of Many is not satisfied
+// error: an_aliass_own_name_in_its_type_does_not_hide_a_refused_argument_is_error.kpp:18: error: Many<int32, 0>: the requires clause of Many is not satisfied
+template<typename T, i32 N>
+requires(N > 1)
+struct Many
+{
+  i32 own = N;
+};
+template<typename T, i32 N>
+struct Alias
+{
+  using Many = Many<T, N - 2>;
+};
+template<typename T, i32 N>
+struct Typedef
+{
+  typedef Many<T, N * 2>* Many; // (until 2026-12-29 not asked)
+};
+i32 main()
+{
+  Alias<i32, 1> alias;
+  Typedef<i32, 0> defined;
+  (void)alias;
+  (void)defined;
+  return 0;
+}

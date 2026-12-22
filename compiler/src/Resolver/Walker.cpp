@@ -5253,7 +5253,7 @@ auto GlobalScope::Impl::Walker::checkTemplateUsed(NamedType* t, const Lookup& l)
 {
   Span<Decl*> params;
   size_t first = 0;
-  Decl* def = t->name.last().hasTemplateArgs ? impl.argumentsTemplate(t, l, &locals, activeSubst, params, first) : nullptr;
+  Decl* def = t->name.last().hasTemplateArgs ? impl.argumentsTemplate(t, l, activeSubst, params, first) : nullptr;
   if (!def || !file || !def->file || !def->file->tokens || def->file->isImported || def->kind == NodeKind::TemplateParamDecl)
     return false;
   const std::optional<size_t> count = impl.writtenArguments(t->name.last(), ctx(), 0);
@@ -5407,7 +5407,7 @@ auto GlobalScope::Impl::Walker::checkTemplateArgumentCount(NamedType* t, const L
     return;
   Span<Decl*> params;
   size_t enclosing = 0; // (an enclosing class template's, first)
-  Decl* def = impl.argumentsTemplate(t, found, &locals, activeSubst, params, enclosing);
+  Decl* def = impl.argumentsTemplate(t, found, activeSubst, params, enclosing);
   if (!def)
     return;
   if (params.empty())
@@ -5461,7 +5461,7 @@ auto GlobalScope::Impl::Walker::checkValueArgumentsFit(NamedType* t, const Looku
     return;
   Span<Decl*> params;
   size_t first = 0; // (an enclosing class template's: not written here)
-  Decl* def = impl.argumentsTemplate(t, found, &locals, activeSubst, params, first);
+  Decl* def = impl.argumentsTemplate(t, found, activeSubst, params, first);
   if (!def)
     return;
   if (std::none_of(params.begin() + std::min(first, params.size()), params.end(),
@@ -5584,7 +5584,7 @@ auto GlobalScope::Impl::Walker::checkArgumentKinds(NamedType* t, const Lookup& f
     return false;
   Span<Decl*> params;
   size_t at = 0; // (an enclosing class template's parameters first: not written here)
-  if (!impl.argumentsTemplate(t, found, &locals, activeSubst, params, at))
+  if (!impl.argumentsTemplate(t, found, activeSubst, params, at))
     return false;
   bool reported = false;
   auto report = [&](uint32_t token, const std::string& message)
@@ -25438,6 +25438,7 @@ auto GlobalScope::Impl::writtenThroughArguments(Decl* c) -> std::vector<WrittenP
     return parts;
   auto add = [&](Decl* code, Node* n, Scope* scope, const TypePlace& place, bool held = false, bool pack = false)
   {
+    own.typeOf = LocalStack::aliasOf(code);
     if (!n)
       return;
     // (a member of another class is named with a qualifier, or through an object, by an operator too; a constant leaves out parts that
@@ -25733,6 +25734,8 @@ auto GlobalScope::Impl::enterWrittenPart(Walker& w, const Ty* cls, Decl* c, cons
     w.thisType = thisOf(f, w.thisType);
   // (`This` in an enumerator's value: the class around)
   w.locals.enumeratorValuesOf = part.code->kind == NodeKind::EnumDecl && part.scope == part.code->ownScope ? part.scope : nullptr;
+  // (`using Row = Row<T, N>;`: the template around the class)
+  w.locals.typeOf = LocalStack::aliasOf(part.code);
   return mark;
 }
 

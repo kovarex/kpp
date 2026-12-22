@@ -387,6 +387,7 @@
     const Decl* code;
     const Scope* befriending;
     const Scope* enumeratorValuesOf;
+    const Decl* typeOf;
     const Subst* subst;
     size_t bound; // the parameters that subst binds
     const std::vector<ConstBinding>* env; // of a running function
@@ -985,7 +986,7 @@
   TypeContext contextOfLocal(const Decl* d, const TypeContext& ctx, LocalContext& room);
   // Gives ctx, whose locals d, a declaration of a function's body, is among, the locals (kept in room) and the scope that d's
   // text (its type, a constant's initializer) names things in, where a block or a class declares one of its names between d
-  // and the code that names d.
+  // and the code that names d, or where d is an alias whose type names d's own name, which it declares after it.
   void whereDeclared(const Decl* d, TypeContext& ctx, std::optional<LocalStack>& room);
   // The substitution of that alone.
   static const Subst* substOf(const Decl* d, const TypeContext& ctx) { return ctx.locals ? ctx.locals->substOf(d, ctx.subst) : ctx.subst; }
