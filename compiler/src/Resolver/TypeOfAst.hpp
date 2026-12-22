@@ -222,6 +222,9 @@
   // The type of `this` in ctx's code: of the class or enumeration around it under its arguments, with the const and volatile
   // of the member function it is; null where there is no class.
   const Ty* thisTypeIn(const TypeContext& ctx);
+  // Whether that code has an object at e, which is written in it ([expr.prim.this]): a member function that is not static has
+  // one after its name, a data member that is not static in its initializer.
+  static bool hasObjectAt(const LocalStack& locals, const Node* e);
   // Whether what writes() says of a declaration may not form under the arguments s.
   static bool mayNotForm(uint8_t written, const Subst& s);
   // Whether C++ has no type of the kind that a type node of kind `kind` writes, made of `of` ([temp.deduct] 11): a pointer to a

@@ -1,0 +1,33 @@
+// spec: [expr.prim.this] 3: the trailing requires clause of a member function of a class template names the function's object: `requires (requires { this.v.get(); })`, `requires (requires { S::own(); })` and `requires (sizeof(this.v) == 4)`, the object const in a const function
+// found 2026-12-22 by comparing small programs with clang: `requires (requires { this.v.get(); })` was never met, so that the overload without it was called, silently, and `requires (sizeof(this.v) == 4)` was "the requires clause of seven cannot be evaluated for T = A"
+struct A { i32 field = 4; i32 get() const { return 1; } i32 mut() { return 2; } };
+template<typename T> struct S
+{
+  T v;
+  i32 one() requires (requires { this.v.get(); }) { return 1; }
+  i32 one() { return 2; }
+  i32 two() const requires (requires { this.v.mut(); }) { return 1; }
+  i32 two() const { return 2; }
+  i32 three() requires (requires { this.v.mut(); }) { return 1; }
+  i32 three() { return 2; }
+  i32 own() { return 7; }
+  i32 four() requires (requires { S::own(); }) { return 1; }
+  i32 four() { return 2; }
+  i32 five() const requires (requires { S::own(); }) { return 1; }
+  i32 five() const { return 2; }
+  i32 six() const requires (sizeof(S::v) == 4) { return 1; }
+  i32 six() const { return 2; }
+  i32 seven() const requires (sizeof(this.v) == 4) { return 1; }
+  i32 seven() const { return 2; }
+};
+i32 main()
+{
+
+  std::println(S<A>{A()}.one());
+  std::println(S<A>{A()}.two());
+  std::println(S<A>{A()}.three());
+  std::println(S<A>{A()}.four());
+  std::println(S<A>{A()}.five());
+  std::println(S<A>{A()}.six());
+  std::println(S<A>{A()}.seven());
+}
