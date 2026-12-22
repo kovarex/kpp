@@ -48,14 +48,14 @@ void advance(It& it, i64 n)
 template<typename It>
 It next(It it, i64 n = 1)
 {
-  advance(it, n);
+  std::advance(it, n);
   return it;
 }
 
 template<typename It>
 It prev(It it, i64 n = 1)
 {
-  advance(it, -n);
+  std::advance(it, -n);
   return it;
 }
 
@@ -602,12 +602,12 @@ void reverse(It first, It last)
 template<typename It, typename V, typename F>
 It lowerBound(It first, It last, const V& value, F less)
 {
-  i64 count = distance(first, last);
+  i64 count = std::distance(first, last);
   while (count > 0)
   {
     i64 half = count / 2;
     It middle = first;
-    advance(middle, half);
+    std::advance(middle, half);
     if (less(*middle, value))
     {
       first = ++middle;
@@ -629,12 +629,12 @@ It lowerBound(It first, It last, const V& value)
 template<typename It, typename V, typename F>
 It upperBound(It first, It last, const V& value, F less)
 {
-  i64 count = distance(first, last);
+  i64 count = std::distance(first, last);
   while (count > 0)
   {
     i64 half = count / 2;
     It middle = first;
-    advance(middle, half);
+    std::advance(middle, half);
     if (!less(value, *middle))
     {
       first = ++middle;

@@ -150,7 +150,7 @@ public:
   It begin() const { return this.first; }
   It end() const { return this.last; }
   bool empty() const { return this.first == this.last; }
-  i64 size() const { return distance(this.first, this.last); }
+  i64 size() const { return std::distance(this.first, this.last); }
 
 private:
   It first;
@@ -303,20 +303,20 @@ public:
   // begin + n): each the viewed range's iterator's.
   TransformIterator<It, F>& operator+=(i64 n)
   {
-    advance(this.position, n);
+    std::advance(this.position, n);
     return this;
   }
 
   TransformIterator<It, F>& operator-=(i64 n)
   {
-    advance(this.position, -n);
+    std::advance(this.position, -n);
     return this;
   }
 
-  TransformIterator<It, F> operator+(i64 n) const { return TransformIterator<It, F>(next(this.position, n), this.f); }
-  TransformIterator<It, F> operator-(i64 n) const { return TransformIterator<It, F>(next(this.position, -n), this.f); }
+  TransformIterator<It, F> operator+(i64 n) const { return TransformIterator<It, F>(std::next(this.position, n), this.f); }
+  TransformIterator<It, F> operator-(i64 n) const { return TransformIterator<It, F>(std::next(this.position, -n), this.f); }
   decltype(auto) operator[](i64 n) const { return *(this + n); }
-  i64 operator-(const TransformIterator<It, F>& other) const { return distance(other.position, this.position); }
+  i64 operator-(const TransformIterator<It, F>& other) const { return std::distance(other.position, this.position); }
   bool operator==(const TransformIterator<It, F>& other) const { return this.position == other.position; }
   bool operator<(const TransformIterator<It, F>& other) const { return this.position < other.position; }
   bool operator<=(const TransformIterator<It, F>& other) const { return this.position <= other.position; }
@@ -341,7 +341,7 @@ public:
   auto begin() const { return TransformIterator<decltype(this.base.get().begin()), F>(this.base.get().begin(), &this.f); }
   auto end() const { return TransformIterator<decltype(this.base.get().begin()), F>(this.base.get().end(), &this.f); }
   bool empty() const { return this.base.get().begin() == this.base.get().end(); }
-  i64 size() const { return distance(this.base.get().begin(), this.base.get().end()); }
+  i64 size() const { return std::distance(this.base.get().begin(), this.base.get().end()); }
   // The function of the first (last) element, with the reference it returns, as std's
   // view_interface gives them (TerritoryManager's `&getAllTerritories().front()`); the range is
   // not empty, and back() takes a bidirectional one.
@@ -438,7 +438,7 @@ public:
   auto begin() const { return ReverseViewIterator<decltype(this.base.get().end())>(this.base.get().end()); }
   auto end() const { return ReverseViewIterator<decltype(this.base.get().end())>(this.base.get().begin()); }
   bool empty() const { return this.base.get().begin() == this.base.get().end(); }
-  i64 size() const { return distance(this.base.get().begin(), this.base.get().end()); }
+  i64 size() const { return std::distance(this.base.get().begin(), this.base.get().end()); }
 
 private:
   ViewedRange<Range> base;
@@ -525,7 +525,7 @@ public:
 
   i64 size() const
   {
-    i64 all = distance(this.base.get().begin(), this.base.get().end());
+    i64 all = std::distance(this.base.get().begin(), this.base.get().end());
     return all < this.count ? all : this.count;
   }
 
@@ -576,7 +576,7 @@ public:
     if constexpr (isRandomAccessIterator<decltype(first)>)
     {
       i64 all = last - first;
-      advance(first, all < this.count ? all : this.count);
+      std::advance(first, all < this.count ? all : this.count);
       return first;
     }
     for (i64 left = this.count; left > 0 && first != last; --left)
@@ -589,7 +589,7 @@ public:
 
   i64 size() const
   {
-    i64 all = distance(this.base.get().begin(), this.base.get().end());
+    i64 all = std::distance(this.base.get().begin(), this.base.get().end());
     return all < this.count ? 0 : all - this.count;
   }
 

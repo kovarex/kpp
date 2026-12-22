@@ -584,7 +584,7 @@ public:
     }
     if constexpr (isBaseOf<ForwardIteratorTag, typename IteratorTraits<InputIt>::iterator_category>)
     {
-      ContainerSize count = checkedSize(distance(first, last), "vector too long");
+      ContainerSize count = checkedSize(std::distance(first, last), "vector too long");
       if constexpr (isPointer<InputIt> && isSame<RemoveConst<RemovePointer<InputIt>>, T>)
         this.insertCopies(index, first, count);
       else

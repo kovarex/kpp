@@ -312,7 +312,7 @@ public:
     if constexpr (isPointer<InputIt> && isSame<RemoveConst<RemovePointer<InputIt>>, T>)
       this.insertBuilt(index, Copies(first, 1), checkedSize(last - first, "deque too long"));
     else if constexpr (isBaseOf<ForwardIteratorTag, typename IteratorTraits<InputIt>::iterator_category>)
-      this.insertBuilt(index, first, checkedSize(distance(first, last), "deque too long"));
+      this.insertBuilt(index, first, checkedSize(std::distance(first, last), "deque too long"));
     else
     {
       for (ContainerSize at = index; first != last; ++first)

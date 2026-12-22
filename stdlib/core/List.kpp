@@ -382,7 +382,7 @@ public:
   void splice(const_iterator position, List<T>& other, const_iterator first, const_iterator last)
   {
     if (first != last)
-      this.moveNodes(position, other, first, last, &this == &other ? 0 : ContainerSize(distance(first, last)));
+      this.moveNodes(position, other, first, last, &this == &other ? 0 : ContainerSize(std::distance(first, last)));
   }
 
   void splice(const_iterator position, List<T>&& other, const_iterator first, const_iterator last) { this.splice(position, other, first, last); }

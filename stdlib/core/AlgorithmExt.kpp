@@ -291,11 +291,11 @@ It rotate(It first, It middle, It last)
     return first;
   if constexpr (isBidirectionalIterator<It>)
   {
-    i64 moved = distance(middle, last);
+    i64 moved = std::distance(middle, last);
     reverse(first, middle);
     reverse(middle, last);
     reverse(first, last);
-    return next(first, moved);
+    return std::next(first, moved);
   }
   else
   {
@@ -625,7 +625,7 @@ It partition(It first, It last, F predicate)
   first = findIfNot(first, last, predicate);
   if (first == last)
     return first;
-  for (It it = next(first); it != last; ++it)
+  for (It it = std::next(first); it != last; ++it)
     if (predicate(*it))
     {
       iterSwap(first, it);
@@ -645,7 +645,7 @@ It stablePartition(It first, It last, F predicate)
   Vector<T> rejected;
   rejected.push_back(move(*first));
   It out = first;
-  for (It it = next(first); it != last; ++it)
+  for (It it = std::next(first); it != last; ++it)
     if (predicate(*it))
     {
       *out = move(*it);
@@ -674,14 +674,14 @@ bool isPartitioned(It first, It last, F predicate)
 template<typename It, typename F>
 It partitionPoint(It first, It last, F predicate)
 {
-  i64 count = distance(first, last);
+  i64 count = std::distance(first, last);
   while (count > 0)
   {
     i64 half = count / 2;
-    It middle = next(first, half);
+    It middle = std::next(first, half);
     if (predicate(*middle))
     {
-      first = next(middle);
+      first = std::next(middle);
       count -= half + 1;
     }
     else
@@ -1028,7 +1028,7 @@ It1 findEnd(It1 first1, It1 last1, It2 first2, It2 last2, F same)
     if (at == last1)
       return result;
     result = at;
-    first1 = next(at);
+    first1 = std::next(at);
   }
 }
 
@@ -1125,7 +1125,7 @@ Pair<It1, It2> mismatch(It1 first1, It1 last1, It2 first2)
 template<typename It1, typename It2, typename F>
 bool isPermutation(It1 first1, It1 last1, It2 first2, It2 last2, F same)
 {
-  if (distance(first1, last1) != distance(first2, last2))
+  if (std::distance(first1, last1) != std::distance(first2, last2))
     return false;
   for (It1 it = first1; it != last1; ++it)
   {
@@ -1147,7 +1147,7 @@ bool isPermutation(It1 first1, It1 last1, It2 first2, It2 last2)
 template<typename It1, typename It2, typename F>
 bool isPermutation(It1 first1, It1 last1, It2 first2, F same)
 {
-  return isPermutation(first1, last1, first2, next(first2, distance(first1, last1)), same);
+  return isPermutation(first1, last1, first2, std::next(first2, std::distance(first1, last1)), same);
 }
 
 template<typename It1, typename It2>

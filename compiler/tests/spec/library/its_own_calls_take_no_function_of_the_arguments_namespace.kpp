@@ -1,0 +1,37 @@
+// spec: the library's functions call the library's distance, advance and next, never a program's that argument-dependent lookup finds in the namespace of the elements ([global.functions] 4): lowerBound and equalRange over pointers to a type of a namespace with a distance, an advance and a next of its own, a Vector, a Deque and a String made from two such pointers, forEach's and views' iterators, a List's splice of a range
+// found by Blender's conversion (2026-12-22, math_color.cc's std::upper_bound: blender::math's `template<typename T> T distance(const T&, const T&)` made the library's call ambiguous, and one that takes two pointers was called silently)
+namespace geometry {
+
+struct Point
+{
+  i32 x;
+};
+
+template<typename T> T distance(const T& a, const T& b) { return a < b ? b : a; }
+template<typename T> i64 distance(const T* a, const T* b) { std::println("geometry::distance ", b - a); return 1; }
+template<typename T> void advance(const T*& at, i64 n) { std::println("geometry::advance ", n); at += n * 2; }
+template<typename T> const T* next(const T* at, i64 n = 1) { std::println("geometry::next ", n); return at + n * 2; }
+
+}
+
+i32 main()
+{
+  using geometry::Point;
+  const Point points[] = {{1}, {3}, {3}, {5}, {8}, {9}};
+  const Point* first = points;
+  const Point* last = points + 6;
+  auto less = [](const Point& a, const Point& b) { return a.x < b.x; };
+  std::println(std::lowerBound(first, last, Point{5}, less)->x, " ", std::upperBound(first, last, Point{3}, less)->x, " ", std::distance(first, last));
+  auto range = std::equalRange(first, last, Point{3}, less);
+  std::println(range.first - first, " ", range.second - first);
+  std::Vector<Point> vector(first, last);
+  std::Deque<Point> deque(first, last);
+  std::println(vector.size(), " ", deque.size(), " ", vector.back().x, " ", deque[4].x);
+  std::println(std::isSorted(first, last, less), " ", std::adjacentFind(first, last, [](const Point& a, const Point& b) { return a.x == b.x; }) - first);
+  std::println(std::next(first)->x, " ", std::prev(last)->x, " ", geometry::distance(first, last));
+  std::List<Point> list(first, last);
+  std::List<Point> other;
+  other.splice(other.end(), list, list.begin(), list.end());
+  std::println(list.size(), " ", other.size());
+  return 0;
+}
