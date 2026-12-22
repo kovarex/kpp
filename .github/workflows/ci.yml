@@ -1353,6 +1353,11 @@ jobs:
       - name: builds after edits made at random
         run: python3 compiler/tests/random_edits.py
 
+      # A compile server that has ended and that nobody waits for, as in a container (tests/server_ends.py): stopping it, and a
+      # build that it leaves unfinished, wait for no more than its end.
+      - name: a server that has ended
+        run: python3 compiler/tests/server_ends.py
+
       # Many C files compiled by copies of a clang loaded once (tests/loaded_clang.py): the objects of a clang started for each.
       - name: a loaded clang
         run: python3 compiler/tests/loaded_clang.py

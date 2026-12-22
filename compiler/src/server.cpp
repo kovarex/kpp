@@ -21,9 +21,12 @@
 #include <condition_variable>
 #include <ctime>
 #include <fcntl.h>
+#include <fstream>
+#include <iterator>
 #include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
+#include <sstream>
 #include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/types.h>
@@ -864,11 +867,34 @@ namespace
 {
 
 #ifndef _WIN32
+  // Whether process pid has ended. A server's parent is the system's first process, once the client that started it is gone; in a
+  // container that is any program, which may never ask how its children ended: they stay as zombies, whose threads are all gone.
+  bool hasEnded(pid_t pid)
+  {
+    if (kill(pid, 0) != 0 && errno == ESRCH)
+      return true;
+#ifdef __linux__
+    std::ifstream file("/proc/" + std::to_string(pid) + "/stat");
+    const std::string stat((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    const size_t name = stat.rfind(')'); // (`PID (NAME) STATE`, sixteen numbers, then how many threads)
+    if (name == std::string::npos)
+      return false;
+    std::istringstream fields(stat.substr(name + 1));
+    std::string state, threads;
+    fields >> state;
+    for (int i = 0; i < 17; ++i)
+      fields >> threads;
+    return state == "Z" && threads == "1";
+#else
+    return false;
+#endif
+  }
+
   // Waits up to ms for process pid to end (another process's: polled); true when it has.
   bool waitForEnd(pid_t pid, int ms)
   {
     auto start = std::chrono::steady_clock::now();
-    while (kill(pid, 0) == 0 || errno != ESRCH)
+    while (!hasEnded(pid))
     {
       if (std::chrono::steady_clock::now() - start > std::chrono::milliseconds(ms))
         return false;
