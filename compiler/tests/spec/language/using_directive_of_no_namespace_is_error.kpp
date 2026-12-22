@@ -1,0 +1,35 @@
+// spec: a using-directive that names no namespace is an error where it is written, at namespace scope, in a block and in a function template's body, as in C++ ([basic.lookup.udir] 1): a name nothing declares, a class, a variable, a member of a class, a namespace of a namespace that has none of the name
+// until 2026-12-22 nothing was said, and the names it was to bring were looked up without it
+// error: using_directive_of_no_namespace_is_error.kpp:13: error: 'nothing' is not declared
+// error: using_directive_of_no_namespace_is_error.kpp:14: error: 'geometry::missing' is not declared
+// error: using_directive_of_no_namespace_is_error.kpp:15: error: a using-directive names a namespace, and 'geometry::Point' is none
+// error: using_directive_of_no_namespace_is_error.kpp:16: error: a using-directive names a namespace, and 'level' is none
+// error: using_directive_of_no_namespace_is_error.kpp:20: error: 'nowhere' is not declared
+// error: using_directive_of_no_namespace_is_error.kpp:21: error: a using-directive names a namespace, and 'Point' is none
+// error: using_directive_of_no_namespace_is_error.kpp:26: error: 'absent' is not declared
+// error: using_directive_of_no_namespace_is_error.kpp:32: error: a using-directive names a namespace, and 'inner' is none
+namespace geometry { struct Point { i32 x = 1; }; }
+i32 level = 2;
+using namespace nothing;
+namespace deeper { using namespace geometry::missing; }
+using namespace geometry::Point;
+using namespace level;
+
+i32 inBlock()
+{
+  using namespace nowhere;
+  using namespace geometry; { using namespace Point; }
+  return 1;
+}
+template<typename T> T inTemplate(T x)
+{
+  using namespace absent;
+  return x;
+}
+struct Holder
+{
+  i32 inner = 3;
+  i32 read() { using namespace inner; return this.inner; }
+};
+
+i32 main() { return inBlock() + inTemplate(1) + Holder().read(); }

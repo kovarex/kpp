@@ -26,8 +26,8 @@ struct LocalStack
     size_t floor;
     Scope* classScope;
   };
-  // The symbol of an item that is a body's `using namespace N;` (decl the UsingDirectiveDecl):
-  // no name, a namespace for unqualified lookups to try.
+  // The symbol of an item that is a body's `using namespace N;` (decl the NamespaceDecl whose own scope N is, as the
+  // directive's place finds it): no name, a namespace for unqualified lookups to try.
   static constexpr uint32_t usingDirective = UINT32_MAX - 1;
   // The symbol of an item that only carries a nameless local's type for this walk (the hidden
   // object of structured bindings, while their get<i> calls are typed: Walker::tupleBindings).

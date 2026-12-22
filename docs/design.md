@@ -2256,6 +2256,11 @@ by one, again at every upstream update.
   private using-directive (`private using namespace Sky;`) finds its namespace's names for its file's code alone, as a
   using-directive written there finds them for the whole program: at the level of the namespace around both, beside
   that level's names (a type both declare is ambiguous, the functions of a name are one overload set). A
+  using-directive's namespace is looked up among namespaces alone, no variable, member or type of its name hiding it,
+  and through the other using-directives that reach it, written before it or after it at namespace scope (`using
+  namespace lib;` and `using namespace units;` for lib::units); one that names no namespace is an error ("'units' is
+  not declared", "a using-directive names a namespace, and 'Board' is none"), but for one of C++'s namespaces of the
+  library's literal operators (`using namespace std::string_literals;`), which has nothing to bring in. A
   member defined out of line (`i32 Packer::add(i32)`) is its class's. Attributes may stand before it as well as after it, as C++ writes
   them before `static` (`[[noreturn]] private void fail(i32 code)`), and are the declaration's either way. So may
   they before `extern "C"` and the one declaration it gives C's linkage, which C++ refuses: they are that

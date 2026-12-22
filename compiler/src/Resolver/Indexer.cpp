@@ -607,7 +607,10 @@ auto GlobalScope::Impl::pushVisibleLocalAlias(Decl* d, LocalStack& out) -> void
       out.push(static_cast<UsingNameDecl*>(d)->name.last().symbol, target); // `using Graphics::Architecture;`
   }
   else if (d->kind == NodeKind::UsingDirectiveDecl)
-    out.push(LocalStack::usingDirective, d); // `using namespace Verse;`, as the walk has it
+  {
+    if (Scope* named = namespaceNamed(static_cast<UsingDirectiveDecl*>(d)->name, lexicalScopeOf(d), &out, 0); named && named->owner)
+      out.push(LocalStack::usingDirective, named->owner); // `using namespace Verse;`, as the walk has it
+  }
 }
 
 auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalStack& out, int depth, uint32_t element, bool variables) -> void

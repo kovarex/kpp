@@ -255,6 +255,7 @@ void GlobalScope::finishIndex()
       impl->sortEntries(own, ordered, true);
     for (auto& [audience, own] : impl->audienceScopes)
       impl->sortEntries(own, ordered, true);
+    impl->resolveUsingDirectives(ordered);
   }
   // `struct A::B { ... }`: resolve A, then index B inside it. Repeat for nested chains.
   for (int round = 0; round < 4 && !impl->deferredQualified.empty(); ++round)

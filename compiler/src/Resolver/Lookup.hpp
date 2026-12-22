@@ -180,6 +180,15 @@
   void breakBaseCycles(const std::unordered_set<Scope*>& scopes);
 
   void ensureUsing(Scope* ns, int depth);
+  // Every namespace's using-directives, resolved before anything else looks a name up (finishIndex, single-threaded): each
+  // directive's name through the directives found so far, in declaration order, and those that name nothing again until
+  // nothing more is found (`using namespace outer; using namespace inner;` with outer::inner).
+  void resolveUsingDirectives(const std::unordered_set<Scope*>& scopes);
+  // The namespaces that s's using-directives nominate (while resolveUsingDirectives runs, those found so far).
+  const std::vector<Scope*>& nominatedBy(Scope* s, int depth);
+  // The namespace that a using-directive's name names from context ([basic.lookup.udir] 1: only namespaces are considered, so
+  // that a data member of the class around, a function or a variable of the name hides none), an alias's too: null, none.
+  Scope* namespaceNamed(const QualifiedName& name, Scope* context, const LocalStack* locals, int depth);
 
   void ensureUsingEnums(Scope* cls, int depth);
 
@@ -221,7 +230,9 @@
   // A lookup the name of a false `when` declaration stopped (design.md 19): nothing found, and why.
   static Lookup absentStop(const Lookup& l);
 
-  Lookup lookupUnqualified(uint32_t symbol, Scope* context, const LocalStack* locals, int depth, bool qualifierOnly = false);
+  // namespaceOnly: what names no namespace is passed over (namespaceNamed).
+  Lookup lookupUnqualified(uint32_t symbol, Scope* context, const LocalStack* locals, int depth, bool qualifierOnly = false,
+                           bool namespaceOnly = false);
   // The type a NamedType names: an elaborated `struct stat s` passes over a variable or a function
   // of the name, as C++ does ([basic.lookup.elab]).
   Lookup lookupTypeName(const NamedType* t, Scope* context, const LocalStack* locals, int depth, const Subst* subst,
@@ -344,6 +355,7 @@
   {
     uint32_t symbol;
     bool qualifierOnly;
+    bool namespaceOnly;
     Scope* context;
     const ParsedFile* file;
     bool operator==(const ChainKey&) const = default;
@@ -352,7 +364,7 @@
   {
     size_t operator()(const ChainKey& k) const
     {
-      uint64_t h = (uint64_t(k.symbol) << 1 | uint64_t(k.qualifierOnly)) * 0x9E3779B97F4A7C15ull;
+      uint64_t h = (uint64_t(k.symbol) << 2 | uint64_t(k.namespaceOnly) << 1 | uint64_t(k.qualifierOnly)) * 0x9E3779B97F4A7C15ull;
       h = (h ^ reinterpret_cast<uintptr_t>(k.context)) * 0xFF51AFD7ED558CCDull;
       h = (h ^ reinterpret_cast<uintptr_t>(k.file)) * 0xC4CEB9FE1A85EC53ull;
       return size_t(h ^ (h >> 29));
@@ -445,7 +457,7 @@
   KeptShard<ChainAnswer> chainShards[64];
   // Answers are kept from the end of finishIndex.
   std::atomic<bool> answersKept{false};
-  Lookup keptChain(uint32_t symbol, Scope* context, const LocalStack* locals, bool qualifierOnly);
+  Lookup keptChain(uint32_t symbol, Scope* context, const LocalStack* locals, bool qualifierOnly, bool namespaceOnly);
   // Every kept answer, the scope chains' and the declared types' (an index change).
   void forgetKeptAnswers();
   // The declared types kept under a substitution (DeclaredAnswer): an edit's walks or declared types forgotten.
@@ -479,7 +491,7 @@
   std::map<const void*, std::unique_ptr<std::vector<Entry>>> usingOverloads;
   Lookup withNamespaceUsings(const Lookup& l, int depth);
 
-  // The using-directives among a body's locals (LocalStack::usingDirective items), innermost first.
+  // The namespaces a body's using-directives nominate (LocalStack::usingDirective items), innermost first.
   bool lookupInLocalUsings(uint32_t symbol, const LocalStack& locals, Lookup& out, int depth);
 
   // Whether two template arguments are the same: the same type, or constants of the same value

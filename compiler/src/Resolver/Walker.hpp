@@ -327,8 +327,13 @@
     // namespace alias brings them in.
     void checkNotLibrary(const QualifiedName& name, uint32_t token);
     void checkNotLibrary(const Type* type, uint32_t token);
+    void reportLibraryBroughtIn(const Scope* library, uint32_t token);
+    // The namespace that `using namespace N;` names here, null where there is none, which is an error, as a library is.
+    Scope* namespaceOfDirective(const UsingDirectiveDecl* u);
 
     void reportUndeclared(const QualifiedName& name, uint32_t token, const NameExpr* at = nullptr, bool dependentCall = false);
+    // A name's parts, without their template arguments ("outer::Cell").
+    std::string partsText(const QualifiedName& name) const;
     // The names a variable template specialization's arguments write (`hasBig<T, VoidT<typename T::Big>>`): one nothing
     // declares is an error, as in C++ (until 2026-11-10 the specialization silently matched nothing, and its instances were
     // the primary's); one whose qualifier depends on a parameter is its instances' to judge. A class's: walkClass.

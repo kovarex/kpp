@@ -473,10 +473,47 @@ auto GlobalScope::Impl::Walker::checkNotLibrary(const QualifiedName& name, uint3
     return;
   Lookup l = impl.lookupQualified(name, scope, &locals, 0);
   if (l.scope && l.scope->library && l.decl && l.decl->kind == NodeKind::NamespaceDecl)
+    reportLibraryBroughtIn(l.scope, token);
+}
+
+auto GlobalScope::Impl::Walker::reportLibraryBroughtIn(const Scope* library, uint32_t token) -> void
+{
+  std::string name(symbols.name(library->name));
+  impl.reportCheckerError(file, token, "'" + name + "' is a library: its names are written " + name + "::name, never brought in by a using-directive or a namespace alias (design.md 16)");
+}
+
+// Whether name is one of C++'s namespaces of the library's literal operators, or of its name as the conversion writes it
+// (`std::literals`, `std::string_literals`, `std::stringLiterals`, `std::literals::chrono_literals`).
+static bool namesLibraryLiterals(const QualifiedName& name, const SymbolTable& symbols)
+{
+  static constexpr std::string_view around[] = {"std", "chrono", "literals"};
+  static constexpr std::string_view last[] = {"literals",       "string_literals",    "string_view_literals", "chrono_literals", "complex_literals",
+                                              "stringLiterals", "stringViewLiterals", "chronoLiterals",       "complexLiterals"};
+  for (size_t i = 0; i < name.parts.size(); ++i)
   {
-    std::string library(symbols.name(l.scope->name));
-    impl.reportCheckerError(file, token, "'" + library + "' is a library: its names are written " + library + "::name, never brought in by a using-directive or a namespace alias (design.md 16)");
+    const std::string_view part = name.parts[i].symbol == UINT32_MAX ? std::string_view() : symbols.name(name.parts[i].symbol);
+    if (i + 1 < name.parts.size() ? std::find(std::begin(around), std::end(around), part) == std::end(around)
+                                  : std::find(std::begin(last), std::end(last), part) == std::end(last))
+      return false;
   }
+  return true;
+}
+
+auto GlobalScope::Impl::Walker::namespaceOfDirective(const UsingDirectiveDecl* u) -> Scope*
+{
+  Scope* named = impl.namespaceNamed(u->name, scope, &locals, 0);
+  if (u->name.empty() || !file || probing || activeSubst) // (a template's own walk says it)
+    return named;
+  if (!named && namesLibraryLiterals(u->name, symbols))
+    return nullptr; // (its suffixes are known in every file, so it has nothing to bring in: design.md "Literal suffixes")
+  if (named && named->library)
+    reportLibraryBroughtIn(named, u->token);
+  else if (!named && lookupHere(u->name).found == Found::No)
+    reportUndeclared(u->name, u->token);
+  else if (!named)
+    // Until 2026-12-22 nothing was said, and the names it was to bring were looked up without it.
+    impl.reportCheckerError(file, u->token, "a using-directive names a namespace, and '" + partsText(u->name) + "' is none");
+  return named;
 }
 
 auto GlobalScope::Impl::Walker::checkNotLibrary(const Type* type, uint32_t token) -> void
@@ -556,6 +593,14 @@ auto GlobalScope::Impl::Walker::camelCaseNamed(Scope* in, std::string_view spell
     if (candidate != spelled && in->find(impl.symbols.intern(candidate)))
       return candidate;
   return {};
+}
+
+auto GlobalScope::Impl::Walker::partsText(const QualifiedName& name) const -> std::string
+{
+  std::string out;
+  for (size_t i = 0; i < name.parts.size(); ++i)
+    out += (i || name.global ? "::" : "") + std::string(name.parts[i].symbol == UINT32_MAX ? "?" : symbols.name(name.parts[i].symbol));
+  return out;
 }
 
 auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint32_t token, const NameExpr* at, bool dependentCall) -> void
@@ -735,9 +780,7 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
     }
     if (!enumeration && (q.found == Found::No || !q.decl || q.decl->kind != NodeKind::NamespaceDecl || q.ambiguousWith))
       return;
-    std::string spelledName;
-    for (size_t i = 0; i < name.parts.size(); ++i)
-      spelledName += (i ? "::" : name.global ? "::" : "") + std::string(name.parts[i].symbol == UINT32_MAX ? "?" : symbols.name(name.parts[i].symbol));
+    const std::string spelledName = partsText(name);
     std::string message = "'" + spelledName + "' is not declared";
     // (another file's private name in the namespace, or a package's, a library's, a list's, design.md 15)
     if (std::string hidden = !enumeration && q.scope && name.parts[name.parts.size() - 1].symbol != UINT32_MAX
@@ -19110,9 +19153,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
     case NodeKind::UsingDirectiveDecl:
     {
       auto* u = static_cast<UsingDirectiveDecl*>(d);
-      checkNotLibrary(u->name, u->token);
-      Lookup l = impl.lookupQualified(u->name, scope, &locals, 0);
-      if (l.found == Found::No)
+      if (!namespaceOfDirective(u))
       {
         ++stats.typesUnresolved;
         countUnresolved(u->name, u->token);
@@ -19279,8 +19320,8 @@ auto GlobalScope::Impl::Walker::declareLocal(Decl* d) -> void
       locals.push(static_cast<UsingAliasDecl*>(d)->name, d);
       break;
     case NodeKind::UsingDirectiveDecl: // `using namespace Helpers;`
-      checkNotLibrary(static_cast<UsingDirectiveDecl*>(d)->name, d->token);
-      locals.push(LocalStack::usingDirective, d);
+      if (Scope* named = namespaceOfDirective(static_cast<UsingDirectiveDecl*>(d)); named && named->owner)
+        locals.push(LocalStack::usingDirective, named->owner);
       break;
     case NodeKind::UsingNameDecl:
     {

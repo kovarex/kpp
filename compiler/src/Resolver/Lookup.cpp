@@ -925,13 +925,10 @@ auto GlobalScope::Impl::ensureUsing(Scope* ns, int depth) -> void
     std::vector<Scope*> scopes;
     for (UsingDirectiveDecl* u : ns->usingDirectives)
     {
-      // Each namespace once, where its first directive puts it: a namespace reopened in many headers, each writing
-      // `using namespace UE::Math;` in it (Unreal's GeometryCore, UE::Geometry), was searched once per directive by
-      // every lookup that reached it (converting Unreal's Core with GeometryCore: 331 s, of it 314 s resolving; 24 s).
       const LocalStack ofDirective(u);
-      Lookup l = lookupQualified(u->name, lexicalScopeOf(u), &ofDirective, depth + 1);
-      if (l.scope && l.scope != ns && std::find(scopes.begin(), scopes.end(), l.scope) == scopes.end())
-        scopes.push_back(l.scope);
+      Scope* named = namespaceNamed(u->name, lexicalScopeOf(u), &ofDirective, depth + 1);
+      if (named && named != ns && std::find(scopes.begin(), scopes.end(), named) == scopes.end())
+        scopes.push_back(named);
     }
     ns->usingScopes = std::move(scopes);
     ns->usingState.store(2, std::memory_order_release);
@@ -939,6 +936,80 @@ auto GlobalScope::Impl::ensureUsing(Scope* ns, int depth) -> void
   }
   // Being resolved elsewhere: proceed without using-directives rather than risk a deadlock.
   ++lookupCuts;
+}
+
+auto GlobalScope::Impl::resolveUsingDirectives(const std::unordered_set<Scope*>& scopes) -> void
+{
+  std::vector<Scope*> namespaces;
+  std::vector<std::pair<UsingDirectiveDecl*, Scope*>> left;
+  for (Scope* s : scopes)
+    if (s->kind == ScopeKind::Namespace && s->usingState.load(std::memory_order_relaxed) == 0)
+      for (UsingDirectiveDecl* u : s->usingDirectives)
+        left.push_back({u, s});
+  std::sort(left.begin(), left.end(), [](const auto& a, const auto& b) { return declaredBefore(a.first, b.first); });
+  for (auto& [u, s] : left)
+    if (s->usingState.exchange(3, std::memory_order_relaxed) == 0)
+    {
+      noteRelations(s);
+      namespaces.push_back(s);
+    }
+  for (bool more = true; more && !left.empty();)
+  {
+    more = false;
+    std::vector<std::pair<UsingDirectiveDecl*, Scope*>> none;
+    for (auto& [u, s] : left)
+    {
+      RecordInto into(&s->relationDeps);
+      const LocalStack ofDirective(u);
+      Scope* named = namespaceNamed(u->name, lexicalScopeOf(u), &ofDirective, 0);
+      if (!named)
+      {
+        none.push_back({u, s});
+        continue;
+      }
+      more = true;
+      // Each namespace once, where its first directive puts it: a namespace reopened in many headers, each writing
+      // `using namespace UE::Math;` in it (Unreal's GeometryCore, UE::Geometry), was searched once per directive by
+      // every lookup that reached it (converting Unreal's Core with GeometryCore: 331 s, of it 314 s resolving; 24 s).
+      if (named != s && std::find(s->usingScopes.begin(), s->usingScopes.end(), named) == s->usingScopes.end())
+        s->usingScopes.push_back(named);
+    }
+    left = std::move(none);
+  }
+  for (Scope* s : namespaces)
+    s->usingState.store(2, std::memory_order_release);
+}
+
+auto GlobalScope::Impl::nominatedBy(Scope* s, int depth) -> const std::vector<Scope*>&
+{
+  static const std::vector<Scope*> none;
+  if (s->usingDirectives.empty())
+    return none;
+  if (s->usingState.load(std::memory_order_acquire) == 3) // (resolveUsingDirectives, on this thread alone)
+    return ++lookupCuts, s->usingScopes;
+  ensureUsing(s, depth);
+  return s->usingState.load(std::memory_order_acquire) == 2 ? s->usingScopes : none;
+}
+
+auto GlobalScope::Impl::namespaceNamed(const QualifiedName& name, Scope* context, const LocalStack* locals, int depth) -> Scope*
+{
+  Scope* in = name.global ? &root : nullptr;
+  if (name.empty() || name.typeQualifier || depth > maxNestedLevels)
+    return nullptr;
+  for (const NamePart& part : name.parts)
+  {
+    if (part.special != 0 || part.symbol == UINT32_MAX || part.hasTemplateArgs)
+      return nullptr;
+    Lookup l;
+    if (!in)
+      l = lookupUnqualified(part.symbol, context, locals, depth, true, true);
+    else
+      lookupInScopeOrPrivate(in, context, part.symbol, l, depth, locals);
+    if (!l.scope || l.scope->kind != ScopeKind::Namespace)
+      return nullptr;
+    in = l.scope;
+  }
+  return in;
 }
 
 auto GlobalScope::Impl::ensureUsingEnums(Scope* cls, int depth) -> void
@@ -1153,12 +1224,11 @@ auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, in
 
 auto GlobalScope::Impl::lookupThroughUsings(Scope* s, uint32_t symbol, Lookup& out, int depth, std::vector<Scope*>& seen) -> bool
 {
-  ensureUsing(s, depth);
-  if (s->usingState.load(std::memory_order_acquire) != 2 || depth > maxNestedLevels)
+  if (depth > maxNestedLevels)
     return false;
   bool any = false;
   Lookup absent; // (a namespace where the name is a false `when`'s: no using's there, and what the lookup says if none finds it)
-  for (Scope* u : s->usingScopes)
+  for (Scope* u : nominatedBy(s, depth))
   {
     if (std::find(seen.begin(), seen.end(), u) != seen.end())
       continue;
@@ -1325,7 +1395,8 @@ auto GlobalScope::Impl::typeHolds(const Node* type, const Node* t, int depth) ->
   }
 }
 
-auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const LocalStack* locals, int depth, bool qualifierOnly) -> Lookup
+auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const LocalStack* locals, int depth, bool qualifierOnly,
+                                          bool namespaceOnly) -> Lookup
 {
   const bool chainAsked = computingChain; // (keptChain computing the scope chain's answer: not looked up in it again)
   computingChain = false;
@@ -1413,9 +1484,33 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
     return target.found == Found::Member && !target.ambiguousWith && plainAliasType(target.decl) && target.foundIn &&
            target.foundIn->kind == ScopeKind::Class && !sameEverywhere(target.foundIn);
   };
-  // A scope's entry of the name, or (qualifierOnly) the one of them that names a scope.
+  // (namespaceOnly) Whether a declaration is a namespace, or an alias of one: l is it then.
+  auto namesNamespace = [&](Decl* d, Scope* of, Lookup& l)
+  {
+    if (!d || (d->kind != NodeKind::NamespaceDecl && d->kind != NodeKind::UsingAliasDecl))
+      return false;
+    Scope* named = of ? of : d->ownScope ? d->ownScope : scopeOfEntry(Entry{d, nullptr}, depth + 1);
+    if (!named || named->kind != ScopeKind::Namespace)
+      return false;
+    l.decl = d;
+    l.scope = named;
+    l.overloads = nullptr;
+    return true;
+  };
+  // A scope's entry of the name, or (qualifierOnly) the one of them that names a scope, or (namespaceOnly) a namespace.
   auto found = [&](Lookup& l)
   {
+    if (namespaceOnly)
+    {
+      if (namesNamespace(l.decl, l.scope, l))
+        return true;
+      if (l.overloads)
+        for (const Entry& e : *l.overloads)
+          if (namesNamespace(e.decl, e.scope, l))
+            return true;
+      l = Lookup{};
+      return false;
+    }
     if (!qualifierOnly || namesScope(l.decl) || usingScope(l.decl, l) || usingOfTemplateAlias(l.decl))
       return true;
     if (l.overloads)
@@ -1479,6 +1574,15 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
       const LocalStack::Item& item = locals->items[i];
       if (item.symbol != symbol)
         continue;
+      if (namespaceOnly)
+      {
+        Lookup alias; // (`namespace shorter = some::longer;` in a block)
+        if (!namesNamespace(item.decl, nullptr, alias))
+          continue;
+        out = alias;
+        out.found = Found::Local;
+        return true;
+      }
       if (qualifierOnly && !namesScope(item.decl))
       {
         // (a block's using-declaration whose target is itself one: Walker::declareLocal pushes what it names, which may be
@@ -1546,7 +1650,7 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
   // code does, of whose function or class the answer is (a name private to a list).
   if (!chainAsked && !frames && !listed && answersKept.load(std::memory_order_relaxed) &&
       !(locals && std::any_of(locals->items.begin(), locals->items.end(), [](const LocalStack::Item& i) { return i.symbol == LocalStack::usingDirective; })))
-    return keptChain(symbol, context, locals, qualifierOnly);
+    return keptChain(symbol, context, locals, qualifierOnly, namespaceOnly);
   // A using-directive makes the nominated namespace's names visible as if declared in the nearest namespace enclosing
   // both the directive and that namespace ([namespace.udir] 2), and those of the namespaces its own directives nominate,
   // transitively, each in the nearest namespace enclosing both the directive and that one ([namespace.udir] 4): lexit's
@@ -1569,28 +1673,17 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
       if (std::any_of(nominated.begin(), nominated.end(), [&](const std::pair<Scope*, Scope*>& n) { return n.second == v; }))
         continue;
       nominated.push_back({enclosingBoth(s, v), v});
-      if (v->usingDirectives.empty())
-        continue;
-      ensureUsing(v, depth + 1);
-      if (v->usingState.load(std::memory_order_acquire) == 2)
-        queue.insert(queue.end(), v->usingScopes.rbegin(), v->usingScopes.rend());
+      const std::vector<Scope*>& further = nominatedBy(v, depth + 1);
+      queue.insert(queue.end(), further.rbegin(), further.rend());
     }
   };
   // (the namespaces the directives of the blocks around the name nominate, the innermost first)
   auto localUsingScopes = [&]()
   {
     std::vector<Scope*> scopes;
-    for (size_t i = locals->items.size(); i-- > 0 && depth <= 16;)
-    {
-      const LocalStack::Item& item = locals->items[i];
-      if (item.symbol != LocalStack::usingDirective || !item.decl || item.decl->kind != NodeKind::UsingDirectiveDecl)
-        continue;
-      auto* u = static_cast<UsingDirectiveDecl*>(item.decl);
-      const LocalStack ofDirective(u);
-      Lookup ns = lookupQualified(u->name, lexicalScopeOf(u), &ofDirective, depth + 1);
-      if (ns.scope && ns.scope->kind == ScopeKind::Namespace)
-        scopes.push_back(ns.scope);
-    }
+    for (size_t i = locals->items.size(); i-- > 0;)
+      if (locals->items[i].symbol == LocalStack::usingDirective)
+        scopes.push_back(locals->items[i].decl->ownScope);
     return scopes;
   };
   for (Scope* s = context, *passed = nullptr; s; passed = s, s = s->parent)
@@ -1631,6 +1724,8 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
     }
     if (s->kind != ScopeKind::Namespace)
     {
+      if (namespaceOnly)
+        continue; // (a class has no namespace)
       // A class around the name: its own members and its bases', but not those of a base that depends
       // on its template parameters, which C++ looks for where the template is written ([temp.dep] 3;
       // design.md 23c: `this->x` reaches them). (Until 2026-11-07 the primary template's member was
@@ -1646,22 +1741,14 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
     // names (a name both declare is ambiguous, functions of it are one overload set: `twice(x)` with
     // ::twice(double) and Helpers::twice(int)), and hidden by what the namespaces in between declare.
     if (!s->usingDirectives.empty())
-    {
-      ensureUsing(s, depth);
-      if (s->usingState.load(std::memory_order_acquire) == 2)
-        nominate(s, s->usingScopes);
-    }
+      nominate(s, nominatedBy(s, depth));
     // A file's private using-directive (`private using namespace tvg;`, design.md 15) is the namespace's it is written in
     // for that file alone: the names it finds are visible here, as the namespace's own directive's are, from the file's
     // code only (a converted C++ header's directive, which C++ has in the translation units that read the header).
     if (s == &root || anyNamespacePrivate.load(std::memory_order_relaxed))
     {
       if (Scope* mine = filePrivateScopeIn(nameFile(), s); mine && !mine->usingDirectives.empty())
-      {
-        ensureUsing(mine, depth);
-        if (mine->usingState.load(std::memory_order_acquire) == 2)
-          nominate(s, mine->usingScopes);
-      }
+        nominate(s, nominatedBy(mine, depth));
     }
     Lookup own;
     bool ownFound = lookupInScope(s, symbol, own, depth, false) && found(own);
@@ -1720,9 +1807,9 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
   return out;
 }
 
-auto GlobalScope::Impl::keptChain(uint32_t symbol, Scope* context, const LocalStack* locals, bool qualifierOnly) -> Lookup
+auto GlobalScope::Impl::keptChain(uint32_t symbol, Scope* context, const LocalStack* locals, bool qualifierOnly, bool namespaceOnly) -> Lookup
 {
-  ChainKey key{symbol, qualifierOnly, context, privateFileFor(context, locals)};
+  ChainKey key{symbol, qualifierOnly, namespaceOnly, context, privateFileFor(context, locals)};
   if (context && context->privateTo && context->privateTo == key.file)
     key.context = context->parent; // (the file's private names there stand before the namespace's for it: one answer)
   size_t hash = ChainKeyHash()(key);
@@ -1742,7 +1829,7 @@ auto GlobalScope::Impl::keptChain(uint32_t symbol, Scope* context, const LocalSt
   uint64_t cuts = lookupCuts;
   const LocalStack ofFile(key.file);
   computingChain = true;
-  Lookup found = lookupUnqualified(symbol, key.context, &ofFile, 0, qualifierOnly);
+  Lookup found = lookupUnqualified(symbol, key.context, &ofFile, 0, qualifierOnly, namespaceOnly);
   if (!evaluation.tripped() && !evaluation.cutFromOutside() && lookupCuts == cuts)
     shard.keep(std::make_unique<ChainAnswer>(ChainAnswer{key, hash, found, collected.uses, evaluation.needed()}), same);
   return found;
@@ -2322,16 +2409,8 @@ auto GlobalScope::Impl::withNamespaceUsings(const Lookup& l, int depth) -> Looku
 auto GlobalScope::Impl::lookupInLocalUsings(uint32_t symbol, const LocalStack& locals, Lookup& out, int depth) -> bool
 {
   for (size_t i = locals.items.size(); i-- > 0;)
-  {
-    const LocalStack::Item& item = locals.items[i];
-    if (item.symbol != LocalStack::usingDirective || !item.decl || item.decl->kind != NodeKind::UsingDirectiveDecl || depth > 16)
-      continue;
-    auto* u = static_cast<UsingDirectiveDecl*>(item.decl);
-    const LocalStack ofDirective(u);
-    Lookup ns = lookupQualified(u->name, lexicalScopeOf(u), &ofDirective, depth + 1);
-    if (ns.scope && ns.scope->kind == ScopeKind::Namespace && lookupInScope(ns.scope, symbol, out, depth + 1))
+    if (locals.items[i].symbol == LocalStack::usingDirective && lookupInScope(locals.items[i].decl->ownScope, symbol, out, depth + 1))
       return true;
-  }
   return false;
 }
 

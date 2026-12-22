@@ -1,0 +1,23 @@
+// spec: a using-directive of one of C++'s namespaces of the library's literal operators, which converted code keeps, is no error and brings nothing in: the suffixes are known in every file without it (design.md, "Literal suffixes"); a namespace of the program with such a name is one as any other
+using namespace std::literals;
+using namespace literals::string_view_literals;
+namespace units { namespace literals { i32 half(i32 n) { return n / 2; } } }
+
+i32 inBlock()
+{
+  using namespace std::stringLiterals;
+  return i32("four"s.size());
+}
+template<typename T> T inTemplate(T x)
+{
+  using namespace std::string_literals;
+  return x + T("abcde"s.size());
+}
+
+i32 main()
+{
+  using namespace std::literals::chrono_literals;
+  using namespace units::literals;
+  std::println("abc"sv.size(), " ", inBlock(), " ", inTemplate(1), " ", half(14));
+  return 0;
+}

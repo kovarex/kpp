@@ -497,8 +497,9 @@ Container::value_type first(const Container& container) { return container[0]; }
 - **C++:** `"text"sv` and `"text"s` call the standard library's `operator""sv` and `operator""s`, found only after
   `using namespace std::literals;` (or one of its inline namespaces).
 - **kpp:** they are a `std::StringView` and a `std::String` (`L"text"s` a `std::WString`) in every file, with no
-  using-directive, which kpp has none of for a library. Any other suffix that does not start with `_` is an error, as
-  in C++, and a program's literal operators keep the `_` (`operator""_km`).
+  using-directive, which kpp has none of for a library; C++'s of these namespaces, where converted code keeps it,
+  brings nothing in. Any other suffix that does not start with `_` is an error, as in C++, and a program's literal
+  operators keep the `_` (`operator""_km`).
 - **Why:** a library has no per-file imports (design 16), and converted code keeps C++'s `"text"sv`.
 - **See:** [design 4][d4]; specs `language/string_literal_sv_suffix_is_a_string_view`,
   `language/string_literal_s_suffix_is_a_string`, `language/string_literal_unknown_suffix_is_error`.
