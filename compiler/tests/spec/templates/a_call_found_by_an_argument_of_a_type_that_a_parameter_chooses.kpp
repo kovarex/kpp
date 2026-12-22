@@ -1,0 +1,33 @@
+// spec: a call in a template whose function only its argument finds ([basic.lookup.argdep]) is looked up in the instances where the argument's type is one that a parameter chooses, behind a reference, a pointer or a const
+// found by Lyra's conversion (2026-12-22, SceneQuery.cpp's TSQTraits, whose hit buffer is chosen by a constant and given to PhysicsCore's GetHasBlock)
+namespace hits
+{
+  template<typename T> struct Buffer { T hit; };
+  template<typename T> bool hasBlock(const Buffer<T>&) { return true; }
+  template<typename T> T* block(Buffer<T>& buffer) { return &buffer.hit; }
+  template<typename T> T held(const Buffer<T>* buffer) { return buffer->hit; }
+}
+template<typename T> struct Many : public hits::Buffer<T> { };
+
+template<typename T, bool MANY>
+struct Traits
+{
+  using BufferType = std::Conditional<MANY, Many<T>, hits::Buffer<T>>;
+  static i32 count(const BufferType& buffer) { return hasBlock(buffer) ? 1 : 0; }
+  static T* get(BufferType& buffer) { return block(buffer); }
+  static T of(const BufferType* buffer) { return held(buffer); }
+};
+
+template<bool MANY>
+i32 first(const std::Conditional<MANY, Many<i32>, hits::Buffer<i32>>& buffer) { return hasBlock(buffer) ? held(&buffer) : 0; }
+
+i32 main()
+{
+  Traits<i32, true>::BufferType many;
+  many.hit = 5;
+  Traits<i64, false>::BufferType one;
+  one.hit = 7;
+  *Traits<i64, false>::get(one) += 1;
+  std::println(Traits<i32, true>::count(many), " ", Traits<i32, true>::of(&many), " ", Traits<i64, false>::of(&one), " ", first<true>(many));
+  return 0;
+}
