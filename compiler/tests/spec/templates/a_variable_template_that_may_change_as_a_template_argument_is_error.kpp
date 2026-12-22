@@ -1,0 +1,10 @@
+// spec: [expr.const] 5.9, [temp.arg.nontype] 2: a variable template that is neither constexpr nor const is no constant template argument, a function's: found 2026-12-22 by comparing small programs with clang: `give<notConstant<i32>>()` was the instance for the variable's initializer, silently
+// error: a_variable_template_that_may_change_as_a_template_argument_is_error.kpp:9: error: codegen does not support emitting the function template give without its argument N yet (in main())
+template<typename T> i32 notConstant = 5;
+template<typename T> const i32 constant = 6;
+template<i32 N> i32 give() { return N; }
+i32 main()
+{
+  std::println(give<constant<i32>>());
+  std::println(give<notConstant<i32>>());
+}

@@ -1,0 +1,26 @@
+// spec: [expr.const] 5.9, [basic.start.static] 2: a variable template that is neither constexpr nor const is no constant: what reads it, a constant variable's and a static local's initializer, a condition, a switch, reads what the program stored in it
+// found 2026-12-22 by comparing small programs with clang: `static const i32 s = notConstant<i32>;` had the value of the variable's initializer, not the one stored in it before, silently
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<typename T> i32 notConstant = 5;
+template<typename T> bool flag = false;
+struct S { template<typename T> static inline i32 member = 7; };
+constexpr i32 twice(i32 x) { return x * 2; }
+template<typename T> i32 viaTemplate() { const i32 c = notConstant<T>; return c; }
+i32 main()
+{
+  notConstant<i32> = 9;
+  S::member<i32> = 10;
+  flag<i32> = true;
+  const i32 c = notConstant<i32>;
+  const i32 d = twice(notConstant<i32>);
+  const i32 e = S::member<i32> + 1;
+  const bool f = flag<i32>;
+  std::println(c, " ", d, " ", e, " ", f ? 1 : 0, " ", viaTemplate<i32>(), " ", flag<i32> ? 1 : 0, " ", notConstant<i32> == 5 ? 1 : 0);
+  static const i32 s = notConstant<i32>;
+  std::println(s, " ", noexcept(notConstant<i32>) ? 1 : 0);
+  if (flag<i32>)
+    std::println("set");
+  switch (notConstant<i32>) { case 5: std::println("five"); case 9: std::println("nine"); }
+  for (i32 i = 0; i < notConstant<i32> - 7; ++i)
+    std::println(i);
+}
