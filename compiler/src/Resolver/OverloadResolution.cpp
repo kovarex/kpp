@@ -3536,6 +3536,13 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
   if (f)
     for (Decl* p : f->params)
       probe.locals.push(static_cast<ParamDecl*>(p)->name, p);
+  // Without arguments a template's code is typed as the template's own walk types it, which has the parameters of the classes
+  // around it in scope too. (Until 2026-12-22 as plain code where the context held none of them: a call whose choice is the
+  // arguments' was an error, "ambiguous", or the first function's.)
+  if (!ctx.subst)
+    for (const Decl* d = probe.locals.code; d; d = d->parent)
+      for (Decl* p : d->templateParams)
+        probe.locals.push(LocalStack::parameterInScope, p);
   // The parameters and locals of a function that e names, as the walk bound them, where the context does not hold them (a
   // type in a function's body typed anew under an instance's arguments where the code generator or the evaluator asks,
   // whose context has the body's aliases, not its variables): found first, as where e is written. (One the context holds,
