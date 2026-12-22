@@ -20,7 +20,7 @@ public:
   static const ContainerSize npos = ContainerSize(-1);
 
   StringView() noexcept {}
-  implicit StringView(const char* text) : chars(text), byteCount(text ? checkedSize(strlen(text), "string too long") : 0) {}
+  implicit StringView(const char* text) : chars(text), byteCount(text ? strlen(text) : 0) {}
   StringView(const char* text, ContainerSize count) : chars(text), byteCount(count) {}
   // The bytes of [first, last) (std::string_view's constructor of an iterator and a sentinel), a char array's
   // std::begin and std::end or a Span's, a String's or a Vector's begin() and end(); LengthError when last is

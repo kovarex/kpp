@@ -29,9 +29,10 @@ const ContainerSize maxContainerSize = ContainerSize(-1) - 1;
 [[noreturn]] [[noinline]] void throwLengthError(const char* what) { throw LengthError(String(what)); }
 [[noreturn]] [[noinline]] void throwBadAlloc() { throw BadAlloc(); }
 
-// count as a container size: a count from outside the container (a strlen, a pointer range, a
-// distance), of any integer type. LengthError when it is negative or past maxContainerSize, as
-// std's length_error for a negative count converted to a size_t past max_size().
+// count as a container size: a count from outside the container (a pointer range, a distance), of
+// any integer type. LengthError when it is negative or past maxContainerSize, as std's
+// length_error for a negative count converted to a size_t past max_size(). (A strlen is taken as it
+// is: no text in memory is that long.)
 template<typename N>
 ContainerSize checkedSize(N count, const char* what)
 {

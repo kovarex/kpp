@@ -36,7 +36,7 @@ namespace filesystem
     path(const wchar_t* first, const wchar_t* last) : text(first, last) {}
     // From UTF-8 (where C++ on Windows reads a narrow string in the ANSI code page).
     implicit path(const String& source) : text(widenUtf8(source.data(), source.size())) {}
-    implicit path(const char* source) : text(widenUtf8(source, checkedSize(strlen(source), "string too long"))) {}
+    implicit path(const char* source) : text(widenUtf8(source, strlen(source))) {}
     implicit path(StringView source) : text(widenUtf8(source.data(), source.size())) {}
     path(const char* first, const char* last) : text(widenUtf8(first, checkedSize(last - first, "string too long"))) {}
 
@@ -60,7 +60,7 @@ namespace filesystem
 
     path& operator=(const char* source)
     {
-      this.text = widenUtf8(source, checkedSize(strlen(source), "string too long"));
+      this.text = widenUtf8(source, strlen(source));
       return this;
     }
 
@@ -173,7 +173,7 @@ namespace filesystem
 
     path& operator+=(const char* s)
     {
-      this.text.append(widenUtf8(s, checkedSize(strlen(s), "string too long")));
+      this.text.append(widenUtf8(s, strlen(s)));
       return this;
     }
 

@@ -66,8 +66,8 @@ converted to a size is past it, as in C++.
 A block malloc cannot give throws BadAlloc, as std's operator new does. Each path gets the check
 it needs:
 - a size plus what is added to it goes through sizeSum, which never forms a wrapping sum;
-- a count from outside the container (strlen, a pointer range, distance) goes through
-  checkedSize: LengthError when negative or past the limit;
+- a count from outside the container (a pointer range, distance) goes through checkedSize:
+  LengthError when negative or past the limit (a strlen needs none: no text in memory is that long);
 - doubling stops at maxContainerSize (grownCapacity);
 - HashMap and HashSet have at most a power of two of slots, half the size range (2^63), which
   hold 3/4 as many entries;

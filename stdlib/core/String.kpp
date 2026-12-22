@@ -35,7 +35,7 @@ public:
   using const_pointer = const char*;
 
   String() noexcept { this.becomeEmpty(); }
-  implicit String(const char* text) { this.initialize(text, checkedSize(strlen(text), "string too long")); }
+  implicit String(const char* text) { this.initialize(text, strlen(text)); }
   implicit String(StringView text) { this.initialize(text.data(), text.size()); }
   String(const char* text, ContainerSize count) { this.initialize(text, count); }
   String(const char* first, const char* last) { this.initialize(first, checkedSize(last - first, "string too long")); }
@@ -323,7 +323,7 @@ public:
     return this.insertUnaliased(index, text, count);
   }
 
-  String& insert(ContainerSize index, const char* text) { return this.insert(index, text, checkedSize(strlen(text), "string too long")); }
+  String& insert(ContainerSize index, const char* text) { return this.insert(index, text, strlen(text)); }
 
   // Inserts [first, last) before the character position points at.
   char* insert(char* position, const char* first, const char* last)
@@ -363,7 +363,7 @@ public:
   // The text may be part of this string (std::string::replace): it is the text as it was before the call.
   String& replace(ContainerSize index, ContainerSize count, const char* text)
   {
-    return this.replace(index, count, text, checkedSize(strlen(text), "string too long"));
+    return this.replace(index, count, text, strlen(text));
   }
 
   String& replace(ContainerSize index, ContainerSize count, const String& text) { return this.replace(index, count, text.data(), text.size()); }
@@ -769,7 +769,7 @@ public:
   // The other forms of std::string's assign: the bytes of [first, last) (TCPSocket's
   // `result.assign(buffer, buffer + received)`), a C string, another String, count copies of c.
   String& assign(const char* first, const char* last) { return this.assign(first, checkedSize(last - first, "string too long")); }
-  String& assign(const char* text) { return this.assign(text, checkedSize(strlen(text), "string too long")); }
+  String& assign(const char* text) { return this.assign(text, strlen(text)); }
   String& assign(const String& other) { return this.assign(other.data(), other.size()); }
 
   // Up to count bytes of other from index; OutOfRange when index > other.size().
@@ -819,7 +819,7 @@ public:
     return this;
   }
 
-  String& append(const char* text) { return this.append(text, checkedSize(strlen(text), "string too long")); }
+  String& append(const char* text) { return this.append(text, strlen(text)); }
   // The bytes of [first, last) (cxxopts' `s.append(begin, end)`).
   String& append(const char* first, const char* last) { return this.append(first, checkedSize(last - first, "string too long")); }
   String& append(const String& other) { return this.append(other.data(), other.size()); }
@@ -1099,7 +1099,7 @@ bool operator>=(const char* left, const String& right) { return right.compare(le
 
 String operator+(const char* left, const String& right)
 {
-  ContainerSize leftLength = checkedSize(strlen(left), "string too long");
+  ContainerSize leftLength = strlen(left);
   String result;
   result.reserve(sizeSum(leftLength, right.size(), "string too long"));
   result.append(left, leftLength);
