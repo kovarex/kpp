@@ -1,0 +1,4 @@
+// (another translation unit's class and function of the same names, which tool.cpp never reads)
+struct Box { i32 size = 50; };
+private i32 scale(i32 v) { return v * 1000; }
+i32 other() { return Box().size * 14 + scale(0); }

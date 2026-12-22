@@ -1,0 +1,6 @@
+namespace geo
+{
+  struct Index { i32 a = 1; i32 sum() const { return this->a * 2; } };
+  inline i32 area(const Index& i) { return i.a * 10; }
+  namespace inner { inline i32 scale(i32 v) { return v * 3; } struct Box { i32 size = 5; }; }
+}

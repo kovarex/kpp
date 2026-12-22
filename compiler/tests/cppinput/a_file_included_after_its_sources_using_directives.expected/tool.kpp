@@ -1,0 +1,9 @@
+// cppinput: a file that a source file includes after its own using-directives and using-declarations: its names are found through them, as C++'s translation unit has it
+// Unreal's sources include their tests and generated code (`*.inl`) so. Another file, which this translation unit never reads,
+// declares a function that a directive finds and a class that a using-declaration names.
+private using geo::inner::Box;
+i32 own(const geo::Index& i) { return geo::area(i); }
+i32 main()
+{
+  return own(geo::Index()) == 10 && testArea() == 12 && testBox() == 5 && testScale() == 21 && early() == 4 && other() == 700 ? 0 : 1;
+}

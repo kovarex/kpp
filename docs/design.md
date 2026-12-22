@@ -2591,7 +2591,9 @@ by one, again at every upstream update.
   writes it private too, at its start: the files that include it, directly or not, and the files that every
   translation unit reading one of those reads after it. Global, it would be every file's in kpp's one program, where
   C++ has it in those translation units alone, and its names would meet other files' names of the same spelling, or
-  overload their functions.
+  overload their functions. A source file's directives and using-declarations at file scope reach the files that it
+  includes after them the same way (`using namespace lib::shapes;`, then `#include "Shapes_Tests.inl"`): such a file writes
+  them private at its start where every translation unit that reads it has them before it.
 - A header's using-directive in a namespace's block stays, and kpp finds its names in every file, where C++ finds them in
   the translation units that read the header. In a file that no translation unit reads after the header, a name in an
   expression that the directive finds at the level of the namespace around both it and the namespace it names, where
