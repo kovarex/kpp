@@ -463,6 +463,8 @@ void GlobalScope::finishIndex()
       bool tied = false;
       if (Scope* special = impl->specializationScope(qualifier, l, context, &params, v, v->file, v->token, &tied))
         l.scope = impl->specializationMembers[v] = special;
+      else if (Scope* partial = l.scope ? impl->partialSpecializationMembers(v, v->name, l.scope) : nullptr)
+        l.scope = impl->specializationMembers[v] = partial;
       if (tied)
         impl->reportTiedSpecializations(v, v->name);
     }
@@ -2207,7 +2209,10 @@ Decl* GlobalScope::definitionOf(Decl* d, const TemplateArgs& classArgs)
   // instantiation (`template<> const char* Button<RecipeID>::tooltip()`), when there is one.
   // (A member of a class nested in one, `template<> int Outer<int>::Inner::f()`, too: the
   // nested class has the enclosing template's parameters.)
-  Decl* cls = d && d->kind == NodeKind::FunctionDecl && !classArgs.empty() ? owningClass(d) : nullptr;
+  Decl* cls = d && d->kind == NodeKind::FunctionDecl && d->templateParams.empty() && !Impl::isFunctionSpecialization(static_cast<FunctionDecl*>(d)) &&
+                      !classArgs.empty()
+                  ? owningClass(d)
+                  : nullptr;
   if (cls && cls->ownScope && !Impl::effectiveParams(cls).empty())
   {
     auto* f = static_cast<FunctionDecl*>(d);

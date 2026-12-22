@@ -3197,9 +3197,21 @@ auto GlobalScope::Impl::Walker::instantiateFunction(FunctionDecl* f, const Subst
   // make(i32)`), which a call of them calls (codegen's definitionOf): the return its body deduces, as a plain function's
   // (its one instance). Until 2026-12-01 such a call had the primary's (none without a body: `auto x = make<A>(7);` a
   // local of unknown type, which no check reported; codegen's "a local of unknown type").
-  if (needReturn && !classSubst && !f->templateParams.empty())
-    if (FunctionDecl* spec = impl.functionSpecializationFor(f, subst); spec && spec != f && spec->body && spec->templateParams.empty())
-      return instantiateFunction(spec, Subst{}, true, nullptr, objectType, record);
+  if (needReturn && !f->templateParams.empty())
+  {
+    // (a member template's with its class's: until 2026-12-22 a call of one had the template's type, so that `auto x =
+    // box.pair(1);` of `template<> template<> auto Box<i32>::pair(i32)` read another type than it returned, silently)
+    Subst all = subst;
+    if (classSubst)
+      for (const Subst::Pair& pair : classSubst->pairs)
+        if (!all.find(pair.param))
+          all.pairs.push_back(pair);
+    if (FunctionDecl* spec = impl.functionSpecializationFor(f, all); spec && spec != f && spec->body && spec->templateParams.empty())
+    {
+      const Subst classPart = classSubst ? *classSubst : Subst{};
+      return instantiateFunction(spec, Subst{}, true, classSubst ? &classPart : nullptr, objectType, record);
+    }
+  }
   // So for a member of a class template's instance with an explicit specialization for it (`template<> auto
   // Box<f64>::get()`), whose body is typed as the instance's member (the class's check claims the same instance):
   // until 2026-12-01 a call had the class template's member's type, and `auto x = d.get();` took 2 of the 2.5 the
@@ -7561,7 +7573,7 @@ auto GlobalScope::Impl::Walker::pickOverload(Decl* primary, const std::vector<En
     if (given > n && std::none_of(f->templateParams.begin(), f->templateParams.end(), [](Decl* p) { return static_cast<TemplateParamDecl*>(p)->isPack; }))
       return false;
     for (size_t i = before; i < s.pairs.size(); ++i)
-      if (!argumentKindFits(s.pairs[i].type, static_cast<TemplateParamDecl*>(s.pairs[i].param)))
+      if (!Impl::argumentKindFits(s.pairs[i].type, static_cast<TemplateParamDecl*>(s.pairs[i].param)))
         return false; // `create<Abs>` names no `template<VoronoiType TYPE> create`
     // A value its parameter's type cannot hold makes the substitution fail ([temp.deduct] 2.2): `f<256>()` names no
     // `template<u8 N> f` (until 2026-12-04 it was f<0>, silently); with no other candidate, the error says why.
@@ -7822,23 +7834,6 @@ auto GlobalScope::Impl::Walker::bindExplicitArgs(FunctionDecl* f, const NamePart
                                                 Narrowing* narrowing) -> size_t
 {
   return bindExplicitArgs(f->templateParams, namePart, args, s, emptyPackWithoutArgs, f, narrowing);
-}
-
-auto GlobalScope::Impl::Walker::argumentKindFits(const Ty* t, const TemplateParamDecl* p) -> bool
-{
-  if (!t || !t->isKnown() || !p->innerParams.empty())
-    return true; // template template parameters take templates: not checked here
-  if (t->kind == TyKind::Pack)
-  {
-    for (const Ty* e : t->args)
-      if (!argumentKindFits(e, p))
-        return false;
-    return true;
-  }
-  bool constantParam = t->kind == TyKind::Param && t->decl && !static_cast<TemplateParamDecl*>(t->decl)->isType;
-  if (p->isType)
-    return t->kind != TyKind::Value && !constantParam;
-  return t->kind == TyKind::Value || constantParam || t->kind == TyKind::DependentMember; // `T::value` may be either
 }
 
 auto GlobalScope::Impl::Walker::explicitArgument(Node* written, Decl* param, const Subst* earlier) -> const Ty*

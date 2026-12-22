@@ -6112,6 +6112,8 @@ namespace
             all.insert(all.end(), d->templateParams.begin(), d->templateParams.end());
             setTemplateParams(d, makeSpanOf(all));
           }
+          if (d->kind == NodeKind::FunctionDecl && header.present && header.params.empty())
+            ++static_cast<FunctionDecl*>(d)->outerSpecializations;
           // (Its clause is the class's, before the member's own. Until 2026-12-22 it was dropped.)
           if (auto* f = d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d) : nullptr; f && header.requiresClause && !f->classRequires)
           {

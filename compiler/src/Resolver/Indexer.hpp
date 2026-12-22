@@ -13,6 +13,12 @@
   // and a compile server's build that adds such definitions (step 4).
   std::unordered_map<const FunctionDecl*, Scope*> outOfLineScope; // the class each out-of-line definition was attached to
   void attachOutOfLine(std::vector<FunctionDecl*>& attached);
+  // Whether explicit specialization f of a member of the class cls specializes a member template of cls
+  // (FunctionDecl::ofMemberTemplate), not cls's own member for the instance that its qualifier names.
+  bool specializesMemberTemplate(const FunctionDecl* f, const Decl* cls) const;
+  // The members of the partial specialization that gives the instance which explicit specialization d of a member (`template<>
+  // int Box<int*>::size()`, a function or a static data member) names, where the names alone found the template's own members cls.
+  Scope* partialSpecializationMembers(Decl* d, const QualifiedName& name, Scope* cls);
   // The template parameters of an out-of-line member definition that stand for its classes' (`template <typename B> usize
   // A<B>::f()`'s B; `template <class T> template <class U> void Outer<T>::Inner<U>::f()`'s T and U, but not a member
   // template's own): the class scope each stands for, whose members hide it in the definition ([temp.local] 7;

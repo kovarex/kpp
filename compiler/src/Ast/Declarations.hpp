@@ -268,6 +268,12 @@ struct FunctionDecl : Decl
   // index makes DF_Default too (GlobalScope::settleDefaulted), its body the implicit one's; but it is user-provided, as C++
   // has it ([dcl.fct.def.default] 5): never trivial, its exception specification its own (defaultedWhereDeclared).
   bool defaultedOutOfLine = false;
+  // The `template<>` headers before its last header ([temp.expl.spec] 15, 16: an explicit specialization has one for each
+  // instance of a class template that its qualifier names, and one more for a member template's), and whether what it
+  // specializes is a member template: `template<> template<> int Box<int>::put(int)`, `template<> int Box<float>::put(int)` of a
+  // Box<float> that is an explicit specialization itself (GlobalScope::Impl::attachOutOfLine).
+  uint8_t outerSpecializations = 0;
+  bool ofMemberTemplate = false;
   RefQualifier refQualifier = RefQualifier::None;
 };
 // Defaulted where it is declared (`Flow() = default;` in its class): not user-provided, so trivial where the implicit one

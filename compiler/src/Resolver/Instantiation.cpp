@@ -5633,7 +5633,7 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s) -> bo
 
 auto GlobalScope::Impl::isMemberSpecialization(const FunctionDecl* f) -> bool
 {
-  if (!(f->flags & DF_Specialization) || !f->templateParams.empty() || f->name.parts.size() < 2 || f->name.last().hasTemplateArgs)
+  if (!(f->flags & DF_Specialization) || !f->templateParams.empty() || f->name.parts.size() < 2 || f->name.last().hasTemplateArgs || f->ofMemberTemplate)
     return false;
   if (f->attributes & ATTR_MemberSpecialization)
     return true; // the instance named through an alias (finishIndex)
@@ -5660,7 +5660,7 @@ auto GlobalScope::Impl::specializedMemberAround(const Decl* code) -> const Decl*
 {
   for (const Decl* d = code; d && d->kind != NodeKind::NamespaceDecl; d = d->parent)
     if ((d->flags & DF_Specialization) && d->templateParams.empty() &&
-        (d->kind == NodeKind::FunctionDecl ? isMemberSpecialization(static_cast<const FunctionDecl*>(d))
+        (d->kind == NodeKind::FunctionDecl ? static_cast<const FunctionDecl*>(d)->name.parts.size() > 1
                                            : d->kind == NodeKind::VariableDecl && static_cast<const VariableDecl*>(d)->name.parts.size() > 1))
       return d;
   return nullptr;
@@ -5896,29 +5896,90 @@ auto GlobalScope::Impl::functionSpecializationFor(FunctionDecl* f, const Subst& 
   if (f->parent && f->parent->kind == NodeKind::ClassDecl && f->parent->ownScope)
     for (FunctionDecl* m : f->parent->ownScope->outOfLineMembers) // `template<> void Box::put<int>(int)`
       consider(m);
-  const Ty* primary = declaredTypeOf(f, nullptr, 0);
-  if (!primary || primary->kind != TyKind::Function)
-    return nullptr;
   for (FunctionDecl* spec : candidates)
-    if (specializationMatches(f, primary, spec, &args))
+    if (specializationMatches(f, spec, &args) && !specializesAnother(f, spec))
       return spec;
   return nullptr;
 }
 
-auto GlobalScope::Impl::specializationMatches(FunctionDecl* f, const Ty* primary, FunctionDecl* spec, const Subst* args) -> bool
+auto GlobalScope::Impl::argumentKindFits(const Ty* t, const TemplateParamDecl* p) -> bool
 {
-  TokenScope tokenScope(spec->file ? spec->file->tokens : nullptr, spec->file ? spec->file->text : std::string_view());
-  const Ty* st = declaredTypeOf(spec, nullptr, 0);
-  if (!st || st->kind != TyKind::Function)
-    return false;
-  Subst written;
-  LocalStack ofSpecialization(spec);
-  TypeContext ctx = contextOf(spec, ofSpecialization, nullptr);
-  const NamePart& last = spec->name.last();
-  for (size_t i = 0; i < last.templateArgs.size() && i < f->templateParams.size(); ++i)
+  if (!t || !t->isKnown() || !p->innerParams.empty())
+    return true; // template template parameters take templates: not checked here
+  if (t->kind == TyKind::Pack)
   {
-    written.pairs.push_back({f->templateParams[i], templateArgument(last.templateArgs[i], f->templateParams[i], ctx, 0, &written)});
+    for (const Ty* e : t->args)
+      if (!argumentKindFits(e, p))
+        return false;
+    return true;
   }
+  bool constantParam = t->kind == TyKind::Param && t->decl && !static_cast<TemplateParamDecl*>(t->decl)->isType;
+  if (p->isType)
+    return t->kind != TyKind::Value && !constantParam;
+  return t->kind == TyKind::Value || constantParam || t->kind == TyKind::DependentMember; // `T::value` may be either
+}
+
+auto GlobalScope::Impl::specializationMatches(FunctionDecl* f, FunctionDecl* spec, const Subst* args) -> bool
+{
+  if ((f->flags & (DF_Const | DF_Volatile)) != (spec->flags & (DF_Const | DF_Volatile)) || f->refQualifier != spec->refQualifier)
+    return false; // (`template<> int Box::get<int>() const` and a `get` that is not const: another function's)
+  TokenScope tokenScope(spec->file ? spec->file->tokens : nullptr, spec->file ? spec->file->text : std::string_view());
+  Subst written;
+  // The instance of f's class: until 2026-12-22 none was asked for, so that every other instance's calls ran the
+  // specialization too (`template<> template<> int Box<int>::put<float>(float)`, a Box<double>'s put), silently.
+  Decl* cls = spec->name.parts.size() > 1 ? owningClassOf(f) : nullptr;
+  if (cls && !effectiveParams(cls).empty())
+  {
+    written = substFor(specializedClassOf(spec));
+    for (Decl* p : effectiveParams(cls))
+      if (const Ty* t = written.find(p); !t || (args && args->find(p) && args->find(p) != t))
+        return false;
+  }
+  const Subst instance = written;
+  const Subst* of = instance.empty() ? nullptr : &instance;
+  const Ty* primary = declaredTypeOf(f, of, 0);
+  const Ty* st = declaredTypeOf(spec, of, 0);
+  if (!primary || primary->kind != TyKind::Function || !st || st->kind != TyKind::Function)
+    return false;
+  // The arguments its name writes, one for each parameter, a pack's the rest: more of them than f has parameters, or one of
+  // another kind than f's, and it is another template's. Until 2026-12-22 the further ones were passed over and a pack took one,
+  // so that `template<> int put<int, float>(int)` ran for the calls of a `template<class T> int put(T)` beside its own, and the
+  // one of a template with a pack never, both silently.
+  LocalStack ofSpecialization(spec);
+  TypeContext ctx = contextOf(spec, ofSpecialization, of);
+  const size_t own = f->templateParams.size();
+  size_t at = 0;
+  std::vector<const Ty*> rest;
+  for (Node* argument : spec->name.last().templateArgs)
+  {
+    if (at == own)
+      return false;
+    auto* param = static_cast<TemplateParamDecl*>(f->templateParams[at]);
+    const Ty* t = templateArgument(argument, param, ctx, 0, &written);
+    if (!argumentKindFits(t, param))
+      return false;
+    if (param->isPack)
+      rest.push_back(t);
+    else
+    {
+      written.pairs.push_back({param, t});
+      ++at;
+    }
+  }
+  if (!rest.empty())
+    written.pairs.push_back({f->templateParams[at], types.pack(Span<const Ty*>{rest.data(), uint32_t(rest.size())})});
+  if (size_t narrowed = 0; !valueSubstNarrowing(f->templateParams, written, 0, narrowed).empty())
+    return false;
+  normalizeValueSubst(f->templateParams, written, 0);
+  auto differs = [&](Decl* p)
+  {
+    const Ty* t = args ? written.find(p) : nullptr;
+    // (written in the class template, in terms of its parameters: `template<> void put<T>(T)`)
+    return t && (types.isDependent(t) ? substitute(t, *args) : t) != args->find(p);
+  };
+  for (size_t i = 0; i < at; ++i)
+    if (differs(f->templateParams[i]))
+      return false;
   deduceCall(f, primary, std::vector<const Ty*>(st->args.begin(), st->args.end()), written);
   // `template<> SpriteDrawOrder* DrawOrderProvider::allocate()`: T only in the result type.
   bool allBound = true;
@@ -5926,10 +5987,14 @@ auto GlobalScope::Impl::specializationMatches(FunctionDecl* f, const Ty* primary
     allBound = allBound && written.find(p);
   if (!allBound && primary->inner && st->inner)
     deduce(primary->inner, st->inner, written, 0);
+  if (!fillDefaultTemplateArgs(f, written))
+    return false;
   for (Decl* p : f->templateParams)
-    if (!written.find(p) || (args && written.find(p) != args->find(p)))
+    if (!written.find(p) || differs(p))
       return false;
-  const Ty* expected = substitute(primary, written);
+  if (!args && constrained(f) && !constraintsHold(f, written))
+    return false; // (a call's arguments met them)
+  const Ty* expected = declaredTypeOf(f, &written, 0);
   if (expected == st)
     return true;
   // A placeholder return type (`template<> auto* getSpec<A>(i32)` of `template<typename T> auto* getSpec(i32)`, OpenTTD's
@@ -5947,6 +6012,22 @@ auto GlobalScope::Impl::specializationMatches(FunctionDecl* f, const Ty* primary
   return convertType(writtenReturn, ctx, 0) == expected->inner;
 }
 
+auto GlobalScope::Impl::specializesAnother(FunctionDecl* f, FunctionDecl* spec) -> bool
+{
+  // Until 2026-12-22 it was each one's: `size<int*>(p)`, a call of the `size(T)` that it names no pointer for, ran the
+  // specialization of `size(T*)`, silently.
+  const size_t count = spec->params.size();
+  bool another = false;
+  forEachOverloadOf(f, [&](Decl* d)
+  {
+    auto* g = d && d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d) : nullptr;
+    if (another || !g || g == f || g->templateParams.empty() || (g->flags & DF_Specialization) || !specializationMatches(g, spec, nullptr) || sameFunction(g, f))
+      return;
+    another = moreSpecialized(g, f, count, nullptr) || (!moreSpecialized(f, g, count, nullptr) && moreConstrained(g, f, nullptr));
+  });
+  return another;
+}
+
 auto GlobalScope::Impl::specializedTemplateOf(FunctionDecl* spec) -> FunctionDecl*
 {
   if (spec->name.parts.size() != 1)
@@ -5958,10 +6039,7 @@ auto GlobalScope::Impl::specializedTemplateOf(FunctionDecl* spec) -> FunctionDec
   forEachDeclarationOf(spec, symbol, [&](Decl* d)
   {
     auto* f = d && d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d) : nullptr;
-    if (found || !f || f == spec || f->templateParams.empty() || (f->flags & DF_Specialization))
-      return;
-    const Ty* primary = declaredTypeOf(f, nullptr, 0);
-    if (primary && primary->kind == TyKind::Function && specializationMatches(f, primary, spec, nullptr))
+    if (!found && f && f != spec && !f->templateParams.empty() && !(f->flags & DF_Specialization) && specializationMatches(f, spec, nullptr))
       found = f;
   });
   return found;

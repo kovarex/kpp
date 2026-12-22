@@ -29,6 +29,43 @@ auto GlobalScope::Impl::noteOutOfLineParams(const Decl* d, Scope* cls) -> void
       outOfLineParamClass[d->templateParams[i++]] = c;
 }
 
+auto GlobalScope::Impl::specializesMemberTemplate(const FunctionDecl* f, const Decl* cls) const -> bool
+{
+  // (an explicit specialization of the class is no instance: no header is written for it)
+  int instances = 0;
+  for (const Decl* c = cls; c && c->kind == NodeKind::ClassDecl; c = c->parent)
+    instances += !c->templateParams.empty();
+  if (!(f->flags & DF_Specialization) || !f->templateParams.empty() || 1 + f->outerSpecializations <= instances || cls->kind != NodeKind::ClassDecl)
+    return false;
+  const uint32_t special = DF_Constructor | DF_Conversion;
+  const Span<Decl*>& members = static_cast<const ClassDecl*>(cls)->members;
+  return std::any_of(members.begin(), members.end(), [&](const Decl* m)
+  {
+    return m && m->kind == NodeKind::FunctionDecl && !m->templateParams.empty() && (m->flags & special) == (f->flags & special) &&
+           ((f->flags & special) || functionSymbol(static_cast<const FunctionDecl*>(m)->name) == functionSymbol(f->name));
+  });
+}
+
+auto GlobalScope::Impl::partialSpecializationMembers(Decl* d, const QualifiedName& name, Scope* cls) -> Scope*
+{
+  if (!(d->flags & DF_Specialization) || !d->templateParams.empty())
+    return nullptr;
+  bool partial = false;
+  for (Scope* s = cls; s && s->kind == ScopeKind::Class && s->owner && s->parent && !partial; s = s->parent)
+    if (s->owner->kind == NodeKind::ClassDecl && !s->owner->templateParams.empty())
+      if (const std::vector<Entry>* entries = s->parent->find(static_cast<ClassDecl*>(s->owner)->name.last().symbol))
+        partial = std::any_of(entries->begin(), entries->end(), [](const Entry& e)
+        {
+          return e.decl && e.decl->kind == NodeKind::ClassDecl && (e.decl->flags & DF_Specialization) && !e.decl->templateParams.empty();
+        });
+  if (!partial)
+    return nullptr;
+  TokenScope tokenScope(d->file ? d->file->tokens : nullptr, d->file ? d->file->text : std::string_view());
+  const Ty* instance = specializedClassOf(d, name);
+  Scope* members = instance && instance->decl ? instance->decl->ownScope : nullptr;
+  return members && members != cls ? members : nullptr;
+}
+
 auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached) -> void
 {
   for (auto& [f, context] : deferredFunctions)
@@ -46,8 +83,14 @@ auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached) ->
       // specialisation, or of a class nested in it
       if (Scope* special = specializationScope(qualifier, l, context, &params, f, f->file, f->token, &tied))
         l.scope = specializationMembers[f] = special;
-      else if (l.scope && (f->flags & DF_Specialization) && f->isTemplate && f->templateParams.empty() && !isMemberSpecialization(f) &&
-               l.scope->owner && !effectiveParams(l.scope->owner).empty())
+      // (until 2026-12-22 one for an instance that a partial specialization gives was the template's own member, which no such
+      // instance has: `template<> int Box<int*>::size() {...}` never ran, silently)
+      else if (Scope* partial = l.scope ? partialSpecializationMembers(f, f->name, l.scope) : nullptr)
+        l.scope = specializationMembers[f] = partial;
+      if (l.scope && l.scope->owner)
+        f->ofMemberTemplate = specializesMemberTemplate(f, l.scope->owner);
+      if (l.scope && (f->flags & DF_Specialization) && f->isTemplate && f->templateParams.empty() && !f->ofMemberTemplate && !isMemberSpecialization(f) &&
+          l.scope->owner && !effectiveParams(l.scope->owner).empty())
       {
         // `template<> Vector<int> UpdateBuffer::generate()` with `using UpdateBuffer =
         // Buffer<Update>;`: that instance's member, as `Buffer<Update>::generate` writes it (not

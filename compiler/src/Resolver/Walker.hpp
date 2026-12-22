@@ -1111,11 +1111,6 @@
     size_t bindExplicitArgs(FunctionDecl* f, const NamePart& namePart, Span<Expr*> args, Subst& s, bool emptyPackWithoutArgs = true,
                             Narrowing* narrowing = nullptr);
 
-    // Whether an explicit template argument is of its parameter's kind: a type for a type
-    // parameter, a constant for a constant one. One not known yet, or dependent on the
-    // enclosing template in a way that does not tell, fits.
-    bool argumentKindFits(const Ty* t, const TemplateParamDecl* p);
-
     // An explicit template argument of a call (`forward<Args>(args)`): under an instantiation that
     // binds the pack Args to one element, a non-pack parameter of the callee gets that element,
     // not a pack of one. An expansion (`typeIndex<T, Tail...>`) stays the pack it expands. earlier: the arguments before

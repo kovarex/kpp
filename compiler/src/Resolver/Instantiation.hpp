@@ -664,12 +664,34 @@
 
   // The explicit specialisation of function template f written for these arguments of f's
   // parameters (`parse<ForceID>`, or deduced from its parameter types as in `template<> const
-  // char* kind(bool)`) whose signature is f's with them; null when there is none.
+  // char* kind(bool)`) whose signature is f's with them; null when there is none. args: with those of its class's
+  // instance, for a member template.
   FunctionDecl* functionSpecializationFor(FunctionDecl* f, const Subst& args);
-  // Whether spec, an explicit specialisation, specializes function template f (primary: f's declared type): the
-  // arguments its name writes for f's parameters and those deduced from its type give f's type spec's (and are args,
-  // when given).
-  bool specializationMatches(FunctionDecl* f, const Ty* primary, FunctionDecl* spec, const Subst* args);
+  // Whether an explicit template argument is of its parameter's kind: a type for a type parameter, a constant for a
+  // constant one. One not known yet, or dependent on the enclosing template in a way that does not tell, fits.
+  static bool argumentKindFits(const Ty* t, const TemplateParamDecl* p);
+  // Whether the type of spec, an explicit specialisation, is function template f's for the arguments that spec writes, those
+  // deduced from its type and the defaults of the others ([temp.deduct.decl]), which are args, when given: those of the
+  // instance of f's class that spec names among them (`template<> template<> int Box<int>::put<float>(float)`).
+  bool specializationMatches(FunctionDecl* f, FunctionDecl* spec, const Subst* args);
+  // Whether explicit specialisation spec, whose type is f's, is another template's, more specialized than f ([temp.deduct.decl]
+  // 2, [temp.func.order]): `template<> int size(int*)` specializes `size(T*)`, not `size(T)`.
+  bool specializesAnother(FunctionDecl* f, FunctionDecl* spec);
+  // The declarations beside function f that have its name: its class's members, or its scope's.
+  template<class Each>
+  void forEachOverloadOf(FunctionDecl* f, Each&& each)
+  {
+    const uint32_t symbol = functionSymbol(f->name);
+    Decl* cls = owningClassOf(f);
+    if (!cls)
+      return forEachDeclarationOf(f, symbol, each);
+    const uint32_t special = DF_Constructor | DF_Conversion;
+    if (cls->kind == NodeKind::ClassDecl)
+      for (Decl* m : static_cast<ClassDecl*>(cls)->members)
+        if (m && m->kind == NodeKind::FunctionDecl && (m->flags & special) == (f->flags & special) &&
+            ((f->flags & special) || functionSymbol(static_cast<FunctionDecl*>(m)->name) == symbol))
+          each(m);
+  }
   // The function template an explicit specialisation (`template<> Hash hashName<Case::Ignore>(i32)`) of an unqualified
   // name specializes, among its scope's templates of the name; null when none does (`template<>` beside no template).
   FunctionDecl* specializedTemplateOf(FunctionDecl* spec);

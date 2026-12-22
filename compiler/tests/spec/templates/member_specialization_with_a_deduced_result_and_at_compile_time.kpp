@@ -1,0 +1,66 @@
+// spec: an explicit specialization of a class template's member or member template for one instance: a deduced result is the one its own body gives (`template<> template<> auto Part<i32>::pair(i32)`), a constant evaluation runs it as the program does, and its body finds the members of the base classes of its instance
+// found by Blender's conversion (2026-12-22, a probe of explicit specializations beside clang)
+namespace part1
+{
+template<typename T> constexpr i32 kind(T a) { (void)a; return 1; }
+template<> constexpr i32 kind(f32 a) { (void)a; return 2; }
+template<typename T> constexpr i32 size() { return i32(sizeof(T)); }
+template<> constexpr i32 size<void>() { return 100; }
+template<> constexpr i32 size<f32>() { return 200; }
+template<typename T> struct Box
+{
+  static constexpr i32 id() { return 3; }
+  template<typename U> static constexpr i32 pair() { return 4; }
+  constexpr i32 get() const { return 5; }
+};
+template<> constexpr i32 Box<i32>::id() { return 30; }
+template<> template<> constexpr i32 Box<i32>::pair<f32>() { return 40; }
+template<> constexpr i32 Box<i32>::get() const { return 50; }
+template<i32 N> struct Number { static constexpr i32 value = N; };
+constexpr i32 a = kind(1.0f), b = kind(1), c = size<void>(), d = size<f32>(), e = size<f64>();
+constexpr i32 f = Box<i32>::id(), g = Box<f32>::id(), h = Box<i32>::pair<f32>(), i = Box<i32>::pair<i32>(), j = Box<f32>::pair<f32>();
+constexpr i32 k = Box<i32>().get(), l = Box<f32>().get();
+static_assert(kind(1.0f) == 2 && size<void>() == 100);
+void run()
+{
+  std::println(a, " ", b, " ", c, " ", d, " ", e);
+  std::println(f, " ", g, " ", h, " ", i, " ", j, " ", k, " ", l);
+  std::println(Number<kind(1.0f)>::value, " ", Number<size<f32>()>::value, " ", Number<Box<i32>::id()>::value, " ", Number<Box<i32>::pair<f32>()>::value);
+  std::println(kind(1.0f), " ", size<void>(), " ", Box<i32>::id(), " ", Box<i32>::pair<f32>(), " ", Box<i32>().get());
+}
+}
+
+namespace part2
+{
+template<typename T> struct Part { static i32 held; static constexpr i32 fixed = 1; T own; template<typename U> i32 sum(U u) { return i32(this.own) + i32(u); } auto both() { return this.own; } template<typename U> auto pair(U u) { return u; } };
+template<typename T> i32 Part<T>::held = 7;
+template<typename T> struct Part<T*> { static i32 held; T own; template<typename U> i32 sum(U u) { return i32(this.own) + i32(u) + 1; } i32 one() { return 2; } };
+template<typename T> i32 Part<T*>::held = 8;
+template<> i32 Part<i32>::held = 70;
+template<> i32 Part<i32*>::held = 80;
+template<> template<> i32 Part<i32>::sum<i32>(i32 u) { return this.own * u; }
+template<> template<> i32 Part<i32*>::sum<i32>(i32 u) { return this.own * u + 1000; }
+template<> i32 Part<i32*>::one() { return this.own + 2000; }
+template<> auto Part<f32>::both() { return this.own * 2 + 0.5f; }
+template<> template<> auto Part<i32>::pair<i32>(i32 u) { return f64(u) + 0.25; }
+struct Base { i32 b = 6; using Kind = f32; };
+template<typename T> struct Derived : Base { template<typename U> i32 mix(U u) { return i32(u); } i32 plain() { return 1; } };
+template<> template<> i32 Derived<i32>::mix<Base::Kind>(Kind u) { return this.b + i32(u); }
+template<> i32 Derived<i32>::plain() { return this.b; }
+void run()
+{
+  std::println(Part<i32>::held, " ", Part<f32>::held, " ", Part<i32*>::held, " ", Part<f32*>::held);
+  Part<i32> p; p.own = 5; Part<i32*> q; q.own = 6; Part<f32> r; r.own = 7; Part<f32*> s; s.own = 8;
+  std::println(p.sum(3), " ", q.sum(3), " ", r.sum(3), " ", s.sum(3), " ", p.sum(3.0f), " ", q.sum(3.0f));
+  std::println(q.one(), " ", s.one(), " ", r.both(), " ", p.both(), " ", p.pair(1), " ", p.pair(1.5f), " ", r.pair(1));
+  Derived<i32> d; Derived<f32> e;
+  std::println(d.mix(2.0f), " ", d.mix(2), " ", e.mix(2.0f), " ", d.plain(), " ", e.plain());
+}
+}
+
+i32 main()
+{
+  part1::run();
+  part2::run();
+  return 0;
+}
