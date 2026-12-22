@@ -1,0 +1,36 @@
+// spec: a class derived from Iterator<category, T> (std::iterator, deprecated since C++17) has its five member types, the distance i64, the pointer T* and the reference T& where the arguments do not name others, and IteratorTraits reads them
+// found by: Blender's mantaflow, rcmatrix.h's `struct iterator : public std::iterator<std::input_iterator_tag, T>`
+private struct Counter : std::Iterator<std::InputIteratorTag, i32>
+{
+  i32 at = 0;
+
+  i32 operator*() const { return this.at; }
+
+  Counter& operator++()
+  {
+    ++this.at;
+    return this;
+  }
+
+  bool operator==(const Counter& other) const { return this.at == other.at; }
+};
+
+private struct Texts : std::Iterator<std::ForwardIteratorTag, std::String, i32, const std::String*, const std::String&> {};
+
+i32 main()
+{
+  using Traits = std::IteratorTraits<Counter>;
+  static_assert(std::isSame<Traits::iterator_category, std::InputIteratorTag>);
+  static_assert(std::isSame<Traits::value_type, i32>);
+  static_assert(std::isSame<Traits::difference_type, i64>);
+  static_assert(std::isSame<Traits::pointer, i32*>);
+  static_assert(std::isSame<Traits::reference, i32&>);
+  static_assert(std::isSame<Texts::difference_type, i32>);
+  static_assert(std::isSame<Texts::pointer, const std::String*>);
+  static_assert(std::isSame<Texts::reference, const std::String&>);
+  Counter first;
+  Counter last;
+  last.at = 4;
+  std::println(std::accumulate(first, last, 0));
+  return 0;
+}

@@ -12,6 +12,18 @@ struct RandomAccessIteratorTag : BidirectionalIteratorTag {};
 struct DefaultSentinel {};
 const DefaultSentinel defaultSentinel;
 
+// The five member types of an iterator, for a class derived from it (std::iterator, deprecated since C++17: a class of
+// today declares them itself).
+template<typename Category, typename T, typename Distance = i64, typename Pointer = T*, typename Reference = T&>
+struct Iterator
+{
+  using iterator_category = Category;
+  using value_type = T;
+  using difference_type = Distance;
+  using pointer = Pointer;
+  using reference = Reference;
+};
+
 // What an iterator type yields (std::iterator_traits): a pointer's from the pointer, an iterator
 // class's from its value_type, difference_type and the rest.
 template<typename It>

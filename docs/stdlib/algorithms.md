@@ -15,7 +15,8 @@ it needs:
 An iterator type says its category in `iterator_category` (`InputIteratorTag`,
 `ForwardIteratorTag`, `BidirectionalIteratorTag`, `RandomAccessIteratorTag`, `OutputIteratorTag`;
 each tag derives from the one before), read through `IteratorTraits<It>` together with
-`value_type`, `difference_type`, `pointer` and `reference`. Pointers are random access iterators
+`value_type`, `difference_type`, `pointer` and `reference`; a class may take the five from `Iterator<Category, T>`
+(std::iterator, deprecated in C++), its base. Pointers are random access iterators
 of their element type. The library's iterators: Vector, String, StringView, Array and Span use
 pointers; Deque's are random access; Map, Set, MultiMap, MultiSet, List, FastMap and FastSet's
 are bidirectional; HashMap, HashSet and ForwardList's are forward; `backInserter(c)` and
