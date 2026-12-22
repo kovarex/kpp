@@ -728,7 +728,11 @@ namespace
   //   TPDE places it at 1 (a std::mutex so placed made futex fail).
   // - a private value internal: each half's object then names it in its symbol table (LLVM names no private one), where
   //   the other half's reference to it finds it (elfmerge's localNames).
-  bool prepareForTpde(llvm::Module& module, std::string& error)
+  // - with ownConstants (an ELF object without a section for each function and variable), a constant that every module using
+  //   it has its own copy of, and that nothing asks the address of (linkonce_odr and unnamed_addr: a string literal),
+  //   internal: the linker would look its name up in every object that has it, a fifth of a debug build's definitions, and
+  //   drop none of the copies, which are in no section of their own.
+  bool prepareForTpde(llvm::Module& module, bool ownConstants, std::string& error)
   {
     std::vector<llvm::GlobalValue*> labelled;
     for (llvm::GlobalValue& value : module.global_values())
@@ -758,6 +762,13 @@ namespace
     for (llvm::GlobalValue& value : module.global_values())
       if (value.hasPrivateLinkage())
         value.setLinkage(llvm::GlobalValue::InternalLinkage);
+    if (ownConstants)
+      for (llvm::GlobalVariable& global : module.globals())
+        if (global.isConstant() && global.hasLinkOnceODRLinkage() && global.hasGlobalUnnamedAddr() && !global.isDeclaration())
+        {
+          global.setLinkage(llvm::GlobalValue::InternalLinkage);
+          global.setComdat(nullptr);
+        }
     return true;
   }
 
@@ -769,7 +780,7 @@ namespace
                        const std::function<bool(llvm::Module&, std::string&, std::string&)>& withLLVM, std::string& object,
                        std::string& error)
   {
-    if (!prepareForTpde(module, error))
+    if (!prepareForTpde(module, !options.functionSections, error))
       return false;
     std::vector<std::string> localNames;
     for (llvm::GlobalValue& value : module.global_values())
@@ -1026,7 +1037,7 @@ namespace
   }
 
   // prepareForTpde, of kir's module.
-  bool prepareForTpde(kir::Module& module, std::string& error)
+  bool prepareForTpde(kir::Module& module, bool ownConstants, std::string& error)
   {
     std::vector<kir::GlobalValue*> labelled; // (in LLVM's order of a module's values: functions, variables, aliases)
     auto collect = [&](const auto& values)
@@ -1080,6 +1091,14 @@ namespace
     internal(module.functions);
     internal(module.globalVariables);
     internal(module.aliases);
+    if (ownConstants)
+      for (kir::GlobalVariable* global : module.globalVariables)
+        if (global->isConstant() && global->hasLinkOnceODRLinkage() && global->hasGlobalUnnamedAddr() && !global->isDeclaration())
+        {
+          global->setLinkage(kir::GlobalValue::InternalLinkage);
+          global->comdat = nullptr;
+          global->dsoLocal = true;
+        }
     return true;
   }
 
@@ -1141,7 +1160,8 @@ namespace
     if (!llvmHalf.empty() && !kir::sliceFor(module, std::vector<const kir::Function*>(llvmHalf.begin(), llvmHalf.end()), slice, unsliced))
       slice.clear();
     size_t sliced = llvmHalf.size();
-    if (!prepareForTpde(module, error))
+    const bool ownConstants = !coff && !options.functionSections;
+    if (!prepareForTpde(module, ownConstants, error))
       return false;
     if (options.funcletLayoutCheck && coff)
     {
@@ -1216,7 +1236,7 @@ namespace
           options.counts->llvmFunctions += functions;
         }
         LLVMModule read;
-        if (!readWithLLVM(ir.get(), options, read, error) || !prepareForTpde(*read.module, error))
+        if (!readWithLLVM(ir.get(), options, read, error) || !prepareForTpde(*read.module, ownConstants, error))
           return false;
         return emitWithLLVM(*read.module, *read.machine, read.triple, read.diagnostics, object, error);
       }
@@ -1273,7 +1293,7 @@ namespace
     }
     else if (!read->module && !readWithLLVM(ir.get(), options, *read, error))
       return false;
-    if (!prepareForTpde(*read->module, error))
+    if (!prepareForTpde(*read->module, ownConstants, error))
       return false;
     std::unordered_set<const llvm::Function*> half;
     for (const kir::Function* function : llvmHalf)

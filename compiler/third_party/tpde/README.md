@@ -41,6 +41,8 @@ into an x86-64 kpp built with LLVM (CMake's KPP_LLVM_DIR), on Linux (clang) or W
     info no landing pad compiled before names gets its entry in the table (tpde/src/FunctionWriter.cpp: an assert).
   - Global constructors and destructors of one priority run in their list's order, as LLVM's (a stable sort).
   - An alias of a function is a function's symbol (STT_FUNC), as LLVM writes it, not a data object's.
+  - A global's address read from the GOT has the relocation LLVM writes for it, `R_X86_64_REX_GOTPCRELX`
+    (`load_address_of_var_reference`): the linker makes the read a `lea`, without a GOT entry, where it links the symbol.
   - Inline assembly `nop` and `pause` (a spin loop's hint), beside the empty one and `int3`, which TPDE takes; a
     function with any other inline assembly goes to LLVM (src/backend.cpp's beyondTpde).
   - x86-64 alone: tpde-llvm/src/LLVMCompiler.cpp includes an architecture's compiler under its TPDE_ARCH_ macro,

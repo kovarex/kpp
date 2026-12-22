@@ -4,9 +4,11 @@
 # table of functions is built, and in each of its objects
 # - every undefined symbol is one a relocation names: a function declared without a use (each instance module declared the
 #   functions of every shared table it named) is a name the linker looks up in vain, in every link;
+# - a string literal of which each module has its own copy is a local symbol in each: the linker would look up all their names;
 # - no COMDAT group holds data alone: a shared constant is a weak symbol in its object's section of its kind.
 # The program then prints what it computes from the table, and that the table is one object in every module.
 # usage: python3 compiler/tests/object_symbols.py [KPP]   (a Linux x86-64 host; KPP: compiler/build/kpp without one)
+import collections
 import os
 import struct
 import subprocess
@@ -56,8 +58,8 @@ def sections(data):
             for h in headers]
 
 
-def check(path):
-    """What is wrong in one object, a line each."""
+def check(path, literals):
+    """What is wrong in one object, a line each; its string literals that are no local symbols are added to literals."""
     data = open(path, 'rb').read()
     if data[:6] != b'\x7fELF\x02\x01':
         return ['no 64-bit ELF object']
@@ -68,6 +70,7 @@ def check(path):
     name = lambda i: strings[symbols[i][0]:strings.index(b'\0', symbols[i][0])].decode()
     used = {struct.unpack_from('<I', s[3], at + 12)[0] for s in parts if s[1] == SHT_RELA for at in range(0, len(s[3]), 24)}
     unused = [name(i) for i in range(1, len(symbols)) if symbols[i][3] == 0 and i not in used]
+    literals += [name(i) for i in range(1, len(symbols)) if symbols[i][3] != 0 and symbols[i][1] >> 4 != 0 and name(i).startswith('.str.')]
     wrong = []
     if unused:
         wrong.append('%d undefined symbols that no relocation names: %s' % (len(unused), ', '.join(sorted(unused)[:5])))
@@ -95,11 +98,15 @@ def main():
         objects = sorted(f for f in os.listdir(folder) if f.startswith('app.') and f.endswith('.o'))
         if len(objects) != 8:
             failures.append('%d objects, not the 4 program pieces and 4 instance pieces' % len(objects))
+        literals = []
         for file in objects:
-            failures += ['%s: %s' % (file, line) for line in check(os.path.join(folder, file))]
+            failures += ['%s: %s' % (file, line) for line in check(os.path.join(folder, file), literals)]
+        copies = sorted(name for name, count in collections.Counter(literals).items() if count > 1)
+        if copies:
+            failures.append('%d string literals that several objects define for the linker: %s' % (len(copies), ', '.join(copies[:5])))
     for line in failures:
         print('FAIL: ' + line)
-    print('object symbols: %s' % ('%d failures' % len(failures) if failures else '%d objects, each name used, no group of data' % len(objects)))
+    print('object symbols: %s' % ('%d failures' % len(failures) if failures else '%d objects, each name used, literals local, no group of data' % len(objects)))
     return 1 if failures else 0
 
 

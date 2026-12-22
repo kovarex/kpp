@@ -137,7 +137,8 @@ worked out on every thread, each from its class alone.
 
 The program is split into modules that the back end compiles in parallel: four per thread in a debug build, two
 in a release build (`--modules N`). Each definition has one home, decided by the definition alone:
-- a function the program writes goes to its file's module, and its lambdas' call operators with it;
+- a function the program writes goes to its file's module, and its lambdas' call operators with it. A module takes files
+  that follow one another by path: those of a directory name one another's functions and types most;
 - a template's instance, a generic lambda's call operator and a lambda's function-pointer thunk go to the
   module their name hashes to;
 - in a debug build, a constant the modules share is defined in the one module its name hashes to and declared in
@@ -314,6 +315,11 @@ An unoptimized build for Linux on Linux runs `ld.lld` itself. clang's driver, wh
 the startup objects, is asked for the linker's arguments (`clang -###`) beside the build's work, in every build:
 its answer is not kept, so a changed installation cannot leave a stale one. Where the answer is not one `ld.lld`
 command, the link goes through clang.
+
+lld reads the names of all objects on one thread, so what an object needs no name for has none that lld looks up. A string
+literal, of which each module has its own copy, is a local symbol in the objects of a debug build for Linux. A symbol's
+address that another object may define is read from the GOT with a relocation that lets lld compute the address in place
+of the read, where the executable defines the symbol, and leave its GOT entry out.
 
 ## The compile server
 

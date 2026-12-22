@@ -1949,8 +1949,10 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
                        "target datalayout = \"" + sh.target.dataLayout + "\"\n"
                        "target triple = \"" + sh.target.triple + "\"\n"
                        "attributes #0 = { memory(inaccessiblemem: readwrite) }\n\n";
+  // The files are in the order of their paths, and a module takes as many as follow one another as another module: those of a
+  // directory name one another's functions and types most.
   for (size_t i = 0; i < files.size(); ++i)
-    sh.fileModule[files[i].get()] = sh.emissionModule(i);
+    sh.fileModule[files[i].get()] = sh.importableModules + unsigned(i * (sh.moduleCount - sh.importableModules) / files.size());
   if (sh.splitPieces)
     for (const std::string& path : options.editPieces)
       for (const std::unique_ptr<ParsedFile>& file : files)

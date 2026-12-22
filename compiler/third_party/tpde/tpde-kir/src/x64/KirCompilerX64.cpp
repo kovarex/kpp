@@ -253,9 +253,10 @@ void KirCompilerX64::load_address_of_var_reference(
   }
 #else
   if (!use_local_access(global)) {
-    // mov the ptr from the GOT
+    // mov the ptr from the GOT (kpp: the linker makes it a lea, without a GOT
+    // entry, where the symbol is in the file it links)
     ASM(MOV64rm, dst, FE_MEM(FE_IP, 0, FE_NOREG, -1));
-    reloc_text(sym, tpde::elf::R_X86_64_GOTPCREL, text_writer.offset() - 4, -4);
+    reloc_text(sym, tpde::elf::R_X86_64_REX_GOTPCRELX, text_writer.offset() - 4, -4);
   } else {
     // emit lea with relocation
     ASM(LEA64rm, dst, FE_MEM(FE_IP, 0, FE_NOREG, -1));
