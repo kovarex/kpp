@@ -1916,7 +1916,7 @@
           if (!r && n->name.parts.size() == 1 && !n->name.global && n->name.parts[0].symbol != UINT32_MAX &&
               symbols.name(n->name.parts[0].symbol) == "_" && nameUnderscoreUse(n->token))
             break;
-          if (owner && n->name.parts.size() == 1 && !n->name.global && n->name.parts[0].special == 0)
+          if (owner && n->name.alone() && n->name.parts[0].special == 0)
           {
             bool member = false;
             if (r)
@@ -2139,7 +2139,7 @@
             t = static_cast<ArrayType*>(t)->element;
           }
           auto* n = owner && t && t->kind == NodeKind::NamedType ? static_cast<NamedType*>(t) : nullptr;
-          Decl* r = n && n->sizeofOperand && n->name.parts.size() == 1 && !n->name.global && !n->name.parts[0].hasTemplateArgs ? n->resolved : nullptr;
+          Decl* r = n && n->sizeofOperand && n->name.alone() && !n->name.parts[0].hasTemplateArgs ? n->resolved : nullptr;
           if (r && r->kind == NodeKind::VariableDecl && r->parent && r->parent->kind == NodeKind::ClassDecl && !(r->flags & (DF_Typedef | DF_Static)) &&
               isDataMember(r) && !fixtureBodyAt(n->token))
           {
