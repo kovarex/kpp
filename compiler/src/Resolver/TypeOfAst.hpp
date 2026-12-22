@@ -130,6 +130,7 @@
     locals.code = d;
     locals.codeKnown = true;
     putEnclosingLocals(d, locals);
+    locals.typeOf = LocalStack::aliasOf(d);
     return TypeContext{lexicalScopeOf(d), &locals, subst, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
   }
 
@@ -314,7 +315,7 @@
   // type is what is around the alias; a class template's parameters are its primary's, an enclosing class template's first,
   // first of them, which the name does not write; a variable template's its primary's; a template template parameter's are those
   // of the template that subst binds it to): null where t names no class, alias or variable template.
-  Decl* argumentsTemplate(NamedType* t, const Lookup& found, const LocalStack* locals, const Subst* subst, Span<Decl*>& params, size_t& first);
+  Decl* argumentsTemplate(NamedType* t, const Lookup& found, const Subst* subst, Span<Decl*>& params, size_t& first);
   // How many arguments the class, alias or variable template def, whose parameters are params with those of the template around it
   // first, takes at least: the last of its own without a default, on any declaration of it.
   size_t requiredArguments(Decl* def, Span<Decl*> params, size_t enclosing);
