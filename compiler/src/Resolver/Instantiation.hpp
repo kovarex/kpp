@@ -664,7 +664,7 @@
   // note: a constant that such a type writes and that the compiler cannot evaluate (Formed::Undecided), which leaves open
   // whether it forms (true is returned), or why one does not form.
   bool fillDefaultTemplateArgs(FunctionDecl* f, Subst& s, FormingNote* note = nullptr);
-  // Whether one of f's parameters names its pack, a call's to deduce: a pack no parameter names is empty where none is written.
+  // Whether one of f's parameters names its pack where a call deduces it: a pack that none names so is empty where none is written.
   bool packDeducible(FunctionDecl* f, Decl* pack);
 
   // `template<> const char* Button<RecipeID>::tooltip() {...}`: an explicit specialisation of a

@@ -5988,14 +5988,10 @@ auto GlobalScope::Impl::packDeducible(FunctionDecl* f, Decl* pack) -> bool
   const Ty* signature = declaredTypeOf(f, nullptr, 0);
   if (!signature || signature->kind != TyKind::Function)
     return false;
-  for (const Ty* parameter : signature->args)
-  {
-    std::vector<Decl*> packs;
-    packParamsIn(parameter, packs);
-    if (std::find(packs.begin(), packs.end(), pack) != packs.end())
-      return true;
-  }
-  return false;
+  // (not what a member of a type of the pack's names, `Num<Ts::count...>`, `typename Ts::type`: [temp.deduct.type] 5. Until
+  // 2026-12-22 `f(nullptr)` of `template<typename... Ts> void f(List<typename Ts::type...>*)` called another f, silently.)
+  return std::any_of(signature->args.begin(), signature->args.end(),
+                     [&](const Ty* parameter) { return namesDeducedParam(parameter, Span<Decl*>{&pack, 1}, Subst{}, 0); });
 }
 
 auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s, FormingNote* note) -> bool

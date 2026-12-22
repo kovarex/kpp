@@ -4128,16 +4128,11 @@ auto GlobalScope::Impl::deductionsAgree(FunctionDecl* f, const Ty* ft, const std
     // one with T = char that converts nullptr (thread J's overload generator: it beat
     // `f(const char*, short)`). A pointee the given arguments name already deduces nothing.
     // (its own parameters: a dependence on another template's, `decltype(&Shift::Requires<T>)*` whose generic type keeps
-    // Requires' V, deduces nothing of f's; until 2026-11-22 it refused nullptr, and the `(...)` overload was chosen, silently)
-    if (const Ty* p = types.unqualified(types.stripRef(ft->args[i])); p->kind == TyKind::Pointer && dependsOn(one.empty() ? p : substitute(p, one), f->templateParams))
-    {
-      const Ty* pointee = p->inner;
-      while (pointee && pointee->kind == TyKind::Pointer)
-        pointee = pointee->inner;
-      const Ty* a = types.stripRef(at);
-      if (pointee && pointee->kind != TyKind::DependentMember && a->kind != TyKind::Pointer && a->kind != TyKind::Array && a->kind != TyKind::Function)
+    // Requires' V, deduces nothing of f's; until 2026-11-22 it refused nullptr, and the `(...)` overload was chosen, silently.
+    // Nor does a member's type that an argument of a template names, `Box<typename T::type>*`: so until 2026-12-22.)
+    if (const Ty* p = types.unqualified(types.stripRef(ft->args[i])); p->kind == TyKind::Pointer && namesDeducedParam(p, f->templateParams, deduced, given))
+      if (const Ty* a = types.stripRef(at); a->kind != TyKind::Pointer && a->kind != TyKind::Array && a->kind != TyKind::Function)
         return false;
-    }
     deduce(ft->args[i], at, one);
     for (size_t k = from; k < one.pairs.size(); ++k)
       if (const Ty* all = deduced.find(one.pairs[k].param); all && one.pairs[k].type && all != one.pairs[k].type)
@@ -4277,12 +4272,14 @@ auto GlobalScope::Impl::namesDeducedParam(const Ty* t, Span<Decl*> params, const
 {
   if (!t || depth > 16 || t->kind == TyKind::DependentMember)
     return false;
-  if (t->kind == TyKind::Param)
+  // (an array's length and a function's `noexcept(N)` are named by the type's decl)
+  if (t->kind == TyKind::Param || (t->decl && (t->kind == TyKind::Array || t->kind == TyKind::Function)))
   {
     bool own = std::find(params.begin(), params.end(), t->decl) != params.end();
     for (size_t i = 0; own && i < given && i < s.pairs.size(); ++i)
       own = s.pairs[i].param != t->decl;
-    return own;
+    if (own || t->kind == TyKind::Param)
+      return own;
   }
   if (namesDeducedParam(t->inner, params, s, given, depth + 1))
     return true;
