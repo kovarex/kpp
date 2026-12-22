@@ -1,0 +1,48 @@
+// spec: a literal 0 converts to nullptr's type by a standard conversion, as to a pointer ([conv.ptr] 1): of a class's constructors `(0)` takes the one of a nullptr before one of a class that is itself made from one, before a copy and before `...`; with --zero-null-warnings each such 0 is a warning, for fix-null.py to write nullptr
+// found: Unreal's Lyra server (2026-12-22): RenderGraph's `FTask* Task(0)` of a TObjectPtr member, "the construction of TObjectPtr<UClass> from (int32) is ambiguous"
+// kpp: --zero-null-warnings --diagnostic-columns
+// warning: the_literal_0_for_a_nullptr_parameter.kpp:33:20: warning: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+// warning: the_literal_0_for_a_nullptr_parameter.kpp:33:31: warning: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+// warning: the_literal_0_for_a_nullptr_parameter.kpp:42:20: warning: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+// warning: the_literal_0_for_a_nullptr_parameter.kpp:46:21: warning: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+// warning: the_literal_0_for_a_nullptr_parameter.kpp:46:37: warning: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+using Null = decltype(nullptr);
+struct Object { i32 id = 5; };
+enum class NoInit { None };
+struct Raw
+{
+  Object* p;
+  Raw() : p(nullptr) { }
+  Raw(NoInit) : p(nullptr) { }
+  implicit Raw(Null) : p(nullptr) { }
+  Raw(Object* o) : p(o) { }
+};
+template<typename T> struct Handle
+{
+  Raw raw;
+  i32 made = 0;
+  Handle() { }
+  Handle(NoInit) : raw(NoInit::None), made(1) { }
+  implicit Handle(Null) : raw(nullptr), made(2) { }
+  Handle(Raw r) : raw(r), made(3) { }
+};
+struct Update
+{
+  Handle<Object> first;
+  Handle<Object> second;
+  Update() : first(0), second{0} { }
+};
+i32 take(Null) { return 1; }
+i32 choose(Null) { return 1; }
+i32 choose(...) { return 2; }
+
+i32 main()
+{
+  Update u;
+  Handle<Object> c(0);
+  Handle<Object> d = 0;
+  Handle<Object> e(c.raw);
+  std::println(u.first.made, " ", u.second.made, " ", c.made, " ", d.made, " ", e.made, " ", e.raw.p == nullptr);
+  std::println(take(0), " ", choose(0));
+  return 0;
+}

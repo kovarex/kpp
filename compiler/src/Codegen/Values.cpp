@@ -583,6 +583,12 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
       fail(at, "a pointer (" + types.toString(from, &symbols) + ") does not convert to " + types.toString(to, &symbols) + " without a cast");
     return {fk == TyKind::Nullptr ? "null" : v.text, to};
   }
+  if (tk == TyKind::Nullptr && fk == TyKind::Int && v.text == "0") // (a constructor's std::nullptr_t given `(0)`, [conv.ptr] 1)
+  {
+    if (!explicitCast)
+      zeroIsNoPointer(at);
+    return {"null", to};
+  }
   if (tk == TyKind::Pointer && fk == TyKind::Int)
   {
     // Without a cast only the literal 0 is a pointer, the null one (C++ [conv.ptr]/1); a constant
