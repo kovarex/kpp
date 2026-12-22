@@ -115,8 +115,8 @@ auto codegen::Emitter::bodyStatements(Stmt* body) -> std::vector<Stmt*>
 auto codegen::Emitter::forEachConstexprElement(ForConstexprStmt* f, const std::function<void(size_t)>& body) -> void
 {
   auto* var = static_cast<TemplateParamDecl*>(f->var);
-  if (!currentFunction)
-    unsupported(f, "for constexpr outside a function");
+  // (what its list names is looked up from the function it is written in; in a lambda written outside any, from the lambda)
+  Decl* const around = retyped.outsideFunction || !currentFunction ? typingContext() : currentFunction;
   TemplateArgs none;
   TemplateArgs original = currentArgs ? *currentArgs : none;
   std::vector<const Ty*> elements;
@@ -129,7 +129,7 @@ auto codegen::Emitter::forEachConstexprElement(ForConstexprStmt* f, const std::f
     {
       if (!arg || uint8_t(arg->kind) > uint8_t(NodeKind::PackType))
         unsupported(f, "an element of types<...> that is not a type");
-      const Ty* t = global.typeOfAstIn(static_cast<Type*>(arg), currentFunction, original);
+      const Ty* t = global.typeOfAstIn(static_cast<Type*>(arg), around, original);
       if (!t || !t->isKnown())
         unsupported(f, "an element of types<...> whose type is unknown");
       if (arg->kind == NodeKind::PackType && t->kind == TyKind::Pack)
@@ -144,7 +144,7 @@ auto codegen::Emitter::forEachConstexprElement(ForConstexprStmt* f, const std::f
   {
     if (var->isType)
       unsupported(f, "a list of values for a for constexpr type variable");
-    const Ty* elementTy = var->valueType ? global.typeOfAstIn(var->valueType, currentFunction, original) : nullptr;
+    const Ty* elementTy = var->valueType ? global.typeOfAstIn(var->valueType, around, original) : nullptr;
     // `for constexpr (auto v : {1, 'c', 2.5})`: each element of its own type, as C++26's expansion
     // statement and a `template<auto V>` argument have it (until 2026-11-10 an error, "a for constexpr
     // value variable without a written type").
@@ -179,7 +179,7 @@ auto codegen::Emitter::forEachConstexprElement(ForConstexprStmt* f, const std::f
       NamedType tmp{};
       tmp.kind = NodeKind::NamedType;
       tmp.name = static_cast<NameExpr*>(subject)->name;
-      e = global.typeOfAstIn(&tmp, currentFunction, original);
+      e = global.typeOfAstIn(&tmp, around, original);
     }
     e = e ? types.unqualified(types.stripRef(e)) : nullptr;
     if (!e || e->kind != TyKind::Enum)
@@ -203,7 +203,7 @@ auto codegen::Emitter::forEachConstexprElement(ForConstexprStmt* f, const std::f
       NamedType tmp{};
       tmp.kind = NodeKind::NamedType;
       tmp.name = static_cast<NameExpr*>(subject)->name;
-      cls = global.typeOfAstIn(&tmp, currentFunction, original);
+      cls = global.typeOfAstIn(&tmp, around, original);
     }
     cls = cls ? types.unqualified(types.stripRef(cls)) : nullptr;
     if (!isClass(cls))
@@ -233,7 +233,7 @@ auto codegen::Emitter::forEachConstexprElement(ForConstexprStmt* f, const std::f
   // in a function of size m cost n * m before (kovarex, 2026-11-17: 400 alternatives beside a 2,000-case switch, 0.47 s
   // of codegen, the switch alone 0.02 s).
   std::vector<Stmt*> path;
-  if (!retypedLambda && currentFunction && currentFunction->body && !statementPath(currentFunction->body, f, path))
+  if (retypesFunction() && !statementPath(currentFunction->body, f, path))
     path.clear();
   Stmt* sharedBody = f->body;
   if (!f->elementBodies.empty() && f->elementBodies.size() != elements.size())

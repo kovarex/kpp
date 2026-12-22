@@ -1373,7 +1373,9 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
                         (pd->name != UINT32_MAX ? sym(pd->name) : std::to_string(i + 1)) + " (and the overload resolution let it through)");
     if (!instance)
       instance = args.empty() ? f : global.instanceBody(f, args, classTy);
-    Expr* value = i < instance->params.size() ? static_cast<ParamDecl*>(instance->params[i])->defaultValue : nullptr;
+    OwnNodes own(*this);
+    const Span<Decl*> params = i < instance->params.size() ? parametersOfDefault(instance, i, args, classTy) : Span<Decl*>{};
+    Expr* value = i < params.size() ? static_cast<ParamDecl*>(params[i])->defaultValue : nullptr;
     if (!value)
       unsupported(at, "the default argument of " + writtenName(f) + " missing from its instantiation");
     if (instance != f)
@@ -1387,7 +1389,7 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
     // `using ModifierValueType = double;`), not those of the caller's scope.
     Restore<Decl*> contextRestore(initializerOf);
     initializerOf = instance;
-    ArgsScope calleeArgs(*this, args.empty() ? currentArgs : &args); // CharacterModifier<double>'s ModifierValueType
+    ArgsScope calleeArgs(*this, args.empty() && !retyped.called ? currentArgs : &args); // CharacterModifier<double>'s ModifierValueType
     // A bare static member is the callee's class instance's (`int scaled(int n = scale)` in Box<T>
     // called as Box<int>().scaled(): Box<int>::scale), not the caller's class's, nor the
     // template's own object (until 2026-11-10 a call from main read a global made for Box itself,

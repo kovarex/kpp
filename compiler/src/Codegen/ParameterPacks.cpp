@@ -3,6 +3,79 @@
 // split, stage 2), moved without a change.
 #include "Emitter.hpp"
 
+auto codegen::Emitter::retypeForElement(const TemplateArgs& args, bool packElement, const std::vector<Stmt*>* path) -> void
+{
+  if (retyped.lambda)
+    global.retypeLambdaFor(retyped.lambdaTy, retyped.lambda, args, packElement);
+  else if (retyped.initializer)
+    global.retypeInitializerFor(retyped.variable, retyped.initializer, args, packElement);
+  else if (retyped.called)
+    global.retypeFor(retyped.called, args, currentClassTy, packElement);
+  else if (retyped.outsideFunction || !currentFunction)
+    unsupported(args.elementPattern ? const_cast<Node*>(args.elementPattern) : requestingStatement,
+                "code outside a function's body that is typed for each element of an expansion");
+  else
+    global.retypeFor(currentFunction, args, currentClassTy, packElement, path && !path->empty() ? path : nullptr);
+  if (!retypesFunction() || !path || path->empty())
+    ++wholeRetypes;
+}
+
+auto codegen::Emitter::retypedPerElement(Node* code, const TemplateArgs& args) -> bool
+{
+  if (!code)
+    return false;
+  if (std::any_of(args.pairs.begin(), args.pairs.end(), [](const auto& p) { return p.second && p.second->kind == TyKind::Pack; }))
+  {
+    bool expands = false;
+    forEachNode(code, [&](Node* n)
+    {
+      if (n->kind == NodeKind::UnaryExpr)
+        expands = expands || isPackExpansion(static_cast<UnaryExpr*>(n));
+      else if (n->kind == NodeKind::LambdaExpr)
+        for (const LambdaCapture& c : static_cast<LambdaExpr*>(n)->captures)
+          expands = expands || c.isPack || c.expandsPack;
+      else
+        expands = expands || n->kind == NodeKind::FoldExpr || n->kind == NodeKind::PackElementExpr;
+    });
+    if (expands)
+      return true;
+  }
+  return containsForConstexpr(code);
+}
+
+auto codegen::Emitter::nodesOfInitializer(VariableDecl* v, Expr* init, const TemplateArgs& args) -> Expr*
+{
+  if (!retypedPerElement(init, args))
+    return init;
+  retyped.variable = v;
+  return retyped.initializer = global.privateInitializer(v, init, args);
+}
+
+auto codegen::Emitter::parametersOfDefault(FunctionDecl* f, size_t i, const TemplateArgs& args, const Ty* classTy) -> Span<Decl*>
+{
+  if (!retypedPerElement(static_cast<ParamDecl*>(f->params[i])->defaultValue, args))
+    return f->params;
+  retyped.called = global.privateDefaultArguments(f, args, classTy);
+  return retyped.called->params;
+}
+
+auto codegen::Emitter::parametersOfDefault(LambdaExpr* l, const Ty* t, size_t i, const TemplateArgs& args) -> Span<Decl*>
+{
+  const bool perElement = retypedPerElement(static_cast<ParamDecl*>(l->params[i])->defaultValue, args);
+  // (one in an expansion's pattern has the types of its element, l those of the element typed last)
+  if (!perElement && (t->count == 0 || !l->templateParams.empty()))
+    return l->params;
+  LambdaExpr* own = global.privateLambdaInstance(t, l, args, false);
+  if (!own)
+    unsupported(l, "a lambda whose environment is not known");
+  if (perElement)
+  {
+    retyped.lambda = own;
+    retyped.lambdaTy = t;
+  }
+  return own->params;
+}
+
 auto codegen::Emitter::packIn(Node* n, int depth) -> Decl*
 {
   std::vector<Decl*> all;

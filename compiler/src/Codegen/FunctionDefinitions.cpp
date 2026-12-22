@@ -905,8 +905,7 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
   resetFunctionState();
   currentFunction = f;
   currentTarget = f->target;
-  retypedLambda = nullptr;
-  retypedLambdaTy = nullptr;
+  retyped = {};
   // Its nodes were typed for this function alone (design.md 24): the checker's own copy by its walk,
   // or a private copy that keeps what that walk wrote (privateInstance; one holding what the walk
   // made of its own is typed by a walk of its own) and then, per element of a pack expansion or a

@@ -1,0 +1,56 @@
+// spec: a lambda's default argument is evaluated for the template's instance that made the lambda, whichever function calls it: its types, the elements of its packs, the static members of its class
+i32 one = 1; // (no constant)
+constexpr i32 pick(i32 v) { return v; }
+constexpr i32 pick(f64 v) { return 20 * i32(v); }
+constexpr i32 pick(i8 v) { return 300 * i32(v); }
+template<typename... Is> constexpr i32 total(Is... is) { return (0 + ... + is); }
+template<typename F> i32 run(F f) { return f(); }
+template<typename... Fs> i32 runs(Fs... fs) { return (0 + ... + fs()); }
+
+template<typename T> auto sizer() { return [](i32 n = i32(sizeof(T))) { return n; }; }
+template<typename T> i32 around() { return sizer<i8>()() * 100 + sizer<T>()() + pick(T(one)); }
+
+template<typename... Ts> auto summer() { return [](i32 n = total(pick(Ts(one))...), i32 m = (0 + ... + pick(Ts(one + 1)))) { return n * 1000 + m; }; }
+template<typename... Ts> i32 inside() { auto f = [](i32 n = total(pick(Ts(one))...)) { return n; }; return f() + (0 + ... + pick(Ts(one))) + run(f); }
+
+// one for each element of a pack: its element's types
+template<typename... Ts> i32 each() { return runs([](i32 n = pick(Ts(one))) { return n; }...); }
+template<typename... Ts> i32 called() { return total(([](i32 n = pick(Ts(one))) { return n; }() * pick(Ts(one)))...); }
+template<typename... Ts> i32 inner() { return runs([](i32 n = pick(Ts(one))) { return [](i32 m = pick(Ts(one + 1))) { return m; }() + n; }...); }
+
+template<typename T> struct Box
+{
+  static constexpr i32 scale = i32(sizeof(T));
+  auto maker() const { return [](i32 n = This::scale) { return n; }; }
+};
+template<typename T> i32 aroundBox() { return Box<i8>().maker()() * 100 + Box<T>().maker()(); }
+
+// a generic lambda's: its own parameters' types too
+template<typename T> auto generic() { return [](auto v, i32 n = i32(sizeof(T)) * 100 + i32(sizeof(v))) { return n + i32(v) * 0; }; }
+template<typename T> auto named() { return []<typename U>(U v, i32 n = pick(T(one)) + pick(U(one))) { return n + i32(v) * 0; }; }
+template<typename... Ts> auto genericPack() { return [](auto v, i32 n = total(pick(Ts(one))...) + i32(sizeof(v))) { return n + i32(v) * 0; }; }
+template<typename T> i32 aroundGeneric() { return generic<i8>()(f64(1)) * 10000 + generic<T>()(i16(1)) + named<T>()(i8(1)); }
+
+// after a pack of parameters, and called in a data member's default value
+template<typename... Ts> i32 afterPack(Ts... ts)
+{
+  auto f = [](Ts... us, i32 n = total(pick(Ts(one))...)) { return n * 1000 + (0 + ... + pick(us)); };
+  return f(ts...);
+}
+template<typename... Ts> struct Row
+{
+  i32 v = [](Ts... us, i32 n = total(pick(Ts(one))...)) { return n * 1000 + (0 + ... + pick(us)); }(Ts(one + 1)...);
+};
+
+i32 main()
+{
+  std::println(around<f64>(), " ", around<i32>());
+  std::println(summer<i32, i8>()(), " ", summer<f64>()(), " ", summer<f64, i8, i32>()(7), " ", summer<>()());
+  std::println(inside<i32, i8>(), " ", inside<f64>());
+  std::println(each<i32, i8>(), " ", each<f64, i32, i8>(), " ", called<i32, i8>(), " ", called<f64>(), " ", inner<i32, i8>(), " ", inner<f64>());
+  std::println(aroundBox<i64>(), " ", aroundGeneric<f64>(), " ", aroundGeneric<i32>());
+  std::println(genericPack<i32, i8>()(1), " ", genericPack<f64>()(1.0));
+  std::println(afterPack(i8(1), 1.0), " ", afterPack(1), " ", afterPack(1, 1.0, i8(1)), " ", afterPack());
+  std::println(Row<i8, f64>().v, " ", Row<i32>().v, " ", Row<>().v);
+  return 0;
+}
