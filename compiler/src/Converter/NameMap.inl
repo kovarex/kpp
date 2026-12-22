@@ -780,9 +780,10 @@
     }
     return UINT32_MAX;
   }
-  // decls' scopes (a file's, toks its tokens), the outer ones before those inside them.
+  // decls' scopes (a file's, toks its tokens), the outer ones before those inside them. around: the namespace's block or
+  // the class whose declarations they are (null at the file's top).
   void collectScopeRanges(Span<Decl*> decls, const std::string& prefix, const std::vector<Token>& toks, const SymbolTable& symbols,
-                          std::vector<ScopeRange>& out)
+                          std::vector<ScopeRange>& out, const Decl* around = nullptr)
   {
     for (Decl* d : decls)
     {
@@ -796,7 +797,7 @@
         // (An unnamed namespace inside a named one is that one's scope, as ScopeNames has it: collectScopeNames.)
         if (name.empty() && !prefix.empty())
         {
-          collectScopeRanges(n->decls, prefix, toks, symbols, out);
+          collectScopeRanges(n->decls, prefix, toks, symbols, out, n);
           continue;
         }
         // (`namespace blender::compositor {` is blender's block too, whose names its code sees: the outer ones first,
@@ -807,13 +808,36 @@
           for (size_t colon = name.find("::"); colon != std::string::npos; colon = name.find("::", colon + 2))
             out.push_back({begin, end, prefix + name.substr(0, colon) + "::", false, true});
         out.push_back({begin, end, prefix + name + "::", false, true});
-        collectScopeRanges(n->decls, prefix + name + "::", toks, symbols, out);
+        collectScopeRanges(n->decls, prefix + name + "::", toks, symbols, out, n);
       }
       else if (d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->isDefinition && !static_cast<ClassDecl*>(d)->name.empty())
       {
         std::string key = prefix + nameText(static_cast<ClassDecl*>(d)->name, symbols) + "::";
         out.push_back({begin, end, key, true});
-        collectScopeRanges(static_cast<ClassDecl*>(d)->members, key, toks, symbols, out);
+        collectScopeRanges(static_cast<ClassDecl*>(d)->members, key, toks, symbols, out, d);
+      }
+      else if (d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->name.parts.size() == 1 && definedOutOfItsBlock(d, around))
+      {
+        // `Buf Algo::scaled(const Buf& a) {...}` outside namespace Algo, whose names the parameters and the body see before
+        // those of the namespaces around it (until 2026-12-22 a removed using-directive's was written for one, silently)
+        const NamePart& own = static_cast<FunctionDecl*>(d)->name.last();
+        for (uint32_t k = d->token; k + 1 < d->endToken && !toks[k].is(P::LBrace); ++k)
+          if (toks[k].is(P::ColonColon) && (own.special ? toks[k + 1].is(Kw::operator_)
+                                                        : toks[k + 1].getKind() == TokenKind::Identifier && toks[k + 1].id == own.symbol))
+          {
+            begin = toks[k + 1].offset;
+            break;
+          }
+        std::string key;
+        for (const std::string& name : namespaceNamesAround(d, symbols))
+          for (size_t start = 0; start < name.size();)
+          {
+            size_t colon = std::min(name.find("::", start), name.size());
+            key += name.substr(start, colon - start) + "::";
+            if (prefix.compare(0, key.size(), key) != 0) // (not one whose block it stands in)
+              out.push_back({begin, end, key});
+            start = colon + 2;
+          }
       }
       else if (d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->name.parts.size() > 1)
       {

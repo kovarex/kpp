@@ -1,0 +1,10 @@
+namespace lib {
+namespace gpu {
+struct Shader {
+  i32 kind = 3;
+  Shader() = delete;
+  implicit Shader(i32 k);
+  i32 twice() const;
+};
+}
+}

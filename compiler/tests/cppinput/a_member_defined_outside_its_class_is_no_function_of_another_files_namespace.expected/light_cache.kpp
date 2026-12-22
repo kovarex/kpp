@@ -1,0 +1,14 @@
+namespace lib {
+namespace eevee {
+struct Bake {
+  Volume volume;
+  i32 samples = 4;
+};
+}
+
+i32 baked()
+{
+  lib::eevee::Bake bake;
+  return bake.samples + bake.volume.pass.items;
+}
+}

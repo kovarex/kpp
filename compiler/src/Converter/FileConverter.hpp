@@ -1039,7 +1039,8 @@
             if (auto* tp = static_cast<TemplateParamDecl*>(p); tp->name != UINT32_MAX && p->token < toks.size())
               (tp->isType ? localTypeNames : localNames)[std::string(symbols.name(tp->name))].push_back({toks[p->token].offset, endOffset(d->endToken - 1)});
     }
-    void collectLocals(Span<Decl*> decls, const std::string& prefix = "", bool classTemplate = false)
+    // around: the namespace's block or the class whose declarations they are (null at the file's top).
+    void collectLocals(Span<Decl*> decls, const std::string& prefix = "", bool classTemplate = false, const Decl* around = nullptr)
     {
       collectTemplateParams(decls);
       for (Decl* d : decls)
@@ -1047,20 +1048,23 @@
         {
           auto* n = static_cast<NamespaceDecl*>(d);
           std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
-          collectLocals(n->decls, name.empty() ? prefix : prefix + name + "::", classTemplate);
+          collectLocals(n->decls, name.empty() ? prefix : prefix + name + "::", classTemplate, n);
         }
         else if (d->kind == NodeKind::ClassDecl)
         {
           auto* c = static_cast<ClassDecl*>(d);
           collectLocals(c->members, c->name.empty() ? prefix : prefix + nameText(c->name, symbols) + "::",
-                        classTemplate || !d->templateParams.empty() || namesTemplateArguments(c->name, c->name.parts.size()));
+                        classTemplate || !d->templateParams.empty() || namesTemplateArguments(c->name, c->name.parts.size()), c);
         }
         else if (d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->body && d->endToken > 0 && d->endToken <= toks.size())
         {
           auto* f = static_cast<FunctionDecl*>(d);
           uint32_t end = endOffset(d->endToken - 1);
           uint32_t body = f->body->token < toks.size() ? toks[f->body->token].offset : toks[d->token].offset;
-          functionRanges.push_back({toks[d->token].offset, end, prefix + nameText(f->name, symbols), body});
+          // (`Buf Algo::abs(const Buf& a) {...}` outside namespace Algo: until 2026-12-22 `abs` of the namespace around
+          // it, and the `abs(result, a)` in it std::abs)
+          std::string name = definedOutOfItsBlock(f, around) ? global.qualifiedName(f) : prefix + nameText(f->name, symbols);
+          functionRanges.push_back({toks[d->token].offset, end, std::move(name), body});
           functionRanges.back().own = ownFunctionName(f->name);
           functionRanges.back().classTemplate = classTemplate || namesTemplateArguments(f->name, f->name.parts.size() - 1);
           // (C: the name's token, the first of its name before a parenthesis, which a macro may write otherwise)
