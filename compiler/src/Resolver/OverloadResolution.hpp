@@ -238,6 +238,9 @@
   // in drops it ([temp.deduct] 8, CWG 1558): f is then no candidate. Null when each names something.
   NamedType* writtenNameNotFormed(FunctionDecl* f, const Subst& s);
   bool convertsByOperator(const Ty* a, const Ty* param, int depth, int baseDepth = 0, bool allowExplicit = false, bool rvalues = false);
+  // Whether a non-explicit constructor of class p that one argument is enough for takes arg by a standard conversion, its own
+  // or one a `using Base::Base;` inherits (not the base's copy or move constructor): a user-defined conversion.
+  bool convertsByConstructor(const Ty* arg, const Ty* p, int depth);
 
 
   // Whether data member m of a class template, a `when` member on its parameters (design.md 19), exists in the

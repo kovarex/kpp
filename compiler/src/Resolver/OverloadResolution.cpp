@@ -1389,6 +1389,106 @@ auto GlobalScope::Impl::relatedTargetsOrder(const Ty* argument, const Ty* paramA
   return 0;
 }
 
+auto GlobalScope::Impl::convertsByConstructor(const Ty* arg, const Ty* p, int depth) -> bool
+{
+  const Ty* a = types.stripRef(arg);
+  Decl* def = p->decl && p->decl->ownScope ? p->decl : (classScopeOf(p) ? classScopeOf(p)->owner : nullptr);
+  if (!def)
+    return false;
+  auto converts = [&](ClassDecl* owner, const Ty* ownerTy, const Subst& s) -> bool
+  {
+    for (Decl* m : membersRead(owner))
+    {
+      if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Constructor))
+        continue;
+      auto* f = static_cast<FunctionDecl*>(m);
+      // `explicit(!isConvertible<U, T>)` of a constructor template (Optional's from a value
+      // of another type): decided with U deduced, below.
+      bool explicitWhenDeduced = f->explicitCondition && !f->templateParams.empty();
+      if (!explicitWhenDeduced && isExplicit(f, &s))
+        continue;
+      // Callable with one argument: the others defaulted or a pack (`implicit
+      // DragBuildInfo(DragBuild dragBuild, OptionalMapPosition startPosition = {})`).
+      if (f->params.empty() || (f->params.size() > 1 && !static_cast<ParamDecl*>(f->params[1])->defaultValue &&
+                                !static_cast<ParamDecl*>(f->params[1])->isPack))
+        continue;
+      Subst d = s;
+      if (!f->templateParams.empty())
+      {
+        // `template<typename F> Function(F callable)`: F from the argument (as it is: an
+        // lvalue for `template<class T> EntityAndIndex(T& entity)`).
+        const Ty* ft = declaredTypeOf(f, &s, 0);
+        deduceCall(f, ft, std::vector<const Ty*>{arg}, d);
+        if (isFunctionImpl(p) && !callableWith(a, p, depth))
+          continue; // Function<void(double)> takes no `[]() {}`
+        // A parameter the argument does not deduce and that has no default: deduction failed,
+        // so no candidate (`UniquePtr(UniquePtr<U, E>&&)` given a const char*).
+        bool undeduced = false;
+        for (Decl* tp : f->templateParams)
+        {
+          auto* param = static_cast<TemplateParamDecl*>(tp);
+          undeduced = undeduced || (!d.find(tp) && !param->defaultArg && !param->isPack);
+        }
+        if (undeduced)
+          continue;
+        // The ones it leaves take their defaults, which the constraint may name (`template<typename R, typename U =
+        // RemoveCv<RemoveReference<R>>> requires(Fits<U>)`, Unreal's TArrayView from a range): until 2026-11-29 it was
+        // checked without them, held, and every argument converted.
+        if (!fillDefaultTemplateArgs(f, d))
+          continue;
+        bindUndeducedPacksEmpty(f, d);
+      }
+      if (explicitWhenDeduced && isExplicit(f, &d))
+        continue;
+      if (!constraintsHold(f, d))
+        continue; // `template<typename F> Wrapper(F f) requires(!isPointer<F>)` given a pointer: no conversion
+      const Ty* pt = declaredTypeOf(f->params[0], &d, 0);
+      // A parameter pack (`template<typename... A> NotNull(A&&... args)`, Unreal's TNotNull): the one element
+      // the argument deduced, `Mutex*&&` (the pack itself took nothing, and `Lock(&mutex)` with Lock's
+      // `Lock(NotNull<Mutex*>)` had no constructor).
+      if (pt && pt->kind == TyKind::Pack)
+      {
+        if (pt->args.size() != 1)
+          continue;
+        pt = pt->args[0];
+      }
+      if (!f->templateParams.empty() && pt && dependsOn(pt, f->templateParams))
+        continue; // (a parameter deduction did not make: no conversion, never "unknown, so it converts")
+      if (pt && types.stripRef(pt)->kind == TyKind::Class && types.unqualified(types.stripRef(pt)) == types.unqualified(ownerTy))
+        continue; // The copy constructor is not a conversion (ReverseIterator<const T> from ReverseIterator<T> is).
+      // (its argument by a standard conversion only: no second user-defined one, [over.best.ics] 4)
+      if (conversionRank(arg, pt, depth + 1, false) < 4)
+        return true;
+    }
+    return false;
+  };
+  // `using super::super;` (SignalFilter from IDWithQualityFilter<SignalIDBase>): the base's
+  // constructors, with that base's arguments, and those it inherits in turn (CompressionState
+  // from MipmapState from Handle).
+  std::function<bool(Decl*, const Ty*, int)> inherits = [&](Decl* def, const Ty* p, int level) -> bool
+  {
+    Subst s = substFor(p);
+    if (converts(static_cast<ClassDecl*>(def), p, s))
+      return true;
+    if (level > 8)
+      return false;
+    for (Decl* m : membersRead(static_cast<ClassDecl*>(def)))
+    {
+      // (`using BaseType::TFutureBase;` through an alias too: inheritsConstructors, as chooseConstructor has it)
+      if (m->kind != NodeKind::UsingNameDecl || !inheritsConstructors(static_cast<UsingNameDecl*>(m), static_cast<ClassDecl*>(def)))
+        continue;
+      const Ty* bt = inheritedConstructorBase(static_cast<ClassDecl*>(def), p, static_cast<UsingNameDecl*>(m), depth);
+      if (!bt)
+        continue;
+      Scope* bs = classScopeOf(bt);
+      if (bs && bs->owner && bs->owner->kind == NodeKind::ClassDecl && inherits(bs->owner, bt, level + 1))
+        return true;
+    }
+    return false;
+  };
+  return inherits(def, p, 0);
+}
+
 auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth, bool userDefined) -> int
 {
   if (!arg || !param || !arg->isKnown() || !param->isKnown() || types.isDependent(arg) || types.isDependent(param))
@@ -1644,102 +1744,8 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
       // one a `using Base::Base;` inherits (not the base's copy or move constructor).
       if (!userDefined)
         return NotViable;
-      if (Decl* def = p->decl && p->decl->ownScope ? p->decl : (classScopeOf(p) ? classScopeOf(p)->owner : nullptr))
-      {
-        auto converts = [&](ClassDecl* owner, const Ty* ownerTy, const Subst& s) -> bool
-        {
-        for (Decl* m : membersRead(owner))
-        {
-          if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Constructor))
-            continue;
-          auto* f = static_cast<FunctionDecl*>(m);
-          // `explicit(!isConvertible<U, T>)` of a constructor template (Optional's from a value
-          // of another type): decided with U deduced, below.
-          bool explicitWhenDeduced = f->explicitCondition && !f->templateParams.empty();
-          if (!explicitWhenDeduced && isExplicit(f, &s))
-            continue;
-          // Callable with one argument: the others defaulted or a pack (`implicit
-          // DragBuildInfo(DragBuild dragBuild, OptionalMapPosition startPosition = {})`).
-          if (f->params.empty() || (f->params.size() > 1 && !static_cast<ParamDecl*>(f->params[1])->defaultValue &&
-                                    !static_cast<ParamDecl*>(f->params[1])->isPack))
-            continue;
-          Subst d = s;
-          if (!f->templateParams.empty())
-          {
-            // `template<typename F> Function(F callable)`: F from the argument (as it is: an
-            // lvalue for `template<class T> EntityAndIndex(T& entity)`).
-            const Ty* ft = declaredTypeOf(f, &s, 0);
-            deduceCall(f, ft, std::vector<const Ty*>{arg}, d);
-            if (isFunctionImpl(p) && !callableWith(a, p, depth))
-              continue; // Function<void(double)> takes no `[]() {}`
-            // A parameter the argument does not deduce and that has no default: deduction failed,
-            // so no candidate (`UniquePtr(UniquePtr<U, E>&&)` given a const char*).
-            bool undeduced = false;
-            for (Decl* tp : f->templateParams)
-            {
-              auto* param = static_cast<TemplateParamDecl*>(tp);
-              undeduced = undeduced || (!d.find(tp) && !param->defaultArg && !param->isPack);
-            }
-            if (undeduced)
-              continue;
-            // The ones it leaves take their defaults, which the constraint may name (`template<typename R, typename U =
-            // RemoveCv<RemoveReference<R>>> requires(Fits<U>)`, Unreal's TArrayView from a range): until 2026-11-29 it was
-            // checked without them, held, and every argument converted.
-            if (!fillDefaultTemplateArgs(f, d))
-              continue;
-            bindUndeducedPacksEmpty(f, d);
-          }
-          if (explicitWhenDeduced && isExplicit(f, &d))
-            continue;
-          if (!constraintsHold(f, d))
-            continue; // `template<typename F> Wrapper(F f) requires(!isPointer<F>)` given a pointer: no conversion
-          const Ty* pt = declaredTypeOf(f->params[0], &d, 0);
-          // A parameter pack (`template<typename... A> NotNull(A&&... args)`, Unreal's TNotNull): the one element
-          // the argument deduced, `Mutex*&&` (the pack itself took nothing, and `Lock(&mutex)` with Lock's
-          // `Lock(NotNull<Mutex*>)` had no constructor).
-          if (pt && pt->kind == TyKind::Pack)
-          {
-            if (pt->args.size() != 1)
-              continue;
-            pt = pt->args[0];
-          }
-          if (!f->templateParams.empty() && pt && dependsOn(pt, f->templateParams))
-            continue; // (a parameter deduction did not make: no conversion, never "unknown, so it converts")
-          if (pt && types.stripRef(pt)->kind == TyKind::Class && types.unqualified(types.stripRef(pt)) == types.unqualified(ownerTy))
-            continue; // The copy constructor is not a conversion (ReverseIterator<const T> from ReverseIterator<T> is).
-          // (its argument by a standard conversion only: no second user-defined one, [over.best.ics] 4)
-          if (conversionRank(arg, pt, depth + 1, false) < 4)
-            return true;
-        }
-        return false;
-        };
-        // `using super::super;` (SignalFilter from IDWithQualityFilter<SignalIDBase>): the base's
-        // constructors, with that base's arguments, and those it inherits in turn (CompressionState
-        // from MipmapState from Handle).
-        std::function<bool(Decl*, const Ty*, int)> inherits = [&](Decl* def, const Ty* p, int level) -> bool
-        {
-        Subst s = substFor(p);
-        if (converts(static_cast<ClassDecl*>(def), p, s))
-          return true;
-        if (level > 8)
-          return false;
-        for (Decl* m : membersRead(static_cast<ClassDecl*>(def)))
-        {
-          // (`using BaseType::TFutureBase;` through an alias too: inheritsConstructors, as chooseConstructor has it)
-          if (m->kind != NodeKind::UsingNameDecl || !inheritsConstructors(static_cast<UsingNameDecl*>(m), static_cast<ClassDecl*>(def)))
-            continue;
-          const Ty* bt = inheritedConstructorBase(static_cast<ClassDecl*>(def), p, static_cast<UsingNameDecl*>(m), depth);
-          if (!bt)
-            continue;
-          Scope* bs = classScopeOf(bt);
-          if (bs && bs->owner && bs->owner->kind == NodeKind::ClassDecl && inherits(bs->owner, bt, level + 1))
-            return true;
-        }
-        return false;
-        };
-        if (inherits(def, p, 0))
-          return 4;
-      }
+      if (convertsByConstructor(arg, p, depth))
+        return 4;
       break;
     }
     case TyKind::Lambda:
@@ -4770,8 +4776,13 @@ auto GlobalScope::Impl::compareUserDefined(const Ty* arg, const Ty* paramA, int 
       return ft && ft->kind == TyKind::Function ? ft->inner : nullptr;
     };
     FunctionDecl* fa = nullptr, *fb = nullptr;
-    const Ty* resultA = from->kind == TyKind::Class && !from->isBraceList() && pa != pb && pa->kind != TyKind::Class && pb->kind != TyKind::Class
-                          ? viaFunction(pa, fa) : nullptr;
+    // (to two classes only where no constructor of either takes the object: Blender's BitVector, whose one `operator
+    // MutableBoundedBitSpan()` gives the parameter MutableBoundedBitSpan of one operator|= and, by its base, the
+    // MutableBitSpan of the other; until 2026-12-22 the two were ambiguous)
+    const bool classes = pa->kind == TyKind::Class && pb->kind == TyKind::Class;
+    const bool oneFunction = classes ? !convertsByConstructor(arg, pa, 0) && !convertsByConstructor(arg, pb, 0)
+                                     : pa->kind != TyKind::Class && pb->kind != TyKind::Class;
+    const Ty* resultA = from->kind == TyKind::Class && !from->isBraceList() && pa != pb && oneFunction ? viaFunction(pa, fa) : nullptr;
     const Ty* resultB = resultA ? viaFunction(pb, fb) : nullptr;
     if (resultA && resultB && fa == fb && resultA->isKnown() && !types.isDependent(resultA))
     {
@@ -4779,6 +4790,9 @@ auto GlobalScope::Impl::compareUserDefined(const Ty* arg, const Ty* paramA, int 
       int ra = conversionRank(result, pa), rb = conversionRank(result, pb);
       if (ra != rb)
         return ra > rb ? 1 : -1;
+      // (an object made two of its bases: the nearer is the better, 4.4.4)
+      if (classes && ra == 3 && isBaseClass(pa, pb) != isBaseClass(pb, pa))
+        return isBaseClass(pa, pb) ? 1 : -1;
       // Of one rank, the tie-breakers of two standard conversions from one type: a pointer made a bool is the
       // worse ([over.ics.rank] 4.1), and a pointer to a class made a base's pointer beats one made void*, a
       // nearer base's a farther's (4.4.2, 4.4.4). `operator int*()` given f(bool) and f(void*) calls f(void*)

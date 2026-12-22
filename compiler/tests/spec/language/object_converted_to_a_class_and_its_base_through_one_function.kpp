@@ -1,0 +1,41 @@
+// spec: of two candidates taking an object through one conversion function to a class, the one of the function's own class beats the one of a base of it, and a nearer base's beats a farther's: the standard conversion after the function decides ([over.ics.rank] 3.3, 4.4.4); two of which a constructor takes the object are ambiguous as before; clang and g++ print the same (the C++ with no `implicit`)
+// found by the Blender conversion (2026-12-22): BitVector's one `operator MutableBoundedBitSpan()` beside the operators `|=(MutableBitSpan, ...)` and `|=(MutableBoundedBitSpan, ...)` (10 errors "is ambiguous")
+class Span
+{
+public:
+  implicit Span(i32* data) : data(data) {}
+  i32* data;
+};
+class BoundedSpan : public Span
+{
+public:
+  implicit BoundedSpan(i32* data) : Span(data) {}
+};
+class FirstSpan : public BoundedSpan
+{
+public:
+  implicit FirstSpan(i32* data) : BoundedSpan(data) {}
+};
+class Bits
+{
+public:
+  implicit operator FirstSpan() { return FirstSpan(&this.value); }
+  i32 value = 0;
+};
+i32 nearest(Span) { return 1; }
+i32 nearest(BoundedSpan) { return 2; }
+i32 nearest(FirstSpan) { return 3; }
+i32 nearer(Span) { return 1; }
+i32 nearer(BoundedSpan) { return 2; }
+i32 bound(const Span&) { return 1; }
+i32 bound(const BoundedSpan&) { return 2; }
+template<typename T> void operator|=(Span a, const T& b) { *a.data += b; }
+template<typename T> void operator|=(FirstSpan a, const T& b) { *a.data += b * 10; }
+int main()
+{
+  Bits b;
+  std::println(nearest(b), " ", nearer(b), " ", bound(b));
+  b |= 4;
+  std::println(b.value);
+  return 0;
+}
