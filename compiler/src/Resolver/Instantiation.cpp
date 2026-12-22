@@ -1199,11 +1199,13 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
   // placeholder's class deduced from the argument as that declaration deduces it ([dcl.type.class.deduct] 1). Until
   // 2026-12-07 no argument, or for an integer a value of the class's type holding the number (Blender's `"..."_ustr`
   // literals, whose operator template takes a FixedString).
-  const Ty* classParam = nullptr;
-  if (v && param && param->kind == NodeKind::TemplateParamDecl && !static_cast<TemplateParamDecl*>(param)->isType &&
-      static_cast<TemplateParamDecl*>(param)->valueType)
-    if (const Ty* pt = constantParamType(param, earlier, earlierNames, depth); pt && types.unqualified(types.stripRef(pt))->kind == TyKind::Class)
-      classParam = types.unqualified(types.stripRef(pt));
+  // The parameter's type is the one the arguments before it give (constantParamType), for a number too: `typename
+  // TEnableIf<sizeof(T) <= 4U, uint32>::Type X = 1U` is a uint32 of T's instance. Until 2026-12-22 a number's was read
+  // without them, a type that still depended on T, so that a constant evaluation could call no such function (Unreal's
+  // GetBitsNeeded: "the call of consteval GetMaxBits is no constant").
+  const Ty* paramType = v ? constantParamType(param, earlier, earlierNames, depth) : nullptr;
+  const Ty* paramClass = paramType ? types.unqualified(types.stripRef(paramType)) : nullptr;
+  const Ty* classParam = paramClass && paramClass->kind == TyKind::Class ? paramClass : nullptr;
   bool placeholder = classParam && isUndeducedClassTemplate(classParam);
   // (of a placeholder: an instance of its template, a specialization's too)
   auto ofClassParam = [&](const ConstValue& value) {
@@ -1236,13 +1238,8 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
     // `scaled<Fixed{3, 14}>()`, `scaled<twoTen>()` for `template<Fixed F>`: the object's value, of
     // the parameter's class (C++20 [temp.param] 6), of an instance of a placeholder's template; an auto parameter takes
     // any object, any other parameter none.
-    if (!classParam)
-    {
-      const Ty* of = constantParamType(param, nullptr, nullptr, depth);
-      const Ty* u = of ? types.unqualified(types.stripRef(of)) : nullptr;
-      if (u && u->kind != TyKind::Auto)
-        return types.unknown();
-    }
+    if (!classParam && paramClass && paramClass->kind != TyKind::Auto)
+      return types.unknown();
     const Ty* object = objectArgument(*v);
     return object ? object : types.unknown();
   }
@@ -1253,8 +1250,7 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
     // `twice<1.25>()`, `Scaled<0.5f>`, `sizeOfAuto<2.5>()` (C++20, [temp.arg.nontype]): converted to the parameter's
     // floating type, an auto parameter's the value's own, and kept by its bits (TypeTable::floatBits). Until 2026-11-08
     // no argument, codegen's "a template parameter whose value is not known here".
-    const Ty* of = constantParamType(param, nullptr, nullptr, depth);
-    const Ty* u = of ? types.unqualified(types.stripRef(of)) : nullptr;
+    const Ty* u = paramClass;
     if (!u || !u->isKnown() || u->kind == TyKind::Auto)
       u = v->type ? types.unqualified(types.stripRef(v->type)) : nullptr;
     if (!u || u->kind != TyKind::Float)
@@ -1277,8 +1273,8 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
   // parameter's type cannot hold stays as it is, its own type's, which the checker reports where it is written
   // (Walker::checkValueArgumentsFit, bindExplicitArgs: a narrowing, which C++ refuses in a converted constant expression):
   // until 2026-12-04 `Bits<300>` for a u8 parameter was Bits<44>, silently.
-  const Ty* of = constantParamType(param, nullptr, nullptr, depth);
-  const Ty* u = of ? types.unqualified(types.stripRef(of)) : nullptr;
+  const Ty* of = paramType;
+  const Ty* u = paramClass;
   if (u && v->type && v->type->isArithmetic() && u->isArithmetic())
     if (const Ty* own = types.valueType(types.unqualified(v->type), v->i); !valueNarrowing(own, u).empty())
       return own;
