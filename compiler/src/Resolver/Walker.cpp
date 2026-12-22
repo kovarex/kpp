@@ -7557,7 +7557,13 @@ auto GlobalScope::Impl::Walker::pickOverload(Decl* primary, const std::vector<En
     }
     return true;
   };
-  FunctionDecl* picked = answer(impl.chooseAmong(candidates, argTypes, classSubst, objectTy, ambiguous, &bind, nulls, tied, bitFields, perCandidate, &chosen));
+  // (a parameter whose type the other arguments decide, asked once they are deduced: of Slate's `OnMouseCaptureEnd(UserClass*,
+  // typename FSimpleDelegate::template TMethodPtr<UserClass, VarTypes...>, VarTypes...)` and the one taking a TConstMethodPtr,
+  // `OnMouseCaptureEnd(this, &SColorPicker::HandleInteractiveChangeEnd)` calls the first, no function of the name being
+  // const; until 2026-12-22 the call was ambiguous, "names several functions")
+  std::function<bool(FunctionDecl*, Subst&)> takes = [&](FunctionDecl* f, Subst& s) { return takesCallSets(f, s); };
+  FunctionDecl* picked = answer(impl.chooseAmong(candidates, argTypes, classSubst, objectTy, ambiguous, &bind, nulls, tied, bitFields, perCandidate, &chosen,
+                                                 callSets ? &takes : nullptr));
   if (!picked && !ambiguous && !firstNarrowing.message.empty())
     reportCheck(firstNarrowing.token, firstNarrowing.message);
   return picked;

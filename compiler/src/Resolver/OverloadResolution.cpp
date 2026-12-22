@@ -5071,7 +5071,7 @@ auto GlobalScope::Impl::compareOperandConversions(const Ty* operand, int rankA, 
   return rankA < rankB ? -1 : rankA > rankB ? 1 : 0;
 }
 
-auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates, const std::vector<const Ty*>& argTypes, const Subst* sharedSubst, const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit, const std::vector<bool>* nullConstants, std::vector<FunctionDecl*>* tiedOut, const std::vector<const Ty*>* bitFieldPromotions, const std::vector<const Subst*>* candidateSubsts, size_t* chosenIndex) -> FunctionDecl*
+auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates, const std::vector<const Ty*>& argTypes, const Subst* sharedSubst, const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit, const std::vector<bool>* nullConstants, std::vector<FunctionDecl*>* tiedOut, const std::vector<const Ty*>* bitFieldPromotions, const std::vector<const Subst*>* candidateSubsts, size_t* chosenIndex, const std::function<bool(FunctionDecl*, Subst&)>* afterDeduction) -> FunctionDecl*
 {
   bool argsConcrete = true, argPack = false;
   for (const Ty* at : argTypes)
@@ -5163,6 +5163,8 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
         if (!complete)
           continue;
       }
+      if (afterDeduction && !(*afterDeduction)(f, deduced))
+        continue;
     }
     // A function parameter pack before other parameters (`template<typename... A> g(A... a, i32 x)`) has the elements the
     // explicit arguments give it, else none (deduceParams): the arguments match the parameters of f's type under the

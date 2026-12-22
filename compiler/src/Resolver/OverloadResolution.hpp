@@ -657,8 +657,9 @@
   // is not classSubst (null: classSubst). Two candidates of one declaration with other arguments are two functions, as
   // C++ has the members two instances of one class template bring (`using Base<Ts>::size...;` over Base<i32> and
   // Base<f64>, the hidden friends of Compatible<i32>::mixin and Compatible<i64>::mixin): ranked each with its own, the
-  // call ambiguous when they tie. chosenIndex gets the index of the candidate chosen.
-  FunctionDecl* chooseAmong(const std::vector<FunctionDecl*>& candidates, const std::vector<const Ty*>& argTypes, const Subst* classSubst, const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit = nullptr, const std::vector<bool>* nullConstants = nullptr, std::vector<FunctionDecl*>* tiedOut = nullptr, const std::vector<const Ty*>* bitFieldPromotions = nullptr, const std::vector<const Subst*>* candidateSubsts = nullptr, size_t* chosenIndex = nullptr);
+  // call ambiguous when they tie. chosenIndex gets the index of the candidate chosen. afterDeduction, when given, is asked
+  // of a function template once the arguments have deduced its parameters: false leaves it out.
+  FunctionDecl* chooseAmong(const std::vector<FunctionDecl*>& candidates, const std::vector<const Ty*>& argTypes, const Subst* classSubst, const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit = nullptr, const std::vector<bool>* nullConstants = nullptr, std::vector<FunctionDecl*>* tiedOut = nullptr, const std::vector<const Ty*>* bitFieldPromotions = nullptr, const std::vector<const Subst*>* candidateSubsts = nullptr, size_t* chosenIndex = nullptr, const std::function<bool(FunctionDecl*, Subst&)>* afterDeduction = nullptr);
 
   // C++ ranks a class's member operator and the free ones together ([over.match.oper]); the checker
   // (Walker::operatorFunction) and the interpreter's own lookup rank them so: the member, unless a
