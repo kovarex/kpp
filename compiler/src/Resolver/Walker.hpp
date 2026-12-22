@@ -735,6 +735,9 @@
     // (elementPacks) that element (`values[I]...` over `int... I`, `func(Args())...`).
     const Ty* dependentNameType(Decl* d);
 
+    // Whether the template arguments written in name's parts form ([temp.deduct] 8), walked before, while probing or
+    // substituting: a type each, or a constant.
+    bool argumentsForm(const QualifiedName& name);
     const Ty* resolveName(NameExpr* e);
     // The class n's qualified name, which l found, names its member through, kept in namingClasses for the member's access
     // where that may depend on it (Impl::NamingClasses).
@@ -1112,6 +1115,9 @@
     // not a pack of one. An expansion (`typeIndex<T, Tail...>`) stays the pack it expands. earlier: the arguments before
     // it, by their parameters, which a constant parameter's type may name (Impl::functionArgument).
     const Ty* explicitArgument(Node* written, Decl* param, const Subst* earlier = nullptr);
+    // Whether that argument t is one for the parameter p: a constant whose type converts to p's, mismatch saying why not; and
+    // in a substitution (probing, substituting) one that forms at all, each element's of an expansion.
+    bool explicitArgumentForms(Node* written, const Ty* t, TemplateParamDecl* p, const Subst* earlier, std::string& mismatch);
 
     // Records f's deduced template arguments on the call for the code generator: built aside and
     // stored with the count last, since instantiations checked on other threads type the same call

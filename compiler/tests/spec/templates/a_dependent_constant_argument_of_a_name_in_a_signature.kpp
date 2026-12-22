@@ -1,0 +1,68 @@
+// spec: design.md 3 ([temp.deduct] 8, [temp.names]): the name of a value may have a constant of a template parameter's class as a template argument, `Holder<T::count>::value`, in a signature and in a requirement: a candidate is one where the constant forms and fits the parameter, whichever name it is an argument of, a class's, a variable template's, an alias template's or a function's, and also in the pattern of an expansion.
+// found: compiling Unreal's Lyra, 2026-12-22 (such a candidate was dropped, silently, though the constant was there: the argument, which the parser reads as a type, was no type, so the name counted as none)
+
+struct Yes { static constexpr i32 count = 3; };
+struct Negative { static constexpr i32 count = -1; };
+struct Type { using count = i32; };
+struct None { };
+
+struct One { u8 one = 0; };
+struct Two { u8 many[2] = {}; };
+
+template<u32 N> struct Holder
+{
+  static constexpr u32 value = N;
+  static u32 get() { return N; }
+  template<u32 M> struct Inner { static constexpr u32 sum = N + M; };
+};
+template<typename T, i32 N> struct Typed { static constexpr i32 value = N; };
+template<typename T> struct Kind { static constexpr i32 value = 1; };
+template<u32 N> constexpr u32 variable = N;
+template<u32 N> using Named = Holder<N + 1>;
+template<u32 N> u32 pick(i32) { return N; }
+template<u32 N, typename T> u32 pick(T*) { return N; }
+
+template<typename T> auto member(i32) -> decltype(Holder<T::count>::value, One());
+template<typename T> Two member(...);
+template<typename T> auto sum(i32) -> decltype(Holder<T::count>::value + 1, One());
+template<typename T> Two sum(...);
+template<typename T> auto call(i32) -> decltype(Holder<T::count>::get(), One());
+template<typename T> Two call(...);
+template<typename T> auto inner(i32) -> decltype(Holder<T::count>::template Inner<T::count>::sum, One());
+template<typename T> Two inner(...);
+template<typename T> auto typed(i32) -> decltype(Typed<T, T::count>::value, One());
+template<typename T> Two typed(...);
+template<typename T> auto ofVariable(i32) -> decltype(variable<T::count>, One());
+template<typename T> Two ofVariable(...);
+template<typename T> auto ofAlias(i32) -> decltype(Named<T::count>::value, One());
+template<typename T> Two ofAlias(...);
+template<typename T> auto ofFunction(i32) -> decltype(pick<T::count>(0), One());
+template<typename T> Two ofFunction(...);
+template<typename T> auto ofType(i32) -> decltype(Kind<typename T::count>::value, One());
+template<typename T> Two ofType(...);
+template<typename... Ts> auto folded(i32) -> decltype((Holder<Ts::count>::value + ...), One());
+template<typename... Ts> Two folded(...);
+template<typename... Ts> auto listed(i32) -> decltype(std::InitializerList<u32>{Holder<Ts::count>::value...}, One());
+template<typename... Ts> Two listed(...);
+
+template<typename T> concept HasValue = requires { Holder<T::count>::value; };
+template<typename T> concept HasVariable = requires { variable<T::count>; };
+template<typename T> concept HasCall = requires { Holder<T::count>::get(); };
+template<typename T> concept HasCompared = requires { requires Holder<T::count>::value == 3; };
+
+template<typename T> void show(const char* name)
+{
+  std::println(name, ": ", sizeof(member<T>(0)) == 1, " ", sizeof(sum<T>(0)) == 1, " ", sizeof(call<T>(0)) == 1, " ", sizeof(inner<T>(0)) == 1, " ",
+               sizeof(typed<T>(0)) == 1, " ", sizeof(ofVariable<T>(0)) == 1, " ", sizeof(ofAlias<T>(0)) == 1, " ", sizeof(ofFunction<T>(0)) == 1, " ",
+               sizeof(ofType<T>(0)) == 1);
+  std::println("  ", sizeof(folded<T, Yes>(0)) == 1, " ", sizeof(folded<Yes, T>(0)) == 1, " ", sizeof(listed<Yes, T>(0)) == 1, " ", HasValue<T>, " ",
+               HasVariable<T>, " ", HasCall<T>, " ", HasCompared<T>);
+}
+
+i32 main()
+{
+  show<Yes>("Yes");
+  show<Negative>("Negative");
+  show<Type>("Type");
+  show<None>("None");
+}

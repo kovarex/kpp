@@ -4511,6 +4511,46 @@ auto GlobalScope::Impl::Walker::noteNamingClass(Node* n, const QualifiedName& na
     namingClasses[n] = q;
 }
 
+auto GlobalScope::Impl::Walker::argumentsForm(const QualifiedName& name) -> bool
+{
+  for (size_t p = 0; p < name.parts.size(); ++p)
+  {
+    const Span<Node*>& args = name.parts[p].templateArgs;
+    for (size_t i = 0; i < args.size(); ++i)
+    {
+      const Ty* at = !args[i] ? nullptr : Impl::isTypeNode(args[i]) ? typeOf(static_cast<Type*>(args[i]))
+                              : uint8_t(args[i]->kind) >= uint8_t(NodeKind::NameExpr) ? static_cast<Expr*>(args[i])->ty : nullptr;
+      if (!args[i] || (at && at->isKnown()))
+        continue;
+      if (!Impl::isTypeNode(args[i]))
+        return false;
+      // A constant that the parser reads as a type (`Signed<T::count>::value`): the argument it is for the parameter it is
+      // given to. Until 2026-12-22 no type, so that `decltype(Signed<T::count>::value, One())` dropped its candidate and a
+      // requirement of it was not met, silently.
+      QualifiedName upTo = name;
+      upTo.parts.count = uint32_t(p + 1);
+      const Lookup l = lookupHere(upTo);
+      Decl* primary = l.decl && l.decl->kind == NodeKind::ClassDecl && l.overloads ? primaryOf(*l.overloads) : l.decl;
+      if (Decl* variable = l.decl && l.decl->kind == NodeKind::VariableDecl ? impl.primaryVariableTemplate(l) : nullptr)
+        primary = variable;
+      if (l.decl && l.decl->kind == NodeKind::FunctionDecl)
+        primary = nullptr; // (`pick<T::count>(0)`: whether it fits, each overload's parameters tell, bindExplicitArgs)
+      auto* param = static_cast<TemplateParamDecl*>(parameterFor(primary, i));
+      if (param && (param->isType || !param->innerParams.empty()))
+        return false;
+      const std::string why = constWhy();
+      EarlierArguments earlier;
+      for (size_t k = 0; k < i; ++k)
+        earlier.add(parameterFor(primary, k), impl.templateArgument(args[k], parameterFor(primary, k), ctx(), 0, earlier.get()));
+      const Ty* made = impl.templateArgument(args[i], param, ctx(), 0, earlier.get());
+      constWhy() = why;
+      if (!made || !made->isKnown())
+        return false;
+    }
+  }
+  return true;
+}
+
 auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
 {
   if (e->name.empty())
@@ -4539,15 +4579,8 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
       walkTemplateArgument(arg);
   // While probing or substituting, a template argument that does not form leaves the name none ([temp.deduct] 8):
   // `Size<sizeof(T::x)>::v` of an int (until 2026-11-10 the member of whatever Size the lookup found).
-  if (probing || substituting)
-    for (const NamePart& part : e->name.parts)
-      for (Node* arg : part.templateArgs)
-      {
-        const Ty* at = !arg ? nullptr : Impl::isTypeNode(arg) ? typeOf(static_cast<Type*>(arg))
-                                      : uint8_t(arg->kind) >= uint8_t(NodeKind::NameExpr) ? static_cast<Expr*>(arg)->ty : nullptr;
-        if (arg && (!at || !at->isKnown()))
-          return unknown(Why::Name);
-      }
+  if ((probing || substituting) && !argumentsForm(e->name))
+    return unknown(Why::Name);
   Lookup l = lookupHere(e->name);
   if (l.found == Found::No && (e->name.parts.size() > 1 || e->name.typeQualifier))
   {
@@ -7775,18 +7808,24 @@ auto GlobalScope::Impl::Walker::bindExplicitArgs(Span<Decl*> templateParams, con
     const Ty* t = explicitArgument(written, param, aligned ? &earlier : nullptr);
     bool expansion = written && written->kind == NodeKind::PackType;
     // One whose type does not convert to its parameter's: as a narrowing (`which<Color::Red>()` beside `template<Color C> i32
-    // which()` names no `template<i32 N> i32 which()`; until 2026-12-22 ambiguous, and alone the number, silently).
-    if (auto* p = static_cast<TemplateParamDecl*>(param);
-        p && !p->isType && p->innerParams.empty() && !expansion && written && !(narrowing && !narrowing->message.empty()) && !(inGenericTemplate() && !activeSubst))
-      if (std::string mismatch; impl.argumentForms(written, t, p, aligned ? &earlier : nullptr, ctx(), 0, &mismatch) == Impl::Formed::No && !mismatch.empty())
+    // which()` names no `template<i32 N> i32 which()`; until 2026-12-22 ambiguous, and alone the number, silently). Nor does
+    // one that does not form in a substitution leave a candidate ([temp.deduct] 8: `decltype(pick<typename T::Id>(0))`,
+    // `requires { pick<T::count>(0); }` of a T without them; until 2026-12-22 the call was there without the argument, silently).
+    if (auto* p = static_cast<TemplateParamDecl*>(param); p && written && !(narrowing && !narrowing->message.empty()) && !(inGenericTemplate() && !activeSubst))
+    {
+      std::string mismatch;
+      const bool forms = explicitArgumentForms(written, t, p, aligned ? &earlier : nullptr, mismatch);
+      if (!forms && (narrowing || !mismatch.empty()))
       {
         uint32_t symbol = owner && owner->kind == NodeKind::FunctionDecl ? impl.functionSymbol(static_cast<FunctionDecl*>(owner)->name) : UINT32_MAX;
-        Narrowing found{written->token, valueMismatchMessage(mismatch, p, symbol == UINT32_MAX ? std::string() : std::string(symbols.name(symbol)))};
+        Narrowing found{written->token, mismatch.empty() ? "the template argument does not form for these arguments"
+                                                         : valueMismatchMessage(mismatch, p, symbol == UINT32_MAX ? std::string() : std::string(symbols.name(symbol)))};
         if (narrowing)
           *narrowing = std::move(found);
         else
           reportCheck(found.token, found.message);
       }
+    }
     if (expansion && t && t->kind == TyKind::Pack)
     {
       given.insert(given.end(), t->args.begin(), t->args.end());
@@ -7851,6 +7890,24 @@ auto GlobalScope::Impl::Walker::argumentKindFits(const Ty* t, const TemplatePara
   if (p->isType)
     return t->kind != TyKind::Value && !constantParam;
   return t->kind == TyKind::Value || constantParam || t->kind == TyKind::DependentMember; // `T::value` may be either
+}
+
+auto GlobalScope::Impl::Walker::explicitArgumentForms(Node* written, const Ty* t, TemplateParamDecl* p, const Subst* earlier, std::string& mismatch) -> bool
+{
+  const bool constant = !p->isType && p->innerParams.empty();
+  if (!probing && !substituting)
+    return !constant || written->kind == NodeKind::PackType || impl.argumentForms(written, t, p, earlier, ctx(), 0, &mismatch) != Impl::Formed::No || mismatch.empty();
+  auto one = [&](Node* n, const Ty* made, const TypeContext& c) {
+    return constant ? impl.argumentForms(n, made, p, earlier, c, 0, &mismatch) != Impl::Formed::No : made && made->isKnown();
+  };
+  if (written->kind != NodeKind::PackType)
+    return one(written, t, ctx());
+  Type* pattern = static_cast<PackType*>(written)->pattern;
+  bool all = true;
+  const bool expanded = impl.isBarePack(pattern) || impl.forEachElement(pattern, ctx(), [&](const TypeContext& c) {
+    all = all && one(pattern, impl.templateArgument(pattern, p, c, 0, earlier), c);
+  });
+  return all && expanded;
 }
 
 auto GlobalScope::Impl::Walker::explicitArgument(Node* written, Decl* param, const Subst* earlier) -> const Ty*

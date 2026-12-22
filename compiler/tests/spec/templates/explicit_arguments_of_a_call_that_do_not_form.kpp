@@ -1,0 +1,70 @@
+// spec: design.md 3 ([temp.deduct] 8): an explicit template argument of a call that names nothing for the deduced arguments, a type, a constant, a template or an element of an expansion, is a substitution failure: a candidate whose signature makes the call is none, and a requirement of it is not met, whether the call is one of a function, a static or another member function.
+// found: compiling Unreal's Lyra, 2026-12-22 (the call was typed without the argument, so that the candidate was called and the requirement met, silently)
+
+struct None { };
+struct Yes
+{
+  using Id = i32;
+  static constexpr i32 count = 3;
+  template<typename U> struct In { };
+};
+struct Large { using Id = f64; static constexpr i32 count = 300; template<typename U> struct In { }; };
+struct One { u8 one = 0; };
+struct Two { u8 many[2] = {}; };
+
+template<typename U> u32 typed(i32) { return sizeof(U); }
+template<typename U, typename T> u32 typed(T*) { return sizeof(U); }
+template<i32 N> i32 counted(i32) { return N; }
+template<u8 N> i32 small(i32) { return N; }
+template<template<typename> class U> u32 ofTemplate(i32) { return 1; }
+template<typename... Us> i32 types(i32) { return sizeof...(Us); }
+template<i32... Ns> i32 counts(i32) { return (0 + ... + Ns); }
+struct Box
+{
+  template<i32 N> i32 get() const { return N; }
+  template<typename U> i32 take() const { return sizeof(U); }
+  template<i32 N> static i32 make() { return N; }
+};
+
+template<typename T> auto a(i32) -> decltype(typed<typename T::Id>(0), One());
+template<typename T> Two a(...);
+template<typename T> auto b(i32) -> decltype(typed<typename T::Id>(static_cast<i32*>(nullptr)), One());
+template<typename T> Two b(...);
+template<typename T> auto c(i32) -> decltype(counted<T::count>(0), One());
+template<typename T> Two c(...);
+template<typename T> auto d(i32) -> decltype(small<T::count>(0), One());
+template<typename T> Two d(...);
+template<typename T> auto e(i32) -> decltype(ofTemplate<T::template In>(0), One());
+template<typename T> Two e(...);
+template<typename T> auto f(i32) -> decltype(Box().get<T::count>(), One());
+template<typename T> Two f(...);
+template<typename T> auto g(i32) -> decltype(Box().take<typename T::Id>(), One());
+template<typename T> Two g(...);
+template<typename T> auto h(i32) -> decltype(Box::make<T::count>(), One());
+template<typename T> Two h(...);
+template<typename... Ts> auto i(i32) -> decltype(types<typename Ts::Id...>(0), One());
+template<typename... Ts> Two i(...);
+template<typename... Ts> auto j(i32) -> decltype(counts<Ts::count...>(0), One());
+template<typename... Ts> Two j(...);
+
+template<typename T> concept Typed = requires { typed<typename T::Id>(0); };
+template<typename T> concept Counted = requires { counted<T::count>(0); };
+template<typename T> concept Small = requires { small<T::count>(0); };
+template<typename T> concept Get = requires(Box b) { b.get<T::count>(); };
+template<typename T> concept Take = requires(Box b) { b.take<typename T::Id>(); };
+template<typename T> concept Make = requires { Box::make<T::count>(); };
+
+template<typename T> void show(const char* name)
+{
+  std::println(name, ": ", sizeof(a<T>(0)) == 1, " ", sizeof(b<T>(0)) == 1, " ", sizeof(c<T>(0)) == 1, " ", sizeof(d<T>(0)) == 1, " ", sizeof(e<T>(0)) == 1, " ",
+               sizeof(f<T>(0)) == 1, " ", sizeof(g<T>(0)) == 1, " ", sizeof(h<T>(0)) == 1, " ", sizeof(i<Yes, T>(0)) == 1, " ", sizeof(i<T, Yes>(0)) == 1, " ",
+               sizeof(j<Yes, T>(0)) == 1);
+  std::println("  ", Typed<T>, " ", Counted<T>, " ", Small<T>, " ", Get<T>, " ", Take<T>, " ", Make<T>);
+}
+
+i32 main()
+{
+  show<Yes>("Yes");
+  show<Large>("Large");
+  show<None>("None");
+}

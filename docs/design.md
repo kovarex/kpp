@@ -100,6 +100,9 @@ Clang's model, one file at a time with every name declared before its use, canno
     arguments, does not convert to its parameter's type or does not fit it removes the candidate, also where the type
     drops it (`VoidT<Size<sizeof(T::field)>>`). So it is in a constant parameter's type, a default template argument, a
     requirement and a partial specialization's pattern.
+  - So does a template argument written in an expression of the signature, a call's explicit one or a name's
+    (`decltype(tag<typename T::Row>(0))`, `Holder<T::count>::value`): one that names nothing for the deduced arguments
+    removes the candidate, and the call is never of another overload with the argument left out.
   - An alias template's type takes part as it is for its arguments (`InfoOf<T>*`, for `template<typename T> using InfoOf
     = Helper<Data (*)(), &T::info>`), those that it drops and its default arguments too.
   - So does access: a name that the template may not use for the deduced arguments (`&T::info`, `typename T::Id` or

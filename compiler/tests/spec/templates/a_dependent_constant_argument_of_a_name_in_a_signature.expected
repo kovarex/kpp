@@ -1,0 +1,8 @@
+Yes: true true true true true true true true false
+  true true true true true true true
+Negative: false false false false true false false false false
+  false false false false false false false
+Type: false false false false false false false false true
+  false false false false false false false
+None: false false false false false false false false false
+  false false false false false false false
