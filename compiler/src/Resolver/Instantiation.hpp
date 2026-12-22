@@ -27,6 +27,17 @@
   // that Outer<i8, i16>::Inner<i32, i64> is Inner<[i8, i16], i32, i64> however it is named.
   static size_t enclosingArgCount(Decl* cls);
 
+  // The template parameters of the class that declares d, its member (effectiveParams): none of a namespace's declaration or a
+  // lambda's call operator, whose code is the pattern's.
+  static Span<Decl*> classParamsOf(const Decl* d);
+  // ctx's arguments as a class around the code and its members have them: inside a pattern typed or run for one element of an
+  // expansion, ctx.subst binds each pack that the expansion expands to that element and ctx.wholePacks binds them whole. The class
+  // and its members are declared outside of the pattern, so they have them whole, as their own expansions expand them
+  // ([temp.variadic] 5). own: the class's parameters (effectiveParams, its enclosing templates' among them), where ctx.subst may
+  // also hold others' that are the element's (the code's that names a member); every pack without it. storage holds the
+  // substitution made, where one is.
+  static const Subst* withPacksWhole(const TypeContext& ctx, Subst& storage, const Span<Decl*>* own = nullptr);
+
   // The type of an enum declaration. One declared in a class template is a type of each instance
   // (`Flag<A>::Enum` is not `Flag<B>::Enum`), so it carries the enclosing template's arguments as
   // `subst` binds them (its parameters where it binds none: the enum as the template writes it).

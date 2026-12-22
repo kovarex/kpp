@@ -3511,6 +3511,7 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
   probe.file = f ? f->file : nullptr;
   probe.scope = ctx.scope;
   probe.activeSubst = ctx.subst;
+  probe.expansionWhole = ctx.wholePacks; // (until 2026-12-22 not: `decltype(Holder::first())` in a pattern was another class's)
   probe.substituting = substituting;
   probe.packPatterns = 1; // (whether the pack that e names stands in an expansion's pattern, the walk of what e is written in says)
   if (objectType)
