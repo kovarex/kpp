@@ -1,0 +1,15 @@
+// cppinput: the access written before the base of a struct that is written as a class goes before the namespace the base's name
+// is qualified with where a using-directive finds it (`class MyTask final : public ue::movie::TaskContext`)
+class MyTask final : public ue::movie::TaskContext, public ue::movie::Counted<i32>
+{
+public:
+  i32 run() const override { return wasHit + this->base + this->count; }
+  static i32 wasHit;
+};
+i32 MyTask::wasHit = 5;
+i32 main()
+{
+  MyTask task;
+  const ue::movie::TaskContext& context = task;
+  return context.run() == 11 ? 0 : 1;
+}

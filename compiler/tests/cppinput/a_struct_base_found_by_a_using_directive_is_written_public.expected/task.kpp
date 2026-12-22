@@ -1,0 +1,11 @@
+namespace ue::movie
+{
+  class TaskContext
+  {
+  public:
+    i32 base = 2;
+    virtual i32 run() const { return this->base; }
+    virtual ~TaskContext() = default;
+  };
+  template<typename T> struct Counted { T count = T(4); };
+}

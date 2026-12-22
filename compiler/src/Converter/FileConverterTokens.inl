@@ -3983,7 +3983,9 @@
             ++first;
           if (first < toks.size() && !toks[first].is(Kw::public_) && !toks[first].is(Kw::private_) && !toks[first].is(Kw::protected_))
           {
-            insert(toks[first].offset, "public ");
+            // (before the namespace that the token pass qualified the base's name with: until 2026-12-22 Unreal's
+            // `struct FMyTask final : ITaskContext` under a using-directive was `: UE::MovieScene::public ITaskContext`)
+            insertFirst(toks[first].offset, toks[first].length, "public ");
             counts.add("struct bases written public (structs written as classes)");
           }
         }
