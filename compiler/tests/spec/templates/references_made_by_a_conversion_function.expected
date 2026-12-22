@@ -1,0 +1,13 @@
+const i32& ToInt true true
+i32&& ToInt true true
+i32& ToInt false false
+const i64& ToInt true true
+const i32& ToIntReference true true
+i32& ToIntReference true true
+i32&& ToIntReference false false
+const i32& OnlyDouble false false
+const Made& ToMade true true
+Made&& ToMade true true
+Made& ToMade false false
+const Made& i32 false false
+const Made& ToInt false false

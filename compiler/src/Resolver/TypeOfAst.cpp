@@ -1775,7 +1775,28 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
       // Base a private base of Hidden, was constructible, silently)
       const Ty* from = a[1]->isReference() ? a[1] : types.rref(a[1]);
       if (conversionRank(from, a[0]) >= NotViable)
-        return false;
+      {
+        // (by an explicit conversion function, a candidate of direct-initialization too, which gives a value of the reference's
+        // type, [over.match.ref] 1: `int&` of a class with `explicit operator int&()`, false until 2026-12-22, silently)
+        const Ty* object = types.unqualified(types.stripRef(from));
+        if (object->kind != TyKind::Class || types.isDependent(object) || types.isDependent(a[0]) || !a[0]->inner)
+          return false;
+        Subst args;
+        FunctionDecl* conversion = chooseConversion(from, a[0], a[0]->kind == TyKind::LRef && !a[0]->inner->isConst ? GlobalScope::ConversionKind::ToLvalue
+                                                                                                                     : GlobalScope::ConversionKind::ToType,
+                                                    true, nullptr, &args, true);
+        const Ty* ft = conversion ? declaredTypeOf(conversion, args.empty() ? nullptr : &args, 0) : nullptr;
+        const Ty* gives = ft && ft->kind == TyKind::Function ? ft->inner : nullptr;
+        if (gives && !conversion->templateParams.empty())
+          gives = substitute(gives, args);
+        if (!gives || !gives->isKnown() || conversion->access == Access::Private || conversion->access == Access::Protected ||
+            types.unqualified(types.stripRef(gives)) != types.unqualified(a[0]->inner))
+          return false;
+        const Ty* given = types.stripRef(gives);
+        if (gives->kind == TyKind::LRef)
+          return a[0]->kind == TyKind::LRef && (!given->isConst || a[0]->inner->isConst) && (!given->isVolatile || a[0]->inner->isVolatile);
+        return a[0]->kind == TyKind::RRef || a[0]->inner->isConst;
+      }
       return types.isDependent(from) || types.isDependent(a[0]) || convertsFromAnywhere(from, a[0]).value_or(true);
     }
     const Ty* t = types.unqualified(types.stripRef(a[0]));

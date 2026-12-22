@@ -1,0 +1,28 @@
+// spec: [over.match.ref] 1, [dcl.init.ref] 5, [expr.static.cast] 4: std::isConstructible of a reference type and a static_cast to it: a conversion function that gives the reference or, for a const or an rvalue reference, a value of its type makes it, one without `implicit` too, as the reference is initialized directly; one that gives another type only where it is implicit
+// found 2026-12-22 by comparing small programs with clang: `std::isConstructible<const i32&, X>` was false for an X whose conversion function to i32& is not implicit, and `static_cast<i32&>` of a class that gives an i32 formed, silently
+struct ToInt { implicit operator i32() const { return 1; } };
+struct ToIntReference { operator i32&() const { static i32 x; return x; } };
+struct OnlyDouble { operator f64() const { return 1; } };
+struct Made { Made(i32) { } };
+struct ToMade { operator Made() const { return Made(1); } };
+template<typename T, typename F> concept Casts = requires { static_cast<T>(std::declval<F>()); };
+template<typename T, typename F> void row(const char* name)
+{
+  std::println(name, " ", std::isConstructible<T, F>, " ", Casts<T, F>);
+}
+i32 main()
+{
+  row<const i32&, ToInt>("const i32& ToInt");
+  row<i32&&, ToInt>("i32&& ToInt");
+  row<i32&, ToInt>("i32& ToInt");
+  row<const i64&, ToInt>("const i64& ToInt");
+  row<const i32&, ToIntReference>("const i32& ToIntReference");
+  row<i32&, ToIntReference>("i32& ToIntReference");
+  row<i32&&, ToIntReference>("i32&& ToIntReference");
+  row<const i32&, OnlyDouble>("const i32& OnlyDouble");
+  row<const Made&, ToMade>("const Made& ToMade");
+  row<Made&&, ToMade>("Made&& ToMade");
+  row<Made&, ToMade>("Made& ToMade");
+  row<const Made&, i32>("const Made& i32");
+  row<const Made&, ToInt>("const Made& ToInt");
+}
