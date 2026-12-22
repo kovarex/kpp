@@ -747,6 +747,20 @@
                       insert(toks[end].offset, " = " + value);
                       counts.add("default arguments carried from declarations");
                     }
+            if (definitionDefaults)
+            {
+              if (auto dd = definitionDefaults->declarations.find(f); dd != definitionDefaults->declarations.end())
+                for (auto& [index, value] : dd->second)
+                  if (uint32_t end = parameterEndIn(toks, f->params[index]->token); end != UINT32_MAX)
+                  {
+                    insert(toks[end].offset, " = " + value);
+                    counts.add("default arguments that a definition in another file gives written at the class's declaration");
+                  }
+              for (Decl* p : f->params)
+                if (definitionDefaults->taken.count(p))
+                  if (auto [assign, end] = writtenDefaultIn(toks, p); assign != UINT32_MAX)
+                    remove(endOffset(assign - 1), endOffset(end - 1) - endOffset(assign - 1));
+            }
             if ((f->flags & DF_Constructor) && !(f->flags & (DF_Explicit | DF_Implicit)) && convertingConstructor(f) && !implicitDroppedFor(f))
             {
               insertFirst(toks[f->token].offset, toks[f->token].length, "implicit ");

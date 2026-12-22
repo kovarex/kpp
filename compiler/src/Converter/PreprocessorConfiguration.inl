@@ -167,6 +167,31 @@
     return {UINT32_MAX, UINT32_MAX};
   }
 
+  // Whether this declaration of the function writes a default argument for its parameter i.
+  bool writesDefault(const FunctionDecl* f, size_t i)
+  {
+    return f->file && f->file->tokens && i < f->params.size() && writtenDefaultIn(*f->file->tokens, f->params[i]).first != UINT32_MAX;
+  }
+
+  // How many arguments a call of the function gives at least, with the default arguments that these declarations of it write
+  // together, and at most.
+  std::pair<size_t, size_t> argumentCounts(std::initializer_list<const FunctionDecl*> declarations)
+  {
+    const FunctionDecl* f = *declarations.begin();
+    size_t least = 0;
+    for (size_t i = 0; i < f->params.size(); ++i)
+    {
+      if (static_cast<const ParamDecl*>(f->params[i])->isPack)
+        return {least, SIZE_MAX};
+      bool given = false;
+      for (const FunctionDecl* d : declarations)
+        given = given || (d && writesDefault(d, i));
+      if (!given)
+        least = i + 1;
+    }
+    return {least, f->flags & DF_Variadic ? SIZE_MAX : f->params.size()};
+  }
+
   bool isIdentChar(char c) { return isalnum((unsigned char)c) || c == '_'; }
 
   // Whether the `'` at i separates a number's digits (`0b1111'0000`, C++14) rather than starting a

@@ -1,0 +1,24 @@
+// cppinput: a default argument that a member function's definition gives, in another file than its class, where the calls after
+// it have it (Unreal's LevelTick.cpp: `void UWorld::RunTickGroup(ETickingGroup Group, bool bBlockTillComplete = true)`,
+// declared in World.h without it), is written at the class's declaration, as kpp's declarations in two files do not add up. One
+// that names something stays (most)
+const i32 most = 7;
+i32 World::run(i32 group, bool wait)
+{
+  this->total += group;
+  return wait ? group * 10 : group;
+}
+i32 World::step(i32 group, i32 count, i32 size) { return group * 100 + count * 10 + size; }
+f64 World::scaled(f64 value, f64 by, const char* unit) { return unit[0] == 'm' ? value * by : -1; }
+i32 World::named(i32 group, i32 count = most) { return group + count; }
+i32 World::one(i32 group, i32 count) { return group * count; }
+i32 World::one(const char* name, i32 group, i32 count) { return name[0] + group * count; }
+World::World() : total(0) {}
+implicit World::World(i32 start, bool counted) : total(counted ? start : 0) {}
+i32 shared(i32 value, i32 by = 3) { return value * by; }
+i32 shared(i32 value, i32 by, i32 more) { return value * by + more; }
+i32 ticked(World& world)
+{
+  World second(5);
+  return world.run(1) + world.run(2, false) + world.step(3) + i32(World::scaled(8)) + world.named(5, 1) + world.one(6) + second.total + shared(7);
+}

@@ -29,6 +29,24 @@ struct InlineBodies
   std::unordered_set<const Decl*> noreturn;
 };
 
+// The default arguments that a function's definition gives and its declaration in another file does not (collectDefinitionDefaults).
+struct DefinitionDefaults
+{
+  // Those of the member functions, by the class's declaration, where they are written: the parameter's index and the
+  // default's text; and the definitions' parameters that they are taken from.
+  std::map<const Decl*, std::vector<std::pair<size_t, std::string>>> declarations;
+  std::set<const Decl*> taken;
+  // Those that let out arguments of a call which C++ gives to another function: the definition, the parameter's index
+  // and the other declaration of its name.
+  struct Clash
+  {
+    const FunctionDecl* definition = nullptr;
+    size_t parameter = 0;
+    const Decl* other = nullptr;
+  };
+  std::vector<Clash> clashes;
+};
+
 // A class's own `using super = X;` (kpp's super is built in, the first base, and nothing declares it:
 // design.md 23f), by the class: whether X is the first base, and X as written and its last name.
 // collectSuperAliases.

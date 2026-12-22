@@ -1,0 +1,5 @@
+# A definition's own default argument, where the name's other function takes the call that leaves it out: C++ calls that one in
+# every file but the definition's, and kpp's one function would take the call, silently, or make it ambiguous.
+world.cpp:2: error: World::run's parameter wait defaults to `true` at the definition alone: a C++ call in another file that leaves it out is of the name's other function (
+world.cpp:3: error: World::other's parameter count defaults to `7` at the definition alone: a C++ call in another file that leaves it out is of the name's other function (
+world.cpp:5: error: shared's parameter by defaults to `4` at the definition alone: a C++ call in another file that leaves it out is of the name's other function (
