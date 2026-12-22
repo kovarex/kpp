@@ -828,6 +828,15 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
       s = s.substr(1, s.size() - 2);
     }
   };
+  // A body that is C's null pointer constant written as a pointer, the literal 0 cast to void* (C's 6.3.2.3 3), which every
+  // pointer type takes as it takes NULL: stddef.h's own body of NULL, `((void *)0)`, and vulkan_core.h's `#define
+  // VK_NULL_HANDLE ((void*)0)`, a value of each of its handles' types.
+  auto nullPointer = [&](const std::string& body)
+  {
+    std::string s = unwrapped(body);
+    s.erase(std::remove(s.begin(), s.end(), ' '), s.end());
+    return s.rfind("(void*)", 0) == 0 && isZeroLiteral(unwrapped(s.substr(7)));
+  };
   // A body that is one string literal, `"text"` or `L"text"`, in parentheses or not; not one that has one inside, as
   // wininet.h's `#define INTERNET_MAX_URL_LENGTH (INTERNET_MAX_SCHEME_LENGTH + sizeof("://") + INTERNET_MAX_PATH_LENGTH)`, a
   // number (until 2026-11-30 a `const char*` of the number's value, which printing crashed on).
@@ -1090,8 +1099,9 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
     // A macro of NULL (winhttp.h's `#define WINHTTP_NO_REFERER NULL`, which its functions take for a pointer parameter not
     // given): kpp's null pointer, as the converter writes NULL, which converts to every pointer type; a macro of it is an
     // alias (laterAliases). Until 2026-12-05 none was a constant, "'WINHTTP_NO_REFERER' is not declared", 8 of them in
-    // OpenTTD's http_winhttp.cpp.
-    if (body == "NULL")
+    // OpenTTD's http_winhttp.cpp. So is one of what NULL is (nullPointer), until 2026-12-22 a void*, which no other pointer
+    // type takes in kpp.
+    if (body == "NULL" || nullPointer(body))
     {
       out += "const auto " + name + " = nullptr;\n";
       constants.insert(name);
@@ -1526,13 +1536,9 @@ std::string macroConstants(const std::string& defines, const std::map<std::strin
           value.erase(value.find_last_not_of(' ') + 1);
           at = end;
           std::string number = value.size() > 1 && value[0] == '-' ? value.substr(1) : value;
-          std::string unspaced;
-          for (char ch : value)
-            if (ch != ' ')
-              unspaced += ch;
           // (NULL, also as stddef.h's body, `((void *)0)`, which a body expanded for a call it makes has: glibc's
           // `{ 0, NULL }` in a function-like macro)
-          if (value == "NULL" || unspaced == "((void*)0)" || unspaced == "(void*)0")
+          if (value == "NULL" || nullPointer(value))
             value = "nullptr";
           else if (identifier(value))
           {
