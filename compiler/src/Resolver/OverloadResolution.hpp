@@ -528,6 +528,17 @@
   // position (the condition under which constraints order two functions).
   bool equivalentParameters(FunctionDecl* a, FunctionDecl* b, const Subst* classSubst);
 
+  // Of functions that have a target's type of `parameters` parameters, each with the arguments of its class's instance and its own
+  // in subst, the one that the target chooses ([over.over] 4): none whose constraints do not hold, a template's instance only
+  // where no plain function is left, and of two the more specialized template's or the more constrained. The declarations of one
+  // function are one: `resolved`, where it is one of them. matching.size() where none is left, or (`several`) more than one.
+  struct FunctionOfTarget
+  {
+    FunctionDecl* function;
+    Subst subst;
+  };
+  size_t chooseForTarget(const std::vector<FunctionOfTarget>& matching, size_t parameters, const Decl* resolved, bool& several);
+
   // The parameter type of f that a call's argument i binds, for partial ordering: a trailing
   // pack's pattern for each argument it takes (fromPack set); null when there is none, or f has
   // a pack before its last parameter (not ordered here).
