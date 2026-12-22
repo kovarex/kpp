@@ -1,0 +1,23 @@
+// spec: Pair<A, B>::first_type and second_type are A and B, as std::pair's
+// found by: ceres' map_util.h in Blender (`const typename Collection::value_type::second_type& FindOrDie(const Collection&, const typename Collection::value_type::first_type&)`): until 2026-12-22 no call of such a template matched a Map
+template<typename Collection>
+const typename Collection::value_type::second_type& findOr(const Collection& collection, const typename Collection::value_type::first_type& key,
+                                                            const typename Collection::value_type::second_type& value)
+{
+  typename Collection::const_iterator it = collection.find(key);
+  return it == collection.end() ? value : it->second;
+}
+
+i32 main()
+{
+  std::Map<std::String, i32> ages;
+  ages["Ann"] = 41;
+  const i32 none = -1;
+  std::println(findOr(ages, "Ann", none), " ", findOr(ages, "Bob", none));
+  static_assert(std::isSame<std::Pair<i32, f64&>::first_type, i32> && std::isSame<std::Pair<i32, f64&>::second_type, f64&>);
+  static_assert(std::isSame<std::Map<std::String, i32>::value_type::second_type, i32>);
+  std::HashMap<i32, std::String> names;
+  names[3] = "three";
+  std::println(findOr(names, 3, "none"), " ", findOr(names, 4, "none"));
+  return 0;
+}

@@ -1249,8 +1249,8 @@ class std::Vector  <std>/core/Vector.kpp:13
 > members std::Pair --what fields
 struct std::Pair  <std>/core/Utility.kpp:269
 fields:
-  271 A first
-  272 B second
+  274 A first
+  275 B second
 
 > declaration Ledger::grow
 nothing is named Ledger::grow in the program of <project> (branch query-tests); did you mean:

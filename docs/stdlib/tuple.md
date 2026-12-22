@@ -77,10 +77,11 @@ specializing TupleSize for it and giving it a get.
 
 ## Pair
 
-`Pair<A, B>` is std::pair: the public members `first` and `second`. `Pair()` value-initializes both;
-`Pair(a, b)` copies or moves each in, and converts from any two values its members can be constructed
-from, implicitly when both convert implicitly; `Pair(other)` and `=` from a Pair of other types, member
-by member, moving from an rvalue. A reference member assigns what it refers to; assigning one
+`Pair<A, B>` is std::pair: the public members `first` and `second`, and the types `first_type` and
+`second_type`, A and B. `Pair()` value-initializes both; `Pair(a, b)` copies or moves each in, and
+converts from any two values its members can be constructed from, implicitly when both convert
+implicitly; `Pair(other)` and `=` from a Pair of other types, member by member, moving from an
+rvalue. A reference member assigns what it refers to; assigning one
 `Pair<int&, int&>` from another of the same type does not compile (*difference from C++*, as long as
 the assignment would make every Pair's non-trivial). `swap(other)`, `swap(a, b)`; `==`, `<=>` and what
 they give, first deciding, then second. `makePair(a, b)` stores decayed values, and a ReferenceWrapper's
