@@ -241,8 +241,9 @@ such name, which `UniquePtr<*>` does not match. Visual Studio's expression evalu
 as a C++/CLI handle, so a cast to it (`(Point^*)p`) is "a handle to a non-managed class is not allowed"; `p.held->x`
 reads the object. (`p->x` does not evaluate with either name: the evaluator does not call UniquePtr's operator->.) A
 rule reads the library's members by their names; each is checked against the library's classes as they are, and one
-whose member is gone is left out with `warning: natvis: ...`. The per-instance rules are sorted by name, so the file
-does not depend on the threads.
+whose member is gone is left out with `warning: natvis: ...`. A class's rule shows its specializations' values too
+(UniquePtr's for a deleter with state), so one that lacks a member the rule reads is such a warning. The per-instance
+rules are sorted by name, so the file does not depend on the threads.
 
 `tests\natvis.ps1` (run by run_tests.cmd) builds `tests\natvis\values.kpp` with `--debug-info` and checks that kpp
 warned of nothing, that the .natvis is valid by Visual Studio's natvis.xsd, that the PDB holds it (its named stream

@@ -1,0 +1,19 @@
+// spec: a UniquePtr whose deleter is a function's pointer is not made without one, as in C++, whose constructors take part only for a deleter class that can be made: `UniquePtr<T, void(*)(T*)>()` and `(object)` are errors (until 2026-12-22 they compiled, and the null pointer was called)
+// error: unique_ptr_with_a_function_for_deleter_is_given_one_is_error.kpp:16: error: Owner has no default constructor: the requires clause of its default constructor does not hold
+// error: unique_ptr_with_a_function_for_deleter_is_given_one_is_error.kpp:17: error: no constructor of Owner takes (int32*)
+using Owner = std::UniquePtr<i32, void(*)(i32*)>;
+
+private void drop(i32* number)
+{
+  delete number;
+}
+
+i32 main()
+{
+  Owner right(new i32(1), drop);
+  std::println(*right);
+  // refused: the deleter would be null
+  Owner none;
+  Owner one(new i32(2));
+  return 0;
+}

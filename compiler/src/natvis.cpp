@@ -3285,16 +3285,19 @@ std::string makeNatvis(const std::vector<ParsedFile*>& files, GlobalScope& globa
 {
   // The library's class definitions at namespace scope, by name.
   // A specialization's instance is named by its arguments in the PDB (`Vector<bool>`, docs/debugging.md
-  // "Names"): a wildcard rule matches it and reads its primary template's members, so one of a class
-  // with a rule is a problem.
+  // "Names"): a wildcard rule matches it, so a specialization of a class with a rule has the members the
+  // rule reads, as UniquePtr's for a deleter with state has, or is a problem.
   std::map<std::string, std::pair<const ClassDecl*, const ParsedFile*>> library;
-  std::set<std::string> specialized;
+  std::map<std::string, std::vector<const ClassDecl*>> specializations;
   std::function<void(Span<Decl*>, const ParsedFile*)> collect = [&](Span<Decl*> decls, const ParsedFile* file)
   {
     for (const Decl* d : decls)
       if (d->kind == NodeKind::ClassDecl && !static_cast<const ClassDecl*>(d)->name.parts.empty() &&
           static_cast<const ClassDecl*>(d)->name.parts[static_cast<const ClassDecl*>(d)->name.parts.size() - 1].hasTemplateArgs)
-        specialized.insert(nameOf(static_cast<const ClassDecl*>(d)->name, symbols));
+      {
+        if (static_cast<const ClassDecl*>(d)->isDefinition)
+          specializations[nameOf(static_cast<const ClassDecl*>(d)->name, symbols)].push_back(static_cast<const ClassDecl*>(d));
+      }
       else if (d->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(d)->isDefinition)
         library.emplace(nameOf(static_cast<const ClassDecl*>(d)->name, symbols), std::make_pair(static_cast<const ClassDecl*>(d), file));
       else if (d->kind == NodeKind::NamespaceDecl)
@@ -3500,8 +3503,14 @@ std::string makeNatvis(const std::vector<ParsedFile*>& files, GlobalScope& globa
     std::vector<std::pair<std::string, std::vector<std::string>>> checked;
     for (const std::string& cls : r.classes)
     {
-      if (specialized.count(cls))
-        problems.push_back("the library specializes " + cls + ", whose rule names only its primary template: add a rule for the specialization");
+      for (const ClassDecl* s : specializations[cls])
+      {
+        std::set<std::string> members;
+        dataMembers(s, symbols, members);
+        for (const std::string& m : r.members)
+          if (!members.count(m))
+            problems.push_back("a specialization of the library's " + cls + " has no data member " + m + ", which its rule reads: add a rule for the specialization");
+      }
       checked.emplace_back(cls, r.members);
     }
     checked.insert(checked.end(), r.reads.begin(), r.reads.end());

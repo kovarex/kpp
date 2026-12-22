@@ -154,6 +154,14 @@ public:
       this.own(object);
   }
 
+  // With a deleter of its own, which gets the object in the end.
+  template<typename U, typename D> requires (isConvertible<U*, T*> && !isSame<D, DefaultDelete<U>>)
+  implicit SharedPtr(UniquePtr<U, D>&& unique)
+  {
+    if (U* object = unique.release())
+      this = SharedPtr<T>(object, forward<D>(unique.get_deleter()));
+  }
+
   // Holds object and shares other's owners (std::shared_ptr's aliasing constructor), which keep alive and in the end
   // delete what they own, not object: a member or a base of it, or the object itself cast (staticPointerCast and the
   // others below). From an empty other it owns nothing but holds object. The moved-from other is left empty.
