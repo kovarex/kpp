@@ -1,0 +1,47 @@
+// spec: `alignas` of a name with template arguments, on a class, a member and a local: the alignment of the type it names, a class template's or an alias template's, [dcl.align] 3, or a variable template's value
+// found by abseil's InlinedVector (Blender, 2026-12-22), `alignas(ValueType<A>) char inlined_data[...]`: "codegen does not support the alignment of the member, which is not a constant power of two yet", where `alignas(T)` of a plain name was right
+template<typename T> struct Box
+{
+  T held;
+};
+struct alignas(32) Wide
+{
+  f64 numbers[4];
+};
+struct Traits
+{
+  using Value = Wide;
+};
+template<typename A> using ValueOf = typename A::Value;
+template<typename T> constexpr i32 kAlign = i32(alignof(T)) * 2;
+template<typename A> struct Room
+{
+  alignas(ValueOf<A>) u8 bytes[sizeof(ValueOf<A>)];
+};
+struct alignas(Box<f64>) Small
+{
+  u8 one;
+};
+struct alignas(kAlign<f64>) Twice
+{
+  u8 one;
+};
+struct Members
+{
+  u8 first;
+  alignas(Box<Wide>) u8 second;
+};
+template<typename T> i32 lowBits(i32 bound)
+{
+  alignas(Box<T>) u8 room[sizeof(Box<T>)];
+  return i32(u64(&room[0]) % u64(bound));
+}
+i32 main()
+{
+  static_assert(sizeof(Room<Traits>) == 32 && alignof(Twice) == 16);
+  alignas(std::Vector<i32>) u8 more[sizeof(std::Vector<i32>)];
+  alignas(kAlign<Wide>) u8 far[3];
+  std::println(alignof(Room<Traits>), " ", sizeof(Room<Traits>), " ", alignof(Small), " ", sizeof(Small), " ", alignof(Twice), " ", sizeof(Twice));
+  std::println(alignof(Members), " ", sizeof(Members), " ", lowBits<Wide>(32), " ", u64(&more[0]) % 8, " ", u64(&far[0]) % 64);
+  return 0;
+}

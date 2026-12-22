@@ -161,6 +161,18 @@ auto codegen::Emitter::alignmentValue(Expr* alignment, Decl* owner, const Templa
       return alignOf(type, at);
     }
   }
+  // A name with template arguments, `alignas(ValueType<A>)` (abseil's InlinedVector), `alignas(std::Vector<T>)`: a type's
+  // too, but for a variable template's, `alignas(kAlign<T>)`, whose value is asked for below.
+  if (auto* n = named && named->kind == NodeKind::NameExpr && static_cast<NameExpr*>(named)->name.last().hasTemplateArgs ? static_cast<NameExpr*>(named) : nullptr;
+      n && !(n->resolved && n->resolved->kind == NodeKind::VariableDecl && !(n->resolved->flags & DF_Typedef)))
+  {
+    NamedType written{};
+    written.kind = NodeKind::NamedType;
+    written.token = n->token;
+    written.name = n->name;
+    if (const Ty* type = global.typeOfAstIn(&written, owner ? owner : typingContext(), args); type && type->isKnown() && !types.isDependent(type))
+      return alignOf(type, at);
+  }
   ArgsScope scope(*this, &args);
   ConstContextScope context(*this, owner);
   ParsedFile* saved = currentFile;

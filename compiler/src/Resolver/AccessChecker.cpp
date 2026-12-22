@@ -1798,12 +1798,13 @@ auto GlobalScope::Impl::constDeclaredAlign(ClassDecl* cls, Expr* alignment, cons
   // `alignas(uint32)`, `alignas(T)`: a name of a type (a class, an enumeration, an alias, a typedef, a type
   // parameter) is C++'s alignas(alignof(type)) ([dcl.align] 3), as the code generator's alignmentValue reads
   // it (until 2026-11-22 no constant: the size of Unreal's `class alignas(uint32) FIoHash` was unknown, and
-  // `requires (sizeof(T) > 0)` of every MemoryOps function could not be evaluated for it). Its own lookup:
-  // the walk that resolves the name may not have run yet.
+  // `requires (sizeof(T) > 0)` of every MemoryOps function could not be evaluated for it), and one with template
+  // arguments, `alignas(ValueType<A>)` (until 2026-12-22 no constant either). Its own lookup: the walk that resolves
+  // the name may not have run yet.
   Expr* named = alignment;
   while (named && named->kind == NodeKind::ParenExpr)
     named = static_cast<ParenExpr*>(named)->inner;
-  if (named && named->kind == NodeKind::NameExpr && !static_cast<NameExpr*>(named)->name.last().hasTemplateArgs)
+  if (named && named->kind == NodeKind::NameExpr)
   {
     const QualifiedName& name = static_cast<NameExpr*>(named)->name;
     Decl* d = throughNamespaceUsing(lookupQualified(name, ctx2.scope, ctx2.locals, depth + 1, sp), depth).decl;
