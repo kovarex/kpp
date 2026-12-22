@@ -902,6 +902,12 @@
   // ([class.copy.assign]: a String member's operator= copies its characters, never its pointer).
   bool constAssignObject(const ConstPlace& place, const Ty* t, const ConstValue& v, const std::optional<ConstPlace>& from, uint8_t category, int depth);
 
+  // `Base::operator=(other)`, `a.operator=(b)` (c), an assignment operator called by its name, where the walk chose the class's
+  // implicit copy or move assignment (Walker::callsImplicitAssignment) or a defaulted one: whether c is such a call, typed by a
+  // walk of its own where none has typed it yet (c is then that copy), and its value, the object's part of that class assigned.
+  bool constCallsAssignment(CallExpr*& c, const TypeContext& ctx);
+  std::optional<ConstValue> constCalledAssignment(CallExpr* c, const TypeContext& ctx, int depth);
+
   // An object of class t initialised from expression init, a value of t itself, as C++ initialises one:
   // a prvalue is the object (elided); an lvalue is copied and an xvalue (`move(x)`) moved by t's copy
   // or move constructor (constCopyConstruct). The outer nullopt: init is not such a copy, or copying t

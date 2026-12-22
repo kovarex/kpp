@@ -1875,6 +1875,15 @@
     // lvalue. Null where the walk leaves the list untyped: a class with an operator= of its own (C++ chooses among them for
     // the list), a typed union, a dependent class, a probe.
     const Ty* braceAssignment(BinaryExpr* b, const Ty* object);
+    // `Base::operator=(other)`, `a.operator=(b)` (c), an assignment operator called by its name, of the class target that the
+    // name is qualified with or the object has: whether target's implicit copy or move assignment takes the operand, as `a = b`
+    // chooses (operatorFunction): where target declares no operator= (its bases' are hidden: callableAssignment), none it
+    // declares takes the operand, or the implicit one takes it better (Impl::implicitAssignmentBeats). Until 2026-12-22 what
+    // target declares was the only candidate: `Base::operator=(other)` of a Base<T> whose copy assignment is implicit called
+    // its `template<class U> Base& operator=(const Base<U>&)`, silently.
+    bool callsImplicitAssignment(const Ty* target, CallExpr* c);
+    // That call on an object of type object, checked as `a = b` by the implicit assignment is: const, volatile, deleted.
+    void checkCalledAssignment(const Ty* target, const Ty* object, CallExpr* c);
     // Why C++ defines cls's defaulted operator= f (`S& operator=(const S&) = default;`, the one an
     // assignment calls) as deleted, as it would the implicit one ([class.copy.assign] 7), or nothing.
     // A defaulted move assignment defined as deleted leaves the rvalue to the copy assignment.

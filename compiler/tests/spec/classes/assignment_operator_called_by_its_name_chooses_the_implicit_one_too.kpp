@@ -1,0 +1,185 @@
+// spec: `Base::operator=(other)`, `this.Base::operator=(other)` and `a.operator=(b)` choose among the operator= functions of the class the name says as `a = b` does: those it declares, those a using-declaration brings in, its implicit copy and move assignment, and no hidden one of its bases ([over.call.func], [class.copy.assign] 2, 8, [over.match.best] 2.4); the class may be an instance of a partial specialization
+// found by Eigen's Block, `Base::operator=(other.derived())` with a base chosen by a partial specialization: "codegen does not support assigning Plain to BlockImpl<Plain, 10>"; an implicit copy assignment beside a template lost to it without an error
+struct Number
+{
+  i32 v = 0;
+  Number() = default;
+  Number &operator=(i32 x) { this.v = x + 100; return this; }
+};
+struct Counter : Number
+{
+  Counter &operator=(const Counter &o) { Number::operator=(o); return this; }
+  Counter &through(const Counter &o) { this.Number::operator=(o); return this; }
+  Counter &number(i32 x) { Number::operator=(x); return this; }
+  Counter() = default;
+};
+struct Any
+{
+  i32 v = 0;
+  Any() = default;
+  Any(const Any &) = default;
+  template<typename T> Any &operator=(const T &) { this.v = i32(sizeof(T)) + 200; return this; }
+};
+struct Wide : Any
+{
+  i32 w = 0;
+  Wide &whole(const Wide &o) { Any::operator=(o); return this; }
+  Wide &part(const Wide &o) { Any::operator=(static_cast<const Any &>(o)); return this; }
+  Wide &dot(const Wide &o) { this.Any::operator=(static_cast<const Any &>(o)); return this; }
+};
+template<typename T>
+struct Base
+{
+  T v{};
+  Base() = default;
+  Base(const Base &) = default;
+  template<typename U> Base &operator=(const Base<U> &o) { this.v = T(o.v) + 50; return this; }
+};
+template<typename T>
+struct Derived : Base<T>
+{
+  typedef Base<T> Parent;
+  template<typename U> Derived &operator=(const Derived<U> &o) { Parent::operator=(o); return this; }
+  Derived &operator=(const Derived &o) { Parent::operator=(o); return this; }
+  Derived() = default;
+  Derived(const Derived &) = default;
+};
+struct Hidden : Number { i32 own = 3; };
+struct Below : Hidden { Below &copy(const Below &o) { Hidden::operator=(o); return this; } };
+
+// Eigen's classes: a base that a partial specialization defines, each class with an assignment from any expression.
+template<typename D>
+class Dense
+{
+public:
+  D &derived() { return static_cast<D &>(this); }
+  const D &derived() const { return static_cast<const D &>(this); }
+  template<typename O> D &operator=(const Dense<O> &other) { this.derived().put(other.derived().get() + 1000); return this.derived(); }
+  D &operator=(const Dense &other) { this.derived().put(other.derived().get() + 2000); return this.derived(); }
+};
+struct Direct {};
+template<typename X> struct Traits { using Kind = Direct; };
+template<typename X, i32 N, typename Kind> class Impl;
+template<typename X, i32 N> class Block;
+template<typename X, i32 N>
+class Impl<X, N, Direct> : public Dense<Block<X, N>>
+{
+public:
+  typedef Dense<Block<X, N>> Base;
+  Impl &operator=(const Impl &other) { Base::operator=(other); return this; }
+  template<typename O> Impl &operator=(const Dense<O> &other) { Base::operator=(other.derived()); return this; }
+  Impl(const Impl &) = default;
+  X &of;
+  Impl(X &x) : of(x) {}
+};
+template<typename X, i32 N>
+class Block : public Impl<X, N, typename Traits<X>::Kind>
+{
+public:
+  typedef Impl<X, N, typename Traits<X>::Kind> Base;
+  Block &operator=(const Block &other) { Base::operator=(other); return this; }
+  template<typename O> Block &operator=(const Dense<O> &other) { Base::operator=(other.derived()); return this; }
+  Block(const Block &) = default;
+  Block(X &x) : Base(x) {}
+  i32 get() const { return this.of.get() + N; }
+  void put(i32 v) { this.of.put(v); }
+};
+class Plain : public Dense<Plain>
+{
+public:
+  using Dense<Plain>::operator=;
+  Plain(i32 v) : value(v) {}
+  i32 get() const { return this.value; }
+  void put(i32 v) { this.value = v; }
+
+private:
+  i32 value;
+};
+
+struct Part { i32 v = 1; i32 w = 2; };
+struct Whole : Part
+{
+  i32 own = 3;
+  constexpr Whole() = default;
+  constexpr Whole &operator=(const Whole &o) { Part::operator=(o); this.own = o.own; return this; }
+  constexpr Whole &also(const Whole &o) { this.Part::operator=(o); return this; }
+};
+constexpr i32 assigned(i32 form)
+{
+  Whole a;
+  Whole b;
+  b.v = 10;
+  b.w = 20;
+  b.own = 30;
+  if (form == 0)
+    a = b;
+  else if (form == 1)
+    a.also(b);
+  else
+    a.Part::operator=(b);
+  return a.v + a.w + a.own;
+}
+static_assert(assigned(0) == 60 && assigned(1) == 33 && assigned(2) == 33);
+
+i32 main()
+{
+  Counter one;
+  Counter two;
+  two.v = 2;
+  one = two;
+  std::println(one.v);
+  two.v = 3;
+  one.through(two);
+  std::println(one.v);
+  one.number(7);
+  std::println(one.v);
+  Wide d;
+  Wide e;
+  e.v = 5;
+  d.whole(e);
+  std::println(d.v);
+  d.part(e);
+  std::println(d.v);
+  e.v = 6;
+  d.dot(e);
+  std::println(d.v);
+  Any any;
+  Any other;
+  other.v = 7;
+  any.operator=(other);
+  std::println(any.v);
+  any.operator=(other.v);
+  std::println(any.v);
+  Derived<i32> i;
+  Derived<i32> k;
+  Derived<f64> f;
+  k.v = 4;
+  f.v = 6.5;
+  i = k;
+  std::println(i.v);
+  i = f;
+  std::println(i.v);
+  Below x;
+  Below y;
+  y.v = 8;
+  y.own = 9;
+  x.copy(y);
+  std::println(x.v, " ", x.own);
+  Plain a(1);
+  Plain b(2);
+  Block<Plain, 10> p(a);
+  Block<Plain, 10> q(b);
+  Block<Plain, 20> r(b);
+  p = q;
+  std::println(a.get());
+  p = b;
+  std::println(a.get());
+  p = r;
+  std::println(a.get());
+  Block<Block<Plain, 10>, 5> deep(p);
+  deep = r;
+  std::println(a.get());
+  i32 (*run)(i32) = assigned;
+  std::println(run(0), " ", run(1), " ", run(2));
+  return 0;
+}

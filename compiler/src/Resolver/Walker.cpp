@@ -13830,19 +13830,28 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       else if (target.found == Found::No && l.foundIn->kind == ScopeKind::Namespace)
         l = Lookup{};
     }
-    if ((!l.decl || l.decl->kind != NodeKind::FunctionDecl) && l.found != Found::Dependent && n->name.qualified() &&
-        n->name.last().special == 2 && P(n->name.last().opToken) == P::Assign && c->args.size() == 1 && thisType)
+    if (l.found != Found::Dependent && n->name.qualified() && n->name.last().special == 2 && P(n->name.last().opToken) == P::Assign &&
+        c->args.size() == 1 && thisType)
     {
-      // `super::operator=(other)` of a class declaring none: its implicit assignment, of the
-      // class the name is qualified with, on this object, as `this->super::operator=(other)`.
+      // `super::operator=(other)`: the implicit assignment of the class the name is qualified with, where that is the one
+      // it calls (callsImplicitAssignment), on this object, as `this->super::operator=(other)`.
+      bool function = l.decl && l.decl->kind == NodeKind::FunctionDecl;
       NamedType written{};
       if (const Ty* q = typeOf(writtenQualifier(n->name, n->token, written)); q && q->isKnown() && types.unqualified(types.stripRef(q))->kind == TyKind::Class)
       {
         const Ty* target = types.unqualified(types.stripRef(q));
-        n->resolved = nullptr;
-        ++stats.callsResolved;
-        record(n, types.function(types.lref(target), {}, false));
-        return types.lref(target);
+        if (types.isDependent(target) ? !function : callsImplicitAssignment(target, c))
+        {
+          checkCalledAssignment(target, thisType->inner, c);
+          n->resolved = nullptr;
+          ++stats.callsResolved;
+          record(n, types.function(types.lref(target), {}, false));
+          return types.lref(target);
+        }
+        // (one that the class's instance declares and its name alone does not find, below: Eigen's `Base::operator=(other.derived())`
+        // with Base a partial specialization's instance; until 2026-12-22 the implicit one, "assigning X to Y")
+        if (!function)
+          l = Lookup{};
       }
     }
     MemberResult viaInstance; // keeps a merged overload set alive
@@ -14282,10 +14291,11 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       return builtinMemberCall(c, m, base, builtin);
     MemberResult r = memberOf(object, symbol, &m->member, m->token);
     m->resolved = r.decl;
-    if ((!r.decl || r.decl->kind != NodeKind::FunctionDecl) && last.special == 2 && P(last.opToken) == P::Assign && c->args.size() == 1)
+    if (last.special == 2 && P(last.opToken) == P::Assign && c->args.size() == 1)
     {
-      // `this->CollisionMask::operator=(other)` of a class declaring none: its implicit
-      // assignment, of the class the name is qualified with (or the object's), giving the object.
+      // `this->CollisionMask::operator=(other)`: the implicit assignment of the class the name is qualified with (or the
+      // object's), where that is the one it calls (callsImplicitAssignment), giving the object.
+      bool function = r.decl && r.decl->kind == NodeKind::FunctionDecl;
       const Ty* target = types.unqualified(types.stripRef(object));
       if (m->member.parts.size() > 1)
       {
@@ -14297,8 +14307,9 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         if (const Ty* q = typeOf(&written); q && q->isKnown() && types.unqualified(types.stripRef(q))->kind == TyKind::Class)
           target = types.unqualified(types.stripRef(q));
       }
-      if (target && target->kind == TyKind::Class)
+      if (target && target->kind == TyKind::Class && (!function || (target->isKnown() && !types.isDependent(target) && callsImplicitAssignment(target, c))))
       {
+        checkCalledAssignment(target, types.stripRef(object), c);
         ++stats.callsResolved;
         m->resolved = nullptr; // (the qualifier's class, which the name found instead)
         record(m, types.function(types.lref(target), {}, false));
@@ -14731,21 +14742,45 @@ auto GlobalScope::Impl::Walker::arithmetic(const Ty* a, const Ty* b) -> const Ty
   return types.usualArithmetic(a, b);
 }
 
-// Whether f, an operator= member lookup found for class def, is one `a = b` of a def calls: def's
-// own, or a base's that a using-declaration in def brings in (BoolConfigItem's `using
-// StorageConfigItem<bool>::operator=;`). Any other base's is hidden by def's implicit assignment.
-static bool callableAssignment(ClassDecl* def, FunctionDecl* f)
+auto GlobalScope::Impl::Walker::callsImplicitAssignment(const Ty* target, CallExpr* c) -> bool
 {
-  if (!def || f->parent == def)
+  MemberResult r = memberOf(target, impl.opSymbols[uint32_t(P::Assign)], nullptr, c->token, false);
+  ClassDecl* def = impl.classDefinition(target);
+  if (!r.decl || r.decl->kind != NodeKind::FunctionDecl || !callableAssignment(def, static_cast<FunctionDecl*>(r.decl)))
     return true;
-  for (Decl* m : def->members)
-    if (m->kind == NodeKind::UsingNameDecl)
-    {
-      const QualifiedName& name = static_cast<UsingNameDecl*>(m)->name;
-      if (!name.empty() && name.last().special == 2 && P(name.last().opToken) == P::Assign)
-        return true;
-    }
-  return false;
+  // (the implicit ones take an object of the class or of one derived from it)
+  std::vector<const Ty*> argTypes = argTypesOf(c->args);
+  const Ty* given = argTypes.size() == 1 && argTypes[0] ? types.unqualified(types.stripRef(argTypes[0])) : nullptr;
+  if (!def || !given || given->kind != TyKind::Class || !given->isKnown() || types.isDependent(given) || typedUnionOf(target) ||
+      (given != target && !impl.isBaseClass(target, given)))
+    return false;
+  bool ambiguous = false;
+  EntrySubsts entrySubsts;
+  FunctionDecl* f = pickOverload(r.decl, r.overloads, argTypes, &r.subst, types.lref(target), ambiguous, nullptr, c->args, nullptr,
+                                 entrySubsts.build(r.instances.get(), &r.subst));
+  if (ambiguous)
+    return false;
+  if (!f) // (none it declares takes the operand)
+  {
+    SpecialMembers special = impl.specialMembersOf(def, nullptr, target);
+    return !special.copyAssign && !special.copyAssignNonConst;
+  }
+  return impl.implicitAssignmentBeats(def, target, f, entrySubsts.chosen ? *entrySubsts.chosen : r.subst, argTypes[0]);
+}
+
+auto GlobalScope::Impl::Walker::checkCalledAssignment(const Ty* target, const Ty* object, CallExpr* c) -> void
+{
+  std::vector<const Ty*> argTypes = argTypesOf(c->args);
+  const Ty* given = argTypes.size() == 1 ? argTypes[0] : nullptr;
+  if (probing || !object || !given || !given->isKnown() || types.isDependent(target) || types.isDependent(given))
+    return;
+  checkConstModification(c->token, object, "assignment to");
+  checkImplicitAssignmentVolatile(object, given, c->token);
+  const Ty* from = types.unqualified(types.stripRef(given));
+  bool copy = given->kind == TyKind::LRef && (from == target || (from->kind == TyKind::Class && impl.isBaseClass(target, from)));
+  if (std::string why = deletedAssignment(target, !copy, 0, {}); !why.empty())
+    reportCheck(c->token, types.toString(target, &impl.symbols) + " is assigned by its implicit assignment, which C++ defines as deleted: " + why +
+                              " ([class.copy.assign] 2, 7)");
 }
 
 auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* rhs, uint32_t token, size_t arity, Subst& subst, bool& isMember, const Ty* object,
