@@ -514,6 +514,12 @@
   // The object e of a class's operator function: an lvalue T& (const as it was typed or where it is reached), anything else T&&.
   const Ty* constObjectOf(Expr* e, const ConstValue& v, const std::optional<struct ConstPlace>& place = std::nullopt);
 
+  // The operands a and b as defaulted comparison f takes them, two objects of its class (subst: that one's arguments): of an
+  // object of a class that inherits f the base's part alone, and of another value the object it converts to. False where one
+  // is none. Until 2026-12-22 the whole objects were compared: two of a class derived from f's, equal by f, whose own
+  // members differ were unequal in a constant, silently.
+  bool constComparedAs(FunctionDecl* f, const Subst& subst, ConstValue& a, ConstValue& b, int depth);
+
   // `a == b` of two objects of one class compared member by member (a defaulted `==`, or the one a
   // defaulted `<=>` implies): bases, then members, each by its own `==`.
   std::optional<bool> constMemberwiseEqual(const ConstValue& l, const ConstValue& r, const TypeContext& ctx, int depth);
