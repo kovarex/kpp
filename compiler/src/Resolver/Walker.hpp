@@ -1189,6 +1189,8 @@
     // Whether d is the only function of its name there (overloads: the entries found with it)
     // and no template.
     bool onlyPlainCandidate(Decl* d, const std::vector<Entry>* overloads);
+    // Template arguments written for a name of functions, or of a variable, none of which is a template: an error ([temp.names]).
+    bool argumentsForNoTemplate(const NamePart& name, Decl* d, const std::vector<Entry>* overloads, uint32_t token);
     bool leftToInstances(Decl* d, const std::vector<Entry>* overloads, const std::vector<const Ty*>& argTypes);
 
     // Whether a type is known to its last part: no template parameter's, nothing unknown inside.
