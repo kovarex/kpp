@@ -32,6 +32,9 @@ struct LocalStack
   // The symbol of an item that only carries a nameless local's type for this walk (the hidden
   // object of structured bindings, while their get<i> calls are typed: Walker::tupleBindings).
   static constexpr uint32_t hiddenObject = UINT32_MAX - 2;
+  // The symbol of a template parameter that is in scope without a name: it tells a walk that it is the template's own
+  // (Walker::inGenericTemplate) where the parameter is found in its class's scope, never here.
+  static constexpr uint32_t parameterInScope = UINT32_MAX - 3;
   // Code of d's, no locals yet: it sees the private names of the file it is written in (writtenIn) and those of the lists that
   // name it (code).
   explicit LocalStack(const Decl* d) : writtenIn(d ? d->file : nullptr), code(d), codeKnown(d) {}
