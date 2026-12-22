@@ -1,0 +1,48 @@
+// spec: design.md "Compile-time evaluation" ([class.temporary], [expr.const]): in a constant's evaluation a temporary an argument or an object of a call is made of has an address, its own: an assignment and a constructor that compare it with their object, `if (&this != &other)`, or swap its members with theirs run on it as at run time
+// found 2026-12-22 compiling Unreal's Lyra: 8 static assertions of StaticArrayTests.cpp, whose element type assigns so ("a static assertion whose condition the compiler cannot evaluate yet")
+template<typename T> constexpr void swapped(T& a, T& b) { T c = std::move(a); a = std::move(b); b = std::move(c); }
+
+struct Value
+{
+  constexpr Value() {}
+  implicit constexpr Value(i32 v) : value(v) {}
+  constexpr Value(const Value& o) { this.value = o.value; }
+  constexpr Value(Value&& o) { swapped(this.value, o.value); }
+  constexpr Value& operator=(const Value& o) { if (&this != &o) this.value = o.value; return this; }
+  constexpr Value& operator=(Value&& o) { if (&this != &o) swapped(this.value, o.value); return this; }
+  constexpr ~Value() {}
+  i32 value = 0;
+};
+
+template<typename T, u32 N> struct Fixed
+{
+  T elements[N];
+  constexpr T& operator[](u32 i) { return this.elements[i]; }
+  constexpr const T& operator[](u32 i) const { return this.elements[i]; }
+};
+
+template<u32 N> constexpr Fixed<Value, N> ascending()
+{
+  Fixed<Value, N> a;
+  for (u32 i = 0; i < N; ++i)
+    a[i] = i32(i);
+  return a;
+}
+template<u32 N> constexpr Fixed<Value, N> cloned(const Fixed<Value, N>& in) { Fixed<Value, N> out = in; return out; }
+template<u32 N> constexpr Fixed<Value, N> stolen(Fixed<Value, N>&& in) { Fixed<Value, N> out(std::move(in)); return out; }
+template<u32 N> constexpr Fixed<Value, N> left(Fixed<Value, N>&& in) { Fixed<Value, N> out = std::move(in); return in; }
+constexpr i32 assigned(i32 v) { Value x; x = v; x = Value(x.value + 1); x = x; return x.value; }
+constexpr bool sameObject(const Value& a, const Value& b) { return &a == &b; }
+
+static_assert(ascending<4>()[2].value == 2);
+static_assert(cloned(ascending<4>())[2].value == 2);
+static_assert(stolen(ascending<4>())[3].value == 3);
+static_assert(left(ascending<4>())[2].value == 0);
+static_assert(assigned(4) == 5);
+static_assert(!sameObject(Value(1), Value(1)));
+
+i32 main()
+{
+  constexpr Fixed<Value, 4> a = stolen(ascending<4>());
+  std::println(a[0].value, a[1].value, a[2].value, a[3].value, " ", assigned(6), " ", left(ascending<4>())[3].value, " ", sameObject(a[0], a[0]));
+}
