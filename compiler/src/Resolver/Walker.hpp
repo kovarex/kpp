@@ -2143,10 +2143,11 @@
     bool callArgumentsThrow(FunctionDecl* f, const Ty* signature, const Subst* subst, Span<Expr*> args, std::string& unsupported);
 
     // kpp requires nullptr (kovarex, 2026-11-04; design.md, "The core language"): e, the literal 0 of kpp's own sources (in
-    // parentheses or not), made a pointer or member pointer of type target without a cast, is an error
-    // at the literal's place.
+    // parentheses or not) or a C header's constant of one (`Z_NULL`), made a pointer or member pointer of type target without
+    // a cast, is an error at its place.
     void noteZeroNull(Expr* e, const Ty* target);
-    // Which of a construction's args are the literal 0, for chooseConstructor's nullConstants; empty where none is, or where
+    // Which of a construction's args are the literal 0 or a C header's constant of one, for chooseConstructor's nullConstants;
+    // empty where none is, or where
     // args are not count types' (a pack's expansion among them).
     std::vector<bool> nullConstantsOf(Span<Expr*> args, size_t count);
     // noteZeroNull for each of those that the constructor chosen for class c (inheritedFrom: its base's, or null) takes for

@@ -4574,7 +4574,8 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
 - **nullptr is the null pointer; the literal 0 is no pointer.** An integer 0 of kpp's own sources that would become a
   pointer or member pointer without a cast is an error at the 0 itself: "the literal 0 is no pointer: write nullptr"
   (an initializer, a member initializer, a brace list's element, an assignment, a comparison either way round, an
-  argument, a return, a template's return; a constant that is 0 too, "an integer 0 is no pointer").
+  argument, a return, a template's return; a C header's constant of 0 too, "an integer 0, `Z_NULL`, is no pointer", and
+  a constant of kpp's that is 0, "an integer 0 is no pointer").
   `--zero-null-warnings` makes it a warning. `take(0)` with `take(i32)` and `take(Entity*)` is take(i32). Of
   overloads C++ finds alike, one that would take a literal 0 as a pointer is no candidate while another remains:
   `take(0)` with take(u64) and take(const char*) is take(u64), where C++ finds the two conversions alike and the call

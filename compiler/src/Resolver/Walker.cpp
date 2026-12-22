@@ -7777,6 +7777,8 @@ auto GlobalScope::Impl::Walker::pickOverload(Decl* primary, const std::vector<En
       std::string_view text = spelling(static_cast<LiteralExpr*>(x));
       zero = isZeroLiteral(text);
     }
+    else if (x && x->kind == NodeKind::NameExpr)
+      zero = nullPointerConstant(x); // (a C header's macro of 0: `inflateInit2(&stream, Z_NULL)`)
     nullConstants.push_back(zero);
     anyNull = anyNull || zero;
   }
@@ -18767,11 +18769,7 @@ auto GlobalScope::Impl::Walker::nullConstantsOf(Span<Expr*> args, size_t count) 
   bool any = false;
   for (Expr* a : args)
   {
-    const Expr* x = a;
-    while (x && x->kind == NodeKind::ParenExpr)
-      x = static_cast<const ParenExpr*>(x)->inner;
-    out.push_back(x && x->kind == NodeKind::LiteralExpr && static_cast<const LiteralExpr*>(x)->literalKind == TokenKind::Number &&
-                  isZeroLiteral(spelling(static_cast<const LiteralExpr*>(x))));
+    out.push_back(nullPointerConstant(a));
     any = any || out.back();
   }
   if (!any)
@@ -18799,6 +18797,24 @@ auto GlobalScope::Impl::Walker::noteZeroNull(Expr* e, const Ty* target) -> void
     return; // (a std::nullptr_t too: `c ? nullptr : 0`)
   while (e && e->kind == NodeKind::ParenExpr)
     e = static_cast<ParenExpr*>(e)->inner;
+  if (e && e->kind == NodeKind::NameExpr && nullPointerConstant(e))
+  {
+    // A C header's constant of the literal 0 (`stream.zalloc = Z_NULL;`, zlib's; X11's None, 0L, of a GLXContext; OpenXR's
+    // XR_NULL_HANDLE, nullptr in C++): an integer in kpp, as the literal is. Until 2026-12-22 the code generator's error alone,
+    // which names no fix's place.
+    if (!file->tokens || e->token >= file->tokens->size())
+      return;
+    const Token& t = (*file->tokens)[e->token];
+    std::string_view name = file->text.substr(t.offset, t.length);
+    if (name != symbols.name(static_cast<NameExpr*>(e)->name.last().symbol) || !firstZeroNull(file, e->token))
+      return; // (`std::NAME`, a name of another file's default argument: the code generator's error)
+    std::string message = "an integer 0, `" + std::string(name) + "`, is no pointer: write nullptr (design.md, \"The core language\")";
+    if (zeroNullWarningsOn())
+      noteZeroNullWarning(Impl::locationOf(file, e->token) + ": warning: " + message);
+    else
+      impl.reportCheckerError(file, e->token, message);
+    return;
+  }
   if (!e || e->kind != NodeKind::LiteralExpr || static_cast<LiteralExpr*>(e)->literalKind != TokenKind::Number)
     return;
   auto* l = static_cast<LiteralExpr*>(e);
