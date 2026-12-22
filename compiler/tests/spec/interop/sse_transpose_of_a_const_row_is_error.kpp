@@ -1,0 +1,15 @@
+// spec: [dcl.type.cv] 4: xmmintrin.h's _MM_TRANSPOSE4_PS assigns to each of its four rows, so none may be const
+// found writing _MM_TRANSPOSE4_PS for Blender's conversion
+// arch: x86_64 (x86's SSE: intrin.h, which another processor's C headers refuse)
+// error: _MM_TRANSPOSE4_PS of const __m128
+// error: it writes the columns into its rows, each an __m128 that is not const
+extern "C" import "intrin.h";
+
+i32 main()
+{
+  const __m128 a = _mm_set1_ps(1.0f);
+  __m128 b = a, c = a, d = a;
+  _MM_TRANSPOSE4_PS(b, a, c, d);
+  std::println(_mm_cvtss_f32(b));
+  return 0;
+}

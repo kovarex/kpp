@@ -3,6 +3,7 @@
 // since 2026-11-05 (codegen.cpp split, stage 2), moved without a change.
 #include "Emitter.hpp"
 #include "../gcc_atomics.hpp"
+#include "../sse_macros.hpp"
 
 auto codegen::Emitter::sseTypeByName(const std::string& name) -> const Ty*
 {
@@ -242,6 +243,52 @@ auto codegen::Emitter::avxCall(const std::string& callee, Node* at) -> void
                ": give both GCC's __attribute__((target(\"avx\"))), or neither, as clang asks");
 }
 
+auto codegen::Emitter::sseSetControl(const std::string& bits) -> Value
+{
+  std::string slot = "%v" + std::to_string(temp++);
+  append(allocas, "  ", slot, " = alloca i32\n");
+  append(fn, "  store i32 ", bits, ", ptr ", slot, "\n");
+  append(fn, "  call void ", sseIntrinsic("llvm.x86.sse.ldmxcsr", "void", "ptr"), "(ptr ", slot, ")\n");
+  return Value{"", types.voidType(), false};
+}
+
+auto codegen::Emitter::sseTranspose(CallExpr* c) -> Value
+{
+  if (c->args.size() != 4)
+    fail(c, "_MM_TRANSPOSE4_PS with " + std::to_string(c->args.size()) + " arguments: clang's macro takes the four rows");
+  const Ty* v4f = types.vectorType(types.floatType(32), 4);
+  for (Expr* row : c->args)
+    if (const Ty* t = row->ty ? types.stripRef(row->ty) : nullptr; !t || t->isConst || types.unqualified(t) != v4f)
+      fail(row, "_MM_TRANSPOSE4_PS of " + (row->ty ? types.toString(row->ty, &symbols) : std::string("an operand without a type")) +
+                  ": it writes the columns into its rows, each an __m128 that is not const");
+  const std::string ll = llType(v4f, c);
+  auto shuffled = [&](const std::string& a, const std::string& b, const char* lanes)
+  {
+    std::string r = newTemp();
+    append(fn, "  ", r, " = shufflevector ", ll, " ", a, ", ", ll, " ", b, ", <4 x i32> <", lanes, ">\n");
+    return r;
+  };
+  // Two rows' low lanes, or their high ones, one of each in turn; the macro's text names the rows anew for each such pair.
+  auto pairOf = [&](size_t row, const char* lanes)
+  {
+    std::string a = sseArg(c->args[row], v4f, c), b = sseArg(c->args[row + 1], v4f, c);
+    return shuffled(a, b, lanes);
+  };
+  const char* low = "i32 0, i32 4, i32 1, i32 5";
+  const char* high = "i32 2, i32 6, i32 3, i32 7";
+  const std::string low01 = pairOf(0, low), low23 = pairOf(2, low), high01 = pairOf(0, high), high23 = pairOf(2, high);
+  auto write = [&](size_t row, const std::string& a, const std::string& b, const char* lanes)
+  {
+    std::string column = shuffled(a, b, lanes);
+    store(Value{column, v4f}, lvalue(c->args[row]), types.stripRef(c->args[row]->ty), c);
+  };
+  write(0, low01, low23, "i32 0, i32 1, i32 4, i32 5");
+  write(1, low01, low23, "i32 2, i32 3, i32 6, i32 7");
+  write(2, high01, high23, "i32 0, i32 1, i32 4, i32 5");
+  write(3, high01, high23, "i32 2, i32 3, i32 6, i32 7");
+  return Value{"", types.voidType(), false};
+}
+
 auto codegen::Emitter::sseBuiltin(NameExpr* n, CallExpr* c) -> std::optional<Value>
 {
   std::optional<Value> v = sseX86(n, c);
@@ -272,14 +319,25 @@ auto codegen::Emitter::sseX86(NameExpr* n, CallExpr* c) -> std::optional<Value>
       return Value{std::to_string((*a << 1) | *b), types.intType(32)};
     return std::nullopt;
   }
-  // _MM_GET_ROUNDING_MODE() = (_mm_getcsr() & _MM_ROUND_MASK), a function-like macro
-  if (name == "_MM_GET_ROUNDING_MODE" && c->args.empty())
+  // The control register's parts, function-like macros: `_MM_GET_ROUNDING_MODE()` is `_mm_getcsr() & _MM_ROUND_MASK`,
+  // `_MM_SET_ROUNDING_MODE(x)` is `_mm_setcsr((_mm_getcsr() & ~_MM_ROUND_MASK) | (x))`.
+  if (uint32_t mask = sseControlMask(name))
   {
+    const bool sets = name.starts_with("_MM_SET_");
+    if (c->args.size() != (sets ? 1 : 0))
+      fail(c, name + " with " + std::to_string(c->args.size()) + " arguments: clang's macro takes " + (sets ? "the bits to set" : "none"));
+    const Ty* u32 = types.intType(32, true);
     std::optional<Value> csr = sseMore("_mm_getcsr", c);
-    std::string r = newTemp();
-    append(fn, "  ", r, " = and i32 ", csr->text, ", 24576\n"); // 0x6000
-    return Value{r, types.intType(32, true)};
+    std::string bits = newTemp();
+    append(fn, "  ", bits, " = and i32 ", csr->text, ", ", std::to_string(int32_t(sets ? ~mask : mask)), "\n");
+    if (!sets)
+      return Value{bits, u32};
+    std::string all = newTemp(), given = sseScalar(c->args[0], u32, c);
+    append(fn, "  ", all, " = or i32 ", bits, ", ", given, "\n");
+    return sseSetControl(all);
   }
+  if (name == "_MM_TRANSPOSE4_PS")
+    return sseTranspose(c);
 
   if (name.starts_with("_mm256_"))
     return avx(name, c);
@@ -1474,13 +1532,8 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
   }
   if (name == "_mm_setcsr")
   {
-    // The control register from an integer through memory, as _mm_getcsr reads it
     need(1);
-    std::string slot = "%v" + std::to_string(temp++);
-    append(allocas, "  ", slot, " = alloca i32\n");
-    append(fn, "  store i32 ", sseScalar(c->args[0], types.intType(32, true), c), ", ptr ", slot, "\n");
-    append(fn, "  call void ", sseIntrinsic("llvm.x86.sse.ldmxcsr", "void", "ptr"), "(ptr ", slot, ")\n");
-    return Value{"", types.voidType(), false};
+    return sseSetControl(sseScalar(c->args[0], types.intType(32, true), c));
   }
   if (name == "_mm_sfence" || name == "_mm_lfence" || name == "_mm_mfence" || name == "_mm_pause")
   {

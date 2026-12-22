@@ -1,0 +1,67 @@
+// spec: the function-like macros of clang's xmmintrin.h and pmmintrin.h over SSE's control register, _MM_GET_ROUNDING_MODE and _MM_SET_ROUNDING_MODE and the same of flush to zero, of denormals read as zero and of the exceptions' mask and state (one mode written, the others kept), and _MM_TRANSPOSE4_PS, which writes the four rows' columns into them; the expected output is clang's for the same program in C++ (-msse3)
+// found by Blender's conversion (blenlib's SIMD_SET_FLUSH_TO_ZERO, its color transforms' _MM_TRANSPOSE4_PS, OpenJPH's rounding mode, OpenImageIO's simd.h): "a call that did not resolve" but for _MM_GET_ROUNDING_MODE
+// arch: x86_64 (x86's SSE: intrin.h, which another processor's C headers refuse)
+extern "C" import "intrin.h";
+
+i32 rounded(volatile f32 &x) { return _mm_cvtss_si32(_mm_set_ss(x)); }
+
+struct Rows
+{
+  __m128 row[4];
+  __m128 &at(i32 i) { return this.row[i]; }
+};
+
+void print(const Rows &rows)
+{
+  for (const __m128 &row : rows.row)
+  {
+    f32 lanes[4] = {};
+    _mm_storeu_ps(lanes, row);
+    std::println(lanes[0], " ", lanes[1], " ", lanes[2], " ", lanes[3]);
+  }
+}
+
+i32 main()
+{
+  const u32 before = _mm_getcsr();
+  volatile f32 x = 2.5f, y = -2.5f;
+  std::println(_MM_GET_ROUNDING_MODE() == _MM_ROUND_NEAREST, " ", rounded(x), " ", rounded(y));
+  const u32 modes[3] = {_MM_ROUND_UP, _MM_ROUND_DOWN, _MM_ROUND_TOWARD_ZERO};
+  for (u32 mode : modes)
+  {
+    _MM_SET_ROUNDING_MODE(mode);
+    std::println(_MM_GET_ROUNDING_MODE() == mode, " ", rounded(x), " ", rounded(y));
+  }
+  _MM_SET_ROUNDING_MODE(_MM_ROUND_NEAREST);
+
+  volatile f32 small = 1e-38f, tenth = 0.1f; // their product is a denormal
+  volatile f32 kept = small * tenth;
+  _MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_ON);
+  volatile f32 flushed = small * tenth;
+  const bool flushes = _MM_GET_FLUSH_ZERO_MODE() == _MM_FLUSH_ZERO_ON;
+  const bool readsAsZero = _MM_GET_DENORMALS_ZERO_MODE() == _MM_DENORMALS_ZERO_ON;
+  _MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_OFF);
+  _MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_ON);
+  volatile f32 zeroed = kept * 1000.0f;
+  const bool flushesThen = _MM_GET_FLUSH_ZERO_MODE() == _MM_FLUSH_ZERO_ON;
+  const bool readsAsZeroThen = _MM_GET_DENORMALS_ZERO_MODE() == _MM_DENORMALS_ZERO_ON;
+  _MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_OFF);
+  std::println(kept > 0.0f, " ", flushed == 0.0f, " ", flushes, " ", readsAsZero);
+  std::println(zeroed == 0.0f, " ", flushesThen, " ", readsAsZeroThen);
+
+  _MM_SET_EXCEPTION_STATE(0);
+  const u32 none = _MM_GET_EXCEPTION_STATE();
+  volatile f32 zero = 0.0f;
+  volatile f32 infinite = 1.0f / zero;
+  const bool divided = (_MM_GET_EXCEPTION_STATE() & _MM_EXCEPT_DIV_ZERO) != 0;
+  std::println(none, " ", divided, " ", infinite > 1e30f, " ", _MM_GET_EXCEPTION_MASK() == _MM_MASK_MASK);
+  _MM_SET_EXCEPTION_MASK(_MM_MASK_MASK);
+  _mm_setcsr(before);
+  std::println(_mm_getcsr() == before);
+
+  Rows rows{{_mm_setr_ps(0, 1, 2, 3), _mm_setr_ps(10, 11, 12, 13), _mm_setr_ps(20, 21, 22, 23), _mm_setr_ps(30, 31, 32, 33)}};
+  __m128 &last = rows.row[3];
+  _MM_TRANSPOSE4_PS(rows.row[0], rows.at(1), rows.row[2], last);
+  print(rows);
+  return 0;
+}

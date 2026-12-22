@@ -8,9 +8,25 @@
 // tmmintrin.h (SSSE3), smmintrin.h (SSE4.1, and SSE4.2's string comparisons), __wmmintrin_aes.h and shaintrin.h that the code generator builds; the walker
 // leaves every `_mm_` and `_MM_` name undeclared without an error, and one the code generator does not
 // build is its error.
+#include <cstdint>
 #include <string_view>
 
 #include "TypeTable.hpp"
+
+// The bits of SSE's control register that a macro `_MM_GET_X()` reads and `_MM_SET_X(x)` writes (xmmintrin.h's exceptions,
+// rounding and flush to zero, pmmintrin.h's denormals read as zero): X's mask in those headers, 0 for another name.
+inline uint32_t sseControlMask(std::string_view name)
+{
+  if (!name.starts_with("_MM_GET_") && !name.starts_with("_MM_SET_"))
+    return 0;
+  name.remove_prefix(8);
+  return name == "EXCEPTION_STATE"       ? 0x003f
+         : name == "EXCEPTION_MASK"      ? 0x1f80
+         : name == "ROUNDING_MODE"       ? 0x6000
+         : name == "FLUSH_ZERO_MODE"     ? 0x8000
+         : name == "DENORMALS_ZERO_MODE" ? 0x0040
+                                         : 0;
+}
 
 // The result type of a call to the SSE macro named name, or null when it is none of them.
 inline const Ty* sseMacroResult(std::string_view name, TypeTable& types)
@@ -42,9 +58,9 @@ inline const Ty* sseMacroResult(std::string_view name, TypeTable& types)
     return types.intType(32); // (int): the index of a match, or a flag of the comparison
   if (name == "_mm_extract_epi64")
     return types.intType(64); // (long long)
-  if (name == "_MM_GET_ROUNDING_MODE")
-    return types.intType(32, true); // `_mm_getcsr() & _MM_ROUND_MASK`: unsigned int
-  if (name == "_mm_prefetch")
-    return types.voidType(); // __builtin_prefetch's
+  if (sseControlMask(name)) // `_mm_getcsr() & _MM_ROUND_MASK`: unsigned int; `_mm_setcsr(...)`: void
+    return name.starts_with("_MM_GET_") ? types.intType(32, true) : types.voidType();
+  if (name == "_mm_prefetch" || name == "_MM_TRANSPOSE4_PS")
+    return types.voidType(); // __builtin_prefetch's; a macro of statements
   return nullptr;
 }

@@ -33,6 +33,13 @@
     // `_MM_SHUFFLE2(x, y)`, which the import does not have (function-like) and evalConst cannot call.
     std::optional<int64_t> sseImmediate(Expr* e);
 
+    // SSE's control register from an integer (its register or constant), through memory as _mm_getcsr reads it.
+    Value sseSetControl(const std::string& bits);
+
+    // xmmintrin.h's `_MM_TRANSPOSE4_PS(row0, row1, row2, row3)`, a macro of statements: the four rows' columns written
+    // into them.
+    Value sseTranspose(CallExpr* c);
+
     // An SSE intrinsic's value (sseX86's), and an error for a target with no SSE (arm64): no
     // stand-in of another instruction set's, which a program of the target's says itself (the game's
     // HAS_SSE2 off).
