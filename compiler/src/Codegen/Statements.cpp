@@ -1662,19 +1662,52 @@ auto codegen::Emitter::findMember(const Ty* classTy, const std::string& name, No
   return findMemberFunction(classTy, name, {}, classTy, at, foundIn);
 }
 
+auto codegen::Emitter::iteratorOperator(P op, const Ty* iterator, Node* at) -> IteratorOperator
+{
+  const Ty* operand = types.lref(iterator);
+  IteratorOperator found;
+  found.function = findMemberFunction(iterator, operatorName(op), {}, operand, at, &found.in, true);
+  if (found.function && !freeOperatorBeats(found.function, found.in, op, operand, nullptr, at))
+  {
+    found.isMember = true;
+    found.args = global.classArgsOf(found.in);
+    if (!found.function->templateParams.empty())
+      global.deduceArgs(found.function, {}, found.args);
+    return found;
+  }
+  found.function = global.findFreeOperator(uint32_t(op), operand, nullptr, currentFunction);
+  if (!found.function)
+    fail(at, "a range-for over iterators of " + types.toString(iterator, &symbols) + ", which no " + operatorName(op) + " takes, neither a member nor a free one");
+  found.in = friendClass(found.function, {operand}, at);
+  if (found.in)
+    found.args = global.classArgsOf(found.in);
+  if (!found.function->templateParams.empty())
+  {
+    const size_t ofClass = found.args.pairs.size();
+    global.deduceArgs(found.function, {operand}, found.args);
+    if (found.args.pairs.size() < ofClass + found.function->templateParams.size())
+      unsupported(at, "a call to " + writtenName(found.function) + " whose template arguments could not be deduced");
+  }
+  return found;
+}
+
+auto codegen::Emitter::callIteratorOperator(P op, const std::string& iterator, const Ty* iteratorTy, Node* at) -> Value
+{
+  const IteratorOperator called = iteratorOperator(op, iteratorTy, at);
+  if (called.isMember)
+    return memberCall(Value{iterator, iteratorTy, false, Value::Category::Lvalue}, called.function, called.in, {}, at, "");
+  PlaceName place(*this, iterator, iteratorTy, at->token);
+  Expr* arg = &place.name;
+  return callFunction(called.function, called.args, called.in, "", "", Span<Expr*>{&arg, 1}, at);
+}
+
 auto codegen::Emitter::elementTypeOf(const Ty* iterator, Node* at) -> const Ty*
 {
   if (iterator->kind == TyKind::Pointer)
     return types.lref(iterator->inner);
-  const Ty* foundIn = nullptr;
-  FunctionDecl* f = findMemberFunction(iterator, operatorName(P::Star), {}, types.lref(iterator), at, &foundIn, true);
-  if (!f)
-    missingOperator(at, iterator, operatorName(P::Star));
-  TemplateArgs args = global.classArgsOf(foundIn);
-  if (!f->templateParams.empty())
-    global.deduceArgs(f, {}, args);
-  ArgsScope scope(*this, &args);
-  const Ty* t = declType(f);
+  const IteratorOperator star = iteratorOperator(P::Star, iterator, at);
+  ArgsScope scope(*this, &star.args);
+  const Ty* t = declType(star.function);
   if (!t || t->kind != TyKind::Function || !t->inner || !t->inner->isKnown() || types.isDependent(t->inner))
     unsupported(at, "a range-for over " + types.toString(iterator, &symbols) + ", whose operator* gives a value of unknown type");
   return t->inner;
@@ -1722,7 +1755,7 @@ auto codegen::Emitter::declareLoopVariable(VariableDecl* v, const std::string& i
       append(fn, "  ", element, " = load ptr, ptr ", iterator, "\n");
     }
     else
-      element = operatorCall(Value{iterator, iteratorTy, false, Value::Category::Lvalue}, operatorName(P::Star), {}, at, true).text;
+      element = callIteratorOperator(P::Star, iterator, iteratorTy, at).text;
     std::string slot = "%v" + std::to_string(temp++);
     if (vt->isReference())
     {
@@ -1876,14 +1909,6 @@ auto codegen::Emitter::iteratorLoop(RangeForStmt* f, Value begin, Value end) -> 
   // language/range_for_break_and_continue_destroy_the_loop_variable).
   size_t outside = scopes.size();
   pushScope();
-  // (`*it` and `++it` are the iterator's own operators or its bases'; a free one better than an inherited one is no call made here)
-  for (auto [name, op] : {std::pair<const char*, P>{"operator*", P::Star}, {"operator++", P::PlusPlus}})
-  {
-    const Ty* declaring = nullptr;
-    FunctionDecl* inherited = findMemberFunction(begin.ty, name, {}, types.lref(begin.ty), f, &declaring);
-    if (freeOperatorBeats(inherited, declaring, op, types.lref(types.stripRef(begin.ty)), nullptr, f))
-      unsupported(f, "a range-for over " + types.toString(types.stripRef(begin.ty), &symbols) + ", whose free " + name + " takes it better than the one it inherits");
-  }
   declareLoopVariable(static_cast<VariableDecl*>(f->var), begin.text, types.stripRef(begin.ty), f);
   loops.push_back({eL, sL, outside});
   subStatement(f->body);
@@ -1891,7 +1916,7 @@ auto codegen::Emitter::iteratorLoop(RangeForStmt* f, Value begin, Value end) -> 
   popScope();
   emitBranch(sL);
   startBlock(sL);
-  operatorCall(begin, "operator++", {}, f, true);
+  callIteratorOperator(P::PlusPlus, begin.text, types.stripRef(begin.ty), f);
   destroyTemps();
   emitBranch(cL);
   startBlock(eL);

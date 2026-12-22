@@ -1,0 +1,135 @@
+// spec: a range-for calls `*__begin` and `++__begin` as those expressions are anywhere ([stmt.ranged] 1), so an iterator's operators may be free functions that take it: a hidden friend of a base class template (an iterator mixin), a function of its namespace, a function template
+// found by Blender: blender::IndexRange's iterator has its operator++ from RandomAccessIteratorMixin<Iterator>, whose friend takes the derived class
+extern "C" import "stdio.h";
+
+namespace mix {
+template<typename Derived> class Stepping {
+ public:
+  constexpr friend Derived &operator++(Derived &a)
+  {
+    ++a.position();
+    return a;
+  }
+
+  constexpr friend bool operator==(const Derived &a, const Derived &b) { return a.at() == b.at(); }
+};
+
+class Numbers {
+ public:
+  class Iterator : public Stepping<Iterator> {
+   public:
+    constexpr Iterator(i32 at) : at_(at) {}
+    constexpr i32 operator*() const { return this.at_; }
+    constexpr i32 &position() { return this.at_; }
+    constexpr i32 at() const { return this.at_; }
+
+   private:
+    i32 at_;
+  };
+
+  constexpr Numbers(i32 first, i32 last) : first(first), last(last) {}
+  constexpr Iterator begin() const { return Iterator(this.first); }
+  constexpr Iterator end() const { return Iterator(this.last); }
+
+ private:
+  i32 first, last;
+};
+}
+
+// Both operators free functions of the namespace, `*it` a reference to the element.
+namespace list {
+struct Node { i32 value; Node *next; };
+struct Position { Node *node; };
+struct List { Node *first; };
+
+Node &operator*(Position p) { return *p.node; }
+void operator++(Position &p) { p.node = p.node->next; }
+bool operator==(Position a, Position b) { return a.node == b.node; }
+Position begin(const List &l) { return Position{l.first}; }
+Position end(const List &) { return Position{nullptr}; }
+}
+
+// A function template for every iterator of a kind, and an element made for each step and destroyed after it.
+namespace made {
+i32 alive = 0;
+
+class Word {
+ public:
+  Word(i32 length) : length(length) { ++alive; }
+  Word(const Word &other) : length(other.length) { ++alive; }
+  ~Word() { --alive; }
+  i32 length;
+};
+
+struct Counter { i32 at; };
+struct Backwards { i32 at; };
+template<typename T> concept Counts = requires(T t) { t.at; };
+
+template<Counts T> Word operator*(const T &it) { return Word(it.at); }
+template<Counts T> T &operator++(T &it)
+{
+  if constexpr (std::isSame<T, Counter>)
+    ++it.at;
+  else
+    --it.at;
+  return it;
+}
+template<Counts T> bool operator==(const T &a, const T &b) { return a.at == b.at; }
+
+template<typename It> struct Words {
+  It from, to;
+  It begin() const { return this.from; }
+  It end() const { return this.to; }
+};
+}
+
+// The iterator's own operator, or the one it inherits, where no free one takes it better.
+namespace own {
+struct Base { i32 at; void operator++() { this.at += 10; } };
+struct Derived : Base { i32 operator*() const { return this.at; } bool operator==(const Derived &) const = default; };
+struct Better : Base { i32 operator*() const { return this.at; } bool operator==(const Better &) const = default; };
+void operator++(Better &b) { b.at += 1; }
+
+template<typename It> struct Range { It from, to; It begin() const { return this.from; } It end() const { return this.to; } };
+}
+
+constexpr i32 sum(mix::Numbers numbers)
+{
+  i32 total = 0;
+  for (i32 n : numbers)
+    total += n;
+  return total;
+}
+
+static_assert(sum(mix::Numbers(1, 5)) == 10);
+
+i32 main()
+{
+  for (i32 n : mix::Numbers(3, 6))
+    printf("%d ", n);
+  for (auto n : mix::Numbers(0, 2))
+    printf("%d ", n);
+  printf("| %d\n", sum(mix::Numbers(0, 11)));
+
+  list::Node third{30, nullptr}, second{20, &third}, first{10, &second};
+  list::List l{&first};
+  for (list::Node &n : l)
+    n.value += 1;
+  for (auto &n : l)
+    printf("%d ", n.value);
+  for (const auto [value, next] : l)
+    printf("%d%s", value, next ? "," : "\n");
+
+  for (const made::Word &w : made::Words<made::Counter>{{1}, {4}})
+    printf("%d(%d) ", w.length, made::alive);
+  for (auto w : made::Words<made::Backwards>{{4}, {1}})
+    printf("%d(%d) ", w.length, made::alive);
+  printf("| %d\n", made::alive);
+
+  for (i32 n : own::Range<own::Derived>{{{0}}, {{30}}})
+    printf("%d ", n);
+  for (i32 n : own::Range<own::Better>{{{0}}, {{3}}})
+    printf("%d ", n);
+  printf("\n");
+  return 0;
+}

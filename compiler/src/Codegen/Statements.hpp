@@ -193,13 +193,27 @@
     FunctionDecl* findMember(const Ty* classTy, const std::string& name, Node* at, const Ty** foundIn);
 
     // A range whose begin()/end() return iterator objects: `it != end`, `*it` and `++it` go through
-    // the iterator class's operators. Both iterators live in the loop's scope (already open).
+    // the iterator class's operators or the free ones that take it. Both iterators live in the loop's scope (already open).
     void iteratorLoop(RangeForStmt* f, Value begin, Value end);
 
     // A range-for's variable v, each iteration's: `T v = *__begin;` ([stmt.ranged] 1), __begin being the iterator of type
     // iteratorTy at iterator (a pointer's slot, or an object of a class). A temporary that v refers to lives in the
     // iteration's scope, already open; the initializer's others are destroyed before the body.
     void declareLoopVariable(VariableDecl* v, const std::string& iterator, const Ty* iteratorTy, Node* at);
+    // The function that `*__begin` or `++__begin` of a range-for calls for an iterator of a class ([stmt.ranged] 1), an
+    // lvalue: the class's own operator or a base's, or a free one ([over.match.oper] 3), a hidden friend among them. in is
+    // the class of a member, or the one that a friend is written in; args are the call's template arguments, the class's
+    // first.
+    struct IteratorOperator
+    {
+      FunctionDecl* function = nullptr;
+      const Ty* in = nullptr;
+      TemplateArgs args;
+      bool isMember = false;
+    };
+    IteratorOperator iteratorOperator(P op, const Ty* iterator, Node* at);
+    // The call of it for the iterator at that place.
+    Value callIteratorOperator(P op, const std::string& iterator, const Ty* iteratorTy, Node* at);
     // The type of `*__begin`: a pointer's pointee as an lvalue, else the result of the operator* that it calls.
     const Ty* elementTypeOf(const Ty* iterator, Node* at);
     // Whether an element of elementTy is an lvalue of the loop variable's own type vt, which a reference refers to and a

@@ -18496,16 +18496,8 @@ auto GlobalScope::Impl::Walker::elementTypeOf(const Ty* range, Expr* rangeExpr) 
     if (it->kind == TyKind::Pointer)
       return types.lref(it->inner);
     if (it->kind == TyKind::Class && !types.isDependent(it))
-    {
-      MemberResult deref = memberOf(it, impl.opSymbols[uint32_t(P::Star)], nullptr, 0, false);
-      if (deref.decl && deref.decl->kind == NodeKind::FunctionDecl)
-      {
-        bool ambiguous;
-        Span<Expr*> none;
-        if (FunctionDecl* f = pickOverload(deref.decl, deref.overloads, {}, &deref.subst, types.lref(it), ambiguous))
-          return returnTypeOfCall(f, &deref.subst, none, nullptr);
-      }
-    }
+      if (const Ty* element = overloadedOperator(P::Star, it, nullptr, rangeExpr ? rangeExpr->token : 0, 1, false, types.lref(it)))
+        return element; // `*__begin`, by a member operator* or a free one
     return types.unknown();
   }
   return types.unknown();

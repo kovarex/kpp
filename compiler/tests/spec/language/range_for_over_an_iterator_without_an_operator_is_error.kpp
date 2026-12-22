@@ -1,0 +1,16 @@
+// spec: a range-for over iterators that no operator++ takes, or no operator*, neither a member nor a free one, is an error that names the iterator and the operator, as C++'s `++__begin` and `*__begin` are ([stmt.ranged] 1)
+// error: range_for_over_an_iterator_without_an_operator_is_error.kpp:10: error: a range-for over iterators of Still, which no operator++ takes, neither a member nor a free one
+// error: range_for_over_an_iterator_without_an_operator_is_error.kpp:14: error: a range-for over iterators of Blind, which no operator* takes, neither a member nor a free one
+struct Still { i32 at; i32 operator*() const { return this.at; } bool operator==(const Still &) const = default; };
+struct Blind { i32 at; void operator++() { ++this.at; } bool operator==(const Blind &) const = default; };
+template<typename It> struct Range { It from, to; It begin() const { return this.from; } It end() const { return this.to; } };
+
+void still()
+{
+  for (i32 n : Range<Still>{{0}, {3}}) (void)n;
+}
+void blind()
+{
+  for (i32 n : Range<Blind>{{0}, {3}}) (void)n;
+}
+i32 main() { still(); blind(); return 0; }

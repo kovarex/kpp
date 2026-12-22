@@ -14328,10 +14328,12 @@ auto GlobalScope::Impl::constRangeForIterators(RangeForStmt* r, const TypeContex
   Subst derefSubst, stepSubst;
   FunctionDecl* deref = constClassOperator(iterator, P::Star, {}, derefSubst, depth, false, types.lref(iterator));
   FunctionDecl* step = constClassOperator(iterator, P::PlusPlus, {}, stepSubst, depth, false, types.lref(iterator));
-  Subst freeArgs;
-  if (!deref || !step || !constDefinition(deref) || !constDefinition(step) ||
-      constFreeBeatingInherited(P::Star, deref, derefSubst, {types.lref(iterator)}, ctx, freeArgs) ||
-      constFreeBeatingInherited(P::PlusPlus, step, stepSubst, {types.lref(iterator)}, ctx, freeArgs))
+  // `++it` by a free operator, a hidden friend of the iterator's class or of a base's (a free operator* the evaluator does not run).
+  Subst freeArgs, freeStepArgs;
+  const std::vector<const Ty*> operand{types.lref(iterator)};
+  const bool freeStep = step ? constFreeBeatingInherited(P::PlusPlus, step, stepSubst, operand, ctx, freeStepArgs) != nullptr
+                             : constFreeFunction(opSymbols[uint32_t(P::PlusPlus)], operand, ctx, true, &freeStepArgs) != nullptr;
+  if (!deref || !constDefinition(deref) || (!freeStep && (!step || !constDefinition(step))) || constFreeBeatingInherited(P::Star, deref, derefSubst, operand, ctx, freeArgs))
   {
     if (constWhy().empty())
       constWhy() = "a range-for over iterators of " + types.toString(iterator, &symbols) + " without operator* and prefix operator++ the evaluator can run";
@@ -14422,7 +14424,15 @@ auto GlobalScope::Impl::constRangeForIterators(RangeForStmt* r, const TypeContex
     if (flow == ConstFlow::Break)
       break;
     std::optional<ConstValue> self = constRead(it);
-    if (!self || !constCallOn(step, stepSubst, {}, &self, depth + 1, &it)) // `++it`, where it is
+    if (!self)
+      return ConstFlow::Failed;
+    if (freeStep)
+    {
+      std::optional<std::optional<ConstValue>> stepped = constFreeOverInherited(P::PlusPlus, step, stepSubst, operand, {*self}, {it}, ctx, depth + 1);
+      if (!stepped || !*stepped)
+        return ConstFlow::Failed;
+    }
+    else if (!constCallOn(step, stepSubst, {}, &self, depth + 1, &it)) // `++it`, where it is
       return ConstFlow::Failed;
   }
   return ConstFlow::Next;
