@@ -24,7 +24,7 @@ template<typename... Ts> i32 count(Ts&&... values)
   List<typename Wrap<decltype(values)>::Type...> list;
   (void)list;
   using Same = List<typename Wrap<decltype(values)>::Type...>;
-  constexpr i32 total = Numbers<(Wrap<decltype(values)>::value)...>::total;
+  constexpr i32 total = Numbers<Wrap<decltype(values)>::value...>::total;
   return list.count * 10000 + Same::count * 1000 + total;
 }
 template<typename... Ts> i32 sizes(Ts... values)

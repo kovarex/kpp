@@ -1,0 +1,52 @@
+// spec: C++ [temp.variadic] 5: an expansion whose pattern names a function's parameter pack only in a type (`Code<decltype(values)>::value...`, `Tag<Num<sizeof(values)>>()...`, a fold, an initializer list, a lambda in the pattern) has an element for each value, with that value's type
+// found 2026-12-22 by a table of such patterns against clang: "codegen does not support a pack expansion that does not name a parameter pack", or for `Tag<Num<sizeof(values)>>()...` "more values than Tag has members"
+template<typename T> struct Code { static constexpr i32 value = 1; };
+template<> struct Code<i32> { static constexpr i32 value = 2; };
+template<> struct Code<f64> { static constexpr i32 value = 3; };
+template<typename T> struct Code<T&> { static constexpr i32 value = 10 + Code<T>::value; };
+template<typename T> struct Code<T&&> { static constexpr i32 value = 20 + Code<T>::value; };
+template<typename T> struct Code<T*> { static constexpr i32 value = 30 + Code<T>::value; };
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<typename T> struct Tag { i32 digits() const { return T::value; } };
+template<typename T> i32 code() { return Code<T>::value; }
+template<typename... Tags> i32 digits(Tags... tags) { i32 n = 0; ((n = n * 100 + tags.digits()), ...); return n; }
+i32 listed(i32 a = 0, i32 b = 0, i32 c = 0) { return a * 10000 + b * 100 + c; }
+
+template<typename... Ts> i32 folded(Ts&&... values) { return (0 + ... + Code<decltype(values)>::value); }
+template<typename... Ts> i32 called(Ts&&... values) { return listed(code<decltype(values)>()...); }
+template<typename... Ts> i32 tagged(Ts&&... values) { return digits(Tag<Code<decltype(values)>>()...); }
+template<typename... Ts> i32 sizes(Ts&&... values) { return digits(Tag<Num<sizeof(values)>>()...) + (0 + ... + Num<sizeof(values) + 1>::value); }
+template<typename... Ts> i32 pointers(Ts... values)
+{
+  i32 all[] = {0, Code<decltype(&values)>::value...};
+  i32 n = 0;
+  for (i32 x : all)
+    n = n * 100 + x;
+  return n;
+}
+template<typename... Ts> i32 inLambdas(Ts&&... values)
+{
+  i32 n = 0;
+  ([&] { using Value = Code<decltype(values)>; n = n * 100 + Value::value; }(), ...);
+  return n;
+}
+template<typename... Ts> struct Holder
+{
+  static i32 given(Ts... values) { return listed(Code<decltype(values)>::value...); }
+};
+template<typename... Ts> constexpr i32 constant(Ts&&... values) { return (0 + ... + Code<decltype(values)>::value) * 100 + (0 + ... + Num<sizeof(values)>::value); }
+static_assert(constant(1, 2.5) == 4512);
+
+i32 main()
+{
+  i32 x = 1;
+  std::println("folded ", folded(), " ", folded(1), " ", folded(x, 2.5, 1));
+  std::println("called ", called(1), " ", called(x, 2.5, 1));
+  std::println("tagged ", tagged(1), " ", tagged(x, 2.5, 1));
+  std::println("sizes ", sizes(1), " ", sizes(x, 2.5, 1));
+  std::println("pointers ", pointers(1), " ", pointers(x, 2.5, 1));
+  std::println("lambdas ", inLambdas(1), " ", inLambdas(x, 2.5, 1));
+  std::println("holder ", Holder<i32&, f64>::given(x, 2.5), " ", Holder<f64&&, i32, i32&&>::given(2.5, 1, 2));
+  auto lambda = [](auto&&... values) { return listed(Code<decltype(values)>::value...) + (0 + ... + Num<sizeof(values)>::value); };
+  std::println("lambda ", lambda(1), " ", lambda(x, 2.5, 1));
+}

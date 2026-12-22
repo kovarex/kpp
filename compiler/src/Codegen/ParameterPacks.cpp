@@ -202,16 +202,18 @@ auto codegen::Emitter::parameterPacksNamedIn(Node* pattern) -> std::vector<Decl*
     forEachPatternName(pattern, [&](Node* n)
     {
       Decl* d = n->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(n)->resolved : static_cast<NamedType*>(n)->resolved;
-      if (!d || std::find(out.begin(), out.end(), d) != out.end())
-        return;
-      bool pack = d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->isPack;
-      if (d->kind == NodeKind::VariableDecl) // (a lambda's init-capture's, `[...w = v]`)
-        if (Expr* init = static_cast<VariableDecl*>(d)->init; init && init->kind == NodeKind::UnaryExpr)
-          pack = isPackExpansion(static_cast<UnaryExpr*>(init));
-      if (pack)
+      if (isParameterPack(d) && std::find(out.begin(), out.end(), d) == out.end())
         out.push_back(d);
     });
   return out;
+}
+
+auto codegen::Emitter::isParameterPack(Decl* d) -> bool
+{
+  if (d && d->kind == NodeKind::VariableDecl) // (a lambda's init-capture's, `[...w = v]`)
+    if (Expr* init = static_cast<VariableDecl*>(d)->init; init && init->kind == NodeKind::UnaryExpr)
+      return isPackExpansion(static_cast<UnaryExpr*>(init));
+  return d && d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->isPack;
 }
 
 auto codegen::Emitter::collectPacks(const Ty* t, std::vector<Decl*>& packs, int depth) -> void
@@ -332,13 +334,24 @@ auto codegen::Emitter::typePacksIn(Node* n, std::vector<Decl*>& out, int depth) 
         }
     return false;
   };
+  // A function's parameter pack that the pattern names for its elements' types alone (`Code<decltype(values)>::value...`,
+  // `Num<sizeof(values)>::value...`): the template packs of its type. (One named as a value packsIn finds, which is asked
+  // first.) Until 2026-12-22 none, "a pack expansion that does not name a parameter pack".
+  auto parameter = [&](Decl* d)
+  {
+    if (!isParameterPack(d))
+      return false;
+    for (Decl* pack : templatePacksOf(d))
+      named(pack);
+    return true;
+  };
   auto visit = [&](Node* x) { typePacksIn(x, out, depth + 1); };
   switch (n->kind)
   {
     case NodeKind::NamedType:
     {
       auto* t = static_cast<NamedType*>(n);
-      if (!named(t->resolved))
+      if (!named(t->resolved) && !parameter(t->resolved))
         inName(t->name);
       return;
     }
@@ -360,7 +373,7 @@ auto codegen::Emitter::typePacksIn(Node* n, std::vector<Decl*>& out, int depth) 
       // the template parameter pack of its name, as the resolver's packNamedIn finds it.
       if (!d && x->name.parts.size() == 1)
         d = packCalled(x->name);
-      if (!named(d))
+      if (!named(d) && !parameter(d))
         inName(x->name);
       return;
     }

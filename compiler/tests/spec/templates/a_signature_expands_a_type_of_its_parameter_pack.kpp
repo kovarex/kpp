@@ -7,9 +7,9 @@ template<typename... Ts> struct List { static constexpr i32 count = i32(sizeof..
 template<i32... Ns> struct Numbers { static constexpr i32 total = (0 + ... + Ns); };
 
 template<typename... Ts> auto trailing(Ts&&... values) -> List<Wrap<decltype(values)>...> { return List<Wrap<decltype(values)>...>(); }
-template<typename... Ts> auto number(Ts&&... values) -> Numbers<(Wrap<decltype(values)>::value)...> { return {}; }
-template<typename... Ts> i32 clause(Ts&&... values) requires (Numbers<(Wrap<decltype(values)>::value)...>::total > 100) { return 1; }
-template<typename... Ts> i32 clause(Ts&&... values) requires (Numbers<(Wrap<decltype(values)>::value)...>::total <= 100) { return 2; }
+template<typename... Ts> auto number(Ts&&... values) -> Numbers<Wrap<decltype(values)>::value...> { return {}; }
+template<typename... Ts> i32 clause(Ts&&... values) requires (Numbers<Wrap<decltype(values)>::value...>::total > 100) { return 1; }
+template<typename... Ts> i32 clause(Ts&&... values) requires (Numbers<Wrap<decltype(values)>::value...>::total <= 100) { return 2; }
 template<typename... Ts> i32 quiet(Ts&&... values) noexcept(Numbers<(Wrap<decltype(values)>::value)...>::total > 100) { return 1; }
 template<typename... Ts> struct Maker
 {
