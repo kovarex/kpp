@@ -4027,6 +4027,38 @@ auto GlobalScope::Impl::moreConstrained(FunctionDecl* a, FunctionDecl* b, const 
   return subsumes(an, at, bn, bt) && !subsumes(bn, bt, an, at);
 }
 
+auto GlobalScope::Impl::chooseForTarget(const std::vector<FunctionOfTarget>& matching, size_t parameters, const Decl* resolved, bool& several) -> size_t
+{
+  several = false;
+  std::vector<size_t> left;
+  for (size_t i = 0; i < matching.size(); ++i)
+    if (!constrained(matching[i].function) || constraintsHold(matching[i].function, matching[i].subst))
+      left.push_back(i);
+  auto isTemplate = [&](size_t i) { return !matching[i].function->templateParams.empty(); };
+  if (!std::all_of(left.begin(), left.end(), isTemplate))
+    left.erase(std::remove_if(left.begin(), left.end(), isTemplate), left.end());
+  auto better = [&](size_t i, size_t j)
+  {
+    FunctionDecl *f = matching[i].function, *g = matching[j].function;
+    Subst ofClass; // (the class's arguments, f's own parameters standing for themselves)
+    for (const Subst::Pair& p : matching[i].subst.pairs)
+      if (std::find(f->templateParams.begin(), f->templateParams.end(), p.param) == f->templateParams.end())
+        ofClass.pairs.push_back(p);
+    return (isTemplate(i) && moreSpecialized(f, g, parameters, &ofClass)) ||
+           ((constrained(f) || constrained(g)) && equivalentParameters(f, g, &ofClass) && moreConstrained(f, g, &ofClass));
+  };
+  for (size_t i : left)
+    if (std::all_of(left.begin(), left.end(), [&](size_t j) { return i == j || sameFunction(matching[i].function, matching[j].function) || better(i, j); }))
+    {
+      for (size_t j : left)
+        if (matching[j].function == resolved && sameFunction(matching[i].function, matching[j].function))
+          return j;
+      return i;
+    }
+  several = !left.empty();
+  return matching.size();
+}
+
 auto GlobalScope::Impl::equivalentParameters(FunctionDecl* a, FunctionDecl* b, const Subst* classSubst) -> bool
 {
   if (a->templateParams.size() != b->templateParams.size() || a->params.size() != b->params.size())

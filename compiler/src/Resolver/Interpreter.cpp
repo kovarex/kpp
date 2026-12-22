@@ -8648,8 +8648,8 @@ auto GlobalScope::Impl::constOverloadOfType(NameExpr* n, const Ty* want, const T
   // The plain functions of want's type are one function, however many declarations it has (`extern "C" int
   // luaopen_base(lua_State*);` beside its definition: Lua's loadedlibs, constant data): the one the name resolved to
   // when it is one of them, else its first.
-  std::optional<ConstValue> plain, instance;
-  int instances = 0;
+  std::vector<FunctionOfTarget> matching;
+  std::vector<ConstValue> addresses;
   for (const Entry& e : *l.overloads)
   {
     if (!e.decl || e.decl->kind != NodeKind::FunctionDecl)
@@ -8660,21 +8660,17 @@ auto GlobalScope::Impl::constOverloadOfType(NameExpr* n, const Ty* want, const T
     const Ty* ft = at && at->kind == TyKind::Pointer && at->inner ? types.unqualified(at->inner) : nullptr;
     if (!ft || (ft != want && types.withNoexcept(ft, false) != want))
       continue;
-    if (!f->templateParams.empty())
-    {
-      ++instances;
-      instance = a;
-    }
-    else if (!plain || f == n->resolved)
-      plain = a;
+    Subst s = a->target->owner ? substFor(a->target->owner) : Subst{};
+    for (const auto& [param, arg] : a->target->args)
+      s.pairs.push_back({param, arg});
+    matching.push_back({f, std::move(s)});
+    addresses.push_back(*a);
   }
-  if (plain)
-    return plain;
-  if (instances == 1)
-    return instance;
-  if (instances == 0)
-    return std::nullopt;
-  return std::optional<ConstValue>(); // several instances: the most specialized template's ([over.over] 5), not yet
+  bool several = false;
+  const size_t best = chooseForTarget(matching, want->args.size(), n->resolved, several);
+  if (best < matching.size())
+    return std::optional<ConstValue>(addresses[best]);
+  return matching.empty() ? std::nullopt : std::optional<std::optional<ConstValue>>(std::optional<ConstValue>());
 }
 
 auto GlobalScope::Impl::constAddressOf(Expr* operand, const TypeContext& ctx, int depth, const Ty* want) -> std::optional<ConstValue>
@@ -8699,7 +8695,7 @@ auto GlobalScope::Impl::constAddressOf(Expr* operand, const TypeContext& ctx, in
         for (const Entry& entry : *l.overloads)
           functions += entry.decl && entry.decl->kind == NodeKind::FunctionDecl;
         if (functions != 1)
-          return std::nullopt; // which overload is the target type's to choose
+          return want ? constOverloadOfType(n, want, ctx, depth).value_or(std::nullopt) : std::nullopt; // the target type's to choose
       }
     }
     if (d && d->kind == NodeKind::FunctionDecl && want) // `&thrice` of several functions: the one of want's type
