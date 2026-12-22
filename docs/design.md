@@ -239,9 +239,10 @@ Clang's model, one file at a time with every name declared before its use, canno
   each return negated, where its scope has none or where that `==` is `!(a != b)` (which goes), drops one declared beside
   an `==` with neither ever defined, and lists the others for review (ProgramPasses.inl, withNotEqualsDropped): those
   stay as written, kpp's error above. One declared in one file and defined in another is decided at its definition, and
-  its declaration goes with it. A virtual one goes so only where no class that may derive from its class (an alias read as the type it
-  names, a base that is a template parameter as any class) has an override of `==` or `!=` taking that `==`'s parameter
-  type (C++ overrides the two apart, kpp has one `==`), and otherwise only where it is `!(*this == p)`.
+  its declaration goes with it (a partial specialization's own, not its template's). A virtual one goes so only where
+  no class that may derive from its class (an alias read as the type it names, a base that is a template parameter as
+  any class) has an override of `==` or `!=` taking that `==`'s parameter type (C++ overrides the two apart, kpp has
+  one `==`), and otherwise only where it is `!(*this == p)`.
 - **Literal suffixes** are C++'s, with no using-directive: `"text"sv` is a std::StringView and `"text"s` a std::String
   (`L"text"sv` a std::WStringView, `L"text"s` a std::WString), the parser's call of `std::operator""sv` or
   `std::operator""s` with the literal and its length, its zeros counted. Any other suffix not starting with `_` is an

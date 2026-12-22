@@ -116,6 +116,16 @@ static void collectPolymorphicClasses(Span<Decl*> decls, GlobalScope& global, st
     }
 }
 
+// An output file's text parsed as kpp by the passes over it. Its `this` is still C++'s pointer, which the fix passes make
+// kpp's reference: a lambda's `[this]`, an error where `this` is the object, ended the class around it for these passes,
+// whose members none of them saw (until 2026-12-22 abseil's raw_hash_set.h kept both its iterators' operator!=, without a
+// line for review).
+static void parseOutputText(LexResult& lexed, const std::string& text, SymbolTable& symbols, ParsedFile& parsed)
+{
+  parsed.thisReference = false;
+  parseFile(lexed.tokens, text, symbols, parsed, Dialect::KppSource);
+}
+
 // Whether a text names a not-equal operator (withNotEqualsDropped and noteNotEqualsAcross read only those).
 static bool mentionsNotEqualOperator(const std::string& text)
 {
@@ -179,9 +189,51 @@ static std::string notEqualParamText(const std::vector<Token>& toks, std::string
   return s;
 }
 
+// The template arguments from open, a `<`, to its `>`, as a class's path has them: without spaces and the namespaces
+// before a name, the template parameters of d by numbers in the order they come, `<Vec2<$0>>` of `template <class T> class
+// Box<Vec2<T>>` and of its member's definition below it, `template <class U> bool Box<Vec2<U>>::operator!=(...)`. Nothing
+// for parameters alone, the primary template's (`Box<V>::operator!=`).
+static std::string pathArguments(const std::vector<Token>& toks, std::string_view text, uint32_t open, const Decl* d)
+{
+  std::string written;
+  std::vector<uint32_t> parameters; // (those met, by symbol)
+  int depth = 0;
+  bool primary = true;
+  for (uint32_t k = open; k < toks.size(); ++k)
+  {
+    if (toks[k].is(P::Less))
+      ++depth;
+    else if (toks[k].is(P::Greater) || toks[k].is(P::Shr))
+      depth -= toks[k].is(P::Shr) ? 2 : 1;
+    if (toks[k].is(P::ColonColon) || (toks[k].getKind() == TokenKind::Identifier && k + 1 < toks.size() && toks[k + 1].is(P::ColonColon)))
+      continue;
+    bool parameter = toks[k].getKind() == TokenKind::Identifier &&
+                     std::any_of(d->templateParams.begin(), d->templateParams.end(), [&](const Decl* p)
+                                 { return p->kind == NodeKind::TemplateParamDecl && static_cast<const TemplateParamDecl*>(p)->name == toks[k].id; });
+    if (parameter)
+    {
+      size_t number = size_t(std::find(parameters.begin(), parameters.end(), toks[k].id) - parameters.begin());
+      if (number == parameters.size())
+        parameters.push_back(toks[k].id);
+      else
+        primary = false; // (`Pair<T, T>`)
+      written += "$" + std::to_string(number);
+    }
+    else
+    {
+      written += text.substr(toks[k].offset, toks[k].length);
+      primary = primary && (k == open || depth <= 0 || toks[k].is(P::Comma) || toks[k].is(P::Ellipsis));
+    }
+    if (depth <= 0)
+      break;
+  }
+  return primary && !parameters.empty() ? std::string() : written;
+}
+
 // The path a declaration is at, "A::B::C" of C in the namespace A::B: its enclosing one's, `::`, its name (nothing for
-// one without a name but a namespace, whose names are its file's: the file's text's hash).
-static std::string pathInside(const std::string& path, Decl* d, const SymbolTable& symbols, std::string_view text)
+// one without a name but a namespace, whose names are its file's: the file's text's hash), a specialization's with its
+// arguments (pathArguments).
+static std::string pathInside(const std::string& path, Decl* d, const SymbolTable& symbols, const std::vector<Token>& toks, std::string_view text)
 {
   std::string at = path;
   auto add = [&](uint32_t symbol)
@@ -192,8 +244,17 @@ static std::string pathInside(const std::string& path, Decl* d, const SymbolTabl
   if (d->kind == NodeKind::ClassDecl)
   {
     if (auto* c = static_cast<ClassDecl*>(d); !c->name.empty())
+    {
       for (const NamePart& part : c->name.parts)
         add(part.symbol);
+      if (c->name.last().hasTemplateArgs)
+        for (uint32_t k = c->token; k + 1 < toks.size() && k < c->endToken && !toks[k].is(P::LBrace); ++k)
+          if (toks[k].getKind() == TokenKind::Identifier && toks[k].id == c->name.last().symbol && toks[k + 1].is(P::Less))
+          {
+            at += pathArguments(toks, text, k + 1, d);
+            break;
+          }
+    }
     return at;
   }
   auto* n = static_cast<NamespaceDecl*>(d);
@@ -242,16 +303,42 @@ struct NotEqualsAcross
     return at->second.find_first_not_of(at->second[0]) == std::string::npos ? at->second[0] : 0;
   }
   // The path of the class or namespace that a definition's qualified name names (`bool A::C::operator!=`), of a
-  // definition at path: the class so named there, else the one class below path so named (a using-directive's), else
+  // definition f at path: the class so named there, else the one class below path so named (a using-directive's), else
   // the name as written, a namespace's.
-  std::string ownerPath(const std::string& path, const QualifiedName& name, const SymbolTable& symbols) const
+  std::string ownerPath(const std::string& path, const FunctionDecl* f, const SymbolTable& symbols, const std::vector<Token>& toks,
+                        std::string_view text) const
   {
-    std::string written;
-    for (size_t k = 0; k + 1 < name.parts.size(); ++k)
-      if (name.parts[k].symbol != UINT32_MAX)
-        written += (written.empty() ? "" : "::") + std::string(symbols.name(name.parts[k].symbol));
+    const Span<NamePart>& parts = f->name.parts;
+    // (each class's template arguments, read back from the `operator`)
+    std::vector<std::string> arguments(parts.size());
+    uint32_t at = f->returnType ? std::min(f->returnType->token, f->token) : f->token;
+    while (at < f->endToken && !toks[at].is(Kw::operator_))
+      ++at;
+    for (size_t k = parts.size() - 1; k-- > 0 && at > 1 && toks[at - 1].is(P::ColonColon);)
+    {
+      --at;
+      if (parts[k].hasTemplateArgs)
+      {
+        int depth = 0;
+        do
+        {
+          --at;
+          depth += toks[at].is(P::Greater) ? 1 : toks[at].is(P::Shr) ? 2 : toks[at].is(P::Less) ? -1 : 0;
+        } while (depth > 0 && at > 1);
+        arguments[k] = pathArguments(toks, text, at, f);
+      }
+      if (at > 0)
+        --at; // (its name)
+    }
+    std::string written, last;
+    for (size_t k = 0; k + 1 < parts.size(); ++k)
+      if (parts[k].symbol != UINT32_MAX)
+      {
+        last = symbols.name(parts[k].symbol);
+        written += (written.empty() ? "" : "::") + last + arguments[k];
+      }
     std::string prefix = path.empty() ? "" : path + "::", exact = prefix + written;
-    auto classes = classPaths.find(written.substr(written.rfind(':') == std::string::npos ? 0 : written.rfind(':') + 1));
+    auto classes = classPaths.find(last);
     if (classes == classPaths.end() || classes->second.count(exact))
       return exact;
     std::string found;
@@ -590,17 +677,17 @@ static void noteNotEqualsAcross(const std::string& text, NotEqualsAcross& across
   LexResult lexed = lex(text, symbols);
   const std::vector<Token>& toks = lexed.tokens;
   ParsedFile parsed;
-  parseFile(lexed.tokens, text, symbols, parsed, Dialect::KppSource);
+  parseOutputText(lexed, text, symbols, parsed);
   std::function<void(Span<Decl*>, const std::string&, Decl*)> collect = [&](Span<Decl*> decls, const std::string& path, Decl* scope)
   {
     bool member = scope && scope->kind == NodeKind::ClassDecl;
     std::string enclosing = path; // (a friend's: its class's namespace)
     for (Decl* d : decls)
       if (d->kind == NodeKind::NamespaceDecl)
-        collect(static_cast<NamespaceDecl*>(d)->decls, pathInside(path, d, symbols, text), d);
+        collect(static_cast<NamespaceDecl*>(d)->decls, pathInside(path, d, symbols, toks, text), d);
       else if (d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->isDefinition && !static_cast<ClassDecl*>(d)->name.empty())
       {
-        std::string at = pathInside(path, d, symbols, text);
+        std::string at = pathInside(path, d, symbols, toks, text);
         if (!definitionsOf)
           across.classPaths[std::string(symbols.name(static_cast<ClassDecl*>(d)->name.last().symbol))].insert(at);
         collect(static_cast<ClassDecl*>(d)->members, at, d);
@@ -618,7 +705,7 @@ static void noteNotEqualsAcross(const std::string& text, NotEqualsAcross& across
                                                                         : static_cast<ClassDecl*>(scope)->name.last().symbol)));
         if (qualified != definitionsOf)
           continue;
-        std::string key = NotEqualsAcross::key(qualified ? across.ownerPath(path, f->name, symbols) : notEqualOwner(path, f, scope),
+        std::string key = NotEqualsAcross::key(qualified ? across.ownerPath(path, f, symbols, toks, text) : notEqualOwner(path, f, scope),
                                                notEqualParamText(toks, text, f, true), f->flags & DF_Const);
         bool has = f->body || (f->flags & (DF_Default | DF_Delete));
         if (!notEqual)
@@ -654,7 +741,7 @@ static std::string withTopLevelStaticsDropped(const std::string& text, Counts& c
   std::vector<uint8_t> roles(text.size() + 1, 0);
   ParsedFile parsed;
   parsed.formatRoles = &roles;
-  parseFile(lexed.tokens, text, symbols, parsed, Dialect::KppSource);
+  parseOutputText(lexed, text, symbols, parsed);
   if (parsed.topLevelStatics.empty())
     return text;
   std::vector<uint32_t> offsets;
@@ -715,7 +802,7 @@ static std::string withNotEqualsDropped(const std::string& text, Counts& counts,
   LexResult lexed = lex(text, symbols);
   const std::vector<Token>& toks = lexed.tokens;
   ParsedFile parsed;
-  parseFile(lexed.tokens, text, symbols, parsed, Dialect::KppSource);
+  parseOutputText(lexed, text, symbols, parsed);
   auto spell = [&](uint32_t t) { return std::string_view(text).substr(toks[t].offset, toks[t].length); };
   // the tokens [from, to) as text without spaces (an operand's identity)
   auto joined = [&](uint32_t from, uint32_t to)
@@ -954,10 +1041,10 @@ static std::string withNotEqualsDropped(const std::string& text, Counts& counts,
   {
     for (Decl* d : decls)
       if (d->kind == NodeKind::NamespaceDecl)
-        collectClasses(static_cast<NamespaceDecl*>(d)->decls, pathInside(path, d, symbols, text));
+        collectClasses(static_cast<NamespaceDecl*>(d)->decls, pathInside(path, d, symbols, toks, text));
       else if (d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->isDefinition && !static_cast<ClassDecl*>(d)->name.empty())
       {
-        std::string at = pathInside(path, d, symbols, text);
+        std::string at = pathInside(path, d, symbols, toks, text);
         if (auto [it, fresh] = classesByPath.insert({at, d}); !fresh)
           it->second = nullptr;
         collectClasses(static_cast<ClassDecl*>(d)->members, at);
@@ -969,9 +1056,9 @@ static std::string withNotEqualsDropped(const std::string& text, Counts& counts,
     for (Decl* d : decls)
     {
       if (d->kind == NodeKind::NamespaceDecl)
-        collect(static_cast<NamespaceDecl*>(d)->decls, d, pathInside(path, d, symbols, text));
+        collect(static_cast<NamespaceDecl*>(d)->decls, d, pathInside(path, d, symbols, toks, text));
       else if (d->kind == NodeKind::ClassDecl)
-        collect(static_cast<ClassDecl*>(d)->members, d, pathInside(path, d, symbols, text));
+        collect(static_cast<ClassDecl*>(d)->members, d, pathInside(path, d, symbols, toks, text));
       else if (d->kind == NodeKind::FunctionDecl)
       {
         auto* f = static_cast<FunctionDecl*>(d);
@@ -997,7 +1084,7 @@ static std::string withNotEqualsDropped(const std::string& text, Counts& counts,
           // friend's: Unreal's FVersePath, `bool UE::Core::operator!=(...)`)
           if (!f->body)
             continue;
-          x.owner = across.ownerPath(path, f->name, symbols);
+          x.owner = across.ownerPath(path, f, symbols, toks, text);
           auto c = classesByPath.find(x.owner);
           if (c != classesByPath.end() && !c->second)
             continue;
