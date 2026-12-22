@@ -18563,7 +18563,7 @@ auto GlobalScope::Impl::Walker::walkType(Type* t) -> void
     case NodeKind::PackType:
     {
       PatternScope pattern(*this, true);
-      walkNode(static_cast<PackType*>(t)->pattern); // (a type's, or an expression's: `IndexSequence<(I * 2)...>`)
+      walkExpansionPattern(static_cast<PackType*>(t)->pattern); // (a type's, or an expression's: `IndexSequence<(I * 2)...>`)
       break;
     }
     case NodeKind::ArrayType:
@@ -18611,6 +18611,36 @@ auto GlobalScope::Impl::Walker::walkType(Type* t) -> void
       break;
     default: break;
   }
+}
+
+// In an instance the pattern once for each element, as C++ instantiates it ([temp.variadic] 7), with what is checked of the
+// names in it: `std::Tuple<typename Temp<Tags::large, Tags::type>::type...>` picks Temp's specialization by each type's own
+// constant, and `std::Tuple<View<Ts>...>` names a View<A> and a View<B>. Until 2026-12-22 it was walked with its packs whole:
+// the constant of a pack of types, "the argument for Large, which picks among Temp's specializations, is a constant the
+// compiler could not evaluate" (Blender's evaluate_chunked_varray_impl), and a class View<A, B> the program does not name.
+// The packs whole come last, without a word: convertType makes each element's type from what that walk leaves in the nodes
+// (`Tup<decltype(*ps)...>`: the operand's type, else the last element's), and an empty pack's pattern has its names from it.
+auto GlobalScope::Impl::Walker::walkExpansionPattern(Node* pattern) -> void
+{
+  // (inside another expansion's pattern, walked for one of its elements: this one's packs whole, as typeOfExpansion has it)
+  const Subst* whole = expansionWhole ? expansionWhole : activeSubst;
+  std::vector<Decl*> packs;
+  if (whole && !(uint8_t(pattern->kind) <= uint8_t(NodeKind::PackType) && Impl::isBarePack(static_cast<Type*>(pattern))))
+    impl.packsNamedIn(pattern, *whole, packs, 0, &locals, scope);
+  size_t count = packs.empty() ? 0 : whole->find(packs[0])->args.size();
+  if (packs.empty() || std::any_of(packs.begin(), packs.end(), [&](Decl* p) { return whole->find(p)->args.size() != count; }))
+  {
+    walkNode(pattern);
+    return;
+  }
+  Restore substitution(activeSubst);
+  activeSubst = whole;
+  ElementPacksAside aside(*this, true);
+  forEachElement(packs, count, [&] { walkNode(pattern); });
+  Restore quiet(probing);
+  Restore errors(probeErrors);
+  probing = true;
+  walkNode(pattern);
 }
 
 auto GlobalScope::Impl::Walker::checkTypeNamesNoVariable(Node* base, uint32_t token, const char* why) -> void

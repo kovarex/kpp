@@ -1022,6 +1022,8 @@
     const Ty* packType(Decl* pack, const Subst* subst);
     // Calls walk for each of the count elements of the packs given, which activeSubst binds whole and to that element then.
     void forEachElement(const std::vector<Decl*>& packs, size_t count, const std::function<void()>& walk);
+    // Walks the pattern of an expansion in a type (`Tuple<View<Ts>...>`), in an instance for each element of its packs.
+    void walkExpansionPattern(Node* pattern);
     // Whether a pattern names a pack to expand, a function's (`args`) or a template's (`sizeof(Ts)`), in this instance.
     bool namesExpandedPack(Expr* pattern);
     // The parameter pack a lambda's capture names without `...` (`[&args]`, `[args]`): one element of it, the lambda a part
