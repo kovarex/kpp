@@ -1071,16 +1071,20 @@ auto codegen::Emitter::variableTemplateConstant(Expr* e, const Ty* t) -> std::op
   // the type the use has; while that is still the template's (`T`), of the type the evaluator gave
   // the value, the declared one for these arguments.
   auto usable = [this](const Ty* x) { return x && x->isKnown() && !types.isDependent(x) ? types.unqualified(types.stripRef(x)) : nullptr; };
-  return scalarConstantOf(foldConst(e), usable(e->ty) ? usable(e->ty) : usable(t));
+  return scalarConstantOf(foldConst(e), usable(e->ty) ? usable(e->ty) : usable(t), e);
 }
 
-auto codegen::Emitter::scalarConstantOf(std::optional<ConstValue> value, const Ty* vt) -> std::optional<Value>
+auto codegen::Emitter::scalarConstantOf(std::optional<ConstValue> value, const Ty* vt, Node* at) -> std::optional<Value>
 {
   auto usable = [this](const Ty* x) { return x && x->isKnown() && !types.isDependent(x) ? types.unqualified(types.stripRef(x)) : nullptr; };
   std::optional<ConstValue> c = foldAs(std::move(value), vt);
   if (!c || !c->isScalar())
     return std::nullopt;
   const Ty* ct = vt ? vt : usable(c->type);
+  // `template<typename T> constexpr T* none = nullptr;`: a null pointer. Until 2026-12-22 the number 0, which clang refuses
+  // for a pointer, and which is the first member for a pointer to a data member, silently.
+  if (ct && !c->isFloat() && c->i == 0 && (ct->kind == TyKind::Pointer || ct->kind == TyKind::MemberPointer))
+    return scalarZero(ct, at);
   if (c->isFloat() || (ct && ct->kind == TyKind::Float))
   {
     const Ty* ft = ct && ct->kind == TyKind::Float ? ct : types.floatType(64);
@@ -1169,7 +1173,7 @@ auto codegen::Emitter::variableObjectLine(const std::string& name, const Shared:
       return {};
     return name + " = linkonce_odr constant " + llType(o.type, at) + " " + *text + ", comdat" + alignSuffix(o.type, variableAlignment(o.v, o.v, at), at) + "\n";
   }
-  std::optional<Value> c = scalarConstantOf(value, o.valueType);
+  std::optional<Value> c = scalarConstantOf(value, o.valueType, at);
   if (!c)
     return {};
   if (o.kind == Shared::VariableObject::Kind::Global)

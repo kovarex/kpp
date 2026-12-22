@@ -1,0 +1,20 @@
+// spec: design.md 3 ([temp.static], [conv.ptr], [conv.mem]): a variable template whose value is a null pointer is one, of the type its arguments give it: to an object, to a function, to a data member, for which 0 is the first member
+// found 2026-12-22 by the Lyra thread: `none<Point>`, a null pointer to a data member, was silently one to the first member, and `auto a = nothing<i16>;` was IR that clang refuses
+struct Point { i32 x = 1; i32 y = 2; };
+template<typename T> constexpr T* nothing = nullptr;
+template<typename T> constexpr i32 T::* none = nullptr;
+template<typename T> constexpr T (*noFunction)(T) = nullptr;
+template<typename T> struct Holder { template<typename U> static constexpr U T::* member = nullptr; };
+
+i32 main()
+{
+  auto a = nothing<i16>;
+  const Point* b = nothing<const Point>;
+  i32 Point::* m = none<Point>;
+  auto other = Holder<Point>::member<i32>;
+  auto f = noFunction<i32>;
+  std::println(a == nullptr, " ", b == nullptr, " ", m == nullptr, " ", other == nullptr, " ", f == nullptr);
+  Point p;
+  m = &Point::x;
+  std::println(m == nullptr, " ", p.*m, p.y, " ", m == none<Point>);
+}
