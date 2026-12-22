@@ -5715,10 +5715,7 @@
               counts.add("label macros written out at their uses as labels");
             }
             if (convertMarks && !isStringLiterals(*own))
-            {
-              std::string id = in.path.filename().string() + ":@" + std::to_string(t.offset);
-              written = std::string(t.offset > 0 && text[t.offset - 1] == '/' ? " " : "") + "/*kpp:if " + id + "*/" + written + "/*kpp:endif " + id + "*/";
-            }
+              written = marked(t.offset, written);
             // (right after a literal or before one, `"member='"NAME"'"` (cLiteralSuffixesAsNames): a space between them, as
             // between the pieces of a concatenation)
             if (t.offset > 0 && (text[t.offset - 1] == '"' || text[t.offset - 1] == '\''))
@@ -5789,10 +5786,7 @@
             // Another name (FileOperations' ftello64, `_ftelli64` on Windows and `ftello` on Linux)
             // is marked alone: a use whose names differ is merged as the statement around it.
             if (convertMarks && !isStringLiterals(*body) && (in.c || isQualifiedName(*body) || isAliasMacro(name, *body)))
-            {
-              std::string id = in.path.filename().string() + ":@" + std::to_string(t.offset);
-              written = std::string(t.offset > 0 && text[t.offset - 1] == '/' ? " " : "") + "/*kpp:if " + id + "*/" + written + "/*kpp:endif " + id + "*/";
-            }
+              written = marked(t.offset, written);
             if (convertMarks && !in.c && isStringLiterals(*body))
             {
               auto stringMacro = [&](uint32_t k)
@@ -7175,10 +7169,7 @@
             auto mm = memberMacros.find(spelling(i));
             std::string written = mm != memberMacros.end() ? mm->second : std::string(spelling(i));
             if (convertMarks)
-            {
-              std::string id = in.path.filename().string() + ":@" + std::to_string(t.offset);
-              written = "/*kpp:if " + id + "*/" + written + "/*kpp:endif " + id + "*/";
-            }
+              written = marked(t.offset, written);
             replace(t.offset, t.length, written);
             counts.add("C member macros expanded");
             continue;

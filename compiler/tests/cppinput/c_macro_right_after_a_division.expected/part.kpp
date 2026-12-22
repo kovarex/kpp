@@ -1,0 +1,12 @@
+extern "C" int part(int all)
+{
+  if constexpr (config::platform == Platform::Windows)
+  {
+    return all/ ((1) * 5);
+  }
+
+  if constexpr (config::platform == Platform::Linux)
+  {
+    return all/ ((1) * 2);
+  }
+}

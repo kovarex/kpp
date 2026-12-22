@@ -3265,6 +3265,16 @@
       return true;
     }
 
+    // A macro's use at the offset, written out as `written`, between the marks that the merge finds it by (--convert-marks).
+    // A mark right after a division's `/` would make `//`, a line comment to all that reads the marked text: the rest of the
+    // line would be lost to the merge and to withTopLevelStaticsDropped, silently.
+    std::string marked(uint32_t offset, const std::string& written) const
+    {
+      auto space = [](std::string_view before) { return before.ends_with('/') && !before.ends_with("*/") ? " " : ""; };
+      const std::string id = in.path.filename().string() + ":@" + std::to_string(offset);
+      return space(text.substr(0, offset)) + ("/*kpp:if " + id) + "*/" + written + space(written) + "/*kpp:endif " + id + "*/";
+    }
+
     std::string run()
     {
       collectScopeRanges(in.parsed->decls, "", toks, symbols, scopeRanges);
@@ -3545,10 +3555,7 @@
               // (marked: the macro may be defined otherwise in the other configuration, Lua's api_check
               // an assert in one and a check that aborts in the other; the use's offset is its id)
               if (convertMarks)
-              {
-                std::string id = in.path.filename().string() + ":@" + std::to_string(use.begin);
-                expansion = "/*kpp:if " + id + "*/" + expansion + "/*kpp:endif " + id + "*/";
-              }
+                expansion = marked(use.begin, expansion);
               // (C: a cast of the argument the use starts, cMathArguments', goes before its expansion, which would cancel it)
               if (auto before = cBeforeMacroUse.find(use.begin); before != cBeforeMacroUse.end())
                 expansion = before->second + expansion;

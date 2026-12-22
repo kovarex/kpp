@@ -744,9 +744,19 @@ static std::string withTopLevelStaticsDropped(const std::string& text, Counts& c
   parseOutputText(lexed, text, symbols, parsed);
   if (parsed.topLevelStatics.empty())
     return text;
+  // (After an error the parse may have left a function that goes on, and takes the function's own static for one at the
+  // namespace's scope: dropped, it would be a new variable in each call. One after an error stays: kpp refuses it where it
+  // is at that scope after all)
+  uint32_t error = UINT32_MAX;
+  for (const Diagnostic& d : parsed.diagnostics)
+    if (std::find(parsed.topLevelStatics.begin(), parsed.topLevelStatics.end(), d.token) == parsed.topLevelStatics.end())
+      error = std::min(error, d.token);
   std::vector<uint32_t> offsets;
   for (uint32_t t : parsed.topLevelStatics)
-    offsets.push_back(lexed.tokens[t].offset);
+    if (t < error)
+      offsets.push_back(lexed.tokens[t].offset);
+    else
+      counts.add("statics that may be at namespace scope left: their file's text has an error before them");
   std::sort(offsets.begin(), offsets.end());
   offsets.erase(std::unique(offsets.begin(), offsets.end()), offsets.end());
   std::string out;
