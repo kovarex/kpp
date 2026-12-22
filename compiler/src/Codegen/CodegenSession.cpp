@@ -1967,7 +1967,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   sh.setModules(moduleCount);
   // A release build (ThinLTO) puts its short definitions in modules of their own (Emitter::placeShortDefinitions).
   if (!debug && sh.moduleCount >= 2)
-    sh.importableModules = sh.moduleCount / 2;
+    sh.importableModules = std::max(1u, sh.moduleCount / 4);
   // (a release build's placement reads whole texts: placeShortDefinitions)
   sh.definitionTexts = options.assemble || !keep || sh.moduleCount <= 1 || sh.importableModules != 0;
   sh.patchableLines = !optimize && sh.target.windows() && !sh.importableModules;

@@ -623,9 +623,13 @@ A release build (`--release`, -O2) compiles its modules to ThinLTO bitcode, and 
 link on every thread, keeping each module's result in a cache beside the executable (`EXE.ltocache`). The cache
 keeps a module's result while the module and every module it imports from are unchanged, so each short function
 (under 300 lines of IR) goes where its callers are, as ThinLTO would import it (Emitter::placeShortDefinitions):
-called from one module, into that module; from several, into one of the first half of the modules, which are kept
-for them. Long functions keep their module. An edit of a long function, or of a short one called from one module,
-optimizes that module again; an edit of a short function called from many modules optimizes most of them again.
+called from one module, into that module; from several, into one of the first quarter of the modules, which are kept
+for them, beside the functions that the same modules call. What such a function calls is then mostly in its own module:
+ThinLTO imports half as much into the modules kept for them as it does where a hash of the name says which one, and
+optimizes what it imports in every module it imports it into. Long functions keep their module, and a module takes the
+files that follow one another by path, which call the same functions most. An edit of a long function, or of a short one
+called from one module, optimizes that module again; an edit of a short function called from many modules optimizes those
+that import from its module again.
 The instances whose code is the same are folded before they are placed (design.md 37), so ThinLTO optimizes each
 set's code once. clang verifies each module as it compiles it ([build.md](build.md)), so the link verifies none again.
 `--lto full` (a final build) optimizes the program as one module.

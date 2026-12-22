@@ -416,10 +416,13 @@
     // "Release builds"). So each short function goes where its callers are: the modules whose
     // long functions call it, directly or through other short functions (what ThinLTO imports it
     // into). Called from one module, it is defined in that module; from several, in one of the
-    // importable modules (first in the link); from none (only through a vtable or a pointer), it
-    // stays where it was emitted. An edit of a long function (or of a short one called from one
-    // module) then changes one module, whose back end alone runs again; of a short one called from
-    // several, an importable module, which nearly every module imports from (all of them again).
+    // importable modules (first in the link), beside the others the same modules call; from none
+    // (only through a vtable or a pointer), it stays where it was emitted. An edit of a long function
+    // (or of a short one called from one module) then changes one module, whose back end alone runs
+    // again; of a short one called from several, an importable module, and those that import from it
+    // run again. By who calls them, and not by a hash of their names, as what an importable module's
+    // functions call is then mostly in the module itself: it imports half the code, which its back end
+    // optimizes and drops, and not every module imports from it.
     // (A linkonce_odr copy in each calling module, as C++ has its inline functions, does not help:
     // ThinLTO imports the copy the link keeps into every module with another.) A definition moves
     // with copies of what it names from its module's declarations (string literals, vtables, type

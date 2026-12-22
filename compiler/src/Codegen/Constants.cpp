@@ -2,6 +2,9 @@
 // body in Codegen/Emitter.hpp. A translation unit of its own since 2026-11-05 (codegen.cpp split,
 // stage 2), moved without a change.
 #include "Emitter.hpp"
+#include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <filesystem>
 
@@ -1809,6 +1812,7 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
   {
     unsigned module;
     std::vector<uint32_t> definitions;           // indices in the module's definitions
+    size_t size = 0;                             // the lines of their code
     std::vector<std::string_view> lines, locals; // what they name from the module's declarations: copied, moved
   };
   std::vector<std::vector<Unit>> unitsIn(moduleCount); // per module, then all of them in module order
@@ -1895,9 +1899,14 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
       }
       return lines;
     };
+    std::vector<size_t> sizes(defs.size(), 0);
     for (size_t i = 0; i < defs.size(); ++i)
-      if (!gone[i] && (definedName[k][i].empty() || codeLines(defs[i].text) > shortLines))
-        stays[find(uint32_t(i))] = 1;
+      if (!gone[i])
+      {
+        sizes[i] = codeLines(defs[i].text);
+        if (definedName[k][i].empty() || sizes[i] > shortLines)
+          stays[find(uint32_t(i))] = 1;
+      }
     // What each definition names from the module's declarations, and what those name in turn:
     // copied with it, or (a local name of its group) moved with it. A local name of another
     // group reached through a copied line keeps the definition's group where it is.
@@ -1938,9 +1947,10 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
         continue;
       auto [it, added] = unitOfGroup.emplace(group, uint32_t(unitsIn[k].size()));
       if (added)
-        unitsIn[k].push_back({k, {}, {}, {}});
+        unitsIn[k].push_back({k, {}, 0, {}, {}});
       Unit& u = unitsIn[k][it->second];
       u.definitions.push_back(uint32_t(i));
+      u.size += sizes[i];
       u.lines.insert(u.lines.end(), lines[i].begin(), lines[i].end());
       u.locals.insert(u.locals.end(), locals[i].begin(), locals[i].end());
       unitNamesIn[k].push_back({definedName[k][i], it->second});
@@ -1966,7 +1976,10 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
     }
   // The modules each unit's definitions are called from: those of the definitions that stay
   // (or the module's declarations' thunks) naming one directly, and those a unit naming one is
-  // called from. A bit per module.
+  // called from. A bit per module. (A vtable or another constant names functions and calls none: ThinLTO imports it without
+  // them. Counted as calls, a popular constructor's vtable had every module call all its class's functions, and what those call:
+  // one importable module then held a quarter of the code that several modules call.)
+  auto thunk = [](std::string_view line) { return line.starts_with("define "); };
   size_t words = (moduleCount + 63) / 64;
   std::vector<uint64_t> callers(units.size() * words, 0);
   std::vector<std::vector<uint32_t>> callees(units.size());
@@ -1989,15 +2002,14 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
             unitCalls[k].push_back({self->second, it->second});
         }
     }
-    // (a thunk calls; a vtable or another constant names: ThinLTO imports a read-only constant and
-    // then the functions it names)
     for (auto& [name, lines] : linesFor[k])
       for (std::string_view line : lines)
-        irNamesIn(line, [&](size_t at, size_t length)
-        {
-          if (auto it = unitOf.find(line.substr(at + 1, length - 1)); it != unitOf.end() && it->first != name)
-            calledFrom[k].push_back(it->second);
-        });
+        if (thunk(line))
+          irNamesIn(line, [&](size_t at, size_t length)
+          {
+            if (auto it = unitOf.find(line.substr(at + 1, length - 1)); it != unitOf.end() && it->first != name)
+              calledFrom[k].push_back(it->second);
+          });
   });
   for (unsigned k = 0; k < moduleCount; ++k)
   {
@@ -2006,14 +2018,15 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
     for (auto [from, to] : unitCalls[k])
       callees[from].push_back(to);
   }
-  // What a unit's lines name (a vtable it takes with it) is called from wherever the unit is.
+  // What a thunk that a unit takes with it calls is called from wherever the unit is.
   for (uint32_t u = 0; u < units.size(); ++u)
     for (std::string_view line : units[u].lines)
-      irNamesIn(line, [&](size_t at, size_t length)
-      {
-        if (auto it = unitOf.find(line.substr(at + 1, length - 1)); it != unitOf.end() && it->second != u)
-          callees[u].push_back(it->second);
-      });
+      if (thunk(line))
+        irNamesIn(line, [&](size_t at, size_t length)
+        {
+          if (auto it = unitOf.find(line.substr(at + 1, length - 1)); it != unitOf.end() && it->second != u)
+            callees[u].push_back(it->second);
+        });
   for (std::vector<uint32_t>& c : callees)
   {
     std::sort(c.begin(), c.end());
@@ -2061,6 +2074,72 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
       queued[u] = 1;
     }
   propagate();
+  // The importable module of each unit that several modules call. The units are in the order of the modules that call them,
+  // each its list of them, so that those the same modules call, and what they call in turn, are together, and the order is
+  // cut into the importable modules by size. It is cut between groups (the units whose lists begin alike, of as many modules
+  // as make a group small): an edit that changes a function's size moves the cuts by its few lines, and none passes a group.
+  // Those that the same modules call, more than a small group (what every module calls), are in the order of a hash of what
+  // their names have in common (Shared::homeKey), whose first digits go on with their lists.
+  std::vector<unsigned> importableOf(units.size(), 0);
+  {
+    constexpr size_t listed = 8, digits = 3;
+    std::vector<std::array<unsigned, listed + digits>> list(units.size()); // the first modules that call each, from 1 (0: no more)
+    std::vector<uint32_t> order;
+    size_t total = 0;
+    for (uint32_t u = 0; u < units.size(); ++u)
+    {
+      list[u].fill(0);
+      size_t n = 0;
+      for (size_t w = 0; w < words; ++w)
+        for (uint64_t bits = callers[u * words + w]; bits != 0 && n < listed; bits &= bits - 1)
+          list[u][n++] = unsigned(w * 64 + std::countr_zero(bits)) + 1;
+      if (n < 2)
+        continue;
+      order.push_back(u);
+      total += units[u].size;
+    }
+    std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return list[a] < list[b]; });
+    const size_t small = total / (size_t(importable) * 8);
+    size_t before = 0; // the lines of the groups already placed
+    auto place = [&](auto& self, size_t from, size_t end, size_t depth) -> void
+    {
+      size_t size = 0;
+      for (size_t i = from; i < end; ++i)
+        size += units[order[i]].size;
+      if (size <= small || depth == listed + digits)
+      {
+        unsigned to = unsigned(std::min<size_t>(importable - 1, (before + size / 2) * importable / std::max<size_t>(total, 1)));
+        for (size_t i = from; i < end; ++i)
+          importableOf[order[i]] = to;
+        before += size;
+        return;
+      }
+      if (depth == listed)
+      {
+        std::vector<std::pair<uint32_t, uint32_t>> byHash; // the hash's first digits, and the unit
+        for (size_t i = from; i < end; ++i)
+        {
+          const std::string_view name = definedName[units[order[i]].module][units[order[i]].definitions.front()];
+          byHash.push_back({uint32_t(uint64_t(std::hash<std::string_view>()(Shared::homeKey(name))) >> (64 - 4 * digits)), order[i]});
+        }
+        std::sort(byHash.begin(), byHash.end());
+        for (size_t i = from; i < end; ++i)
+        {
+          auto [hash, u] = byHash[i - from];
+          order[i] = u;
+          for (size_t d = 0; d < digits; ++d)
+            list[u][listed + d] = hash >> (4 * (digits - 1 - d)) & 15;
+        }
+      }
+      for (size_t i = from, next; i < end; i = next)
+      {
+        for (next = i; next < end && list[order[next]][depth] == list[order[i]][depth];)
+          ++next;
+        self(self, i, next, depth + 1);
+      }
+    };
+    place(place, 0, order.size(), 0);
+  }
   // Where each unit goes, then what it takes with it.
   std::vector<NameViewKeySet> own(moduleCount); // what each module's declarations define or declare
   forModules([&](unsigned k)
@@ -2079,12 +2158,7 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
       if (bits[w])
         only = unsigned(w * 64 + std::countr_zero(bits[w]));
     }
-    // (several: by its name, not by who calls it, as the importable modules are imported by
-    // nearly every module either way, there being thousands of different sets of callers; and
-    // a function does not move between them when a caller is added)
-    unsigned to = count == 0 ? u.module
-                  : count == 1 ? only
-                               : unsigned(std::hash<std::string_view>()(definedName[u.module][u.definitions.front()]) % importable);
+    unsigned to = count == 0 ? u.module : count == 1 ? only : importableOf[size_t(&u - units.data())];
     if (to == u.module)
       continue;
     bool clash = false; // (a local name the module it would go to has a line of its own for)
