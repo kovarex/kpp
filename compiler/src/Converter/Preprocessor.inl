@@ -172,6 +172,40 @@
     return start;
   }
 
+  // Whether text has anything but directives, comments and blanks: code, which an #include of it puts where it stands.
+  bool textHasCode(std::string_view text)
+  {
+    bool directive = false, lineStart = true;
+    for (size_t i = text.substr(0, 3) == "\xEF\xBB\xBF" ? 3 : 0; i < text.size(); ++i)
+      if (text[i] == '\n')
+      {
+        directive = directive && continuedAt(text, i);
+        lineStart = true;
+      }
+      else if (text.compare(i, 2, "/*") == 0)
+      {
+        i = text.find("*/", i + 2);
+        if (i == std::string_view::npos)
+          return false;
+        ++i;
+      }
+      else if (text.compare(i, 2, "//") == 0)
+      {
+        i = text.find('\n', i);
+        if (i == std::string_view::npos)
+          return false;
+        --i;
+      }
+      else if (text[i] != ' ' && text[i] != '\t' && text[i] != '\r' && text[i] != '\f' && text[i] != '\v')
+      {
+        directive = directive || (lineStart && text[i] == '#');
+        if (!directive)
+          return true;
+        lineStart = false;
+      }
+    return false;
+  }
+
   // Converted files by their index (SourceConfiguration's), a bit each: Preprocessed::once.
   struct FileSet
   {
@@ -208,6 +242,8 @@
     std::vector<std::pair<uint32_t, std::string>> unread; // the #if lines the evaluator did not read to their end (IfEval::unread)
     std::vector<std::pair<uint32_t, std::string>> systemErrors; // C: the #include lines of system headers the converter does not know so (SystemHeaders)
     std::map<uint32_t, std::string> computedIncludes;    // its taken `#include MACRO` lines, by offset: the header as C names it there (computedInclude)
+    std::set<uint32_t> codeIncludes;                     // its #include lines, by offset, of a converted file with code that C reads at each of them: no include guard, no `#pragma once`
+    bool code = false;                                   // whether it has code (textHasCode), or a file of its codeIncludes has
     MacroTable defined;                                  // the macros it leaves defined beyond the build's (its includes' too)
     std::set<std::string> undefined;                     // the build's or its includes' macros it #undefs
     std::set<std::string> systemDefined;                 // C: those of `defined` whose value a system header gave (SystemHeaders)
@@ -2009,6 +2045,11 @@
             ; // (C skips it here: nothing it defines changes)
           else if (header)
           {
+            if (header->code && header->guard.empty() && !header->pragmaOnce)
+            {
+              out.codeIncludes.insert(uint32_t(start));
+              out.code = true;
+            }
             std::string spelled = rest.substr(open, close - open + 1);
             // (a name it read where it was preprocessed that is otherwise here, but in headers it includes that C skips here)
             std::string otherwise;
@@ -2236,6 +2277,7 @@
     }
     if (!active && dropStart != SIZE_MAX)
       out.dropped.push_back({uint32_t(dropStart), uint32_t(text.size())});
+    out.code = out.code || textHasCode(out.configured);
     if (auto r = out.guard.empty() ? out.reads.end() : out.reads.find(out.guard); r != out.reads.end() && !r->second.value)
       out.reads.erase(r); // (its guard's #ifndef: C reads it, and skips the file where it is defined)
     for (const auto& [name, body] : table)

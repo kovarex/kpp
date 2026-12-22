@@ -408,6 +408,18 @@
         return true;
       return i > 1 && toks[i - 1].getKind() == TokenKind::String && toks[i - 2].is(Kw::extern_);
     }
+    // Whether offset stands in the braces of a function, a class, an enumeration or an initializer, not in namespaces'
+    // and linkage blocks' alone.
+    bool insideCodeBraces(uint32_t offset) const
+    {
+      int depth = 0;
+      for (uint32_t i = 0; i < toks.size() && toks[i].offset < offset; ++i)
+        if (toks[i].is(P::LBrace))
+          depth += depth > 0 || !namespaceBraceAt(i);
+        else if (toks[i].is(P::RBrace) && depth > 0)
+          --depth;
+      return depth > 0;
+    }
     // Whether the code after the block that the `{` at token i opens finds the names of the block's using-directives and
     // declarations too: an unnamed or an inline namespace's, which a using-directive of the namespace around it names
     // ([namespace.unnamed] 1, [namespace.def.general] 8, [namespace.udir] 4), and an `extern "C"` one, which is no scope.
@@ -4709,6 +4721,8 @@
     std::function<bool(const ParsedFile*, const std::string&, uint32_t, std::optional<std::string>*)> includedObjectTextAt;
     // The includes of this file that name a converted file beside it (siblingIncludes): removed.
     const std::set<std::string>* siblingIncludes = nullptr;
+    // The offsets of this file's #include lines that name an input of the conversion, beside it or not.
+    const std::set<uint32_t>* inputIncludes = nullptr;
     // C: its includes of an interface header that the import spells otherwise (ConvertToKpp's importSpellings)
     const std::map<std::string, std::string>* cImportSpellings = nullptr;
     // C: the system headers the library's C build finds (system-macros-PLATFORM.txt's): an include of one is imported

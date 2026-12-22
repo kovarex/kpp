@@ -2641,6 +2641,11 @@ by one, again at every upstream update.
   namespace, in a function or a class, in an unnamed namespace or in an `extern "C"` block inside a namespace), or where
   the conversion cannot tell (a text whose #if groups' branches leave its braces differently, an #include whose name the
   paths of two of the program's files end with), stays as it is written.
+- An #include inside the braces of a function, a class, an enumeration or an initializer of a file with code and without
+  an include guard or `#pragma once` (Blender's generated shader descriptions, which gpu_shader_create_info_list.cc
+  includes in a function), or of a file that is none of the conversion's input, is an error: C++ reads the file's code
+  there, and the conversion writes each file once, on its own. A line of an override's in-place-includes.txt
+  (tools/ports/README.md) writes the file there.
 - C++: an object-like macro that is written out at its uses, no constant (its body names something the program may
   vary: Blender's `#define _BMESH_DUMMY_ABORT abort`, beside its variables named abort), is written out wherever the
   preprocessor writes it, before a `(` in another macro's expansion too (BMESH_ASSERT's text calls

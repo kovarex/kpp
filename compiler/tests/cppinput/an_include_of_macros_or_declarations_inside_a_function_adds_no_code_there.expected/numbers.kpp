@@ -1,0 +1,7 @@
+// macros alone, without an include guard
+
+/* two of them,
+   int no = code; */
+const auto FIRST = 1;
+const auto SECOND = 
+  2;

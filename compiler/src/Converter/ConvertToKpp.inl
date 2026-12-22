@@ -413,6 +413,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // The includes written as a file of the including file's own directory that is converted too (Lua's
   // `#include "lua.h"` in lapi.c): the converted file, never an import, whatever its name.
   std::vector<std::set<std::string>> siblingIncludes(inputs.size());
+  std::vector<std::set<uint32_t>> inputIncludes(inputs.size()); // (the offsets of the #include lines that name an input)
   // C: the includes of an interface header that its import spells otherwise, by how they are written (cImportSpellings)
   std::vector<std::map<std::string, std::string>> importSpellings(inputs.size());
   // Only the library's source files: its headers are included by the game's files too, which the
@@ -508,6 +509,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             continue;
           }
           includedInputs[k].push_back(it->second);
+          inputIncludes[k].insert(uint32_t(lineStart));
           includedAt[k].emplace(it->second, lineStart);
           includeSites[k][it->second].push_back(lineStart);
           converted = true;
@@ -5611,6 +5613,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         }
       }
       fc.siblingIncludes = &siblingIncludes[ip->second];
+      fc.inputIncludes = &inputIncludes[ip->second];
       fc.cImportSpellings = &importSpellings[ip->second];
       if (in.c && configuration && configuration->impl->systemHeaders())
         fc.cSystemIncludes = &cSystemIncludes;

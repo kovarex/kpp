@@ -1280,6 +1280,12 @@
             rest = " " + computed->second;
             counts.add("computed includes read as the header their macro names");
           }
+          // (code that C++ reads here, a file's without an include guard: in a function's, an enumeration's or an
+          // initializer's braces it is theirs, and the conversion writes each file once, on its own. Until 2026-12-22 such a
+          // line went without a word: the 1,994 shader descriptions that Blender's gpu_shader_create_info_list.cc includes in a function)
+          if (decided.codeIncludes.count(offset) && insideCodeBraces(offset))
+            error(offset, "#include" + rest + " inside braces that are no namespace's: " + (in.c ? "C" : "C++") + " reads the file's code here, and "
+                          "the conversion writes each file once, on its own (in-place-includes.txt writes the file here)");
           // C headers become imports; C++ and project headers go (every project symbol is visible).
           static const std::set<std::string> cHeaders = {"windows.h", "stdio.h", "stdlib.h", "string.h", "math.h", "ctype.h", "errno.h",
                                                          "stdarg.h", "stdint.h", "stddef.h", "time.h", "io.h", "fcntl.h", "direct.h",
@@ -1436,6 +1442,10 @@
             counts.add("includes to imports");
             continue;
           }
+          // (nor one of a file that the conversion was not given: its code is missing here)
+          if (open != std::string::npos && rest[open] == '"' && inputIncludes && !inputIncludes->count(offset) && insideCodeBraces(offset))
+            error(offset, "#include" + rest + " inside braces that are no namespace's: the file is none of the conversion's input, and its code is "
+                          "missing here");
           counts.add("includes removed");
         }
         else if (word == "pragma" || word == "undef" || word == "error" || word == "warning")

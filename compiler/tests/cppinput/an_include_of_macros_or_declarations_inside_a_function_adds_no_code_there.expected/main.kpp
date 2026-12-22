@@ -1,0 +1,17 @@
+// cppinput: #include lines inside a function's braces whose files have macros alone, or declarations behind an include
+// guard or `#pragma once`: the function loses no code with them. Nor does a file of declarations in a namespace.
+
+i32 once() { return 5; }
+
+namespace sums
+{
+i32 guarded() { return 6; }
+
+extern "C++"
+{
+}
+
+i32 total() { return FIRST + SECOND + once() + guarded() + named(); }
+}
+
+i32 main() { return sums::total() == 21 ? 0 : 1; }

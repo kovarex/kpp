@@ -1,0 +1,8 @@
+# The errors code_included_inside_a_functions_braces_is_an_error's conversion fails with, one a line (a part of the
+# converter's output): entries.hpp in an enumeration, an initializer and a function, both.h, whose own code is
+# body.h's, and missing.inc, which the conversion is not given.
+main.cpp:7: error: #include "entries.hpp" inside braces that are no namespace's: C++ reads the file's code here, and the conversion writes each file once, on its own (in-place-includes.txt writes the file here)
+main.cpp:14: error: #include "entries.hpp" inside braces that are no namespace's: C++ reads the file's code here, and the conversion writes each file once, on its own (in-place-includes.txt writes the file here)
+main.cpp:24: error: #include "entries.hpp" inside braces that are no namespace's: C++ reads the file's code here, and the conversion writes each file once, on its own (in-place-includes.txt writes the file here)
+main.cpp:26: error: #include "both.h" inside braces that are no namespace's: C++ reads the file's code here, and the conversion writes each file once, on its own (in-place-includes.txt writes the file here)
+main.cpp:27: error: #include "missing.inc" inside braces that are no namespace's: the file is none of the conversion's input, and its code is missing here
