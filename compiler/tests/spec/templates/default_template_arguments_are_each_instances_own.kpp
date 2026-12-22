@@ -1,0 +1,41 @@
+// spec: a default template argument is computed for each instance's own arguments: in `template<typename T, i32 N = plain(T())> i32 chained(T value)`, whose body calls chained for another type, plain is chosen by that type, as is `typename U = decltype(other(T()))` and `typename = std::EnableIf<...>` decides by it
+// found 2026-12-22 by the test suite under 32 threads: the walk of an instance's body read the default arguments again, for the arguments at hand, in the template's own nodes, and the next instance took the function chosen there: `chained(i8(5))` was 333, silently, and `wide(i64(5))` "no wide takes (int8)"
+constexpr i32 plain(i8) { return 3; }
+constexpr i32 plain(i64) { return 4; }
+constexpr i32 plain(f64) { return 5; }
+template<typename T, i32 N = plain(T())> i32 chained(T value)
+{
+  if constexpr (sizeof(T) == 1)
+    return N * 100 + chained(i64(value)) * 10 + chained(f64(value));
+  else
+    return N;
+}
+
+i64 other(i8);
+i8 other(i64);
+template<typename T, typename U = decltype(other(T()))> i32 sizes(T value)
+{
+  if constexpr (sizeof(T) == 1)
+    return i32(sizeof(U)) * 10 + sizes(i64(value));
+  else
+    return sizeof(U);
+}
+
+template<typename T, typename = std::EnableIf<(sizeof(T) > 1)>> constexpr i32 kind(T) { return 1; }
+constexpr i32 kind(...) { return 2; }
+template<typename T> struct Next { using Type = i8; };
+template<> struct Next<i8> { using Type = i32; };
+template<typename T, i32 N = kind(T())> i32 wide(T value)
+{
+  if constexpr (sizeof(T) == 4)
+    return N;
+  else
+    return N * 10 + wide(typename Next<T>::Type(value));
+}
+
+i32 main()
+{
+  std::println(chained(i8(5)), " ", chained(i64(5)));
+  std::println(sizes(i8(5)), " ", sizes(i64(5)));
+  std::println(wide(i64(5)), " ", wide(i8(5)), " ", wide(5));
+}
