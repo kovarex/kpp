@@ -1,0 +1,46 @@
+// cppinput: a block's alias, typedef, variable or parameter that takes the name its own type has, `using Fraction =
+// Fraction<T>;`, after a using-directive that the conversion replaces by qualified names: C++ declares it after its type,
+// so the name in the type is what the directive finds, and is qualified; the uses after it are the local's. Blender's
+// test of blenlib's rotation types has one.
+
+namespace lib::math
+{
+template<typename T> struct Fraction
+{
+  T top, bottom;
+  static Fraction half() { return Fraction{T(1), T(2)}; }
+  T value() const { return this->top / this->bottom; }
+};
+struct Plain
+{
+  i32 x = 7;
+};
+struct Other
+{
+  i32 x = 8;
+};
+}
+
+namespace lib::tests
+{
+private i32 taken(lib::math::Other Other) { return Other.x * 2; }
+
+private f32 run()
+{
+  using T = f32;
+  using Fraction = lib::math::Fraction<T>;
+  typedef lib::math::Plain Plain;
+  Fraction half = Fraction::half();
+  Plain plain;
+  lib::math::Other Other;
+  Other.x += 1;
+  auto more = [](const Plain& Plain) { return Plain.x; };
+  return half.value() + plain.x + taken(Other) + more(plain);
+}
+}
+
+i32 main()
+{
+  std::print(std::fixed(f64(lib::tests::run()), 1), "\n");
+  return 0;
+}

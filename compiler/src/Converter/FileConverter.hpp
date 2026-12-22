@@ -1299,7 +1299,7 @@
               }
           for (Decl* p : f->params)
             if (auto* pd = static_cast<ParamDecl*>(p); pd->name != UINT32_MAX)
-              localNames[std::string(symbols.name(pd->name))].push_back({toks[p->token].offset, end});
+              localNames[std::string(symbols.name(pd->name))].push_back({declaredFrom(pd, std::string(symbols.name(pd->name))), end});
           collectLocalsIn(f->body, end);
           // A lambda's parameters and locals, to the end of its body (`double Area;` in a lambda of Unreal's
           // MeshNormals.cpp, which read UE::Geometry's enumerator Area once a removed using-directive's names were
@@ -1316,7 +1316,7 @@
             lambdaBodies.push_back({toks[l->body->token].offset, lambdaEnd});
             for (Decl* p : l->params)
               if (auto* pd = static_cast<ParamDecl*>(p); pd->name != UINT32_MAX)
-                localNames[std::string(symbols.name(pd->name))].push_back({toks[p->token].offset, lambdaEnd});
+                localNames[std::string(symbols.name(pd->name))].push_back({declaredFrom(pd, std::string(symbols.name(pd->name))), lambdaEnd});
             // (an init-capture's variable, `[scale = 2.0f]`, in the body and its own name: a renamed alias of the name stays
             // the capture's, `[eval_log = nmd.runtime->eval_log]` beside `namespace eval_log = nodes::eval_log;`)
             for (const LambdaCapture& c : l->captures)
@@ -1330,6 +1330,23 @@
             collectLocalsIn(l->body, lambdaEnd);
           });
         }
+    }
+    // Where C++ has a variable, typedef or parameter of a function in scope from: its name on ([basic.scope.pdecl] 1), which
+    // a type of the same name comes before, `typedef Plain Plain;`, `Other Other;`, and is not it (until 2026-12-22 such a
+    // type was taken for the local, left bare where a removed using-directive finds it). The declaration's start where the
+    // name is not found in it (a macro writes it).
+    uint32_t declaredFrom(const Decl* d, const std::string& name) const
+    {
+      int depth = 0; // (a parameter's tokens end at the `)` of its list, which its endToken does not tell)
+      for (uint32_t k = d->token; k < toks.size() && (d->endToken == 0 || k < d->endToken) && depth >= 0; ++k)
+      {
+        if (toks[k].is(P::Assign) || toks[k].is(P::Semi) || toks[k].is(P::LBrace))
+          break;
+        if (toks[k].getKind() == TokenKind::Identifier && spelling(k) == name && declaredNameAt(k))
+          return toks[k].offset;
+        depth += toks[k].is(P::LParen) ? 1 : toks[k].is(P::RParen) ? -1 : 0;
+      }
+      return toks[d->token].offset;
     }
     // A declaration among a statement's parts (`if (auto* x = ...)`, a range-for's variable).
     void collectLocal(Node* n, uint32_t end)
@@ -1347,7 +1364,10 @@
       {
         auto* v = static_cast<VariableDecl*>(n);
         if (v->name.parts.size() == 1 && v->name.parts[0].symbol != UINT32_MAX)
-          localNames[std::string(symbols.name(v->name.parts[0].symbol))].push_back({toks[v->token].offset, end});
+        {
+          std::string name(symbols.name(v->name.parts[0].symbol));
+          localNames[name].push_back({declaredFrom(v, name), end});
+        }
         // (a structured binding's names, `auto [min, max] = bounds;`: until 2026-12-13 none, and a function of the name
         // that a using-directive finds was written for each, `auto [lib::math::min, lib::math::max]`)
         for (Expr* binding : v->structuredBindings)
@@ -1595,7 +1615,7 @@
         uint32_t end = endOffset(m->endToken - 1);
         for (Decl* p : f->params)
           if (auto* pd = static_cast<ParamDecl*>(p); pd->name != UINT32_MAX)
-            localNames[std::string(symbols.name(pd->name))].push_back({toks[p->token].offset, end});
+            localNames[std::string(symbols.name(pd->name))].push_back({declaredFrom(pd, std::string(symbols.name(pd->name))), end});
         collectLocalsIn(f->body, end);
       }
     }
@@ -1625,8 +1645,13 @@
                 uint32_t symbol = type && type->parts.size() == 1 ? type->parts[0].symbol
                                   : d->kind == NodeKind::UsingAliasDecl ? static_cast<UsingAliasDecl*>(d)->name
                                                                         : UINT32_MAX;
+                // (an alias from its end on, after its type ([basic.scope.pdecl] 3): blenlib's `using AngleFraction =
+                // AngleFraction<T>;` in a test names the class template that the file's using-directive finds; until
+                // 2026-12-22 the type's name was taken for the alias, left bare, and kpp did not find it)
                 if (symbol != UINT32_MAX && d->token < toks.size())
-                  localTypeNames[std::string(symbols.name(symbol))].push_back({toks[d->token].offset, blockEnd});
+                  localTypeNames[std::string(symbols.name(symbol))].push_back(
+                    {d->kind == NodeKind::UsingAliasDecl && d->endToken > d->token && d->endToken <= toks.size() ? endOffset(d->endToken - 1) : toks[d->token].offset,
+                     blockEnd});
                 if (d->kind == NodeKind::EnumDecl && !static_cast<EnumDecl*>(d)->isClass)
                   for (Decl* v : static_cast<EnumDecl*>(d)->enumerators)
                     addCloserEnumerator(static_cast<EnumeratorDecl*>(v), blockEnd);

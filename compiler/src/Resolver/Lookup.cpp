@@ -732,7 +732,7 @@ auto GlobalScope::Impl::scopeOfType(Type* type, Scope* context, const LocalStack
       if (l.decl && name.parts.size() == 1 &&
           ((l.decl->kind == NodeKind::UsingAliasDecl && static_cast<UsingAliasDecl*>(l.decl)->type == type) ||
            (l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef) && static_cast<VariableDecl*>(l.decl)->type == type)))
-        l = lookupPastAlias(l.decl, name.parts[0].symbol, depth + 1);
+        l = lookupPastAlias(l.decl, name.parts[0].symbol, locals, depth + 1);
       // `struct S : IntegralConstant<bool, true>`: arguments that pick a specialisation name
       // its scope, not the primary template's.
       if (l.decl && l.decl->kind == NodeKind::ClassDecl && !name.empty() && name.last().hasTemplateArgs && l.overloads)
@@ -2054,12 +2054,31 @@ auto GlobalScope::Impl::sameNameTogether(const Lookup& a0, const Lookup& b0, int
   return out;
 }
 
-auto GlobalScope::Impl::lookupPastAlias(Decl* alias, uint32_t symbol, int depth) -> Lookup
+auto GlobalScope::Impl::lookupPastAlias(Decl* alias, uint32_t symbol, const LocalStack* locals, int depth) -> Lookup
 {
   Lookup out;
   Scope* s = lexicalScopeOf(alias);
   if (!s || depth > 24)
     return out;
+  if (alias->parent && alias->parent->kind == NodeKind::FunctionDecl)
+  {
+    // An alias of a block: what the block and those around it declare before it, then what the function sees, whose scope s
+    // is (blenlib's `using AngleFraction = AngleFraction<T>;` in a function; until 2026-12-22 the search began outside of
+    // s, so a class template of the function's own namespace or class was not found: "the type is not declared").
+    LocalStack before(alias);
+    if (locals)
+    {
+      size_t at = locals->items.size();
+      while (at > 0 && locals->items[at - 1].decl != alias)
+        --at;
+      if (at > 0)
+        before.items.assign(locals->items.begin(), locals->items.begin() + ptrdiff_t(at - 1));
+      for (const LocalStack::ClassFrame& frame : locals->classFrames)
+        if (frame.floor <= before.items.size())
+          before.classFrames.push_back(frame);
+    }
+    return lookupUnqualified(symbol, s, &before, depth + 1);
+  }
   if (s->kind == ScopeKind::Class && !s->baseTypes.empty())
   {
     ensureBases(s, depth);
