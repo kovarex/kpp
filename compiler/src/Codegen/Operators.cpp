@@ -81,8 +81,11 @@ auto codegen::Emitter::mayWrite(Expr* e) -> bool
     }
     case NodeKind::ConditionalExpr:
     {
+      // (an operand of a class is copied into a conditional that is a value, and one of another type converted, by a function)
       auto* c = static_cast<ConditionalExpr*>(e);
-      return mayWrite(c->cond) || mayWrite(c->then) || mayWrite(c->else_);
+      const bool place = e->ty && (e->ty->isReference() || isLvalueExpression(e));
+      auto made = [&](Expr* x) { return classOperand(x) && !(place && types.unqualified(types.stripRef(x->ty)) == types.unqualified(types.stripRef(e->ty))); };
+      return mayWrite(c->cond) || mayWrite(c->then) || mayWrite(c->else_) || classOperand(c->cond) || made(c->then) || made(c->else_);
     }
     case NodeKind::LambdaExpr:
       for (const LambdaCapture& c : static_cast<LambdaExpr*>(e)->captures)

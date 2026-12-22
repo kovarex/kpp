@@ -1,0 +1,34 @@
+// spec: a reference member of an object of static storage bound through a conditional's operands to a part of a temporary is not built yet: the temporary would have to live as long as the program ([class.temporary] 6)
+// factorio: none; until 2026-12-22 it was bound to a copy of the part
+// error: static_reference_member_bound_through_a_conditional_is_error.kpp:26: error: codegen does not support a reference member of static storage bound to a part of a temporary yet (in picked(bool))
+struct Text
+{
+  Text(i32 length) : length(length) {}
+  ~Text() { this.length = -1; }
+
+  i32 length = 0;
+};
+
+struct Line
+{
+  Text text;
+};
+
+struct Holder
+{
+  const Text& text;
+};
+
+Line makeLine(i32 length) { return Line{Text(length)}; }
+
+i32 picked(bool first)
+{
+  static Holder h = {first ? makeLine(3).text : makeLine(4).text};
+  return h.text.length;
+}
+
+i32 main()
+{
+  std::println(picked(true));
+  return 0;
+}

@@ -1980,6 +1980,17 @@
     // two pointers to members, and in a C header. ae and be: a literal 0, and a C header's constant of one, is a null
     // pointer constant.
     std::string conditionalRefused(const Ty* a, const Ty* b, Expr* ae, Expr* be);
+    // The type of `c ? x : y` (x of xt, y of yt) of two operands of one type, or of a class and one derived from it, with the
+    // conditional's value category ([expr.cond] 4-7): `T&` for two lvalues and `T&&` for two objects that end, one of which it
+    // is, T for any other two, a value of its own that the operand taken initializes. Of a class and one derived from it T is
+    // the base (`negate ? unary : expression`), the derived one converting to it, never the base by a converting constructor.
+    // Of operands that differ in const it is the const one's, which also names an object that ends (`c ? std::move(name) :
+    // CONSTANT` is a `const String&`). Null for any other pair.
+    const Ty* conditionalOfOneType(Expr* x, const Ty* xt, Expr* y, const Ty* yt);
+    // The type of `c ? converted : beside` (of the types ct and bt) where converted's class has a conversion function that gives
+    // what a reference to beside binds, `first ? text : wrapper` with `implicit operator Text&()`: a reference to beside's
+    // type, for the conditional is what one of them refers to ([expr.cond] 4.1, 4.2). Null where it converts by value or not.
+    const Ty* conditionalByConversion(Expr* converted, const Ty* ct, Expr* beside, const Ty* bt);
     // Whether e is a literal 0, a null pointer constant ([conv.ptr] 1), or a C header's constant whose value is a literal
     // 0, as the import makes a constant of such a macro, for C++ reads the macro's literal where it is written: X11's
     // `#define None 0L` (`context != None`), OpenXR's XR_NULL_HANDLE, which is `0` outside C++.

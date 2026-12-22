@@ -399,8 +399,6 @@
     // null: the member bindingAddress finds, without emitting anything. A reference given one binds
     // a temporary, as one given the field does (bindsBitField).
     const BitfieldInfo* bindingBitfield(Expr* e);
-    // Whether e is a bit-field lvalue: namesBitField's, or a structured binding of a bit-field.
-    bool bindsBitField(Expr* e) { return namesBitField(e) || bindingBitfield(e); }
     // The data member of owner's class that binding number index names: C++'s numbering
     // ([dcl.struct.bind] 5), the named non-static data members in declaration order (an unnamed bit
     // field is no member), as this layout has them; null when there are fewer. Bit fields sharing a
@@ -640,11 +638,10 @@
 
     // Initialises the object/scalar at addr of type t from an initializer expression,
     // constructing in place where the expression is a temporary.
-    // Whether both branches of conditional c are of class t itself, one at least a prvalue
-    // (`c ? T(1) : make(2)`, `c ? make() : lvalue`): the result is a prvalue, each branch building
-    // the object initialised from c in place. Not two lvalues (one is copied) or another class
-    // (converted).
-    bool conditionalOfPrvalues(ConditionalExpr* c, const Ty* t, Node* at);
+    // Whether the conditional c is a value of class t (`c ? T(1) : make(2)`, `c ? make() : lvalue`, `c ? std::move(a) : b`,
+    // `c ? "none" : name` of a String): the branch taken initializes in place the object that c initializes ([expr.cond] 7).
+    // Not two lvalues or two objects that end, one of which c is, nor a value of another class, which is converted.
+    bool conditionalValueOf(ConditionalExpr* c, const Ty* t, Node* at);
     // e as a built-in comma, in parentheses or not (`(x, T(4))`), as binary() evaluates it: its left
     // operand, then its right one, which is the result. Null for anything else, among them a comma
     // that calls a class's or an enumeration's comma operator.

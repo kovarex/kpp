@@ -858,11 +858,15 @@ auto codegen::Emitter::derivedAddress(const std::vector<std::pair<std::string, u
 
 auto codegen::Emitter::conditionalObject(Expr* x, const Ty* t, Node* at) -> const Ty*
 {
-  if (!x || !x->ty || !(isLvalueExpression(x) || x->ty->isReference()))
+  if (!x || !x->ty)
     return nullptr;
   const Ty* xt = withCurrentArgs(types.unqualified(types.stripRef(x->ty)));
   const Ty* want = withCurrentArgs(types.unqualified(t));
   if (!xt || !want || types.isDependent(xt))
+    return nullptr;
+  if (conditionalConverts(x, t, at))
+    return xt;
+  if (!(isLvalueExpression(x) || x->ty->isReference() || isXvalueMember(x)))
     return nullptr;
   std::vector<std::pair<std::string, uint32_t>> path;
   if (isClass(xt) && isClass(want))
@@ -870,13 +874,70 @@ auto codegen::Emitter::conditionalObject(Expr* x, const Ty* t, Node* at) -> cons
   return xt == want ? xt : nullptr;
 }
 
+auto codegen::Emitter::conditionalConverts(Expr* x, const Ty* t, Node* at) -> bool
+{
+  const Ty* xt = x && x->ty ? withCurrentArgs(types.unqualified(types.stripRef(x->ty))) : nullptr;
+  const Ty* want = withCurrentArgs(types.unqualified(types.stripRef(t)));
+  if (!xt || !want || !isClass(xt) || types.isDependent(xt) || !want->isKnown() || types.isDependent(want))
+    return false;
+  std::vector<std::pair<std::string, uint32_t>> path;
+  return !isClass(want) || (!sameClass(xt, want, at) && !basePath(xt, want, path, at));
+}
+
 auto codegen::Emitter::conditionalAddress(Expr* x, const Ty* xt, const Ty* t, Node* at) -> std::string
 {
+  if (conditionalConverts(x, t, at))
+  {
+    const Ty* referred = types.stripRef(t);
+    const Ty* given = argumentType(x, x->ty, types);
+    const Ty* owner = nullptr;
+    TemplateArgs opArgs;
+    FunctionDecl* op = conversionOf(given->isReference() ? given : types.rref(given), types.unqualified(referred),
+                                    t->kind == TyKind::RRef || referred->isConst ? GlobalScope::ConversionKind::ToType : GlobalScope::ConversionKind::ToLvalue, false, at,
+                                    &owner, &opArgs, ConversionContext::Copy);
+    const Ty* returned = op ? conversionReturns(op, owner, &opArgs) : nullptr;
+    if (!returned || !returned->isReference() || types.unqualified(types.stripRef(returned)) != types.unqualified(referred))
+      unsupported(at, "a conditional's operand of " + types.toString(xt, &symbols) + ", whose conversion gives no " + types.toString(t, &symbols));
+    return callConversion(op, xt, owner, rvalue(x).text, at, &opArgs, true).text;
+  }
+  t = types.stripRef(t);
   std::string addr = lvalue(x);
   std::string part = addr;
   if (isClass(xt) && !sameClass(xt, t, at) && !baseAddress(xt, t, addr, part, at))
     unsupported(at, "a conditional operand of a class derived from the result's, without the base");
   return part;
+}
+
+auto codegen::Emitter::conditionalPlace(ConditionalExpr* c) -> std::optional<std::string>
+{
+  if (!c->then || !c->else_ || !c->ty || !(c->ty->isReference() || isLvalueExpression(c)))
+    return std::nullopt; // (a value, `first ? std::move(a) : b`)
+  const Ty* t = types.stripRef(c->ty);
+  const Ty* thenObject = conditionalObject(c->then, t, c);
+  const Ty* elseObject = thenObject ? conditionalObject(c->else_, t, c) : nullptr;
+  if (!elseObject)
+    return std::nullopt;
+  Value cond = convert(rvalue(c->cond), types.boolType(), c, false, ConversionContext::Direct);
+  coverCondition(c->cond, cond.text);
+  std::string tL = newLabel("cond.then"), eL = newLabel("cond.else"), jL = newLabel("cond.end");
+  append(fn, "  br i1 ", cond.text, ", label %", tL, ", label %", eL, "\n");
+  // (Until 2026-12-22 an operand's temporaries died with it here, as the place of `(first ? make().text : other().text).size`
+  // was asked for: they live to the end of the full-expression.)
+  size_t temps = statementTemps.size();
+  startBlock(tL);
+  std::string a = conditionalAddress(c->then, thenObject, c->ty, c);
+  keepOperandTemps(temps);
+  std::string aEnd = currentBlock;
+  emitBranch(jL);
+  startBlock(eL);
+  std::string b = conditionalAddress(c->else_, elseObject, c->ty, c);
+  keepOperandTemps(temps);
+  std::string bEnd = currentBlock;
+  emitBranch(jL);
+  startBlock(jL);
+  std::string r = newTemp();
+  append(fn, "  ", r, " = phi ptr [ ", a, ", %", aEnd, " ], [ ", b, ", %", bEnd, " ]\n");
+  return r;
 }
 
 auto codegen::Emitter::baseAddress(const Ty* derived, const Ty* base, const std::string& addr, std::string& out, Node* at) -> bool
@@ -1182,6 +1243,14 @@ auto codegen::Emitter::variableObjectLine(const std::string& name, const Shared:
 }
 
 auto codegen::Emitter::lvalue(Expr* e) -> std::string
+{
+  std::string place = lvalueOf(e);
+  if (boundTemporaries)
+    boundTemporaries->note(e, place);
+  return place;
+}
+
+auto codegen::Emitter::lvalueOf(Expr* e) -> std::string
 {
   if (++recursionDepth > maxExpressionNesting)
   {
@@ -1491,33 +1560,12 @@ auto codegen::Emitter::lvalue(Expr* e) -> std::string
     case NodeKind::ConditionalExpr:
     {
       auto* c = static_cast<ConditionalExpr*>(e);
+      if (bindsBitField(c)) // (no address: a write through one, until 2026-12-22, changed the field's neighbours too)
+        unsupported(e, "a conditional of bit-fields as an lvalue, `(first ? a.bits : b.bits) = 1`");
       if (Expr* beside = enterBranchBesideThrow(c))
         return lvalue(beside); // (`(c ? throw x : a) = 1`)
-      const Ty* t = e->ty ? types.stripRef(e->ty) : nullptr;
-      const Ty* thenObject = c->then && t ? conditionalObject(c->then, t, e) : nullptr;
-      const Ty* elseObject = thenObject ? conditionalObject(c->else_, t, e) : nullptr;
-      if (thenObject && elseObject)
-      {
-        // `first ? a : b` with two lvalues is an lvalue: the address of the chosen one.
-        Value cond = convert(rvalue(c->cond), types.boolType(), e, false, ConversionContext::Direct);
-        std::string tL = newLabel("cond.then"), eL = newLabel("cond.else"), jL = newLabel("cond.end");
-        append(fn, "  br i1 ", cond.text, ", label %", tL, ", label %", eL, "\n");
-        size_t temps = statementTemps.size();
-        startBlock(tL);
-        std::string a = conditionalAddress(c->then, thenObject, t, e);
-        destroyTempsFrom(temps);
-        std::string aEnd = currentBlock;
-        emitBranch(jL);
-        startBlock(eL);
-        std::string b = conditionalAddress(c->else_, elseObject, t, e);
-        destroyTempsFrom(temps);
-        std::string bEnd = currentBlock;
-        emitBranch(jL);
-        startBlock(jL);
-        std::string r = newTemp();
-        append(fn, "  ", r, " = phi ptr [ ", a, ", %", aEnd, " ], [ ", b, ", %", bEnd, " ]\n");
-        return r;
-      }
+      if (std::optional<std::string> place = conditionalPlace(c))
+        return *place; // `first ? a : b` with two lvalues is an lvalue: the address of the chosen one.
       break;
     }
     case NodeKind::CallerExpr:

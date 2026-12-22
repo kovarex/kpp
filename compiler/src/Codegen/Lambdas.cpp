@@ -675,7 +675,7 @@ auto codegen::Emitter::initializeClosure(const std::string& addr, const Ty* t, E
   {
     // `auto f = c ? make(1) : make(2);`, `return c ? make(3) : make(4);`: the chosen branch builds
     // the closure in the object itself (guaranteed elision, [expr.cond] 7 and [dcl.init] 17.6.1), as
-    // initializeFrom does for a class (conditionalOfPrvalues); an lvalue branch is copied into it.
+    // initializeFrom does for a class (conditionalValueOf); an lvalue branch is copied into it.
     Value cond = convert(rvalue(c->cond), types.boolType(), at, false, ConversionContext::Direct);
     std::string tL = newLabel("cond.then"), eL = newLabel("cond.else"), jL = newLabel("cond.end");
     append(fn, "  br i1 ", cond.text, ", label %", tL, ", label %", eL, "\n");
@@ -755,6 +755,16 @@ auto codegen::Emitter::requireSameClosure(const Ty* given, const Ty* closure, bo
                "): each lambda's closure is a type of its own, with no conversion to another's");
 }
 
+auto codegen::Emitter::refuseBitFieldCapture(Expr* init, LambdaExpr* l) -> void
+{
+  // `[&v = x.bits]` is `auto& v = x.bits;`. Until 2026-12-22 the closure referred to the unit that holds the field and its neighbours.
+  if (!bindsBitField(init))
+    return;
+  if (types.stripRef(init->ty)->isConst)
+    unsupported(l, "a const bit-field captured by reference");
+  fail(l, "a bit-field captured by reference: a non-const lvalue reference binds no bit-field (C++ refuses it, [dcl.init.ref] 5)");
+}
+
 auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Value
 {
   const Ty* t = l->ty;
@@ -806,7 +816,10 @@ auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Va
         std::string elementField = gep(info.structName, slot, uint32_t(at));
         partOf(elementField, slot);
         if (slots[at].byRef)
+        {
+          refuseBitFieldCapture(slots[at].init, l);
           append(fn, "  store ptr ", lvalue(slots[at].init), ", ptr ", elementField, "\n");
+        }
         else
         {
           initializeFrom(elementField, info.fieldTypes[at], slots[at].init, l);
@@ -819,6 +832,7 @@ auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Va
     {
       // `[&entities = this->entities]`: the field points at what the initializer names.
       Expr* init = slots[i].init;
+      refuseBitFieldCapture(init, l);
       std::string target = isClass(types.stripRef(init->ty)) ? rvalue(init).text : lvalue(init);
       append(fn, "  store ptr ", target, ", ptr ", field, "\n");
       continue;

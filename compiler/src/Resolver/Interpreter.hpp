@@ -96,6 +96,8 @@
   const Ty* bitFieldPromotion(Expr* e, const Ty* t, const Subst* subst = nullptr, int depth = 0);
   // The width of the bit-field e designates, evaluated so, or nothing where e designates none.
   std::optional<int64_t> bitFieldWidth(Expr* e, const Subst* subst = nullptr, int depth = 0);
+  // Whether the lvalue e is a bit-field: it designates one, or is a conditional with one for an operand ([expr.cond] 5).
+  bool isBitField(Expr* e, const Subst* subst, int depth);
   // The bit-field e designates, or null: a member or a member's name, through parentheses, an
   // assignment to it, a prefix ++ or -- of it, or a built-in comma's right operand (clang's
   // Expr::getSourceBitField).
@@ -541,9 +543,7 @@
   // at: where v is, on which the function runs (none: on v, wherever its value says it is). A reference it gives
   // (`operator const Text&()`) is copied or moved into the object wanted, and is itself what a reference type t wants.
   std::optional<ConstValue> constByConversionOperator(const ConstValue& v, const Ty* t, int depth, bool explicitCast = false, const ConstPlace* at = nullptr);
-  // The conversion function whose result, a reference itself, a reference `type` refers to where it is given an object of
-  // another class ([dcl.init.ref] 5.1.2, 5.3.2; given: the object's type, an lvalue's a reference); null where the function
-  // gives a value or there is none.
+  // referenceConversion's function, where the evaluator can run it.
   FunctionDecl* constReferenceConversion(const Ty* type, const Ty* given, Subst& subst, bool explicitCast = false);
   // An explicit conversion's value (`u8(token)`, `(u8)token`, `static_cast<u8>(token)`, `UnderlyingType<E>(value)`): a class
   // object's to a scalar type by its conversion function, an explicit one's too (the cast direct-initializes, [expr.static.cast]
@@ -810,6 +810,20 @@
   // object itself), 1 an lvalue (copied), 2 an xvalue (moved). source: what `move(x)`, a
   // `forward<T>(x)` of an rvalue or `static_cast<T&&>(x)` names, else e itself.
   uint8_t constCategory(Expr* e, Expr*& source);
+  // The class of the conditional c where it is a value of its own (Walker::conditionalOfOneType), an object that the branch
+  // taken initializes; null where it is one of its operands, and of any other type.
+  const Ty* constConditionalValue(ConditionalExpr* c);
+  // Whether the operand x of the conditional c, a glvalue, is an object of another class, whose conversion function gives what c
+  // refers to (Walker::conditionalByConversion).
+  bool constOperandConverts(const Expr* x, const ConditionalExpr* c);
+  // v, the value of the operand that the conditional c picks: of a class derived from the conditional's, its base part, as the
+  // conditional's place is (`first ? base : derived`).
+  std::optional<ConstValue> constConditionalPart(std::optional<ConstValue> v, const ConditionalExpr* c, int depth);
+  // The place that a reference of `type` given the object e refers to, by op, a conversion function of e's class, run on e where it
+  // is: on a temporary, destroyed with the full expression, where e makes one. None: no constant, and e or op may have run.
+  std::optional<ConstPlace> constConversionPlace(Expr* e, FunctionDecl* op, const Subst& subst, const TypeContext& ctx, int depth);
+  // The same of an operand of a conditional of the type `type` that converts (constOperandConverts).
+  std::optional<ConstPlace> constOperandPlace(Expr* x, const Ty* type, const TypeContext& ctx, int depth);
   // Whether e is a call, an operator function's included (`*it`, `list[i]`, `a + b`), that gives a reference: constPlaceOf
   // runs it once, for the object it refers to.
   bool constCallsForReference(Expr* e);
@@ -1128,6 +1142,8 @@
   bool constIsArrayDecayed(const ConstValue& v, const Ty* array, int depth);
   // The array whose first element's address v is, where it is (null where v is none's of `array`'s type).
   std::optional<ConstPlace> constArrayPlace(const ConstValue& v, const Ty* array, int depth);
+  // Whether a reference of this type binds a bit-field (a temporary of its value): no non-const lvalue reference does, which is no constant.
+  bool constBindsBitField(const Ty* reference);
   // The binding of a reference of the type declared to an array or a class object where it is.
   ConstBinding constAlias(uint32_t symbol, const ConstPlace& at, const Ty* declared);
 
@@ -1233,6 +1249,8 @@
     // (a mutable member, or a part of one, is written through a const path too: `++this.hits` in a const member
     // function, [dcl.stc] 10; until 2026-11-10 no constant, thread A's battery)
     bool writable() const { return mutablePart || (!readOnly && binding().writable); }
+    // Whether a reference bound to it binds a temporary of its value ([dcl.init.ref] 5), which no later write to it reaches.
+    bool givesValue() const { return bits || bitField; }
 
     std::vector<ConstBinding>* env = nullptr; // by index: the locals may grow meanwhile
     size_t index = 0;
@@ -1242,6 +1260,7 @@
     bool mutablePart = false; // a mutable member's (or within one), which a const path does not make read-only
     uint8_t bits = 0;         // a bit field's width, which a stored value is fitted to
     bool ofMade = false;      // named by a conditional whose branch taken gives a part of what it makes (constMakesObject)
+    bool bitField = false;    // named by a conditional with a bit-field for an operand, a bit-field lvalue whichever it picks
   };
 
   struct ConstOverride // (constOverride)

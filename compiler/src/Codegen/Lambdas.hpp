@@ -138,6 +138,8 @@
     // emits its function. One in a fresh slot is a temporary: the statement destroys it unless it
     // is moved out (a parameter by value, a variable), when its captures need destruction.
     Value makeClosure(LambdaExpr* l, const std::string& into = "");
+    // An error where init, what `[&v = init]` of l refers to, is a bit-field.
+    void refuseBitFieldCapture(Expr* init, LambdaExpr* l);
 
     // The current function's state, all of FunctionState, copied out before a lambda's call operator
     // is emitted in the middle of it and back after.

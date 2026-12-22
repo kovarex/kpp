@@ -1439,6 +1439,11 @@ auto GlobalScope::Impl::constDeducedType(VariableDecl* v, const Ty* written, Exp
 {
   const Ty* cached = v->cachedType.load(std::memory_order_acquire);
   auto concrete = [&](const Ty* t) { return t && t->isKnown() && !types.isDependent(t) && !mentionsUnknown(t); };
+  // `decltype(auto) r = (x);` is a reference to x. Until 2026-12-22 a constant copied x: `r = 5;` left x as it was, silently.
+  if (written && written == types.decltypeAutoType() && v->init && v->init->kind != NodeKind::BraceInitExpr)
+    if (const Ty* deduced = concrete(cached) ? cached : concrete(v->init->ty) ? decltypeOfExpression(v->init, v->init->ty, types) : nullptr;
+        deduced && deduced->isReference())
+      return deduced;
   // `constexpr auto numbers = { 5, 6, 7 };`: an InitializerList of the elements' type ([dcl.type.auto.deduct] 4), from the
   // initializer as walked: the copy evaluated (a class template's instance's, of its own elements' types), else the
   // variable's own (a local of the function run). Until 2026-12-02 its type was `auto`, as which no list is made: a copy of

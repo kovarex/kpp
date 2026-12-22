@@ -121,14 +121,24 @@
     std::string derivedAddress(const std::vector<std::pair<std::string, uint32_t>>& path, const std::string& baseAddr);
 
     // The type of the object a conditional's operand x names when the conditional, of type t, can
-    // be that object (C++'s lvalue conditional): x an lvalue or a reference of type t or, for a
-    // class, of a class derived from it (whose t part it is). Null when x converts to t, so that
-    // the conditional is a new value (`p ? p->name : Mod::CORE_MOD`, a String and a `const char*`).
+    // be that object (C++'s lvalue conditional): x an lvalue, a reference or a part of an object that ends
+    // (`make().text`) of type t or, for a class, of a class derived from it (whose t part it is); or x an object of another
+    // class, whose conversion function gives that object (conditionalConverts). Null when x converts to t,
+    // so that the conditional is a new value (`p ? p->name : Mod::CORE_MOD`, a String and a `const char*`).
     const Ty* conditionalObject(Expr* x, const Ty* t, Node* at);
 
+    // Whether x, an operand of a conditional that is a glvalue of t, is an object of another class, whose conversion function
+    // gives what the conditional refers to (`first ? text : wrapper`, Walker::conditionalByConversion).
+    bool conditionalConverts(Expr* x, const Ty* t, Node* at);
+
     // The address of the object the operand x names (of type xt, conditionalObject's), as an
-    // object of t: its t part for a class derived from t.
+    // object of t, the conditional's type, a reference or an lvalue's: its t part for a class derived from t, what x's
+    // conversion function gives for another class.
     std::string conditionalAddress(Expr* x, const Ty* xt, const Ty* t, Node* at);
+
+    // The address of the operand that the conditional c, a glvalue, is one of (`first ? a : b`, `first ? std::move(a) : make().text`),
+    // the condition and the operand taken evaluated. Null, and nothing emitted, for one that is a value of its own.
+    std::optional<std::string> conditionalPlace(ConditionalExpr* c);
 
     bool baseAddress(const Ty* derived, const Ty* base, const std::string& addr, std::string& out, Node* at);
 
@@ -178,6 +188,7 @@
     std::string variableObjectLine(const std::string& name, const Shared::VariableObject& o, const std::optional<ConstValue>& value, Node* at);
 
     std::string lvalue(Expr* e);
+    std::string lvalueOf(Expr* e);
     std::string prefixTarget; // The address the last built-in `++`/`--` wrote: lvalue's for a prefix one.
 
     // A global built at startup (a class with a constructor, or an initializer that is not a

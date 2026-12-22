@@ -141,6 +141,12 @@
     // `static_cast<const T&>(make().t)` designate a part of, through `.`, a built-in subscript of an
     // array and a cast to a reference; null for an initializer that is no such part.
     Expr* temporaryOfSubobject(Expr* init);
+    // The object that init designates, or a part of it (part) through those; no temporary where it is an lvalue.
+    Expr* designatedObject(Expr* init, bool& part);
+    // The temporaries that a reference bound to init keeps alive: temporaryOfSubobject's, and where a conditional gives the object,
+    // those of its operands, of which one is made (`first ? make().inner : other().inner`).
+    std::vector<const Expr*> temporariesOfSubobject(Expr* init);
+    void temporariesOfSubobject(Expr* init, std::vector<const Expr*>& objects);
     // The operand of e where e is a cast to a reference (`static_cast<const T&>(x)`, a const_cast, `(const T&)x`); else null.
     static Expr* referenceCastOperand(Expr* e);
     // Whether the cast to a reference names its operand's object, as it is or as its base part; no conversion of it.

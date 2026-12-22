@@ -1,0 +1,97 @@
+// spec: a const reference given a bit-field refers to a temporary of its value, which a later write to the field does not reach: a variable, a parameter, an aggregate's reference member, through a comma's right operand, a structured binding and a conditional, which is a bit-field where one of its operands is ([dcl.init.ref] 5, [expr.cond] 5), at run time and in a constant
+// factorio: none; until 2026-12-22 `std::println(first ? x.low : x.high)` and `Refers{x.high}` read the whole word that holds the field and its neighbours, and a constant's reference the field as it was later, silently
+struct Bits
+{
+  u32 low : 3 = 1;
+  u32 high : 5 = 2;
+  u32 wide : 8 = 3;
+  i32 negative : 5 = -3;
+};
+
+struct Refers
+{
+  const u32& value;
+};
+
+struct Numbers
+{
+  constexpr void add(i32 value) { this.values[this.count++] = value; }
+
+  i32 values[32] = {};
+  i32 count = 0;
+};
+
+constexpr i32 kind(const u32& x) { return 200 + i32(x); }
+constexpr i32 kind(u32&& x) { return 300 + i32(x); }
+
+template<typename T>
+constexpr i32 read(const T& x)
+{
+  return i32(x);
+}
+
+constexpr i32 later(const u32& value, Bits& x)
+{
+  x.high = 9;
+  return i32(value);
+}
+
+constexpr Numbers run(bool first)
+{
+  Numbers out;
+  Bits x;
+  Bits y;
+  u32 whole = 40;
+  out.add(kind(first ? x.low : y.high));
+  out.add(kind(first ? x.high : whole));
+  out.add(kind(first ? x.high : 7u));
+  out.add(read(first ? x.negative : y.negative));
+  out.add(read((whole = 41, x.high)));
+  out.add(read(first ? (x.wide) : first ? y.low : y.high));
+  out.add(read(x.low ?: whole));
+  {
+    const u32& r = first ? x.high : y.wide;
+    const u32& s = first ? whole : x.high;
+    const u32& t = x.high;
+    Refers u{x.high};
+    Refers v{first ? x.high : whole};
+    x.high = 4;
+    y.wide = 5;
+    whole = 42;
+    out.add(i32(r));
+    out.add(i32(s));
+    out.add(i32(t));
+    out.add(i32(u.value));
+    out.add(i32(v.value));
+  }
+  out.add(later(x.high, x));
+  out.add(later(first ? x.high : y.high, x));
+  {
+    auto [low, high, wide, negative] = x;
+    const u32& r = high;
+    const u32& s = first ? wide : low;
+    high = 6;
+    wide = 7;
+    low = 5;
+    out.add(i32(r) * 1000 + i32(s) * 100 + negative);
+  }
+  u32 sum = 0;
+  for (const u32& v : {x.low, first ? x.high : y.wide, x.wide})
+    sum = sum * 10 + v;
+  out.add(i32(sum));
+  return out;
+}
+
+constexpr Numbers FIRST = run(true);
+constexpr Numbers SECOND = run(false);
+
+i32 main()
+{
+  const Numbers first = run(true);
+  const Numbers second = run(false);
+  for (i32 i = 0; i < first.count; ++i)
+    std::println(first.values[i], " ", FIRST.values[i], ", ", second.values[i], " ", SECOND.values[i]);
+  Bits x;
+  std::println(first.count > 0 ? x.low : x.high, " ", first.count == 0 ? x.low : x.high);
+  return 0;
+}

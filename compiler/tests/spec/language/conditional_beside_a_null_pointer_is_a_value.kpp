@@ -1,0 +1,48 @@
+// spec: `first ? pointer : nullptr` is a value of the pointer's type, no place a non-const reference or an assignment reaches, for an array and a function (its pointer), a pointer to a member as well ([expr.cond] 7.4); of two pointers of one type it is the one it picks, and an operand's conversion function runs before the place an assignment writes is looked for ([expr.ass] 1)
+// factorio: none; until 2026-12-22 `call(first ? twice : nullptr)` of a function called the overload for a const pointer that has a name, silently
+struct Changes
+{
+  implicit operator i32() const
+  {
+    *this.index = 1;
+    return 7;
+  }
+
+  i32* index = nullptr;
+};
+
+struct Pair
+{
+  i32 a = 3;
+  i32 b = 4;
+};
+
+i32 kind(i32*& p) { return p ? 100 + *p : 100; }
+i32 kind(i32* const& p) { return p ? 200 + *p : 200; }
+i32 kind(i32*&& p) { return p ? 300 + *p : 300; }
+i32 twice(i32 x) { return 2 * x; }
+i32 call(i32 (*&f)(i32)) { return 1000 + f(1); }
+i32 call(i32 (* const& f)(i32)) { return 2000 + f(1); }
+i32 call(i32 (*&&f)(i32)) { return 3000 + f(1); }
+
+i32 main()
+{
+  bool first = true;
+  i32 number = 5;
+  i32* p = &number;
+  i32 list[2] = {8, 9};
+  std::println(kind(first ? p : nullptr), " ", kind(first ? nullptr : p), " ", kind(first ? p : p));
+  std::println(kind(first ? list : nullptr), " ", kind(first ? list : p));
+  i32 (*f)(i32) = twice;
+  std::println(call(first ? f : nullptr), " ", call(first ? twice : nullptr));
+  std::println(call(first ? f : twice), " ", call(first ? twice : f));
+  i32 Pair::* a = &Pair::a;
+  Pair pair;
+  std::println(pair.*(first ? a : nullptr), " ", pair.*(first ? a : &Pair::b), " ", pair.*(!first ? a : &Pair::b));
+  i32 table[2] = {0, 0};
+  i32 index = 0;
+  Changes changes{&index};
+  table[index] = first ? changes : 1;
+  std::println(table[0], " ", table[1]);
+  return 0;
+}

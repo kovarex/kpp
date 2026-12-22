@@ -726,6 +726,17 @@ auto GlobalScope::Impl::ambiguousCopy(const Ty* from, const Ty* to, const std::v
   return ambiguous;
 }
 
+auto GlobalScope::Impl::referenceConversion(const Ty* type, const Ty* given, Subst& subst, bool explicitCast) -> FunctionDecl*
+{
+  if (!type->inner || !given)
+    return nullptr;
+  const Ty* want = types.unqualified(type->inner), *cls = nullptr;
+  const auto kind = type->kind == TyKind::RRef || type->inner->isConst ? ConversionKind::ToType : ConversionKind::ToLvalue;
+  FunctionDecl* op = chooseConversion(conversionObject(given), want, kind, explicitCast, &cls, &subst, false);
+  const Ty* result = op && cls ? constResultType(op, subst) : nullptr;
+  return result && result->isReference() && types.unqualified(result->inner) == want ? op : nullptr;
+}
+
 // design.md 24: the one rule for which conversion operator a conversion runs (GlobalScope::
 // chooseConversion says what it does), for codegen, the interpreter and the checker.
 auto GlobalScope::Impl::chooseConversion(const Ty* from, const Ty* to, ConversionKind kind, bool explicitCast, const Ty** foundIn, Subst* opArgs,

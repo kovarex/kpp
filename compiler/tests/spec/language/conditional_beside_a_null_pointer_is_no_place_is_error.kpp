@@ -1,0 +1,14 @@
+// spec: `first ? pointer : nullptr` is a value: a non-const reference to it and an assignment to it are errors, as of any value ([expr.cond] 7.4)
+// factorio: none
+// error: conditional_beside_a_null_pointer_is_no_place_is_error.kpp:10: error: r (int32*&) is bound to a value (int32*), no lvalue: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)
+// error: conditional_beside_a_null_pointer_is_no_place_is_error.kpp:11: error: the left operand of an assignment is no lvalue (a value of int32*): a built-in assignment, increment or decrement changes an object, never a value ([expr.ass] 1, [expr.pre.incr] 1)
+i32 main()
+{
+  bool first = true;
+  i32 number = 5;
+  i32* p = &number;
+  i32*& r = first ? p : nullptr;
+  (first ? p : nullptr) = nullptr;
+  std::println(r == nullptr);
+  return 0;
+}

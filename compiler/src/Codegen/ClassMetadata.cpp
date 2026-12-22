@@ -1105,15 +1105,13 @@ auto codegen::Emitter::bindReferenceMember(const std::string& fieldAddr, const T
       return;
     }
     // `Ref r{make().name};`: what was made, whose part the member is bound to, lives as long as r, as a reference's does (declareLocal).
-    const size_t tempsBefore = statementTemps.size();
+    BoundTemporaries whole(*this, listed ? temporariesOfSubobject(one) : std::vector<const Expr*>());
+    if (!whole.objects.empty() && !extendingStatic.empty() && !extended)
+      unsupported(at, "a reference member of static storage bound to a part of a temporary");
     auto keepWhole = [&]
     {
-      Expr* whole = listed && extendingStatic.empty() ? temporaryOfSubobject(one) : nullptr;
-      if (!whole || statementTemps.size() <= tempsBefore)
-        return;
-      const Object& made = statementTemps.back();
-      if (!made.unwindOnly && !made.freeMemory && !made.exception && isClass(made.ty) && canonicalClass(made.ty, at) == canonicalClass(types.unqualified(whole->ty), at))
-        extendedTemporaries.push_back(made.addr);
+      if (extendingStatic.empty())
+        extendedTemporaries.insert(extendedTemporaries.end(), whole.addresses.begin(), whole.addresses.end());
     };
     if (isClass(types.stripRef(one->ty)))
     {
@@ -1152,10 +1150,24 @@ auto codegen::Emitter::bindReferenceMember(const std::string& fieldAddr, const T
         fail(at, "the reference member of type " + types.toString(refTy, &symbols) +
                      " given an lvalue of its type: an rvalue reference binds only a temporary or what move() gives, never the object itself");
       requireSameClosure(have, want, true, at); // (a `const decltype(l1)&` member given l2: an error, never l2 bound as l1)
-      if (extended && !extendingStatic.empty() && want && !isAggregate(want))
+      // `Refers r{x.bits};`: a temporary of the field's value, as a reference's (scalarReferenceTarget). Until 2026-12-22 the unit
+      // that holds the field and its neighbours was bound.
+      bool bitField = want && !isAggregate(want) && bindsBitField(one);
+      if (bitField && refTy->kind == TyKind::LRef && !types.stripRef(refTy)->isConst)
+        fail(at, "the reference member of type " + types.toString(refTy, &symbols) + " given a bit-field: a non-const lvalue reference binds no bit-field (C++ refuses it, "
+                     "[dcl.init.ref] 5)");
+      if (bitField && !listElement)
+        fail(at, "the reference member of type " + types.toString(refTy, &symbols) +
+                     " given a bit-field: it would refer to a temporary of the field's value, which dies with the constructor (C++ refuses it, [class.base.init] 8)");
+      if ((extended || (listed && bitField)) && !extendingStatic.empty() && want && !isAggregate(want))
       {
         // (a local's scalar temporary is the function's: it outlives the variable)
         target = staticTemporary(want, at);
+        initializeFrom(target, want, one, at);
+      }
+      else if (bitField)
+      {
+        target = newObjectSlot(want, at);
         initializeFrom(target, want, one, at);
       }
       else
@@ -4059,22 +4071,15 @@ auto codegen::Emitter::memberwiseAssign(const std::string& dst, const std::strin
   }
 }
 
-auto codegen::Emitter::conditionalOfPrvalues(ConditionalExpr* c, const Ty* t, Node* at) -> bool
+auto codegen::Emitter::conditionalValueOf(ConditionalExpr* c, const Ty* t, Node* at) -> bool
 {
-  if (!c->then || !c->else_)
+  if (!c->then || !c->else_ || branchBesideThrow(c))
     return false;
   if (c->else_->kind == NodeKind::DefaultValueExpr)
     return true; // (`T a = p?->member;`: the copy of the member, or the default, is the object)
-  bool prvalue = false;
-  for (Expr* branch : {c->then, c->else_})
-  {
-    const Ty* bt = branch->ty ? withCurrentArgs(branch->ty) : nullptr;
-    const Ty* object = bt ? types.stripRef(bt) : nullptr;
-    if (!object || !isClass(object) || types.isDependent(object) || canonicalClass(types.unqualified(object), at) != canonicalClass(types.unqualified(t), at))
-      return false;
-    prvalue = prvalue || (!bt->isReference() && !isLvalueExpression(branch));
-  }
-  return prvalue;
+  const Ty* value = c->ty && !isLvalueExpression(c) ? withCurrentArgs(c->ty) : nullptr;
+  return value && !value->isReference() && isClass(value) && !types.isDependent(value) &&
+         canonicalClass(types.unqualified(value), at) == canonicalClass(types.unqualified(t), at);
 }
 
 auto codegen::Emitter::builtinComma(Expr* e) -> BinaryExpr*
@@ -4165,12 +4170,20 @@ auto codegen::Emitter::initializeFrom(const std::string& addr, const Ty* t, Expr
     initializerListTemporary(t, static_cast<BraceInitExpr*>(init), at, addr);
     return;
   }
-  if (isClass(t) && init && init->kind == NodeKind::ConditionalExpr && conditionalOfPrvalues(static_cast<ConditionalExpr*>(init), t, at))
+  Expr* bare = init;
+  while (bare && bare->kind == NodeKind::ParenExpr)
+    bare = static_cast<ParenExpr*>(bare)->inner;
+  auto* c = isClass(t) && bare && bare->kind == NodeKind::ConditionalExpr ? static_cast<ConditionalExpr*>(bare) : nullptr;
+  if (Expr* beside = c ? enterBranchBesideThrow(c) : nullptr)
+  {
+    initializeFrom(addr, t, beside, at, context); // `T a = c ? throw x : make();`: the branch beside the throw is the initializer
+    return;
+  }
+  if (c && conditionalValueOf(c, t, at))
   {
     // `T a = c ? T(1) : make(2);`: the chosen branch builds the object itself, no temporary
     // moved from (guaranteed elision, [expr.cond]/7 and [dcl.init]/17.6.1); `c ? make() : b`
     // copies b into it, the prvalue's conversion of the lvalue branch.
-    auto* c = static_cast<ConditionalExpr*>(init);
     Value cond = convert(rvalue(c->cond), types.boolType(), at, false, ConversionContext::Direct);
     std::string tL = newLabel("cond.then"), eL = newLabel("cond.else"), jL = newLabel("cond.end");
     append(fn, "  br i1 ", cond.text, ", label %", tL, ", label %", eL, "\n");
@@ -4178,7 +4191,7 @@ auto codegen::Emitter::initializeFrom(const std::string& addr, const Ty* t, Expr
     {
       startBlock(branch == 0 ? tL : eL);
       size_t temps = statementTemps.size();
-      initializeFrom(addr, t, branch == 0 ? c->then : c->else_, at, context);
+      initializeFrom(addr, t, branch == 0 ? c->then : c->else_, at, ConversionContext::Copy); // (converted implicitly)
       keepOperandTemps(temps); // (a branch's own temporaries, built only when it ran)
       emitBranch(jL);
     }

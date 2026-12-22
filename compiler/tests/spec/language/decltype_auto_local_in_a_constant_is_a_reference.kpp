@@ -1,0 +1,64 @@
+// spec: `decltype(auto) r = (x);` in a function a constant runs is a reference to x, as at run time, and so of `(first ? a : b)`, `first ? a : b` and a cast to a reference; `decltype(auto) r = x;` is an object of its own ([dcl.type.decltype] 1)
+// factorio: none; until 2026-12-22 a constant made a copy: `r = 5;` left x as it was, silently
+struct Text
+{
+  constexpr Text(i32 length) : length(length) {}
+
+  i32 length = 0;
+};
+
+template<typename T>
+constexpr i32 throughTemplate(T& x)
+{
+  decltype(auto) r = (x);
+  r.length = 9;
+  decltype(auto) own = Text(x);
+  own.length = 10;
+  return x.length;
+}
+
+constexpr i32 run(i32 which, bool first)
+{
+  i32 a = 1;
+  i32 b = 2;
+  Text t(3);
+  Text u(4);
+  if (which == 0)
+  {
+    decltype(auto) r = (a);
+    r = 5;
+  }
+  if (which == 1)
+  {
+    decltype(auto) r = (first ? a : b);
+    r = 5;
+  }
+  if (which == 2)
+  {
+    decltype(auto) r = first ? t : u;
+    r.length = 5;
+  }
+  if (which == 3)
+  {
+    decltype(auto) r = t;
+    r.length = 5;
+  }
+  if (which == 4)
+  {
+    decltype(auto) r = static_cast<Text&>(u);
+    r.length = 5;
+  }
+  if (which == 5)
+    return throughTemplate(t);
+  return a * 1000 + b * 100 + t.length * 10 + u.length;
+}
+
+constexpr i32 FIRST[6] = {run(0, true), run(1, true), run(2, true), run(3, true), run(4, true), run(5, true)};
+constexpr i32 SECOND[6] = {run(0, false), run(1, false), run(2, false), run(3, false), run(4, false), run(5, false)};
+
+i32 main()
+{
+  for (i32 i = 0; i < 6; ++i)
+    std::println(run(i, true), " ", FIRST[i], ", ", run(i, false), " ", SECOND[i]);
+  return 0;
+}

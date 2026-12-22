@@ -1,0 +1,21 @@
+// spec: `const u32& r = count ?: other;` in a function a constant runs refers to count or other, as at run time: a later write to it is read through r; `count ?: 5` is a value
+// factorio: none; until 2026-12-22 a constant's r held a copy of count, silently
+constexpr u32 run(u32 count)
+{
+  u32 other = 7;
+  const u32& r = count ?: other;
+  const u32& value = count ?: 5u;
+  count += 10;
+  other = 20;
+  return r * 100 + value;
+}
+
+constexpr u32 FIRST = run(1);
+constexpr u32 SECOND = run(0);
+
+i32 main()
+{
+  std::println(i32(run(1)), " ", i32(FIRST));
+  std::println(i32(run(0)), " ", i32(SECOND));
+  return 0;
+}

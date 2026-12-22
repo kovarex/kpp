@@ -566,7 +566,7 @@ auto codegen::Emitter::asmStatement(AsmStmt* s) -> void
       fail(e, "an asm output of a type not known here");
     if (!lvalueOperand(e) || t->isConst)
       fail(e, "invalid lvalue in asm output");
-    if (namesBitField(e))
+    if (bindsBitField(e))
       unsupported(e, "an asm output into a bit-field");
     if (!outs[i].allowsMemory && !scalar(t))
       unsupported(e, "an asm output of " + typeName(t) + " in a register");
@@ -583,7 +583,7 @@ auto codegen::Emitter::asmStatement(AsmStmt* s) -> void
     {
       if (!lvalueOperand(e))
         fail(e, "invalid lvalue in asm input for constraint '" + c.written + "'");
-      if (namesBitField(e))
+      if (bindsBitField(e))
         unsupported(e, "an asm input of a bit-field in memory");
     }
     else

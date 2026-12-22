@@ -1,0 +1,139 @@
+// spec: `c ? a : b` is an lvalue where both operands are lvalues of one type, an xvalue where both end, and in any other mix a value of its own, made from the operand it picks as that one is given: copied from an object with a name, moved from what `std::move` gives, and of a class and one derived from it the base ([expr.cond] 4 to 7), at run time and in a constant
+// factorio: none; until 2026-12-22 `text = first ? name : fixed;` emptied the const `fixed`, and `Text t = first ? std::move(a) : b;` emptied b, silently
+struct Text
+{
+  constexpr Text(i32 length) : length(length) {}
+  constexpr Text(const Text& other) : length(other.length) {}
+  constexpr Text(Text&& other) : length(other.length) { other.length = 0; }
+
+  constexpr Text& operator=(const Text& other)
+  {
+    this.length = other.length;
+    return this;
+  }
+
+  constexpr Text& operator=(Text&& other)
+  {
+    this.length = other.length;
+    other.length = 0;
+    return this;
+  }
+
+  i32 length = 0;
+};
+
+struct Name : Text
+{
+  constexpr Name(i32 length) : Text(length) {}
+
+  i32 more = 9;
+};
+
+struct Lengths
+{
+  constexpr void add(i32 a, i32 b, i32 c)
+  {
+    this.values[this.count++] = a;
+    this.values[this.count++] = b;
+    this.values[this.count++] = c;
+  }
+
+  i32 values[72] = {};
+  i32 count = 0;
+};
+
+constexpr i32 kind(Text&) { return 1; }
+constexpr i32 kind(const Text&) { return 2; }
+constexpr i32 kind(Text&&) { return 3; }
+constexpr i32 kind(const Text&&) { return 4; }
+constexpr i32 length(Text text) { return text.length; }
+constexpr Text copied(bool first, Text a, const Text& b) { return first ? a : b; }
+constexpr Text either(bool first, Text& a, Text& b) { return first ? std::move(a) : b; }
+
+constexpr Lengths run(bool first)
+{
+  Lengths out;
+  {
+    Text name(1);
+    const Text fixed(2);
+    Text text(3);
+    text = first ? name : fixed;
+    out.add(text.length, name.length, fixed.length);
+    text = first ? std::move(name) : fixed;
+    out.add(text.length, name.length, fixed.length);
+  }
+  {
+    Text a(4);
+    Text b(5);
+    Text t = first ? std::move(a) : b;
+    out.add(t.length, a.length, b.length);
+  }
+  {
+    Text a(6);
+    const Text b(7);
+    Text t = first ? std::move(a) : std::move(b);
+    out.add(t.length, a.length, b.length);
+  }
+  {
+    Text a(8);
+    Text b(9);
+    Text t = first ? std::move(a) : std::move(b);
+    out.add(t.length, a.length, b.length);
+  }
+  {
+    Text a(10);
+    const Text b(11);
+    auto t = first ? a : b;
+    t.length = 12;
+    out.add(length(first ? a : b), a.length, b.length);
+    out.add(length(first ? b : std::move(a)), a.length, b.length);
+  }
+  {
+    Text a(13);
+    Text b(14);
+    out.add(copied(first, a, b).length, a.length, b.length);
+    out.add(either(first, a, b).length, a.length, b.length);
+  }
+  {
+    Name name(15);
+    Text text(16);
+    Text t = first ? name : text;
+    out.add(t.length, name.length, text.length);
+    Text u = first ? std::move(name) : text;
+    out.add(u.length, name.length, text.length);
+    Text v = first ? Name(17) : text;
+    out.add(v.length, name.length, text.length);
+    (first ? name : text) = Text(18);
+    out.add(name.more, name.length, text.length);
+  }
+  {
+    Text a(1);
+    const Text k(2);
+    Name name(3);
+    out.add(kind(first ? a : a), kind(first ? a : k), kind(first ? k : a));
+    out.add(kind(first ? std::move(a) : std::move(a)), kind(first ? k : Text(1)), kind(first ? std::move(a) : a));
+    out.add(kind(first ? std::move(k) : a), kind(first ? std::move(k) : std::move(a)), kind(first ? Text(1) : a));
+    out.add(kind(first ? name : a), kind(first ? name : k), kind(first ? std::move(name) : a));
+    out.add(kind(first ? k : name), kind(first ? Name(1) : k), kind(first ? Name(1) : std::move(a)));
+  }
+  return out;
+}
+
+constexpr Lengths FIRST = run(true);
+constexpr Lengths SECOND = run(false);
+
+void show(const Lengths& at, const Lengths& constant)
+{
+  for (i32 i = 0; i < at.count; i += 3)
+  {
+    std::print(at.values[i], " ", at.values[i + 1], " ", at.values[i + 2], ", ");
+    std::println(constant.values[i], " ", constant.values[i + 1], " ", constant.values[i + 2]);
+  }
+}
+
+i32 main()
+{
+  show(run(true), FIRST);
+  show(run(false), SECOND);
+  return 0;
+}
