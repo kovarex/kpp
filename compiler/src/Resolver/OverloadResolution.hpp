@@ -370,6 +370,11 @@
   // definition evaluated for them; nullopt when that cannot be told (an argument still
   // dependent, a pack).
   std::optional<bool> conceptValue(VariableDecl* concept_, const NamePart& part, const TypeContext& ctx, int depth);
+  // The value of a concept as of a variable template's instance, its parameters bound in s (variableInstanceValue): whether
+  // it holds for them, false too where an atomic constraint does not form ([temp.constr.atomic] 3). Until 2026-12-22 its
+  // expression was evaluated as an initializer's, so that `lib::HasValue<i16>` of `concept HasValue = T::value;` was no
+  // constant, where `HasValue<i16>` in lib is false.
+  std::optional<ConstValue> conceptInstanceValue(VariableDecl* concept_, const Subst& s);
 
   // The concept's definition evaluated for the arguments given (a trailing pack parameter takes
   // the rest); nullopt when that cannot be told.

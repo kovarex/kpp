@@ -3168,7 +3168,9 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
   if (object && object->kind != TyKind::Class)
     object = nullptr;
   std::optional<ConstValue> value;
-  if (object && !source->init)
+  if (VariableDecl* concept_ = conceptOf(source))
+    value = conceptInstanceValue(concept_, sourceSubst);
+  else if (object && !source->init)
     value = types.isDependent(object) ? std::nullopt : constEmpty(object, true, 1);
   else if (object && source->init->kind == NodeKind::BraceInitExpr)
     value = constAsDeclared(constInitialize(declared, source->init, vctx, 1), declared);
@@ -3232,6 +3234,23 @@ auto GlobalScope::Impl::conceptValue(VariableDecl* concept_, const NamePart& par
       given.push_back(a);
   }
   return conceptHolds(concept_, given, depth);
+}
+
+auto GlobalScope::Impl::conceptInstanceValue(VariableDecl* concept_, const Subst& s) -> std::optional<ConstValue>
+{
+  std::vector<const Ty*> given;
+  for (Decl* p : concept_->templateParams)
+  {
+    const Ty* a = s.find(p);
+    if (!a)
+      return std::nullopt;
+    if (static_cast<TemplateParamDecl*>(p)->isPack && a->kind == TyKind::Pack)
+      given.insert(given.end(), a->args.begin(), a->args.end());
+    else
+      given.push_back(a);
+  }
+  std::optional<bool> holds = conceptHolds(concept_, given, 1);
+  return holds ? std::optional<ConstValue>(ConstValue::integer(*holds, types.boolType())) : std::nullopt;
 }
 
 auto GlobalScope::Impl::conceptHolds(VariableDecl* concept_, const std::vector<const Ty*>& given, int depth) -> std::optional<bool>
