@@ -21779,6 +21779,19 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
           return record(e, unknown(Why::Operator));
         if (const Ty* failed = unformedArgument(i->args))
           return record(e, failed);
+        // The index an integer's or an unscoped enumeration's value ([expr.sub] 1), or an array's a scoped one's (design.md 8.4).
+        // (In a body the code generator converts no pointer to one, but a floating value it did, until 2026-12-22: `cells[1.5]`
+        // read cells[1].)
+        if (const Ty* index = firstIndex && i->args.size() == 1 && told(firstIndex) ? types.unqualified(types.stripRef(firstIndex)) : nullptr;
+            index && !subscriptIndexType(index) && (b->kind != TyKind::Array || index->kind != TyKind::Enum))
+        {
+          if (probing || substituting)
+            return record(e, unknown(Why::Operator));
+          const Ty* value = index->kind == TyKind::Class ? builtinOperand(index) : index;
+          if (value && types.stripRef(value)->kind == TyKind::Float)
+            reportCheck(i->token, "a built-in subscript's index is an integer, and this one is " + std::string(value == index ? "a " : "a class that converts to ") +
+                                      types.toString(types.unqualified(types.stripRef(value)), &impl.symbols) + ": convert it, `[(i64)index]` ([expr.sub] 1)");
+        }
         // `arr[0, 1]`: a comma in brackets separates indexes (C++23's [expr.sub]), and a built-in subscript takes
         // one (it read arr[0], neither C++20's comma operator, arr[1], nor C++23's error, thread E's battery a5).
         if (i->args.size() != 1)

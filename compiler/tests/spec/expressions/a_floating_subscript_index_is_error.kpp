@@ -1,0 +1,18 @@
+// spec: [expr.sub] 1: a built-in subscript's index is an integer, an unscoped enumeration's value or an object of a class that converts to one of them; a floating number, and a class that converts to one alone, is an error for an array and for a pointer
+// found 2026-12-22 by a table of detections compared with clang: `cells[1.5]` read cells[1], silently
+// error: a_floating_subscript_index_is_error.kpp:15: error: a built-in subscript's index is an integer, and this one is a double: convert it, `[(i64)index]` ([expr.sub] 1)
+// error: a_floating_subscript_index_is_error.kpp:16: error: a built-in subscript's index is an integer, and this one is a float: convert it, `[(i64)index]` ([expr.sub] 1)
+// error: a_floating_subscript_index_is_error.kpp:17: error: a built-in subscript's index is an integer, and this one is a class that converts to double: convert it, `[(i64)index]` ([expr.sub] 1)
+struct Half { implicit operator f64() const { return 1.5; } };
+struct Two { implicit operator i32() const { return 2; } };
+enum Plain { Zero, First };
+i32 main()
+{
+  i32 cells[3] = {1, 2, 3};
+  i32* p = cells;
+  f32 half = 1.5f;
+  std::println(cells[First], cells[Two()], p[true], 2[cells], p['\1']);
+  std::println(cells[1.5]);
+  std::println(p[half]);
+  std::println(cells[Half()]);
+}
