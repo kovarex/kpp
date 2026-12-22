@@ -2701,6 +2701,8 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
       Expr* operand = u->operand;
       return callChosenOperator(u, chosen, false, Span<Expr*>{&operand, 1});
     }
+    if (const Ty* named = types.stripRef(u->operand->ty); named && named->kind == TyKind::Function)
+      return rvalue(u->operand); // (`*twice`, `**pointer`: the function)
     Value p = rvalue(u->operand);
     if (isClass(p.ty))
     {
