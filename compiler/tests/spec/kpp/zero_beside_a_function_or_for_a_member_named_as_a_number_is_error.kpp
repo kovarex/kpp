@@ -1,0 +1,45 @@
+// spec: a literal 0 beside a function's name in a conditional, and one that initializes a pointer member with a number type's name, are no pointers, each an error of the front end at the 0 (design.md, "The core language")
+// found converting Blender: pugixml's `return _root ? unspecified_bool_xml_node : 0;` and OpenJPH's `i32(0)` for a member `si32* i32` were errors of the code generator alone, which --check's front end and the conversion's nullptr pass never saw
+// error: zero_beside_a_function_or_for_a_member_named_as_a_number_is_error.kpp:16: error: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+// error: zero_beside_a_function_or_for_a_member_named_as_a_number_is_error.kpp:22: error: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+// error: zero_beside_a_function_or_for_a_member_named_as_a_number_is_error.kpp:29: error: a brace initialization narrows double
+// error: zero_beside_a_function_or_for_a_member_named_as_a_number_is_error.kpp:30: error: the literal 0 is no pointer: write nullptr (design.md, "The core language")
+typedef void (*Handler)(i32*);
+
+private void handle(i32*) {}
+
+class Node
+{
+public:
+  i32* root = nullptr;
+  // (a named function's pointer: C++'s safe bool)
+  implicit operator Handler() const { return this.root ? handle : 0; }
+};
+
+Handler chosen(bool first)
+{
+  if (first)
+    return first ? 0 : &handle;
+  return first ? handle : nullptr;
+}
+
+struct Line
+{
+  Line() : size(0), i32(nullptr), f32{1.0f} {}
+  Line(f64 value) : size(1), i32(nullptr), f32{value} {}
+  Line(usize size) : size(size), i32(0), f32{2.0f} {}
+  usize size;
+  union
+  {
+    i32* i32;
+    i64* i64;
+  };
+  f32 f32;
+};
+
+i32 main()
+{
+  Node node;
+  Line line(5.0);
+  return node ? 1 : chosen(false) ? 0 : line.i32 != nullptr;
+}

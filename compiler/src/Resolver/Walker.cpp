@@ -19193,6 +19193,12 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         if (initialized && initialized->kind == NodeKind::ClassDecl && absentMemberInit(static_cast<ClassDecl*>(initialized), init))
           continue; // a member a false `when` dropped: its initializer is not there either (design.md 19)
         Lookup l = impl.lookupQualified(init.member, scope, &locals, 0);
+        // A member may have a number type's name, which no bare name finds (design.md 13), but this one is looked up in the
+        // class ([class.base.init] 2): OpenJPH's `i32(0)` of `union { si32* i32; ... }`, none of whose checks were made
+        // until 2026-12-22.
+        if (l.found == Found::No && init.member.parts.size() == 1 && impl.isKppNumberName(init.member.parts[0].symbol) && initialized &&
+            initialized->ownScope)
+          impl.lookupMember(initialized->ownScope, init.member.parts[0].symbol, l, 0);
         if (l.decl && l.decl->kind == NodeKind::VariableDecl && !(l.decl->flags & DF_Typedef))
           namedMembers.push_back(l.decl);
         else
@@ -21453,8 +21459,11 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         return record(e, then);
       }
       // `target ? &target[i] : 0`: a literal 0 beside a pointer would be that pointer (design.md, "The core language").
-      noteZeroNull(c->else_, a->kind == TyKind::Array ? types.decay(a) : a);
-      noteZeroNull(c->then, b->kind == TyKind::Array ? types.decay(b) : b);
+      // (a function's name is the pointer to it there: pugixml's `return _root ? unspecified_bool_xml_node : 0;`, "a
+      // conversion from i32 to void(xml_node***)" of the code generator until 2026-12-22)
+      auto pointerOf = [&](const Ty* t) { return t->kind == TyKind::Array || t->kind == TyKind::Function ? types.decay(t) : t; };
+      noteZeroNull(c->else_, pointerOf(a));
+      noteZeroNull(c->then, pointerOf(b));
       // `false ? a : b` of pointers to unrelated classes, an integer beside a pointer, an enum class's value beside an
       // integer: no common type, an error as C++'s, and in a requirement's probe or a substitution no valid expression.
       if (std::string refused = conditionalRefused(then, other, c->then, c->else_); !refused.empty() && !claimedTwice(c->then) && !claimedTwice(c->else_))
