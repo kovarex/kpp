@@ -635,6 +635,9 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
   // (Not shown again when the checker reported the name where it is written.)
   if (c->attributes & ATTR_Draft)
     fail(at, "the type '" + global.draftName(c) + "' is not declared", !global.undeclaredReported(global.draftName(c)));
+  // (its size and its members' places would silently be others than C's: until 2026-12-22 they were)
+  if (Decl* m = global.cLongDoubleMember(c))
+    fail(at, "the layout of " + types.toString(key, &symbols) + ": the member " + memberName(m) + " is of long double: " + cLongDoubleHere());
   auto undeclared = [&](const std::string& what, const Ty* draft)
   {
     fail(at, "the layout of " + types.toString(key, &symbols) + ": " + what + " names '" + global.draftName(draft->decl) + "', which is not declared",

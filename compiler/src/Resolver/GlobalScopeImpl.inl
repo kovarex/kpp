@@ -392,6 +392,7 @@
   bool cLong64 = false;      // GlobalScope::setCLong64: the target's C long is 64 bits (printf's %ld)
   bool msvcAbi = false;      // GlobalScope::setMsvcAbi: MSVC's C++ ABI (a pointer to a data member is 4 bytes)
   bool windowsTarget = false; // GlobalScope::setWindowsTarget: Windows' C (bit fields by MSVC's rules, windows-gnu's too)
+  bool cLongDoubleWider = false; // GlobalScope::setCLongDoubleWider: C's long double is no double
   // The layouts constants took from the front end's (noteFrontLayout, noteFrontOffset): GlobalScope::takeFrontLayouts.
   std::mutex frontLayoutsMutex;
   std::unordered_map<const Ty*, std::pair<int64_t, int64_t>> frontLayouts;                     // size, alignment

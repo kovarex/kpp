@@ -1272,6 +1272,10 @@ void GlobalScope::setMsvcAbi(bool msvc) { impl->msvcAbi = msvc; }
 
 void GlobalScope::setWindowsTarget(bool windows) { impl->windowsTarget = windows; }
 
+void GlobalScope::setCLongDoubleWider(bool wider) { impl->cLongDoubleWider = wider; }
+
+Decl* GlobalScope::cLongDoubleMember(ClassDecl* c) { return impl->cLongDoubleMember(c); }
+
 GlobalScope::FrontLayouts GlobalScope::takeFrontLayouts()
 {
   FrontLayouts out;

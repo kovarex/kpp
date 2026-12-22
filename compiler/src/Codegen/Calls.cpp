@@ -158,6 +158,12 @@ static bool namesCLongDouble(const Type* t, int depth = 0)
   }
 }
 
+auto codegen::Emitter::cLongDoubleHere() -> std::string
+{
+  return std::string("C's long double is ") + (sh.target.arm64() ? "128 bits" : "x87's 80 bits") + " on " + sh.target.name +
+         ", kpp's is double (design.md, \"Targets and hosts\")";
+}
+
 auto codegen::Emitter::definedInKpp(FunctionDecl* f, const TemplateArgs& args) -> bool
 {
   Decl* d = global.definitionOf(f, args);
@@ -219,7 +225,7 @@ auto codegen::Emitter::useFunction(FunctionDecl* f, const TemplateArgs& args, co
   // double(double), silently: FreeBSD's floorl(2.5) printed garbage; until 2026-11-09 a kpp
   // declaration's too: fabsl(-2.5) gave -2.5 on Linux, the library's strtold 0 for "0.125").
   // (Apple's arm64 has long double as double, as Windows does: nothing to refuse there)
-  if (!sh.target.windows() && !(sh.target.mac() && sh.target.arm64()) && isCFunction(f))
+  if (!sh.target.longDoubleIsDouble() && isCFunction(f))
   {
     bool longDouble = namesCLongDouble(f->returnType);
     for (Decl* p : f->params)
@@ -230,7 +236,7 @@ auto codegen::Emitter::useFunction(FunctionDecl* f, const TemplateArgs& args, co
     if (longDouble && !cDefinition)
       cDefinition = !definedInKpp(f, args);
     if (longDouble && cDefinition)
-      fail(at ? at : f, "a C function of long double (" + sym(f->name.last().symbol) + "): C's long double is " + (sh.target.arm64() ? "128 bits" : "x87's 80 bits") + " on " + sh.target.name + ", kpp's is double (design.md, \"Targets and hosts\")");
+      fail(at ? at : f, "a C function of long double (" + sym(f->name.last().symbol) + "): " + cLongDoubleHere());
   }
   // On Windows a setjmp takes its caller's frame, which longjmp unwinds to, as a hidden second argument: MSVC's setjmp.h
   // `#define setjmp _setjmp` and `int _setjmp(jmp_buf)`, whose call clang makes _setjmp(buf, frame address)

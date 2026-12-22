@@ -15,7 +15,8 @@ struct NamedType : Type
   bool sizeofOperand = false;
   Decl* resolved = nullptr;
 };
-struct BuiltinType : Type { Kw keyword; uint8_t longCount = 0; bool isUnsigned = false, isSigned = false; };
+// ofC: written in an imported C header, whose `long double` is C's (GlobalScope::storesCLongDouble).
+struct BuiltinType : Type { Kw keyword; uint8_t longCount = 0; bool isUnsigned = false, isSigned = false, ofC = false; };
 struct PointerType : Type { Type* pointee; };
 struct LRefType : Type { Type* referenced; };
 struct RRefType : Type { Type* referenced; };

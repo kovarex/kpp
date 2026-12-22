@@ -521,7 +521,8 @@ Container::value_type first(const Container& container) { return container[0]; }
 
 - **C++:** both follow the target: 80-bit `long double` on x86-64 Linux, unsigned `char` on Linux arm64.
 - **kpp:** `long double` is `double` on every target; a C function that uses a different `long double` (imported, or
-  declared `extern "C"` in kpp with no kpp body) is an error where it is used, and the library's `strtold` is
+  declared `extern "C"` in kpp with no kpp body) is an error where it is used, as an imported C struct that stores one
+  is where its size is needed (`max_align_t` of clang's headers off Windows), and the library's `strtold` is
   `strtod`'s value. `char` is signed on every target, Linux arm64 too. `kpp --convert` of a build whose `char` is
   unsigned (`-funsigned-char`, Linux arm64: its predefines define `__CHAR_UNSIGNED__`) warns at each place where a
   `char` of 128 to 255 gives another result (an index, a widening, a comparison by size, a division, a shift right), to

@@ -69,6 +69,9 @@
     // is kpp's, and it may throw kpp's exceptions).
     bool definedInKpp(FunctionDecl* f, const TemplateArgs& args);
 
+    // What C's long double is on a target where it is no double, for the errors of its uses.
+    std::string cLongDoubleHere();
+
     // Whether a call of f can throw to its caller. Not a C function's (it throws no kpp exception), and
     // not a direct call of a function whose definition is `noexcept` (no condition): its own body ends
     // the program where an exception would leave it ([except.spec] 5: emittingNoexcept, as the function

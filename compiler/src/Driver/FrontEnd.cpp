@@ -423,6 +423,7 @@ void runResolve(Build& build)
   global.setLP64(!options.target.windows(), options.target.arm64() && options.target.os == Target::Os::Linux);
   global.setMsvcAbi(options.target.msvc()); // (a pointer to a data member's size)
   global.setWindowsTarget(options.target.windows()); // (bit fields' layout in the front end's constants)
+  global.setCLongDoubleWider(!options.target.longDoubleIsDouble()); // (an imported C struct that stores one)
   global.setConverting(!options.convertDir.empty());
   global.setDebug(options.debug);
   for (size_t begin = 0; begin < options.whyAt.size();)

@@ -343,6 +343,11 @@
   std::shared_ptr<const ByteLayout> byteLayoutOf(const Ty* t, int depth);
   std::optional<FieldBytes> fieldBytes(const Ty* t, int depth);
   std::optional<ByteLayout> classByteLayout(const Ty* t, int depth);
+  // Whether an object of type t, as an imported C header writes it, stores C's long double where that is no double
+  // (cLongDoubleWider): itself, in an array, or through a typedef or an alias, which scope and locals find where the walk has
+  // not.
+  bool storesCLongDouble(const Type* t, Scope* scope, const LocalStack* locals, int depth);
+  Decl* cLongDoubleMember(ClassDecl* c); // (GlobalScope::cLongDoubleMember)
   std::optional<ByteLayout> closureByteLayout(const Ty* t, int depth);
   // Whether a field of type t (arrays stripped) is of class wanted or holds one in its fields, down (codegen's holdsClass).
   bool layoutHoldsClass(const Ty* t, const Ty* wanted, int depth);

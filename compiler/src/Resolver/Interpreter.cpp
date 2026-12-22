@@ -1540,6 +1540,10 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
     case NodeKind::SizeofExpr:
     {
       auto* s = static_cast<SizeofExpr*>(e);
+      // (`sizeof(long double)` and `alignof(long double)` in an imported C header, where C's is no double: no constant, never
+      // those of kpp's)
+      if (s->type && storesCLongDouble(s->type, ctx.scope, ctx.locals, depth + 1))
+        return std::nullopt;
       if (s->isPack)
       {
         // `sizeof...(Renderers)` (a template argument: StaticVector<T, sizeof...(Renderers)>):

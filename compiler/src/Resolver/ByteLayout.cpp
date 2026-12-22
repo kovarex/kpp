@@ -263,6 +263,53 @@ auto GlobalScope::Impl::closureByteLayout(const Ty* t, int depth) -> std::option
   return l;
 }
 
+auto GlobalScope::Impl::storesCLongDouble(const Type* t, Scope* scope, const LocalStack* locals, int depth) -> bool
+{
+  if (!cLongDoubleWider || !t || depth > 32)
+    return false;
+  switch (t->kind)
+  {
+    case NodeKind::BuiltinType:
+    {
+      auto* b = static_cast<const BuiltinType*>(t);
+      return b->ofC && b->keyword == Kw::double_ && b->longCount > 0;
+    }
+    case NodeKind::ConstType:
+      return storesCLongDouble(static_cast<const ConstType*>(t)->inner, scope, locals, depth + 1);
+    case NodeKind::ArrayType:
+      return storesCLongDouble(static_cast<const ArrayType*>(t)->element, scope, locals, depth + 1);
+    case NodeKind::NamedType:
+    {
+      auto* n = static_cast<const NamedType*>(t);
+      Decl* d = n->resolved ? n->resolved : scope ? lookupTypeName(n, scope, locals, depth + 1, nullptr).decl : nullptr;
+      const Type* named = !d ? nullptr
+                        : d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef) ? static_cast<const VariableDecl*>(d)->type
+                        : d->kind == NodeKind::UsingAliasDecl && d->templateParams.empty() ? static_cast<const UsingAliasDecl*>(d)->type : nullptr;
+      if (!named)
+        return false;
+      DeclContext dc;
+      declContextFor(d, dc);
+      LocalStack own(d);
+      return storesCLongDouble(named, dc.scope, &own, depth + 1);
+    }
+    default:
+      return false; // (a pointer to one is a pointer as any)
+  }
+}
+
+auto GlobalScope::Impl::cLongDoubleMember(ClassDecl* c) -> Decl*
+{
+  if (!cLongDoubleWider || !c || !c->file || !c->file->isImported)
+    return nullptr;
+  DeclContext dc;
+  declContextFor(c, dc);
+  LocalStack own(c);
+  for (Decl* m : membersRead(c))
+    if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)) && storesCLongDouble(static_cast<VariableDecl*>(m)->type, dc.scope, &own, 0))
+      return m;
+  return nullptr;
+}
+
 auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional<ByteLayout>
 {
   LayoutReads layoutReads; // (a constant its bit-fields' widths or alignments read: its edit is a build from scratch)
@@ -270,8 +317,8 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
   if (!key || key->kind != TyKind::Class)
     return std::nullopt;
   auto* c = static_cast<ClassDecl*>(key->decl);
-  if ((c->attributes & ATTR_Draft) || c->importError)
-    return std::nullopt; // (an undeclared type's placeholder, a C struct read in part: the code generator's errors)
+  if ((c->attributes & ATTR_Draft) || c->importError || cLongDoubleMember(c))
+    return std::nullopt; // (an undeclared type's placeholder, a C struct read in part or of C's long double: the code generator's errors)
   for (const Ty* a : key->args)
     if (!a || !a->isKnown())
       return std::nullopt; // (an argument the checker could not work out: the code generator's error)

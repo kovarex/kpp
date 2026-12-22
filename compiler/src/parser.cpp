@@ -1787,6 +1787,7 @@ namespace
       {
         BuiltinType* b = node<BuiltinType>(pos);
         b->keyword = Kw::int_;
+        b->ofC = isC();
         bool any = false;
         while (at(TokenKind::Keyword) && isBuiltinTypeKeyword(Kw(tok().id)))
         {
@@ -12271,15 +12272,18 @@ void parseFile(std::vector<Token>& tokens, std::string_view text, SymbolTable& s
       // GCC's other spellings of signed, volatile and const are those keywords: Linux's asm-generic/int-ll64.h's `typedef
       // __signed__ int __s32;`, drm.h's `__volatile__ unsigned int lock;`. Until 2026-12-01 they were names, and Linux's __s8
       // ... __s64 no types: "the layout of input_event: the member value (`__s32 value`) names '__s32', which is not declared".
+      // And C's `_Alignof`, GCC's `__alignof__`, is alignof (`long long x __attribute__((__aligned__(__alignof__(long long))));`,
+      // clang's stddef.h).
       if (TokenKind(tokens[i].kind) == TokenKind::Identifier)
       {
         std::string_view s = spelled(tokens[i]);
         bool isSigned = s == "__signed__" || s == "__signed", isVolatile = s == "__volatile__" || s == "__volatile";
-        if (isSigned || isVolatile || s == "__const__" || s == "__const")
+        bool isAlignof = s == "_Alignof" || s == "__alignof__" || s == "__alignof";
+        if (isSigned || isVolatile || isAlignof || s == "__const__" || s == "__const")
         {
           Token keyword = tokens[i];
           keyword.kind = uint32_t(TokenKind::Keyword);
-          keyword.id = uint32_t(isSigned ? Kw::signed_ : isVolatile ? Kw::volatile_ : Kw::const_);
+          keyword.id = uint32_t(isSigned ? Kw::signed_ : isVolatile ? Kw::volatile_ : isAlignof ? Kw::alignof_ : Kw::const_);
           kept.push_back(keyword);
           continue;
         }

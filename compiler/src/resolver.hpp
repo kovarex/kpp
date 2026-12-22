@@ -402,6 +402,11 @@ public:
   // The target is Windows (windows-gnu too): a class's bit fields are laid out by MSVC's rules where the front end lays
   // classes out for its constants (as the code generator does), SysV's elsewhere.
   void setWindowsTarget(bool windows);
+  // The target's C has a long double that is no double (Target::longDoubleIsDouble), where kpp's is double on every target.
+  void setCLongDoubleWider(bool wider);
+  // The data member of an imported C struct that stores such a long double (itself, in an array, through a typedef), null for
+  // none: kpp has no type of its size, so the struct has no layout in kpp.
+  Decl* cLongDoubleMember(ClassDecl* c);
   // A conversion's resolve (kpp --convert): both branches of an `if constexpr` in a function that is no
   // template are walked, as C++ checks them (the converter rewrites both); a build walks the taken one.
   void setConverting(bool converting);
