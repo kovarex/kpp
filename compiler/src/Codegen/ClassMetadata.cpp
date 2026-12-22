@@ -2420,6 +2420,9 @@ auto codegen::Emitter::initializeAggregateMember(const std::string& addr, const 
     withMemberInitializer(addr, t, v, [&](Expr* value) { bindReferenceMember(fieldAddr, ft->isReference() ? ft : declared, value, v); });
   else if (v->init)
     withMemberInitializer(addr, t, v, [&](Expr* value) { initializeFrom(fieldAddr, ft, value, v, scalarContext(ft, v->bracedInit)); });
+  else if (reference) // (a null reference until 2026-12-22, silently)
+    fail(at, "the reference member " + (v->name.empty() ? std::string("?") : sym(v->name.last().symbol)) + " of " + types.toString(types.unqualified(t), &symbols) +
+                 " is given no value here and has no default member initializer: a reference is bound where its object is made ([dcl.init.aggr] 5)");
   else if (isClass(ft))
     defaultConstruct(fieldAddr, ft, at);
   else if (global.enumWithConstructors(ft))

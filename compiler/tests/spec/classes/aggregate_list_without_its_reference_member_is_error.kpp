@@ -1,0 +1,42 @@
+// spec: a reference member that an aggregate's list gives no value, and that has no default member initializer, is an error ([dcl.init.aggr] 5: no reference is initialized from an empty list), in order and by names, in a variable, a temporary, `new` and a member's own list (`7 7` from the ones that are right)
+// found reading designators of anonymous members (2026-12-22): the reference was null, silently, and its first use a crash
+// error: aggregate_list_without_its_reference_member_is_error.kpp:16: error: the reference member r of R is given no value here
+// error: aggregate_list_without_its_reference_member_is_error.kpp:21: error: the reference member r of R is given no value here
+// error: aggregate_list_without_its_reference_member_is_error.kpp:24: error: the reference member r of R is given no value here
+// error: aggregate_list_without_its_reference_member_is_error.kpp:27: error: the reference member r of R is given no value here
+// error: aggregate_list_without_its_reference_member_is_error.kpp:32: error: the reference member r of R is given no value here
+struct R { i32 b; i32& r; };
+i32 global = 7;
+struct WithDefault { i32 b; i32& r = global; };
+struct Outer { R inner; };
+
+i32 inOrder()
+{
+  // (one error for each function: the rest of its body is not generated)
+  R made{1};
+  return made.b;
+}
+i32 byName()
+{
+  R made{.b = 1};
+  return made.b;
+}
+i32 temporary() { return R{1}.b; }
+i32 allocated()
+{
+  R* made = new R{1};
+  return made->b;
+}
+i32 nested()
+{
+  Outer made{{1}};
+  return made.inner.b;
+}
+
+i32 main()
+{
+  R whole{1, global};
+  WithDefault defaulted{1};
+  std::println(whole.r, " ", defaulted.r, " ", inOrder() + byName() + temporary() + allocated() + nested());
+  return 0;
+}
