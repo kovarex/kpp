@@ -4746,20 +4746,28 @@ auto GlobalScope::Impl::candidateRejection(FunctionDecl* f, const std::vector<co
   Subst deduced = classSubst ? *classSubst : Subst{};
   size_t givenCount = deduced.pairs.size();
   deduceCall(f, ft, argTypes, deduced);
-  FormingNote inDefault;
-  if (!deductionsAgree(f, ft, argTypes, deduced, givenCount) || (!fillDefaultTemplateArgs(f, deduced, &inDefault) && inDefault.why.empty()))
+  if (!deductionsAgree(f, ft, argTypes, deduced, givenCount))
     return {};
-  if (!inDefault.why.empty())
-    return "a default template argument of it does not form, as " + inDefault.why;
+  FormingNote inDefault;
+  const bool filled = fillDefaultTemplateArgs(f, deduced, &inDefault);
   std::string with;
   for (Decl* tp : f->templateParams)
   {
     const Ty* t = deduced.find(tp);
     if (!t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
-      return {};
+    {
+      if (filled || !static_cast<TemplateParamDecl*>(tp)->defaultArg)
+        return {};
+      continue;
+    }
     uint32_t name = static_cast<TemplateParamDecl*>(tp)->name;
     with += (with.empty() ? "" : ", ") + std::string(name == UINT32_MAX ? "?" : symbols.name(name)) + " = " + types.toString(t, &symbols);
   }
+  // (`typename U = typename T::Id` of a T without an Id, or with a private one; `EnableIf<(sizeof(T) > 8), i32>::type = 0`:
+  // until 2026-12-22 only "codegen does not support a call that did not resolve yet")
+  if (!filled || !inDefault.why.empty())
+    return (with.empty() ? "" : "with " + with + ", ") + "a template parameter's default argument or type does not form" +
+           (inDefault.why.empty() ? "" : ", as " + inDefault.why);
   for (size_t i = 0; i < argTypes.size() && i < ft->args.size() && i < packAt; ++i)
   {
     const Ty* pt = substitute(ft->args[i], deduced);
