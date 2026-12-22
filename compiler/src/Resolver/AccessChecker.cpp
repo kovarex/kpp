@@ -1527,11 +1527,12 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
     bool member = v->parent && v->parent->kind == NodeKind::ClassDecl;
     Span<Decl*> classParams = member ? effectiveParams(v->parent) : Span<Decl*>{};
     const Subst* memberArgs = classSubst;
+    Subst whole;
     if (!memberArgs && ctx.subst)
       for (Decl* p : classParams)
         if (ctx.subst->find(p))
         {
-          memberArgs = ctx.subst;
+          memberArgs = withPacksWhole(ctx, whole, &classParams);
           break;
         }
     // `static const int LIMIT;` in the class, `const int Gui::LIMIT = 21;` outside; of an instance
@@ -1622,8 +1623,12 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
     constRequired = true;
     // In the enum's own scope: `GENERIC = NOTHING` names an earlier enumerator of an enum class.
     // Of the instance it is named through (`Flag<A>::Enum`, `Tm<3>::value`, its value written from
-    // the template's parameters: `enum { value = N * 2 };`); the enum alone where none is bound.
-    const Subst* instance = classSubst ? classSubst : ctx.subst;
+    // the template's parameters: `enum { value = N * 2 };`); the enum alone where none is bound. Named alone in an expansion's
+    // pattern it is the class's with its packs whole: until 2026-12-22 `Nums<(size<Ts> * Count)...>` with `enum { Count =
+    // Types<Ts...>::size };` counted the one element, silently.
+    Subst whole;
+    const Span<Decl*> own = effectiveParams(e);
+    const Subst* instance = classSubst ? classSubst : withPacksWhole(ctx, whole, &own);
     const Ty* enumType = enumTypeIn(e, instance);
     if (types.isDependent(enumType))
     {
