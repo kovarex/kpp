@@ -1735,7 +1735,7 @@
     bool cTopLevelRangesRead = false;
     const std::string* cOwnConstant(const std::string& name, int depth = 0)
     {
-      bool scope = isScopeHeader();
+      bool scope = isScopeHeader;
       if (!in.c || (in.path.extension() != ".c" && !scope) || !cWrittenOutMacros || !cWrittenOutMacros->count("*") || depth > 16)
         return nullptr;
       if (scope && cStandardName(name))

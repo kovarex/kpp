@@ -65,7 +65,7 @@
     std::string macroToKpp(const std::string& line, uint32_t offset)
     {
       std::string out = macroToKppText(line, offset);
-      if (!isScopeHeader() || !atFileScope(offset))
+      if (!isScopeHeader || !atFileScope(offset))
         return out;
       size_t p = line.find("define") + 6;
       while (p < line.size() && isspace((unsigned char)line[p]))
@@ -428,7 +428,7 @@
       if (!functionLike)
         if (const std::string* value = cOwnConstant(name))
         {
-          if (isScopeHeader())
+          if (isScopeHeader)
           {
             // (the scope's: its users write zstd::ZSTD_CONTENTSIZE_UNKNOWN, its files the name)
             counts.add("C macro constants of the interface written constants of the library's scope");

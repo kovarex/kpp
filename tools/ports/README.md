@@ -32,7 +32,7 @@ below `libraries/NAME/`, and those of a library the recipe uses below `libraries
 | `defines.txt` | the defines the library's C build compiles with, `NAME` or `NAME=VALUE` a line |
 | `defines-windows.txt`, `defines-linux.txt`, `defines-freebsd.txt` | one platform's defines besides those (`convert.py` adds them to that platform's conversion and takes their names out of its `undefined.txt`) |
 | `undefined.txt` | the names the `#if` lines test that no build of the library defines; the conversion stops at any other undefined name |
-| `interface.txt` | the headers that are the library's interface, converted into its scope: a program writes `zlib::deflate` |
+| `interface.txt` | the headers that are the library's interface, converted into its scope: a program writes `zlib::deflate`. A header a line, by its name, or by the end of its path where another file of the conversion has its name (OpenSSL's `include/openssl/evp.h`, beside its `include/crypto/evp.h`); a line that names no file, or two, is an error |
 | `private-names.txt` | names the library keeps to its own files that the program declares too, renamed with their file's name |
 | `includes.txt` | its include directories, below `libraries/NAME/` (`.`, `../zlib`) |
 | `inputs.txt` | other libraries' C interfaces it reads, parsed with it and not written, below `libraries/` (`zlib/zlib.h`) |

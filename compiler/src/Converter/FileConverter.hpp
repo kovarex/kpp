@@ -1635,7 +1635,6 @@
         return std::nullopt;
       return failure;
     }
-    bool isScopeHeader() const { return in.c && cScopeHeaders && cScopeHeaders->count(in.path.filename().string()); }
     bool redeclaresScopedName(Decl* d) const
     {
       return scopedLibraryNames && !scopedLibraryNames->empty() && redeclaresScoped(d, symbols, *scopedLibraryNames, in.c);
@@ -1645,7 +1644,7 @@
     // rescans: ZSTD_VERSION_STRING stringizes ZSTD_LIB_VERSION's numbers, "1.4.0".)
     bool cNamedConstant(const std::string& name)
     {
-      return cOwnConstant(name) || (cScopeConstants && cScopeConstants->count(name) && !isScopeHeader());
+      return cOwnConstant(name) || (cScopeConstants && cScopeConstants->count(name) && !isScopeHeader);
     }
     struct SuiteBlock
     {
@@ -4667,11 +4666,11 @@
     const std::map<std::string, std::string>* cConfiguredImports = nullptr; // and what an include of one imports instead
     const CMacros* cMacros = nullptr; // C: the macros the parse saw through, also inside macro expansions
     const std::set<std::string>* cWrittenOutMacros = nullptr; // C: macro constants written out at their uses, not made constants ("*": all)
-    // C: the library's interface headers converted into its scope (overrides/interface.txt, design.md
-    // 16: zstd's zstd.h), whose number macros are constants of the scope and whose function-like
-    // macros of values are functions; and the constants they made, by name, which every file's uses
-    // write by name.
-    const std::set<std::string>* cScopeHeaders = nullptr;
+    // C: whether the file is one of the library's interface headers, converted into its scope
+    // (overrides/interface.txt, design.md 16: zstd's zstd.h), whose number macros are constants of the
+    // scope and whose function-like macros of values are functions; and the constants they made, by
+    // name, which every file's uses write by name.
+    bool isScopeHeader = false;
     std::map<std::string, std::string>* cScopeConstants = nullptr;
     std::vector<std::string> scopeFunctions; // an interface header's functions, in its order
     // --convert-library: the scoped libraries this program uses, their names by library (design.md

@@ -1,0 +1,2 @@
+# The library's interface: a header given by its path.
+include/box/side.h
