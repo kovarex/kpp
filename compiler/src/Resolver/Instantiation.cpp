@@ -312,6 +312,26 @@ auto GlobalScope::Impl::instantiationOfBase(const Ty* t, Scope* cls, Scope* in, 
   return nullptr;
 }
 
+// Whether a specialisation can stand in class d's place: it has one, or is nested in a class template that has.
+static bool replaceableBySpecialisation(const Decl* d)
+{
+  for (; d && d->kind == NodeKind::ClassDecl; d = d->parent)
+    if (d->attributes & ATTR_Specialized)
+      return true;
+  return false;
+}
+
+auto GlobalScope::Impl::replaceableBefore(Scope* cls, Scope* in, int depth) -> bool
+{
+  if (!cls || cls == in || depth > maxNestedLevels || cls->baseTypes.empty())
+    return false;
+  ensureBases(cls, depth);
+  for (Scope* b : cls->baseScopes)
+    if (b && b != cls && b != in && (replaceableBySpecialisation(b->owner) ? isBaseScope(in, b) : replaceableBefore(b, in, depth + 1)))
+      return true;
+  return false;
+}
+
 auto GlobalScope::Impl::lookupThroughBaseInstances(const Ty* t, uint32_t symbol, Lookup& l, int depth) -> void
 {
   if (!t || t->kind != TyKind::Class || !t->decl || depth > maxNestedLevels || types.isDependent(t))
@@ -326,15 +346,13 @@ auto GlobalScope::Impl::lookupThroughBaseInstances(const Ty* t, uint32_t symbol,
     // specialisation can be replaced too, with it: `SelectIfImpl<C>::template Apply<T1, T2>` is
     // the primary's Apply for one C and SelectIfImpl<false>'s for another (until 2026-12-02 the
     // primary's member was every instance's, silently: `SelectIfCond<false, i32, f64>::which` 1).
+    // So is a class that the primary of such a template derives from, `template<typename C, typename D> struct Impl :
+    // Own`: the member of a partial specialization that does not derive from Own, or whose own hides Own's (until
+    // 2026-12-22 `Holder<i32>::value` with `template<typename C> struct Holder : Impl<C, bool>` was Own's, silently).
     Scope* in = l.foundIn;
-    auto replaceable = [](const Decl* d)
-    {
-      for (; d && d->kind == NodeKind::ClassDecl; d = d->parent)
-        if (d->attributes & ATTR_Specialized)
-          return true;
-      return false;
-    };
-    if (!in || in == cls || in->kind != ScopeKind::Class || !in->owner || !replaceable(in->owner) || instantiationOfBase(t, cls, in, depth + 1))
+    if (!in || in == cls || in->kind != ScopeKind::Class || !in->owner)
+      return;
+    if (!replaceableBefore(cls, in, depth + 1) && (!replaceableBySpecialisation(in->owner) || instantiationOfBase(t, cls, in, depth + 1)))
       return;
   }
   Lookup instead;

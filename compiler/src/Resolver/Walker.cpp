@@ -6602,8 +6602,11 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
         reportTwoInstances(l, nullptr, symbol, token, self);
     // A class template's bases are linked to its scope once, without its arguments, so a base
     // the arguments choose (`struct X : BoolConstant<B>`, `Conditional<c, Value<T>, T>`) is
-    // missing there or is some other class: an instantiation's members come from its own bases.
-    if (!t->args.empty() && !types.isDependent(t) && !cls->baseTypes.empty())
+    // missing there or is some other class: an instantiation's members come from its own bases. So do those of any class
+    // that has, on the way to the class the member was found in, an instance that may be a specialization (replaceableBefore).
+    const bool replaceable = found && l.foundIn && l.foundIn != cls && l.foundIn->kind == ScopeKind::Class && !types.isDependent(t) &&
+                             impl.replaceableBefore(cls, l.foundIn, 0);
+    if ((!t->args.empty() || replaceable) && !types.isDependent(t) && !cls->baseTypes.empty())
     {
       bool viaOtherClass = false;
       if (found && l.foundIn && l.foundIn != cls && l.foundIn->kind == ScopeKind::Class)
@@ -6611,7 +6614,7 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
         foundInBase = instantiationOfBase(t, cls, l.foundIn, 0);
         viaOtherClass = !foundInBase;
       }
-      if ((!found && !l.absent) || viaOtherClass) // (a false `when` member's name stops it: design.md 19)
+      if ((!found && !l.absent) || viaOtherClass || replaceable) // (a false `when` member's name stops it: design.md 19)
         if (std::optional<MemberResult> viaBase = memberOfInstantiatedBases(t, cls, symbol, token))
           return *viaBase;
       // Found only in a base class template's scope that t does not derive from (the primary's, where t's base is a

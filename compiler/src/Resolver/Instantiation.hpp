@@ -77,6 +77,9 @@
   // (`template<int N> struct M : M<N - 1>`, whose own scope has no base, and M<0> a
   // specialisation: M<1>'s `type` is M<0>'s). Unchanged otherwise.
   void lookupThroughBaseInstances(const Ty* t, uint32_t symbol, Lookup& l, int depth);
+  // Whether a class template on the way from class scope cls to its base `in`, neither of them itself, has a specialisation:
+  // for some arguments that is the base instead, with members that hide in's, or without in for a base.
+  bool replaceableBefore(Scope* cls, Scope* in, int depth);
   // The lookup of symbol in t's base instances (lookupThroughBaseInstances applied to each): the
   // first that has it, ambiguousWith set when another has another member of the name; false when
   // none does.
