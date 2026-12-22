@@ -162,6 +162,27 @@ namespace host
   // its stdout into out, its stderr into the file errorsTo when given, else this process's. Its exit code; -1 when it
   // could not be started. Windows: read and waited for to its end.
   int readUntilDone(const std::vector<std::string>& command, const std::filesystem::path& errorsTo, std::string& out);
+  // A program started before its arguments are known, so that it has loaded itself by then: `PROGRAM FIRST... @/dev/fd/N`, whose
+  // response file is a pipe (a linker beside the build whose objects it links). The end of one that finish gave no
+  // arguments ends the program. Windows: none is started.
+  class EarlyProgram
+  {
+  public:
+    EarlyProgram() = default;
+    EarlyProgram(const EarlyProgram&) = delete;
+    EarlyProgram& operator=(const EarlyProgram&) = delete;
+    ~EarlyProgram();
+    void start(const std::string& program, const std::vector<std::string>& first);
+    // Whether program was started and waits.
+    bool waits(const std::string& program) const { return process_ != -1 && program == program_; }
+    // The response file's text for it: runs it to its end, its exit code.
+    int finish(const std::string& response);
+
+  private:
+    std::string program_;
+    intptr_t process_ = -1;
+    [[maybe_unused]] int arguments_ = -1; // (the pipe's end to write to)
+  };
   // The child's side: takeDoneChannel at its start (the pipe kept from the processes it starts), sayDone(code) once
   // everything it writes is closed, right before it ends (its stdout and stderr let go too). Nothing without a channel.
   void takeDoneChannel();

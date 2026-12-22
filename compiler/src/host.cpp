@@ -439,6 +439,10 @@ namespace host
 
   int runCommandLine(const std::string& commandLine, const Run& how, std::string& why) { return runProcess(std::wstring(), commandLine, how, why); }
 
+  void EarlyProgram::start(const std::string&, const std::vector<std::string>&) {}
+  int EarlyProgram::finish(const std::string&) { return -1; }
+  EarlyProgram::~EarlyProgram() {}
+
   int runUntilDone(const std::string& program, const std::vector<std::string>& arguments, std::string& why) { return run(program, arguments, Run{}, why); }
 
   int readUntilDone(const std::vector<std::string>& command, const fs::path& errorsTo, std::string& out)
@@ -992,6 +996,82 @@ namespace host
     if (WIFEXITED(status))
       return WEXITSTATUS(status);
     return WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 1;
+  }
+
+  void EarlyProgram::start(const std::string& program, const std::vector<std::string>& first)
+  {
+    int ends[2];
+    if (process_ != -1 || access("/dev/fd/0", F_OK) != 0 || !closedInChildren(ends))
+      return;
+    constexpr int childEnd = 199;
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_adddup2(&actions, ends[0], childEnd);
+    std::vector<std::string> words{program};
+    words.insert(words.end(), first.begin(), first.end());
+    words.push_back("@/dev/fd/" + std::to_string(childEnd));
+    std::vector<char*> args;
+    for (std::string& w : words)
+      args.push_back(w.data());
+    args.push_back(nullptr);
+    pid_t pid = 0;
+    int error = posix_spawnp(&pid, program.c_str(), &actions, nullptr, args.data(), environ);
+    posix_spawn_file_actions_destroy(&actions);
+    close(ends[0]);
+    if (error != 0)
+    {
+      close(ends[1]);
+      return;
+    }
+    program_ = program;
+    process_ = pid;
+    arguments_ = ends[1];
+  }
+
+  int EarlyProgram::finish(const std::string& response)
+  {
+    // (a program that ended meanwhile reads nothing: the write fails, with a SIGPIPE taken here, and its exit code tells)
+    sigset_t broken, before;
+    sigemptyset(&broken);
+    sigaddset(&broken, SIGPIPE);
+    pthread_sigmask(SIG_BLOCK, &broken, &before);
+    for (size_t at = 0; at < response.size();)
+    {
+      ssize_t n = write(arguments_, response.data() + at, response.size() - at);
+      if (n < 0 && errno == EINTR)
+        continue;
+      if (n < 0 && errno == EPIPE)
+      {
+        int signal = 0;
+        sigwait(&broken, &signal);
+      }
+      if (n <= 0)
+        break;
+      at += size_t(n);
+    }
+    pthread_sigmask(SIG_SETMASK, &before, nullptr);
+    close(arguments_);
+    int status = 0;
+    while (waitpid(pid_t(process_), &status, 0) < 0 && errno == EINTR)
+    {
+    }
+    process_ = -1;
+    return exitCodeOf(status);
+  }
+
+  EarlyProgram::~EarlyProgram()
+  {
+    if (process_ == -1)
+      return;
+    kill(pid_t(process_), SIGKILL);
+    close(arguments_);
+    std::thread([pid = pid_t(process_)]
+    {
+      int status = 0;
+      while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+      {
+      }
+    }).detach(); // (its end beside what comes next)
   }
 
   int runUntilDone(const std::string& program, const std::vector<std::string>& arguments, std::string& why)

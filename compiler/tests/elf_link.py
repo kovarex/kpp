@@ -6,6 +6,9 @@
 # - with a clang that does not answer (a script that fails for `-###`), the link goes through clang, and there is no
 #   EXE.link.lld.rsp;
 # - a link that fails is an error of the build with the linker's message.
+# And a project's builds after its first: ld.lld is started beside kpp's build and reads its arguments from a pipe
+# (Project/Build.cpp, host::EarlyProgram). Such a build links the program with its edit; one that changes nothing, or
+# whose compile fails, says nothing of the linker, which it ends.
 # usage: python3 compiler/tests/elf_link.py [KPP]   (a Linux host; KPP: compiler/build/kpp without one)
 import os
 import re
@@ -28,6 +31,50 @@ MAIN = """i32 main()
 
 def printed(exe):
     return subprocess.run([exe], capture_output=True, text=True).stdout if os.path.exists(exe) else ''
+
+
+PROJECT = """void build(Project& project)
+{
+  project.executable("app", {"src"});
+}
+"""
+
+
+def project(kpp, clang, folder, failures):
+    work = os.path.join(folder, 'a project')
+    tools = os.path.join(folder, 'tools')
+    log = os.path.join(folder, 'linked')
+    os.makedirs(os.path.join(work, 'src'))
+    os.makedirs(tools)
+    linker = subprocess.run([clang, '-print-prog-name=ld.lld'], capture_output=True, text=True).stdout.strip()
+    # clang's driver is told to take its programs from tools/ first, whose ld.lld writes down how it was run.
+    for name, text in [('ld.lld', 'echo "$@" >> "%s"\nexec "%s" "$@"' % (log, linker)), ('clang', 'exec "%s" -B "%s" "$@"' % (clang, tools))]:
+        with open(os.path.join(tools, name), 'w') as f:
+            f.write('#!/bin/sh\n' + text + '\n')
+        os.chmod(os.path.join(tools, name), 0o755)
+
+    def build(main):
+        for file, text in [('build.kpp', PROJECT), ('src/part1.kpp', PART % (1, 10)), ('src/main.kpp', main)]:
+            with open(os.path.join(work, file), 'w') as f:
+                f.write(text)
+        open(log, 'w').close()
+        built = subprocess.run([kpp, 'app', 'debug', '--no-server'], cwd=work, env=dict(os.environ, KPP_CLANG=os.path.join(tools, 'clang')),
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        with open(log) as f:
+            return built, f.read().split('\n')[:-1]
+
+    program = 'i32 main()\n{\n  std::println(part1(%s));\n  return 0;\n}\n'
+    # How each build runs the linker: 'itself' with a response file, 'early' with the pipe; 'ended' is a start that nothing
+    # links with (the kill may come before the script has written its line).
+    ways = {'itself': lambda runs: len(runs) == 1 and '@/dev/fd/' not in runs[0], 'early': lambda runs: len(runs) == 1 and '@/dev/fd/' in runs[0],
+            'ended': lambda runs: all('@/dev/fd/' in run for run in runs)}
+    for what, value, way in [('the first build', '1', 'itself'), ('an edit', '2', 'early'), ('no change', '2', 'ended'), ('an edit again', '3', 'early'),
+                             ('an edit with an error', 'nothing', 'ended')]:
+        built, runs = build(program % value)
+        said = printed(os.path.join(work, 'build', 'debug', 'app'))
+        if (value == 'nothing') != bool(built.returncode) or value != 'nothing' and said != '%d\n' % (int(value) + 10) or not ways[way](runs) or \
+           'ld.lld' in built.stdout.replace('clang and ld.lld', ''):
+            failures.append('a project, %s (exit %d): the program printed %r; ld.lld was run as %s; %s' % (what, built.returncode, said, runs, built.stdout))
 
 
 def main():
@@ -81,6 +128,7 @@ def main():
         built = build('failing', '--lib', os.path.join(work, 'missing.a'))
         if built.returncode == 0 or 'missing.a' not in built.stdout:
             failures.append('a library that is not there (exit %d): %s' % (built.returncode, built.stdout))
+        project(kpp, clang[1], folder, failures)
     for line in failures:
         print('FAIL: ' + line)
     print('elf link: %s' % ('%d failures' % len(failures) if failures else 'ld.lld run directly links what clang does, and clang does where its driver does not answer'))

@@ -368,6 +368,23 @@ namespace projects
     return 0;
   }
 
+  // A link command that runs ld.lld itself, `"PROGRAM" @"RESPONSE"` (elfLinkCommand): the two paths; none of another command.
+  static std::pair<std::string, std::string> ownLinker(const std::string& command)
+  {
+    size_t between = command.find("\" @\"");
+    if (command.empty() || command[0] != '"' || between == std::string::npos || !command.ends_with(".link.lld.rsp\""))
+      return {};
+    return {command.substr(1, between - 1), command.substr(between + 4, command.size() - between - 5)};
+  }
+
+  // The machine that a response file of ld.lld's links for (its `-m`); "" without one.
+  static std::string linkerMachine(const std::string& response)
+  {
+    const std::string option = "\"-m\"\n\"";
+    size_t at = response.find(option), end = at == std::string::npos ? at : response.find('"', at + option.size());
+    return end == std::string::npos ? "" : response.substr(at + option.size(), end - at - option.size());
+  }
+
   int buildProgram(const fs::path& root, const Description& d, const Program& p, const Request& request, CompileFunction compile)
   {
     fs::path exe = exeOf(root, p, request);
@@ -504,6 +521,13 @@ namespace projects
           librariesBuilt = runLibraries(jobs, lowered.get());
         librarySeconds = since(start);
       });
+    // The linker that the last link ran, started beside kpp's build where kpp runs ld.lld itself (elfLinkCommand): loading itself
+    // is 13 ms of it, 4% of a small edit of the game's.
+    fs::path command = exe.string() + ".link.command";
+    host::EarlyProgram linker;
+    if (auto [program, response] = ownLinker(readText(command)); !program.empty())
+      if (std::string machine = linkerMachine(readText(response)); !machine.empty())
+        linker.start(program, {"-m", machine}); // (without -m ld.lld reads the response file twice, first to look for one of Windows')
     std::vector<std::string> args = buildCommand(root, d, p, request);
     auto kppStart = Clock::now();
     int code = invoke(args, request.server, compile);
@@ -526,7 +550,7 @@ namespace projects
     // The link: kpp's command (it marks it pending when it built new objects), also when only a
     // C library changed (kpp replays an unchanged build, which does not link).
     double linkSeconds = 0;
-    fs::path pending = exe.string() + ".link.pending", command = exe.string() + ".link.command";
+    fs::path pending = exe.string() + ".link.pending";
     // Also when what the link writes is gone (the executable, a debug build's .pdb beside it, deleted
     // while the compile server kept the build): kpp's objects are all there (it replays a build only
     // then), so the link makes them again.
@@ -575,7 +599,9 @@ namespace projects
       // LNK1104 "cannot open file ..." unseen in the file). Cleared first, so that an earlier link's are never shown.
       fs::path linkOutput = exe.string() + ".link.txt";
       fs::remove(linkOutput, ec);
-      int rc = host::shell(readText(command));
+      std::string line = readText(command);
+      auto [program, response] = ownLinker(line);
+      int rc = linker.waits(program) ? linker.finish(readText(response)) : host::shell(line);
       linkSeconds = since(linkStart);
       if (rc != 0)
       {
