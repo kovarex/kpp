@@ -1,5 +1,4 @@
-// spec: a fold over a lambda, `([&] { use<Ts>(values); }(), ...)`, whose body names a pack outside an expansion there: a closure per element ([temp.variadic] 5), its body with that element's type, value and `if constexpr` branch, its default capture of that element; no class is named with the pack whole (View<A, B>, whose static assertion would fail). Every line is clang's and g++'s output of the C++ twin
-// (Unreal's PCGMetadataElementCommon.h: `([&] { RawBuffers[i].SetNumUninitialized(sizeof(T) * ChunkSize); if constexpr (!std::is_trivially_copyable_v<T>) ... }(), ...)`)
+// spec: a fold over a lambda, `([&] { use<Ts>(values); }(), ...)`, whose body names a pack outside an expansion there: a closure per element ([temp.variadic] 5), its body with that element's type, value and `if constexpr` branch, its default capture of that element; no class is named with the pack whole (View<A, B>, whose static assertion would fail). Every line is clang's and g++'s output of the C++ twin (Unreal's PCGMetadataElementCommon.h: `([&] { RawBuffers[i].SetNumUninitialized(sizeof(T) * ChunkSize); if constexpr (!std::is_trivially_copyable_v<T>) ... }(), ...)`)
 template<typename T, typename Size = i32>
 struct View
 {
