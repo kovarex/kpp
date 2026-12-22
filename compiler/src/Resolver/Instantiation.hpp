@@ -172,6 +172,14 @@
   UsingNameDecl* usingDeclarationOf(Scope* cls, uint32_t symbol);
   // The class u's qualifier names (`TBase<T>`) in cls's instance self (`TBase<f64>` in TDerived<f64>).
   const Ty* usingQualifierOf(UsingNameDecl* u, const Ty* self, Scope* cls, int depth);
+  // Of name, whose lookup l found a member that a class has by a using-declaration (`Derived<T>::Value` with `using
+  // Base<T>::Value;`): that member in the class the using-declaration's qualifier names, under the arguments of the instance
+  // that name's qualifier names, or that the code is in for a bare one, a specialization's where they pick one. named: that
+  // class's type, null where the arguments here name none; the lookup is empty where it declares no such member.
+  Lookup usingDeclaredMember(const QualifiedName& name, const Lookup& l, const TypeContext& ctx, int depth, const Ty*& named);
+  // l, name's lookup, with the using-declarations it found replaced by what they name: a class's or a namespace's functions
+  // (kept in functions), a class's one variable. As it is where it found none, or where they name something else.
+  Lookup namedThroughUsings(const QualifiedName& name, const Lookup& l, const TypeContext& ctx, int depth, std::vector<Entry>& functions);
 
   // For `Vector<int>::iterator`: the substitution of the instantiation the qualifier names
   // (its innermost part with template arguments), or of the base the member was found in
