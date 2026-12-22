@@ -2187,15 +2187,17 @@
     // here (`Entry` for Space<M>::Shard::Entry), the same in every instance. Empty for any other type.
     std::string spelledInTheTemplateWalked(const Ty* t);
     // A type as kpp code writes it (`Pair<BlueprintRecordID, f32>`, `geo::Point*`, `Timer<Calendar>::Trigger`), or
-    // empty where it cannot (a partial specialization's own arguments, a function type); and the namespaces and
-    // classes before a name declared in d (`CircuitNetworkHelper::`), none where they cannot be written.
-    std::string kppSpelling(const Ty* t, int depth = 0);
+    // empty where it cannot (a closure's, a class local to another function); and the namespaces and
+    // classes before a name declared in d (`CircuitNetworkHelper::`), none where they cannot be written. declarator is what
+    // stands behind the type's name so far, `*` of `i32*` or ` (*)(f32)` of `i32 (*)(f32)`.
+    std::string kppSpelling(const Ty* t, int depth = 0, const std::string& declarator = {});
     // An enumeration's value as a template argument is written: its first enumerator of that value, `eAlpha::Premultiplied`
     // (until 2026-12-22 the number, `ColorSceneLinear4f<1>`, which no enumeration's parameter takes).
     std::string kppEnumeratorSpelling(const Ty* type, int64_t value, int depth);
     // Class or enumeration d of an instance with these arguments (as a Ty's, effectiveParams'), as kpp code writes it:
     // a member of a class template's instance after that instance (`game::Timer<i32>::Box<f64>`, the enclosing
-    // instance's arguments first), a full specialization by its template and the arguments it writes (`Order<void>`).
+    // instance's arguments first), a specialization by its template and the arguments that this has (`Order<void>`,
+    // `Vec<i32, 2>` of a partial `Vec<T, 2>`).
     std::string kppDeclSpelling(Decl* d, const std::vector<const Ty*>& args, int depth);
     // Whether class or enumeration d has no name, or is a member of a class that has none: `struct { i32 a; } place;`, whose
     // name is the parser's (`__anon6c1f0e2a_3`, Parser::anonymousName), which no kpp code writes.
