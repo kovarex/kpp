@@ -779,10 +779,13 @@ auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Va
   if (slots.size() != info.captured.size())
     unsupported(l, "a lambda whose captures differ from its closure's");
   std::string slot = into.empty() ? newObjectSlot(t, l) : into;
+  if (l == extendingObject)
+    extendingParts.insert(slot);
   InlineParts parts(*this, l); // (each capture made is destroyed if a later one's copy throws)
   for (size_t i = 0; i < info.captured.size(); ++i)
   {
     std::string field = gep(info.structName, slot, uint32_t(i));
+    partOf(field, slot); // (`[l = InitializerList<T>{a, b}]`: the array of a variable's closure lives as long as it)
     Decl* d = slots[i].decl;
     if (!d)
     {
@@ -801,6 +804,7 @@ auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Va
         if (at >= slots.size() || slots[at].decl != d)
           unsupported(l, "an init-capture pack whose elements are not the closure's");
         std::string elementField = gep(info.structName, slot, uint32_t(at));
+        partOf(elementField, slot);
         if (slots[at].byRef)
           append(fn, "  store ptr ", lvalue(slots[at].init), ", ptr ", elementField, "\n");
         else

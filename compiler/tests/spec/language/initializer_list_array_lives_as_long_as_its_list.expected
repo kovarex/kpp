@@ -1,0 +1,31 @@
+| not run 7
+| not run 0
+| not run 8
+| not run 9
++1 +2 -2 -1 | the statement's 12
++1 +2 +3 -3 -2 -1 | the statement's 123
++2 +3 -3 -2 | the statement's 23
++1 +2 +1 +2 -2 -1 -2 -1 | the statement's 30
++30 -30 +29 -29 +28 -28 | each pass's 28
++1 +2 +3 | a list of lists 123
+-3 -2 -1 +1 +2 +3 | an array of lists 24
+-3 -2 -1 +2 +3 | a chosen list 23
+-3 -2 +2 +3 | a chosen aggregate 203
+-3 -2 +1 +2 | a default member initializer's 13
+-2 -1 +1 +2 | a nested one's 13
+-2 -1 +1 +2 +1 +2 | an array's elements' 28
+-2 -1 -2 -1 +1 +2 | beside a constructor 15
+-2 -1 +1 +2 -2 -1 | a constructor's 12
++1 +2 | a captured list 12
+-2 -1 +1 +2 | a reference to a list 12
+-2 -1 +2 +3 | a reference to a chosen aggregate 203
+-3 -2 +1 +2 +3 | a reference to a member 23
+-3 -2 -1 +1 +2 +3 | a range's 2
+| a range's 3
+-3 -2 -1 +1 +2 +3 | a range of lists 1
+| a range of lists 23
+-3 -2 -1 
++1 +2 +3 +13 -3 -2 -1 | thrown 13
++1 +2 +3 +6 +7 +1 +2 | statics 123 607 13
+| statics 123 607 13
+-2 -1 -7 -6 -3 -2 -1 

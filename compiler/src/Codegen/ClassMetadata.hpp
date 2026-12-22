@@ -36,13 +36,20 @@
     std::vector<const Ty*> argTypesOf(Span<Expr*> args);
 
     bool isInitializerListType(const Ty* t);
+    // Whether an object of type t holds an InitializerList: it is one, or an element of an array, a base or member of a class,
+    // an alternative of a typed union or a closure's captured value is.
+    bool holdsList(const Ty* t, Node* at);
+    std::unordered_map<const Ty*, bool> listCache; // its answers of classes
+    std::unordered_set<const Ty*> listPending;     // the classes whose answers are being computed
+    bool listGuessed = false;                      // one of them was reached again inside its own answer (a boxed alternative)
 
     // `{a, b, c}` for an InitializerList<E> parameter: the elements in a temporary array, the list
     // object (a pointer and a count) pointing at them; both live to the end of the statement.
-    // variable: the address of a variable the list initializes (`InitializerList<int> v = {1, 2}`,
-    // `auto names = {"a", "b"}`), whose array lives as long as it does, as C++ extends it: in the
-    // function's frame for a local, in static storage for a global or a static local.
-    std::string initializerListTemporary(const Ty* listTy, BraceInitExpr* b, Node* at, const std::string& variable = "");
+    // object: the address of the InitializerList that the braces initialize. A variable's (`InitializerList<int> v = {1, 2}`,
+    // `auto names = {"a", "b"}`) or a part of one (extendingParts) keeps the array as long as the variable lives, as C++
+    // extends it: in the function's frame for a local, in static storage for a global or a static local. A temporary's
+    // (`f(InitializerList<T>{a, b})`, `f(Lists{{a}, {b}})`) is the statement's as well.
+    std::string initializerListTemporary(const Ty* listTy, BraceInitExpr* b, Node* at, const std::string& object = "");
 
     // A call's arguments packed for its Text parameter (design.md 14, BraceInitExpr::text): the
     // pieces in a temporary array, each the address of its argument (a temporary of the statement

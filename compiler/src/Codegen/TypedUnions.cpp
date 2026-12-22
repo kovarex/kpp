@@ -310,6 +310,7 @@ auto codegen::Emitter::constructAlternative(ClassDecl* c, const Ty* t, const std
   setTag(c, t, obj, c->alternatives.size(), at);
   const Ty* altTy = alternativeType(c, t, index, at);
   std::string addr = placeForAlternative(c, t, obj, index, at);
+  partOf(addr, obj);
   if (init)
     initializeFrom(addr, altTy, init, at);
   else if (isClass(altTy))

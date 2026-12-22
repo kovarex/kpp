@@ -84,20 +84,26 @@
     // prvalue initializes the object itself, [dcl.init.general] 17.6.1); a nested list and its
     // elements too (`Holder h{{1, 2}}`: the list a reference member binds), never those of a list
     // inside an element (a call's argument `f(Holder{T(2)})`, whose temporary dies with the
-    // statement). Empty for any other initializer.
+    // statement); those of both branches of a `?:` that makes the object. Empty for any other initializer.
     std::vector<const Expr*> extendedElementsOf(Expr* init, const Ty* cls, Node* at);
-    // The braces that make an InitializerList's array, its own (`{1, 2}`) or those of a list naming it
-    // (`InitializerList<i32>{1, 2}`); null for any other initializer.
-    static Expr* listOfInitializerList(Expr* init);
+    // The temporary object that init, a reference's initializer or a range-for's range, makes or names a part of
+    // (`Lists{...}`, `Lists{...}.names`), where it holds InitializerLists, whose arrays then live as long as it does
+    // (extendingObject); null for any other.
+    const Expr* boundObjectWithLists(Expr* init, Node* at);
+    // A variable's object at slot, of a class or an array, by its default construction, as initializeExtending: an
+    // InitializerList that a default member initializer makes keeps its array.
+    void defaultConstructVariable(const std::string& slot, const Ty* t, Node* at, const std::string& staticName, bool threadLocal);
     // While an object is initialised from a list whose elements' temporaries live as long as it
     // (extendedElementsOf): those elements (extendingElements), and how such a temporary of static
     // storage is named (staticName's ".temp<n>", n from count on, thread_local for one per thread:
     // staticTemporary); what was there before back at the end. keepInScope moves the temporaries a
     // local's initializer made that live as long as it from the statement's to the scope's, where
-    // they are destroyed after whatever is pushed there next (the object itself).
+    // they are destroyed after whatever is pushed there next (the object itself). object: the address of the object where
+    // InitializerLists are among its parts (holdsList, extendingParts), else empty.
     struct ExtendingScope
     {
-      ExtendingScope(Emitter& e, const std::vector<const Expr*>& elements, const std::string& staticName, bool threadLocal, uint32_t count);
+      ExtendingScope(Emitter& e, const std::vector<const Expr*>& elements, const std::string& staticName, bool threadLocal, uint32_t count,
+                     const std::string& object = std::string());
       ~ExtendingScope();
       void keepInScope();
 
@@ -107,7 +113,18 @@
       std::string outerStatic;
       bool outerThreadLocal;
       uint32_t outerCount;
+      std::set<std::string> outerParts;
+      const Expr* outerObject;
     };
+    // part is a part of the object at whole: of what a variable's initializer builds, where that is one (extendingParts).
+    void partOf(const std::string& part, const std::string& whole)
+    {
+      if (!extendingParts.empty() && extendingParts.count(whole))
+        extendingParts.insert(part);
+    }
+    // The temporary of static storage at addr that a static's or thread_local's initializer built: destroyed after the
+    // variable (staticTemporaries), or by an exception that leaves the initializer, which the next pass runs anew.
+    void keepStaticTemporary(const std::string& addr, const Ty* type, Node* at);
     // An object of static storage for a temporary that a reference of static storage keeps
     // (extendingStatic's name and a number), zero-initialised, never destroyed.
     std::string staticTemporary(const Ty* type, Node* at);

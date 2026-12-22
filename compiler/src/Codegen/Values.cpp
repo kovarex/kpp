@@ -1641,16 +1641,16 @@ auto codegen::Emitter::emitGlobalConstructor(VariableDecl* v, const std::string&
       // (temporaries of static storage, never destroyed: staticReferenceTarget)
       append(fn, "  store ptr ", staticReferenceTarget(v, name, t, init, at, perThread), ", ptr ", object, "\n");
     }
-    else if (builds && init && (isClass(t) || (t->kind == TyKind::Array && init->kind == NodeKind::BraceInitExpr)))
+    else if (builds && init && (isAggregate(t) || (t->kind == TyKind::Array && init->kind == NodeKind::BraceInitExpr)))
       initializeExtending(object, t, v, init, name, perThread);
     else if (builds && init)
       initializeFrom(object, t, init, at, scalarContext(t, def->bracedInit)); // (`bool g = x;` copies, `bool g{x};` does not)
     else if (builds && isClass(t))
-      defaultConstruct(object, t, at);
+      defaultConstructVariable(object, t, at, name, perThread);
     else if (builds && global.enumWithConstructors(t))
       constructEnum(object, t, {}, at); // `Dir d;` of static storage: a kpp enum's default constructor (kovarex, 2026-11-11)
     else if (builds && t->kind == TyKind::Array)
-      constructArray(object, t, at); // `static Style styles[3];`
+      defaultConstructVariable(object, t, at, name, perThread); // `static Style styles[3];`
     destroyTemps();
     if (perThread)
       registerThreadExits(object, t->isReference() ? types.voidType() : t, at); // destroyed when the thread ends ([basic.stc.thread] 2)

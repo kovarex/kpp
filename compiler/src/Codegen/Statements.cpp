@@ -303,22 +303,22 @@ auto codegen::Emitter::staticLocal(VariableDecl* v, const Ty* t) -> void
     giveBack.guardReset = guard;
     statementTemps.push_back(giveBack);
   }
-  std::vector<std::pair<std::string, const Ty*>> outerTemporaries = std::move(staticTemporaries); // (of a static inlined into another's initializer)
+  std::vector<Object> outerTemporaries = std::move(staticTemporaries); // (of a static inlined into another's initializer)
   staticTemporaries.clear();
   if (constantValue)
     ; // (its value is there)
   else if (isRef)
     append(fn, "  store ptr ", staticReferenceTarget(v, name, t, v->init, v, perThread), ", ptr ", object, "\n");
-  else if (v->init && (isClass(t) || (t->kind == TyKind::Array && v->init->kind == NodeKind::BraceInitExpr)))
+  else if (v->init && (isAggregate(t) || (t->kind == TyKind::Array && v->init->kind == NodeKind::BraceInitExpr)))
     initializeExtending(object, t, v, v->init, name, (v->flags & DF_ThreadLocal) != 0);
   else if (v->init)
     initializeFrom(object, t, v->init, v, scalarContext(t, v->bracedInit)); // (`static bool b = x;` copies, `static bool b{x};` does not)
   else if (isClass(t))
-    defaultConstruct(object, t, v);
+    defaultConstructVariable(object, t, v, name, perThread);
   else if (global.enumWithConstructors(t))
     constructEnum(object, t, {}, v); // `static Dir d;`: a kpp enum's default constructor (kovarex, 2026-11-11)
   else if (t->kind == TyKind::Array && needsConstruction(t, v))
-    constructArray(object, t, v);
+    defaultConstructVariable(object, t, v, name, perThread);
   destroyTemps(); // (the claim's cleanup with them: the initializer returned)
   if (perThread && !isRef)
     registerThreadExits(object, t, v); // destroyed when the thread ends ([basic.stc.thread] 2)
@@ -335,12 +335,12 @@ auto codegen::Emitter::extendedElementsOf(Expr* init, const Ty* cls, Node* at) -
   std::vector<const Expr*> elements;
   while (init && init->kind == NodeKind::ParenExpr)
     init = static_cast<ParenExpr*>(init)->inner;
-  // An InitializerList's own braces (`thread_local InitializerList<i32> list = {...}`, `= InitializerList<i32>{...}`): the
-  // array they make lives as long as the list, of static storage for a static's (initializerListTemporary).
-  if (cls && isInitializerListType(types.unqualified(cls)))
+  if (init && init->kind == NodeKind::ConditionalExpr)
   {
-    if (Expr* braces = listOfInitializerList(init))
-      elements.push_back(braces);
+    // `Holder h = c ? Holder{T(1)} : Holder{T(2)};`: the branch that runs initializes h itself (initializeFrom).
+    elements = extendedElementsOf(static_cast<ConditionalExpr*>(init)->then, cls, at);
+    std::vector<const Expr*> others = extendedElementsOf(static_cast<ConditionalExpr*>(init)->else_, cls, at);
+    elements.insert(elements.end(), others.begin(), others.end());
     return elements;
   }
   if (init && init->kind == NodeKind::FunctionalCastExpr)
@@ -376,11 +376,6 @@ auto codegen::Emitter::extendedElementsOf(Expr* init, const Ty* cls, Node* at) -
     if (!e)
       return;
     elements.push_back(e);
-    // (and the braces of one naming its InitializerList, `{InitializerList<i32>{1, 2}, 7}`, which make the member's array)
-    if (Expr* braces = e->kind == NodeKind::FunctionalCastExpr && e->ty && isInitializerListType(withCurrentArgs(types.unqualified(types.stripRef(e->ty))))
-                         ? listOfInitializerList(e)
-                         : nullptr)
-      elements.push_back(braces);
     if (e->kind == NodeKind::BraceInitExpr && !static_cast<BraceInitExpr*>(e)->text)
       for (Expr* a : static_cast<BraceInitExpr*>(e)->args)
         self(self, a);
@@ -390,26 +385,35 @@ auto codegen::Emitter::extendedElementsOf(Expr* init, const Ty* cls, Node* at) -
   return elements;
 }
 
-auto codegen::Emitter::listOfInitializerList(Expr* init) -> Expr*
+auto codegen::Emitter::boundObjectWithLists(Expr* init, Node* at) -> const Expr*
 {
-  while (init && init->kind == NodeKind::ParenExpr)
+  const Expr* object = temporaryOfSubobject(init);
+  while (!object && init && init->kind == NodeKind::ParenExpr)
     init = static_cast<ParenExpr*>(init)->inner;
-  if (init && init->kind == NodeKind::FunctionalCastExpr)
-  {
-    auto* c = static_cast<FunctionalCastExpr*>(init);
-    init = c->braced && c->args.size() == 1 ? c->args[0] : nullptr;
-  }
-  return init && init->kind == NodeKind::BraceInitExpr && !static_cast<BraceInitExpr*>(init)->text ? init : nullptr;
+  if (!object)
+    object = init;
+  if (!object || object->kind == NodeKind::BraceInitExpr || !object->ty || !object->ty->isKnown() || object->ty->isReference() ||
+      isLvalueExpression(object))
+    return nullptr;
+  const Ty* t = withCurrentArgs(types.unqualified(object->ty));
+  return !types.isDependent(t) && holdsList(t, at) ? object : nullptr;
 }
 
-codegen::Emitter::ExtendingScope::ExtendingScope(Emitter& e, const std::vector<const Expr*>& elements, const std::string& staticName, bool threadLocal, uint32_t count)
+codegen::Emitter::ExtendingScope::ExtendingScope(Emitter& e, const std::vector<const Expr*>& elements, const std::string& staticName, bool threadLocal, uint32_t count,
+                                                 const std::string& object)
   : e(e)
   , outerElements(e.extendingElements)
   , outerExtended(std::move(e.extendedTemporaries))
   , outerStatic(std::move(e.extendingStatic))
   , outerThreadLocal(e.extendingThreadLocal)
   , outerCount(e.extendingCount)
+  , outerParts(std::move(e.extendingParts))
+  , outerObject(e.extendingObject)
 {
+  e.extendingParts.clear();
+  if (!object.empty())
+    e.extendingParts.insert(object);
+  e.extendingObject = nullptr;
   e.extendedTemporaries.clear();
   e.extendingElements = &elements;
   e.extendingStatic = staticName;
@@ -424,6 +428,8 @@ codegen::Emitter::ExtendingScope::~ExtendingScope()
   e.extendingStatic = std::move(outerStatic);
   e.extendingThreadLocal = outerThreadLocal;
   e.extendingCount = outerCount;
+  e.extendingParts = std::move(outerParts);
+  e.extendingObject = outerObject;
 }
 
 auto codegen::Emitter::ExtendingScope::keepInScope() -> void
@@ -442,20 +448,49 @@ auto codegen::Emitter::ExtendingScope::keepInScope() -> void
 auto codegen::Emitter::initializeExtending(const std::string& slot, const Ty* t, VariableDecl* v, Expr* init, const std::string& staticName, bool threadLocal,
                                            ConversionContext arrayContext) -> void
 {
-  std::vector<const Expr*> elements = extendedElementsOf(init, t, v);
+  std::vector<const Expr*> elements;
+  if (!isLambda(t))
+    elements = extendedElementsOf(init, t, v);
   // A class's `T x = v;` and `= Holder{...}` copy-initialize (`T x(v)` and `T x{v}` are a cast and a
   // list, each its own path); an array as its caller says.
-  ConversionContext context = !isClass(t) ? arrayContext
+  ConversionContext context = isLambda(t) ? ConversionContext::Unknown
+                              : !isClass(t) ? arrayContext
                               : elements.empty() || init->kind != NodeKind::BraceInitExpr ? ConversionContext::Copy
                                                                                          : ConversionContext::Unknown;
-  if (elements.empty())
+  const bool lists = holdsList(t, v);
+  if (elements.empty() && !lists)
   {
     initializeFrom(slot, t, init, v, context);
     return;
   }
-  ExtendingScope extending(*this, elements, staticName, threadLocal, 0);
+  ExtendingScope extending(*this, elements, staticName, threadLocal, 0, lists ? slot : std::string());
   initializeFrom(slot, t, init, v, context);
   extending.keepInScope(); // (a local's: destroyed when its scope ends, after v, pushed after them)
+}
+
+auto codegen::Emitter::defaultConstructVariable(const std::string& slot, const Ty* t, Node* at, const std::string& staticName, bool threadLocal) -> void
+{
+  const std::vector<const Expr*> none;
+  std::optional<ExtendingScope> extending;
+  if (holdsList(t, at))
+    extending.emplace(*this, none, staticName, threadLocal, 0, slot);
+  if (t->kind == TyKind::Array)
+    constructArray(slot, t, at);
+  else
+    defaultConstruct(slot, t, at);
+  if (extending)
+    extending->keepInScope();
+}
+
+auto codegen::Emitter::keepStaticTemporary(const std::string& addr, const Ty* type, Node* at) -> void
+{
+  if (!needsDestruction(type, at))
+    return;
+  Object made{addr, type};
+  made.staticStorage = true;
+  staticTemporaries.push_back(made);
+  made.unwindOnly = true;
+  statementTemps.push_back(made);
 }
 
 auto codegen::Emitter::staticTemporary(const Ty* type, Node* at) -> std::string
@@ -465,8 +500,6 @@ auto codegen::Emitter::staticTemporary(const Ty* type, Node* at) -> std::string
                 alignSuffix(type, 0, at) + "\n");
   if (extendingThreadLocal)
     name = threadLocalAddress(name); // (this thread's)
-  if (needsDestruction(type, at))
-    staticTemporaries.push_back({name, type}); // (destroyed at the program's or the thread's exit, after the variable)
   return name;
 }
 
@@ -555,6 +588,8 @@ auto codegen::Emitter::staticReferenceTarget(VariableDecl* v, const std::string&
     extendingThreadLocal = perThread;
     extendingCount = temporaries++;
     std::string made = staticTemporary(type, at);
+    if (needsDestruction(type, at))
+      staticTemporaries.push_back({made, type}); // (destroyed at the program's or the thread's exit)
     extendingStatic.clear();
     return made;
   };
@@ -592,11 +627,12 @@ auto codegen::Emitter::staticReferenceTarget(VariableDecl* v, const std::string&
   // it, `static const Holder& r = Holder{T(1)};`, as a static so initialised keeps them; until
   // 2026-11-08 they died at the end of the initializer)
   std::vector<const Expr*> elements = extendedElementsOf(init, made, at);
-  if (elements.empty())
+  const bool lists = holdsList(made, at);
+  if (elements.empty() && !lists)
     initializeFrom(object, made, init, at);
   else
   {
-    ExtendingScope extending(*this, elements, name, perThread, temporaries);
+    ExtendingScope extending(*this, elements, name, perThread, temporaries, lists ? object : std::string());
     initializeFrom(object, made, init, at);
   }
   return derived ? convert(Value{object, made}, target, at).text : object;
@@ -786,7 +822,7 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
         // destroyed after it, as below)
         std::vector<const Expr*> elements = extendedElementsOf(init, target, v);
         {
-          ExtendingScope extending(*this, elements, std::string(), false, 0);
+          ExtendingScope extending(*this, elements, std::string(), false, 0, holdsList(target, v) ? tmp : std::string());
           initializeFrom(tmp, target, init, v);
           extending.keepInScope();
         }
@@ -833,8 +869,12 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
           (sameClass(initTy, target, v) || basePath(initTy, target, basePathOfInit, v)))
         elements = extendedElementsOf(init, initTy, v);
       std::optional<ExtendingScope> extending;
-      if (!elements.empty())
+      const Expr* listsOf = boundObjectWithLists(init, v);
+      if (!elements.empty() || listsOf)
+      {
         extending.emplace(*this, elements, std::string(), false, 0);
+        extendingObject = listsOf;
+      }
       Value o = rvalue(init);
       if (extending)
       {
@@ -876,7 +916,13 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
         element = element->inner;
       if (t->kind != TyKind::RRef && !array->isConst && !element->isConst)
         fail(v, "the " + types.toString(t, &symbols) + " variable given a temporary array: a non-const lvalue reference binds only an array, never a temporary made for it");
-      addr = arrayTemporary(init, array, v);
+      {
+        const std::vector<const Expr*> none; // (its elements' lists live as long)
+        ExtendingScope extending(*this, none, std::string(), false, 0);
+        extendingObject = holdsList(array, v) ? init : nullptr;
+        addr = arrayTemporary(init, array, v);
+        extending.keepInScope();
+      }
       for (size_t i = statementTemps.size(); i-- > tempsBefore;)
         if (statementTemps[i].addr == addr)
         {
@@ -902,14 +948,14 @@ auto codegen::Emitter::declareLocal(VariableDecl* v) -> void
     constant = staticConstant(v, t);
   if (constant)
     append(fn, "  store ", llType(t, v), " ", *constant, ", ptr ", slot, "\n");
-  else if (v->init && (isClass(t) || (t->kind == TyKind::Array && v->init->kind == NodeKind::BraceInitExpr))) // (`Holder hs[2] = {{T(1)}, {T(2)}}` keeps its T's too, as clang and g++ do; until 2026-11-08 they died with the declaration)
+  else if (v->init && (isAggregate(t) || (t->kind == TyKind::Array && v->init->kind == NodeKind::BraceInitExpr))) // (`Holder hs[2] = {{T(1)}, {T(2)}}` keeps its T's too, as clang and g++ do; until 2026-11-08 they died with the declaration)
     initializeExtending(slot, t, v, v->init, "", false, v->bracedInit ? ConversionContext::Direct : ConversionContext::Copy);
   else if (v->init)
     initializeFrom(slot, t, v->init, v, scalarContext(t, v->bracedInit)); // (`T x = v;` and `T x = {v};` copy-initialize, `T x{v}` does not; `T x(v)` is a cast)
   else if (isClass(t))
-    defaultConstruct(slot, t, v);
+    defaultConstructVariable(slot, t, v, "", false);
   else if (t->kind == TyKind::Array && needsConstruction(t, v))
-    constructArray(slot, t, v); // `StringView text[2];`
+    defaultConstructVariable(slot, t, v, "", false); // `StringView text[2];`
   else
     storeZero(t, slot, v);
   if (needsDestruction(t, v))

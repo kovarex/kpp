@@ -25,16 +25,36 @@ auto codegen::Emitter::destroyTempsFrom(size_t mark) -> void
   statementTemps.resize(mark);
 }
 
+auto codegen::Emitter::destroyPartTemps(size_t mark) -> void
+{
+  std::vector<Object> kept;
+  for (size_t i = mark; i < statementTemps.size() && !extendingParts.empty();)
+    if (const Object& o = statementTemps[i];
+        o.staticStorage || std::find(extendedTemporaries.begin(), extendedTemporaries.end(), o.addr) != extendedTemporaries.end())
+    {
+      kept.push_back(o);
+      statementTemps.erase(statementTemps.begin() + ptrdiff_t(i));
+    }
+    else
+      ++i;
+  destroyTempsFrom(mark);
+  statementTemps.insert(statementTemps.end(), kept.begin(), kept.end());
+}
+
 auto codegen::Emitter::keepOperandTemps(size_t mark) -> void
 {
   for (size_t i = mark; i < statementTemps.size(); ++i)
   {
     Object& o = statementTemps[i];
-    if (!o.builtFlag.empty() || o.unwindOnly || o.exception)
+    if (!o.builtFlag.empty() || (o.unwindOnly && !o.staticStorage) || o.exception)
       continue; // a nested operand's (its own flag says), or no temporary of this one
     o.builtFlag = "%v" + std::to_string(temp++);
     append(allocas, "  ", o.builtFlag, " = alloca i1\n  store i1 false, ptr ", o.builtFlag, "\n");
     append(fn, "  store i1 true, ptr ", o.builtFlag, "\n");
+    if (o.staticStorage)
+      for (Object& kept : staticTemporaries)
+        if (kept.addr == o.addr)
+          kept.builtFlag = o.builtFlag; // (staticExits)
   }
 }
 

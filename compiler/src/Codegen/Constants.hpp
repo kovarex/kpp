@@ -484,7 +484,7 @@
     // end; nothing for a type that needs none. Where its construction completed, so that the
     // objects go in the reverse order ([basic.start.term] 3).
     void registerProgramExits(const std::string& addr, const Ty* t, Node* at);
-    // What registerThreadExits and registerProgramExits register: (destructor thunk, object), the
-    // first to destroy last.
-    std::vector<std::pair<std::string, std::string>> staticExits(const std::string& addr, const Ty* t, Node* at);
+    // Emits what registerThreadExits and registerProgramExits register, calls of function (dtor, object), the first to
+    // destroy last; a temporary's of an operand that may not have run (Object::builtFlag) only if it did. Whether there is one.
+    bool staticExits(const char* function, const std::string& addr, const Ty* t, Node* at);
 

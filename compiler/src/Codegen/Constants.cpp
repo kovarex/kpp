@@ -2599,38 +2599,46 @@ auto codegen::Emitter::stderrStream() -> std::string
   return "  %err = load ptr, ptr " + stream + "\n";
 }
 
-auto codegen::Emitter::staticExits(const std::string& addr, const Ty* t, Node* at) -> std::vector<std::pair<std::string, std::string>>
+auto codegen::Emitter::staticExits(const char* function, const std::string& addr, const Ty* t, Node* at) -> bool
 {
-  std::vector<std::pair<std::string, const Ty*>> objects;
+  // The variable registered last, so that it is destroyed first, then its temporaries, built before it.
+  std::vector<Object> objects = std::move(staticTemporaries);
+  staticTemporaries.clear();
   if (needsDestruction(t, at))
     objects.push_back({addr, t});
-  for (size_t i = staticTemporaries.size(); i-- > 0;)
-    objects.push_back(staticTemporaries[i]); // (built before the variable: destroyed after it)
-  staticTemporaries.clear();
-  // Registered in reverse, so that the variable, registered last, is destroyed first.
-  std::vector<std::pair<std::string, std::string>> exits;
-  for (size_t i = objects.size(); i-- > 0;)
-    if (std::string dtor = destructorThunk(objects[i].second, at); dtor != "null")
-      exits.push_back({dtor, objects[i].first});
-  return exits;
+  bool registered = false;
+  for (const Object& o : objects)
+    if (std::string dtor = destructorThunk(o.ty, at); dtor != "null")
+    {
+      registered = true;
+      std::string endL;
+      if (!o.builtFlag.empty())
+      {
+        std::string ran = newTemp(), builtL = newLabel("temp.built");
+        endL = newLabel("temp.end");
+        append(fn, "  ", ran, " = load i1, ptr ", o.builtFlag, "\n");
+        append(fn, "  br i1 ", ran, ", label %", builtL, ", label %", endL, "\n");
+        blockTerminated = true;
+        startBlock(builtL);
+      }
+      append(fn, "  call void ", function, "(ptr ", dtor, ", ptr ", o.addr, ")", bundle(), "\n");
+      if (!endL.empty())
+      {
+        emitBranch(endL);
+        startBlock(endL);
+      }
+    }
+  return registered;
 }
 
 auto codegen::Emitter::registerThreadExits(const std::string& addr, const Ty* t, Node* at) -> void
 {
-  for (const auto& [dtor, object] : staticExits(addr, t, at))
-  {
-    usesThreadExit = true;
-    append(fn, "  call void @kpp_thread_atexit(ptr ", dtor, ", ptr ", object, ")", bundle(), "\n");
-  }
+  usesThreadExit = staticExits("@kpp_thread_atexit", addr, t, at) || usesThreadExit;
 }
 
 auto codegen::Emitter::registerProgramExits(const std::string& addr, const Ty* t, Node* at) -> void
 {
-  for (const auto& [dtor, object] : staticExits(addr, t, at))
-  {
-    usesProgramExit = true;
-    append(fn, "  call void @kpp_atexit(ptr ", dtor, ", ptr ", object, ")", bundle(), "\n");
-  }
+  usesProgramExit = staticExits("@kpp_atexit", addr, t, at) || usesProgramExit;
 }
 
 auto codegen::Emitter::finishProgramExitRuntime() -> void

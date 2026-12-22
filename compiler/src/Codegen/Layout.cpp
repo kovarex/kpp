@@ -2038,11 +2038,13 @@ auto codegen::Emitter::gep(const std::string& structName, const std::string& add
     {
       append(fn, "  ", r, " = getelementptr inbounds i8, ptr ", addr, ", i64 ", decimal(layout->second->fieldOffsets[index]), "\n");
       noteFieldAlignment(structName, index, addr, r);
+      partOf(r, addr);
       return r;
     }
   append(fn, "  ", r, " = getelementptr inbounds ", structName, ", ptr ", addr, ", i32 0, i32 ", decimal(index), "\n");
   if (!capture) // (its alignment its type's, as for every closure: noteFieldAlignment)
     noteFieldAlignment(structName, index, addr, r);
+  partOf(r, addr);
   return r;
 }
 

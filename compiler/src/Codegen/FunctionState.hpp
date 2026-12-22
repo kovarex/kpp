@@ -105,6 +105,8 @@
       // full-expression and is destroyed there only when its operand ran, as the i1 at builtFlag
       // says (false from the function's entry, true once the operand ran, false again once destroyed).
       std::string builtFlag;
+      // One of staticTemporaries too, which the program's or the thread's exit destroys (keepStaticTemporary).
+      bool staticStorage = false;
     };
     struct LabelPlace
     {
@@ -267,6 +269,13 @@
     // it in extendedTemporaries).
     const std::vector<const Expr*>* extendingElements = nullptr;
     std::vector<std::string> extendedTemporaries;
+    // The object so initialised (its address) and the parts of it that the initializer builds (partOf), where one of them may
+    // be an InitializerList (holdsList): that list's array lives as long as the variable, as a temporary a reference binds does
+    // ([dcl.init.list] 6). Any other list's is a temporary of its full expression (initializerListTemporary).
+    std::set<std::string> extendingParts;
+    // The expression whose temporary object is such an object: a reference's initializer (`const Lists& r = Lists{...};`), a
+    // range-for's range, or what either names a part of (`Lists{...}.names`).
+    const Expr* extendingObject = nullptr;
     // A variable of static storage so initialised (a global, a static local): such a temporary is an
     // object of static storage of its own (staticTemporary: this name's ".temp<n>", thread_local for
     // one per thread), since the function initialising the variable returns; destroyed after the
@@ -280,7 +289,7 @@
     // The temporaries a static or thread_local variable's initializer extended that need destroying
     // (staticTemporary): destroyed at the program's or the thread's exit after the variable
     // (registerProgramExits, registerThreadExits).
-    std::vector<std::pair<std::string, const Ty*>> staticTemporaries;
+    std::vector<Object> staticTemporaries;
     std::vector<Loop> loops;
     std::vector<EHFrame> ehFrames;
     std::string ehBlocks;                                     // cleanup pads of the current function

@@ -117,7 +117,52 @@ auto codegen::Emitter::isInitializerListType(const Ty* t) -> bool
   return d && t && t->kind == TyKind::Class && t->decl == d;
 }
 
-auto codegen::Emitter::initializerListTemporary(const Ty* listTy, BraceInitExpr* b, Node* at, const std::string& variable) -> std::string
+auto codegen::Emitter::holdsList(const Ty* t, Node* at) -> bool
+{
+  t = types.unqualified(types.stripRef(t));
+  if (t->kind == TyKind::Array)
+    return holdsList(t->inner, at);
+  if (isLambda(t))
+  {
+    for (auto& [index, ft] : closureValueFields(t, at))
+      if (holdsList(ft, at))
+        return true;
+    return false;
+  }
+  if (!isClass(t) || !t->decl || !global.initializerListDecl())
+    return false;
+  if (isInitializerListType(t))
+    return true;
+  noteLayout(t);
+  if (auto known = listCache.find(t); known != listCache.end())
+    return known->second;
+  if (!listPending.insert(t).second)
+  {
+    listGuessed = true; // false for now, and no other class's false is final until the outermost answer
+    return false;
+  }
+  const StructInfo& info = structFor(t, at);
+  ClassDecl* c = classDef(t->decl, at);
+  bool result = false;
+  if (c->isTypedUnion)
+  {
+    for (size_t i = 0; i < c->alternatives.size() && !result; ++i)
+      result = holdsList(alternativeType(c, t, i, at), at);
+    for (auto& [index, d] : ownMembers(c, t, at))
+      result = result || (!info.fieldTypes[index]->isReference() && holdsList(info.fieldTypes[index], at));
+  }
+  else
+    for (size_t i = 0; i < info.fieldTypes.size() && !result; ++i)
+      result = !info.fieldTypes[i]->isReference() && holdsList(info.fieldTypes[i], at);
+  listPending.erase(t);
+  if (result || !listGuessed || listPending.empty())
+    listCache.emplace(t, result);
+  if (listPending.empty())
+    listGuessed = false;
+  return result;
+}
+
+auto codegen::Emitter::initializerListTemporary(const Ty* listTy, BraceInitExpr* b, Node* at, const std::string& object) -> std::string
 {
   if (listTy->args.empty())
     unsupported(at, "an InitializerList without its element type");
@@ -127,25 +172,31 @@ auto codegen::Emitter::initializerListTemporary(const Ty* listTy, BraceInitExpr*
   for (Expr* a : b->args)
     n += isPackExpansion(a) ? uint32_t(packElementCount(static_cast<UnaryExpr*>(a)->operand, at)) : 1;
   const Ty* arrayTy = types.array(element, n);
-  bool staticArray = !variable.empty() && variable[0] == '@';
+  bool staticArray = !object.empty() && object[0] == '@';
+  // A variable's own list, or one that a part of it holds: the array lives as a temporary bound to a reference would
+  // ([dcl.init.list] 6). Any other list's is a temporary of the full expression, one an operand that did not run never made.
+  // (Until 2026-12-22 an array lived to the end of the block wherever the braces initialized an object, a temporary's too:
+  // `c ? sum(InitializerList<T>{T(1), T(2)}) : 0` destroyed two T that were never made when c was false.)
+  const bool kept = !object.empty() && extendingParts.count(object) != 0;
   // A list that an object of static or thread storage holds, a part of it or a thread_local itself (`Holder global = {{1, 2},
   // 7}`, `thread_local InitializerList<i32> list = {...}`): its array is of static storage too (one per thread for a
-  // thread_local's), as a temporary that the object's initializer extends ([dcl.init.list] 6: the array lives as a reference
-  // bound to it would; staticTemporary). Until 2026-12-02 it was a slot of the initializer's own frame, which the list
-  // pointed at once the initializer returned: a silent wrong answer, the sum of whatever the stack held there.
-  bool extendedStatic = !staticArray && !variable.empty() && !extendingStatic.empty() && extendingElements &&
-                        std::find(extendingElements->begin(), extendingElements->end(), b) != extendingElements->end();
+  // thread_local's), as a temporary that the object's initializer extends (staticTemporary). Until 2026-12-02 it was a slot of
+  // the initializer's own frame, which the list pointed at once the initializer returned: a silent wrong answer, the sum of
+  // whatever the stack held there (until 2026-12-22 still for a list among another's elements).
+  bool extendedStatic = !staticArray && kept && !extendingStatic.empty();
   std::string array;
   if (staticArray)
   {
-    std::string owner = variable.substr(0, variable.size() - (variable.back() == '"' ? 1 : 0));
-    array = owner + ".list." + std::to_string(namedPlaces++) + (variable.back() == '"' ? "\"" : "");
+    std::string owner = object.substr(0, object.size() - (object.back() == '"' ? 1 : 0));
+    array = owner + ".list." + std::to_string(namedPlaces++) + (object.back() == '"' ? "\"" : "");
     addOwnedEntry(array + " = internal global " + llType(arrayTy, at) + " zeroinitializer\n");
   }
   else if (extendedStatic)
-    array = staticTemporary(arrayTy, at); // (destroyed at the program's or the thread's exit, after the object)
+    array = staticTemporary(arrayTy, at);
   else
     array = newObjectSlot(arrayTy, at);
+  if (kept)
+    extendingParts.insert(array); // (its elements' lists live as long: `InitializerList<InitializerList<T>> l = {{a}, {b}};`)
   uint32_t i = 0;
   {
     // The elements built so far are destroyed if a later one's construction throws, as an array's
@@ -156,6 +207,7 @@ auto codegen::Emitter::initializerListTemporary(const Ty* listTy, BraceInitExpr*
     {
       std::string slot = newTemp();
       append(fn, "  ", slot, " = getelementptr inbounds ", llType(arrayTy, at), ", ptr ", array, ", i64 0, i64 ", decimal(i++), "\n");
+      partOf(slot, array);
       initializeFrom(slot, element, value, at);
       parts.built(slot, element);
     };
@@ -173,13 +225,15 @@ auto codegen::Emitter::initializerListTemporary(const Ty* listTy, BraceInitExpr*
   // A variable's own list of static storage: its elements destroyed at the program's exit after the variable, as a
   // temporary its initializer extends is (staticTemporaries; until 2026-12-02 "an InitializerList in static storage of
   // elements that need destruction": OpenTTD's airport tile tables, lists of layouts holding a vector).
-  if (staticArray && needsDestruction(arrayTy, at))
-    staticTemporaries.push_back({array, arrayTy});
-  else if (!variable.empty() && !staticArray && !extendedStatic && needsDestruction(arrayTy, at))
-    scopes.back().push_back({array, arrayTy}); // destroyed with the variable's scope
-  else if (variable.empty() && needsDestruction(arrayTy, at))
+  if (staticArray || extendedStatic)
+    keepStaticTemporary(array, arrayTy, at);
+  else if (needsDestruction(arrayTy, at))
+  {
     statementTemps.push_back({array, arrayTy});
-  std::string list = variable.empty() ? newObjectSlot(listTy, at) : variable;
+    if (kept)
+      extendedTemporaries.push_back(array); // (the variable's scope destroys it: ExtendingScope::keepInScope)
+  }
+  std::string list = object.empty() ? newObjectSlot(listTy, at) : object;
   const StructInfo& info = structFor(listTy, at);
   if (info.fieldDecls.size() < 2)
     unsupported(at, "an InitializerList class without its two fields");
@@ -214,6 +268,8 @@ auto codegen::Emitter::arrayTemporary(Expr* braces, const Ty* array, Node* at, c
   if (array->count == 0)
     unsupported(at, "a temporary array of no length the compiler could evaluate (" + types.toString(array, &symbols) + ")");
   std::string addr = into.empty() ? newObjectSlot(array, at) : into;
+  if (braces == extendingObject)
+    extendingParts.insert(addr);
   initializeFrom(addr, array, list, at);
   if (into.empty() && needsDestruction(array, at))
     statementTemps.push_back({addr, array});
@@ -325,6 +381,7 @@ auto codegen::Emitter::constructArray(const std::string& addr, const Ty* t, Node
   {
     std::string element = newTemp();
     append(fn, "  ", element, " = getelementptr inbounds ", llType(t, at), ", ptr ", addr, ", i64 0, i64 ", index, "\n");
+    partOf(element, addr);
     if (isClass(t->inner))
       defaultConstruct(element, t->inner, at);
     else if (t->inner->kind == TyKind::Array)
@@ -333,7 +390,11 @@ auto codegen::Emitter::constructArray(const std::string& addr, const Ty* t, Node
       storeZero(t->inner, element, at);
     return element;
   };
-  if (t->count <= 8)
+  // (an element whose members' initializers make InitializerLists has arrays of its own, which a loop's body has once)
+  const Ty* object = t->inner;
+  while (object->kind == TyKind::Array)
+    object = object->inner;
+  if (t->count <= 8 || (isClass(object) && !hasUserConstructors(classDef(object->decl, at)) && holdsList(object, at)))
   {
     for (uint32_t i = 0; i < t->count; ++i)
       parts.built(constructAt(std::to_string(i)), t->inner);
@@ -1025,6 +1086,7 @@ auto codegen::Emitter::bindReferenceMember(const std::string& fieldAddr, const T
           arrayTemporary(one, made, at, target);
         else
           initializeFrom(target, made, one, at, braces ? ConversionContext::Unknown : ConversionContext::Copy);
+        keepStaticTemporary(target, made, at);
       }
       else if (made->kind == TyKind::Array)
         target = arrayTemporary(one, made, at);
@@ -1048,6 +1110,7 @@ auto codegen::Emitter::bindReferenceMember(const std::string& fieldAddr, const T
         const Ty* made = withCurrentArgs(types.unqualified(types.stripRef(one->ty)));
         std::string kept = staticTemporary(made, at);
         initializeFrom(kept, made, one, at);
+        keepStaticTemporary(kept, made, at);
         object = {kept, made};
       }
       else
@@ -1235,7 +1298,19 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
   // Each base's and member's initializer is a full-expression of its own ([class.base.init] 7):
   // the temporaries it made die when it is done, not when every member is (ControlSettings'
   // constructor kept 980 temporaries alive to its end, and each member's cleanup destroyed all
-  // the earlier ones again: 97,512 destructor calls in 96,730 cleanup pads).
+  // the earlier ones again: 97,512 destructor calls in 96,730 cleanup pads). But the arrays of the InitializerLists that are
+  // members or parts of them (`InitializerList<T> list = {T(1), T(2)};`): those live until the constructor ends in its own
+  // body, else as the object does, a variable (extendingParts) or a temporary.
+  const std::vector<const Expr*> none;
+  std::optional<ExtendingScope> lists;
+  if (holdsList(t, at) && !extendingParts.count(addr))
+    lists.emplace(*this, none, std::string(), false, 0, addr);
+  auto endPart = [&](size_t mark)
+  {
+    if (built && lists)
+      lists->keepInScope();
+    destroyPartTemps(mark);
+  };
   for (auto& [baseDef, index] : info.bases)
   {
     size_t partTemps = statementTemps.size();
@@ -1269,7 +1344,7 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
       defaultConstruct(baseAddr, bt, at);
     else
       initializeMembers(baseAddr, bt, {}, at);
-    destroyTempsFrom(partTemps);
+    endPart(partTemps);
     builtPart(baseAddr, bt);
   }
   storeVptrs(addr, info);
@@ -1451,7 +1526,7 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
       constructArray(fieldAddr, ft, at);
     else
       storeZero(ft, fieldAddr, at);
-    destroyTempsFrom(partTemps);
+    endPart(partTemps);
     builtPart(fieldAddr, ft);
   }
 }
@@ -2628,6 +2703,7 @@ auto codegen::Emitter::initializeArrayElements(const std::string& addr, const Ty
   {
     std::string element = newTemp();
     append(fn, "  ", element, " = getelementptr inbounds ", llType(t, at), ", ptr ", addr, ", i64 0, i64 ", decimal(e), "\n");
+    partOf(element, addr);
     if (initializesWhole(et, values[next], at))
       initializeFrom(element, et, values[next++], at);
     else
@@ -2647,6 +2723,7 @@ auto codegen::Emitter::initializeArrayElements(const std::string& addr, const Ty
     // or default member initializers (D, 2026-11-05: they stayed zero), in one loop for many.
     std::string rest = newTemp();
     append(fn, "  ", rest, " = getelementptr inbounds ", llType(t, at), ", ptr ", addr, ", i64 0, i64 ", decimal(e), "\n");
+    partOf(rest, addr);
     constructArray(rest, types.array(et, t->count - e), at);
   }
 }
@@ -2696,6 +2773,7 @@ auto codegen::Emitter::initializeFromExpansion(const std::string& addr, const Ty
                                        : gep(f.info->name, f.addr, fieldIndexOf(*f.info, f.members[i - f.info->bases.size()]));
     std::string element = newTemp();
     append(fn, "  ", element, " = getelementptr inbounds ", llType(f.t, at), ", ptr ", f.addr, ", i64 0, i64 ", decimal(i), "\n");
+    partOf(element, f.addr);
     return element;
   };
   auto begin = [&](const std::string& address, const Ty* type)

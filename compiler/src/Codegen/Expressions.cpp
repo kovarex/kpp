@@ -1156,6 +1156,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       if (isClass(t))
       {
         std::string addr = newObjectSlot(t, e);
+        if (e == extendingObject)
+          extendingParts.insert(addr);
         directInitialize(addr, t, c->args, c->braced, e, !c->braced); // `T(list)`: the list is a constructor's argument
         statementTemps.push_back({addr, t});
         return {addr, t, true};
@@ -1451,6 +1453,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       {
         // Both branches build the one temporary (a copy of an lvalue, or the value itself).
         std::string slot = newObjectSlot(t, e);
+        if (e == extendingObject)
+          extendingParts.insert(slot);
         size_t temps = statementTemps.size();
         startBlock(tL);
         initializeFrom(slot, t, c->then, e);

@@ -374,12 +374,16 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
       // they were never destroyed.
       auto* b = static_cast<BraceInitExpr*>(f->range);
       base = newObjectSlot(rt, f);
+      const std::vector<const Expr*> none; // (the elements' lists live for the loop too)
+      ExtendingScope extending(*this, none, std::string(), false, 0, holdsList(rt->inner, f) ? base : std::string());
       bool destroyed = needsDestruction(rt->inner, f);
       for (size_t i = 0; i < b->args.size(); ++i)
       {
         std::string slot = newTemp();
         append(fn, "  ", slot, " = getelementptr inbounds ", llType(rt, f), ", ptr ", base, ", i64 0, i64 ", decimal(i), "\n");
+        partOf(slot, base);
         initializeFrom(slot, rt->inner, b->args[i], f);
+        extending.keepInScope();
         if (destroyed)
           scopes.back().push_back({slot, rt->inner});
       }
@@ -389,7 +393,13 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
       // `for (const Noisy& n : Two{Noisy(1), Noisy(2)})`: the temporary array lives for the loop, as
       // C++'s `auto&& __range` keeps it ([stmt.ranged] 1), never only to the end of the range's
       // expression.
-      base = arrayTemporary(f->range, rt, f);
+      {
+        const std::vector<const Expr*> none; // (the elements' lists live for the loop too)
+        ExtendingScope extending(*this, none, std::string(), false, 0);
+        extendingObject = holdsList(rt, f) ? f->range : nullptr;
+        base = arrayTemporary(f->range, rt, f);
+        extending.keepInScope();
+      }
       for (size_t i = statementTemps.size(); i-- > tempsBefore;)
         if (statementTemps[i].addr == base)
         {
@@ -409,7 +419,21 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
   }
   else if (isClass(rt))
   {
+    // An InitializerList's array lives for the loop with the range that is the list, or that it is a part of: `for (const
+    // Noisy& n : InitializerList<Noisy>{Noisy(1), Noisy(2)})`.
+    std::optional<ExtendingScope> extending;
+    const std::vector<const Expr*> none;
+    if (const Expr* listsOf = boundObjectWithLists(f->range, f))
+    {
+      extending.emplace(*this, none, std::string(), false, 0);
+      extendingObject = listsOf;
+    }
     Value range = rvalue(f->range);
+    if (extending)
+    {
+      extending->keepInScope();
+      extending.reset();
+    }
     if (temporaryBase)
       extendRangeTemporary(temporaryBase, tempsBefore, f);
     if (range.isTemporary)
