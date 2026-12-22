@@ -1,0 +1,37 @@
+// spec: an alias template declared again with the same parameters and the same type, in another file or in its own, is one template, as in C++ and as an alias that is none is: whatever its parameters are called, a type's, a constant's or a pack's
+// found: Unreal's Lyra, `template<typename ShaderType> using TShaderRef = TShaderRefBase<ShaderType, FShaderMapPointerTable>;` in four headers, `TRDGUniformBufferRef` in two and `TComponentTypeIDs` in two: "'TShaderRef' is declared here and at ..."
+struct Table
+{
+  i32 size = 3;
+};
+enum class Mode : u8 { Slow, Fast };
+template<typename T, typename U>
+struct RefBase
+{
+  T* pointer;
+  U table;
+  i32 get() const { return i32(*this.pointer) + this.table.size; }
+};
+template<typename... T>
+struct Pack
+{
+  static constexpr i32 count = i32(sizeof...(T));
+};
+template<Mode M, i32 N>
+struct Run
+{
+  static constexpr i32 value = M == Mode::Fast ? 10 * N : N;
+};
+template<typename Shader> using Ref = RefBase<Shader, Table>;
+template<typename T> using Pointer = T*;
+template<typename... T> using PackOf = Pack<i32, T...>;
+template<Mode M, i32 N> using Runs = Run<M, N>;
+template<typename T> using Pointer = T*;
+int main()
+{
+  i32 value = 4;
+  const Ref<i32> ref{&value, {}};
+  const Pointer<i32> pointer = &value;
+  std::println(ref.get(), " ", *pointer, " ", PackOf<i8, i16>::count, " ", Runs<Mode::Fast, 2>::value, " ", fromOther());
+  return 0;
+}
