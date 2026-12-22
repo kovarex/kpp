@@ -1,0 +1,31 @@
+// spec: design.md 3 ([temp.static], [temp.names]): a member variable template named through an instance of its class, `Bits<u64>::value<i8>`, has the type, the default arguments, the constraints and the value of that instance, wherever it is named: in a member of another instance of the class, in a template, in sizeof, as the initializer of an auto variable
+// found 2026-12-22 by the Lyra thread: `sizeof(Bits<u64>::same<7>)` in a member of Bits<u8> was silently 1, and `auto x = Bits<u64>::value<i8>;` "codegen does not support a local of unknown type"
+template<i64 n> struct Num { i64 get() const { return n; } };
+template<typename E> struct Bits
+{
+  template<i32 m> static constexpr E same = E(m);
+  template<typename U> static constexpr U value = U(200 + sizeof(E));
+  template<i64 m> static constexpr Num<m> number{};
+  template<typename U = E> static constexpr usize defaulted = sizeof(U) * 10 + sizeof(E);
+  template<typename U> requires (sizeof(U) <= sizeof(E)) static constexpr usize fits = sizeof(U);
+  static usize other() { return sizeof(Bits<u64>::same<7>) * 10 + sizeof(This::same<7>); }
+  static u64 sum() { auto x = Bits<u64>::same<255>; return x + This::same<1>; }
+  static i64 numbered() { auto x = Bits<u16>::number<5>; return x.get() * 10 + Bits<E>::number<6>.get(); }
+};
+template<typename T> i64 in()
+{
+  auto x = Bits<T>::value<u8>;
+  return i64(sizeof(x)) * 1000 + x + i64(sizeof(Bits<T>::same<1>)) * 10000;
+}
+template<typename T, typename U> concept Fits = requires { Bits<T>::fits<U>; };
+
+i32 main()
+{
+  std::println(Bits<u8>::other(), " ", Bits<u8>::sum(), " ", Bits<u8>::numbered());
+  auto x = Bits<u64>::value<u8>;
+  auto y = Bits<u8>::value<i64>;
+  std::println(sizeof(x), " ", x, " ", sizeof(y), " ", y, " ", Bits<u64>::number<7>.get());
+  std::println(in<u16>(), " ", in<u64>());
+  std::println(Bits<u16>::defaulted<>, " ", Bits<u32>::defaulted<u8>, " ", sizeof(Bits<i16>::same<3>), " ", Bits<i64>::fits<i32>);
+  std::println(Fits<i32, i16>, " ", Fits<i16, i32>);
+}
