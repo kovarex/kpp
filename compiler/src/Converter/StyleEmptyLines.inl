@@ -223,8 +223,13 @@ inline std::string withStyleEmptyLinesOnce(const std::string& text)
       char ch = code[i][j];
       if (ch == '{')
       {
+        // (a block in code, an initializer's row, has no empty lines around it to put right: its head is not read)
+        if (!opens.empty() && !opens.back().declarations)
+        {
+          opens.push_back({i, false, i, false});
+          continue;
+        }
         size_t head = headOf(lines, code, i, j);
-        bool enclosingDeclarations = opens.empty() || opens.back().declarations;
         std::string headCode, headText;
         for (size_t k = head; k <= i; ++k)
           headCode += (k > head ? " " : "") + code[k], headText += (k > head ? " " : "") + lines[k];
@@ -262,7 +267,7 @@ inline std::string withStyleEmptyLinesOnce(const std::string& text)
           for (size_t c = 0; c < (k == i ? j : code[k].size()); ++c)
             parens += code[k][c] == '(' ? 1 : code[k][c] == ')' ? -1 : 0;
         bool definition = parens <= 0 && (own || trimmed(std::string_view(code[i]).substr(0, j)).empty());
-        opens.push_back({i, enclosingDeclarations && own, head, definition});
+        opens.push_back({i, own, head, definition});
       }
       else if (ch == '}' && !opens.empty())
       {
@@ -556,7 +561,13 @@ inline std::string withOneLiners(const std::string& input)
       for (size_t j = 0; j < code[i].size(); ++j)
         if (code[i][j] == '{')
         {
-          bool enclosingCode = !stack.empty() && stack.back();
+          // (what a block of code holds is code, whatever its head: an initializer's rows, each of whose heads goes back to
+          // the initializer's start, took a minute in Blender's eevee_lut.cc, a table of 4.5 MB)
+          if (!stack.empty() && stack.back())
+          {
+            stack.push_back(true);
+            continue;
+          }
           size_t head = headOf(lines, code, i, j);
           std::string headCode;
           for (size_t k = head; k <= i; ++k)
@@ -565,7 +576,7 @@ inline std::string withOneLiners(const std::string& input)
           bool declarations = hasWord(h, "class") || hasWord(h, "struct") || hasWord(h, "union") || hasWord(h, "enum") ||
                               hasWord(h, "namespace") || hasWord(h, "extern") || h.empty() || startsWithKeyword(h, {"if"});
           // (an `if constexpr` block at declaration scope holds declarations; one in a body, code)
-          stack.push_back(enclosingCode || !declarations);
+          stack.push_back(!declarations);
         }
         else if (code[i][j] == '}' && !stack.empty())
           stack.pop_back();
