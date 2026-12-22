@@ -357,6 +357,24 @@
         out[prefix].insert(nameText(static_cast<UsingDirectiveDecl*>(d)->name, symbols));
   }
 
+  // The namespace aliases of the program's namespaces (`namespace OIIO = OpenImageIO;`), each by the key a namespace of its
+  // name would have, with the namespace it stands for as written: a name looked up in it is looked up there, as one in a
+  // namespace whose using-directive names it (resolveNamespaceDirectives). The parse reads one as a type's alias.
+  void collectNamespaceAliases(Span<Decl*> decls, const std::string& prefix, const std::vector<Token>& tokens, const SymbolTable& symbols,
+                               std::map<std::string, std::set<std::string>>& out)
+  {
+    for (Decl* d : decls)
+      if (d->kind == NodeKind::NamespaceDecl)
+      {
+        auto* n = static_cast<NamespaceDecl*>(d);
+        std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
+        collectNamespaceAliases(n->decls, name.empty() ? prefix : namespaceKey(prefix, name), tokens, symbols, out);
+      }
+      else if (d->kind == NodeKind::UsingAliasDecl && d->token < tokens.size() && tokens[d->token].is(Kw::namespace_))
+        if (auto* a = static_cast<UsingAliasDecl*>(d); a->type && a->type->kind == NodeKind::NamedType)
+          out[prefix + std::string(symbols.name(a->name)) + "::"].insert(nameText(static_cast<NamedType*>(a->type)->name, symbols));
+  }
+
   // A header's `using namespace std;` and `using std::NAME;` outside functions and classes, one StdNamesFound per
   // namespace they are written in; visible is prefix without its inline namespaces.
   void collectStdNamesFound(Span<Decl*> decls, const std::string& prefix, const SymbolTable& symbols, std::vector<StdNamesFound>& out,

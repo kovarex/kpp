@@ -4008,6 +4008,17 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       if (!source)
         for (const auto& [scope, names] : written)
           writtenDirectives[scope].insert(names.begin(), names.end());
+      // (a namespace's alias, whose names are the namespace's: `using namespace OIIO;` after `namespace OIIO =
+      // OpenImageIO;`. A key of scopeNames too, where all of the namespace's names are its inline namespaces'.)
+      if (std::map<std::string, std::set<std::string>> aliases; !in.c && in.tokens)
+      {
+        collectNamespaceAliases(in.parsed->decls, "", *in.tokens, symbols, aliases);
+        for (const auto& [scope, names] : aliases)
+        {
+          scopeNames[scope];
+          (source ? written : writtenDirectives)[scope].insert(names.begin(), names.end());
+        }
+      }
     }
   // (A namespace that a header writes and that declares no name of its own, only directives, has names too, those they
   // nominate: OpenEXR's `namespace Imf { using namespace Imf_3_4; }`. Until 2026-12-20 no directive of it was found: a

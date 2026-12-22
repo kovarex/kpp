@@ -2468,11 +2468,13 @@ by one, again at every upstream update.
   they take finds them in C++ too. One where the conversion does not know what C++ finds (two namespaces' functions, or
   none that it sees) stays as it is written, and the report counts it.
 - A source file's using-directive at namespace scope goes, and the names it finds are written qualified by its
-  namespace (those a use of a function-like macro of the namespace's file declares there too: Eigen's Matrix2d of
-  EIGEN_MAKE_TYPEDEFS), unless C++ finds a declaration of the name before them: a local, an enumerator (a scoped
-  enumeration's in its braces, a function body's enumeration's in its block, a `using enum`'s in its block, namespace
-  or class, each after its definition or the declaration), or a member of a namespace or class around the code (a
-  nested namespace definition's block, `namespace a::b {`, is a's too) inside the namespace that the directive's names
+  namespace as the directive names it, `OIIO::ImageSpec` after `using namespace OIIO;`, an alias of the namespace (those
+  of the namespace's inline namespaces too, and those a use of a function-like macro of the namespace's file declares
+  there: Eigen's Matrix2d of EIGEN_MAKE_TYPEDEFS), unless C++ finds a declaration of the name
+  before them: a local, an enumerator (a scoped enumeration's in its braces, a function body's enumeration's in its
+  block, a `using enum`'s in its block, namespace or class, each after its definition or the declaration), or a member
+  of a namespace or class around the code (a nested namespace definition's block, `namespace a::b {`, is a's too, and
+  an inline namespace's names are its enclosing one's) inside the namespace that the directive's names
   are found in, the one around both the directive and the namespace it names. An enumerator's own name where it is
   declared stays as written. A declaration in that namespace itself counts only where the translation unit declares it,
   the file or a header it includes, directly or not: C++ finds the directive's names beside it, so a translation unit

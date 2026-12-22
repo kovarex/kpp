@@ -847,8 +847,22 @@
             for (const std::string& next : nominated->second)
               if (seen.insert(next).second)
                 pending.push_back(next);
+        for (std::string& next : inlineNamespacesOf(scope))
+          if (seen.insert(next).second)
+            pending.push_back(std::move(next));
       }
       return false;
+    }
+    // The inline namespaces of the namespace of the ScopeNames key, and theirs: their names are its own too
+    // ([namespace.def.general] 8). OpenImageIO's ImageSpec is OpenImageIO::v3_1's, which `using namespace OIIO;` finds.
+    std::vector<std::string> inlineNamespacesOf(const std::string& scope) const
+    {
+      std::vector<std::string> out;
+      if (inlineNamespaces)
+        for (auto it = inlineNamespaces->upper_bound(scope); it != inlineNamespaces->end() && it->compare(0, scope.size(), scope) == 0; ++it)
+          if (inlineBetween(scope, *it))
+            out.push_back(*it);
+      return out;
     }
     // Whether this file's translation unit, the file and the headers it includes, directly or not, declares `name` in
     // the scope of the namespace of the ScopeNames key `space`; true where that is not known. A header's holds the
@@ -897,6 +911,9 @@
           auto it = scopeNames->find(r.key);
           if (it != scopeNames->end() && it->second.count(name) && (!unit || unitDeclares(r.key, name)))
             return true;
+          for (const std::string& key : inlineNamespacesOf(r.key))
+            if (auto own = scopeNames->find(key); own != scopeNames->end() && own->second.count(name) && (!unit || unitDeclares(key, name)))
+              return true;
           // (Not the class's own name, which its qualified declarator name is written with: the
           // class it names is the directive's namespace's either way. A longer name is not it:
           // `FEdgeSplitInfo`, FDynamicMesh3's alias, in `EMeshResult FDynamicMesh3::SplitEdge(int eab,
