@@ -1,0 +1,17 @@
+// cppinput: <stdint.h>'s macros of a constant (`UINT64_C(1)`) are the number with the suffix that they give it (`1ull`), a negative one's too; a program's own macro of such a name is expanded as it says
+
+template <typename T> i32 width(T) { return i32(sizeof(T)) * (T(-1) < T(0) ? -1 : 1); }
+bool get(const u64* bits, u32 x) { return (bits[x >> 6] & (1ull << (u64(x) & 63ull))) != 0; }
+
+i32 main()
+{
+  u64 bits[2] = {0, 0};
+  bits[1] |= 1ull << 40;
+  if (!get(bits, 104) || get(bits, 103))
+    return 1;
+  if (width(1ull) != 8 || width(1ll) != -8 || width(1u) != 4 || width(1) != -4)
+    return 2;
+  if (-5ll * 1000000000 != -5000000000 || 0xFFFFFFFFFFFFFFFFull != ~0ull)
+    return 3;
+  return (4 + 1) == 5 ? 0 : 4;
+}
