@@ -1,0 +1,11 @@
+i32 count(i32 x) { return x; }
+
+namespace lib
+{
+  i32 weigh(i32 x) { return x; }
+}
+
+namespace other
+{
+  i32 count(const char*) { return 5; }
+}

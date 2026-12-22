@@ -1,0 +1,2 @@
+private i32 weigh(f64) { return 100; }
+i32 shopWeighs() { return weigh(3); }

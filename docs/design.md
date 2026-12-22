@@ -2349,6 +2349,12 @@ by one, again at every upstream update.
   a private and a global function that one file declares, the better is called, as of any two. A
   private and a global function that take a call equally well are ambiguous, as any two. Elsewhere the private function
   still hides the global ones (`&helper`, its name as a value).
+- A using-declaration names the functions a call written in its place has: `using ::helper;` in a block or a namespace of
+  a file with a private helper names that one beside the global ones, and so does a package's `private(package) using
+  lib::helper;` beside a private helper of one of its files. A call that finds them through it has the same error where
+  the private one takes it and a global one takes it better, in another file too ("takes another file's private ...").
+  Outside that file the using-declaration's name is of its own audience: `geometry::helper` of `namespace geometry { using
+  ::helper; }` is the program's, whatever the audience of what it names.
 - A private operator function (`private bool operator==(const Item&, i32)`) is a candidate for its file's operators
   only, wherever in the file they are written (a top-level function, a namespace's, a member defined there out of its
   class's file, a global's initializer, a constant expression), beside the global ones, as C++ overloads a source

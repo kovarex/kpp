@@ -1,0 +1,7 @@
+using ::count;
+i32 count(i32 x) { return x; }
+
+namespace lib
+{
+  i32 weigh(i32 x) { return x; }
+}

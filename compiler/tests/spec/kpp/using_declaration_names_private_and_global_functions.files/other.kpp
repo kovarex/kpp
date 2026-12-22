@@ -1,0 +1,2 @@
+private i32 count(f64) { return 1000; }
+i32 fromOther() { return deep::count(6) + deep::count("a") + deep::count(false) + count(2.5) + deep::price(1) * 10; }

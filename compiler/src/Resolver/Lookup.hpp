@@ -168,6 +168,11 @@
   // taking a call f takes better is the walk's error (Walker::reportPrivateTakenOver); none for another set, and no private
   // function of the file that declares f.
   std::vector<Entry> narrowerThan(const std::vector<Entry>* joined, const Decl* f);
+  // functions, where they are of several audiences: such a set, or one of withNamespaceUsings' or mergeOverloads' with one's
+  // functions in it; null otherwise. audienceLevels: the level of each of them, noLevel for one that is of no such set (what
+  // the namespace declares beside those its using-declaration names).
+  const std::vector<Entry>* ofSeveralAudiences(const std::vector<Entry>* functions);
+  std::vector<uint8_t> audienceLevels(const std::vector<Entry>* functions);
 
   // Resolves a type to the scope it denotes (class/enum/namespace scope), following aliases.
   Scope* scopeOfType(Type* type, Scope* context, const LocalStack* locals, int depth);
@@ -260,9 +265,11 @@
 
   // The entity a namespace's using-declaration names (`using Colors::Red;`), else d itself.
   Decl* throughUsing(Decl* d, int depth);
-  // What a using-declaration names, its name looked up where it is written; nothing while that lookup is under way,
-  // where the lookup finds the using-declaration again (`using BaseType::Base;` inheriting a base's constructors
-  // through an alias, whose type names Base, which the using-declaration declares in the class).
+  // What a using-declaration names, its name looked up where it is written: of functions the set a call there has, those a
+  // namespace's using-declarations name (withNamespaceUsings) and those of wider audiences (privateBesideGlobals) in it.
+  // Nothing while that lookup is under way, where the lookup finds the using-declaration again (`using BaseType::Base;`
+  // inheriting a base's constructors through an alias, whose type names Base, which the using-declaration declares in the
+  // class; two namespaces' `using`s of each other's name).
   Lookup usingTarget(const UsingNameDecl* u, int depth);
 
   // One name found twice at one level (a namespace's own declaration and a using-directive's, or
@@ -524,8 +531,10 @@
   // __fs::file_size;`): the functions the namespace's using-declarations of the name stand for and
   // its own, as one overload set (kept for the run); l itself when none of its entries is such a
   // using-declaration, or when one of them is no function.
+  // (partOfUsingOverloads: those made while a using-declaration among them was followed, without what that one names)
   std::mutex usingOverloadsMutex;
   std::map<const void*, std::unique_ptr<std::vector<Entry>>> usingOverloads;
+  std::map<std::vector<const void*>, std::unique_ptr<std::vector<Entry>>> partOfUsingOverloads;
   Lookup withNamespaceUsings(const Lookup& l, int depth);
   // A lookup that a namespace's using-declaration answers (`using lib::Limit;`), as the lookup of what it names, through
   // another namespace's using-declaration too: a constant, a variable template, a concept, a type; functions as

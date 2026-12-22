@@ -7159,13 +7159,15 @@ auto GlobalScope::Impl::Walker::reportPrivateTakenOver(uint32_t token, const Nam
   std::string message = "the call of " + impl.namePartText(name) + " with (";
   for (size_t i = 0; i < argTypes.size(); ++i)
     message += (i ? ", " : "") + types.toString(argTypes[i], &impl.symbols);
-  // (a package's or a library's function beside a wider one alike, design.md 15)
-  auto whose = [](const FunctionDecl* f, bool narrower)
+  // (a package's or a library's function beside a wider one alike, design.md 15; another file's private one, which a
+  // namespace's using-declaration there names, `using ::count;`)
+  auto whose = [&](const FunctionDecl* f, bool narrower)
   {
     return f->audience == AUDIENCE_Package   ? std::string("the package's private(package) ")
            : f->audience == AUDIENCE_Library ? std::string("the library's private(library) ")
-           : narrower                        ? std::string("this file's private ")
-                                             : std::string("the global ");
+           : !narrower                       ? std::string("the global ")
+           : f->filePrivate && f->file != file ? std::string("another file's private ")
+                                               : std::string("this file's private ");
   };
   message += ") takes " + whose(own, true) + described(own) + ", and " + whose(global, false) + described(global) +
              " better: rename the private function, or convert the arguments to its parameters" +
@@ -13222,8 +13224,14 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       l = outside; // (required `this.`: a bare call of a name that is a member and a global, the global's)
     Subst friendArgs; // the class arguments of the friend functions argument-dependent lookup finds
     InstanceArgs callInstances; // where two instances of one class template bring candidates: theirs (InstanceArgs)
+    // privateOnly: the functions of several audiences joined (design.md 15), whose levels say which are narrower than the one a
+    // call chooses (narrowerThan).
+    const std::vector<Entry>* privateOnly = nullptr;
     if (l.found == Found::Global)
+    {
       l = impl.withNamespaceUsings(l, 0); // `using lib::size;` beside the namespace's own size(int)
+      privateOnly = impl.ofSeveralAudiences(l.overloads);
+    }
     // `using std::String;` then `String(p)`: the class the using-declaration names, a functional cast as `std::String(p)` is
     // (until 2026-11-16 the declaration itself, a value of no type, which codegen took for a function's address); a class's
     // `using Base::Nested;` then `Nested(4)` in a member too. (`using Base::Base;` inherits constructors and is no name in
@@ -13294,8 +13302,6 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
     // "no overload of ScaleGUITrad takes (uint8)" (kpp/private_function_beside_the_global_functions_of_its_name).
     // A qualified call's too (`N::helper(x)`, `::helper(x)`: until 2026-12-13 the private functions alone).
     // A package's or a library's functions likewise, beside the wider audiences' and the global ones (design.md 15).
-    // privateOnly: the functions joined, whose levels say which are narrower than the one a call chooses (narrowerThan).
-    const std::vector<Entry>* privateOnly = nullptr;
     if (l.found == Found::Global && l.foundIn && (l.foundIn->privateTo || l.foundIn->audience))
       if (Lookup both = impl.privateBesideGlobals(l, n->name.last().symbol, 0); both.overloads != l.overloads)
       {
@@ -19544,8 +19550,8 @@ auto GlobalScope::Impl::Walker::checkUsingNamesSomething(const UsingNameDecl* u,
   const Decl* next = u->isEnum ? nullptr : l.decl;
   for (int hops = 0; !nothing && next && next->kind == NodeKind::UsingNameDecl && !static_cast<const UsingNameDecl*>(next)->isEnum && hops < 8; ++hops)
   {
-    nothing = next == u;
     next = impl.usingTarget(static_cast<const UsingNameDecl*>(next), 0).decl;
+    nothing = !next || next == u;
   }
   if (nothing)
   {

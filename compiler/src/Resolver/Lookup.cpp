@@ -564,8 +564,12 @@ auto GlobalScope::Impl::privateBesideGlobals(const Lookup& l, uint32_t symbol, i
     Lookup look;
     if (!lookupInScope(level, symbol, look, depth + 1, false))
       continue;
-    if (level == own->parent)
-      look = withNamespaceUsings(look, depth + 1); // (a scoped library's `using other::scale;`: the functions it names)
+    // (a scoped library's `using other::scale;`, a package's `private(package) using other::scale;`: the functions it names.
+    // Until 2026-12-22 a package's or a library's joined nothing, so that a file's private function took each call it could,
+    // silently)
+    look = withNamespaceUsings(look, depth + 1);
+    if (!look.decl)
+      continue; // (`private(package) using ::scale;` alone, asked for what it names)
     if (!onlyFunctions(look) || look.overloads == l.overloads)
       break;
     key.push_back(look.overloads);
@@ -636,9 +640,15 @@ auto GlobalScope::Impl::narrowerThan(const std::vector<Entry>* joined, const Dec
   for (uint8_t one : level)
     if (one != noLevel)
       of = std::max(of, one);
+  bool among = false;
   for (size_t i = 0; i < joined->size(); ++i)
     if ((*joined)[i].decl == f)
-      of = level[i];
+    {
+      of = among ? std::min(of, level[i]) : level[i]; // (one that two using-declarations name)
+      among = true;
+    }
+  if (of == noLevel)
+    return narrower; // (a namespace's own beside those its using-declaration names)
   for (size_t i = 0; i < joined->size(); ++i)
   {
     // (a file's private function beside a global one that the same file declares: the file's own two, of which the better is
@@ -648,6 +658,31 @@ auto GlobalScope::Impl::narrowerThan(const std::vector<Entry>* joined, const Dec
       narrower.push_back((*joined)[i]);
   }
   return narrower;
+}
+
+auto GlobalScope::Impl::ofSeveralAudiences(const std::vector<Entry>* functions) -> const std::vector<Entry>*
+{
+  // (asked for each call: the lock only where two of them are of different audiences)
+  auto sameAsFirst = [&](const Entry& e)
+  {
+    const Decl* first = functions->front().decl;
+    return e.decl && first && e.decl->filePrivate == first->filePrivate && e.decl->audience == first->audience;
+  };
+  if (!functions || functions->empty() || std::all_of(functions->begin(), functions->end(), sameAsFirst))
+    return nullptr;
+  std::lock_guard lock(privateBesideGlobalsMutex);
+  return privateBesideGlobalsLevels.count(functions) ? functions : nullptr;
+}
+
+auto GlobalScope::Impl::audienceLevels(const std::vector<Entry>* functions) -> std::vector<uint8_t>
+{
+  if (ofSeveralAudiences(functions))
+  {
+    std::lock_guard lock(privateBesideGlobalsMutex);
+    if (auto it = privateBesideGlobalsLevels.find(functions); it != privateBesideGlobalsLevels.end() && it->second.size() == functions->size())
+      return it->second;
+  }
+  return std::vector<uint8_t>(functions->size(), noLevel);
 }
 
 auto GlobalScope::Impl::scopeOfType(Type* type, Scope* context, const LocalStack* locals, int depth) -> Scope*
@@ -1663,7 +1698,7 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
         // names, which hides the outer scopes' functions of the name in the block
         // ([namespace.udecl]; until 2026-11-05 the global function of the name was called),
         // together with what the block's other ones of the name before it bring.
-        Lookup target = withNamespaceUsings(usingTarget(static_cast<UsingNameDecl*>(d), depth + 1), depth + 1);
+        Lookup target = usingTarget(static_cast<UsingNameDecl*>(d), depth + 1);
         for (auto* u = static_cast<UsingNameDecl*>(d)->besideInBlock; u; u = u->besideInBlock)
           if (Lookup beside = usingTarget(u, depth + 1); beside.decl)
             target = target.decl ? sameNameTogether(beside, target, depth + 1) : beside;
@@ -1933,6 +1968,14 @@ auto GlobalScope::Impl::usingTarget(const UsingNameDecl* u, int depth) -> Lookup
   underWay.push_back(u);
   const LocalStack ofDeclaration(u);
   Lookup target = lookupQualified(u->name, lexicalScopeOf(const_cast<UsingNameDecl*>(u)), &ofDeclaration, depth);
+  if (target.found == Found::Global)
+    target = withNamespaceUsings(target, depth + 1);
+  // The functions private to the file it is written in, or to its package or library, beside the wider ones of the name, as a
+  // call there has them (design.md 15). Until 2026-12-22 the narrowest audience's alone, so that `using ::count;` in a
+  // namespace of a file with a private count(f64) named no global count(i32): count(3) there called the private one, silently
+  // (kpp/using_declaration_names_private_and_global_functions).
+  if (target.found == Found::Global && target.foundIn && (target.foundIn->privateTo || target.foundIn->audience))
+    target = privateBesideGlobals(target, functionSymbol(u->name), depth + 1);
   underWay.pop_back();
   return target;
 }
@@ -2377,6 +2420,8 @@ auto GlobalScope::Impl::addArgumentDependentCandidates(Lookup& l, uint32_t symbo
     if (!found.decl || found.decl->kind != NodeKind::FunctionDecl || found.foundIn != in ||
         !keepArgumentDependent(found, unnamed)) // (not an unnamed namespace's function, unless an argument's class is of it)
       continue;
+    if (privateOnly && !*privateOnly)
+      *privateOnly = ofSeveralAudiences(found.overloads);
     if (in != ns)
       if (Lookup both = privateBesideGlobals(found, symbol, 0); both.overloads != found.overloads)
       {
@@ -2448,6 +2493,7 @@ auto GlobalScope::Impl::rangeFunction(uint32_t symbol, const Ty* range, Scope* s
       while (ns && ns->kind != ScopeKind::Namespace)
         ns = ns->parent; // (a member of the name is no free function)
       l = withNamespaceUsings(lookupUnqualified(symbol, ns, &code, 0), 0);
+      privateOnly = ofSeveralAudiences(l.overloads);
       if (l.found == Found::Global && l.foundIn && (l.foundIn->privateTo || l.foundIn->audience))
         if (Lookup both = privateBesideGlobals(l, symbol, 0); both.overloads != l.overloads)
         {
@@ -2555,6 +2601,9 @@ auto GlobalScope::Impl::forgetMergedOverloads() -> void
   for (auto& [key, set] : usingOverloads)
     retiredOverloads.push_back(std::move(set));
   usingOverloads.clear();
+  for (auto& [key, set] : partOfUsingOverloads)
+    retiredOverloads.push_back(std::move(set));
+  partOfUsingOverloads.clear();
 }
 
 auto GlobalScope::Impl::mergeOverloads(const Lookup& a, const Lookup& b) -> Lookup
@@ -2577,6 +2626,18 @@ auto GlobalScope::Impl::mergeOverloads(const Lookup& a, const Lookup& b) -> Look
   {
     merged = std::make_unique<std::vector<Entry>>(*a.overloads);
     merged->insert(merged->end(), b.overloads->begin(), b.overloads->end());
+    // (of several audiences where one of the two is: those a block's `using ::count;` names beside another's)
+    std::vector<uint8_t> level;
+    for (const Lookup* one : {&a, &b})
+    {
+      const std::vector<uint8_t> levels = audienceLevels(one->overloads);
+      level.insert(level.end(), levels.begin(), levels.end());
+    }
+    if (std::any_of(level.begin(), level.end(), [&](uint8_t of) { return of != noLevel; }))
+    {
+      std::lock_guard levelsLock(privateBesideGlobalsMutex);
+      privateBesideGlobalsLevels.emplace(merged.get(), std::move(level));
+    }
   }
   Lookup out = a;
   out.overloads = merged.get();
@@ -2626,39 +2687,68 @@ auto GlobalScope::Impl::withNamespaceUsings(const Lookup& l, int depth) -> Looku
   if (std::none_of(l.overloads->begin(), l.overloads->end(), [&](const Entry& e) { return isUsing(e.decl); }))
     return l;
   std::vector<Entry> merged;
+  std::vector<uint8_t> level; // (privateBesideGlobalsLevels)
+  auto add = [&](const Entry& e, uint8_t of)
+  {
+    // (one function by two ways, `using lib::twice;` written twice or beside `using ::twice;`, is one candidate)
+    if (std::any_of(merged.begin(), merged.end(), [&](const Entry& m) { return m.decl == e.decl; }))
+      return;
+    merged.push_back(e);
+    level.push_back(of);
+  };
+  const uint64_t cuts = lookupCuts;
   for (const Entry& e : *l.overloads)
   {
     if (e.decl && e.decl->kind == NodeKind::FunctionDecl)
-      merged.push_back(e);
+      add(e, noLevel);
     else if (isUsing(e.decl))
     {
       // (a using-declaration of a name that another namespace's using-declaration brings in: the functions that one names,
       // `using mid::twice;` with mid's `using lib::twice;`, as std's `using ::tan;` is for `using std::tan;`. Until
       // 2026-12-13 the set held the using-declaration itself, which codegen took for a function's address)
-      Lookup target = withNamespaceUsings(usingTarget(static_cast<UsingNameDecl*>(e.decl), depth + 1), depth + 1);
+      const uint64_t before = lookupCuts;
+      Lookup target = usingTarget(static_cast<UsingNameDecl*>(e.decl), depth);
+      // (one that is being followed: `using ::count;` at the top level, of the count declared beside it, brings no other
+      // function. Until 2026-12-22 it was followed again and again, and the call named the using-declaration itself)
+      if (!target.decl && lookupCuts != before)
+        continue;
       if (!target.decl || target.decl->kind != NodeKind::FunctionDecl)
         return l;
-      if (target.overloads)
+      if (!target.overloads)
       {
-        for (const Entry& te : *target.overloads)
-          if (te.decl && te.decl->kind == NodeKind::FunctionDecl)
-            merged.push_back(te);
+        add(Entry{target.decl, nullptr}, noLevel);
+        continue;
       }
-      else
-        merged.push_back(Entry{target.decl, nullptr});
+      const std::vector<uint8_t> levels = audienceLevels(target.overloads);
+      for (size_t i = 0; i < target.overloads->size(); ++i)
+        if (const Entry& te = (*target.overloads)[i]; te.decl && te.decl->kind == NodeKind::FunctionDecl)
+          add(te, levels[i]);
     }
     else
       return l;
   }
   if (merged.empty())
-    return l;
-  std::lock_guard lock(usingOverloadsMutex);
-  std::unique_ptr<std::vector<Entry>>& kept = usingOverloads[l.overloads];
-  if (!kept)
-    kept = std::make_unique<std::vector<Entry>>(std::move(merged));
+    return lookupCuts != cuts ? Lookup{} : l; // (nothing but one whose name is being looked up)
+  std::vector<const void*> part; // (not all that l's names, where one is being looked up: kept by what it has)
+  if (lookupCuts != cuts)
+    for (const Entry& e : merged)
+      part.push_back(e.decl);
+  const std::vector<Entry>* functions = nullptr;
+  {
+    std::lock_guard lock(usingOverloadsMutex);
+    std::unique_ptr<std::vector<Entry>>& kept = part.empty() ? usingOverloads[l.overloads] : partOfUsingOverloads[std::move(part)];
+    if (!kept)
+      kept = std::make_unique<std::vector<Entry>>(std::move(merged));
+    functions = kept.get();
+  }
+  if (std::any_of(level.begin(), level.end(), [&](uint8_t of) { return of != noLevel; }) && functions->size() == level.size())
+  {
+    std::lock_guard lock(privateBesideGlobalsMutex);
+    privateBesideGlobalsLevels.emplace(functions, std::move(level));
+  }
   Lookup out = l;
-  out.decl = kept->front().decl;
-  out.overloads = kept.get();
+  out.decl = functions->front().decl;
+  out.overloads = functions;
   return out;
 }
 
@@ -3417,16 +3507,37 @@ auto GlobalScope::Impl::lookupQualified(const QualifiedName& name, Scope* contex
 
 auto GlobalScope::Impl::lookupInScopeOrPrivate(Scope* s, Scope* context, uint32_t symbol, Lookup& out, int depth, const LocalStack* locals) -> bool
 {
-  // A using-declaration does not find itself: what `private using ::price;` names is the global price, which its own name
-  // hides in its file, and `using ::price;` at the top level names none that is declared nowhere else. Until 2026-12-22 both
-  // found themselves, the first's name then unusable and nothing said of the second.
-  auto other = [&](bool found)
+  // A using-declaration does not find itself. What `private using ::price;` names is the global price, which the names of its
+  // own audience, its own among them, hide in its file (narrower); what `using ::price;` at the top level names is what the
+  // others there declare, and nothing where there is none. Until 2026-12-22 both found themselves: the name was then unusable,
+  // and nothing was said of one that nothing else declares.
+  const Decl* self = locals && locals->code && locals->code->kind == NodeKind::UsingNameDecl ? locals->code : nullptr;
+  auto other = [&](bool found, bool narrower = true)
   {
-    if (!found || !locals || !locals->code || out.decl != locals->code || out.decl->kind != NodeKind::UsingNameDecl ||
-        (out.overloads && out.overloads->size() > 1))
+    if (!found || !self)
       return found;
-    out = {};
-    return false;
+    std::vector<Entry> others;
+    bool itself = out.decl == self;
+    if (out.overloads)
+      for (const Entry& e : *out.overloads)
+      {
+        itself = itself || e.decl == self;
+        if (e.decl != self)
+          others.push_back(e);
+      }
+    if (!itself)
+      return true;
+    if (narrower || others.empty())
+    {
+      out = {};
+      return false;
+    }
+    if (const Entry e = pick(others); out.decl == self)
+    {
+      out.decl = e.decl;
+      out.scope = e.scope ? e.scope : scopeOfEntry(e, depth + 1);
+    }
+    return true;
   };
   auto widest = [&]
   {
@@ -3437,7 +3548,7 @@ auto GlobalScope::Impl::lookupInScopeOrPrivate(Scope* s, Scope* context, uint32_
     if (s->kind == ScopeKind::Namespace && !s->privateTo && !s->audience && anyAudience.load(std::memory_order_relaxed))
       if (eachAudienceScopeIn(privateFileFor(context, locals), s, [&](Scope* own) { return other(lookupInScope(own, symbol, out, depth, false)); }))
         return true;
-    return other(lookupMember(s, symbol, out, depth)); // (`X::name`: a member of X, never X's template parameter of that name)
+    return other(lookupMember(s, symbol, out, depth), false); // (`X::name`: a member of X, never X's template parameter of that name)
   };
   const bool found = widest();
   // (what is private to a list of functions and classes there beside it, for their code: it hides nothing, and nothing hides it)
