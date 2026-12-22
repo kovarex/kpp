@@ -2162,11 +2162,46 @@ bool graftFunctions(Build& kept, FunctionChange& c, std::string& why)
   return true;
 }
 
+// Whether what keeps a changed file from being followed is that its new text (as bodiesOnly parsed it) has errors, where the
+// kept text has none but in its functions' bodies: the build of it stops before codegen.
+static bool brokenNow(const Build& kept, const ChangedFile& c)
+{
+  if (!c.parsed || c.parsed->diagnostics.empty())
+    return false;
+  const ParsedFile& old = *kept.parsed[c.index];
+  if (old.diagnostics.empty())
+    return true;
+  std::vector<Body> bodies;
+  if (!collectBodies(old.decls, kept.lexed[c.index].tokens, false, bodies))
+    return false;
+  std::sort(bodies.begin(), bodies.end(), [](const Body& a, const Body& b) { return a.open < b.open; });
+  return errorsInBodies(old, bodies);
+}
+
+// Why codegen's kept session cannot go on from module k's object: "" when the object is there as the last build left it.
+static std::string objectGone(const Build& kept, size_t k)
+{
+  std::error_code ec;
+  std::string base = kept.options.exe + "." + std::to_string(k);
+  // (an edit piece no build assembled yet has none: one added by a build with codegen's errors, or by one that stopped at the
+  // checker's errors before compiling what it assembled, which the next build assembles: runCodegen)
+  if ((k >= kept.firstEditPiece && kept.moduleBytes[k] == 0) || kept.options.check)
+    return "";
+  if (kept.options.exe.empty() || !std::filesystem::exists(base + ".o", ec) || !std::filesystem::exists(base + ".hash", ec))
+    return "module " + std::to_string(k) + "'s object is missing";
+  // Written since by another build of the same outputs (another server: Visual Studio's and a
+  // terminal's): its objects hold that build's program, never this one's (2026-11-04: a build
+  // after the other server's linked the other's code, silently).
+  if (!leftAsKept(base + ".o") || !leftAsKept(base + ".hash"))
+    return "module " + std::to_string(k) + "'s object was written by another build";
+  return "";
+}
+
 bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::vector<uint8_t>& textsKept, double collectTime, bool headersSame,
-                      bool& keptChanged)
+                      bool& keptChanged, bool& textBroken)
 {
   using Clock = std::chrono::steady_clock;
-  keptChanged = false;
+  keptChanged = textBroken = false;
   std::string why;
   if (!kept.keepable)
     return false;
@@ -2215,6 +2250,11 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
       changed.emplace_back();
       if (bodiesOnly(kept, i, files[i].text, changed.back(), why))
         continue;
+      textBroken = brokenNow(kept, changed.back());
+      // (Another build's objects are seen now or never: the build of this text leaves none of its own, and what is there after
+      // it is taken for what this server's builds left.)
+      for (size_t k = 0; textBroken && k < kept.moduleBytes.size(); ++k)
+        textBroken = objectGone(kept, k).empty();
       changed.pop_back();
       std::string bodiesWhy = why;
       functionEdits.emplace_back();
@@ -3261,21 +3301,8 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     std::erase_if(kept.changedBodies, [&](FunctionDecl* f) { return added.count(f) != 0; });
   }
   for (size_t k = 0; codegenCanFollow && k < kept.moduleBytes.size(); ++k)
-  {
-    std::error_code ec;
-    std::string base = kept.options.exe + "." + std::to_string(k);
-    // (an edit piece no build assembled yet has none: one added by a build with codegen's errors, or by one that stopped at the
-    // checker's errors before compiling what it assembled, which the next build assembles: runCodegen)
-    if (k >= kept.firstEditPiece && kept.moduleBytes[k] == 0)
-      continue;
-    if (!kept.options.check && (kept.options.exe.empty() || !std::filesystem::exists(base + ".o", ec) || !std::filesystem::exists(base + ".hash", ec)))
-      inFull("module " + std::to_string(k) + "'s object is missing");
-    // Written since by another build of the same outputs (another server: Visual Studio's and a
-    // terminal's): its objects hold that build's program, never this one's (2026-11-04: a build
-    // after the other server's linked the other's code, silently).
-    else if (!kept.options.check && (!leftAsKept(base + ".o") || !leftAsKept(base + ".hash")))
-      inFull("module " + std::to_string(k) + "'s object was written by another build");
-  }
+    if (std::string gone = objectGone(kept, k); !gone.empty())
+      inFull(std::move(gone));
   kept.rebuildCodegen = codegenCanFollow && kept.codegen && (!kept.options.exe.empty() || kept.options.check);
   kept.editedFiles.clear();
   for (const ChangedFile& c : changed)

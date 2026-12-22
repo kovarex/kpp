@@ -559,8 +559,10 @@ object with its line tables.
 An editor checks the program after every change, and a program being typed has errors most of the time. A
 checker error belongs to the unit that reported it: a unit walked or checked again takes its errors back and
 reports what it still finds. A body that does not parse is grafted with what the parser recovered, when every
-parse error is inside a body the parser closed at its brace; a parse error outside the bodies is a build from
-scratch. Codegen keeps its session across the errors of a function's own emission and emits that function again
+parse error is inside a body the parser closed at its brace. A parse error outside the bodies (a brace never closed)
+is a build from scratch that stops at the error, and the program of the build before it stays the kept one: the next
+build, the text whole again, is an edit of that program. (An editor's check keeps the program it checked, which its
+queries read.) Codegen keeps its session across the errors of a function's own emission and emits that function again
 in every later build, so its error is given again at its current line, or goes. An instance's error notes say the
 lines the statements that asked for it are at now: codegen keeps those as offsets of their files, and each file keeps
 its edits' runs of kept tokens, which carry an offset to where its token is now; a statement in a body an edit

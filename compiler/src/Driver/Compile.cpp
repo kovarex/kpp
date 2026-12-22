@@ -562,6 +562,9 @@ int compile(int argc, char** argv)
   // (--verify-incremental's build from scratch reads every file.) Such a text is copied for a build in full alone
   // (takeKeptTexts): an incremental one takes none, and the game's are 48 MB in 4,600 files.
   const Build* last = servingBuild() && !replayDisabled() && options.convertDir.empty() && !options.packages && keptBuild ? keptBuild.get() : nullptr;
+  // The kept build beside a build of a text with errors that it cannot follow (below), and its lastImportStamps.
+  std::unique_ptr<Build> beforeError;
+  std::string beforeErrorImports;
   std::vector<uint64_t> hashes(paths.size());
   build->textsKept.assign(paths.size(), 0);
   parallelFor(paths.size(), options.threads, [&](size_t i)
@@ -1012,13 +1015,22 @@ int compile(int argc, char** argv)
     // that changed.
     if (keptBuild && !replayDisabled() && options.repeat == 1 && !options.dumpTokens && options.parse && !options.packages) // (--verify-incremental's build is from scratch)
     {
-      bool keptChanged = false;
-      if (incrementalBuild(*keptBuild, files, build->textsKept, seconds(Clock::now() - startCollect), headersSame, keptChanged))
+      bool keptChanged = false, textBroken = false;
+      if (incrementalBuild(*keptBuild, files, build->textsKept, seconds(Clock::now() - startCollect), headersSame, keptChanged, textBroken))
       {
         keptBuild->stamps = std::move(build->stamps); // (its texts are this build's now)
         keptBuild->textHashes = std::move(build->textHashes);
         keptBuild->configFound = std::move(build->configFound);
         return codegenExit;
+      }
+      // A text with an error outside its functions' bodies (a brace never closed, a string without its end): this build stops
+      // before codegen and writes nothing, and the text of the next one, whole again, is a small edit of the build before this
+      // one, which stays the kept one. (Not an editor's check: its queries read what it checked last.)
+      if (textBroken && keptLock.owns_lock() && generatesCode(options) && !options.check)
+      {
+        logBuildNote("the program of the build before these errors stays the kept one");
+        beforeError = std::move(keptBuild);
+        beforeErrorImports = lastImportStamps;
       }
     }
     if (last)
@@ -1241,7 +1253,13 @@ int compile(int argc, char** argv)
   if (keptLock.owns_lock() && !replayDisabled())
   {
     previous = std::move(keptBuild);
-    if (build->keepable && build->global && !replayDisabled())
+    if (beforeError && build->parseErrors)
+    {
+      keptBuild = std::move(beforeError);
+      lastImportStamps = std::move(beforeErrorImports);
+      previous = std::move(build);
+    }
+    else if (build->keepable && build->global && !replayDisabled())
       keptBuild = std::move(build);
     keptLock.unlock();
   }
