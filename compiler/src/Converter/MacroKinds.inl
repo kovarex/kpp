@@ -640,9 +640,10 @@
   // Whether an object-like macro's body is an operation: an operator between two operands outside any brackets (`1 + 2`,
   // `1 << 4`, Cycles' `BVH_MOTION | BVH_HAIR`, `a ? b : c`), whose operands the operators around a use take apart, as the
   // preprocessor writes the text there: `SUM * 3` of `#define SUM 1 + 2` is `1 + 2 * 3`, 7, and `~FLAG` of `#define FLAG 1
-  // << 1` is `~1 << 1`, -4. Such a macro is written out at its uses: a constant is one operand there (9, and -3). A sign or
-  // another prefix operator before an operand (`-1`, `~0u`, `*p`), a type's `*` or `&` (`Node *`), a template's angle
-  // brackets (`std::numeric_limits<float>::max()`), a list (`2,1,0`) and an assignment are none.
+  // << 1` is `~1 << 1`, -4. Such a macro is written out at its uses: a constant is one operand there (9, and -3). So is one
+  // whose first operand stands before each use, `0.51 DEGREES` of `#define DEGREES *MATH_DEG_TO_RAD` (sky_hosek.cpp). A sign
+  // or another prefix operator before an operand (`-1`, `~0u`), a type's `*` or `&` (`Node *`), a template's angle brackets
+  // (`std::numeric_limits<float>::max()`), a list (`2,1,0`) and an assignment are none.
   bool isOperationBody(const std::string& body)
   {
     auto isLiteralStart = [&](size_t i) { return body[i] == '"' || (body[i] == '\'' && !isDigitSeparator(body, i)); };
@@ -733,6 +734,9 @@
                                             "==",  "!=",  "&&",  "||",  "+=",  "-=", "*=", "/=", "%=", "&=", "|=", "^=", ".*"};
     static const std::set<std::string> binary = {"*", "/", "%", "+", "-", "<<", ">>", "<", ">", "<=", ">=", "==", "!=", "&", "^",
                                                  "|", "&&", "||", "?", "<=>"};
+    // (an operator that is no prefix one before the first operand; `*p`, a dereference, reads its object at each use too)
+    if (size_t first = skipSpaces(0); first < body.size() && strchr("*/%^|", body[first]) && operandAfter(first + 1))
+      return true;
     bool operand = false; // whether the last token outside brackets ends an operand
     int depth = 0;
     for (size_t i = 0; i < body.size();)
