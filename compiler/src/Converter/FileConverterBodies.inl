@@ -2166,8 +2166,10 @@
           }
           auto* n = owner && t && t->kind == NodeKind::NamedType ? static_cast<NamedType*>(t) : nullptr;
           Decl* r = n && n->sizeofOperand && n->name.alone() && !n->name.parts[0].hasTemplateArgs ? n->resolved : nullptr;
+          // (A static member function has no object, `static int CalcSize() { return sizeof(Start); }`: the name stays, as one
+          // outside sizeof does. Until 2026-12-22 `sizeof(this->Start)`, an error, in Unreal's StreamedAudioChunkSeekTable.cpp.)
           if (r && r->kind == NodeKind::VariableDecl && r->parent && r->parent->kind == NodeKind::ClassDecl && !(r->flags & (DF_Typedef | DF_Static)) &&
-              isDataMember(r) && !fixtureBodyAt(n->token))
+              isDataMember(r) && !fixtureBodyAt(n->token) && !inStaticMemberBody)
           {
             insert(toks[n->token].offset, "this->");
             counts.add("this-> added");
