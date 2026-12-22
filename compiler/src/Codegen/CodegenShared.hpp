@@ -411,6 +411,14 @@ namespace codegen
     // The module emission puts item x in (x: a file's index, a name's hash): one of the modules after
     // the importable ones.
     unsigned emissionModule(size_t x) const { return importableModules + unsigned(x % (moduleCount - importableModules)); }
+    // The module of what its first use emits, an instance or a lambda's function: by the hash of its name in a release build,
+    // of its homeKey in a debug build.
+    unsigned homeModule(std::string_view name) const { return emissionModule(std::hash<std::string_view>()(importableModules ? name : homeKey(name))); }
+    // What a debug build homes the function of an IR name by (`@"std::Vector<Item*>::push_back(Item*&&)"`): the function that
+    // writes a lambda, where the name has a lambda's (its own function's, or an argument's, the closure an instance is made
+    // for); the class, of a member of a class template's instance; else the name. What calls one another is so in one module
+    // more often, and is then no name the linker looks up there.
+    static std::string_view homeKey(std::string_view name);
     // The module that defines a function: where it was placed, else where it was emitted; null if none.
     const unsigned* moduleDefining(const std::string& name) const
     {

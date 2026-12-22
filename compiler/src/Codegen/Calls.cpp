@@ -72,7 +72,7 @@ auto codegen::Emitter::queueInstantiation(FunctionDecl* f, const TemplateArgs& a
   // In the module its name hashes to: spread evenly, and the same module whoever asks first (the
   // first requester's module piled most of the library's instantiations into one module that
   // clang then took 7 s at -O0 and 224 s at -O2 on, alone).
-  unsigned module = moduleCount <= 1 ? 0 : sh.emissionModule(std::hash<std::string>()(name));
+  unsigned module = moduleCount <= 1 ? 0 : sh.homeModule(name);
   worklist.push_back({f, args, classTy, module, currentFunctionName, name, currentDepth + 1, currentContext, nullptr, std::move(spelled)});
 }
 

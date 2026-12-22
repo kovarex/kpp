@@ -57,7 +57,7 @@ namespace codegen
       NameHome(Emitter& e, const std::string& name) : e(e), module(e.currentModule)
       {
         if (e.moduleCount > 1)
-          e.currentModule = e.sh.emissionModule(std::hash<std::string>()(name));
+          e.currentModule = e.sh.homeModule(name);
       }
       NameHome(Emitter& e, unsigned home) : e(e), module(e.currentModule)
       {

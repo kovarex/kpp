@@ -1335,7 +1335,7 @@ auto codegen::Emitter::lambdaHome(LambdaExpr* l, const std::string& name) -> uns
   if (FunctionDecl* writer = lambdaWriter(l))
     if (auto it = sh.fileModule.find(writer->file); it != sh.fileModule.end())
       return it->second;
-  return moduleCount > 1 ? sh.emissionModule(std::hash<std::string>()(name)) : currentModule;
+  return moduleCount > 1 ? sh.homeModule(name) : currentModule;
 }
 
 auto codegen::Emitter::emitCallOperatorOnDemand(const Ty* t, const Ty* callTy, const std::string& name) -> void

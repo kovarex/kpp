@@ -417,6 +417,42 @@ static std::string declareUndefined(const std::string& text, const NameKeyMap<st
   return out;
 }
 
+std::string_view codegen::Shared::homeKey(std::string_view name)
+{
+  if (const size_t lambda = name.find("::__lambda_"); lambda != std::string_view::npos)
+  {
+    // (back to where the name of the function that writes it starts: an argument's after its < or comma)
+    size_t start = lambda;
+    for (int depth = 0; start > 0; --start)
+    {
+      const char c = name[start - 1];
+      if (c == '>' || c == ')')
+        ++depth;
+      else if (depth == 0 && (c == '<' || c == '(' || c == ',' || c == ' ' || c == '"'))
+        break;
+      else if (c == '<' || c == '(')
+        --depth;
+    }
+    return name.substr(start, lambda - start);
+  }
+  std::string_view key = name;
+  bool instance = false; // (a < outside () came before)
+  int depth = 0;
+  for (size_t i = 0; i < name.size() && (name[i] != '(' || depth != 0); ++i)
+  {
+    if (name[i] == '<')
+    {
+      ++depth;
+      instance = true;
+    }
+    else if (name[i] == '>')
+      --depth;
+    else if (instance && depth == 0 && name.substr(i).starts_with("::"))
+      key = name.substr(0, i++);
+  }
+  return key;
+}
+
 // A module's own definitions of string literals the shared declarations (which every module carries)
 // came to define too, after the module's: dropped (Emitter::constantName).
 // The place in the shared declarations' text (SharedText::finish's: its entries sorted) where a string's definition goes, the

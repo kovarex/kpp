@@ -139,8 +139,11 @@ The program is split into modules that the back end compiles in parallel: four p
 in a release build (`--modules N`). Each definition has one home, decided by the definition alone:
 - a function the program writes goes to its file's module, and its lambdas' call operators with it. A module takes files
   that follow one another by path: those of a directory name one another's functions and types most;
-- a template's instance, a generic lambda's call operator and a lambda's function-pointer thunk go to the
-  module their name hashes to;
+- a template's instance, a generic lambda's call operator and a lambda's function-pointer thunk go to the module that
+  a hash gives: of their name in a release build; in a debug build of what they have in common with the functions they
+  call and are called by (Shared::homeKey), so that fewer of those names are ones the linker looks up: the function
+  that writes the lambda they are made for (`std::sort`'s with a comparator), else the class instance they are a member
+  of, else their name;
 - in a debug build, a constant the modules share is defined in the one module its name hashes to and declared in
   the others that name it.
 
