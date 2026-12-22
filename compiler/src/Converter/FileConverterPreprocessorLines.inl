@@ -64,8 +64,15 @@
 
     std::string macroToKpp(const std::string& line, uint32_t offset)
     {
+      const size_t todosBefore = todos.size();
       std::string out = macroToKppText(line, offset);
-      if (!isScopeHeader || !atFileScope(offset))
+      if (!isScopeHeader)
+        return out;
+      // (one between a type's members is its users' as any, OpenSSL's GEN_DNS in its struct GENERAL_NAME_st, one in a
+      // function's body the function's)
+      const bool fileScope = atFileScope(offset);
+      const uint32_t place = fileScope ? offset : behindTypeAround(offset);
+      if (place == UINT32_MAX)
         return out;
       size_t p = line.find("define") + 6;
       while (p < line.size() && isspace((unsigned char)line[p]))
@@ -93,90 +100,98 @@
           start = comma + 1;
         }
         body = close == std::string::npos ? std::string() : body.substr(close + 1);
+        standardVariadicParameter(params, body);
       }
       size_t a = body.find_first_not_of(" \t\r\n"), b = body.find_last_not_of(" \t\r\n");
       body = a == std::string::npos ? std::string() : body.substr(a, b - a + 1);
+      interfaceMacros.push_back({name, functionLike, params, body, offset, lineOf(offset)});
+      InterfaceMacro& macro = interfaceMacros.back();
+      std::string indent = line.substr(0, line.find('#'));
       if (!functionLike && cOwnConstant(name))
-        return out;
+      {
+        macro.named = true;
+        return interfaceMacroNamed(indent, out, offset);
+      }
       if (!functionLike && cStandardName(name))
       {
         counts.add("C standard names an interface header defines where C's headers did not (left to them)");
+        macro.named = true;
         return out;
       }
-      std::string indent = line.substr(0, line.find('#'));
       // A string (zlib.h's `#define ZLIB_VERSION "1.3.2"`): a constant array of its characters, as the
       // literal is (sizeof is the literal's). The library's own files keep it written out (a literal
       // may be concatenated with another there).
-      if (!functionLike && !body.empty() && body[0] == '"' && isStringLiterals(body))
+      if (fileScope && !functionLike && !body.empty() && body[0] == '"' && isStringLiterals(body))
       {
         counts.add("C string macros of the interface written constants of the library's scope");
-        cScopeStrings.insert(name);
-        return indent + "const char " + name + "[] = " + body + ";";
+        macro.named = true;
+        return interfaceMacroNamed(indent, indent + "const char " + name + "[] = " + body + ";", offset);
       }
       // A type (zconf.h's `#define z_off_t long long`): an alias of it.
-      if (!functionLike && isTypeWords(body))
+      if (fileScope && !functionLike && isTypeWords(body))
       {
         counts.add("C type macros of the interface written aliases of the library's scope");
+        macro.named = true;
         std::string type = body;
         for (size_t k = type.find("__int64"); k != std::string::npos; k = type.find("__int64", k))
           type.replace(k, 7, "long long");
-        return indent + "using " + name + " = " + type + ";";
+        return interfaceMacroNamed(indent, indent + "using " + name + " = " + type + ";", offset);
       }
-      // A parameter list's wrapper (zconf.h's `#define OF(args) args`, for K&R C's prototypes): its body
-      // is its parameter, no value.
-      if (functionLike && params.size() == 1 && body == params[0])
+      // A guard, or a parameter list's wrapper (zconf.h's `#define OF(args) args`, for K&R C's prototypes)
+      if (body.empty() || (functionLike && params.size() == 1 && body == params[0]))
       {
         counts.add("C macros of the interface that are no value (guards, linkage words)");
         return out;
       }
-      // One beside the function of its name (zlib.h's gzgetc, an inline fast path of the function
-      // gzgetc): the function stands, as `(gzgetc)(g)` reaches it in C.
-      if (functionLike && cScopeDeclared().count(name))
+      // Any other is what the output's other files let it be, once all are converted (InterfaceMacros.inl)
+      macro.open = true;
+      macro.todosBefore = todosBefore;
+      counts.add("todo", int(todosBefore) - int(todos.size())); // (what macroToKppText said of it)
+      todos.resize(todosBefore);
+      // (what stands in the header's converted text for it)
+      const std::string mark = "/*kpp:interface " + interfaceMacroID(offset) + "*/";
+      if (fileScope)
       {
-        counts.add("C function-like macros of the interface beside its function of one name (the function stands)");
-        return out;
+        macro.written = out;
+        return indent + mark;
       }
-      if (functionLike)
-        if (std::string function = cScopeFunction(name, params, body); !function.empty())
-        {
-          // (its uses in the library stay expanded; this is its users')
-          counts.add("C function-like macros of the interface written functions of the library's scope");
-          return out.empty() ? indent + function : out + "\n" + indent + function;
-        }
-      static const std::set<std::string> linkageWords = {"__declspec", "dllexport", "dllimport", "__attribute__", "visibility", "default", "extern",
-                                                         "static", "inline", "__inline", "__forceinline"};
-      bool noValue = body.empty();
-      if (!noValue && !functionLike)
-      {
-        // (a linkage word, or another name of one: ZSTDLIB_API is ZSTDLIB_VISIBILITY, empty here)
-        noValue = true;
-        for (size_t k = 0; k < body.size() && noValue;)
-          if (isalpha((unsigned char)body[k]) || body[k] == '_')
-          {
-            size_t e = k;
-            while (e < body.size() && isIdentChar(body[e]))
-              ++e;
-            std::string word = body.substr(k, e - k);
-            auto object = objectMacros.find(word);
-            if (!linkageWords.count(word) && !(object != objectMacros.end() && collapsedSpaces(object->second).find_first_not_of(" \t") == std::string::npos) &&
-                word.find("VISIBILITY") == std::string::npos)
-              noValue = false;
-            k = e;
-          }
-          else if (strchr(" \t()\"", body[k]))
-            ++k;
-          else
-            noValue = false;
-      }
-      if (noValue)
-      {
-        counts.add("C macros of the interface that are no value (guards, linkage words)");
-        return out;
-      }
-      counts.add("C macros of the interface not expressed in kpp");
-      todo(offset, "macro of the library's interface not expressed in kpp, its users have no " + name + ": #define " + name +
-                       (functionLike ? "(...) " : " ") + body);
+      insertBefore(place, mark + "\n");
       return out;
+    }
+
+    // An interface's #define line in the marks of its converted text
+    std::string interfaceMacroID(uint32_t offset) const { return in.path.filename().string() + ":@" + std::to_string(offset); }
+
+    // The name a #define line gives an interface's scope, marked where another platform's conversion may write it otherwise.
+    std::string interfaceMacroNamed(const std::string& indent, const std::string& declaration, uint32_t offset) const
+    {
+      if (!convertMarks)
+        return declaration;
+      const std::string id = interfaceMacroID(offset);
+      return indent + "/*kpp:if " + id + "*/\n" + declaration + "\n" + indent + "/*kpp:endif " + id + "*/";
+    }
+
+    // Behind the type that the file's top level declares around an offset, past the comments on its last line; UINT32_MAX for
+    // none.
+    uint32_t behindTypeAround(uint32_t offset)
+    {
+      const CTopLevelRange* around = cTopLevelAround(offset);
+      if (!around || around->declaration->kind == NodeKind::FunctionDecl)
+        return UINT32_MAX;
+      auto semicolon = std::find_if(toks.begin(), toks.end(), [&](const Token& t) { return t.offset + t.length >= around->to && t.is(P::Semi); });
+      if (semicolon == toks.end())
+        return UINT32_MAX;
+      size_t at = semicolon->offset + 1;
+      while (at < text.size() && text[at] != '\n')
+        if (text.compare(at, 2, "/*") == 0)
+          at = std::min(text.find("*/", at + 2), text.size() - 2) + 2;
+        else if (text.compare(at, 2, "//") == 0)
+          at = std::min(text.find('\n', at), text.size());
+        else if (isspace((unsigned char)text[at]))
+          ++at;
+        else
+          return uint32_t(at); // (another declaration begins on the line)
+      return uint32_t(std::min(at + 1, text.size()));
     }
 
     // A name of C's standard headers that an interface header defines where they did not (zconf.h's
@@ -223,110 +238,6 @@
       size_t colon = body.rfind(':');
       std::string last = colon == std::string::npos ? body : body.substr(colon + 1);
       return programNames->typeNames.count(last) && !programNames->freeValueNames.count(last);
-    }
-    // An interface header's own names (its functions, types and enumerators: zlib.h's deflateInit_,
-    // z_stream), which its function-like macros may name; and its string constants (ZLIB_VERSION).
-    std::set<std::string> cScopeDeclaredNames;
-    bool cScopeDeclaredRead = false;
-    std::set<std::string> cScopeStrings;
-    const std::set<std::string>& cScopeDeclared()
-    {
-      if (!cScopeDeclaredRead && in.parsed)
-      {
-        cScopeDeclaredRead = true;
-        auto add = [&](const QualifiedName& n)
-        {
-          if (n.parts.size() == 1 && n.last().symbol != UINT32_MAX)
-            cScopeDeclaredNames.insert(std::string(symbols.name(n.last().symbol)));
-        };
-        for (Decl* d : in.parsed->decls)
-          if (d->kind == NodeKind::FunctionDecl)
-            add(static_cast<FunctionDecl*>(d)->name);
-          else if (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
-            add(static_cast<VariableDecl*>(d)->name);
-          else if (d->kind == NodeKind::ClassDecl)
-            add(static_cast<ClassDecl*>(d)->name);
-          else if (d->kind == NodeKind::UsingAliasDecl)
-            cScopeDeclaredNames.insert(std::string(symbols.name(static_cast<UsingAliasDecl*>(d)->name)));
-          else if (d->kind == NodeKind::EnumDecl)
-          {
-            add(static_cast<EnumDecl*>(d)->name);
-            for (Decl* e : static_cast<EnumDecl*>(d)->enumerators)
-              cScopeDeclaredNames.insert(std::string(symbols.name(static_cast<EnumeratorDecl*>(e)->name)));
-          }
-      }
-      return cScopeDeclaredNames;
-    }
-
-    // An interface header's function-like macro as a function of its scope: each parameter a value of
-    // its own type (a template parameter), the body an expression of the parameters, numbers, the
-    // interface's constants, functions and types (zlib.h's `deflateInit_((strm), (level),
-    // ZLIB_VERSION, (int)sizeof(z_stream))`) and operators, which the function returns: the macro's
-    // arithmetic on the arguments' types (C's conversions are C++'s); constexpr when it calls none of
-    // the interface's functions. None (""): a body of anything else (a stringizing `#str`, a
-    // statement, a name it would capture at its use).
-    std::string cScopeFunction(const std::string& name, const std::vector<std::string>& params, const std::string& body)
-    {
-      if (params.empty() || body.empty())
-        return std::string();
-      static const std::set<std::string> typeWords = {"sizeof", "unsigned", "signed", "int", "long", "short", "char", "float", "double", "size_t"};
-      bool calls = false;
-      for (size_t i = 0; i < body.size();)
-      {
-        char c = body[i];
-        if (isdigit((unsigned char)c))
-        {
-          while (i < body.size() && (isIdentChar(body[i]) || body[i] == '.'))
-            ++i;
-          continue;
-        }
-        if (isalpha((unsigned char)c) || c == '_')
-        {
-          size_t j = i;
-          while (j < body.size() && isIdentChar(body[j]))
-            ++j;
-          std::string word = body.substr(i, j - i);
-          i = j;
-          if (typeWords.count(word) || std::find(params.begin(), params.end(), word) != params.end() || cOwnConstant(word) || cScopeStrings.count(word))
-            continue;
-          // (a member, after `.` or `->`: ioapi.h's `(filefunc).zfile_func64.zread_file`)
-          size_t start = i - word.size();
-          size_t before = start == 0 ? std::string::npos : body.find_last_not_of(" \t", start - 1);
-          if (before != std::string::npos && (body[before] == '.' || (body[before] == '>' && before > 0 && body[before - 1] == '-')))
-            continue;
-          if (!cScopeDeclared().count(word))
-            return std::string();
-          size_t next = body.find_first_not_of(" \t", i);
-          calls = calls || (next != std::string::npos && body[next] == '(');
-          continue;
-        }
-        if (!strchr(" \t()+-*/%<>|&~!^?:=,.", c))
-          return std::string();
-        ++i;
-      }
-      std::string function = "template<";
-      for (size_t k = 0; k < params.size(); ++k)
-        function += std::string(k ? ", " : "") + "typename T" + std::to_string(k + 1);
-      function += std::string(calls ? "> auto " : "> constexpr auto ") + name + "(";
-      // (a parameter whose address the body takes, ioapi.h's `call_zopen64((&(filefunc)),...)`, refers to
-      // the argument itself, as the macro's does: a forwarding reference, not a copy)
-      auto addressTaken = [&](const std::string& param)
-      {
-        for (size_t at = body.find('&'); at != std::string::npos; at = body.find('&', at + 1))
-        {
-          size_t before = at == 0 ? std::string::npos : body.find_last_not_of(" \t", at - 1);
-          if (before != std::string::npos && !strchr("(,=?:", body[before]))
-            continue; // (a binary `&`)
-          size_t k = body.find_first_not_of(" \t(", at + 1);
-          if (k != std::string::npos && body.compare(k, param.size(), param) == 0 &&
-              (k + param.size() == body.size() || !isIdentChar(body[k + param.size()])))
-            return true;
-        }
-        return false;
-      };
-      for (size_t k = 0; k < params.size(); ++k)
-        function += std::string(k ? ", " : "") + "T" + std::to_string(k + 1) + (addressTaken(params[k]) ? "&& " : " ") + params[k];
-      return function + ") { return " + body + "; }";
     }
 
     // Turns `#define NAME body` into a constant where the body is one, else a TODO comment.
@@ -1262,7 +1173,11 @@
         }
         else if (!active)
         {
-          // a directive inside a dropped branch
+          // A directive inside a dropped branch. (An interface's #define between a type's members, written behind the type and
+          // so outside its #if group, is nothing in this platform's text of the merge)
+          if (word == "define" && isScopeHeader && convertMarks && !atFileScope(offset))
+            if (const uint32_t place = behindTypeAround(offset); place != UINT32_MAX)
+              insertBefore(place, "/*kpp:if " + interfaceMacroID(offset) + "*/\n/*kpp:endif " + interfaceMacroID(offset) + "*/\n");
         }
         else if (word == "include")
         {

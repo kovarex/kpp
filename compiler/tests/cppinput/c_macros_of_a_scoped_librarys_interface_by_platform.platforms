@@ -1,0 +1,2 @@
+# Converted for Windows and for Linux with marks, and the two made one (cppinput.ps1): a #define line whose name is a
+# constant on one platform and a string, nothing or another function on the next.

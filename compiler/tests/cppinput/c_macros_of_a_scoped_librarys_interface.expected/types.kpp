@@ -1,0 +1,47 @@
+// The library's interface (interface.txt): its users write its names qualified (design.md 16).
+// Its functions, defined in the library's files: list_new, list_push, list_num, list_value, list_free
+
+/* A scoped library's interface header whose macros name what its other files declare, as OpenSSL's types.h and safestack.h
+   do: each is a function, a constant or a type of the library's scope, of the text that C's preprocessor makes of it. */
+// macro written out at its uses: TAP_TYPES_H
+
+typedef struct tap_st TAP;
+typedef int (*tap_cb)(const char *);
+typedef void (*tap_plain_cb)(void);
+typedef struct list_st LIST;
+
+/* Macros between a type's members are its users' too, and may name one another */
+typedef struct tap_name_st {
+  int kind;
+  char label[8];
+} TAP_NAME; /* a name,
+               with its kind */
+const auto TAP_KIND_COLD = 1;
+const auto TAP_KIND_HOT = (TAP_KIND_COLD << TAP_KIND_SHIFT);
+const auto TAP_KIND_SHIFT = 2;
+const char TAP_KIND_UNIT[] = "bar";
+template<typename T1> constexpr auto TAP_kind_is_hot(T1 name) { return (((name)->kind & TAP_KIND_HOT) != 0); }
+enum tap_state {
+  TAP_CLOSED = 3,
+  TAP_OPEN
+};
+const auto TAP_FIRST_STATE = TAP_CLOSED;
+const auto TAP_ERROR_FLAG = ((unsigned int)INT_MAX + 1);
+const auto TAP_LETTER = 'T';
+const auto TAP_NAME_SIZE = (sizeof(TAP_NAME));
+using tap_ssize_t = ptrdiff_t;
+using TAP_LIST = LIST;
+using TAP_NAMED = struct tap_name_st;
+
+/* The typed lists: a macro defines the functions that check a type, others call the untyped functions through them */
+
+struct list_st_TAP_NAME;
+inline const TAP_NAME *check_TAP_NAME_type(const TAP_NAME *item) { return item; }
+inline LIST *check_TAP_NAME_list(struct list_st_TAP_NAME *list) { return (LIST *)list; }
+inline const LIST *check_const_TAP_NAME_list(const struct list_st_TAP_NAME *list) { return (const LIST *)list; }
+auto list_TAP_NAME_new() { return ((struct list_st_TAP_NAME *)list_new()); }
+template<typename T1> auto list_TAP_NAME_num(T1 list) { return list_num(check_const_TAP_NAME_list(list)); }
+template<typename T1, typename T2> auto list_TAP_NAME_value(T1 list, T2 at) { return ((TAP_NAME *)list_value(check_const_TAP_NAME_list(list), (at))); }
+template<typename T1, typename T2> auto list_TAP_NAME_push(T1 list, T2 item) { return list_push(check_TAP_NAME_list(list), check_TAP_NAME_type(item)); }
+template<typename T1> auto list_TAP_NAME_free(T1 list) { return list_free(check_TAP_NAME_list(list)); }
+const auto LIST_num = list_num;

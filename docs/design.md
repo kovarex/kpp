@@ -2755,15 +2755,33 @@ going on where `close` does not. So libraries decide, and scoped is the standard
   = (0ULL - 1);`) by section 15's rule for a `.c` file's own constant, public, and also when it is a choice
   (`((int)(sizeof(size_t) == 4 ? ... : ...))`), another constant's name or an enumerator's (of the enumeration's
   type). The library's files write it by name where C's code names it, and as its value inside another macro's
-  expansion, as the preprocessor rescans. A function-like macro computing a value from its arguments is a function,
-  each parameter its own template type, so the arithmetic is the macro's on the argument's type: `template<typename
-  T1> constexpr auto ZSTD_COMPRESSBOUND(T1 srcSize) { return ...; }`. Uses inside the library stay expanded. A macro
-  beside a function of its name is the function. Only a #define at the file's scope is an interface name (a header's
-  `extern "C" {` block is the file's scope); one inside a function stays the local macro it was.
-- **What is not expressed is reported, never left out silently:** each such macro (a version's text as tokens,
-  stringizing, configuration macros naming the C runtime's functions, words of declarations) is a TODO of the
-  conversion report, "macro of the library's interface not expressed in kpp, its users have no NAME". Guards and
-  linkage words are no value; C's standard names (SEEK_SET) stay the C headers'.
+  expansion, as the preprocessor rescans. Any other is written once all files are converted, of the text that C's
+  preprocessor makes of its use: string literals are an array of their characters, a type is an alias, a function's
+  name is a constant of the function, and a macro with arguments is a function. The text may name what the library's
+  other files declare, C's names and a used library's, and keeps the names of the interface's constants. Uses inside the
+  library stay expanded. A macro beside a function of its name is the function. A #define at the file's scope (a
+  header's `extern "C" {` block is the file's scope) or between the members of a type is an interface name; one inside
+  a function stays the local macro it was. Each platform may have its own of one #define line: a constant, a function
+  or none.
+- **A macro with arguments is a function template,** each parameter its own template type, so the arithmetic is the
+  macro's on the argument's type: `template<typename T1> constexpr auto ZSTD_COMPRESSBOUND(T1 srcSize) { return ...; }`.
+  A parameter that the text writes, or whose address, size or member it takes, is the argument itself (`T1&& name`).
+  Text that is an object in C (`((bio)->flags)`, `(*(name))`) is returned by reference (`auto&`), so a use may assign to
+  it, and a statement's text is a function that returns nothing. Where the text has the place of the macro's use
+  (`__FILE__`, `__LINE__`, `__func__`), the function has its call's: `const char* callerFile = caller.file_name()`.
+- **A function takes the value of each argument, once and before its body;** C's preprocessor puts the argument's text
+  wherever the macro names it. A program's conversion with the library (`--convert-library`) refuses the arguments that
+  tell the two apart: one that changes a variable where the macro does not evaluate it exactly once (`MAX(width++,
+  height)`), one of which an operator of the macro would take a part (`HALF(a + b)` of `#define HALF(x) (x / 2)`), one
+  that names what the macro writes before it reads the argument, and one that names what another changes, where the
+  macro evaluates one of the two before the other. A call in an argument that the macro does not evaluate exactly once,
+  or evaluates after another call, is a TODO of the conversion report.
+- **What is not expressed is reported, never left out silently:** each such macro is a TODO of the conversion report
+  with its reason, "macro of the library's interface not expressed in kpp, its users have no NAME, as it ...": it spells
+  an argument out (`#`) or makes a name of it (`##`), takes a type, a member's name or any number of arguments, is a
+  list, has an operator outside parentheses (whose operands its neighbours at the use would take), leaves the code of
+  its use (`return`), is a value of its use (`#define HERE __LINE__`), or names what neither the library nor C's
+  headers have. Guards, linkage words and attributes are no value; C's standard names (SEEK_SET) stay the C headers'.
 - **Its users:** kpp `--convert-library NAME DIR` gives the conversion the converted library; its names are the
   top-level declarations that are not private of its interface files, what C's users see by including the headers,
   not an internal header's. The users' uses are written qualified (`zstd::ZSTD_compress`, `zstd::ZSTD_inBuffer`), a

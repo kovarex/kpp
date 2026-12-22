@@ -1,0 +1,15 @@
+// What the macros give a program on each platform, as C has them.
+i32 main()
+{
+  PUMP pump{1};
+  if constexpr (config::platform == Platform::Windows)
+  {
+    if (PUMP_FIRST != 3 || PUMP_SECOND != 4 || PUMP_STATE_FIRST != 3 || PUMP_STATE_COUNT != 2 || std::StringView(PUMP_LABEL) != "bar" || sizeof(PUMP_WORD) != 4 || PUMP_kick(&pump) != 3)
+      return 1;
+  }
+  else if constexpr (config::platform == Platform::Linux)
+    if (PUMP_FIRST != 4 || PUMP_SECOND != 5 || PUMP_STATE_FIRST != 4 || PUMP_STATE_COUNT != 3 || std::StringView(PUMP_LABEL) != "kPa" || sizeof(PUMP_WORD) != 8 || PUMP_kick(&pump) != 6)
+      return 2;
+  pump.level = 11;
+  return PUMP_is_full(&pump) && PUMP_PLAIN == 9 && PUMP_STATE_LAST == 12 && std::StringView(PUMP_NAME) == "pump" ? 0 : 3;
+}

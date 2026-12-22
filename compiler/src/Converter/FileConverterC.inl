@@ -1731,8 +1731,30 @@
     // constants and type words (a variable it named would be the use's local in C, a global here).
     std::map<std::string, std::string> cOwnConstants; // name -> its value's text ("" once found not to be one)
     std::set<std::string> cScopeEnumerators; // an interface header's: its unscoped enumerations' enumerators
-    std::vector<std::pair<uint32_t, uint32_t>> cTopLevelRanges;
+    // A declaration at the file's top level, from its first token to its last one's end
+    struct CTopLevelRange
+    {
+      uint32_t from;
+      uint32_t to;
+      const Decl* declaration;
+    };
+    std::vector<CTopLevelRange> cTopLevelRanges;
     bool cTopLevelRangesRead = false;
+    // The one an offset is in, nullptr outside them
+    const CTopLevelRange* cTopLevelAround(uint32_t offset)
+    {
+      if (!cTopLevelRangesRead && in.parsed)
+      {
+        cTopLevelRangesRead = true;
+        for (Decl* d : in.parsed->decls)
+          if (d->endToken > d->token && d->endToken <= toks.size())
+            cTopLevelRanges.push_back({toks[d->token].offset, endOffset(d->endToken - 1), d});
+      }
+      for (const CTopLevelRange& range : cTopLevelRanges)
+        if (range.from <= offset && offset < range.to)
+          return &range;
+      return nullptr;
+    }
     const std::string* cOwnConstant(const std::string& name, int depth = 0)
     {
       bool scope = isScopeHeader;
@@ -1756,16 +1778,8 @@
         }
       if (!own || own->to != UINT32_MAX)
         return nullptr;
-      if (!cTopLevelRangesRead && in.parsed)
-      {
-        cTopLevelRangesRead = true;
-        for (Decl* d : in.parsed->decls)
-          if (d->endToken > d->token && d->endToken <= toks.size())
-            cTopLevelRanges.push_back({toks[d->token].offset, endOffset(d->endToken - 1)});
-      }
-      for (const auto& [from, to] : cTopLevelRanges)
-        if (from <= own->from && own->from < to)
-          return nullptr; // in a function or a struct
+      if (cTopLevelAround(own->from))
+        return nullptr; // in a function or a struct
       // the body, header macros written out
       std::string value;
       std::string body = own->body;

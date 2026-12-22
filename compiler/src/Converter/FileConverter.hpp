@@ -4817,6 +4817,22 @@
     bool isScopeHeader = false;
     std::map<std::string, std::string>* cScopeConstants = nullptr;
     std::vector<std::string> scopeFunctions; // an interface header's functions, in its order
+    // The macros an interface header defines at its file's scope, in its order: what InterfaceMacros.inl, the pass over the
+    // output's texts, expands the interface's macros by, and writes the names of those left open from.
+    struct InterfaceMacro
+    {
+      std::string name;
+      bool functionLike = false;
+      std::vector<std::string> params;
+      std::string body;       // on one line, without comments
+      uint32_t offset = 0;    // its #define line's
+      size_t line = 0;
+      bool named = false;     // the header's text has its name (a constant, a string, an alias), or C's headers do
+      bool open = false;      // the header's text has a mark for it (interfaceMacroMark), which the pass writes
+      std::string written;    // and what it writes there where it can give it no name
+      size_t todosBefore = 0; // how many TODO lines the header has before the one that says so
+    };
+    std::vector<InterfaceMacro> interfaceMacros;
     std::vector<std::string> cKppLinkage;    // C: the functions of an interface that keep kpp's linkage, as no C code can call them
     // --convert-library: the scoped libraries this program uses, their names by library (design.md
     // 16): a use of one is written qualified (zstd::ZSTD_compress), and an include of its headers

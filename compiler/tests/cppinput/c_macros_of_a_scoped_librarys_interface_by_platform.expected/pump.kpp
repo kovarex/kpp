@@ -1,0 +1,83 @@
+// The library's interface (interface.txt): its users write its names qualified (design.md 16).
+// Its functions, defined in the library's files: pump_level, pump_push
+
+/* A scoped library's interface macros whose #define line is one for all platforms and gives each its own text, or a name
+   on some of them only: the platforms' conversions are made one, each platform's names as they are there. */
+// macro written out at its uses: PUMP_H
+
+typedef struct pump_st { int level; } PUMP;
+
+when (config::platform == Platform::Windows) const auto PUMP_START = 3;
+when (config::platform == Platform::Windows) const char PUMP_UNIT[] = "bar";
+when (config::platform == Platform::Windows) using pump_word = uint32_t;
+
+if constexpr (config::platform == Platform::Windows)
+{
+  template<typename T1> constexpr auto pump_kick(T1 pump) { return ((pump)->level += 2); }
+}
+
+when (config::platform == Platform::Linux) const auto PUMP_START = 4;
+when (config::platform == Platform::Linux) const char PUMP_UNIT[] = "kPa";
+when (config::platform == Platform::Linux) using pump_word = uint64_t;
+
+if constexpr (config::platform == Platform::Linux)
+{
+  template<typename T1> auto pump_kick(T1 pump) { return pump_push(pump, 5); }
+}
+
+// macro written out at its uses: PUMP_START
+when (config::platform == Platform::FreeBSD) const auto PUMP_UNIT = 7;
+when (config::platform == Platform::FreeBSD) using pump_word = uint64_t;
+
+if constexpr (config::platform == Platform::FreeBSD)
+{
+  template<typename T1> auto pump_kick(T1 pump) { return pump_push(pump, 5); }
+}
+
+when (config::platform == Platform::Windows || config::platform == Platform::Linux) const auto PUMP_FIRST = PUMP_START;
+
+if constexpr (config::platform == Platform::FreeBSD)
+{
+  // macro written out at its uses: PUMP_FIRST
+}
+
+when (config::platform == Platform::Windows || config::platform == Platform::Linux) const auto PUMP_SECOND = (PUMP_START + 1);
+when (config::platform == Platform::Windows) const char PUMP_LABEL[] = "bar";
+when (config::platform == Platform::Linux) const char PUMP_LABEL[] = "kPa";
+when (config::platform == Platform::FreeBSD) const auto PUMP_LABEL = PUMP_UNIT;
+using PUMP_WORD = pump_word;
+
+if constexpr (config::platform == Platform::Windows)
+{
+  template<typename T1> constexpr auto PUMP_kick(T1 pump) { return ((pump)->level += 2); }
+}
+
+if constexpr (config::platform == Platform::Linux || config::platform == Platform::FreeBSD)
+{
+  template<typename T1> auto PUMP_kick(T1 pump) { return pump_push(pump, 5); }
+}
+
+if constexpr (config::platform == Platform::Windows || config::platform == Platform::Linux)
+{
+  template<typename T1> constexpr auto PUMP_is_full(T1 pump) { return ((pump)->level > PUMP_START * 2); }
+}
+
+if constexpr (config::platform == Platform::FreeBSD)
+{
+  template<typename T1> auto PUMP_is_full(T1 pump) { return ((pump)->level > pump_level(0) * 2); }
+}
+
+const auto PUMP_PLAIN = 9;
+const char PUMP_NAME[] = "pump";
+
+struct pump_state {
+  int last;
+};
+
+when (config::platform == Platform::Windows || config::platform == Platform::Linux) const auto PUMP_STATE_FIRST = PUMP_START;
+const auto PUMP_STATE_LAST = 12;
+when (config::platform == Platform::Windows) const auto PUMP_STATE_COUNT = 2;
+when (config::platform == Platform::Linux || config::platform == Platform::FreeBSD) const auto PUMP_STATE_COUNT = 3;
+
+extern "C" int pump_level(const PUMP *pump) { return pump ? pump->level : 6; }
+extern "C" int pump_push(PUMP *pump, int by) { return pump->level += by; }

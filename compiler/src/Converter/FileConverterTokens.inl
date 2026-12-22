@@ -850,6 +850,23 @@
       return before.is(P::Semi) || before.is(P::LBrace) || before.is(P::RBrace) || before.is(P::Colon);
     }
 
+    // The closing parenthesis of the call that a statement begins with at a name's token, where kpp's grammar reads the
+    // statement as a declaration once the name is qualified: one whose argument is `&name` or `*name`, assigned to,
+    // subscripted or called (design.md 22, "Parenthesised declarators"). UINT32_MAX for none.
+    uint32_t callReadAsDeclaration(uint32_t i) const
+    {
+      if (i + 2 >= toks.size() || !toks[i + 1].is(P::LParen) || !(toks[i + 2].is(P::Amp) || toks[i + 2].is(P::Star)))
+        return UINT32_MAX;
+      if (!followsStatementOrLabel(toks[i].offset) && !toks[i - 1].is(P::RParen) && !toks[i - 1].is(Kw::else_) && !toks[i - 1].is(Kw::do_) &&
+          !(i > 1 && toks[i - 1].is(P::LParen) && toks[i - 2].is(Kw::for_)))
+        return UINT32_MAX;
+      const uint32_t close = closingParenToken(i + 1);
+      if (close == UINT32_MAX || close + 1 >= toks.size())
+        return UINT32_MAX;
+      const Token& next = toks[close + 1];
+      return next.is(P::Assign) || next.is(P::LBracket) || next.is(P::LParen) ? close : UINT32_MAX;
+    }
+
     // useOffset is where the macro is used, for __FILE__ and __LINE__ in known macros' replacements.
     std::string expandMacro(const LocalMacro& m, const std::vector<std::string>& args, uint32_t useOffset, const std::vector<std::string>* spellings = nullptr)
     {
@@ -5380,6 +5397,13 @@
           if (auto library = scopedLibraryNames->find(std::string(spelling(i)));
               library != scopedLibraryNames->end() && !shadowedAt(library->first, t.offset, true)) // (a local `compress`, BitmapUtil's)
           {
+            // (`tap::TAP_kind(&name) = 5;`, a macro's object, the call in parentheses)
+            if (const uint32_t close = callReadAsDeclaration(i); close != UINT32_MAX)
+            {
+              insertBefore(t.offset, "(");
+              insert(endOffset(close), ")");
+              counts.add("calls through a qualified or a template name that kpp's grammar reads as a declaration written in parentheses");
+            }
             if (globalQualifier)
               replace(toks[i - 1].offset, t.offset + t.length - toks[i - 1].offset, library->second + "::" + library->first);
             else

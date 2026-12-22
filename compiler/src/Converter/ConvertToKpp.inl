@@ -84,6 +84,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     bool header;
     bool scopeInterface = false; // converted from an interface header (overrides/interface.txt)
     std::vector<std::string> scopeFunctions; // and its functions
+    std::optional<InterfaceHeaderMacros> interfaceMacros; // and its macros
     bool catchTests = false; // its file includes Catch2's header (CatchTests.inl)
     bool googleTests = false; // it includes GoogleTest's (GoogleTests.inl)
     bool c = false;          // a C source or header
@@ -147,6 +148,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   std::map<std::string, std::string> cScopeConstants;
   // The scoped libraries the program uses (--convert-library): their names, by library.
   std::map<std::string, std::string> scopedLibraryNames;
+  std::map<std::string, uint8_t> scopedNameKinds; // and what each is (NameKind)
+  MacroArguments macroArguments;
   std::set<std::string> scopedLibraries;
   std::map<std::string, std::string> scopedHeaders; // their interface headers, as their users include them -> their library
   // What an include of a scoped library's header still imports, by the library: its C imports (its
@@ -158,8 +161,9 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   {
     scopedLibraries.insert(library);
     std::set<std::string> headers;
-    for (const std::string& name : scopedNamesOf(dir, headers))
-      scopedLibraryNames.emplace(name, library);
+    for (const auto& [name, kinds] : scopedNamesOf(library, dir, headers, macroArguments))
+      if (scopedLibraryNames.emplace(name, library).second)
+        scopedNameKinds.emplace(name, kinds);
     for (const std::string& header : headers)
       scopedHeaders.emplace(header, library);
     std::vector<std::string> imports;
@@ -5666,6 +5670,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     piece.header = ext != ".cpp" && ext != ".cc" && ext != ".c";
     piece.scopeInterface = fc.isScopeHeader;
     piece.scopeFunctions = fc.scopeFunctions;
+    if (fc.isScopeHeader)
+      piece.interfaceMacros.emplace(fc);
     cKppLinkage.insert(fc.cKppLinkage.begin(), fc.cKppLinkage.end());
     piece.catchTests = fc.catchTests;
     piece.googleTests = fc.googleTests;
@@ -5834,6 +5840,51 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     if (!cScopeInterfaceNames.empty())
       joinedTexts[key] = withInterfaceLinkage(joinedTexts[key], cScopeInterfaceNames, cKppLinkage, total);
   }
+  // A scoped library's macros, whose texts name what its files declare
+  InterfaceMacros interfaceMacros;
+  for (auto& [key, pieces] : outputs)
+    for (Piece& p : pieces)
+      if (p.interfaceMacros)
+        interfaceMacros.addHeader(std::filesystem::path(p.source).filename().string(), *p.interfaceMacros, joinedTexts[key], p.todos, p.counts);
+  if (!cScopeInputs.empty())
+  {
+    for (const auto& [key, text] : joinedTexts)
+      interfaceMacros.addNames(text);
+    interfaceMacros.addCNames();
+    for (const auto& [name, declaration] : cSystemDeclarations)
+      interfaceMacros.addCName(name, NameKind::Function);
+    for (const auto& [name, declaration] : cSystemTypes)
+      interfaceMacros.addCName(name.substr(name.find(' ') + 1), NameKind::Type);
+    for (const auto& [name, enumeration] : cSystemEnumerators)
+      interfaceMacros.addCName(name, NameKind::Constant);
+    for (const auto& [name, library] : scopedLibraryNames)
+      interfaceMacros.addLibraryName(name, library, scopedNameKinds.at(name));
+    interfaceMacros.write(total);
+  }
+  // What the program's code gives the macros of the scoped libraries it uses
+  std::map<std::string, std::vector<std::string>> macroReview; // by output file
+  if (!macroArguments.empty())
+    for (const auto& [key, text] : joinedTexts)
+    {
+      SymbolTable textSymbols;
+      LexResult lexed = lex(text, textSymbols);
+      ParsedFile parsed;
+      parseOutputText(lexed, text, textSymbols, parsed);
+      macroArguments.check(parsed.decls, textSymbols, lexed.tokens, text,
+                           [&](const std::string& what, bool isError)
+                           {
+                             if (isError)
+                             {
+                               fprintf(stderr, "error: %s: %s\n", outputKey(key).c_str(), what.c_str());
+                               ++convertErrors;
+                             }
+                             else
+                             {
+                               macroReview[key].push_back(what);
+                               total.add("todo");
+                             }
+                           });
+    }
   ForwardDeclarations forwardDeclarations;
   for (const auto& [key, text] : joinedTexts)
     forwardDeclarations.read(key, text, std::all_of(outputs[key].begin(), outputs[key].end(), [](const Piece& p) { return p.c; }), total);
@@ -5939,6 +5990,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         report += "  - TODO " + t + "\n";
     }
     for (const std::string& t : notEqualReview)
+      report += "- TODO " + t + "\n";
+    for (const std::string& t : macroReview[key])
       report += "- TODO " + t + "\n";
   }
   // Hand-written files with no C++ counterpart (overrides/added/...), written into the output at

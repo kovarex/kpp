@@ -1,0 +1,10 @@
+// The library's interface (interface.txt): its users write its names qualified (design.md 16).
+
+template<typename T1, typename T2> constexpr auto BOX_MAX(T1 a, T2 b) { return ((a) > (b) ? (a) : (b)); }
+template<typename T1> constexpr auto BOX_HALF(T1 x) { return (x / 2); }
+template<typename T1> constexpr auto BOX_SIZE(T1&& x) { return sizeof(x); }
+template<typename T1> constexpr auto BOX_TWICE(T1 x) { return (1 ? 2 * (x) : 0 ? (x) : 0); }
+template<typename T1, typename T2, typename T3> constexpr void BOX_SET_BOTH(T1&& a, T2&& b, T3 value) { do { (a) = (value); (b) = (value); } while (0); }
+template<typename T1, typename T2> auto BOX_NOTE_BOTH(T1 a, T2 b) { return (box_note(a), box_note(b)); }
+
+extern "C" int box_note(int size) { return size; }

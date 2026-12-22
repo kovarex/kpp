@@ -3534,14 +3534,64 @@ static const char* const scopeInterfaceLine =
 // (they are defined in the library's files), continued on `//  ` lines, the names comma-separated.
 static const char* const scopeFunctionsLine = "// Its functions, defined in the library's files:";
 
-// A scoped library's names, as its users write them qualified (design.md 16): the top-level
-// declarations of its interface files under dir (scopeInterfaceLine: what C's users include, zstd.h,
-// not its internal mem.h's BYTE, which Windows' headers declare too) that are not private
-// (functions, classes, enumerations and their enumerators, aliases, variables and constants),
-// parsed as kpp parses them. And its C headers, each as the library's users include it (`headers`).
-static std::set<std::string> scopedNamesOf(const std::filesystem::path& dir, std::set<std::string>& headers)
+// What a name is, as a set: C has a function beside a struct of its name (stat).
+struct NameKind
 {
-  std::set<std::string> names;
+  enum : uint8_t
+  {
+    Function = 1,
+    Variable = 2,
+    Constant = 4,
+    Type = 8,
+    Any = Function | Variable | Constant | Type
+  };
+};
+
+// The names that a file's top-level declarations give the program's other files: each declaration that is not private
+// (functions, classes, enumerations and their enumerators, aliases, variables and constants).
+static void forEachPublicName(Span<Decl*> decls, const SymbolTable& symbols, const std::function<void(const std::string&, uint8_t, Decl*)>& each)
+{
+  for (Decl* d : decls)
+  {
+    if (d->filePrivate || d->audience)
+      continue;
+    auto name = [&](uint32_t symbol, uint8_t kind)
+    {
+      if (symbol != UINT32_MAX)
+        each(std::string(symbols.name(symbol)), kind, d);
+    };
+    auto unqualified = [&](const QualifiedName& written, uint8_t kind)
+    {
+      if (written.parts.size() == 1)
+        name(written.last().symbol, kind);
+    };
+    if (d->kind == NodeKind::FunctionDecl)
+      unqualified(static_cast<FunctionDecl*>(d)->name, NameKind::Function);
+    else if (d->kind == NodeKind::ClassDecl)
+      unqualified(static_cast<ClassDecl*>(d)->name, NameKind::Type);
+    else if (d->kind == NodeKind::VariableDecl)
+      unqualified(static_cast<VariableDecl*>(d)->name, d->flags & DF_Typedef ? NameKind::Type : NameKind::Variable);
+    else if (d->kind == NodeKind::UsingAliasDecl)
+      name(static_cast<UsingAliasDecl*>(d)->name, NameKind::Type);
+    else if (d->kind == NodeKind::EnumDecl)
+    {
+      unqualified(static_cast<EnumDecl*>(d)->name, NameKind::Type);
+      if (!static_cast<EnumDecl*>(d)->isClass)
+        for (Decl* e : static_cast<EnumDecl*>(d)->enumerators)
+          if (e->kind == NodeKind::EnumeratorDecl)
+            name(static_cast<EnumeratorDecl*>(e)->name, NameKind::Constant);
+    }
+  }
+}
+
+// A scoped library's names, as its users write them qualified (design.md 16), and what each is (NameKind): the public
+// ones of its interface files under dir (scopeInterfaceLine: what C's users include, zstd.h, not its internal mem.h's
+// BYTE, which Windows' headers declare too), parsed as kpp parses them. And its C headers, each as the library's users
+// include it (`headers`), and its macros' functions (macroArguments, C's only templates).
+static std::map<std::string, uint8_t> scopedNamesOf(const std::string& library, const std::filesystem::path& dir, std::set<std::string>& headers,
+                                                    MacroArguments& macroArguments)
+{
+  std::map<std::string, uint8_t> names;
   std::error_code ec;
   SymbolTable symbols;
   for (const auto& entry : std::filesystem::recursive_directory_iterator(dir, ec))
@@ -3581,7 +3631,7 @@ static std::set<std::string> scopedNamesOf(const std::filesystem::path& dir, std
             size_t e = k;
             while (e < line.size() && isIdentChar(line[e]))
               ++e;
-            names.insert(line.substr(k, e - k));
+            names[line.substr(k, e - k)] |= NameKind::Function;
             k = e;
           }
           else
@@ -3603,31 +3653,13 @@ static std::set<std::string> scopedNamesOf(const std::filesystem::path& dir, std
     std::vector<uint8_t> roles(text.size() + 1, 0);
     parsed.formatRoles = &roles;
     parseFile(lexed.tokens, text, symbols, parsed, Dialect::Cpp);
-    auto add = [&](const QualifiedName& name)
-    {
-      if (name.parts.size() == 1 && name.last().symbol != UINT32_MAX)
-        names.insert(std::string(symbols.name(name.last().symbol)));
-    };
-    for (Decl* d : parsed.decls)
-    {
-      if (d->filePrivate)
-        continue;
-      if (d->kind == NodeKind::FunctionDecl)
-        add(static_cast<FunctionDecl*>(d)->name);
-      else if (d->kind == NodeKind::ClassDecl)
-        add(static_cast<ClassDecl*>(d)->name);
-      else if (d->kind == NodeKind::VariableDecl)
-        add(static_cast<VariableDecl*>(d)->name);
-      else if (d->kind == NodeKind::UsingAliasDecl)
-        names.insert(std::string(symbols.name(static_cast<UsingAliasDecl*>(d)->name)));
-      else if (d->kind == NodeKind::EnumDecl)
-      {
-        add(static_cast<EnumDecl*>(d)->name);
-        if (!static_cast<EnumDecl*>(d)->isClass)
-          for (Decl* e : static_cast<EnumDecl*>(d)->enumerators)
-            names.insert(std::string(symbols.name(static_cast<EnumeratorDecl*>(e)->name)));
-      }
-    }
+    forEachPublicName(parsed.decls, symbols,
+                      [&](const std::string& name, uint8_t kind, Decl* d)
+                      {
+                        names[name] |= kind;
+                        if (d->kind == NodeKind::FunctionDecl && !d->templateParams.empty() && static_cast<FunctionDecl*>(d)->body)
+                          macroArguments.add(library, static_cast<FunctionDecl*>(d), symbols, lexed.tokens, text);
+                      });
   }
   return names;
 }
