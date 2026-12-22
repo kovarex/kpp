@@ -1,0 +1,45 @@
+// cppinput: a parameter of a function type whose name stands in parentheses, the first (`int(work)(int value, int by)`) or a
+// later one (Blender's `bool(cleanup_check_cb)(ImBuf *ibuf, void *userkey, void *userdata)`), and a pointer to an array that
+// `__restrict` qualifies (its `uchar (*__restrict srgb)[4]`). The first and the last made the function a variable to the
+// conversion's parse, "expected ')'", the other was "expected ')' after parameters".
+
+struct Buffer
+{
+  i32 size;
+};
+
+private i32 apply(i32 work(i32 value, i32 by), i32 value) { return work(value, 3); }
+private i32 run(i32 task()) { return task(); }
+
+private i32 kept(const Buffer *buffers, i32 count, bool check(const Buffer *buffer, void *user), void *user)
+{
+  i32 found = 0;
+  for (i32 i = 0; i < count; i++)
+    found += check(&buffers[i], user);
+  return found;
+}
+private void scaled(u8 (*__restrict to)[4],
+                    const f32 (*__restrict from)[4],
+                    const i32 size,
+                    const f32 (*__restrict scale)[3])
+{
+  for (i32 i = 0; i < size; i++)
+    for (i32 k = 0; k < 4; k++)
+      to[i][k] = (u8)(from[i][k] * scale[0][0]);
+}
+
+private i32 times(i32 value, i32 by) { return value * by; }
+private i32 seven() { return 7; }
+private bool larger(const Buffer *buffer, void *user) { return buffer->size > *static_cast<i32 *>(user); }
+
+i32 main()
+{
+  u8 to[2][4];
+  const f32 from[2][4] = {{1, 2, 3, 4}, {5, 6, 7, 8}};
+  const f32 scale[3][3] = {{2, 0, 0}, {0, 2, 0}, {0, 0, 2}};
+  scaled(to, from, 2, scale);
+  const Buffer buffers[] = {{1}, {5}, {9}};
+  i32 limit = 4;
+  std::print(apply(times, 7), " ", run(seven), " ", kept(buffers, 3, larger, &limit), " ", i32(to[0][3]), " ", i32(to[1][0]), "\n");
+  return 0;
+}

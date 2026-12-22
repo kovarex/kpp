@@ -4679,13 +4679,21 @@ namespace
       // parameter so, the call they pass it to reading the same text as a cast; until 2026-12-20 "expected ')' after
       // parameters (at '(')"). C++ reads `T(x)` there as the parameter `T x` where x names no type, and as an unnamed
       // parameter of the function type T(x) where it does ([dcl.ambig.res] 3). The parse, which knows no types, reads the
-      // name; the walk refuses it where the name is a type (walkParam), so neither reading is silent.
-      if (&d == parameterDeclarator && at(P::LParen) && atIdent(1) && at(P::RParen, 2) && (at(P::Comma, 3) || at(P::RParen, 3)))
+      // name; the walk refuses it where the name is a type (walkParam), so neither reading is silent. A function's parameters
+      // after the parentheses make it a parameter of that function type: Blender's `bool(cleanup_check_cb)(ImBuf *ibuf, void
+      // *userkey, void *userdata)` (IMB_cache.hh; until 2026-12-22 "expected ')' after parameters (at '(')").
+      if (&d == parameterDeclarator && at(P::LParen) && atIdent(1) && at(P::RParen, 2) &&
+          (at(P::Comma, 3) || at(P::RParen, 3) || at(P::LParen, 3)))
       {
         advance(); // (
         parseQualifiedName(d.name, true);
         advance(); // )
         d.nameInParentheses = true;
+        if (at(P::LParen))
+        {
+          d.isFunction = true;
+          parseFunctionSuffix(d);
+        }
         return;
       }
       // A name in parentheses and its bounds after them, `FVector4f(Transform)[3]`: an array, as `FVector4f Transform[3]`
@@ -5059,10 +5067,10 @@ namespace
           expression = false; // `FVector4f(Transform)[3]`: a name in parentheses and its bounds (parseDeclaratorParts)
         else if (at(P::LParen))
         {
-          // `R (*name)(...)`, `R (C::*name)(...)`, `R (game::C::*name)(...)`
+          // `R (*name)(...)`, `R (C::*name)(...)`, `R (game::C::*name)(...)`, `R (name)(...)`
           ParenthesizedDeclarator found;
           int end = scanParenthesizedDeclarator(0, found);
-          expression = !(end && found.pointer && (at(P::LParen, end) || at(P::LBracket, end)));
+          expression = !(end && found.pointer && (at(P::LParen, end) || at(P::LBracket, end))) && !parenthesizedNameThenParameters(0);
         }
         else if (at(P::LBracket) && !at(P::LBracket, 1))
         {
@@ -9318,7 +9326,7 @@ namespace
           found.pointer = true, ++i;
         else if (at(P::Amp, i) || at(P::AndAnd, i))
           found.pointer = found.reference = true, ++i;
-        else if (found.pointer && (at(Kw::const_, i) || at(Kw::volatile_, i)))
+        else if (found.pointer && (at(Kw::const_, i) || at(Kw::volatile_, i) || atRestrict(i)))
           found.qualified = true, ++i;
         else if (found.pointer && at(P::Ellipsis, i))
           ++i;
@@ -9375,6 +9383,34 @@ namespace
       return end;
     }
 
+    // At the `(` of token `i`, after the first parameter's type: whether it holds a name alone and a function's parameters
+    // follow it, `bool(check)(ImBuf* buffer, void* user)`, which `bool check(ImBuf* buffer, void* user)` is without the
+    // parentheses. Arguments there, `ID(seed)(value)`, call what `ID(seed)` gives: parameters are told by one that starts
+    // with a keyword's type or `const`, or has a named type and a name; and none at all are a function's ([dcl.ambig.res] 1).
+    bool parenthesizedNameThenParameters(int i)
+    {
+      if (!at(P::LParen, i) || !atIdent(i + 1) || !at(P::RParen, i + 2) || !at(P::LParen, i + 3))
+        return false;
+      const int end = afterBalanced(i + 3);
+      if (!end || end == i + 5)
+        return end != 0;
+      for (int k = i + 4; k && k < end - 1; ++k)
+      {
+        const Token& t = tok(k);
+        if ((t.getKind() == TokenKind::Keyword && (isBuiltinTypeKeyword(Kw(t.id)) || t.is(Kw::const_)) && !at(P::LParen, k + 1) &&
+             !at(P::LBrace, k + 1) && !at(P::ColonColon, k + 1) && !at(P::Dot, k + 1)) || namedTypeAndNameAhead(k))
+          return true;
+        while (k && k < end - 1 && !at(P::Comma, k))
+          k = at(P::LParen, k) || at(P::LBracket, k) ? afterBalanced(k) : k + 1;
+        if (!k)
+          return false;
+      }
+      return false;
+    }
+
+    // Whether token `i` is a pointer's `__restrict`, which kpp reads and leaves out.
+    bool atRestrict(int i) const { return atIdent(i) && spelling(tok(i)) == "__restrict"; }
+
     // At the `(` or `[` of token `i`: the index after the one that closes it, or 0 at the file's end.
     int afterBalanced(int i) const
     {
@@ -9394,7 +9430,7 @@ namespace
     bool declaratorInParentheses(int i) const
     {
       ++i;
-      while (at(P::Star, i) || at(P::Amp, i) || at(P::AndAnd, i) || at(Kw::const_, i) || at(Kw::volatile_, i))
+      while (at(P::Star, i) || at(P::Amp, i) || at(P::AndAnd, i) || at(Kw::const_, i) || at(Kw::volatile_, i) || atRestrict(i))
         ++i;
       if (at(P::LParen, i))
         return declaratorInParentheses(i);
