@@ -6194,19 +6194,29 @@
           // What C++ finds by its argument and kpp's std would too only for a class: `begin(cells)` of an array,
           // `get<Component>(chunk)` with its template arguments, `make_error_code(errc)` (design.md 16). With an argument:
           // a bare `begin()` is a member's.
-          std::string_view name = spelling(i);
+          std::string name(spelling(i));
           bool call = toks[i + 1].is(P::LParen) && !toks[i + 2].is(P::RParen) && (name == "begin" || name == "end" || name == "make_error_code");
           bool getOf = name == "get" && toks[i + 1].is(P::Less);
-          // (OpenColorIO's `return regex_match(path, reg);` of a std::regex, with no using-declaration: named as the library
-          // has it, where the program has no function of the name that the call finds)
-          bool regex = !in.c && toks[i + 1].is(P::LParen) && (name == "regex_match" || name == "regex_search" || name == "regex_replace") &&
-                       !programFunctionFoundAt(std::string(name), t.offset) && !argumentFoundFunction(std::string(name), i);
-          if (call || getOf || regex)
+          if (call || getOf)
           {
             insert(t.offset, "std::");
             counts.add("bare calls of the library's functions found by their argument written std::");
             continue;
           }
+          // And any function that the library has under a name of its own, which kpp finds by no argument: `return
+          // regex_match(path, reg);` of a std::regex (OpenColorIO), `back_inserter(solution)` of a std::vector (clipper),
+          // called with no using-declaration. Named as the library has it, where the program declares nothing of the name
+          // that the call finds and C has no function of it.
+          if (!in.c && toks[i + 1].is(P::LParen) && !toks[i + 2].is(P::RParen) && name.find('_') != std::string::npos && !cStandardLibraryName(name))
+            if (auto to = stdNames.find(name); to != stdNames.end() && to->second.size() > 5 && to->second.compare(0, 5, "std::") == 0 &&
+                                               islower((unsigned char)to->second[5]) && !ownMacro(name) && !declaredNameAt(i) &&
+                                               !classMemberNamedAt(name, t.offset) && !globalNamed(name) && !programFunctionFoundAt(name, t.offset) &&
+                                               !argumentFoundFunction(name, i))
+            {
+              replace(t.offset, t.length, to->second);
+              counts.add("bare calls of the library's functions found by their argument written std::");
+              continue;
+            }
         }
         if (t.getKind() == TokenKind::Identifier && i >= 2 && toks[i - 1].is(P::Tilde) && (toks[i - 2].is(P::Dot) || toks[i - 2].is(P::Arrow)) &&
             i + 1 < toks.size() && (toks[i + 1].is(P::LParen) || toks[i + 1].is(P::Less)))
