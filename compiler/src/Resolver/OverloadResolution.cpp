@@ -5479,6 +5479,7 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
   // `f() &` no rvalue. A plain T: not known, every one is a candidate as before.
   bool objectLvalue = objectTy && objectTy->kind == TyKind::LRef, objectRvalue = objectTy && objectTy->kind == TyKind::RRef;
   bool single = candidates.size() == 1; // One candidate: arity decides, no ranking needed.
+  std::vector<int> fixedRanks; // (a function template's: its parameters' ranks that are known before a deduction, else -1)
   for (size_t index = 0; index < candidates.size(); ++index)
   {
     FunctionDecl* f = candidates[index];
@@ -5533,6 +5534,32 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
     if (variadic && argsConcrete && !argPack)
       if (size_t least = 0, most = 0; !(f->flags & DF_Variadic) && classPackArity(f->params, ft, least, most) && (argTypes.size() < least || argTypes.size() > most))
         continue;
+    bool packBeforeLast = false;
+    for (size_t p = 0; p + 1 < f->params.size(); ++p)
+      packBeforeLast = packBeforeLast || static_cast<ParamDecl*>(f->params[p])->isPack;
+    // A function template's parameter whose type names no template parameter takes its argument whatever is deduced for the
+    // others, or the template is no candidate: asked first, as the conditions in the default template arguments may ask as
+    // much as this call does ([temp.deduct.call] 10 has them after the deduction, with the same answer). Until 2026-12-22
+    // last: each `slot << value` that a detection of Unreal's tried asked the detections in the defaults of every
+    // `FArchive& operator<<(FArchive&, T&)`, which asked this one again, and none of those answers could be kept
+    // (cycleCutAt): a fifth of the instructions that checking its BlankProgram took.
+    fixedRanks.clear();
+    if (!f->templateParams.empty() && ft && ft->kind == TyKind::Function && !packBeforeLast)
+    {
+      bool taken = true;
+      for (size_t i = 0; taken && i < argTypes.size() && i < ft->args.size() && i < textAt && i < f->params.size(); ++i)
+      {
+        if (static_cast<ParamDecl*>(f->params[i])->isPack)
+          break;
+        const Ty *pt = ft->args[i], *at = argTypes[i];
+        const bool asked = pt && at && at->isKnown() && !types.isDependent(at) && !types.isDependent(pt) && !mentionsUnknown(pt) &&
+                           !(nullConstants && i < nullConstants->size() && (*nullConstants)[i]); // (a literal 0 is asked as a pointer too, below)
+        fixedRanks.push_back(asked ? conversionRank(at, pt) : -1);
+        taken = fixedRanks.back() < NotViable;
+      }
+      if (!taken)
+        continue;
+    }
     Subst deduced = classSubst ? *classSubst : Subst{};
     if (bindExplicit && !(*bindExplicit)(f, deduced))
       continue;
@@ -5565,9 +5592,6 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
     // elements at rank 3: `g(1, 2)` called g(i32), A empty, with two arguments (the second dropped; before, A was i32,
     // i32 and the call read a third argument nobody passed), where clang and g++ find no g to call.
     const Ty* expanded = nullptr;
-    bool packBeforeLast = false;
-    for (size_t p = 0; p + 1 < f->params.size(); ++p)
-      packBeforeLast = packBeforeLast || static_cast<ParamDecl*>(f->params[p])->isPack;
     if (packBeforeLast && !f->templateParams.empty() && ft && ft->kind == TyKind::Function)
     {
       const Ty* typed = declaredTypeOf(f, &deduced, 0);
@@ -5681,7 +5705,7 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
         }
         break;
       }
-      int r = conversionRank(argTypes[i], pt);
+      int r = i < fixedRanks.size() && fixedRanks[i] >= 0 ? fixedRanks[i] : conversionRank(argTypes[i], pt);
       // (a bit-field's conversion to the type it promotes to by its width is a promotion; to its
       // declared type it stays an exact match)
       if (bitFieldPromotions && i < bitFieldPromotions->size() && (*bitFieldPromotions)[i] && r < NotViable && r > 2 &&
