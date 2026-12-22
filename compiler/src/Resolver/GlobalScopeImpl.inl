@@ -490,6 +490,12 @@
     if (d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
               (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))))
       p->isType = false;
+    // A type parameter of a template around this one, `template<typename E> struct Bits { template<E Mask> struct Id; };`
+    // (Unreal's FBitManip::FRepMask). Until 2026-12-22 a type parameter constrained by E: `Id<5>` was "a template argument
+    // for Id's Mask, a type parameter, is a value", and Mask an int whatever E is before that was an error.
+    else if (d && d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType &&
+             static_cast<TemplateParamDecl*>(d)->innerParams.empty())
+      p->isType = false;
     else if (!d && name.parts.size() == 1 && !name.last().hasTemplateArgs && builtinByName(name.parts[0].symbol))
       p->isType = false; // `template<typename T, size_t N>`: size_t is a type by its name
   }
