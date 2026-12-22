@@ -2618,6 +2618,12 @@ auto GlobalScope::Impl::constPatternFor(Expr* pattern, const TypeContext& ctx, c
   pctx.locals = &runLocals;
   pctx.elementPacks = &elementPacks;
   pctx.elementIndex = k;
+  // In the pattern of another expansion, whose element ctx.subst binds them to, this one's packs whole again. (Until 2026-12-22
+  // they stayed the outer element: `total((pick(Ts(one)) * total(pick(Ts(one))...))...)` in a constant called the outer
+  // element's pick for each inner one, silently; at run time the code generator's typing had them right.)
+  Subst whole;
+  const Span<Decl*> inner{const_cast<Decl**>(elementPacks.data()), uint32_t(elementPacks.size())};
+  pctx.subst = withPacksWhole(ctx, whole, &inner);
   // (`put(forward<Args>(args))` in a member function: `this` the running object, a const one's const)
   const Ty* object = nullptr;
   if (std::optional<ConstPlace> self = constThisPlace(ctx); self && self->type)
