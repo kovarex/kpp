@@ -5609,6 +5609,7 @@ auto GlobalScope::Impl::constCopyRunsCode(const Ty* t) -> bool
   static thread_local std::unordered_map<const Ty*, bool> known;
   if (auto it = known.find(t); it != known.end())
     return it->second;
+  OwnBudget budget;
   std::optional<bool> copy = constructibleFromSelf(t, false, TraitForm::Trivially);
   std::optional<bool> move = constructibleFromSelf(t, true, TraitForm::Trivially);
   bool runs = (copy && !*copy) || (move && !*move) || constCopyRunsTemplate(t); // (a copy of a non-const one, ...)
@@ -5888,6 +5889,7 @@ auto GlobalScope::Impl::constAssignRunsCode(const Ty* t) -> bool
   static thread_local std::unordered_map<const Ty*, bool> known;
   if (auto it = known.find(t); it != known.end())
     return it->second;
+  OwnBudget budget;
   std::optional<bool> copy = assignableFromSelf(t, false, TraitForm::Trivially);
   std::optional<bool> move = assignableFromSelf(t, true, TraitForm::Trivially);
   bool runs = (copy && !*copy) || (move && !*move);

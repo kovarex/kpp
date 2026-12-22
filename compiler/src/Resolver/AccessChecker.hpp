@@ -460,17 +460,51 @@
 
     bool ok;
   };
+  // What is computed once and kept for whoever asks next (a cached answer; the walk of a function's, a class's or a
+  // lambda's instance, or of a constant's initializer, which evaluates the constants written in it): its own budget of
+  // steps and values and its own const globals' values (constGlobalValues), as if nothing had been evaluated before it.
+  // An evaluation that is the first to need it takes as many steps as the next one, so what stops at its budget does not
+  // depend on what was evaluated before, or by which thread.
+  struct OwnBudget
+  {
+    OwnBudget() : steps(constSteps()), made(constValuesMade()), globalReads(globalValueReads)
+    {
+      constSteps() = 0;
+      constValuesMade() = 0;
+      if (!constGlobalValues().empty()) // (an empty map is no allocation: most computations evaluate no global)
+      {
+        globals.emplace();
+        std::swap(*globals, constGlobalValues());
+      }
+    }
+    ~OwnBudget()
+    {
+      constSteps() = steps;
+      constValuesMade() = made;
+      globalValueReads = globalReads; // (its globals are its own: keptCalls)
+      if (globals)
+        std::swap(*globals, constGlobalValues());
+      else
+        constGlobalValues().clear();
+    }
+    OwnBudget(const OwnBudget&) = delete;
+    OwnBudget& operator=(const OwnBudget&) = delete;
+
+    uint64_t steps;
+    uint64_t made;
+    uint64_t globalReads;
+    std::optional<std::map<std::pair<Decl*, std::vector<const Ty*>>, ConstValue>> globals; // the asker's, none when it had none
+  };
   // A cached answer's computation (memberConstant, byteLayoutOf, resolveSpecialization,
   // traitValue, declaredTypeOf, variableTemplateValue, an alias template's type): how much deeper it nested (needed),
   // whether it tripped (then it is not cached), whether a recursion inside it was cut through a computation around it
-  // (cutFromOutside: then it is not cached either), and its own budget of steps and values and its own
-  // const globals' values (constGlobalValues), as if nothing had been evaluated before it: an answer,
+  // (cutFromOutside: then it is not cached either), and its own budget (OwnBudget): an answer,
   // and what it needed, are the same whoever asked first.
   struct CachedEvaluation
   {
     CachedEvaluation()
       : names(nameEvaluations), calls(constCalls()), levels(cachedLevels), outerNames(deepestNames), outerCalls(deepestCalls), outerLevels(deepestLevels),
-        outerCut(cycleCutAt), trips(evaluationTrips), steps(constSteps()), made(constValuesMade()), globalReads(globalValueReads)
+        outerCut(cycleCutAt), trips(evaluationTrips)
     {
       cycleCutAt = INT_MAX;
       deepestNames = names;
@@ -481,13 +515,6 @@
       ok = cachedLevels <= maxNestedLevels && evaluationTrips - outermostTrips < maxTrips;
       if (!ok)
         evaluationTrip(levelsTooDeep());
-      constSteps() = 0;
-      constValuesMade() = 0;
-      if (!constGlobalValues().empty()) // (an empty map is no allocation: most computations evaluate no global)
-      {
-        globals.emplace();
-        std::swap(*globals, constGlobalValues());
-      }
     }
     ~CachedEvaluation()
     {
@@ -496,13 +523,6 @@
       deepestNames = std::max(outerNames, deepestNames);
       deepestCalls = std::max(outerCalls, deepestCalls);
       deepestLevels = std::max(outerLevels, deepestLevels);
-      constSteps() = steps;
-      constValuesMade() = made;
-      globalValueReads = globalReads; // (its globals are its own: keptCalls)
-      if (globals)
-        std::swap(*globals, constGlobalValues());
-      else
-        constGlobalValues().clear();
     }
     CachedEvaluation(const CachedEvaluation&) = delete;
 
@@ -522,10 +542,7 @@
     int outerLevels;
     int outerCut;
     uint64_t trips;
-    uint64_t steps;
-    uint64_t made;
-    uint64_t globalReads;
-    std::optional<std::map<std::pair<Decl*, std::vector<const Ty*>>, ConstValue>> globals; // the asker's, none when it had none
+    OwnBudget budget;
     CachedEvaluation& operator=(const CachedEvaluation&) = delete;
   };
   // A cached answer whose computation nested `needed` deeper, asked here: false (a trip) when that

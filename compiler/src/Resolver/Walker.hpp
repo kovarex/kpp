@@ -564,6 +564,7 @@
       ParsedFile* file = templ->file;
       if (!file || !file->tokens)
         return;
+      Impl::OwnBudget budget; // (an evaluation that needs the instance first may be who asks)
       Impl::OrdinaryLayout ordinary;
       ResolveStats local;
       // The places it records are the template's file's tokens (a statistic's "first at" names them):
@@ -2209,6 +2210,7 @@
   const Ty* runLambdaInstance(InstanceRecord* inst, const LambdaEnv& env, const Subst& full, ResolveStats* statsInto, LambdaExpr** body = nullptr)
   {
     LambdaExpr* original = env.lambda;
+    OwnBudget budget;
     LambdaExpr* l = InstanceCopier(instanceArena()).lambdaInstance(original);
     inst->lambda = l;
     ++instBodies;
@@ -2545,6 +2547,7 @@
       return record->init ? record->init : e;
     }
     RecordInto into(&record->deps); // what typing the copy reads is its own
+    OwnBudget budget;
     InstanceCopier copier(instanceArena());
     // With no arguments, the copy is the plain walk's expression: its lambdas are the types that
     // walk gives them (as a function's no-argument instance's are, runFunctionInstance), so that a
