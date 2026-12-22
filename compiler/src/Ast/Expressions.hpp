@@ -25,6 +25,10 @@ struct CallExpr : Expr
   // Written `(f)(x)` or `(&f)(x)`, which the walk made `f(x)` (Walker::parenthesisedFunctionCallee): a call without
   // argument-dependent lookup ([basic.lookup.argdep] 1).
   bool parenthesisedCallee = false;
+  // Walked under all the arguments of its instance (the copy an instance's walk types): what its names are there. Not so in
+  // code typed once for all its instances (a variable template's initializer, a constraint, a template argument), whose walk
+  // knows none of them: the evaluator asks anew under them (GlobalScope::Impl::constCall).
+  bool ofInstance = false;
   // Deduced template arguments of the called function template, in parameter order (filled by
   // the type checker; at most 8, which is all code generation supports).
   const Ty* templateArgs[8] = {};

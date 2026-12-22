@@ -13101,7 +13101,10 @@ auto GlobalScope::Impl::Walker::builtinMemberCall(CallExpr* c, MemberExpr* m, co
 auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
 {
   if (!probesSharedNodes())
+  {
     c->calleeClass = nullptr; // (set below where the callee is one instance's among several)
+    c->ofInstance = activeSubst && !inGenericTemplate();
+  }
   // `(u64)(u32)(x)`, parsed `((u64)(u32))(x)`: casts one after another, `(u64)((u32)(x))`, the one way C++ reads it when
   // the second parenthesised name is a type too (until 2026-11-22 "`(T)(x)` followed by `(` is a cast of the whole
   // postfix expression", Unreal's xxhash `(xxh_u64)(xxh_u32)(data_key & 0xFFFFFFFF)`); three or more as well,
@@ -13330,8 +13333,11 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
     // Argument-dependent lookup, as C++ has it: an unqualified call also finds the functions of
     // its name in the namespaces of its arguments' classes and enumerations
     // (`shortNumberFormat(time, StringUtil::Compactness::Loose)` from namespace TimeUtil),
-    // unless ordinary lookup found something else than namespace functions (a member, a local).
-    if (n->name.parts.size() == 1 && !c->args.empty() && (l.found == Found::No || (l.found == Found::Global && l.decl && l.decl->kind == NodeKind::FunctionDecl)) &&
+    // unless ordinary lookup found something else than namespace functions (a member, a local). Not a call of `::rank(box)`,
+    // but a binding's `::get<i>(object)` (tupleBindings), whose object has no name.
+    bool ofBinding = c->args.size() == 1 && c->args[0]->kind == NodeKind::NameExpr && static_cast<NameExpr*>(c->args[0])->name.empty();
+    if ((n->name.alone() || ofBinding) && !c->args.empty() &&
+        (l.found == Found::No || (l.found == Found::Global && l.decl && l.decl->kind == NodeKind::FunctionDecl)) &&
         !(l.found == Found::No && impl.builtinByName(n->name.parts[0].symbol)) && !parenthesisedName && !c->parenthesisedCallee)
       impl.addArgumentDependentCandidates(l, n->name.parts[0].symbol, argTypesOf(c->args), scope, &locals, friendArgs, callInstances, &privateOnly);
     n->resolved = l.decl;

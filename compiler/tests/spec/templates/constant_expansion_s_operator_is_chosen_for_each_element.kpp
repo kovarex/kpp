@@ -1,0 +1,65 @@
+// spec: [temp.variadic] 5, [over.match.oper]: in a constant's expansion `(v + 1)...` over elements of different types, each element runs the operator that takes it, its class's, its enumeration's or the built-in one, and the function that takes the result (the operator that the last element decided was run for all of them, silently); as at run time, and clang's output
+struct Box
+{
+  i32 v = 0;
+
+  constexpr Box() {}
+  constexpr implicit Box(i32 v) : v(v) {}
+  constexpr Box operator-() const { return Box(this.v + 1000); }
+  constexpr i32 operator*() const { return this.v + 2000; }
+  constexpr bool operator!() const { return this.v == 7; }
+};
+constexpr Box operator,(Box a, Box b) { return Box(a.v * 10 + b.v); }
+constexpr Box operator+(Box a, Box b) { return Box(a.v * 100 + b.v); }
+constexpr Box operator+(Box a, f64 b) { return Box(a.v * 100 + i32(b * 2) + 7); }
+
+enum class Tone : u8 { Low, High };
+constexpr i32 operator+(Tone a, i32 b) { return i32(a) + b + 50; }
+constexpr Tone operator~(Tone a) { return a == Tone::Low ? Tone::High : Tone::Low; }
+
+constexpr i32 code(i32 x) { return x; }
+constexpr i32 code(f64 x) { return i32(x * 4) + 200; }
+constexpr i32 code(bool x) { return 100 + i32(x); }
+constexpr i32 code(Box x) { return 10000 + x.v; }
+constexpr i32 code(Tone x) { return 300 + i32(x); }
+
+template <typename... T>
+constexpr i32 sum(T... v) { return (code(v) + ... + 0); }
+
+template <typename... T>
+constexpr i32 plus(T... v) { return sum((v + 1)...); }
+
+template <typename... T>
+constexpr i32 half(T... v) { return sum((v + 0.5)...); }
+
+template <typename... T>
+constexpr i32 negated(T... v) { return sum(-v...); }
+
+template <typename... T>
+constexpr i32 comma(T... v)
+{
+  i32 n = 0;
+  return sum((++n, v)...);
+}
+
+template <typename... T>
+constexpr i32 nested(T... v) { return sum((-(v + 1), v)...); }
+
+template <typename... T>
+constexpr i32 inLambda(T... v) { return sum([&] { return v + 1; }()...); }
+
+template <typename... T>
+constexpr i32 calledInLambda(T... v) { return sum([&] { return code(v + 1); }()...); }
+
+template <typename... T>
+constexpr i32 chosen(T... v) { return sum((!v ? 1 : 2)...); }
+
+constexpr i32 A = plus(Box(1), 2, 3.5), B = half(1, Box(2), 3.5), C = negated(Box(1), 2, 3.5), D = comma(Box(1), 2, 3.5), E1 = nested(2, Box(3));
+constexpr i32 H = chosen(Box(7), 0, 1, Box(0)), I = plus(Tone::High, 3, Box(1)), J = nested(Box(3), 2);
+
+i32 main()
+{
+  std::println(A, " ", B, " ", C, " ", D, " ", E1, " ", H, " ", I, " ", J);
+  std::println(plus(Box(1), 2, 3.5), " ", half(1, Box(2), 3.5), " ", negated(Box(1), 2, 3.5), " ", comma(Box(1), 2, 3.5), " ", nested(2, Box(3)), " ", inLambda(Box(1), 2, 3.5), " ",
+               calledInLambda(1, Box(2), 0.25), " ", chosen(Box(7), 0, 1, Box(0)), " ", plus(Tone::High, 3, Box(1)), " ", nested(Box(3), 2));
+}

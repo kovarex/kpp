@@ -1,0 +1,56 @@
+// spec: [temp.variadic] 10, [over.match.oper]: a fold in a constant of a template (a variable template's value, a static member's, an array's bound, a concept, a requires clause) runs the operators that a class or an enumeration declares for its elements, `&&`, `||` and the comma included (the built-in ones were computed: `(T::box && ...)` with an operator&& of its own was false for true, silently); clang's output
+struct Box
+{
+  i32 v = 0;
+
+  constexpr Box() {}
+  constexpr Box(i32 v) : v(v) {}
+  constexpr implicit operator bool() const { return this.v != 0; }
+};
+
+constexpr Box operator&&(Box a, Box b) { return Box(a.v == 0 && b.v == 0 ? 0 : a.v + b.v + 1); }
+constexpr Box operator||(Box a, Box b) { return Box(a.v * 2 + b.v + 3); }
+constexpr Box operator,(Box a, Box b) { return Box(a.v * 10 + b.v); }
+constexpr Box operator+(Box a, Box b) { return Box(a.v * 100 + b.v); }
+
+enum class Tone : u8 { Low, High };
+constexpr Tone operator&&(Tone a, Tone b) { return a == b ? Tone::High : Tone::Low; }
+constexpr Tone operator||(Tone a, Tone b) { return a == b ? Tone::Low : Tone::High; }
+constexpr Tone operator,(Tone a, Tone b) { return a == b ? Tone::High : Tone::Low; }
+constexpr Tone operator+(Tone a, Tone b) { return a == b ? Tone::High : Tone::Low; }
+
+template <i32 N> struct Of { static constexpr Box box = Box(N); static constexpr Tone tone = N == 0 ? Tone::Low : Tone::High; };
+
+template <typename... T> constexpr i32 conj = (T::box && ...).v;
+template <typename... T> constexpr i32 disj = (T::box || ...).v;
+template <typename... T> constexpr i32 last = (T::box , ...).v;
+template <typename... T> constexpr i32 sum = (T::box + ...).v;
+template <typename... T> constexpr i32 conjLeft = (... && T::box).v;
+template <typename... T> constexpr i32 disjInit = (Box(5) || ... || T::box).v;
+template <typename... T> constexpr i32 lastInit = (T::box , ... , Box(5)).v;
+
+template <typename... T> constexpr Tone tconj = (T::tone && ...);
+template <typename... T> constexpr Tone tdisj = (T::tone || ...);
+template <typename... T> constexpr Tone tlast = (T::tone , ...);
+template <typename... T> constexpr Tone tsum = (T::tone + ...);
+
+template <typename... T> struct Holder
+{
+  static constexpr i32 conj = (T::box && ...).v;
+  static constexpr Tone tconj = (T::tone && ...);
+  i32 cells[(T::box && ...).v + 1];
+  i32 others[(T::tone && ...) == Tone::High ? 3 : 4];
+};
+
+template <typename... T> concept Conj = (T::tone && ...) == Tone::High;
+template <typename... T> requires ((T::tone || ...) == Tone::High) i32 pick() { return 1; }
+template <typename... T> requires ((T::tone || ...) == Tone::Low) i32 pick() { return 2; }
+
+i32 main()
+{
+  using A = Of<0>; using B = Of<1>; using C = Of<2>;
+  std::println(conj<A, B, C>, " ", disj<A, B, C>, " ", last<A, B, C>, " ", sum<A, B, C>, " ", conjLeft<A, B, C>, " ", disjInit<A, B, C>, " ", lastInit<A, B, C>);
+  std::println(i32(tconj<A, A, B>), i32(tdisj<A, A, B>), i32(tlast<A, A, B>), i32(tsum<A, A, B>), " ", i32(tconj<A, A>), i32(tdisj<A, A>), i32(tlast<A, A>), i32(tsum<A, A>));
+  std::println(Holder<A, B, C>::conj, " ", i32(Holder<A, A>::tconj), " ", sizeof(Holder<A, B, C>().cells) / 4, " ", sizeof(Holder<A, A>().others) / 4);
+  std::println(i32(Conj<A, A>), i32(Conj<A, B>), " ", pick<A, A>(), pick<A, B>());
+}

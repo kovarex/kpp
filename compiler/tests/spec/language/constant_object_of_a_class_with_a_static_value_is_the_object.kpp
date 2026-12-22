@@ -1,0 +1,41 @@
+// spec: `Box()` and `Box{}` in a constant are an object of the class, whose operators and conversions its uses run, also where the class has a static member named `value` (they were that value: `Box() + 1` was 69 at compile time and 23 at run time, silently); a trait's object converts by its class's operator; clang's output
+struct Box
+{
+  static constexpr i32 value = 68;
+};
+constexpr bool operator==(Box, i32) { return true; }
+constexpr i32 operator+(Box, i32) { return 23; }
+struct Percent
+{
+  static constexpr i32 value = 100;
+
+  constexpr implicit operator i32() const { return 7; }
+};
+template<typename T>
+struct IsWide : std::IntegralConstant<bool, (sizeof(T) > 4)> {};
+constexpr i32 count(Box) { return 1; }
+constexpr i32 count(i32) { return 2; }
+constexpr bool same = Box() == 5;
+constexpr bool sameOfBraces = Box{} == 5;
+constexpr i32 sum = Box() + 1;
+constexpr i32 sumOfBraces = Box{} + 1;
+constexpr i32 converted = Percent();
+constexpr i32 convertedOfBraces = Percent{} + 1;
+constexpr i32 counted = count(Box()) * 10 + count(Box{});
+template<typename T>
+i32 widthClass()
+{
+  if constexpr (IsWide<T>())
+    return 8;
+  else if constexpr (IsWide<T>{} || sizeof(T) == 4)
+    return 4;
+  else
+    return 1;
+}
+i32 main()
+{
+  std::println(same, " ", sameOfBraces, " ", sum, " ", sumOfBraces, " ", converted, " ", convertedOfBraces, " ", counted);
+  std::println(Box() == 5, " ", Box{} == 5, " ", Box() + 1, " ", Box{} + 1, " ", i32(Percent()), " ", Percent{} + 1);
+  std::println(widthClass<i64>(), " ", widthClass<i32>(), " ", widthClass<i8>());
+  return 0;
+}

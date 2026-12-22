@@ -1,0 +1,26 @@
+// spec: `::rank(box)` calls one of the global functions and `decltype(maker)::make(box)` one of the class's, whatever the namespace of box's class has: a qualified name gets no argument-dependent lookup (C++ [basic.lookup.argdep] 1; the namespace's function was called, silently); clang's output
+namespace shapes
+{
+  struct Box
+  {
+    implicit constexpr operator i32() const { return 2; }
+  };
+  constexpr i32 rank(Box) { return 70; }
+  constexpr i32 make(Box) { return 71; }
+  struct Maker
+  {
+    static constexpr i32 make(i32 x) { return 10 + x; }
+  };
+}
+constexpr i32 rank(i32 x) { return x; }
+template<typename T>
+i32 inTemplate(T value) { return ::rank(value) * 100 + rank(value); }
+constexpr i32 constant = ::rank(shapes::Box()) * 100 + rank(shapes::Box());
+i32 main()
+{
+  shapes::Box box;
+  shapes::Maker maker;
+  std::println(::rank(box), " ", rank(box), " ", constant, " ", inTemplate(box));
+  std::println(decltype(maker)::make(box), " ", make(box));
+  return 0;
+}

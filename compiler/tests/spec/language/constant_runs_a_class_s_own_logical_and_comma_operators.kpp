@@ -1,0 +1,37 @@
+// spec: a constant runs the operator&&, operator|| and operator, that take its operands, both operands evaluated, a class's, an enumeration's, and in a template's constant those its arguments choose (the built-in ones were computed: `Flag{0} && Flag{1}` was false at compile time and 42 at run time, silently); clang's output
+struct Flag
+{
+  i32 on = 0;
+
+  constexpr implicit operator bool() const { return this.on > 0; }
+};
+constexpr i32 operator&&(Flag, Flag) { return 42; }
+constexpr i32 operator||(Flag a, Flag b) { return 43 + a.on * 10 + b.on; }
+enum class Tone { Low, High };
+constexpr i32 operator&&(Tone a, Tone b) { return i32(a) * 10 + i32(b) + 50; }
+struct Item
+{
+  i32 weight = 0;
+
+  constexpr Item operator,(Item other) const { return Item{this.weight * 10 + other.weight}; }
+};
+struct Plain
+{
+  constexpr implicit operator bool() const { return true; }
+};
+constexpr i32 both = Flag{0} && Flag{1};
+constexpr i32 either = Flag{1} || Flag{0};
+constexpr i32 chained = Flag{1} || Flag{0} || true;
+constexpr i32 tones = Tone::High && Tone::Low;
+constexpr i32 listed = (Item{1}, Item{2}, Item{3}).weight;
+constexpr bool plain = Plain() && !Plain();
+template<typename T>
+constexpr i32 bothOf = T() && T();
+template<typename T>
+constexpr i32 lastOf = i32((T(), T()));
+i32 main()
+{
+  std::println(both, " ", either, " ", chained, " ", tones, " ", listed, " ", plain, " ", bothOf<Flag>, " ", bothOf<Tone>, " ", bothOf<i32>, " ", lastOf<i32>);
+  std::println(Flag{0} && Flag{1}, " ", Flag{1} || Flag{0}, " ", Flag{1} || Flag{0} || true, " ", Tone::High && Tone::Low, " ", (Item{1}, Item{2}, Item{3}).weight);
+  return 0;
+}

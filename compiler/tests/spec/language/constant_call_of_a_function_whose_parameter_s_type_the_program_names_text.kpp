@@ -1,0 +1,27 @@
+// spec: a constant's call of a function whose last parameter is of a type the program names `Text`, an alias or a class of its own, passes the argument as it is: only the library's Text takes its arguments as pieces (design.md 14; the evaluator went by the name, so such a call was no constant)
+using Text = const char*;
+constexpr i32 length(Text text)
+{
+  i32 n = 0;
+  while (text[n])
+    ++n;
+  return n;
+}
+constexpr i32 isNull(Text text) { return text == nullptr ? 1 : 0; }
+namespace ui
+{
+  struct Text
+  {
+    i32 size = 0;
+  };
+  constexpr i32 width(i32 scale, const Text& text) { return scale * text.size; }
+}
+constexpr i32 five = length("hello");
+constexpr i32 ofNull = isNull(nullptr);
+constexpr i32 ofText = isNull("x");
+constexpr i32 wide = ui::width(3, ui::Text{4});
+i32 main()
+{
+  std::println(five, " ", ofNull, " ", ofText, " ", wide);
+  return 0;
+}

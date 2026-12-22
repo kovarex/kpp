@@ -1,0 +1,97 @@
+// spec: a call in a constant that a template's declaration holds (a variable template's initializer, a concept, a requires clause, a default argument, an alias's argument, a base class's, an array's bound) runs the function the instance's arguments choose: of the global ones, of those of the arguments' namespaces and friends, of the overloads of a class's static members and of a specialization's; as a function's body calls it (the walk of such code knows no instance's arguments, and its first or only choice was run for each, silently); clang's output
+namespace shapes
+{
+  struct Box
+  {
+    static constexpr i32 rank(i32) { return 65; }
+    static constexpr i32 rank(f64) { return 67; }
+  };
+  constexpr i32 rank(Box) { return 70; }
+  template<i32 N>
+  constexpr i32 pick(Box) { return 73 + N; }
+}
+struct Friendly
+{
+  friend constexpr i32 rank(Friendly) { return 80; }
+};
+constexpr i32 rank(i32) { return 1; }
+constexpr i32 rank(f64) { return 3; }
+constexpr i32 rank(const void*) { return 5; }
+template<i32 N>
+constexpr i32 pick(i32) { return N + 400; }
+template<i32 N>
+constexpr i32 pick(f64) { return N + 500; }
+template<typename T>
+struct Traits
+{
+  static constexpr i32 rank(i32) { return 910; }
+  static constexpr i32 rank(T*) { return 920; }
+};
+template<typename T>
+struct Traits<T*>
+{
+  static constexpr i32 rank(i32) { return 922; }
+  static constexpr i32 rank(T**) { return 912; }
+};
+template<i32 N>
+struct Number
+{
+  static constexpr i32 value = N;
+};
+
+template<typename T>
+constexpr i32 ranked = rank(T());
+template<typename T>
+constexpr i32 picked = pick<2>(T());
+template<typename T>
+constexpr i32 ofTraits = Traits<T>::rank((T*)nullptr);
+template<typename T>
+constexpr i32 ofMember = T::rank(2.5);
+template<typename T>
+using InAlias = Number<(rank(T()))>;
+template<typename T, i32 N = (rank(T()))>
+struct InDefault
+{
+  static constexpr i32 value = N;
+};
+template<typename T>
+struct InBase : Number<(rank(T()))> {};
+template<typename T>
+struct InBound
+{
+  i8 cells[rank(T())];
+};
+template<typename T>
+struct InBoundOfAnAlias
+{
+  using Own = T;
+  i8 cells[rank(Own())];
+};
+template<typename T>
+concept High = rank(T()) > 60;
+template<typename T>
+i32 constrained() requires (rank(T()) > 60) { return 1; }
+template<typename T>
+i32 constrained() requires (rank(T()) <= 60) { return 2; }
+template<typename T>
+i32 atRunTime() { return rank(T()); }
+
+template<typename T>
+void report()
+{
+  std::println(atRunTime<T>(), ": ", ranked<T>, " ", InAlias<T>::value, " ", InDefault<T>::value, " ", InBase<T>::value, " ", i32(sizeof(InBound<T>)), " ",
+               i32(sizeof(InBoundOfAnAlias<T>)), " ", High<T>, " ", constrained<T>());
+}
+
+i32 main()
+{
+  report<i32>();
+  report<f64>();
+  report<shapes::Box>();
+  report<Friendly>();
+  report<const char*>();
+  std::println(picked<i32>, " ", picked<f64>, " ", picked<shapes::Box>);
+  std::println(ofTraits<i32>, " ", ofTraits<shapes::Box>, " ", ofTraits<const char*>);
+  std::println(ofMember<shapes::Box>);
+  return 0;
+}

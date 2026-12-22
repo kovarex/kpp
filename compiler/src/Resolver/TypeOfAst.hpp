@@ -484,13 +484,8 @@
   // operator* it chooses; null where there is none, nullopt where its type is not known.
   std::optional<const Ty*> dereferencedObject(const Ty* object);
 
-  // Walk a class's own members and its bases to find `static constexpr bool value`.
-  // Returns the VariableDecl if found, nullptr otherwise.  Used by constEval to fold
-  // `SomeTrait<T>()` (a zero-arg constructor of a TrueType/FalseType–derived struct)
-  // and `SomeTrait<T>::value` (a qualified access to the inherited static member).
-  // A trait object converted to bool (`HasSize<T>()`, `HasSize<T>{}`): the class's static
-  // constexpr `value`, its own or a base's, read for the instance its arguments make, a base's
-  // with that base's arguments (`HasSize<double> : Constant<bool, false>`: V is false).
+  // The static constexpr `value` of class cls, its own or a base's, read for the instance its arguments make, a base's with
+  // that base's arguments (`HasSize<double> : Constant<bool, false>`: V is false).
   std::optional<ConstValue> traitObjectValue(const Ty* cls, int depth);
 
   // Whether e names a tuple-like structured binding (its hidden `auto&&` variable, Walker::tupleBindings).
@@ -517,8 +512,6 @@
   // Whether class t has a member function template get whose first template parameter is a
   // constant (`template<int I> auto& get()`): its tuple-like bindings call e.get<i>(), as C++'s do.
   bool hasMemberGet(const Ty* t, int depth);
-
-  VariableDecl* findStaticBoolValue(ClassDecl* c, int depth);
 
   // `path:line` of a token, `path:line:column` with --diagnostic-columns (sourceLocation).
   static std::string locationOf(const ParsedFile* file, uint32_t token);

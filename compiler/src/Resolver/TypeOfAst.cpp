@@ -4011,31 +4011,6 @@ auto GlobalScope::Impl::hasMemberGet(const Ty* t, int depth) -> bool
   return false;
 }
 
-auto GlobalScope::Impl::findStaticBoolValue(ClassDecl* c, int depth) -> VariableDecl*
-{
-  if (!c || depth > 8)
-    return nullptr;
-  for (Decl* m : membersRead(c))
-  {
-    if (m->kind != NodeKind::VariableDecl || !(m->flags & DF_Static))
-      continue;
-    auto* v = static_cast<VariableDecl*>(m);
-    if (v->name.empty() || v->name.last().symbol != symValue)
-      continue;
-    if ((v->flags & DF_Constexpr) && v->init)
-      return v;
-  }
-  if (c->ownScope)
-  {
-    ensureBases(c->ownScope, depth);
-    for (Scope* base : c->ownScope->baseScopes)
-      if (base->owner && base->owner->kind == NodeKind::ClassDecl)
-        if (VariableDecl* found = findStaticBoolValue(static_cast<ClassDecl*>(base->owner), depth + 1))
-          return found;
-  }
-  return nullptr;
-}
-
 // `path:line` of a token, `path:line:column` with --diagnostic-columns (sourceLocation). The line breaks before the
 // token counted: until 2026-12-07 the file's LineStarts was made for each call, every line of the file, and the notes of
 // the uses a friend declaration allows asked for one at each such use (0.66% of kpp's CPU in the game's debug build).

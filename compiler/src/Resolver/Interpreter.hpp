@@ -291,11 +291,11 @@
   // (QualifiedName::laterMembers), which lookup found as l from scope: what the class's bases and the scopes around it have.
   Lookup withoutLaterMembers(const QualifiedName& name, Lookup l, Scope* scope, const LocalStack* locals);
 
-  // `(isFundamental<RemoveReference<Ts>> && ...)`, `(Ns + ... + 0)`, `(0 + ... + Ns)`: the pattern,
+  // `(isFundamental<RemoveReference<Ts>> && ...)`, `(Ns + ... + 0)`, `(0 + ... + args)`: the pattern,
   // the side that names a pack ctx binds (the two binary folds parse alike), evaluated once per
-  // element with the pack bound to it, the values combined in the fold's order; `&&` and `||`
-  // stop at the operand that decides. A pattern naming a second pack, or a pack of the values a
-  // function was given (`args...`), is no constant of step 1's.
+  // element with the pack bound to it, and the operator run on the values in the order of the
+  // expression C++ writes the fold out as, a class's or an enumeration's own operator too; the
+  // built-in `&&` and `||` stop at the operand that decides.
   std::optional<ConstValue> constFold(FoldExpr* f, const TypeContext& ctx, int depth);
   std::optional<ConstValue> constFoldOfAssignments(FoldExpr* f, const TypeContext& ctx, int depth);
 
@@ -315,18 +315,28 @@
   // it expands.
   static void constNamesIn(Node* n, std::vector<uint32_t>& out, int depth = 0);
 
-  // The values a pack expansion's pattern gives (`forward<Args>(args)...`, a fold's operands): the
-  // pattern once per element, each template parameter pack it names bound to that element's type
-  // and each function parameter pack (a pack binding of the run) to that element's value. nullopt
+  // The packs a pack expansion's pattern names (`forward<Args>(args)...`): the template parameter packs ctx binds, with the
+  // types each is bound to, and the function parameter packs, bindings of the run; and how many elements each has. nullopt
   // when it names no pack, or packs of different lengths.
-  std::optional<std::vector<ConstValue>> constExpand(Expr* pattern, const TypeContext& ctx, int depth, std::vector<std::optional<ConstPlace>>* places = nullptr, std::vector<uint8_t>* categories = nullptr, std::vector<const Ty*>* elementTypes = nullptr, bool backwards = false);
-  // Whether a pattern chooses a function by its arguments' types (a call, a functional cast, a brace list), which the
-  // walk typed once with the whole pack: constExpand types it for each element (constPatternFor). Not one with a
-  // lambda, whose copy would be a closure type of its own.
+  struct ConstPacks
+  {
+    size_t count = 0;
+    std::vector<std::pair<Decl*, const Ty*>> types;
+    std::vector<size_t> values;
+  };
+  std::optional<ConstPacks> constPacksIn(Expr* pattern, const TypeContext& ctx);
+  // The values a pack expansion's pattern gives (a fold's operands too): the pattern once per element, each template
+  // parameter pack it names bound to that element's type and each function parameter pack to that element's value. each: is
+  // given an element's value as it is evaluated (its place and category last in places and categories), and says whether to
+  // go on to the next.
+  std::optional<std::vector<ConstValue>> constExpand(Expr* pattern, const TypeContext& ctx, int depth, std::vector<std::optional<ConstPlace>>* places = nullptr, std::vector<uint8_t>* categories = nullptr, std::vector<const Ty*>* elementTypes = nullptr, bool backwards = false, const std::function<bool(const ConstValue&)>* each = nullptr);
   // Whether e names a pack ctx binds: a template parameter pack of its substitution or a parameter pack of the run
   // (a lambda's body has no substitution of its own for the packs it captured).
   bool constNamesPack(Expr* e, const TypeContext& ctx);
-  static bool constChoosesPerElement(Expr* pattern);
+  // Whether a pattern chooses a function by its arguments' types (a call, a functional cast, a brace list; an operator, where
+  // an element is of a class or an enumeration: operators), which its node holds for one element alone: constExpand types it
+  // for each (constPatternFor). Not one with a lambda, whose copy would be a closure type of its own.
+  static bool constChoosesPerElement(Expr* pattern, bool operators);
   // Whether a template argument the caller has in effect (param: its parameter) stays for a call of f: only one f or
   // what encloses f declares (`alt(rest...)` from `handOn<Ts...>`: handOn's Ts is no pack of alt's body, and counted
   // as one the expansion had two lengths).
@@ -347,8 +357,20 @@
   bool constBindTemplate(FunctionDecl* f, const std::vector<const Ty*>& given, CallExpr* c, const std::vector<ConstValue>& values, const TypeContext& ctx, int depth, Subst& bound, LocalStack& params,
                          const std::vector<uint8_t>* categories = nullptr, const std::vector<const Ty*>* elementTypes = nullptr);
 
-  // A call at compile time: a type's name converting a value (`size_t(5)`, `Tag(0)`), a trait
-  // object as bool (`isOptional<T>()`), or a function run with its arguments bound (constRun).
+  // e as a walk under the arguments of ctx types it, where it depends on them and stands in code that is walked once for all
+  // the instances of its template (a variable template's initializer, a concept, a requires clause, a template argument, an
+  // array's bound): a copy, whose calls and operators name the functions these arguments choose. Null where it has no type
+  // under them; e itself where it depends on none.
+  Expr* constOfInstance(Expr* e, const TypeContext& ctx);
+  // e as a walk in ctx types it now: a copy, null where it has no type there.
+  Expr* constTyped(Expr* e, const TypeContext& ctx);
+  // An operator's node on an operand of a class or an enumeration, where no walk decided what it calls (OperatorCall) typed
+  // now. Null where it has no type.
+  UnaryExpr* constDecidedOperator(UnaryExpr* e, const TypeContext& ctx);
+  BinaryExpr* constDecidedOperator(BinaryExpr* e, const TypeContext& ctx);
+
+  // A call at compile time: a type's name converting a value (`size_t(5)`, `Tag(0)`) or making an
+  // object (`Point(1, 2)`), or a function run with its arguments bound (constRun).
   // returnPlace (a reference result asked for as a place, constPlaceOf): a named function's call only,
   // its result the place the function returns (`return add(uses, name);` of a Deque element).
   std::optional<ConstValue> constCall(CallExpr* c, const TypeContext& ctx, int depth, std::optional<ConstPlace>* returnPlace = nullptr);
@@ -377,6 +399,12 @@
   // templates: member function templates too (their own parameters the caller's to bind).
   std::vector<FunctionDecl*> constMembersNamed(const Ty* t, uint32_t symbol, Subst& subst, int depth, bool templates = false);
 
+  // The free functions named symbol that an operator on operands of these types finds: visible from ctx's scope and the
+  // arguments' classes' namespaces, and friends, the hidden ones among them.
+  std::vector<Entry> constFreeCandidates(uint32_t symbol, const std::vector<const Ty*>& argTypes, const TypeContext& ctx, const Lookup& friends);
+  // Whether a function of the operator is declared that an operand of type t, a class or an enumeration, finds: a member, or
+  // one of constFreeCandidates.
+  bool constOperatorDeclared(P op, const Ty* t, const TypeContext& ctx, int depth);
   // A free function named symbol (a free operator) visible from ctx's scope and the arguments'
   // classes' namespaces, the arguments choosing among them (GlobalScope::findFree's search).
   // templates: function templates too, their arguments deduced. classArgs: where the arguments' classes have hidden
@@ -502,12 +530,17 @@
   FunctionDecl* constFreeBeatingInherited(P op, FunctionDecl* member, const Subst& memberSubst, const std::vector<const Ty*>& operandTypes, const TypeContext& ctx,
                                           Subst& args);
 
-  // The free operator called on a class operand whose class inherits member, the operator found for it: what running it on
-  // operands (their places where they have one) gives, nullopt within for no constant. nullopt: the member is called. The
-  // operators whose member is found alone, `-d`, `*d`, `++d`, `d += 1`; the binary ones are ranked in constBinaryValues.
+  // The free operator called on a class operand whose class has no operator that takes it (member null), or inherits member, the
+  // operator found for it: what running it on operands (their places where they have one) gives, nullopt within for no
+  // constant. nullopt: the member is called. The operators whose member is found alone, `-d`, `*d`, `++d`, `d += 1`; the
+  // binary ones are ranked in constBinaryValues. givesValue: whether it returns a value, no reference (constReturnsValue).
   std::optional<std::optional<ConstValue>> constFreeOverInherited(P op, FunctionDecl* member, const Subst& memberSubst, const std::vector<const Ty*>& operandTypes,
                                                                   const std::vector<ConstValue>& operands, std::vector<std::optional<ConstPlace>> places,
-                                                                  const TypeContext& ctx, int depth);
+                                                                  const TypeContext& ctx, int depth, bool* givesValue = nullptr);
+
+  // Whether node, an operator's, may call a free operator function: the walk chose one, or decided nothing.
+  template<class E>
+  static bool constMayCallFree(const E* node) { return node->call == OperatorCall::Undecided || (node->call == OperatorCall::Function && !node->calleeMember); }
 
   // An operator a class declares for op, or `= default` (a defaulted `<=>` implies `==`). templates:
   // operator templates too (Less<void>'s operator()), their own parameters the caller's to bind.
@@ -533,6 +566,8 @@
   // comparison where `=` default).
   // Whether f returns an lvalue reference (`String& operator<<(String&, Text)`).
   bool constReturnsLRef(FunctionDecl* f, const Subst& subst);
+  // Whether f returns a value, no reference: what `a += b` and `++a` give then, no longer a.
+  bool constReturnsValue(FunctionDecl* f, const Subst& subst);
   // The value a call run for its reference result (ran: its outcome, place: where the result
   // refers to) reads there; nullopt when it did not run or refers to nothing.
   std::optional<ConstValue> constReferred(const std::optional<ConstValue>& ran, std::optional<ConstPlace>& place);
@@ -544,7 +579,8 @@
   std::optional<ConstValue> constBinaryChain(BinaryExpr* e, const TypeContext& ctx, int depth, std::optional<ConstPlace>* place = nullptr);
 
   struct ConstOperand; // (after ConstPlace)
-  // node: the expression evaluated, whose operator function the checker recorded (design.md 24), or null.
+  // node: the expression evaluated, whose operator function the checker recorded (design.md 24), or null. One without
+  // operands is a fold's step, on operands that no walk saw as one expression.
   std::optional<ConstValue> constBinaryValues(P op, const ConstValue& l, const ConstValue& r, const TypeContext& ctx, int depth, const ConstOperand* lo = nullptr, const ConstOperand* ro = nullptr, std::optional<ConstPlace>* returned = nullptr, const BinaryExpr* node = nullptr);
 
   // The path from an object of class t to its part of the class f is a member of, the instance whose arguments subst binds (of
