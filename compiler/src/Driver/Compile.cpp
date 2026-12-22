@@ -490,9 +490,16 @@ int compile(int argc, char** argv)
     // (a file before the one left out stays where it is: libstdc++ and libc++ empty a std::string moved onto itself,
     // which left every such file without its name, so that its lambdas and private entities were named by its
     // position and --packages printed it in no package, on Linux, macOS and FreeBSD)
+    // (the paths in full only of the files of its name: a project leaves a file out for each library it uses, of
+    // thousands under the sources)
+    const std::filesystem::path name = file.filename();
+    auto isExcluded = [&](const std::filesystem::path& path)
+    {
+      return path.native().ends_with(name.native()) && std::filesystem::absolute(path, ec).lexically_normal() == file;
+    };
     size_t kept = 0;
     for (size_t i = 0; i < paths.size(); ++i)
-      if (std::filesystem::absolute(paths[i], ec).lexically_normal() != file)
+      if (!isExcluded(paths[i]))
       {
         if (kept != i)
         {

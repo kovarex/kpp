@@ -106,6 +106,7 @@ namespace
 #include <algorithm>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 // The protocol (docs/compile-speed.md, "The compile server: protocol"). One named pipe per key,
@@ -1083,6 +1084,7 @@ namespace
     int exitCode = 0;
     std::vector<std::string> outputs;
     std::vector<std::string> left, stamps; // every file it left, and each one's stamp then
+    std::unordered_map<std::string, size_t> places; // each one's place by its path in normal form (leftAsKept, asked of every module's)
   };
   KeptBuild kept;
   bool replayOff = false; // --verify-incremental's build from scratch
@@ -1097,8 +1099,12 @@ namespace
     kept.outputs = s.outputs;
     kept.left = s.left ? s.left() : s.outputs;
     kept.stamps.clear();
+    kept.places.clear();
     for (const std::string& o : kept.left)
+    {
+      kept.places.emplace(std::filesystem::path(o).lexically_normal().string(), kept.stamps.size());
       kept.stamps.push_back(stampOf(o));
+    }
   }
 
   // Ends the forwarding of the build's output once all of it is through (captured and sent).
@@ -1757,11 +1763,8 @@ bool leftAsKept(const std::string& path)
 {
   if (!kept.valid)
     return false;
-  std::string want = std::filesystem::absolute(path).lexically_normal().string();
-  for (size_t i = 0; i < kept.left.size(); ++i)
-    if (std::filesystem::path(kept.left[i]).lexically_normal().string() == want)
-      return stampOf(kept.left[i]) == kept.stamps[i];
-  return false;
+  auto place = kept.places.find(std::filesystem::absolute(path).lexically_normal().string());
+  return place != kept.places.end() && stampOf(kept.left[place->second]) == kept.stamps[place->second];
 }
 
 void buildDone(int exitCode)
