@@ -574,10 +574,35 @@ auto GlobalScope::Impl::directBaseInstances(const Ty* t, Scope* cls, int depth) 
         bases.push_back(bt);
     return bases;
   };
+  // Asked for while they are computed, the class has none yet: it is incomplete in its base clause ([class.mem.general] 7),
+  // `struct Row : Num<This::size>`, whose `This` is Row. Until 2026-12-22 they were computed again inside, as deep as the
+  // bounds let it and once for each element where the name stands in an expansion's pattern: kpp did not end, and took
+  // gigabytes. Not kept by what it was cut through from (cycleCutAt).
+  struct InProgress
+  {
+    const Ty* type;
+    const Scope* scope;
+    int level;
+  };
+  static thread_local std::vector<InProgress> inProgress;
+  for (const InProgress& p : inProgress)
+    if (p.type == t && p.scope == cls)
+    {
+      cycleCutAt = std::min(cycleCutAt, p.level);
+      return {};
+    }
+  struct Entered
+  {
+    Entered(const Ty* t, const Scope* cls) { inProgress.push_back({t, cls, cachedLevels}); }
+    ~Entered() { inProgress.pop_back(); }
+  };
   // (a static_assert's: its own, as memberConstant's)
   const bool exact = exactLayoutOnly;
   if ((exact && constHooks()) || !t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
+  {
+    Entered entered(t, cls);
     return compute(depth + 1);
+  }
   std::tuple<const Ty*, const Scope*, bool> key{t, cls, exact};
   DirectBasesShard& shard = directBasesShards[(std::hash<const void*>()(t) >> 4) % std::size(directBasesShards)];
   {
@@ -595,6 +620,7 @@ auto GlobalScope::Impl::directBaseInstances(const Ty* t, Scope* cls, int depth) 
   CachedEvaluation evaluation;
   if (!evaluation.ok)
     return {};
+  Entered entered(t, cls);
   std::vector<const Ty*> bases = compute(1);
   if (!evaluation.tripped() && !evaluation.cutFromOutside() && !(exact && layoutNeeded))
   {
