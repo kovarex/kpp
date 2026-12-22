@@ -485,6 +485,10 @@ struct Limits
   static constexpr FloatDenormStyle has_denorm =
     isFloatingPoint<T> ? FloatDenormStyle::denorm_present : FloatDenormStyle::denorm_absent;
   static constexpr bool has_denorm_loss = false;
+  // Whether an operation on values of T can trap: an integer division by zero does on x86-64, on ARM64 it gives 0.
+  static constexpr bool traps = isIntegral<T> && !isSame<T, bool> && config::arch == Arch::X86_64;
+  // Whether a floating-point result is found too small before it is rounded, as ARM64 does, or after, as x86-64.
+  static constexpr bool tinyness_before = isFloatingPoint<T> && config::arch == Arch::Arm64;
   // Bits of the value (integers: without the sign; floating point: of the significand).
   static constexpr i32 digits = isSame<T, bool> ? 1 : isIntegral<T> ? i32(sizeof(T)) * 8 - (isSigned<T> ? 1 : 0)
                                 : isFloatingPoint<T> ? (sizeof(T) == 4 ? 24 : 53) : 0;

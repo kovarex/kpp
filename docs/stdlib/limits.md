@@ -25,6 +25,8 @@ Constants (all `static constexpr`):
 | `round_style` | `FloatRoundStyle::round_toward_zero` | `FloatRoundStyle::round_to_nearest` |
 | `has_denorm` | `FloatDenormStyle::denorm_absent` | `FloatDenormStyle::denorm_present` |
 | `has_denorm_loss` | false | false |
+| `traps` | whether a division by zero stops the program: true on x86-64 (bool's is false), false on ARM64, where it gives 0 | false |
+| `tinyness_before` | false | whether a result is found too small before it is rounded: true on ARM64, false on x86-64 |
 
 Functions (`static`):
 - `max()`: the greatest finite value. `min()`: for integers the least value; for floating point the
@@ -45,8 +47,8 @@ A program gives its own type limits by specializing Limits for it: `template <> 
 with the members it needs, which `Limits<Half>` then reads, in templates too.
 
 *Differences from C++*: `infinity()`, `quiet_NaN()` and `signaling_NaN()` cannot be used in
-constant expressions; `traps` and `tinyness_before` are not provided; FloatRoundStyle's and FloatDenormStyle's
-enumerators are named through their type, not in std itself (`std::round_to_nearest`).
+constant expressions; FloatRoundStyle's and FloatDenormStyle's enumerators are named through their type, not in std
+itself (`std::round_to_nearest`).
 
 ## Endian
 

@@ -1,0 +1,18 @@
+// spec: Limits' traps, an integer type's (bool's not) whose division by zero stops the program, as x86-64's does and ARM64's, which gives 0, does not, and tinyness_before, a floating type's whose result is found too small before it is rounded, as ARM64 finds it and x86-64 not: C++'s libraries' values on both
+// found by: Blender's libraries, abseil's int128.h (`static constexpr bool traps = numeric_limits<uint64_t>::traps;`, `tinyness_before = false`) and Eigen's Half.h and BFloat16.h
+i32 main()
+{
+  constexpr bool x86 = config::arch == Arch::X86_64;
+  static_assert(std::Limits<i32>::traps == x86);
+  static_assert(std::Limits<u64>::traps == x86);
+  static_assert(std::Limits<char>::traps == x86);
+  static_assert(!std::Limits<bool>::traps);
+  static_assert(!std::Limits<f32>::traps);
+  static_assert(!std::Limits<f64>::traps);
+  static_assert(std::Limits<f32>::tinyness_before == !x86);
+  static_assert(std::Limits<f64>::tinyness_before == !x86);
+  static_assert(!std::Limits<i32>::tinyness_before);
+  static_assert(!std::Limits<bool>::tinyness_before);
+  std::println(std::Limits<i64>::traps == x86, " ", std::Limits<f64>::tinyness_before == x86);
+  return 0;
+}
