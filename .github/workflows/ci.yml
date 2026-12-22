@@ -1289,6 +1289,11 @@ jobs:
       - name: a debug build's symbols and sections
         run: python3 compiler/tests/object_symbols.py
 
+      # A debug build's link runs ld.lld itself (tests/elf_link.py): the file clang's driver links, and through the driver
+      # where it does not answer.
+      - name: a debug build's link
+        run: python3 compiler/tests/elf_link.py
+
       - name: a project with C libraries
         run: |
           cp -r compiler/tests/targets/clibrary /tmp/clibrary

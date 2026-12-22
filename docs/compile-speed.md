@@ -310,6 +310,11 @@ objects that changed, as long as the executable and its `.ilk` stay, and keeps e
 folds no identical functions, so every function has an address of its own and a crash report or a debugger
 never names a folded twin.
 
+An unoptimized build for Linux on Linux runs `ld.lld` itself. clang's driver, which finds GCC's installation and
+the startup objects, is asked for the linker's arguments (`clang -###`) beside the build's work, in every build:
+its answer is not kept, so a changed installation cannot leave a stale one. Where the answer is not one `ld.lld`
+command, the link goes through clang.
+
 ## The compile server
 
 A project's builds and `kpp --run` go through a compile server (`--no-server` builds in a process of its own), and

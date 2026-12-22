@@ -425,6 +425,10 @@ static std::vector<std::string> driverJob(const std::string& clang, const std::s
   return args;
 }
 
+// The driver is asked with a linker option where the objects' lines would be: it passes that on as it is, at the place an
+// object given there goes to.
+static constexpr std::string_view standIn = "kpp-link-objects";
+
 std::string directLinkCommand(const std::string& clang, const std::string& exe, const std::string& objects, const std::string& flags)
 {
   Sha256 key;
@@ -471,9 +475,6 @@ std::string directLinkCommand(const std::string& clang, const std::string& exe, 
     }
   if (command.empty() || placeIn(arguments) == std::string::npos)
   {
-    // The driver is asked with a linker option where the objects' lines would be: it passes that on as it
-    // is, at the place an object given there goes to.
-    static constexpr std::string_view standIn = "kpp-link-objects";
     std::string askPath = exe + ".link.ask.rsp";
     if (!write(askPath, "-Wl," + std::string(standIn) + "\n" + flags))
       return "";
@@ -514,6 +515,50 @@ std::string directLinkCommand(const std::string& clang, const std::string& exe, 
   if (readWholeFile(linkResponse) != linkArguments && !write(linkResponse, linkArguments))
     return "";
   return command;
+}
+
+std::vector<std::string> askElfLink(const std::string& clang, const std::string& exe, const std::string& flags)
+{
+  std::string askPath = exe + ".link.ask.rsp";
+  FILE* out = fopen(askPath.c_str(), "wb");
+  if (!out)
+    return {};
+  std::string asked = "-Wl," + std::string(standIn) + "\n" + flags;
+  bool written = fwrite(asked.data(), 1, asked.size(), out) == asked.size();
+  written = fclose(out) == 0 && written;
+  std::vector<std::string> args = written ? driverJob(clang, askPath) : std::vector<std::string>();
+  std::error_code ec;
+  std::filesystem::remove(askPath, ec);
+  if (args.size() < 2 || std::filesystem::path(args[0]).filename() != "ld.lld" || std::count(args.begin() + 1, args.end(), standIn) != 1)
+    return {};
+  return args;
+}
+
+std::string elfLinkCommand(const std::vector<std::string>& args, const std::string& exe, const std::string& objects)
+{
+  std::string response;
+  for (size_t i = 1; i < args.size(); ++i)
+  {
+    if (args[i] == standIn)
+    {
+      response += objects;
+      continue;
+    }
+    response += '"';
+    for (char c : args[i])
+    {
+      if (c == '"' || c == '\\')
+        response += '\\';
+      response += c;
+    }
+    response += "\"\n";
+  }
+  std::string path = exe + ".link.lld.rsp";
+  FILE* out = fopen(path.c_str(), "wb");
+  if (!out)
+    return "";
+  bool written = fwrite(response.data(), 1, response.size(), out) == response.size();
+  return fclose(out) == 0 && written ? "\"" + args[0] + "\" @\"" + path + "\"" : "";
 }
 
 // A compile server's edit pieces (CodegenOptions::editPieces): the files its builds edited, in the order they were first
@@ -589,6 +634,46 @@ void runCodegen(Build& build)
   unsigned modules = options.modules ? options.modules : unsigned(std::min<size_t>(parsed.size(), perThread * std::max(1u, options.threads)));
   if (!options.emitLLVM.empty())
     modules = 1;
+  auto slashes = [](std::string path) // clang reads a backslash in a response file as an escape
+  {
+    for (char& c : path)
+      if (c == '\\')
+        c = '/';
+    return path;
+  };
+  // The link's lines for the program's own flags and libraries (linkFlags).
+  auto linkFlagLines = [&]
+  {
+    std::string lines;
+    for (const std::string& flag : splitFlags(linkFlags(options, wideEntry(parsed, symbols, options.target))))
+    {
+      // A library under "C:\Program Files (x86)\..." (the Windows SDK's) stays one argument.
+      std::string one = slashes(flag);
+      lines += (one.find(' ') != std::string::npos ? "\"" + one + "\"" : one) + "\n";
+    }
+    return lines;
+  };
+  // An unoptimized program's link on Linux runs ld.lld directly (askElfLink). clang's driver is asked for ld.lld's arguments
+  // now, on a thread of its own beside codegen and the back end, with the lines the link will have after its objects' (it
+  // goes through clang where they are others then).
+  struct ElfLinkAsk
+  {
+    ~ElfLinkAsk() { wait(); }
+    void wait()
+    {
+      if (thread.joinable())
+        thread.join();
+    }
+    std::thread thread;
+    std::string flags;
+    std::vector<std::string> arguments; // (the thread's, read once it is joined)
+  } elfLinkAsk;
+  if (options.target.os == Target::Os::Linux && std::string_view(host::platformName()) == "linux" && !options.optimize && !options.viaCpp &&
+      !options.check && !options.exe.empty() && modules > 1)
+  {
+    elfLinkAsk.flags = "-o \"" + slashes(options.exe) + "\"\n" + linkFlagLines();
+    elfLinkAsk.thread = std::thread([&elfLinkAsk, clang = platformClangPath(), exe = options.exe] { elfLinkAsk.arguments = askElfLink(clang, exe, elfLinkAsk.flags); });
+  }
   auto start = Clock::now();
   // A compile server's incremental build: codegen's kept session emits again only what changed
   // (rebuildLLVM); it declines (an error, a change to the shared declarations) and the program is
@@ -1428,13 +1513,6 @@ void runCodegen(Build& build)
   auto linkLines = [&](const std::string& output = std::string(), bool asmOnly = false)
   {
     LinkLines lines;
-    auto slashes = [](std::string path) // clang reads a backslash in a response file as an escape
-    {
-      for (char& c : path)
-        if (c == '\\')
-          c = '/';
-      return path;
-    };
     for (const std::string& o : objects)
     {
       std::error_code ec;
@@ -1476,12 +1554,7 @@ void runCodegen(Build& build)
     for (const std::string& flag : splitFlags(ltoLinkFlags(options)))
       response += flag + "\n";
     placeSanitizerRuntime(options);
-    for (const std::string& flag : splitFlags(linkFlags(options, wideEntry(parsed, symbols, options.target))))
-    {
-      // A library under "C:\Program Files (x86)\..." (the Windows SDK's) stays one argument.
-      std::string one = slashes(flag);
-      response += (one.find(' ') != std::string::npos ? "\"" + one + "\"" : one) + "\n";
-    }
+    response += linkFlagLines();
     return lines;
   };
   // An MSVC link that is no LTO's runs link.exe directly (directLinkCommand). Its command is asked for now, on
@@ -1774,6 +1847,9 @@ void runCodegen(Build& build)
                             : linkAsk.asked && linkAsk.lines.objects == lines.objects && linkAsk.lines.flags == lines.flags
                               ? linkAsk.command
                               : directLinkCommand(clang, options.exe, lines.objects, lines.flags);
+  elfLinkAsk.wait();
+  if (!elfLinkAsk.arguments.empty() && elfLinkAsk.flags == lines.flags)
+    linkCommand = elfLinkCommand(elfLinkAsk.arguments, options.exe, lines.objects);
   if (linkCommand.empty()) // (--toolchain xcode: Xcode's clang, which runs Apple's linker)
     linkCommand = "\"" + platformClangPath() + "\" @\"" + responsePath + "\"";
   std::string link = linkCommand;

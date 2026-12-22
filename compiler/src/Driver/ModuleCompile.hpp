@@ -42,5 +42,15 @@
   // with a quote or ending in a backslash), and the link goes through clang.
   std::string directLinkCommand(const std::string& clang, const std::string& exe, const std::string& objects, const std::string& flags);
 
+  // An unoptimized program's link on Linux runs ld.lld directly: clang's driver finds the toolchain's files (GCC's
+  // installation, the startup objects) and names them to ld.lld, 14 ms of every link, 4% of a small edit of the game's.
+  // It is asked for ld.lld's arguments beside the build's work (runCodegen), the objects' lines left out as directLinkCommand
+  // leaves them out. Its answer is not kept, as no key says which installation it finds: every build asks.
+  // askElfLink: ld.lld, then its arguments; none where the answer is not one ld.lld command, and the link goes through clang.
+  // elfLinkCommand: the command, whose response file (EXE.link.lld.rsp) has this build's objects at their place; "" where it
+  // cannot be written.
+  std::vector<std::string> askElfLink(const std::string& clang, const std::string& exe, const std::string& flags);
+  std::string elfLinkCommand(const std::vector<std::string>& arguments, const std::string& exe, const std::string& objects);
+
 
   void runCodegen(Build& build);
