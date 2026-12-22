@@ -1,0 +1,3 @@
+private using namespace geo;
+private using geo::inner::Box;
+i32 nestedSum() { Index i; return i.sum(); }

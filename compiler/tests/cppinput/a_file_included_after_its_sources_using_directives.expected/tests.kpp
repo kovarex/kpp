@@ -1,0 +1,4 @@
+private using namespace geo;
+private using geo::inner::Box;
+i32 testArea() { return area(Index()) + nestedSum(); }
+i32 testBox() { Box box; return box.size; }
