@@ -1411,7 +1411,7 @@ void runCodegen(Build& build)
     for (const std::unique_ptr<ParsedFile>& p : parsed)
       files.push_back(p.get());
     std::vector<std::string> problems;
-    std::string natvis = makeNatvis(files, global, symbols, cg.debugClasses, problems);
+    std::string natvis = makeNatvis(files, global, symbols, cg.debugClasses ? *cg.debugClasses : std::vector<DebugClass>(), problems);
     for (const std::string& problem : problems)
       fprintf(stderr, "warning: natvis: %s\n", problem.c_str());
     if (!writeFile(natvisPath(options), natvis))

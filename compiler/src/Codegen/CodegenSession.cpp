@@ -1798,14 +1798,18 @@ static uint64_t handedHash(const std::string& text, const ModulePieces* pieces)
   return pieces && !pieces->head.empty() ? pieces->identity() : textHash(text);
 }
 
-// The classes laid out, for the language server's hover of sizeof and alignof (GlobalScope::classLayouts).
-static void publishClassLayouts(Shared& sh, GlobalScope& global)
+// The classes laid out, for the language server's hover of sizeof and alignof (GlobalScope::classLayouts): its builds are checks,
+// and a build that writes its modules has none.
+static void publishClassLayouts(Shared& sh, GlobalScope& global, bool check)
 {
   std::unordered_map<const Ty*, std::pair<uint64_t, uint64_t>> layouts;
-  layouts.reserve(sh.structs.size());
-  for (const auto& [t, info] : sh.structs)
-    if (info.complete && info.align)
-      layouts.emplace(t, std::pair{info.size, info.align});
+  if (check)
+  {
+    layouts.reserve(sh.structs.size());
+    for (const auto& [t, info] : sh.structs)
+      if (info.complete && info.align)
+        layouts.emplace(t, std::pair{info.size, info.align});
+  }
   global.setClassLayouts(std::move(layouts));
 }
 
@@ -2176,7 +2180,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   emitLevels();
   sh.startupKeys.clear();
   e.checkFrontLayouts(); // (the layouts the front end's constants took, against those emitted: before the runtime's)
-  publishClassLayouts(sh, global);
+  publishClassLayouts(sh, global, !options.assemble);
   e.finishAssertRuntime();
   e.finishThreadExitRuntime();
   e.finishProgramExitRuntime();
@@ -3089,7 +3093,7 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
   {
     if (!session.emitters.empty())
     {
-      publishClassLayouts(*session.shared, session.emitters[0]->global);
+      publishClassLayouts(*session.shared, session.emitters[0]->global, !assembleModules);
       // The classes whose debugValue() the driver checks (debugValueErrors), as the layouts are now: a class an edit took out
       // and made again (its head edited) is the new one, as a build from scratch has it. Until 2026-12-15 a rebuild that rewrote
       // no type line kept the list as the last build that did made it, and the old class's debugValue was checked, its literal

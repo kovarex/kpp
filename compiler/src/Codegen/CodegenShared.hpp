@@ -1028,7 +1028,7 @@ namespace codegen
     std::vector<std::pair<std::string, std::string>> debugGlobalsRemade;
     uint32_t debugGeneration = 0;
     std::vector<std::vector<uint64_t>> debugHomes; // per module, the classes it defines (their keys, in order)
-    std::vector<DebugClass> debugClasses;          // those classes with their names (CodegenResult::debugClasses), made with debugHomes
+    std::shared_ptr<const std::vector<DebugClass>> debugClasses; // those classes with their names (CodegenResult's), made with debugHomes
     std::vector<DebugClass> debugValueClasses;     // CodegenResult::debugValueClasses (Emitter::findDebugValueClasses)
     // Work after the emission on every emitter of the build at once, each on a thread of its own
     // (the caller's thread runs the first): homeDebugClasses' levels. Set by the session that made

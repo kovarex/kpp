@@ -926,54 +926,54 @@ auto codegen::Emitter::homeDebugClasses() -> void
     defined.push_back({key, sh.findDebugType(key)});
   std::sort(defined.begin(), defined.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
   sh.debugHomes.assign(std::max(1u, sh.moduleCount), {});
-  sh.debugClasses.clear();
+  auto classes = std::make_shared<std::vector<DebugClass>>();
   for (const auto& [key, entry] : defined)
   {
     sh.debugHomes[key % sh.debugHomes.size()].push_back(key);
     if (entry->type)
-      sh.debugClasses.push_back({entry->type, {}});
+      classes->push_back({entry->type, {}});
   }
   // Their names in the debugger's spelling, each its type's alone, on the emitters at once (on this thread they were about
   // 20 ms of the game's debug build with every other core idle).
-  onEmittersInChunks(sh.debugClasses.size(), [&](Emitter& em, size_t i) { sh.debugClasses[i].name = em.debuggerClassName(sh.debugClasses[i].type); });
-  std::sort(sh.debugClasses.begin(), sh.debugClasses.end(), [](const DebugClass& a, const DebugClass& b) { return a.name < b.name; });
-  sh.result.debugClasses = sh.debugClasses; // (a build from scratch's result; a compile server's rebuild takes them in rebuildLLVM)
+  onEmittersInChunks(classes->size(), [&](Emitter& em, size_t i) { (*classes)[i].name = em.debuggerClassName((*classes)[i].type); });
+  std::sort(classes->begin(), classes->end(), [](const DebugClass& a, const DebugClass& b) { return a.name < b.name; });
+  sh.debugClasses = classes;
+  sh.result.debugClasses = std::move(classes); // (a build from scratch's result; a compile server's rebuild takes them in rebuildLLVM)
 }
 
 auto codegen::Emitter::findDebugValueClasses() -> void
 {
-  // The complete layouts of the program's classes, in the layouts' order; whether each has a debugValue, and its name, on the
-  // emitters at once (each its class's alone: on this thread that was about 20 ms of the game's debug build); then the ones
-  // that have it, in that order.
-  std::vector<DebugClass> candidates;
-  for (const auto& [type, info] : sh.structs)
-    if (type && type->kind == TyKind::Class && type->decl && type->decl->kind == NodeKind::ClassDecl && info.complete && !info.failed)
-      candidates.push_back({type, {}});
-  std::vector<char> has(candidates.size(), 0);
-  onEmittersInChunks(candidates.size(), [&](Emitter& em, size_t i)
-  {
-    const Ty* type = candidates[i].type;
-    Decl* defined = em.global.definitionOf(type->decl);
-    if (!defined || defined->kind != NodeKind::ClassDecl || !defined->file || defined->file->isImported)
-      return;
-    bool shown = !static_cast<ClassDecl*>(defined)->flagBits.empty(); // (a set of flags, design.md 27: its rows, natvis.cpp)
-    for (size_t k = 0; !shown && k < static_cast<ClassDecl*>(defined)->members.size(); ++k)
-    {
-      Decl* m = static_cast<ClassDecl*>(defined)->members[k];
-      shown = m->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(m)->name.parts.size() == 1 &&
-              static_cast<FunctionDecl*>(m)->name.last().symbol != UINT32_MAX &&
-              (em.sym(static_cast<FunctionDecl*>(m)->name.last().symbol) == "debugValue" ||
-               em.sym(static_cast<FunctionDecl*>(m)->name.last().symbol) == "debugItems");
-    }
-    if (!shown)
-      return;
-    has[i] = 1;
-    candidates[i].name = em.debuggerClassName(type);
-  });
+  // The complete layouts of the program's classes, the table's buckets gone through on the emitters at once: whether each class
+  // has a debugValue, and its name.
   sh.debugValueClasses.clear();
-  for (size_t i = 0; i < candidates.size(); ++i)
-    if (has[i])
-      sh.debugValueClasses.push_back(std::move(candidates[i]));
+  std::mutex found;
+  onEmittersInChunks(sh.structs.bucket_count(), [&](Emitter& em, size_t bucket)
+  {
+    for (auto it = sh.structs.cbegin(bucket); it != sh.structs.cend(bucket); ++it)
+    {
+      const Ty* type = it->first;
+      if (!type || type->kind != TyKind::Class || !type->decl || type->decl->kind != NodeKind::ClassDecl || !it->second.complete ||
+          it->second.failed)
+        continue;
+      Decl* defined = em.global.definitionOf(type->decl);
+      if (!defined || defined->kind != NodeKind::ClassDecl || !defined->file || defined->file->isImported)
+        continue;
+      bool shown = !static_cast<ClassDecl*>(defined)->flagBits.empty(); // (a set of flags, design.md 27: its rows, natvis.cpp)
+      for (size_t k = 0; !shown && k < static_cast<ClassDecl*>(defined)->members.size(); ++k)
+      {
+        Decl* m = static_cast<ClassDecl*>(defined)->members[k];
+        shown = m->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(m)->name.parts.size() == 1 &&
+                static_cast<FunctionDecl*>(m)->name.last().symbol != UINT32_MAX &&
+                (em.sym(static_cast<FunctionDecl*>(m)->name.last().symbol) == "debugValue" ||
+                 em.sym(static_cast<FunctionDecl*>(m)->name.last().symbol) == "debugItems");
+      }
+      if (!shown)
+        continue;
+      std::string name = em.debuggerClassName(type);
+      std::lock_guard lock(found);
+      sh.debugValueClasses.push_back({type, std::move(name)});
+    }
+  });
   std::sort(sh.debugValueClasses.begin(), sh.debugValueClasses.end(), [](const DebugClass& a, const DebugClass& b) { return a.name < b.name; });
   sh.result.debugValueClasses = sh.debugValueClasses; // (a build from scratch's result; rebuildLLVM takes them for a rebuild)
 }
