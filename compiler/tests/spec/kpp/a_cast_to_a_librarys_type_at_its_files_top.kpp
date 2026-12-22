@@ -1,0 +1,15 @@
+// spec: design.md 16, 22: `(name) - x` at the top of a scoped library's file is a cast where the library has a type of that name, `(real)-7 / 2` -3.5, and the operation where it has a value, whatever a name of the program's is
+// found 2026-12-22 by compiling Factorio, whose library jc_voronoi writes `(jcv_real)-1`: the name was looked up from the program's scope. A type of the library's was none there, and `(real)-7 / 2` was `(real) - (7 / 2)`, -3, silently; and a value of the library's was cast where the program has a type of that name: "'mask' is a variable, not a type: a cast's target is a type"
+using volume = i32;
+using mask = i32;
+struct step { i32 value = 0; };
+i32 main()
+{
+  volume v = 1;
+  mask m = 2;
+  step s;
+  sound::Level l;
+  std::println("types ", sound::invalid, " ", sound::half, " ", sound::product, " ", sound::none, " ", sound::masked);
+  std::println("elsewhere ", sound::inFunction(), " ", l.level, " ", sound::Level::least);
+  std::println("values ", sound::lower, " ", sound::next, " ", sound::bits, " ", v + m + s.value);
+}
