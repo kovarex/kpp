@@ -232,10 +232,10 @@ public:
   // std also deletes the constructor from T&&, so that a ReferenceWrapper<const T> never refers to
   // a temporary; with that declared, codegen copies the wrapper through it
   // (classes/deleted_constructor_beside_implicit_copy, pending), so it waits for that fix.
-  implicit ReferenceWrapper(T& value) : pointer(&value) {}
+  implicit ReferenceWrapper(T& value) noexcept : pointer(&value) {}
 
-  T& get() const { return *this.pointer; }
-  implicit operator T&() const { return *this.pointer; }
+  T& get() const noexcept { return *this.pointer; }
+  implicit operator T&() const noexcept { return *this.pointer; }
 
   template<typename... CallArgs>
   decltype(auto) operator()(CallArgs&&... args) const
@@ -249,9 +249,9 @@ private:
 
 // A ReferenceWrapper to value (std::ref, std::cref).
 template<typename T>
-ReferenceWrapper<T> ref(T& value) { return ReferenceWrapper<T>(value); }
+ReferenceWrapper<T> ref(T& value) noexcept { return ReferenceWrapper<T>(value); }
 template<typename T>
-ReferenceWrapper<const T> cref(const T& value) { return ReferenceWrapper<const T>(value); }
+ReferenceWrapper<const T> cref(const T& value) noexcept { return ReferenceWrapper<const T>(value); }
 
 template<typename T>
 struct IsReferenceWrapper { static constexpr bool value = false; };

@@ -206,7 +206,7 @@ answer as C++'s (`noexcept(T(move(x)))` is T's move constructor's answer):
   max_size and operator==; UniquePtr's default, nullptr and pointer constructors, get, operator->, operator bool,
   release and reset (DefaultDelete's constructors); SharedPtr's get, operator* and operator->; Optional's default and
   nullopt constructors, hasValue/has_value, operator bool and reset; Function's default and nullptr constructors and
-  operator bool; Vector's default
+  operator bool; ReferenceWrapper's constructor, get and conversion, ref and cref; Vector's default
   constructor, size, capacity, data, empty, begin/end and clear; Limits' max, min, lowest, epsilon, round_error and
   denorm_min; TypeInfo's name and hashCode; filesystem::path's default constructor. A call of one takes no part in its
   caller's unwinding. Not those whose precondition an assert checks, though std's are noexcept or not: operator[],
