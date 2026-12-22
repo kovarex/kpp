@@ -103,9 +103,14 @@ auto GlobalScope::Impl::substFor(const Ty* classTy) -> Subst
 {
   Subst s;
   // (An enum of a class template's instance has the instance's arguments: `Flag<A>::Enum::True`.)
-  if (!classTy || !classTy->decl || (classTy->kind != TyKind::Class && !(classTy->kind == TyKind::Enum && !classTy->args.empty())))
+  if (!classTy || !classTy->decl || (classTy->kind != TyKind::Class && classTy->kind != TyKind::Enum))
     return s;
   Span<Decl*> params = effectiveParams(classTy->decl);
+  // (none in the instance whose pack, its one parameter, is empty: until 2026-12-22 an `enum class Kind : typename
+  // Wide<(sizeof...(Ts) > 1)>::Type` of Holder<> had the size of an int, silently)
+  if (classTy->kind == TyKind::Enum && classTy->args.empty() &&
+      (params.size() != 1 || params[0]->kind != NodeKind::TemplateParamDecl || !static_cast<TemplateParamDecl*>(params[0])->isPack))
+    return s;
   // The arguments of the class template around a member class template's instance: one for each of its parameters, a
   // pack's a Pack (enclosingArgCount). Until 2026-12-02 its pack took the instance's own arguments too where the
   // instance had more than one (Outer<i8, i16>::Inner<i32, i64>, `sizeof...(Us)` codegen's "not a parameter pack").

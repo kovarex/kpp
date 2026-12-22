@@ -1,0 +1,33 @@
+// spec: an enumeration declared in a class template has in each instance the underlying type that the instance's arguments make ([temp.inst] 3, [dcl.enum] 5), in the one whose parameter pack is empty too: `enum class Kind : typename Wide<(sizeof...(Ts) > 1)>::Type` is a byte in Holder<>
+// found 2026-12-22 by a table of members and places against clang: `sizeof(Kind)` was 4 in Holder<>, silently, and code that used a value of it was "codegen does not support an enumeration whose underlying type is a template parameter"
+template<bool Is> struct Wide { using Type = i64; };
+template<> struct Wide<false> { using Type = i8; };
+
+template<typename... Ts> struct Holder
+{
+  enum class Kind : typename Wide<(sizeof...(Ts) > 1)>::Type { First = 3, Last = i32(sizeof...(Ts)) + 4 };
+  enum Plain : i32 { Count = i32(sizeof...(Ts)), Next };
+  enum { Loose = i32(sizeof...(Ts)) + 1 };
+  template<typename U> struct Nested { enum class Inner : typename Wide<(sizeof...(Ts) > 1)>::Type { Size = i32(sizeof(U)) }; };
+  template<i32 N = i32(sizeof(Kind))> static i32 defaulted() { return N; }
+  struct Based { i8 cells[sizeof(Kind)]; };
+  static Kind next(Kind k) { return k == Kind::First ? Kind::Last : Kind::First; }
+  Kind kind = Kind::Last;
+};
+
+template<typename... Ts> void show()
+{
+  using H = Holder<Ts...>;
+  H h;
+  std::println(sizeof(typename H::Kind), " ", sizeof(h), " ", H::defaulted(), " ", sizeof(typename H::Based), " ", i32(h.kind), " ", i32(H::next(h.kind)), " ", i32(H::next(H::Kind::First)));
+  std::println("  ", i32(H::Count), " ", i32(H::Next), " ", i32(H::Loose), " ", sizeof(typename H::template Nested<i16>::Inner), " ", i32(H::template Nested<i16>::Inner::Size), " ",
+               std::isSame<decltype(h.kind), typename Holder<Ts...>::Kind> ? "same" : "another");
+}
+
+i32 main()
+{
+  show<>();
+  show<i8>();
+  show<i8, i32>();
+  show<i64, i8, i16>();
+}
