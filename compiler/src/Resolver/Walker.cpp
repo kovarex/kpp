@@ -14820,6 +14820,9 @@ auto GlobalScope::Impl::Walker::overloadedOperator(P op, const Ty* lhs, const Ty
       operatorCall = OperatorCall::Builtin;
       return l && l->kind == TyKind::Class ? types.lref(l) : lhs; // (a class's implicit operator= gives T&: `S& r = (a = b);`, `(a = b)(0)` on an lvalue)
     case P::AndAnd: case P::OrOr: case P::Bang:
+      // (a requirement's or a substitution's of a class that converts to no bool does not form; code generation's error elsewhere)
+      if ((probing || substituting) && (!conditionTakes(l) || (arity == 2 && !conditionTakes(rhs))))
+        return unknown(Why::Operator);
       operatorCall = OperatorCall::Builtin;
       return types.boolType();
     case P::EqEq: case P::NotEq: case P::Less: case P::Greater: case P::LessEq: case P::GreaterEq:
@@ -14833,6 +14836,13 @@ auto GlobalScope::Impl::Walker::overloadedOperator(P op, const Ty* lhs, const Ty
       break;
   }
   return countFailure ? unknown(Why::Operator) : nullptr;
+}
+
+auto GlobalScope::Impl::Walker::conditionTakes(const Ty* t) -> bool
+{
+  t = t ? types.unqualified(types.stripRef(t)) : nullptr;
+  return !t || t->kind != TyKind::Class || !t->isKnown() || types.isDependent(t) || Impl::mentionsUnknown(t) ||
+         impl.convertsByOperator(t, types.boolType(), 0, 0, true);
 }
 
 auto GlobalScope::Impl::Walker::deletedAssignment(const Ty* cls, bool move, int level, const std::string& prefix, bool defaulted) -> std::string
@@ -21054,6 +21064,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       const Ty* other = walkExpr(c->else_);
       if (const Ty* failed = formedOnly(nullptr, c->cond, c->then, c->else_))
         return record(e, failed); // (an operand that does not form, while probing: nor does the conditional)
+      if ((probing || substituting) && !conditionTakes(cond))
+        return record(e, unknown(Why::Operator));
       if (!c->then)
         return record(e, cond); // Elvis
       // `o ?: b` of an Optional o and a b that is no such Optional: o's value, or b (design.md 23a: `t?->engine->power

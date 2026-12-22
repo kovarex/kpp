@@ -1812,6 +1812,9 @@
     // not defined or with a base not known, and a function pointer target of no class or enumeration (an overload set's
     // address) are not decided here: true.
     bool probedScalarConversion(const Expr* value, const Ty* given, const Ty* target);
+    // Whether `!a`, `a && b`, `a || b` and `a ? b : c` take an operand of the type t as their bool ([conv.general] 4): false for a
+    // class with no conversion function to it, one that is not implicit included; true for a type not known here.
+    bool conditionTakes(const Ty* t);
 
     // C++'s built-in candidates for an operator no function defines: a class operand takes part
     // through its conversion operator to a non-class type (`area < smallBlueprintAreaSize` with a
