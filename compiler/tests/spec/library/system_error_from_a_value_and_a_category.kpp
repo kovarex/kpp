@@ -1,0 +1,18 @@
+// spec: SystemError(value, category) and SystemError(value, category, what) (std::system_error's), what the ErrorCode of the two makes: code() is it, what() its message, after `what: ` where one is given
+// found by: Blender's `throw std::system_error(errno, std::generic_category())`, obj_export_file_writer.cc's `throw std::system_error(errno, std::system_category(), "Cannot open file " + ...)` and ply_file_buffer.cc's
+i32 main()
+{
+  try
+  {
+    throw std::SystemError(2, std::genericCategory(), "Cannot open file scene.obj");
+  }
+  catch (const std::SystemError& error)
+  {
+    std::println(error.what());
+    std::println(error.code().value(), " ", error.code() == std::Errc::no_such_file_or_directory);
+  }
+  std::SystemError plain(13, std::genericCategory());
+  std::println(plain.code() == std::Errc::permission_denied, " ", std::StringView(plain.what()) == plain.code().message());
+  std::println(plain.code() == std::ErrorCode(13, std::genericCategory()));
+  return 0;
+}

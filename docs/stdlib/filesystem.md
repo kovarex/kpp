@@ -222,4 +222,5 @@ bad drive: no_such_device; and the others listed in Error.kpp's errcOfWindowsErr
 Errc of value 0 (`ErrorCode() == Errc(0)`, as std's); a system error that means no condition equals no Errc.
 
 `SystemError`: a RuntimeError with an ErrorCode (`code()`); `SystemError(code)` has the code's
-message as what(), `SystemError(code, what)` has `what: message`.
+message as what(), `SystemError(code, what)` has `what: message`. `SystemError(value, category)` and
+`SystemError(value, category, what)` are those of `ErrorCode(value, category)`.

@@ -216,6 +216,8 @@ public:
   SystemError() {}
   SystemError(ErrorCode code) : RuntimeError(code.message()), code_(code) {}
   SystemError(ErrorCode code, const String& what) : RuntimeError(what + ": " + code.message()), code_(code) {}
+  SystemError(i32 value, ErrorCategory category) : SystemError(ErrorCode(value, category)) {}
+  SystemError(i32 value, ErrorCategory category, const String& what) : SystemError(ErrorCode(value, category), what) {}
   const ErrorCode& code() const { return this.code_; }
 };
 
