@@ -1,0 +1,338 @@
+// spec: an edit of a static member function of a class declared in a function's body is in the next build of a compile server, also of a class nested in one, and of one that a lambda's function pointer is handed to. Until 2026-12-22 the edit changed nothing, silently, where the function used no class: its definition had no record of what emitted it, so it stayed, and the new body's was taken for made
+// steps: incremental
+//--- step: the program
+i32 sum()
+{
+  struct Sizes
+  {
+    static i32 at(i32 i)
+    {
+      i32 a = 0;
+      for (i32 k = 0; k < 3; ++k)
+        a += i;
+      return a + 1;
+    }
+  };
+  return Sizes::at(0) + Sizes::at(1);
+}
+
+i32 nested()
+{
+  struct Outer
+  {
+    struct Inner
+    {
+      static i32 at(i32 i)
+      {
+        static i32 calls = 1;
+        for (i32 k = 0; k < 3; ++k)
+          calls += i;
+        return calls;
+      }
+    };
+    static i32 both() { i32 a = 0; for (i32 k = 0; k < 2; ++k) a += Inner::at(k); return a; }
+  };
+  return Outer::both() + Outer::both();
+}
+
+i32 pointed()
+{
+  auto below = [](i32 n) { i32 a = 0; for (i32 k = 0; k < n; ++k) a += k; return a; };
+  struct Holder { static i32 run(i32 (*f)(i32)) { i32 a = 0; for (i32 k = 0; k < 3; ++k) a += f(k); return a * 1; } };
+  return Holder::run(below) + below(4);
+}
+
+i32 main()
+{
+  std::println(sum(), " ", nested(), " ", pointed());
+  return 0;
+}
+// expect: 5 16 7
+//--- step: a body edited
+i32 sum()
+{
+  struct Sizes
+  {
+    static i32 at(i32 i)
+    {
+      i32 a = 0;
+      for (i32 k = 0; k < 3; ++k)
+        a += i;
+      return a + 5;
+    }
+  };
+  return Sizes::at(0) + Sizes::at(1);
+}
+
+i32 nested()
+{
+  struct Outer
+  {
+    struct Inner
+    {
+      static i32 at(i32 i)
+      {
+        static i32 calls = 1;
+        for (i32 k = 0; k < 3; ++k)
+          calls += i;
+        return calls;
+      }
+    };
+    static i32 both() { i32 a = 0; for (i32 k = 0; k < 2; ++k) a += Inner::at(k); return a; }
+  };
+  return Outer::both() + Outer::both();
+}
+
+i32 pointed()
+{
+  auto below = [](i32 n) { i32 a = 0; for (i32 k = 0; k < n; ++k) a += k; return a; };
+  struct Holder { static i32 run(i32 (*f)(i32)) { i32 a = 0; for (i32 k = 0; k < 3; ++k) a += f(k); return a * 1; } };
+  return Holder::run(below) + below(4);
+}
+
+i32 main()
+{
+  std::println(sum(), " ", nested(), " ", pointed());
+  return 0;
+}
+// expect: 13 16 7
+//--- step: edited again
+i32 sum()
+{
+  struct Sizes
+  {
+    static i32 at(i32 i)
+    {
+      i32 a = 0;
+      for (i32 k = 0; k < 3; ++k)
+        a += i;
+      return a + 100;
+    }
+  };
+  return Sizes::at(0) + Sizes::at(1);
+}
+
+i32 nested()
+{
+  struct Outer
+  {
+    struct Inner
+    {
+      static i32 at(i32 i)
+      {
+        static i32 calls = 1;
+        for (i32 k = 0; k < 3; ++k)
+          calls += i;
+        return calls;
+      }
+    };
+    static i32 both() { i32 a = 0; for (i32 k = 0; k < 2; ++k) a += Inner::at(k); return a; }
+  };
+  return Outer::both() + Outer::both();
+}
+
+i32 pointed()
+{
+  auto below = [](i32 n) { i32 a = 0; for (i32 k = 0; k < n; ++k) a += k; return a; };
+  struct Holder { static i32 run(i32 (*f)(i32)) { i32 a = 0; for (i32 k = 0; k < 3; ++k) a += f(k); return a * 1; } };
+  return Holder::run(below) + below(4);
+}
+
+i32 main()
+{
+  std::println(sum(), " ", nested(), " ", pointed());
+  return 0;
+}
+// expect: 203 16 7
+//--- step: a nested class's function's static local edited
+i32 sum()
+{
+  struct Sizes
+  {
+    static i32 at(i32 i)
+    {
+      i32 a = 0;
+      for (i32 k = 0; k < 3; ++k)
+        a += i;
+      return a + 100;
+    }
+  };
+  return Sizes::at(0) + Sizes::at(1);
+}
+
+i32 nested()
+{
+  struct Outer
+  {
+    struct Inner
+    {
+      static i32 at(i32 i)
+      {
+        static i32 calls = 2;
+        for (i32 k = 0; k < 3; ++k)
+          calls += i;
+        return calls;
+      }
+    };
+    static i32 both() { i32 a = 0; for (i32 k = 0; k < 2; ++k) a += Inner::at(k); return a; }
+  };
+  return Outer::both() + Outer::both();
+}
+
+i32 pointed()
+{
+  auto below = [](i32 n) { i32 a = 0; for (i32 k = 0; k < n; ++k) a += k; return a; };
+  struct Holder { static i32 run(i32 (*f)(i32)) { i32 a = 0; for (i32 k = 0; k < 3; ++k) a += f(k); return a * 1; } };
+  return Holder::run(below) + below(4);
+}
+
+i32 main()
+{
+  std::println(sum(), " ", nested(), " ", pointed());
+  return 0;
+}
+// expect: 203 20 7
+//--- step: the lambda edited
+i32 sum()
+{
+  struct Sizes
+  {
+    static i32 at(i32 i)
+    {
+      i32 a = 0;
+      for (i32 k = 0; k < 3; ++k)
+        a += i;
+      return a + 100;
+    }
+  };
+  return Sizes::at(0) + Sizes::at(1);
+}
+
+i32 nested()
+{
+  struct Outer
+  {
+    struct Inner
+    {
+      static i32 at(i32 i)
+      {
+        static i32 calls = 2;
+        for (i32 k = 0; k < 3; ++k)
+          calls += i;
+        return calls;
+      }
+    };
+    static i32 both() { i32 a = 0; for (i32 k = 0; k < 2; ++k) a += Inner::at(k); return a; }
+  };
+  return Outer::both() + Outer::both();
+}
+
+i32 pointed()
+{
+  auto below = [](i32 n) { i32 a = 1; for (i32 k = 0; k < n; ++k) a += k; return a; };
+  struct Holder { static i32 run(i32 (*f)(i32)) { i32 a = 0; for (i32 k = 0; k < 3; ++k) a += f(k); return a * 1; } };
+  return Holder::run(below) + below(4);
+}
+
+i32 main()
+{
+  std::println(sum(), " ", nested(), " ", pointed());
+  return 0;
+}
+// expect: 203 20 11
+//--- step: the function it is handed to edited
+i32 sum()
+{
+  struct Sizes
+  {
+    static i32 at(i32 i)
+    {
+      i32 a = 0;
+      for (i32 k = 0; k < 3; ++k)
+        a += i;
+      return a + 100;
+    }
+  };
+  return Sizes::at(0) + Sizes::at(1);
+}
+
+i32 nested()
+{
+  struct Outer
+  {
+    struct Inner
+    {
+      static i32 at(i32 i)
+      {
+        static i32 calls = 2;
+        for (i32 k = 0; k < 3; ++k)
+          calls += i;
+        return calls;
+      }
+    };
+    static i32 both() { i32 a = 0; for (i32 k = 0; k < 2; ++k) a += Inner::at(k); return a; }
+  };
+  return Outer::both() + Outer::both();
+}
+
+i32 pointed()
+{
+  auto below = [](i32 n) { i32 a = 1; for (i32 k = 0; k < n; ++k) a += k; return a; };
+  struct Holder { static i32 run(i32 (*f)(i32)) { i32 a = 0; for (i32 k = 0; k < 3; ++k) a += f(k); return a * 2; } };
+  return Holder::run(below) + below(4);
+}
+
+i32 main()
+{
+  std::println(sum(), " ", nested(), " ", pointed());
+  return 0;
+}
+// expect: 203 20 15
+//--- step: all undone
+i32 sum()
+{
+  struct Sizes
+  {
+    static i32 at(i32 i)
+    {
+      i32 a = 0;
+      for (i32 k = 0; k < 3; ++k)
+        a += i;
+      return a + 1;
+    }
+  };
+  return Sizes::at(0) + Sizes::at(1);
+}
+
+i32 nested()
+{
+  struct Outer
+  {
+    struct Inner
+    {
+      static i32 at(i32 i)
+      {
+        static i32 calls = 1;
+        for (i32 k = 0; k < 3; ++k)
+          calls += i;
+        return calls;
+      }
+    };
+    static i32 both() { i32 a = 0; for (i32 k = 0; k < 2; ++k) a += Inner::at(k); return a; }
+  };
+  return Outer::both() + Outer::both();
+}
+
+i32 pointed()
+{
+  auto below = [](i32 n) { i32 a = 0; for (i32 k = 0; k < n; ++k) a += k; return a; };
+  struct Holder { static i32 run(i32 (*f)(i32)) { i32 a = 0; for (i32 k = 0; k < 3; ++k) a += f(k); return a * 1; } };
+  return Holder::run(below) + below(4);
+}
+
+i32 main()
+{
+  std::println(sum(), " ", nested(), " ", pointed());
+  return 0;
+}
+// expect: 5 16 7

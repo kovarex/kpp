@@ -1,4 +1,5 @@
 // spec: a compile server's build after an edit that takes out a class template instance whose static member is destroyed at exit (`PrototypeList<ItemPrototype>::indexToPrototype`, a std::Vector) is what a build from scratch gives: when the class it was made for moves below its base template (another class of the same name, whose instance names the same global), and when main stops using the instance. Until 2026-12-13 the server's link failed with `undefined symbol: kpp.dtor.X`: the instance's layouts went with their destructor helpers, and the global's exit function, kept, still called the vector's (found by the edit fuzzer)
+// steps: incremental
 //--- step: the program
 struct ItemID
 {
@@ -99,7 +100,6 @@ i32 main()
   return 0;
 }
 // expect: 100 true
-// log: of a type taken out, which kept code names and nothing made again
 //--- step: main no longer uses the list: its instance taken out
 struct ItemID
 {
@@ -146,7 +146,6 @@ i32 main()
   return 0;
 }
 // expect: 100 0
-// log: of a type taken out, which kept code names and nothing made again
 //--- step: the list used again
 struct ItemID
 {

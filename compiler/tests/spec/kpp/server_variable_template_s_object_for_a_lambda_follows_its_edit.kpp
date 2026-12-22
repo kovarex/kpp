@@ -1,0 +1,62 @@
+// spec: the object of a variable template made for a lambda (`&callIsSigned<F>`, whose value the lambda's type gives) has its value of now after an edit of the lambda's function in a compile server. Until 2026-12-22 it kept the value it had, silently: the edited function's lambda has the name the old one had, and the old one's object was taken for its own
+// steps: incremental
+//--- step: the program
+template<typename T>
+struct IsSigned { static constexpr bool value = false; };
+
+template<>
+struct IsSigned<i32> { static constexpr bool value = true; };
+
+template<typename F>
+constexpr bool callIsSigned = IsSigned<decltype(std::declval<F>()())>::value;
+
+template<typename F>
+const bool* signedOf(F) { return &callIsSigned<F>; }
+
+i32 main()
+{
+  i32 a = 1;
+  std::println(*signedOf([a]() { return a; }));
+  return 0;
+}
+// expect: true
+//--- step: the lambda captures and returns an unsigned one
+template<typename T>
+struct IsSigned { static constexpr bool value = false; };
+
+template<>
+struct IsSigned<i32> { static constexpr bool value = true; };
+
+template<typename F>
+constexpr bool callIsSigned = IsSigned<decltype(std::declval<F>()())>::value;
+
+template<typename F>
+const bool* signedOf(F) { return &callIsSigned<F>; }
+
+i32 main()
+{
+  u32 a = 1;
+  std::println(*signedOf([a]() { return a; }));
+  return 0;
+}
+// expect: false
+//--- step: undone
+template<typename T>
+struct IsSigned { static constexpr bool value = false; };
+
+template<>
+struct IsSigned<i32> { static constexpr bool value = true; };
+
+template<typename F>
+constexpr bool callIsSigned = IsSigned<decltype(std::declval<F>()())>::value;
+
+template<typename F>
+const bool* signedOf(F) { return &callIsSigned<F>; }
+
+i32 main()
+{
+  i32 a = 1;
+  std::println(*signedOf([a]() { return a; }));
+  return 0;
+}
+// expect: true

@@ -1,0 +1,124 @@
+// spec: a static member of a class template's instance built from another instance's (`Chain<2>::entry` from `Chain<1>::entry`) goes with its last use in a compile server's build, and so does the one that its constructor's call alone named; one specialized for its instance (`Chain<0>::entry`) stays, a definition of the program's own. Until 2026-12-22 all were still built at the start and destroyed at the end, silently
+// steps: incremental
+//--- step: the program
+struct Entry
+{
+  Entry(i32 value) : value(value) { std::println("made ", value); }
+  ~Entry() { std::println("gone ", this.value); }
+  i32 value;
+};
+
+template<i32 N>
+struct Chain
+{
+  static Entry entry;
+};
+
+template<i32 N>
+Entry Chain<N>::entry = Entry(Chain<N - 1>::entry.value + N);
+
+template<>
+Entry Chain<0>::entry = Entry(100);
+
+i32 main()
+{
+  std::println(Chain<2>::entry.value);
+  return 0;
+}
+// expect: made 100
+// expect: made 101
+// expect: made 103
+// expect: 103
+// expect: gone 103
+// expect: gone 101
+// expect: gone 100
+//--- step: one instance less
+struct Entry
+{
+  Entry(i32 value) : value(value) { std::println("made ", value); }
+  ~Entry() { std::println("gone ", this.value); }
+  i32 value;
+};
+
+template<i32 N>
+struct Chain
+{
+  static Entry entry;
+};
+
+template<i32 N>
+Entry Chain<N>::entry = Entry(Chain<N - 1>::entry.value + N);
+
+template<>
+Entry Chain<0>::entry = Entry(100);
+
+i32 main()
+{
+  std::println(Chain<1>::entry.value);
+  return 0;
+}
+// expect: made 100
+// expect: made 101
+// expect: 101
+// expect: gone 101
+// expect: gone 100
+//--- step: none but the specialized one
+struct Entry
+{
+  Entry(i32 value) : value(value) { std::println("made ", value); }
+  ~Entry() { std::println("gone ", this.value); }
+  i32 value;
+};
+
+template<i32 N>
+struct Chain
+{
+  static Entry entry;
+};
+
+template<i32 N>
+Entry Chain<N>::entry = Entry(Chain<N - 1>::entry.value + N);
+
+template<>
+Entry Chain<0>::entry = Entry(100);
+
+i32 main()
+{
+  std::println("end");
+  return 0;
+}
+// expect: made 100
+// expect: end
+// expect: gone 100
+//--- step: undone
+struct Entry
+{
+  Entry(i32 value) : value(value) { std::println("made ", value); }
+  ~Entry() { std::println("gone ", this.value); }
+  i32 value;
+};
+
+template<i32 N>
+struct Chain
+{
+  static Entry entry;
+};
+
+template<i32 N>
+Entry Chain<N>::entry = Entry(Chain<N - 1>::entry.value + N);
+
+template<>
+Entry Chain<0>::entry = Entry(100);
+
+i32 main()
+{
+  std::println(Chain<2>::entry.value);
+  return 0;
+}
+// expect: made 100
+// expect: made 101
+// expect: made 103
+// expect: 103
+// expect: gone 103
+// expect: gone 101
+// expect: gone 100

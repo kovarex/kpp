@@ -1,0 +1,160 @@
+// spec: a static member of a class template's instance with a destructor, whose last use goes in an edit with an error, is neither built nor destroyed after the build of a compile server that has the error fixed, as after a build from scratch
+//--- step: the program
+struct Entry
+{
+  Entry(i32 value) : value(value) { std::println("made ", value); }
+  ~Entry() { std::println("gone ", this.value); }
+  i32 value;
+};
+
+template<typename T>
+struct Registry
+{
+  static Entry entry;
+  static i32 ask() { return This::entry.value; }
+  static i32 other() { i32 a = 0; for (i32 k = 0; k < 3; ++k) a += i32(sizeof(T)); return a; }
+};
+
+template<typename T>
+Entry Registry<T>::entry = Entry(i32(sizeof(T)));
+
+i32 main()
+{
+  std::println(Registry<i64>::other());
+  std::println(Registry<i64>::ask());
+  return 0;
+}
+// expect: made 8
+// expect: 24
+// expect: 8
+// expect: gone 8
+//--- step: its last use gone, with an error
+struct Entry
+{
+  Entry(i32 value) : value(value) { std::println("made ", value); }
+  ~Entry() { std::println("gone ", this.value); }
+  i32 value;
+};
+
+template<typename T>
+struct Registry
+{
+  static Entry entry;
+  static i32 ask() { return This::entry.value; }
+  static i32 other() { i32 a = 0; for (i32 k = 0; k < 3; ++k) a += i32(sizeof(T)); return a; }
+};
+
+template<typename T>
+Entry Registry<T>::entry = Entry(i32(sizeof(T)));
+
+i32 main()
+{
+  std::println(Registry<i64>::other());
+  unknown();
+  return 0;
+}
+// error: 'unknown' is not declared
+//--- step: the error fixed
+struct Entry
+{
+  Entry(i32 value) : value(value) { std::println("made ", value); }
+  ~Entry() { std::println("gone ", this.value); }
+  i32 value;
+};
+
+template<typename T>
+struct Registry
+{
+  static Entry entry;
+  static i32 ask() { return This::entry.value; }
+  static i32 other() { i32 a = 0; for (i32 k = 0; k < 3; ++k) a += i32(sizeof(T)); return a; }
+};
+
+template<typename T>
+Entry Registry<T>::entry = Entry(i32(sizeof(T)));
+
+i32 main()
+{
+  std::println(Registry<i64>::other());
+  return 0;
+}
+// expect: 24
+//--- step: used again
+struct Entry
+{
+  Entry(i32 value) : value(value) { std::println("made ", value); }
+  ~Entry() { std::println("gone ", this.value); }
+  i32 value;
+};
+
+template<typename T>
+struct Registry
+{
+  static Entry entry;
+  static i32 ask() { return This::entry.value; }
+  static i32 other() { i32 a = 0; for (i32 k = 0; k < 3; ++k) a += i32(sizeof(T)); return a; }
+};
+
+template<typename T>
+Entry Registry<T>::entry = Entry(i32(sizeof(T)));
+
+i32 main()
+{
+  std::println(Registry<i64>::other());
+  std::println(Registry<i64>::ask());
+  return 0;
+}
+// expect: made 8
+// expect: 24
+// expect: 8
+// expect: gone 8
+//--- step: the class's last use gone, with an error
+struct Entry
+{
+  Entry(i32 value) : value(value) { std::println("made ", value); }
+  ~Entry() { std::println("gone ", this.value); }
+  i32 value;
+};
+
+template<typename T>
+struct Registry
+{
+  static Entry entry;
+  static i32 ask() { return This::entry.value; }
+  static i32 other() { i32 a = 0; for (i32 k = 0; k < 3; ++k) a += i32(sizeof(T)); return a; }
+};
+
+template<typename T>
+Entry Registry<T>::entry = Entry(i32(sizeof(T)));
+
+i32 main()
+{
+  unknown();
+  return 0;
+}
+// error: 'unknown' is not declared
+//--- step: the error fixed
+struct Entry
+{
+  Entry(i32 value) : value(value) { std::println("made ", value); }
+  ~Entry() { std::println("gone ", this.value); }
+  i32 value;
+};
+
+template<typename T>
+struct Registry
+{
+  static Entry entry;
+  static i32 ask() { return This::entry.value; }
+  static i32 other() { i32 a = 0; for (i32 k = 0; k < 3; ++k) a += i32(sizeof(T)); return a; }
+};
+
+template<typename T>
+Entry Registry<T>::entry = Entry(i32(sizeof(T)));
+
+i32 main()
+{
+  std::println("end");
+  return 0;
+}
+// expect: end

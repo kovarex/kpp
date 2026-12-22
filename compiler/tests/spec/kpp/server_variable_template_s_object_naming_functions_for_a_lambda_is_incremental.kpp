@@ -1,0 +1,130 @@
+// spec: an edit of a lambda for which a variable template holds a table of functions (`operationsOf<F>`, of `&callOf<F>` and `sizeof(F)`) is built from the kept program by a compile server, also one that makes it capture another variable. Until 2026-12-22 that one generated the program in full
+// steps: incremental
+//--- step: the program
+struct Operations
+{
+  i32 (*call)(const void*);
+  usize size;
+};
+
+template<typename F>
+i32 callOf(const void* f) { return (*static_cast<const F*>(f))(); }
+
+template<typename F>
+constexpr Operations operationsOf = {&callOf<F>, sizeof(F)};
+
+struct Erased
+{
+  const void* object;
+  const Operations* operations;
+  i32 run() const { return this.operations->call(this.object) + i32(this.operations->size); }
+};
+
+template<typename F>
+Erased erased(const F& f) { return Erased{&f, &operationsOf<F>}; }
+
+i32 main()
+{
+  i32 a = 1;
+  i32 b = 7;
+  auto f = [a]() { return a; };
+  std::println(erased(f).run() + b - b);
+  return 0;
+}
+// expect: 5
+//--- step: the lambda's body edited
+struct Operations
+{
+  i32 (*call)(const void*);
+  usize size;
+};
+
+template<typename F>
+i32 callOf(const void* f) { return (*static_cast<const F*>(f))(); }
+
+template<typename F>
+constexpr Operations operationsOf = {&callOf<F>, sizeof(F)};
+
+struct Erased
+{
+  const void* object;
+  const Operations* operations;
+  i32 run() const { return this.operations->call(this.object) + i32(this.operations->size); }
+};
+
+template<typename F>
+Erased erased(const F& f) { return Erased{&f, &operationsOf<F>}; }
+
+i32 main()
+{
+  i32 a = 1;
+  i32 b = 7;
+  auto f = [a]() { return a + 1; };
+  std::println(erased(f).run() + b - b);
+  return 0;
+}
+// expect: 6
+//--- step: it captures another variable
+struct Operations
+{
+  i32 (*call)(const void*);
+  usize size;
+};
+
+template<typename F>
+i32 callOf(const void* f) { return (*static_cast<const F*>(f))(); }
+
+template<typename F>
+constexpr Operations operationsOf = {&callOf<F>, sizeof(F)};
+
+struct Erased
+{
+  const void* object;
+  const Operations* operations;
+  i32 run() const { return this.operations->call(this.object) + i32(this.operations->size); }
+};
+
+template<typename F>
+Erased erased(const F& f) { return Erased{&f, &operationsOf<F>}; }
+
+i32 main()
+{
+  i32 a = 1;
+  i32 b = 7;
+  auto f = [a, b]() { return a + b; };
+  std::println(erased(f).run() + b - b);
+  return 0;
+}
+// expect: 16
+//--- step: undone
+struct Operations
+{
+  i32 (*call)(const void*);
+  usize size;
+};
+
+template<typename F>
+i32 callOf(const void* f) { return (*static_cast<const F*>(f))(); }
+
+template<typename F>
+constexpr Operations operationsOf = {&callOf<F>, sizeof(F)};
+
+struct Erased
+{
+  const void* object;
+  const Operations* operations;
+  i32 run() const { return this.operations->call(this.object) + i32(this.operations->size); }
+};
+
+template<typename F>
+Erased erased(const F& f) { return Erased{&f, &operationsOf<F>}; }
+
+i32 main()
+{
+  i32 a = 1;
+  i32 b = 7;
+  auto f = [a]() { return a; };
+  std::println(erased(f).run() + b - b);
+  return 0;
+}
+// expect: 5

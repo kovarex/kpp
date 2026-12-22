@@ -1,0 +1,67 @@
+// spec: a lambda added to a function before two others, for which static members of a class template's instances are made (`Asked<F>::size`), is built from the kept program by a compile server: the ones after it take new numbers, and their members have their values. Until 2026-12-22 it generated the program in full
+// steps: incremental
+//--- step: the program
+template<typename F>
+struct Asked
+{
+  static constexpr usize size = sizeof(F);
+  static const usize* at() { return &This::size; }
+};
+
+template<typename F>
+usize asked(F) { return *Asked<F>::at(); }
+
+i32 main()
+{
+  i32 a = 1;
+  i64 b = 2;
+  std::println(asked([a, b]() { return a + b; }));
+  std::println(asked([a]() { return a; }));
+  return 0;
+}
+// expect: 16
+// expect: 4
+//--- step: a lambda added before them
+template<typename F>
+struct Asked
+{
+  static constexpr usize size = sizeof(F);
+  static const usize* at() { return &This::size; }
+};
+
+template<typename F>
+usize asked(F) { return *Asked<F>::at(); }
+
+i32 main()
+{
+  i32 a = 1;
+  i64 b = 2;
+  std::println(asked([a, b, c = b]() { return a + b + c; }));
+  std::println(asked([a, b]() { return a + b; }));
+  std::println(asked([a]() { return a; }));
+  return 0;
+}
+// expect: 24
+// expect: 16
+// expect: 4
+//--- step: undone
+template<typename F>
+struct Asked
+{
+  static constexpr usize size = sizeof(F);
+  static const usize* at() { return &This::size; }
+};
+
+template<typename F>
+usize asked(F) { return *Asked<F>::at(); }
+
+i32 main()
+{
+  i32 a = 1;
+  i64 b = 2;
+  std::println(asked([a, b]() { return a + b; }));
+  std::println(asked([a]() { return a; }));
+  return 0;
+}
+// expect: 16
+// expect: 4

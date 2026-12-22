@@ -1,0 +1,88 @@
+// spec: a constant static member of a class declared in a function's body (`struct Sizes { static constexpr i32 all[] = {1, 2}; };`) has its value of now after an edit of the body in a compile server. Until 2026-12-22 it kept the value it had, silently, until the server started anew
+// steps: incremental
+//--- step: the program
+i32 sum()
+{
+  struct Sizes
+  {
+    static constexpr i32 all[] = {1, 2};
+    static const i32* at(i32 i) { return &This::all[i]; }
+  };
+  return *Sizes::at(0) + *Sizes::at(1);
+}
+
+i32 main()
+{
+  std::println(sum());
+  return 0;
+}
+// expect: 3
+//--- step: a value changed
+i32 sum()
+{
+  struct Sizes
+  {
+    static constexpr i32 all[] = {1, 5};
+    static const i32* at(i32 i) { return &This::all[i]; }
+  };
+  return *Sizes::at(0) + *Sizes::at(1);
+}
+
+i32 main()
+{
+  std::println(sum());
+  return 0;
+}
+// expect: 6
+//--- step: a value added
+i32 sum()
+{
+  struct Sizes
+  {
+    static constexpr i32 all[] = {1, 5, 7};
+    static const i32* at(i32 i) { return &This::all[i]; }
+  };
+  return *Sizes::at(0) + *Sizes::at(1);
+}
+
+i32 main()
+{
+  std::println(sum());
+  return 0;
+}
+// expect: 6
+//--- step: a line added above
+i32 sum()
+{
+  i32 a = 3; (void)a;
+  struct Sizes
+  {
+    static constexpr i32 all[] = {1, 5, 7};
+    static const i32* at(i32 i) { return &This::all[i]; }
+  };
+  return *Sizes::at(0) + *Sizes::at(1);
+}
+
+i32 main()
+{
+  std::println(sum());
+  return 0;
+}
+// expect: 6
+//--- step: undone
+i32 sum()
+{
+  struct Sizes
+  {
+    static constexpr i32 all[] = {1, 2};
+    static const i32* at(i32 i) { return &This::all[i]; }
+  };
+  return *Sizes::at(0) + *Sizes::at(1);
+}
+
+i32 main()
+{
+  std::println(sum());
+  return 0;
+}
+// expect: 3

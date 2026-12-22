@@ -1,0 +1,92 @@
+// spec: the first use of a constant static member of a class template's instance (`Table<i32>::values`) is built from the kept program by a compile server: it goes into the shared declarations where a build from scratch has it. Until 2026-12-22 it generated the program in full
+// steps: incremental
+//--- step: the program
+template<typename T>
+struct Table
+{
+  static constexpr T values[3] = {T(1), T(2), T(3)};
+  static const T* at(i32 i) { return &This::values[i]; }
+};
+
+i32 main()
+{
+  std::println(*Table<i64>::at(0));
+  return 0;
+}
+// expect: 1
+//--- step: another instance's used
+template<typename T>
+struct Table
+{
+  static constexpr T values[3] = {T(1), T(2), T(3)};
+  static const T* at(i32 i) { return &This::values[i]; }
+};
+
+i32 main()
+{
+  std::println(*Table<i64>::at(0));
+  std::println(*Table<i32>::at(1));
+  return 0;
+}
+// expect: 1
+// expect: 2
+//--- step: and a third's
+template<typename T>
+struct Table
+{
+  static constexpr T values[3] = {T(1), T(2), T(3)};
+  static const T* at(i32 i) { return &This::values[i]; }
+};
+
+i32 main()
+{
+  std::println(*Table<i64>::at(0));
+  std::println(*Table<i32>::at(1));
+  std::println(*Table<u8>::at(2));
+  return 0;
+}
+// expect: 1
+// expect: 2
+// expect: 3
+//--- step: the first's last use gone
+template<typename T>
+struct Table
+{
+  static constexpr T values[3] = {T(1), T(2), T(3)};
+  static const T* at(i32 i) { return &This::values[i]; }
+};
+
+i32 main()
+{
+  std::println(*Table<i32>::at(1));
+  std::println(*Table<u8>::at(2));
+  return 0;
+}
+// expect: 2
+// expect: 3
+//--- step: all gone
+template<typename T>
+struct Table
+{
+  static constexpr T values[3] = {T(1), T(2), T(3)};
+  static const T* at(i32 i) { return &This::values[i]; }
+};
+
+i32 main()
+{
+  return 0;
+}
+//--- step: one used again
+template<typename T>
+struct Table
+{
+  static constexpr T values[3] = {T(1), T(2), T(3)};
+  static const T* at(i32 i) { return &This::values[i]; }
+};
+
+i32 main()
+{
+  std::println(*Table<i64>::at(0));
+  return 0;
+}
+// expect: 1
