@@ -1,0 +1,19 @@
+// spec: a class is incomplete in its own base clause ([class.mem.general] 7), so a member that is named there through the class itself, `This::size` in the clause of a nested class, whose `This` is the nested class, is an error, in a class template's instance too
+// (its bases were computed again to look the name up in them, without end: the compiler took gigabytes)
+// error: a_base_clause_that_names_its_own_class_is_error.kpp:5: error: the constexpr variable value of Num<<unknown>> is no constant the compiler could evaluate
+// error: a_base_clause_that_names_its_own_class_is_error.kpp:18: note: in instantiation of Holder<int32, int8>::result() requested here
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<i32... Ns> struct Nums { static constexpr i32 total = (Ns + ... + 0); };
+template<typename... Ts> struct Base
+{
+  enum Known : i32 { size = sizeof...(Ts) };
+};
+template<typename... Ts> struct Holder : Base<Ts...>
+{
+  struct Row : Num<Nums<(i32(sizeof(Ts)) * This::size)...>::total> { };
+  static i32 result() { return Row::value; }
+};
+i32 main()
+{
+  std::println(Holder<i32, i8>::result());
+}
