@@ -7,4 +7,5 @@
 # A known failure is reported as "known"; one that starts working fails the run until its line goes,
 # and so does a line naming no snippet. With the stand-in SDK (no KPP_SDK_MACOS) a snippet that imports
 # C headers is skipped. None on 2026-11-09: 1435 built for each target, 293 skipped.
+build kpp/sanitize_address_runs_startup_functions_in_order@macos-x64  --sanitize address: kpp brings AddressSanitizer's runtime for macOS arm64 only, as kpp/sanitize_config_constants
 build kpp/sanitize_config_constants@macos-x64  --sanitize address: kpp brings AddressSanitizer's runtime for macOS arm64 only (LLVM's x86-64 one needs macOS 13.7; an error, not a link without it)

@@ -1,0 +1,20 @@
+// spec: under `--sanitize address` the globals of a program of several modules are constructed in their order and destroyed in the reverse one. The startup list clang's pass instruments names one function of its module, which calls the others: the pass writes into every function the list names, and clang 23 crashed on one that another module defines, so that no program with a global's constructor built (clang 19 wrote past the declaration)
+// kpp: --sanitize address
+struct Part
+{
+  Part(int number) : number(number) { std::println("part ", number); }
+  ~Part() { std::println("part ", this.number, " ends"); }
+  int number;
+};
+
+int next() { static int last = 0; return ++last; }
+Part first{next()};
+Part second{next()};
+int doubled = second.number * 2;
+Part third{next() + doubled};
+
+int main()
+{
+  std::println("main ", first.number + second.number + third.number);
+  return 0;
+}

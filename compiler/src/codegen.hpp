@@ -143,6 +143,8 @@ struct CodegenOptions
   bool sanitizeOverflow = false;
   // --sanitize thread: a vtable pointer's loads and stores carry TBAA's "vtable pointer" tag (vptrAccess).
   bool sanitizeThread = false;
+  // --sanitize address: the startup functions run from one (Emitter::ctorsText).
+  bool sanitizeAddress = false;
   // --coverage (design.md 28): probes in the program's own functions, and module 0's table of them
   // (Codegen/CoverageProbes.hpp).
   bool coverage = false;

@@ -1722,6 +1722,15 @@ auto codegen::Emitter::ctorsText(unsigned k) -> std::string
   };
   for (size_t i = 0; i < order.size(); ++i)
     place(place, i);
+  // AddressSanitizer's pass writes into every function the list names, which must be the module's own: clang crashed on
+  // those another module defines, which this one declares. The list names one function there, which calls them in order.
+  if (sh.sanitizeAddress && moduleCount > 1)
+  {
+    std::string startup = "define internal void @kpp.startup() {\nentry:\n";
+    for (size_t i : placed)
+      append(startup, "  call void ", order[i].function, "()\n");
+    return table + startup + "  ret void\n}\n@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @kpp.startup, ptr null }]\n";
+  }
   std::string s = "@llvm.global_ctors = appending global [" + std::to_string(order.size()) + " x { i32, ptr, ptr }] [";
   for (size_t i = 0; i < placed.size(); ++i)
     append(s, std::string(i ? ", " : ""), "{ i32, ptr, ptr } { i32 65535, ptr ", order[placed[i]].function, ", ptr null }");

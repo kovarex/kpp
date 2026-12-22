@@ -1915,6 +1915,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   sh.sanitizeUndefined = options.sanitizeUndefined;
   sh.sanitizeOverflow = options.sanitizeOverflow;
   sh.sanitizeThread = options.sanitizeThread;
+  sh.sanitizeAddress = options.sanitizeAddress;
   sh.coverage = options.coverage;
   if (sh.coverage)
   {

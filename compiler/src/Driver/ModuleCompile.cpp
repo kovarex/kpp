@@ -1160,6 +1160,7 @@ void runCodegen(Build& build)
                                   .sanitizeUndefined = options.sanitizeUndefined,
                                   .sanitizeOverflow = options.sanitizeOverflow,
                                   .sanitizeThread = options.sanitizeThread,
+                                  .sanitizeAddress = options.sanitizeAddress,
                                   .coverage = options.coverage,
                                   .debugInfo = options.debugInfo,
                                   .generatedSources = generatedSources,
