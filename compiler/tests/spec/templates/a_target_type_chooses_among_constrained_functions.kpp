@@ -1,0 +1,59 @@
+// spec: a function named where a type chooses it ([over.over] 4, 5): one whose constraints do not hold is not chosen, a function template's specialization not beside a function that is no template, a less specialized or a less constrained one not beside a more specialized or a more constrained one. So of `pick(i32) requires (sizeof(T) == 4)` and `pick(i32) requires (sizeof(T) != 4)` Set<i64>::pick is the second for an `i32 (*)(i32)`: initialized, assigned, returned, cast, an argument, a member's or an array's value, a constant, a template argument, in a requirement; named with `&` and without; in the class's own code, a function template and a plain function
+// found 2026-12-22 in Unreal's Iris: the first function of the type was taken, whether its constraints hold or not, silently
+template<typename T> concept Small = sizeof(T) <= 4;
+template<typename T> concept Tiny = Small<T> && sizeof(T) <= 2;
+template<bool Holds, typename T = void> struct Enable { };
+template<typename T> struct Enable<true, T> { using Type = T; };
+using Function = i32 (*)(i32);
+
+template<typename T> struct Set
+{
+  static constexpr i32 pick(i32 x) requires (sizeof(T) == 4) { return x + 1; }
+  static constexpr i32 pick(i32 x) requires (sizeof(T) != 4) { return x + 2; }
+
+  static constexpr i32 more(i32 x) { return x + 1; }
+  static constexpr i32 more(i32 x) requires Tiny<T> { return x + 3; }
+  static constexpr i32 more(i32 x) requires Small<T> { return x + 2; }
+  template<typename U> static constexpr i32 made(U x) requires (sizeof(T) == 4) { return i32(x) + 1; }
+  template<typename U> static constexpr i32 made(U x) requires (sizeof(T) != 4) { return i32(x) + 2; }
+  template<typename U, typename V = typename Enable<sizeof(T) == 4, U>::Type, bool B = true> static constexpr i32 enabled(U x) { return i32(x) + 1; }
+  template<typename U, typename V = typename Enable<sizeof(T) != 4, U>::Type, char C = 0> static constexpr i32 enabled(U x) { return i32(x) + 2; }
+  static constexpr i32 beside(i32 x) requires (sizeof(T) == 4) { return x + 1; }
+  template<typename U> static constexpr i32 beside(U x) { return i32(x) + 2; }
+  template<typename U> static constexpr i32 special(U*) { return 1; }
+  template<typename U> static constexpr i32 special(U) { return 2; }
+
+  static i32 own() { Function f = Set::pick; return f(10); }
+};
+
+i32 call(Function f) { return f(10); }
+i32 call(i32 (*f)(f64)) { return 100 + f(10.0); }
+template<typename R> i32 deduced(R (*f)(i32)) { return i32(f(10)); }
+template<Function F> struct Call { static i32 give() { return F(10); } };
+struct Held { Function f = nullptr; };
+template<typename T> Function returned() { return Set<T>::pick; }
+
+template<typename T> void show()
+{
+  using S = Set<T>;
+  Function initialized = S::pick, address = &S::pick, assigned = nullptr;
+  assigned = S::pick;
+  Held held{S::pick};
+  Function all[] = {S::pick, &S::pick};
+  static constexpr Function constant = S::pick;
+  std::println(initialized(10), " ", address(10), " ", assigned(10), " ", held.f(10), " ", all[0](10), " ", all[1](10), " ", constant(10), " ", returned<T>()(10), " ", S::own());
+  std::println("  ", ((Function)S::pick)(10), " ", static_cast<Function>(&S::pick)(10), " ", call(S::pick), " ", call(&S::pick), " ", deduced<i32>(&S::pick), " ", Call<S::pick>::give(), " ",
+               Call<&S::pick>::give(), " ", requires { static_cast<Function>(&S::pick); } ? "yes" : "no", " ", requires { static_cast<i32 (*)(f64)>(&S::pick); } ? "yes" : "no");
+  Function more = S::more, made = S::made, enabled = S::enabled, beside = S::beside;
+  i32 (*special)(i32*) = S::special;
+  std::println("  ", more(10), " ", made(10), " ", enabled(10), " ", beside(10), " ", special(nullptr));
+}
+
+i32 main()
+{
+  show<i64>();
+  show<i32>();
+  show<i16>();
+  Function plain = &Set<i64>::pick;
+  std::println(plain(10), " ", call(Set<i64>::pick), " ", Call<Set<i64>::pick>::give());
+}
