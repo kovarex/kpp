@@ -1,0 +1,25 @@
+// spec: a brace list given to a function spreads its values over a member of the parameter's class (brace elision) only where the member is an array or an aggregate, as C++ ([dcl.init.aggr] 14): beside an overload that takes the list as the member's own class, one that takes a class holding such a member is no candidate
+// found: Unreal's Lyra, UnifiedErrorTests.cpp `WithArray({ 1, 2, 20, 45})`, whose overloads take a TArray and a struct of one TArray: "the call of operator() with (std::InitializerList<int32>) is ambiguous"
+class Values
+{
+public:
+  Values() = default;
+  implicit Values(std::InitializerList<i32> values) : count(i32(values.size())) {}
+  i32 count = 0;
+};
+struct Holder
+{
+  static constexpr i32 hash = 3;
+  Values values = {};
+};
+struct Taker
+{
+  i32 operator()(Values values = {}) const { return values.count; }
+  i32 operator()(Holder&& holder) const { return 100 + holder.values.count; }
+};
+int main()
+{
+  constexpr Taker take;
+  std::println(take({1, 2, 20, 45}), " ", take({1, 2}), " ", take(), " ", take(Holder{.values = {1, 2, 3}}));
+  return 0;
+}

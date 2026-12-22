@@ -1141,10 +1141,14 @@ auto GlobalScope::Impl::listInitRank(const Ty* list, const Ty* p, int depth) -> 
   for (size_t i = std::max(elems.size(), bases); i < members.size(); ++i)
     if (members[i] && members[i]->isReference() && !fields[i - bases]->init)
       return NotViable;
+  // Several elements fill a member that is an array or an aggregate itself ([dcl.init.aggr] 14); any other class is made of one:
+  // `{1, 2, 20}` is no `struct With { Values values; }` whose Values has an InitializerList constructor (Unreal's FWithArray of
+  // a TArray, beside an overload that takes the TArray: "ambiguous" until 2026-12-22).
   auto elisionMayFill = [&](const Ty* member)
   {
     member = member ? types.unqualified(types.stripRef(member)) : nullptr;
-    return !member || !member->isKnown() || member->kind == TyKind::Array || (member->kind == TyKind::Class && !member->isBraceList());
+    return !member || !member->isKnown() || member->kind == TyKind::Array ||
+           (member->kind == TyKind::Class && !member->isBraceList() && aggregateClass(member) != std::optional<bool>(false));
   };
   for (size_t i = 0; i < elems.size(); ++i)
   {
