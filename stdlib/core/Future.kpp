@@ -383,6 +383,89 @@ void runInto(SharedState<R>* state, F callable)
   }
 }
 
+// A callable to be called once, by any thread, whose result, or what it throws, goes to its Future (std::packaged_task).
+// Moved, never copied. One that goes without a call leaves its Future ready with a broken promise.
+template<typename Signature>
+class PackagedTask;
+
+template<typename R, typename... Args>
+class PackagedTask<R(Args...)>
+{
+public:
+  PackagedTask() noexcept {}
+  template<typename F> requires (!isSame<RemoveCvRef<F>, PackagedTask<R(Args...)>>)
+  PackagedTask(F&& callable) : callable(forward<F>(callable)), state(makeShared<SharedState<R>>()) {}
+  PackagedTask(const PackagedTask<R(Args...)>&) = delete;
+  PackagedTask(PackagedTask<R(Args...)>&& other) noexcept
+    : callable(move(other.callable)), state(move(other.state)), called(other.called), retrieved(other.retrieved)
+  {}
+  PackagedTask<R(Args...)>& operator=(const PackagedTask<R(Args...)>&) = delete;
+
+  PackagedTask<R(Args...)>& operator=(PackagedTask<R(Args...)>&& other) noexcept
+  {
+    this.abandon();
+    this.callable = move(other.callable);
+    this.state = move(other.state);
+    this.called = other.called;
+    this.retrieved = other.retrieved;
+    return this;
+  }
+
+  ~PackagedTask() { this.abandon(); }
+
+  bool valid() const noexcept { return (bool)this.state; }
+
+  // Its one Future: a second one is an error.
+  Future<R> get_future() { return this.getFuture(); }
+
+  Future<R> getFuture()
+  {
+    this.check();
+    if (this.retrieved)
+      throw FutureError(FutureErrc::futureAlreadyRetrieved);
+    this.retrieved = true;
+    return Future<R>(this.state);
+  }
+
+  // Calls the callable; its Future is ready then. A second call throws, as the result is there.
+  void operator()(Args... args)
+  {
+    this.check();
+    if (this.called)
+      throw FutureError(FutureErrc::promiseAlreadySatisfied);
+    this.called = true;
+    runInto<R>(this.state.get(), [&this, &args...]() -> R { return this.callable(forward<Args>(args)...); });
+  }
+
+  // The same callable again, for a new Future.
+  void reset()
+  {
+    this.check();
+    this.abandon();
+    this.state = makeShared<SharedState<R>>();
+    this.called = false;
+    this.retrieved = false;
+  }
+
+private:
+  Function<R(Args...)> callable;
+  SharedPtr<SharedState<R>> state;
+  bool called = false;
+  bool retrieved = false;
+
+  void check() const
+  {
+    if (!this.state)
+      throw FutureError(FutureErrc::noState);
+  }
+
+  void abandon()
+  {
+    if (this.state && !this.called)
+      this.state->abandon();
+  }
+};
+
 // async: runs a callable on a new thread (Launch::async) or on the first get() or wait() of its
 // Future (Launch::deferred), and returns a Future to its result.
 template<typename F>

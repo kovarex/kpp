@@ -2803,7 +2803,7 @@
     {"atomic_fetch_add", "std::atomicFetchAdd"}, {"atomic_fetch_sub", "std::atomicFetchSub"}, {"atomic_fetch_and", "std::atomicFetchAnd"},
     {"atomic_fetch_or", "std::atomicFetchOr"}, {"atomic_fetch_xor", "std::atomicFetchXor"},
     {"async", "std::async"}, {"future", "std::Future"}, {"shared_future", "std::SharedFuture"},
-    {"promise", "std::Promise"}, {"future_status", "std::FutureStatus"}, {"launch", "std::Launch"},
+    {"promise", "std::Promise"}, {"packaged_task", "std::PackagedTask"}, {"future_status", "std::FutureStatus"}, {"launch", "std::Launch"},
     {"this_thread", "std::thisThread"}, {"recursive_mutex", "std::RecursiveMutex"}, {"shared_mutex", "std::SharedMutex"},
     {"shared_lock", "std::SharedLock"}, {"cv_status", "std::CvStatus"}, {"defer_lock", "std::deferLock"}, {"try_to_lock", "std::tryToLock"},
     {"once_flag", "std::OnceFlag"}, {"call_once", "std::callOnce"},
