@@ -121,6 +121,22 @@
   {
     return name.empty() && !prefix.empty() ? prefix : prefix + name + "::";
   }
+  // Whether d is defined out of its namespace's block, `int lib::f() {...}`, where around is the namespace whose block it is
+  // written in, none at the file's top: the resolver has made it the namespace's member, its name the last part alone.
+  inline bool definedOutOfItsBlock(const Decl* d, const Decl* around)
+  {
+    return d->parent && d->parent != around && d->parent->kind == NodeKind::NamespaceDecl;
+  }
+  // The names of the namespaces that d is in, the outermost first, each as its block writes it (`a::b`): empty for an unnamed one.
+  std::vector<std::string> namespaceNamesAround(const Decl* d, const SymbolTable& symbols)
+  {
+    std::vector<std::string> out;
+    for (const Decl* p = d->parent; p; p = p->parent)
+      if (auto* n = static_cast<const NamespaceDecl*>(p); p->kind == NodeKind::NamespaceDecl)
+        out.push_back(!n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name)));
+    std::reverse(out.begin(), out.end());
+    return out;
+  }
   void collectAliasesIn(Stmt* s, const void* file, const SymbolTable& symbols, std::vector<AliasDeclaration>& out);
   void collectAliases(Span<Decl*> decls, const void* file, bool namespaceScope, const std::string& prefix, const SymbolTable& symbols,
                       std::vector<AliasDeclaration>& out)
@@ -220,9 +236,10 @@
   // namespace's): its classes, aliases and variables, which a name a using-directive finds is
   // ambiguous with, not its functions (one overload set with the directive's). With namespaces, the keys of the
   // namespaces among them, as against the classes'; with types, each scope's names of namespaces and types (classes,
-  // enumerations, aliases, typedefs), what a name before `::` finds ([basic.lookup.qual] 1).
+  // enumerations, aliases, typedefs), what a name before `::` finds ([basic.lookup.qual] 1). A declaration written out of
+  // its namespace's block (around: the scope whose block these are written in) is a name of its namespace.
   void collectScopeNames(Span<Decl*> decls, const std::string& prefix, const SymbolTable& symbols, ScopeNames& out,
-                         std::set<std::string>* namespaces = nullptr, ScopeNames* types = nullptr)
+                         std::set<std::string>* namespaces = nullptr, ScopeNames* types = nullptr, const Decl* around = nullptr)
   {
     auto declare = [&](std::string_view name, bool type = false)
     {
@@ -235,6 +252,14 @@
     };
     for (Decl* d : decls)
     {
+      if (definedOutOfItsBlock(d, around))
+      {
+        std::string key;
+        for (const std::string& name : namespaceNamesAround(d, symbols))
+          key = namespaceKey(key, name);
+        collectScopeNames(Span<Decl*>{&d, 1}, key, symbols, out, namespaces, types, d->parent);
+        continue;
+      }
       switch (d->kind)
       {
         case NodeKind::NamespaceDecl:
@@ -264,7 +289,7 @@
           }
           if (namespaces)
             namespaces->insert(namespaceKey(prefix, name));
-          collectScopeNames(n->decls, namespaceKey(prefix, name), symbols, out, namespaces, types);
+          collectScopeNames(n->decls, namespaceKey(prefix, name), symbols, out, namespaces, types, n);
           break;
         }
         case NodeKind::ClassDecl:
@@ -280,7 +305,7 @@
             out[inner].insert(std::string(own)); // the injected class name
             if (types)
               (*types)[inner].insert(std::string(own));
-            collectScopeNames(c->members, inner, symbols, out, namespaces, types);
+            collectScopeNames(c->members, inner, symbols, out, namespaces, types, c);
           }
           break;
         }

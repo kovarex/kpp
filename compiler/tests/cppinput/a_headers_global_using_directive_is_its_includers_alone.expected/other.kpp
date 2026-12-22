@@ -1,5 +1,5 @@
 // a file that reads neither library's header, with global functions of names vg and fmtlib declare
-f64 scale(f64 value) { return value / 2.0; }
-f64 width(f64 value) { return value; }
+private f64 scale(f64 value) { return value / 2.0; }
+private f64 width(f64 value) { return value; }
 f64 halved() { return scale(3); }
 f64 widened() { return width(2); }

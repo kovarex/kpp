@@ -11,4 +11,18 @@ public:
   friend const char* nameOf(const Handle& handle);
   i32 value;
 };
+// (found in lib by a using-directive)
+using namespace calc;
 }
+struct Box { i32 size; };
+namespace deep
+{
+struct Shape { i32 size; };
+}
+// Its friend is found only by an argument of the class, and called before the template.
+struct Name
+{
+  i32 size;
+  friend i32 hashOf(Name name) { return name.size + 7; }
+};
+template <class T> i32 hashOf(T value) { return i32(value) + 70; }

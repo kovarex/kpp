@@ -1,0 +1,12 @@
+namespace outer
+{
+struct Tag { i32 value; };
+namespace inner { }
+}
+
+private i32 matchOf(const char* text) { return text[0] - 'a'; }
+namespace outer
+{
+i32 inner::matchOf(i32 value) { return value + 1; }
+}
+i32 outer::matchOf(const Tag& tag) { return tag.value + ::matchOf("c") + inner::matchOf(1); }

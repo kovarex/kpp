@@ -1,0 +1,46 @@
+// C++ looks a bare name up in the files of its translation unit alone, kpp in the whole program: a function that a source
+// file defines and no other file declares hid, in the others, the function they call from a namespace farther out, and was
+// one of the overloads they call where theirs is in the same namespace, silently. It is the file's own, written private,
+// where another file spells its name.
+// macro written out at its uses: LIB_WITH_SPARES
+namespace lib
+{
+private i32 widthOf(f64 value) { return i32(value) + 1; }
+i32 joined()
+{
+  using namespace inner;
+  return widthOf(3); // not vectors.cpp's lib::inner::widthOf(int)
+}
+private i32 depthOf(f64 value) { return i32(value) + 2; }
+i32 joinedInItsNamespace() { return depthOf(3); } // not shapes.cpp's lib::depthOf(int)
+private i32 lanesOf(i32 value) { return value + 7; }
+namespace inner
+{
+i32 lanes() { return lanesOf(1); } // not vectors.cpp's lib::inner::lanesOf<int>
+}
+}
+private i32 depthOf(f64 value) { return i32(value) + 3; }
+i32 openedOf(i32 value) { return value + 4; }
+private i32 describe(i32 value) { return value + 5; }
+private i32 roundedOf(i32 value) { return value + 6; }
+i32 cornersOf(); // shapes.cpp's, which stays global, as these do
+i32 edgesOf(); i32 facesOf();
+i32 main()
+{
+  if (lib::inner::Serializer<i32>::size(5) != 1 || lib::inner::Serializer<i64>::size(5) != 1)
+    return 1;
+  if (lib::joined() != 4 || lib::joinedInItsNamespace() != 5 || depthOf(3) != 6 || lib::inner::lanes() != 8)
+    return 2;
+  if (openedOf(lib::Handle(1)) != 4001 || openedOf(1) != 5) // a friend of a header's class stays global
+    return 3;
+   // a declaration in a block is of the function that another file defines, which stays global
+  if (partOf(1) != 2001 || cornersOf() != 5000 || edgesOf() + facesOf() != 13000 || describe(1) != 6 || roundedOf(1) != 7)
+    return 4;
+  if (sparesOf(1) != 8001 || lib::bitsOf(1) != 9001) // declared in code that the conversion skips, these stay global too
+    return 5;
+  if (lib::vectors() != 32 + 64 + 101 + 1 + 2 + 2 || lib::shapes() != 26 + 48 + 21 + 3000 + 1000)
+    return 6;
+  i32 a = 1, b = 2;
+  std::swap(a, b);
+  return a == 2 && b == 1 ? 0 : 7;
+}

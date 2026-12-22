@@ -1287,7 +1287,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // translation unit declares, as namespaceNameFiles is a named namespace's.
   std::unordered_map<std::string, std::vector<uint32_t>> globalFunctionFiles;
   std::set<std::string> inlineNamespaces; // (ScopeNames keys: FileConverter::inlineNamespaces)
-  auto collectNamespaceFunctions = [&](auto& self, Span<Decl*> decls, const std::string& prefix, uint32_t file) -> void
+  std::set<const Decl*> outOfTheirBlocks; // (those defined out of their namespace's block, `int lib::f() {...}`)
+  auto collectNamespaceFunctions = [&](auto& self, Span<Decl*> decls, const std::string& prefix, const Decl* around, uint32_t file) -> void
   {
     for (Decl* d : decls)
       if (d->kind == NodeKind::NamespaceDecl)
@@ -1296,22 +1297,30 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
         if (n->isInline && !name.empty())
           inlineNamespaces.insert(prefix + name + "::");
-        self(self, n->decls, name.empty() ? prefix : prefix + name + "::", file); // (an anonymous namespace's are its namespace's)
+        self(self, n->decls, name.empty() ? prefix : prefix + name + "::", n, file); // (an anonymous namespace's are its namespace's)
       }
       else if (auto* f = static_cast<FunctionDecl*>(d); d->kind == NodeKind::FunctionDecl && !f->name.empty() &&
                                                           f->name.last().symbol != UINT32_MAX && f->name.last().special == 0)
       {
-        std::string name = prefix + nameText(f->name, symbols);
+        std::string scope = prefix;
+        if (definedOutOfItsBlock(f, around))
+        {
+          outOfTheirBlocks.insert(f);
+          scope.clear();
+          for (const std::string& space : namespaceNamesAround(f, symbols))
+            scope += space.empty() ? space : space + "::";
+        }
+        std::string name = scope + nameText(f->name, symbols);
         namespaceFunctions.insert(name);
         namespaceFunctionDecls[name].push_back(f);
-        if (prefix.empty() && f->name.parts.size() == 1)
+        if (scope.empty() && f->name.parts.size() == 1)
           if (std::vector<uint32_t>& files = globalFunctionFiles[name]; files.empty() || files.back() != file)
             files.push_back(file);
       }
   };
   for (const ConvertInput& input : inputs)
     if (input.parsed && !input.c)
-      collectNamespaceFunctions(collectNamespaceFunctions, input.parsed->decls, "", uint32_t(&input - inputs.data()));
+      collectNamespaceFunctions(collectNamespaceFunctions, input.parsed->decls, "", nullptr, uint32_t(&input - inputs.data()));
   // C++: the functions a source file defines at the global namespace's scope beside one of the same name that it keeps
   // to itself (FileConverter::privateOverloads). That one, a `static` function there or one of an anonymous namespace
   // there, is written `private`, which hides a global name of its spelling in its file (design.md 15), where C++
@@ -1334,7 +1343,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         {
           auto* f = static_cast<FunctionDecl*>(d);
           if (d->kind != NodeKind::FunctionDecl || !f->body || f->name.parts.size() != 1 || f->name.last().symbol == UINT32_MAX ||
-              f->name.last().special != 0)
+              f->name.last().special != 0 || outOfTheirBlocks.count(f))
             continue;
           std::string name(symbols.name(f->name.last().symbol));
           (anonymous || (d->flags & DF_Static) ? own : (d->flags & DF_ExternC) ? externC : global).insert(name);
@@ -3743,7 +3752,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   ScopeNames scopeNames;
   ScopeNames scopeTypeNames; // (each scope's names of namespaces and types, what a name before `::` finds)
   ScopeNames usingDeclarationNames; // (each namespace's names of using-declarations: FileConverter::usingDeclaredAt)
-  UsingDeclarationTargets usingDeclarationTargets; // (and what they name: the anonymous variants', variantNameScope)
+  UsingDeclarationTargets usingDeclarationTargets; // (and what they name: the anonymous variants', FileConverter::hiddenFunctionFinding)
   std::set<std::string> opaqueKept;
   // The classes the program names, by the resolver's reading of each type (a template's argument too), and the
   // last names of the types it did not resolve (a template's dependent code), which keep a class of the name.
@@ -3878,6 +3887,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           }
           total.add("C++ declarations of macros' expansions at a namespace's scope read");
           collectScopeNames(file.decls, key, symbols, own, &namespaces, &ownTypes);
+          for (Decl* d : file.decls) // (the global namespace's functions, which ScopeNames leave out)
+            if (auto* f = static_cast<FunctionDecl*>(d);
+                key.empty() && d->kind == NodeKind::FunctionDecl && f->name.parts.size() == 1 && f->name.last().symbol != UINT32_MAX)
+              globalFunctionFiles[std::string(symbols.name(f->name.last().symbol))].push_back(uint32_t(&in - inputs.data()));
         }
       for (auto& [key, names] : own)
       {
@@ -3896,6 +3909,9 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       if (in.tokens)
         collectVariants(in.parsed->decls, "", *in.tokens, in.text, symbols, variants);
     }
+  // The functions of the source files that no other file declares, their file's own (FileConverter::ownFunctions).
+  std::set<const Decl*> ownFunctions =
+    collectOwnFunctions(inputs, includedInputs, namespaceFunctionDecls, outOfTheirBlocks, namespaceNameFiles, globalFunctionFiles, scopeNames, symbols);
   addInheritedNames(scopeNames, classBases);
   addInheritedNames(scopeTypeNames, classBases);
   resolveInPlaceAliases(variants);
@@ -5050,6 +5066,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.definedFunctions = &definedFunctions;
     fc.namespaceFunctions = &namespaceFunctions;
     fc.globalFunctionFiles = &globalFunctionFiles;
+    fc.inputOfParsed = &inputOfParsed;
     fc.namespaceFunctionDecls = &namespaceFunctionDecls;
     fc.inlineNamespaces = &inlineNamespaces;
     fc.variableTemplateNames = &variableTemplateNames;
@@ -5092,6 +5109,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     if (auto found = headerStdNames.find(&in); found != headerStdNames.end())
       fc.headerStdNames = &found->second;
     fc.usingDeclarationNames = &usingDeclarationNames;
+    fc.usingDeclarationTargets = &usingDeclarationTargets;
     if (auto leaked = leakedDirectives.find(&in); leaked != leakedDirectives.end())
       fc.leakedDirectives = &leaked->second;
     if (auto reading = readDirectives.find(&in); reading != readDirectives.end())
@@ -5113,6 +5131,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       fc.privateOverloads = overloads->second;
     fc.ownTypes = &ownTypes;
     fc.ownConstants = &ownConstants;
+    fc.ownFunctions = &ownFunctions;
     if (auto shared = headerSharedNames.find(&in); shared != headerSharedNames.end())
       fc.headerSharedNames = shared->second;
     fc.macroClasses = &macroClasses;

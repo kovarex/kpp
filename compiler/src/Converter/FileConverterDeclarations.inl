@@ -309,7 +309,7 @@
         // (and a function beside it of the same name that no other file names, which C++ overloads with it, privateOverloads)
         else if (!in.c && namespaceScope && !isHeader() && prefix.empty() && d->kind == NodeKind::FunctionDecl &&
                  static_cast<FunctionDecl*>(d)->body && static_cast<FunctionDecl*>(d)->name.parts.size() == 1 &&
-                 privateOverloads.count(cDeclName(d)))
+                 privateOverloads.count(cDeclName(d)) && !definedOutOfItsBlock(d, nullptr))
         {
           writePrivate(d, &decls, index);
           counts.add("C++ functions overloading a private one of their file written private");
@@ -336,6 +336,12 @@
         {
           writePrivate(d);
           counts.add("C++ classes and enumerations whose name, or an enumerator, another file has too written private");
+        }
+        // (and a function of its own, which no other file declares, whose name another file spells, ownFunctions)
+        else if (!in.c && namespaceScope && !isHeader() && ownFunctions && ownFunctions->count(d))
+        {
+          writePrivate(d, &decls, index);
+          counts.add("C++ functions of a source file that no other file declares, whose name another spells, written private");
         }
         // (and a constant of its own, which has internal linkage without `static`, whose name another file spells, ownConstants)
         else if (!in.c && namespaceScope && !isHeader() && ownConstants && ownConstants->count(d))

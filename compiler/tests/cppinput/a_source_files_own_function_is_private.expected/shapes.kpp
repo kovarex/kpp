@@ -1,0 +1,37 @@
+namespace own
+{
+struct Shape { i32 sides; };
+// Those that a header of this file, or the library, finds by an argument stay global.
+i32 describe(const Shape& shape) { return shape.sides + 10; }
+i32 roundedOf(const Shape& shape) { return shape.sides + 20; }
+i32 swaps = 0;
+void swap(Shape& a, Shape& b)
+{
+  i32 sides = a.sides;
+  a.sides = b.sides;
+  b.sides = sides;
+  ++swaps;
+}
+i32 swapped()
+{
+  Shape shapes[2] = {{1}, {2}};
+  std::iterSwap(shapes, shapes + 1);
+  return shapes[0].sides * 10 + swaps;
+}
+}
+private i32 depthOf(i32 value) { return value + 1000; }
+i32 partOf(i32 value) { return value + 2000; }
+i32 cornersOf() { return 5000; }
+i32 edgesOf() { return 6000; }
+i32 facesOf() { return 7000; }
+i32 sparesOf(i32 value) { return value + 8000; }
+namespace lib
+{
+i32 bitsOf(i32 value) noexcept { return value + 9000; }
+private i32 depthOf(i32 value) { return value + 3000; }
+i32 openedOf(const Handle& handle) { return handle.value + 4000; }
+i32 shapes()
+{
+  return describedTwice(own::Shape{3}) + roundedTwice(own::Shape{4}) + own::swapped() + depthOf(0) + ::depthOf(0);
+}
+}

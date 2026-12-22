@@ -2275,6 +2275,372 @@ static std::string writtenType(const Type* t, const SymbolTable& symbols)
   }
 }
 
+// The functions that a C++ source file defines at a namespace's scope (a named one's, the global one's) and that no other
+// file declares: in C++ only the file's own code finds such a function ([basic.lookup.unqual]: a name's declarations in the
+// translation unit), though it has external linkage, where in kpp every file's does. It hid the function of its name that a
+// bare call in another file finds in a namespace farther out, or was one of the overloads of such a call, silently: Unreal's
+// QuantizedVectorSerialization.cpp defines `uint32 GetBitsNeeded(int32 Value)` in UE::Net::Private, whose calls of
+// BitTwiddling.h's UE::Net::GetBitsNeeded templates, IntNetSerializerBase.h's, took it. So it is written private
+// (FileConverter::ownFunctions), its file's own as in C++ (design.md 15), where a file that its own does not include spells
+// its name; another's, which nothing else names, is written as it is. The functions of a name in a namespace are the
+// file's own together, and they are not where anything but the file's code may find one:
+// - A file that declares the name there otherwise: a header (with other parameters too: the types as written do not tell
+//   an overload from the declaration of the function itself for certain), a source file that defines none of those
+//   parameters (its declaration is of another file's), a file with a declaration of another kind (a variable of a function
+//   type's alias declares the function), a function's block or a class's `friend`; a macro whose expansion may: one whose
+//   text has the name where a function's declaration does, and a use outside a function's body that is given it; and code
+//   that the conversion skips and C++ may read, a declaration in an #if group (Blender's GPU_matrix.hh, whose includers
+//   define the group's USE_GPU_PY_MATRIX_API; mantaflow's registry.h, `#ifdef PyMODINIT_FUNC`, a macro of Python's headers).
+// - A file its own includes that names it, or a macro there: a header's template finds it by an argument of a class that
+//   the source file declares, `describe(value)`, where the source file instantiates it.
+// - C++'s own constructs and the library's algorithms, which find it by an argument and spell no name: `swap`, the `begin`
+//   and `end` of a range-based for, the `get` of structured bindings. And a program's entry point is no file's own.
+// - An inline function or a template that two source files define alike, one function in C++, where it has a static
+//   variable, which the two would each have.
+// - One defined out of its namespace's block, `int lib::pick(int value) {}`, which has no place for the word.
+// - A file that spells the name and that the parse has errors in, or C: what it declares, and in which namespace, the
+//   conversion does not know.
+static std::set<const Decl*> collectOwnFunctions(const std::vector<ConvertInput>& inputs, const std::vector<std::vector<size_t>>& includedInputs,
+                                                 const std::map<std::string, std::vector<const FunctionDecl*>>& namespaceFunctionDecls,
+                                                 const std::set<const Decl*>& outOfTheirBlocks,
+                                                 const std::unordered_map<std::string, std::vector<uint32_t>>& namespaceNameFiles,
+                                                 const std::unordered_map<std::string, std::vector<uint32_t>>& globalFunctionFiles,
+                                                 const ScopeNames& scopeNames, const SymbolTable& symbols)
+{
+  static const std::set<std::string_view> foundUnspelled = {"swap", "begin", "end", "get", "main", "wmain", "WinMain", "wWinMain", "DllMain"};
+  std::vector<char> included(inputs.size()), source(inputs.size()), unread(inputs.size());
+  for (const std::vector<size_t>& files : includedInputs)
+    for (size_t k : files)
+      included[k] = 1;
+  std::unordered_map<const ParsedFile*, uint32_t> inputOf;
+  for (size_t k = 0; k < inputs.size(); ++k)
+  {
+    const ConvertInput& in = inputs[k];
+    unread[k] = in.c || !in.parsed || !in.parsed->diagnostics.empty();
+    if (in.c || !in.parsed || in.parsed->isImported)
+      continue;
+    std::string ext = in.path.extension().string();
+    inputOf[in.parsed] = uint32_t(k);
+    // (a source file that another file includes is a part of that one's translation unit)
+    source[k] = (ext == ".cpp" || ext == ".cc" || ext == ".cxx") && !included[k] && !unread[k];
+  }
+  auto nameOf = [&](const NamespaceDecl* n)
+  { return !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name)); };
+  // (a static function, or an unnamed namespace's: its file's own already)
+  auto internal = [&](const FunctionDecl* f)
+  {
+    bool own = (f->flags & DF_Static) != 0;
+    for (const Decl* p = f->parent; p && !own; p = p->parent)
+      own = p->kind == NodeKind::NamespaceDecl && nameOf(static_cast<const NamespaceDecl*>(p)).empty();
+    return own;
+  };
+  // (what tells a function from its overloads: a parameter's own const and an array's bound do not, [dcl.fct] 5)
+  auto parametersOf = [&](const FunctionDecl* f)
+  {
+    std::string out = std::to_string(f->templateParams.size()) + ":";
+    for (const Decl* p : f->params)
+    {
+      const Type* t = static_cast<const ParamDecl*>(p)->type;
+      while (t && t->kind == NodeKind::ConstType)
+        t = static_cast<const ConstType*>(t)->inner;
+      out += (t && t->kind == NodeKind::ArrayType ? writtenType(static_cast<const ArrayType*>(t)->element, symbols) + "*" : writtenType(t, symbols)) + ",";
+    }
+    return out + (f->flags & DF_Variadic ? "..." : "");
+  };
+  struct Candidate
+  {
+    const std::string* qualified = nullptr;
+    uint32_t file = 0;
+    std::vector<const FunctionDecl*> definitions;
+    std::vector<uint32_t> spelledInHeaders; // (the files its own includes that spell the name)
+  };
+  struct Name
+  {
+    std::vector<Candidate> candidates;
+    std::vector<uint32_t> spelledIn;                       // (the files that spell it)
+    std::set<std::pair<uint32_t, std::string>> named;      // (a file and the name, qualified as an expression of it writes it)
+    std::set<std::pair<uint32_t, std::string>> declared;   // (a file and the function that a block or a friend of it declares)
+    std::set<uint32_t> unread;                             // (the files where a macro or skipped code may declare it)
+  };
+  std::unordered_map<uint32_t, Name> names; // (by the last name's symbol)
+  for (const auto& [qualified, declarations] : namespaceFunctionDecls)
+  {
+    const uint32_t symbol = declarations.front()->name.last().symbol;
+    const bool atGlobalScope = qualified.find("::") == std::string::npos;
+    // (the library's: an overload in namespace std, and a definition of C's own function, whose declaration is a system header's)
+    if (foundUnspelled.count(symbols.name(symbol)) || qualified.compare(0, 5, "std::") == 0 || (atGlobalScope && cStandardLibraryName(qualified)))
+      continue;
+    std::map<uint32_t, std::vector<const FunctionDecl*>> definitions;     // (by their file)
+    std::map<std::string, std::vector<const FunctionDecl*>> alike;        // (by their parameters)
+    std::set<std::pair<uint32_t, std::string>> defined, declared;
+    std::set<uint32_t> files, templates, specialized;
+    bool own = true;
+    for (const FunctionDecl* f : declarations)
+    {
+      auto in = inputOf.find(f->file);
+      if (in == inputOf.end() || !source[in->second])
+      {
+        own = false;
+        break;
+      }
+      const uint32_t file = in->second;
+      files.insert(file);
+      if (internal(f))
+        continue;
+      if (f->name.parts.size() != 1 || !f->returnType || (f->flags & (DF_ExternC | DF_Constructor | DF_Destructor | DF_Conversion)) ||
+          outOfTheirBlocks.count(f)) // (which can say nothing of who sees it)
+      {
+        own = false;
+        break;
+      }
+      if ((f->flags & DF_Specialization) || f->name.last().hasTemplateArgs)
+        specialized.insert(file); // (its template's, private with it)
+      else if (!f->body)
+        declared.insert({file, parametersOf(f)});
+      else
+      {
+        defined.insert({file, parametersOf(f)});
+        definitions[file].push_back(f);
+        alike[parametersOf(f)].push_back(f);
+        if (!f->templateParams.empty())
+          templates.insert(file);
+      }
+    }
+    own = own && !definitions.empty() && std::includes(defined.begin(), defined.end(), declared.begin(), declared.end()) &&
+          std::includes(templates.begin(), templates.end(), specialized.begin(), specialized.end());
+    for (auto a = alike.begin(); own && a != alike.end(); ++a)
+      for (size_t k = 0; own && a->second.size() > 1 && k < a->second.size(); ++k)
+        forEachNode(a->second[k]->body, [&](Node* n) { own = own && !(n->kind == NodeKind::VariableDecl && (static_cast<Decl*>(n)->flags & DF_Static)); });
+    if (own && atGlobalScope)
+      if (auto global = scopeNames.find("(global)"); global != scopeNames.end())
+        own = !global->second.count(qualified);
+    const auto& declaringFiles = atGlobalScope ? globalFunctionFiles : namespaceNameFiles;
+    if (auto declaring = declaringFiles.find(qualified); own && declaring != declaringFiles.end())
+      own = std::all_of(declaring->second.begin(), declaring->second.end(), [&](uint32_t file) { return files.count(file) != 0; });
+    if (own)
+      for (auto& [file, functions] : definitions)
+        names[symbol].candidates.push_back({&qualified, file, std::move(functions), {}});
+  }
+  std::set<const Decl*> out;
+  if (names.empty())
+    return out;
+  std::unordered_map<std::string_view, uint32_t> symbolOf;
+  std::unordered_set<std::string_view> functionMacros; // (the names of the program's function-like macros)
+  // (whether text's name [at, next) stands where a function's declaration has it: after a type, before its parameters)
+  auto asDeclared = [](std::string_view text, size_t at, size_t next)
+  {
+    auto blank = [](char c) { return c == ' ' || c == '\t' || c == '\\' || c == '\r' || c == '\n'; };
+    while (next < text.size() && blank(text[next]))
+      ++next;
+    while (at > 0 && blank(text[at - 1]))
+      --at;
+    if (at == 0 || next == text.size() || text[next] != '(')
+      return false;
+    size_t word = at;
+    while (word > 0 && isIdentChar(text[word - 1]))
+      --word;
+    static const std::set<std::string_view> notTypes = {"define", "return", "else", "do", "throw", "case", "goto", "not", "and", "or", "new", "delete", "co_return", "co_await", "co_yield"};
+    if (word < at)
+      return !notTypes.count(text.substr(word, at - word)) && !isdigit((unsigned char)text[word]);
+    const std::string_view before = text.substr(at < 2 ? 0 : at - 2, at < 2 ? at : 2);
+    return (before.back() == '*' || before.back() == '&' || before.back() == '>') && before != "&&" && before != "->";
+  };
+  // (whether the parameters that open after text's offset next end a declaration: `)` and `;`, with words such as const between)
+  auto declarationEnds = [](std::string_view text, size_t next)
+  {
+    size_t depth = 0;
+    for (next = std::min(text.find('(', next), text.size()); next < text.size(); ++next)
+      if (text[next] == '(')
+        ++depth;
+      else if (text[next] == ')' && --depth == 0)
+        break;
+    next = next < text.size() ? next + 1 : next;
+    while (next < text.size() && (isIdentChar(text[next]) || isspace((unsigned char)text[next])))
+      ++next;
+    return next < text.size() && text[next] == ';';
+  };
+  std::vector<char> wanted(symbols.size());
+  for (const auto& [symbol, name] : names)
+  {
+    symbolOf[symbols.name(symbol)] = symbol;
+    wanted[symbol] = 1;
+  }
+  for (size_t k = 0; k < inputs.size(); ++k)
+  {
+    // (not kpp's own <config>, whose constants no C++ file names: `debug`, `platform`)
+    if (!inputs[k].tokens || (inputs[k].parsed && inputs[k].parsed->isImported) || inputs[k].path.string().rfind("<", 0) == 0)
+      continue;
+    auto spells = [&](uint32_t symbol) -> Name&
+    {
+      Name& name = names.find(symbol)->second;
+      if (name.spelledIn.empty() || name.spelledIn.back() != k)
+        name.spelledIn.push_back(uint32_t(k));
+      return name;
+    };
+    const std::string_view text = inputs[k].text;
+    size_t read = 0; // (the end of the token before)
+    for (const Token& t : *inputs[k].tokens)
+    {
+      if (t.getKind() == TokenKind::Identifier && t.id < wanted.size() && wanted[t.id])
+        spells(t.id);
+      // (the text between two tokens: comments, and the code of the #if groups that the conversion skips)
+      for (size_t at = read, end = std::min(size_t(t.offset), text.size()); at < end;)
+      {
+        if (text.compare(at, 2, "//") == 0 || text.compare(at, 2, "/*") == 0)
+        {
+          size_t close = text[at + 1] == '/' ? text.find('\n', at) : text.find("*/", at + 2);
+          at = close == std::string_view::npos ? end : close + (text[at + 1] == '/' ? 1 : 2);
+          continue;
+        }
+        size_t next = at;
+        while (next < end && isIdentChar(text[next]))
+          ++next;
+        if (next > at)
+          if (auto s = symbolOf.find(text.substr(at, next - at)); s != symbolOf.end() && asDeclared(text, at, next) && declarationEnds(text, next))
+            names.find(s->second)->second.unread.insert(uint32_t(k));
+        at = std::max(next, at + 1);
+      }
+      read = std::max(read, size_t(t.offset) + t.length);
+    }
+    // (its macros' lines, which are no tokens of the parse)
+    for (size_t line = 0; line < text.size();)
+    {
+      size_t end = text.find('\n', line), first = text.find_first_not_of(" \t", line);
+      end = end == std::string_view::npos ? text.size() : end;
+      if (first < end && text[first] == '#')
+      {
+        while (end < text.size() && (text[end - 1] == '\\' || (text[end - 1] == '\r' && text[end - 2] == '\\')))
+        {
+          end = text.find('\n', end + 1);
+          end = end == std::string_view::npos ? text.size() : end;
+        }
+        const std::string_view directive = text.substr(first, end - first);
+        bool defined = false; // (the word before is `define`)
+        for (size_t at = 0; at < directive.size();)
+        {
+          size_t next = at;
+          while (next < directive.size() && isIdentChar(directive[next]))
+            ++next;
+          const std::string_view word = directive.substr(at, next - at);
+          if (defined && !word.empty() && next < directive.size() && directive[next] == '(')
+            functionMacros.insert(word);
+          if (auto s = symbolOf.find(word); s != symbolOf.end())
+          {
+            Name& name = spells(s->second);
+            name.named.insert({uint32_t(k), std::string(word)});
+            if (asDeclared(directive, at, next))
+              name.unread.insert(uint32_t(k));
+          }
+          defined = word.empty() ? defined : word == "define";
+          at = std::max(next, at + 1);
+        }
+      }
+      line = end + 1;
+    }
+  }
+  // (each file's candidates that a file which it does not include spells the name of, with the ones it includes that do)
+  std::map<uint32_t, std::vector<std::pair<Name*, Candidate*>>> byFile;
+  for (auto& [symbol, name] : names)
+    if (name.spelledIn.size() > 1 && std::none_of(name.spelledIn.begin(), name.spelledIn.end(), [&](uint32_t file) { return unread[file]; }))
+      for (Candidate& c : name.candidates)
+        byFile[c.file].push_back({&name, &c});
+  std::vector<uint32_t> readFrom(inputs.size(), UINT32_MAX); // (the source file whose includes reached it last)
+  std::vector<std::pair<Name*, Candidate*>> found;
+  std::set<uint32_t> walked;
+  std::fill(wanted.begin(), wanted.end(), 0);
+  for (auto& [file, candidates] : byFile)
+  {
+    std::vector<size_t> reached{file};
+    readFrom[file] = file;
+    for (size_t at = 0; at < reached.size(); ++at)
+      for (size_t next : includedInputs[reached[at]])
+        if (readFrom[next] != file)
+        {
+          readFrom[next] = file;
+          reached.push_back(next);
+        }
+    for (auto& [name, candidate] : candidates)
+    {
+      for (uint32_t spelling : name->spelledIn)
+        if (spelling != file && readFrom[spelling] == file)
+          candidate->spelledInHeaders.push_back(spelling);
+      if (candidate->spelledInHeaders.size() + 1 == name->spelledIn.size())
+        continue;
+      found.push_back({name, candidate});
+      walked.insert(name->spelledIn.begin(), name->spelledIn.end());
+      wanted[candidate->definitions.front()->name.last().symbol] = 1;
+    }
+  }
+  for (uint32_t k : walked)
+  {
+    const std::vector<Token>& tokens = *inputs[k].tokens;
+    std::vector<std::pair<uint32_t, uint32_t>> bodies; // (the functions' of the file, by their tokens)
+    forEachNode(inputs[k].parsed->decls, [&](Node* n)
+    {
+      if (auto* f = static_cast<FunctionDecl*>(n); n->kind == NodeKind::FunctionDecl && f->body && f->body->token < f->endToken)
+        bodies.push_back({f->body->token, f->endToken});
+      auto wantedName = [&](const QualifiedName& q) { return !q.empty() && q.last().special == 0 && q.last().symbol < wanted.size() && wanted[q.last().symbol]; };
+      if (n->kind == NodeKind::NameExpr)
+      {
+        if (const QualifiedName& q = static_cast<NameExpr*>(n)->name; wantedName(q))
+          names.find(q.last().symbol)->second.named.insert({k, nameText(q, symbols)});
+        return;
+      }
+      auto declares = [&](const Decl* d)
+      {
+        if (!d || d->kind != NodeKind::FunctionDecl || !wantedName(static_cast<const FunctionDecl*>(d)->name))
+          return;
+        const QualifiedName& q = static_cast<const FunctionDecl*>(d)->name;
+        std::string function = nameText(q, symbols);
+        for (const Decl* p = d->parent; p; p = p->parent)
+          if (p->kind == NodeKind::NamespaceDecl)
+            if (std::string around = nameOf(static_cast<const NamespaceDecl*>(p)); !around.empty())
+              function = around + "::" + function;
+        names.find(q.last().symbol)->second.declared.insert({k, function});
+      };
+      if (n->kind == NodeKind::DeclStmt)
+        for (const Decl* d : static_cast<DeclStmt*>(n)->decls)
+          declares(d);
+      else if (n->kind == NodeKind::FriendDecl)
+        declares(static_cast<FriendDecl*>(n)->decl);
+      else if (n->kind == NodeKind::FunctionDecl && (static_cast<Decl*>(n)->flags & DF_Friend))
+        declares(static_cast<Decl*>(n));
+    });
+    // (what the use of a function-like macro outside a function's body is given a name of, `DECLARE_CHECK(run)`, its
+    // expansion may declare)
+    std::sort(bodies.begin(), bodies.end());
+    std::vector<char> arguments; // (of each `(` open, whether it is in such a use)
+    size_t body = 0;
+    for (uint32_t t = 0; t < tokens.size(); ++t)
+    {
+      while (body < bodies.size() && bodies[body].second <= t)
+        ++body;
+      if (body < bodies.size() && bodies[body].first <= t)
+        t = bodies[body].second - 1;
+      else if (tokens[t].is(P::LParen))
+        arguments.push_back((!arguments.empty() && arguments.back()) ||
+                            (t > 0 && tokens[t - 1].getKind() == TokenKind::Identifier && functionMacros.count(symbols.name(tokens[t - 1].id))));
+      else if (tokens[t].is(P::RParen) && !arguments.empty())
+        arguments.pop_back();
+      else if (!arguments.empty() && arguments.back() && tokens[t].getKind() == TokenKind::Identifier && tokens[t].id < wanted.size() && wanted[tokens[t].id])
+        names.find(tokens[t].id)->second.unread.insert(k);
+    }
+  }
+  for (const auto& [name, candidate] : found)
+  {
+    // (a name written qualified in part names the function where the function's own ends with it)
+    auto isIt = [&](const std::string& written)
+    { return ("::" + *candidate->qualified).ends_with(written.compare(0, 2, "::") == 0 ? written : "::" + written); };
+    bool own = std::all_of(name->unread.begin(), name->unread.end(), [&](uint32_t file) { return file == candidate->file; }) &&
+               std::none_of(name->declared.begin(), name->declared.end(), [&](const auto& d) { return d.first != candidate->file && isIt(d.second); }) &&
+               std::none_of(name->named.begin(), name->named.end(), [&](const auto& use)
+                 { return isIt(use.second) && std::binary_search(candidate->spelledInHeaders.begin(), candidate->spelledInHeaders.end(), use.first); });
+    if (own)
+      out.insert(candidate->definitions.begin(), candidate->definitions.end());
+  }
+  return out;
+}
+
 // Whether alias names the class template instance base does, its template arguments written out to
 // the template's defaults (`IDButton<IDType, void>` of `IDButton<IDType>`, its ElemType's default void).
 static bool sameButDefaults(const Type* alias, const Type* base, const SymbolTable& symbols)

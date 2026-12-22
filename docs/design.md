@@ -2410,6 +2410,19 @@ by one, again at every upstream update.
   defines at the global namespace's scope beside a private one of the same name, which C++ overloads with it in one
   scope, is private too where no other file spells the name, so the file's calls see both; one another file names (a
   header declares it) stays global, and the file's calls see it beside the private one.
+- C++: a function that a source file defines at a namespace's scope, the global one's too, and that no other file
+  declares is `private` where a file that its own does not include spells its name: C++ finds it in its file alone,
+  where in kpp another file's bare call would find it before the function that C++ calls, or beside it. All of the
+  file's functions of the name in the namespace are, or none: they stay global where another file declares the name
+  there (a header, for other parameters too; a declaration in a block; a class's `friend`), or may (a macro whose text
+  has the name where a declaration does, or that a use outside a function's body gives it; a declaration in an `#if`
+  group that the conversion skips, whose macro the header's includer may define), where a header the file includes
+  names it (a template of the header finds it by an argument, `describe(value)`), where the file defines one out of its
+  namespace's block (`int lib::pick(int value) { ... }` has no place for the word), where another source file defines
+  one alike that has a static variable (one variable in C++), and where C++ or its library finds it by an argument
+  without its name being written (`swap`, `begin`, `end`, `get`); so do a program's entry point, a function of a C
+  library function's name in the global namespace, and one whose name a file spells that is C or that the parse has
+  errors in.
 - A source file's own name, a `static`, an anonymous namespace's or a using-declaration's, that a header only it
   includes names stays global, its `static` gone, where no other file spells it: C++ compiles the header's text in the
   file, and in kpp the header is a file of its own, from which a private name is hidden. (A header that declares a
@@ -2429,12 +2442,21 @@ by one, again at every upstream update.
   declares a namespace of that name that neither the file nor a header it includes, directly or not, declares: kpp sees
   every file's namespaces, and would find that one.
 - A bare call of a function that the translation unit declares (the file or a header it includes, directly or not) in a
-  namespace around the code, or in the global one, or of a C library function, is written with that namespace
-  (`lib::widthOf(3)`, `::widthOf(3)`) where another file declares the name in a namespace nearer to the call: C++ does
-  not see that declaration, and kpp, which sees every file's, would find it alone, an error or a call of the other
-  function. A call that C++ makes of a function found by an argument stays as it is written, and so does one where the
-  conversion does not know what C++ finds (an argument's type it does not know, a template parameter's among them; a
-  using-directive or a using-declaration of the name around the code), which the report counts.
+  namespace around the code, or in the global one, that a using-declaration or a using-directive of it brings there, that
+  an argument finds, or of a C library function, is written with that function's namespace (`lib::widthOf(3)`,
+  `::widthOf(3)`) where another file declares the name in a namespace nearer to the call, or brings one there with a
+  using-directive: C++ does not see that declaration, and kpp, which sees every file's, would find it before the
+  function that C++ calls, or beside it, an error or a call of the other function. Where the declaration of the call's one
+  argument says its class or enumeration and a function takes that as it is, C++ calls it before one that converts the
+  argument: the call is written with that function's namespace, or stays bare where the argument finds the function and
+  none of the other file's takes the argument as well. Where C++ may otherwise find another function by an argument, one
+  of the argument's namespace, a friend that its class alone declares, or any where the conversion does not know the
+  argument's type (a template parameter's), the call stays bare, below a using-declaration at the start of its block
+  (`using ::widthOf;`): that hides the other file's function, and an argument's is found beside it. Such a call outside a
+  function's body (a constructor's initializer list, a default argument) is an error. A call beside another file's
+  function templates that take an instance of a class template of their own file and namespace stays bare: an argument that
+  they take finds them in C++ too. One where the conversion does not know what C++ finds (two namespaces' functions, or
+  none that it sees) stays as it is written, and the report counts it.
 - A source file's using-directive at namespace scope goes, and the names it finds are written qualified by its
   namespace (those a use of a function-like macro of the namespace's file declares there too: Eigen's Matrix2d of
   EIGEN_MAKE_TYPEDEFS), unless C++ finds a declaration of the name before them: a local, an enumerator (a scoped

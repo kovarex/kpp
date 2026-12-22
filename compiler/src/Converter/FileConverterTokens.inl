@@ -5799,14 +5799,14 @@
             !(i > 1 && toks[i - 1].is(P::Tilde) && (toks[i - 2].is(P::ColonColon) || toks[i - 2].is(P::Dot) || toks[i - 2].is(P::Arrow))))
         {
           // A name that C++ finds through a header's using-directive, where kpp finds another file's declaration of the
-          // name before it (hiddenDirectiveFinding): qualified by the directive's namespace. Not a call of a function of
-          // the program that C++ finds by an argument too (argumentFoundFunction), whose candidates the qualified name
-          // would lose, nor a name C++ finds as the library's (stdFoundBare): those stay as written, and the report
-          // counts them.
+          // name before it (hiddenDirectiveFinding): qualified by the directive's namespace. Not a name C++ finds as the
+          // library's (stdFoundBare), which stays as written, and the report counts it; a bare call's is
+          // hiddenFunctionFinding's.
           std::string name(spelling(i));
-          if (std::string to = hiddenDirectiveFinding(name, t.offset, i + 1 < toks.size() && toks[i + 1].is(P::ColonColon)); !to.empty())
+          if (std::string to = bareCallAt.count(i) ? std::string() : hiddenDirectiveFinding(name, t.offset, i + 1 < toks.size() && toks[i + 1].is(P::ColonColon));
+              !to.empty())
           {
-            if (to == "?" || argumentFoundFunction(name, i) || stdFoundBare(i))
+            if (to == "?" || stdFoundBare(i))
               counts.add("names a header's using-directive finds where kpp finds another file's declaration before them, left as written: "
                          "what C++ finds there the conversion does not know");
             else
@@ -5817,17 +5817,36 @@
             }
           }
         }
+        bool besideAnothers = false; // (a call that stays bare: HiddenFunction::Found::BesideIt)
         if (t.getKind() == TokenKind::Identifier && bareCallAt.count(i))
         {
           // A bare call of a function that kpp would find another file's declaration before (hiddenFunctionFinding):
-          // qualified as C++ finds it. A call the converter does not know that for stays as written, and is counted.
-          if (std::string to = hiddenFunctionFinding(std::string(spelling(i)), i); to == "?")
-            counts.add("bare calls beside a declaration of the name that only another file has in a namespace around them, left as written: "
-                       "what C++ finds there the conversion does not know");
-          else if (!to.empty())
+          // qualified as C++ finds it, or, where an argument may find another in C++, which the qualified name would lose,
+          // left bare below a using-declaration in its block; one in no block is an error. A call the converter does not know
+          // that for stays as written, and is counted.
+          const std::string name(spelling(i));
+          const HiddenFunction hidden = hiddenFunctionFinding(name, i);
+          besideAnothers = hidden.found == HiddenFunction::Found::BesideIt;
+          if (hidden.found == HiddenFunction::Found::Unknown)
+            undecidedCalls.push_back(t.offset);
+          else if (hidden.found == HiddenFunction::Found::Elsewhere)
           {
-            insert(t.offset, to);
-            counts.add("bare calls of a function hidden by a declaration that only another file has in a namespace around them, qualified");
+            if (!hidden.byArgument)
+            {
+              insert(t.offset, hidden.scope);
+              counts.add("bare calls of a function hidden by a declaration that only another file has in a namespace around them, qualified");
+            }
+            else if (const BodyBlock* block = blockForUsing(name, t.offset))
+            {
+              hiddenFunctionUsings.push_back({*block, name, hidden.scope});
+              counts.add("bare calls of a function hidden by a declaration that only another file has in a namespace around them, "
+                         "which a using-declaration in their block names");
+            }
+            else
+              error(t.offset, "this call of " + name + " is, in C++, of " + (hidden.scope == "::" ? "the global one" : hidden.scope + name) +
+                              " or of one that an argument finds: kpp finds " + hidden.hiding + name + " too, which no file that this one's "
+                              "translation unit reads declares. In a function's body the conversion writes `using " + hidden.scope + name +
+                              ";` for it; here it has no place for one");
             continue;
           }
         }
@@ -6053,10 +6072,12 @@
           // A name in an expression (a call's, a value's: the parse's names, not a declaration's, nor one in code the parse
           // did not read) that a header's using-directive finds in kpp, where this file's translation units never read the
           // header: written as C++ finds it (leakedDirectiveFinding). Not a call of a function of the program that C++
-          // finds by an argument (argumentFoundFunction), which kpp finds by it too, nor a name C++ finds as the library's
-          // through a `using namespace std;` or a header's `using std::NAME;` (stdFoundBare, below).
+          // finds by an argument (argumentFoundFunction), which kpp finds by it too, nor one where an argument may find in
+          // C++ what the directive finds in kpp (besideAnothers), nor a name C++ finds as the library's through a `using
+          // namespace std;` or a header's `using std::NAME;` (stdFoundBare, below).
           std::string name(spelling(i));
-          if (std::string to = leakedDirectiveFinding(name, t.offset); !to.empty() && !argumentFoundFunction(name, i) && !stdFoundBare(i))
+          if (std::string to = besideAnothers ? std::string() : leakedDirectiveFinding(name, t.offset);
+              !to.empty() && !argumentFoundFunction(name, i) && !stdFoundBare(i))
           {
             if (to == "?")
               counts.add("names a header's using-directive finds where the file's translation units do not read it, left as written: "
@@ -7112,6 +7133,8 @@
           }
         }
       }
+      writeHiddenFunctionUsings();
+      countUndecidedCalls();
     }
 
     // --- declaration-level rewrites ---

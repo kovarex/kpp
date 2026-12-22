@@ -1,0 +1,74 @@
+namespace own
+{
+struct Word { i32 size; };
+inline i32 lengthOf(const Word& word) { return word.size + 10; }
+inline i32 widthOf(const Word& word) { return word.size + 20; }
+struct Line : Text { i32 count; };
+}
+namespace base::lib
+{
+template <class T> i32 twice(const T& value)
+{
+  using ::lengthOf;
+  // C++ finds the global functions, and own's by an argument of the instance: a qualified call would lose own's.
+  return 2 * lengthOf(value);
+}
+template <class T> i32 once(const T& value) { using ::lengthOf; return lengthOf(value); }
+template <class T> i32 both(const T& value)
+{
+  using ::lengthOf;
+  using base::depthOf;
+  i32 first = lengthOf(value) + depthOf(value);
+  return first + lengthOf(value);
+}
+template <class T> struct Holder
+{
+  T value;
+  i32 length() const { using ::lengthOf; return lengthOf(this->value); }
+  i32 choose(i32 which) const;
+};
+template <class T> i32 Holder<T>::choose(i32 which) const
+{
+  using ::lengthOf;
+  switch (which)
+  {
+    case 0: return 0;
+    case 1:
+    {
+      return lengthOf(this->value);
+    }
+    default: return lengthOf(this->value) + which;
+  }
+}
+template <class T> i32 inner(const T& value)
+{
+  if (value.size > 0)
+  {
+    using ::lengthOf;
+    auto length = [](const T& of) { return lengthOf(of); };
+    for (i32 i = 0; i < 1; ++i)
+      return length(value) + lengthOf(value);
+  }
+  return 0;
+}
+// (beside base's, a directive of others.h finds another in kpp)
+template <class T> i32 wide(const T& value) { using base::widthOf; return widthOf(value); }
+// (the type of the argument is known: the call is written qualified)
+inline i32 known(const Text& text) { return ::lengthOf(text); }
+// (and here too, but its class declares a friend of the name, which a qualified call would not find)
+inline i32 friendly(Page page) { using ::heightOf; return heightOf(page); }
+// (in no function's body, and left as it is: the function of others.h beside base's takes others.h's class alone, whose
+// instances find it in C++ too)
+template <class T> concept Parted = requires(const T& value) { partOf<0>(value); };
+// (a function's own declaration in the block, a parameter and a member of the class are what C++ finds)
+template <class T> i32 local(const T& value)
+{
+  auto lengthOf = [](const T& of) { return of.size + 50; };
+  return lengthOf(value);
+}
+template <class T> struct Member
+{
+  i32 lengthOf(const T& of) const { return of.size + 60; }
+  i32 length(const T& of) const { return this->lengthOf(of); }
+};
+}

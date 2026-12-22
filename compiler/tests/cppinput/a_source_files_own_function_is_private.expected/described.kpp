@@ -1,0 +1,3 @@
+// Each finds its function by an argument of the instance.
+template <class T> i32 describedTwice(const T& value) { return 2 * describe(value); }
+template <class T> i32 roundedTwice(const T& value) { return 2 * roundedOf(value); }

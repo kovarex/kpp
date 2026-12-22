@@ -1,6 +1,6 @@
 // Another translation unit's names of namespace lib::ed::paint::image, which main.cpp's never reads.
 namespace lib::ed::paint::image {
-inline f64 twice(f64 v) { return v * 2.5; }
+private inline f64 twice(f64 v) { return v * 2.5; }
 using TileNumberOfother = f64;
 }  // namespace lib::ed::paint::image
 
