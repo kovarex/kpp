@@ -896,6 +896,19 @@ auto GlobalScope::Impl::constantParamType(Decl* param, const Subst* earlier, con
   return convertType(p->valueType, pctx, depth + 1);
 }
 
+auto GlobalScope::Impl::pointerArgumentFits(const Ty* from, const Ty* to) -> bool
+{
+  if (from == to || types.qualificationConverts(from, to))
+    return true;
+  if (!from || !to || from->kind != to->kind)
+    return false;
+  if (from->kind == TyKind::Pointer)
+    return losesNoexcept(from->inner, to->inner);
+  if (from->kind != TyKind::MemberPointer || from->args.empty() || to->args.empty() || types.unqualified(from->args[0]) != types.unqualified(to->args[0]))
+    return false;
+  return losesNoexcept(from->inner, to->inner) || types.qualificationConverts(types.pointer(from->inner), types.pointer(to->inner));
+}
+
 auto GlobalScope::Impl::functionArgument(const Lookup& l, Decl* param, int depth, const Subst* earlier, const LocalStack* names, const Ty* instance) -> const Ty*
 {
   auto* p = param && param->kind == NodeKind::TemplateParamDecl ? static_cast<TemplateParamDecl*>(param) : nullptr;
@@ -943,8 +956,17 @@ auto GlobalScope::Impl::functionArgument(const Lookup& l, Decl* param, int depth
         candidates.push_back(e.decl);
   if (candidates.empty())
     candidates.push_back(l.decl);
+  // A member pointer points to a member function of its class that is not static, a pointer to any other function
+  // ([expr.unary.op] 3). Until 2026-12-22 each took both, and a member pointer of a derived class a function of its base:
+  // `Helper<Data (*)(), &T::info>*` found a T whose info is no static function.
+  const Ty* ofClass = pt->kind == TyKind::MemberPointer && !pt->args.empty() && pt->args[0] && pt->args[0]->isKnown() && !types.isDependent(pt->args[0])
+                        ? types.unqualified(pt->args[0]) : nullptr;
+  auto pointedTo = [&](Decl* f) {
+    bool member = f->parent && f->parent->kind == NodeKind::ClassDecl && !(f->flags & (DF_Static | DF_Friend));
+    return member == (pt->kind == TyKind::MemberPointer) && (!ofClass || selfType(f->parent) == ofClass);
+  };
   for (Decl* f : candidates)
-    if (const Ty* t = namedFunctionType(f, declaredTypeOf(f, of, depth + 1), of); t == wanted || losesNoexcept(t, wanted))
+    if (const Ty* t = namedFunctionType(f, declaredTypeOf(f, of, depth + 1), of); (t == wanted || losesNoexcept(t, wanted)) && pointedTo(f))
     {
       // `&Pool::finish` for `void (Type::*Fn)()` where the parameter's type names no class (Type's argument not known here,
       // or not given: a caller converting this argument alone): the pointer is to a member of the function's own (the
@@ -1188,7 +1210,11 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
       qualifier.name = written;
       qualifier.name.parts.count -= 1;
       const Ty* instance = convertType(&qualifier, ctx, depth + 1);
-      return instance && instance->kind == TyKind::Class && instance->isKnown() && !types.isDependent(instance) ? instance : types.unknown();
+      if (!instance || instance->kind != TyKind::Class || !instance->isKnown() || types.isDependent(instance))
+        return types.unknown();
+      // (`&Derived::get` of a member of a base: the base's instance)
+      const Ty* declaring = constInstanceOf(l.decl, written, ctx, depth + 1);
+      return declaring && declaring->kind == TyKind::Class && declaring->isKnown() && !types.isDependent(declaring) ? declaring : instance;
     };
     if (l.decl && l.decl->kind == NodeKind::FunctionDecl && !(l.decl->flags & DF_Static))
       if (const Ty* instance = instanceNamed())
@@ -1200,6 +1226,9 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
         auto* p = param && param->kind == NodeKind::TemplateParamDecl ? static_cast<TemplateParamDecl*>(param) : nullptr;
         const Ty* of = p && !p->isType && p->valueType ? types.unqualified(constantParamType(param, earlier, earlierNames, depth)) : nullptr;
         const Ty* wanted = of && of->kind == TyKind::MemberPointer && !types.isDependent(of) && !mentionsUnknown(of) ? of->inner : nullptr;
+        if (wanted ? !of->args.empty() && types.unqualified(of->args[0]) != instance
+                   : of && of->isKnown() && of->kind != TyKind::Auto && of->kind != TyKind::MemberPointer && !types.isDependent(of) && !mentionsUnknown(of))
+          return types.unknown(); // (a parameter of another class's member pointer, or of no member pointer's type)
         Subst s = substFor(instance);
         std::vector<Decl*> candidates;
         if (l.overloads)
@@ -1229,16 +1258,15 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
       const Ty* instance = instanceNamed();
       if (instance && !instance->isKnown())
         return types.unknown();
-      const Ty* of = constantParamType(param, nullptr, nullptr, depth);
+      const Ty* of = constantParamType(param, earlier, earlierNames, depth);
       const Ty* u = of ? types.unqualified(types.stripRef(of)) : nullptr;
+      Subst fieldOf = instance ? substFor(instance) : Subst{};
+      const Ty* member = declaredTypeOf(l.decl, fieldOf.pairs.empty() ? nullptr : &fieldOf, depth + 1);
+      const Ty* own = member && member->isKnown() ? types.memberPointer(member, instance ? instance : selfType(l.decl->parent)) : nullptr;
       if (!u || u->kind != TyKind::MemberPointer || types.isDependent(u) || mentionsUnknown(u)) // (`int C::*F` beside `class C`: the field's own)
-      {
-        Subst of = instance ? substFor(instance) : Subst{};
-        const Ty* member = declaredTypeOf(l.decl, of.pairs.empty() ? nullptr : &of, depth + 1);
-        u = member && member->isKnown() ? types.memberPointer(member, instance ? instance : selfType(l.decl->parent)) : nullptr;
-      }
-      else if (instance && (u->args.empty() || !u->args[0] || u->args[0] != instance))
-        return types.unknown(); // (of another class: a conversion no argument has here)
+        u = own;
+      else if (own && !types.isDependent(own) && !mentionsUnknown(own) && !pointerArgumentFits(own, u))
+        return types.unknown(); // (a member of another type or class: a conversion no argument has)
       return u && u->isKnown() && !types.isDependent(u) ? types.functionValue(u, l.decl) : types.unknown();
     }
     v = constValue(static_cast<Expr*>(arg), ctx, depth + 1);
@@ -1317,6 +1345,9 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
     const ConstTarget& t = *v->target;
     if (!t.path.empty() || t.owner || !t.args.empty() || !v->type)
       return types.unknown();
+    if (paramClass && paramClass->kind == TyKind::Pointer && !types.isDependent(paramClass) && !mentionsUnknown(paramClass) &&
+        v->type->kind == TyKind::Pointer && !pointerArgumentFits(types.unqualified(v->type), paramClass))
+      return types.unknown(); // (an `int*` for a `Data (*)()`: a conversion no argument has)
     return types.functionValue(types.unqualified(v->type), t.decl);
   }
   if (v->kind != ConstValue::Kind::Int)
@@ -1327,6 +1358,8 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
   // until 2026-12-04 `Bits<300>` for a u8 parameter was Bits<44>, silently.
   const Ty* of = paramType;
   const Ty* u = paramClass;
+  if (u && (u->kind == TyKind::Pointer || u->kind == TyKind::MemberPointer) && v->type && (v->type->isArithmetic() || v->type->kind == TyKind::Enum))
+    return types.unknown(); // (no number is a pointer)
   if (u && v->type && v->type->isArithmetic() && u->isArithmetic())
     if (const Ty* own = types.valueType(types.unqualified(v->type), v->i); !valueNarrowing(own, u).empty())
       return own;
@@ -3475,57 +3508,66 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       // pattern once per element, each pack it names bound to that element, as a pack (a bare
       // `Args...` is the pack itself).
       Type* pattern = static_cast<PackType*>(t)->pattern;
-      TypeContext whole = ctx;
-      whole.elementPacks = nullptr; // (an expansion in an expansion's pattern: its packs whole, `g<Ts...>()`)
-      // Inside a pattern converted for one element of another expansion (ctx.wholePacks binds the packs whole, ctx.subst
-      // to that element): this expansion expands the packs it names whole, as C++ expands a pack by the innermost
-      // expansion naming it ([temp.variadic] 5), as the interpreter's expansions do. Until 2026-12-01 they were the
-      // element, so `struct Holder : Mixin<List<Ts...>, Ts>...` derived from Mixin<List<i32>, i32> and Mixin<List<f64>,
-      // f64> where C++'s Holder<i32, f64> derives from Mixin<List<i32, f64>, i32> and Mixin<List<i32, f64>, f64>: a
-      // static member reading `Self::count` through it gave 1 for 2, silently, and OpenTTD's StrongType::Typedef, whose
-      // mixins take the class itself, `TProperties::mixin<Typedef<TBaseType, TTag, TProperties...>, TBaseType>...`,
-      // compared another class (spec templates/nested_expansion_in_a_pack_of_bases).
-      Subst wholeSubst;
-      if (ctx.subst && ctx.wholePacks && ctx.wholePacks != ctx.subst)
-      {
-        wholeSubst = *ctx.subst;
-        for (Subst::Pair& q : wholeSubst.pairs)
-          if (const Ty* w = ctx.wholePacks->find(q.param); w && w->kind == TyKind::Pack && q.type && q.type->kind != TyKind::Pack)
-            q.type = w;
-        whole.subst = &wholeSubst;
-      }
       // An expression's pattern (`IndexSequence<(I * 2)...>`, the parser's PackType of one): each element's constant, as a
       // template argument (spec templates/expression_expanded_in_template_arguments).
-      auto ofElement = [&](const TypeContext& c) -> const Ty*
-      {
-        return uint8_t(pattern->kind) > uint8_t(NodeKind::PackType) ? templateArgument(pattern, nullptr, c, depth + 1)
-                                                                    : convertType(pattern, c, depth + 1);
-      };
-      std::vector<Decl*> packs;
-      if (whole.subst && !isBarePack(pattern))
-        packsNamedIn(pattern, *whole.subst, packs, 0, ctx.locals, ctx.scope);
-      if (packs.empty())
-        return ofElement(whole);
-      size_t n = whole.subst->find(packs[0])->args.size();
-      for (Decl* pack : packs)
-        if (whole.subst->find(pack)->args.size() != n)
-          return types.unknown(); // packs of different lengths in one expansion
       std::vector<const Ty*> elements;
-      for (size_t i = 0; i < n; ++i)
-      {
-        Subst element = *whole.subst;
-        for (Subst::Pair& pair : element.pairs)
-          if (std::find(packs.begin(), packs.end(), pair.param) != packs.end())
-            pair.type = pair.type->args[i];
-        TypeContext ectx = whole;
-        ectx.subst = &element;
-        ectx.wholePacks = ctx.wholePacks ? ctx.wholePacks : ctx.subst;
-        elements.push_back(ofElement(ectx));
-      }
-      return types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())});
+      std::optional<bool> expanded = forEachElement(pattern, ctx, [&](const TypeContext& c) {
+        elements.push_back(uint8_t(pattern->kind) > uint8_t(NodeKind::PackType) ? templateArgument(pattern, nullptr, c, depth + 1)
+                                                                                : convertType(pattern, c, depth + 1));
+      });
+      if (!expanded)
+        return types.unknown();
+      return *expanded ? types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())}) : elements[0];
     }
     default: return types.unknown();
   }
+}
+
+auto GlobalScope::Impl::forEachElement(Type* pattern, const TypeContext& ctx, const std::function<void(const TypeContext&)>& each) -> std::optional<bool>
+{
+  TypeContext whole = ctx;
+  whole.elementPacks = nullptr; // (an expansion in an expansion's pattern: its packs whole, `g<Ts...>()`)
+  // Inside a pattern converted for one element of another expansion (ctx.wholePacks binds the packs whole, ctx.subst
+  // to that element): this expansion expands the packs it names whole, as C++ expands a pack by the innermost
+  // expansion naming it ([temp.variadic] 5), as the interpreter's expansions do. Until 2026-12-01 they were the
+  // element, so `struct Holder : Mixin<List<Ts...>, Ts>...` derived from Mixin<List<i32>, i32> and Mixin<List<f64>,
+  // f64> where C++'s Holder<i32, f64> derives from Mixin<List<i32, f64>, i32> and Mixin<List<i32, f64>, f64>: a
+  // static member reading `Self::count` through it gave 1 for 2, silently, and OpenTTD's StrongType::Typedef, whose
+  // mixins take the class itself, `TProperties::mixin<Typedef<TBaseType, TTag, TProperties...>, TBaseType>...`,
+  // compared another class (spec templates/nested_expansion_in_a_pack_of_bases).
+  Subst wholeSubst;
+  if (ctx.subst && ctx.wholePacks && ctx.wholePacks != ctx.subst)
+  {
+    wholeSubst = *ctx.subst;
+    for (Subst::Pair& q : wholeSubst.pairs)
+      if (const Ty* w = ctx.wholePacks->find(q.param); w && w->kind == TyKind::Pack && q.type && q.type->kind != TyKind::Pack)
+        q.type = w;
+    whole.subst = &wholeSubst;
+  }
+  std::vector<Decl*> packs;
+  if (whole.subst && !isBarePack(pattern))
+    packsNamedIn(pattern, *whole.subst, packs, 0, ctx.locals, ctx.scope);
+  if (packs.empty())
+  {
+    each(whole);
+    return false;
+  }
+  size_t n = whole.subst->find(packs[0])->args.size();
+  for (Decl* pack : packs)
+    if (whole.subst->find(pack)->args.size() != n)
+      return std::nullopt;
+  for (size_t i = 0; i < n; ++i)
+  {
+    Subst element = *whole.subst;
+    for (Subst::Pair& pair : element.pairs)
+      if (std::find(packs.begin(), packs.end(), pair.param) != packs.end())
+        pair.type = pair.type->args[i];
+    TypeContext ectx = whole;
+    ectx.subst = &element;
+    ectx.wholePacks = ctx.wholePacks ? ctx.wholePacks : ctx.subst;
+    each(ectx);
+  }
+  return true;
 }
 
 auto GlobalScope::Impl::expandedPattern(ParamDecl* pd, const TypeContext& ctx, int depth) -> const Ty*
@@ -5543,13 +5585,14 @@ auto GlobalScope::Impl::packDeducible(FunctionDecl* f, Decl* pack) -> bool
   return false;
 }
 
-auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s) -> bool
+auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s, Node** undecided) -> bool
 {
   LocalStack own(f);
   for (Decl* p : f->templateParams)
     own.push(static_cast<TemplateParamDecl*>(p)->name, p);
   std::vector<Decl*> defaulted; // (the parameters this call gives their defaults)
   std::vector<NamedType*> inDefaults; // (the qualified names those defaults write in template argument lists)
+  std::vector<Node*> writing; // (the defaults, types, that write a constant in one: constantsForm)
   // C++: a pack nothing deduces is empty ([temp.arg.explicit] 4: `assignIf<Index + 1, Tail...>(widget)` with Tail empty names
   // `assignIf<Index + 1>`, whose `template<size_t Index, class Head, class... Tail>` has an empty Tail), one before other
   // parameters too (`template<typename... Ts, typename F = Call<Ts...>>`), whose defaults may name it: before those. One a
@@ -5571,6 +5614,8 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s) -> bo
     s.pairs.push_back({d, t});
     defaulted.push_back(d);
     qualifiedNamesInArguments(p->defaultArg, inDefaults);
+    if (p->isType && writesConstant(p->defaultArg))
+      writing.push_back(p->defaultArg);
   }
   // A constant parameter's type under the arguments, a defaulted one's too, must form ([temp.deduct] 7, 8):
   // `EnableIfT<(sizeof(T) > 2), int> = 0` (or `typename EnableIf<...>::type = 0`) names no type for a char, so
@@ -5596,6 +5641,26 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s) -> bo
       if (qualifierNamesParam(n, f->templateParams) && !qualifiedNameForms(n, ctx, 1))
         return false;
   }
+  // So must a constant that a default, or a constant parameter's type below, gives a template or an array (`typename =
+  // Helper<Data (*)(), &T::info>`, `typename = VoidT<char[sizeof(T::field)]>`): until 2026-12-22 such a template was a
+  // candidate whatever T was, the class's argument unknown.
+  auto form = [&](Node* written, const TypeContext& ctx) {
+    Subst names;
+    for (Decl* p : f->templateParams)
+      names.pairs.push_back({p, nullptr});
+    Node* at = nullptr;
+    Formed formed = constantsForm(written, &names, ctx, 1, &at);
+    if (formed == Formed::Undecided && undecided && !*undecided)
+      *undecided = at;
+    return formed;
+  };
+  if (givenConcrete && !writing.empty())
+  {
+    TypeContext ctx = contextOf(f, own, &s);
+    for (Node* d : writing)
+      if (form(d, ctx) == Formed::No)
+        return false;
+  }
   if (concrete)
   {
     for (size_t i = 0; i < f->templateParams.size(); ++i)
@@ -5617,7 +5682,10 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s) -> bo
           before.pairs.push_back(q);
       TypeContext ctx = contextOf(f, own, &before);
       const Ty* t = convertType(p->valueType, ctx, 0);
-      if (!t || !t->isKnown() || mentionsUnknown(t) || namesMissingMember(t))
+      Formed formed = writesConstant(p->valueType) ? form(p->valueType, ctx) : Formed::Yes;
+      if (formed == Formed::Undecided && undecided)
+        return true; // (`EnableIf<(limit<T>() > 2), int>::type = 0`: nothing tells whether it is a candidate)
+      if (formed == Formed::No || !t || !t->isKnown() || mentionsUnknown(t) || namesMissingMember(t))
         return false;
       // (and so must one the type writes in a template argument list, `VoidT<T::Special>* = nullptr`, as a default's above)
       std::vector<NamedType*> inType;
