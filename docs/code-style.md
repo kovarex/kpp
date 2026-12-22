@@ -123,8 +123,9 @@ The same for `?` and `:` of a conditional expression.
   member is public instead. They are written when one of the two must not exist, or when a change
   needs more than the assignment.
 - One class to a file, the file named after it.
-- Members come in this order: usings; constructors; the destructor; member functions; static functions and variables;
-  data members, last (Factorio's layout). `super` is built in (the first base): `using super = Base;` is not written.
+- Members come in this order: the data members, all in one place at the start; usings; constructors; the destructor;
+  member functions; static functions and variables. `super` is built in (the first base): `using super = Base;` is not
+  written.
 - A default value is given at the member (`i32 x = 0;`), not repeated in each constructor's
   initializer list.
 - An initializer list longer than a couple of plain members goes one member to a line:

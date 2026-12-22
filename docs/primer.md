@@ -75,13 +75,12 @@ bool same = a == Position{1, 2}; // and has ==, unless a member is a pointer or 
 
 class Account
 {
+  i64 balance = 0;
+
 public:
   Account(i64 balance) : balance(balance) {}
 
   static i32 opened = 0;        // a static member is initialized where it is declared
-
-private:
-  i64 balance = 0;
 };
 Account empty;                  // a class keeps its default constructor beside its other constructors
 
@@ -185,7 +184,7 @@ suite Counting                  // its helper functions are seen by its tests on
 - A function whose body fits on its line is a one-liner (`i32 getX() const { return this.x; }`), and
   one-liners follow one another with no empty line between them. A function written over several lines has
   an empty line before and after it. Never two empty lines, none after `{` or before `}`.
-- Member functions are written in the class; data members come last. Each class, enum and helper namespace
+- Member functions are written in the class; data members come first. Each class, enum and helper namespace
   has a file of its own, named after it.
 - Return early instead of nesting; no `else` after a `return`. `if (pointer)`, `if (!items.empty())`. Where a
   null pointer only skips a call or a read, `?->` says it, not an `if`.

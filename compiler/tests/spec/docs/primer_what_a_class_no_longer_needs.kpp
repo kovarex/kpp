@@ -10,14 +10,13 @@ struct Position
 
 class Account
 {
+  i64 balance = 0;
+
 public:
   Account(i64 balance) : balance(balance) {}
   i64 get() const { return this.balance; }
 
   static i32 opened = 0;        // a static member is initialized where it is declared
-
-private:
-  i64 balance = 0;
 };
 
 void build(Position at, Direction direction = Direction::North, PlaySound sound = PlaySound::True);

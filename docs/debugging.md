@@ -262,23 +262,25 @@ debuggee and a crash dump shows it too (compiler\src\natvis.cpp):
 ```
 template<i32 Bits> class Fixed
 {
+  i32 value = 0;
+
   static constexpr i32 ValuesPerOne = 1 << Bits;
   f64 debugValue() const { return f64(this.value) * (1.0 / This::ValuesPerOne); } // 1.5
-  i32 value = 0;
 };
-struct Item { std::String debugValue() const { return this.name; } std::String name; }; // gear (a text view)
+struct Item { std::String name; std::String debugValue() const { return this.name; } }; // gear (a text view)
 struct Load
 {
+  bool empty = false;
+  Fixed<12> weight;
+
   f64 debugValue() const
   {
     if (this.empty)
       return 0;
     return this.weight.debugValue() * 2; // Fixed's body, inlined on weight
   }
-  bool empty = false;
-  Fixed<12> weight;
 };
-struct Buffer { std::Span<i32> debugValue() const { return std::Span<i32>(this.data, this.size); } i32* data; usize size; }; // {length=3}, [0] [1] [2]
+struct Buffer { i32* data; usize size; std::Span<i32> debugValue() const { return std::Span<i32>(this.data, this.size); } }; // {length=3}, [0] [1] [2]
 ```
 
 - **The body**: `return EXPRESSION;`, after any number of `if (CONDITION) return EXPRESSION;` and `switch (VALUE) {

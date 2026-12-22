@@ -3330,9 +3330,10 @@ refactorings that are clear wins are made without asking.
 - **Layout.** One directory per component under compiler/src (Resolver, Codegen, Converter, Driver, Lsp), PascalCase
   file names, one class per file where there is a class (`Walker.hpp`, `OverloadResolution.cpp`). A class too large for
   one file is split by topic into files named after it (`WalkerCalls.cpp`, `WalkerOperators.cpp`).
-- **Inside a class** (for all of kpp's sources): member functions, nested types and statics first, data members last;
-  a defaulted `operator==` where the comparison is memberwise; no constructor written that the language gives; private
-  data where the class keeps an invariant.
+- **Inside a class.** In the compiler's C++: member functions, nested types and statics first, data members last (kpp
+  code has its data members first: [code-style.md](code-style.md), "Classes"). In all of kpp's sources: a defaulted
+  `operator==` where the comparison is memberwise; no constructor written that the language gives; private data where
+  the class keeps an invariant.
 - **How a refactoring lands.** A split is a pure move first, pushed alone and checked byte-identical (object code or
   a program's IR), then made into real headers and classes one push at a time, so that other work's rebases stay
   short. The files' line endings stay as they were (resolver LF, codegen CRLF).

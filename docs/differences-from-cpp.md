@@ -721,16 +721,18 @@ struct Celsius { implicit Celsius(double degrees); };
 ```cpp
 struct View
 {
-  View(int surface) : surface(surface) {}
   int surface;
   int zoom = 3;
+
+  View(int surface) : surface(surface) {}
 };
 View v;               // surface 0, zoom 3: the implicit constructor, which C++ would have dropped
 struct Handle
 {
+  int id;
+
   Handle() = delete;  // must be built from a value
   Handle(int id) : id(id) {}
-  int id;
 };
 ```
 
@@ -750,9 +752,10 @@ struct Handle
 ```cpp
 struct OpenTrainsGuiData
 {
-  OpenTrainsGuiData(Deserialiser& input) { input >> this.trainsGuiParameters >> this.playSound; }
   TrainsGuiParameters trainsGuiParameters;
   PlaySound playSound;
+
+  OpenTrainsGuiData(Deserialiser& input) { input >> this.trainsGuiParameters >> this.playSound; }
 };
 OpenTrainsGuiData data(parameters, playSound); // member-wise: C++ needs a constructor written for it
 ```
