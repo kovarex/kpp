@@ -1368,23 +1368,19 @@ auto codegen::Emitter::localLine(std::string_view line) -> bool
 }
 
 // A unit of the shared texts a release build's module carries only where its texts reach it (Shared::reachShared): a
-// global's definition (not an external declaration), a comdat, a function's definition. Never one of LLVM's own globals,
-// nor one placed in a section by name or appended to: what the linker keeps whether a name reaches it or not.
+// global's definition or declaration, a comdat, a function's definition or declaration. Never one of LLVM's own globals,
+// nor one placed in a section by name or appended to: what the linker keeps whether a name reaches it or not. (Until
+// 2026-12-22 every module had all the declarations of functions and variables defined elsewhere: the program's first call
+// of a C function changed all of the modules' texts, and each was compiled again.)
 static bool reachableUnit(std::string_view unit)
 {
   if (unit.find(" section \"") != std::string_view::npos || unit.find(" appending ") != std::string_view::npos)
     return false;
-  if (unit.starts_with("define "))
+  if (unit.starts_with("define ") || unit.starts_with("declare "))
     return true;
   if (unit.starts_with("$"))
     return unit.find(" = comdat ") != std::string_view::npos;
-  size_t eq = unit.find(" = ");
-  if (!unit.starts_with("@") || eq == std::string_view::npos || unit.starts_with("@llvm.") || unit.starts_with("@\"llvm."))
-    return false;
-  // (an external declaration names a global defined elsewhere: carried as declarations are)
-  std::string_view rest = unit.substr(eq + 3);
-  std::string_view head = rest.substr(0, std::min(rest.find("global "), rest.find("constant ")));
-  return head.find("external") == std::string_view::npos && head.find("extern_weak") == std::string_view::npos;
+  return unit.starts_with("@") && unit.find(" = ") != std::string_view::npos && !unit.starts_with("@llvm.") && !unit.starts_with("@\"llvm.");
 }
 
 auto codegen::Emitter::prepareModuleTexts() -> void

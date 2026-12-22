@@ -20,3 +20,13 @@ i32 main()
   return 0;
 }
 // expect: 4
+//--- step: undone
+extern "C" i32 abs(i32 value);
+
+i32 main()
+{
+  i32 a = -4;
+  std::println(a);
+  return 0;
+}
+// expect: -4
