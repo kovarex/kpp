@@ -349,8 +349,18 @@ auto GlobalScope::Impl::lexicalScopeOf(Decl* d) -> Scope*
   // A declaration in a namespace's block is in its file's view of the namespace, a top-level one in its file's view of the
   // global scope (a scoped library's file: of the library's namespace, design.md 16): the file's private names first (design.md
   // 15), whichever file's code asks, also where the file has none, and another file, which asks first, has.
-  for (Decl* p = d ? d->parent : nullptr; p; p = p->parent)
-    if (p->ownScope)
+  Decl* inside = d;
+  for (Decl* p = d ? d->parent : nullptr; p; inside = p, p = p->parent)
+    // What a member function defined outside its class declares, its parameters too, is in the class ([basic.lookup.unqual]
+    // 7): `using Cell = Inner;` in `i32 Holder::size() {...}` is of Holder's Inner. Its template parameters are written before
+    // the class's name. Until 2026-12-22 it was in the namespace the definition is written in: a using-declaration in such a
+    // body brought the namespace's functions of the name, silently, where the class declares its own.
+    if (p->kind == NodeKind::FunctionDecl && inside->kind != NodeKind::TemplateParamDecl)
+    {
+      if (Scope* cls = classAroundCode(static_cast<FunctionDecl*>(p)))
+        return cls;
+    }
+    else if (p->ownScope)
     {
       auto* ns = p->kind == NodeKind::NamespaceDecl ? static_cast<NamespaceDecl*>(p) : nullptr;
       if (!ns || !ns->view)

@@ -350,6 +350,9 @@
     Scope* scope;
   };
   void declContextFor(Decl* d, DeclContext& out);
+  // The class (or the kpp enum) whose member f, defined outside it, is: what f's parameters and body are in. Null for a
+  // function defined in its class and for a namespace's.
+  Scope* classAroundCode(FunctionDecl* f);
 
   // Declared type of a declaration, seen through an optional substitution (for members of
   // template instantiations). Non-dependent results are cached on the declaration, and one under a substitution in

@@ -3466,6 +3466,29 @@ auto GlobalScope::Impl::expandedPattern(ParamDecl* pd, const TypeContext& ctx, i
   return elements;
 }
 
+auto GlobalScope::Impl::classAroundCode(FunctionDecl* f) -> Scope*
+{
+  if (f->name.parts.size() < 2)
+    return nullptr;
+  // `int Flag<true>::f(Inner i)`: the specialisation's scope
+  if (auto it = specializationMembers.find(f); it != specializationMembers.end())
+    return it->second;
+  if (auto it = outOfLineScope.find(f); it != outOfLineScope.end())
+    return it->second; // (as finishIndex attached it)
+  QualifiedName qualifier = f->name;
+  qualifier.parts.count -= 1;
+  LocalStack params(f);
+  for (Decl* tp : f->templateParams)
+    params.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
+  Lookup l = lookupQualified(qualifier, lexicalScopeOf(f), &params, 0);
+  // An instance's copy of a specialisation's member: that specialisation's scope too, whose members the body reads
+  // (`R r;` in `template <typename T> usize P<T, bool>::g()` is P<T, bool>'s R, never the primary template's).
+  Scope* cls = copiedSpecializationScope(f, qualifier, l, params);
+  if (!cls)
+    cls = l.scope;
+  return cls && (cls->kind == ScopeKind::Class || cls->kind == ScopeKind::Enum) ? cls : nullptr; // (a kpp enum's method: the enum's)
+}
+
 auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out) -> void
 {
   out.scope = lexicalScopeOf(d);
@@ -3498,27 +3521,8 @@ auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out) -> void
     {
       // `int Box::f(const Terminal t) const` outside its class: the class scope, as C++ has it,
       // for the function and everything declared inside it.
-      auto* f = static_cast<FunctionDecl*>(p);
-      if (auto it = specializationMembers.find(f); it != specializationMembers.end())
-        out.scope = it->second; // `int Flag<true>::f(Inner i)`: the specialisation's scope
-      else if (f->name.parts.size() > 1)
-      {
-        QualifiedName qualifier = f->name;
-        qualifier.parts.count -= 1;
-        LocalStack params(f);
-        for (Decl* tp : f->templateParams)
-          params.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
-        Lookup l = lookupQualified(qualifier, lexicalScopeOf(f), &params, 0);
-        // An instance's copy of a specialisation's member: that specialisation's scope too, whose members the body reads
-        // (`R r;` in `template <typename T> usize P<T, bool>::g()` is P<T, bool>'s R, never the primary template's).
-        Scope* cls = copiedSpecializationScope(f, qualifier, l, params);
-        if (!cls)
-          cls = l.scope;
-        if (cls && (cls->kind == ScopeKind::Class || cls->kind == ScopeKind::Enum)) // (a kpp enum's method: the enum's, as the walk has it)
-        {
-          out.scope = cls;
-        }
-      }
+      if (Scope* cls = classAroundCode(static_cast<FunctionDecl*>(p)))
+        out.scope = cls;
       break;
     }
   std::vector<Decl*> chain;
