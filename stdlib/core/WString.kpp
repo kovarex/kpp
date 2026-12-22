@@ -23,6 +23,15 @@ public:
   implicit WString(const wchar_t* text) { this.append(text, WString::lengthOf(text)); }
   WString(const wchar_t* text, ContainerSize count) { this.append(text, count); }
   WString(const wchar_t* first, const wchar_t* last) { this.append(first, checkedSize(last - first, "string too long")); }
+
+  // What input iterators of any other kind give, each converted to wchar_t: `WString(name.begin(), name.end())` of a String.
+  template<typename It> requires (CharacterIterator<It, wchar_t>)
+  WString(It first, It last) : WString()
+  {
+    for (; first != last; ++first)
+      this.push_back(wchar_t(*first));
+  }
+
   WString(ContainerSize count, wchar_t c) { this.append(count, c); }
   // A copy of a view's units (implicit, as String's of a StringView).
   implicit WString(WStringView text) { this.append(text.data(), text.size()); }

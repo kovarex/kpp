@@ -197,6 +197,11 @@ InsertIterator<Container> inserter(Container& c, typename Container::iterator po
 template<typename S, typename I>
 concept SizedSentinelFor = requires (const I& first, const S& last) { last - first; first - last; };
 
+// An input iterator over characters or what converts to one, other than a pointer to C's: a text's own characters, which a
+// String (C char) and a WString (wchar_t) take as one block.
+template<typename It, typename C>
+concept CharacterIterator = !isConvertible<It, const C*> && requires (It& it) { C(*it); ++it; it != it; };
+
 // The free forms of a container's begin(), end(), size() and the rest (std::begin and friends), for
 // generic code that calls them on any range. Each takes part only for a type that has the member
 // (a class with its own free begin, like a reverse wrapper, keeps it); size and ssize take a

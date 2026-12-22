@@ -27,7 +27,8 @@ as C++'s are.
 ## Members
 
 Construction: `String()` (empty), from a zero-terminated `const char*`, from `(const char*, count)`,
-from a `[first, last)` pair of `const char*`, `(count, c)` (count copies of c), from a StringView,
+from a `[first, last)` pair of `const char*` or of any other input iterators, each element converted to char
+(`String(bytes.begin(), bytes.end())` of a Vector<u8>), `(count, c)` (count copies of c), from a StringView,
 `(other, pos, count)` and `(other, pos)` (up to count bytes of other from pos, all the rest without count;
 OutOfRange when pos > other.size()). `"text"s` is a String of the literal's bytes, its zeros too (C++'s
 `operator""s`, found with no `using namespace std::literals`, which kpp has none of).
@@ -45,7 +46,8 @@ Changing (each keeps the zero terminator; appending is amortized O(added bytes) 
 growth; a text argument may point into this String). append, insert at an index, erase at an
 index, replace and assign return the String (`return s.append(x);`, `s.append(a).append(b)`); the
 forms that take a position return a position:
-- `append(text)`, `append(text, count)`, `append(first, last)` (the bytes of a pointer range),
+- `append(text)`, `append(text, count)`, `append(first, last)` (the bytes of a pointer range, or what other input
+  iterators give; `insert` and `assign` the same),
   `append(count, c)`, `append(other, index, count)` (count bytes of other from index, fewer when
   other ends first), `push_back(c)`, `out << x` (any text piece, text.md; String has no `+=`).
 - `insert(index, text)`, `insert(index, count, c)`, `insert(position, first, last)`: throws OutOfRange

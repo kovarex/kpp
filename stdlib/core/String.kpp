@@ -40,6 +40,15 @@ public:
   String(const char* text, ContainerSize count) { this.initialize(text, count); }
   String(const char* first, const char* last) { this.initialize(first, checkedSize(last - first, "string too long")); }
 
+  // What input iterators of any other kind give, each converted to char: `String(bytes.begin(), bytes.end())` of a
+  // Vector<u8>, `String(text.rbegin(), text.rend())`.
+  template<typename It> requires (CharacterIterator<It, char>)
+  String(It first, It last) : String()
+  {
+    for (; first != last; ++first)
+      this.push_back(char(*first));
+  }
+
   String(ContainerSize count, char c)
   {
     this.becomeEmpty();
@@ -331,6 +340,15 @@ public:
   {
     ContainerSize index = ContainerSize(position - this.data());
     this.insert(index, first, checkedSize(last - first, "string too long"));
+    return this.data() + index;
+  }
+
+  // What input iterators of any other kind give (they may go through this string).
+  template<typename It> requires (CharacterIterator<It, char>)
+  char* insert(char* position, It first, It last)
+  {
+    ContainerSize index = ContainerSize(position - this.data());
+    this.insert(index, String(first, last));
     return this.data() + index;
   }
 
@@ -770,6 +788,9 @@ public:
   // The other forms of std::string's assign: the bytes of [first, last) (TCPSocket's
   // `result.assign(buffer, buffer + received)`), a C string, another String, count copies of c.
   String& assign(const char* first, const char* last) { return this.assign(first, checkedSize(last - first, "string too long")); }
+  // What input iterators of any other kind give (they may go through this string).
+  template<typename It> requires (CharacterIterator<It, char>)
+  String& assign(It first, It last) { return this = String(first, last); }
   String& assign(const char* text) { return this.assign(text, strlen(text)); }
   String& assign(const String& other) { return this.assign(other.data(), other.size()); }
 
@@ -823,6 +844,9 @@ public:
   String& append(const char* text) { return this.append(text, strlen(text)); }
   // The bytes of [first, last) (cxxopts' `s.append(begin, end)`).
   String& append(const char* first, const char* last) { return this.append(first, checkedSize(last - first, "string too long")); }
+  // What input iterators of any other kind give (they may go through this string).
+  template<typename It> requires (CharacterIterator<It, char>)
+  String& append(It first, It last) { return this.append(String(first, last)); }
   String& append(const String& other) { return this.append(other.data(), other.size()); }
 
   // Appends count copies of c.

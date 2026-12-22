@@ -1,0 +1,40 @@
+// spec: String(first, last), append, assign and insert(position, first, last) take input iterators of any kind, each element converted to char, as std::string's templates of an InputIterator ([string.cons] 12, 13): pointers to u8 and to const i32, a Vector's, a List's and a reverse iterator's, also into the string itself; two pointers to chars are a block of bytes as before, and two integers a count and a character; WString(first, last) the same
+// found by Blender's conversion (2026-12-22, OpenColorIO's `std::string(reinterpret_cast<uint8_t*>(...), ...)`, OpenImageIO's exif.cpp)
+struct Upper
+{
+  using iterator_category = std::InputIteratorTag;
+  using value_type = char;
+  using difference_type = ptrdiff_t;
+  using pointer = const char*;
+  using reference = char;
+  const char* at;
+  char operator*() const { return char(*this.at - 32); }
+  Upper& operator++() { ++this.at; return this; }
+  bool operator==(const Upper& other) const { return this.at == other.at; }
+};
+
+i32 main()
+{
+  u8 bytes[] = {72, 101, 0, 195, 169};
+  std::String text(bytes, bytes + 5);
+  std::println(text.size(), " ", text[0], text[1], " ", i32(text[2]), " ", text.substr(3));
+  const std::Vector<u8> vector(bytes, bytes + 2);
+  const i32 numbers[] = {65, 66, 67};
+  std::List<char> list = {'x', 'y'};
+  std::println(std::String(vector.begin(), vector.end()), " ", std::String(numbers, numbers + 3), " ", std::String(list.begin(), list.end()));
+  std::String forward = "forward and a long way back again, past the small size";
+  std::println(std::String(forward.rbegin(), forward.rend()));
+  std::String s = "abc";
+  s.append(s.rbegin(), s.rend());
+  s.append(Upper{forward.c_str()}, Upper{forward.c_str() + 3});
+  char* at = s.insert(s.begin() + 1, list.begin(), list.end());
+  std::println(s, " ", at - s.begin());
+  s.assign(s.rbegin(), s.rend());
+  std::println(s, " ", std::String(3, 'c'), " ", std::String(forward.begin(), forward.begin() + 7));
+  std::WString wide(s.begin(), s.begin() + 3);
+  std::println(wide.size(), " ", wide == L"ROF", " ", std::WString(bytes, bytes + 2) == L"He");
+  static_assert(!std::isConstructible<std::String, std::StringView, std::StringView>);
+  constexpr std::ContainerSize evaluated = []() { u8 three[] = {1, 2, 3}; return std::String(three, three + 3).size(); }();
+  std::println(evaluated);
+  return 0;
+}
