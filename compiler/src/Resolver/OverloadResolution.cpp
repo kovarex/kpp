@@ -5097,29 +5097,19 @@ auto GlobalScope::Impl::compareUserDefined(const Ty* arg, const Ty* paramA, int 
       if (classes && ra == 3 && isBaseClass(pa, pb) != isBaseClass(pb, pa))
         return isBaseClass(pa, pb) ? 1 : -1;
       // Of one rank, the tie-breakers of two standard conversions from one type: a pointer made a bool is the
-      // worse ([over.ics.rank] 4.1), and a pointer to a class made a base's pointer beats one made void*, a
-      // nearer base's a farther's (4.4.2, 4.4.4). `operator int*()` given f(bool) and f(void*) calls f(void*)
-      // (it was ambiguous: thread J's overload battery).
+      // worse ([over.ics.rank] 4.1), and of two made pointers relatedTargetsOrder's: a base's beats void*, a nearer base's
+      // a farther's, and a target of fewer qualifiers one of more (4.4, 3.2.5). `operator int*()` given f(bool) and f(void*)
+      // calls f(void*); `operator T*() const` given f(Object*) and f(const Object*) f(Object*) (Unreal's TObjectPtr for
+      // FProperty::ContainerPtrToValuePtr: "ambiguous" until 2026-12-22).
       if (ra == 3 && (result->kind == TyKind::Pointer || result->kind == TyKind::MemberPointer || result->kind == TyKind::Nullptr))
       {
         bool aBool = pa->kind == TyKind::Bool, bBool = pb->kind == TyKind::Bool;
         if (aBool != bBool)
           return aBool ? 1 : -1;
-        const Ty* target = result->kind == TyKind::Pointer ? types.unqualified(result->inner) : nullptr;
-        if (target && target->kind == TyKind::Class && pa->kind == TyKind::Pointer && pb->kind == TyKind::Pointer)
-        {
-          const Ty* ua = types.unqualified(pa->inner);
-          const Ty* ub = types.unqualified(pb->inner);
-          int order = ua == ub                                                         ? 0
-                      : classOrClosure(ua) && ub->kind == TyKind::Void          ? 1
-                      : ua->kind == TyKind::Void && classOrClosure(ub)          ? -1
-                      : classOrClosure(ua) && classOrClosure(ub) && isBaseClass(ub, ua) ? 1
-                      : classOrClosure(ua) && classOrClosure(ub) && isBaseClass(ua, ub) ? -1
-                                                                                                     : 0;
-          if (order != 0)
-            return order < 0 ? 1 : -1;
-        }
       }
+      if (ra >= 1 && ra <= 3 && result->kind == TyKind::Pointer && pa->kind == TyKind::Pointer && pb->kind == TyKind::Pointer)
+        if (int order = relatedTargetsOrder(result, paramA, paramB); order != 0)
+          return order;
       // Of one rank, an rvalue reference binding the converted value beats an lvalue reference
       // ([over.ics.rank] 3.2.3 in the second standard conversion, 3.3): `operator bool()` given
       // f(double&&) and f(const long&) calls f(double&&) (it was ambiguous: thread J's battery).
