@@ -1,0 +1,15 @@
+// spec: [expr.call] 11: an argument for `...` is a value, and void has none: an error, and no candidate among several functions
+// found 2026-12-22 by a table of detections compared with clang: the call was generated with an argument of no value, and clang rejected the module
+// error: void_for_an_ellipsis_is_error.kpp:12: error: argument 2 of the call of dots is void, which has no value to pass to `...` ([expr.call] 11)
+// error: void_for_an_ellipsis_is_error.kpp:13: error: no overload of dots2 takes (int32, void)
+// error: void_for_an_ellipsis_is_error.kpp:14: error: argument 3 of the call of dots is void, which has no value to pass to `...` ([expr.call] 11)
+void nothing() { }
+i32 dots(i32, ...) { return 1; }
+i32 dots2(i32, ...) { return 1; }
+i32 dots2(const char*, ...) { return 1; }
+i32 main()
+{
+  std::println(dots(1, nothing()));
+  std::println(dots2(1, nothing()));
+  std::println(dots(1, 2, nothing()));
+}
