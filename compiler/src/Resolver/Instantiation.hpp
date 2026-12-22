@@ -693,7 +693,10 @@
   const Specialization* cachedSpecialization(const Ty* t);
   void cacheSpecialization(const Ty* t, const Ty* type, const std::vector<CollectedUse>& uses, Nesting needed);
 
-  const Ty* resolveSpecialization(const Ty* classTy, int depth);
+  // instance: a classTy without arguments is the template's instance for none, `Tup<Ts...>` with Ts empty, for which
+  // `template<> struct Tup<>` is; else it is the template itself, as a template template argument is one. (Until
+  // 2026-12-22 the template itself always: `Size<Tup<Ts...>>` did not match Size<Tup<>>, silently.)
+  const Ty* resolveSpecialization(const Ty* classTy, int depth, bool instance = false);
 
   // The primary template's arguments of a specialisation's instance: `Owner<T, Del<T>>` with T =
   // int is Owner<int, Del<int>>, `Tuple<>` of a pack's none at all. None when t is no instance of a specialisation of

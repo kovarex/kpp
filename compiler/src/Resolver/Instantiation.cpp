@@ -2156,7 +2156,7 @@ auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<con
     Subst d = outer;
     std::vector<const Ty*> args = outerArgs;
     if (argumentsFrom(d, args))
-      return resolveSpecialization(types.classType(cls, Span<const Ty*>{args.data(), uint32_t(args.size())}), 0);
+      return resolveSpecialization(types.classType(cls, Span<const Ty*>{args.data(), uint32_t(args.size())}), 0, true);
   }
   return fromGuide;
 }
@@ -2254,7 +2254,7 @@ auto GlobalScope::Impl::deduceAggregateArgs(const Ty* primary, const std::vector
   for (const auto& [arg, member] : checks)
     if (conversionRank(arg, substitute(member, d)) >= NotViable)
       return nullptr;
-  return resolveSpecialization(types.classType(cls, Span<const Ty*>{args.data(), uint32_t(args.size())}), 0);
+  return resolveSpecialization(types.classType(cls, Span<const Ty*>{args.data(), uint32_t(args.size())}), 0, true);
 }
 
 auto GlobalScope::Impl::outsideTemplates(const Decl* d) -> bool
@@ -3063,7 +3063,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
                   spliced.push_back(a);
               if (!types.isDependent(types.classType(sub->decl, Span<const Ty*>{spliced.data(), uint32_t(spliced.size())})))
                 appendDefaultPatterns(sub->decl, spliced, depth + 1); // (its defaults for the parameters left: as substitute's)
-              return resolveSpecialization(types.classType(sub->decl, Span<const Ty*>{spliced.data(), uint32_t(spliced.size())}), depth + 1);
+              return resolveSpecialization(types.classType(sub->decl, Span<const Ty*>{spliced.data(), uint32_t(spliced.size())}), depth + 1, true);
             }
           return types.param(l.decl, span);
         }
@@ -6059,11 +6059,11 @@ auto GlobalScope::Impl::expandsEnclosingPack(ParamDecl* pd) -> bool
 
 // (whoever asks, from how deep: the match is computed as if asked from the top, CachedEvaluation;
 // a type nested 20 deep got the primary template from a bound here)
-auto GlobalScope::Impl::resolveSpecialization(const Ty* classTy, int /*depth*/) -> const Ty*
+auto GlobalScope::Impl::resolveSpecialization(const Ty* classTy, int /*depth*/, bool instance) -> const Ty*
 {
   Decl* d = classTy ? classTy->decl : nullptr;
   if (!d || d->kind != NodeKind::ClassDecl || d->templateParams.empty() || (d->flags & DF_Specialization) || !(d->attributes & ATTR_Specialized) ||
-      classTy->args.empty())
+      (classTy->args.empty() && !instance))
     return classTy;
   const QualifiedName& name = static_cast<ClassDecl*>(d)->name;
   if (name.empty())
@@ -6232,7 +6232,7 @@ auto GlobalScope::Impl::substitute(const Ty* t, const Subst& s, int depth) -> co
           // class U = char>` is Two<int, char> (C++17's [temp.arg.template] 3); until 2026-11-10 Two<int>, which nothing matched)
           if (!types.isDependent(types.classType(r->decl, Span<const Ty*>{args.data(), uint32_t(args.size())})))
             appendDefaultPatterns(r->decl, args, depth + 1);
-          const Ty* applied = resolveSpecialization(types.classType(r->decl, Span<const Ty*>{args.data(), uint32_t(args.size())}), depth + 1);
+          const Ty* applied = resolveSpecialization(types.classType(r->decl, Span<const Ty*>{args.data(), uint32_t(args.size())}), depth + 1, true);
           return types.qualified(applied, t->isConst, t->isVolatile);
         }
         if (!t->args.empty() && r->kind == TyKind::Param && r->decl && r->args.empty())
@@ -6442,7 +6442,7 @@ auto GlobalScope::Impl::substitute(const Ty* t, const Subst& s, int depth) -> co
           return types.qualified(f, t->isConst, t->isVolatile); // `Function<T>` with T = void(): FunctionImpl<void>
       const Ty* c = types.classType(t->decl, span);
       if (t->decl && (t->decl->attributes & ATTR_Specialized) && !types.isDependent(c))
-        c = resolveSpecialization(c, depth + 1); // `Owner<T>` with T = int: the specialisation Owner<int, Del<int>> picks
+        c = resolveSpecialization(c, depth + 1, !t->args.empty()); // `Owner<T>` with T = int: the specialisation Owner<int, Del<int>> picks
       return types.qualified(c, t->isConst, t->isVolatile);
     }
     default:

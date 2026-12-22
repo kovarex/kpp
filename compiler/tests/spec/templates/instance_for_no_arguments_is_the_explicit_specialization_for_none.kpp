@@ -1,0 +1,33 @@
+// spec: an instance of a variadic class template whose packs are all empty is its explicit specialization for no arguments (`template<> struct List<>`), however the instance is named: a partial specialization's `Count<List<Ts...>>` matches it with Ts empty, and a function's `List<Ts...>` result, a template template parameter applied to an empty pack and a base are it (until 2026-12-22 each was the primary's, silently)
+// found by: std::tuple<> for Blender's conversion (std::tupleSize<std::Tuple<>> was no constant)
+template<typename... Ts> struct List { static constexpr const char* name = "primary"; };
+template<> struct List<> { static constexpr const char* name = "none"; };
+template<typename H, typename... Ts> struct List<H, Ts...> { static constexpr const char* name = "some"; };
+
+template<typename E> struct Count { static constexpr i32 value = -1; };
+template<typename... Ts> struct Count<List<Ts...>> { static constexpr i32 value = i32(sizeof...(Ts)); };
+
+template<typename... Ls> struct Join { using Type = void; };
+template<typename... As> struct Join<List<As...>> { using Type = List<As...>; };
+template<typename... As, typename... Bs, typename... Rest> struct Join<List<As...>, List<Bs...>, Rest...> { using Type = typename Join<List<As..., Bs...>, Rest...>::Type; };
+
+template<typename... Ts> List<Ts...> listOf(Ts... values) { (void(values), ...); return List<Ts...>{}; }
+template<typename... Ts> i32 count(List<Ts...>) { return i32(sizeof...(Ts)); }
+template<template<typename...> class L, typename... Ts> const char* applied() { return L<Ts...>::name; }
+template<typename... Ts> struct Derived : List<Ts...> {};
+
+template<typename L> struct Tail;
+template<typename H, typename... Ts> struct Tail<List<H, Ts...>> { using Type = List<Ts...>; };
+
+i32 main()
+{
+  std::println(Count<List<>>::value, " ", Count<List<i32>>::value, " ", Count<i32>::value);
+  std::println(std::isSame<Join<List<>>::Type, List<>>, " ", std::isSame<Join<List<>, List<>>::Type, List<>>, " ",
+               std::isSame<Join<List<>, List<i32>, List<>, List<char, i32>>::Type, List<i32, char, i32>>);
+  std::println(decltype(listOf())::name, " ", decltype(listOf(1))::name);
+  std::println(count(List<>()), " ", count(listOf(1, 'a')));
+  std::println(applied<List>(), " ", applied<List, i32>());
+  std::println(Derived<>::name, " ", Derived<i32>::name);
+  std::println(Count<Tail<List<i32>>::Type>::value, " ", Tail<List<i32>>::Type::name);
+  return 0;
+}
