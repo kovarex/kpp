@@ -1,0 +1,32 @@
+// spec: an operator function beside the built-in operator that takes a class by its conversion to an enumeration: a comparison of two of the enumeration is no candidate beside a function of its parameter types that is no template's specialization ([over.match.oper] 3.3.4), and another built-in operator takes the enumeration promoted, worse than a function that takes it as it is ([over.ics.rank] 3.3); a function that needs a conversion where the built-in operator needs none loses (the output is clang's)
+// found by Blender's conversion (2026-12-22, BLI_math_basis_types.hh's `Axis::X <= axis`): kpp said each of the first ten was ambiguous
+enum Plain { P0, P1, P2 };
+enum Small : u8 { S0, S1, S2 };
+enum class Scoped { C0, C1, C2 };
+struct HasPlain { Plain p; implicit operator Plain() const { return this.p; } };
+struct HasSmall { Small p; implicit operator Small() const { return this.p; } };
+struct HasScoped { Scoped p; implicit operator Scoped() const { return this.p; } };
+struct HasFloat { f32 p; implicit operator f32() const { return this.p; } };
+
+i32 operator<=(Plain, Plain) { return 100; }
+i32 operator<=(Scoped, Scoped) { return 102; }
+i32 operator+(Plain, Plain) { return 103; }
+i32 operator-(Plain, i64) { return 104; }
+i32 operator*(f64, const HasFloat&) { return 105; }
+i32 operator+(Small, i32) { return 106; }
+i32 operator|(const Small&, const Small&) { return 107; }
+template <typename T> i32 operator>=(T, Plain) { return 111; }
+i32 operator-(Plain) { return 112; }
+
+i32 main()
+{
+  HasPlain h{P1};
+  HasSmall s{S1};
+  HasScoped c{Scoped::C1};
+  HasFloat f{1.5f};
+  std::println(i32(h <= P1), " ", i32(P1 <= h), " ", i32(c <= Scoped::C1), " ", i32(Scoped::C1 <= c));
+  std::println(h + P1, " ", h + h, " ", h - i64(1), " ", s + 1, " ", s + S1, " ", s | S1);
+  std::println(i32(h <= h), " ", i32(c <= c), " ", s | s, " ", 2.0 * f, " ", i32(h >= P1), " ", -h);
+  std::println(h + 1, " ", s | 1, " ", c < c, " ", -s);
+  return 0;
+}

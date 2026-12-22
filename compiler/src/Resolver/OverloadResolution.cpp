@@ -2208,28 +2208,56 @@ auto GlobalScope::Impl::freeOperatorAgainstBuiltin(FunctionDecl* f, const Subst*
   if (!ft || ft->kind != TyKind::Function || ft->args.size() < operands.size() || operands.empty() || operands.size() > 2)
     return 1;
   bool contextualBool = op == P::Bang || op == P::AndAnd || op == P::OrOr; // (an explicit operator bool converts there)
-  bool fBetter = false, builtinBetter = false, anyClass = false;
+  bool anyClass = false;
   const Ty* reached[2] = {nullptr, nullptr}; // what the built-in operator takes each operand as
   for (size_t i = 0; i < operands.size(); ++i)
   {
     const Ty* t = types.unqualified(types.stripRef(operands[i]));
-    bool isClass = t && t->kind == TyKind::Class;
     reached[i] = t;
-    if (isClass)
-    {
-      anyClass = true;
-      reached[i] = contextualBool ? (convertsByOperator(t, types.boolType(), 0, 0, true) ? types.boolType() : nullptr) : scalarConversionOf(t);
-      if (!reached[i])
-        return 1; // no built-in operator takes it
-    }
-    bool fUserDefined = conversionRank(operands[i], ft->args[i]) >= 4;
-    fBetter = fBetter || (!fUserDefined && isClass);
-    builtinBetter = builtinBetter || (fUserDefined && !isClass);
+    if (!t || t->kind != TyKind::Class)
+      continue;
+    anyClass = true;
+    reached[i] = contextualBool ? (convertsByOperator(t, types.boolType(), 0, 0, true) ? types.boolType() : nullptr) : scalarConversionOf(t);
+    if (!reached[i])
+      return 1; // no built-in operator takes it
   }
-  if (!anyClass || (fBetter && !builtinBetter) || !reached[0] || (operands.size() == 2 && !reached[1]) || !builtinOperatorTakes(op, reached[0], reached[1]) ||
+  if (!anyClass || !reached[0] || (operands.size() == 2 && !reached[1]) || !builtinOperatorTakes(op, reached[0], reached[1]) ||
       noVectorCandidate(op, reached[0], reached[1]))
     return 1;
-  return builtinBetter && !fBetter ? 0 : -1;
+  // Two of one enumeration compare as such, and that built-in operator is no candidate beside a function of its parameter
+  // types that is no template's specialization ([over.match.oper] 3.3.4): Blender's `Axis::X <= axis` with `operator<=(Axis::Value,
+  // Axis::Value)`, ambiguous until 2026-12-22. The others take an enumeration promoted.
+  const bool enumComparison = operands.size() == 2 && reached[0]->kind == TyKind::Enum && reached[0] == reached[1] &&
+                              (op == P::EqEq || op == P::NotEq || op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq || op == P::Spaceship);
+  if (enumComparison && f->templateParams.empty() && ft->args[0] && ft->args[1] && types.unqualified(ft->args[0]) == reached[0] &&
+      types.unqualified(ft->args[1]) == reached[0])
+    return 1;
+  auto promoted = [&](const Ty* t) {
+    const Ty* underlying = t->kind == TyKind::Enum ? declaredUnderlying(t) : t;
+    return underlying && underlying->isKnown() ? types.promoted(types.unqualified(underlying)) : types.intType(32);
+  };
+  bool fBetter = false, builtinBetter = false;
+  for (size_t i = 0; i < operands.size(); ++i)
+  {
+    const Ty* t = types.unqualified(types.stripRef(operands[i]));
+    const int rank = conversionRank(operands[i], ft->args[i]);
+    int order = 0; // -1: f takes the operand better, 1: the built-in operator does
+    if ((t->kind == TyKind::Class) != (rank >= 4))
+      order = rank >= 4 ? 1 : -1;
+    else if (!contextualBool && !enumComparison && (reached[i]->isArithmetic() || reached[i]->kind == TyKind::Enum))
+    {
+      // Both by a conversion function: one function's two compare by what comes after it ([over.ics.rank] 3.3), nothing
+      // for an f that takes the enumeration and a promotion for the built-in operator. Both by a standard conversion:
+      // by its rank (3.2).
+      const Ty* param = promoted(reached[i]);
+      const int builtinRank = conversionRank(operands[i], param);
+      order = rank >= 4 ? compareUserDefined(operands[i], ft->args[i], rank, param, builtinRank)
+                        : std::max(rank, 1) < std::max(builtinRank, 1) ? -1 : std::max(rank, 1) > std::max(builtinRank, 1) ? 1 : 0;
+    }
+    fBetter = fBetter || order == -1;
+    builtinBetter = builtinBetter || order == 1;
+  }
+  return fBetter == builtinBetter ? -1 : fBetter ? 1 : 0;
 }
 
 auto GlobalScope::Impl::memberOperatorAgainstBuiltin(FunctionDecl* f, const Subst* subst, P op, const Ty* lhs, const Ty* rhs) -> int
