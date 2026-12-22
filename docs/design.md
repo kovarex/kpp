@@ -190,6 +190,11 @@ Clang's model, one file at a time with every name declared before its use, canno
   ([temp.arg.nontype] 2: `Pick<i32>`, `Pick<bool(Thing)>`), a class template's, an alias template's and a variable
   template's, in a type, in a qualifier and in an expression, and in an instance where the argument is one of the
   template's parameters (`Box<N>` of a constant N). A template template parameter takes a template.
+- A constant argument converts to its parameter's type as a converted constant expression does ([expr.const]): a
+  pointer to a function, to a member or to an object only by qualifications, a lost `noexcept` or nullptr, no scoped
+  enumerator to an integer, no integer to an enumeration or a pointer. Another one is an error where it is written,
+  "a template argument of type int64 Base::* does not convert to int32 Base::*, the type of Read's M"; a function
+  template it is written for is no candidate while the call has another.
 - **Explicit instantiations.** `template` with no parameters after it, at a file's top level or in a namespace, names an
   instance and declares and defines nothing ([temp.explicit]). `template class LuaStruct<MapSettings>;` builds every
   static member of the instance at startup, those of the classes nested in it too, and `template i32
