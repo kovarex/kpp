@@ -820,17 +820,18 @@
   }
   // Adds to every class's names the names its bases declare (transitively), which an unqualified
   // name in the class finds before a global one: a class deriving from ControllerProperties sees
-  // its `TimePoint`.
-  void addInheritedNames(ScopeNames& names, const std::map<std::string, ClassBases>& bases)
+  // its `TimePoint`. declaredToo: the ones that the class declares itself too, each behind the class's key.
+  void addInheritedNames(ScopeNames& names, const std::map<std::string, ClassBases>& bases, std::unordered_set<std::string>* declaredToo = nullptr)
   {
-    // The base's key: looked up from the class's enclosing scope outwards, as C++ finds it.
-    auto keyOf = [&](const std::string& base, std::string scope) -> std::string
+    // The base's key: looked up from the class's enclosing scope outwards, as C++ finds it. (The one of the class or the
+    // alias itself is none: `using Handle = Handle;`'s is the Handle further out.)
+    auto keyOf = [&](const std::string& base, std::string scope, const std::string& self) -> std::string
     {
       std::string written = base.rfind("::", 0) == 0 ? base.substr(2) : base;
       while (true)
       {
         std::string key = scope + written + "::";
-        if (names.count(key) || bases.count(key))
+        if (key != self && (names.count(key) || bases.count(key)))
           return key;
         if (scope.empty())
           return "";
@@ -848,7 +849,7 @@
         return;
       for (const std::string& base : it->second.bases)
       {
-        std::string baseKey = keyOf(base, it->second.enclosing);
+        std::string baseKey = keyOf(base, it->second.enclosing, key);
         if (baseKey.empty())
           continue;
         auto own = names.find(baseKey);
@@ -863,7 +864,12 @@
       gather(key, inherited[key]);
     }
     for (auto& [key, extra] : inherited)
-      names[key].insert(extra.begin(), extra.end());
+    {
+      auto& own = names[key];
+      for (const std::string& name : extra)
+        if (!own.insert(name).second && declaredToo)
+          declaredToo->insert(key + name);
+    }
   }
 
   // A file's namespaces and classes (and the class scope of out-of-line member definitions), by text range: where a name

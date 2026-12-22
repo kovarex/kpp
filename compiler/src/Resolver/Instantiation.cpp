@@ -3448,14 +3448,11 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       }
       if (l.found == Found::Local && l.decl && l.decl->when && l.decl->whenKnown == 0)
         return types.unknown(); // a local a false `when` declares: no type (the walk said so where it is used)
-      // An alias's own name in its type is what is around the alias, as C++ declares it after its type ([basic.scope.pdecl]
-      // 3): `using Option = Option<DataType>;`, and a typedef's, `typedef struct Pool<Titem, Tindex> Pool;` in a class nested
-      // in Pool (OpenTTD's PoolItem, whose members name the pool as Pool; until 2026-12-01 the typedef was its own type, no
-      // type, and each call through it was codegen's "a call that did not resolve"). And an elaborated name with template
-      // arguments names a class template's instance, never an alias found first (C++ finds none such, [dcl.type.elab] 4):
-      // `template <struct Pool<Titem, Tindex> *Tpool>` of that class.
-      if (aliasFound() && ((n->elaborated && n->name.parts.size() == 1 && n->name.parts[0].hasTemplateArgs) || isOwnAlias(l.decl, t)))
-        l = lookupPastAlias(l.decl, n->name, ctx.locals, depth + 1);
+      // An elaborated name with template arguments names a class template's instance, never an alias found first (C++ finds
+      // none such, [dcl.type.elab] 4): `template <struct Pool<Titem, Tindex> *Tpool>` in a class nested in Pool whose member
+      // `typedef struct Pool<Titem, Tindex> Pool;` is (OpenTTD's PoolItem).
+      if (n->elaborated && n->name.parts.size() == 1 && n->name.parts[0].hasTemplateArgs && aliasFound())
+        l = lookupPastAlias(l.decl, n->name.parts[0].symbol, depth + 1);
       if (n->name.parts.size() >= 2 && !n->name.last().hasTemplateArgs && n->name.parts[n->name.parts.size() - 2].hasTemplateArgs)
       {
         // `Num<I>::Type` with I still a parameter: the member of whichever specialisation the
@@ -5197,6 +5194,7 @@ auto GlobalScope::Impl::boundToElement(const Decl* d, const Subst* subst, Elemen
 auto GlobalScope::Impl::contextOfLocal(const Decl* d, const TypeContext& ctx, ElementSubsts& room) -> TypeContext
 {
   TypeContext own = ctx;
+  own.locals = localsBefore(d, ctx.locals, room.before);
   if (elementClosures && boundToElement(d, ctx.subst, room))
   {
     own.subst = &room.element;

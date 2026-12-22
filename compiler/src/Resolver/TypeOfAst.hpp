@@ -97,6 +97,7 @@
     locals.writtenIn = file;
     locals.code = d;
     locals.codeKnown = true;
+    locals.typeOf = LocalStack::aliasOf(d);
     return TypeContext{lexicalScopeOf(d), &locals, subst, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
   }
 

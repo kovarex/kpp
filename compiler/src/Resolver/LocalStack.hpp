@@ -39,7 +39,7 @@ struct LocalStack
   static constexpr uint32_t parameterInScope = UINT32_MAX - 3;
   // Code of d's, no locals yet: it sees the private names of the file it is written in (writtenIn) and those of the lists that
   // name it (code).
-  explicit LocalStack(const Decl* d) : writtenIn(d ? d->file : nullptr), code(d), codeKnown(d) {}
+  explicit LocalStack(const Decl* d) : writtenIn(d ? d->file : nullptr), code(d), codeKnown(d), typeOf(aliasOf(d)) {}
   // Code of file's in no declaration (an explicit instantiation's).
   explicit LocalStack(const ParsedFile* file) : writtenIn(file) {}
   // Code that is not known here, of file's where that is known.
@@ -55,12 +55,28 @@ struct LocalStack
     writtenIn = stack.writtenIn;
     code = stack.code;
     codeKnown = stack.codeKnown;
+    typeOf = stack.typeOf;
   }
   // The same code without its locals: for a name looked up past them, in a class's scope or a namespace's.
   LocalStack withoutLocals() const
   {
     LocalStack stack(writtenIn);
     stack.setCode(*this);
+    return stack;
+  }
+
+  // The same code before it declares the local d: with the locals declared earlier.
+  LocalStack before(const Decl* d) const
+  {
+    LocalStack stack = *this;
+    for (size_t i = items.size(); i-- > 0;)
+      if (items[i].decl == d)
+      {
+        stack.items.resize(i);
+        while (!stack.classFrames.empty() && stack.classFrames.back().floor > i)
+          stack.classFrames.pop_back();
+        break;
+      }
     return stack;
   }
 
@@ -107,6 +123,14 @@ struct LocalStack
   // variable, alias or enumeration whose type or value it is. Null: in no declaration, or not known here (codeKnown).
   const Decl* code = nullptr;
   bool codeKnown = true;
+  // The alias or the typedef of a class or a namespace whose type the code is, or a part of it: declared after its type
+  // ([basic.scope.pdecl] 3), so that its name there is what the scopes around it have (Impl::lookupUnqualified). Null: none.
+  const Decl* typeOf = nullptr;
+  // d if it is an alias or a typedef.
+  static const Decl* aliasOf(const Decl* d)
+  {
+    return d && (d->kind == NodeKind::UsingAliasDecl || (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))) ? d : nullptr;
+  }
   // The file whose lists' names are all seen: a list's own names are looked up so (resolveListedName), as `private(step)
   // struct State` beside `private(Belt) void step(State& state)` names a function private to another list of its file.
   const ParsedFile* listsOf = nullptr;

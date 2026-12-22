@@ -1,0 +1,198 @@
+// spec: an alias is declared after its type, as in C++ ([basic.scope.pdecl]): its own name there, `using Handle = Handle;`, alone, below a pointer or a reference, as a template's with arguments, as a qualifier or in a typedef, is what is found around the alias: of a class a base's member, an enclosing class's, then a namespace's or a using-directive's (design.md, names). In a template a base with a parameter in its arguments is not looked into
+// found in Unreal's NetStatsUtils.h, which has such an alias in a class, and SceneCulling.h, in a class nested in the one that has the name: "names itself" or, where a name further out was found first, another class, silently; `using Node = Node::Child;` never ended
+struct Handle
+{
+  i32 size() const { return 1; }
+};
+struct Block
+{
+  i32 size() const { return 2; }
+};
+struct Node
+{
+  struct Child
+  {
+    i32 size() const { return 3; }
+  };
+};
+enum class Mode { Global = 4 };
+template<typename T>
+struct Cell
+{
+  T value;
+  i32 size() const { return 5 + i32(sizeof(T)); }
+};
+
+namespace geo
+{
+  struct Handle
+  {
+    i32 size() const { return 10; }
+  };
+  struct Node
+  {
+    struct Child
+    {
+      i32 size() const { return 30; }
+    };
+  };
+  enum class Mode { Inner = 40 };
+  template<typename T>
+  struct Cell
+  {
+    T value;
+    i32 size() const { return 50 + i32(sizeof(T)); }
+  };
+
+  struct Constraints
+  {
+    using Handle = Handle;
+    using Mode = Mode;
+    using Block = Block;
+    using Cell = Cell<i16>;
+    i32 total() const { return Handle().size() + i32(Mode::Inner) + Block().size() + Cell().size(); }
+  };
+  struct Child
+  {
+    using Node = Node::Child;
+    i32 total() const { return Node().size(); }
+  };
+  struct Boxed
+  {
+    using Node = Cell<Node::Child>;
+    i32 total() const { return Node().value.size(); }
+  };
+  struct Typedefs
+  {
+    typedef Handle Handle;
+    i32 total() const { return Handle().size(); }
+  };
+  namespace detail
+  {
+    using Handle = Handle;
+    using Node = Node::Child;
+    i32 total() { return Handle().size() + Node().size(); }
+  }
+  i32 local()
+  {
+    using Handle = Handle;
+    using Cell = Cell<i32>;
+    return Handle().size() + Cell().size();
+  }
+  i32 inner()
+  {
+    struct Handle
+    {
+      i32 size() const { return 500; }
+    };
+    {
+      using Handle = Handle;
+      return Handle().size();
+    }
+  }
+}
+
+struct Culling
+{
+  struct Block
+  {
+    i32 size() const { return 20; }
+  };
+  struct Volume
+  {
+    using Block = Block;
+    i32 total() const { return Block().size(); }
+  };
+};
+
+struct Base
+{
+  struct Handle
+  {
+    i32 size() const { return 100; }
+  };
+};
+struct Derived : Base
+{
+  using Handle = Handle;
+  i32 total() const { return Handle().size(); }
+};
+
+template<typename T>
+struct Items
+{
+  struct Handle
+  {
+    i32 size() const { return 200; }
+  };
+};
+template<typename T>
+struct OfParameter : Items<T>
+{
+  using Handle = Handle; // (the global one: Items<T> is not looked into)
+  i32 total() const { return Handle().size(); }
+};
+template<typename T>
+struct OfKnown : Items<i32>
+{
+  using Handle = Handle;
+  i32 total() const { return Handle().size(); }
+};
+
+namespace __files
+{
+  struct Path
+  {
+    i32 size() const { return 2000; }
+  };
+}
+namespace files
+{
+  using namespace __files;
+  using Path = Path;
+  i32 total() { return Path().size(); }
+}
+
+template<typename T>
+struct Outer
+{
+  struct Item
+  {
+    T value;
+  };
+  struct Inner
+  {
+    using Item = Item;
+    i32 total() const { return i32(sizeof(Item) + sizeof(T)); }
+  };
+};
+
+struct Pointers
+{
+  using Block = Block*;
+  using Handle = const Handle&;
+  i32 total(Block block, Handle handle) const { return block->size() + handle.size(); }
+};
+
+struct Beside
+{
+  struct Handle
+  {
+    i32 size() const { return 600; }
+  };
+  enum class Mode { Own = 7 };
+  using Handle = Handle; // (the class beside it, as C's `typedef struct Handle {...} Handle;`)
+  using Mode = Mode;
+  i32 total() const { return Handle().size() + i32(Mode::Own); }
+};
+
+i32 main()
+{
+  std::println(geo::Constraints().total(), " ", geo::Child().total(), " ", geo::Boxed().total(), " ", geo::Typedefs().total());
+  std::println(geo::detail::total(), " ", geo::local(), " ", geo::inner());
+  std::println(Culling::Volume().total(), " ", Derived().total(), " ", OfParameter<i32>().total(), " ", OfKnown<i32>().total());
+  Block block;
+  Handle handle;
+  std::println(files::total(), " ", Outer<i16>::Inner().total(), " ", Pointers().total(&block, handle), " ", Beside().total());
+  return 0;
+}

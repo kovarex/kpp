@@ -4241,12 +4241,10 @@ auto GlobalScope::Impl::Walker::valueMismatchMessage(const std::string& mismatch
 
 auto GlobalScope::Impl::Walker::argumentsTemplate(NamedType* t, const Lookup& found, Span<Decl*>& params, size_t& first) -> Decl*
 {
-  // An alias's own name in its type, and an elaborated name, are what is around the alias, as convertType has them:
-  // `using Option = Option<DataType>;` names the base's member template Option (the game's LuaEventFiltersInstance).
+  // (an elaborated name with arguments is what is around an alias of its name, as convertType has it)
   Lookup l = found;
-  bool alias = l.decl->kind == NodeKind::UsingAliasDecl || (l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef));
-  if (alias && ((t->elaborated && t->name.parts.size() == 1) || Impl::isOwnAlias(l.decl, t)))
-    l = impl.lookupPastAlias(l.decl, t->name, &locals, 0);
+  if (t->elaborated && t->name.parts.size() == 1 && LocalStack::aliasOf(l.decl))
+    l = impl.lookupPastAlias(l.decl, t->name.parts[0].symbol, 0);
   if (!l.decl)
     return nullptr;
   Decl* def = l.decl->kind == NodeKind::ClassDecl && l.scope && l.scope->owner && l.scope->kind == ScopeKind::Class ? l.scope->owner : l.decl;

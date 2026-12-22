@@ -795,10 +795,6 @@
           case NodeKind::UsingAliasDecl:
           {
             recordVariantDeclaration(d, false);
-            // `using path = path;` in a namespace that a using-directive opens to the other path
-            // (Filesystem.hpp: `using namespace __fs;`): in C++ the alias's own name is not in
-            // scope in its type, in kpp it would name the alias itself; the type is qualified
-            // with the namespace the directive names (with `::` when there is none).
             auto* a = static_cast<UsingAliasDecl*>(d);
             Type* t = a->type;
             if (const SuperAlias* sa = superAliasOf(a))
@@ -858,17 +854,6 @@
                 ++to;
               remove(from, to - from);
               counts.add("alias of a member of its own name removed");
-            }
-            // (unless convertTokens wrote the scope that C++ finds it in, scopeBeforeLaterName: until 2026-12-22 `using Row = Row;`
-            // of a global Row in a namespace became `using Row = ::::Row;`)
-            else if (ownName && std::none_of(edits.begin(), edits.end(), [&](const Edit& e) { return e.offset == toks[t->token].offset && !e.text.empty(); }))
-            {
-              std::string qualifier;
-              for (Decl* other : decls)
-                if (other->kind == NodeKind::UsingDirectiveDecl)
-                  qualifier = nameText(static_cast<UsingDirectiveDecl*>(other)->name, symbols);
-              insert(toks[t->token].offset, qualifier + "::");
-              counts.add("alias of its own name qualified");
             }
             break;
           }

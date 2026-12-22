@@ -786,7 +786,7 @@
               return true;
       for (const ScopeRange& r : scopeRanges)
         if (r.begin <= offset && offset < r.end && r.key.size() > at.size() && r.key.compare(0, at.size(), at) == 0)
-          if (auto it = scopeNames->find(r.key); it != scopeNames->end() && it->second.count(name))
+          if (auto it = scopeNames->find(r.key); it != scopeNames->end() && it->second.count(name) && !ownAliasOf(offset, r.key, name))
             return true;
       return false;
     }
@@ -1074,6 +1074,52 @@
       return it != later.end() &&
              std::any_of(it->second.begin(), it->second.end(), [&](const LaterName& l) { return l.space == space && offset < l.from; });
     }
+    // The names in the type of a class's or a namespace's alias or typedef that are its own name, `using Handle = Handle;`,
+    // `typedef Node::Child Node;`, by the offset of each: there the alias is not declared yet ([basic.scope.pdecl] 3), so that
+    // C++ finds what its class inherits, what a using-directive finds or what is declared further out, as kpp does. The scope
+    // that declares it (its ScopeNames key). Until 2026-12-22 such a type was written `::Handle`, whatever C++ found: another
+    // class, silently, where a global one of the name is beside it. (A block's alias is a local from its end on:
+    // localTypeNames, localNames; a local class's has no ScopeNames key.)
+    std::unordered_map<uint32_t, std::string> aliasesOfTheirNames;
+    std::unordered_set<uint32_t> localClassAliases; // the first tokens of the aliases and typedefs that local classes declare
+    void collectAliasOfItsName(const Decl* d)
+    {
+      const bool alias = d->kind == NodeKind::UsingAliasDecl;
+      if (!alias && !(d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef) && !static_cast<const VariableDecl*>(d)->name.empty()))
+        return;
+      const uint32_t symbol = alias ? static_cast<const UsingAliasDecl*>(d)->name : static_cast<const VariableDecl*>(d)->name.last().symbol;
+      Type* type = alias ? static_cast<const UsingAliasDecl*>(d)->type : static_cast<const VariableDecl*>(d)->type;
+      if (symbol == UINT32_MAX || !type || d->token >= toks.size() || localClassAliases.count(d->token))
+        return;
+      const std::string name(symbols.name(symbol));
+      forEachNode(type, [&](Node* n)
+      {
+        const QualifiedName* named = n->kind == NodeKind::NamedType && !static_cast<NamedType*>(n)->elaborated ? &static_cast<NamedType*>(n)->name
+                                     : n->kind == NodeKind::NameExpr                                          ? &static_cast<NameExpr*>(n)->name
+                                                                                                              : nullptr;
+        if (!named || named->empty() || named->global || named->typeQualifier || named->parts[0].symbol != symbol || n->token >= toks.size() ||
+            spelling(n->token) != name)
+          return;
+        const uint32_t offset = toks[n->token].offset, begin = toks[d->token].offset;
+        const uint32_t end = d->endToken > d->token && d->endToken <= toks.size() ? endOffset(d->endToken - 1) : begin;
+        for (const auto* locals : {&localNames, &localTypeNames})
+          if (auto l = locals->find(name); l != locals->end())
+            if (std::any_of(l->second.begin(), l->second.end(), [&](const auto& range) { return begin <= range.first && range.first <= end; }))
+              return;
+        std::string scope;
+        for (const ScopeRange& r : scopeRanges)
+          if (r.begin <= offset && offset < r.end && r.key.size() > scope.size())
+            scope = r.key;
+        aliasesOfTheirNames.emplace(offset, std::move(scope));
+      });
+    }
+    // Whether the name at offset is that of the alias in whose type it is, which the scope of the ScopeNames key declares, and
+    // that scope has no other declaration of the name: none that a class inherits.
+    bool ownAliasOf(uint32_t offset, const std::string& key, const std::string& name) const
+    {
+      auto own = aliasesOfTheirNames.find(offset);
+      return own != aliasesOfTheirNames.end() && own->second == key && !(declaredAndInherited && declaredAndInherited->count(key + name));
+    }
     // Whether an unqualified `name` written at offset finds a declaration of the program before a
     // global one: a local or parameter of the function around it declared before, or a member of
     // a namespace or class around it (an out-of-line member's class, `void
@@ -1102,7 +1148,7 @@
         if (r.begin <= offset && offset < r.end && r.key.compare(0, at.size(), at) == 0)
         {
           auto it = scopeNames->find(r.key);
-          if (it != scopeNames->end() && it->second.count(name) && (!unit || unitDeclares(r.key, name)))
+          if (it != scopeNames->end() && it->second.count(name) && (!unit || unitDeclares(r.key, name)) && !ownAliasOf(offset, r.key, name))
             return true;
           for (const std::string& key : inlineNamespacesOf(r.key))
             if (auto own = scopeNames->find(key); own != scopeNames->end() && own->second.count(name) && (!unit || unitDeclares(key, name)))
@@ -1609,6 +1655,8 @@
           localClassMembers[std::string(symbols.name(name->parts[0].symbol))].push_back(whole);
         if (m->kind == NodeKind::ClassDecl)
           collectLocalClass(static_cast<ClassDecl*>(m));
+        if (m->kind == NodeKind::UsingAliasDecl || (m->kind == NodeKind::VariableDecl && (m->flags & DF_Typedef)))
+          localClassAliases.insert(m->token);
         auto* f = m->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(m) : nullptr;
         if (!f || !f->body || m->endToken == 0 || m->endToken > toks.size())
           continue;
@@ -3447,6 +3495,8 @@
                 friendNames[std::string(spelling(own))].push_back({toks[own].offset, endOffset(own)});
             }
         collectStreamClassRange(n);
+        if (!in.c && (n->kind == NodeKind::UsingAliasDecl || n->kind == NodeKind::VariableDecl))
+          collectAliasOfItsName(static_cast<Decl*>(n));
         if (n->kind == NodeKind::NameExpr)
           nameExprTokens.insert(n->token);
         else if (n->kind == NodeKind::LabelStmt)
@@ -4501,6 +4551,7 @@
     const CarriedTemplateDefaults* carriedTemplateDefaults = nullptr;
     const ScopeNames* scopeNames = nullptr;
     const ScopeNames* scopeTypeNames = nullptr; // each scope's names of namespaces and types (collectScopeNames' types)
+    const std::unordered_set<std::string>* declaredAndInherited = nullptr; // addInheritedNames' declaredToo
     // The files that declare each name of a namespace's scope, by the namespace's ScopeNames key and the name, the files
     // each file includes, and this file's index among them (convertToKpp): what its translation unit declares
     // (unitDeclares, which keeps the files it reaches in unitFiles once asked).

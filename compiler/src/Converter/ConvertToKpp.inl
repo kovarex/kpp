@@ -4069,7 +4069,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             std::string(f->file->text.substr(toks[assign + 1].offset, toks[end - 1].offset + toks[end - 1].length - toks[assign + 1].offset)).c_str(), place.c_str());
     ++convertErrors;
   }
-  addInheritedNames(scopeNames, classBases);
+  std::unordered_set<std::string> declaredAndInherited;
+  addInheritedNames(scopeNames, classBases, &declaredAndInherited);
   addInheritedNames(scopeTypeNames, classBases);
   variants.inPlaceClasses.insert(macroInPlaceTakers.begin(), macroInPlaceTakers.end());
   resolveInPlaceAliases(variants);
@@ -5421,6 +5422,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     if (auto kept = keptCLibraries.find(in.path.parent_path().filename().string()); kept != keptCLibraries.end())
       fc.keptCLibraries = &kept->second;
     fc.scopeNames = &scopeNames;
+    fc.declaredAndInherited = &declaredAndInherited;
     fc.scopeTypeNames = &scopeTypeNames;
     fc.namespaceNameFiles = &namespaceNameFiles;
     fc.namespaceFiles = &namespaceFiles;
