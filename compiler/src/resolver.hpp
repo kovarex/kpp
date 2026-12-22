@@ -1073,6 +1073,8 @@ public:
   // initializer (a local, a member, an element, `E()`, `E{}`) by its default constructor; `E(x)` of one number or
   // enumeration value stays the conversion. chooseConstructor chooses among them.
   EnumDecl* enumWithConstructors(const Ty* t);
+  // Whether t is the closure type of a lambda with captures, which has no default constructor ([expr.prim.lambda.closure] 13).
+  bool closureHasCaptures(const Ty* t);
   // Which conversion operator of class `from` (own or a base's, the class first, then each base
   // level) a conversion runs (design.md 24: one rule for codegen, the interpreter and the checker), or
   // null. ToType: to `to` (implicit, or an explicit cast with explicitCast): the operator to `to`

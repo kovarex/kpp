@@ -1126,7 +1126,7 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
       return u->kind != TyKind::Function && u->kind != TyKind::Void;
     return isArithmeticKind(u) || u->kind == TyKind::Pointer || u->kind == TyKind::MemberPointer || u == types.nullptrType();
   }
-  // std::is_empty_v: a class with no data member, no virtual function and only empty bases (a closure without captures).
+  // std::is_empty_v: a class with no data member, no virtual function and only empty bases (a closure that captures nothing).
   if (name == "isEmpty")
   {
     const Ty* t = one();
@@ -1135,8 +1135,8 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
     const Ty* u = types.unqualified(t);
     if (u->kind == TyKind::Lambda)
     {
-      LambdaExpr* l = lambdaOf(u);
-      return l && l->captures.empty() && !l->defaultCapture ? std::optional<bool>(true) : std::nullopt;
+      std::optional<std::vector<ClosureSlot>> slots = closureSlots(u);
+      return slots ? std::optional<bool>(slots->empty()) : std::nullopt;
     }
     if (u->kind != TyKind::Class)
       return false;

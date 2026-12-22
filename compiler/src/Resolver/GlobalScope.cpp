@@ -2967,6 +2967,8 @@ EnumDecl* GlobalScope::enumWithConstructors(const Ty* t)
   return impl->enumWithConstructors(t);
 }
 
+bool GlobalScope::closureHasCaptures(const Ty* t) { return impl->closureWithCaptures(t) != nullptr; }
+
 FunctionDecl* GlobalScope::chooseConversion(const Ty* from, const Ty* to, ConversionKind kind, bool explicitCast, const Ty** foundIn, TemplateArgs* opArgs,
                                             bool contextualBool)
 {

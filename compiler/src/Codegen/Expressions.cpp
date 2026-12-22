@@ -1075,6 +1075,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         statementTemps.push_back({addr, t});
         return {addr, t, true};
       }
+      if (e->ty && isLambda(e->ty))
+        return constructClosure(e->ty, Span<Expr*>{&static_cast<CastExpr*>(e)->operand, 1}, "", e); // `(D)f`: a copy
       return explicitConvert(rvalue(static_cast<CastExpr*>(e)->operand), e->ty, e);
     case NodeKind::NamedCastExpr:
     {
@@ -1101,6 +1103,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         statementTemps.push_back({addr, t});
         return {addr, t, true};
       }
+      if (c->castKind == Kw::static_cast_ && e->ty && isLambda(e->ty))
+        return constructClosure(e->ty, Span<Expr*>{&c->operand, 1}, "", e); // `static_cast<D>(f)`: a copy
       if (c->castKind != Kw::reinterpret_cast_ && e->ty && e->ty->isReference() && types.unqualified(types.stripRef(e->ty))->kind == TyKind::Array)
       {
         // `static_cast<A&&>(a)` with `A` = `const char (&)[6]` (forward's cast, a string literal to a forwarding template): the
@@ -1141,6 +1145,8 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         statementTemps.push_back({addr, t});
         return {addr, t, true};
       }
+      if (isLambda(t))
+        return constructClosure(t, c->args, "", e);
       if (t->kind == TyKind::Array) // (arrayTemporary makes one for a reference to an array, an aggregate's reference member and a pointer parameter: isArrayBraces)
         unsupported(e, "a temporary array (`" + types.toString(t, &symbols) + "{...}`) other than for a reference to an array or a pointer parameter");
       if (t->kind == TyKind::Vector && c->braced)

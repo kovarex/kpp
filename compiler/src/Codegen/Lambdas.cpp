@@ -661,6 +661,11 @@ auto codegen::Emitter::initializeClosure(const std::string& addr, const Ty* t, E
       unsupported(at, "a call that built its closure result somewhere else than the object it initialises");
     return;
   }
+  if (inner && inner->kind == NodeKind::FunctionalCastExpr && inner->ty && !inner->ty->isReference() && types.unqualified(inner->ty) == types.unqualified(t))
+  {
+    constructClosure(t, static_cast<FunctionalCastExpr*>(inner)->args, addr, at); // `D copy = D{f};`
+    return;
+  }
   auto closureOf = [&](Expr* x)
   {
     return x && x->ty && withCurrentArgs(types.unqualified(types.stripRef(x->ty))) == withCurrentArgs(types.unqualified(t));
@@ -707,6 +712,31 @@ auto codegen::Emitter::initializeClosure(const std::string& addr, const Ty* t, E
     return;
   }
   copyClosure(addr, v.text, t, at, v.isTemporary || movable(init));
+}
+
+auto codegen::Emitter::constructClosure(const Ty* t, Span<Expr*> args, const std::string& into, Node* at) -> Value
+{
+  t = types.unqualified(t);
+  if (args.size() == 1 && args[0] && args[0]->kind == NodeKind::BraceInitExpr)
+    args = static_cast<BraceInitExpr*>(args[0])->args;
+  Expr* pack = args.size() == 1 && isPackExpansion(args[0]) ? static_cast<UnaryExpr*>(args[0])->operand : nullptr;
+  size_t given = pack ? packElementCount(pack, at) : args.size();
+  if (given > 1)
+    unsupported(at, "a lambda's closure made from several values");
+  if (given == 0 && global.closureHasCaptures(withCurrentArgs(t)))
+    fail(at, "this lambda's closure has no default constructor: it has captures");
+  std::string addr = into.empty() ? newObjectSlot(t, at) : into;
+  if (given == 0)
+    storeZero(t, addr, at);
+  else if (pack)
+    forEachPackElement(pack, at, [&](size_t) { initializeClosure(addr, t, pack, at); });
+  else
+    initializeClosure(addr, t, args[0], at);
+  if (!into.empty())
+    return {addr, t, false};
+  if (needsDestruction(t, at))
+    statementTemps.push_back({addr, t});
+  return {addr, t, true};
 }
 
 auto codegen::Emitter::requireSameClosure(const Ty* given, const Ty* closure, bool reference, Node* at) -> void

@@ -124,6 +124,10 @@
     // for `move(f)`).
     void initializeClosure(const std::string& addr, const Ty* t, Expr* init, Node* at);
 
+    // `D()`, `D{}`, `D(f)`, `static_cast<D>(f)` of a lambda's closure type D: the closure without captures it makes, or a
+    // copy of f (its move from `move(f)`), in the object at into, else in a temporary of the statement's.
+    Value constructClosure(const Ty* t, Span<Expr*> args, const std::string& into, Node* at);
+
     // Fails when given, a closure, is another lambda's than closure (the type a closure variable, a
     // parameter or a reference wants): C++ has no conversion between two lambdas' closures, the
     // checker lets one through, and taking one's bytes for the other's ran the wrong lambda's body.
