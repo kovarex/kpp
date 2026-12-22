@@ -4125,17 +4125,39 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
     // arguments pick, as the instance written out finds it. Until 2026-11-22 the primary's scope its entry has, so
     // `using P = Pick<...>;` then `P::value` was the primary's member, silently (TTupleIndex<...>::Value 0); a typedef's
     // until 2026-12-02 (`typedef Pick<T*> P;` in a class template, then `P::value`: the primary's, silently).
-    if (step.scope && step.scope->kind == ScopeKind::Class && step.decl && (step.decl->kind == NodeKind::UsingAliasDecl || plainAliasType(step.decl)))
+    // And inside the class or enumeration that only the arguments give, `template<typename T> using SequenceOf =
+    // decltype(toSequence<T>());`, whose entry has no scope: `SequenceOf<f32>::At<0>`. (Until 2026-12-22 nothing was found
+    // there, and a member template's instance was a type of no declaration, which the check said nothing of: Blender's
+    // soa_component_t.)
+    if (step.decl && (step.scope ? step.scope->kind == ScopeKind::Class && (step.decl->kind == NodeKind::UsingAliasDecl || plainAliasType(step.decl))
+                                 : step.decl->kind == NodeKind::UsingAliasDecl && part.hasTemplateArgs))
       if (const Ty* at = memberAliasTy ? memberAliasTy : typeOfTypeDecl(step.decl, step, part, own, depth + 1);
-          at && at->kind == TyKind::Class && at->decl && !types.isDependent(at))
-        if (const Ty* picked = resolveSpecialization(types.unqualified(at), depth + 1); picked && picked->decl)
-          if (Scope* inside = classScopeOf(picked); inside && inside != step.scope)
-          {
-            current = inside;
-            currentTy = picked;
-            out = step;
-            continue;
-          }
+          at && at->decl && !types.isDependent(at) && (step.scope || !(at->decl->attributes & ATTR_Draft)))
+      {
+        if (at->kind == TyKind::Class)
+          if (const Ty* picked = resolveSpecialization(types.unqualified(at), depth + 1); picked && picked->decl)
+            if (Scope* inside = classScopeOf(picked))
+            {
+              if (inside == step.scope)
+                // (so that its bases are the ones the arguments pick: `Any<Ts...>::value` with `template<typename... Ts> using
+                // Any = std::Disjunction<Ts...>;`, whose base is a std::Conditional; until 2026-12-22 no constant there)
+                stepTy = picked;
+              else
+              {
+                current = inside;
+                currentTy = picked;
+                out = step;
+                continue;
+              }
+            }
+        if (!step.scope && at->kind == TyKind::Enum && at->decl->ownScope)
+        {
+          current = at->decl->ownScope;
+          currentTy = nullptr;
+          out = step;
+          continue;
+        }
+      }
     // `using typename Base<T>::Inner;` in a class template, then `This::Inner::tag`, `Holder<i32[4]>::Kind::count` or a bare
     // `Inner::tag` in the instance's code: the class or enum the using-declaration names as the instance has it, in the
     // specialization its qualifier's arguments pick, as `Base<T>::Inner::tag` written out finds it. Until 2026-12-14 the

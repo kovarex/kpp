@@ -1,0 +1,43 @@
+// spec: a member of the class that an alias template of a decltype gives is found through it under the alias's arguments, a member template's instance too: `SequenceOf<f32>::At<0>` with `template<typename T> using SequenceOf = decltype(toSequence<T>());` (C++ [temp.alias] 2, [dcl.type.decltype]; design.md 8.4)
+// found by Blender's soa_component_t (BLI_structure_of_array.hh): such a type was of no declaration, without an error from the check, and a member function that requires a constant of it was "cannot be evaluated"
+template<typename... T>
+struct Sequence
+{
+  template<i32 I> using At = std::TupleElementType<I, std::Tuple<T...>>;
+  template<i32 I> struct Row { i16 cells[I]; };
+  template<i32 I> static constexpr i32 plus = i32(sizeof...(T)) + I;
+  template<i32 I> static i32 times() { return i32(sizeof...(T)) * I; }
+  static constexpr i32 count = i32(sizeof...(T));
+};
+enum class Kind { Plain, Named = 7 };
+template<typename T> struct Holder { Kind kind = Kind::Plain; T value = {}; };
+template<typename T> auto toSequence() { return Sequence<T, i8, T>(); }
+template<typename T> using SequenceOf = decltype(toSequence<T>());
+template<typename T> using KindOf = decltype(Holder<T>::kind);
+template<typename T> using Pointed = std::RemoveCvRef<decltype(*std::declval<T>())>;
+template<typename T, i32 I> using PartOf = SequenceOf<T>::At<I>;
+template<typename T, i32... I>
+constexpr bool allSame(std::IntegerSequence<i32, I...>) { return (std::isSame<PartOf<T, 0>, PartOf<T, I>> && ...); }
+template<typename T> constexpr bool homogeneous = allSame<T>(std::MakeIntegerSequence<i32, 3>());
+
+template<typename T>
+struct Pointers
+{
+  PartOf<T, 0> parts[3] = {};
+  PartOf<T, 0>* at(i32 i) requires homogeneous<T> { return this.parts + i; }
+  i32 at(i32 i) const requires (!homogeneous<T>) { return -i; }
+  SequenceOf<T>::Row<4> row() const { return {}; }
+};
+
+int main()
+{
+  std::println(sizeof(SequenceOf<f64>::At<0>), " ", sizeof(SequenceOf<f64>::At<1>), " ", sizeof(SequenceOf<f32>::Row<5>));
+  std::println(SequenceOf<f32>::plus<3>, " ", SequenceOf<f32>::times<4>(), " ", SequenceOf<f32>::count);
+  SequenceOf<f32>::At<2> half = 2.5f;
+  Pointed<Sequence<i8, i64>*>::At<1> large = i64(1) << 40;
+  std::println(half, " ", large, " ", i32(KindOf<i8>::Named));
+  Pointers<i8> same;
+  Pointers<f32> mixed;
+  std::println(homogeneous<i8>, " ", homogeneous<f32>, " ", same.at(2) - same.at(0), " ", mixed.at(2), " ", sizeof(mixed.row()));
+  return 0;
+}
