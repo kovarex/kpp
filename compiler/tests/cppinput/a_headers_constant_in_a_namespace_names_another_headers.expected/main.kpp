@@ -1,0 +1,13 @@
+namespace app::editor {
+private bool same(const char* a, const char* b) { return strcmp(a, b) == 0; }
+private f32 toolbar() { return COLUMN + MARGIN; }
+private u32 ids() { return ALL_IDS; }
+}
+i32 main()
+{
+  if (!app::editor::same(SEPARATOR, "--"))
+    return 1;
+  if (app::editor::toolbar() != 72.0f || app::ui::width() != 72.0f)
+    return 2;
+  return app::editor::ids() == 0xffffffffu ? 0 : 3;
+}

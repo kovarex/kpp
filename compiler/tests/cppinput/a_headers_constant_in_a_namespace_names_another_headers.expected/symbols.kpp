@@ -1,0 +1,3 @@
+const auto SYMBOL_DASH = "--";
+const auto ICON_HEIGHT = 32;
+const auto ICON_LARGE = (ICON_HEIGHT * 2);

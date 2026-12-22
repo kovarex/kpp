@@ -4508,6 +4508,9 @@
     // The names of the object-like macros that the converted files give two or more texts (convertToKpp): a header's
     // macro constant in a namespace is written before the namespace where its name has one text.
     const std::set<std::string>* macroNamesOfSeveralTexts = nullptr;
+    // The names of the object-like macros of the program's headers whose one text is a value of literals (convertToKpp,
+    // isValueOfLiterals): constants of the program, which a constant's value may name wherever it goes.
+    const std::set<std::string>* literalMacroConstants = nullptr;
     // The names the converted files declare functions by, members' too (convertToKpp): where the program declares
     // one, the macro of that name the conversion knows (knownFunctionMacros, argumentMacros) is not defined, as C++
     // could not declare it otherwise (Unreal's FWindowsPlatformAtomics::InterlockedIncrement, after winnt.h's macro

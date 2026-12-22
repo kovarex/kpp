@@ -870,10 +870,12 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // macro constant in a namespace goes before the namespace, as a constant of the program, where its name has one text
   // (macroNamesOfSeveralTexts).
   std::map<std::string, std::string> objectMacroTexts;
-  std::set<std::string> macroNamesOfSeveralTexts;
+  std::set<std::string> macroNamesOfSeveralTexts, headerMacroNames;
   for (const auto& [key, k] : inputByPath)
   {
     std::string_view t = inputs[k].text;
+    const std::string extension = inputs[k].path.extension().string();
+    const bool headerFile = extension != ".cpp" && extension != ".cc" && extension != ".c";
     for (size_t at = t.find("define"); at != std::string_view::npos; at = t.find("define", at + 6))
     {
       size_t hash = at;
@@ -924,9 +926,28 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         std::string text = a == std::string::npos ? std::string() : collapsedSpaces(body.substr(a, b - a + 1));
         if (auto [it, added] = objectMacroTexts.emplace(std::string(t.substr(n, e - n)), text); !added && it->second != text)
           macroNamesOfSeveralTexts.insert(it->first);
+        if (headerFile)
+          headerMacroNames.insert(std::string(t.substr(n, e - n)));
       }
     }
   }
+  // Those of the headers whose one text is a value of literals and of such macros' names (literalMacroConstants): constants
+  // of the program.
+  std::set<std::string> literalMacroConstants, macrosRead;
+  std::function<bool(const std::string&)> literalMacro = [&](const std::string& name)
+  {
+    // (one read before is a constant or none; one that its own text names, by others' texts too, is none)
+    if (!macrosRead.insert(name).second)
+      return literalMacroConstants.count(name) != 0;
+    auto macro = objectMacroTexts.find(name);
+    if (macro == objectMacroTexts.end() || macro->second.empty() || macroNamesOfSeveralTexts.count(name) || !headerMacroNames.count(name) ||
+        !isValueOfLiterals(macro->second, literalMacro))
+      return false;
+    literalMacroConstants.insert(name);
+    return true;
+  };
+  for (const auto& [name, macro] : objectMacroTexts)
+    literalMacro(name);
   // The names of the values the converted files declare that may differ between an object-like macro's definition and a
   // use, or from one use to the next: a variable that is no constant, a local (each call's, a const one too), a data
   // member (each object's), a parameter, a binding, a template's constant parameter. A macro whose body names one is
@@ -5064,6 +5085,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.functionMacroNames = &functionMacroNames;
     fc.varyingNames = &varyingNames;
     fc.macroNamesOfSeveralTexts = &macroNamesOfSeveralTexts;
+    fc.literalMacroConstants = &literalMacroConstants;
     fc.declaredFunctionNames = &declaredFunctionNames;
     fc.cSystemDeclarations = &cSystemDeclarations;
     fc.cSystemTypes = &cSystemTypes;

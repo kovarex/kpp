@@ -1085,6 +1085,38 @@
   bool callsMacroOfNoConstant(const std::string& body, const FunctionMacroLookup& functions, const std::map<std::string, std::string>& objects,
                               const std::set<std::string>* functionMacroNames, const std::set<std::string>* varyingNames, int depth = 0);
 
+  // Whether an object-like macro's text, without its comments, is a value of literals: numbers, strings and characters, a
+  // null pointer's and a truth value's words, the names of built-in types (a cast) and the names that `named` takes.
+  template<typename Named>
+  bool isValueOfLiterals(const std::string& text, Named named)
+  {
+    static const std::set<std::string> words = {"NULL",     "nullptr",  "true",     "false",    "unsigned",  "signed",  "bool",     "char",
+                                                "short",    "int",      "long",     "float",    "double",    "size_t",  "wchar_t",  "char8_t",
+                                                "char16_t", "char32_t", "int8_t",   "int16_t",  "int32_t",   "int64_t", "uint8_t",  "uint16_t",
+                                                "uint32_t", "uint64_t", "intptr_t", "uintptr_t"};
+    for (size_t k = 0; k < text.size();)
+      if (text[k] == '"' || text[k] == '\'')
+      {
+        size_t e = text.find(text[k], k + 1);
+        k = e == std::string::npos ? text.size() : e + 1;
+      }
+      else if (isdigit((unsigned char)text[k]))
+        while (k < text.size() && (isIdentChar(text[k]) || text[k] == '.'))
+          ++k;
+      else if (isalpha((unsigned char)text[k]) || text[k] == '_')
+      {
+        size_t e = k;
+        while (e < text.size() && isIdentChar(text[e]))
+          ++e;
+        if (std::string word = text.substr(k, e - k); !words.count(word) && !named(word))
+          return false;
+        k = e;
+      }
+      else
+        ++k;
+    return true;
+  }
+
   // Whether the text of an object-like macro that the conversion writes out at its uses (objects: those macros' texts,
   // by name) is a value that can be no constant: it reads a member or an element, calls a function, names a value that
   // may vary or the place of its use (namesPlaceOfUse) or starts an insertion into a stream, is an operation whose
