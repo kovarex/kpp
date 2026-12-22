@@ -1,0 +1,54 @@
+// spec: a member that is defined twice is an error at the second definition, as in C++ ([basic.def.odr] 1), also where both stand outside its class: a function, a constructor, a conversion function, a class template's member and a member template, a specialization of a member for one instance, and a static data member, a specialization of its template for one type too.
+// found 2026-12-22 by Blender's first link (abseil's `uint128::operator long double() const` beside the one for double, one type in kpp): until then a template's first definition ran and a static data member had the last, without a word, and LLVM refused two functions of one name.
+// error: member_defined_twice_outside_its_class_is_an_error.kpp:25: error: the function area is defined twice (first at line 24)
+// error: member_defined_twice_outside_its_class_is_an_error.kpp:27: error: the function Plain is defined twice (first at line 26)
+// error: member_defined_twice_outside_its_class_is_an_error.kpp:29: error: this conversion operator is defined twice (first at line 28)
+// error: member_defined_twice_outside_its_class_is_an_error.kpp:31: error: the function put is defined twice (first at line 30)
+// error: member_defined_twice_outside_its_class_is_an_error.kpp:43: error: the function size is defined twice (first at line 42)
+// error: member_defined_twice_outside_its_class_is_an_error.kpp:44: error: the function kept is defined twice (first at line 39)
+// error: member_defined_twice_outside_its_class_is_an_error.kpp:47: error: the function size is defined twice (first at line 45)
+// error: member_defined_twice_outside_its_class_is_an_error.kpp:33: error: the variable most is defined twice (first at line 32)
+// error: member_defined_twice_outside_its_class_is_an_error.kpp:49: error: the variable count is defined twice (first at line 48)
+// error: member_defined_twice_outside_its_class_is_an_error.kpp:52: error: the variable count is defined twice (first at line 50)
+struct Plain
+{
+  Plain(i32 side);
+  i32 area();
+  i32 area() const;
+  implicit operator f64() const;
+  template<typename T> i32 put(T);
+  static i32 most;
+  i32 side;
+};
+i32 Plain::area() const { return this.side; }
+i32 Plain::area() { return this.side * this.side; }
+i32 Plain::area() { return 0; }
+Plain::Plain(i32 given) : side(given) {}
+Plain::Plain(i32 other) : side(other + 1) {}
+implicit Plain::operator f64() const { return 1; }
+implicit Plain::operator double() const { return 2; }
+template<typename T> i32 Plain::put(T) { return 1; }
+template<typename U> i32 Plain::put(U) { return 2; }
+i32 Plain::most = 1;
+i32 Plain::most = 2;
+
+template<typename T>
+struct Box
+{
+  i32 size() const;
+  i32 kept(T) { return 0; }
+  static i32 count;
+};
+template<typename T> i32 Box<T>::size() const { return 1; }
+template<typename U> i32 Box<U>::size() const { return 2; }
+template<typename T> i32 Box<T>::kept(T) { return 1; }
+template<> i32 Box<f64>::size() const { return 3; }
+template<> i32 Box<f32>::size() const { return 4; }
+template<> i32 Box<double>::size() const { return 5; }
+template<typename T> i32 Box<T>::count = 1;
+template<typename U> i32 Box<U>::count = 2;
+template<> i32 Box<f64>::count = 3;
+template<> i32 Box<f32>::count = 4;
+template<> i32 Box<double>::count = 5;
+
+i32 main() { return 0; }

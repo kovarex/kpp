@@ -2638,6 +2638,31 @@ auto GlobalScope::Impl::Walker::checkDefinedOnce(FunctionDecl* f) -> void
                                               Impl::placeFrom(file, first->file, first->token) + ")");
 }
 
+auto GlobalScope::Impl::Walker::checkSaidOnce(Decl* d) -> void
+{
+  if (activeSubst || probing || !file || file->isImported || d->when)
+    return;
+  std::string what;
+  if (d->kind == NodeKind::FunctionDecl)
+  {
+    auto* f = static_cast<FunctionDecl*>(d);
+    const bool specialization = Impl::isFunctionSpecialization(f);
+    if (!f->body || f->condition || f->name.empty() || (f->name.parts.size() < 2 && !specialization))
+      return;
+    what = f->name.last().special == 3 ? std::string("this conversion operator")
+                                       : (specialization ? "this specialization of " : "the function ") + impl.namePartText(f->name.last());
+  }
+  else
+  {
+    const QualifiedName& name = d->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(d)->name : static_cast<VariableDecl*>(d)->name;
+    if (name.parts.size() != 1 || !name.last().hasTemplateArgs || (d->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(d)->isDefinition))
+      return;
+    what = "this specialization of " + impl.namePartText(name.last());
+  }
+  if (const Decl* first = impl.definedBefore(d))
+    impl.reportCheckerError(file, d->token, what + " is defined twice (first at " + Impl::placeFrom(file, first->file, first->token) + ")");
+}
+
 auto GlobalScope::Impl::Walker::checkArrayBounds(VariableDecl* v) -> void
 {
   if (probing || !file || file->isImported || (v->flags & DF_Typedef) || (inGenericTemplate() && !activeSubst) || undecidedBranches > 0)
@@ -19513,6 +19538,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
           checkNotNumberName(n.last().symbol, d->token, (d->flags & DF_Typedef) ? nullptr : d);
         checkSpecializationNames(d, n);
         checkVariableSpecializationDeducible(static_cast<VariableDecl*>(d));
+        checkSaidOnce(d);
       }
       break;
     case NodeKind::UsingAliasDecl:
@@ -19637,6 +19663,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
           walkNode(a);
         inSpecializationPattern = savedPattern;
         checkSpecializationDeducible(c);
+        checkSaidOnce(c);
       }
       // The class's own checks below (a struct's polymorphic base, its destructor's exception specification against its
       // bases' and members', a typed union's special members, its final bases) read the member lists of its bases and of its
@@ -19792,6 +19819,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       walkExpr(f->requiresClause);
       walkExpr(f->condition);
       checkDefinedOnce(f);
+      checkSaidOnce(f);
       checkSpecializesTemplate(f);
       checkTestDeclaration(f);
       checkRefQualifierMix(f);

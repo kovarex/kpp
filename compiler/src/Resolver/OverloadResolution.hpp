@@ -623,6 +623,22 @@
   // them) and its requires clause.
   std::string writtenConstraint(Span<Decl*> params, size_t first, const Expr* clause, bool qualified);
 
+  // The definition that d says again, an earlier one of its name and scope ([basic.def.odr] 1), null where it says none: the
+  // same specialization of a class, a variable or a function template, or the same function, d being a member defined outside its
+  // class. (Two classes, variables or functions of one scope's own are topLevelClashes' and Walker::checkDefinedOnce's, two
+  // definitions of a static data member finishIndex's.) Found for all the specializations of a name, or all the members of a
+  // class, the first time one of them asks, and kept: a name may have thousands of specializations.
+  const Decl* definedBefore(Decl* d);
+  using Repeats = std::unordered_map<const Decl*, const Decl*>; // (each later one with the first)
+  void repeatedSpecializations(const std::vector<Entry>& entries, Repeats& out);
+  void repeatedMembers(Scope* cls, Repeats& out);
+  // definitions: functions of one name, those defined in class cls's scope (null: in a namespace's) and outside it; templates:
+  // the function templates of the name, which the explicit specializations among them are of.
+  void repeatedFunctions(std::vector<FunctionDecl*>& definitions, const std::vector<FunctionDecl*>& templates, Decl* cls, Repeats& out);
+  bool definesAgain(FunctionDecl* a, FunctionDecl* b, Decl* cls); // (two members of cls, both defined outside it or one of them)
+  std::mutex repeatsMutex;
+  std::map<std::array<const void*, 3>, std::unique_ptr<Repeats>> repeatsOf; // (forgetMergedOverloads)
+
   // A closure type's call operator as a member function ([expr.prim.lambda.closure] 4), so that a
   // member lookup finds it and overload resolution ranks it beside any other candidate (`using
   // Ts::operator()...;` in a class derived from closures, the overload-set idiom): a declaration

@@ -6559,7 +6559,7 @@ auto GlobalScope::Impl::argumentKindFits(const Ty* t, const TemplateParamDecl* p
   return t->kind == TyKind::Value || constantParam || t->kind == TyKind::DependentMember; // `T::value` may be either
 }
 
-auto GlobalScope::Impl::specializationMatches(FunctionDecl* f, FunctionDecl* spec, const Subst* args) -> bool
+auto GlobalScope::Impl::specializationMatches(FunctionDecl* f, FunctionDecl* spec, const Subst* args, Subst* found) -> bool
 {
   if ((f->flags & (DF_Const | DF_Volatile)) != (spec->flags & (DF_Const | DF_Volatile)) || f->refQualifier != spec->refQualifier)
     return false; // (`template<> int Box::get<int>() const` and a `get` that is not const: another function's)
@@ -6634,6 +6634,8 @@ auto GlobalScope::Impl::specializationMatches(FunctionDecl* f, FunctionDecl* spe
       return false;
   if (!args && constrained(f) && !constraintsHold(f, written))
     return false; // (a call's arguments met them)
+  if (found)
+    *found = written;
   const Ty* expected = declaredTypeOf(f, &written, 0);
   if (expected == st)
     return true;
@@ -6656,6 +6658,24 @@ auto GlobalScope::Impl::specializationMatches(FunctionDecl* f, FunctionDecl* spe
     if (expected->args[i] != st->args[i])
       return false;
   return convertType(writtenReturn, ctx, 0) == expected->inner;
+}
+
+auto GlobalScope::Impl::ofOneInstance(const Decl* d, const QualifiedName& qualifier, const Scope* cls) -> bool
+{
+  if (!cls || cls->kind != ScopeKind::Class || !cls->owner || effectiveParams(cls->owner).empty())
+    return false;
+  Subst own;
+  for (Decl* p : d->templateParams)
+    own.pairs.push_back({p, types.param(p)});
+  bool written = false;
+  for (const NamePart& part : qualifier.parts)
+    for (Node* a : part.templateArgs)
+    {
+      if (mentionsBound(a, own))
+        return false;
+      written = true;
+    }
+  return written;
 }
 
 auto GlobalScope::Impl::specializesAnother(FunctionDecl* f, FunctionDecl* spec) -> bool

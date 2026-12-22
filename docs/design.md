@@ -4500,6 +4500,14 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
   beside it may name it: `typedef struct Node {...} Node;`). An enum class names each enumerator once, and a typed
   union each alternative. A specialization of a static data member template declared in the class (`values<Named<T>>`
   beside `values`) declares no name of its own.
+- **What is written outside its scope is defined once, too** ([basic.def.odr] 1). A second explicit or partial
+  specialization of a class, a variable or a function template for the same arguments, and a second definition of a
+  member function, a member template, a constructor, a conversion operator, a static data member or a member's
+  specialization for one instance, are errors in whichever file they stand: "this specialization of Rank is defined twice
+  (first at line 12)". A specialization of a static data member without an initializer only declares it where another
+  gives it a value ([temp.expl.spec] 14). kpp does not take yet a class, a class template or a static data member
+  template of a class template specialized for one instance of it (`template<> struct Outer<f64>::Inner {...}`), nor a
+  partial specialization of the latter outside the class: errors that say so.
 - **Argument-dependent lookup, as in C++.** An unqualified call `f(args)`, and an operator, also finds the functions
   of its name that the namespaces associated with its arguments declare ([basic.lookup.argdep]): the innermost
   enclosing namespace of each argument's class or enumeration (through pointers, references and arrays), of its

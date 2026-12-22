@@ -1,0 +1,24 @@
+// spec: what kpp does not support yet of C++'s specializations of members ([temp.expl.spec] 15 to 17) is an error, never another meaning: a class or a class template in a class template, or a static data member template of one, specialized for one instance of the class around it, and a partial specialization of the latter written outside the class.
+// found 2026-12-22 writing the error for definitions given twice: until then `template<> struct Outer<f64>::Plain` was ignored, `template<> template<> struct Outer<f64>::Inner<i32>` every Outer's, and those of `rank` ignored, without a word.
+// error: specialization_of_a_member_for_one_instance_alone_is_an_error.kpp:14: error: kpp does not support a specialization of Plain for one instance of Outer yet
+// error: specialization_of_a_member_for_one_instance_alone_is_an_error.kpp:15: error: kpp does not support a specialization of Inner for one instance of Outer yet
+// error: specialization_of_a_member_for_one_instance_alone_is_an_error.kpp:16: error: kpp does not support a specialization of Inner for one instance of Outer yet
+// error: specialization_of_a_member_for_one_instance_alone_is_an_error.kpp:17: error: kpp does not support a specialization of rank for one instance of Outer yet
+// error: specialization_of_a_member_for_one_instance_alone_is_an_error.kpp:18: error: kpp does not support a specialization of rank outside the class template Outer yet: write it in the class
+template<typename T> struct Outer
+{
+  template<typename U> struct Inner { static i32 id() { return 0; } };
+  struct Plain { static i32 id() { return 10; } };
+  template<typename U> static constexpr i32 rank = 0;
+};
+template<> struct Outer<f64>::Plain { static i32 id() { return 11; } };
+template<> template<> struct Outer<f64>::Inner<i32> { static i32 id() { return 1; } };
+template<> template<typename U> struct Outer<u8>::Inner { static i32 id() { return 3; } };
+template<> template<> constexpr i32 Outer<f64>::rank<i32> = 3;
+template<typename T> template<typename U> constexpr i32 Outer<T>::rank<U *> = 5;
+
+i32 main()
+{
+  std::println(Outer<f64>::Plain::id(), " ", Outer<f64>::Inner<i32>::id(), " ", Outer<u8>::Inner<i32>::id(), " ", Outer<f64>::rank<i32>);
+  return 0;
+}

@@ -316,6 +316,15 @@ void GlobalScope::finishIndex()
           }
         }
       }
+      // `template<> struct Outer<f64>::Plain { ... }`, `template<> template<> struct Outer<f64>::Inner<i32> { ... }`: that one
+      // instance's of Outer. Until 2026-12-22 the first was ignored and the second every Outer's, silently.
+      if (d->kind == NodeKind::ClassDecl && impl->ofOneInstance(d, qualifier, l.scope))
+      {
+        if (d->file && !d->file->isLibrary && !d->file->isImported)
+          impl->reportCheckerError(d->file, d->token, "kpp does not support a specialization of " + std::string(impl->symbols.name(name.last().symbol)) +
+                                                        " for one instance of " + std::string(impl->symbols.name(qualifier.last().symbol)) + " yet");
+        continue;
+      }
       // Re-index as a simple name inside the found scope.
       QualifiedName simple;
       simple.parts.data = name.parts.data + (name.parts.size() - 1);
@@ -449,6 +458,7 @@ void GlobalScope::finishIndex()
   std::vector<std::pair<VariableDecl*, Scope*>> templateVariables; // (their template parameters classified below)
   std::vector<std::pair<VariableDecl*, Scope*>> ownerlessVariables;
   std::vector<std::pair<VariableDecl*, Decl*>> undeclaredMembers; // of a class or an enum that declares no variable of the name
+  std::map<std::pair<const Decl*, const Ty*>, VariableDecl*> membersDefined; // (by the declaration, and the instance that one is for)
   for (auto& [v, context] : impl->deferredVariables)
   {
     if (!v->templateParams.empty())
@@ -473,18 +483,48 @@ void GlobalScope::finishIndex()
     }
     // (a kpp enum's static data member too, `const std::Array<Dir, 2> Dir::vertical = {...};`: until 2026-11-11 the definition was
     // another variable, and the member read zeros, silently)
+    // `template<> constexpr i32 Plain::rank<f64> = 3;`, `template<typename T> constexpr i32 Plain::rank<T*> = 5;`: a
+    // specialization of a static data member template, the same as written in its class. Until 2026-12-22 it was the template's
+    // definition, whose value no instance took: each had the primary's, silently.
+    if (const std::vector<Entry>* entries = l.scope && l.scope->kind == ScopeKind::Class && v->name.last().hasTemplateArgs
+                                              ? l.scope->find(v->name.last().symbol) : nullptr;
+        entries && std::any_of(entries->begin(), entries->end(), [](const Entry& e)
+        {
+          return e.decl && e.decl->kind == NodeKind::VariableDecl && !e.decl->templateParams.empty();
+        }))
+    {
+      const std::string name(impl->symbols.name(v->name.last().symbol));
+      const std::string of(impl->symbols.name(qualifier.last().symbol));
+      if (l.scope->owner && !Impl::effectiveParams(l.scope->owner).empty())
+      {
+        if (v->file && !v->file->isLibrary && !v->file->isImported)
+          impl->reportCheckerError(v->file, v->token,
+                                   impl->ofOneInstance(v, qualifier, l.scope)
+                                     ? "kpp does not support a specialization of " + name + " for one instance of " + of + " yet"
+                                     : "kpp does not support a specialization of " + name + " outside the class template " + of + " yet: write it in the class");
+        continue;
+      }
+      QualifiedName simple;
+      simple.parts.data = v->name.parts.data + (v->name.parts.size() - 1);
+      simple.parts.count = 1;
+      v->name = simple;
+      v->flags |= DF_Static;
+      Impl::declaredIn(v, l.scope);
+      impl->indexDecl(v, l.scope);
+      continue;
+    }
     if (l.scope && (l.scope->kind == ScopeKind::Class || l.scope->kind == ScopeKind::Enum))
     {
       // `template<> const uint32_t ElectricNetworkStatistics::smoothingTicks = 0;` (an instance of
       // a class template, through an alias or with its arguments): that instance's definition
       // only, not the template's, which every other instance keeps (variableDefinitionFor).
-      bool instanceOnly = false;
+      const Ty* written = nullptr;
       if ((v->flags & DF_Specialization) && v->templateParams.empty() && l.scope->owner && !Impl::effectiveParams(l.scope->owner).empty())
       {
         Impl::TokenScope tokenScope(v->file ? v->file->tokens : nullptr, v->file ? v->file->text : std::string_view());
-        const Ty* written = impl->specializedClassOf(v, v->name);
-        instanceOnly = written && !written->args.empty();
+        written = impl->specializedClassOf(v, v->name);
       }
+      const bool instanceOnly = written && !written->args.empty();
       if (l.scope->kind == ScopeKind::Class)
         impl->noteOutOfLineParams(v, l.scope);
       bool declared = false;
@@ -492,7 +532,24 @@ void GlobalScope::finishIndex()
         for (const Entry& e : *entries)
           if (e.decl && e.decl->kind == NodeKind::VariableDecl)
           {
-            if (instanceOnly)
+            // A second definition is an error (until 2026-12-22 the last one was the member's, the first one an instance's, silently).
+            // One of an instance without an initializer only declares it where there is another ([temp.expl.spec] 14: `template<> i32
+            // Box<f64>::count;` before `template<> i32 Box<f64>::count = 3;`, which until 2026-12-22 read 0, silently).
+            auto [first, added] = membersDefined.try_emplace({e.decl, instanceOnly ? written : nullptr}, v);
+            VariableDecl* earlier = added ? nullptr : first->second;
+            const bool declares = instanceOnly && earlier && (!v->init || !earlier->init);
+            if (earlier && !declares && !v->when && !earlier->when && !static_cast<VariableDecl*>(e.decl)->init && v->file && !v->file->isImported)
+              impl->reportCheckerError(v->file, v->token, "the variable " + impl->namePartText(v->name.last()) + " is defined twice (first at " +
+                                                              Impl::placeFrom(v->file, earlier->file, earlier->token) + ")");
+            if (declares && !earlier->init && v->init)
+            {
+              first->second = v;
+              std::vector<VariableDecl*>& of = impl->variableSpecializations[e.decl];
+              std::replace(of.begin(), of.end(), earlier, v);
+            }
+            else if (declares)
+              ; // (the one before it is the definition)
+            else if (instanceOnly)
               impl->variableSpecializations[e.decl].push_back(v);
             else
               impl->variableDefinitions[e.decl] = v;

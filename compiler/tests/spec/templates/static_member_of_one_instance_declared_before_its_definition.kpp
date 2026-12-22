@@ -1,0 +1,26 @@
+// spec: an explicit specialization of a class template's static data member without an initializer declares it where another one gives it a value ([temp.expl.spec] 14), whichever comes first; one with empty braces defines it.
+// found 2026-12-22 writing the error for members defined twice: until then the first of the two was the definition, so that `template<> i32 Box<f64>::count;` (as a header has it) before `template<> i32 Box<f64>::count = 3;` read 0, without a word.
+template<typename T>
+struct Box
+{
+  static i32 count;
+  static i32 other;
+  static std::String name;
+  static i32 get() { return This::count; }
+};
+template<typename T> i32 Box<T>::count = 1;
+template<typename T> i32 Box<T>::other = 7;
+template<typename T> std::String Box<T>::name = "any";
+template<> i32 Box<f64>::count;
+template<> std::String Box<f64>::name;
+template<> i32 Box<f64>::count = 3;
+template<> std::String Box<f64>::name = "f64";
+template<> i32 Box<f32>::count = 4;
+template<> i32 Box<f64>::other{};
+
+i32 main()
+{
+  std::println(Box<f64>::count, " ", Box<f32>::count, " ", Box<i32>::count, " ", Box<f64>::get(), " ", Box<f64>::other, " ", Box<f32>::other);
+  std::println(Box<f64>::name, " ", Box<f32>::name);
+  return 0;
+}
