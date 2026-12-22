@@ -1,0 +1,95 @@
+// spec: a fold over a lambda, `([&] { use<Ts>(values); }(), ...)`, whose body names a pack outside an expansion there: a closure per element ([temp.variadic] 5), its body with that element's type, value and `if constexpr` branch, its default capture of that element; no class is named with the pack whole (View<A, B>, whose static assertion would fail). Every line is clang's and g++'s output of the C++ twin
+// (Unreal's PCGMetadataElementCommon.h: `([&] { RawBuffers[i].SetNumUninitialized(sizeof(T) * ChunkSize); if constexpr (!std::is_trivially_copyable_v<T>) ... }(), ...)`)
+template<typename T, typename Size = i32>
+struct View
+{
+  static_assert(std::isSigned<Size>, "View only supports signed index types");
+  T* data;
+  Size count;
+  View(T* data, Size count) : data(data), count(count) {}
+  Size size() const { return this.count; }
+};
+struct Name
+{
+  i32 value;
+  implicit Name(i32 value = 7) : value(value) {}
+  Name(const Name& other) : value(other.value + 100) {}
+};
+template<typename... Ts> i32 typesOnly()
+{
+  i32 count = 0, i = 0;
+  ([&]
+  {
+    if constexpr (!std::isTriviallyCopyable<Ts>)
+      count += 1000;
+    else
+      count += i32(sizeof(Ts)) * (i + 1);
+    ++i;
+  }(), ...);
+  return count;
+}
+template<typename... Ts> i32 withViews(const Ts&... values)
+{
+  i32 count = 0;
+  ([&]
+  {
+    Ts copy = values;
+    View<Ts> view(&copy, 1);
+    count += view.size() + i32(sizeof(Ts));
+  }(), ...);
+  return count;
+}
+template<typename... Ts> i32 byCopy(Ts... values)
+{
+  i32 total = 0;
+  ([=, &total] { total = total * 10 + i32(values) + i32(sizeof(Ts)); }(), ...);
+  return total;
+}
+template<typename... Ts> auto sumOf(Ts... values) { return ([&] { return values * 2; }() + ...); }
+template<typename... Ts> auto sumFrom(Ts... values) { return (0.5 + ... + [values] { return values; }()); }
+template<i32... Is> i32 indexes()
+{
+  i32 total = 0;
+  ([&] { total = total * 10 + Is; }(), ...);
+  return total;
+}
+template<typename... Ts> bool all(Ts... values) { return ([&] { return values > 0; }() && ...); }
+template<typename F, typename... Ts> i32 apply(F f, Ts... values) { return (f([&] { return values + 1; }) + ...); }
+template<typename... Ts> i32 nested(Ts... values)
+{
+  i32 total = 0;
+  ([&]
+  {
+    auto inner = [&](i32 by) { total += i32(values) * by; };
+    inner(2);
+    ((total += i32(sizeof(Ts))), ...);
+  }(), ...);
+  return total;
+}
+template<typename... Ts> i32 statics() { return ([] { static i32 calls = 0; return ++calls * i32(sizeof(Ts)); }() + ...); }
+template<typename T, typename... Args> i32 constructAll(Args... args)
+{
+  alignas(T) u8 raw[sizeof...(Args)][sizeof(T)];
+  i32 i = 0, total = 0;
+  ([&]
+  {
+    new (raw[i]) T(args);
+    total += reinterpret_cast<T*>(raw[i])->value;
+    ++i;
+  }(), ...);
+  return total;
+}
+i32 main()
+{
+  std::println(typesOnly<char, Name, f64>(), " ", typesOnly<>());
+  std::println(withViews(Name(1), true, 5));
+  std::println(byCopy(char(1), 2, 3.5));
+  std::println(sumOf(1, 2.5), " ", sumFrom(1, 2.5));
+  std::println(indexes<1, 2, 3>(), " ", all(1, 2.5), " ", all(1, -1));
+  std::println(apply([](auto f) { return f() * 10; }, 1, 2));
+  std::println(nested(1, 2.5));
+  i32 first = statics<char, i32>(), second = statics<char, i32>();
+  std::println(first, " ", second);
+  std::println(constructAll<Name>(1, 2, 3));
+  return 0;
+}

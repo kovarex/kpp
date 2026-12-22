@@ -4279,6 +4279,14 @@ auto GlobalScope::Impl::closureSlots(const Ty* lambdaTy) -> std::optional<std::v
       if (std::find(variablesTaken.begin(), variablesTaken.end(), d) != variablesTaken.end())
         continue;
       variablesTaken.push_back(d);
+      // (in an expansion's pattern a pack named outside an expansion of the lambda's own is the closure's element, captureList)
+      if (types.unqualified(lambdaTy)->count > 0 && d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->isPack)
+        if (PackNames names = packNamesIn(l, d); names.alone > 0)
+        {
+          variable(d, nullptr, l->defaultCapture == 2, true);
+          if (names.all == names.alone)
+            continue;
+        }
       variable(d, nullptr, l->defaultCapture == 2);
     }
     thisCaptured = thisCaptured || usesThis;

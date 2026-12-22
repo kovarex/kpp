@@ -4332,13 +4332,17 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
   something uses the instance: a static or a global holding the pointer to one written in another instance's
   function is set at run time. Not built yet: such a pointer as a constexpr global or static member (an error that
   says so).
-- **Lambdas in a pack expansion.** A lambda in a pack expansion's pattern is a closure per element, each of a type of
-  its own, and its capture of the pack without `...` (`sumOf([&args] { return args * 10; }...)`) holds its own
-  element; `[&args...]` holds every element, and `[&args]` outside an expansion is an error, the pack not expanded
-  ([temp.variadic] 5). The type checker names the closure of element i by the instance's arguments and i, the same in
-  the instance's walk and in the code generator's for that element, so that the closure built is the one a call
-  deduced. Not built yet, errors both: such an expansion in a constant expression, and a fold or expansion of the
-  same pack in such a lambda's body.
+- **Lambdas in a pack expansion.** A lambda in the pattern of a pack expansion or a fold is a closure per element, each
+  of a type of its own ([temp.variadic] 5). It is a part of the pattern by what it names of a pack without `...`: a
+  capture (`sumOf([&args] { return args * 10; }...)`), which holds its own element, or a name in its body (`([&] {
+  use<Ts>(args); }(), ...)`), which is that element's, a default capture holding it. `[&args...]` holds every element,
+  and `[&args]` outside an expansion is an error, the pack not expanded. What such a lambda declares (a variable, an
+  alias, a constant, an array) is its own element's, also in an expansion or a fold in its body, which takes the same
+  pack whole: `([&] { Ts copy = args; (use(copy, args), ...); }(), ...)` gives `use` each element's copy with every one
+  of `args`. An `if constexpr` in it takes the element's branch. The type checker names the closure of element i by the
+  instance's arguments and i (in an expansion inside another one, by the element of each), the same in the instance's
+  walk and in the code generator's for that element, so that the closure built is the one a call deduced. Not built yet,
+  an error: such an expansion in a constant expression.
 - **nullptr is the null pointer; the literal 0 is no pointer.** An integer 0 of kpp's own sources that would become a
   pointer or member pointer without a cast is an error at the 0 itself: "the literal 0 is no pointer: write nullptr"
   (an initializer, a member initializer, a brace list's element, an assignment, a comparison either way round, an

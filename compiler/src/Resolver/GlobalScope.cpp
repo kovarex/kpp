@@ -2525,6 +2525,21 @@ std::vector<Decl*> GlobalScope::packsNamedIn(Node* written, const TemplateArgs& 
   return packs;
 }
 
+ElementClosure::ElementClosure(const LambdaExpr* lambda, const std::vector<Decl*>& packs, const std::vector<std::pair<Decl*, const Ty*>>& args,
+                               uint32_t index)
+  : lambda(lambda), index(index), around(elementClosures)
+{
+  for (const auto& [param, type] : args)
+    if (type && type->kind == TyKind::Pack && index < type->args.size() && std::find(packs.begin(), packs.end(), param) != packs.end())
+      this->packs.push_back({param, type});
+  elementClosures = this;
+}
+
+ElementClosure::~ElementClosure()
+{
+  elementClosures = around;
+}
+
 const Ty* GlobalScope::typeOfDeclIn(Decl* d, const TemplateArgs& args)
 {
   if (args.empty())
@@ -2964,6 +2979,7 @@ const Ty* GlobalScope::typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, con
     w.elementIndex = args.elementIndex;
     w.elementPattern = args.elementPattern;
     w.patternsAround = &args.patternsAround;
+    w.elementClosure = elementClosures;
   }
   for (Decl* p = f; p; p = p->parent)
     for (Decl* tp : p->templateParams)

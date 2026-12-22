@@ -40,6 +40,23 @@ struct TemplateArgs
   std::vector<std::pair<const Node*, uint32_t>> patternsAround;
 };
 
+// A lambda in a pack expansion's pattern whose body this thread types or emits for one element, for as long as the object
+// lives: what the lambda declares (`([&] { T copy = args; ... }(), ...)`: a variable, an alias, a constant) is that element's,
+// also where an expansion in its body names it for an element of its own.
+struct ElementClosure
+{
+  // args: the arguments that bind the packs whole.
+  ElementClosure(const LambdaExpr* lambda, const std::vector<Decl*>& packs, const std::vector<std::pair<Decl*, const Ty*>>& args, uint32_t index);
+  ~ElementClosure();
+  ElementClosure(const ElementClosure&) = delete;
+  ElementClosure& operator=(const ElementClosure&) = delete;
+
+  const LambdaExpr* lambda;
+  std::vector<std::pair<Decl*, const Ty*>> packs; // each with its type, the pack whole
+  uint32_t index;
+  const ElementClosure* around; // the one the thread was in before
+};
+
 // Whether an expression names an object that outlives the expression (an lvalue): a variable or
 // parameter (a named rvalue reference included), a field, an element of an array or pointer, a
 // dereference, and the built-in operators C++ makes lvalues of a scalar: a prefix increment or

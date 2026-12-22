@@ -1,5 +1,4 @@
 // spec: a lambda in a pack expansion's pattern that holds its own element and every element beside it (`[&args, &...all = args] { return (i32(all) + ... + 0) * i32(args); }...`): the fold in its body expands the pack whole, args is the element (pack_expansion_of_lambdas_capturing_each_element); clang's and g++'s output for the same program in C++
-// pending: codegen does not build a fold or an expansion in the body of a lambda in a pattern over the same pack yet: "codegen does not support the type int32, int32, int32 (a parameter pack) of NameExpr" (its element's retyping types the pattern around for the fold's element; sizeof... of the pack, which expands nothing, is built)
 template <typename... Generators>
 i32 sumOf(Generators... generators)
 {

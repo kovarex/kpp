@@ -439,7 +439,8 @@
   // types are not known here.
   const Ty* deducedFromInitializer(const Ty* t, VariableDecl* v, const TypeContext& ctx);
 
-  const Ty* computeDeclaredType(Decl* d, const Subst* subst, int depth);
+  // wholePacks: subst binds packs to an element's (boundToElement); this binds them whole.
+  const Ty* computeDeclaredType(Decl* d, const Subst* subst, int depth, const Subst* wholePacks = nullptr);
   // `auto operator<=>(...)` as written: its return type a plain `auto` (no constraint, not decltype(auto)).
   static bool autoThreeWay(const FunctionDecl* f);
   // A class's defaulted `auto operator<=>` (a member or friend defaulted in it, or a member defaulted after it), whose type
@@ -495,6 +496,24 @@
   // element of the packs it names; null when they are not bound to packs, its pattern is a bare pack, or an element is
   // not known.
   const Ty* expandedPattern(ParamDecl* pd, const TypeContext& ctx, int depth);
+
+  // s as an ElementClosure takes it.
+  static std::vector<std::pair<Decl*, const Ty*>> argumentsOf(const Subst& s);
+  // Whether s holds the arguments of the instance that c's lambda is in: c's packs, whole or an element of each.
+  static bool sameInstance(const ElementClosure& c, const Subst& s);
+  // Whether d is declared in the lambda l, by its tokens: a parameter, a capture's variable, a declaration of its body.
+  static bool declaredIn(const LambdaExpr* l, const Decl* d);
+  // What a declaration in a lambda of an expansion's pattern (elementClosures) is typed and evaluated under: subst with each
+  // pack bound to the element the lambda's closure is one for, and with the packs whole, for an expansion in it.
+  struct ElementSubsts
+  {
+    Subst element;
+    Subst whole;
+  };
+  static bool boundToElement(const Decl* d, const Subst* subst, ElementSubsts& out);
+  // ctx for the type or the initializer of d, a declaration of a function's body named where ctx is: ctx itself, or, for one
+  // in such a lambda, the element's and not that of an expansion in the lambda's body which names d.
+  static TypeContext contextOfLocal(const Decl* d, const TypeContext& ctx, ElementSubsts& room);
 
   // The parameter packs that s binds to packs and the pattern n names (by name, in its names and
   // template arguments, in types and expressions written in it), each once.

@@ -262,6 +262,9 @@ inline thread_local const void* reportingUnit = nullptr;
 inline thread_local bool checkingInstanceAsserts = false;
 inline thread_local const Ty* checkedInstance = nullptr; // (the instance it checks then)
 
+// The lambdas of expansions' patterns whose bodies this thread is in, the innermost first (GlobalScope::Impl::boundToElement).
+inline thread_local const ElementClosure* elementClosures = nullptr;
+
 // How many times a lookup's guard cut it short without cycleCutAt (a declaration's target looked up while it is, a
 // scope's bases, using-directives or `using enum`s resolved while they are, a class's layout asked while it is made): an
 // answer computed across one is the way its asker came, and the scope chains' cache keeps none (Impl::keptChain).

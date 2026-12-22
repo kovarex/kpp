@@ -143,8 +143,29 @@ auto codegen::Emitter::captureList(LambdaExpr* l, std::unordered_map<Decl*, cons
   }
   if (l->defaultCapture != 0)
   {
+    // In a pack expansion's pattern a parameter pack that the lambda names outside an expansion of its own (`([&] {
+    // use(args); }(), ...)`) is the element the closure is made for, captured as `[&args]` captures it. Until 2026-12-22
+    // "a fold expression that expands no parameter pack".
+    uint32_t element = closureTy && closureTy->kind == TyKind::Lambda ? closureTy->count : 0;
     for (Decl* d : used)
     {
+      if (auto* pd = d && element && d->kind == NodeKind::ParamDecl ? static_cast<ParamDecl*>(d) : nullptr;
+          pd && pd->isPack && std::none_of(out.begin(), out.end(), [&](const CaptureSlot& s) { return s.decl == d; }))
+      {
+        PackNames names = packNamesIn(l, d);
+        if (names.alone > 0)
+        {
+          const Ty* pack = packOf(pd);
+          if (!pack || element > pack->args.size())
+            unsupported(l, "a capture of an element of a parameter pack whose elements are not known");
+          CaptureSlot slot{d, l->defaultCapture == 2, nullptr, -1, types.stripRef(pack->args[element - 1])};
+          slot.packElement = int(element - 1);
+          out.push_back(slot);
+          if (names.all > names.alone) // (and in an expansion there, `use(args, args...)`: every element too)
+            out.push_back({d, l->defaultCapture == 2, nullptr});
+          continue;
+        }
+      }
       if (bindingObject(d))
       {
         for (const BindingUse& b : bindingUses)
@@ -809,7 +830,8 @@ auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Va
     Local* found = nullptr;
     // `[&args]` of element k: the pattern's mention of the pack names element k where the closure is built
     // (forEachPackElement binds it), the element the closure's type was made for.
-    if (slots[i].packElement >= 0 && (!elementInEffect || elementInEffect->elementIndex != uint32_t(slots[i].packElement)))
+    // (or the body of a lambda that captured it, for a lambda in that one)
+    if (slots[i].packElement >= 0 && !(elementInEffect ? elementInEffect->elementIndex == uint32_t(slots[i].packElement) : capturedLocals.count(d) != 0))
       unsupported(l, "a closure made for element " + std::to_string(slots[i].packElement) + " of the parameter pack " + sym(static_cast<ParamDecl*>(d)->name) +
                          " built where " + (elementInEffect ? "element " + std::to_string(elementInEffect->elementIndex) : std::string("no element")) + " is bound");
     if (slots[i].element >= 0)
@@ -1082,6 +1104,10 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
     // retypeLambdaFor's). For a lambda emitted on demand codegen chooses.
     choicesRecorded = !l->templateParams.empty();
   }
+  // In a pack expansion's pattern: what it declares is of the element's types, that of the closure.
+  std::optional<ElementClosure> element;
+  if (!args && t->count > 0 && currentArgs && !currentArgs->elementPacks.empty())
+    element.emplace(l, currentArgs->elementPacks, currentArgs->pairs, currentArgs->elementIndex);
   if (l->closure && l->closure->file)
     currentFile = l->closure->file;
   if (sh.debugInfo)

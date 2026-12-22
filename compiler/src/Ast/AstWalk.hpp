@@ -16,6 +16,19 @@ void forEachNode(Node* root, const std::function<void(Node*)>& each);
 // class's members, which are walked as their own functions).
 void forEachNodeExcept(Node* root, const std::function<void(Node*)>& each, const std::function<bool(Node*)>& prune);
 
+// The names (NameExpr, NamedType) a lambda has as a part of the pattern it is written in (`([&] { use<Ts>(args); }(), ...)`):
+// those of its parameters, initializers and body, but for the lambda's own and for what an expansion or a fold in it expands
+// itself and `sizeof...` counts.
+void forEachPatternName(LambdaExpr* lambda, const std::function<void(Node*)>& each);
+// How often such a lambda's body names the parameter pack d: as a part of that pattern, where the name is the element the lambda
+// is made for, and in all, what a `sizeof...` counts aside.
+struct PackNames
+{
+  size_t alone = 0;
+  size_t all = 0;
+};
+PackNames packNamesIn(LambdaExpr* lambda, const Decl* d);
+
 // Sets QualifiedName::requiresThis on the bare names of a file under --this-reference (its parser's last step).
 void markRequiredThis(Span<Decl*> decls);
 

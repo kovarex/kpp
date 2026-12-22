@@ -1,0 +1,81 @@
+// spec: what a lambda in a fold's or an expansion's pattern declares is of its own element ([temp.variadic] 5), and stays so inside an expansion or a fold in its body that expands the same pack: its variable, `auto` copy and reference, alias, array and constant there are the outer element's, while the pack named in the inner pattern gives each of its elements in turn; an `if constexpr` in a lambda in the inner pattern reads both. Every line is clang's and g++'s output of the C++ twin
+template<typename... Ts> void variables(Ts... values)
+{
+  ([&]
+  {
+    Ts copy = values;
+    auto other = values;
+    const auto& reference = values;
+    (std::print(sizeof(copy), sizeof(other), sizeof(reference), sizeof(Ts), " ", i32(copy), i32(other), i32(reference), i32(values), "; "), ...);
+  }(), ...);
+  std::println("");
+}
+template<typename... Ts> void typesAndConstants(Ts... values)
+{
+  ([&]
+  {
+    using Own = Ts;
+    constexpr i32 size = i32(sizeof(Ts));
+    i32 room[size];
+    decltype(room) again;
+    (std::print(sizeof(Own), size, sizeof(room) / sizeof(again[0]), sizeof(Ts), " ", i32(values), "; "), ...);
+  }(), ...);
+  std::println("");
+}
+template<typename... Ts> void branches(Ts... values)
+{
+  ([&]
+  {
+    constexpr i32 own = i32(sizeof(Ts));
+    ([&]
+    {
+      constexpr i32 again = own;
+      if constexpr (own == 1)
+        std::print("one");
+      else if constexpr (own == 4)
+        std::print("four");
+      else
+        std::print("eight");
+      if constexpr (sizeof(Ts) == 1)
+        std::print("One");
+      else if constexpr (sizeof(Ts) == 4)
+        std::print("Four");
+      else
+        std::print("Eight");
+      std::print(again, own, sizeof(Ts), i32(values), " ");
+    }(), ...);
+  }(), ...);
+  std::println("");
+}
+template<typename... Ts> i32 passed(Ts... values)
+{
+  auto sum = [](auto... functions) { return (functions() + ...); };
+  return sum([&]
+  {
+    Ts copy = values;
+    return i32(sizeof(copy)) * ((i32(copy) + i32(sizeof(Ts))) + ...);
+  }...);
+}
+template<typename T, typename... Ts> struct Row
+{
+  T first;
+  i32 all(Ts... values) const
+  {
+    i32 total = 0;
+    ([&]
+    {
+      Ts copy = values;
+      ((total = total * 3 + i32(sizeof(copy)) + i32(sizeof(Ts)) * i32(copy) + i32(this.first)), ...);
+    }(), ...);
+    return total;
+  }
+};
+i32 main()
+{
+  variables(1, 'a', 5.5);
+  typesAndConstants(1, 'a', 5.5);
+  branches(1, 'a', 5.5);
+  branches(5.5, 1);
+  std::println(passed(1, 'a', 5.5), " ", Row<char, i32, char, f64>{char(2)}.all(1, char(3), 5.5));
+  return 0;
+}

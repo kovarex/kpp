@@ -73,6 +73,13 @@ auto codegen::Emitter::packsIn(Node* n, std::vector<Decl*>& out, int depth) -> v
       for (const LambdaCapture& cap : static_cast<LambdaExpr*>(n)->captures)
         if (Decl* d = capturedElementPack(static_cast<LambdaExpr*>(n), cap); d && std::find(out.begin(), out.end(), d) == out.end())
           out.push_back(d);
+      // (and the packs its body names outside an expansion there: `([&] { use(args); }(), ...)`)
+      forEachPatternName(static_cast<LambdaExpr*>(n), [&](Node* name)
+      {
+        Decl* d = name->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(name)->resolved : static_cast<NamedType*>(name)->resolved;
+        if (d && packLocals.count(d) && std::find(out.begin(), out.end(), d) == out.end())
+          out.push_back(d);
+      });
       return;
     case NodeKind::SizeofExpr:
     {
@@ -368,6 +375,9 @@ auto codegen::Emitter::typePacksIn(Node* n, std::vector<Decl*>& out, int depth) 
       return;
     case NodeKind::ArrayType:
       visit(static_cast<ArrayType*>(n)->asIndex);
+      return;
+    case NodeKind::LambdaExpr: // (a closure per element: `([&] { count += sizeof(Ts); }(), ...)`)
+      forEachPatternName(static_cast<LambdaExpr*>(n), visit);
       return;
     default:
       return;

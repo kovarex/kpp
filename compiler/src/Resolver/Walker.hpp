@@ -126,9 +126,13 @@
     bool inElementPattern = false;
     // The patterns around that one, each with the element it is emitted for (TemplateArgs::patternsAround).
     const std::vector<std::pair<const Node*, uint32_t>>* patternsAround = nullptr;
+    // The lambdas of patterns whose call operators the code generator is emitting, the innermost first.
+    const ElementClosure* elementClosure = nullptr;
     // While an expansion's pattern is typed for one of its elements (typeOfExpansion): the substitution
     // binding the packs whole, which an expansion inside the pattern expands; null outside.
     const Subst* expansionWhole = nullptr;
+    // The packs that the innermost such expansion expands (forEachElement).
+    const std::vector<Decl*>* expandedPacks = nullptr;
     // The elements the patterns around the walk are typed for, the outermost first: typeOfExpansion's, and the code
     // generator's element (elementIndex) where its pattern is typed once. A lambda there is a closure of its own for
     // each ([temp.variadic] 5), its type told apart by them (TypeTable::lambda's element, the instance's hash): the same
@@ -1002,6 +1006,36 @@
       Walker& walker;
       const std::vector<Decl*>* packs;
       bool flag;
+    };
+
+    // While a lambda in a pattern that the code generator types for one element is walked: its packs bound to that element,
+    // as forEachElement's walk of the instance binds them, so that what the lambda declares is of the element's types too;
+    // an expansion in it takes them whole. own: the lambda's call operator is being emitted (elementClosure), whose element
+    // stays its own while an expansion in its body is typed for another.
+    struct ElementBinding
+    {
+      ElementBinding(Walker& w, const LambdaExpr* lambda, const ElementClosure* own);
+      ~ElementBinding();
+      ElementBinding(const ElementBinding&) = delete;
+      ElementBinding& operator=(const ElementBinding&) = delete;
+      Walker& walker;
+      Subst bound;
+      const Subst* subst;
+      const Subst* whole;
+      const std::vector<Decl*>* packs;
+      bool pattern;
+      bool branches;
+      std::optional<ElementClosure> closure; // (of the element walked)
+    };
+    // While the pattern of an expansion in such a lambda is typed for the one element: its packs whole again, of which
+    // elementIndex says the element.
+    struct ElementPacksWhole
+    {
+      explicit ElementPacksWhole(Walker& w);
+      ~ElementPacksWhole() { walker.activeSubst = subst; }
+      Walker& walker;
+      Subst again;
+      const Subst* subst;
     };
 
     // `f(forward<Args>(args)...)` under an instantiation with an empty Args: no argument at all.

@@ -1388,7 +1388,8 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
       bool local = v->parent && v->parent->kind == NodeKind::FunctionDecl;
       if (local && (!(v->flags & DF_Constexpr) || v->name.parts.size() != 1))
         return std::nullopt;
-      const Ty* u = local ? convertType(v->type, ctx, depth + 1) : t;
+      ElementSubsts element;
+      const Ty* u = local ? convertType(v->type, contextOfLocal(v, ctx, element), depth + 1) : t;
       u = u ? types.unqualified(u) : nullptr;
       if (!u || u->kind != TyKind::Class || types.isDependent(u) || member || (v->flags & (DF_Extern | DF_ExternC)) ||
           (v->file && v->file->isImported))
@@ -1397,9 +1398,14 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
     }
     // The definition's initializer, read from its file, evaluated where the declaration is (the class).
     // A constant local to a function body (`constexpr bool sign = isSigned<T>;`): its initializer
-    // under the context it is used in, which has the instantiation's arguments.
+    // under the context it is used in, which has the instantiation's arguments (a lambda's in an expansion's pattern its
+    // element's: contextOfLocal).
     if (v->parent && v->parent->kind == NodeKind::FunctionDecl && v->name.parts.size() == 1)
-      return constInitialize(constDeducedType(v, convertType(v->type, ctx, depth + 1)), def->init, ctx, depth + 1);
+    {
+      ElementSubsts element;
+      const TypeContext own = contextOfLocal(v, ctx, element);
+      return constInitialize(constDeducedType(v, convertType(v->type, own, depth + 1)), def->init, own, depth + 1);
+    }
     // A namespace's or a class's constant: what is computed of it depends on its initializer, as on a body run (a compile
     // server's edit of the initializer finds who read it).
     readInitializer(def);

@@ -511,6 +511,54 @@ void forEachNodeExcept(Node* root, const std::function<void(Node*)>& each, const
   w.node(root);
 }
 
+void forEachPatternName(LambdaExpr* lambda, const std::function<void(Node*)>& each)
+{
+  std::unordered_set<uint32_t> own;
+  for (const LambdaCapture& capture : lambda->captures)
+    if (capture.init)
+      own.insert(capture.symbol);
+  std::vector<Node*> names;
+  forEachNodeExcept(lambda, [&](Node* n)
+  {
+    if (n->kind == NodeKind::ParamDecl)
+      own.insert(static_cast<ParamDecl*>(n)->name);
+    else if (n->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(n)->name.empty())
+      own.insert(static_cast<VariableDecl*>(n)->name.last().symbol);
+    else if (n->kind == NodeKind::NameExpr || n->kind == NodeKind::NamedType)
+      names.push_back(n);
+  }, [](Node* n)
+  {
+    switch (n->kind)
+    {
+      case NodeKind::PackType: case NodeKind::FoldExpr: return true;
+      case NodeKind::UnaryExpr:
+      {
+        auto* u = static_cast<UnaryExpr*>(n);
+        return !u->isKeyword && u->postfix && P(u->op) == P::Ellipsis;
+      }
+      case NodeKind::SizeofExpr: return static_cast<SizeofExpr*>(n)->isPack;
+      case NodeKind::ParamDecl: return static_cast<ParamDecl*>(n)->isPack;
+      default: return false;
+    }
+  });
+  for (Node* n : names)
+  {
+    const QualifiedName& name = n->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(n)->name : static_cast<NamedType*>(n)->name;
+    if (name.parts.size() != 1 || name.global || !own.count(name.parts[0].symbol))
+      each(n);
+  }
+}
+
+PackNames packNamesIn(LambdaExpr* lambda, const Decl* d)
+{
+  PackNames names;
+  auto isPack = [d](Node* n) { return n->kind == NodeKind::NameExpr && static_cast<NameExpr*>(n)->resolved == d; };
+  forEachPatternName(lambda, [&](Node* n) { names.alone += isPack(n); });
+  forEachNodeExcept(lambda->body, [&](Node* n) { names.all += isPack(n); },
+                    [](Node* n) { return n->kind == NodeKind::SizeofExpr && static_cast<SizeofExpr*>(n)->isPack; });
+  return names;
+}
+
 void markRequiredThis(Span<Decl*> decls)
 {
   std::vector<Node*> declaredTypes;
