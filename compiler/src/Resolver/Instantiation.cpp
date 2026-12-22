@@ -5338,6 +5338,21 @@ auto GlobalScope::Impl::packParamsIn(const Ty* t, std::vector<Decl*>& out, int d
     packParamsIn(a, out, depth + 1);
 }
 
+auto GlobalScope::Impl::packDeducible(FunctionDecl* f, Decl* pack) -> bool
+{
+  const Ty* signature = declaredTypeOf(f, nullptr, 0);
+  if (!signature || signature->kind != TyKind::Function)
+    return false;
+  for (const Ty* parameter : signature->args)
+  {
+    std::vector<Decl*> packs;
+    packParamsIn(parameter, packs);
+    if (std::find(packs.begin(), packs.end(), pack) != packs.end())
+      return true;
+  }
+  return false;
+}
+
 auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s) -> bool
 {
   LocalStack own(f);
@@ -5345,6 +5360,13 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s) -> bo
     own.push(static_cast<TemplateParamDecl*>(p)->name, p);
   std::vector<Decl*> defaulted; // (the parameters this call gives their defaults)
   std::vector<NamedType*> inDefaults; // (the qualified names those defaults write in template argument lists)
+  // C++: a pack nothing deduces is empty ([temp.arg.explicit] 4: `assignIf<Index + 1, Tail...>(widget)` with Tail empty names
+  // `assignIf<Index + 1>`, whose `template<size_t Index, class Head, class... Tail>` has an empty Tail), one before other
+  // parameters too (`template<typename... Ts, typename F = Call<Ts...>>`), whose defaults may name it: before those. One a
+  // parameter takes is the call's to deduce.
+  for (Decl* d : f->templateParams)
+    if (static_cast<TemplateParamDecl*>(d)->isPack && !s.find(d) && !packDeducible(f, d))
+      s.pairs.push_back({d, types.pack({})});
   for (Decl* d : f->templateParams)
   {
     auto* p = static_cast<TemplateParamDecl*>(d);
@@ -5425,23 +5447,6 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s) -> bo
           q.type = types.valueType(t, q.type->value);
     }
   }
-  // C++: a trailing pack nothing deduces is empty (`assignIf<Index + 1, Tail...>(widget)` with
-  // Tail empty names `assignIf<Index + 1>`, whose `template<size_t Index, class Head, class...
-  // Tail>` has an empty Tail). One a parameter takes is the call's to deduce.
-  if (!f->templateParams.empty())
-    if (Decl* last = f->templateParams[f->templateParams.size() - 1]; static_cast<TemplateParamDecl*>(last)->isPack && !s.find(last))
-    {
-      bool deducible = false;
-      if (const Ty* ft = declaredTypeOf(f, nullptr, 0); ft && ft->kind == TyKind::Function)
-        for (const Ty* pt : ft->args)
-        {
-          std::vector<Decl*> packs;
-          packParamsIn(pt, packs);
-          deducible = deducible || std::find(packs.begin(), packs.end(), last) != packs.end();
-        }
-      if (!deducible)
-        s.pairs.push_back({last, types.pack({})});
-    }
   return true;
 }
 

@@ -61,9 +61,9 @@ auto codegen::Emitter::addressedTemplateArgs(FunctionDecl* f, NameExpr* n, Expr*
 {
   const NamePart& last = n->name.last();
   size_t given = 0;
-  // A trailing pack takes the rest (`getOrCreate<Expression, const NoiseExpression&, const
-  // NoiseExpression&>`), and is empty when nothing is left for it.
-  bool packLast = !f->templateParams.empty() && static_cast<TemplateParamDecl*>(f->templateParams[f->templateParams.size() - 1])->isPack;
+  // A pack takes the rest (`getOrCreate<Expression, const NoiseExpression&, const NoiseExpression&>`), wherever it stands (the
+  // parameters after it are deduced or their defaults), and is empty when nothing is left for it.
+  size_t packAt = paramOfWritten(f->templateParams, f->templateParams.size());
   std::vector<const Ty*> packElements;
   for (size_t i = 0; i < last.templateArgs.size(); ++i)
   {
@@ -93,7 +93,7 @@ auto codegen::Emitter::addressedTemplateArgs(FunctionDecl* f, NameExpr* n, Expr*
       t = global.templateArgumentIn(arg, param, typingContext(), currentArgs ? *currentArgs : none, &fargs); // `&bytes<Color::Red>`: a name the parser read as a type
     else
       t = global.typeOfAstIn(static_cast<Type*>(arg), typingContext(), currentArgs ? *currentArgs : none);
-    if (packLast && i + 1 >= f->templateParams.size())
+    if (packAt < f->templateParams.size() && i >= packAt)
     {
       if (t && t->kind == TyKind::Pack)
         packElements.insert(packElements.end(), t->args.begin(), t->args.end()); // `Args...` of the enclosing instance
@@ -106,14 +106,20 @@ auto codegen::Emitter::addressedTemplateArgs(FunctionDecl* f, NameExpr* n, Expr*
     fargs.pairs.push_back({f->templateParams[i], t});
     ++given;
   }
+  auto bindPack = [&]
+  {
+    fargs.pairs.push_back({f->templateParams[packAt], types.pack(Span<const Ty*>{packElements.data(), uint32_t(packElements.size())})});
+    ++given;
+  };
+  if (!packElements.empty())
+    bindPack();
   // The checker typed the name as the instance a function pointer of a known type wants
   // (`construct<Neg>` for a `const Expr& (*)(const Expr&)`, the trailing pack deduced
   // from its parameters): the arguments not written, deduced the same way.
   const Ty* typed = e->ty ? withCurrentArgs(types.unqualified(types.stripRef(e->ty))) : nullptr;
   if (typed && (typed->kind == TyKind::Pointer || typed->kind == TyKind::MemberPointer))
     typed = typed->inner;
-  if (given < f->templateParams.size() && packElements.empty() && typed && typed->kind == TyKind::Function && typed->isKnown() &&
-      !types.isDependent(typed))
+  if (given < f->templateParams.size() && typed && typed->kind == TyKind::Function && typed->isKnown() && !types.isDependent(typed))
   {
     std::vector<const Ty*> paramTypes(typed->args.begin(), typed->args.end());
     global.deduceArgs(f, paramTypes, fargs);
@@ -126,11 +132,9 @@ auto codegen::Emitter::addressedTemplateArgs(FunctionDecl* f, NameExpr* n, Expr*
           break;
         }
   }
-  if (packLast && given + 1 == f->templateParams.size())
-  {
-    fargs.pairs.push_back({f->templateParams[f->templateParams.size() - 1], types.pack(Span<const Ty*>{packElements.data(), uint32_t(packElements.size())})});
-    ++given;
-  }
+  if (packAt < f->templateParams.size() && given + 1 == f->templateParams.size() &&
+      std::none_of(fargs.pairs.begin(), fargs.pairs.end(), [&](const auto& pair) { return pair.first == f->templateParams[packAt]; }))
+    bindPack();
   if (given < f->templateParams.size())
     unsupported(e, "taking the address of a function template without all its arguments");
 }

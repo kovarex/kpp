@@ -7386,7 +7386,10 @@ auto GlobalScope::Impl::Walker::pickOverload(Decl* primary, const std::vector<En
     size_t before = s.pairs.size();
     Narrowing narrowed;
     size_t given = bindExplicitArgs(f, *namePart, callArgs, s, true, &narrowed);
-    if (given > n && !(n && static_cast<TemplateParamDecl*>(f->templateParams[n - 1])->isPack))
+    // (a pack takes the rest wherever it stands, the parameters after it deduced or their defaults: `all<i32, bool, f64>()` of
+    // `template<typename... Ts, typename F = Call<Ts...>>`, until 2026-12-22 taken by the last parameter alone, "a call that
+    // did not resolve")
+    if (given > n && std::none_of(f->templateParams.begin(), f->templateParams.end(), [](Decl* p) { return static_cast<TemplateParamDecl*>(p)->isPack; }))
       return false;
     for (size_t i = before; i < s.pairs.size(); ++i)
       if (!argumentKindFits(s.pairs[i].type, static_cast<TemplateParamDecl*>(s.pairs[i].param)))
@@ -7594,9 +7597,9 @@ auto GlobalScope::Impl::Walker::bindExplicitArgs(Span<Decl*> templateParams, con
   }
   if (namePart.hasTemplateArgs && args.empty() && emptyPackWithoutArgs)
   {
-    auto* last = static_cast<TemplateParamDecl*>(templateParams[n - 1]);
-    if (last->isPack && !s.find(last))
-      s.pairs.push_back({last, types.pack({})}); // `count<int>()`: nothing left for Args
+    for (Decl* p : templateParams)
+      if (static_cast<TemplateParamDecl*>(p)->isPack && !s.find(p))
+        s.pairs.push_back({p, types.pack({})}); // `count<int>()`: nothing left for Args
   }
   // A value in its parameter's type where that names an earlier parameter (`typed<u8, 1>()` of `template<class T, T V>`:
   // V a u8, as decltype(V) says; until 2026-12-01 the literal's int, silently).

@@ -112,6 +112,16 @@ struct TemplateParamDecl : Decl
   Span<Decl*> innerParams;
   Decl* of = nullptr; // The template it is a parameter of (parent is what that one is declared in), set by the parser.
 };
+// The position among a function template's parameters that its written argument number i is for: a pack takes every one from
+// its own position on, also where other parameters follow it ([temp.arg.explicit] 4: `all<i32, bool>()` of `template<typename...
+// Ts, typename F = Call<Ts...>>`). The number of the parameters where there is none for it.
+inline size_t paramOfWritten(Span<Decl*> params, size_t i)
+{
+  for (size_t k = 0; k < params.size(); ++k)
+    if (k == i || (params[k]->kind == NodeKind::TemplateParamDecl && static_cast<const TemplateParamDecl*>(params[k])->isPack))
+      return k;
+  return params.size();
+}
 struct ClassDecl : Decl
 {
   struct Base { Type* type; Access access; bool isVirtual; bool isPack; };

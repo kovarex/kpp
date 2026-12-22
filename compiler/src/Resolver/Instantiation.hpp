@@ -560,6 +560,8 @@
   // The template parameters deduction left unbound take their defaults (`typename = EnableIf<...>`);
   // a default that is no type (EnableIf of a false condition) makes the candidate drop out.
   bool fillDefaultTemplateArgs(FunctionDecl* f, Subst& s);
+  // Whether one of f's parameters names its pack, a call's to deduce: a pack no parameter names is empty where none is written.
+  bool packDeducible(FunctionDecl* f, Decl* pack);
 
   // `template<> const char* Button<RecipeID>::tooltip() {...}`: an explicit specialisation of a
   // member of a class template, the body that one instantiation's member has (not a definition

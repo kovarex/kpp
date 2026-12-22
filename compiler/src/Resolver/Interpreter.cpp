@@ -2642,16 +2642,18 @@ auto GlobalScope::Impl::constBindTemplate(FunctionDecl* f, const std::vector<con
                                           const std::vector<uint8_t>* categories, const std::vector<const Ty*>* elementTypes) -> bool
 {
   bool variadic = std::any_of(f->params.begin(), f->params.end(), [](Decl* p) { return static_cast<ParamDecl*>(p)->isPack; });
-  bool trailingPack = !f->templateParams.empty() && static_cast<TemplateParamDecl*>(f->templateParams[f->templateParams.size() - 1])->isPack;
+  // The first pack takes the written arguments from its position on: the parameters after it are deduced or their defaults
+  // (`all<i32, bool>()` of `template<typename... Ts, typename F = Call<Ts...>>`).
+  size_t n = f->templateParams.size(), packAt = paramOfWritten(f->templateParams, n);
   Subst fromArgs; // `max(sizeof(Key) + 1u, 2 * sizeof(void*) - 1)`: the parameters not written, deduced from the arguments' types
-  if (given.size() < f->templateParams.size() || (variadic && trailingPack)) // (a pack written may take more, deduced)
+  if (given.size() < n || packAt + 1 < n || (variadic && packAt < n)) // (a pack written may take more, deduced)
   {
-    // The elements written for the last parameter, a pack: a function parameter pack before other parameters takes as
-    // many arguments, and those parameters the arguments after them (deduceParams).
-    if (trailingPack && given.size() >= f->templateParams.size())
+    // The elements written for a pack: a function parameter pack before other parameters takes as many arguments, and
+    // those parameters the arguments after them (deduceParams).
+    if (given.size() > packAt)
     {
-      std::vector<const Ty*> written(given.begin() + (f->templateParams.size() - 1), given.end());
-      fromArgs.pairs.push_back({f->templateParams[f->templateParams.size() - 1], types.pack(Span<const Ty*>{written.data(), uint32_t(written.size())})});
+      std::vector<const Ty*> written(given.begin() + packAt, given.end());
+      fromArgs.pairs.push_back({f->templateParams[packAt], types.pack(Span<const Ty*>{written.data(), uint32_t(written.size())})});
     }
     LocalStack own(f);
     for (Decl* p : f->templateParams)
@@ -2734,13 +2736,13 @@ auto GlobalScope::Impl::constBindTemplate(FunctionDecl* f, const std::vector<con
   for (size_t i = 0; i < f->templateParams.size(); ++i)
   {
     auto* param = static_cast<TemplateParamDecl*>(f->templateParams[i]);
-    const Ty* t = i < given.size() ? given[i] : fromArgs.find(param);
-    if (param->isPack && i + 1 == f->templateParams.size() && (i < given.size() || (!t && c->args.empty())))
+    const Ty* t = i < given.size() && i < packAt ? given[i] : fromArgs.find(param);
+    if (param->isPack && ((i == packAt && i < given.size()) || (!t && (c->args.empty() || !packDeducible(f, param)))))
     {
       // The pack takes the written arguments from its position on (none: `typeIndex<T>()` of
       // `template<class T, class... Tail>`), as bindExplicitArgs has it, and the call's further arguments as deduced
       // elements after them ([temp.arg.explicit] 9: `count<i32, i64>(1, 2, 3.5, 'x')` has four, as deduceParams has it).
-      std::vector<const Ty*> rest(given.begin() + std::min(i, given.size()), given.end());
+      std::vector<const Ty*> rest(i == packAt ? given.begin() + std::min(i, given.size()) : given.end(), given.end());
       if (const Ty* deduced = fromArgs.find(param); deduced && deduced->kind == TyKind::Pack && deduced->args.size() > rest.size())
         rest.insert(rest.end(), deduced->args.begin() + rest.size(), deduced->args.end());
       t = types.pack(Span<const Ty*>{rest.data(), uint32_t(rest.size())});
@@ -3143,24 +3145,24 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
     EarlierArguments earlier;
     for (Node* w : written.templateArgs)
     {
-      size_t before = out.size();
-      Decl* param = n ? g->templateParams[std::min(before, n - 1)] : nullptr;
+      size_t before = out.size(), at = paramOfWritten(g->templateParams, before);
+      Decl* param = n ? g->templateParams[std::min(at, n - 1)] : nullptr;
       const Ty* t = templateArgument(w, param, ctx, depth + 1, earlier.get());
       bool expansion = w && w->kind == NodeKind::PackType;
       if (expansion && t && t->kind == TyKind::Pack)
         out.insert(out.end(), t->args.begin(), t->args.end());
       else
         out.push_back(t);
-      earlier.add(before < n && !expansion ? param : nullptr, t);
+      earlier.add(at == before && before < n && !expansion ? param : nullptr, t);
     }
   };
   auto fillsTemplate = [&](FunctionDecl* g, const std::vector<const Ty*>& given)
   {
-    size_t n = g->templateParams.size();
-    if (given.size() > n && !(n && static_cast<TemplateParamDecl*>(g->templateParams[n - 1])->isPack))
+    size_t n = g->templateParams.size(), packAt = paramOfWritten(g->templateParams, n);
+    if (given.size() > n && packAt == n)
       return false;
     if (c->args.empty())
-      for (size_t i = given.size(); i < n; ++i)
+      for (size_t i = std::min(given.size(), packAt); i < n; ++i)
         if (auto* p = static_cast<TemplateParamDecl*>(g->templateParams[i]); !p->isPack && !p->defaultArg)
           return false; // no argument to deduce it from
     return true;
@@ -3642,7 +3644,7 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
     {
       size_t n = f->templateParams.size();
       EarlierArguments earlier = EarlierArguments::of(f->templateParams, Span<const Ty* const>{given.data(), uint32_t(given.size())});
-      const Ty* t = templateArgument(w, f->templateParams[std::min(given.size(), n - 1)], ctx, depth + 1, earlier.get());
+      const Ty* t = templateArgument(w, f->templateParams[std::min(paramOfWritten(f->templateParams, given.size()), n - 1)], ctx, depth + 1, earlier.get());
       if (w && w->kind == NodeKind::PackType && t && t->kind == TyKind::Pack)
         given.insert(given.end(), t->args.begin(), t->args.end());
       else
@@ -11392,7 +11394,8 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
       for (Node* w : part.templateArgs)
       {
         EarlierArguments earlier = EarlierArguments::of(f->templateParams, Span<const Ty* const>{given.data(), uint32_t(given.size())});
-        const Ty* t = templateArgument(w, f->templateParams[std::min(given.size(), f->templateParams.size() - 1)], ctx, depth + 1, earlier.get());
+        size_t at = std::min(paramOfWritten(f->templateParams, given.size()), f->templateParams.size() - 1);
+        const Ty* t = templateArgument(w, f->templateParams[at], ctx, depth + 1, earlier.get());
         if (w && w->kind == NodeKind::PackType && t && t->kind == TyKind::Pack)
           given.insert(given.end(), t->args.begin(), t->args.end());
         else
