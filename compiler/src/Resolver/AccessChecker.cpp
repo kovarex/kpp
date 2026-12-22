@@ -853,6 +853,24 @@ auto GlobalScope::Impl::convertsOnlyAccessibly(Node* node, FunctionDecl* fn, con
   {
     return i >= f->params.size() || (f->params[i]->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(f->params[i])->isPack);
   };
+  // Whether the arguments of a call of f, whose type is ft, convert so to its parameters: each element of a pack's expansion
+  // (`T::parse(std::declval<Args>()...)`) is an argument. Until 2026-12-22 the pack was one, which no conversion takes, so
+  // that a private constructor or conversion operator that an element needs was not seen, silently; and to ask whether a class
+  // with a constructor template takes the pack asked the constructor's traits for it, which nlohmann::json's push_back did
+  // without an end.
+  auto argumentsConvert = [&](const Span<Expr*>& args, FunctionDecl* f, const Ty* ft) -> bool
+  {
+    std::vector<const Ty*> given;
+    for (const Expr* a : args)
+      if (const Ty* t = a ? a->ty : nullptr; t && t->kind == TyKind::Pack)
+        given.insert(given.end(), t->args.begin(), t->args.end());
+      else
+        given.push_back(t);
+    for (size_t i = 0; ft && i < given.size() && i < ft->args.size() && !packAt(f, i); ++i)
+      if (!converts(given[i], ft->args[i]))
+        return false;
+    return true;
+  };
   switch (node->kind)
   {
     case NodeKind::MemberExpr:
@@ -880,11 +898,7 @@ auto GlobalScope::Impl::convertsOnlyAccessibly(Node* node, FunctionDecl* fn, con
       const Ty* object = classOf(i->base, false);
       if (!objectToOwner(object, f))
         return false;
-      const Ty* ft = parameters(f, object, nullptr);
-      for (size_t k = 0; ft && k < i->args.size() && k < ft->args.size() && !packAt(f, k); ++k)
-        if (!converts(i->args[k] ? i->args[k]->ty : nullptr, ft->args[k]))
-          return false;
-      return true;
+      return argumentsConvert(i->args, f, parameters(f, object, nullptr));
     }
     case NodeKind::CallExpr:
     {
@@ -895,11 +909,7 @@ auto GlobalScope::Impl::convertsOnlyAccessibly(Node* node, FunctionDecl* fn, con
         const Ty* object = classOf(c->callee, false);
         if (!objectToOwner(object, f))
           return false;
-        const Ty* ft = parameters(f, object, c);
-        for (size_t k = 0; ft && k < c->args.size() && k < ft->args.size() && !packAt(f, k); ++k)
-          if (!converts(c->args[k] ? c->args[k]->ty : nullptr, ft->args[k]))
-            return false;
-        return true;
+        return argumentsConvert(c->args, f, parameters(f, object, c));
       }
       Expr* callee = c->callee;
       while (callee && callee->kind == NodeKind::ParenExpr)
@@ -909,11 +919,7 @@ auto GlobalScope::Impl::convertsOnlyAccessibly(Node* node, FunctionDecl* fn, con
       if (!g || g->kind != NodeKind::FunctionDecl)
         return true;
       auto* f = static_cast<FunctionDecl*>(g);
-      const Ty* ft = parameters(f, member ? classOf(member->base, member->op == P::Arrow) : nullptr, c);
-      for (size_t i = 0; ft && i < c->args.size() && i < ft->args.size() && !packAt(f, i); ++i)
-        if (!converts(c->args[i] ? c->args[i]->ty : nullptr, ft->args[i]))
-          return false;
-      return true;
+      return argumentsConvert(c->args, f, parameters(f, member ? classOf(member->base, member->op == P::Arrow) : nullptr, c));
     }
     case NodeKind::BinaryExpr:
     {
