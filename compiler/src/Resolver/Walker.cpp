@@ -7670,6 +7670,24 @@ auto GlobalScope::Impl::Walker::pickOverload(Decl* primary, const std::vector<En
   return picked;
 }
 
+// A parameter pack, or an init-capture's (`[...doubled = args * 2]`).
+static Decl* packItself(Decl* d)
+{
+  if (d && d->kind == NodeKind::VariableDecl)
+    if (Expr* init = static_cast<VariableDecl*>(d)->init; init && init->kind == NodeKind::UnaryExpr)
+      return static_cast<UnaryExpr*>(init)->postfix && P(static_cast<UnaryExpr*>(init)->op) == P::Ellipsis ? d : nullptr;
+  return d && d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->isPack ? d : nullptr;
+}
+
+auto GlobalScope::Impl::Walker::packType(Decl* pack, const Subst* subst) -> const Ty*
+{
+  if (pack->kind == NodeKind::VariableDecl)
+    for (size_t i = locals.items.size(); i-- > 0;)
+      if (locals.items[i].decl == pack && locals.items[i].type)
+        return types.unqualified(types.stripRef(locals.items[i].type));
+  return impl.declaredTypeOf(pack, subst, 0);
+}
+
 auto GlobalScope::Impl::Walker::packParamIn(Node* n, int depth) -> Decl*
 {
   if (!n || depth > 32)
@@ -7684,26 +7702,13 @@ auto GlobalScope::Impl::Walker::packParamIn(Node* n, int depth) -> Decl*
       Decl* d = name->resolved;
       if (!d && name->name.parts.size() == 1 && !name->name.parts[0].hasTemplateArgs)
         d = locals.find(name->name.parts[0].symbol);
-      return d && d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->isPack ? d : nullptr;
+      return packItself(d);
     }
-    case NodeKind::ParenExpr: return packParamIn(static_cast<ParenExpr*>(n)->inner, depth + 1);
-    case NodeKind::UnaryExpr: return packParamIn(static_cast<UnaryExpr*>(n)->operand, depth + 1);
-    case NodeKind::CastExpr: return packParamIn(static_cast<CastExpr*>(n)->operand, depth + 1);
-    case NodeKind::NamedCastExpr: return packParamIn(static_cast<NamedCastExpr*>(n)->operand, depth + 1);
-    case NodeKind::MemberExpr: return packParamIn(static_cast<MemberExpr*>(n)->base, depth + 1);
-    case NodeKind::BinaryExpr: // `v * 2` (`[...w = v * 2]`, `f(v + 1)...`)
-      if (Decl* d = packParamIn(static_cast<BinaryExpr*>(n)->lhs, depth + 1))
-        return d;
-      return packParamIn(static_cast<BinaryExpr*>(n)->rhs, depth + 1);
-    case NodeKind::CallExpr:
+    case NodeKind::NamedType: // (`sizeof(args)`, the name read as a type)
     {
-      auto* c = static_cast<CallExpr*>(n);
-      if (Decl* d = packParamIn(c->callee, depth + 1))
-        return d;
-      for (Expr* a : c->args)
-        if (Decl* d = packParamIn(a, depth + 1))
-          return d;
-      return nullptr;
+      const QualifiedName& name = static_cast<NamedType*>(n)->name;
+      Decl* d = name.parts.size() == 1 && !name.typeQualifier && !name.parts[0].hasTemplateArgs ? locals.find(name.parts[0].symbol) : nullptr;
+      return packItself(d);
     }
     case NodeKind::LambdaExpr:
     {
@@ -7719,13 +7724,27 @@ auto GlobalScope::Impl::Walker::packParamIn(Node* n, int depth) -> Decl*
         if (pack || name.parts.size() != 1 || name.parts[0].hasTemplateArgs || name.global || name.typeQualifier)
           return;
         Decl* d = named->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(named)->resolved : nullptr;
-        d = d ? d : locals.find(name.parts[0].symbol);
-        if (d && d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->isPack)
-          pack = d;
+        pack = packItself(d ? d : locals.find(name.parts[0].symbol));
       });
       return pack;
     }
-    default: return nullptr;
+    default:
+    {
+      // The first that any other node names, but for an expansion inside the pattern, which expands its own ([temp.variadic]
+      // 5). Until 2026-12-22 only some kinds of expression were looked into, so `use(Number{args}...)` and
+      // `use((args ? 1 : 2)...)` were typed as calls of one argument, of however many the code generator made: silently.
+      Decl* pack = nullptr;
+      forEachNodeExcept(n, [&](Node* x) {
+        if (!pack && x != n && (x->kind == NodeKind::NameExpr || x->kind == NodeKind::NamedType || x->kind == NodeKind::LambdaExpr))
+          pack = packParamIn(x, depth + 1);
+      }, [](Node* x) {
+        auto* u = static_cast<UnaryExpr*>(x);
+        return x->kind == NodeKind::PackType || x->kind == NodeKind::FoldExpr || x->kind == NodeKind::LambdaExpr ||
+               (x->kind == NodeKind::SizeofExpr && static_cast<SizeofExpr*>(x)->isPack) ||
+               (x->kind == NodeKind::UnaryExpr && !u->isKeyword && u->postfix && P(u->op) == P::Ellipsis);
+      });
+      return pack;
+    }
   }
 }
 
@@ -7758,7 +7777,7 @@ auto GlobalScope::Impl::Walker::isEmptyExpansion(Expr* a) -> bool
   Decl* pd = packParamIn(static_cast<UnaryExpr*>(a)->operand);
   if (!pd)
     return false;
-  const Ty* pt = impl.declaredTypeOf(pd, activeSubst, 0);
+  const Ty* pt = packType(pd, activeSubst);
   return pt && pt->kind == TyKind::Pack && pt->args.empty();
 }
 
@@ -16101,7 +16120,7 @@ auto GlobalScope::Impl::Walker::typeOfExpansion(UnaryExpr* u) -> const Ty*
   // element, sumAll(args, args...) of two arguments, which instantiated sumAll<uint32, uint32>).
   const Subst* whole = expansionWhole ? expansionWhole : activeSubst;
   Decl* pd = whole ? packParamIn(u->operand) : nullptr;
-  const Ty* pt = pd ? impl.declaredTypeOf(pd, whole, 0) : nullptr;
+  const Ty* pt = pd ? packType(pd, whole) : nullptr;
   // A pattern of no function parameter pack, of a template parameter pack: `get(Is)...` and `t.get<Is>()...` of `int... Is`
   // (the index-sequence idiom), `sizeof(Ts)...`, as the code generator expands it (typePacksIn). Until 2026-11-22 it was
   // typed once, one argument: `count(get(Is)...)` called count<int> for Is = 1, 2, 3, and the code generator gave it the
@@ -16139,6 +16158,8 @@ auto GlobalScope::Impl::Walker::typeOfExpansion(UnaryExpr* u) -> const Ty*
       if (std::find(elementPacks->begin(), elementPacks->end(), p) != elementPacks->end())
         return nullptr;
   }
+  if (elementPacks && !elementPacks->empty() && pd->kind == NodeKind::VariableDecl && typedForElement(u->operand))
+    return nullptr; // (an init-capture's: the element is in the code generator's binding of the packs its initializer names)
   if (elementPacks && !elementPacks->empty() && !templatePacks.empty() && typedForElement(u->operand))
     for (Decl* p : templatePacks)
       if (std::find(elementPacks->begin(), elementPacks->end(), p) != elementPacks->end())
@@ -16173,10 +16194,27 @@ auto GlobalScope::Impl::Walker::typeOfExpansion(UnaryExpr* u) -> const Ty*
     if (pd->kind == NodeKind::ParamDecl)
       impl.packsNamedIn(static_cast<ParamDecl*>(pd)->type, *outer, expanded, 0, &locals);
   }
+  // (an init-capture's pack is bound by its local, typed as the element)
+  std::vector<std::pair<Decl*, const Ty*>> captured;
+  forEachNode(u->operand, [&](Node* x) {
+    if (x->kind != NodeKind::NameExpr || static_cast<NameExpr*>(x)->name.parts.size() != 1)
+      return;
+    Decl* d = packItself(locals.find(static_cast<NameExpr*>(x)->name.parts[0].symbol));
+    if (d && d->kind == NodeKind::VariableDecl && std::none_of(captured.begin(), captured.end(), [&](const auto& c) { return c.first == d; }))
+      if (const Ty* all = packType(d, outer); all && all->kind == TyKind::Pack && all->args.size() == n)
+        captured.emplace_back(d, all);
+  });
   std::vector<const Ty*> elements;
   forEachElement(expanded, n, [&]
   {
+    size_t mark = locals.mark();
+    for (const auto& [pack, all] : captured)
+    {
+      locals.push(static_cast<VariableDecl*>(pack)->name.last().symbol, pack);
+      locals.items.back().type = all->args[elements.size()];
+    }
     const Ty* e = walkExpr(u->operand);
+    locals.pop(mark);
     elements.push_back(e ? e : types.unknown());
   });
   return types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())});
