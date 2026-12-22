@@ -4584,7 +4584,8 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
      enumeration (or a lambda's or a for constexpr's type parameter) makes `(SizeType)-1` and `(u32)(Unsigned)*p`
      casts, and a local variable, structured binding, a lambda's parameter or init-capture or a handler's parameter
      makes `(count) - 1` a subtraction, whatever names of the program are types: C++'s reading.
-  No `typename` or `template` disambiguators.
+  No `typename` or `template` disambiguators: the requirement `T::Row;` is met by a type as by a value, `typename
+  T::Row;` by a type alone.
 - **Types.** `bool`, `i8/i16/i32/i64`, `u8/u16/u32/u64`, `f32/f64`, `char` (UTF-8 code unit), pointers, references,
   arrays, `const`. The fixed-size names are what kpp code writes; each is one of C++'s types under another name: `i8`
   is `signed char` (`int8_t`), `u8` `unsigned char` (`uint8_t`), `i16`/`u16` `short`, `i32`/`u32` `int` (`int32_t`),

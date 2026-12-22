@@ -269,6 +269,10 @@
     // `members(T)` (design.md 8.3), `alternatives(U)` (8.5): the type reflected on, or null when
     // the node is no such list.
     Expr* reflectionSubject(Node* list) const;
+    // Walks e, where a type's name may stand as well as a value: `members(T)`, `alignas(T)`, `nameof(T)`; and copy, r's i-th
+    // requirement: of a name alone, `T::Row;`, which a type meets too (design.md 22: no `typename`).
+    const Ty* walkTypeOrValue(Expr* e);
+    const Ty* walkRequirement(const RequiresExpr* r, size_t i, Expr* copy);
     // A `u[]`'s switch (design.md 8.5): the member u[] is read by in its body, and the one error naming the alternatives
     // its statement is not valid for (failures: each element's errors).
     std::string memberOfEveryAlternative(Stmt* body);
@@ -565,6 +569,9 @@
     // --- template instantiation: check bodies once per (template, arguments) ---
 
     static bool argsConcrete(TypeTable& types, const Ty* t);
+
+    // Whether d is a type: a class, an enum, an alias, an imported typedef, a type parameter.
+    static bool declaresType(const Decl* d);
 
     // Runs `body` as a sub-check with the given substitution, scope and this-type, in the
     // context of the template's own file. Expression statistics are merged into ours.

@@ -207,7 +207,7 @@ auto GlobalScope::Impl::Walker::reflectionElements(Node* list, bool withBases, s
 auto GlobalScope::Impl::Walker::typeOfReflectionSize(MemberExpr* m) -> const Ty*
 {
   // `members(T).size`: how many members(T)[i] there are, a constant (the interpreter's constReflectionSize).
-  walkExpr(reflectionSubject(m->base));
+  walkTypeOrValue(reflectionSubject(m->base));
   std::vector<const Ty*> elements;
   bool dependent = false;
   if (!reflectionElements(m->base, true, elements, dependent) && !dependent && !inGenericTemplate())
@@ -226,7 +226,7 @@ auto GlobalScope::Impl::Walker::reflectedType(Expr* subject) -> const Ty*
   {
     // `alternatives(__kpp_unionN)` of the switch the parser writes for a `u[]` (design.md 8.5): the alternatives of
     // the type of u, the variable it binds.
-    const Ty* t = walkExpr(subject);
+    const Ty* t = walkTypeOrValue(subject);
     return t ? types.unqualified(types.stripRef(t)) : nullptr;
   }
   NamedType named{};
@@ -242,7 +242,7 @@ auto GlobalScope::Impl::Walker::typeOfReflectionIndex(IndexExpr* i) -> const Ty*
   // `members(T)[i]`: T's i-th member's descriptor, the for constexpr's m for that member, anywhere (kovarex, 2026-11-22,
   // design.md 8.3: "can't I just check for the first member?"); `alternatives(U)[i]` the i-th alternative's.
   Expr* subject = reflectionSubject(i->base);
-  walkExpr(subject); // (the type reflected on, as the for constexpr walks it)
+  walkTypeOrValue(subject); // (the type reflected on, as the for constexpr walks it)
   walkExpr(i->args[0]);
   std::vector<const Ty*> elements;
   bool dependent = false;
@@ -394,6 +394,23 @@ auto GlobalScope::Impl::Walker::typedUnionOf(const Ty* t) -> ClassDecl*
 auto GlobalScope::Impl::Walker::isTypesList(const NamedType* n) const -> bool
 {
   return n->name.parts.size() == 1 && n->name.parts[0].hasTemplateArgs && symbols.name(n->name.parts[0].symbol) == "types";
+}
+
+auto GlobalScope::Impl::Walker::walkTypeOrValue(Expr* e) -> const Ty*
+{
+  if (!e || e->kind != NodeKind::NameExpr)
+    return walkExpr(e);
+  auto* n = static_cast<NameExpr*>(e);
+  const Ty* t = record(e, resolveName(n));
+  noteFunctionNameUse(n);
+  return t;
+}
+
+auto GlobalScope::Impl::Walker::walkRequirement(const RequiresExpr* r, size_t i, Expr* copy) -> const Ty*
+{
+  // (`{ T::Row } noexcept;`, `{ T::Row } -> Integral;`: of an expression)
+  const bool expression = (i < r->noexceptRequired.size() && r->noexceptRequired[i]) || (i < r->resultConstraints.size() && r->resultConstraints[i]);
+  return expression ? walkExpr(copy) : walkTypeOrValue(copy);
 }
 
 auto GlobalScope::Impl::Walker::reflectionSubject(Node* list) const -> Expr*
@@ -2676,6 +2693,13 @@ auto GlobalScope::Impl::Walker::inClassWithParameterBase() -> bool
         return true;
     }
   return false;
+}
+
+auto GlobalScope::Impl::Walker::declaresType(const Decl* d) -> bool
+{
+  return d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
+               (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)) ||
+               (d->kind == NodeKind::TemplateParamDecl && static_cast<const TemplateParamDecl*>(d)->isType));
 }
 
 auto GlobalScope::Impl::Walker::unknown(Why why) -> const Ty*
@@ -11837,11 +11861,7 @@ auto GlobalScope::Impl::Walker::parenthesisedTypeName(Expr* inner) -> NameExpr*
                impl.typeTraitPart(n->name, scope, &locals, 0)
              ? n
              : nullptr;
-  Decl* d = l.decl;
-  bool type = d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
-                    (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)) ||
-                    (d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType));
-  return type ? n : nullptr;
+  return declaresType(l.decl) ? n : nullptr;
 }
 
 auto GlobalScope::Impl::Walker::parenthesisedFunctionCallee(Expr* callee) -> NameExpr*
@@ -18900,11 +18920,7 @@ auto GlobalScope::Impl::Walker::checkNameInParentheses(const ParamDecl* p) -> vo
   probe.name.parts = Span<NamePart>{&part, 1};
   Lookup l = impl.lookupTypeName(&probe, scope, &locals, 0, nullptr, nullptr, 0);
   Decl* d = l.found == Found::No ? nullptr : l.decl;
-  bool type = d ? d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
-                      (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)) ||
-                      (d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType)
-                : impl.builtinByName(p->name) != nullptr;
-  if (!type)
+  if (d ? !declaresType(d) : !impl.builtinByName(p->name))
     return;
   std::string name(symbols.name(p->name));
   impl.reportCheckerError(file, p->token, "'" + name + "' names a type, so C++ reads `T(" + name + ")` here as an unnamed parameter of a function "
@@ -18972,9 +18988,7 @@ auto GlobalScope::Impl::Walker::reportConstraintNotConcept(const ParsedFile* in,
   if (!d || Impl::conceptOf(d))
     return;
   bool templ = !d->templateParams.empty();
-  bool type = d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
-              (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)) ||
-              (d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType);
+  const bool type = declaresType(d);
   // A template parameter's type name is a constant parameter of that type, which the parser cannot tell from a constraint
   // and the index makes one where it classifies a declaration's parameters (classifyTemplateParam): not yet a lambda's, a
   // local class's or a friend's (`[]<typename T, T V>()`), whose walk takes the argument as before.
@@ -19421,7 +19435,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       inBaseClause = savedInBaseClause;
       // `class alignas(uint32) FIoHash`: its name resolved, a type's or a constant's, for codegen's alignmentValue
       // (as a data member's; a typedef's name was no constant there).
-      walkExpr(c->alignment);
+      walkTypeOrValue(c->alignment);
       // A specialization's arguments (`template<typename T> struct Describe<Vector<T>>`), named from where its bases are: a
       // name in them that nothing declares is an error, as anywhere (it was a specialization no instance matched, silently).
       if ((c->flags & DF_Specialization) && !c->name.empty() && c->name.last().hasTemplateArgs)
@@ -19848,7 +19862,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       checkTypeNamesNoVariable(v->type, v->token, (v->flags & DF_Typedef) ? "an alias names a type" : nullptr);
       checkArrayBounds(v);
       walkExpr(v->bitfield);
-      walkExpr(v->alignment); // (`alignas(T)`: its name resolved, a type's or a constant's, for codegen's alignmentValue)
+      walkTypeOrValue(v->alignment); // (`alignas(T)`: its name resolved, a type's or a constant's, for codegen's alignmentValue)
       if (declaredBeforeInit == v)
       {
         declaredBeforeInit = nullptr;
@@ -21092,7 +21106,7 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
         for (Node* arg : static_cast<NamedType*>(f->list)->name.parts[0].templateArgs)
           walkTemplateArgument(arg); // `types<A, B>`: the elements; the list itself is the compiler's
       else if (Expr* subject = reflectionSubject(f->list))
-        walkExpr(subject); // `members(T)`: the type reflected on
+        walkTypeOrValue(subject); // `members(T)`: the type reflected on
       else
       {
         PatternScope pattern(*this, true); // (`for constexpr (auto x : args)`: the body is its pattern, once per element)
@@ -21122,7 +21136,7 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
       bool listed = !generic && (open || checked || (f->elementBodies.empty() && !retypingElements)) && forConstexprElements(f, elements);
       if (!listed && checked && symbols.name(v->name).starts_with("__kpp_alternative") && file && !file->isImported)
         if (Expr* subject = reflectionSubject(f->list))
-          if (const Ty* t = walkExpr(subject); t && t->isKnown() && !types.isDependent(t) && !typedUnionOf(types.unqualified(types.stripRef(t))))
+          if (const Ty* t = walkTypeOrValue(subject); t && t->isKnown() && !types.isDependent(t) && !typedUnionOf(types.unqualified(types.stripRef(t))))
           {
             // `x[]` of a value that is no typed union (design.md 8.5)
             std::string message = "u[] repeats its statement once per alternative of a typed union, and this value is of type " +
@@ -21426,9 +21440,20 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
   {
     case NodeKind::NameExpr:
     {
-      const Ty* t = record(e, resolveName(static_cast<NameExpr*>(e)));
-      noteFunctionNameUse(static_cast<NameExpr*>(e));
-      return t;
+      auto* n = static_cast<NameExpr*>(e);
+      const Ty* t = walkTypeOrValue(e);
+      // `T::count > 2` of a T whose count is a type: no expression ([temp.res.general] 5), a substitution failure in a requirement
+      // and a signature. Until 2026-12-22 a requirement took it for a value of that type, silently, and code generation refused it
+      // elsewhere. (`T::count()`, `sizeof(T::count)` and a template's argument, where a type stands too, are not walked here.)
+      if (!declaresType(n->resolved))
+        return t;
+      if (!n->name.qualified() || n->resolved->kind != NodeKind::TemplateParamDecl)
+        reportHere(e->token, partsText(n->name) + " is a type, not a value");
+      else if (t && types.isDependent(t))
+        return t; // (what a dependent name begins with)
+      // (no second error over the expression that it is part of; nor is the type of `P::number`, in a pattern walked whole, the
+      // pack's)
+      return record(e, types.unknown());
     }
     case NodeKind::CallerExpr:
     {
@@ -21467,7 +21492,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
           n->text = impl.symbols.intern(text);
       }
       size_t uses = functionNameUses.size();
-      walkExpr(n->operand);
+      walkTypeOrValue(n->operand);
       bindFunctionNameUsesFrom(uses); // (`nameof(f)` of several functions f: their name)
       return record(e, types.pointer(types.qualified(types.charType(), true, false)));
     }
@@ -21558,11 +21583,13 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         firstIndex = record(later.tag, impl.tagTypeOf(typedUnionOf(types.stripRef(base)), types.stripRef(base)));
       }
       undeclaredLater = later.tag;
+      const bool baseKnown = base && base->isKnown() && !types.isDependent(base);
       for (Expr* a : i->args)
       {
         if (tagFirst)
           break;
-        const Ty* at = walkExpr(a);
+        // (`this.getID()[Item]` in a template, whose union the instance tells: an alternative, or the type of that name)
+        const Ty* at = a == later.tag && !baseKnown ? walkTypeOrValue(a) : walkExpr(a);
         if (a == i->args[0])
           firstIndex = at;
       }
@@ -22787,7 +22814,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       {
         Expr* copy = copier.expression(r->requirements[i]);
         uint32_t errorsBefore = probe.probeErrors;
-        const Ty* ty = probe.walkExpr(copy);
+        const Ty* ty = probe.walkRequirement(r, i, copy);
         if (!ty || !ty->isKnown() || probe.probeErrors != errorsBefore || probe.namesFunctionsWithoutTarget(copy) ||
             (!impl.types.isDependent(ty) && !impl.namesOnlyAccessible(copy, bodyOf, context, self, probe.namingClasses, &operatorCalls)))
           satisfied = false;

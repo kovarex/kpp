@@ -3405,7 +3405,7 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
   {
     Expr* copy = copier.expression(r->requirements[i]);
     uint32_t errorsBefore = probe.probeErrors; // (an error C++ makes ill-formed: the requirement not met)
-    const Ty* ty = probe.walkExpr(copy);
+    const Ty* ty = probe.walkRequirement(r, i, copy);
     if (!ty || !ty->isKnown() || probe.probeErrors != errorsBefore || probe.namesFunctionsWithoutTarget(copy))
       return false;
     if (types.isDependent(ty))
