@@ -1,0 +1,28 @@
+// spec: AtomicFlag (std::atomic_flag) is clear when it is made, testAndSet() sets it and says whether it was set, clear() clears it, test() reads it, each in the order given; wait(old) blocks while it is old until notified; a lock spun on one keeps a count of four threads exact
+// found by: Blender's libraries, oneTBB's `static std::atomic_flag` of its one-time setup, with ATOMIC_FLAG_INIT
+i32 main()
+{
+  std::AtomicFlag flag;
+  std::println(flag.test(), " ", flag.testAndSet(), " ", flag.test(), " ", flag.test_and_set(std::MemoryOrder::acquire));
+  flag.clear(std::MemoryOrder::release);
+  std::println(flag.test(std::MemoryOrder::relaxed));
+
+  std::AtomicFlag busy;
+  i32 count = 0;
+  std::Vector<std::Thread> threads;
+  for (i32 i = 0; i < 4; ++i)
+    threads.push_back(std::Thread([&]() {
+      for (i32 n = 0; n < 500; ++n)
+      {
+        while (busy.testAndSet(std::MemoryOrder::acquire))
+          busy.wait(true, std::MemoryOrder::relaxed);
+        ++count;
+        busy.clear(std::MemoryOrder::release);
+        busy.notifyOne();
+      }
+    }));
+  for (std::Thread& thread : threads)
+    thread.join();
+  std::println(count);
+  return 0;
+}

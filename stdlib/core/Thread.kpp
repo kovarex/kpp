@@ -1367,6 +1367,24 @@ struct Atomic
   void notify_all() volatile { atomicNotify(&this.self()); }
 };
 
+// A flag that is set and tested in one step (std::atomic_flag), clear when it is made: `AtomicFlag flag = {};` is
+// ATOMIC_FLAG_INIT's too. Not copied, as its Atomic is not.
+struct AtomicFlag
+{
+  Atomic<bool> value = false;
+
+  bool test(MemoryOrder order = MemoryOrder::seq_cst) const noexcept { return this.value.load(order); }
+  // Sets the flag: whether it was set before.
+  bool testAndSet(MemoryOrder order = MemoryOrder::seq_cst) noexcept { return this.value.exchange(true, order); }
+  bool test_and_set(MemoryOrder order = MemoryOrder::seq_cst) noexcept { return this.testAndSet(order); }
+  void clear(MemoryOrder order = MemoryOrder::seq_cst) noexcept { this.value.store(false, order); }
+  void wait(bool old, MemoryOrder order = MemoryOrder::seq_cst) const { this.value.wait(old, order); }
+  void notifyOne() { this.value.notifyOne(); }
+  void notifyAll() { this.value.notifyAll(); }
+  void notify_one() { this.notifyOne(); }
+  void notify_all() { this.notifyAll(); }
+};
+
 // Atomic operations on a T that lives elsewhere (std::atomic_ref), lock-free only: the T sizes Atomic<T> takes.
 // Atomic<T> is its T's bytes aligned to their size, so an object so aligned is operated on as the Atomic at its
 // address, and an AtomicRef and an Atomic or another AtomicRef there meet in wait and notify. C++ leaves an object

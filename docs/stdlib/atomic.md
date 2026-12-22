@@ -50,6 +50,15 @@ Members:
   changed and then waits on; notifyOne may wake more than one). Waiting blocks in a lock and
   condition variable chosen by the Atomic's address, not lock-free.
 
+## AtomicFlag
+
+A flag that is set and tested in one step (std::atomic_flag), clear when it is made (`AtomicFlag flag;`, or `= {}` as
+C++'s ATOMIC_FLAG_INIT). Not copyable.
+
+- `testAndSet(order)` / `test_and_set`: sets it, returns whether it was set. `clear(order)`: clears it. `test(order)`:
+  whether it is set. Without an order each is sequentially consistent.
+- `wait(old, order)`, `notifyOne()` / `notify_one`, `notifyAll()` / `notify_all`: as Atomic's.
+
 ## AtomicRef<T>
 
 The operations of `Atomic<T>` on a T that lives elsewhere (C++'s `atomic_ref`): a field of a struct, an element
