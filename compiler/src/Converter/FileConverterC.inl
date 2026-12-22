@@ -1213,22 +1213,56 @@
         return d->kind != NodeKind::NamespaceDecl || namedNamespacesOnly(static_cast<NamespaceDecl*>(d));
       });
     }
-    // C++: an anonymous namespace at a source file's global scope (Atlas.cpp's helpers, AppManager.cpp's
-    // ConfirmationBoxConnectToServer) or a named namespace's: its braces go and its declarations are the file's private
-    // ones (design.md 15), those of the named namespaces in it too, when it holds no unnamed or inline namespace and no
-    // using-directive (private is for a file's top level and its named namespaces' blocks).
-    bool cUnwrapAnonymousNamespace(NamespaceDecl* n)
+    // The tokens of the `{` and after the `}` of an anonymous namespace whose braces cUnwrapAnonymousNamespace takes,
+    // UINT32_MAX for one it leaves.
+    std::pair<uint32_t, uint32_t> anonymousNamespaceToUnwrap(const NamespaceDecl* n) const
     {
-      for (Decl* inner : n->decls)
-        if (inner->kind == NodeKind::UsingDirectiveDecl || (inner->kind == NodeKind::NamespaceDecl && !namedNamespacesOnly(static_cast<NamespaceDecl*>(inner))))
-          return false;
+      constexpr std::pair<uint32_t, uint32_t> none = {UINT32_MAX, UINT32_MAX};
+      for (const Decl* inner : n->decls)
+        if (inner->kind == NodeKind::UsingDirectiveDecl || (inner->kind == NodeKind::NamespaceDecl && !namedNamespacesOnly(static_cast<const NamespaceDecl*>(inner))))
+          return none;
       uint32_t open = n->token;
       while (open < toks.size() && !toks[open].is(P::LBrace))
         ++open;
       uint32_t close = n->endToken;
       while (close > open && !toks[close - 1].is(P::RBrace))
         --close;
-      if (open >= toks.size() || close <= open + 1 || !toks[n->token].is(Kw::namespace_))
+      if (n->isInline || open >= toks.size() || close <= open + 1 || !toks[n->token].is(Kw::namespace_))
+        return none;
+      return {open, close};
+    }
+    // C++: whether a declaration written at offset may be `private`, a source file's own (design.md 15): it stands at the
+    // file's top level or directly in the blocks of named namespaces, or of anonymous ones whose braces go.
+    bool privateStandsAt(uint32_t offset) const
+    {
+      int blocks = 0;
+      Span<Decl*> decls = in.parsed->decls;
+      for (bool inside = true; inside;)
+      {
+        inside = false;
+        for (const Decl* d : decls)
+          if (d->kind == NodeKind::NamespaceDecl && d->endToken > d->token && d->endToken <= toks.size() && toks[d->token].offset < offset &&
+              offset < endOffset(d->endToken - 1))
+          {
+            auto* n = static_cast<const NamespaceDecl*>(d);
+            if (n->name == UINT32_MAX && n->nested.empty() && anonymousNamespaceToUnwrap(n).first == UINT32_MAX)
+              return false;
+            ++blocks;
+            decls = n->decls;
+            inside = true;
+            break;
+          }
+      }
+      return braceDepthAt(offset) == blocks;
+    }
+    // C++: an anonymous namespace at a source file's global scope (Atlas.cpp's helpers, AppManager.cpp's
+    // ConfirmationBoxConnectToServer) or a named namespace's: its braces go and its declarations are the file's private
+    // ones (design.md 15), those of the named namespaces in it too, when it holds no unnamed or inline namespace and no
+    // using-directive (private is for a file's top level and its named namespaces' blocks).
+    bool cUnwrapAnonymousNamespace(NamespaceDecl* n)
+    {
+      auto [open, close] = anonymousNamespaceToUnwrap(n);
+      if (open == UINT32_MAX)
         return false;
       uint32_t end = endOffset(open);
       remove(toks[n->token].offset, end - toks[n->token].offset);

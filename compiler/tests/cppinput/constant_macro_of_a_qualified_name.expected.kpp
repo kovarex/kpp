@@ -27,8 +27,8 @@ class Machine {
   }
 };
 
-const auto DeadState = reinterpret_cast<Machine::State*>(1);
-const auto FullState = reinterpret_cast<Machine::State*>(2);
+private const auto DeadState = reinterpret_cast<Machine::State*>(1);
+private const auto FullState = reinterpret_cast<Machine::State*>(2);
 // macro written out at its uses: SpecialMax
 }  // namespace engine
 

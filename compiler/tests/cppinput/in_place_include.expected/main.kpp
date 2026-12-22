@@ -5,7 +5,7 @@
 namespace Keys
 {
 // macro written out at its uses: KEY_TYPE
-const auto KEY_SCALE = 3;
+private const auto KEY_SCALE = 3;
 private i32 KEY_BASE(i32 k) { return k + 1; }
 // macro written out at its uses: KEYS_IMPLEMENTATION
 // keys.h, written here as the preprocessor reads it (in-place-includes.txt)

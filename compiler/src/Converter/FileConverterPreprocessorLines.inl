@@ -882,6 +882,16 @@
             }
           }
           std::string written = innermost && innermost->classBody && !alias ? "static constexpr auto " + name + " = " + body + ";" : declared;
+          // A source file's directly in a namespace's block, which that namespace's code alone names: private there, the file's
+          // own as one at its top level is (Blender's bmesh operators, each with an EDGE_MARK of its own in namespace
+          // blender: `#define EDGE_MARK 4`, `#define EDGE_MARK 1`), where another file's of its name does not clash with it.
+          auto privately = [&](uint32_t at) -> std::string
+          {
+            if (in.c || isHeader() || includedElsewhere || !privateStandsAt(at))
+              return written;
+            counts.add("macro constants of a source file written private");
+            return "private " + written;
+          };
           // Among an enumeration's enumerators, where no declaration stands (Blender's DNA_space_enums.h defines
           // `SPACE_TYPE_NUM (SPACE_PROJECT + 1)` after eSpace_Type's last one): after the enumeration, whose enumerators its
           // value may name. Until 2026-12-07 it was written in the braces, which kpp's parse refused, losing the enumeration.
@@ -902,7 +912,8 @@
             std::string headIndent;
             for (size_t k = headLine; k < text.size() && (text[k] == ' ' || text[k] == '\t'); ++k)
               headIndent += text[k];
-            insert(endOffset(toks[end].is(P::Semi) ? end : close), "\n" + headIndent + written + trailing);
+            insert(endOffset(toks[end].is(P::Semi) ? end : close),
+                   "\n" + headIndent + privately(toks[head != UINT32_MAX ? head : close].offset) + trailing);
             counts.add(enumClose != UINT32_MAX ? "macro constants among an enumeration's enumerators written after it"
                                                : "macro constants among an initializer's elements written after its declaration");
             return std::string();
@@ -944,7 +955,7 @@
               return std::string();
             }
           }
-          return indent + written + trailing;
+          return indent + privately(offset) + trailing;
         }
       }
       todo(offset, "macro " + name + (functionLike ? "(...)" : "") + " kept as a comment");

@@ -10,7 +10,7 @@ enum eSpace_Type : char {
   SPACE_VIEW3D = 1,
   SPACE_PROJECT = 2
 };
-const auto SPACE_TYPE_NUM = (SPACE_PROJECT + 1);
+private const auto SPACE_TYPE_NUM = (SPACE_PROJECT + 1);
 
 /* use for function args */
 }  // namespace blender

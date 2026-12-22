@@ -7,7 +7,7 @@ private const auto KEY_LEFT = 0x10000; // the left arrow
 private const auto KEY_SHIFT = 0x20000;
 namespace Keys
 {
-const auto KEY_COUNT = 2;
+private const auto KEY_COUNT = 2;
 
 i32 keyCount() { return KEY_COUNT; }
 bool isLeft(i32 key) { return (key & ~KEY_SHIFT) == KEY_LEFT; }

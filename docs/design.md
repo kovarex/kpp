@@ -2366,19 +2366,19 @@ by one, again at every upstream update.
   text, so that each use has the text of that macro which holds there: a constant, or literals joined where it is
   defined, would have one of them at every use. Texts each in a function's body of its own are that function's
   constants; one whose other definitions are in #if groups the configuration drops is a constant as any other.
-- C++: a macro constant (`const auto NAME = value;`, `private` in a source file) is the rest of its file's and its
-  includers', as the preprocessor makes it every later line's, not its scope's alone. One defined in a namespace or
-  among a function's statements, whose value is literals (numbers, strings, `true`, `false`, `nullptr`, `NULL` and the
-  file's constants written so before it), is written before its outermost namespace where the code after that
-  namespace names it, or the code after the function (one the file defines once and names nowhere before its
-  #define); a header's in a namespace is written so where no file of the conversion gives its name another text, its
-  includers naming it in other namespaces, and one in the body of a header's function outside any namespace, which the
-  code after the function names, before that function on the same conditions. One that only its scope's code names stays
-  there, unless it is defined among a switch's statements: before the first label a label after it would jump past its
-  initialization, and in a case
-  it would be that case's alone, so it is written before the switch (the outermost one whose body holds it), where its
-  value is literals, the file defines it once and its block names it neither from the switch to the #define nor after
-  the macro's #undef. A `NULL` in a constant's value is `nullptr`, as in code.
+- C++: a macro constant (`const auto NAME = value;`, `private` in a source file, at its top level and in its namespaces'
+  blocks, as no other file sees its macros) is the rest of its file's and its includers', as the preprocessor makes it
+  every later line's, not its scope's alone. One defined in a namespace or among a function's statements, whose value is
+  literals (numbers, strings, `true`, `false`, `nullptr`, `NULL` and the file's constants written so before it), is
+  written before its outermost namespace where the code after that namespace names it, or the code after the function
+  (one the file defines once and names nowhere before its #define); a header's in a namespace is written so where no
+  file of the conversion gives its name another text, its includers naming it in other namespaces, and one in the body
+  of a header's function outside any namespace, which the code after the function names, before that function on the
+  same conditions. One that only its scope's code names stays there, unless it is defined among a switch's statements:
+  before the first label a label after it would jump past its initialization, and in a case it would be that case's
+  alone, so it is written before the switch (the outermost one whose body holds it), where its value is literals, the
+  file defines it once and its block names it neither from the switch to the #define nor after the macro's #undef. A
+  `NULL` in a constant's value is `nullptr`, as in code.
 - C++: an object-like macro whose text is a name and that a file names after `namespace` (gflags'
   `#define GFLAGS_NAMESPACE google`; glog's and gflags' MUTEX_NAMESPACE, each its own library's namespace) or after `::`
   (Blender's `#define RAYTRACE_RADIANCE_FORMAT UFLOAT_11_11_10`, named `gpu::TextureFormat::RAYTRACE_RADIANCE_FORMAT`)
