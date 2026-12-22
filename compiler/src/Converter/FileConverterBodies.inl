@@ -1743,6 +1743,54 @@
       counts.add("comparisons before a conditional that shifts written in parentheses");
     }
 
+    // C++'s comparison of a comparison, `Key != nullptr != bExpected`, which kpp reads only with parentheses (design.md 22):
+    // each left one is written in them, as C++ groups it, `(Key != nullptr) != bExpected`. The outermost of a chain
+    // (`a == b == c == d`) takes the inner ones with it. Called before (written false) and after the walk of its operands,
+    // whose own edits at a comparison's end stay inside.
+    void parenthesizeComparedComparisons(BinaryExpr* b, bool written)
+    {
+      auto level = [](const BinaryExpr* x) // (1 a relational operator, 2 an equality operator)
+      {
+        const P op = P(x->op);
+        return x->isKeyword ? 0 : op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq ? 1 : op == P::EqEq || op == P::NotEq ? 2 : 0;
+      };
+      if (!level(b) || (!written && comparisonsInChains.count(b)))
+        return;
+      std::vector<BinaryExpr*> chain{b}; // (each the left operand of the one before it)
+      // (`1 + sizeOf<T> * n`: the parse, which knows no declarations, reads a variable template's value as `1 + sizeOf < T > *n`,
+      // parenthesizeVariableTemplatesBeforeOperators')
+      bool templateArguments = false;
+      while (chain.back()->lhs && chain.back()->lhs->kind == NodeKind::BinaryExpr && level(static_cast<BinaryExpr*>(chain.back()->lhs)) == level(b))
+      {
+        auto* left = static_cast<BinaryExpr*>(chain.back()->lhs);
+        templateArguments |= P(chain.back()->op) == P::Greater && P(left->op) == P::Less;
+        chain.push_back(left);
+      }
+      if (chain.size() == 1)
+        return;
+      if (!written)
+      {
+        comparisonsInChains.insert(chain.begin() + 1, chain.end());
+        return;
+      }
+      if (templateArguments || comparisonsInChains.count(b))
+        return;
+      const uint32_t first = leftmostTokenOf(b);
+      for (BinaryExpr* x : chain)
+        if (first == 0 || first >= x->token || x->token >= toks.size() || !toks[x->token].is(P(x->op)))
+          return; // (a macro's text)
+      const std::string open(chain.size() - 1, '(');
+      // (as parenthesizeLessBeforeShiftingConditional: after the token before it, the space kept)
+      const uint32_t after = endOffset(first - 1);
+      if (after < toks[first].offset && text[after] == ' ')
+        replace(after, 1, " " + open);
+      else
+        insertBefore(toks[first].offset, open);
+      for (size_t i = 0; i + 1 < chain.size(); ++i)
+        insert(endOffset(chain[i]->token - 1), ")");
+      counts.add("comparisons compared with something written in parentheses");
+    }
+
     // A named cast of an object-like macro whose text brings the parentheses that C++'s grammar asks for there, which the
     // parse reads as a name: Blender's bpy_app.cc `reinterpret_cast<void *> G_FLAG_INTERNET_OVERRIDE_PREF_ANY`, BKE_global.hh's
     // `#define G_FLAG_INTERNET_OVERRIDE_PREF_ANY (G_FLAG_INTERNET_OVERRIDE_PREF_ONLINE | G_FLAG_INTERNET_OVERRIDE_PREF_OFFLINE)`.
@@ -2135,8 +2183,10 @@
                                  : "std::string += written <<");
             }
           }
+          parenthesizeComparedComparisons(binary, false);
           walkExpr(binary->lhs, owner);
           walkExpr(binary->rhs, owner);
+          parenthesizeComparedComparisons(binary, true);
           break;
         }
         case NodeKind::ConditionalExpr:

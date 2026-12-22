@@ -1,0 +1,47 @@
+// cppinput: a comparison of a comparison, `p != nullptr != wanted`, is written with the parentheses that kpp asks for, as C++ groups it
+struct Key
+{
+	i32 value = 0;
+	const i32* at = nullptr;
+	bool found(bool wanted) const { return (this->at != nullptr) != wanted; }
+	i32 size() const { return this->value; }
+};
+template <typename T>
+bool ordered(T a, T b, bool wanted) { return (a < b == wanted) == true; }
+template <typename T>
+constexpr i32 sizeOf = sizeof(T);
+template <typename T>
+bool within(i32 n, i32 most, bool wanted) { return (1 + (sizeOf<T>) * n < most == wanted) == true; }
+template <typename T>
+i32 scaled(i32 n) { return 1 + (sizeOf<T>) * n; }
+template <i32 Low, i32 High>
+struct Range
+{
+	static const bool empty = (Low == High) == true;
+};
+i32 main()
+{
+	i32 bad = 0;
+	i32 one = 1;
+	const Key key{1, &one};
+	const Key none;
+	bool wanted = true;
+	if (key.found(true) || !key.found(false) || !none.found(true))
+		bad += 1;
+	if ((key.at != nullptr) != wanted)
+		bad += 2;
+	bool chained = ((none.at == nullptr) == wanted) == false;
+	if (chained)
+		bad += 4;
+	if (((none.at == nullptr) == wanted) == false || (wanted == (none.at != nullptr)) == wanted)
+		bad += 8;
+	if ((((key.at) != nullptr) != wanted) != false || (key.size() == none.size()) == wanted)
+		bad += 16;
+	if (!ordered(1, 2, true) || ordered(2, 1, true) || !ordered(2, 1, false))
+		bad += 32;
+	if ((one < 2 == wanted) == false || Range<1, 2>::empty || !Range<2, 2>::empty)
+		bad += 64;
+	if (!within<i32>(2, 10, true) || within<i32>(2, 9, true) || !within<i32>(2, 9, false) || scaled<i32>(2) != 9)
+		bad += 128;
+	return bad;
+}
