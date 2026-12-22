@@ -4822,15 +4822,18 @@
     // has a `>>` at its level before what ends a relational operator's right side (`;`, `,`, `)`, `?`,
     // `&&`, a `<` or `>` ...), that right side is written in parentheses: a template-id's inner `<` or `,` ends the
     // scan first (`Vector<Vector<i32>>`), and one whose argument shifts stays C++ in them. C has no template-ids:
-    // its every such `<` is a comparison, written with space or not (opus's `for (i=1;i<len>>1;i++)`).
+    // its every such `<` is a comparison, written with space or not (opus's `for (i=1;i<len>>1;i++)`). One after a constant
+    // parameter of a template is a comparison to kpp too (ParsedFile::constantComparisons), and the `>>` in its list may
+    // close the lists around it: `std::conditional_t<Index < 0, A, std::conditional_t<Index == 0, B, C<Index - 1>>>`.
     void parenthesizeShiftsAfterLess()
     {
+      const std::set<uint32_t> known(in.parsed->constantComparisons.begin(), in.parsed->constantComparisons.end());
       std::set<uint32_t> wrappedArguments; // (by their first token: one `<` before another wraps them once)
       for (uint32_t op = 1; op + 1 < toks.size(); ++op)
       {
         // (a `<` with space before it, as an operator is written: a template-id's is not, `V<V<i32>>`)
         if (!toks[op].is(P::Less) || (!in.c && toks[op].offset == toks[op - 1].offset + toks[op - 1].length) ||
-            !(toks[op - 1].getKind() == TokenKind::Identifier || toks[op - 1].is(P::RParen) || toks[op - 1].is(P::RBracket)))
+            !(toks[op - 1].getKind() == TokenKind::Identifier || toks[op - 1].is(P::RParen) || toks[op - 1].is(P::RBracket)) || known.count(op))
           continue;
         // (nor after a class template's or an alias template's name, whose `<` C++ reads as its template arguments'
         // however it is spaced: Unreal's AnalyticsProviderCSV.h, `using TArchives = TMap < FString, TSharedPtr<FArchive>>;`,

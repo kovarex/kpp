@@ -56,6 +56,9 @@ struct ParsedFile
   // are private, the others the program's): the converter's last pass drops those it left (ProgramPasses.inl's
   // withTopLevelStaticsDropped).
   std::vector<uint32_t> topLevelStatics;
+  // C++ the converter reads: each `<` after a constant parameter of a template, which compares and which kpp reads so too
+  // (the parser's atTemplateValueName), so nothing after it needs parentheses. A speculative parse may repeat one.
+  std::vector<uint32_t> constantComparisons;
   // A test or a suite in it, parsed (--tests) or skipped: the language server checks a program whose
   // own files have one with --tests (docs/editors.md, "How it checks"). A test declaration alone is
   // none (the game's ReleaseAssert.kpp has one, and its cell is no test build).

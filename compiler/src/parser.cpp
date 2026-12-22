@@ -1340,7 +1340,12 @@ namespace
         // `~Vector<int>`: the arguments name the class, the destructor needs none; `runTest.operator()<CraftingMachine>(name)`:
         // an operator function template's own (a conversion operator's type took any already).
         if (part.special <= 2 && at(P::Less))
-          tryParseTemplateArgs(part, typeContext);
+        {
+          if (!(parts.size() == partMark && atTemplateValueName()))
+            tryParseTemplateArgs(part, typeContext);
+          else if (!isKpp() && !isC())
+            out.constantComparisons.push_back(uint32_t(pos));
+        }
         parts.push_back(part);
         if (at(P::ColonColon) && !at(P::Star, 1) && (atIdent(1) || at(P::Tilde, 1) || at(Kw::operator_, 1) || at(Kw::template_, 1)))
         {
@@ -1433,6 +1438,17 @@ namespace
         return false;
       }
       return true;
+    }
+
+    // Past a name: whether it is a constant parameter of a template being parsed (or a type parameter after a concept's
+    // name, which the parse does not tell from one), named alone: no member after a `.` or `->`, no `::` before it. It is no
+    // template, so a `<` after it opens no arguments: `std::conditional_t<Index < 0, Argument<void>, std::conditional_t<...>>`
+    // (Unreal's TypedElementQueryFunctionArguments.h, whose inner list took the outer one's `>` and which was "expected ';'
+    // (at '<')" until 2026-12-22).
+    bool atTemplateValueName() const
+    {
+      return atIdent(-1) && !(at(P::Dot, -2) || at(P::Arrow, -2) || at(P::ColonColon, -2) || at(Kw::template_, -2)) &&
+             std::find(templateValueNames.begin(), templateValueNames.end(), tok(-1).id) != templateValueNames.end();
     }
 
     // Template argument heuristics: see parseQualifiedName.
@@ -5961,6 +5977,13 @@ namespace
       TemplateHeader header;
       header.present = true;
       header.nested = std::exchange(nestedTemplateHeader, false);
+      struct NamesGuard
+      {
+        ~NamesGuard() { names.resize(mark); }
+
+        std::vector<uint32_t>& names;
+        size_t mark;
+      } typeNamesGuard{templateTypeNames, templateTypeNames.size()}, valueNamesGuard{templateValueNames, templateValueNames.size()};
       if (specializationMacro)
       {
         // (the macro's `template<>`, a header of no parameters)
@@ -5989,6 +6012,9 @@ namespace
           if (!p)
             break;
           scratch.push_back(p);
+          if (p->kind == NodeKind::TemplateParamDecl)
+            if (auto* tp = static_cast<TemplateParamDecl*>(p); tp->valueType && tp->name != UINT32_MAX)
+              templateValueNames.push_back(tp->name); // (known in the parameters after it)
           if (!accept(P::Comma))
             break;
         }
@@ -6006,13 +6032,6 @@ namespace
         header.present = false;
       }
       // The type parameters are type names while the declaration (and its body) is parsed.
-      struct TypeNamesGuard
-      {
-        ~TypeNamesGuard() { names.resize(mark); }
-
-        std::vector<uint32_t>& names;
-        size_t mark;
-      } typeNamesGuard{templateTypeNames, templateTypeNames.size()};
       for (Decl* p : header.params)
         if (p && p->kind == NodeKind::TemplateParamDecl)
           if (auto* tp = static_cast<TemplateParamDecl*>(p); tp->isType && tp->name != UINT32_MAX)
@@ -11872,6 +11891,7 @@ namespace
     std::vector<std::pair<uint32_t, Token>> splits; // '>>' tokens split in place, for undo on backtrack.
     std::vector<NamePart> partScratch; // Reused by parseQualifiedName (which may recurse).
     std::vector<uint32_t> templateTypeNames; // type parameters of the templates being parsed: known type names
+    std::vector<uint32_t> templateValueNames; // their parameters declared `type name`: names of no template
     // kpp's own sources: the names the blocks being parsed declare, in order, each a type (a local `using`, typedef, class
     // or enumeration, a type parameter of a lambda or a for constexpr) or not (a variable, a structured binding, a
     // lambda's parameter or init-capture, a handler's parameter, a for constexpr's value): `(SizeType)-1` casts where

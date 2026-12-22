@@ -2866,7 +2866,9 @@ core language", "Grammar parseable without name lookup").
   argument that can only be a type (`v<const T*>`) makes it a template-id whatever follows; one with `&&` or `||` at
   its top level makes it a comparison (the converter writes such an argument of C++'s in parentheses, `Condition<(a ==
   b && c == d)>::test()`). With the comparison chains an error, the guess can never pick a silent wrong reading: `a < b
-  > c` is an error either way.
+  > c` is an error either way. A `<` after the name of a constant parameter of a template being parsed, which is no
+  template, compares whatever follows: `Conditional<N < 0, First, Conditional<N == 0, Second, Third>>` with
+  `template<i32 N>`.
 - **The most vexing parse, by scope.** In a body `T x(...)` is always a variable, `T x();` too (value-initialized,
   where C++ declares a function); a body declares no function. At namespace and class scope `T f(...)` is always a
   function, and a variable there is written with `=` or `{}` (`Widget global{1, 2};`). kpp's own sources only: the
