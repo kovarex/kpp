@@ -1,0 +1,41 @@
+// spec: with --this-pointer, where a member function is called by its name alone as in C++, a class template's function called in an expansion of the class's parameter pack is that of the class with its pack whole ([temp.variadic] 5): in `Nums<(i32(sizeof(Ts)) * several())...>` of Holder<i8, i32> the function that its requires clause gives a class of two types. So are its result type, its parameters' types and the default arguments of its own template parameters, in an alias, an enumerator, an array bound, a base class, a default template argument, a result type, a requires clause and a function's body
+// kpp: --this-pointer
+// found 2026-12-22 by a table of members, patterns and places against clang: 38 of 2,880 programs called the function of the class with one element's type for the pack, silently, and 69 were "no constant"
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<i32... Vs> struct Nums { static constexpr i32 total = (Vs + ... + 0); };
+
+template<typename... Ts> struct Holder
+{
+  static constexpr i32 several() requires (sizeof...(Ts) > 1) { return 3; }
+  static constexpr i32 several() requires (sizeof...(Ts) <= 1) { return 7; }
+  static Num<sizeof...(Ts)> counted();
+  static constexpr i32 taken(Num<sizeof...(Ts)>) { return sizeof...(Ts); }
+  template<i32 N = sizeof...(Ts)> static constexpr i32 defaulted() { return N; }
+
+  // (each by a place of its own)
+  using Aliased = Nums<(i32(sizeof(Ts)) * several())...>;
+  enum Result : i32 { Counted = Nums<(i32(sizeof(Ts)) * decltype(counted())::value)...>::total };
+  struct Bound { i8 cells[Nums<(i32(sizeof(Ts)) * defaulted())...>::total + 1]; };
+  struct Based : Nums<(i32(sizeof(Ts)) * taken(Num<sizeof...(Ts)>()))...> { };
+  template<i32 N = Nums<(i32(sizeof(Ts)) * several())...>::total> static i32 given() { return N; }
+  static Num<Nums<(i32(sizeof(Ts)) * defaulted())...>::total> returned();
+  static i32 clause() requires (Nums<(i32(sizeof(Ts)) * decltype(counted())::value)...>::total > 9) { return 1; }
+  static i32 clause() requires (Nums<(i32(sizeof(Ts)) * decltype(counted())::value)...>::total <= 9) { return 2; }
+  static i32 body() { return Nums<(i32(sizeof(Ts)) * several())...>::total + 1000 * Nums<(i32(sizeof(Ts)) * defaulted())...>::total; }
+  static i32 folded() { return ((i32(sizeof(Ts)) * several()) + ... + 0) + 1000 * ((i32(sizeof(Ts)) * decltype(counted())::value) + ... + 0); }
+};
+
+template<typename... Ts> void show()
+{
+  using H = Holder<Ts...>;
+  std::println(H::Aliased::total, " ", i32(H::Counted), " ", i32(sizeof(typename H::Bound)) - 1, " ", H::Based::total);
+  std::println("  ", H::given(), " ", decltype(H::returned())::value, " ", H::clause(), " ", H::body(), " ", H::folded());
+}
+
+i32 main()
+{
+  show<>();
+  show<i8>();
+  show<i8, i32>();
+  show<i64, i8, i16>();
+}
