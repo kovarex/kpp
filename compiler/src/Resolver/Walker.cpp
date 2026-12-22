@@ -17979,17 +17979,12 @@ auto GlobalScope::Impl::Walker::semanticScopeFor(const Decl* d, const QualifiedN
   QualifiedName qualifier = name;
   qualifier.parts.count -= 1;
   Lookup l = impl.lookupQualified(qualifier, scope, &locals, 0);
-  if (l.scope && l.scope->kind == ScopeKind::Class)
-  {
-    if (Scope* special = impl.fullSpecializationScope(qualifier, scope, &locals, locals.writtenIn, 0))
-      return special; // `int Flag<true>::value() {...}`: the body of the specialisation's member
-    // `template <typename T> usize P<T, bool>::g() {...}` (an instance's copy of it too): the partial specialisation's
-    // body, which reads its members; the qualifier's lookup gives the primary template's scope, whose members were read
-    // until 2026-11-30, silently.
-    if (d && !d->templateParams.empty())
-      if (Scope* partial = impl.partialSpecializationScope(qualifier, l, scope, d))
-        return partial;
-  }
+  // `int Flag<true>::value() {...}`, `template <typename T> usize P<T, bool>::g() {...}` (an instance's copy of it too): the
+  // body of the specialisation's member, which reads its members; the qualifier's lookup gives the primary template's
+  // scope, whose members were read until 2026-11-30, silently.
+  if (!l.scope || l.scope->kind == ScopeKind::Class)
+    if (Scope* special = impl.specializationScope(qualifier, l, scope, &locals, d, locals.writtenIn, 0))
+      return special;
   return l.scope ? l.scope : scope;
 }
 

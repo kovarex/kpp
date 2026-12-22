@@ -611,9 +611,15 @@
   // the primary template or no partial specialisation. l: the lookup of the qualifier.
   Scope* partialSpecializationScope(const QualifiedName& qualifier, const Lookup& l, Scope* context, const Decl* definition);
 
-  // The scope of the specialisation, full or partial, whose member f is an instance's copy of the out-of-line definition of:
-  // specializationMembers holds the definition alone. Null for another function. l: the lookup of f's qualifier, which gives
-  // the primary template's scope; params: f's template parameters.
+  // The scope of the class whose members a definition out of its class defines, where the qualifier names a specialisation,
+  // full or partial (the two above), or a class nested in one (`template<typename Real> Query<Real, Box<Real>>::Result::
+  // Result(Real e) {...}`: the Result of that specialisation, never the primary template's); null for another qualifier.
+  // definition: the declaration the qualifier is written in, null for none.
+  Scope* specializationScope(const QualifiedName& qualifier, const Lookup& l, Scope* context, const LocalStack* locals, const Decl* definition,
+                             const ParsedFile* file, uint32_t token);
+
+  // The same of an instance's copy f of a definition out of its class: specializationMembers holds the definition alone.
+  // Null for another function. l: the lookup of f's qualifier; params: f's template parameters.
   Scope* copiedSpecializationScope(FunctionDecl* f, const QualifiedName& qualifier, const Lookup& l, const LocalStack& params);
 
   // Whether explicit member specialisation f is written for class instantiation classTy (the

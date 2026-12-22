@@ -39,19 +39,13 @@ auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached) ->
     for (Decl* p : f->templateParams)
       params.push(static_cast<TemplateParamDecl*>(p)->name, p);
     Lookup l = lookupQualified(qualifier, context, &params, 0);
-    if (l.scope && l.scope->kind == ScopeKind::Class)
+    if (!l.scope || l.scope->kind == ScopeKind::Class)
     {
-      if (Scope* special = fullSpecializationScope(qualifier, context, &params, f->file, f->token))
-      {
-        l.scope = special; // `int Flag<true>::value() {...}`: a member of the specialisation
-        specializationMembers[f] = special;
-      }
-      else if (Scope* partial = partialSpecializationScope(qualifier, l, context, f))
-      {
-        l.scope = partial; // `template<typename T> int Holder<T, true>::load(int)`: of the partial specialisation
-        specializationMembers[f] = partial;
-      }
-      else if ((f->flags & DF_Specialization) && f->isTemplate && f->templateParams.empty() && !isMemberSpecialization(f) &&
+      // `int Flag<true>::value() {...}`, `template<typename T> int Holder<T, true>::load(int)`: a member of the
+      // specialisation, or of a class nested in it
+      if (Scope* special = specializationScope(qualifier, l, context, &params, f, f->file, f->token))
+        l.scope = specializationMembers[f] = special;
+      else if (l.scope && (f->flags & DF_Specialization) && f->isTemplate && f->templateParams.empty() && !isMemberSpecialization(f) &&
                l.scope->owner && !effectiveParams(l.scope->owner).empty())
       {
         // `template<> Vector<int> UpdateBuffer::generate()` with `using UpdateBuffer =

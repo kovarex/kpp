@@ -1,4 +1,4 @@
-// spec: a template private to a list of functions and classes (design.md 15) has its file's unmarked specializations, partial ones and deduction guides, and a listed template's code is of the audience in each of its instances, whichever file makes them, in its specializations, what one alone declares too, and in its guides; `16 | 97 | 106 103 6 3.75 | 11 11 22 12 23 | 16 36 4 | 10 4 104`
+// spec: a template private to a list of functions and classes (design.md 15) has its file's unmarked specializations, partial ones and deduction guides, and a listed template's code is of the audience in each of its instances, whichever file makes them, in its specializations, what one alone declares too, and in its guides; `16 | 97 | 106 103 6 3.75 | 11 11 22 12 23 13 24 | 16 36 4 | 10 4 104`
 // factorio: none
 struct Kind { i32 k = 1; };
 
@@ -61,6 +61,18 @@ struct Query<u8>
 };
 i32 Query<u8>::Result::first = START + 1;
 i32 Query<u8>::Result::value() const { return START + This::first; }
+template <typename T>
+struct Query<T&>
+{
+  struct Result
+  {
+    static i32 first;
+
+    i32 value() const;
+  };
+};
+template <typename T> i32 Query<T&>::Result::first = START + 2;
+template <typename T> i32 Query<T&>::Result::value() const { return START + This::first; }
 
 // (names for a class template's guides: a parameter's type, a constraint, a constant parameter's type, the class it gives)
 private(Held, Deduced) enum class Mode : u8 { Narrow, Wide };
@@ -97,7 +109,8 @@ int main()
   std::print(sizes(), " | ", traits(), " | ");
   printInstances();
   std::print(Query<i32>::plain(), " ", Query<i32*>::first, " ", Query<i8*>().value(), " ");
-  std::print(Query<u8>::Result::first, " ", Query<u8>::Result().value(), " | ");
+  std::print(Query<u8>::Result::first, " ", Query<u8>::Result().value(), " ");
+  std::print(Query<i32&>::Result::first, " ", Query<i8&>::Result().value(), " | ");
   Deduced first(2.5);
   Deduced second(Deduced<i32>::wide());
   Deduced third(i16(3));

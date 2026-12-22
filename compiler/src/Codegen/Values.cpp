@@ -1917,26 +1917,6 @@ auto codegen::Emitter::instantiationIn(const Ty* cls, Decl* owner, Node* at, int
   return nullptr;
 }
 
-namespace
-{
-  // The template parameters a class's instances are made with (the resolver's effectiveParams): a
-  // nested class template's instanceParams, a template's own, or, for a class that is no template,
-  // those of the template it is nested in.
-  Span<Decl*> instanceParamsOf(Decl* cls)
-  {
-    for (Decl* d = cls; d; d = d->parent)
-    {
-      if (d->kind != NodeKind::ClassDecl && d->kind != NodeKind::EnumDecl)
-        break;
-      if (d->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(d)->instanceParams.empty())
-        return static_cast<ClassDecl*>(d)->instanceParams;
-      if (!d->templateParams.empty())
-        return d->templateParams;
-    }
-    return {};
-  }
-}
-
 auto codegen::Emitter::enclosingInstantiationIn(const Ty* cls, Decl* owner, Node* at) -> const Ty*
 {
   if (!cls || !isClass(cls))

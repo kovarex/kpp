@@ -350,6 +350,19 @@ struct UsingNameDecl : Decl
 // Unreal's Future.h, BaseType its alias); such a declaration is no name in the class.
 inline bool inheritsConstructors(const UsingNameDecl* u, const struct ClassDecl* cls);
 struct StaticAssertDecl : Decl { Expr* cond; Expr* message = nullptr; };
+// The template parameters a class's instances are made with: a nested class template's instanceParams, a template's own, or,
+// for a class that is no template, those of the template it is nested in.
+inline Span<Decl*> instanceParamsOf(Decl* cls)
+{
+  for (Decl* d = cls; d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl); d = d->parent)
+  {
+    if (d->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(d)->instanceParams.empty())
+      return static_cast<ClassDecl*>(d)->instanceParams;
+    if (!d->templateParams.empty())
+      return d->templateParams;
+  }
+  return {};
+}
 struct MacroDecl : Decl { uint32_t name; uint32_t endToken; };
 struct ErrorDecl : Decl { uint32_t endToken; };
 struct EmptyDecl : Decl {};

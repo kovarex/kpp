@@ -448,15 +448,11 @@ void GlobalScope::finishIndex()
     for (Decl* p : v->templateParams)
       params.push(static_cast<TemplateParamDecl*>(p)->name, p);
     Lookup l = impl->lookupQualified(qualifier, context, &params, 0);
-    if (l.scope && l.scope->kind == ScopeKind::Class)
-    {
-      if (Scope* special = impl->fullSpecializationScope(qualifier, context, &params, v->file, v->token))
-        l.scope = impl->specializationMembers[v] = special; // `int Flag<true>::counter = 100;`: the specialisation's member
-      else if (Scope* partial = impl->partialSpecializationScope(qualifier, l, context, v))
-        l.scope = impl->specializationMembers[v] = partial; // `template<class T> int Box<T*>::made = 20;`: the partial
-                                                            // specialisation's, never the primary's (its initializer
-                                                            // reads that one's members too: declContextFor, the walk)
-    }
+    // `int Flag<true>::counter = 100;`, `template<class T> int Box<T*>::made = 20;`: the specialisation's member, or that of a
+    // class nested in it, never the primary's (its initializer reads that one's members too: declContextFor, the walk)
+    if (!l.scope || l.scope->kind == ScopeKind::Class)
+      if (Scope* special = impl->specializationScope(qualifier, l, context, &params, v, v->file, v->token))
+        l.scope = impl->specializationMembers[v] = special;
     // (a kpp enum's static data member too, `const std::Array<Dir, 2> Dir::vertical = {...};`: until 2026-11-11 the definition was
     // another variable, and the member read zeros, silently)
     if (l.scope && (l.scope->kind == ScopeKind::Class || l.scope->kind == ScopeKind::Enum))
@@ -2104,14 +2100,17 @@ TemplateArgs GlobalScope::definitionArgs(Decl* def, const TemplateArgs& classArg
   Decl* cls = l.scope && l.scope->kind == ScopeKind::Class ? l.scope->owner : nullptr;
   // (`template<class T> int Box<T*>::size = sizeof(T);`: the partial specialisation's parameters,
   // which its instances' arguments name: T is Box<double*>'s double)
-  if (cls)
-    if (Scope* partial = impl->partialSpecializationScope(qualifier, l, impl->lexicalScopeOf(v), v))
-      cls = partial->owner;
-  if (!cls || cls->templateParams.size() > v->templateParams.size())
+  if (!l.scope || cls)
+    if (Scope* special = impl->specializationScope(qualifier, l, impl->lexicalScopeOf(v), &params, v, v->file, v->token))
+      cls = special->owner;
+  // (those of the class templates around a nested class too, the outermost's first: `template<class T> usize
+  // Box<T>::Result::size = sizeof(T);`, until 2026-12-22 "codegen does not support this sizeof yet")
+  Span<Decl*> classParams = cls ? Impl::effectiveParams(cls) : Span<Decl*>{};
+  if (!cls || classParams.size() > v->templateParams.size())
     return out;
-  for (size_t i = 0; i < cls->templateParams.size(); ++i)
+  for (size_t i = 0; i < classParams.size(); ++i)
     for (auto& [p, t] : classArgs.pairs)
-      if (p == cls->templateParams[i])
+      if (p == classParams[i])
       {
         out.pairs.push_back({v->templateParams[i], t});
         break;

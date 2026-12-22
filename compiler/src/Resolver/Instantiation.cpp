@@ -18,19 +18,7 @@ auto GlobalScope::Impl::enumeratorCount(Decl* e, bool recorded) -> size_t
   return n;
 }
 
-auto GlobalScope::Impl::effectiveParams(Decl* cls) -> Span<Decl*>
-{
-  for (Decl* d = cls; d; d = d->parent)
-  {
-    if (d->kind != NodeKind::ClassDecl && d->kind != NodeKind::EnumDecl)
-      break;
-    if (d->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(d)->instanceParams.empty())
-      return static_cast<ClassDecl*>(d)->instanceParams;
-    if (!d->templateParams.empty())
-      return d->templateParams;
-  }
-  return {};
-}
+auto GlobalScope::Impl::effectiveParams(Decl* cls) -> Span<Decl*> { return instanceParamsOf(cls); }
 
 auto GlobalScope::Impl::templateDefaultHolder(Decl* def, size_t i) -> Decl*
 {
@@ -2941,6 +2929,11 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
         if (q && q->kind == TyKind::Class && q->decl && !types.isDependent(q))
           if (const Ty* r = memberTypeOf(q, n->name.last().symbol, depth + 1))
             return r;
+        // `typename Box<T*, K>::Result::Deep`, which only the partial specialization has: a member of the member of the class
+        // that the arguments pick. (Until 2026-12-22 one of a class invented under Box's name, which no instance had: a
+        // function that returned it matched no declaration, and its result had no members.)
+        if (q && q->kind == TyKind::DependentMember && types.isDependent(q))
+          return types.dependentMember(q, n->name.last().symbol);
       }
       if (l.found == Found::No)
       {
@@ -3504,13 +3497,14 @@ auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out) -> void
         for (Decl* tp : f->templateParams)
           params.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
         Lookup l = lookupQualified(qualifier, lexicalScopeOf(f), &params, 0);
-        if (l.scope && (l.scope->kind == ScopeKind::Class || l.scope->kind == ScopeKind::Enum)) // (a kpp enum's method: the enum's, as the walk has it)
+        // An instance's copy of a specialisation's member: that specialisation's scope too, whose members the body reads
+        // (`R r;` in `template <typename T> usize P<T, bool>::g()` is P<T, bool>'s R, never the primary template's).
+        Scope* cls = copiedSpecializationScope(f, qualifier, l, params);
+        if (!cls)
+          cls = l.scope;
+        if (cls && (cls->kind == ScopeKind::Class || cls->kind == ScopeKind::Enum)) // (a kpp enum's method: the enum's, as the walk has it)
         {
-          out.scope = l.scope;
-          // An instance's copy of a specialisation's member: that specialisation's scope too, whose members the body reads
-          // (`R r;` in `template <typename T> usize P<T, bool>::g()` is P<T, bool>'s R, never the primary template's).
-          if (Scope* special = copiedSpecializationScope(f, qualifier, l, params))
-            out.scope = special;
+          out.scope = cls;
         }
       }
       break;
@@ -5589,7 +5583,7 @@ auto GlobalScope::Impl::fullSpecializationScope(const QualifiedName& qualifier, 
 
 auto GlobalScope::Impl::partialSpecializationScope(const QualifiedName& qualifier, const Lookup& l, Scope* context, const Decl* definition) -> Scope*
 {
-  Span<Decl*> defParams = definition->templateParams;
+  Span<Decl*> defParams = definition ? definition->templateParams : Span<Decl*>{};
   if (qualifier.empty() || !qualifier.last().hasTemplateArgs || !l.overloads || defParams.empty())
     return nullptr;
   // The definition's parameters are the specialization's, then a member template's own (`template<typename E, u32 Mode>
@@ -5652,16 +5646,49 @@ auto GlobalScope::Impl::partialSpecializationScope(const QualifiedName& qualifie
   return nullptr;
 }
 
+auto GlobalScope::Impl::specializationScope(const QualifiedName& qualifier, const Lookup& l, Scope* context, const LocalStack* locals,
+                                            const Decl* definition, const ParsedFile* file, uint32_t token) -> Scope*
+{
+  if (Scope* special = fullSpecializationScope(qualifier, context, locals, file, token))
+    return special;
+  if (Scope* partial = partialSpecializationScope(qualifier, l, context, definition))
+    return partial;
+  // A class nested in the specialisation that the names before its own name. Until 2026-12-22 the class of that name in the
+  // primary template, which such a static data member's definition gave its value to, silently, and whose member functions'
+  // had none ("used, but no definition of it was found"); where the primary template declares no such class, "matches no
+  // declaration": GTEngine's `template <typename Real> TIQuery<Real, AlignedBox3<Real>, OrientedBox3<Real>>::Result::Result(
+  // Real inEpsilon) {...}`.
+  QualifiedName around = qualifier;
+  if (around.parts.size() < 2)
+    return nullptr;
+  around.parts.count -= 1;
+  if (std::none_of(around.parts.begin(), around.parts.end(), [](const NamePart& p) { return p.hasTemplateArgs; }))
+    return nullptr;
+  Scope* outer = specializationScope(around, lookupQualified(around, context, locals, 0), context, locals, definition, file, token);
+  const std::vector<Entry>* entries = outer ? outer->find(qualifier.last().symbol) : nullptr;
+  if (!entries)
+    return nullptr;
+  Lookup nested;
+  nested.overloads = entries;
+  if (Scope* partial = partialSpecializationScope(qualifier, nested, context, definition))
+    return partial; // (`Box<T*>::Inner<U*>`, a partial specialisation nested in one)
+  Decl* cls = primaryOf(*entries);
+  for (const Entry& e : *entries)
+    if (!cls && e.decl && e.decl->kind == NodeKind::ClassDecl)
+      cls = e.decl;
+  return cls && cls->kind == NodeKind::ClassDecl ? cls->ownScope : nullptr;
+}
+
 auto GlobalScope::Impl::copiedSpecializationScope(FunctionDecl* f, const QualifiedName& qualifier, const Lookup& l, const LocalStack& params) -> Scope*
 {
-  // (asked of every instance's copy: the class found has a specialisation, or is one, the first defined, where the primary
-  // template is only declared)
-  if (!(f->attributes & ATTR_InstanceCopy) || !l.scope || l.scope->kind != ScopeKind::Class || !l.scope->owner ||
-      (!(l.scope->owner->attributes & ATTR_Specialized) && !(l.scope->owner->flags & DF_Specialization)))
+  if (!(f->attributes & ATTR_InstanceCopy))
     return nullptr;
-  if (Scope* special = fullSpecializationScope(qualifier, lexicalScopeOf(f), &params, f->file, f->token))
-    return special;
-  return partialSpecializationScope(qualifier, l, lexicalScopeOf(f), f);
+  // (asked of every instance's copy: the class found, or one around it, has a specialisation, or is one, the first defined,
+  // where the primary template is only declared; or the primary template has no such class)
+  bool specialized = !l.scope;
+  for (Scope* s = l.scope; s && s->kind == ScopeKind::Class && !specialized; s = s->parent)
+    specialized = s->owner && ((s->owner->attributes & ATTR_Specialized) || (s->owner->flags & DF_Specialization));
+  return specialized ? specializationScope(qualifier, l, lexicalScopeOf(f), &params, f, f->file, f->token) : nullptr;
 }
 
 auto GlobalScope::Impl::memberSpecializationIsFor(FunctionDecl* f, const Ty* classTy) -> bool

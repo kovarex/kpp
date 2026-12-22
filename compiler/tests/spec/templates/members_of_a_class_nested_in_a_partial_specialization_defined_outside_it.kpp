@@ -1,0 +1,74 @@
+// spec: the members of a class nested in a partial specialization, defined outside it (`template<typename T> T Box<T*, i32>::Result::sum() const {...}`): constructors, destructor, functions, operators, conversions, static data members, a class nested deeper and a class template's of it, with a partial specialization of its own: each the specialization's, never those of the class of the name in the primary template; a function's result may be such a class or enumeration, `typename Box<T*, i32>::Result::Deep`, of which the primary template knows nothing. Every line is clang's and g++'s output of the C++ twin
+template<typename T, typename K> struct Box
+{
+  struct Result { static usize size; };
+};
+template<typename T> struct Box<T*, i32>
+{
+  struct Result
+  {
+    Result();
+    Result(T first);
+    Result(const Result& other);
+    ~Result();
+    T sum() const;
+    static T twice(T value);
+    template<typename U> U as() const;
+    Result& operator+=(const Result& other);
+    operator i32() const;
+    T first = 0;
+    static usize size;
+    static T value;
+    struct Deep { Deep(T value); T get() const; static usize depth; T value; };
+    enum class Kind { A, B };
+    Kind kind() const;
+    Deep deep() const;
+  };
+  template<typename U> struct Inner { static usize size; U h(T t) const; struct Low { T low(U u) const; }; };
+  template<typename U> struct Inner<U*> { static usize size; U h(T t) const; };
+  Result make();
+};
+template<typename T, typename K> usize Box<T, K>::Result::size = sizeof(T) + 7000;
+template<typename T> Box<T*, i32>::Result::Result() : first(1) {}
+template<typename T> Box<T*, i32>::Result::Result(T first) : first(first) {}
+template<typename T> Box<T*, i32>::Result::Result(const Result& other) : first(other.first + T(10)) {}
+template<typename T> Box<T*, i32>::Result::~Result() { This::value += T(1); }
+template<typename T> T Box<T*, i32>::Result::sum() const { return this.first + T(sizeof(T)); }
+template<typename T> T Box<T*, i32>::Result::twice(T value) { return value * T(2); }
+template<typename T> template<typename U> U Box<T*, i32>::Result::as() const { return U(this.first) + U(sizeof(U)); }
+template<typename T> typename Box<T*, i32>::Result& Box<T*, i32>::Result::operator+=(const Result& other) { this.first += other.first; return this; }
+template<typename T> Box<T*, i32>::Result::operator i32() const { return i32(this.first) + 100; }
+template<typename T> usize Box<T*, i32>::Result::size = sizeof(T);
+template<typename T> T Box<T*, i32>::Result::value = T(0);
+template<typename T> Box<T*, i32>::Result::Deep::Deep(T value) : value(value) {}
+template<typename T> T Box<T*, i32>::Result::Deep::get() const { return this.value; }
+template<typename T> usize Box<T*, i32>::Result::Deep::depth = sizeof(T) + 30;
+template<typename T> typename Box<T*, i32>::Result::Kind Box<T*, i32>::Result::kind() const { return Kind::B; }
+template<typename T> typename Box<T*, i32>::Result::Deep Box<T*, i32>::Result::deep() const { return Deep(this.first); }
+template<typename T> template<typename U> usize Box<T*, i32>::Inner<U>::size = sizeof(T) * 100 + sizeof(U);
+template<typename T> template<typename U> usize Box<T*, i32>::Inner<U*>::size = sizeof(T) * 1000 + sizeof(U);
+template<typename T> template<typename U> U Box<T*, i32>::Inner<U>::h(T t) const { return U(t) + U(1); }
+template<typename T> template<typename U> U Box<T*, i32>::Inner<U*>::h(T t) const { return U(t) + U(2); }
+template<typename T> template<typename U> T Box<T*, i32>::Inner<U>::Low::low(U u) const { return T(u) + T(3); }
+template<typename T> typename Box<T*, i32>::Result Box<T*, i32>::make() { return Result(T(3)); }
+template<typename T> void show()
+{
+  using B = Box<T*, i32>;
+  {
+    typename B::Result one;
+    typename B::Result two(T(5));
+    typename B::Result three(two);
+    three += one;
+    std::println(one.sum(), " ", two.sum(), " ", three.sum(), " ", B::Result::twice(T(4)), " ", three.template as<i16>(), " ", B().make().sum(), " ",
+                 i32(three), " ", i32(three.kind() == B::Result::Kind::B), " ", three.deep().get());
+  }
+  std::println(B::Result::size, " ", B::Result::value, " ", B::Result::Deep::depth, " ", Box<T, T>::Result::size);
+  std::println(B::template Inner<i16>::size, " ", B::template Inner<i16*>::size, " ", typename B::template Inner<i16>().h(T(6)), " ",
+               typename B::template Inner<i16*>().h(T(6)), " ", typename B::template Inner<i16>::Low().low(i16(4)));
+}
+i32 main()
+{
+  show<i64>();
+  show<f32>();
+  return 0;
+}

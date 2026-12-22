@@ -276,9 +276,10 @@ auto codegen::Emitter::definitionArguments(FunctionDecl* f, FunctionDecl* def, c
   if (def == f)
     return defArgs;
   Decl* owner = global.owningClass(f);
-  Span<Decl*> classParams; // a nested class's are the enclosing template's (`Outer<K, V>::Inner::load`)
-  for (Decl* o = owner; o && (o->kind == NodeKind::ClassDecl || o->kind == NodeKind::EnumDecl) && classParams.empty(); o = o->parent)
-    classParams = o->templateParams;
+  // (a nested class's are the enclosing template's, `Outer<K, V>::Inner::load`; a nested class template's those and its own,
+  // `template<typename T> template<typename U> U Box<T>::Inner<U>::get() const`, until 2026-12-22 its own alone: "codegen does
+  // not support the type U (a template parameter)")
+  Span<Decl*> classParams = instanceParamsOf(owner);
   size_t classCount = def->templateParams.size() > f->templateParams.size() ? def->templateParams.size() - f->templateParams.size() : 0;
   if (classCount == classParams.size() && classCount + f->templateParams.size() <= def->templateParams.size())
   {

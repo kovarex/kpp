@@ -1,4 +1,4 @@
-// spec: a member of a partial or full specialization defined outside it may name the private members of that specialization ([class.access] 1), each instance's: a member function, an operator, a constructor, a static data member's initializer. Every line is clang's and g++'s output of the C++ twin
+// spec: a member of a partial or full specialization defined outside it may name the private members of that specialization ([class.access] 1), each instance's: a member function, an operator, a constructor, a static data member's initializer, a member of a class nested in it. Every line is clang's and g++'s output of the C++ twin
 template<bool RowMajor, typename T, i32... Sizes> class Table {};
 template<typename T> class Table<true, T>
 {
@@ -8,6 +8,14 @@ public:
   const T& operator()(i32 row, i32 column) const;
   template<typename U> U as(i32 index) const;
   static usize size;
+  class Row
+  {
+  public:
+    Row(const Table<true, T>& table, i32 row);
+    T first() const;
+  private:
+    T value;
+  };
 private:
   i32 columns;
   T* values;
@@ -36,6 +44,8 @@ template<typename T> T& Table<true, T>::operator()(i32 row, i32 column) { return
 template<typename T> const T& Table<true, T>::operator()(i32 row, i32 column) const { return this.values[column + this.columns * row]; }
 template<typename T> template<typename U> U Table<true, T>::as(i32 index) const { return U(this.values[index]) + U(sizeof(U)); }
 template<typename T> usize Table<true, T>::size = sizeof(T) + This::extra;
+template<typename T> Table<true, T>::Row::Row(const Table<true, T>& table, i32 row) : value(table.values[table.columns * row]) {}
+template<typename T> T Table<true, T>::Row::first() const { return this.value; }
 template<typename T, i32 Rows, i32 Columns> Table<false, T, Rows, Columns>::Table(T* values) : values(values) {}
 template<typename T, i32 Rows, i32 Columns> T& Table<false, T, Rows, Columns>::operator()(i32 row, i32 column) { return this.values[row + Rows * column]; }
 Table<false, bool>::Table(bool value) : value(value) {}
@@ -49,7 +59,8 @@ template<typename T> void show()
   Table<false, T, 2, 3> columns(&values[0]);
   rows(1, 0) = T(40);
   const Table<true, T>& same = rows;
-  std::println(rows(1, 0), " ", same(1, 2), " ", columns(1, 0), " ", columns(1, 1), " ", rows.template as<i16>(5), " ", Table<true, T>::size);
+  std::println(rows(1, 0), " ", same(1, 2), " ", columns(1, 0), " ", columns(1, 1), " ", rows.template as<i16>(5), " ", Table<true, T>::size, " ",
+               typename Table<true, T>::Row(rows, 1).first());
 }
 i32 main()
 {
