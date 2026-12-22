@@ -859,7 +859,9 @@
               remove(from, to - from);
               counts.add("alias of a member of its own name removed");
             }
-            else if (ownName)
+            // (unless convertTokens wrote the scope that C++ finds it in, scopeBeforeLaterName: until 2026-12-22 `using Row = Row;`
+            // of a global Row in a namespace became `using Row = ::::Row;`)
+            else if (ownName && std::none_of(edits.begin(), edits.end(), [&](const Edit& e) { return e.offset == toks[t->token].offset && !e.text.empty(); }))
             {
               std::string qualifier;
               for (Decl* other : decls)

@@ -3986,7 +3986,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   Variants variants;
   std::map<std::string, ClassBases> classBases;
   // The files that declare each name of a namespace's scope, by the namespace's ScopeNames key and the name
-  // ("blender::Layer": animrig's evaluation_internal.hh): what a translation unit declares (FileConverter::unitDeclares).
+  // ("blender::Layer": animrig's evaluation_internal.hh; "(global)Layer" a global one that is no function,
+  // globalFunctionFiles): what a translation unit declares (FileConverter::unitDeclares).
   std::unordered_map<std::string, std::vector<uint32_t>> namespaceNameFiles;
   NamespaceFiles namespaceFiles;
   std::deque<std::string> cppMacroDeclarationTexts;
@@ -4028,7 +4029,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         namespaceFiles[key].push_back(uint32_t(&in - inputs.data()));
       for (auto& [key, names] : own)
       {
-        if (namespaces.count(key))
+        if (namespaces.count(key) || key == "(global)")
           for (const std::string& name : names)
             namespaceNameFiles[key + name].push_back(uint32_t(&in - inputs.data()));
         scopeNames[key].insert(names.begin(), names.end());
