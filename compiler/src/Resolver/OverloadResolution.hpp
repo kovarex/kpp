@@ -233,6 +233,11 @@
   // an rvalue reference counts (what an rvalue reference binds), not one that gives an lvalue.
   // Whether t names a member of a class no longer dependent that has none such (a substitution failure).
   bool namesMissingMember(const Ty* t, int depth = 0);
+  // Whether a qualified name names under ctx a member that its class does not have (`T::type`, `T::value`), or one of a type
+  // that is no class. asType: whether it names no type (`typename T::type` of a T whose type is a function).
+  bool namesNoMember(const QualifiedName& name, uint32_t token, const TypeContext& ctx, int depth, bool asType = false);
+  // Whether the qualifier of a name is a reference under ctx (`T::count` of a T that is `A&`), which has no members.
+  bool namesThroughReference(const QualifiedName& name, uint32_t token, const TypeContext& ctx, int depth);
   // Whether t names a member of a class (`typename X<...>::type`), anywhere in it.
   bool namesDependentMember(const Ty* t, int depth = 0);
   // The first qualified name that function template f's result and parameter types write in a template argument list,

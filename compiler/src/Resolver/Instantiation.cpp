@@ -6019,7 +6019,6 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s, Formi
   for (Decl* p : f->templateParams)
     own.push(static_cast<TemplateParamDecl*>(p)->name, p);
   std::vector<Decl*> defaulted; // (the parameters this call gives their defaults)
-  std::vector<NamedType*> inDefaults; // (the qualified names those defaults write in template argument lists)
   std::vector<TemplateParamDecl*> writing; // (those whose default may not form though it has a type: writtenForms)
   // C++: a pack nothing deduces is empty ([temp.arg.explicit] 4: `assignIf<Index + 1, Tail...>(widget)` with Tail empty names
   // `assignIf<Index + 1>`, whose `template<size_t Index, class Head, class... Tail>` has an empty Tail), one before other
@@ -6041,8 +6040,7 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s, Formi
       return false;
     s.pairs.push_back({d, t});
     defaulted.push_back(d);
-    qualifiedNamesInArguments(p->defaultArg, inDefaults);
-    if (writes(p, f) & WRITES_Forming)
+    if (mayNotForm(writes(p, f), s))
       writing.push_back(p);
   }
   // A constant parameter's type under the arguments, a defaulted one's too, must form ([temp.deduct] 7, 8):
@@ -6062,11 +6060,11 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s, Formi
   // (`class = AlwaysVoid<T::Special>::type`, or `class = EnableIf<T::big>::type` for a double, whose value is then no
   // type the arguments give; [temp.deduct] 8, CWG 1558), with or without `typename`: until 2026-12-13 such a default was
   // void whatever T was, so the template was a candidate, and called where C++ calls another overload.
-  if (givenConcrete && !inDefaults.empty())
+  if (givenConcrete && !defaulted.empty())
   {
     TypeContext ctx = contextOf(f, own, &s);
-    for (NamedType* n : inDefaults)
-      if (qualifierNamesParam(n, f->templateParams) && !qualifiedNameForms(n, ctx, 1))
+    for (Decl* d : defaulted)
+      if (nameNotFormed(static_cast<TemplateParamDecl*>(d)->defaultArg, f->templateParams, ctx))
         return false;
   }
   // So must a constant that a default, or a constant parameter's type below, gives a template or an array (`typename =
@@ -6087,8 +6085,13 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s, Formi
   {
     TypeContext ctx = contextOf(f, own, &s);
     for (TemplateParamDecl* p : writing)
+    {
       if (form(p->defaultArg, ctx) == Formed::No || (!p->isType && !constantAccessible(p->defaultArg, s.find(p), f, ctx, 1, note)))
         return false;
+      // (`i32 N = sizeof(T) > 0 ? 1 : T::count` of a T without count: its value says nothing of it)
+      if (!p->isType && leavesPartsAside(p->defaultArg) && argumentForms(p->defaultArg, s.find(p), p, &s, ctx, 1) == Formed::No)
+        return false;
+    }
   }
   if (concrete)
   {
@@ -6111,17 +6114,14 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s, Formi
           before.pairs.push_back(q);
       TypeContext ctx = contextOf(f, own, &before);
       const Ty* t = convertType(p->valueType, ctx, 0);
-      Formed formed = writes(p, f) & WRITES_Forming ? form(p->valueType, ctx) : Formed::Yes;
+      Formed formed = mayNotForm(writes(p, f), before) ? form(p->valueType, ctx) : Formed::Yes;
       if (formed == Formed::Undecided && note)
         return true; // (`EnableIf<(limit<T>() > 2), int>::type = 0`: nothing tells whether it is a candidate)
       if (formed == Formed::No || !t || !t->isKnown() || mentionsUnknown(t) || namesMissingMember(t))
         return false;
       // (and so must one the type writes in a template argument list, `VoidT<T::Special>* = nullptr`, as a default's above)
-      std::vector<NamedType*> inType;
-      qualifiedNamesInArguments(p->valueType, inType);
-      for (NamedType* n : inType)
-        if (qualifierNamesParam(n, f->templateParams) && !qualifiedNameForms(n, ctx, 1))
-          return false;
+      if (nameNotFormed(p->valueType, f->templateParams, ctx))
+        return false;
       // (a default made before its parameter's type was known, `std::EnableIf<...>* = nullptr`: its value of the type the
       // arguments give, which names the instance; until 2026-11-22 of the parameter's generic type, unknown, and the
       // call's instance was "the function template f without its argument". A default made here always takes it: the

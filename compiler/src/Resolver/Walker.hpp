@@ -2145,6 +2145,9 @@
     void walkNode(Node* n);
 
     void walkType(Type* t);
+    // The type `of` that the pointer, reference, array, function or member pointer type `made` is made of; in a requirement or
+    // a substitution one that C++ makes none of (unformedOf) is an error.
+    void walkTypeOf(Type* made, Type* of);
 
     // A declaration's type that names a variable (`a * b;`, `a b;`, a parameter `Box box(four)` at
     // namespace scope): an error (design.md 22), never the variable's type, which is the reading only

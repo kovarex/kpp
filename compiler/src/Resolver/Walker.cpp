@@ -4648,6 +4648,9 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
   // `Size<sizeof(T::x)>::v` of an int (until 2026-11-10 the member of whatever Size the lookup found).
   if ((probing || substituting) && !argumentsForm(e->name))
     return unknown(Why::Name);
+  // Nor does one through a reference (`T::count` of a T that is `A&`), which has no members.
+  if ((probing || substituting) && activeSubst && impl.namesThroughReference(e->name, e->token, ctx(), 0))
+    return unknown(Why::Name);
   Lookup l = lookupHere(e->name);
   if (l.found == Found::No && (e->name.parts.size() > 1 || e->name.typeQualifier))
   {
@@ -8096,7 +8099,7 @@ auto GlobalScope::Impl::Walker::explicitArgumentForms(Node* written, const Ty* t
   if (!probing && !substituting)
     return !constant || written->kind == NodeKind::PackType || impl.argumentForms(written, t, p, earlier, ctx(), 0, &mismatch) != Impl::Formed::No || mismatch.empty();
   auto one = [&](Node* n, const Ty* made, const TypeContext& c) {
-    return constant ? impl.argumentForms(n, made, p, earlier, c, 0, &mismatch) != Impl::Formed::No : made && made->isKnown();
+    return constant ? impl.argumentForms(n, made, p, earlier, c, 0, &mismatch) != Impl::Formed::No : made && made->isKnown() && argumentKindFits(made, p);
   };
   if (written->kind != NodeKind::PackType)
     return one(written, t, ctx());
@@ -18781,9 +18784,9 @@ auto GlobalScope::Impl::Walker::walkType(Type* t) -> void
       walkType(static_cast<NamedType*>(t)->name.typeQualifier); // `decltype(x)::member`: x typed first
       resolveTypeName(static_cast<NamedType*>(t));
       break;
-    case NodeKind::PointerType: walkType(static_cast<PointerType*>(t)->pointee); break;
-    case NodeKind::LRefType: walkType(static_cast<LRefType*>(t)->referenced); break;
-    case NodeKind::RRefType: walkType(static_cast<RRefType*>(t)->referenced); break;
+    case NodeKind::PointerType: walkTypeOf(t, static_cast<PointerType*>(t)->pointee); break;
+    case NodeKind::LRefType: walkTypeOf(t, static_cast<LRefType*>(t)->referenced); break;
+    case NodeKind::RRefType: walkTypeOf(t, static_cast<RRefType*>(t)->referenced); break;
     case NodeKind::ConstType: walkType(static_cast<ConstType*>(t)->inner); break;
     case NodeKind::PackType:
     {
@@ -18801,8 +18804,8 @@ auto GlobalScope::Impl::Walker::walkType(Type* t) -> void
         element = static_cast<ConstType*>(element)->inner;
       if (element && (element->kind == NodeKind::LRefType || element->kind == NodeKind::RRefType) && !probing && !activeSubst && file && !file->isImported)
         impl.reportCheckerError(file, t->token, "an array of references is not allowed: write an array of pointers, or a reference to the array (`T (&a)[N]`)");
-      walkType(static_cast<ArrayType*>(t)->element);
       walkExpr(static_cast<ArrayType*>(t)->size);
+      walkTypeOf(t, static_cast<ArrayType*>(t)->element);
       if (plainEnumWarningsOn() && file && !file->isImported && !probing)
         notePlainEnumUse(static_cast<ArrayType*>(t)->size, "an array's size");
       break;
@@ -18815,7 +18818,7 @@ auto GlobalScope::Impl::Walker::walkType(Type* t) -> void
         walkExpr(f->asCall);
         break;
       }
-      walkType(f->result);
+      walkTypeOf(t, f->result);
       size_t mark = locals.mark();
       for (Decl* p : f->params)
         walkParam(static_cast<ParamDecl*>(p));
@@ -18831,7 +18834,7 @@ auto GlobalScope::Impl::Walker::walkType(Type* t) -> void
       break;
     }
     case NodeKind::MemberPointerType:
-      walkType(static_cast<MemberPointerType*>(t)->classType);
+      walkTypeOf(t, static_cast<MemberPointerType*>(t)->classType);
       walkType(static_cast<MemberPointerType*>(t)->pointee);
       break;
     default: break;
@@ -18866,6 +18869,13 @@ auto GlobalScope::Impl::Walker::walkExpansionPattern(Node* pattern) -> void
   Restore errors(probeErrors);
   probing = true;
   walkNode(pattern);
+}
+
+auto GlobalScope::Impl::Walker::walkTypeOf(Type* made, Type* of) -> void
+{
+  walkType(of);
+  if ((probing || substituting) && of && impl.unformedOf(made->kind, typeOf(of)))
+    ++probeErrors;
 }
 
 auto GlobalScope::Impl::Walker::checkTypeNamesNoVariable(Node* base, uint32_t token, const char* why) -> void
