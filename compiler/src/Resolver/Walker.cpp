@@ -15906,6 +15906,15 @@ auto GlobalScope::Impl::Walker::typedForElement(const Node* pattern) const -> bo
   return pattern && (pattern == elementPattern || !inElementPattern);
 }
 
+auto GlobalScope::Impl::Walker::elementOf(const Node* pattern) const -> uint32_t
+{
+  if (patternsAround && pattern != elementPattern)
+    for (const auto& [around, index] : *patternsAround)
+      if (around == pattern)
+        return index;
+  return elementIndex;
+}
+
 auto GlobalScope::Impl::Walker::foldType(FoldExpr* f, const Ty* l, const Ty* r) -> const Ty*
 {
   // The type of the operators' chain over the elements, each typed as its own element (a probe
@@ -16065,7 +16074,7 @@ auto GlobalScope::Impl::Walker::typeOfUnaryOperator(UnaryExpr* u, OperatorCall& 
       // its packs whole (typeOfExpansion).
       bool was = inElementPattern;
       inElementPattern = true;
-      TrailScope trail(*this, true, elementIndex); // (a lambda in it: that element's closure, as typeOfExpansion's)
+      TrailScope trail(*this, true, elementOf(u->operand)); // (a lambda in it: that element's closure, as typeOfExpansion's)
       const Ty* t = walkExpr(u->operand);
       inElementPattern = was;
       return t;
@@ -21361,11 +21370,11 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       const Ty* l = nullptr;
       const Ty* r = nullptr;
       {
-        TrailScope trail(*this, lhsPattern, elementIndex);
+        TrailScope trail(*this, lhsPattern, elementOf(f->lhs));
         l = walkExpr(f->lhs);
       }
       {
-        TrailScope trail(*this, rhsPattern, elementIndex);
+        TrailScope trail(*this, rhsPattern, elementOf(f->rhs));
         r = walkExpr(f->rhs);
       }
       inElementPattern = was;

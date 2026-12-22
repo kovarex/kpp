@@ -124,6 +124,8 @@
     // whole, its elementPacks set aside while it is walked (an expansion in an expansion's pattern).
     const Node* elementPattern = nullptr;
     bool inElementPattern = false;
+    // The patterns around that one, each with the element it is emitted for (TemplateArgs::patternsAround).
+    const std::vector<std::pair<const Node*, uint32_t>>* patternsAround = nullptr;
     // While an expansion's pattern is typed for one of its elements (typeOfExpansion): the substitution
     // binding the packs whole, which an expansion inside the pattern expands; null outside.
     const Subst* expansionWhole = nullptr;
@@ -970,6 +972,8 @@
     // Whether an expansion's or a fold's pattern is typed for the one element the code generator
     // emits: the pattern it names (elementPattern), or any outside such a pattern.
     bool typedForElement(const Node* pattern) const;
+    // Which element it is typed for (expansionTrail): elementIndex, or a pattern's around it its own.
+    uint32_t elementOf(const Node* pattern) const;
     // A fold's type from its elements' and its initial value's (null: the walk's older rule decides).
     const Ty* foldType(FoldExpr* f, const Ty* l, const Ty* r);
     // While an expansion inside a pattern typed for one element is walked: its packs whole.
@@ -2232,6 +2236,7 @@
         sub.elementPacks = &element->elementPacks;
         sub.elementIndex = element->elementIndex;
         sub.elementPattern = element->elementPattern;
+        sub.patternsAround = &element->patternsAround;
       }
     }
     for (const LambdaCapture& cap : l->captures)

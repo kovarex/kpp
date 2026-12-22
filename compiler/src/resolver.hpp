@@ -35,6 +35,9 @@ struct TemplateArgs
   // expansion inside it takes its packs whole (`sumAll(args, args...)...`: each element and all of
   // them, [temp.variadic] 5); null where the code generator names no pattern.
   const Node* elementPattern = nullptr;
+  // Where that expansion is in the pattern of others, or in a lambda in it: their patterns, each with the element it is
+  // emitted for (a lambda in the inner pattern is a closure of its own for each element of each: Walker::expansionTrail).
+  std::vector<std::pair<const Node*, uint32_t>> patternsAround;
 };
 
 // Whether an expression names an object that outlives the expression (an lvalue): a variable or

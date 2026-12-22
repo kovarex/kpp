@@ -1,0 +1,40 @@
+// spec: an expansion in the pattern of another one expands its own packs ([temp.variadic] 5): in `f<Is>(values, g(sizeof(Ts))...)...` each argument of the inner one names its own element of Ts, in `sizeof`, `alignof`, an array type, a trait, a constant template argument, never the outer one's; so does an expansion alone in the arguments. Every line is clang's and g++'s output of the C++ twin
+template<i32... Is> struct Seq {};
+template<typename T> struct Traits { static constexpr i32 bits = i32(sizeof(T)) * 8; };
+template<i32 I> i32 constant() { return I; }
+template<i32 I, typename T, typename... Us> i32 show(T value, Us... rest)
+{
+  std::print(I, ":", value);
+  ((std::print(" ", rest)), ...);
+  std::println("");
+  return I;
+}
+template<typename... Ts, i32... Is> i32 sizes(Seq<Is...>, Ts... values) { return (show<Is>(values, (i32(sizeof(Ts)) * 10 + i32(values))...) + ...); }
+template<typename... Ts, i32... Is> i32 traits(Seq<Is...>, Ts... values)
+{
+  return (show<Is>(values, i32(alignof(Ts) + sizeof(Ts[2]))..., Traits<Ts>::bits..., constant<i32(sizeof(Ts)) + 1>()...) + ...);
+}
+template<typename... Ts> i32 folded(Ts... values) { return (show<i32(sizeof(Ts))>(values, (i32(sizeof(Ts)) * 10 + i32(values))...) + ...); }
+template<typename... Ts> i32 plain(Ts... values) { return (show<1>(values, (i32(sizeof(Ts)) * 10 + i32(values))...) + ...); }
+template<typename... Ts> i32 listed(Ts... values)
+{
+  i32 row[] = {show<i32(sizeof(Ts))>(values, i32(sizeof(Ts))...)...};
+  return row[0] * 100 + row[1] * 10 + row[2];
+}
+template<typename... Ts> i32 alone(Ts... values) { return show<8>((i32(sizeof(Ts)) * 10 + i32(values))...); }
+template<typename... Ts, i32... Is> i32 inner(Seq<Is...>, Ts... values)
+{
+  return ((i32(sizeof(Ts)) * 100 + (0 + ... + (i32(sizeof(Ts)) * i32(values) + Is))) + ...);
+}
+template<typename... Ts, i32... Is> i32 typesOnly(Seq<Is...>) { return ((i32(sizeof(Ts)) * Is + (0 + ... + i32(sizeof(Ts) * 3))) + ...); }
+i32 main()
+{
+  std::println(sizes(Seq<0, 1, 2>{}, 1, 'a', 5.5));
+  std::println(traits(Seq<0, 1, 2>{}, 1, 'a', 5.5));
+  std::println(folded(1, 'a', 5.5));
+  std::println(plain(1, 'a', 5.5));
+  std::println(listed(1, 'a', 5.5));
+  std::println(alone(1, 'a', 5.5));
+  std::println(inner(Seq<0, 1, 2>{}, 1, 'a', 5.5), " ", typesOnly<i32, char, f64>(Seq<0, 1, 2>{}));
+  return 0;
+}
