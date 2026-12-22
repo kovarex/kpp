@@ -1625,6 +1625,8 @@
     add("ptrdiff_t", types.ptrdiffType());
     add("intptr_t", types.intType(64));
     add("uintptr_t", types.intType(64, true));
+    add("intmax_t", types.intType(64)); // (std::Ratio's numbers, whose C++ type it is, are i64)
+    add("uintmax_t", types.intType(64, true));
     add("__int64", types.intType(64));
     add("__int32", types.intType(32));
     add("__int16", types.intType(16));

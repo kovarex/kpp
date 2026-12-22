@@ -2916,7 +2916,8 @@
           (n.parts.size() == 2 && (n.parts[0].symbol == UINT32_MAX || symbols.name(n.parts[0].symbol) != "std")))
         return false;
       static const std::set<std::string_view> exact = {"int8_t",  "uint8_t",  "int16_t", "uint16_t",  "int32_t",  "uint32_t",
-                                                       "int64_t", "uint64_t", "size_t",  "ptrdiff_t", "intptr_t", "uintptr_t"};
+                                                       "int64_t", "uint64_t", "size_t",  "ptrdiff_t", "intptr_t", "uintptr_t",
+                                                       "intmax_t", "uintmax_t"};
       if (exact.count(symbols.name(n.last().symbol)))
         return true;
       // (glibc's sys/types.h names, which OpenTTD's code uses on Unix and the conversion does not read: fmtKindOfType's)

@@ -69,6 +69,7 @@
     static const std::map<std::string_view, std::string_view> names = {
       {"uint8_t", "u8"},   {"uint16_t", "u16"}, {"uint32_t", "u32"},  {"uint64_t", "u64"},  {"int8_t", "i8"},     {"int16_t", "i16"},
       {"int32_t", "i32"},  {"int64_t", "i64"},  {"size_t", "usize"},  {"ptrdiff_t", "i64"}, {"intptr_t", "i64"},  {"uintptr_t", "u64"},
+      {"intmax_t", "i64"}, {"uintmax_t", "u64"},
       {"u8", "u8"},        {"u16", "u16"},      {"u32", "u32"},       {"u64", "u64"},       {"i8", "i8"},         {"i16", "i16"},
       {"i32", "i32"},      {"i64", "i64"},      {"usize", "usize"},   {"f32", "f32"},       {"f64", "f64"}};
     auto it = names.find(symbols.name(name.last().symbol));

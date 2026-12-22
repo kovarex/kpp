@@ -1116,7 +1116,7 @@
     static const std::set<std::string> words = {"NULL",     "nullptr",  "true",     "false",    "unsigned",  "signed",  "bool",     "char",
                                                 "short",    "int",      "long",     "float",    "double",    "size_t",  "wchar_t",  "char8_t",
                                                 "char16_t", "char32_t", "int8_t",   "int16_t",  "int32_t",   "int64_t", "uint8_t",  "uint16_t",
-                                                "uint32_t", "uint64_t", "intptr_t", "uintptr_t"};
+                                                "uint32_t", "uint64_t", "intptr_t", "uintptr_t", "intmax_t", "uintmax_t"};
     for (size_t k = 0; k < text.size();)
       if (text[k] == '"' || text[k] == '\'')
       {

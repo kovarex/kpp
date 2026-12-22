@@ -2987,7 +2987,8 @@
       const QualifiedName& name = named->name;
       if (!name.parts.empty() && name.last().symbol != UINT32_MAX)
       {
-        static const std::set<std::string_view> wide = {"size_t", "int64_t", "uint64_t", "ptrdiff_t", "intptr_t", "uintptr_t", "ssize_t", "time_t"};
+        static const std::set<std::string_view> wide = {"size_t",  "int64_t", "uint64_t", "ptrdiff_t", "intptr_t", "uintptr_t", "intmax_t",
+                                                        "uintmax_t", "ssize_t", "time_t"};
         if (wide.count(symbols.name(name.last().symbol)))
           return true;
       }
@@ -3217,7 +3218,8 @@
       {
         static const std::map<std::string_view, std::string> names = {
           {"int8_t", "int8_t"},   {"uint8_t", "uint8_t"},   {"int16_t", "int16_t"}, {"uint16_t", "uint16_t"}, {"int32_t", "int32_t"},
-          {"uint32_t", "uint32_t"}, {"int64_t", "int64_t"}, {"uint64_t", "uint64_t"}, {"size_t", "size_t"}};
+          {"uint32_t", "uint32_t"}, {"int64_t", "int64_t"}, {"uint64_t", "uint64_t"}, {"size_t", "size_t"},
+          {"intmax_t", "int64_t"},  {"uintmax_t", "uint64_t"}};
         if (auto n = names.find(symbols.name(named->name.last().symbol)); n != names.end())
           return n->second;
       }

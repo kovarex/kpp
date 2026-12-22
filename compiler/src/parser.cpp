@@ -2270,7 +2270,7 @@ namespace
       if (!type || type->kind != NodeKind::NamedType || static_cast<const NamedType*>(type)->name.parts.size() != 1)
         return false;
       std::string_view name = symbols.name(static_cast<const NamedType*>(type)->name.parts[0].symbol);
-      return name == "intptr_t" || name == "uintptr_t" || name == "int64_t" || name == "uint64_t";
+      return name == "intptr_t" || name == "uintptr_t" || name == "int64_t" || name == "uint64_t" || name == "intmax_t" || name == "uintmax_t";
     }
 
     // A typedef to which GCC's aligned attribute gives an alignment of its own (pushDecl): C's import leaves it out, kpp

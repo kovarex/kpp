@@ -2149,7 +2149,8 @@
       if (!named->name.parts.empty() && named->name.last().symbol != UINT32_MAX)
       {
         static const std::set<std::string_view> integers = {"uint8_t", "int8_t", "uint16_t", "int16_t", "uint32_t", "int32_t", "uint64_t",
-                                                            "int64_t", "size_t", "u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64"};
+                                                            "int64_t", "size_t", "intmax_t", "uintmax_t", "u8", "i8", "u16", "i16", "u32", "i32", "u64",
+                                                            "i64"};
         if (integers.count(symbols.name(named->name.last().symbol)))
           return true;
       }

@@ -4231,7 +4231,8 @@
     {
       static const std::map<std::string_view, std::string_view> names = {
         {"uint8_t", "u8"},  {"uint16_t", "u16"}, {"uint32_t", "u32"}, {"uint64_t", "u64"}, {"int8_t", "i8"},     {"int16_t", "i16"},
-        {"int32_t", "i32"}, {"int64_t", "i64"},  {"size_t", "usize"}, {"ptrdiff_t", "i64"}, {"intptr_t", "i64"}, {"uintptr_t", "u64"}};
+        {"int32_t", "i32"}, {"int64_t", "i64"},  {"size_t", "usize"}, {"ptrdiff_t", "i64"}, {"intptr_t", "i64"}, {"uintptr_t", "u64"},
+        {"intmax_t", "i64"}, {"uintmax_t", "u64"}};
       static const std::set<std::string_view> words = {"signed", "unsigned", "short", "long", "int", "char", "float", "double",
                                                        "__int64", "__int32", "__int16", "__int8"};
       auto identStart = [](char c) { return isalpha((unsigned char)c) || c == '_'; };

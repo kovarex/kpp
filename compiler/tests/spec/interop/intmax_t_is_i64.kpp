@@ -1,0 +1,22 @@
+// spec: C's intmax_t and uintmax_t are i64 and u64, as int64_t and uint64_t are, in a program that imports stdint.h too, where glibc's are `long` and `unsigned long`: a template takes an intmax_t argument from an std::Ratio, whose numbers are i64, and a C function's intmax_t is one
+// found by abseil's durations, `template <std::intmax_t N> constexpr Duration FromInt64(int64_t v, std::ratio<1, N>)`: N was C's long, no call matched, and --check said only where a constexpr variable asked for the value
+extern "C" import "stdint.h";
+extern "C" import "inttypes.h";
+
+template<intmax_t N>
+constexpr i64 scaled(i64 value, std::Ratio<1, N>) { return value * N; }
+template<uintmax_t N>
+struct Count
+{
+  static constexpr u64 value = N;
+};
+i32 kind(i64) { return 1; }
+i32 kind(u64) { return 2; }
+
+i32 main()
+{
+  constexpr i64 thousand = scaled(5, std::Milli{});
+  std::println(thousand, " ", scaled(2, std::Ratio<1, 60>{}), " ", Count<7>::value);
+  std::println(std::isSame<intmax_t, i64>, " ", std::isSame<uintmax_t, u64>, " ", kind(imaxabs(-3)), " ", imaxabs(-3));
+  return 0;
+}

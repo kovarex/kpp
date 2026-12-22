@@ -1838,10 +1838,11 @@ Distinct fixed types, with names that say their size, and every size unsigned.
   that same type (`typedef uint8_t u8;`, `typedef int32_t i32;`), keeps one for another type (an error), and renames a
   local or parameter of such a name (`size_t i16` is `usize i16_`).
 - **C's names are for C interop.** These are `int`, `unsigned`, `short`, `long`, `long long`, `signed char` and
-  `unsigned char` as numbers, and `int8_t` ... `uint64_t`, `size_t`, `ptrdiff_t`, `intptr_t` and `uintptr_t`. They
-  are kept, with C++'s meanings, for the imported C headers and `extern "C"` declarations and blocks (a binding's
-  aliases and C struct mirrors go there too). Elsewhere they are deprecated: `kpp --c-type-warnings` warns at each one,
-  naming kpp's type. Open: whether the warning goes on by default, and whether it becomes an error.
+  `unsigned char` as numbers, and `int8_t` ... `uint64_t`, `size_t`, `ptrdiff_t`, `intptr_t`, `uintptr_t`, `intmax_t`
+  and `uintmax_t`. They are kept, with C++'s meanings, for the imported C headers and `extern "C"` declarations and
+  blocks (a binding's aliases and C struct mirrors go there too). Elsewhere they are deprecated: `kpp
+  --c-type-warnings` warns at each one, naming kpp's type. Open: whether the warning goes on by default, and whether it
+  becomes an error.
 - **The types are C++'s, distinct.** `char`, `signed char` and `unsigned char` are three types, and `int`, `long` and
   `long long` are three ("The core language", "Types", has the rules). `long` is as wide as the target's C `long`: 32
   bits on Windows, 64 on LP64 targets; kpp has no other name for it, nor for `unsigned long` and `long double`.
@@ -1855,14 +1856,14 @@ Distinct fixed types, with names that say their size, and every size unsigned.
 
 **What the converter writes.** `uint32_t` is `u32`, `int32_t` `i32`, and so on for each fixed C type; `int` is `i32`,
 `unsigned char` `u8`, `unsigned int` and `unsigned` `u32`, `long long` `i64`, `unsigned long long` `u64`, `unsigned
-short` `u16`, `short` `i16`; `size_t` is `usize`, `ptrdiff_t` and `intptr_t` `i64`, `uintptr_t` `u64`; `float` is
-`f32` and `double` `f64`. `long` and `unsigned long` stay: C's long is a type of its own, so writing `i32` would
-change the type (an overload, a `long*` for InterlockedIncrement). C's names stay inside `extern "C"` declarations
-and blocks, in literals and comments, for plain `char` and `long double`, in the C libraries (converted by C's rules)
-and in bindings, which are C interop. The names the converter writes itself and macro expansions are renamed too: it
-is a pass over the converted text. Each rename changes no type, so the IR is unchanged. The standard library writes
-kpp's names; C's stay in stdlib/clib (the C library's own interface), in `extern "C"`, and for `long`, `unsigned
-long` and `long double`.
+short` `u16`, `short` `i16`; `size_t` is `usize`, `ptrdiff_t`, `intptr_t` and `intmax_t` `i64`, `uintptr_t` and
+`uintmax_t` `u64`; `float` is `f32` and `double` `f64`. `long` and `unsigned long` stay: C's long is a type of its own,
+so writing `i32` would change the type (an overload, a `long*` for InterlockedIncrement). C's names stay inside
+`extern "C"` declarations and blocks, in literals and comments, for plain `char` and `long double`, in the C libraries
+(converted by C's rules) and in bindings, which are C interop. The names the converter writes itself and macro
+expansions are renamed too: it is a pass over the converted text. Each rename changes no type, so the IR is unchanged.
+The standard library writes kpp's names; C's stay in stdlib/clib (the C library's own interface), in `extern "C"`, and
+for `long`, `unsigned long` and `long double`.
 
 **Sizes are u64.** Containers' sizes and indices are unsigned, and 64 bits wide on every target, with no switch: one
 String and one Vector everywhere, `usize` is `u64`, and C++'s `size_t` maps to `usize` with no type change (section
@@ -4990,11 +4991,11 @@ lists the files with their stamps, collectFiles), and FreeBSD as a host (host.cp
     clang lowers it for the target (stage 7).
   - **`intrin.h`:** MSVC's header becomes clang's `immintrin.h` and `x86intrin.h` off Windows: the same SSE
     intrinsics.
-- **An imported typedef of a name kpp builds in is kpp's type** when the two agree in width and signedness: glibc
-  and FreeBSD declare `int64_t`, `ptrdiff_t`, `intptr_t` and `ssize_t` as `long` and `uint64_t`, `size_t` and
-  `uintptr_t` as `unsigned long` on LP64 targets (MSVC as `long long`), and with `long` a type of its own a C
-  function taking `int64_t*` or `size_t*` would refuse kpp's `i64*` and `usize*`. The same C type on the target, so
-  no call changes; one that differs in width stays the header's (glibc's 64-bit `int_fast32_t`), and C's `long`
+- **An imported typedef of a name kpp builds in is kpp's type** when the two agree in width and signedness: glibc and
+  FreeBSD declare `int64_t`, `ptrdiff_t`, `intptr_t`, `intmax_t` and `ssize_t` as `long` and `uint64_t`, `size_t`,
+  `uintptr_t` and `uintmax_t` as `unsigned long` on LP64 targets (MSVC as `long long`), and with `long` a type of its
+  own a C function taking `int64_t*` or `size_t*` would refuse kpp's `i64*` and `usize*`. The same C type on the target,
+  so no call changes; one that differs in width stays the header's (glibc's 64-bit `int_fast32_t`), and C's `long`
   itself stays `long`.
 - **Asm labels:** a function a header gives another symbol (`__asm("_" "freopen")`, macOS's __DARWIN_ALIAS; glibc's
   __REDIRECT) is declared, and every declaration of it, kpp's own `extern "C"` ones too, links the label
