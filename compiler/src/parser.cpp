@@ -4585,7 +4585,9 @@ namespace
       // outside parentheses below: libpng's `png_uint_32 (PNGAPI png_get_uint_32)(png_const_bytep buf)` beside its
       // `png_uint_32 PNGAPI png_get_uint_31(...)`)
       int macro = out.cSource && at(P::LParen) && atMacroName(1) && atIdent(2) ? 1 : 0;
-      if ((isC() || at(P::Assign, 3) || (typedefDeclarators && at(P::LParen, 3)) || (out.cSource && at(P::LParen, 3 + macro))) &&
+      // (and a local's, `typename T::Type (x);`, which C++ reads as a declaration, typenameCastAhead)
+      bool local = scope == Scope::Local && (at(P::Semi, 3) || at(P::Comma, 3) || at(P::LBrace, 3));
+      if ((isC() || at(P::Assign, 3) || local || (typedefDeclarators && at(P::LParen, 3)) || (out.cSource && at(P::LParen, 3 + macro))) &&
           at(P::LParen) && atIdent(1 + macro) && at(P::RParen, 2 + macro))
       {
         advance();           // skip '('
@@ -9302,9 +9304,25 @@ namespace
       }
     }
 
-    // At `typename`: whether the statement is an expression that begins with a functional cast to a dependent type,
-    // `typename T::Domain(id).fill(out);` (Unreal's Shader.h, every shader with permutations): the cast's parentheses or
-    // braces are followed by a member's access, which no declarator is (`typename T::Domain(id);` declares id, as in C++).
+    // At the `(` of token `i`, after a type: whether what it holds can be a declarator, `(name)`, `(*name)`, `(name[3])`,
+    // `(C::*name)`.
+    bool declaratorInParentheses(int i) const
+    {
+      ++i;
+      while (at(P::Star, i) || at(P::Amp, i) || at(P::AndAnd, i) || at(Kw::const_, i) || at(Kw::volatile_, i))
+        ++i;
+      if (at(P::LParen, i))
+        return declaratorInParentheses(i);
+      while (atIdent(i) && at(P::ColonColon, i + 1))
+        i += at(P::Star, i + 2) ? 3 : 2;
+      return atIdent(i) && (at(P::RParen, i + 1) || at(P::LBracket, i + 1));
+    }
+
+    // At `typename`: whether the statement is an expression that begins with a functional cast to a dependent type, which
+    // no declaration is ([stmt.ambig] 1): `typename T::Domain(id).fill(out);` (Unreal's Shader.h, every shader with
+    // permutations), whose parentheses or braces are followed by a member's access, `typename T::Ref(to.data(), n) = from;`
+    // (ceres's Eigen maps), whose parentheses hold no declarator, `typename T::Domain{id};`. `typename T::Domain(id);`
+    // declares id in C++; in kpp it is an expression, as `T(x);` is (design.md 22).
     bool typenameCastAhead()
     {
       uint32_t save = pos;
@@ -9315,6 +9333,7 @@ namespace
       bool result = false;
       if (parseType() && (at(P::LParen) || at(P::LBrace)))
       {
+        result = at(P::LBrace) || !(isKpp() ? parenthesisedDeclaratorAhead(0, true) || memberPointerAhead(1) > 0 : declaratorInParentheses(0));
         int level = 0;
         int ahead = 0;
         for (;; ++ahead)
@@ -9325,7 +9344,7 @@ namespace
             ++level;
           else if ((at(P::RParen, ahead) || at(P::RBrace, ahead) || at(P::RBracket, ahead)) && --level == 0)
           {
-            result = at(P::Dot, ahead + 1) || at(P::Arrow, ahead + 1);
+            result = result || at(P::Dot, ahead + 1) || at(P::Arrow, ahead + 1);
             break;
           }
         }

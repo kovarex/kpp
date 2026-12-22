@@ -1442,6 +1442,24 @@
       return true;
     }
 
+    // `typename T::Type(x);` declares x in C++ ([stmt.ambig] 1); kpp reads an expression there, a temporary made from x, as
+    // it does `T(x);` (design.md 22): the declared name without its parentheses, `typename T::Type x;`.
+    void unwrapDeclaredName(DeclStmt* s)
+    {
+      auto* v = !in.c && !s->decls.empty() && s->decls[0] && s->decls[0]->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(s->decls[0]) : nullptr;
+      if (!v || v->name.parts.size() != 1 || v->name.last().symbol == UINT32_MAX || s->token >= toks.size() || !toks[s->token].is(Kw::typename_))
+        return;
+      uint32_t i = s->token + 1;
+      while (i < toks.size() && (toks[i].getKind() == TokenKind::Identifier || toks[i].is(P::ColonColon) || toks[i].is(P::Less) || toks[i].is(Kw::template_)))
+        i = toks[i].is(P::Less) ? uint32_t(::closingAngle(toks, i)) + 1 : i + 1;
+      if (i + 2 >= toks.size() || !toks[i].is(P::LParen) || toks[i + 1].getKind() != TokenKind::Identifier || !toks[i + 2].is(P::RParen) ||
+          spelling(i + 1) != symbols.name(v->name.last().symbol))
+        return;
+      replace(toks[i].offset, toks[i].length, isIdentChar(text[toks[i].offset - 1]) || text[toks[i].offset - 1] == '>' ? " " : "");
+      remove(toks[i + 2].offset, toks[i + 2].length);
+      counts.add("declared names in parentheses unwrapped");
+    }
+
     void walkStmt(Stmt* s, Decl* owner)
     {
       if (!s)
@@ -1461,6 +1479,7 @@
             walkExpr(static_cast<VariableDecl*>(static_cast<DeclStmt*>(s)->decls[0])->init, owner);
             break;
           }
+          unwrapDeclaredName(static_cast<DeclStmt*>(s));
           for (Decl* d : static_cast<DeclStmt*>(s)->decls)
             if (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
               recordVariantDeclaration(d, false); // a block's `typedef std::variant<...> V;`

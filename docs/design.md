@@ -2865,8 +2865,8 @@ core language", "Grammar parseable without name lookup").
   diagnostic required); anywhere else in the class the name is the member, in a declaration before it too. Whether a
   base makes a class polymorphic (the struct rule) is read from the bases' scopes, so a struct walked before its base's
   base clause is checked the same.
-- **`T(x);` is an expression**, a temporary T made from x (C++ declares x there). Parentheses in a declarator only
-  group: `i32 (*twice)(i32)`, `i32 (&row)[4]`; `i32 (x);` is the expression `i32(x)`.
+- **`T(x);` is an expression**, a temporary T made from x (C++ declares x there), and so is `typename T::Type(x);`.
+  Parentheses in a declarator only group: `i32 (*twice)(i32)`, `i32 (&row)[4]`; `i32 (x);` is the expression `i32(x)`.
 - **No chained comparisons without parentheses.** A relational operator with a relational operand, or an equality
   operator with an equality operand, is an error: `a < b > c` (C++'s `(a < b) > c`, a template-id to a reader), `a <
   b < c`, `a == b != c`. Parenthesised, or a relational inside an equality (`a < b == c < d`), it is as C++. kpp's own
