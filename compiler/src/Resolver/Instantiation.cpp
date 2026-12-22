@@ -1441,6 +1441,19 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
     else
       return convertType(static_cast<Type*>(arg), ctx, depth); // (a written type's parts keep the depth: convertType)
   }
+  else if (arg->kind == NodeKind::PackType && param && param->kind == NodeKind::TemplateParamDecl && !static_cast<TemplateParamDecl*>(param)->isType &&
+           static_cast<TemplateParamDecl*>(param)->innerParams.empty() && uint8_t(static_cast<PackType*>(arg)->pattern->kind) < uint8_t(NodeKind::PackType) &&
+           !isBarePack(static_cast<PackType*>(arg)->pattern))
+  {
+    // `Sum<One<Ts>::value...>`, `Sum<count<Ts>()...>`: a name and a call, types to the parser, are a constant for each element
+    // where a constant is asked for. Until 2026-12-22 each was converted as a type, which it is none of.
+    Type* pattern = static_cast<PackType*>(arg)->pattern;
+    std::vector<const Ty*> elements;
+    std::optional<bool> expanded = forEachElement(pattern, ctx, [&](const TypeContext& c) { elements.push_back(templateArgument(pattern, param, c, depth + 1, earlier)); });
+    if (!expanded)
+      return types.unknown();
+    return *expanded ? types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())}) : elements[0];
+  }
   else if (uint8_t(arg->kind) <= uint8_t(NodeKind::PackType))
     return convertType(static_cast<Type*>(arg), ctx, depth);
   else if (arg->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(arg)->isKeyword && P(static_cast<UnaryExpr*>(arg)->op) == P::Amp &&
