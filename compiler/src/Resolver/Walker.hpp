@@ -1148,6 +1148,11 @@
     // parameters they differ in bound to no type in baseArgs.
     std::shared_ptr<std::vector<Entry>> withUsingOverloads(const Lookup& l, const Ty* t, Scope* cls, Subst& baseArgs, InstanceArgs* instances = nullptr);
 
+    // l, the lookup of name, with the functions that the using-declarations of its class name in their place (`&Derived::get`
+    // of `using Plain::get;`): the set that a call takes (withUsingOverloads), which joined keeps; l as it is where it is no
+    // class's member, or none of its declarations is such a one.
+    Lookup withClassUsings(Lookup l, const QualifiedName& name, uint32_t token, std::shared_ptr<std::vector<Entry>>& joined);
+
     // The class instance a using-declaration's qualifier names without any class's arguments (`using Base<i64>::width;`):
     // null where it names a class that is no template's instance, or depends on a parameter (usingQualifierIn's then).
     const Ty* instanceQualifierOf(const UsingNameDecl* u);
@@ -1624,6 +1629,7 @@
       // one specialization (identifiedBy)
       bool templates = false;
       bool withTemplates = false; // its plain functions come with function templates (an instance only where none has the type)
+      std::shared_ptr<std::vector<Entry>> joined{}; // what set.overloads points to when built here (withClassUsings)
     };
     // Whether several function templates of l, the lookup of the name n written with template arguments, take the arguments: the
     // type of what is initialized chooses among their instances ([over.over]), as for a name without arguments. Without one the
