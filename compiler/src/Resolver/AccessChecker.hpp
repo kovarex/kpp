@@ -664,6 +664,10 @@
   };
   ConstantCache memberConstants;
   std::optional<ConstValue> memberConstant(Decl* d, const TypeContext& ctx, const Subst& classSubst);
+  // The value of d, which ctx's code names alone: an enumerator or a static member of a class template under the class's
+  // arguments that ctx binds, kept as one named through its class is (memberConstant); any other declaration's as
+  // constValueOfDecl has it.
+  std::optional<ConstValue> constantNamedAlone(Decl* d, const TypeContext& ctx, int depth);
   // A variable template's value for the arguments it is given, kept as a static member's is (memberConstant), by the
   // specialization they pick and its arguments: Unreal's TModels_V<CInsertable<FArchive&>, T> is asked by the constraint
   // of an operator<< candidate of every insertion of a T, and its own insertion has that candidate.
