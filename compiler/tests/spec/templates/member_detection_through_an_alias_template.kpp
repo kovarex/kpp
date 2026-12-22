@@ -1,0 +1,101 @@
+// spec: an alias template's type takes part in the substitution as if it were written out ([temp.alias] 2, [temp.deduct] 8): `InfoOf<T>*`, for `template<typename T> using InfoOf = Helper<Data (*)(), &T::info>`, does not form for a T without such a member, which removes the candidate, the partial specialization, or fails the requirement; through another alias, in the arguments the alias drops, in its default arguments, as a class's member template and as a template template argument too
+// found by the Lyra thread (2026-12-22): the alias's type was whatever the type it is for says without its arguments, so the question was answered with yes for every class, silently
+struct Data { i32 id = 1; };
+struct Yes
+{
+  static Data info() { return Data(); }
+  i32 size() const { return 1; }
+  i32 field = 2;
+  static constexpr i32 count = 3;
+  using Id = i32;
+};
+struct Wrong
+{
+  static i32 info() { return 3; }
+  i8 size() const { return 1; }
+  i8 field = 2;
+  static constexpr i32 count = -1;
+  using Id = i8;
+};
+struct None { };
+struct One { u8 one = 0; };
+struct Two { u8 many[2] = {}; };
+template<typename T, T> struct Helper;
+template<i32 N> struct Size;
+template<typename... Ts> struct List;
+
+template<typename T> using InfoOf = Helper<Data (*)(), &T::info>;
+template<typename T> using SizeOf = Helper<i32 (T::*)() const, &T::size>;
+template<typename T> using PointerToInfo = InfoOf<T>*;
+template<typename T> using FieldSize = Size<sizeof(T::field)>;
+template<typename T> using CallOf = decltype(std::declval<const T&>().size());
+template<typename T> using Counted = u8 (*)[T::count];
+template<typename T> using IdOf = typename T::Id;
+template<typename T> using FourBytes = std::EnableIf<sizeof(T::field) == 4, i32>;
+template<typename T, typename Used = InfoOf<T>> using Defaulted = T;
+template<typename... Ts> using Dropped = i32;
+template<typename T> using DropsInfo = Dropped<InfoOf<T>>;
+struct Rebind
+{
+  template<typename T> using Info = Helper<Data (*)(), &T::info>;
+};
+
+template<typename T> One info(InfoOf<T>*);
+template<typename T> Two info(...);
+template<typename T> One size(SizeOf<T>*);
+template<typename T> Two size(...);
+template<typename T> One pointer(PointerToInfo<T>);
+template<typename T> Two pointer(...);
+template<typename T> One field(FieldSize<T>*);
+template<typename T> Two field(...);
+template<typename T> One call(CallOf<T>*);
+template<typename T> Two call(...);
+template<typename T> One counted(Counted<T>);
+template<typename T> Two counted(...);
+template<typename T> One id(IdOf<T>*);
+template<typename T> Two id(...);
+
+template<typename T> InfoOf<T>* result(i32);
+template<typename T> Two result(...);
+template<typename T, typename = InfoOf<T>> One defaulted(i32);
+template<typename T> Two defaulted(...);
+template<typename T, FourBytes<T> = 0> One constant(i32);
+template<typename T> Two constant(...);
+template<typename T> One drops(DropsInfo<T>*);
+template<typename T> Two drops(...);
+template<typename T> One defaults(Defaulted<T>*);
+template<typename T> Two defaults(...);
+template<typename T> One member(Rebind::Info<T>*);
+template<typename T> Two member(...);
+template<typename... Ts> One each(List<InfoOf<Ts>...>*);
+template<typename... Ts> Two each(...);
+template<typename T> One function(void (*)(InfoOf<T>*, i32));
+template<typename T> Two function(...);
+
+template<typename T, typename = void> struct InfoClass { static constexpr bool value = false; };
+template<typename T> struct InfoClass<T, std::VoidT<InfoOf<T>>> { static constexpr bool value = true; };
+template<typename T, typename = void> constexpr bool infoVariable = false;
+template<typename T> constexpr bool infoVariable<T, std::VoidT<InfoOf<T>>> = true;
+template<typename T> concept HasInfo = requires { typename InfoOf<T>; };
+template<typename T> concept HasCall = requires { typename CallOf<T>; };
+template<typename, template<typename> class Op, typename T> struct Detector { static constexpr bool value = false; };
+template<template<typename> class Op, typename T> struct Detector<std::VoidT<Op<T>>, Op, T> { static constexpr bool value = true; };
+
+template<typename T> void show(const char* name)
+{
+  std::println(name, ": ", sizeof(info<T>(nullptr)) == 1, " ", sizeof(size<T>(nullptr)) == 1, " ", sizeof(pointer<T>(nullptr)) == 1, " ",
+               sizeof(field<T>(nullptr)) == 1, " ", sizeof(call<T>(nullptr)) == 1, " ", sizeof(counted<T>(nullptr)) == 1, " ", sizeof(id<T>(nullptr)) == 1);
+  std::println("  ", !std::isSame<decltype(result<T>(0)), Two>, " ", sizeof(defaulted<T>(0)) == 1, " ", sizeof(constant<T>(0)) == 1, " ",
+               sizeof(drops<T>(nullptr)) == 1, " ", sizeof(defaults<T>(nullptr)) == 1, " ", sizeof(member<T>(nullptr)) == 1, " ",
+               sizeof(each<Yes, T>(nullptr)) == 1, " ", sizeof(function<T>(nullptr)) == 1);
+  std::println("  ", InfoClass<T>::value, " ", infoVariable<T>, " ", HasInfo<T>, " ", HasCall<T>, " ", Detector<void, InfoOf, T>::value, " ",
+               Detector<void, SizeOf, T>::value, " ", Detector<void, IdOf, T>::value);
+}
+
+i32 main()
+{
+  show<Yes>("Yes");
+  show<Wrong>("Wrong");
+  show<None>("None");
+  return 0;
+}

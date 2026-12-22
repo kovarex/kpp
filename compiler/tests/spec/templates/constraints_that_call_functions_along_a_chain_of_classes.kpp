@@ -1,0 +1,22 @@
+// spec: design.md 3 (which specialization of a class template a name picks is decided once for its arguments), where the constraints call functions of the class before it, `requires (Traits<T>::small() && Traits<T>::plain())`: a chain of 60 classes is 60 answers, though each asks the one before it twice
+// found 2026-12-22 by the test a_specialization_of_a_class_template_only_declared_is_matched_once, whose constraints name constants: every link typed what the one before it had typed, twice as long for each
+template<typename T> struct Traits;
+struct Leaf {};
+template<typename T> struct Wrap {};
+template<> struct Traits<Leaf>
+{
+  static constexpr bool small() { return true; }
+  static constexpr bool plain() { return true; }
+};
+template<typename T> requires (Traits<T>::small() && Traits<T>::plain())
+struct Traits<Wrap<T>>
+{
+  static constexpr bool small() { return true; }
+  static constexpr bool plain() { return true; }
+};
+template<i32 N> struct Chain { using Type = Wrap<typename Chain<N - 1>::Type>; };
+template<> struct Chain<0> { using Type = Leaf; };
+i32 main()
+{
+  std::println(Traits<typename Chain<60>::Type>::plain());
+}

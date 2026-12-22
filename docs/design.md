@@ -102,6 +102,12 @@ Clang's model, one file at a time with every name declared before its use, canno
     arguments, does not convert to its parameter's type or does not fit it removes the candidate, also where the type
     drops it (`VoidT<Size<sizeof(T::field)>>`). So it is in a constant parameter's type, a default template argument, a
     requirement and a partial specialization's pattern.
+  - An alias template's type takes part as it is for its arguments (`InfoOf<T>*`, for `template<typename T> using InfoOf
+    = Helper<Data (*)(), &T::info>`), those that it drops and its default arguments too.
+  - So does access: a name that the template may not use for the deduced arguments (`&T::info`, `typename T::Id` or
+    `T::info()` of a private member) removes the candidate, as a name that the class does not have does. It forms where
+    the class befriends the template or a class around it. A name that an alias template writes is the alias's own use,
+    whoever names the alias.
   - One that has a type, but that the compiler cannot evaluate, tells nothing. It is an error where the choice depends
     on it: "this constant in the type of f cannot be evaluated for T = X, so whether the call may take it is not known".
 - **Constraints.** A requires clause is evaluated for a call's deduced arguments: its `!`, `&&`, `||` and parentheses
@@ -3957,11 +3963,12 @@ conversion only by a public converting constructor or conversion operator; a req
 pointer (`std::isAssignable<Base*&, Hidden*>`) converts a derived class's pointer through an accessible base alone.
 
 Not checked yet: in plain code, a conversion to a base through a base that is not public and a member named through
-it, a conversion operator or converting constructor an implicit conversion calls (`i32 n = narrowing;` of a private
-one compiles), and a comparison C++ rewrites (`a != b` of a private operator==); in a requirement, the conversion a
-cast, a braced construction, a condition or a built-in operator's operand makes (`static_cast<i32>(t)`, `Sealed{t}`,
-`!t`, `t + 1` through a private conversion), and the object [class.protected] requires of a protected member named
-in a member or friend of a derived class.
+it, also in the type of a template that a call takes (`template<typename C> C::Id first(const C&)`, called where no
+other function takes the arguments), a conversion operator or converting constructor an implicit conversion calls
+(`i32 n = narrowing;` of a private one compiles), and a comparison C++ rewrites (`a != b` of a private operator==); in
+a requirement, the conversion a cast, a braced construction, a condition or a built-in operator's operand makes
+(`static_cast<i32>(t)`, `Sealed{t}`, `!t`, `t + 1` through a private conversion), and the object [class.protected]
+requires of a protected member named in a member or friend of a derived class.
 
 **isStruct, isInstanceOf, hasConstructor.** Compiler traits for generic code that works by inspection:
 - `std::isStruct<T>` is true for a class declared `struct` (through const and a reference, a class template's

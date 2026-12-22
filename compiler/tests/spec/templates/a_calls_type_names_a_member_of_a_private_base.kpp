@@ -1,0 +1,24 @@
+// spec: design.md "struct and class" (access; not checked yet: in plain code, a member named through a base that is not public): a function template whose type names such a member of its argument's class, `template<typename C> C::Id first(const C&)`, is called where it is the only one that takes the arguments; beside another one that takes them it is no candidate, and a requirement or a signature that calls it does not hold, as in C++ ([temp.deduct] 8)
+// found 2026-12-22 in the game Factorio: `Util::getMapOrDefault(map, key)` with the result type `const MapType::mapped_type&`, called with a `class Const : std::Conditional<...>`: "no matching function"
+class Map
+{
+public:
+  using Id = i32;
+  i32 first() const { return 7; }
+};
+class Hidden : Map { };
+class Open : public Map { };
+template<typename C> i32 kind(const C&, C::Id) { return 1; }
+template<typename C> i32 kind(const C&, i64) { return 2; }
+template<typename C> C::Id first(const C& c) { return c.first(); }
+template<typename C> C::Id other(const C& c, i32) { return c.first(); }
+template<typename C> i32 other(const C&, ...) { return 5; }
+template<typename C> concept HasFirst = requires(const C& c) { ::first(c); };
+template<typename C, typename = decltype(::first(std::declval<const C&>()))> i32 calls(i32) { return 1; }
+template<typename C> i32 calls(...) { return 0; }
+i32 main()
+{
+  std::println(kind(Hidden{}, 1), " ", kind(Open{}, 1), " ", other(Hidden{}, 1), " ", other(Open{}, 1));
+  std::println(first(Hidden{}), " ", first(Open{}));
+  std::println(HasFirst<Hidden>, " ", HasFirst<Open>, " ", calls<Hidden>(0), " ", calls<Open>(0));
+}
