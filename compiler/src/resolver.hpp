@@ -78,10 +78,8 @@ inline Expr* branchBesideThrow(const ConditionalExpr* c)
 
 inline bool isLvalueExpression(const Expr* e);
 
-// A non-static data member that is no reference, of an object that is an rvalue (`make().b`, `move(h).b`,
-// `Holder{...}.a`): an xvalue ([expr.ref] 6.2), which a `T&&` binds and a by-value parameter moves from (until
-// 2026-11-08 an lvalue: copied, and f(const T&) chosen over f(T&&); thread J's expression generator).
-inline bool isXvalueMember(const Expr* e)
+// A non-static data member that is no reference, named by `.`: a part of the object before it.
+inline bool isMemberPart(const Expr* e)
 {
   if (!e || e->kind != NodeKind::MemberExpr)
     return false;
@@ -90,14 +88,31 @@ inline bool isXvalueMember(const Expr* e)
   if (!d || d->kind != NodeKind::VariableDecl || (d->flags & (DF_Static | DF_Typedef)) || !m->base || P(m->op) != P::Dot)
     return false;
   const Type* declared = static_cast<const VariableDecl*>(d)->type;
-  if ((declared && (declared->kind == NodeKind::LRefType || declared->kind == NodeKind::RRefType)) || (e->ty && e->ty->isReference()))
+  return !(declared && (declared->kind == NodeKind::LRefType || declared->kind == NodeKind::RRefType)) && !(e->ty && e->ty->isReference());
+}
+
+// A part (isMemberPart) of an object that is an rvalue (`make().b`, `move(h).b`,
+// `Holder{...}.a`): an xvalue ([expr.ref] 6.2), which a `T&&` binds and a by-value parameter moves from (until
+// 2026-11-08 an lvalue: copied, and f(const T&) chosen over f(T&&); thread J's expression generator).
+inline bool isXvalueMember(const Expr* e)
+{
+  if (!isMemberPart(e))
     return false;
-  const Expr* b = m->base;
+  const Expr* b = static_cast<const MemberExpr*>(e)->base;
   while (b && b->kind == NodeKind::ParenExpr)
     b = static_cast<const ParenExpr*>(b)->inner;
   if (!b || !b->ty || !b->ty->isKnown() || b->ty->kind == TyKind::LRef || b->ty->kind == TyKind::Pointer)
     return false;
   return !isLvalueExpression(b);
+}
+
+// Whether e is an array that is an xvalue, whose elements are so too ([expr.sub] 2): a member of an object that is an rvalue
+// (`make().items`), what move() gives, an element of such an array of arrays.
+inline bool isXvalueArray(const Expr* e)
+{
+  while (e && e->kind == NodeKind::ParenExpr)
+    e = static_cast<const ParenExpr*>(e)->inner;
+  return isXvalueMember(e) || (e && e->ty && e->ty->kind == TyKind::RRef && !isLvalueExpression(e));
 }
 
 inline bool isLvalueExpression(const Expr* e)
@@ -146,7 +161,7 @@ inline bool isLvalueExpression(const Expr* e)
       const Ty* base = static_cast<const IndexExpr*>(e)->base->ty;
       if (base && base->isReference())
         base = base->inner;
-      return base && (base->kind == TyKind::Pointer || base->kind == TyKind::Array);
+      return base && (base->kind == TyKind::Pointer || (base->kind == TyKind::Array && !(e->ty && e->ty->kind == TyKind::RRef))); // (isXvalueArray)
     }
     case NodeKind::UnaryExpr:
     {

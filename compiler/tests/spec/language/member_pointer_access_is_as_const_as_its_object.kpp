@@ -1,0 +1,81 @@
+// spec: `object.*member` and `pointer->*member` give a data member as const as the object is, and `object.*member` of an object that ends an xvalue: a function called with it is the one for `const T&`, `T&` or `T&&`, and what is made from it is copied or moved so ([expr.mptr.oper] 5, 6)
+// factorio: none; until 2026-12-22 every one was an lvalue that is not const: the function for `T&` was called, silently
+struct Text
+{
+  Text(i32 length) : length(length) {}
+  Text(const Text& other) : length(other.length + 1000) {}
+
+  Text(Text&& other) : length(other.length)
+  {
+    other.length = 0;
+  }
+
+  i32 length = 0;
+};
+
+struct Line
+{
+  Text text{5};
+  i32 number = 3;
+  mutable i32 reads = 4;
+  i32 marks[2] = {6, 7};
+};
+
+i32 which(Text&) { return 1; }
+i32 which(const Text&) { return 2; }
+i32 which(Text&&) { return 3; }
+i32 which(i32&) { return 1; }
+i32 which(const i32&) { return 2; }
+i32 which(i32&&) { return 3; }
+Line makeLine() { return Line{}; }
+
+template<typename Member>
+i32 called(Member Line::* member)
+{
+  const Line fixed;
+  Line changing;
+  const Line* toFixed = &fixed;
+  Line* toChanging = &changing;
+  i32 all = which(fixed.*member) * 100000 + which(changing.*member) * 10000 + which(makeLine().*member) * 1000;
+  return all + which(std::move(changing).*member) * 100 + which(toFixed->*member) * 10 + which(toChanging->*member);
+}
+
+i32 made(i32 way)
+{
+  Text Line::* text = &Line::text;
+  Line line;
+  if (way == 0)
+  {
+    Text copied = line.*text;
+    return copied.length * 10 + line.text.length;
+  }
+  if (way == 1)
+  {
+    Text moved = std::move(line).*text;
+    return moved.length * 10 + line.text.length;
+  }
+  if (way == 2)
+  {
+    Text moved = makeLine().*text;
+    return moved.length;
+  }
+  Text&& kept = makeLine().*text;
+  kept.length += 1;
+  return kept.length;
+}
+
+i32 main()
+{
+  const Line fixed;
+  Line line;
+  Text Line::* text = &Line::text;
+  i32 (Line::*marks)[2] = &Line::marks;
+  static_assert(std::isSame<decltype(fixed.*text), const Text&>);
+  static_assert(std::isSame<decltype(line.*text), Text&>);
+  static_assert(std::isSame<decltype(std::move(line).*text), Text&&>);
+  static_assert(std::isSame<decltype((&fixed)->*text), const Text&>);
+  std::println(which((fixed.*marks)[1]), which((line.*marks)[1]), " ", (line.*text).length);
+  std::println(called(&Line::text), " ", called(&Line::number), " ", called(&Line::reads));
+  std::println(made(0), " ", made(1), " ", made(2), " ", made(3));
+  return 0;
+}

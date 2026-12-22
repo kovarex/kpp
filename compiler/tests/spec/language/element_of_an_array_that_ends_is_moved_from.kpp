@@ -1,0 +1,76 @@
+// spec: an element of an array that ends, of a member of an object made by the expression (`makeRow().items[1]`) or of what move() gives (`std::move(row).items[1]`, `std::move(items)[0]`), is an xvalue: what is made from it moves from it, a function for `Text&&` takes it and a `Text&&` binds it, keeping the whole object ([expr.sub] 2, [expr.ref] 6.2, [class.temporary] 6)
+// factorio: none; until 2026-12-22 an lvalue: it was copied, silently, and no `Text&&` took it
+struct Text
+{
+  Text(i32 length) : length(length) {}
+  Text(const Text& other) : length(other.length + 1000) {}
+
+  Text(Text&& other) : length(other.length)
+  {
+    other.length = 0;
+  }
+
+  i32 length = 0;
+};
+
+struct Row
+{
+  Text items[2] = {Text(5), Text(6)};
+  Text grid[2][2] = {{Text(1), Text(2)}, {Text(3), Text(4)}};
+};
+
+Row makeRow() { return Row{}; }
+i32 taken(Text text) { return text.length; }
+i32 which(Text&) { return 1; }
+i32 which(const Text&) { return 2; }
+i32 which(Text&&) { return 3; }
+
+i32 moved(i32 way)
+{
+  Row row;
+  if (way == 0)
+  {
+    Text text = std::move(row).items[1];
+    return text.length * 10 + row.items[1].length;
+  }
+  if (way == 1)
+  {
+    i32 length = taken(std::move(row.items)[0]);
+    return length * 10 + row.items[0].length;
+  }
+  if (way == 2)
+  {
+    Text text = std::move(row).grid[1][0];
+    return text.length * 10 + row.grid[1][0].length;
+  }
+  if (way == 3)
+    return taken(makeRow().items[1]);
+  if (way == 4)
+    return taken(makeRow().grid[0][1]);
+  if (way == 5)
+  {
+    i32 ofRow = which(row.items[0]) * 1000 + which(std::move(row).items[0]) * 100;
+    return ofRow + which(makeRow().items[0]) * 10 + which(makeRow().grid[1][1]);
+  }
+  if (way == 6)
+  {
+    Text&& kept = makeRow().items[1];
+    kept.length += 1;
+    return kept.length;
+  }
+  auto&& named = std::move(row.items);
+  Text text = named[0]; // (named: an lvalue)
+  return text.length * 10 + row.items[0].length;
+}
+
+i32 main()
+{
+  Row row;
+  static_assert(std::isSame<decltype((row.items[0])), Text&>);
+  static_assert(std::isSame<decltype((std::move(row).items[0])), Text&&>);
+  static_assert(std::isSame<decltype((makeRow().grid[0][0])), Text&&>);
+  static_assert(std::isSame<decltype(("text"[0])), const char&>);
+  for (i32 way = 0; way < 8; ++way)
+    std::println(moved(way));
+  return 0;
+}

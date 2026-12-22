@@ -15857,7 +15857,7 @@ auto GlobalScope::Impl::Walker::typeOfBinaryOperator(BinaryExpr* b, OperatorCall
     checkClosureConversion(b->rhs, l, b->token, true);
   // (`obj->*k` with obj of a class that overloads operator->*: its call, below)
   if ((op == P::DotStar || op == P::ArrowStar) && (rs->kind == TyKind::MemberPointer || ls->kind != TyKind::Class))
-    return rs->kind == TyKind::MemberPointer ? memberPointerAccess(b, rs) : types.unknown();
+    return rs->kind == TyKind::MemberPointer ? memberPointerAccess(b, l, rs) : types.unknown();
   if ((op == P::EqEq || op == P::NotEq) &&
       ((typedUnionOf(ls) && rs->kind == TyKind::Enum) || (typedUnionOf(rs) && ls->kind == TyKind::Enum)))
     return types.boolType(); // `p == Property::Integer`: the typed union's tag (design.md 8.5)
@@ -16108,7 +16108,7 @@ auto GlobalScope::Impl::Walker::typeOfBinaryOperator(BinaryExpr* b, OperatorCall
     case P::Star: case P::Slash: case P::Percent: case P::Amp: case P::Pipe: case P::Caret:
       return arithmetic(operandType(b->lhs, l), operandType(b->rhs, r));
     case P::DotStar: case P::ArrowStar:
-      return rs->kind == TyKind::MemberPointer ? memberPointerAccess(b, rs) : types.unknown();
+      return rs->kind == TyKind::MemberPointer ? memberPointerAccess(b, l, rs) : types.unknown();
     default:
       return unknown(Why::Unsupported);
   }
@@ -16153,15 +16153,32 @@ auto GlobalScope::Impl::Walker::braceAssignment(BinaryExpr* b, const Ty* object)
   return types.lref(object);
 }
 
-auto GlobalScope::Impl::Walker::memberPointerAccess(BinaryExpr* b, const Ty* pointer) -> const Ty*
+auto GlobalScope::Impl::Walker::memberPointerAccess(BinaryExpr* b, const Ty* left, const Ty* pointer) -> const Ty*
 {
   // A member function's access is only called, `(o.*p)(args)` ([expr.mptr.oper] 6): anywhere else an error, and in a
   // template's signature a substitution failure. Until 2026-11-30 it was the member function itself, so an overload
   // taking a data member's pointer `R C::*`, which deduction also gives a member function's, took one: Unreal's
   // Invoke(Accessors.IsType, Field) had the function for its result, "'TestEqual' of FCbFieldTestBase is no data member".
-  if (!pointer->inner || pointer->inner->kind != TyKind::Function || b->called)
-    return types.lref(pointer->inner);
   bool dot = P(b->op) == P::DotStar;
+  if (!pointer->inner || pointer->inner->kind != TyKind::Function || b->called)
+  {
+    // A data member's: const in a const object, a mutable one too, and an xvalue where the object is an rvalue
+    // ([expr.mptr.oper] 5, 6). Until 2026-12-22 the member's own type and an lvalue: `fixed.*count = 9` wrote into a const
+    // object, and an overload for `T&` took what `make().*text` gives, silently.
+    const Ty* object = types.stripRef(left);
+    if (!dot)
+      object = object->kind == TyKind::Pointer ? object->inner : nullptr;
+    const Ty* member = pointer->inner;
+    if (!member || member->kind == TyKind::Function || !object || !object->isKnown())
+      return types.lref(member);
+    if (object->isConst || object->isVolatile)
+      member = types.qualified(member, member->isConst || object->isConst, member->isVolatile || object->isVolatile);
+    const Expr* whole = b->lhs;
+    while (whole && whole->kind == NodeKind::ParenExpr)
+      whole = static_cast<const ParenExpr*>(whole)->inner;
+    const bool ends = dot && object->kind == TyKind::Class && left->kind != TyKind::LRef && whole && whole->kind != NodeKind::ThisExpr && !isLvalueExpression(whole);
+    return ends ? types.rref(member) : types.lref(member);
+  }
   if (!substituting)
     reportCheck(b->token, std::string("the member function that ") + (dot ? ".*" : "->*") + " gives can only be called, `" +
                               (dot ? "(object.*member)" : "(pointer->*member)") + "(arguments)` ([expr.mptr.oper] 6)");
@@ -21016,19 +21033,23 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       const Ty* b = types.stripRef(base);
       if (!b || !b->isKnown())
         return record(e, types.unknown());
+      auto element = [&](const Ty* subscripted, const Expr* named) {
+        return subscripted->kind == TyKind::Array && isXvalueArray(named) ? types.rref(subscripted->inner) : types.lref(subscripted->inner);
+      };
       // `2[a]`, `oi[arr]`: the built-in subscript takes the pointer on either side ([expr.sub] 1). The
       // node keeps one shape for all who read it (in a template's own walk it stays as written).
       if (const Ty* pointer = firstIndex && i->args.size() == 1 ? types.unqualified(types.stripRef(firstIndex)) : nullptr;
           pointer && (pointer->kind == TyKind::Pointer || pointer->kind == TyKind::Array) && reversedSubscript(b, base))
       {
         later.judged = true;
+        const Ty* type = element(pointer, i->args[0]);
         if (ownsNodes())
         {
           noteSwap(i);
           std::swap(i->base, i->args[0]);
           i->indexFirst = !i->indexFirst;
         }
-        return record(e, types.lref(pointer->inner));
+        return record(e, type);
       }
       // `2[scoped]`: the same of a class that converts to a pointer (subscriptPointerOf; no member candidate where the
       // left operand is no class, [over.match.oper] 3.1). Its object, then its conversion, after the index, as written.
@@ -21059,7 +21080,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         // (an index of a class that converts to an integer only by an operator explicit by default: the rule's error)
         if (firstIndex && i->args.size() == 1 && !builtinOperand(firstIndex))
           reportUnmarkedOperand(firstIndex, "[]", i->token);
-        return record(e, types.lref(b->inner));
+        return record(e, element(b, i->base));
       }
       if (b->kind == TyKind::Param)
         return record(e, b);
