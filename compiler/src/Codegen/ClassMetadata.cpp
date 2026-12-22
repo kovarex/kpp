@@ -4463,10 +4463,20 @@ auto codegen::Emitter::withCurrentArgs(const Ty* t, int depth) -> const Ty*
   }
 }
 
+// Until 2026-11-08 `V<>::v()` was "V::v of the class template V without its argument Ts", and until 2026-12-22 `V<>::In::v()`,
+// of a class nested in it, called a function that nothing defined, and `V<>::Dir::v()` had no instance.
+auto codegen::Emitter::ofInstance(const Ty* t) -> bool
+{
+  if (!t->args.empty())
+    return true;
+  const Span<Decl*> params = instanceParamsOf(t->decl);
+  return !params.empty() && std::all_of(params.begin(), params.end(), [](Decl* p) { return static_cast<TemplateParamDecl*>(p)->isPack; });
+}
+
 auto codegen::Emitter::enumInstance(const Ty* t) -> const Ty*
 {
   t = t ? withCurrentArgs(types.unqualified(types.stripRef(t))) : nullptr;
-  return t && t->kind == TyKind::Enum && !t->args.empty() && !types.isDependent(t) ? t : nullptr;
+  return t && t->kind == TyKind::Enum && ofInstance(t) && !types.isDependent(t) ? t : nullptr;
 }
 
 auto codegen::Emitter::relocatesBitwise(const Ty* t, Node* at, int depth) -> bool
