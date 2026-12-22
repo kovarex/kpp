@@ -7,7 +7,7 @@
 struct NamespaceBlock
 {
   std::string path;
-  size_t begin, open, close; // `namespace`, its `{` and its `}`
+  size_t begin, open, close; // `namespace` (or the `inline` before it), its `{` and its `}`
   bool holds = false;
 };
 std::vector<NamespaceBlock> namespaceBlocks(const std::string& text)
@@ -72,10 +72,16 @@ std::vector<NamespaceBlock> namespaceBlocks(const std::string& text)
       ++i;
       continue;
     }
-    if (text.compare(i, 9, "namespace") == 0 && (i == 0 || !isIdentChar(text[i - 1])) && i + 9 < text.size() && !isIdentChar(text[i + 9]))
+    // (an inline namespace's block starts at its `inline`: until 2026-12-22 abseil's `inline namespace lts_20250814 { }`
+    // of a header's forward declarations alone went without that word, a parse error)
+    size_t keyword = i;
+    if (text.compare(i, 6, "inline") == 0 && (i == 0 || !isIdentChar(text[i - 1])) && i + 6 < text.size() && isspace((unsigned char)text[i + 6]))
+      keyword = std::min(text.find_first_not_of(" \t\r\n", i + 6), text.size());
+    if (text.compare(keyword, 9, "namespace") == 0 && (keyword == 0 || !isIdentChar(text[keyword - 1])) && keyword + 9 < text.size() &&
+        !isIdentChar(text[keyword + 9]))
     {
-      // `namespace NAME {`, `namespace a::b {`, `namespace {` (not `using namespace` or an alias)
-      size_t q = i + 9;
+      // `namespace NAME {`, `namespace a::b {`, `inline namespace NAME {`, `namespace {` (not `using namespace` or an alias)
+      size_t q = keyword + 9;
       while (q < text.size() && isspace((unsigned char)text[q]))
         ++q;
       size_t nameStart = q;

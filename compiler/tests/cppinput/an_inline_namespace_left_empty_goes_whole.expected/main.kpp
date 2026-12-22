@@ -1,0 +1,1 @@
+i32 main() { return lib::Entry().value() == 7 && sinks() == 1 ? 0 : 1; }

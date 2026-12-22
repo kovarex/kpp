@@ -1,0 +1,4 @@
+// A header whose inline namespace, opened and closed by the library's macros, holds a forward declaration alone, which
+// kpp needs none of: the block goes with its `inline`, and the namespace around it (abseil's log_sink.h).
+  // namespace lib
+inline i32 sinks() { return 1; }
