@@ -2795,6 +2795,8 @@ static auto inExpressionContext(Impl* impl, Expr* e, ParsedFile* file, Decl* con
   impl->declContextFor(context, dc);
   if (context && (context->kind == NodeKind::ClassDecl || context->kind == NodeKind::EnumDecl) && context->ownScope)
     dc.scope = context->ownScope;
+  if (context && context->kind == NodeKind::EnumDecl)
+    dc.params.enumeratorValuesOf = context->ownScope; // (the code generator's: e is an enumerator's value, typeAmongItsOwn)
   Subst s = toSubst(args);
   if (impl->instanceSubstOf(context))
     s = impl->withInstanceSubst(context, &s);
