@@ -14168,6 +14168,13 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         return leftUnchosen(c, n, n->resolved);
       ++stats.callsResolved;
       n->resolved = f;
+      // `T::get()` of a member function that is not static, where the code has no object of its class ([over.call.func] 3).
+      // Until 2026-12-22 the code generator's "a method call outside a method" alone, so that a requirement and a signature
+      // that ask for a static T::get were met by any, silently.
+      if (!implicitObject && l.foundIn && l.foundIn->kind == ScopeKind::Class && f->parent && f->parent->kind == NodeKind::ClassDecl && !f->name.last().special &&
+          !(f->flags & (DF_Static | DF_Friend | DF_Constructor | DF_Destructor)) &&
+          (probing || substituting || bodyOf || !impl.codeReachesClass(scope, l.foundIn, activeSubst)))
+        reportHere(c->token, impl.namePartText(n->name.last()) + " is a member function that is not static, called without an object ([over.call.func] 3)");
       const Ty* fnTy = impl.declaredTypeOf(f, classSubst, 0);
       record(n, fnTy);
       bindCallOverloadSets(sets, f, classSubst, n->name.last(), argTypes, fnTy);

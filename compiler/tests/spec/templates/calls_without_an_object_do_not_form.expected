@@ -1,0 +1,10 @@
+requirements false false false true true true
+templates and overloads false true false true
+signatures 00110 false false
+a derived class true false 1 true 3 false
+a base that is a parameter true false 1 111
+  false true 1 true 1 1
+another class false true false false true
+member templates false true true true false false
+  true true true false false false
+the places of a class false true 4 1 5 true false

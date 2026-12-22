@@ -1,0 +1,99 @@
+// spec: [over.call.func] 3, [expr.prim.id.general] 3: `T::get()` of a member function that is not static forms only where the code has an object of T's class or of one derived from it: in its members that are not static, their lambdas that capture it, their trailing return types and noexcept specifications, and in a default member initializer; so in a requirement of a variable, a class, a static function, a signature or a default template argument it tells whether T's get is static, and a member template and an overload are told by the function chosen
+// found 2026-12-22 by comparing small programs with clang: `requires { T::get(); }` was met by a T whose get is not static, and `decltype(T::get())` formed for it, silently
+template<bool B, typename X, typename Y> struct Pick { using Type = X; };
+template<typename X, typename Y> struct Pick<false, X, Y> { using Type = Y; };
+struct A
+{
+  i32 field = 4;
+  i32 get() const { return 1; }
+  static i32 made() { return 2; }
+  template<typename U> i32 tmpl(U) { return 3; }
+  template<typename U> static i32 stat(U) { return 4; }
+  i32 both(i32) { return 5; }
+  static i32 both(i8*) { return 6; }
+  bool operator<(const A&) const { return true; }
+  using Get = i32;
+};
+struct B : A { };
+class C : private A { public: using A::get; using A::made; };
+template<typename T> constexpr bool viaGet = requires { T::get(); };
+template<typename T> constexpr bool viaMade = requires { T::made(); };
+template<typename T> constexpr bool viaTmpl = requires { T::tmpl(1); };
+template<typename T> constexpr bool viaStat = requires { T::stat(1); };
+template<typename T> constexpr bool viaBoth = requires { T::both(1); };
+template<typename T> constexpr bool viaBothStatic = requires { T::both(nullptr); };
+template<typename T> auto dt(T*) -> decltype(T::get(), i32(0)) { return 1; }
+i32 dt(...) { return 0; }
+template<typename T> auto dm(T*) -> decltype(T::made(), i32(0)) { return 1; }
+i32 dm(...) { return 0; }
+template<typename T, typename = decltype(T::get())> i32 da(T*) { return 1; }
+i32 da(...) { return 0; }
+template<typename T, typename = void> struct Has { static constexpr bool value = false; };
+template<typename T> struct Has<T, std::VoidT<decltype(T::get())>> { static constexpr bool value = true; };
+struct D : A
+{
+  template<typename T> bool inBody() { return requires { T::get(); }; }
+  template<typename T> static bool inStatic() { return requires { T::get(); }; }
+  template<typename T> auto inType(T*) -> decltype(T::get(), i32(0)) { return 1; }
+  i32 inType(...) { return 0; }
+  template<typename T> bool inLambda() { return [&]() { return requires { T::get(); }; }(); }
+  template<typename T> i32 call() { return T::get() + A::get() + D::A::get(); }
+  template<typename T> static constexpr bool member = requires { T::get(); };
+};
+template<typename P> struct E : P
+{
+  bool inBody() { return requires { P::get(); }; }
+  static bool inStatic() { return requires { P::get(); }; }
+  auto inType() -> decltype(P::get()) { return P::get(); }
+  i32 call() { return P::get(); }
+  i32 lambda() { return [&]() { return P::get() + 0; }(); }
+  i32 lambdaRef() { return [&]() { return P::get(); }(); }
+  struct Inner { bool inInner() { return requires { P::get(); }; } };
+  bool noex() noexcept(noexcept(P::get())) { return true; }
+  i32 value = P::get();
+};
+struct F { template<typename T> bool inBody() { return requires { T::get(); }; } template<typename T> bool field() { return requires { T::field; }; } };
+template<typename T> struct G { static constexpr bool value = requires { T::get(); }; bool now() { return requires { T::get(); }; } };
+template<typename T> struct H : T { static constexpr bool made = requires { T::made(); }; };
+struct I : A
+{
+  template<typename T> static bool asked() { return requires { T::get(); }; }
+  template<typename T> bool askedObject() { return requires { T::get(); }; }
+  template<typename T> bool noex() noexcept(noexcept(T::get())) { return true; }
+  template<typename T> bool cond(T*) requires (requires { T::get(); }) { return true; }
+  bool cond(...) { return false; }
+  template<typename T, typename = decltype(T::get())> bool inDefault(T*) { return true; }
+  bool inDefault(...) { return false; }
+  template<typename T> static constexpr bool member = requires { T::get(); };
+  template<typename T> bool lambda() { return [&]() { return requires { T::get(); }; }(); }
+  template<typename T> bool lambdaNone() { return []() { return requires { T::get(); }; }(); }
+  template<typename T> bool lambdaCopy() { return [=]() { return requires { T::get(); }; }(); }
+  template<typename T> bool inLocal() { struct L { bool ask() { return requires { T::get(); }; } }; return L().ask(); }
+  struct In { template<typename T> bool asked() { return requires { T::get(); }; } };
+  template<typename T> friend bool askedFriend(I*, T*) { return requires { T::get(); }; }
+};
+template<typename P> struct J : P
+{
+  static constexpr bool member = requires { P::get(); };
+  bool asks = requires { P::get(); };
+  i32 fromField = P::field;
+  using Type = Pick<requires { P::get(); }, i32, i8>::Type;
+  i8 size[requires { P::get(); } ? 3 : 5];
+  bool outside();
+  static bool outsideStatic();
+};
+template<typename P> bool J<P>::outside() { return requires { P::get(); }; }
+template<typename P> bool J<P>::outsideStatic() { return requires { P::get(); }; }
+i32 main()
+{
+  std::println("requirements ", viaGet<A>, " ", viaGet<B>, " ", viaGet<C>, " ", viaMade<A>, " ", viaMade<B>, " ", viaMade<C>);
+  std::println("templates and overloads ", viaTmpl<A>, " ", viaStat<A>, " ", viaBoth<A>, " ", viaBothStatic<A>);
+  std::println("signatures ", dt((A*)nullptr), dt((B*)nullptr), dm((A*)nullptr), dm((B*)nullptr), da((A*)nullptr), " ", Has<A>::value, " ", Has<B>::value);
+  std::println("a derived class ", D().inBody<A>(), " ", D::inStatic<A>(), " ", D().inType((A*)nullptr), " ", D().inLambda<A>(), " ", D().call<A>(), " ", D::member<A>);
+  std::println("a base that is a parameter ", E<A>().inBody(), " ", E<A>::inStatic(), " ", E<A>().inType(), " ", E<A>().call(), E<A>().lambda(), E<A>().lambdaRef());
+  std::println("  ", E<A>::Inner().inInner(), " ", E<A>().noex(), " ", E<A>().value, " ", E<B>().inBody(), " ", E<B>().call(), " ", E<B>().value);
+  std::println("another class ", F().inBody<A>(), " ", F().field<A>(), " ", G<A>::value, " ", G<A>().now(), " ", H<A>::made);
+  std::println("member templates ", I::asked<A>(), " ", I().askedObject<A>(), " ", I().noex<A>(), " ", I().cond((A*)nullptr), " ", I().inDefault((A*)nullptr), " ", I::member<A>);
+  std::println("  ", I().lambda<A>(), " ", I().lambdaNone<A>(), " ", I().lambdaCopy<A>(), " ", I().inLocal<A>(), " ", I::In().asked<A>(), " ", askedFriend((I*)nullptr, (A*)nullptr));
+  std::println("the places of a class ", J<A>::member, " ", J<A>().asks, " ", J<A>().fromField, " ", sizeof(J<A>::Type), " ", sizeof(J<A>::size), " ", J<A>().outside(), " ", J<A>::outsideStatic());
+}

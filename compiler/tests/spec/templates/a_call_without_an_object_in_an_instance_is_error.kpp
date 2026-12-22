@@ -1,0 +1,9 @@
+// spec: [over.call.func] 3, [temp.inst] 1: `T::get()` of a member function that is not static, in a function template that has no object, is an error of the instance; of a static one it is none
+// error: a_call_without_an_object_in_an_instance_is_error.kpp:4: error: get is a member function that is not static, called without an object ([over.call.func] 3) (in T = A)
+struct A { i32 get() const { return 1; } static i32 made() { return 2; } };
+template<typename T> i32 plain() { return T::get(); }
+template<typename T> i32 ofStatic() { return T::made(); }
+i32 main()
+{
+  return plain<A>() + ofStatic<A>();
+}

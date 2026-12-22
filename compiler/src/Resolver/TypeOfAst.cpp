@@ -258,6 +258,55 @@ auto GlobalScope::Impl::hasObjectAt(const LocalStack& locals, const Node* e) -> 
   return initializes;
 }
 
+auto GlobalScope::Impl::codeReachesClass(Scope* scope, Scope* target, const Subst* s) -> bool
+{
+  auto reaches = [&](auto& self, Scope* cls, int depth) -> bool
+  {
+    if (cls == target)
+      return true;
+    if (depth > 16 || cls->kind != ScopeKind::Class || cls->baseTypes.empty())
+      return false;
+    ensureBases(cls, depth);
+    return std::any_of(cls->baseScopes.begin(), cls->baseScopes.end(), [&](Scope* b) { return self(self, b, depth + 1); });
+  };
+  for (; scope; scope = scope->parent)
+  {
+    if (scope->kind != ScopeKind::Class)
+      continue;
+    if (reaches(reaches, scope, 0))
+      return true;
+    if (!hasUnlinkedBase(scope, 0))
+      continue;
+    const Ty* instance = scope->owner ? selfType(scope->owner) : nullptr; // (`struct X : P`: the base is the instance's)
+    if (instance && s)
+      instance = substitute(instance, *s);
+    if (!instance || !instance->isKnown() || types.isDependent(instance) || instantiationOfBase(instance, scope, target, 0))
+      return true;
+  }
+  return false;
+}
+
+auto GlobalScope::Impl::namesFieldAlone(Expr* e, Scope* scope, const Subst* s) -> bool
+{
+  bool found = false;
+  auto field = [&](Node* x)
+  {
+    Decl* d = x->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(x)->resolved : nullptr;
+    if (!d || d->kind != NodeKind::VariableDecl || (d->flags & (DF_Static | DF_Constexpr | DF_Typedef)) || !d->parent || d->parent->kind != NodeKind::ClassDecl)
+      return false;
+    Scope* cls = static_cast<ClassDecl*>(d->parent)->ownScope;
+    return cls && !codeReachesClass(scope, cls, s);
+  };
+  forEachNodeExcept(e, [&](Node* x) { found = found || field(x); }, [&](Node* x)
+  {
+    auto* u = x->kind == NodeKind::UnaryExpr ? static_cast<UnaryExpr*>(x) : nullptr;
+    const bool member = u && !u->isKeyword && !u->postfix && P(u->op) == P::Amp && u->operand && u->operand->kind == NodeKind::NameExpr; // (`&T::field`)
+    return found || member || isTypeNode(x) || x->kind == NodeKind::SizeofExpr || x->kind == NodeKind::NoexceptExpr || x->kind == NodeKind::RequiresExpr ||
+           x->kind == NodeKind::LambdaExpr;
+  });
+  return found;
+}
+
 auto GlobalScope::Impl::mayNotForm(uint8_t written, const Subst& s) -> bool
 {
   if (written & WRITES_Forming)
@@ -911,6 +960,8 @@ auto GlobalScope::Impl::expressionForms(Node* value, const Ty* target, bool know
   }
   if (types.isDependent(t))
     return Formed::Yes;
+  if (namesFieldAlone(typed, ctx.scope, ctx.subst))
+    return Formed::No;
   if (target)
   {
     // A converted constant expression ([expr.const]): of the implicit conversions none from a floating value to an integer,
