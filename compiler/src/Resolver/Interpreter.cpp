@@ -4103,7 +4103,13 @@ auto GlobalScope::Impl::constTruth(const ConstValue& v, int depth) -> std::optio
 {
   if (v.isScalar() || v.isPointer() || v.isAddress() || v.isMemberPointer())
     return v.truthy();
-  if (!v.isObject() || !v.type || v.type->isBraceList() || types.unqualified(v.type)->kind != TyKind::Class || depth > maxNestedLevels)
+  if (!v.isObject() || !v.type || v.type->isBraceList() || depth > maxNestedLevels)
+    return std::nullopt;
+  // An array is the address of its first element, never null: the message of `assert(valid(n) && "not a capacity")`
+  // (abseil's, in every constexpr function of its hash tables, no constants until 2026-12-22).
+  if (types.unqualified(types.stripRef(v.type))->kind == TyKind::Array)
+    return true;
+  if (types.unqualified(v.type)->kind != TyKind::Class)
     return std::nullopt;
   const Ty* t = types.unqualified(v.type);
   // The conversion operator the one rule chooses for a condition (design.md 24, chooseConversion), as
