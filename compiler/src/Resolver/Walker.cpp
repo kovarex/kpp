@@ -14047,9 +14047,11 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         ++stats.namesUnresolved;
         countUnresolved(n->name, n->token);
         {
+          // (an argument whose type is not known yet inside too, `const std::Conditional<B, Many<T>, Buffer<T>>&`, a reference
+          // to what B chooses: until 2026-12-22 "'getHasBlock' is not declared", Unreal's TSQTraits::GetNumHits)
           bool dependentCall = false;
           for (const Ty* a : argTypesOf(c->args))
-            dependentCall = dependentCall || !a || !a->isKnown() || types.isDependent(a);
+            dependentCall = dependentCall || !told(a);
           reportUndeclared(n->name, n->token, nullptr, dependentCall);
         }
         record(n, unknown(Why::Name));
