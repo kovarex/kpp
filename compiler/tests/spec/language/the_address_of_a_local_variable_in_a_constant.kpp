@@ -1,0 +1,59 @@
+// spec: design.md "Compile-time evaluation" ([expr.const] 5): a constant expression may name a local variable that is no constant where it reads none of its value: its address, an array's elements' addresses and its members', compared and counted (`count(numbers)`, `begin(numbers) == numbers`, `same(holder.other, numbers[0])`), and a member function that reads nothing of the object, in a function, a function template's instance and a lambda
+// found 2026-12-22 compiling Unreal's Lyra: 19 static assertions of MemoryViewTest.cpp, `static_assert(MakeMemoryView(IntArray).Left(0).IsEmpty())` of a local array ("a static assertion whose condition the compiler cannot evaluate yet"), and GetNum of a local array in two others
+template<typename T, usize N> constexpr usize count([[maybe_unused]] const T (&a)[N]) { return N; }
+template<typename T, usize N> constexpr T* begin(T (&a)[N]) { return a; }
+constexpr bool same(const i32& a, const i32& b) { return &a == &b; }
+
+class View
+{
+public:
+  constexpr View(const void* data, usize size) : data(data), size(size) {}
+  template<typename T, usize N> constexpr View(const T (&a)[N]) : data(a), size(sizeof(T) * N) {}
+  constexpr View left(usize n) const { View v = this; v.size = n < v.size ? n : v.size; return v; }
+  constexpr bool empty() const { return this.size == 0; }
+  constexpr usize bytes() const { return this.size; }
+  constexpr bool operator==(const View& other) const { return this.size == other.size && this.data == other.data; }
+private:
+  const void* data;
+  usize size;
+};
+
+struct Holder
+{
+  i32 values[4]{};
+  i32 other = 0;
+  constexpr usize size() const { return 4; }
+};
+
+template<typename T> usize sizes()
+{
+  T local[sizeof(T)]{};
+  static_assert(count(local) == sizeof(T));
+  static_assert(begin(local) == &local[0]);
+  local[0] = T(1);
+  return usize(local[0]) + sizeof(local);
+}
+
+i32 main()
+{
+  i32 numbers[3]{};
+  const char* names[] = {"a", "b"};
+  Holder holder;
+  static_assert(count(numbers) == 3 && count(names) == 2);
+  static_assert(begin(numbers) == numbers);
+  static_assert(begin(numbers) + 1 == &numbers[1]);
+  static_assert(begin(numbers) != begin(holder.values));
+  static_assert(holder.size() == 4 && count(holder.values) == 4);
+  static_assert(same(holder.other, holder.other) && !same(holder.other, numbers[0]));
+  static_assert(View(numbers).bytes() == 12 && View(numbers).left(0).empty() && View(numbers).left(5).bytes() == 5);
+  static_assert(View(numbers) == View(numbers, 12) && View(numbers).left(1) == View(numbers, 1) && !(View(numbers) == View(holder.values)));
+  constexpr usize elements = count(names) + count(numbers);
+  numbers[0] = 1;
+  holder.other = 2;
+  auto inner = [&] {
+    i32 own[5]{};
+    static_assert(count(own) == 5 && count(numbers) == 3);
+    return own[0] + numbers[0];
+  };
+  std::println(numbers[0] + holder.other + inner(), " ", names[1], " ", elements, " ", sizes<i32>(), " ", sizes<char>());
+}
