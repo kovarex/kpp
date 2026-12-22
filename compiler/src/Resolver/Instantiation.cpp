@@ -876,7 +876,8 @@ auto GlobalScope::Impl::functionArgument(const Lookup& l, Decl* param, int depth
     own = substFor(instance);
   const Subst* of = instance ? &own : nullptr;
   const Ty* pt = types.unqualified(constantParamType(param, earlier, names, depth));
-  const Ty* wanted = pt && (pt->kind == TyKind::Pointer || pt->kind == TyKind::MemberPointer) ? pt->inner : pt;
+  // (a reference to a function, `template<i32 (&F)()>`: until 2026-12-22 no argument, "without its argument F yet")
+  const Ty* wanted = pt && (pt->kind == TyKind::Pointer || pt->kind == TyKind::MemberPointer || pt->isReference()) ? pt->inner : pt;
   // `template<auto F>` given one function: a pointer to it, noexcept as it is; given a member function that is not
   // static (`registerRead<&Train::weight>`), a pointer to that member, `R (C::*)(Args...)` const as the function is
   // (until 2026-11-23 a pointer to a function, `double()*`, so that decltype(F) matched no member pointer pattern
