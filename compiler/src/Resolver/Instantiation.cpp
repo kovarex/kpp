@@ -796,9 +796,15 @@ auto GlobalScope::Impl::qualifierSubst(const QualifiedName& name, const TypeCont
     // `T::value_type` where T is a template parameter: the substituted class carries the
     // arguments that resolve the member (`using value_type = T;` inside Vec<int> needs
     // Vec's T mapped to int).
+    // (the qualifier's type too: until 2026-12-22 none, and a constant that a using-declaration of the class names,
+    // `T::Rows` with Eigen's MatrixBase, `using Base::Rows;`, was no constant, constOfUsingDeclaredMember)
     const Ty* sub = ctx.subst->find(l.decl);
     if (sub && sub->kind == TyKind::Class)
+    {
+      if (qualifierOut)
+        *qualifierOut = types.unqualified(sub);
       return memberSubst(sub, foundIn, depth);
+    }
     if (sub && sub->kind == TyKind::Enum)
       return substFor(sub); // `E::values` with E = Flag<A>::Enum
     return s;
