@@ -4801,6 +4801,31 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     {
       erase_if(em.usedFunctions, [&](const auto& used) { return releasedNames.count(used.first) || releasedNames.count(used.second.name(used.first)); });
     });
+  // A static member of a class instance made for an old closure (`FunctionOnHeap<closure>::operations`, which names the
+  // instance's `copy` and `destroy`) goes too: its name released, so that the first use of the new closure's instance, which
+  // has the same name, defines it again and asks for the functions it names, as a build from scratch does. Its definition stays
+  // in the shared declarations, where the one made again must be the same (checked once the emission is done:
+  // instanceGlobalsAgain). One built at startup (a constructor, an exit function) is codegen in full. Until 2026-12-22 it stayed
+  // defined: the new closure's instance took it for made, nothing asked for the functions it names, which went with the old
+  // closure, and the link found `copy` and `destroy` undefined after an edit of a function passing a lambda to a std::Function
+  // (spec kpp/server_lambda_held_on_a_function_heap_edited_links).
+  std::vector<std::string> instanceGlobalsAgain;
+  for (const auto& [name, member] : sh.instanceGlobalMembers) // (one thread: oldClosure keeps its answers)
+    if (oldClosure(member.second))
+      instanceGlobalsAgain.push_back(name);
+  std::sort(instanceGlobalsAgain.begin(), instanceGlobalsAgain.end());
+  for (const std::string& name : instanceGlobalsAgain)
+    if (!sh.constantGlobals.count(name))
+    {
+      out.declined = "the static member " + name + " of a class instance made for an edited function's lambda, built at startup";
+      return out;
+    }
+  for (const std::string& name : instanceGlobalsAgain)
+  {
+    sh.instanceGlobalMembers.erase(name);
+    sh.instanceGlobals.erase(name);
+    sh.constantGlobals.erase(name);
+  }
   // An instance the definitions pass put among those emitted again as they were (its lines moved, a body it inlined was
   // edited) is made for an old closure once a writer of the closures it is made of is emitted again with new ones, which the
   // pass may learn after it went by the instance (the drop pass above, which goes over the final writers, released its name):
@@ -6602,6 +6627,42 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         for (unsigned k = 0; k < shard.modules.size() && k < sh.moduleCount; ++k)
           if (shard.modules[k].count(name))
             literalModules.push_back(k);
+      }
+    }
+  }
+  // The static members of class instances made for old closures, defined again by this build's emission (instanceGlobalsAgain,
+  // above): their lines the ones the shared declarations hold, which stay; one that differs, or that nothing defined again (no
+  // use of the new closure's instance names it: a build from scratch has none), is codegen in full.
+  if (!instanceGlobalsAgain.empty())
+  {
+    auto hasLine = [&](std::string_view line)
+    {
+      std::string_view text = sh.decls.text;
+      for (size_t at = text.find(line); at != std::string_view::npos; at = text.find(line, at + 1))
+        if (at == 0 || text[at - 1] == '\n')
+          return true;
+      return false;
+    };
+    for (const std::string& name : instanceGlobalsAgain)
+    {
+      if (!sh.instanceGlobals.count(name))
+      {
+        out.declined = "the static member " + name + " of a class instance made for an edited function's lambda, which no use defined again";
+        return out;
+      }
+      const std::string comdat = "$" + name.substr(1) + " = comdat any\n", definition = name + " = linkonce_odr ";
+      bool same = true;
+      std::erase_if(sh.decls.entries, [&](const std::string& entry)
+      {
+        if (std::binary_search(declsBefore.begin(), declsBefore.end(), entry) || (entry != comdat && !entry.starts_with(definition)))
+          return false;
+        same = same && entry.ends_with('\n') && entry.find('\n') + 1 == entry.size() && hasLine(entry);
+        return true;
+      });
+      if (!same)
+      {
+        out.declined = "the static member " + name + " of a class instance made for an edited function's lambda, defined again otherwise";
+        return out;
       }
     }
   }

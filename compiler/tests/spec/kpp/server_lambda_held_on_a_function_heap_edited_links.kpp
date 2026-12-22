@@ -1,0 +1,155 @@
+// spec: a compile server's build after an edit of a function that passes a lambda to a std::Function, which holds it on the heap (its captures larger than the Function's storage and not trivially copied), links and is what a build from scratch gives: the edit makes the lambda's closure anew, under the same name, and the static member that holds the heap's operations for it (`FunctionOnHeap<closure>::operations`) is defined again for the new closure, asking for the `copy` and `destroy` it names (docs/compile-speed.md, "The compile server")
+// found by kovarex's game (2026-12-22, PR 309's test of Projectile::hit): a one-line edit of the condition beside the lambda left every later build without `std::FunctionOnHeap<Projectile::hit::__lambda_..._0>::copy` and `::destroy` at the link, until a build from scratch: they went with the old closure, and the kept static member, of the same name, was taken for defined, so nothing asked for them again
+// steps: incremental
+//--- step: the program
+struct Context
+{
+  std::String name;
+  i32 value = 0;
+};
+
+struct Target
+{
+  bool first() const { return this.a; }
+  bool second() const { return this.b; }
+
+  bool a = false;
+  bool b = false;
+};
+
+bool later(std::Function<void()> f)
+{
+  std::Function<void()> copy = f;
+  f();
+  copy();
+  return true;
+}
+
+class Shot
+{
+public:
+  void hit(Target* target)
+  {
+    Context context;
+    context.name = "hit";
+    context.value = this.damage;
+    if (target && !target->first() && later([&this, target, context] { this.finish(target, context); }))
+      return;
+    this.finish(target, context);
+  }
+
+  void finish(const Target* target, const Context& context) { std::println(context.name, " ", context.value, " ", target != nullptr); }
+
+  i32 damage = 7;
+};
+
+int main()
+{
+  Target target;
+  Shot().hit(&target);
+  return 0;
+}
+// expect: hit 7 true
+// expect: hit 7 true
+//--- step: the condition beside the lambda edited
+struct Context
+{
+  std::String name;
+  i32 value = 0;
+};
+
+struct Target
+{
+  bool first() const { return this.a; }
+  bool second() const { return this.b; }
+
+  bool a = false;
+  bool b = false;
+};
+
+bool later(std::Function<void()> f)
+{
+  std::Function<void()> copy = f;
+  f();
+  copy();
+  return true;
+}
+
+class Shot
+{
+public:
+  void hit(Target* target)
+  {
+    Context context;
+    context.name = "hit";
+    context.value = this.damage;
+    if (target && !target->second() && later([&this, target, context] { this.finish(target, context); }))
+      return;
+    this.finish(target, context);
+  }
+
+  void finish(const Target* target, const Context& context) { std::println(context.name, " ", context.value, " ", target != nullptr); }
+
+  i32 damage = 7;
+};
+
+int main()
+{
+  Target target;
+  Shot().hit(&target);
+  return 0;
+}
+// expect: hit 7 true
+// expect: hit 7 true
+//--- step: the lambda's body edited
+struct Context
+{
+  std::String name;
+  i32 value = 0;
+};
+
+struct Target
+{
+  bool first() const { return this.a; }
+  bool second() const { return this.b; }
+
+  bool a = false;
+  bool b = false;
+};
+
+bool later(std::Function<void()> f)
+{
+  std::Function<void()> copy = f;
+  f();
+  copy();
+  return true;
+}
+
+class Shot
+{
+public:
+  void hit(Target* target)
+  {
+    Context context;
+    context.name = "hit";
+    context.value = this.damage;
+    if (target && !target->second() && later([&this, target, context] { this.finish(target, context); std::println("again"); }))
+      return;
+    this.finish(target, context);
+  }
+
+  void finish(const Target* target, const Context& context) { std::println(context.name, " ", context.value, " ", target != nullptr); }
+
+  i32 damage = 7;
+};
+
+int main()
+{
+  Target target;
+  Shot().hit(&target);
+  return 0;
+}
+// expect: hit 7 true
+// expect: again
+// expect: hit 7 true
+// expect: again
