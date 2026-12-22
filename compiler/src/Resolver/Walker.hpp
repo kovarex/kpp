@@ -218,9 +218,36 @@
     std::vector<UndeclaredSeen>* undeclaredSink = nullptr;
     bool walkingQueued = false; // a queued walk (Impl::DeclWalk): its own declaration is walked here, not queued again
 
-    // The type of an explicit conversion of operand to t (a cast) while probing: unknown when the
-    // operand is a class with no conversion operator to t (explicit ones count), t otherwise.
-    const Ty* probedCast(const Ty* t, const Ty* operand);
+    // While probing or substituting, whether C++ forms an expression of operands of these types (ExpressionForms.cpp); in a
+    // body the checker's and the code generator's errors say what it does not. True, or not refused, where a type is not known.
+    // Explicit: the C-style cast `(T)e` and its functional form `T(e)` ([expr.cast] 4).
+    enum class CastForm : uint8_t { Static, Reinterpret, Const, Dynamic, Explicit };
+    // from: the operand's type with its value category (argumentType's).
+    bool castForms(CastForm form, Expr* operand, const Ty* from, const Ty* to);
+    bool castRefused(CastForm form, Expr* operand, const Ty* from, const Ty* to);
+    // `T(args)`, or `new T(args)` (allocated), no list: T() of a reference, T(a, b) of a scalar, a class none of whose
+    // constructors takes them.
+    bool constructionRefused(const Ty* t, Span<Expr*> args, bool allocated = false);
+    // `delete e` of an e of this type: no pointer to an object, nor a class that converts to one, or an object whose
+    // destructor the code may not call.
+    bool deletionRefused(const Ty* operand);
+    // A condition, an operand of `!`, `&&` and `||`: a value that no direct-initialization makes a bool of.
+    bool conditionRefused(const Ty* t);
+    // `x = {v}`, x an object of type object, a reference to it as lhs has it: a scalar's `x = T{v}`, a class's operator= given
+    // the list ([expr.ass] 9).
+    bool listAssignmentRefused(const Ty* object, const Ty* lhs, BraceInitExpr* list, uint32_t token);
+    // `x.~T()` of an object that has no destructor to call here: void, an array, a function, a class whose destructor is deleted
+    // or out of reach ([expr.prim.id.dtor], [class.dtor]).
+    bool destructionRefused(const Ty* object);
+    // `throw e` of a value no exception object is made of: void, an abstract class, one that e does not copy or move ([except.throw] 3, 5).
+    bool throwRefused(Expr* operand, const Ty* t);
+    // `x.*p`, `x->*p` of an x that is no object of p's class or of one derived from it in reach ([expr.mptr.oper] 2-5).
+    bool memberPointerRefused(BinaryExpr* b, const Ty* pointer);
+    // Whether the code walked is in class t (its member's, or in a class nested in it), which may name its private members.
+    bool inClassOf(const Ty* t);
+    // Whether what is from (what a pointer points to, or a reference refers to) as a to drops a const or a volatile, at any
+    // of the levels of pointers both have ([expr.const.cast] 8).
+    bool losesQualifiers(const Ty* from, const Ty* to);
     // Set on the walker that types a declaration's expression under a substitution (a decltype in a
     // signature, as deduction types it again): what does not form there is a substitution failure.
     bool substituting = false;
@@ -234,6 +261,17 @@
     // [expr.alignof] 1): of a class that the program only declares, of void, of a function, of arrays of those, and sizeof
     // of an array without a length. Not of a t that the parameters of an enclosing template decide.
     bool hasNoSize(const Ty* t, bool alignment);
+    // The type of no kind that one of a call's arguments, or an element of its braces, was typed as while probing or
+    // substituting; null for none. The name of several functions, or a member function's not called, has none until the call
+    // chooses by it, and is left to that. (Until 2026-12-22 `requires { use(t.nothere); }` held for every type.)
+    const Ty* unformedArgument(Span<Expr*> args);
+    // Whether a cast to `to` chooses one of the functions that an expression names (namesFunctionsWithoutTarget; [over.over] 1).
+    bool castChooses(Expr* functions, const Ty* to);
+    // Whether one of a fold's operators, over elements of these types and its initial value, does not form while probing or
+    // substituting: each as the binary operator of two such operands ([temp.variadic] 10).
+    bool foldRefused(FoldExpr* f, const Ty* elements, bool right, const Ty* initType);
+    // t where it is no known type, or the first such of a pack's elements; null for none.
+    static const Ty* unformedType(const Ty* t);
 
     int forConstexprDepth = 0; // for constexpr bodies this walk is inside (typed with the variable unbound)
     int plainElementWalks = 0; // bound to one element of a for constexpr in a function that is no template: no instance to wait for
@@ -1218,6 +1256,9 @@
     // T's f a member template it inherits: LuaBinder's luaDebugChildren). Nor is a non-static
     // member function an object's member names without calling it (`requires(T t) { t.f; }`).
     bool namesFunctionsWithoutTarget(Expr* e);
+    // The same of an operand that is given no type to choose by (a comma's, sizeof's, decltype's), in a requirement or a
+    // substitution: no valid expression ([over.over] 1), as checkFunctionNamesBound has it in a body.
+    bool functionsWithoutTarget(Expr* e) { return (probing || substituting) && e && namesFunctionsWithoutTarget(e); }
 
     // The names of several functions, or of a function template without its template arguments, that the walk met outside a
     // call (`&f`, `f`): such a name is one function where a target type chooses it ([over.over] 1: a variable's, a
@@ -1442,6 +1483,8 @@
     // `Strict s = {5};`, `return {5};`: copy-list-initialisation whose chosen constructor is explicit
     // ([over.match.list]).
     void checkExplicitListCopy(BraceInitExpr* b, const Ty* to);
+    // The explicit constructor that list b, its elements typed, takes for an object of type to; null for none.
+    FunctionDecl* explicitListConstructor(const Ty* to, BraceInitExpr* b);
     // A variable's initializer init (v's, or a copy of a class template's default member initializer an instance uses) checked
     // against the type it initializes, declared (initTy: init's type, as the walk gave it): walkDecl's checks of it.
     void checkInitialization(VariableDecl* v, Expr* init, const Ty* initTy, const Ty* declared);
@@ -1876,9 +1919,6 @@
     // not defined or with a base not known, and a function pointer target of no class or enumeration (an overload set's
     // address) are not decided here: true.
     bool probedScalarConversion(const Expr* value, const Ty* given, const Ty* target);
-    // Whether `!a`, `a && b`, `a || b` and `a ? b : c` take an operand of the type t as their bool ([conv.general] 4): false for a
-    // class with no conversion function to it, one that is not implicit included; true for a type not known here.
-    bool conditionTakes(const Ty* t);
 
     // C++'s built-in candidates for an operator no function defines: a class operand takes part
     // through its conversion operator to a non-class type (`area < smallBlueprintAreaSize` with a
@@ -2024,6 +2064,9 @@
     // 4): to similar types, one to void and the other to an object, to a class and a class derived from it (classes not
     // both defined, or with a base not known, are not decided here: true), or to functions of one type but for noexcept.
     bool compositePointerFormed(const Ty* a, const Ty* b);
+    // The same of two pointers to members: to members of similar types, or to functions of one type but for noexcept, of one
+    // class or of two of which one is derived from the other.
+    bool compositeMemberPointerFormed(const Ty* a, const Ty* b);
     // Why the conditional `c ? x : y`, of branches of the types a and b (ae and be), has no type in C++, in an error's words,
     // or empty where it has one ([expr.cond] 2, 7): rules on scalars, void (beside a class too) and enumerations (an enum
     // class and an explicit type meet only their own type, design.md 33), empty for a class, a closure, a vector, a

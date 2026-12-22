@@ -3822,7 +3822,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
         });
         Expr* typedCopy = nullptr;
         NamingClasses through;
-        const Ty* typed = typeOfSignatureExpression(d->expr, own, &typedCopy, nullptr, true, &through);
+        const Ty* typed = typeOfSignatureExpression(d->expr, own, &typedCopy, nullptr, true, &through, true);
         if (typed && typed->isKnown() && !types.isDependent(typed))
         {
           // What it names must be accessible from the template's declaration, access checking being part of the

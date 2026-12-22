@@ -3488,7 +3488,7 @@ auto GlobalScope::Impl::signatureNesting() -> SignatureNesting&
 }
 
 auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ctx, Expr** typed, const Ty* objectType, bool substituting,
-                                                  NamingClasses* through) -> const Ty*
+                                                  NamingClasses* through, bool ofDecltype) -> const Ty*
 {
   SignatureNesting& nesting = signatureNesting();
   FunctionDecl* f = ctx.function;
@@ -3508,7 +3508,10 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
   Expr* copy = copier.expression(e);
   ResolveStats scratch;
   Walker probe(*this, scratch, localsOf(ctx), *tokens, text);
-  probe.file = f ? f->file : nullptr;
+  // (in a substitution the file of a class's or an alias template's own code too, without which some of the walk's checks,
+  // each of which makes the expression not well formed there, look at nothing)
+  const ParsedFile* written = substituting && ctx.locals ? ctx.locals->writtenIn : nullptr;
+  probe.file = f ? f->file : written && written->tokens == tokens ? written : nullptr;
   probe.scope = ctx.scope;
   probe.activeSubst = ctx.subst;
   probe.expansionWhole = ctx.wholePacks; // (until 2026-12-22 not: `decltype(Holder::first())` in a pattern was another class's)
@@ -3573,7 +3576,7 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
   // A call or an operator that two functions take equally well, anywhere in it (`decltype(Two::f(x), 1)`): no valid
   // expression, the substitution failed (Walker::reportAmbiguousCall; until 2026-12-14 the call's error, where C++ takes
   // the next overload).
-  if (substituting && probe.probeErrors)
+  if (substituting && (probe.probeErrors || (ofDecltype && probe.functionsWithoutTarget(copy))))
     return types.unknown();
   return t;
 }

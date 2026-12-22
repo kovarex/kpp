@@ -581,7 +581,7 @@ auto GlobalScope::Impl::expressionAccessible(Expr* e, Decl* code, const TypeCont
   std::string why = constWhy();
   Expr* typed = nullptr;
   NamingClasses through;
-  const Ty* t = typeOfSignatureExpression(e, ctx, &typed, nullptr, true, &through);
+  const Ty* t = typeOfSignatureExpression(e, ctx, &typed, nullptr, true, &through, type != nullptr);
   if (type)
     *type = t;
   constWhy() = why;
@@ -703,7 +703,7 @@ auto GlobalScope::Impl::constantAccessible(Node* value, const Ty* made, Decl* co
     if (!typed && !nameAccessible(name, x->token, code, nullptr, ctx, depth, note))
       return false;
   }
-  return !typed || names.empty() || expressionAccessible(e, code, ctx, note);
+  return !typed || expressionAccessible(e, code, ctx, note);
 }
 
 auto GlobalScope::Impl::baseAccessibleAt(const Ty* derived, const Ty* base, FunctionDecl* fn, const std::vector<Scope*>& context) -> bool
