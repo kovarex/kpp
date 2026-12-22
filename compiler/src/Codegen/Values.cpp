@@ -1445,6 +1445,14 @@ auto codegen::Emitter::lvalueOf(Expr* e) -> std::string
       auto* u = static_cast<UnaryExpr*>(e);
       if (!u->isKeyword && P(u->op) == P::Star)
       {
+        // (a free operator*'s result: what the reference it returns refers to, or a temporary of its value. Until 2026-12-22
+        // `take(*g)`, `*g += 2` and `&*g` were "G has no operator*", which only a value's `*g` called.)
+        if (freeDereference(u))
+        {
+          Value v;
+          if (std::optional<std::string> place = operatorPlace(e, v))
+            return *place;
+        }
         Value p = rvalue(u->operand);
         if (isClass(p.ty))
         {

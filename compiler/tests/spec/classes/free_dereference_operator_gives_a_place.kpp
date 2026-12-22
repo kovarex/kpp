@@ -1,0 +1,73 @@
+// spec: the `*x` of a class whose operator* is a free function is that function's result wherever it stands: the object a returned reference refers to, assigned, bound and its address taken, and a value's temporary bound to a reference; a member and a conversion to a pointer stay as they are
+// found by a range-for over made::Counter, whose element converts to the loop variable's class (PR 763's rule); until 2026-12-22 `take(*x)` and `*x += 2` were "Counter has no operator*", which only a value's `*x` called
+struct Point { i32 x = 1; i32 y = 2; };
+
+struct Counter { i32 at; };
+i32 operator*(const Counter &counter) { return counter.at * 10; }
+
+i32 numbers[3] = {5, 6, 7};
+struct Place { i32 at; };
+i32 &operator*(const Place &place) { return numbers[place.at]; }
+
+template<typename T> struct Box { T value; };
+template<typename T> T &operator*(Box<T> &box) { return box.value; }
+template<typename T> const T &operator*(const Box<T> &box) { return box.value; }
+
+struct Maker { i32 from; };
+Point operator*(Maker maker) { return Point{maker.from, maker.from + 1}; }
+
+struct Own
+{
+  i32 kept = 3;
+  i32 &operator*() { return this.kept; }
+};
+struct Pointing
+{
+  i32 *to;
+  implicit operator i32*() const { return this.to; }
+};
+
+void show(const i32 &value) { std::print(value, " "); }
+void change(i32 &value) { value += 100; }
+template<typename T> bool isPlace(T &&value) { (void)value; return std::isLvalueReference<T>; }
+template<typename T> i32 sum(T &&from) { i32 &&copy = i32(*from) + 0; show(*from); return copy; }
+
+i32 main()
+{
+  Counter counter{4};
+  show(*counter);
+  i32 &&ten = *counter;
+  ++ten;
+  std::println(ten, " ", *counter, " ", isPlace(*counter));
+
+  Place place{1};
+  *place += 2;
+  change(*place);
+  i32 &second = *place;
+  second *= 2;
+  const i32 before = (*place)++;
+  std::println(numbers[1], " ", &*place == &numbers[1], " ", before, " ", *place, " ", isPlace(*place));
+
+  Box<Point> box{{8, 9}};
+  (*box).x = 20;
+  *box = Point{(*box).x, 30};
+  const Box<Point> &fixed = box;
+  const Point &seen = *fixed;
+  std::println(seen.x, " ", (*fixed).y, " ", &seen == &box.value);
+  Box<i64> wide{1};
+  *wide <<= 40;
+  std::println(wide.value);
+
+  const Point &made = *Maker{6};
+  std::println(made.x, " ", made.y, " ", (*Maker{8}).y);
+
+  Own own;
+  *own += 1;
+  change(*own);
+  Pointing pointing{&numbers[2]};
+  change(*pointing);
+  std::println(own.kept, " ", numbers[2]);
+  const i32 total = sum(counter) + sum(place) + sum(own) + sum(pointing);
+  std::println(total, " ", sum(Box<i32>{12}));
+  return 0;
+}

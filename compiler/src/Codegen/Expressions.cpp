@@ -159,6 +159,23 @@ auto codegen::Emitter::callRvalue(Value v, Node* at) -> Value
   return v;
 }
 
+auto codegen::Emitter::freeDereference(UnaryExpr* u) -> FunctionDecl*
+{
+  const Ty* cls = u->operand->ty && u->operand->ty->isKnown() ? types.unqualified(types.stripRef(u->operand->ty)) : nullptr;
+  if (!cls || !isClass(cls) || u->calleeMember)
+    return nullptr;
+  if (FunctionDecl* chosen = recordedOperator(u))
+    return chosen;
+  if (choicesRecorded && u->call != OperatorCall::Undecided)
+    return nullptr;
+  const Ty* object = argumentType(u->operand, u->operand->ty, types);
+  const Ty* in = nullptr;
+  FunctionDecl* member = findMemberFunction(cls, operatorName(P::Star), {}, object, u, &in, true);
+  if (member && !freeOperatorBeats(member, in, P::Star, object, nullptr, u))
+    return nullptr;
+  return global.findFreeOperator(uint32_t(P::Star), object, nullptr, currentFunction);
+}
+
 auto codegen::Emitter::operatorPlace(Expr* e, Value& value) -> std::optional<std::string>
 {
   OperatorWatch watch{e, true};
@@ -2669,8 +2686,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
   }
   if (op == P::Star)
   {
-    // `*g` with a free operator*(const G&), the one the checker chose.
-    if (FunctionDecl* chosen = isClass(types.stripRef(u->operand->ty)) && !u->calleeMember ? recordedOperator(u) : nullptr)
+    if (FunctionDecl* chosen = freeDereference(u))
     {
       Expr* operand = u->operand;
       return callChosenOperator(u, chosen, false, Span<Expr*>{&operand, 1});

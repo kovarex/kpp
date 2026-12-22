@@ -111,6 +111,11 @@
       return choicesRecorded && e->call == OperatorCall::Function ? e->callee : nullptr;
     }
 
+    // The free operator*(const G&) that `*g` calls: the one the checker chose, or for a node it left undecided (a
+    // range-for's element, which no walk typed) the one found here. Null for a class's own operator*, its conversion to a
+    // pointer and the built-in one.
+    FunctionDecl* freeDereference(UnaryExpr* u);
+
     // The class that declares member f, objectTy's own class or one of its bases (as instantiated for
     // objectTy): where a member the checker chose is called. Null when none does.
     const Ty* declaringClass(const Ty* objectTy, FunctionDecl* f, Node* at);
