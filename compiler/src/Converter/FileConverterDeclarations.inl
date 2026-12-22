@@ -1255,7 +1255,7 @@
       // with only names in the parentheses: its initializer starts at the declaration; the
       // parenthesis is the one after the name)
       functionReadAsObject(v);
-      directInitialization(v->type, v->name, v->token, v->endToken, c->token, c->args.size());
+      directInitialization(v, v->type, v->name, v->token, v->endToken, c->token, c->args);
     }
 
     // A declaration the parser read as a function with unnamed parameters, `const ApplicationVersion
@@ -1303,12 +1303,58 @@
         }
       if (!value)
         return false;
-      directInitialization(f->returnType, f->name, f->token, f->endToken, f->token, f->objectArgs.size());
+      directInitialization(f, f->returnType, f->name, f->token, f->endToken, f->token, f->objectArgs);
       return true;
     }
 
-    void directInitialization(Type* type, const QualifiedName& declName, uint32_t declToken, uint32_t declEnd, uint32_t open, size_t argCount)
+    // Whether the arguments of an object's parentheses hold a floating number for which a constructor that takes them has an
+    // integer: braces refuse to narrow it ([dcl.init.list] 7), where C++'s parentheses convert it (Unreal's `static
+    // TAutoConsoleVariable<int32> CVarMaxTraceDistance(TEXT("..."), 1000.0, TEXT("..."), ECVF_RenderThreadSafe);`). A
+    // parameter's type that is not known here counts as an integer.
+    bool bracesNarrow(ClassDecl* cls, Type* type, Decl* declaration, const Span<Expr*>& args)
     {
+      std::vector<uint32_t> numbers;
+      for (uint32_t i = 0; i < args.size(); ++i)
+      {
+        Expr* a = args[i];
+        while (a && (a->kind == NodeKind::ParenExpr || (a->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(a)->isKeyword &&
+                                                        (P(static_cast<UnaryExpr*>(a)->op) == P::Minus || P(static_cast<UnaryExpr*>(a)->op) == P::Plus))))
+          a = a->kind == NodeKind::ParenExpr ? static_cast<ParenExpr*>(a)->inner : static_cast<UnaryExpr*>(a)->operand;
+        if (!a || a->kind != NodeKind::LiteralExpr || static_cast<LiteralExpr*>(a)->literalKind != TokenKind::Number || a->token >= toks.size())
+          continue;
+        std::string_view number = spelling(a->token);
+        bool hexadecimal = number.size() > 1 && (number[1] == 'x' || number[1] == 'X');
+        if (number.find_first_of(hexadecimal ? ".pP" : ".eEfF") != std::string_view::npos)
+          numbers.push_back(i);
+      }
+      if (numbers.empty())
+        return false;
+      const Ty* object = global.typeOfAst(type, declaration);
+      auto narrows = [&](Decl* parameter)
+      {
+        TypeTable& types = global.types();
+        const Ty* to = global.typeOfDecl(parameter);
+        to = to ? types.unqualified(types.stripRef(to)) : nullptr;
+        if (to && to->kind == TyKind::Param && object && object->kind == TyKind::Class) // (the class template's: the object's type says)
+          for (uint32_t k = 0; k < cls->templateParams.size() && k < object->args.size(); ++k)
+            if (cls->templateParams[k] == to->decl)
+              to = object->args[k];
+        return !to || !to->isKnown() || to->isIntegral() || to->kind == TyKind::Param || to->kind == TyKind::DependentMember;
+      };
+      for (Decl* m : cls->members)
+        if (auto* f = static_cast<FunctionDecl*>(m); m->kind == NodeKind::FunctionDecl && !(f->flags & DF_Friend) && !f->returnType && !f->name.empty() &&
+                                                     f->name.last().special == 0 && f->name.last().symbol == cls->name.last().symbol)
+          if (auto [least, most] = argumentCounts({f}); args.size() >= least && args.size() <= most)
+            for (uint32_t i : numbers)
+              if (i < f->params.size() && !static_cast<ParamDecl*>(f->params[i])->isPack && narrows(f->params[i]))
+                return true;
+      return false;
+    }
+
+    void directInitialization(Decl* declaration, Type* type, const QualifiedName& declName, uint32_t declToken, uint32_t declEnd, uint32_t open,
+                              const Span<Expr*>& args)
+    {
+      const size_t argCount = args.size();
       if (!toks[open].is(P::LParen))
       {
         uint32_t name = declName.last().symbol;
@@ -1366,7 +1412,7 @@
           Decl* def = global.definitionOf(resolved);
           auto* cls = static_cast<ClassDecl*>(def && def->kind == NodeKind::ClassDecl ? def : resolved);
           bool listConstructor = hasListConstructor(cls, symbols);
-          if (!listConstructor && cls->isDefinition)
+          if (!listConstructor && cls->isDefinition && !bracesNarrow(cls, t, declaration, args))
             return braces("a class of the program");
         }
       }
@@ -1444,7 +1490,7 @@
         return;
       }
       insert(toks[open].offset, " = " + mapStdText(qualifyDirectiveNames(fileRenamesIn(typeText, toks[typeStart].offset), toks[typeStart].offset)));
-      counts.add("namespace- and class-scope objects initialized by parentheses written `= T(args)` (a library class, an alias, a class with an InitializerList constructor)");
+      counts.add("namespace- and class-scope objects initialized by parentheses written `= T(args)` (a library class, an alias, a class with an InitializerList constructor, a floating number for an integer)");
     }
 
     // A std::variant alias or member of this file (one of `variants`): what run() turns into a union enum.
