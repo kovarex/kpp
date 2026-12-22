@@ -1,0 +1,68 @@
+// spec: design.md 3 ([namespace.udecl], [temp.arg.nontype]): a member that a class has by a using-declaration, `using Base::count;`, is that class's member too where a template argument or a sizeof names it, `Size<T::count>`, `Call<&T::info>`, `sizeof(T::field)`: a constant with its value, a function by its type and by the parameter that chooses among the functions of the name, a field with its size, for a class, a class derived from it and a class template's instance, in ordinary code and in a signature. So is a function that a namespace has by one.
+// found: compiling Unreal's Lyra, 2026-12-22 (such a member was no argument: in ordinary code an error of the code generator, in a signature a candidate dropped, silently)
+
+struct Data { i32 id = 1; };
+class Base
+{
+protected:
+  static constexpr i32 count = 3;
+  i64 field = 2;
+  static Data info() { return Data(); }
+  static i32 kind(i32) { return 4; }
+  static i32 kind(f64) { return 5; }
+};
+class Opened : public Base
+{
+public:
+  using Base::count;
+  using Base::field;
+  using Base::info;
+  using Base::kind;
+  static i32 kind(i32) { return 6; }
+  static i32 kind(bool) { return 7; }
+};
+struct Again : Opened { };
+class Closed : public Base { };
+
+template<typename T> struct Of { static constexpr i32 count = sizeof(T); T field = T(); static T zero() { return T(); } };
+template<typename T> struct Of<T*> { static constexpr i32 count = 40; u8 field = 1; static T zero() { return T(1); } };
+template<typename T> struct Named : Of<T> { using Of<T>::count; using Of<T>::field; using Of<T>::zero; };
+
+template<i32 N> struct Size { static constexpr i32 value = N; };
+template<Data (*F)()> struct Call { static i32 of() { return F().id; } };
+template<typename A, i32 (*F)(A)> struct Kind { static i32 of(A a) { return F(a); } };
+template<typename R, R (*F)()> struct Zero { static R of() { return F(); } };
+template<typename A, A (*F)(A)> struct Twice { static A of(A a) { return F(a); } };
+
+namespace lib { i32 twice(i32 v) { return v * 2; } f64 twice(f64 v) { return v * 2 + 1; } }
+namespace own { using lib::twice; }
+
+struct One { u8 one = 0; };
+struct Two { u8 many[2] = {}; };
+template<typename T> One count(Size<T::count>*);
+template<typename T> Two count(...);
+template<typename T> One field(Size<i32(sizeof(T::field))>*);
+template<typename T> Two field(...);
+template<typename T> One info(Call<&T::info>*);
+template<typename T> Two info(...);
+template<typename T> One plain(Call<T::info>*);
+template<typename T> Two plain(...);
+
+template<typename T> i32 values() { return Size<T::count>::value * 100 + Size<i32(sizeof(T::field))>::value * 10 + Call<&T::info>::of(); }
+
+i32 main()
+{
+  std::println(Size<Opened::count>::value, " ", Size<Again::count>::value, " ", sizeof(Opened::field), " ", sizeof(Again::field), " ",
+               Call<&Opened::info>::of(), " ", Call<Again::info>::of());
+  std::println(Kind<i32, &Opened::kind>::of(1), " ", Kind<f64, &Opened::kind>::of(1), " ", Kind<bool, Again::kind>::of(true));
+  std::println(values<Opened>(), " ", values<Again>());
+  std::println(Size<Named<i64>::count>::value, " ", Size<Named<i64*>::count>::value, " ", sizeof(Named<i64>::field), " ", sizeof(Named<i64*>::field), " ",
+               Zero<i64, &Named<i64>::zero>::of(), " ", Zero<i64, Named<i64*>::zero>::of());
+  std::println(sizeof(count<Opened>(nullptr)) == 1, " ", sizeof(field<Opened>(nullptr)) == 1, " ", sizeof(info<Opened>(nullptr)) == 1, " ",
+               sizeof(plain<Opened>(nullptr)) == 1);
+  std::println(sizeof(count<Again>(nullptr)) == 1, " ", sizeof(field<Again>(nullptr)) == 1, " ", sizeof(info<Again>(nullptr)) == 1, " ",
+               sizeof(plain<Again>(nullptr)) == 1);
+  std::println(sizeof(count<Closed>(nullptr)) == 1, " ", sizeof(field<Closed>(nullptr)) == 1, " ", sizeof(info<Closed>(nullptr)) == 1, " ",
+               sizeof(plain<Closed>(nullptr)) == 1);
+  std::println(Twice<i32, &own::twice>::of(4), " ", Twice<f64, own::twice>::of(4) == 9);
+}

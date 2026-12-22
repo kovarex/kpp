@@ -2054,75 +2054,20 @@ auto GlobalScope::Impl::constOfUsingDeclaredMember(const QualifiedName& name, co
   // enumerator without the instance's arguments: no constant where its value depends on them ("a static assertion whose
   // condition the compiler cannot evaluate yet", 16 of Blender's Eigen), and the primary's value where it does not, also
   // where the arguments pick a partial specialization with another (`using DenseBase<D>::Rows;` of P<i8*> 3, not 9, silently).
-  bool unqualified = name.parts.size() == 1 && !name.typeQualifier && !name.global;
-  if ((!name.qualified() && !unqualified) || !l.decl || !l.foundIn || l.foundIn->kind != ScopeKind::Class || !l.foundIn->owner)
+  const Ty* named = nullptr;
+  const Lookup member = usingDeclaredMember(name, l, ctx, depth, named);
+  if (!named)
     return false;
-  UsingNameDecl* u = l.decl->kind == NodeKind::UsingNameDecl ? static_cast<UsingNameDecl*>(l.decl) : usingDeclarationOf(l.foundIn, name.last().symbol);
-  if (!u || u->isEnum)
-    return false;
-  Lookup target = usingTarget(u, depth);
-  const Ty* self = nullptr;
-  if (unqualified)
-  {
-    if (l.found != Found::Member)
-      return false;
-    // The innermost class around the code that is l.foundIn's class or derives from it, under the context's arguments.
-    for (Scope* cls = ctx.scope; cls && !self; cls = cls->parent)
-    {
-      if (cls->kind != ScopeKind::Class || !cls->owner)
-        continue;
-      const Ty* around = selfType(cls->owner);
-      if (around && ctx.subst && !ctx.subst->pairs.empty())
-        around = substitute(around, *ctx.subst);
-      if (!around || around->kind != TyKind::Class || types.isDependent(around))
-        return false;
-      self = instantiationOfBase(around, cls, l.foundIn, depth);
-    }
-  }
-  else
-  {
-    const Ty* qualifier = nullptr;
-    qualifierSubst(name, ctx, depth, nullptr, &qualifier);
-    Scope* qualifierScope = qualifier && qualifier->kind == TyKind::Class && !types.isDependent(qualifier) ? classScopeOf(qualifier) : nullptr;
-    self = !qualifierScope ? nullptr : qualifierScope == l.foundIn ? qualifier : instantiationOfBase(qualifier, qualifierScope, l.foundIn, depth);
-  }
-  const Ty* named = self && self->kind == TyKind::Class && !types.isDependent(self) ? usingQualifierOf(u, self, l.foundIn, depth) : nullptr;
   // (Where the qualifier is a class only the arguments pick, the target the using-declaration finds without them is none:
   // Eigen's PlainObjectBase, `typedef internal::dense_xpr_base<Derived>::type Base; using Base::RowsAtCompileTime;`, its
   // Base a partial specialization's typedef that a default argument from traits<Derived> chooses. The member the lookup
-  // under the arguments finds below is the answer then; until 2026-12-20 the name was no constant, "a static assertion
+  // under the arguments found is the answer then; until 2026-12-20 the name was no constant, "a static assertion
   // whose condition the compiler cannot evaluate yet", 16 of Blender's.)
-  bool targetKnown = target.decl && target.foundIn;
-  if (!named || types.isDependent(named) ||
-      (targetKnown && target.decl->kind != NodeKind::VariableDecl && target.decl->kind != NodeKind::EnumeratorDecl))
+  const Lookup target =
+    usingTarget(l.decl->kind == NodeKind::UsingNameDecl ? static_cast<UsingNameDecl*>(l.decl) : usingDeclarationOf(l.foundIn, functionSymbol(name)), depth);
+  const bool targetKnown = target.decl && target.foundIn;
+  if (targetKnown && target.decl->kind != NodeKind::VariableDecl && target.decl->kind != NodeKind::EnumeratorDecl)
     return false;
-  // The member of the class the qualifier names under these arguments, a specialization's where they pick one:
-  // `using Base<T>::Value;` of Holder<i32[4]>, with a partial specialization Base<T[N]>, is that one's Value, and no
-  // constant where it declares none. (Until 2026-12-14 the using-declaration's target without the arguments, the
-  // primary's Value under the specialization's arguments: 7 where the specialization's is 9, silently.)
-  // A member the named class has by a using-declaration of its own (Eigen's Matrix, `using Base::RowsAtCompileTime;` of
-  // PlainObjectBase, which has it by `using Base::RowsAtCompileTime;` of DenseBase) is the one that using-declaration names
-  // under the named class's arguments, as far as the chain goes.
-  Lookup member;
-  for (int hops = 0;; ++hops)
-  {
-    member = Lookup{};
-    Scope* namedScope = named->kind == TyKind::Class ? classScopeOf(named) : nullptr;
-    if (namedScope)
-    {
-      lookupInScopeOrPrivate(namedScope, ctx.scope, name.last().symbol, member, depth, ctx.locals);
-      lookupThroughBaseInstances(named, name.last().symbol, member, depth);
-    }
-    UsingNameDecl* next = namedScope && member.decl && member.foundIn && member.foundIn->kind == ScopeKind::Class && member.foundIn->owner
-                            ? usingDeclarationOf(member.foundIn, name.last().symbol) : nullptr;
-    if (!next || next->isEnum)
-      break;
-    const Ty* holder = member.foundIn == namedScope ? named : instantiationOfBase(named, namedScope, member.foundIn, depth);
-    const Ty* further = holder && holder->kind == TyKind::Class && !types.isDependent(holder) ? usingQualifierOf(next, holder, member.foundIn, depth) : nullptr;
-    if (!further || types.isDependent(further) || further == named || hops >= 64)
-      return false;
-    named = further;
-  }
   out = std::nullopt;
   if (!member.decl || !member.foundIn || (member.decl->kind != NodeKind::VariableDecl && member.decl->kind != NodeKind::EnumeratorDecl))
     return targetKnown;
@@ -2131,9 +2076,13 @@ auto GlobalScope::Impl::constOfUsingDeclaredMember(const QualifiedName& name, co
     out = memberConstant(member.decl, ctx, ms);
     return true;
   }
-  if (member.foundIn->owner && (member.foundIn->owner->flags & DF_Specialization) && member.foundIn->owner->templateParams.empty())
+  // (An explicit specialization's, and that of a class that is no template, which the caller finds itself unless the name
+  // found the using-declaration, `Opened::count` of `class Opened : Base { public: using Base::count; }`: no parameters to
+  // bind. Until 2026-12-22 the latter was no constant, so that a member detection by `Size<T::count>` missed it, silently.)
+  if (l.decl->kind == NodeKind::UsingNameDecl ||
+      (member.foundIn->owner && (member.foundIn->owner->flags & DF_Specialization) && member.foundIn->owner->templateParams.empty()))
   {
-    out = memberConstant(member.decl, ctx, Subst{}); // (an explicit specialization's: no parameters to bind)
+    out = memberConstant(member.decl, ctx, Subst{});
     return true;
   }
   return false;
