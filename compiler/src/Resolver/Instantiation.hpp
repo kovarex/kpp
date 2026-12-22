@@ -441,6 +441,9 @@
   // DeclaredAnswer::same compares them: a declaration's type computed under one is computed under the other.
   static bool sameArguments(const Subst* a, const Subst* b);
   static bool declaredInFunction(const Decl* d);
+  // Whether name names d, a variable, an enumerator or a static member that a function declares, by the names it writes: `count`,
+  // `Step::One` of the function's Step. (Not `Tag::value` with a class of a function given for Tag: each instance's own.)
+  bool namesFunctionsOwn(const QualifiedName& name, const Decl* d) const;
   // Whether no template is around d: no class template, partial or explicit specialization, function or instance's copy
   // encloses it, and d is no copy itself. What its declaration writes then names no template parameter, so its declared type
   // is one under any instance's arguments (typeOfTypeDecl's aliases and typedefs, lookupWritten's aliases as qualifiers).

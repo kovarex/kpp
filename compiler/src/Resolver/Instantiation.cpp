@@ -1226,9 +1226,10 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
     // constName has a name the context cannot see; also over a global of the name the local hides, which the lookup
     // finds there (until 2026-12-01 taken, silently: `constexpr usize count = 7; std::Array<i8, count> bytes;` beside a
     // global count of 50 was an Array of 50).
-    if (an.parts.size() == 1 && l.found != Found::Local)
-      if (Decl* r = static_cast<NamedType*>(arg)->resolved; r && r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef) && r->parent &&
-                                                            r->parent->kind == NodeKind::FunctionDecl)
+    // So is an enumerator of an enumeration the function declares, `Flag<count>` or `Flag<Step::One>` (until 2026-12-22 the
+    // program's of that name, silently, and where it has none an argument without a value: Eigen's NeedToTranspose).
+    if (l.found != Found::Local && !(l.decl && declaredInFunction(l.decl)))
+      if (Decl* r = static_cast<NamedType*>(arg)->resolved; r && r != l.decl && namesFunctionsOwn(an, r))
         l = Lookup{Found::Local, r};
     // (`Buffer<Limit>` with a namespace's `using lib::Limit;`: lib's constant, variable template or function, as constName has it)
     if (Lookup named = throughNamespaceUsing(l, depth); named.decl != l.decl && named.decl &&
@@ -4083,6 +4084,30 @@ auto GlobalScope::Impl::declaredHash(const Decl* d, const Subst& s, bool exact) 
     h = (h ^ reinterpret_cast<uintptr_t>(p.type)) * 0xFF51AFD7ED558CCDull;
   }
   return size_t(h ^ (h >> 29));
+}
+
+auto GlobalScope::Impl::namesFunctionsOwn(const QualifiedName& name, const Decl* d) const -> bool
+{
+  if (name.empty() || name.typeQualifier || std::any_of(name.parts.begin(), name.parts.end(), [](const NamePart& p) { return p.hasTemplateArgs; }))
+    return false;
+  if (d->kind != NodeKind::EnumeratorDecl && !(d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef)))
+    return false;
+  // The classes and enumerations around it, from the innermost, up to the function: those the name writes, by their names.
+  size_t left = name.parts.size() - 1;
+  for (const Decl* p = d->parent; p; p = p->parent)
+  {
+    if (p->kind == NodeKind::FunctionDecl)
+      return left == 0;
+    if (p->kind != NodeKind::EnumDecl && p->kind != NodeKind::ClassDecl)
+      return false;
+    const QualifiedName& around = p->kind == NodeKind::EnumDecl ? static_cast<const EnumDecl*>(p)->name : static_cast<const ClassDecl*>(p)->name;
+    uint32_t symbol = around.empty() ? UINT32_MAX : around.last().symbol;
+    if (left > 0 && symbol == name.parts[left - 1].symbol)
+      --left;
+    else if (left > 0 && p->kind == NodeKind::ClassDecl)
+      return false;
+  }
+  return false;
 }
 
 auto GlobalScope::Impl::declaredInFunction(const Decl* d) -> bool
