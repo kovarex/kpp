@@ -3879,9 +3879,10 @@ auto GlobalScope::Impl::Walker::checkClassConstraints(NamedType* t, const Lookup
     s = impl.substFor(ty);
   else
   {
-    std::vector<const Ty*> args = impl.primaryArgumentsOf(ty, def, 0);
-    if (args.empty())
+    std::optional<std::vector<const Ty*>> found = impl.primaryArgumentsOf(ty, def, 0);
+    if (!found || found->empty())
       return;
+    std::vector<const Ty*>& args = *found;
     shown = types.classType(def, Span<const Ty*>{args.data(), uint32_t(args.size())});
     Span<Decl*> params = Impl::effectiveParams(def); // (a member template's: the enclosing instance's arguments first)
     for (size_t i = 0; i < params.size() && i < args.size(); ++i)
@@ -6685,11 +6686,11 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
           Lookup all;
           Decl* primary = !spec->name.empty() && impl.lookupAtDeclaration(spec, spec->name.last().symbol, all, 0) && all.overloads
                             ? Impl::primaryOf(*all.overloads) : nullptr;
-          if (std::vector<const Ty*> args = primary ? impl.primaryArgumentsOf(u, primary, 0) : std::vector<const Ty*>{}; !args.empty())
+          if (std::optional<std::vector<const Ty*>> args = primary ? impl.primaryArgumentsOf(u, primary, 0) : std::nullopt)
           {
             shown = types.toString(types.classType(primary, {}), &impl.symbols) + "<";
-            for (size_t i = 0; i < args.size(); ++i)
-              shown += (i ? ", " : "") + types.toString(args[i], &impl.symbols);
+            for (size_t i = 0; i < args->size(); ++i)
+              shown += (i ? ", " : "") + types.toString((*args)[i], &impl.symbols);
             shown += ">";
           }
         }

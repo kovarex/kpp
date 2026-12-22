@@ -375,7 +375,7 @@ auto GlobalScope::Impl::instantiationsOfBase(const Ty* t, Scope* cls, Decl* prim
 {
   if (!primary)
     return;
-  if ((cls && cls == primary->ownScope) || (t && t->decl != primary && !primaryArgumentsOf(t, primary, depth + 1).empty()))
+  if ((cls && cls == primary->ownScope) || (t && t->decl != primary && primaryArgumentsOf(t, primary, depth + 1)))
   {
     if (std::find(out.begin(), out.end(), t) == out.end())
       out.push_back(t);
@@ -1211,7 +1211,7 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
   auto ofClassParam = [&](const ConstValue& value) {
     const Ty* given = value.isObject() && value.type ? types.unqualified(types.stripRef(value.type)) : nullptr;
     return given && (given == classParam || (placeholder && given->kind == TyKind::Class && !isUndeducedClassTemplate(given) &&
-                                             (given->decl == classParam->decl || !primaryArgumentsOf(given, classParam->decl, depth + 1).empty())));
+                                             (given->decl == classParam->decl || primaryArgumentsOf(given, classParam->decl, depth + 1))));
   };
   if (classParam && !ofClassParam(*v))
   {
@@ -1909,7 +1909,7 @@ auto GlobalScope::Impl::deduceFromGuides(ClassDecl* cls, const std::vector<const
     const Ty* result = inst && inst->kind == TyKind::Function ? types.unqualified(inst->inner) : nullptr;
     // (The class's arguments may pick a specialization: `Box<M...>` with one M is `Box<M>`'s instance.)
     if (!result || result->kind != TyKind::Class || !result->isKnown() || types.isDependent(result) || mentionsUnknown(result) ||
-        (result->decl != cls && primaryArgumentsOf(result, cls, 0).empty()))
+        (result->decl != cls && !primaryArgumentsOf(result, cls, 0)))
       continue;
     std::vector<int> r;
     for (size_t i = 0; i < argTypes.size() && i < inst->args.size(); ++i)
@@ -1984,11 +1984,11 @@ auto GlobalScope::Impl::strictlyBetter(const std::vector<int>& a, const std::vec
 
 auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<const Ty*>& argTypes, bool copyInit) -> const Ty*
 {
-  // (A class template only declared has no scope: the library's Function, a name for FunctionImpl, whose
-  // deduction guides deduce it all the same, `Function f = [](int x) { return x; };`.)
+  // (A class template only declared has no scope, and is deduced by its guides all the same: the library's Function, a
+  // name for FunctionImpl, `Function f = [](int x) { return x; };`, and Tuple, whose specializations are the definitions.)
   Scope* s = classScopeOf(primary);
   ClassDecl* cls = s && s->owner && s->owner->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(s->owner)
-                   : primary && primary->decl && primary->decl->kind == NodeKind::ClassDecl && isLibraryFunction(primary->decl, false)
+                   : primary && primary->decl && primary->decl->kind == NodeKind::ClassDecl && !primary->decl->templateParams.empty()
                      ? static_cast<ClassDecl*>(primary->decl)
                      : nullptr;
   if (!cls)
@@ -2010,7 +2010,7 @@ auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<con
   // `Pairish p = Pairish<int, double>(1, 2.5);`, `Duration budget = Milliseconds(5);`: a value of
   // an instantiation of the same template gives its arguments (C++'s copy deduction candidate).
   if (argTypes.size() == 1 && argTypes[0])
-    if (const Ty* a = types.unqualified(types.stripRef(argTypes[0])); a && a->kind == TyKind::Class && ((a->decl == cls && !a->args.empty()) || !primaryArgumentsOf(a, cls, 0).empty()))
+    if (const Ty* a = types.unqualified(types.stripRef(argTypes[0])); a && a->kind == TyKind::Class && ((a->decl == cls && !a->args.empty()) || primaryArgumentsOf(a, cls, 0)))
       return a;
   // The library's Function from one callable, as C++'s deduction guides for std::function deduce it: a function (or a
   // pointer to one), a lambda, or a class whose one operator() is no template (`Function f = [base](int x) { return x +
@@ -2304,14 +2304,16 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
       Decl* def = l.scope && l.scope->owner && l.scope->kind == ScopeKind::Class ? l.scope->owner : d;
       // A specialisation, picked for its scope because the primary template has no definition
       // (`template<typename...> struct IndexInTemplateList;` beside partial specialisations):
-      // the arguments are the primary's, and they select the specialisation (or none).
+      // the arguments are the primary's, and they select the specialisation (or none). Without arguments the name is the
+      // template's too, whose guides deduce them (until 2026-12-22 `Box(1, 2.5)` of a Box with no definition but its
+      // specializations was taken for the first of them, an error).
       bool noPrimary = false;
-      if ((def->flags & DF_Specialization) && lastPart.hasTemplateArgs && l.overloads)
+      if ((def->flags & DF_Specialization) && l.overloads)
       {
         if (Decl* primary = primaryOf(*l.overloads))
           def = primary;
         else
-          noPrimary = true;
+          noPrimary = lastPart.hasTemplateArgs;
       }
       std::vector<const Ty*> args;
       Span<Decl*> params = noPrimary ? Span<Decl*>{} : effectiveParams(def);
@@ -4963,11 +4965,11 @@ auto GlobalScope::Impl::patternFits(const Ty* pattern, const Ty* arg, bool exact
         return true; // (`Function<T>` given an instance of its FunctionImpl<R, Args...>)
       const Ty* a = types.unqualified(arg);
       // a's arguments as the pattern's template has them, none where a is no instance of it.
-      auto argumentsAs = [&](const Ty* t)
+      auto argumentsAs = [&](const Ty* t) -> std::optional<std::vector<const Ty*>>
       {
         return t->decl == pattern->decl ? std::vector<const Ty*>(t->args.begin(), t->args.end()) : primaryArgumentsOf(t, pattern->decl, depth + 1);
       };
-      if (std::vector<const Ty*> given = argumentsAs(a); (a->decl == pattern->decl || !given.empty()) && listFits(pattern->args, given))
+      if (std::optional<std::vector<const Ty*>> given = argumentsAs(a); given && listFits(pattern->args, *given))
         return true;
       if (exact)
         return false;
@@ -4976,7 +4978,10 @@ auto GlobalScope::Impl::patternFits(const Ty* pattern, const Ty* arg, bool exact
         return types.isDependent(a);
       std::vector<const Ty*> bases;
       instantiationsOfBase(a, cls, pattern->decl, depth + 1, bases);
-      return std::any_of(bases.begin(), bases.end(), [&](const Ty* b) { return b && types.unqualified(b) != a && listFits(pattern->args, argumentsAs(types.unqualified(b))); });
+      return std::any_of(bases.begin(), bases.end(), [&](const Ty* b) {
+        std::optional<std::vector<const Ty*>> given = b && types.unqualified(b) != a ? argumentsAs(types.unqualified(b)) : std::nullopt;
+        return given && listFits(pattern->args, *given);
+      });
     }
     default:
       return true;
@@ -5145,8 +5150,8 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
       Lookup l;
       if (lookupAtDeclaration(c, c->name.last().symbol, l, 0) && l.overloads) // (beyond a file's private names too)
         if (Decl* primary = primaryOf(*l.overloads); primary && primary != c)
-          if (std::vector<const Ty*> args = primaryArgumentsOf(a, primary, depth + 1); !args.empty())
-            a = types.classType(primary, Span<const Ty*>{args.data(), uint32_t(args.size())});
+          if (std::optional<std::vector<const Ty*>> args = primaryArgumentsOf(a, primary, depth + 1))
+            a = types.classType(primary, Span<const Ty*>{args->data(), uint32_t(args->size())});
     }
     if (!out.find(pattern->decl))
       out.pairs.push_back({pattern->decl, types.classType(a->decl, {})});
@@ -5296,12 +5301,12 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
       }
       else if (a->kind == TyKind::Class && a->decl == pattern->decl)
         deduceClassArgs(pattern->args, a->args, out, depth);
-      else if (std::vector<const Ty*> given; a->kind == TyKind::Class && !pattern->args.empty() &&
-               !(given = primaryArgumentsOf(types.unqualified(a), pattern->decl, depth + 1)).empty())
+      else if (std::optional<std::vector<const Ty*>> given; a->kind == TyKind::Class && !pattern->args.empty() &&
+               (given = primaryArgumentsOf(types.unqualified(a), pattern->decl, depth + 1)))
       {
         // `Owner<T>` given an instance of Owner's specialisation `Owner<T, Del<T>>`: deduced from
         // the primary template's arguments it stands for (Owner<int, Del<int>>).
-        deduceClassArgs(pattern->args, Span<const Ty*>{given.data(), uint32_t(given.size())}, out, depth);
+        deduceClassArgs(pattern->args, Span<const Ty*>{given->data(), uint32_t(given->size())}, out, depth);
       }
       else if (a->kind == TyKind::Class && a->decl && pattern->decl && (pattern->decl->ownScope || pattern->decl->kind == NodeKind::ClassDecl) &&
                !pattern->args.empty() && !out.ofSpecialization)
@@ -5318,14 +5323,14 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
         std::vector<const Ty*> bases;
         instantiationsOfBase(a, classScopeOf(a), pattern->decl, depth + 1, bases);
         bases.erase(std::remove(bases.begin(), bases.end(), a), bases.end());
-        auto argsOf = [&](const Ty* base)
+        auto argsOf = [&](const Ty* base) -> std::optional<std::vector<const Ty*>>
         {
           return base->decl == pattern->decl ? std::vector<const Ty*>(base->args.begin(), base->args.end())
                                              : primaryArgumentsOf(base, pattern->decl, depth + 1);
         };
         if (bases.size() == 1)
         {
-          std::vector<const Ty*> given = argsOf(bases[0]);
+          std::vector<const Ty*> given = argsOf(bases[0]).value_or(std::vector<const Ty*>());
           deduceClassArgs(pattern->args, Span<const Ty*>{given.data(), uint32_t(given.size())}, out, depth);
         }
         else if (bases.size() > 1)
@@ -5339,16 +5344,16 @@ auto GlobalScope::Impl::deduce(const Ty* pattern, const Ty* arg, Subst& out, int
               return true;
             if (deduced->kind != TyKind::Class)
               return false;
-            std::vector<const Ty*> as = argsOf(deduced);
-            return !as.empty() && as.size() == given.size() &&
-                   std::equal(as.begin(), as.end(), given.begin(), [](const Ty* x, const Ty* y) { return sameArgument(x, y); });
+            std::optional<std::vector<const Ty*>> as = argsOf(deduced);
+            return as && as->size() == given.size() &&
+                   std::equal(as->begin(), as->end(), given.begin(), [](const Ty* x, const Ty* y) { return sameArgument(x, y); });
           };
           std::optional<Subst> only;
           size_t matching = 0;
           for (const Ty* base : bases)
           {
             Subst tried = out;
-            std::vector<const Ty*> given = argsOf(base);
+            std::vector<const Ty*> given = argsOf(base).value_or(std::vector<const Ty*>());
             deduceClassArgs(pattern->args, Span<const Ty*>{given.data(), uint32_t(given.size())}, tried, depth);
             const Ty* deduced = substitute(pattern, tried);
             if (deduced && !types.isDependent(deduced) && !names(deduced, base, given))
@@ -6116,16 +6121,16 @@ auto GlobalScope::Impl::cacheSpecialization(const Ty* t, const Ty* type, const s
   shard.answers.emplace(t, std::move(answer));
 }
 
-auto GlobalScope::Impl::primaryArgumentsOf(const Ty* t, Decl* primary, int depth) -> std::vector<const Ty*>
+auto GlobalScope::Impl::primaryArgumentsOf(const Ty* t, Decl* primary, int depth) -> std::optional<std::vector<const Ty*>>
 {
-  std::vector<const Ty*> out;
   auto* c = t && t->kind == TyKind::Class && t->decl && t->decl->kind == NodeKind::ClassDecl && (t->decl->flags & DF_Specialization)
               ? static_cast<ClassDecl*>(t->decl) : nullptr;
   if (!specializes(c, primary))
-    return out;
+    return std::nullopt;
   std::vector<const Ty*> patterns;
   if (!specializationPatterns(c, primary, patterns, depth))
-    return out;
+    return std::nullopt;
+  std::vector<const Ty*> out;
   Subst s = substFor(t);
   // (A member template's specialization: the enclosing instance's arguments first, as the primary's instances have them.)
   for (size_t i = 0; i < enclosingParamCount(c) && i < t->args.size(); ++i)
@@ -6168,8 +6173,8 @@ auto GlobalScope::Impl::partialSpecializationSelf(const Ty* t, int depth) -> con
     if (!c || c->templateParams.empty() || std::find(named.begin(), named.end(), c->templateParams[0]) == named.end())
       continue;
     const Ty* self = selfType(c);
-    std::vector<const Ty*> args = primaryArgumentsOf(self, primary, depth + 1);
-    if (args.size() == t->args.size() && std::equal(args.begin(), args.end(), t->args.begin()))
+    std::optional<std::vector<const Ty*>> args = primaryArgumentsOf(self, primary, depth + 1);
+    if (args && args->size() == t->args.size() && std::equal(args->begin(), args->end(), t->args.begin()))
       return self;
   }
   return nullptr;

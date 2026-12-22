@@ -812,8 +812,8 @@ auto GlobalScope::Impl::breakBaseCycles(const std::unordered_set<Scope*>& scopes
            std::any_of(entries->begin(), entries->end(), [](const Entry& e) { return e.decl && e.decl->kind == NodeKind::ClassDecl && (e.decl->flags & DF_Specialization); });
   };
   auto nameOf = [&](Scope* c) { return std::string(symbols.name(static_cast<ClassDecl*>(c->owner)->name.last().symbol)); };
-  // A template's base written through a member of another instance (`TupleRest<T...>::Type`, which a specialization of
-  // TupleRest ends) is decided per instance: only a base that names the class itself says anything of every instance.
+  // A template's base written through a member of another instance (`Rest<T...>::Type`, which a specialization of
+  // Rest ends) is decided per instance: only a base that names the class itself says anything of every instance.
   auto namesTheClass = [&](Scope* at, Scope* to)
   {
     if (at->templateParams.empty())
