@@ -1,0 +1,5 @@
+namespace lib_v2
+{
+i32 run() { return cornersOf(Shape{3}); }
+}
+i32 main() { return lib_v2::run() == 13 ? 0 : 1; }

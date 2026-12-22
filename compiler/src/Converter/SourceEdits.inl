@@ -2706,7 +2706,8 @@ namespace
   // A name macro's definition as a text reads it at a point (writeOutNamespaceNameMacros): not known there (a header's
   // includer may give it one), undefined there (an #undef, or no definition before it in a text that no text includes),
   // one name, or another (a body that is no name, or what an #if group that this reading does not decide may change). And
-  // in what a text leaves (effects), a definition that holds where the name is undefined before it (orDefault).
+  // in what a text leaves (effects), a definition that holds where the name is undefined before it (orDefault), and one
+  // that such an #if group may make, where the name may stay what it was before.
   struct NameMacroState
   {
     enum class Kind
@@ -2715,7 +2716,8 @@ namespace
       Undefined,
       Defined,
       Other,
-      DefinedWhereUndefined
+      DefinedWhereUndefined,
+      DefinedOrAsBefore
     };
     Kind kind = Kind::Unknown;
     std::string body;
@@ -2988,12 +2990,20 @@ int writeOutNamespaceNameMacros(const std::vector<std::string*>& texts, const st
   // what a directive or an included text leaves; maybe: the directive's #if group may skip it.
   auto compose = [](const NameMacroState* into, const NameMacroState& effect, bool maybe) -> NameMacroState
   {
+    using Kind = NameMacroState::Kind;
     NameMacroState out = effect;
-    if (effect.kind == NameMacroState::Kind::DefinedWhereUndefined && into)
-      out = into->kind == NameMacroState::Kind::Undefined ? NameMacroState{NameMacroState::Kind::Defined, effect.body} : *into;
-    if (maybe && !(into && *into == out))
-      out = {NameMacroState::Kind::Other, std::string()};
-    return out;
+    if (effect.kind == Kind::DefinedWhereUndefined && into)
+      out = into->kind == Kind::Undefined ? NameMacroState{Kind::Defined, effect.body} : *into;
+    maybe = maybe || effect.kind == Kind::DefinedOrAsBefore;
+    if (!maybe || (into && *into == out))
+      return out;
+    // (a group that defines the name as it is defined already changes nothing: OpenColorIO's SSE.h includes OpenColorIO.h,
+    // whose OCIO_NAMESPACE its includers have, under `#if OCIO_USE_SSE2`; until 2026-12-22 the definition was not known after
+    // it, and eight source files' `namespace OCIO_NAMESPACE` was to the conversion another than their headers')
+    auto defines = [](const NameMacroState& s) { return s.kind == Kind::Defined || s.kind == Kind::DefinedOrAsBefore; };
+    if (!defines(out) || (into && into->kind != Kind::Unknown && !(defines(*into) && into->body == out.body)))
+      return {Kind::Other, std::string()};
+    return into && into->kind == Kind::Defined ? *into : NameMacroState{Kind::DefinedOrAsBefore, out.body};
   };
   // What a text leaves of the candidates' definitions, read from its start to its end (effects, the names it changes),
   // with those of the texts it includes; one an include cycle reads again changes nothing there.
@@ -3077,7 +3087,7 @@ int writeOutNamespaceNameMacros(const std::vector<std::string*>& texts, const st
         state[name] = {included[t] ? NameMacroState::Kind::Unknown : NameMacroState::Kind::Undefined, std::string()};
       apply(t, offset, state);
       NameMacroState s = state[name];
-      if (s.kind == NameMacroState::Kind::DefinedWhereUndefined)
+      if (s.kind == NameMacroState::Kind::DefinedWhereUndefined || s.kind == NameMacroState::Kind::DefinedOrAsBefore)
         s = {NameMacroState::Kind::Unknown, std::string()};
       // (a namespace's name only: one after `::` alone is written out where the text reads its definition)
       const std::set<std::string>& of = bodies[name];
