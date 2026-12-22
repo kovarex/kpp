@@ -914,11 +914,14 @@ enum class Direction : u8
 - **kpp:** `case A, B, C:` is one label of several values, its statements theirs, as in Go and C# (labels
   side by side are cases of their own). C++'s `case` takes a conditional-expression, so the comma is no
   comma operator. A value two labels
-  share, or one label lists twice, is an error, as in C++.
+  share, or one label lists twice, is an error, as in C++. So is a value that the type switched on has not (`case 300:`
+  of a `u8`), whose case C++ accepts and never takes. `case A ... B:`, the range of GCC, clang and C2y, is one label of
+  every value from A to B.
 - **Why:** with no implicit fallthrough, labels side by side do not share a body; one label of a list says it where a
   `fallthrough;` after each label would.
 - **See:** [design 6][d6]'s "No implicit fallthrough" entry; specs `kpp/case_label_list`,
-  `kpp/case_label_list_under_no_implicit_fallthrough`, `kpp/case_label_list_duplicates_is_error`.
+  `kpp/case_label_list_under_no_implicit_fallthrough`, `kpp/case_label_list_duplicates_is_error`,
+  `language/case_ranges`, `language/case_values_and_ranges_the_switch_cannot_take_are_errors`.
 
 ### Typed unions (built)
 

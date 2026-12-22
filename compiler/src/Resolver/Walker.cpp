@@ -1169,12 +1169,13 @@ auto GlobalScope::Impl::Walker::statementEnds(Stmt* s, EndFlow& flow) -> bool
       // Every case's statements end (kpp has no fallthrough: one that does not leaves the switch), and a default or
       // every enumerator of the enum it switches on is named (an enumerator naming another, `Last = Blue`, by that one),
       // whatever else is named: a constant of the enum that is no enumerator (thread B, 2026-11-11: `static constexpr
-      // Dir None = Dir(16);` beside the four directions), a range (what it spans is not counted).
+      // Dir None = Dir(16);` beside the four directions). A range names the enumerators from its first value to its last.
       auto* w = static_cast<SwitchStmt*>(s);
       if (!w->body || w->body->kind != NodeKind::BlockStmt)
         return false;
       bool hasDefault = false, inGroup = false, statements = false, groupEnds = false, fallsThrough = false;
       std::unordered_set<Decl*> named;
+      std::vector<CaseStmt*> ranges;
       bool undeclaredLabel = false; // (a label naming nothing: its error is said, and no second one that the end is reached)
       auto name = [&](Expr* v)
       {
@@ -1246,8 +1247,12 @@ auto GlobalScope::Impl::Walker::statementEnds(Stmt* s, EndFlow& flow) -> bool
           else
           {
             auto* k = static_cast<CaseStmt*>(c);
-            if (!k->rangeEnd)
-              name(k->value);
+            name(k->value);
+            if (k->rangeEnd)
+            {
+              name(k->rangeEnd);
+              ranges.push_back(k);
+            }
             for (Expr* v : k->moreValues)
               name(v);
           }
@@ -1288,6 +1293,14 @@ auto GlobalScope::Impl::Walker::statementEnds(Stmt* s, EndFlow& flow) -> bool
           continue;
         Expr* alias = strip(static_cast<EnumeratorDecl*>(d)->value);
         if (alias && alias->kind == NodeKind::NameExpr && named.count(static_cast<NameExpr*>(alias)->resolved))
+          continue;
+        const Ty* underlying = ranges.empty() || ct->kind != TyKind::Enum ? nullptr : impl.declaredUnderlying(ct);
+        std::optional<int64_t> v = ranges.empty() ? std::nullopt : impl.constOfDecl(d, ctx(), 0);
+        if (v && std::any_of(ranges.begin(), ranges.end(), [&](CaseStmt* k)
+            {
+              std::optional<int64_t> first = impl.constEval(k->value, ctx()), last = impl.constEval(k->rangeEnd, ctx());
+              return first && last && inValueRange(underlying, *first, *last, *v);
+            }))
           continue;
         return false;
       }
@@ -12021,28 +12034,88 @@ auto GlobalScope::Impl::Walker::checkPlacedInSwitch(Stmt* s) -> void
                                                 "case ends with a break" + rule);
 }
 
-auto GlobalScope::Impl::Walker::checkCaseValues(Stmt* body) -> void
+auto GlobalScope::Impl::Walker::checkCaseValues(SwitchStmt* w) -> void
 {
+  Stmt* body = w->body;
   // (Until 2026-11-08 no one asked: codegen gave LLVM a switch of two cases of one value, which it refuses, and the
   // evaluator took the first. A `for constexpr`'s labels are its elements', codegen's to tell.)
   if (probing || retypePath || !file || file->isImported || !body || body->kind != NodeKind::BlockStmt || (inGenericTemplate() && !activeSubst))
     return; // (retypePath: the instance's typing checked its labels)
   std::unordered_map<int64_t, uint32_t> seen; // a value, the token of its first label
+  struct Range { int64_t first, last; uint32_t token; };
+  std::vector<Range> ranges; // `case 1 ... 5:`'s
+  // The integer type switched on, an enum's its own.
+  const Ty* type = w->cond && uint8_t(w->cond->kind) >= uint8_t(NodeKind::NameExpr) ? static_cast<Expr*>(w->cond)->ty : nullptr;
+  type = type && type->isKnown() ? types.unqualified(types.stripRef(type)) : nullptr;
+  const Ty* written = type;
+  if (type && type->kind == TyKind::Enum)
+    type = impl.declaredUnderlying(type);
+  if (type && type->kind != TyKind::Int && type->kind != TyKind::Char && type->kind != TyKind::Bool)
+    type = nullptr;
+  auto number = [&](int64_t v) { return type && type->isUnsigned ? std::to_string(uint64_t(v)) : std::to_string(v); };
+  // A value that the type switched on has not, `case 300:` of a u8: C++ compares the promoted value, which never equals it
+  // ([stmt.switch] 2). (Until 2026-12-22 the label was its low bits, silently: 44 took the case.) An unsigned 64-bit type's
+  // values from 2^63 on are negative here, so that a 64-bit type has them all.
+  auto held = [&](Expr* e, int64_t v)
+  {
+    std::string shown;
+    ConstValue value;
+    value.kind = ConstValue::Kind::Int;
+    value.i = v;
+    if (w->cRules || !type || type->bits >= 64 || impl.constantFitsType(value, type, shown))
+      return true;
+    reportCheck(e->token, "the switch is on " + types.toString(written, &symbols, true) + ", which has no value " + shown + ": the case is never taken");
+    return false;
+  };
+  auto twice = [&](Expr* e, int64_t v, uint32_t first)
+  {
+    reportCheck(e->token, "the case value " + number(v) + " is a label of this switch already, at " + Impl::locationOf(file, first) +
+                              ": each value is one label's ([stmt.switch] 2)");
+  };
   for (Stmt* s : static_cast<BlockStmt*>(body)->stmts)
   {
-    if (!s || s->kind != NodeKind::CaseStmt || static_cast<CaseStmt*>(s)->rangeEnd)
+    if (!s || s->kind != NodeKind::CaseStmt)
       continue;
     auto* c = static_cast<CaseStmt*>(s);
+    if (c->rangeEnd)
+    {
+      std::optional<int64_t> first = c->value ? impl.constEval(c->value, ctx()) : std::nullopt, last = impl.constEval(c->rangeEnd, ctx());
+      if (!first || !last)
+        continue;
+      if (!inValueRange(type, *first, *last, *first))
+      {
+        reportCheck(c->value->token, "the range " + number(*first) + " ... " + number(*last) + " holds no value: a case range goes from its lowest value to its highest");
+        continue;
+      }
+      if (!held(c->value, *first) || !held(c->rangeEnd, *last))
+        continue;
+      // Its lowest value that another label has, and that label.
+      std::optional<std::pair<int64_t, uint32_t>> shared;
+      auto share = [&](int64_t v, uint32_t token)
+      {
+        if (inValueRange(type, *first, *last, v) && (!shared || inValueRange(type, v, shared->first, v)))
+          shared = {v, token};
+      };
+      for (const auto& [v, token] : seen)
+        share(v, token);
+      for (const Range& r : ranges)
+        share(inValueRange(type, r.first, r.last, *first) ? *first : r.first, r.token);
+      if (shared)
+        twice(c->value, shared->first, shared->second);
+      else
+        ranges.push_back({*first, *last, c->value->token});
+      continue;
+    }
     for (size_t k = 0; k <= c->moreValues.size(); ++k)
     {
       Expr* e = k == 0 ? c->value : c->moreValues[k - 1];
       std::optional<int64_t> v = e ? impl.constEval(e, ctx()) : std::nullopt;
-      if (!v)
+      if (!v || !held(e, *v))
         continue;
+      auto range = std::find_if(ranges.begin(), ranges.end(), [&](const Range& r) { return inValueRange(type, r.first, r.last, *v); });
       auto [first, fresh] = seen.emplace(*v, e->token);
-      if (!fresh)
-        reportCheck(e->token, "the case value " + std::to_string(*v) + " is a label of this switch already, at " + Impl::locationOf(file, first->second) +
-                                  ": each value is one label's ([stmt.switch] 2)");
+      if (range != ranges.end() || !fresh)
+        twice(e, *v, range != ranges.end() ? range->token : first->second);
     }
   }
 }
@@ -20917,7 +20990,7 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
         walkSwitchBody(w->body);
         scopeBody = nullptr;
       }
-      checkCaseValues(w->body);
+      checkCaseValues(w);
       checkCaseTypes(w);
       locals.pop(mark);
       break;

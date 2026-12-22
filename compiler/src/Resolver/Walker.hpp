@@ -2042,8 +2042,9 @@
     void checkOverrideNoexcept(FunctionDecl* f);
     void checkCaseEnds(Stmt* body, bool kppRules);
     // A value two labels of a switch share, or one label lists twice (`case A, B, A:`), is an error, as in C++
-    // ([stmt.switch] 2): never two cases of one value. Of the body's own labels.
-    void checkCaseValues(Stmt* body);
+    // ([stmt.switch] 2): never two cases of one value. So is a value the switched type has not, whose case is never taken,
+    // and a range that holds none. Of the body's own labels.
+    void checkCaseValues(SwitchStmt* w);
     // A label of another enum in a switch on an enum class, a kpp enum or a typed union's tag is an error (C++'s scoped enums).
     void checkCaseTypes(SwitchStmt* w);
     // A switch's body under --no-implicit-fallthrough: each group of statements after a label a scope of its own

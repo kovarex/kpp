@@ -658,6 +658,10 @@ auto codegen::Emitter::switchStatement(SwitchStmt* sw) -> void
   std::string defaultL;
   std::map<std::pair<const Stmt*, size_t>, std::string> caseLabels; // (label statement, for constexpr element) -> block
   std::set<int64_t> covered;
+  // `case A ... B:` of many values: its first, its last and its block, asked for where no other case has the value (one
+  // of few is a case for each, as clang writes both).
+  struct WideRange { int64_t first, last; std::string label; };
+  std::vector<WideRange> wide;
   std::string cases;
   constexpr size_t topLevel = SIZE_MAX;
   auto addLabel = [&](Stmt* st, size_t element)
@@ -665,12 +669,9 @@ auto codegen::Emitter::switchStatement(SwitchStmt* sw) -> void
     if (st->kind == NodeKind::CaseStmt)
     {
       auto* c = static_cast<CaseStmt*>(st);
-      if (c->rangeEnd)
-        unsupported(st, "case ranges");
       std::string l = newLabel("case");
       caseLabels[{st, element}] = l;
-      // (`case A, B, C:`: each value a case of the one block; a value twice is the checker's error, Walker::checkCaseValues)
-      auto addValue = [&](Expr* value)
+      auto valueOf = [&](Expr* value) -> int64_t
       {
         auto v = requiredInteger(value);
         // A label of class type, `case SToken(u8"+"):` (uLang's VerseGrammar): converted to the switched type by its class's
@@ -691,13 +692,42 @@ auto codegen::Emitter::switchStatement(SwitchStmt* sw) -> void
         }
         if (!v)
           notConstant(value, "a case label that is not a constant");
-        if (!covered.insert(*v).second)
-          fail(value, "the case value " + std::to_string(*v) + " is a label of this switch twice");
-        append(cases, "    ", llType(ct, sw), " ", decimal(*v), ", label %", l, "\n");
+        return *v;
       };
-      addValue(c->value);
+      // The values of the type switched on, of which a C switch's label may be none (`case 300:` of a uint8_t, which the
+      // promoted value never equals); in kpp that is the checker's error, Walker::checkCaseValues.
+      const bool every = ct->bits >= 64;
+      const int64_t least = every || ct->kind == TyKind::Bool || ct->isUnsigned ? 0 : -(int64_t(1) << (ct->bits - 1));
+      const int64_t greatest = every ? 0 : ct->kind == TyKind::Bool ? 1 : least + (int64_t(1) << ct->bits) - 1;
+      // (`case A, B, C:`: each value a case of the one block; a value twice is the checker's error, Walker::checkCaseValues)
+      auto addValue = [&](Expr* at, int64_t v)
+      {
+        if (!every && (v < least || v > greatest))
+          return;
+        if (!covered.insert(v).second)
+          fail(at, "the case value " + std::to_string(v) + " is a label of this switch twice");
+        append(cases, "    ", llType(ct, sw), " ", decimal(v), ", label %", l, "\n");
+      };
+      int64_t first = valueOf(c->value);
+      if (!c->rangeEnd)
+        addValue(c->value, first);
+      else if (int64_t last = valueOf(c->rangeEnd); inValueRange(ct, first, last, first)) // (C's of no value: a case never taken)
+      {
+        if (!every)
+        {
+          first = std::max(first, least);
+          last = std::min(last, greatest);
+          if (first > last)
+            return;
+        }
+        if (uint64_t more = uint64_t(last) - uint64_t(first); more >= 64)
+          wide.push_back({first, last, l});
+        else
+          for (uint64_t k = 0; k <= more; ++k)
+            addValue(c->value, int64_t(uint64_t(first) + k));
+      }
       for (Expr* value : c->moreValues)
-        addValue(value);
+        addValue(value, valueOf(value));
     }
     else if (st->kind == NodeKind::DefaultStmt)
     {
@@ -730,8 +760,12 @@ auto codegen::Emitter::switchStatement(SwitchStmt* sw) -> void
     {
       // A kpp enum: every value needs a case, and a value outside them aborts.
       std::string missing;
+      auto handled = [&](int64_t v)
+      {
+        return covered.count(v) || std::any_of(wide.begin(), wide.end(), [&](const WideRange& r) { return inValueRange(ct, r.first, r.last, v); });
+      };
       for (Decl* d : e->enumerators)
-        if (d->kind == NodeKind::EnumeratorDecl && !covered.count(enumeratorValue(static_cast<EnumeratorDecl*>(d), condTy)))
+        if (d->kind == NodeKind::EnumeratorDecl && !handled(enumeratorValue(static_cast<EnumeratorDecl*>(d), condTy)))
           append(missing, (missing.empty() ? "" : ", "), sym(static_cast<EnumeratorDecl*>(d)->name));
       if (!missing.empty())
         error(sw, "switch on " + writtenName(e) + " does not handle " + missing);
@@ -741,8 +775,20 @@ auto codegen::Emitter::switchStatement(SwitchStmt* sw) -> void
   // --coverage: a switch without a default goes to a block of its own for the values no case has.
   std::string noDefaultL = coverActive && invalidL.empty() && defaultL.empty() ? newLabel("switch.nodefault") : "";
   std::string otherL = !invalidL.empty() ? invalidL : !defaultL.empty() ? defaultL : !noDefaultL.empty() ? noDefaultL : endL;
-  append(fn, "  switch ", llType(ct, sw), " ", cond.text, ", label %", otherL, " [\n", cases, "  ]\n");
+  std::vector<std::string> rangeChecks;
+  for (size_t k = 0; k < wide.size(); ++k)
+    rangeChecks.push_back(newLabel("switch.range"));
+  append(fn, "  switch ", llType(ct, sw), " ", cond.text, ", label %", rangeChecks.empty() ? otherL : rangeChecks[0], " [\n", cases, "  ]\n");
   blockTerminated = true;
+  for (size_t k = 0; k < wide.size(); ++k)
+  {
+    startBlock(rangeChecks[k]);
+    std::string past = newTemp(), within = newTemp();
+    append(fn, "  ", past, " = sub ", llType(ct, sw), " ", cond.text, ", ", decimal(wide[k].first), "\n");
+    append(fn, "  ", within, " = icmp ule ", llType(ct, sw), " ", past, ", ", decimal(int64_t(uint64_t(wide[k].last) - uint64_t(wide[k].first))), "\n");
+    append(fn, "  br i1 ", within, ", label %", wide[k].label, ", label %", k + 1 < wide.size() ? rangeChecks[k + 1] : otherL, "\n");
+    blockTerminated = true;
+  }
   if (!noDefaultL.empty())
   {
     startBlock(noDefaultL);

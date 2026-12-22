@@ -1,0 +1,55 @@
+// spec: a case value that the type switched on has not (`case 300:` of a u8) is an error, as its case is never taken ([stmt.switch] 2 compares the promoted value); so are a range that holds no value, its first above its last, and a range that shares a value with another label, the error naming the first value they share
+// found by reading the code generator for case ranges: `case 300:` of a u8 was the case of 44, silently, in the built program and in a constant (until 2026-12-22)
+// error: case_values_and_ranges_the_switch_cannot_take_are_errors.kpp:18: error: the switch is on uint8, which has no value 300: the case is never taken
+// error: case_values_and_ranges_the_switch_cannot_take_are_errors.kpp:19: error: the switch is on uint8, which has no value -1: the case is never taken
+// error: case_values_and_ranges_the_switch_cannot_take_are_errors.kpp:20: error: the switch is on uint8, which has no value 256: the case is never taken
+// error: case_values_and_ranges_the_switch_cannot_take_are_errors.kpp:28: error: the switch is on int8, which has no value 200: the case is never taken
+// error: case_values_and_ranges_the_switch_cannot_take_are_errors.kpp:29: error: the range 5 ... 3 holds no value: a case range goes from its lowest value to its highest
+// error: case_values_and_ranges_the_switch_cannot_take_are_errors.kpp:38: error: the case value 12 is a label of this switch already, at
+// error: case_values_and_ranges_the_switch_cannot_take_are_errors.kpp:39: error: the case value 10 is a label of this switch already, at
+// error: case_values_and_ranges_the_switch_cannot_take_are_errors.kpp:40: error: the case value 20 is a label of this switch already, at
+// error: case_values_and_ranges_the_switch_cannot_take_are_errors.kpp:41: error: the case value 1 is a label of this switch already, at
+// error: case_values_and_ranges_the_switch_cannot_take_are_errors.kpp:50: error: the case value 18446744073709551615 is a label of this switch already, at
+// error: case_values_and_ranges_the_switch_cannot_take_are_errors.kpp:51: error: the range 18446744073709551614 ... 5 holds no value
+i32 byte(u8 n)
+{
+  switch (n)
+  {
+    case 300: return 1;
+    case -1: return 2;
+    case 250 ... 256: return 3;
+    default: return 0;
+  }
+}
+i32 small(i8 n)
+{
+  switch (n)
+  {
+    case 200: return 1;
+    case 5 ... 3: return 2;
+    default: return 0;
+  }
+}
+i32 shared(i32 n)
+{
+  switch (n)
+  {
+    case 10 ... 20: return 1;
+    case 12: return 2;
+    case 5 ... 15: return 3;
+    case 20 ... 900: return 4;
+    case 1, 1: return 5;
+    default: return 0;
+  }
+}
+i32 high(u64 n)
+{
+  switch (n)
+  {
+    case 0xffff'ffff'ffff'0000 ... 0xffff'ffff'ffff'ffff: return 1;
+    case 0xffff'ffff'ffff'ffff: return 2;
+    case 0xffff'ffff'ffff'fffe ... 5: return 3;
+    default: return 0;
+  }
+}
+i32 main() { return byte(1) + small(1) + shared(1) + high(1); }

@@ -15640,7 +15640,17 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
           continue;
         auto* label = static_cast<CaseStmt*>(stmts[i]);
         if (label->rangeEnd)
-          return ConstFlow::Failed; // `case 1 ... 3:`
+        {
+          // `case 1 ... 3:`, the values from its first to its last
+          std::optional<ConstValue> first = constValue(label->value, seen, depth + 1), last = first ? constValue(label->rangeEnd, seen, depth + 1) : std::nullopt;
+          std::optional<ConstValue> from = last ? constArith().binary(P::GreaterEq, *value, *first) : std::nullopt;
+          std::optional<ConstValue> to = from ? constArith().binary(P::LessEq, *value, *last) : std::nullopt;
+          if (!to)
+            return ConstFlow::Failed;
+          if (from->truthy() && to->truthy())
+            start = i;
+          continue;
+        }
         // (`case A, B, C:`: any of its values picks it)
         for (size_t k = 0; k <= label->moreValues.size() && start == stmts.size(); ++k)
         {

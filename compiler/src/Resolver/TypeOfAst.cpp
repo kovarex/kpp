@@ -4846,6 +4846,7 @@ auto GlobalScope::Impl::lambdaNames(Node* n, std::unordered_set<Decl*>& inner, s
       break;
     case NodeKind::CaseStmt:
       visit(static_cast<CaseStmt*>(n)->value);
+      visit(static_cast<CaseStmt*>(n)->rangeEnd);
       for (Expr* v : static_cast<CaseStmt*>(n)->moreValues)
         visit(v);
       break;

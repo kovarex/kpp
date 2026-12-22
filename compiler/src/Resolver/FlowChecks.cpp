@@ -1327,6 +1327,7 @@ private:
     if (en->isKpp || en->enumerators.empty())
       return;
     std::unordered_set<int64_t> values;
+    std::vector<std::pair<int64_t, int64_t>> ranges; // `case A ... B:`'s first and last
     for (Stmt* c : block->stmts)
       if (c->kind == NodeKind::DefaultStmt)
         return;
@@ -1334,7 +1335,13 @@ private:
       {
         auto* k = static_cast<CaseStmt*>(c);
         if (k->rangeEnd)
-          return; // (what a range spans is not counted: not judged)
+        {
+          std::optional<int64_t> first = this->valueOf(k->value), last = this->valueOf(k->rangeEnd);
+          if (!first || !last)
+            return;
+          ranges.push_back({*first, *last});
+          continue;
+        }
         for (size_t m = 0; m <= k->moreValues.size(); ++m)
         {
           std::optional<int64_t> v = this->valueOf(m == 0 ? k->value : k->moreValues[m - 1]);
@@ -1351,7 +1358,9 @@ private:
       std::optional<int64_t> v = this->w.impl.constOfDecl(d, this->w.ctx(), 0);
       if (!v)
         return; // (an enumerator whose value is not known: not judged)
-      if (!values.count(*v))
+      const Ty* underlying = ranges.empty() ? nullptr : this->w.impl.declaredUnderlying(ct);
+      bool ranged = std::any_of(ranges.begin(), ranges.end(), [&](const auto& r) { return inValueRange(underlying, r.first, r.second, *v); });
+      if (!values.count(*v) && !ranged)
         missing.push_back(this->w.impl.debugName(static_cast<EnumeratorDecl*>(d)->name));
     }
     if (missing.empty())

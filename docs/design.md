@@ -5500,7 +5500,10 @@ Every group of statements after a label ends with an implicit `break`:
    is a case that does nothing. A body several values share is one label, `case A, B, C: build();`, as in Go and C#
    (C++'s case takes a conditional-expression, so the comma is no comma operator): each value is a case of the
    label's block, and a kpp enum's exhaustive switch counts every value. A value that two labels of a switch share,
-   or one label lists twice, is an error, as C++'s duplicate case value ([stmt.switch] 2; Walker::checkCaseValues).
+   or one label lists twice, is an error, as C++'s duplicate case value ([stmt.switch] 2; Walker::checkCaseValues),
+   and so is one that the type switched on has not (`case 300:` of a u8), whose case is never taken. `case A ... B:`
+   is a label of every value from A to B, GCC's and clang's range (C2y's): it shares no value with another label, holds
+   at least one, and names the enumerators it spans.
    A label of another enum in a switch on an enum class, a kpp enum or a union enum's tag is an error too, as C++'s
    scoped enums convert to no other type (Walker::checkCaseTypes), and a qualified name whose qualifier names nothing
    says which part is not declared.

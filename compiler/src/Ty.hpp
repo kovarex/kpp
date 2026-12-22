@@ -101,3 +101,10 @@ struct Ty
   };
   mutable Derived derived;
 };
+
+// Whether v is one of first ... last, values of the integer type t (`case first ... last:`) as the compiler holds them, in
+// 64 bits: an unsigned 64-bit type's from 2^63 on are negative there. (A null t: a signed one's.)
+inline bool inValueRange(const Ty* t, int64_t first, int64_t last, int64_t v)
+{
+  return t && t->isUnsigned ? uint64_t(first) <= uint64_t(v) && uint64_t(v) <= uint64_t(last) : first <= v && v <= last;
+}

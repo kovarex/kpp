@@ -46,7 +46,8 @@ struct DoStmt : Stmt { Stmt* body; Expr* cond; };
 // fallthrough").
 struct SwitchStmt : Stmt { Stmt* init = nullptr; Node* cond; Stmt* body; bool cRules = false; };
 // moreValues: `case A, B, C:`'s values after the first (design.md "No implicit fallthrough", kovarex 2026-11-08): one
-// label of several values, its statements theirs.
+// label of several values, its statements theirs. rangeEnd: `case A ... B:`'s last value, a label of every value from A to
+// B, as GCC and clang have it and C2y (inValueRange).
 struct CaseStmt : Stmt { Expr* value; Expr* rangeEnd = nullptr; Span<Expr*> moreValues; };
 struct DefaultStmt : Stmt {};
 struct ReturnStmt : Stmt { Expr* value = nullptr; };
