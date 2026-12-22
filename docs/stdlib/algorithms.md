@@ -299,9 +299,10 @@ the sorted ranges' four look for, and replace's old value, are of the projection
 replace and replaceIf write, what copyIf copies and what minmax gives are elements. find, findIf,
 findIfNot, count, countIf, allOf, anyOf, noneOf and forEach take it after their value, predicate or
 function; minElement, maxElement, minmax, the sorted ranges' four, sort and stableSort after their
-comparator, which a call that gives a projection writes too (`Less<>()`), as in C++; replace,
-replaceIf, copyIf and transform last; and equal and lexicographicalCompare one for each range after
-`same` or `less` (with one, the second range's elements are compared as they are)
+comparator, which a call that gives a projection writes too (`Less<>()`; C++'s `{}` there is an
+error that names it, library/the_braces_of_a_ranges_algorithms_comparison_name_their_type_is_error);
+replace, replaceIf, copyIf and transform last; and equal and lexicographicalCompare one for each
+range after `same` or `less` (with one, the second range's elements are compared as they are)
 (library/ranges_algorithms_take_a_projection, library/ranges_lexicographical_compare_orders_two_ranges).
 
 - Scans: `ranges::find(range, value)`, `findIf`, `findIfNot`, `count`, `countIf`, `allOf`, `anyOf`,
