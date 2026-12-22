@@ -185,10 +185,12 @@ std::string convertPredefinedMacroText();
 // the texts are those the parse reads, as the configuration leaves them, whose dropped branches define nothing;
 // with specializations, those of them whose every definition begins with `template<>`, for the parse to read as that header;
 // with nothingFunctions, the function-like macros whose every definition is nothing, for the parse to pass over with their
-// arguments where it passes over a macro of specifier words; with definers, the indexes of the texts that define each.
+// arguments where it passes over a macro of specifier words; with values, the object-like macros whose every definition
+// begins as no type does, which begin no parameter; with definers, the indexes of the texts that define each.
 std::set<std::string, std::less<>> cppSpecifierMacroNames(const std::vector<std::string*>& texts,
                                                           std::set<std::string, std::less<>>* specializations = nullptr,
                                                           std::set<std::string, std::less<>>* nothingFunctions = nullptr,
+                                                          std::set<std::string, std::less<>>* values = nullptr,
                                                           std::map<std::string, std::vector<size_t>, std::less<>>* definers = nullptr);
 // And the declarations its function-like macros make at file scope where its texts as the configuration preprocesses
 // them use them (SDL_x11dyn.h's SDL_X11_SYM, `typedef rc(*SDL_DYNX11FN_##fn) params; extern SDL_DYNX11FN_##fn

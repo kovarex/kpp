@@ -1169,7 +1169,8 @@ int compile(int argc, char** argv)
       for (size_t i : cppFiles)
         parsedTexts.push_back(configured[i].empty() ? &files[i].text : &configured[i]);
       std::map<std::string, std::vector<size_t>, std::less<>> definers;
-      options.specifierMacros = cppSpecifierMacroNames(parsedTexts, &options.specializationMacros, &options.nothingFunctionMacros, &definers);
+      options.specifierMacros = cppSpecifierMacroNames(parsedTexts, &options.specializationMacros, &options.nothingFunctionMacros,
+                                                       &options.valueMacros, &definers);
       // (but in a file with which C++ reads none that defines one it is a name like any other; the build's own, of the first
       // text, are macros in every file)
       std::erase_if(definers, [](const auto& macro) { return macro.second.front() == 0; });

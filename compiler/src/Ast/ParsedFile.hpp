@@ -29,10 +29,13 @@ struct ParsedFile
   // VMA_LEN_IF_NOT_NULL(len)`, `const VkMemoryRequirements* VMA_LEN_IF_NOT_NULL(allocationCount) pVkMemoryRequirements`),
   // or null.
   const std::set<std::string, std::less<>>* nothingFunctionMacros = nullptr;
-  // And the names of the three that are macros in other files alone, none of which C++ reads with this one, where they name
+  // And its object-like macros whose every definition begins as no type does (`#define SUFFIX "_old"`, `#define LIMIT (3 +
+  // 4)`), which begin no function's parameter, or null.
+  const std::set<std::string, std::less<>>* valueMacros = nullptr;
+  // And the names of the four that are macros in other files alone, none of which C++ reads with this one, where they name
   // what this file declares (SourceConfiguration::macrosOfOtherFiles), or null.
   const std::set<std::string, std::less<>>* otherFilesMacros = nullptr;
-  // Whether a name is one of the macros of names, one of the three, in this file.
+  // Whether a name is one of the macros of names, one of the four, in this file.
   bool isMacroOf(const std::set<std::string, std::less<>>* names, std::string_view name) const
   {
     return names && names->count(name) && !(otherFilesMacros && otherFilesMacros->count(name));

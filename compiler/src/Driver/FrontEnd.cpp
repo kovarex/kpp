@@ -269,6 +269,8 @@ static void setCppMacros(ParsedFile& parsed, size_t file, const Options& options
   }
   if (!options.nothingFunctionMacros.empty())
     parsed.nothingFunctionMacros = &options.nothingFunctionMacros;
+  if (!options.valueMacros.empty())
+    parsed.valueMacros = &options.valueMacros;
   if (auto others = options.otherFilesMacros.find(file); others != options.otherFilesMacros.end())
     parsed.otherFilesMacros = &others->second;
 }

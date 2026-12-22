@@ -4962,11 +4962,14 @@ namespace
     // alignof, or another prefix operator: a variable's `T x(new U())` (Unreal's VVMSession.cpp `FSession::Session(new
     // FSession());`) and `T x(InPlace, &UObject::execUndefined)` (ScriptCore.cpp's GNatives) were a function's parameters
     // until 2026-12-20, "expected parameter type", and until 2026-12-22 `T x(PF_R32_FLOAT, sizeof(float))` (Niagara's
-    // DummyUAVFloat) and `T x(Root, ++TrackID)` (MovieScenePreAnimatedStateTests.cpp).
+    // DummyUAVFloat) and `T x(Root, ++TrackID)` (MovieScenePreAnimatedStateTests.cpp). Nor does a macro whose text begins
+    // so (ParsedFile::valueMacros): blenlib's `StringRef ref(SUPERSCRIPT_2 SUPERSCRIPT_2);`, two macros of strings, was a
+    // function with a parameter of a type and a name until 2026-12-22, and such an object that nothing names went silently.
     bool startsNoParameter(int i) const
     {
       return at(Kw::new_, i) || at(Kw::sizeof_, i) || at(Kw::alignof_, i) || at(P::PlusPlus, i) || at(P::MinusMinus, i) || at(P::Plus, i) ||
-             at(P::Minus, i) || at(P::Bang, i) || at(P::Tilde, i) || (at(P::Amp, i) && (atIdent(i + 1) || at(P::ColonColon, i + 1)));
+             at(P::Minus, i) || at(P::Bang, i) || at(P::Tilde, i) || (at(P::Amp, i) && (atIdent(i + 1) || at(P::ColonColon, i + 1))) ||
+             (atIdent(i) && out.isMacroOf(out.valueMacros, spelling(i)));
     }
 
     // At token i: a type named by a name (qualified, with template arguments) with no `*` or `&` after it, then a name

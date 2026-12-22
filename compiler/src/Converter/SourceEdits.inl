@@ -4871,11 +4871,15 @@ std::string convertPredefinedMacroText()
 // with their arguments where it passes over those: Vulkan Memory Allocator's `#define VMA_LEN_IF_NOT_NULL(len)` and
 // `#define VMA_EXTENDS_VK_STRUCT(s)`, which vk_mem_alloc.h writes after a parameter's `*` and a member's, `const
 // VkMemoryRequirements* VMA_NOT_NULL VMA_LEN_IF_NOT_NULL(allocationCount) pVkMemoryRequirements` (until 2026-12-14 the
-// parse lost at the parameter, "expected ')' after parameters", and the function's body was not converted). With definers,
-// the texts that define each of the names of either, by their indexes, for SourceConfiguration::macrosOfOtherFiles.
+// parse lost at the parameter, "expected ')' after parameters", and the function's body was not converted). With values,
+// the object-like macros whose every definition in the texts begins as no type does, with a literal, `(`, a sign, `{`, a
+// keyword of an expression, a call of a literal (Unreal's `TEXT("...")`) or such a macro: no function's parameter begins
+// with one, so `Registrar joined(PREFIX SUFFIX);` is an object. With definers, the texts that define each of the names of
+// the three, by their indexes, for SourceConfiguration::macrosOfOtherFiles.
 std::set<std::string, std::less<>> cppSpecifierMacroNames(const std::vector<std::string*>& texts,
                                                           std::set<std::string, std::less<>>* specializations,
                                                           std::set<std::string, std::less<>>* nothingFunctions,
+                                                          std::set<std::string, std::less<>>* values,
                                                           std::map<std::string, std::vector<size_t>, std::less<>>* definers)
 {
   std::map<std::string, std::vector<size_t>, std::less<>> definedIn;
@@ -5012,9 +5016,43 @@ std::set<std::string, std::less<>> cppSpecifierMacroNames(const std::vector<std:
         added = true;
       }
   }
+  auto beginsAsValue = [&](const std::string& body)
+  {
+    auto literal = [&](size_t i)
+    {
+      return i < body.size() && (body[i] == '"' || body[i] == '\'' || isdigit((unsigned char)body[i]) ||
+                                 (body[i] == '.' && i + 1 < body.size() && isdigit((unsigned char)body[i + 1])));
+    };
+    static const std::set<std::string> expressionWords = {"true", "false", "nullptr", "this", "sizeof", "alignof", "new", "static_cast",
+                                                          "reinterpret_cast", "const_cast", "dynamic_cast"};
+    size_t i = body.find_first_not_of(' ');
+    if (i == std::string::npos)
+      return false;
+    std::string word = cMacroIdentifierAt(body, i);
+    if (word.empty())
+      return literal(i) || strchr("(-+~!{", body[i]) != nullptr;
+    if (expressionWords.count(word) || values->count(word))
+      return true;
+    i += word.size();
+    if (i < body.size() && (body[i] == '"' || body[i] == '\'')) // (a literal's prefix, `L"..."`)
+      return true;
+    size_t open = body.find_first_not_of(' ', i);
+    return open != std::string::npos && body[open] == '(' && literal(body.find_first_not_of(' ', open + 1));
+  };
+  for (bool added = values != nullptr; added;)
+  {
+    added = false;
+    for (const auto& [name, of] : bodies)
+      if (!values->count(name) && !out.count(name) && !functionLike.count(name) && !keywords.count(name) &&
+          std::all_of(of.begin(), of.end(), beginsAsValue))
+      {
+        values->insert(name);
+        added = true;
+      }
+  }
   if (definers)
     for (auto& [name, of] : definedIn)
-      if (out.count(name) || (nothingFunctions && nothingFunctions->count(name)))
+      if (out.count(name) || (nothingFunctions && nothingFunctions->count(name)) || (values && values->count(name)))
         definers->emplace(name, std::move(of));
   return out;
 }

@@ -19,7 +19,7 @@ struct Range
 };
 
 const Money INVALID{INT64_MAX};
-const Range FULL{INT_MIN, INT_MAX};
+private const Range FULL{INT_MIN, INT_MAX};
 const Money NONE{INT64_MIN};
 const f64 LARGEST = HUGE_VAL;
 
