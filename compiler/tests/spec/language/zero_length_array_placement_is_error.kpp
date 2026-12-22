@@ -1,0 +1,68 @@
+// spec: a zero-length array, `T data[0]`, is the last data member of a struct with another before it: before another one (whose place its elements would share) and alone (C++ makes that struct one of no size) it is an error, and so are a value for it in the struct's braces, a base that has one, and a member array of objects that have one
+// found with language/zero_length_array_last_in_a_struct: clang and g++ take the first four, each of which has two names for one place
+// error: zero_length_array_placement_is_error.kpp:40: error: the layout of NotLast: the member data (`i32 data[0]`) is a zero-length array before another data member (a zero-length array is the last data member of a struct with others, its own or a base's)
+// error: zero_length_array_placement_is_error.kpp:45: error: the layout of Alone: the member data (`i32 data[0]`) is a zero-length array with no data member before it
+// error: zero_length_array_placement_is_error.kpp:50: error: the layout of Derived: the base Trailing has a flexible array member
+// error: zero_length_array_placement_is_error.kpp:55: error: the layout of Several: the member all (`Trailing all[2]`) holds Trailing, which has a flexible array member: only a class's last data member may hold such an object, or a pointer refer to it
+// error: zero_length_array_placement_is_error.kpp:60: error: a value for Trailing::data, a zero-length array, which has no elements of its own to initialize
+// error: zero_length_array_placement_is_error.kpp:65: error: the layout of Unknown: the member data (`i32 data[length()]`) is an array whose length is no constant the compiler could evaluate
+extern "C" i32 length(); // a C function: no body the compiler could run
+struct NotLast
+{
+  i32 data[0];
+  i32 count;
+};
+struct Alone
+{
+  i32 data[0];
+};
+struct Trailing
+{
+  i32 count;
+  i32 data[0];
+};
+struct Derived : Trailing
+{
+  i32 more;
+};
+struct Several
+{
+  i32 count;
+  Trailing all[2];
+};
+struct Unknown
+{
+  i32 count;
+  i32 data[length()];
+};
+i32 notLast()
+{
+  NotLast n;
+  return 0;
+}
+i32 alone()
+{
+  Alone a;
+  return 0;
+}
+i32 derived()
+{
+  Derived d;
+  return 0;
+}
+i32 several()
+{
+  Several s;
+  return 0;
+}
+i32 valued()
+{
+  Trailing t = {1, {2}};
+  return t.count;
+}
+i32 unknown()
+{
+  Unknown u;
+  return 0;
+}
+i32 main() { return notLast() + alone() + derived() + several() + valued() + unknown(); }
