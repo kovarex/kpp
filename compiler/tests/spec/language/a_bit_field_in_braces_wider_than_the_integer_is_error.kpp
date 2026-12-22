@@ -1,0 +1,28 @@
+// spec: a bit-field given in braces to an integer that cannot hold the values of its width narrows, as C++ ([dcl.init.list] 7.4): a signed field for an unsigned integer, a wider one, one as wide as its type, and any for a floating type
+// error: a_bit_field_in_braces_wider_than_the_integer_is_error.kpp:17: error: a brace initialization narrows int32, which is no constant, to uint8
+// error: a_bit_field_in_braces_wider_than_the_integer_is_error.kpp:18: error: a brace initialization narrows uint64, which is no constant, to int32
+// error: a_bit_field_in_braces_wider_than_the_integer_is_error.kpp:19: error: a brace initialization narrows uint32, which is no constant, to uint16
+// error: a_bit_field_in_braces_wider_than_the_integer_is_error.kpp:20: error: a brace initialization narrows uint32, which is no constant, to float
+// error: a_bit_field_in_braces_wider_than_the_integer_is_error.kpp:21: error: a brace initialization narrows uint32, which is no constant, to int8
+struct Fields
+{
+  i32 signedField : 5;
+  u64 wide : 40;
+  u32 whole : 32;
+  u32 one : 1;
+  u32 eight : 8;
+};
+int use(const Fields& f)
+{
+  u8 a{f.signedField};
+  i32 b{f.wide};
+  u16 c{f.whole};
+  float d{f.one};
+  i8 e{f.eight};
+  return a + b + c + int(d) + e;
+}
+int main()
+{
+  Fields f{};
+  return use(f);
+}

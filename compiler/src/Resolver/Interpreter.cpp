@@ -552,6 +552,14 @@ auto GlobalScope::Impl::bitFieldPromotion(Expr* e, const Ty* t, const Subst* sub
   t = t ? types.unqualified(types.stripRef(t)) : nullptr;
   if (!t || (t->kind != TyKind::Int && t->kind != TyKind::Char) || t->bits < 32)
     return nullptr;
+  std::optional<int64_t> width = bitFieldWidth(e, subst, depth);
+  if (!width || *width > 32)
+    return nullptr; // (wider: as its type)
+  return *width < 32 || !t->isUnsigned ? types.intType(32) : types.intType(32, true);
+}
+
+auto GlobalScope::Impl::bitFieldWidth(Expr* e, const Subst* subst, int depth) -> std::optional<int64_t>
+{
   VariableDecl* field = designatedBitField(e);
   const Ty* bindingHolder = nullptr; // (a structured binding's class, when e names one of a bit field)
   if (!field)
@@ -563,7 +571,7 @@ auto GlobalScope::Impl::bitFieldPromotion(Expr* e, const Ty* t, const Subst* sub
     auto* name = x && x->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(x) : nullptr;
     auto* v = name && name->resolved && name->resolved->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(name->resolved) : nullptr;
     if (!v || v->structuredBindings.empty() || name->name.empty())
-      return nullptr;
+      return std::nullopt;
     size_t index = v->structuredBindings.size();
     for (size_t i = 0; i < v->structuredBindings.size(); ++i)
       if (static_cast<NameExpr*>(v->structuredBindings[i])->name.last().symbol == name->name.last().symbol)
@@ -573,11 +581,11 @@ auto GlobalScope::Impl::bitFieldPromotion(Expr* e, const Ty* t, const Subst* sub
       hidden = v->init ? v->init->ty : nullptr;
     const Ty* whole = hidden ? types.unqualified(types.stripRef(hidden)) : nullptr;
     if (index == v->structuredBindings.size() || !whole || whole->kind != TyKind::Class)
-      return nullptr;
+      return std::nullopt;
     bindingHolder = bindingMembersClass(whole);
     ClassDecl* def = bindingHolder ? classDefinition(bindingHolder) : nullptr;
     if (!def)
-      return nullptr;
+      return std::nullopt;
     size_t seen = 0;
     for (Decl* m : membersRead(def))
       if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)) && !static_cast<VariableDecl*>(m)->name.empty() &&
@@ -587,7 +595,7 @@ auto GlobalScope::Impl::bitFieldPromotion(Expr* e, const Ty* t, const Subst* sub
         break;
       }
     if (!field)
-      return nullptr;
+      return std::nullopt;
   }
   // A class template's field has its instance's width (`uint32_t a : N` of Bits<3>): the arguments of
   // the object's class, or of its base, that declares it (an anonymous member's, its enclosing
@@ -632,9 +640,7 @@ auto GlobalScope::Impl::bitFieldPromotion(Expr* e, const Ty* t, const Subst* sub
   TypeContext fieldCtx{dc.scope, &dc.params, subst && !subst->empty() ? subst : nullptr, field->file ? field->file->tokens : nullptr,
                        field->file ? field->file->text : std::string_view()};
   std::optional<int64_t> width = constEval(field->bitfield, fieldCtx, depth + 1);
-  if (!width || *width < 0 || *width > 32)
-    return nullptr; // (wider: as its type; a width that is no constant here, a template's own: its instance's walk)
-  return *width < 32 || !t->isUnsigned ? types.intType(32) : types.intType(32, true);
+  return width && *width >= 0 ? width : std::nullopt; // (one that is no constant here, a template's own: its instance's walk)
 }
 
 auto GlobalScope::Impl::constOperandValue(Expr* e, std::optional<ConstValue> v, const TypeContext& ctx, int depth) -> std::optional<ConstValue>
