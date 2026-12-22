@@ -29,6 +29,14 @@ struct ParsedFile
   // VMA_LEN_IF_NOT_NULL(len)`, `const VkMemoryRequirements* VMA_LEN_IF_NOT_NULL(allocationCount) pVkMemoryRequirements`),
   // or null.
   const std::set<std::string, std::less<>>* nothingFunctionMacros = nullptr;
+  // And the names of the three that are macros in other files alone, none of which C++ reads with this one, where they name
+  // what this file declares (SourceConfiguration::macrosOfOtherFiles), or null.
+  const std::set<std::string, std::less<>>* otherFilesMacros = nullptr;
+  // Whether a name is one of the macros of names, one of the three, in this file.
+  bool isMacroOf(const std::set<std::string, std::less<>>* names, std::string_view name) const
+  {
+    return names && names->count(name) && !(otherFilesMacros && otherFilesMacros->count(name));
+  }
   // The namespace-scope declarations a false `when` dropped (design.md 19), each with its parent: not
   // declarations of the program, but names a lookup stops at (the resolver's index, Scope::absent).
   std::vector<Decl*> absentDecls;

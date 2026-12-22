@@ -1168,7 +1168,19 @@ int compile(int argc, char** argv)
       std::vector<std::string*> parsedTexts = {&predefined};
       for (size_t i : cppFiles)
         parsedTexts.push_back(configured[i].empty() ? &files[i].text : &configured[i]);
-      options.specifierMacros = cppSpecifierMacroNames(parsedTexts, &options.specializationMacros, &options.nothingFunctionMacros);
+      std::map<std::string, std::vector<size_t>, std::less<>> definers;
+      options.specifierMacros = cppSpecifierMacroNames(parsedTexts, &options.specializationMacros, &options.nothingFunctionMacros, &definers);
+      // (but in a file with which C++ reads none that defines one it is a name like any other; the build's own, of the first
+      // text, are macros in every file)
+      std::erase_if(definers, [](const auto& macro) { return macro.second.front() == 0; });
+      for (auto& [name, texts] : definers)
+        for (size_t& text : texts)
+          --text;
+      const auto parallel = [&](size_t count, const std::function<void(size_t)>& body) { parallelFor(count, options.threads, body); };
+      std::vector<std::set<std::string, std::less<>>> others = configuration->macrosOfOtherFiles(definers, parallel);
+      for (size_t k = 0; k < others.size(); ++k)
+        if (!others[k].empty())
+          options.otherFilesMacros.emplace(cppFiles[k], std::move(others[k]));
     }
     options.configuration = configuration.get();
   }

@@ -1066,6 +1066,62 @@ const std::set<std::string>& SourceConfiguration::cFunctionStatementMacros() con
 
 SourceConfiguration::~SourceConfiguration() = default;
 
+std::vector<std::set<std::string, std::less<>>>
+SourceConfiguration::macrosOfOtherFiles(const std::map<std::string, std::vector<size_t>, std::less<>>& macros,
+                                        const std::function<void(size_t, const std::function<void(size_t)>&)>& parallel) const
+{
+  const size_t count = impl->paths.size();
+  std::vector<std::set<std::string, std::less<>>> names(count);
+  parallel(count, [&](size_t i)
+  {
+    if (macros.empty())
+      return;
+    const std::string code = significantText(configuredText(i)); // (its comments blanked)
+    identifiersIn(code, 0, code.size(), false, [&](const std::string& name, size_t)
+    {
+      if (auto m = macros.find(name); m != macros.end() && std::find(m->second.begin(), m->second.end(), i) == m->second.end())
+        names[i].insert(name);
+    });
+  });
+  // (by file, the files that read it, itself among them, as the bits of words: a file and the headers its #include lines
+  // reach, Impl::reaches)
+  std::vector<std::vector<uint64_t>> readers(count, std::vector<uint64_t>(count / 64 + 1));
+  for (size_t i = 0; i < count; ++i)
+  {
+    std::vector<size_t> work = {i};
+    while (!work.empty())
+    {
+      const size_t j = work.back();
+      work.pop_back();
+      if (uint64_t& word = readers[j][i / 64]; !(word >> (i % 64) & 1))
+      {
+        word |= uint64_t(1) << (i % 64);
+        work.insert(work.end(), impl->reaches[j].begin(), impl->reaches[j].end());
+      }
+    }
+  }
+  const std::vector<char> units = impl->translationUnits();
+  parallel(count, [&](size_t i)
+  {
+    std::erase_if(names[i], [&](const std::string& name)
+    {
+      const std::vector<size_t>& definers = macros.find(name)->second;
+      return std::any_of(definers.begin(), definers.end(), [&](size_t d)
+      {
+        // (a header that no file includes: what reads it is not known here)
+        const std::string extension = impl->paths[d].extension().string();
+        if (units[d] && extension != ".cpp" && extension != ".cc")
+          return true;
+        for (size_t w = 0; w < readers[i].size(); ++w)
+          if (readers[i][w] & readers[d][w])
+            return true;
+        return false;
+      });
+    });
+  });
+  return names;
+}
+
 const std::string& SourceConfiguration::configuredText(size_t i) const { return impl->results[i]->configured; }
 
 const std::string* SourceConfiguration::editedText(size_t i) const

@@ -78,6 +78,7 @@
     std::set<std::string, std::less<>> specifierMacros;  // converting C++: its macros of specifier words (cppSpecifierMacroNames)
     std::set<std::string, std::less<>> specializationMacros; // and those of them that begin with `template<>`
     std::set<std::string, std::less<>> nothingFunctionMacros; // and its function-like macros of nothing (cppSpecifierMacroNames)
+    std::map<size_t, std::set<std::string, std::less<>>> otherFilesMacros; // and by file, those of the three that are other files' alone
     std::string overridesDir;      // --overrides DIR: hand-written files that replace converted ones
     std::string convertBase;       // --convert-base DIR: --convert writes each file at its path below DIR
     std::vector<std::pair<std::string, std::filesystem::path>> convertLibraries; // --convert-library NAME DIR (convert.hpp)

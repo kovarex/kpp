@@ -4634,16 +4634,20 @@ std::string convertPredefinedMacroText()
 // with their arguments where it passes over those: Vulkan Memory Allocator's `#define VMA_LEN_IF_NOT_NULL(len)` and
 // `#define VMA_EXTENDS_VK_STRUCT(s)`, which vk_mem_alloc.h writes after a parameter's `*` and a member's, `const
 // VkMemoryRequirements* VMA_NOT_NULL VMA_LEN_IF_NOT_NULL(allocationCount) pVkMemoryRequirements` (until 2026-12-14 the
-// parse lost at the parameter, "expected ')' after parameters", and the function's body was not converted).
+// parse lost at the parameter, "expected ')' after parameters", and the function's body was not converted). With definers,
+// the texts that define each of the names of either, by their indexes, for SourceConfiguration::macrosOfOtherFiles.
 std::set<std::string, std::less<>> cppSpecifierMacroNames(const std::vector<std::string*>& texts,
                                                           std::set<std::string, std::less<>>* specializations,
-                                                          std::set<std::string, std::less<>>* nothingFunctions)
+                                                          std::set<std::string, std::less<>>* nothingFunctions,
+                                                          std::map<std::string, std::vector<size_t>, std::less<>>* definers)
 {
+  std::map<std::string, std::vector<size_t>, std::less<>> definedIn;
   std::map<std::string, std::set<std::string>> bodies;
   std::set<std::string> functionLike;
   std::map<std::string, bool> functionOfNothing; // (each function-like macro: whether its every body is nothing)
-  for (const std::string* text : texts)
+  for (size_t t = 0; t < texts.size(); ++t)
   {
+    const std::string* text = texts[t];
     if (text->find("define") == std::string::npos)
       continue;
     bool lineStart = true;
@@ -4660,6 +4664,8 @@ std::set<std::string, std::less<>> cppSpecifierMacroNames(const std::vector<std:
       std::string name = k == std::string::npos ? std::string() : cMacroIdentifierAt(line, k);
       if (name.empty())
         continue;
+      if (std::vector<size_t>& of = definedIn[name]; of.empty() || of.back() != t)
+        of.push_back(t);
       if (k + name.size() < line.size() && line[k + name.size()] == '(')
       {
         functionLike.insert(name);
@@ -4769,5 +4775,9 @@ std::set<std::string, std::less<>> cppSpecifierMacroNames(const std::vector<std:
         added = true;
       }
   }
+  if (definers)
+    for (auto& [name, of] : definedIn)
+      if (out.count(name) || (nothingFunctions && nothingFunctions->count(name)))
+        definers->emplace(name, std::move(of));
   return out;
 }

@@ -7,6 +7,7 @@
 #include "lexer.hpp"
 #include "resolver.hpp"
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -76,6 +77,12 @@ public:
                       const std::filesystem::path& overridesDir = {}, const std::set<std::string>* braceMacros = nullptr,
                       const std::set<std::string>* codeBraceMacros = nullptr);
   ~SourceConfiguration();
+  // C++: by file, the names of macros' that its configured text has and that are macros of other files alone: each file
+  // that defines one (macros' second, indexes of the files) is read by no file that reads this one, or by none of the
+  // headers this one includes. `debug` is a function of OpenImageIO's strutil.h, and a macro of nothing in OpenEXR's
+  // IexMathFpu.cpp.
+  std::vector<std::set<std::string, std::less<>>> macrosOfOtherFiles(const std::map<std::string, std::vector<size_t>, std::less<>>& macros,
+                                                                     const std::function<void(size_t, const std::function<void(size_t)>&)>& parallel) const;
   // File i's text with such uses written out, which the configuration preprocessed instead of texts[i]; null where it
   // wrote none out.
   const std::string* editedText(size_t i) const;
@@ -171,10 +178,11 @@ std::string convertPredefinedMacroText();
 // the texts are those the parse reads, as the configuration leaves them, whose dropped branches define nothing;
 // with specializations, those of them whose every definition begins with `template<>`, for the parse to read as that header;
 // with nothingFunctions, the function-like macros whose every definition is nothing, for the parse to pass over with their
-// arguments where it passes over a macro of specifier words.
+// arguments where it passes over a macro of specifier words; with definers, the indexes of the texts that define each.
 std::set<std::string, std::less<>> cppSpecifierMacroNames(const std::vector<std::string*>& texts,
                                                           std::set<std::string, std::less<>>* specializations = nullptr,
-                                                          std::set<std::string, std::less<>>* nothingFunctions = nullptr);
+                                                          std::set<std::string, std::less<>>* nothingFunctions = nullptr,
+                                                          std::map<std::string, std::vector<size_t>, std::less<>>* definers = nullptr);
 // And the declarations its function-like macros make at file scope where its texts as the configuration preprocesses
 // them use them (SDL_x11dyn.h's SDL_X11_SYM, `typedef rc(*SDL_DYNX11FN_##fn) params; extern SDL_DYNX11FN_##fn
 // X11_##fn;`): for each text, the expansion of each such use that is a typedef or an extern declaration, for

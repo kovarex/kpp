@@ -256,6 +256,21 @@ void warnCTypeNames(const std::vector<SourceFile>& files, const std::vector<LexR
   }
 }
 
+// The macros of C++'s texts that file's parse takes for what they are (ParsedFile's specifierMacros and those after it).
+static void setCppMacros(ParsedFile& parsed, size_t file, const Options& options)
+{
+  if (!options.specifierMacros.empty())
+  {
+    parsed.specifierMacros = &options.specifierMacros;
+    if (!options.specializationMacros.empty())
+      parsed.specializationMacros = &options.specializationMacros;
+  }
+  if (!options.nothingFunctionMacros.empty())
+    parsed.nothingFunctionMacros = &options.nothingFunctionMacros;
+  if (auto others = options.otherFilesMacros.find(file); others != options.otherFilesMacros.end())
+    parsed.otherFilesMacros = &others->second;
+}
+
 void runParse(Build& build)
 {
   using Clock = std::chrono::steady_clock;
@@ -311,14 +326,8 @@ void runParse(Build& build)
           parsed[i]->libraryScope = symbols.intern(root.name);
       }
       parsed[i]->cSource = options.cSources && isCSource(files[i].path);
-      if (!options.specifierMacros.empty() && dialectOfPath(parsed[i]->path) == Dialect::Cpp)
-      {
-        parsed[i]->specifierMacros = &options.specifierMacros;
-        if (!options.specializationMacros.empty())
-          parsed[i]->specializationMacros = &options.specializationMacros;
-      }
-      if (!options.nothingFunctionMacros.empty() && dialectOfPath(parsed[i]->path) == Dialect::Cpp)
-        parsed[i]->nothingFunctionMacros = &options.nothingFunctionMacros;
+      if (dialectOfPath(parsed[i]->path) == Dialect::Cpp)
+        setCppMacros(*parsed[i], i, options);
       parseFile(round == 0 ? lexed[i].tokens : tokens[i], files[i].text, symbols, *parsed[i], dialectOfPath(parsed[i]->path), &options.configValues);
     });
     double t = seconds(Clock::now() - start);
