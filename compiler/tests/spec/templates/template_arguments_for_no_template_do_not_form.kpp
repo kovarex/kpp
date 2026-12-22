@@ -1,0 +1,31 @@
+// spec: [temp.names] 3, [temp.deduct] 8: `t.get<i64>()` forms only where get is a member template: a class whose get is a plain function or a data member does not meet a requirement that writes it, and a signature that does leaves the call to the other functions
+// found 2026-12-22 by a table of detections compared with clang: the arguments were dropped, so the plain get was called in place of the fallback, silently
+struct Templated { template<typename U> i32 get() const { return sizeof(U); } template<typename U> static i32 make() { return 10 + sizeof(U); } };
+struct Plain { i32 get() const { return 100; } static i32 make() { return 200; } };
+struct Data { i32 get = 300; };
+struct Both { i32 get() const { return 500; } template<typename U> i32 get() const { return 20 + sizeof(U); } static i32 make() { return 600; } };
+struct Derived : Plain { using Plain::get; template<typename U> i32 get() const { return 30 + sizeof(U); } };
+struct None { };
+template<typename T> concept Gets = requires(const T& t) { t.template get<i64>(); };
+template<typename T> concept Makes = requires { T::template make<i64>(); };
+template<typename T> concept Points = requires { static_cast<i32 (T::*)() const>(&T::template get<i64>); };
+template<typename T> concept Takes = requires { &T::template make<i64>; };
+template<typename T> auto pointed(const T& t, i32) -> decltype((t.*static_cast<i32 (T::*)() const>(&T::template get<i64>))()) { return (t.*static_cast<i32 (T::*)() const>(&T::template get<i64>))(); }
+template<typename T> i32 pointed(const T&, ...) { return -3; }
+template<typename T> auto get(const T& t, i32) -> decltype(t.template get<i64>()) { return t.template get<i64>(); }
+template<typename T> i32 get(const T&, ...) { return -1; }
+template<typename T, typename = void> struct Maker { static i32 value() { return -2; } };
+template<typename T> struct Maker<T, std::VoidT<decltype(T::template make<i64>())>> { static i32 value() { return T::template make<i64>(); } };
+template<typename T> void row(const char* name)
+{
+  std::println(name, " ", Gets<T>, " ", Makes<T>, " ", Points<T>, " ", Takes<T>, " ", get(T(), 0), " ", pointed(T(), 0), " ", Maker<T>::value());
+}
+i32 main()
+{
+  row<Templated>("Templated");
+  row<Plain>("Plain");
+  row<Data>("Data");
+  row<Both>("Both");
+  row<Derived>("Derived");
+  row<None>("None");
+}

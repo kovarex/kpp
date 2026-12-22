@@ -4881,6 +4881,8 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
       l.decl = primary;
   e->resolved = l.decl;
   noteNamingClass(e, e->name, l);
+  if ((probing || substituting) && !e->name.parts.empty() && argumentsForNoTemplate(e->name.last(), l.decl, l.overloads, e->token))
+    return unknown(Why::Name);
   // A template-id naming a variable: `println(ll < u, " ", sc >> 1)` reads `ll<u, " ", sc>` and then
   // `> 1` (design.md 22: the token after the `>` decides), which is an error, never the variable with
   // its arguments dropped (until 2026-11-05 println printed `false` for `true -28`).
@@ -4893,6 +4895,8 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
                                                 "would follow one (design.md 22): write the comparison in parentheses, `(a < b)`");
     return unknown(Why::Name);
   }
+  if (!e->name.parts.empty() && l.decl && l.decl->kind == NodeKind::FunctionDecl && argumentsForNoTemplate(e->name.last(), l.decl, l.overloads, e->token))
+    return unknown(Why::Name);
   // A variable template's arguments meet its parameters as a class template's in a type do (`typeVar<i32, i32>`,
   // `typeVar<5>`, `constVar<300>`): until 2026-12-14 none was checked, and its value was taken for them (30, 40),
   // or code generation's "not supported" said what the front end had not.
@@ -7189,6 +7193,8 @@ auto GlobalScope::Impl::Walker::typeOfMember(MemberExpr* m) -> const Ty*
   }
   MemberResult r = memberOf(object, symbol, &m->member, m->token);
   m->resolved = r.decl;
+  if (argumentsForNoTemplate(last, r.decl, r.overloads, m->token))
+    return unknown(Why::Member);
   if (r.decl)
   {
     // (A plain member function of a known object is bound whatever its type says yet: one whose
@@ -8674,6 +8680,18 @@ auto GlobalScope::Impl::Walker::reportHere(uint32_t token, const std::string& me
     reportInInstance(token, message);
   else if (!inGenericTemplate())
     impl.reportCheckerError(file, token, message);
+}
+
+auto GlobalScope::Impl::Walker::argumentsForNoTemplate(const NamePart& name, Decl* d, const std::vector<Entry>* overloads, uint32_t token) -> bool
+{
+  if (!name.hasTemplateArgs || !d || (d->kind != NodeKind::FunctionDecl && d->kind != NodeKind::VariableDecl) || !d->templateParams.empty() ||
+      (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)) || (inGenericTemplate() && !activeSubst))
+    return false;
+  if (overloads && std::any_of(overloads->begin(), overloads->end(), [](const Entry& e) { return e.decl && (!e.decl->templateParams.empty() || e.decl->kind == NodeKind::ClassDecl); }))
+    return false;
+  reportHere(token, impl.namePartText(name) + ": " + std::string(d->kind == NodeKind::VariableDecl ? "a variable" : "a function") +
+                        " that is no template takes no template arguments ([temp.names])");
+  return true;
 }
 
 auto GlobalScope::Impl::Walker::onlyPlainCandidate(Decl* d, const std::vector<Entry>* overloads) -> bool
@@ -13958,6 +13976,13 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       }
     }
     Decl* d = l.decl;
+    if (d && d->kind == NodeKind::FunctionDecl && argumentsForNoTemplate(n->name.last(), d, l.overloads, n->token))
+    {
+      c->templateArgCount = 0;
+      n->resolved = nullptr;
+      record(n, types.unknown());
+      return unknown(Why::Name);
+    }
     if (d && d->kind == NodeKind::FunctionDecl)
     {
       // `DamageTypeID::fromIndex(i)` with `using DamageTypeID = ID<DamageType, uint8_t>`: a static
@@ -14282,6 +14307,13 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         ++stats.membersUnknownBase;
       record(m, types.unknown());
       return r.why == Why::None ? types.unknown() : unknown(r.why);
+    }
+    if (argumentsForNoTemplate(last, r.decl, r.overloads, m->token))
+    {
+      c->templateArgCount = 0;
+      m->resolved = nullptr;
+      record(m, types.unknown());
+      return unknown(Why::Member);
     }
     if (r.decl->kind == NodeKind::FunctionDecl)
     {
