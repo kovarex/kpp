@@ -1,0 +1,70 @@
+// spec: a class template's own names stand for its instance's ([temp.dep.type], [temp.variadic] 7): `decltype(Holder::counted())` of a member function declared `Num<sizeof...(Ts)>` is Num<2> in Holder<i8, i32> and Num<0> in Holder<>, in an alias, a base class, an array bound, a result type, a default template argument, a static member and an enumerator; and so whatever counts the pack: `sizeof...`, a fold or an expansion of a function that each element's type is given to, a class or a variable template made of the pack, of its pointers, or of it and another type
+// found 2026-12-22 by a table of members and places against clang: in the class's own code its pack holds the parameter itself, which was counted as one element, so each of these was Num<1> in every instance, silently
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<i32... Vs> struct Nums { static constexpr i32 total = (Vs + ... + 0); static constexpr i32 count = sizeof...(Vs); };
+template<typename... Ts> struct Types { static constexpr i32 size = sizeof...(Ts); };
+template<typename T> constexpr i32 one() { return 1; }
+template<typename... Ts> constexpr i32 kindsOf() { return sizeof...(Ts); }
+template<typename... Ts> constexpr i32 kinds = sizeof...(Ts);
+template<typename... Is> constexpr i32 countOf(Is...) { return sizeof...(Is); }
+
+template<typename... Ts> struct Holder
+{
+  static Num<sizeof...(Ts)> counted();
+  static Num<sizeof...(Ts)> object;
+  template<typename T> static Num<sizeof...(Ts)> given(T);
+  using Alias = decltype(Holder::counted());
+  using Object = decltype(Holder::object);
+  using Given = decltype(Holder::given(1));
+  struct Bound { i8 cells[decltype(Holder::counted())::value + 1]; };
+  struct Based : Num<decltype(Holder::counted())::value> { };
+  struct Derived : decltype(Holder::counted()) { };
+  template<typename U = decltype(Holder::counted())> static i32 defaulted() { return U::value; }
+  static decltype(Holder::counted()) result() { return {}; }
+  static constexpr i32 member = decltype(Holder::counted())::value;
+  enum Known : i32 { Enumerator = decltype(Holder::counted())::value };
+};
+
+template<typename... Ts> struct Counts
+{
+  static Num<(one<Ts>() + ... + 0)> folded();
+  static Num<Nums<one<Ts>()...>::total> total();
+  static Num<Nums<one<Ts>()...>::count> count();
+  static Num<Types<Ts...>::size> size();
+  static Num<Types<const Ts*...>::size> pointers();
+  static Num<Types<Types<Ts>...>::size> each();
+  static Num<Types<Types<Ts...>>::size> whole();
+  static Num<kindsOf<Ts...>()> called();
+  static Num<kinds<Ts...>> variable();
+  static Num<countOf(one<Ts>()...)> values();
+  static Num<Types<i8, Ts...>::size> more();
+  using Folded = decltype(Counts::folded());
+  using Total = decltype(Counts::total());
+  using Count = decltype(Counts::count());
+  using Size = decltype(Counts::size());
+  using Pointers = decltype(Counts::pointers());
+  using Each = decltype(Counts::each());
+  using Whole = decltype(Counts::whole());
+  using Called = decltype(Counts::called());
+  using Variable = decltype(Counts::variable());
+  using Values = decltype(Counts::values());
+  using More = decltype(Counts::more());
+};
+
+template<typename... Ts> void show()
+{
+  using H = Holder<Ts...>;
+  std::println(H::Alias::value, " ", H::Object::value, " ", H::Given::value, " ", sizeof(typename H::Bound) - 1, " ", H::Based::value, " ", H::Derived::value, " ", H::defaulted(), " ",
+               decltype(H::result())::value, " ", H::member, " ", i32(H::Enumerator));
+  using C = Counts<Ts...>;
+  std::println("  ", C::Folded::value, " ", C::Total::value, " ", C::Count::value, " ", C::Size::value, " ", C::Pointers::value, " ", C::Each::value, " ", C::Whole::value, " ", C::Called::value, " ",
+               C::Variable::value, " ", C::Values::value, " ", C::More::value);
+}
+
+i32 main()
+{
+  show<>();
+  show<i8>();
+  show<i8, i32>();
+  show<i8, i32, i64>();
+}
