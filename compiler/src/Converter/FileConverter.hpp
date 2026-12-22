@@ -4625,8 +4625,40 @@
       uint32_t begin = UINT32_MAX;
       uint32_t end = 0;
       uint32_t last = 0; // where the last one read is written
+      uint32_t lastEnd = UINT32_MAX; // the offset of the `}` that ends the last one's block
     };
     std::map<std::string, StdUsingName> stdUsingNames;
+    // Whether a use of such a name at offset is a local, a parameter or a function's own type, which C++ finds before a
+    // using-declaration written before its declaration, or in a block that ended ([basic.lookup.unqual]): abseil's
+    // variant.h says `using std::variant;`, and its ConvertVariantTo returns `std::visit(..., std::forward<Variant>(variant))`
+    // of its parameter variant. Until 2026-12-22 each use of one was the library's, `std::Variant`. Not the declaration's
+    // own type, `string` in `void f(string string)`: the name is declared after it.
+    bool localBeforeStdUsing(const std::string& name, const StdUsingName& used, uint32_t offset) const
+    {
+      if (auto l = localTypeNames.find(name); l != localTypeNames.end())
+        for (auto [declared, end] : l->second)
+          if (declared <= offset && offset < end && (declared > used.last || offset >= used.lastEnd))
+            return true;
+      if (auto l = localNames.find(name); l != localNames.end())
+        for (auto [declared, end] : l->second)
+          if (declared <= offset && offset < end && (declared > used.last || offset >= used.lastEnd))
+          {
+            auto at = std::ranges::lower_bound(toks, declared, {}, [](const Token& t) { return t.offset; });
+            // (a lambda's init-capture, `[vector = 6]`: its name alone, and the lambda's body)
+            if (at == toks.end() || at->is(P::LBrace) || end == at->offset + at->length)
+              return true;
+            // (the block the declaration is in may end before its function, localNames' end)
+            if (uint32_t open = openingBraceOf(uint32_t(at - toks.begin())); open != UINT32_MAX)
+              if (uint32_t close = closingBrace(open); close != 0 && toks[close].offset < offset)
+                continue;
+            const bool bindings = at->is(Kw::auto_) || (at->is(Kw::const_) && (at + 1)->is(Kw::auto_));
+            for (; at != toks.end() && at->offset <= offset; ++at)
+              if (uint32_t k = uint32_t(at - toks.begin()); at->getKind() == TokenKind::Identifier && spelling(k) == name &&
+                                                            (declaredNameAt(k) || (bindings && (toks[k - 1].is(P::LBracket) || toks[k - 1].is(P::Comma)))))
+                return true;
+          }
+      return false;
+    }
     // Whether a use of such a name at offset is a member of the class whose member function it is in, which C++ finds
     // before a using-declaration outside the function ([basic.lookup.unqual] 8): OpenEXR's ImfDeepCompositing.cpp says
     // `using std::sort;`, and its DeepCompositing::composite_pixel calls the class's own sort. Until 2026-12-20 that call
