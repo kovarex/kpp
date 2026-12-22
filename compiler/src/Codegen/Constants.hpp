@@ -310,6 +310,11 @@
     // (--stub-missing) it appends to out instead.
     bool declarationLeftOut(unsigned k, std::string_view line, const NameViewKeySet* programNames, std::string& out);
 
+    // The function a `declare` line declares, with its sigil (a view into line); empty when it names none.
+    static std::string_view declaredFunction(std::string_view line);
+    // The function or external variable (`@stdout = external global ptr`) a line of the shared declarations declares, with its
+    // sigil; empty for any other line.
+    static std::string_view declaredName(std::string_view line);
     // The functions a text has `declare` lines for.
     static void declaredIn(std::string_view text, NameKeySet& out);
     // found(name) for each of them, with its sigil, a view into text.
@@ -323,12 +328,8 @@
           end = text.size();
         std::string_view line = text.substr(pos, end - pos);
         if (line.rfind("declare ", 0) == 0)
-          if (size_t at = line.find('@'); at != std::string_view::npos)
-          {
-            size_t nameEnd = line[at + 1] == '"' ? line.find('"', at + 2) + 1 : line.find('(', at);
-            if (nameEnd != std::string_view::npos && nameEnd > at)
-              found(line.substr(at, nameEnd - at));
-          }
+          if (std::string_view name = declaredFunction(line); !name.empty())
+            found(name);
         pos = end + 1;
       }
     }
@@ -390,11 +391,14 @@
     void prepareModuleTexts();
 
     // The shared declarations of module k (declsFor's, without the type definitions) with the homed
-    // globals as module k has them: defined where k is their home, declared where k names them (its
-    // texts, as modulePieces found them: named, by their places among homedGlobals' entries; its homed
-    // globals' initializers; the lines every module keeps), else left out. In one pass over Shared::declUnits.
-    std::string homedDeclsFor(unsigned k, const NameViewKeySet* programNames, const std::vector<char>& named);
-    // Shared::declUnits, homeNameGlobals and namedBySharedGlobals from decls and the homed globals (prepareModuleTexts).
+    // globals and what they declare (functions, external variables) as module k has them: a global defined where k is
+    // its home and declared where k names it, a declaration copied where k names it (its texts, as modulePieces found
+    // them: named, by the globals' places among homedGlobals' entries, and declared, by the declared names' among
+    // declUnitNames'; its homed globals' initializers; the lines every module keeps), else left out. In one pass over
+    // Shared::declUnits.
+    std::string homedDeclsFor(unsigned k, const NameViewKeySet* programNames, const std::vector<char>& named, std::vector<char> declared);
+    // Shared::declUnits, declUnitNames and the names' places (homeNameGlobals, homeNameDeclared, namedBySharedGlobals,
+    // namedBySharedDeclared) from decls and the homed globals (prepareModuleTexts).
     void homeDeclUnits();
 
     // A release build's (Shared::reachShared): which of the shared units the names reach, closed over the names the units

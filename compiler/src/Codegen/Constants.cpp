@@ -1234,17 +1234,34 @@ auto codegen::Emitter::finishStubRuntime() -> void
             "  %f2 = call i32 @fflush(ptr %err)\n", dialog, "  call void @abort()\n  unreachable\n}\n");
 }
 
+auto codegen::Emitter::declaredFunction(std::string_view line) -> std::string_view
+{
+  size_t at = line.find('@');
+  if (at == std::string_view::npos || at + 1 >= line.size())
+    return {};
+  size_t end = line[at + 1] == '"' ? line.find('"', at + 2) : line.find('(', at);
+  return end == std::string_view::npos ? std::string_view() : line.substr(at, end + (line[at + 1] == '"') - at);
+}
+
+auto codegen::Emitter::declaredName(std::string_view line) -> std::string_view
+{
+  if (line.starts_with("declare "))
+    return declaredFunction(line);
+  size_t equals = line.starts_with('@') ? line.find(" = ") : std::string_view::npos;
+  if (equals == std::string_view::npos)
+    return {};
+  std::string_view linkage = line.substr(equals + 3);
+  return linkage.starts_with("external ") || linkage.starts_with("extern_weak ") ? line.substr(0, equals) : std::string_view();
+}
+
 auto codegen::Emitter::declarationLeftOut(unsigned k, std::string_view line, const NameViewKeySet* programNames, std::string& out) -> bool
 {
   if (line.rfind("declare ", 0) != 0)
     return false;
-  size_t at = line.find('@');
-  if (at == std::string_view::npos)
+  std::string name(declaredFunction(line));
+  if (name.empty())
     return false;
-  size_t nameEnd = line[at + 1] == '"' ? line.find('"', at + 2) + 1 : line.find('(', at);
-  if (nameEnd == std::string_view::npos)
-    return false;
-  std::string name(line.substr(at, nameEnd - at));
+  size_t at = line.find('@'), nameEnd = at + name.size();
   const unsigned* in = sh.moduleDefining(name);
   if (in && *in == k && !(programNames && programNames->count(name)))
     return true;
@@ -1404,8 +1421,11 @@ auto codegen::Emitter::prepareModuleTexts() -> void
   sh.homeNames.clear();
   sh.declUnits.clear();
   sh.declUnitsCopied = 0;
+  sh.declUnitNames.clear();
   sh.homeNameGlobals.clear();
+  sh.homeNameDeclared.clear();
   sh.namedBySharedGlobals.clear();
+  sh.namedBySharedDeclared.clear();
   // Three parts that share nothing, at once: the shared declarations' scans (the functions they declare and name, the type
   // lines) and the homed globals' on a thread each, beside the debug classes' definitions here, which take the emitters'
   // threads. Each part reads `decls`' text, finished before, and writes its own tables. (One after another, the scans were
@@ -1446,15 +1466,17 @@ auto codegen::Emitter::prepareModuleTexts() -> void
     // quoted name and a C function's bare one alike. Until 2026-11-05 only the quoted names were
     // looked for, so `@"regs" = weak_odr global [...] [... ptr @specAddOne ...]` named an extern "C"
     // function no other module declared ("use of undefined value '@specAddOne'", thread D's find).
+    // Where globals are homed, a module declares those of the globals it defines alone (HeadNames::homeReferences).
     const std::string& shared = decls.text;
-    irNamesIn(shared, [&](size_t at, size_t length)
-    {
-      if (length < 2 || shared[at + 1] == '.')
-        return; // (`@.str`, `@.data.`: the constants, never a function)
-      std::string name = shared.substr(at, length);
-      if (definedIn.count(name) && !sharedDeclared.count(name))
-        sh.sharedReferences.insert(name);
-    });
+    if (!sh.homeGlobals)
+      irNamesIn(shared, [&](size_t at, size_t length)
+      {
+        if (length < 2 || shared[at + 1] == '.')
+          return; // (`@.str`, `@.data.`: the constants, never a function)
+        std::string name = shared.substr(at, length);
+        if (definedIn.count(name) && !sharedDeclared.count(name))
+          sh.sharedReferences.insert(name);
+      });
     std::string_view text = decls.text;
     for (size_t pos = 0; pos < text.size();)
     {
@@ -1497,7 +1519,7 @@ auto codegen::Emitter::prepareModuleTexts() -> void
           std::string_view initializer = line.substr(name.size());
           irNamesIn(initializer, [&](size_t at, size_t length) { sh.homeNames[home].push_back(initializer.substr(at, length)); });
         }
-        else if (!line.empty() && line[0] != '$' && line[0] != '%')
+        else if (!line.empty() && line[0] != '$' && line[0] != '%' && declaredName(line).empty()) // (a declaration names itself alone)
           irNamesIn(line, [&](size_t at, size_t length) { sh.namedByShared.push_back(line.substr(at, length)); });
       }
       homeDeclUnits();
@@ -1559,8 +1581,8 @@ auto codegen::Emitter::homeDeclUnits() -> void
     Shared::DeclUnit unit{line, Kind::Copy, 0};
     if (isTypeLine(line))
       unit.kind = Kind::Type;
-    else if (line.starts_with("declare "))
-      unit.kind = Kind::Declare;
+    else if (std::string_view name = declaredName(line); !name.empty())
+      unit = {line, Kind::Declare, sh.declUnitNames.emplace(name, uint32_t(sh.declUnitNames.size())).first->second};
     else if (!line.empty() && line[0] == '$')
     {
       // `$name = comdat any`: the homed global's comdat only where it is defined
@@ -1589,19 +1611,22 @@ auto codegen::Emitter::homeDeclUnits() -> void
     }
     units.push_back(unit);
   }
-  auto homedIn = [&](const std::vector<std::string_view>& names, std::vector<uint32_t>& globals)
+  auto placesOf = [&](const std::vector<std::string_view>& names, std::vector<uint32_t>& globals, std::vector<uint32_t>& others)
   {
     for (std::string_view name : names)
       if (auto it = sh.homedGlobals.find(name); it != sh.homedGlobals.end())
         globals.push_back(uint32_t(it - sh.homedGlobals.begin()));
+      else if (auto declared = sh.declUnitNames.find(name); declared != sh.declUnitNames.end())
+        others.push_back(declared->second);
   };
   sh.homeNameGlobals.assign(sh.homeNames.size(), {});
+  sh.homeNameDeclared.assign(sh.homeNames.size(), {});
   for (size_t k = 0; k < sh.homeNames.size(); ++k)
-    homedIn(sh.homeNames[k], sh.homeNameGlobals[k]);
-  homedIn(sh.namedByShared, sh.namedBySharedGlobals);
+    placesOf(sh.homeNames[k], sh.homeNameGlobals[k], sh.homeNameDeclared[k]);
+  placesOf(sh.namedByShared, sh.namedBySharedGlobals, sh.namedBySharedDeclared);
 }
 
-auto codegen::Emitter::homedDeclsFor(unsigned k, const NameViewKeySet* programNames, const std::vector<char>& named)
+auto codegen::Emitter::homedDeclsFor(unsigned k, const NameViewKeySet* programNames, const std::vector<char>& named, std::vector<char> declared)
   -> std::string
 {
   using Kind = Shared::DeclUnit::Kind;
@@ -1618,11 +1643,14 @@ auto codegen::Emitter::homedDeclsFor(unsigned k, const NameViewKeySet* programNa
     need(g);
   for (uint32_t g : sh.namedBySharedGlobals)
     need(g);
+  for (const std::vector<uint32_t>* places : {&sh.homeNameDeclared[k], &sh.namedBySharedDeclared})
+    for (uint32_t d : *places)
+      declared[d] = 1;
   // (room for the lines every module has and those this one chooses, without growing: the declarations and comdats counted
   // in whole, the globals as this module writes them)
   size_t room = sh.declUnitsCopied;
   for (const Shared::DeclUnit& unit : sh.declUnits)
-    if (unit.kind == Kind::Declare || unit.kind == Kind::Comdat)
+    if (unit.kind == Kind::Declare ? declared[unit.which] != 0 : unit.kind == Kind::Comdat)
       room += unit.text.size() + 1;
     else if (unit.kind == Kind::Global)
     {
@@ -1640,7 +1668,8 @@ auto codegen::Emitter::homedDeclsFor(unsigned k, const NameViewKeySet* programNa
       case Kind::Type:
         continue;
       case Kind::Declare:
-        if (declarationLeftOut(k, line, programNames, out))
+        // (--stub-missing: every module has the stubs, the program piece that calls one was handed over with its declaration)
+        if ((!declared[unit.which] && !sh.stubMissing) || declarationLeftOut(k, line, programNames, out) || !declared[unit.which])
           continue;
         break;
       case Kind::Comdat:
@@ -2300,6 +2329,7 @@ auto codegen::Emitter::modulePieces(unsigned k, const std::string& prefix, bool 
     }
   };
   std::vector<char> named(sh.homeGlobals ? sh.homedGlobals.size() : 0, 0); // (the homed globals the texts name: homedDeclsFor)
+  std::vector<char> declared(sh.homeGlobals ? sh.declUnitNames.size() : 0, 0); // (and of the names the shared declarations declare)
   NameViewKeySet reported; // (the names without a number that errors reported)
   // The names the module's texts use, in the order they appear (its declarations, its
   // definitions as sorted, the shared definitions, the startup list): each function's names were
@@ -2321,6 +2351,9 @@ auto codegen::Emitter::modulePieces(unsigned k, const std::string& prefix, bool 
       homed = numbers.homedOf(sh, name);
     if (homed != none && homed < named.size())
       named[homed] = 1;
+    else if (!declared.empty() && (n == none || (numbers.flags[n] & HeadNames::SharedDeclared)))
+      if (auto it = sh.declUnitNames.find(name); it != sh.declUnitNames.end())
+        declared[it->second] = 1;
     if (errors && !programPrivate.empty() && programPrivate.count(name) && (n != none || reported.insert(name).second))
       *errors += "codegen: module " + std::to_string(k) + "'s instance piece names " + std::string(name) + ", private to its program piece (step 4's pieces)\n";
   };
@@ -2385,16 +2418,22 @@ auto codegen::Emitter::modulePieces(unsigned k, const std::string& prefix, bool 
         foldedAddress(use.name);
     }
   scan(ctors);
-  // The functions the shared declarations name: every module but the defining one declares them.
-  for (uint32_t n : numbers.sharedReferences)
-    if ((numbers.module[n] != k || (marks[n] & Program)) && !(marks[n] & Already) && !(marks[n] & Seen))
-    {
-      marks[n] |= Seen;
-      if (numbers.homed[n] != none && numbers.homed[n] < named.size())
-        named[numbers.homed[n]] = 1;
-      declare(n);
-    }
-  decls = sh.homeGlobals ? homedDeclsFor(k, instancePiece ? &programNames : nullptr, named)
+  // The functions the shared declarations the module carries name: it declares those it does not define.
+  auto declareReferences = [&](const std::vector<uint32_t>& functions)
+  {
+    for (uint32_t n : functions)
+      if ((numbers.module[n] != k || (marks[n] & Program)) && !(marks[n] & Already) && !(marks[n] & Seen))
+      {
+        marks[n] |= Seen;
+        if (numbers.homed[n] != none && numbers.homed[n] < named.size())
+          named[numbers.homed[n]] = 1;
+        declare(n);
+      }
+  };
+  declareReferences(numbers.sharedReferences);
+  if (k < numbers.homeReferences.size())
+    declareReferences(numbers.homeReferences[k]);
+  decls = sh.homeGlobals ? homedDeclsFor(k, instancePiece ? &programNames : nullptr, named, std::move(declared))
           : reaching      ? reachedDeclsFor(k, nullptr, reachedUnits)
                           : declsFor(k, false, instancePiece ? &programNames : nullptr);
   // The type definitions the module names, and those they name in turn (every module had all of

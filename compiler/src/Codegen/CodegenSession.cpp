@@ -1575,6 +1575,19 @@ static std::optional<PieceSources> prepareAssembly(Shared& sh, unsigned threads)
   for (const std::string& name : sh.sharedReferences)
     if (uint32_t n = names.numberOf(sh, name); n != HeadNames::none)
       names.sharedReferences.push_back(n);
+  // Where globals are homed, the functions the lines every module copies name, and those a homed global's initializer names
+  // for the module that defines it: the others declare the global and hold no text that names them. (Every instance piece
+  // declared every one: 2,385 in each of the game's 128, a third of the undefined symbols its link looked up.)
+  auto functionsOf = [&](const std::vector<std::string_view>& used, std::vector<uint32_t>& functions)
+  {
+    for (std::string_view name : used)
+      if (uint32_t n = names.numberOf(sh, name); n < names.defined && !(names.flags[n] & HeadNames::SharedDeclared))
+        functions.push_back(n);
+  };
+  functionsOf(sh.namedByShared, names.sharedReferences);
+  names.homeReferences.resize(sh.homeNames.size());
+  for (size_t k = 0; k < sh.homeNames.size(); ++k)
+    functionsOf(sh.homeNames[k], names.homeReferences[k]);
   names.made = true;
   return sources;
 }

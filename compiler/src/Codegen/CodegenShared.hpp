@@ -769,14 +769,15 @@ namespace codegen
     // for each module): each line in order, with what a module's choice of it depends on, the lines every module copies as
     // they are joined into one unit where they follow one another. A unit's text is a view into decls without its last
     // line's end; homeNameGlobals and namedBySharedGlobals are homeNames' and namedByShared's homed globals (their
-    // places among homedGlobals' entries, each found once a build).
+    // places among homedGlobals' entries, each found once a build), homeNameDeclared and namedBySharedDeclared their
+    // functions and external variables that decls declares (their places among declUnitNames' entries).
     struct DeclUnit
     {
       enum class Kind : uint8_t
       {
         Copy,    // (lines every module copies)
         Type,    // a type definition: left out (the module's own are written apart)
-        Declare, // a function's declaration: left out where it is defined (Emitter::declarationLeftOut)
+        Declare, // a function's or an external variable's declaration: copied where it is named (which: its place among declUnitNames') and not defined (Emitter::declarationLeftOut)
         Comdat,  // a homed global's comdat: copied where it is defined (which: its home)
         Global   // a homed global: defined in its home, declared where named (which: its place among homedGlobals')
       };
@@ -786,8 +787,9 @@ namespace codegen
     };
     std::vector<DeclUnit> declUnits;
     size_t declUnitsCopied = 0; // the bytes of the Copy units with their lines' ends
-    std::vector<std::vector<uint32_t>> homeNameGlobals;
-    std::vector<uint32_t> namedBySharedGlobals;
+    NameViewKeyMap<uint32_t> declUnitNames; // by `@name`, a view into decls: its place
+    std::vector<std::vector<uint32_t>> homeNameGlobals, homeNameDeclared;
+    std::vector<uint32_t> namedBySharedGlobals, namedBySharedDeclared;
     // Module assembly's names as numbers (Emitter::modulePieces), made by prepareAssembly once the texts, the fold and the
     // placement are final and before the modules are assembled, read-only while they are. A name's number is its place among
     // definedIn's entries (a function by its IR name, with its sigil), past them its place among `extra`'s (a placed one
@@ -797,7 +799,8 @@ namespace codegen
     // and maps by its text, several times a module, nearly all of them the same names in every module (the game's debug
     // build: 771,270 names asked about in its 128 instance pieces, 469,426 of them once a module). Also, the same for every
     // module: the names shared.text uses (sharedUses, in order, as irNamesIn finds them: the reach of an instance piece's own
-    // declarations and the declares read them all), namedByShared's and sharedReferences' with their numbers.
+    // declarations and the declares read them all), namedByShared's with their numbers, and the functions the shared
+    // declarations name (sharedReferences; per module those of the homed globals it defines, homeReferences).
     struct HeadNames
     {
       static constexpr uint32_t none = UINT32_MAX;
@@ -823,6 +826,7 @@ namespace codegen
       std::vector<Use> sharedUses;
       std::vector<std::pair<std::string_view, uint32_t>> namedByShared;
       std::vector<uint32_t> sharedReferences;
+      std::vector<std::vector<uint32_t>> homeReferences;
 
       size_t count() const { return this->module.size(); }
       bool madeFor(const Shared& sh) const { return this->made && this->defined == sh.definedIn.size(); }
@@ -869,7 +873,7 @@ namespace codegen
     std::vector<std::vector<OwnedEntry>> ownedEntries;   // per module
     std::vector<std::vector<std::string>> keptModuleEntries; // KPP_CHECK_REBUILD: the module declarations, before they were finished
     NameKeySet sharedDeclared;      // functions with a declare line in `decls`, found once
-    std::set<std::string> sharedReferences;              // program functions `decls` names (sorted: the same declares in every run)
+    std::set<std::string> sharedReferences;              // program functions `decls` names (sorted: the same declares in every run); none where globals are homed (homeNames, namedByShared)
     std::vector<TypeLine> typeLines;                     // the type definitions, in `decls` order (prepareModuleTexts)
     NameViewKeyMap<uint32_t> typeIndex; // a type's name -> its line
     std::map<std::string, FunctionDecl*> undefinedUses;  // kpp functions used whose definition was not found (only declared)

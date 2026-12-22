@@ -139,6 +139,8 @@ in a release build (`--modules N`). Each definition has one home, decided by the
 So an edit compiles again the modules its definitions are in, and a module's text is the same whichever thread
 or caller reached its definitions first. A module defines the string literals and constant tables its texts name
 and no other: a call emitted as its callee's body leaves out an argument the body does not read (`take("dropped")`).
+It declares the functions its texts name and no other: a table of functions shared with other modules has them declared
+where it is defined, not where it is only named, since each name of an object is one the linker looks up.
 
 Before the modules are assembled, the instances whose code is the same are folded (design.md 37), on codegen's
 threads too: each step of the fold runs on all of them, and a table it keeps is in shards, each shard filled on one
