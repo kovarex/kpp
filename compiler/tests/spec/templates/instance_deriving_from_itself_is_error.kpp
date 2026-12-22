@@ -1,0 +1,13 @@
+// spec: a class template's instance that derives from itself is an error that names the instance, not only the template
+// found by Blender's conversion (2026-12-22, a specialization of Eigen's unpacket_traits: "instances of unpacket_traits are nested more than 1024 deep through their bases", without the instance)
+// error: Same<int32> derives from itself
+template<typename T> struct Same : Same<T>
+{
+  i32 x = 1;
+};
+
+i32 main()
+{
+  Same<i32> same;
+  return same.x;
+}

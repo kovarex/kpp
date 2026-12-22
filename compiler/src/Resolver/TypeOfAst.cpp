@@ -1447,8 +1447,13 @@ auto GlobalScope::Impl::directBases(const Ty* t, ClassDecl* def, std::vector<con
     int depth = std::atomic_ref<uint16_t>(t->instanceBases).load(std::memory_order_relaxed) + 1;
     if (depth > maxInstanceBases)
     {
-      reportCheckerError(def->file, def->token, "instances of " + std::string(debugName(def->name.last().symbol)) + " are nested more than " +
-                                                    std::to_string(maxInstanceBases) + " deep through their bases");
+      std::string name = types.toString(t, &symbols);
+      if (name.size() > 200)
+        name = name.substr(0, 200) + "...";
+      reportCheckerError(def->file, def->token,
+                         base == t ? name + " derives from itself"
+                                   : "instances of " + std::string(debugName(def->name.last().symbol)) + " are nested more than " +
+                                         std::to_string(maxInstanceBases) + " deep through their bases, the last one " + name);
       return false;
     }
     std::atomic_ref<uint16_t> known(base->instanceBases);
