@@ -89,13 +89,22 @@
   // A template's default argument carried from a declaration that goes to its definition: the parameter's index, its
   // text as the declaration's file writes it (std:: names mapped), and that file with the text's place in it, where the
   // definition's file is that one and the token pass's conversion of the text is taken instead (FileConverter's
-  // sameFileTemplateDefaults).
+  // sameFileTemplateDefaults). Its names that no `::` or `.` qualifies, each with its place in the text and in that file,
+  // the input of the index `input`, for the scope C++ finds it in there (carryTemplateDefault).
   struct CarriedTemplateDefault
   {
+    struct Name
+    {
+      std::string name;
+      size_t at = 0;
+      uint32_t offset = 0;
+    };
     size_t index = 0;
     std::string text;
     const ParsedFile* file = nullptr;
     uint32_t begin = 0, end = 0;
+    size_t input = 0;
+    std::vector<Name> names;
   };
   // A template's definition -> the defaults its declarations give (`template<class K, class V, class Comp =
   // std::less<K>> class FlatMap;` in FlatMapForwards.hpp, a function template's declaration before its definition).
