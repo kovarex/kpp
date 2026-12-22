@@ -9614,7 +9614,10 @@ auto GlobalScope::Impl::Walker::checkDesignatedElements(const Ty* t, BraceInitEx
     noteCharSignConversion(e, part);
     if (e->kind == NodeKind::BraceInitExpr)
     {
-      checkAggregateList(part, static_cast<BraceInitExpr*>(e), depth + 1);
+      auto* own = static_cast<BraceInitExpr*>(e);
+      checkAggregateList(part, own, depth + 1);
+      if (own->designators.empty() && !own->text)
+        checkListNarrowing(own->args, part, depth + 1);
       continue;
     }
     if (!e->ty || !e->ty->isKnown() || types.isDependent(e->ty) || Impl::mentionsUnknown(e->ty) || e->ty->kind == TyKind::Pack)
@@ -9622,6 +9625,8 @@ auto GlobalScope::Impl::Walker::checkDesignatedElements(const Ty* t, BraceInitEx
     const Ty* a = argumentType(e, e->ty, types);
     const Ty* p = types.unqualified(types.stripRef(part));
     const Ty* u = types.unqualified(types.stripRef(a));
+    if (p->isArithmetic() || p->kind == TyKind::Enum || p->kind == TyKind::Pointer)
+      checkListNarrowing({&e, 1}, part, depth + 1); // (`.x = 2.5` of an i32 x made it 2 until 2026-12-22, silently)
     if (p->kind == TyKind::Array)
       continue;
     if (p->kind == TyKind::Class && p != u && !(u->kind == TyKind::Class && impl.isBaseClass(p, u)))
@@ -10489,6 +10494,8 @@ auto GlobalScope::Impl::Walker::checkListNarrowing(Span<Expr*> elements, const T
     for (Decl* m : membersRead(def))
       if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)) && !static_cast<VariableDecl*>(m)->name.empty())
         members.push_back(impl.declaredTypeOf(m, sp, 0));
+      else if (m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->name.empty() && static_cast<ClassDecl*>(m)->isDefinition)
+        members.push_back(sp ? impl.substitute(impl.selfType(m), s) : impl.selfType(m)); // (an anonymous struct or union is one)
     if (elements.size() > members.size())
       return;
     for (size_t i = 0; i < elements.size(); ++i)
@@ -18725,8 +18732,13 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
             // constructor's parameter takes, as in parentheses below)
             if (!init.designated && target->kind == TyKind::Class && !types.isDependent(target))
               bindOverloadSetsOfConstruction(target, elements);
-            packListText(elements, target, f->token); // `problem{4, "bad ", point}` for a member (or base)
-            checkListNarrowing(elements, target);
+            if (init.designated)
+              checkAggregateList(target, static_cast<BraceInitExpr*>(init.args[0])); // (by the names: in order until 2026-12-22)
+            else
+            {
+              packListText(elements, target, f->token); // `problem{4, "bad ", point}` for a member (or base)
+              checkListNarrowing(elements, target);
+            }
             if (!init.designated && !init.isPack)
               checkListConstruction(target, elements, 0, !elements.empty() && elements[0] ? elements[0]->token : f->token); // `: number{1}`
           }
