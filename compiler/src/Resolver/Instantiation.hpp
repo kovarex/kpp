@@ -830,4 +830,8 @@
   bool spliceIfPack(const Ty* sub, std::vector<const Ty*>& out);
 
   const Ty* substitute(const Ty* t, const Subst& s, int depth = 0);
+  // A function's parameter of type t, as the function's type has it: an array is a pointer to its element, a function a pointer
+  // to it ([dcl.fct] 5), also where a template's argument makes it one (`walk<void(i32)>(3, nullptr)` of `Fn callback`); of a
+  // pack, each element.
+  const Ty* parameterType(const Ty* t);
 

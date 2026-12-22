@@ -1,0 +1,43 @@
+// spec: a constructor whose parameters end in a pack of its class's own template parameters takes an argument for each of the instance's: `implicit Row(const H &head, const T &...tail)` of a Row<i32, i32> converts no single i32, as std::Tuple's does not, in std::isConvertible, std::isConstructible, std::isInvocable and an overloaded call; of a Row<i32> it does
+// found by ceres' InvokeOnSegment, whose std::is_invocable<F, int> held for a lambda that takes a std::tuple<int, int> until 2026-12-22, so that it called it with an int
+template<typename H, typename... T>
+struct Row
+{
+  i32 sum;
+  implicit Row(const H &head, const T &...tail) : sum((i32(head) + ... + i32(tail))) {}
+  Row(const Row<H, T...> &) = default;
+};
+
+template<typename... T>
+struct All
+{
+  i32 count;
+  implicit All(const T &...values) : count(i32(sizeof...(values))) { ((void)values, ...); }
+};
+
+i32 kind(const Row<i32, i32> &row) { return 100 + row.sum; }
+i32 kind(...) { return 1; }
+i32 one(const Row<i32> &row) { return 200 + row.sum; }
+i32 one(...) { return 1; }
+
+template<typename F>
+i32 call(F &&function)
+{
+  if constexpr (std::isInvocable<F, i32>)
+    return function(5);
+  else
+    return function(Row<i32, i32>(5, 6));
+}
+
+i32 main()
+{
+  std::println(std::isConvertible<i32, Row<i32, i32>>, " ", std::isConstructible<Row<i32, i32>, i32>, " ", std::isConstructible<Row<i32, i32>, i32, i32>);
+  std::println(std::isConvertible<i32, Row<i32>>, " ", std::isConstructible<Row<i32>, i32>, " ", std::isConstructible<Row<i32>, i32, i32>);
+  std::println(std::isConvertible<i32, All<i32>>, " ", std::isConvertible<i32, All<i32, i32>>, " ", std::isConvertible<i32, All<>>);
+  std::println(std::isConvertible<i32, std::Tuple<i32, i32>>, " ", std::isConstructible<std::Tuple<i32, i32>, i32>, " ", std::isConvertible<i32, std::Tuple<i32>>);
+  std::println(kind(3), " ", kind(Row<i32, i32>(3, 4)), " ", one(3));
+  i32 pair = call([](Row<i32, i32> row) { return row.sum; });
+  i32 single = call([](Row<i32> row) { return row.sum; });
+  std::println(pair, " ", single);
+  return 0;
+}

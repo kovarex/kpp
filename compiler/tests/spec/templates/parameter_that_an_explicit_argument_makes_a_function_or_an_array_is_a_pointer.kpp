@@ -1,0 +1,41 @@
+// spec: a parameter whose type an explicit template argument makes a function or an array is a pointer to the function or to the element ([dcl.fct] 5): `walk<void(i32)>(3, nullptr)` of `Fn callback`, in a pack too, while the template's parameter itself stays the function or the array
+// found by Blender's blenkernel, whose foreach_selected_point_ranges_per_curve_<void()>(mask, points, selected_fn, nullptr) was "a call that did not resolve yet" until 2026-12-22
+void show(i32 v) { std::println("show ", v); }
+
+template<typename Fn>
+i32 walk(i32 count, Fn callback)
+{
+  if (callback)
+    callback(count);
+  return callback ? count : -count;
+}
+
+template<typename Array>
+i32 second(Array values) { return i32(sizeof(Array)) * 100 + i32(sizeof(values)) * 10 + values[1]; }
+
+template<typename... Fns>
+i32 each(i32 v, Fns... callbacks)
+{
+  (callbacks(v), ...);
+  return i32(sizeof...(Fns));
+}
+
+template<typename Fn>
+struct Holder
+{
+  static i32 call(Fn callback, i32 v) { callback(v); return v; }
+};
+
+i32 main()
+{
+  i32 none = walk<void(i32)>(3, nullptr);
+  std::println(none);
+  i32 shown = walk<void(i32)>(4, show);
+  std::println(shown);
+  i32 values[3] = {9, 8, 7};
+  std::println(second<i32[3]>(values));
+  i32 calls = each<void(i32), void(i32)>(5, show, show);
+  std::println(calls);
+  std::println(Holder<void(i32)>::call(show, 6));
+  return 0;
+}

@@ -4829,6 +4829,54 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       if (in.parsed && !in.parsed->isImported)
         collect(in.parsed->decls);
   }
+  // The names of the program's functions that an argument may find (FileConverter::argumentFunctionNames): those that a
+  // namespace declares, or a class as a friend, with a parameter of a class or an enumeration of the program's, or of a
+  // class template of std's, whose arguments' namespaces C++ looks in too.
+  std::set<std::string> argumentFunctionNames;
+  {
+    auto takesClass = [&](const FunctionDecl* f)
+    {
+      return std::any_of(f->params.begin(), f->params.end(), [&](const Decl* p)
+      {
+        const Type* t = p && p->kind == NodeKind::ParamDecl ? static_cast<const ParamDecl*>(p)->type : nullptr;
+        for (int depth = 0; t && depth < 16; ++depth)
+          switch (t->kind)
+          {
+            case NodeKind::ConstType: t = static_cast<const ConstType*>(t)->inner; break;
+            case NodeKind::LRefType: t = static_cast<const LRefType*>(t)->referenced; break;
+            case NodeKind::RRefType: t = static_cast<const RRefType*>(t)->referenced; break;
+            case NodeKind::PointerType: t = static_cast<const PointerType*>(t)->pointee; break;
+            case NodeKind::ArrayType: t = static_cast<const ArrayType*>(t)->element; break;
+            case NodeKind::NamedType:
+            {
+              auto* named = static_cast<const NamedType*>(t);
+              const Decl* d = global.throughUsing(named->resolved);
+              if (!d)
+                return std::any_of(named->name.parts.begin(), named->name.parts.end(), [](const NamePart& part) { return !part.templateArgs.empty(); });
+              if (d->kind == NodeKind::UsingAliasDecl)
+                t = static_cast<const UsingAliasDecl*>(d)->type;
+              else if (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
+                t = static_cast<const VariableDecl*>(d)->type;
+              else
+                return d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl;
+              break;
+            }
+            default: return false;
+          }
+        return false;
+      });
+    };
+    for (const auto& [name, declarations] : namespaceFunctionDecls)
+      if (std::any_of(declarations.begin(), declarations.end(), takesClass))
+        argumentFunctionNames.insert(lastComponent(name));
+    for (const auto& [name, declarations] : classesByName)
+      for (const Decl* c : declarations)
+        if (c->kind == NodeKind::ClassDecl)
+          for (const Decl* m : static_cast<const ClassDecl*>(c)->members)
+            if (auto* f = static_cast<const FunctionDecl*>(m); m && m->kind == NodeKind::FunctionDecl && (m->flags & DF_Friend) && !f->name.empty() &&
+                                                               f->name.last().special == 0 && f->name.last().symbol != UINT32_MAX && takesClass(f))
+              argumentFunctionNames.insert(std::string(symbols.name(f->name.last().symbol)));
+  }
   // {fmt}'s formatters of the program's types (FileConverter::fmtFormatterShape) are their appendTo: after the member
   // function a formatter's value is (`t.base()`), each class it formats gets `void appendTo(std::String &out) const { out
   // << this->base(); }`, the class a specialization names (`fmt::formatter<Label>`) or each class whose own members meet
@@ -5405,6 +5453,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.fmtFormatFunctionsOverloaded = &fmtFormatFunctionsOverloaded;
     fc.fmtRuntimeParameters = &fmtRuntimeParameters;
     fc.classesByName = &classesByName;
+    fc.argumentFunctionNames = &argumentFunctionNames;
     fc.fmtTextMembers = &fmtTextMembers;
     fc.fmtFormatAsMembers = &fmtFormatAsMembers;
     fc.fmtFormatters = &fmtFormatters;

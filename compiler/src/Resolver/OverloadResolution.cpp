@@ -1465,8 +1465,14 @@ auto GlobalScope::Impl::convertsByConstructor(const Ty* arg, const Ty* p, int de
         continue;
       // Callable with one argument: the others defaulted or a pack (`implicit
       // DragBuildInfo(DragBuild dragBuild, OptionalMapPosition startPosition = {})`).
-      if (f->params.empty() || (f->params.size() > 1 && !static_cast<ParamDecl*>(f->params[1])->defaultValue &&
-                                !static_cast<ParamDecl*>(f->params[1])->isPack))
+      auto* second = f->params.size() > 1 ? static_cast<ParamDecl*>(f->params[1]) : nullptr;
+      if (f->params.empty() || (second && !second->defaultValue && !second->isPack))
+        continue;
+      // (a pack of the class's own parameters has an element for each argument of the instance: `Tuple(const H& head, const T&...
+      // tail)` of a Tuple<i32, i32> takes two. Until 2026-12-22 it counted as one that may be empty, so that
+      // std::isConvertible<i32, std::Tuple<i32, i32>> held, and isInvocable of what takes such a Tuple, silently)
+      if (const Ty* elements = second && second->isPack ? declaredTypeOf(second, &s, 0) : nullptr;
+          elements && elements->kind == TyKind::Pack && !elements->args.empty() && !dependsOn(elements, f->templateParams))
         continue;
       Subst d = s;
       if (!f->templateParams.empty())
@@ -4985,7 +4991,7 @@ auto GlobalScope::Impl::candidateRejection(FunctionDecl* f, const std::vector<co
            (inDefault.why.empty() ? "" : ", as " + inDefault.why);
   for (size_t i = 0; i < argTypes.size() && i < ft->args.size() && i < packAt; ++i)
   {
-    const Ty* pt = substitute(ft->args[i], deduced);
+    const Ty* pt = parameterType(substitute(ft->args[i], deduced));
     if (!pt || !pt->isKnown() || dependsOn(pt, f->templateParams) || conversionRank(argTypes[i], pt) >= NotViable)
       return {}; // (an argument its parameter does not take: another reason)
   }
@@ -5528,7 +5534,9 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
       if (!f->templateParams.empty() && !expandedPack)
       {
         const Ty* written = pt;
-        pt = substitute(pt, deduced);
+        // (`walk<void(i32)>(3, nullptr)` of `Fn callback`: a pointer to the function. Until 2026-12-22 the function itself,
+        // which no argument is: "a call that did not resolve yet", Blender's blenkernel)
+        pt = parameterType(substitute(pt, deduced));
         const Ty* at = argTypes[i];
         if (at && at->isKnown() && !types.isDependent(at) && dependsOn(pt, f->templateParams))
         {
