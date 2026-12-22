@@ -173,6 +173,10 @@ Any (std::any, any.md) has no constructor of `in_place_type<T>` and no emplace o
 `std::any(std::in_place_type<T>, args...)` as `std::Any(T(args...))`, which moves the value in, and one in braces is an
 error, "no constructor of std::Any takes (std::InPlaceType<T>, ...)").
 
+Variant (std::variant, variant.md) has no constructor of `in_place_type<T>` or `in_place_index<I>`, no emplace of an
+initializer list and no hash, and visit takes one variant: each is an error where it is written. A value that several
+alternatives take is an error too, where C++ takes the best conversion.
+
 std::ranges (algorithms.md, "Over a whole range"): only find, findIf, findIfNot, count, countIf, allOf, anyOf, noneOf,
 forEach, minElement, maxElement, minmax, equal, lexicographicalCompare, lowerBound, upperBound, equalRange,
 binarySearch, sort, stableSort, reverse, fill, replace, replaceIf, copy, copyIf, transform, distance and next are in it,

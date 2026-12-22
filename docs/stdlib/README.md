@@ -28,6 +28,7 @@ Files:
   (std::ranges' algorithms).
 - [UniquePtr, UniqueArray](uniqueptr.md), [SharedPtr, WeakPtr, EnableSharedFromThis](sharedptr.md)
 - [Optional](optional.md), [Function](function.md), [Any](any.md): one value of any copyable type (std::any)
+- [Variant](variant.md): one value of one of a template's types, where no typed union can be declared (std::variant)
 - [Tuple](tuple.md): Tuple, get, tie, makeTuple, forwardAsTuple, apply, tupleCat, TupleSize, IndexSequence, Pair's
   piecewise constructor (std::tuple and its helpers).
 - [Thread](thread.md): threads, Thread::Id, thisThread, mutexes, locks and condition variables

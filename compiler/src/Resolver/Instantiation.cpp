@@ -1747,6 +1747,16 @@ auto GlobalScope::Impl::optionalDecl() -> Decl*
   return nullptr;
 }
 
+auto GlobalScope::Impl::variantDecl() -> Decl*
+{
+  if (variantSymbol_ == UINT32_MAX)
+    variantSymbol_ = symbols.intern("Variant");
+  Lookup l;
+  if (lookupInScope(stdlibScope(), variantSymbol_, l, 0) && l.decl && l.decl->kind == NodeKind::ClassDecl && !l.decl->templateParams.empty())
+    return l.decl;
+  return nullptr;
+}
+
 auto GlobalScope::Impl::strongOrderingDecl() -> Decl*
 {
   if (strongOrderingSymbol_ == UINT32_MAX)

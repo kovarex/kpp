@@ -1975,7 +1975,8 @@
               Expr* variantArg = f == "visit" && call->args.size() >= 2 ? call->args[1]
                                : (f == "get" || f == "holds_alternative" || f == "get_if") ? call->args[0]
                                                                                             : nullptr;
-              if (const VariantInfo* info = variantOfExpr(variantArg))
+              bool library = false;
+              if (const VariantInfo* info = variantOfExpr(variantArg, &library); info || library)
                 callVariant[call->callee->token] = info;
             }
           }

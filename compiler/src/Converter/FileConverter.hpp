@@ -3658,6 +3658,8 @@
         {
           auto known = callVariant.find(use.calleeToken);
           const VariantInfo* info = known != callVariant.end() ? known->second : nullptr;
+          if (known != callVariant.end() && !info)
+            continue; // (the library's std::Variant, whose uses are the library's functions)
           if (use.noAlternative)
           {
             // T is no alternative's spelling: through the union's generic accessors, when the
@@ -4439,7 +4441,7 @@
     const Variants* variants = nullptr;
     std::vector<VariantDeclaration> variantDeclarations;
     std::vector<VariantUse> variantUses;
-    std::map<uint32_t, const VariantInfo*> callVariant; // a use's callee token -> the variant its argument is declared as
+    std::map<uint32_t, const VariantInfo*> callVariant; // a use's callee token -> the variant its argument is declared as (null: the library's)
     std::vector<ScopeRange> scopeRanges;
     std::vector<DirectiveRange> directiveRanges;
     // This file's removed using-directives by the namespace each is written in (its ScopeNames key, "" the global one):

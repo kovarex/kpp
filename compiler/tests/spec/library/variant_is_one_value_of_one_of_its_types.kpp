@@ -1,0 +1,163 @@
+// spec: Variant<Ts...> holds one value of one of its types, as std::variant does ([variant]): its first alternative value-initialized at first; a value sets the alternative of its type, else the only one it converts to; assignment of the alternative held assigns it, of another builds it, by way of a copy where making it can throw and moving it cannot (a throw leaves the variant as it was, and one that cannot be avoided leaves it holding none); get of another alternative throws BadVariantAccess, getIf gives null; visit, holdsAlternative, emplace, swap, comparisons (by the alternative, then its value; none before every other); its alternatives are destroyed once each; its copies are deleted where an alternative has none, and trivial where every alternative's are. clang with std::variant prints the same
+// found by Blender (BKE_list.hh's `std::variant<Span<T>, const T *> values() const` in a class template of T, 14 errors with abseil's hash.h and structured_proto.h): the converter's union of a variant is declared for types that no template names, and 'std::Variant' was not declared
+struct Text
+{
+  static i32 alive;
+  static i32 copies;
+  static i32 assigns;
+  static bool throws;
+
+  std::String text;
+
+  implicit Text(const char* t) : text(t) { ++This::alive; }
+  Text(const Text& other) : text(other.text)
+  {
+    if (This::throws)
+      throw 5;
+    ++This::alive;
+    ++This::copies;
+  }
+  Text(Text&& other) noexcept : text(std::move(other.text)) { ++This::alive; }
+  Text& operator=(const Text& other)
+  {
+    this.text = other.text;
+    ++This::assigns;
+    return this;
+  }
+  Text& operator=(Text&& other) noexcept
+  {
+    this.text = std::move(other.text);
+    ++This::assigns;
+    return this;
+  }
+  ~Text() { --This::alive; }
+
+  bool operator==(const Text& other) const { return this.text == other.text; }
+  std::strong_ordering operator<=>(const Text& other) const { return this.text <=> other.text; }
+};
+
+i32 Text::alive = 0;
+i32 Text::copies = 0;
+i32 Text::assigns = 0;
+bool Text::throws = false;
+
+// A class whose copy and whose move can throw: assigning another alternative of it can leave a variant with none.
+struct Careless
+{
+  bool throws = false;
+
+  Careless(bool throws) : throws(throws) {}
+  Careless(const Careless& other) : throws(other.throws)
+  {
+    if (this.throws)
+      throw 6;
+  }
+  Careless& operator=(const Careless& other) = default;
+
+  bool operator==(const Careless&) const { return true; }
+  std::strong_ordering operator<=>(const Careless&) const { return std::strong_ordering::equal; }
+};
+
+template<typename T>
+struct List
+{
+  std::Vector<T> items;
+  T single = T();
+
+  std::Variant<std::Span<const T>, const T*> values() const
+  {
+    if (!this.items.empty())
+      return std::Span<const T>(this.items);
+    return &this.single;
+  }
+
+  T sum() const
+  {
+    const std::Variant<std::Span<const T>, const T*> values = this.values();
+    T total = T();
+    if (const auto* span = std::getIf<std::Span<const T>>(&values))
+      for (const T& value : *span)
+        total += value;
+    else if (const auto* one = std::getIf<const T*>(&values))
+      total = **one;
+    return total;
+  }
+};
+
+template<typename T>
+void change(T number)
+{
+  using Value = std::Variant<T, Text, f64>;
+  Value a;
+  std::println(a.index(), " ", std::get<T>(a), " ", std::holdsAlternative<T>(a), std::holdsAlternative<Text>(a));
+  a = Text("one");
+  std::println(a.index(), " ", std::get<Text>(a).text, " ", Text::alive, Text::copies, Text::assigns);
+  a = Text("two");
+  std::println(a.index(), " ", std::get<1>(a).text, " ", Text::alive, Text::copies, Text::assigns);
+  Value b = a;
+  std::println(b == a, b != a, b <= a, " ", Text::alive, Text::copies, Text::assigns);
+  b = number;
+  std::println(b.index(), " ", b < a, a < b, b == a, " ", Text::alive);
+  b = 2.5;
+  std::println(b.index(), " ", std::get<2>(b), " ", b > a);
+  Value c = std::move(a);
+  std::println(c.index(), " ", std::get<Text>(c).text, " ", a.index(), std::get<Text>(a).text.empty(), " ", Text::alive, Text::copies);
+  c.swap(b);
+  std::println(c.index(), b.index(), " ", std::get<Text>(b).text, " ", Text::alive, Text::copies);
+  try { std::println(std::get<T>(c)); }
+  catch (const std::BadVariantAccess&) { std::println("another"); }
+  std::println(std::getIf<T>(&c) == nullptr, " ", *std::getIf<f64>(&c), " ", *std::getIf<2>(&c), " ", std::variantSize<Value>);
+  std::print(c.emplace<Text>("three").text, " ", c.index(), " ");
+  std::println(c.emplace<0>(number), " ", c.index(), " ", Text::alive);
+
+  // The copy throws and the move cannot: the variant keeps what it held.
+  Text::throws = true;
+  try { c = b; }
+  catch (i32 error) { std::println(error, " ", c.index(), " ", std::get<T>(c), " ", Text::alive); }
+  Text::throws = false;
+}
+
+void valueless()
+{
+  using Value = std::Variant<i32, Careless>;
+  Value a = 1;
+  const Value b(Careless(false));
+  Value c = b;
+  std::get<Careless>(c).throws = true;
+  try { a = c; }
+  catch (i32 error) { std::println(error, " ", a.valueless_by_exception(), a.index() == usize(-1), " ", a == b, a < b, b > a, a == a); }
+  try { std::visit([](const auto&) { std::println("visited"); }, a); }
+  catch (const std::BadVariantAccess&) { std::println("holds none"); }
+  Value d = a;
+  std::println(d.valueless_by_exception(), d == a);
+  d = 7;
+  std::println(d.index(), " ", std::get<i32>(d));
+}
+
+i32 main()
+{
+  List<i32> list;
+  list.single = 7;
+  std::print(list.sum(), " ");
+  list.items = {1, 2, 3};
+  std::println(list.sum());
+  change<i32>(5);
+  std::println(Text::alive);
+  valueless();
+
+  // From a value that converts to one alternative alone; an rvalue's alternative is moved out of it.
+  std::Variant<Text, std::Vector<i32>> text = "four";
+  std::println(text.index(), " ", std::get<Text>(text).text);
+  Text taken = std::get<Text>(std::move(text));
+  std::println(taken.text, " ", std::get<0>(text).text.empty(), " ", Text::copies);
+  std::Variant<std::UniquePtr<i32>, i32> owner = std::makeUnique<i32>(9);
+  std::Variant<std::UniquePtr<i32>, i32> other = std::move(owner);
+  std::println(*std::get<0>(other), " ", std::get<0>(owner) == nullptr);
+  std::println(std::visit([](auto&& held) -> u64 { return sizeof(held); }, other));
+
+  using Plain = std::Variant<std::Span<const i32>, const i32*>;
+  std::println(std::isTriviallyCopyable<Plain>, std::isTriviallyCopyable<std::Variant<i32, Text>>, std::isTriviallyDestructible<Plain>,
+               std::isCopyConstructible<std::Variant<i32, Text>>, std::isCopyConstructible<decltype(other)>, std::isCopyAssignable<decltype(other)>,
+               std::isMoveConstructible<decltype(other)>, std::isNothrowMoveConstructible<decltype(other)>, " ", sizeof(Plain));
+  return 0;
+}

@@ -1094,7 +1094,9 @@ The converter's union for a std::variant has std::variant's API for the code it 
 `holds<T>()`, `getIf<T>()`, `emplace<T>(args...)`, `index()`, `size` (its number of alternatives) and `get<I>()`
 (`&`, `const&` and `&&`), what the stdlib's visit, variantSize and get<I> read, so a std::visit whose variant the
 converter cannot tell (it writes the others as a switch over the alternatives) visits the union as std::visit does. A
-union written in kpp has none of them, and visit or get of it is an error.
+union written in kpp has none of them, and visit or get of it is an error. A std::variant that no union can be declared
+for, a template's of its own types or of a pack, is the library's `std::Variant<Ts...>` (docs/stdlib/variant.md), a class
+with the same API, and so is one whose alternatives are an instance of such a template's.
 
 **8.6 Tests in the compiler.**
 ```

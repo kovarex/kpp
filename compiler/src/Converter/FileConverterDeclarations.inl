@@ -1585,8 +1585,9 @@
 
     // The variant an expression is declared as: a variable, parameter or member whose type is one of
     // the variant aliases (or a variant member itself), or a call of a function returning one.
-    // file: the one t is written in (its tokens are that file's), this one when none is given.
-    const VariantInfo* variantOfType(Type* t, const ParsedFile* file = nullptr)
+    // file: the one t is written in (its tokens are that file's), this one when none is given. library: set where the type
+    // is a std::variant that has no union, the library's std::Variant (collectAnonymousVariants).
+    const VariantInfo* variantOfType(Type* t, const ParsedFile* file = nullptr, bool* library = nullptr)
     {
       while (t && (t->kind == NodeKind::LRefType || t->kind == NodeKind::RRefType || t->kind == NodeKind::ConstType))
         t = t->kind == NodeKind::LRefType ? static_cast<LRefType*>(t)->referenced
@@ -1600,6 +1601,8 @@
           file = in.parsed;
         if (auto it = variants->byToken.find({file, t->token}); it != variants->byToken.end())
           return &variants->all[it->second];
+        if (library)
+          *library = true;
         if (file != in.parsed)
           return nullptr;
         uint32_t variantStart = UINT32_MAX, variantClose = 0;
@@ -1607,7 +1610,11 @@
         if (args.empty() || variantStart > t->token + 1) // (the type's own tokens: `std` or the `::` before it)
           return nullptr;
         auto it = variants->byKey.find(anonymousVariantKey(args, toks, text, variantScopesHere(), toks[t->token].offset));
-        return it == variants->byKey.end() ? nullptr : &variants->all[it->second];
+        if (it == variants->byKey.end())
+          return nullptr;
+        if (library)
+          *library = false;
+        return &variants->all[it->second];
       }
       if (!t || t->kind != NodeKind::NamedType || !static_cast<NamedType*>(t)->resolved)
         return nullptr;
@@ -2148,14 +2155,15 @@
       replace(toks[close].offset, toks[close].length, "))");
       counts.add("std container sizes written size_t");
     }
-    const VariantInfo* variantOfExpr(Expr* e)
+    // (library: as variantOfType's)
+    const VariantInfo* variantOfExpr(Expr* e, bool* library = nullptr)
     {
       if (!variants || !e)
         return nullptr;
       while (e->kind == NodeKind::ParenExpr)
         e = static_cast<ParenExpr*>(e)->inner;
       if (e->kind == NodeKind::UnaryExpr && P(static_cast<UnaryExpr*>(e)->op) == P::Amp)
-        return variantOfExpr(static_cast<UnaryExpr*>(e)->operand); // get_if<T>(&x)
+        return variantOfExpr(static_cast<UnaryExpr*>(e)->operand, library); // get_if<T>(&x)
       Decl* d = e->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(e)->resolved
               : e->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(e)->resolved
                                                 : nullptr;
@@ -2166,7 +2174,7 @@
                 : callee->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(callee)->resolved
                                                        : nullptr;
         if (f && f->kind == NodeKind::FunctionDecl)
-          return variantOfType(static_cast<FunctionDecl*>(f)->returnType, f->file);
+          return variantOfType(static_cast<FunctionDecl*>(f)->returnType, f->file, library);
       }
       if (d)
         if (auto it = variants->byDecl.find(d); it != variants->byDecl.end())
@@ -2175,7 +2183,7 @@
       // container's front() by its container's (OpenTTD's `for (const auto &cl : _default_climate_cargo[l])` of a
       // `std::variant<CargoLabel, int>` array's row).
       SeenType seen = typeOfExpr(e, 0);
-      return seen.type && !seen.first && !seen.iterator ? variantOfType(seen.type, seen.file) : nullptr;
+      return seen.type && !seen.first && !seen.iterator ? variantOfType(seen.type, seen.file, library) : nullptr;
     }
 
     // `std::get<T>(x)` and its relatives at token i (`std`): recorded with the call's arguments; run()

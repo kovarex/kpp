@@ -448,9 +448,11 @@
   // it in there (variantNameScope: the union's declaration writes it so, qualifiedAlternativeType), a class's own name
   // inside it as the class (`Outer::Outer` is Outer), no `::` before a name's first part. `std::variant<Item, char>` in
   // namespace geo is `geo::Item,char`, one in the global namespace `Item,char`, and `std::variant<geo::Item, char>` there
-  // `geo::Item,char` again.
+  // `geo::Item,char` again. A template's own variant, whose alternatives name its parameters (params), has each of them
+  // written after variantParameterMark (instanceOfVariantKey).
+  constexpr std::string_view variantParameterMark = "__kpp_parameter_";
   std::string anonymousVariantKey(const std::vector<std::pair<uint32_t, uint32_t>>& args, const std::vector<Token>& tk, std::string_view text,
-                                  const VariantScopes& scopes, uint32_t offset)
+                                  const VariantScopes& scopes, uint32_t offset, const std::set<std::string>* params = nullptr)
   {
     std::string key;
     for (auto [a0, a1] : args)
@@ -487,7 +489,9 @@
         }
         if (!name || !afterColons)
           flush();
-        if (name && !afterColons)
+        if (name && !afterColons && params && params->count(spelled))
+          spelled.insert(0, variantParameterMark);
+        else if (name && !afterColons)
         {
           std::string scope = variantNameScope(spelled, offset, scopes);
           // (a scope key's parts: `geo::Outer::` -> geo, ::, Outer, ::; an unnamed namespace's at the top, "::", none)
@@ -505,6 +509,42 @@
       key += (key.empty() ? "" : ",") + type;
     }
     return key;
+  }
+
+  // Whether key, a variant's alternatives, are an instance of pattern, those of a template's variant (anonymousVariantKey
+  // of each): each parameter in pattern stands for one text, its brackets paired, everywhere (bound: those found so far).
+  bool instanceOfVariantKey(std::string_view pattern, std::string_view key, std::map<std::string, std::string>& bound)
+  {
+    size_t at = pattern.find(variantParameterMark);
+    if (at == std::string_view::npos)
+      return pattern == key;
+    if (key.substr(0, at) != pattern.substr(0, at))
+      return false;
+    size_t end = at;
+    while (end < pattern.size() && isIdentChar(pattern[end]))
+      ++end;
+    std::string parameter(pattern.substr(at, end - at));
+    pattern.remove_prefix(end);
+    key.remove_prefix(at);
+    if (auto known = bound.find(parameter); known != bound.end())
+      return key.substr(0, known->second.size()) == known->second && instanceOfVariantKey(pattern, key.substr(known->second.size()), bound);
+    int depth = 0;
+    for (size_t n = 0; n < key.size(); ++n)
+    {
+      if (key[n] == '<' || key[n] == '(' || key[n] == '[')
+        ++depth;
+      else if (key[n] == '>' || key[n] == ')' || key[n] == ']')
+        --depth;
+      if (depth < 0 || (depth == 0 && key[n] == ','))
+        return false;
+      if (depth > 0)
+        continue;
+      std::map<std::string, std::string> further = bound;
+      further[parameter] = std::string(key.substr(0, n + 1));
+      if (instanceOfVariantKey(pattern, key.substr(n + 1), further))
+        return true;
+    }
+    return false;
   }
 
   // The local classes around a member of one (collectLocalVariants), outermost first: each as its function's body names
@@ -678,8 +718,8 @@
       uint32_t variantStart = 0, variantClose = 0;
       auto args = variantArgumentTokens(tk, text, type->token, d->endToken, variantStart, variantClose);
       // (A pack's, `std::variant<Titer...> iter;` (OpenTTD's TileIteratorWrapper): its alternatives have no names to list,
-      // and it is left as written, "'std::Variant' is not declared", not a union whose alternative is `{Titer,
-      // ::Titer...}`, a parse error, which stops every check after the checker.)
+      // and it is the library's std::Variant, not a union whose alternative is `{Titer, ::Titer...}`, a parse error, which
+      // stops every check after the checker.)
       bool pack = false;
       for (auto [a0, a1] : args)
         for (uint32_t k = a0; k < a1 && !pack; ++k)
@@ -709,7 +749,7 @@
   }
 
   // Where a file's anonymous variants are not looked for: the declarations collectVariants records (skipped), templates,
-  // by the names of their parameters (a variant of one is left as written), and in functions' bodies (bodies, from the
+  // by the names of their parameters (a variant of one is the library's), and in functions' bodies (bodies, from the
   // body's `{` to the function's end), by the names the body declares (bodyDeclaredNames).
   struct VariantScan
   {
@@ -745,7 +785,7 @@
   // The names that a function body's tokens from..to declare, which the global namespace, where an anonymous variant's
   // union is declared, does not see: its classes', enumerations' and unions' (an elaborated `struct Name *p` too), its
   // aliases' and typedefs', and what its using-declarations name; "*" where it has a using-directive, whose names are
-  // any. An anonymous variant there whose alternatives name one is left as written.
+  // any. An anonymous variant there whose alternatives name one is the library's std::Variant.
   std::set<std::string> bodyDeclaredNames(const std::vector<Token>& tk, std::string_view text, uint32_t from, uint32_t to)
   {
     std::set<std::string> names;
@@ -797,9 +837,12 @@
   // using-declarations (usingTargets) have their names find other types; a namespace's declarations count where the
   // file's translation units read them (namespaceNameFiles; includedInputs and readBeforeInEveryUnit: unitFilesOf).
   // (Until 2026-12-14 the same as written: the two were one union, its Item the first use's, and the other's values were
-  // built of that Item, where it was only default-constructed without an error.) Left as written
-  // ("'std::Variant' is not declared"): one in a template whose alternatives name its parameters, one in a function body
-  // whose alternatives name what the body declares (bodyDeclaredNames), of a pack, and one inside another.
+  // built of that Item, where it was only default-constructed without an error.) The library's std::Variant, a class of
+  // its alternatives, is one that no union can be declared for: one in a template whose alternatives name its parameters
+  // (Blender's `Vector<std::variant<IndexRange, Span<T>>, N> &r_segments`), or are a pack, one in a function body whose
+  // alternatives name what the body declares (bodyDeclaredNames), and one inside another. So is one whose alternatives
+  // are an instance of such a template's (`Vector<std::variant<IndexRange, Span<int64_t>>> segments`, which is passed to
+  // it): it is that template's type.
   void collectAnonymousVariants(const std::vector<ConvertInput>& inputs, const SymbolTable& symbols, const ScopeNames& scopeNames,
                                 const NamespaceDirectives& headerDirectives,
                                 const std::map<const ConvertInput*, std::vector<std::pair<std::string, std::string>>>& leaked,
@@ -871,14 +914,56 @@
     for (const VariantInfo& v : out.all)
       if (v.qualified == "::" + v.unionName)
         taken.insert(v.unionName);
+    // The alternatives of the templates' variants (anonymousVariantKey with their parameters). Not where each alternative
+    // is a parameter alone (`std::variant<A, B>`), of which every variant of as many would be an instance, or of a pack.
+    std::set<std::string> ofTemplates;
+    std::map<const ConvertInput*, VariantScan> scans;
+    for (const ConvertInput& in : inputs)
+    {
+      if (!in.parsed || in.parsed->isImported || in.c || !in.tokens || in.text.find("variant") == std::string_view::npos)
+        continue;
+      VariantScan& scan = scans[&in];
+      scanVariantRanges(in.parsed->decls, symbols, out, scan);
+      const std::vector<Token>& tk = *in.tokens;
+      auto spelled = [&](uint32_t k) { return in.text.substr(tk[k].offset, tk[k].length); };
+      for (const auto& [range, names] : scan.templates)
+        for (uint32_t k = range.first; k + 3 < range.second; ++k)
+        {
+          if (spelled(k) != "std" || !tk[k + 1].is(P::ColonColon) || spelled(k + 2) != "variant" || !tk[k + 3].is(P::Less))
+            continue;
+          std::set<std::string> params;
+          for (const auto& [around, more] : scan.templates)
+            if (around.first <= k && k < around.second)
+              params.insert(more.begin(), more.end());
+          uint32_t variantStart = 0, close = 0;
+          std::vector<std::pair<uint32_t, uint32_t>> args = variantArgumentTokens(tk, in.text, k, range.second, variantStart, close);
+          bool declares = false; // (an alias's, a typedef's or a member's: a union of its own)
+          for (auto [from, to] : scan.skipped)
+            declares = declares || (from <= k && k < to);
+          bool named = false, pack = false, ofParameters = false;
+          for (auto [from, to] : args)
+          {
+            named = named || to - from != 1 || !params.count(std::string(spelled(from)));
+            for (uint32_t j = from; j < to; ++j)
+            {
+              pack = pack || tk[j].is(P::Ellipsis);
+              ofParameters = ofParameters || (tk[j].getKind() == TokenKind::Identifier && params.count(std::string(spelled(j))));
+            }
+          }
+          if (variantStart == k && !declares && named && ofParameters && !pack)
+            ofTemplates.insert(anonymousVariantKey(args, tk, in.text, scopesOf(size_t(&in - inputs.data())), tk[k].offset, &params));
+        }
+    }
     for (const ConvertInput& in : inputs)
     {
       if (!in.parsed || in.parsed->isImported || in.c || !in.tokens)
         continue;
       const std::vector<Token>& tk = *in.tokens;
+      auto scanned = scans.find(&in);
+      if (scanned == scans.end())
+        continue; // (no variant)
       const VariantScopes scopes = scopesOf(size_t(&in - inputs.data()));
-      VariantScan scan;
-      scanVariantRanges(in.parsed->decls, symbols, out, scan);
+      VariantScan& scan = scanned->second;
       // (the aliases and typedefs of variants that a body declares, which have unions of their own: collectLocalVariants)
       for (const auto& [d, index] : out.byDecl)
         if (d && d->file == in.parsed)
@@ -935,6 +1020,16 @@
         }
         std::vector<VariantAlternative> alternatives = variantAlternatives(args, tk, in.text);
         std::string key = anonymousVariantKey(args, tk, in.text, scopes, tk[k].offset);
+        if (std::any_of(ofTemplates.begin(), ofTemplates.end(),
+                        [&](const std::string& pattern)
+                        {
+                          std::map<std::string, std::string> bound;
+                          return instanceOfVariantKey(pattern, key, bound);
+                        }))
+        {
+          k = close;
+          continue;
+        }
         AnonymousVariantUse use;
         use.start = start;
         use.close = close;

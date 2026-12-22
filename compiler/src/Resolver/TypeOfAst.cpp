@@ -450,8 +450,8 @@ auto GlobalScope::Impl::typeTrait(const NamePart& part, const TypeContext& ctx, 
   }
   if (name == "VariantAlternative")
   {
-    // VariantAlternative<I, U>: the type of the typed union U's I-th alternative (design.md 8.5),
-    // as std::variant_alternative_t<I, V> is of a variant.
+    // VariantAlternative<I, U>: the type of the typed union U's I-th alternative (design.md 8.5), or of a
+    // std::Variant<Ts...>, the I-th of Ts (docs/stdlib/variant.md), as std::variant_alternative_t<I, V> is of a variant.
     if (part.templateArgs.size() != 2 || !isTypeNode(part.templateArgs[1]))
       return types.unknown();
     const Ty* index = templateArgument(constantReading(part.templateArgs[0]), nullptr, ctx, depth);
@@ -459,6 +459,11 @@ auto GlobalScope::Impl::typeTrait(const NamePart& part, const TypeContext& ctx, 
     if (!index || index->kind != TyKind::Value || !u || !u->isKnown() || types.isDependent(u))
       return types.unknown(); // dependent still: settled under the instantiation
     u = types.unqualified(types.stripRef(u));
+    if (u->kind == TyKind::Class && u->decl && u->decl == variantDecl())
+    {
+      Span<const Ty*> of = u->args.size() == 1 && u->args[0] && u->args[0]->kind == TyKind::Pack ? u->args[0]->args : u->args;
+      return index->value >= 0 && uint64_t(index->value) < of.size() ? of[size_t(index->value)] : types.unknown();
+    }
     ClassDecl* def = u->kind == TyKind::Class ? classDefinition(u) : nullptr;
     if (!def || !def->isTypedUnion || index->value < 0 || uint64_t(index->value) >= def->alternatives.size())
       return types.unknown();

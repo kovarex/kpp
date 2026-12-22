@@ -1,0 +1,120 @@
+// A std::Variant that no union can be declared for is the library's std::Variant, a class of its alternatives: one whose
+// alternatives name a template's parameters (Blender's List<T>, `std::Variant<Span<T>, const T *> values() const`), a
+// pack's, and one of a function's own class. So is one whose alternatives are an instance of a template's, as it is passed
+// to that template (BLI_unique_sorted_indices.hh's `Vector<std::Variant<IndexRange, Span<T>>, N> &r_segments`, called
+// with a `Vector<std::Variant<IndexRange, Span<int64_t>>>`). Every other one is a union of the program's still.
+
+namespace geo {
+struct Range { i32 start; i32 size; };
+template <typename T> struct Span { const T* data; i32 size; };
+
+template <typename T> struct List
+{
+  std::Vector<T> items;
+  T single;
+
+  std::Variant<Span<T>, const T*> values() const
+  {
+    if (!this->items.empty()) return Span<T>{this->items.data(), i32(this->items.size())};
+    return &this->single;
+  }
+
+  T sum() const
+  {
+    const std::Variant<Span<T>, const T*> values = this->values();
+    T total = T();
+    if (const auto* span = std::getIf<Span<T>>(&values)) {
+      for (i32 i = 0; i < span->size; ++i) total += span->data[i];
+    }
+    else if (const auto* one = std::getIf<const T*>(&values)) total = **one;
+    return total;
+  }
+};
+
+template <typename T> void split(Span<T> values, std::Vector<std::Variant<Range, Span<T>>>& segments)
+{
+  segments.push_back(Range{0, 1});
+  segments.push_back(values);
+}
+}
+
+i32 sumOf(const std::Vector<std::Variant<geo::Range, geo::Span<i32>>>& segments)
+{
+  i32 sum = 0;
+  for (const std::Variant<geo::Range, geo::Span<i32>>& segment : segments) {
+    if (std::holdsAlternative<geo::Range>(segment)) sum += 10 * std::get<geo::Range>(segment).size;
+    else sum += std::get<geo::Span<i32>>(segment).data[1];
+  }
+  return sum;
+}
+
+template <typename... Ts> struct Slot
+{
+  std::Variant<Ts...> held;
+  i32 index() const { return i32(this->held.index()); }
+};
+
+i32 ofItsOwn(i32 n)
+{
+  struct Pair { i32 a; i32 b; };
+  std::Variant<Pair, i32> held = Pair{n, n + 1};
+  i32 sum = std::visit([](const auto& value) -> i32 { return i32(sizeof(value)); }, held);
+  held = 5;
+  return sum + std::get<i32>(held);
+}
+
+i32 area(const RangeOrInt& shape) { return ((shape) == ::RangeOrInt::Int) ? (shape)[::RangeOrInt::Int] : 0; }
+
+i32 main()
+{
+  geo::List<i32> list;
+  list.single = 7;
+  i32 total = list.sum();
+  list.items = {1, 2, 3};
+  total += list.sum();
+  std::Vector<std::Variant<geo::Range, geo::Span<i32>>> segments;
+  i32 values[3] = {4, 5, 6};
+  geo::split<i32>(geo::Span<i32>{values, 3}, segments);
+  total += sumOf(segments);
+  geo::List<f64> doubles;
+  doubles.single = 2.5;
+  total += i32(2 * doubles.sum());
+  Slot<geo::Range, geo::Span<i32>> slot;
+  slot.held = segments[1];
+  total += 100 * slot.index();
+  total += ofItsOwn(1) + area(3);
+  return total == 7 + 6 + 10 + 5 + 5 + 100 + 8 + 5 + 3 ? 0 : 1;
+}
+
+union enum RangeOrInt
+{
+  { {Range, geo::Range}, {Int, i32} }
+  template<typename Other> requires (std::isSame<Other, RangeOrInt>)
+  bool operator==(const Other& other) const
+  {
+    for constexpr (auto a : alternatives(RangeOrInt))
+      if (*this == a.tag)
+        return other == a.tag && (*this)[a] == other[a];
+    return false;
+  }
+  template<typename T>
+  T& get() { for constexpr (auto a : alternatives(RangeOrInt)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  const T& get() const { for constexpr (auto a : alternatives(RangeOrInt)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  bool holds() const { for constexpr (auto a : alternatives(RangeOrInt)) if constexpr (std::isSame<a.type, T>) return *this == a.tag; return false; }
+  template<typename T>
+  T* getIf() { for constexpr (auto a : alternatives(RangeOrInt)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T>
+  const T* getIf() const { for constexpr (auto a : alternatives(RangeOrInt)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T, typename... Args>
+  T& emplace(Args&&... args) { for constexpr (auto a : alternatives(RangeOrInt)) if constexpr (std::isSame<a.type, T>) { this->~RangeOrInt(); new (this) RangeOrInt(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }
+  usize index() const { return usize(this->tag()); }
+  static constexpr i32 size = 2;
+  template<i32 I>
+  std::VariantAlternative<I, RangeOrInt>& get() & { for constexpr (auto a : alternatives(RangeOrInt)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  const std::VariantAlternative<I, RangeOrInt>& get() const& { for constexpr (auto a : alternatives(RangeOrInt)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  std::VariantAlternative<I, RangeOrInt>&& get() && { for constexpr (auto a : alternatives(RangeOrInt)) if constexpr (i32(a.tag) == I) return std::move((*this)[a]); }
+};
