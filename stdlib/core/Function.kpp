@@ -303,6 +303,66 @@ decltype(auto) invokeMember(M member, T&& object, Args&&... args)
   }
 }
 
+// std::is_nothrow_invocable_v and is_nothrow_invocable_r_v: isInvocable and isInvocableR, and no function that
+// invoke(f, args...) calls may throw, the conversion of its result to R among them.
+template<typename F, typename... Args>
+constexpr bool invokesWithoutThrowing()
+{
+  if constexpr (isMemberPointer<RemoveCvRef<F>>)
+    return invokesMemberWithoutThrowing<F, Args...>();
+  else if constexpr (isInvocable<F, Args...>)
+    return noexcept(declval<F>()(declval<Args>()...));
+  else
+    return false;
+}
+
+template<typename M, typename T, typename... Args>
+constexpr bool invokesMemberWithoutThrowing()
+{
+  using Class = typename MemberPointerClass<RemoveCvRef<M>>::Type;
+  if constexpr (isMemberFunctionPointer<RemoveCvRef<M>> && !isInvocable<M, T, Args...>)
+    return false;
+  else if constexpr (isMemberFunctionPointer<RemoveCvRef<M>>)
+  {
+    if constexpr (isBaseOf<Class, Decay<T>>)
+      return noexcept((declval<T>().*declval<M>())(declval<Args>()...));
+    else if constexpr (IsReferenceWrapper<Decay<T>>::value)
+      return noexcept((declval<T>().get().*declval<M>())(declval<Args>()...));
+    else
+      return noexcept(((*declval<T>()).*declval<M>())(declval<Args>()...));
+  }
+  else if constexpr (sizeof...(Args) != 0)
+    return false;
+  else if constexpr (isBaseOf<Class, Decay<T>> || IsReferenceWrapper<Decay<T>>::value)
+    return true;
+  else
+    return noexcept(*declval<T>());
+}
+
+template<typename F, typename... Args>
+constexpr bool isNothrowInvocable = invokesWithoutThrowing<F, Args...>();
+template<typename F, typename... Args>
+struct IsNothrowInvocable : BoolConstant<isNothrowInvocable<F, Args...>> {};
+
+template<typename F, typename... Args>
+InvokeResult<F, Args...> invokeResultOf() noexcept; // (never called)
+
+template<typename R, typename F, typename... Args>
+constexpr bool invokesToWithoutThrowing()
+{
+  if constexpr (!isInvocableR<R, F, Args...>)
+    return false;
+  else if constexpr (isVoid<R>)
+    return isNothrowInvocable<F, Args...>;
+  else
+    return isNothrowInvocable<F, Args...> && noexcept(takeNoexcept<R>(invokeResultOf<F, Args...>()));
+}
+
+template<typename R, typename F, typename... Args>
+constexpr bool isNothrowInvocableR = invokesToWithoutThrowing<R, F, Args...>();
+template<typename R, typename F, typename... Args>
+struct IsNothrowInvocableR : BoolConstant<isNothrowInvocableR<R, F, Args...>> {};
+
 // What notFn(f) gives (std::not_fn's call wrapper): a copy of f, whose call with args is !invoke(f, args...), the
 // copy as const and as much an rvalue as the wrapper is. Specified in docs/stdlib/function.md.
 template<typename F>

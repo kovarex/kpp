@@ -1,0 +1,174 @@
+// spec: isDestructible, isNothrowDestructible, hasVirtualDestructor, hasUniqueObjectRepresentations, isTriviallyConstructible, isUnion, isScopedEnum, isCompound, isBoundedArray, isUnboundedArray, isNothrowConvertible, isNothrowConstructible, isNothrowAssignable, isNothrowInvocable and isNothrowInvocableR are C++'s traits of those names, each with its class form
+// found by: Blender: any_invocable.h of abseil asks std::is_nothrow_invocable(_r), BLI_cpp_type_make.hh is_destructible_v and is_trivially_constructible_v, BLI_compute_context.hh has_unique_object_representations_v (until 2026-12-22 not declared)
+struct Plain
+{
+  i32 a = 0;
+  i32 b;
+};
+
+struct Small
+{
+  i32 a;
+  i16 b;
+  i16 c;
+};
+
+struct Padded
+{
+  i32 a;
+  i8 b;
+};
+
+struct Derived : Small
+{
+  i64 more;
+};
+
+struct Fraction
+{
+  f32 value;
+};
+
+struct Bits
+{
+  u32 low : 12;
+  u32 high : 20;
+};
+
+struct FewBits
+{
+  u32 low : 12;
+};
+
+union Either
+{
+  i32 whole;
+  u8 bytes[4];
+};
+
+union Uneven
+{
+  i32 whole;
+  u8 byte;
+};
+
+struct Empty {};
+
+class Hidden
+{
+public:
+  static Hidden* make();
+
+private:
+  ~Hidden() {}
+};
+
+class Kept
+{
+protected:
+  ~Kept() {}
+};
+
+class OfKept : public Kept {};
+
+class HoldsKept
+{
+public:
+  Kept* pointer = nullptr;
+  Kept value;
+};
+
+struct Gone
+{
+  ~Gone() = delete;
+};
+
+struct HoldsGone
+{
+  Gone gone;
+};
+
+struct Loud
+{
+  Loud() {}
+  implicit Loud(i32) {}
+  implicit Loud(const char*) noexcept {}
+  ~Loud() noexcept(false) {}
+  Loud& operator=(i32) { return this; }
+  Loud& operator=(const char*) noexcept { return this; }
+};
+
+struct Quiet
+{
+  implicit Quiet(i32) {}
+  implicit Quiet(const char*) noexcept {}
+  Quiet& operator=(i32) { return this; }
+  Quiet& operator=(const char*) noexcept { return this; }
+};
+
+class Shape
+{
+public:
+  virtual ~Shape() = default;
+  virtual i32 sides() const { return 0; }
+};
+
+enum Old : i32 { OldOne };
+enum class New { One };
+
+struct Call
+{
+  i32 value = 1;
+
+  i32 operator()(i32 x) { return x; }
+  i32 operator()(i32 x) const noexcept { return x; }
+  i32 loud() { return this.value; }
+  i32 silent() const noexcept { return this.value; }
+};
+
+i32 plain(i32 x) { return x; }
+i32 quiet(i32 x) noexcept { return x; }
+
+template<typename... Values>
+void show(const char* name, Values... values)
+{
+  std::print(name, ":");
+  (std::print(" ", i32(values)), ...);
+  std::println();
+}
+
+i32 main()
+{
+  show("destructible", std::isDestructible<i32>, std::isDestructible<i32&>, std::isDestructible<void>, std::isDestructible<i32()>, std::isDestructible<i32[]>, std::isDestructible<Plain[2]>,
+       std::isDestructible<std::String>, std::isDestructible<Hidden>, std::isDestructible<Kept>, std::isDestructible<OfKept>, std::isDestructible<HoldsKept>, std::isDestructible<Gone>, std::isDestructible<HoldsGone>);
+  show("nothrow destructible", std::isNothrowDestructible<i32>, std::isNothrowDestructible<Loud>, std::isNothrowDestructible<Loud&>, std::isNothrowDestructible<std::String>, std::isNothrowDestructible<Hidden>);
+  show("virtual destructor", std::hasVirtualDestructor<Shape>, std::hasVirtualDestructor<Plain>, std::hasVirtualDestructor<i32>);
+  show("unique", std::hasUniqueObjectRepresentations<i32>, std::hasUniqueObjectRepresentations<f32>, std::hasUniqueObjectRepresentations<bool>, std::hasUniqueObjectRepresentations<const char*>,
+       std::hasUniqueObjectRepresentations<i32&>, std::hasUniqueObjectRepresentations<New>, std::hasUniqueObjectRepresentations<u8[3]>);
+  show("unique classes", std::hasUniqueObjectRepresentations<Plain>, std::hasUniqueObjectRepresentations<Small>, std::hasUniqueObjectRepresentations<Padded>, std::hasUniqueObjectRepresentations<Padded[2]>,
+       std::hasUniqueObjectRepresentations<Derived>, std::hasUniqueObjectRepresentations<Fraction>, std::hasUniqueObjectRepresentations<Bits>, std::hasUniqueObjectRepresentations<FewBits>,
+       std::hasUniqueObjectRepresentations<Either>, std::hasUniqueObjectRepresentations<Uneven>, std::hasUniqueObjectRepresentations<Empty>, std::hasUniqueObjectRepresentations<std::String>, std::hasUniqueObjectRepresentations<Shape>);
+  show("trivially constructible", std::isTriviallyConstructible<i32>, std::isTriviallyConstructible<Plain>, std::isTriviallyConstructible<Small>, std::isTriviallyConstructible<Small, const Small&>,
+       std::isTriviallyConstructible<Small, Small>, std::isTriviallyConstructible<i32, f64>, std::isTriviallyConstructible<const i32&, i32&>, std::isTriviallyConstructible<std::String, const std::String&>,
+       std::isTriviallyConstructible<Quiet, i32>, std::isTriviallyConstructible<i32, const char*>);
+  show("kinds", std::isUnion<Either>, std::isUnion<Plain>, std::isUnion<i32>, std::isScopedEnum<New>, std::isScopedEnum<Old>, std::isScopedEnum<i32>, std::isCompound<Plain>, std::isCompound<i32*>, std::isCompound<i32>,
+       std::isBoundedArray<i32[3]>, std::isBoundedArray<i32[]>, std::isBoundedArray<i32>, std::isUnboundedArray<i32[]>, std::isUnboundedArray<i32[3]>);
+  show("nothrow convertible", std::isNothrowConvertible<i32, f64>, std::isNothrowConvertible<i32, Quiet>, std::isNothrowConvertible<const char*, Quiet>, std::isNothrowConvertible<const char*, Loud>,
+       std::isNothrowConvertible<void, void>, std::isNothrowConvertible<i32, void>, std::isNothrowConvertible<Plain, i32>);
+  show("nothrow constructible", std::isNothrowConstructible<Quiet, i32>, std::isNothrowConstructible<Quiet, const char*>, std::isNothrowConstructible<Loud, const char*>, std::isNothrowConstructible<i32, f32>,
+       std::isNothrowConstructible<const Quiet&, Quiet>, std::isNothrowConstructible<Quiet, Plain>, std::isNothrowConstructible<i32[2]>);
+  show("nothrow assignable", std::isNothrowAssignable<Quiet&, i32>, std::isNothrowAssignable<Quiet&, const char*>, std::isNothrowAssignable<i32&, f64>, std::isNothrowAssignable<i32, i32>);
+  auto lambda = [](i32 x) noexcept { return x; };
+  auto noisy = [](i32 x) { return x; };
+  show("nothrow invocable", std::isNothrowInvocable<decltype(plain), i32>, std::isNothrowInvocable<decltype(quiet), i32>, std::isNothrowInvocable<decltype(&quiet), i32>, std::isNothrowInvocable<Call&, i32>,
+       std::isNothrowInvocable<const Call&, i32>, std::isNothrowInvocable<const Call&, std::String>, std::isNothrowInvocable<decltype(lambda), i32>, std::isNothrowInvocable<decltype(noisy), i32>, std::isNothrowInvocable<i32>);
+  show("of members", std::isNothrowInvocable<decltype(&Call::loud), Call&>, std::isNothrowInvocable<decltype(&Call::silent), const Call&>, std::isNothrowInvocable<decltype(&Call::silent), Call*>,
+       std::isNothrowInvocable<decltype(&Call::value), Call&>, std::isNothrowInvocable<decltype(&Call::silent), Call&, i32>, std::isNothrowInvocable<decltype(&Call::silent), std::ReferenceWrapper<Call>>);
+  show("with a result", std::isNothrowInvocableR<i64, decltype(quiet), i32>, std::isNothrowInvocableR<Quiet, decltype(quiet), i32>, std::isNothrowInvocableR<void, decltype(quiet), i32>,
+       std::isNothrowInvocableR<std::String, decltype(quiet), i32>, std::isNothrowInvocableR<i64, decltype(plain), i32>);
+  show("classes", std::IsDestructible<Gone>::value, std::IsNothrowDestructible<i32>::value, std::HasVirtualDestructor<Shape>::value, std::HasUniqueObjectRepresentations<Small>::value,
+       std::IsTriviallyConstructible<Small>::value, std::IsUnion<Either>::value, std::IsScopedEnum<New>::value, std::IsCompound<i32>::value, std::IsBoundedArray<i32[3]>::value, std::IsUnboundedArray<i32[3]>::value,
+       std::IsNothrowConvertible<i32, f64>::value, std::IsNothrowConstructible<Quiet, i32>::value, std::IsNothrowAssignable<i32&, f64>::value, std::IsNothrowInvocable<decltype(quiet), i32>::value,
+       std::IsNothrowInvocableR<void, decltype(plain), i32>::value);
+  return 0;
+}

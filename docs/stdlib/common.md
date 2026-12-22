@@ -227,7 +227,16 @@ and no private or protected base; a struct with constructors is none, though it 
 design.md 30). And isTrivial (std::is_trivial_v, [class.prop] 2: trivially copyable with a trivial default
 constructor; a class with only other constructors is trivial, as it keeps its implicit default one, design.md 29),
 isStandardLayout (std::is_standard_layout_v, [class.prop] 3) and isPod (std::is_pod_v, deprecated in C++20 but there:
-trivial and standard layout; the converter writes clang's `__is_pod(T)` as std::isPod). core/TypeTraits.kpp has
+trivial and standard layout; the converter writes clang's `__is_pod(T)` as std::isPod). And isUnion (a class declared
+`union`, no `union enum`), isDestructible (a reference, a scalar, or a class whose destructor, an implicit one's
+bases' and members' too, is neither deleted nor kept from the code outside it), isNothrowDestructible,
+hasVirtualDestructor (a class with a virtual function has one, design.md 23b), hasUniqueObjectRepresentations
+(trivially copyable, with neither padding nor a float in it, so that equal values are equal bytes) and
+isTriviallyConstructible<T, Args...> (no constant, an error, for a class built member by member from given values).
+core/TypeTraits.kpp has isScopedEnum (an enumeration that does not convert to an integer), isCompound, isBoundedArray,
+isUnboundedArray, isNothrowConvertible, isNothrowConstructible, isNothrowAssignable and core/Function.kpp
+isNothrowInvocable and isNothrowInvocableR: the trait without Nothrow, and no function the conversion, construction,
+assignment or call makes may throw. core/TypeTraits.kpp has
 each boolean trait's class form, named as the trait in UpperCamelCase (IsIntegral, IsPointer, IsBaseOf<Base, Derived>,
 IsInvocable<F, Args...>, IsInvocableR<R, F, Args...>, IsConstructible, IsEnum, IsConvertible, IsAssignable, ...:
 std::is_integral and the rest): a class of its own derived from BoolConstant of the trait's value, as C++'s is from

@@ -732,6 +732,17 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
     ClassDecl* def = classDefinition(types.unqualified(one()));
     return !def || def->keyword != Kw::union_ || def->isTypedUnion;
   }
+  // std::is_union_v: a class declared `union` (a `union enum` is a class of kpp's).
+  if (name == "isUnion")
+  {
+    const Ty* t = one();
+    if (!t || !t->isKnown() || types.isDependent(t))
+      return std::nullopt;
+    if (types.unqualified(t)->kind != TyKind::Class)
+      return false;
+    ClassDecl* def = classDefinition(types.unqualified(t));
+    return def ? std::optional<bool>(def->keyword == Kw::union_ && !def->isTypedUnion) : std::nullopt;
+  }
   if (name == "isTypedUnion") // a `union enum` (design.md 8.5)
   {
     const Ty* t = one() ? types.unqualified(one()) : nullptr;
@@ -1161,6 +1172,52 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
     return u->kind == TyKind::Class ? aggregateClass(u) : std::optional<bool>(false);
   }
   if (name == "isTriviallyDestructible") return one() ? triviallyDestructible(one()) : std::nullopt;
+  if (name == "isDestructible") return one() ? destructible(one()) : std::nullopt;
+  if (name == "isNothrowDestructible")
+  {
+    std::optional<bool> ends = one() ? destructible(one()) : std::nullopt;
+    if (!ends || !*ends || one()->isReference())
+      return ends;
+    std::optional<bool> throws = destructorMayThrow(one());
+    return throws ? std::optional<bool>(!*throws) : std::nullopt;
+  }
+  if (name == "hasVirtualDestructor")
+  {
+    const Ty* t = one();
+    if (!t || !t->isKnown() || types.isDependent(t))
+      return std::nullopt;
+    if (types.unqualified(t)->kind != TyKind::Class)
+      return false;
+    return classDefinition(types.unqualified(t)) ? std::optional<bool>(hasVirtualDestructor(types.unqualified(t))) : std::nullopt;
+  }
+  if (name == "hasUniqueObjectRepresentations") return one() ? uniqueObjectRepresentations(one()) : std::nullopt;
+  // std::is_trivially_constructible_v<T, Args...>: `T x(args...)` calls no function that is not trivial. Decided for no
+  // arguments, for one of T's own class and for a scalar or a reference; a class made from anything else by a
+  // constructor of its own is none, and what builds one member by member is not decided here.
+  if (name == "isTriviallyConstructible")
+  {
+    if (a.empty())
+      return std::nullopt;
+    if (a.size() == 1)
+      return traitValue("isTriviallyDefaultConstructible", a);
+    std::optional<bool> constructs = traitValue("isConstructible", a);
+    if (!constructs || !*constructs)
+      return constructs;
+    const Ty* to = types.unqualified(types.stripRef(a[0]));
+    const Ty* from = types.unqualified(types.stripRef(a[1]));
+    if (a[0]->isReference() || to->kind != TyKind::Class)
+      return from->kind != TyKind::Class || from == to || isBaseClass(to, from); // (else a conversion function of from's class)
+    if (a.size() == 2 && from == to)
+    {
+      bool move = a[1]->kind != TyKind::LRef && !types.stripRef(a[1])->isConst;
+      return traitValue(move ? "isTriviallyMoveConstructible" : "isTriviallyCopyConstructible", {to});
+    }
+    if (!classDefinition(to))
+      return std::nullopt;
+    bool ambiguous = false;
+    FunctionDecl* f = chooseConstructor(to, std::vector<const Ty*>(a.begin() + 1, a.end()), nullptr, nullptr, false, &ambiguous);
+    return f && !ambiguous ? std::optional<bool>(false) : std::nullopt;
+  }
   if (name == "destructorMayThrow") return one() ? destructorMayThrowUncached(one()) : std::nullopt; // (no trait of the language: destructorMayThrow's cache)
   // (These three define a variable, which is also destroyed: a destructor of its own is no trivial
   // construction, [meta.unary.prop] is_constructible.)
@@ -1338,7 +1395,9 @@ auto GlobalScope::Impl::isBoolTraitName(uint32_t symbol) -> bool
          n == "isTriviallyMoveAssignable" || n == "isMemberPointer" || n == "isMemberFunctionPointer" || n == "isMemberObjectPointer" ||
          n == "isInvocable" || n == "isInvocableR" || n == "isLvalueReference" || n == "isRvalueReference" || n == "isVolatile" ||
          n == "isObject" || n == "isScalar" || n == "isEmpty" || n == "isDefaultConstructible" || n == "isAggregate" ||
-         n == "isTrivial" || n == "isStandardLayout" || n == "isPod";
+         n == "isTrivial" || n == "isStandardLayout" || n == "isPod" || n == "isUnion" || n == "isDestructible" ||
+         n == "isNothrowDestructible" || n == "hasVirtualDestructor" || n == "hasUniqueObjectRepresentations" ||
+         n == "isTriviallyConstructible";
 }
 
 auto GlobalScope::Impl::classDefinition(const Ty* t) -> ClassDecl*
@@ -2337,6 +2396,136 @@ auto GlobalScope::Impl::triviallyDestructible(const Ty* t, int depth) -> std::op
       return r;
   }
   return true;
+}
+
+auto GlobalScope::Impl::destructible(const Ty* t, const ClassDecl* derived, int depth) -> std::optional<bool>
+{
+  if (!t || !t->isKnown() || types.isDependent(t) || depth > maxNestedLevels)
+    return std::nullopt;
+  if (t->isReference())
+    return true;
+  if (types.unqualified(t)->isUnboundedArray())
+    return false; // `int[]`: no object of it to destroy
+  if (closureWithCaptures(t))
+    return true; // (it holds what was built, which is destructible)
+  TrivialSubject s = trivialSubject(t);
+  if (!s.cls)
+    return s.answer; // a scalar is, void and a function are not
+  ClassDecl* def = classDefinition(s.cls);
+  if (!def)
+    return std::nullopt;
+  if (FunctionDecl* d = eligibleDestructor(def, s.cls))
+  {
+    if ((d->flags & DF_Delete) || d->access == Access::Private || (d->access == Access::Protected && !derived))
+      return false;
+    if (!defaultedWhereDeclared(d))
+      return true; // (its own body, which the class's code destroys the parts in)
+  }
+  // An implicit or defaulted one is deleted where a base's or a member's is, or is not reached from the class ([class.dtor] 7).
+  std::vector<const Ty*> parts;
+  if (!directBases(s.cls, def, parts))
+    return std::nullopt;
+  size_t baseCount = parts.size();
+  if (!fieldTypes(s.cls, def, parts))
+    return std::nullopt;
+  for (size_t i = 0; i < parts.size(); ++i)
+  {
+    if (const Ty* au = types.unqualified(parts[i]); au->kind == TyKind::Array && au->count == 0)
+      continue; // a flexible array member: no elements of its own to destroy
+    std::optional<bool> r = destructible(parts[i], i < baseCount ? def : nullptr, depth + 1);
+    if (!r || !*r)
+      return r;
+  }
+  return true;
+}
+
+auto GlobalScope::Impl::uniqueObjectRepresentations(const Ty* t, int depth) -> std::optional<bool>
+{
+  if (!t || !t->isKnown() || types.isDependent(t) || depth > maxNestedLevels)
+    return std::nullopt;
+  if (t->isReference())
+    return false;
+  const Ty* u = types.unqualified(t);
+  while (u->kind == TyKind::Array && u->inner)
+    u = types.unqualified(u->inner);
+  switch (u->kind)
+  {
+    case TyKind::Bool: case TyKind::Char: case TyKind::Int: case TyKind::Enum: case TyKind::Pointer:
+      return true;
+    case TyKind::MemberPointer: // (a member function's adjustment is an int beside an eight byte address on Windows: padding)
+      return !u->inner || u->inner->kind != TyKind::Function || !msvcAbi || constSizeOf(u, 0) == std::optional<int64_t>(8) ? std::optional<bool>(true) : std::optional<bool>(false);
+    case TyKind::Class: break;
+    case TyKind::Lambda: case TyKind::Unknown: case TyKind::Param: case TyKind::DependentMember: case TyKind::Auto: case TyKind::Pack:
+      return std::nullopt;
+    default: return false; // a float (two zeros, many NaNs), a vector, nullptr_t, void, a function
+  }
+  ClassDecl* def = classDefinition(u);
+  if (!def)
+    return std::nullopt;
+  std::optional<bool> copyable = triviallyCopyable(u);
+  if (!copyable || !*copyable)
+    return copyable;
+  if (std::optional<bool> polymorphic = polymorphicClass(u); !polymorphic || *polymorphic)
+    return polymorphic ? std::optional<bool>(false) : std::nullopt;
+  if (def->isTypedUnion)
+    return std::nullopt; // (its tag and the bytes of its smaller alternatives: not decided here)
+  // Its bases and members fill it: the bits of each, a bit-field's own width, add up to the class's.
+  std::optional<int64_t> whole = constSizeOf(u, 0);
+  std::vector<const Ty*> bases;
+  if (!whole || !directBases(u, def, bases))
+    return std::nullopt;
+  int64_t held = 0;
+  for (const Ty* b : bases)
+  {
+    if (classDeclaredEmpty(types.unqualified(b), 0))
+      continue;
+    std::optional<bool> r = uniqueObjectRepresentations(b, depth + 1);
+    std::optional<int64_t> size = r && *r ? constSizeOf(b, 0) : std::nullopt;
+    if (!size)
+      return r && !*r ? r : std::nullopt;
+    held += *size * 8;
+  }
+  Subst sub = substFor(u);
+  for (Decl* m : membersRead(def))
+  {
+    const Ty* mt = nullptr;
+    Expr* width = nullptr;
+    if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef | DF_Friend)))
+    {
+      mt = declaredTypeOf(m, sub.pairs.empty() ? nullptr : &sub, 0);
+      width = static_cast<VariableDecl*>(m)->bitfield;
+      if (width && static_cast<VariableDecl*>(m)->name.empty())
+        continue; // (an unnamed bit-field is padding)
+    }
+    else if (ClassDecl* anonymous = m->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(m) : nullptr;
+             anonymous && anonymous->name.empty() && anonymous->isDefinition)
+      mt = types.classType(m, u->args);
+    else
+      continue;
+    std::optional<bool> r = uniqueObjectRepresentations(mt, depth + 1);
+    if (!r || !*r)
+      return r;
+    std::optional<int64_t> bits = constSizeOf(mt, 0);
+    if (bits)
+      bits = *bits * 8;
+    if (width)
+    {
+      DeclContext dc;
+      declContextFor(m, dc);
+      bits = constEval(width, TypeContext{dc.scope, &dc.params, sub.pairs.empty() ? nullptr : &sub, m->file ? m->file->tokens : nullptr, m->file ? m->file->text : std::string_view()}, 0);
+    }
+    if (!bits)
+      return std::nullopt;
+    if (def->keyword == Kw::union_)
+    {
+      if (*bits != *whole * 8)
+        return false; // (a member of a union as large as the union)
+      held = *bits;
+    }
+    else
+      held += *bits;
+  }
+  return held == *whole * 8;
 }
 
 auto GlobalScope::Impl::destructorMayThrow(const Ty* t) -> std::optional<bool>

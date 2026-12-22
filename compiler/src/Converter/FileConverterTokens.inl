@@ -5454,7 +5454,14 @@
             {"__is_same", "std::isSame"}, {"__is_scalar", "std::isScalar"}, {"__is_signed", "std::isSigned"},
             {"__is_standard_layout", "std::isStandardLayout"}, {"__is_trivial", "std::isTrivial"},
             {"__is_trivially_copyable", "std::isTriviallyCopyable"}, {"__is_trivially_destructible", "std::isTriviallyDestructible"},
-            {"__is_unsigned", "std::isUnsigned"}, {"__is_void", "std::isVoid"}, {"__is_volatile", "std::isVolatile"}};
+            {"__is_unsigned", "std::isUnsigned"}, {"__is_void", "std::isVoid"}, {"__is_volatile", "std::isVolatile"},
+            {"__is_union", "std::isUnion"}, {"__is_scoped_enum", "std::isScopedEnum"}, {"__is_compound", "std::isCompound"},
+            {"__is_bounded_array", "std::isBoundedArray"}, {"__is_unbounded_array", "std::isUnboundedArray"},
+            {"__is_destructible", "std::isDestructible"}, {"__is_nothrow_destructible", "std::isNothrowDestructible"},
+            {"__has_virtual_destructor", "std::hasVirtualDestructor"},
+            {"__has_unique_object_representations", "std::hasUniqueObjectRepresentations"},
+            {"__is_trivially_constructible", "std::isTriviallyConstructible"},
+            {"__is_nothrow_constructible", "std::isNothrowConstructible"}, {"__is_nothrow_assignable", "std::isNothrowAssignable"}};
           if (auto trait = builtinTraits.find(spelling(i)); trait != builtinTraits.end())
             if (uint32_t close = closingParenToken(i + 1); close != UINT32_MAX)
             {

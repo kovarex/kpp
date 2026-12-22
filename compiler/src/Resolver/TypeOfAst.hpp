@@ -436,6 +436,16 @@
   // (a closure with captures, a class without definition, a type not known).
   std::optional<bool> standardLayout(const Ty* t, int depth = 0);
 
+  // isDestructible ([meta.unary.prop]): a reference, a scalar, or a class whose destructor code outside it may call, neither
+  // deleted nor private or protected, an implicit one with every base's and member's (a base's may be protected: derived is
+  // the class it is destroyed in); an array of such with a bound.
+  std::optional<bool> destructible(const Ty* t, const ClassDecl* derived = nullptr, int depth = 0);
+
+  // hasUniqueObjectRepresentations ([meta.unary.prop]): trivially copyable, and two objects have the same value only with the
+  // same bytes: an integer, a character, a bool, an enumeration, a pointer; a class whose bases and members are such
+  // and leave no padding (a union, each of whose members is as large as it is); an array of such. No float.
+  std::optional<bool> uniqueObjectRepresentations(const Ty* t, int depth = 0);
+
   // Whether T(), for a t defaultConstructible says is built, throws nothing ([except.spec] 8, the
   // destruction aside): a class by its declared default constructor's noexcept and its default
   // arguments, else by the implicit one's parts, the bases and members it builds and the default

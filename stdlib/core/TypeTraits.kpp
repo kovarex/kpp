@@ -142,6 +142,107 @@ template<typename T>
 struct IsStandardLayout : BoolConstant<isStandardLayout<T>> {};
 template<typename T>
 struct IsTrivial : BoolConstant<isTrivial<T>> {};
+template<typename T>
+struct IsUnion : BoolConstant<isUnion<T>> {};
+template<typename T>
+struct IsDestructible : BoolConstant<isDestructible<T>> {};
+template<typename T>
+struct IsNothrowDestructible : BoolConstant<isNothrowDestructible<T>> {};
+template<typename T>
+struct HasVirtualDestructor : BoolConstant<hasVirtualDestructor<T>> {};
+template<typename T>
+struct HasUniqueObjectRepresentations : BoolConstant<hasUniqueObjectRepresentations<T>> {};
+template<typename T, typename... Args>
+struct IsTriviallyConstructible : BoolConstant<isTriviallyConstructible<T, Args...>> {};
+
+// std::is_compound_v: every type but the fundamental ones.
+template<typename T>
+constexpr bool isCompound = !isFundamental<T>;
+template<typename T>
+struct IsCompound : BoolConstant<isCompound<T>> {};
+
+// std::is_scoped_enum_v: an enumeration whose values do not convert to integers.
+template<typename T>
+constexpr bool isScopedEnum = isEnum<T> && !isConvertible<T, i64>;
+template<typename T>
+struct IsScopedEnum : BoolConstant<isScopedEnum<T>> {};
+
+// std::is_bounded_array_v and is_unbounded_array_v: `T[N]`, `T[]`.
+template<typename T>
+constexpr bool isBoundedArray = false;
+template<typename T, usize N>
+constexpr bool isBoundedArray<T[N]> = true;
+template<typename T>
+constexpr bool isUnboundedArray = false;
+template<typename T>
+constexpr bool isUnboundedArray<T[]> = true;
+template<typename T>
+struct IsBoundedArray : BoolConstant<isBoundedArray<T>> {};
+template<typename T>
+struct IsUnboundedArray : BoolConstant<isUnboundedArray<T>> {};
+
+// std::is_nothrow_convertible_v: isConvertible, and no function the conversion calls may throw.
+template<typename T>
+void takeNoexcept(T) noexcept; // (never called)
+
+template<typename From, typename To>
+constexpr bool convertsWithoutThrowing()
+{
+  if constexpr (!isConvertible<From, To>)
+    return false;
+  else if constexpr (isVoid<To>)
+    return true;
+  else
+    return noexcept(takeNoexcept<To>(declval<From>()));
+}
+
+template<typename From, typename To>
+constexpr bool isNothrowConvertible = convertsWithoutThrowing<From, To>();
+template<typename From, typename To>
+struct IsNothrowConvertible : BoolConstant<isNothrowConvertible<From, To>> {};
+
+// std::is_nothrow_constructible_v and is_nothrow_assignable_v: isConstructible and isAssignable, and no function that is
+// called may throw (the constructed object's destructor among them, as in C++).
+template<typename T, typename From>
+constexpr bool bindsWithoutThrowing()
+{
+  if constexpr (isConvertible<From, T>)
+    return noexcept(takeNoexcept<T>(declval<From>())); // (a temporary that the reference is bound to is constructed)
+  else
+    return noexcept(static_cast<T>(declval<From>()));
+}
+
+template<typename T, typename... Args>
+constexpr bool constructsWithoutThrowing()
+{
+  if constexpr (!isConstructible<T, Args...>)
+    return false;
+  else if constexpr (isArray<T>)
+    return constructsWithoutThrowing<RemoveAllExtents<T>, Args...>();
+  else if constexpr (isReference<T>)
+    return bindsWithoutThrowing<T, Args...>();
+  else
+    return noexcept(T(declval<Args>()...));
+}
+
+template<typename T, typename... Args>
+constexpr bool isNothrowConstructible = constructsWithoutThrowing<T, Args...>();
+template<typename T, typename... Args>
+struct IsNothrowConstructible : BoolConstant<isNothrowConstructible<T, Args...>> {};
+
+template<typename T, typename U>
+constexpr bool assignsWithoutThrowing()
+{
+  if constexpr (!isAssignable<T, U>)
+    return false;
+  else
+    return noexcept(declval<T>() = declval<U>());
+}
+
+template<typename T, typename U>
+constexpr bool isNothrowAssignable = assignsWithoutThrowing<T, U>();
+template<typename T, typename U>
+struct IsNothrowAssignable : BoolConstant<isNothrowAssignable<T, U>> {};
 
 // std::invoke_result_t: the type of invoke(f, args...) for an F and Args (a callable's result, a member pointer's too).
 template<typename F, typename... Args>
