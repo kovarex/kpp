@@ -1,0 +1,36 @@
+// spec: a default argument has no object ([dcl.fct.default] 8): each call evaluates it in its own function, so `this` there would be the caller's object, whatever its class; a member's size needs none and is named by the class
+// error: this_in_a_default_argument_is_error.kpp:14: error: `this` in a default argument, which each call evaluates, where `this` is the caller's own object or none ([dcl.fct.default] 8): give the value in an overload without this parameter
+// error: this_in_a_default_argument_is_error.kpp:15: error: `this` in a default argument, which each call evaluates
+// error: this_in_a_default_argument_is_error.kpp:16: error: `this` in a default argument, which each call evaluates
+// error: this_in_a_default_argument_is_error.kpp:17: error: `this` in a default argument, which each call evaluates
+// error: this_in_a_default_argument_is_error.kpp:18: error: `this` in a default argument, which each call evaluates
+// error: this_in_a_default_argument_is_error.kpp:21: error: `this` in a default argument, which each call evaluates
+// error: this_in_a_default_argument_is_error.kpp:24: error: weight is a data member: write `This::weight`, not `weight` (design.md 23c)
+struct Box
+{
+  i32 weight = 5;
+  static constexpr i32 scale = 3;
+  i32 heaviest() const { return this.weight * 2; }
+  i32 scaled(i32 by = this.weight) const { return this.weight * by; }
+  i32 lifted(i32 by = this.heaviest()) const { return this.weight + by; }
+  static i32 weighed(i32 by = this.weight) { return by; }
+  template<typename T> T shared(T by = T(this.weight)) const { return by; }
+  auto weigher() const { return [](i32 by = this.weight) { return by; }; }
+  i32 held() const
+  {
+    auto weigh = [&this](i32 by = this.weight) { return this.weight + by; };
+    return weigh() + this.sized();
+  }
+  i32 sized(i32 by = i32(sizeof(weight))) const { return by; }
+  i32 named(i32 by = i32(sizeof(This::weight)) + This::scale) const { return by; }
+};
+struct Room
+{
+  i32 weight = 100;
+  i32 all() const { Box b; return b.scaled() + b.lifted() + Box::weighed() + b.shared<i32>() + b.weigher()() + b.held() + b.named() + this.weight; }
+};
+i32 main()
+{
+  std::println(Room().all());
+  return 0;
+}

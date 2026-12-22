@@ -3234,15 +3234,16 @@ A member is named through the class, so that a new local or global never changes
   lookup is made again outside every class around the code, Walker::bareMemberRule).
 - **Where it does not apply** (a constructor's `:` list always means this object): the member a member initializer
   names (`: speed(speed)` is the member from the parameter), `using` declarations, and the types in declarations. The
-  initializer's arguments, default member initializers, default arguments and lambda bodies are code and need `this.`
-  or `This::`. "The types in declarations" are those where `this` is no value: a parameter's type, a data member's type
-  and a function's leading return type keep a bare name as the member (`char bytes[limit];`, `decltype(limit) f();`). A
-  trailing return type is code, where `this` is in scope: a bare name there follows the rule, as in the body. A
-  requires-expression follows the rule too, as the code around it does: the global, or the error, never a requirement
-  silently unmet. Which names the rule takes is a mark the parser's last step sets (QualifiedName::requiresThis),
-  because the evaluator meets a name in an array bound or a template argument before the walk has been there; every
-  reader of the name applies it: the walk, the evaluator, a template argument and a constant the parser read as a type
-  (`Box<limit>`, `sizeof(limit)`).
+  initializer's arguments, default member initializers and lambda bodies are code and need `this.` or `This::`. So are
+  default arguments, which need `This::`: they have no object, as in C++ ([dcl.fct.default] 8), each call evaluating
+  them in its own function, and `this` in one is an error. "The types in declarations" are those where `this` is no
+  value: a parameter's type, a data member's type and a function's leading return type keep a bare name as the member
+  (`char bytes[limit];`, `decltype(limit) f();`). A trailing return type is code, where `this` is in scope: a bare
+  name there follows the rule, as in the body. A requires-expression follows the rule too, as the code around it does:
+  the global, or the error, never a requirement silently unmet. Which names the rule takes is a mark the parser's last
+  step sets (QualifiedName::requiresThis), because the evaluator meets a name in an array bound or a template argument
+  before the walk has been there; every reader of the name applies it: the walk, the evaluator, a template argument
+  and a constant the parser read as a type (`Box<limit>`, `sizeof(limit)`).
 - **Whose code:** all kpp code, programs, the stdlib and libraries. Imported C and C++ headers are exempt, so C++
   libraries stay usable.
 - **Converting code:** `--this-pointer` keeps C++'s `this` (the pointer, a bare name a member) in the program's own
