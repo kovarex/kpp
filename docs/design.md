@@ -2864,8 +2864,9 @@ core language", "Grammar parseable without name lookup").
   end, or a binary operator that cannot start an operand (`==`, `!=`, `&&`, `||`, `?`, `/`, `%`, `|`, `^`, `=`, `<`,
   `<=`, `<<`, `<=>`); so `f(a<b, c>(d))` is a call of the template a, and `f(a < b, c > d)` passes two comparisons. An
   argument that can only be a type (`v<const T*>`) makes it a template-id whatever follows; one with `&&` or `||` at
-  its top level makes it a comparison. With the comparison chains an error, the guess can never pick a silent wrong
-  reading: `a < b > c` is an error either way.
+  its top level makes it a comparison (the converter writes such an argument of C++'s in parentheses, `Condition<(a ==
+  b && c == d)>::test()`). With the comparison chains an error, the guess can never pick a silent wrong reading: `a < b
+  > c` is an error either way.
 - **The most vexing parse, by scope.** In a body `T x(...)` is always a variable, `T x();` too (value-initialized,
   where C++ declares a function); a body declares no function. At namespace and class scope `T f(...)` is always a
   function, and a variable there is written with `=` or `{}` (`Widget global{1, 2};`). kpp's own sources only: the

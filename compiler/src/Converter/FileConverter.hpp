@@ -102,6 +102,31 @@
     };
     // Whether another converted file includes this one (a source included by another: its macros are that file's too).
     bool includedElsewhere = false;
+    // The `>` (or `>>`) that ends the template arguments whose `<` is token k; UINT32_MAX where none does.
+    uint32_t templateArgumentsEnd(uint32_t k) const
+    {
+      int angle = 0, nested = 0;
+      for (; k < toks.size(); ++k)
+      {
+        const Token& t = toks[k];
+        if (t.is(P::LParen) || t.is(P::LBracket) || t.is(P::LBrace))
+          ++nested;
+        else if (t.is(P::RParen) || t.is(P::RBracket) || t.is(P::RBrace))
+        {
+          if (--nested < 0)
+            return UINT32_MAX;
+        }
+        else if (nested == 0 && t.is(P::Less))
+          ++angle;
+        else if (nested == 0 && t.is(P::Greater) && --angle == 0)
+          return k;
+        else if (nested == 0 && t.is(P::Shr) && (angle -= 2) <= 0)
+          return angle < 0 ? UINT32_MAX : k;
+        else if (nested == 0 && t.is(P::Semi))
+          return UINT32_MAX;
+      }
+      return UINT32_MAX;
+    }
     // The `>` (or `>>`) that ends the template arguments of the qualified name starting at token k (`TVariantSize_V<T>`,
     // `A::B<C<D>>`), its last part's; UINT32_MAX where its last part has none.
     uint32_t templateIdEnd(uint32_t k) const
@@ -115,33 +140,10 @@
         ++k;
         if (k < toks.size() && toks[k].is(P::Less))
         {
-          int angle = 0, nested = 0;
-          for (; k < toks.size(); ++k)
-          {
-            const Token& t = toks[k];
-            if (t.is(P::LParen) || t.is(P::LBracket) || t.is(P::LBrace))
-              ++nested;
-            else if (t.is(P::RParen) || t.is(P::RBracket) || t.is(P::RBrace))
-            {
-              if (--nested < 0)
-                return UINT32_MAX;
-            }
-            else if (nested == 0 && t.is(P::Less))
-              ++angle;
-            else if (nested == 0 && t.is(P::Greater) && --angle == 0)
-              break;
-            else if (nested == 0 && t.is(P::Shr) && (angle -= 2) <= 0)
-            {
-              if (angle < 0)
-                return UINT32_MAX;
-              break;
-            }
-            else if (nested == 0 && t.is(P::Semi))
-              return UINT32_MAX;
-          }
-          if (k >= toks.size())
+          last = templateArgumentsEnd(k);
+          if (last == UINT32_MAX)
             return UINT32_MAX;
-          last = k++;
+          k = last + 1;
         }
         if (k < toks.size() && toks[k].is(P::ColonColon))
         {

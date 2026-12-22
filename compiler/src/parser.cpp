@@ -1538,9 +1538,14 @@ namespace
           typeOnly = typeOnly || typeOnlyArgument(scratch[i]) || scratch[i]->kind == NodeKind::PackType || // nor is `b...` compared
                      (scratch[i] && scratch[i]->kind == NodeKind::NamedType && static_cast<NamedType*>(scratch[i])->name.parts.size() == 1 &&
                       !static_cast<NamedType*>(scratch[i])->name.parts[0].hasTemplateArgs && isKppNumberName(spelling(toks[scratch[i]->token])));
+        // (C++ input: `Condition<(a == b) && (c == d)>::test()`, whose arguments C++ reads by the template's name: a `<`
+        // written against a name, as a template's is and a comparison's hardly, and a `>` before `::` and a name, which hardly
+        // compares with a global. The converter writes the parentheses that kpp's own reading asks for.)
+        bool logicalList = sawLogical && !isKpp() && !isC() && at(P::ColonColon) && atIdent(1) && save > 0 &&
+                           toks[save].offset == toks[save - 1].offset + toks[save - 1].length;
         if (binaryOnly || typeOnly)
           ok = true;
-        else if (!plausible || sawLogical)
+        else if (!plausible || (sawLogical && !logicalList))
           ok = false;
         // (C++ input: arguments that do not parse make no template-id, and the `<` is a comparison, as C++'s name lookup
         // finds: OpenTTD's landscape.cpp, `x + y < (int)TILE_SIZE ? (TILE_SIZE - x - y) >> 1 : ...`, whose conditional
@@ -1558,6 +1563,8 @@ namespace
           ok = false;
           ambiguousShift = true;
         }
+        if (ok && logicalList && !typeOnly)
+          out.logicalArgumentLists.push_back(save);
       }
       if (!ok)
       {

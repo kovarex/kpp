@@ -4912,6 +4912,48 @@
       }
     }
 
+    // The arguments of a template argument list with `&&` or `||` at their top level, which kpp reads as a comparison
+    // (design.md 22) and C++, which knows the template, as its arguments (ParsedFile::logicalArgumentLists): in parentheses,
+    // as rtm's vector4f.h `rtm_impl::static_condition<(comp0 == mix4::a || comp0 == mix4::x) && (comp1 == mix4::b || ...)>::test()`
+    // is, 17 "'test' is not declared" of kpp's check of Unreal until 2026-12-22.
+    void parenthesizeLogicalTemplateArguments()
+    {
+      for (uint32_t open : std::set<uint32_t>(in.parsed->logicalArgumentLists.begin(), in.parsed->logicalArgumentLists.end()))
+      {
+        uint32_t close = open > 0 ? templateArgumentsEnd(open) : UINT32_MAX;
+        bool logical = false;
+        for (uint32_t k = open + 1, first = k, nested = 0, angle = 0; close != UINT32_MAX && k <= close; ++k)
+        {
+          const Token& t = toks[k];
+          if (k == close || (nested == 0 && angle == 0 && t.is(P::Comma)))
+          {
+            if (logical)
+            {
+              insertBefore(toks[first].offset, "(");
+              insert(endOffset(k - 1), ")");
+              counts.add("template arguments with && or || written in parentheses");
+            }
+            first = k + 1;
+            logical = false;
+          }
+          else if (t.is(P::LParen) || t.is(P::LBracket) || t.is(P::LBrace))
+            ++nested;
+          else if (t.is(P::RParen) || t.is(P::RBracket) || t.is(P::RBrace))
+            --nested;
+          else if (nested > 0)
+            continue;
+          else if (t.is(P::Less))
+            ++angle;
+          else if (t.is(P::Greater))
+            --angle;
+          else if (t.is(P::Shr))
+            angle -= 2;
+          else if (angle == 0 && (t.is(P::AndAnd) || t.is(P::OrOr)))
+            logical = true;
+        }
+      }
+    }
+
     // A variable template's value with an operator after it that kpp's parse takes for a comparison's
     // (`TVariantSize_V<Variant0> * EncodeIndices(Rest...)`, Unreal's TVariantMeta.h: `a < b > *c`, design.md 22;
     // C++ knows the name for a template's, kpp's parse reads no declarations): in parentheses, after which the
@@ -5058,6 +5100,7 @@
                    int((fileScopeDirectives ? fileScopeDirectives->size() : 0) + (fileScopeUsings ? fileScopeUsings->size() : 0)));
       }
       parenthesizeShiftsAfterLess();
+      parenthesizeLogicalTemplateArguments();
       parenthesizeVariableTemplatesBeforeOperators();
       for (uint32_t i = 0; i + 2 < toks.size(); ++i)
       {
