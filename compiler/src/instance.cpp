@@ -265,6 +265,11 @@ Decl* InstanceCopier::decl(const Decl* d)
       decls[const_cast<Decl*>(d)] = c;
       if (d != root) // the instantiated function's own parameters are what its arguments bind: kept
         c->templateParams = declList(c->templateParams);
+      if (d == bodiless)
+      {
+        c->body = nullptr;
+        c->ctorInits = {};
+      }
       c->returnType = type(c->returnType);
       c->name = name(c->name);
       c->params = declList(c->params);

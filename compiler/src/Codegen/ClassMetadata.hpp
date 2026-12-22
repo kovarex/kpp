@@ -326,7 +326,8 @@
       currentArgs = &classArgs;
       currentFile = v->file;
       initializerOf = v;
-      emit(init);
+      OwnNodes own(*this);
+      emit(nodesOfInitializer(v, init, classArgs));
     }
 
     // `m.initializer` (design.md 8.3): the default value of field, a data member of the class the descriptor bt

@@ -22328,9 +22328,14 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       std::optional<ElementClosure> elementWalked; // (in an instance's walk, which binds the packs to the element: forEachElement)
       if (!elementBinding && activeSubst && expandedPacks && expansionWhole && !expansionTrail.empty())
         elementWalked.emplace(l, *expandedPacks, Impl::argumentsOf(*expansionWhole), expansionTrail.back());
+      // What the lambda can see, kept for typing its body for each call, or, of one written outside any function whose call
+      // operator may be emitted on its own, for each element of an expansion in it (GlobalScope::retypeLambdaFor), and for its
+      // default arguments, which a call anywhere uses (GlobalScope::closurePlace).
+      const bool keepsEnvironment = generic || l->ownFunction ||
+                                    std::any_of(l->params.begin(), l->params.end(), [](Decl* p) { return static_cast<ParamDecl*>(p)->defaultValue; });
       LocalStack environment = LocalStack::unknown();
-      if (generic)
-        environment = locals; // what the body can see, kept for typing it for each call
+      if (keepsEnvironment)
+        environment = locals;
       size_t mark = locals.mark();
       NamesScope names(*this, "the lambda's parameters and captures");
       for (const LambdaCapture& cap : l->captures)
@@ -22362,7 +22367,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         auto copy = [&](size_t i) {
           if (std::optional<Impl::CapturedAs> noted = capturedAt(i, l))
             seenAs.push_back(*noted);
-          if (pushCopy(i, l->isMutable) && generic)
+          if (pushCopy(i, l->isMutable) && keepsEnvironment)
             environment.items.push_back(locals.items.back());
         };
         auto outer = [&](uint32_t symbol) -> std::optional<size_t> {
@@ -22546,7 +22551,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         else
           impl.capturedAs.insert_or_assign(lambdaTy, std::move(seenAs));
       }
-      if (generic && !closuresKept)
+      if (keepsEnvironment && !closuresKept)
       {
         Impl::LambdaEnv env;
         env.lambda = l;

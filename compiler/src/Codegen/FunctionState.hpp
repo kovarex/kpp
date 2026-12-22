@@ -21,11 +21,22 @@
     // and codegen calls it instead of choosing again. False for a lambda's call operator emitted on
     // demand and a destructor thunk: codegen chooses there itself.
     bool choicesRecorded = false;
-    // A generic lambda's call operator emitted from a private copy of its instance's body (one with
-    // pack expansions or a `for constexpr` over a pack, retyped per element): that copy and the
-    // lambda's type, which retypeForElement retypes instead of currentFunction. Null otherwise.
-    LambdaExpr* retypedLambda = nullptr;
-    const Ty* retypedLambdaTy = nullptr;
+    // What the code being emitted is typed again in for each element of a pack expansion or a `for constexpr`
+    // (retypeForElement), a copy no other thread reads: currentFunction's own body, but for
+    struct Retyped
+    {
+      // a lambda's call operator emitted from a private copy of its body (a generic one's instance's, or one that a constant
+      // holds): that copy and the lambda's type;
+      LambdaExpr* lambda = nullptr;
+      const Ty* lambdaTy = nullptr;
+      // the code of an initializer or a default argument (OwnNodes), which is no part of the function that uses it: the copy of
+      // the initializer of variable, or the declaration of the function called with it. Both null where nothing in it is retyped.
+      bool outsideFunction = false;
+      VariableDecl* variable = nullptr;
+      Expr* initializer = nullptr;
+      FunctionDecl* called = nullptr;
+    };
+    Retyped retyped;
   };
 
   // What emitting a function's body builds up, from nothing for each function.

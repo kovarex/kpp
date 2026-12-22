@@ -1,0 +1,38 @@
+// spec: the function of a lambda that a constant holds as a pointer, `static constexpr i32 (*sum)() = [] { ... };` of a class template, of a function template or of no template, types an expansion in its body for each element
+i32 one = 1; // (no constant)
+constexpr i32 pick(i32 v) { return v; }
+constexpr i32 pick(f64 v) { return 20 * i32(v); }
+constexpr i32 pick(i8 v) { return 300 * i32(v); }
+template<typename... Is> constexpr i32 total(Is... is) { return (0 + ... + is); }
+
+template<typename... Ts> struct Table
+{
+  static constexpr i32 (*sum)() = [] { return total(pick(Ts(one))...); };
+  static constexpr i32 (*fold)() = [] { return (0 + ... + pick(Ts(one))); };
+  static constexpr i32 (*nested)() = [] { return total((pick(Ts(one)) * total(pick(Ts(one))...))...); };
+  static constexpr i32 (*both[])(i32) = {
+    [](i32 v) { i32 n = 0; ((n = n * v + pick(Ts(one))), ...); return n; },
+    [](i32 v) { auto inner = [&] { return total(pick(Ts(one))...) * v; }; return inner() + v; },
+  };
+};
+struct Entry { i32 (*call)(i32); i32 times; };
+template<typename... Ts> constexpr Entry entry = {[](i32 v) { return total(pick(Ts(one))...) + v; }, i32(sizeof...(Ts))};
+
+template<typename... Ts> i32 inFunction()
+{
+  static constexpr i32 (*sum)() = [] { return total(pick(Ts(one))...); };
+  static constexpr i32 (*fold)() = [] { return (0 + ... + pick(Ts(one))); };
+  static constexpr i32 (*lambda)() = [] { return [] { return total(pick(Ts(one))...); }(); };
+  return sum() + 3 * fold() + 5 * lambda() + (0 + ... + pick(Ts(one)));
+}
+
+i32 main()
+{
+  std::println(Table<i8, i32>::sum(), " ", Table<f64>::sum(), " ", Table<>::sum());
+  std::println(Table<i8, i32>::fold(), " ", Table<f64>::fold(), " ", Table<>::fold());
+  std::println(Table<i8, i32>::nested(), " ", Table<f64, i32>::nested());
+  std::println(Table<i8, i32>::both[0](2), " ", Table<i8, i32>::both[1](2), " ", Table<f64, i8>::both[0](3), " ", Table<f64, i8>::both[1](3));
+  std::println(entry<i8, i32>.call(4) * entry<i8, i32>.times, " ", entry<f64>.call(4));
+  std::println(inFunction<i8, i32>(), " ", inFunction<f64>(), " ", inFunction<f64, i8, i32>());
+  return 0;
+}

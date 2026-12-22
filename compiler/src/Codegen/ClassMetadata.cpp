@@ -2534,7 +2534,8 @@ auto codegen::Emitter::memberInitializerAlone(const Ty* bt, VariableDecl* field,
     initializerOf = field;
     initializerAloneAt = at;
     initializerAloneOf = field;
-    initializeFrom(slot, t, init, field, scalarContext(t, field->bracedInit));
+    OwnNodes own(*this);
+    initializeFrom(slot, t, nodesOfInitializer(field, init, classArgs), field, scalarContext(t, field->bracedInit));
   }
   else if (isClass(t))
     defaultConstruct(slot, t, at);

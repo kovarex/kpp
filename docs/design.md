@@ -4152,7 +4152,11 @@ claim-once record keyed by (declaration, arguments in any order, `this` type), b
   instantiation's closure types, and its nodes the types the instantiation's walk wrote. A copy holding what that walk
   made of its own (a local class or enum, a tuple-like binding's hidden variables, a call's arguments arranged by
   type) is copied again without the types and walked; KPP_CHECK_PRIVATE_COPY=1 compares each copy that kept them with
-  one walked so.
+  one walked so. Code that is written outside a function's body and typed per element has such a copy too, for each
+  place that emits it: a data member's, a static member's or a global's initializer (privateInitializer), a function's
+  default arguments (privateDefaultArguments), a lambda's call operator and default arguments (privateLambdaInstance).
+  It is typed again there alone, never the function that uses it (Emitter::OwnNodes), and under the arguments of the
+  instance that it is written in, whichever function calls (a lambda's: GlobalScope::closurePlace).
 
 **Member bodies where they are used.** A class instance's member bodies are copied and typed where they are used, as
 C++ instantiates a member function's definition ([temp.inst] 11): a call, an operator, range-for's begin/end,
