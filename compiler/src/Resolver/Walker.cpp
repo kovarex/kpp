@@ -16788,7 +16788,12 @@ auto GlobalScope::Impl::Walker::forEachElement(const std::vector<Decl*>& packs, 
 
 auto GlobalScope::Impl::Walker::typedForElement(const Node* pattern) const -> bool
 {
-  return pattern && (pattern == elementPattern || !inElementPattern);
+  if (!pattern || pattern == elementPattern || !inElementPattern)
+    return pattern;
+  // (Until 2026-12-23 not a pattern between the outermost one and the one emitted: typed with its packs whole, it typed the
+  // one emitted, inside it, for the last element each time, silently: `total((pick(ts) * total((pick(ts) +
+  // total(pick(ts)...))...))...)` gave numbers from nowhere for an i8 and an i32.)
+  return patternsAround && std::any_of(patternsAround->begin(), patternsAround->end(), [&](const auto& around) { return around.first == pattern; });
 }
 
 auto GlobalScope::Impl::Walker::elementOf(const Node* pattern) const -> uint32_t

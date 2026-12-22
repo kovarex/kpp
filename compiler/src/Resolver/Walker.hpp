@@ -1050,7 +1050,7 @@
     // of an expansion's pattern; null for any other capture (`[&args...]` every element, an init-capture, `this`).
     Decl* capturedElementPack(const LambdaCapture& cap);
     // Whether an expansion's or a fold's pattern is typed for the one element the code generator
-    // emits: the pattern it names (elementPattern), or any outside such a pattern.
+    // emits: the pattern it names (elementPattern), one around that (patternsAround), or any outside such a pattern.
     bool typedForElement(const Node* pattern) const;
     // Which element it is typed for (expansionTrail): elementIndex, or a pattern's around it its own.
     uint32_t elementOf(const Node* pattern) const;
