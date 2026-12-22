@@ -1645,7 +1645,8 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
         // `sizeof(buffer<5>)`: a variable template's for these arguments.
         if (named->kind == NodeKind::VariableDecl && !named->templateParams.empty() && s->type && s->type->kind == NodeKind::NamedType &&
             static_cast<NamedType*>(s->type)->name.last().hasTemplateArgs)
-          t = variableTemplateType(static_cast<VariableDecl*>(named), static_cast<NamedType*>(s->type)->name.last(), ctx);
+          t = variableTemplateType(static_cast<VariableDecl*>(named), static_cast<NamedType*>(s->type)->name.last(), ctx, nullptr,
+                                   qualifier.pairs.empty() ? nullptr : &qualifier);
         else
           t = declaredTypeOf(named, qualifier.pairs.empty() ? ctx.subst : &qualifier, depth + 1);
       }
@@ -7563,11 +7564,15 @@ auto GlobalScope::Impl::constDesignated(Expr* x, const TypeContext& ctx, int dep
         // `diagonal<4>` ran on an unset object (constStaticPlace, "a condition the compiler cannot evaluate yet").
         Lookup l = throughNamespaceUsing(lookupQualified(n->name, ctx.scope, ctx.locals, depth + 1, ctx.subst, ctx.elementPacks, ctx.elementIndex), depth);
         VariableDecl* primary = primaryVariableTemplate(l);
-        Subst chosen, bound;
-        if (!primary || !variableTemplateSource(primary, n->name.last(), ctx, depth + 1, false, chosen, nullptr, &bound))
+        if (!primary)
           return std::nullopt;
         a.target.decl = primary;
         a.target.owner = constInstanceOf(primary, n->name, ctx, depth);
+        Subst chosen, bound, classes;
+        if (a.target.owner)
+          classes = substFor(a.target.owner);
+        if (!variableTemplateSource(primary, n->name.last(), ctx, depth + 1, false, chosen, nullptr, &bound, a.target.owner ? &classes : nullptr))
+          return std::nullopt;
         for (const Subst::Pair& p : bound.pairs)
           a.target.args.push_back({p.param, p.type});
       }

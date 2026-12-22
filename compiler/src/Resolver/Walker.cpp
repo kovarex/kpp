@@ -4354,7 +4354,7 @@ auto GlobalScope::Impl::Walker::bindingType(VariableDecl* v, uint32_t symbol) ->
   return unknown(Why::Unsupported);
 }
 
-auto GlobalScope::Impl::Walker::typeOfResolvedName(const Lookup& l, const NamePart& lastPart, Expr* e) -> const Ty*
+auto GlobalScope::Impl::Walker::typeOfResolvedName(const Lookup& l, const NamePart& lastPart, Expr* e, const Subst* enclosing) -> const Ty*
 {
   Decl* d = l.decl;
   if (!d)
@@ -4371,7 +4371,7 @@ auto GlobalScope::Impl::Walker::typeOfResolvedName(const Lookup& l, const NamePa
       if (lastPart.hasTemplateArgs && !d->templateParams.empty())
       {
         std::string unsatisfied;
-        if (const Ty* t = impl.variableTemplateType(static_cast<VariableDecl*>(d), lastPart, ctx(), &unsatisfied))
+        if (const Ty* t = impl.variableTemplateType(static_cast<VariableDecl*>(d), lastPart, ctx(), &unsatisfied, enclosing))
           return t; // `two_v<int>`: T is int here
         if (!unsatisfied.empty())
         {
@@ -4826,6 +4826,10 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
             return memberThroughThis(l, impl.namedFunctionType(f, impl.declaredTypeOf(f, &both, 0), &both));
           }
         }
+        // `Bits<u64>::value<i8>` of `template<typename U> static constexpr U value`: its own arguments beside the instance's.
+        // Until 2026-12-22 the instance's alone, "a local of unknown type" for `auto x = Bits<u64>::value<i8>;`.
+        if (l.decl->kind == NodeKind::VariableDecl && e->name.last().hasTemplateArgs && !l.decl->templateParams.empty())
+          return memberThroughThis(l, typeOfResolvedName(l, e->name.last(), e, &s));
         return memberThroughThis(l, impl.namedFunctionType(l.decl, impl.declaredTypeOf(l.decl, &s, 0), &s));
       }
     // `Fast::Enum::True` with an enum declared in a class template: that instance's enumerator.

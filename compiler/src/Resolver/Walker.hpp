@@ -733,7 +733,8 @@
     // (A tuple-like binding names a variable of its own: tupleBindings.)
     const Ty* bindingType(VariableDecl* v, uint32_t symbol);
 
-    const Ty* typeOfResolvedName(const Lookup& l, const NamePart& lastPart, Expr* e);
+    // (enclosing: the arguments of the class instance a qualifier names, for its member variable template)
+    const Ty* typeOfResolvedName(const Lookup& l, const NamePart& lastPart, Expr* e, const Subst* enclosing = nullptr);
 
     // The type of a template parameter named as a value or a type: what activeSubst binds it to,
     // a constant parameter's value as its type, and in the pattern of one element's expansion
