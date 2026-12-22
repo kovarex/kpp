@@ -8815,18 +8815,44 @@ auto GlobalScope::Impl::Walker::bindOperatorOperands(FunctionDecl* callee, bool 
         bindTemplateAddresses(operands[i], pt);
 }
 
-auto GlobalScope::Impl::Walker::setHasFunctionOf(const OverloadSetArgument& set, const Ty* target) -> bool
+auto GlobalScope::Impl::Walker::argumentsOfEntry(const OverloadSetArgument& set, const Decl* d) -> Subst
 {
-  Subst qs = set.name->name.qualified() ? impl.qualifierSubst(set.name->name, ctx(), 0, set.set.foundIn) : Subst{};
+  if (!set.name->name.qualified())
+    return Subst{};
+  const bool member = d->parent && d->parent->kind == NodeKind::ClassDecl && d->parent->ownScope;
+  return impl.qualifierSubst(set.name->name, ctx(), 0, member ? d->parent->ownScope : set.set.foundIn);
+}
+
+auto GlobalScope::Impl::Walker::chosenOfSet(const OverloadSetArgument& set, const Ty* target, bool& several) -> std::pair<FunctionDecl*, const Ty*>
+{
+  std::vector<Impl::FunctionOfTarget> matching;
+  std::vector<const Ty*> typed;
   for (const Entry& e : *set.set.overloads)
     if (e.decl && e.decl->kind == NodeKind::FunctionDecl && e.decl->templateParams.empty())
-      if (const Ty* t = impl.namedFunctionType(e.decl, impl.declaredTypeOf(e.decl, qs.empty() ? activeSubst : &qs, 0), qs.empty() ? activeSubst : &qs);
-          t == target || impl.losesNoexcept(t, target))
-        return true;
+    {
+      Subst qs = argumentsOfEntry(set, e.decl);
+      const Subst* args = qs.empty() ? activeSubst : &qs;
+      const Ty* t = impl.namedFunctionType(e.decl, impl.declaredTypeOf(e.decl, args, 0), args);
+      if (t != target && !impl.losesNoexcept(t, target))
+        continue;
+      matching.push_back({static_cast<FunctionDecl*>(e.decl), args ? *args : Subst{}});
+      typed.push_back(t);
+    }
+  // (Until 2026-12-22 functions of one type were declarations of one, the first or the one the name resolved to: `&Set<i64>::pick`
+  // of a pick() requires (sizeof(T) == 4) beside one requires (sizeof(T) != 4) was the first, silently.)
+  const size_t best = impl.chooseForTarget(matching, target->args.size(), set.name->resolved, several);
+  return best < matching.size() ? std::pair(matching[best].function, typed[best]) : std::pair<FunctionDecl*, const Ty*>();
+}
+
+auto GlobalScope::Impl::Walker::setHasFunctionOf(const OverloadSetArgument& set, const Ty* target) -> bool
+{
+  bool several = false;
+  if (target->kind == TyKind::Function && (chosenOfSet(set, target, several).first || several))
+    return true;
   if (set.withTemplates && target->kind == TyKind::Function)
     for (const Entry& e : *set.set.overloads)
       if (e.decl && e.decl->kind == NodeKind::FunctionDecl && !e.decl->templateParams.empty())
-        if (Subst s; instanceForTarget(static_cast<FunctionDecl*>(e.decl), set.name->name.last(), target, s))
+        if (Subst s = argumentsOfEntry(set, e.decl); instanceForTarget(static_cast<FunctionDecl*>(e.decl), set.name->name.last(), target, s))
           return true;
   return false;
 }
@@ -8875,8 +8901,11 @@ auto GlobalScope::Impl::Walker::takesCallSets(FunctionDecl* f, Subst& s) -> bool
           if (!e.decl || e.decl->kind != NodeKind::FunctionDecl || !e.decl->templateParams.empty() ||
               (e.decl->parent && e.decl->parent->kind == NodeKind::ClassDecl && !(e.decl->flags & DF_Static)))
             continue;
-          const Ty* fnTy = impl.declaredTypeOf(e.decl, nullptr, 0);
-          if (!fnTy || fnTy->kind != TyKind::Function || !fnTy->isKnown() || types.isDependent(fnTy))
+          const Subst ofClass = argumentsOfEntry(set, e.decl);
+          const Subst* args = ofClass.empty() ? activeSubst : &ofClass;
+          const Ty* fnTy = impl.declaredTypeOf(e.decl, args, 0);
+          if (!fnTy || fnTy->kind != TyKind::Function || !fnTy->isKnown() || types.isDependent(fnTy) ||
+              impl.constrainedAway(static_cast<FunctionDecl*>(e.decl), args ? *args : Subst{}))
             continue;
           Subst one = s;
           impl.deduceArgument(pattern, fnTy, one, 1);
@@ -8954,6 +8983,8 @@ auto GlobalScope::Impl::Walker::instanceForTarget(FunctionDecl* f, const NamePar
   const Ty* fnTy = impl.declaredTypeOf(f, &s, 0);
   std::vector<const Ty*> argTypes(want->args.begin(), want->args.end());
   impl.deduceCall(f, fnTy, argTypes, s);
+  if (!impl.fillDefaultTemplateArgs(f, s))
+    return nullptr;
   for (Decl* p : f->templateParams)
     if (!s.find(p))
     {
@@ -8987,7 +9018,7 @@ auto GlobalScope::Impl::Walker::instanceForTarget(FunctionDecl* f, const NamePar
   // with a double where it reads an address, silently (a crash); an implicit one was codegen's "does not convert".
   if (const Ty* named = impl.namedFunctionType(f, instance, &s); named != want && !impl.losesNoexcept(named, want))
     return nullptr;
-  return instance;
+  return impl.constrained(f) && !impl.constraintsHold(f, s) ? nullptr : instance;
 }
 
 auto GlobalScope::Impl::Walker::bindTemplateAddress(Expr* a, const Ty* target) -> void
@@ -9075,31 +9106,29 @@ auto GlobalScope::Impl::Walker::bindTemplateAddress(Expr* a, const Ty* target) -
   // Each template's instance of the target's type; of several, the one more specialized than each other ([over.over] 5,
   // [temp.func.order]). Until 2026-12-13 the name's first template alone was tried: `UnaryOpFunc(floor)` beside a floor of
   // a vector declared first had no instance, and a first template of another instance of the type was taken.
-  std::vector<FunctionDecl*> matching;
+  std::vector<Impl::FunctionOfTarget> matching;
   std::vector<const Ty*> instances;
   for (FunctionDecl* t : templates)
-    if (Subst s; const Ty* instance = instanceForTarget(t, n->name.last(), want, s))
+  {
+    Subst s;
+    if (n->name.qualified() && t->parent && t->parent->kind == NodeKind::ClassDecl && t->parent->ownScope)
+      s = impl.qualifierSubst(n->name, ctx(), 0, t->parent->ownScope); // (`&Set<i32>::pick`: Set's arguments)
+    if (const Ty* instance = instanceForTarget(t, n->name.last(), want, s))
     {
-      matching.push_back(t);
+      matching.push_back({t, s});
       instances.push_back(instance);
     }
-  size_t best = matching.size() == 1 ? 0 : matching.size();
-  for (size_t i = 0; i < matching.size() && matching.size() > 1 && best == matching.size(); ++i)
-  {
-    bool beforeEach = true;
-    for (size_t j = 0; j < matching.size() && beforeEach; ++j)
-      beforeEach = i == j || impl.moreSpecialized(matching[i], matching[j], want->args.size(), nullptr);
-    if (beforeEach)
-      best = i;
   }
+  bool several = false;
+  const size_t best = impl.chooseForTarget(matching, want->args.size(), nullptr, several);
   if (best == matching.size())
   {
     for (FunctionNameUse& use : functionNameUses)
       if (use.name == n)
-        use.several = matching.size() > 1;
+        use.several = several;
     return;
   }
-  n->resolved = matching[best];
+  n->resolved = matching[best].function;
   record(n, instances[best]);
   bindFunctionNameUse(n);
   if (address)
@@ -9197,35 +9226,14 @@ auto GlobalScope::Impl::Walker::bindOverloadSet(const OverloadSetArgument& s, co
   const Ty* target = pt && (pt->kind == TyKind::Pointer || pt->kind == TyKind::MemberPointer) ? pt->inner : pt;
   if (!target || target->kind != TyKind::Function || types.isDependent(target))
     return;
-  Subst qs = s.name->name.qualified() ? impl.qualifierSubst(s.name->name, ctx(), 0, s.set.foundIn) : Subst{};
-  FunctionDecl* chosen = nullptr;
-  const Ty* chosenTy = nullptr;
   bool several = false;
-  for (const Entry& e : *s.set.overloads)
-  {
-    if (!e.decl || e.decl->kind != NodeKind::FunctionDecl || !e.decl->templateParams.empty())
-      continue;
-    const Ty* ot = impl.namedFunctionType(e.decl, impl.declaredTypeOf(e.decl, qs.empty() ? activeSubst : &qs, 0), qs.empty() ? activeSubst : &qs);
-    if (ot != target && !impl.losesNoexcept(ot, target))
-      continue;
-    // Declarations of one function (`extern "C" int luaopen_base(lua_State*);` beside its definition) are one function
-    // of the type: the one the name resolved to, when it is one of them.
-    if (chosen && ot == chosenTy)
-    {
-      if (e.decl == s.name->resolved)
-        chosen = static_cast<FunctionDecl*>(e.decl);
-      continue;
-    }
-    several = several || chosen;
-    chosen = static_cast<FunctionDecl*>(e.decl);
-    chosenTy = ot;
-  }
-  if (!chosen && s.withTemplates)
+  const auto [chosen, chosenTy] = chosenOfSet(s, target, several);
+  if (!chosen && !several && s.withTemplates)
   {
     bindTemplateAddress(s.address ? s.address : s.name, pt); // no plain function has the type: a template's instance
     return;
   }
-  if (chosen && !several)
+  if (chosen)
     bindFunctionNameUse(s.name);
   else
     for (FunctionNameUse& use : functionNameUses)
@@ -9234,7 +9242,7 @@ auto GlobalScope::Impl::Walker::bindOverloadSet(const OverloadSetArgument& s, co
         use.wanted = target;
         use.several = several;
       }
-  if (!chosen || several || chosen == s.name->resolved)
+  if (!chosen || chosen == s.name->resolved)
     return;
   s.name->resolved = chosen;
   record(s.name, chosenTy);
