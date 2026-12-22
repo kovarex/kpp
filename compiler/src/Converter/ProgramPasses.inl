@@ -3111,6 +3111,107 @@ static void collectInlineBodies(Span<Decl*> decls, bool inTemplate, GlobalScope&
   }
 }
 
+// The default arguments that a function's definition gives and its declaration in another file does not. In C++ the calls after
+// the definition in its own file have them, and no others ([dcl.fct.default] 4). In kpp the function has one set of them:
+// - A member function's, defined in another file than its class (Unreal's UWorld::RunTickGroup, declared in World.h, whose
+//   `bool bBlockTillComplete = true` stands in LevelTick.cpp), are written at the class's declaration, as those of two files do
+//   not add up (design.md 22). One that names something stays at the definition, where a call that needs it is kpp's error:
+//   the name might be another's in the class's file.
+// - Where another function of the name takes a call without those arguments, a call in another file is that one's in C++, and
+//   the two would be alike in kpp, or this one better, silently: an error of the conversion.
+static void collectDefinitionDefaults(const std::map<std::string, std::vector<const FunctionDecl*>>& namespaceFunctionDecls, GlobalScope& global,
+                                      DefinitionDefaults& out)
+{
+  auto definitionOf = [&](const Decl* d) { return global.definitionOf(const_cast<Decl*>(d)); };
+  for (const auto& [qualified, functions] : namespaceFunctionDecls)
+    for (const FunctionDecl* def : functions)
+    {
+      if (!def->body || !def->templateParams.empty() || (def->flags & DF_Specialization) || !def->file || !def->file->tokens)
+        continue;
+      size_t first = 0;
+      while (first < def->params.size() && !writesDefault(def, first))
+        ++first;
+      if (first == def->params.size())
+        continue;
+      // Its declaration in another file (of several, the one that gives the fewest defaults), and the name's other functions.
+      const FunctionDecl* declared = nullptr;
+      std::vector<const Decl*> others;
+      Decl* owner = def->name.parts.size() > 1 ? global.owningClass(const_cast<FunctionDecl*>(def)) : nullptr;
+      if (Decl* cls = owner ? global.definitionOf(owner) : nullptr; cls && cls->kind == NodeKind::ClassDecl)
+      {
+        for (Decl* m : static_cast<ClassDecl*>(cls)->members)
+          if (auto* f = static_cast<FunctionDecl*>(m); m->kind == NodeKind::FunctionDecl)
+          {
+            if (f != def && definitionOf(f) == def)
+              declared = f;
+            else if (!(f->flags & DF_Friend) && !f->name.empty() && f->name.last().symbol == def->name.last().symbol && f->name.last().special == def->name.last().special)
+              others.push_back(f);
+          }
+          else if (auto* u = static_cast<UsingNameDecl*>(m);
+                   m->kind == NodeKind::UsingNameDecl && !u->name.empty() && u->name.last().symbol == def->name.last().symbol)
+            others.push_back(u);
+      }
+      else if (!owner)
+        for (const FunctionDecl* f : functions)
+        {
+          if (f != def && definitionOf(f) != def)
+            others.push_back(f);
+          else if (f->file != def->file && (!declared || argumentCounts({f}).first > argumentCounts({declared}).first))
+            declared = f;
+        }
+      if (!declared || declared->params.size() != def->params.size())
+        continue;
+      const size_t needed = argumentCounts({declared}).first, neededWithIts = argumentCounts({declared, def}).first;
+      if (neededWithIts >= needed)
+        continue;
+      auto takesFewer = [&](const Decl* d)
+      {
+        if (d->kind != NodeKind::FunctionDecl)
+          return true; // (a base's functions, which a using-declaration brings into the class)
+        const Decl* its = definitionOf(d);
+        auto [least, most] =
+          argumentCounts({static_cast<const FunctionDecl*>(d), its && its->kind == NodeKind::FunctionDecl ? static_cast<const FunctionDecl*>(its) : nullptr});
+        return least < needed && most >= neededWithIts;
+      };
+      while (!writesDefault(def, first) || writesDefault(declared, first))
+        ++first;
+      if (auto other = std::find_if(others.begin(), others.end(), takesFewer); other != others.end())
+      {
+        out.clashes.push_back({def, first, *other});
+        continue;
+      }
+      if (!owner || sameOutputFile(declared->file, def->file))
+        continue;
+      std::vector<std::pair<size_t, std::string>> given;
+      std::vector<const Decl*> taken;
+      const std::vector<Token>& toks = *def->file->tokens;
+      bool plain = declared->file && declared->file->tokens;
+      for (size_t i = first; plain && i < def->params.size(); ++i)
+        if (auto [assign, end] = writtenDefaultIn(toks, def->params[i]); assign != UINT32_MAX && !writesDefault(declared, i))
+        {
+          plain = assign + 1 < end;
+          for (uint32_t k = assign + 1; plain && k < end; ++k)
+          {
+            std::string_view spelled = def->file->text.substr(toks[k].offset, toks[k].length);
+            // (no std::chrono literal, `10ms`, which the token pass writes otherwise)
+            plain = toks[k].getKind() == TokenKind::Number ? spelled.back() != 's' && spelled.back() != 'n' && spelled.back() != 'h'
+                                                           : toks[k].getKind() == TokenKind::Char || toks[k].getKind() == TokenKind::String ||
+                                                               toks[k].is(Kw::true_) || toks[k].is(Kw::false_) || toks[k].is(Kw::nullptr_) ||
+                                                               toks[k].is(P::Minus) || toks[k].is(P::Plus) || toks[k].is(P::LParen) || toks[k].is(P::RParen);
+          }
+          if (plain)
+          {
+            given.emplace_back(i, std::string(def->file->text.substr(toks[assign + 1].offset, toks[end - 1].offset + toks[end - 1].length - toks[assign + 1].offset)));
+            taken.push_back(def->params[i]);
+          }
+        }
+      if (!plain)
+        continue;
+      out.declarations[declared] = std::move(given);
+      out.taken.insert(taken.begin(), taken.end());
+    }
+}
+
 // The body of Factorio's `#define BITFIELD(Name, ...)` (Util/Container/BitField.hpp) among the inputs, its
 // continuation lines joined and its spaces one each: the BITFIELD expansion writes the members this macro
 // has, so a source of another version (kpp-2.1.24's, without operator^, ~ and ^=) gets its own (thread P,
