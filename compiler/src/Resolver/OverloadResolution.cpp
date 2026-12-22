@@ -4937,7 +4937,7 @@ auto GlobalScope::Impl::unmetConstraint(NamedType* t, const Lookup& l, const Typ
 {
   Span<Decl*> params;
   size_t enclosing = 0;
-  Decl* def = t->name.last().hasTemplateArgs ? argumentsTemplate(t, l, ctx.locals, ctx.subst, params, enclosing) : nullptr;
+  Decl* def = t->name.last().hasTemplateArgs ? argumentsTemplate(t, l, ctx.subst, params, enclosing) : nullptr;
   if (!constrainedTemplate(def))
     return std::nullopt;
   // The template's parameters with the arguments that the name gives them.

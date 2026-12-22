@@ -4458,7 +4458,7 @@ auto GlobalScope::Impl::Walker::checkTemplateArgumentCount(NamedType* t, const L
     return;
   Span<Decl*> params;
   size_t enclosing = 0; // (an enclosing class template's, first)
-  Decl* def = impl.argumentsTemplate(t, found, &locals, activeSubst, params, enclosing);
+  Decl* def = impl.argumentsTemplate(t, found, activeSubst, params, enclosing);
   if (!def)
     return;
   if (params.empty())
@@ -4513,7 +4513,7 @@ auto GlobalScope::Impl::Walker::checkValueArgumentsFit(NamedType* t, const Looku
     return;
   Span<Decl*> params;
   size_t first = 0; // (an enclosing class template's: not written here)
-  Decl* def = impl.argumentsTemplate(t, found, &locals, activeSubst, params, first);
+  Decl* def = impl.argumentsTemplate(t, found, activeSubst, params, first);
   if (!def)
     return;
   if (std::none_of(params.begin() + std::min(first, params.size()), params.end(),
@@ -4625,7 +4625,7 @@ auto GlobalScope::Impl::Walker::checkArgumentKinds(NamedType* t, const Lookup& f
     return false;
   Span<Decl*> params;
   size_t at = 0; // (an enclosing class template's parameters first: not written here)
-  if (!impl.argumentsTemplate(t, found, &locals, activeSubst, params, at))
+  if (!impl.argumentsTemplate(t, found, activeSubst, params, at))
     return false;
   bool reported = false;
   for (Node* written : last.templateArgs)

@@ -238,7 +238,9 @@
   // ([temp.dep] 3), each base's as that instance has it (basesVaryByInstance), before any scope around s.
   // instance: the one whose member's explicit specialization the name is in (instanceOfMemberSpecialization), whose bases are
   // all known, as those of the classes around it are.
-  bool lookupInClassAround(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withTemplateParams = true, const Ty* instance = nullptr);
+  // pastOwn: lookupInScope's.
+  bool lookupInClassAround(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withTemplateParams = true, const Ty* instance = nullptr,
+                           bool pastOwn = false);
   // The parameter that symbol names in the member class cls by its definition's header (Scope::headerParams): one of the class
   // template whose scope is `of`, or of any around cls (nullptr). nullptr: none.
   static Decl* parameterByHeader(const Scope* cls, uint32_t symbol, const Scope* of);
@@ -278,6 +280,11 @@
   static Lookup absentStop(const Lookup& l);
 
   // namespaceOnly: what names no namespace is passed over (namespaceNamed).
+  // In the type of an alias or a typedef (LocalStack::typeOf) its own name is not it, which C++ declares after its type
+  // ([basic.scope.pdecl] 3), but what its class's bases, its namespace's using-directives or the scopes around have: `using
+  // Option = Option<DataType>;` in a class deriving the template, `using Node = Node::Child;`, `typedef struct Pool<Titem>
+  // Pool;` in a class nested in Pool. (And one that its class qualifies, `using Context = typename Decoder<T>::Context;` in
+  // Decoder, is what the class's bases have: lookupWritten.)
   Lookup lookupUnqualified(uint32_t symbol, Scope* context, const LocalStack* locals, int depth, bool qualifierOnly = false,
                            bool namespaceOnly = false);
   // The type a NamedType names: an elaborated `struct stat s` passes over a variable or a function
@@ -312,15 +319,8 @@
   // Colors::Red;` beside `using namespace Colors;`), or functions (one overload set), or ambiguous.
   Lookup sameNameTogether(const Lookup& a0, const Lookup& b0, int depth);
 
-  // A name in an alias's own definition, `using Option = Option<DataType>;` in a class deriving the
-  // template, `typedef struct Pool<Titem> Pool;` in a class nested in Pool: not yet the alias (C++
-  // declares it after its type), but what the class's bases or the enclosing scopes declare, or, of a block's alias, the
-  // block before it (locals: the locals where the name was found, the alias among them); and one that the alias's class
-  // qualifies, `using Context = typename Decoder<T>::Context;` in Decoder, what the bases declare. A `using` alias or a
-  // typedef.
-  Lookup lookupPastAlias(Decl* alias, const QualifiedName& name, const LocalStack* locals, int depth);
-  // Whether a lookup of the name that is the type written found the alias whose type it is.
-  static bool isOwnAlias(const Decl* found, const Type* written);
+  // The name of an alias or a typedef looked up where it is declared, past it: as in its own type.
+  Lookup lookupPastAlias(Decl* alias, uint32_t symbol, int depth);
 
   // The classes, enumerations and lambdas associated with an argument of type t ([basic.lookup.argdep] 3), each once: its own,
   // the class that it is a member of, its bases, direct and indirect, and those associated with the types among its own

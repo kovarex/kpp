@@ -859,11 +859,6 @@ auto GlobalScope::Impl::scopeOfType(Type* type, Scope* context, const LocalStack
     {
       const QualifiedName& name = static_cast<NamedType*>(type)->name;
       Lookup l = lookupQualified(name, context, locals, depth + 1);
-      // An alias's own name in its type, as convertType has it: what is around the alias (`typedef struct Pool<Titem,
-      // Tindex> Pool;` in a class nested in Pool, then `Pool::IterateWrapper<Titem>`: Pool's scope; until 2026-12-01 the
-      // typedef itself, whose scope it was being asked for, so none).
-      if (isOwnAlias(l.decl, type))
-        l = lookupPastAlias(l.decl, name, locals, depth + 1);
       // An alias that a function's body declares, which its lookup gives without a scope: that of what it stands for, as one of a
       // class has. (Until 2026-12-23 none, so that nothing was found through `using Base = Mine;` in the function's class.)
       if (l.found == Found::Local && !l.scope && plainAliasType(l.decl))
@@ -1450,9 +1445,10 @@ auto GlobalScope::Impl::basesVaryByInstance(Scope* s, int depth) -> bool
   return false;
 }
 
-auto GlobalScope::Impl::lookupInClassAround(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withTemplateParams, const Ty* instance) -> bool
+auto GlobalScope::Impl::lookupInClassAround(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withTemplateParams, const Ty* instance,
+                                            bool pastOwn) -> bool
 {
-  const bool found = lookupInScope(s, symbol, out, depth, true, true, withTemplateParams);
+  const bool found = lookupInScope(s, symbol, out, depth, true, true, withTemplateParams, pastOwn);
   if (s->kind != ScopeKind::Class || !s->owner || s->owner->kind != NodeKind::ClassDecl || out.absent ||
       (found && (!out.foundIn || out.foundIn == s || out.foundIn->kind != ScopeKind::Class)))
     return found;
@@ -1542,6 +1538,12 @@ auto GlobalScope::Impl::withInlineNamespaces(Scope* s, uint32_t symbol, Lookup& 
     found = true;
   }
   return found;
+}
+
+// The name an alias or a typedef declares.
+static uint32_t aliasName(const Decl* alias)
+{
+  return alias->kind == NodeKind::UsingAliasDecl ? static_cast<const UsingAliasDecl*>(alias)->name : static_cast<const VariableDecl*>(alias)->name.last().symbol;
 }
 
 auto GlobalScope::Impl::namesScope(const Decl* d) -> bool
@@ -1687,6 +1689,16 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
     return fileOfName;
   };
   auto inImportedC = [&] { return nameFile() && nameFile()->isImported; };
+  // The alias of the name in whose type the name is, and the scope that declares it (none for a block's, whose type sees the
+  // locals before it). Until 2026-12-22 the types passed it over themselves, where it was the whole type: a base class that
+  // depends on the class's parameters was looked into, silently, a using-directive of its namespace was not, and `using Node =
+  // Node::Child;` compiled without end.
+  const Decl* self = locals && locals->typeOf && aliasName(locals->typeOf) == symbol ? locals->typeOf : nullptr;
+  Scope* const selfIn = self && !(self->parent && self->parent->kind == NodeKind::FunctionDecl) ? lexicalScopeOf(const_cast<Decl*>(self)) : nullptr;
+  auto isTag = [](const Entry& e) { return e.decl->kind == NodeKind::ClassDecl || e.decl->kind == NodeKind::EnumDecl; };
+  const std::vector<Entry>* besideSelf = selfIn ? selfIn->find(symbol) : nullptr;
+  // (whether the scope of the alias has nothing else of the name that its type could name: no class beside it)
+  const bool pastOwn = selfIn && !(besideSelf && std::any_of(besideSelf->begin(), besideSelf->end(), isTag));
   // `This` in kpp code (design.md 23c): the class lexically around the code, as its injected name would be (a
   // class template's current instance, a base's member its base), or the enum around an enum's method. Nothing
   // may be named `This` there (Walker::checkNotThis); imported C keeps it a name. An enumerator's value is in no
@@ -1792,6 +1804,22 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
   // A scope's entry of the name, or (qualifierOnly) the one of them that names a scope, or (namespaceOnly) a namespace.
   auto found = [&](Lookup& l)
   {
+    if (self && l.decl == self)
+    {
+      // (C's `typedef struct Handle Handle;`: the class beside it)
+      const Entry* tag = nullptr;
+      if (l.overloads)
+        for (const Entry& e : *l.overloads)
+          if (!tag && isTag(e))
+            tag = &e;
+      if (!tag)
+      {
+        l = Lookup{};
+        return false;
+      }
+      l.decl = tag->decl;
+      l.scope = tag->scope ? tag->scope : scopeOfEntry(*tag, depth + 1);
+    }
     if (namespaceOnly)
     {
       if (namesNamespace(l.decl, l.scope, l))
@@ -1966,11 +1994,11 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
   };
   // Past the locals, the scope chain's answer, kept for the name, the context and the file (keptChain), unless the
   // locals take part in it: a local class's frames past whose scope the search comes, a block's using-directive; or the
-  // code does, of whose function or class the answer is (a name private to a list), or which is one instance's (an explicit
-  // specialization of a class template's member); a definition that names its template's parameters otherwise has no other
-  // answer for a name that is none of theirs.
+  // code does, of whose function or class the answer is (a name private to a list), which is one instance's (an explicit
+  // specialization of a class template's member), or which is the type of the name's own alias; a definition that names its
+  // template's parameters otherwise has no other answer for a name that is none of theirs.
   const Decl* specialization = locals ? specializedMemberAround(locals->code) : nullptr;
-  if (!chainAsked && !frames && !listed && !specialization && answersKept.load(std::memory_order_relaxed) &&
+  if (!chainAsked && !frames && !listed && !specialization && !self && answersKept.load(std::memory_order_relaxed) &&
       !(locals && std::any_of(locals->items.begin(), locals->items.end(), [](const LocalStack::Item& i) { return i.symbol == LocalStack::usingDirective; })))
     if (Lookup kept = keptChain(symbol, context, locals, qualifierOnly, namespaceOnly);
         !renamedIn || !kept.decl || kept.decl->kind != NodeKind::TemplateParamDecl)
@@ -2059,7 +2087,8 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
       // taken, ahead of the global C++ takes: J's silent wrong answer.)
       // (in an explicit specialization of a member the class template's parameters are no names: until 2026-12-23 `T` was the
       // instance's argument there, silently where the program has a type `T`)
-      if (lookupInClassAround(s, symbol, out, depth, !specialization && !renamedIn && !header, specialization ? instanceOfMemberSpecialization(specialization) : nullptr) &&
+      if (lookupInClassAround(s, symbol, out, depth, !specialization && !renamedIn && !header, specialization ? instanceOfMemberSpecialization(specialization) : nullptr,
+                              pastOwn && s == selfIn) &&
           found(out))
         return out;
       if (out.absent)
@@ -2291,73 +2320,10 @@ auto GlobalScope::Impl::sameNameTogether(const Lookup& a0, const Lookup& b0, int
   return out;
 }
 
-auto GlobalScope::Impl::isOwnAlias(const Decl* found, const Type* written) -> bool
+auto GlobalScope::Impl::lookupPastAlias(Decl* alias, uint32_t symbol, int depth) -> Lookup
 {
-  return found && ((found->kind == NodeKind::UsingAliasDecl && static_cast<const UsingAliasDecl*>(found)->type == written) ||
-                   (found->kind == NodeKind::VariableDecl && (found->flags & DF_Typedef) && static_cast<const VariableDecl*>(found)->type == written));
-}
-
-auto GlobalScope::Impl::lookupPastAlias(Decl* alias, const QualifiedName& name, const LocalStack* locals, int depth) -> Lookup
-{
-  Lookup out;
-  Scope* s = lexicalScopeOf(alias);
-  if (!s || depth > 24 || name.empty())
-    return out;
-  const uint32_t symbol = name.last().symbol;
-  if (alias->parent && alias->parent->kind == NodeKind::FunctionDecl)
-  {
-    // An alias of a block: what the block and those around it declare before it, then what the function sees, whose scope s
-    // is (blenlib's `using AngleFraction = AngleFraction<T>;` in a function; until 2026-12-22 the search began outside of
-    // s, so a class template of the function's own namespace or class was not found: "the type is not declared").
-    LocalStack before(alias);
-    if (locals)
-    {
-      size_t at = locals->items.size();
-      while (at > 0 && locals->items[at - 1].decl != alias)
-        --at;
-      if (at > 0)
-        before.items.assign(locals->items.begin(), locals->items.begin() + ptrdiff_t(at - 1));
-      for (const LocalStack::ClassFrame& frame : locals->classFrames)
-        if (frame.floor <= before.items.size())
-          before.classFrames.push_back(frame);
-    }
-    return lookupUnqualified(symbol, s, &before, depth + 1);
-  }
-  if (s->kind == ScopeKind::Class && !s->baseTypes.empty())
-  {
-    ensureBases(s, depth);
-    for (Scope* b : s->baseScopes)
-      if (lookupMember(b, symbol, out, depth + 1))
-        return out;
-  }
-  // (`using Context = typename Decoder<T>::Context;` in Decoder: the class's qualifier, which finds no more than its bases'
-  // member; until 2026-12-22 the alias itself, "nested more than 4096 deep")
-  if (name.parts.size() > 1 || name.typeQualifier)
-    return out;
-  if (Scope* ns = s->privateTo ? s->parent : nullptr)
-  {
-    // (a namespace's, which its file sees through its view of it: around a private alias are the names of the namespace that
-    // a wider audience sees, design.md 15, `private using Count = Count;`)
-    // (and around one private to a list of functions and classes, which sees every name of the file: `private(Belt) using
-    // Count = Count;`)
-    const Audience* own = audienceOfDecl(alias);
-    const bool ofList = own && own->listIn;
-    if (ofList && lookupInScope(s, symbol, out, depth + 1, false))
-      return out;
-    if (alias->filePrivate || own)
-    {
-      for (const Audience* a = own && !ofList ? own->wider : alias->file->audience; a; a = a->wider)
-        if (Scope* theirs = a->scopeIn(ns); theirs && lookupInScope(theirs, symbol, out, depth + 1, false))
-          return out;
-      if (lookupInScope(ns, symbol, out, depth + 1))
-        return out;
-    }
-    s = ns;
-  }
-  LocalStack ofAlias = namesAround(alias);
-  if (!ofAlias.classFrames.empty() && ofAlias.classFrames.back().classScope == s)
-    ofAlias.classFrames.pop_back(); // (the search begins outside the alias's class)
-  return lookupUnqualified(symbol, s->parent, &ofAlias, depth + 1);
+  const LocalStack ofAlias = namesAround(alias);
+  return depth > 24 ? Lookup{} : lookupUnqualified(symbol, lexicalScopeOf(alias), &ofAlias, depth + 1);
 }
 
 namespace
@@ -4305,6 +4271,17 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
     if (current)
     {
       lookupInScopeOrPrivate(current, context, part.symbol, step, depth, locals);
+      // `using Context = typename Decoder<T>::Context;` in Decoder: the class does not have the alias yet, whose type this is, so
+      // the name is the member that it inherits ([basic.scope.pdecl] 3). (Until 2026-12-22 the alias itself, "nested more than
+      // 4096 deep": OpenImageIO's demosaicing.)
+      if (locals && locals->typeOf && step.decl == locals->typeOf && current->kind == ScopeKind::Class)
+      {
+        step = Lookup{};
+        ensureBases(current, depth);
+        for (Scope* b : current->baseScopes)
+          if (lookupMember(b, part.symbol, step, depth + 1))
+            break;
+      }
       if (currentTy)
         lookupThroughBaseInstances(currentTy, part.symbol, step, depth); // `G<0>::type` with G<N> : E<N> and E<0> a specialisation
     }
