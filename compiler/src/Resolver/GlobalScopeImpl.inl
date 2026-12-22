@@ -52,6 +52,7 @@
   std::vector<ParsedFile*> splitDefaultFiles; // files with ParsedFile::splitDefaults, for finishIndex
   std::vector<ParsedFile*> elaboratedFiles; // files with ParsedFile::elaboratedNames, for finishIndex (declareElaborated)
   std::unordered_set<uint32_t> elaboratedSymbols; // the names of those, for a compile server's graft (namedByElaborated)
+  std::unordered_set<uint32_t> importedTags; // the names the imported C headers write `struct NAME` (ParsedFile::tagNames)
   std::vector<std::pair<FunctionDecl*, FunctionDecl*>> externCRedeclarations; // (extern "C" declaration, a later one): sortEntries, decided by finishIndex
   std::unordered_map<uint32_t, std::vector<FunctionDecl*>> cFunctions; // C functions by name, in every namespace: sortEntries, compared by finishIndex
 
@@ -544,6 +545,21 @@
     std::lock_guard lock(shard.mutex);
     auto [it, inserted] = shard.map.emplace(key, raw);
     return it->second; // If another thread beat us, theirs.
+  }
+
+  // Whether an alias is C's `typedef struct Handle Handle;`, a typedef of the class of its own name. That class is what
+  // `struct Handle` names wherever the lookup finds the typedef ([dcl.typedef] 3), and what the typedef itself names. (t:
+  // the type looked up, which is not to be the typedef's own.) Until 2026-12-22 one written in a namespace was that
+  // namespace's class: libheif's C++ header has `struct heif_image_handle* handle;` in namespace heif, and no constructor
+  // took it.
+  bool aliasOfItsTag(const Decl* alias, const NamedType* t) const
+  {
+    const Type* type = alias->kind == NodeKind::UsingAliasDecl ? static_cast<const UsingAliasDecl*>(alias)->type : static_cast<const VariableDecl*>(alias)->type;
+    if (!type || type == t || type->kind != NodeKind::NamedType)
+      return false;
+    auto* named = static_cast<const NamedType*>(type);
+    return named->elaborated && named->name.parts.size() == 1 && !named->name.global && !named->name.parts[0].hasTemplateArgs &&
+           named->name.parts[0].symbol == t->name.parts[0].symbol;
   }
 
   // The class the index declared for an elaborated type specifier (declareElaborated), the one getOrCreateTag gives for

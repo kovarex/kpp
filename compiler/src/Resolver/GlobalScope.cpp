@@ -157,6 +157,11 @@ void GlobalScope::indexFile(ParsedFile& file)
     std::lock_guard lock(impl->deferredMutex);
     impl->elaboratedFiles.push_back(&file);
   }
+  if (!file.tagNames.empty())
+  {
+    std::lock_guard lock(impl->deferredMutex);
+    impl->importedTags.insert(file.tagNames.begin(), file.tagNames.end());
+  }
 }
 
 // Whether class c, defined outside the class template it is a member of (qualifier: its name's, as written, found to be

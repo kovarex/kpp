@@ -1872,6 +1872,8 @@ namespace
           return nullptr;
         }
         type = n;
+        if (elaborated && isC())
+          out.tagNames.insert(n->name.parts[0].symbol);
         // (the class it declares where none is found, outside a function body: GlobalScope::finishIndex)
         if (elaborated && !isC() && !insideFunction() && n->name.parts.size() == 1 && !n->name.global && !n->name.typeQualifier &&
             !n->name.parts[0].hasTemplateArgs)

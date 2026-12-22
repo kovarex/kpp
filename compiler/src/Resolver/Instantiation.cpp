@@ -2885,12 +2885,13 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       // names a class, never a type alias of the name (C++ looks it up before the alias is declared,
       // and an alias it found would be ill-formed). Found, the alias was its own argument: an endless
       // NamedBool<NamedBool<...>>, cut at some depth, so that a call taking it resolved or not by the
-      // order of the threads (the game's tests, 2026-11-05). The class the namespace gets instead.
+      // order of the threads (the game's tests, 2026-11-05). The class the namespace gets instead. (Not C's
+      // `typedef struct Handle Handle;`, which names the class: aliasOfItsTag.)
       auto aliasFound = [&] {
         return l.found != Found::No && l.decl &&
                (l.decl->kind == NodeKind::UsingAliasDecl || (l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef)));
       };
-      if (n->elaborated && n->name.parts.size() == 1 && !n->name.parts[0].hasTemplateArgs && aliasFound())
+      if (n->elaborated && n->name.parts.size() == 1 && !n->name.parts[0].hasTemplateArgs && aliasFound() && !aliasOfItsTag(l.decl, n))
         l = Lookup{};
       if (l.found == Found::Local && l.decl && l.decl->when && n->resolved && n->resolved != l.decl && n->resolved->when)
       {
@@ -2979,9 +2980,10 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
               target = target->parent;
             // `StrongTypedef<double, class ScaleTag, PositiveDoubleValidator>`: the elaborated
             // type specifier declares the class ScaleTag in the namespace, as C++ has it: the one the index declares such a
-            // class in, with the program's other declarations of the name (declareElaborated).
+            // class in, with the program's other declarations of the name (declareElaborated). One that the imported C
+            // headers name so is theirs, in the global namespace.
             if (n->elaborated && n->name.parts.size() == 1 && !first.hasTemplateArgs)
-              return types.classType(getOrCreateTag(target, sym), {});
+              return types.classType(getOrCreateTag(importedTags.count(sym) ? &root : target, sym), {});
             ClassDecl* draft = getOrCreateDraft(target, sym);
             // The arguments live until the type is interned: a span into a vector destroyed
             // earlier read freed memory, which other threads' allocations overwrote (the

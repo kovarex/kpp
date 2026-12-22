@@ -27,7 +27,9 @@ Clang's model, one file at a time with every name declared before its use, canno
   whole program (in a function body, the walk's lookup); where it finds none, it declares the class in the namespace
   around the declaration, as C++ does ([basic.scope.pdecl] 7): `class Cache* getCache();` in one file and `Cache*
   getCache() { ... }` in another are one function, and Cache is opaque unless a file defines it, as C++'s is
-  incomplete (`sizeof(struct Missing)` is an error).
+  incomplete (`sizeof(struct Missing)` is an error). One that the imported C headers write so (`typedef struct Handle
+  Handle;`, `struct Handle* next;` in a struct) is declared by them in the global namespace, and `struct Handle*` in
+  any namespace names it.
 - **Order-independent.** The order of declarations does not matter, but for the order in which globals are built.
   A cycle that cannot be resolved (A contains a B by value and B an A) is an error.
 - **Globals** are built at startup in definition order within a file (a global's initializer may read, directly or

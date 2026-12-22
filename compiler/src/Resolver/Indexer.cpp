@@ -119,9 +119,13 @@ auto GlobalScope::Impl::declareElaborated(ParsedFile& file, ParsedFile::Elaborat
         from = around->view ? around->view : d->ownScope;
     }
   }
-  Scope* target = around ? around->ownScope : top;
   if (!from)
     from = file.privateScope ? file.privateScope : top;
+  // (a class that the imported C headers name so is theirs, the global namespace's: a lookup from here finds it in C++)
+  const bool imported = importedTags.count(symbol) != 0;
+  if (imported)
+    around = nullptr;
+  Scope* target = around ? around->ownScope : imported ? &root : top;
   if (!target)
     return;
   // A class, an enumeration, a namespace or a template parameter of the name is what it names. An alias is none (convertType:
@@ -129,7 +133,7 @@ auto GlobalScope::Impl::declareElaborated(ParsedFile& file, ParsedFile::Elaborat
   // namespace's own, where C++ has the class and the alias clash.
   Lookup l = lookupTypeName(e.type, from, nullptr, 0, nullptr);
   bool alias = l.decl && (l.decl->kind == NodeKind::UsingAliasDecl || (l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef)));
-  if (l.absent || l.ambiguousWith || (l.found != Found::No && (!alias || l.foundIn == target)))
+  if (l.absent || l.ambiguousWith || (l.found != Found::No && (!alias || l.foundIn == target || aliasOfItsTag(l.decl, e.type))))
     return;
   if (const std::vector<Entry>* entries = target->find(symbol); entries && !entries->empty())
     return; // (a function or a variable of the name in that namespace: left to the walk, as before)
@@ -156,7 +160,7 @@ auto GlobalScope::Impl::declareElaborated(ParsedFile& file, ParsedFile::Elaborat
   c->endToken = e.type->token + 1;
   c->file = &file;
   c->keyword = e.keyword;
-  c->parent = around ? static_cast<Decl*>(around) : file.libraryNamespace;
+  c->parent = around ? static_cast<Decl*>(around) : imported ? nullptr : file.libraryNamespace;
   c->name.parts = Span<NamePart>{e.type->name.parts.data, 1};
   indexDecl(c, target);
   adoptTag(target, symbol, c);

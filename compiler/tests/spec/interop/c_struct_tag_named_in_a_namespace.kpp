@@ -1,0 +1,49 @@
+// spec: `struct Handle*` in a namespace names the C header's Handle, the one its typedef names (`typedef struct Handle Handle;`), wherever it is written: a local, a member, a parameter, a template argument; and so does a tag that the header writes in a typedef of another name, a member's or a parameter's type alone, which that declares in the global namespace ([basic.scope.pdecl] 7); a name the header does not write so is still a new class of the namespace; clang prints the same
+// found converting libheif's C++ interface for OpenImageIO (Blender): heif_cxx.h's `struct heif_image_handle* handle;` in namespace heif was that namespace's class, and `ImageHandle(handle)` "no constructor of ImageHandle takes (heif_image_handle*&)" (4 errors)
+extern "C" import "c_struct_tag_named_in_a_namespace.h";
+
+using Tag = struct Tag; // (the same of kpp's own: the global namespace's class)
+
+namespace lib
+{
+  i32 kind(Handle*) { return 1; }
+  i32 kind(Image*) { return 2; }
+  i32 kind(Tag*) { return 3; }
+  template<typename T> i32 kind(T*) { return 0; }
+
+  class Holder
+  {
+  public:
+    Holder(Handle* h) : handle(h) { }
+    struct Handle* handle = nullptr;
+    struct Source* source = nullptr;
+  };
+
+  Holder open()
+  {
+    struct Handle* raw = nullptr;
+    return Holder(raw);
+  }
+
+  i32 locals()
+  {
+    struct Image_* image = nullptr;
+    struct Tag* tag = nullptr;
+    struct Fresh* fresh = nullptr;
+    return 100 * kind(image) + 10 * kind(tag) + kind(fresh);
+  }
+
+  i32 parameter(struct Handle* h) { return kind(h); }
+  using Open = struct Reader* (*)(struct Session* of, struct Handle** out);
+}
+
+int main()
+{
+  Reader reader{};
+  lib::Holder holder = lib::open();
+  holder.source = reader.from;
+  std::println(lib::kind(holder.handle), " ", lib::locals(), " ", lib::parameter(holder.handle), " ", holder.source == nullptr);
+  std::println(std::isSame<decltype(holder.handle), Handle*>, " ", std::isSame<decltype(holder.source), decltype(reader.from)>, " ",
+               std::isSame<decltype(&openReader), lib::Open>);
+  return 0;
+}
