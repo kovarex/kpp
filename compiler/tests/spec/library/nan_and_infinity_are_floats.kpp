@@ -1,0 +1,25 @@
+// spec: C's NAN and INFINITY are constants of type float, as math.h's are (C 7.12), and HUGE_VAL a double: in a call of an overloaded function, for a deduced type, as a constant; a double takes them unchanged
+// found by Blender's conversion (2026-12-22, symbol_table.cc's `ConstexprValue(NAN)` beside constructors that take a float, an int and a bool)
+struct Value
+{
+  const char* made;
+  Value(f32) : made("float") {}
+  Value(i32) : made("int") {}
+  Value(bool) : made("bool") {}
+};
+
+const char* which(f32) { return "float"; }
+const char* which(f64) { return "double"; }
+
+static_assert(std::isSame<std::RemoveCv<decltype(NAN)>, f32> && std::isSame<std::RemoveCv<decltype(INFINITY)>, f32>);
+static_assert(std::isSame<std::RemoveCv<decltype(HUGE_VAL)>, f64>);
+
+i32 main()
+{
+  auto nan = NAN;
+  f64 wide = NAN;
+  constexpr f64 huge = INFINITY;
+  std::println(Value(NAN).made, " ", which(NAN), " ", which(INFINITY), " ", which(HUGE_VAL), " ", sizeof(nan));
+  std::println(nan != nan, " ", std::isnan(wide), " ", std::signbit(wide), " ", huge == HUGE_VAL);
+  return 0;
+}
