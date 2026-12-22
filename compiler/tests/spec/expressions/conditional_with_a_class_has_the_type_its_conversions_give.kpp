@@ -1,0 +1,63 @@
+// spec: a conditional with a branch of a class type has the type that the one branch converts to of the other ([expr.cond] 4), or, where neither converts to the other, what the built-in operator has for the scalars that the classes' conversion functions give ([expr.cond] 6): two classes with an `operator i32()` give an i32, a class with an `operator Node*()` beside nullptr a Node*. Where there is no such type the conditional does not form in a requirement or a template's substitution ([temp.deduct] 8), so an overload that a decltype of it enables is not taken, and std::CommonType has none
+// found by Blender's conversion (ceres' jet.h, whose comparisons are for types that have a std::common_type): until 2026-12-22 every conditional with a class's value formed in a requirement and a substitution, and `pick(1, Empty(), 0)` below called the first overload, where clang calls the second, silently; `yes ? ToNumber() : ToOther()` had the first class's type, and codegen refused it
+struct Empty {};
+struct Other {};
+struct Node { i32 id = 0; };
+struct FromInt { i32 n; implicit FromInt(i32 value) : n(value) {} };
+struct ExplicitInt { i32 n; ExplicitInt(i32 value) : n(value) {} };
+struct ToNumber { i32 n = 4; implicit operator i32() const { return this.n; } };
+struct ToOther { i16 n = 5; implicit operator i16() const { return this.n; } };
+struct ToDouble { implicit operator f64() const { return 0.5; } };
+struct ToFlag { operator bool() const { return true; } };
+struct ToNode { Node* node = nullptr; implicit operator Node*() const { return this.node; } };
+struct ToConstNode { const Node* node = nullptr; implicit operator const Node*() const { return this.node; } };
+struct Base { i32 b = 1; };
+struct Derived : Base {};
+struct Aggregate { i32 a; };
+enum class Color { Red };
+enum Plain { One };
+
+template<typename X, typename Y>
+constexpr bool forms = requires { false ? std::declval<X>() : std::declval<Y>(); };
+
+template<typename X, typename Y>
+concept HaveCommonType = requires { typename std::CommonType<X, Y>; };
+
+template<typename X, typename Y>
+constexpr bool both = forms<X, Y> && forms<Y, X> && HaveCommonType<X, Y> && HaveCommonType<Y, X>;
+template<typename X, typename Y>
+constexpr bool none = !forms<X, Y> && !forms<Y, X> && !HaveCommonType<X, Y> && !HaveCommonType<Y, X>;
+
+static_assert(none<i32, Empty> && none<Empty, Other> && none<Empty, const char*> && none<Empty, Color> && none<Empty, Plain> && none<Empty, void>);
+static_assert(both<i32, FromInt> && both<f64, FromInt> && both<Plain, FromInt> && none<Color, FromInt>);
+static_assert(none<i32, ExplicitInt> && none<i32, Aggregate> && none<bool, ToFlag>);
+static_assert(both<i32, ToNumber> && both<f64, ToNumber> && both<ToNumber, ToOther> && both<ToNumber, ToDouble> && none<ToNumber, Empty>);
+static_assert(both<Node*, ToNode> && both<const Node*, ToNode> && both<nullptr_t, ToNode> && none<i32*, ToNode> && none<ToNode, ToNumber>);
+static_assert(both<Base, Derived> && both<const Base&, Derived>);
+static_assert(both<std::String, const char*> && none<std::String, i32> && none<std::String, Empty>);
+static_assert(both<std::UniquePtr<Node>, nullptr_t> && none<std::UniquePtr<Node>, std::UniquePtr<Empty>> && none<std::UniquePtr<Node>, Node*>);
+static_assert(std::isSame<std::CommonType<ToNumber, ToOther>, i32> && std::isSame<std::CommonType<ToOther, ToOther>, ToOther>);
+static_assert(std::isSame<std::CommonType<ToNumber, ToDouble>, f64> && std::isSame<std::CommonType<ToNode, const Node*>, const Node*>);
+static_assert(std::isSame<std::CommonType<ToNode, ToConstNode>, const Node*> && std::isSame<std::CommonType<ToNode, nullptr_t>, Node*>);
+
+template<typename T, typename U, typename = decltype(false ? std::declval<T>() : std::declval<U>())>
+i32 pick(T, U, i32) { return 1; }
+
+template<typename T, typename U>
+i32 pick(T, U, i64) { return 2; }
+
+i32 main()
+{
+  std::println(pick(1, Empty(), 0), " ", pick(Empty(), Other(), 0), " ", pick(1, ToNumber(), 0), " ", pick(Base(), Derived(), 0));
+  bool yes = true;
+  auto number = yes ? ToNumber() : ToOther();
+  auto other = !yes ? ToNumber() : ToOther();
+  std::println(number + 1, " ", other + 1, " ", sizeof(number), " ", (yes ? ToOther() : ToDouble()) / 2);
+  Node node { 9 };
+  ToNode holder { &node };
+  auto held = yes ? holder : nullptr;
+  auto nothing = yes ? nullptr : holder;
+  const Node* seen = yes ? holder : ToConstNode();
+  std::println(held->id, " ", nothing == nullptr, " ", seen->id);
+  return 0;
+}

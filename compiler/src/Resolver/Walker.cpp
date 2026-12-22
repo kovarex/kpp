@@ -17102,7 +17102,9 @@ auto GlobalScope::Impl::Walker::conditionalRefused(const Ty* a, const Ty* b, Exp
   };
   a = a ? types.unqualified(types.stripRef(a)) : nullptr;
   b = b ? types.unqualified(types.stripRef(b)) : nullptr;
-  if (!ruled(a) || !ruled(b))
+  // (a void branch beside a class's value too)
+  auto aVoid = [&](const Ty* t, const Ty* beside) { return ruled(t) && t->kind == TyKind::Void && conditionalDecidedFor(beside); };
+  if (!aVoid(a, b) && !aVoid(b, a) && (!ruled(a) || !ruled(b)))
     return {};
   // An array and a function as the pointers they decay to ([expr.cond] 7).
   auto decayed = [&](const Ty* t) {
@@ -17219,6 +17221,41 @@ auto GlobalScope::Impl::Walker::conditionalByConversion(Expr* converted, const T
   const Ty* result = op ? impl.constResultType(op, subst) : nullptr;
   const bool binds = result && result->kind == type->kind && (object->isConst || !result->inner->isConst) && (object->isVolatile || !result->inner->isVolatile);
   return binds ? type : nullptr;
+}
+
+auto GlobalScope::Impl::Walker::conditionalDecidedFor(const Ty* t) -> bool
+{
+  return t && t->isKnown() && !types.isDependent(t) && !Impl::mentionsUnknown(t);
+}
+
+auto GlobalScope::Impl::Walker::conditionalUnformed(ConditionalExpr* c) -> const Ty*
+{
+  if (!substituting) // (there a substitution failure)
+    reportHere(c->token, "the branches of ?: have no common type");
+  return unknown(Why::Operator);
+}
+
+auto GlobalScope::Impl::Walker::conditionalOfScalars(const Ty* a, const Ty* b) -> const Ty*
+{
+  auto scalar = [&](const Ty* t) {
+    t = types.unqualified(types.stripRef(t));
+    return t->kind == TyKind::Class ? impl.scalarConversionOf(t) : types.decay(t);
+  };
+  a = scalar(a);
+  b = scalar(b);
+  if (!a || !b)
+    return nullptr;
+  auto number = [](const Ty* t) { return t->isArithmetic() || (t->kind == TyKind::Enum && !static_cast<EnumDecl*>(t->decl)->isClass); };
+  if (number(a) && number(b))
+    return arithmetic(a, b);
+  auto address = [](const Ty* t) { return t->kind == TyKind::Pointer || t->kind == TyKind::MemberPointer; };
+  if (a == b && (address(a) || a->kind == TyKind::Enum))
+    return a;
+  if (address(a) && b->kind == TyKind::Nullptr)
+    return a;
+  if (address(b) && a->kind == TyKind::Nullptr)
+    return b;
+  return a->kind == TyKind::Pointer && b->kind == TyKind::Pointer ? impl.compositePointer(a, b) : nullptr;
 }
 
 auto GlobalScope::Impl::Walker::staticCastRefused(Expr* operand, const Ty* from, const Ty* to) -> std::string
@@ -21431,9 +21468,10 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         const bool places = pointer->kind == TyKind::Array || pointer->kind == TyKind::Function || pointer->kind == TyKind::Pointer || pointer->kind == TyKind::MemberPointer;
         return places ? types.decay(pointer) : pointer->isArithmetic() ? types.nullptrType() : t;
       };
-      if (a->kind == TyKind::Nullptr)
+      // Beside a class, the class it converts to, or what the class converts to, as any value (below).
+      if (a->kind == TyKind::Nullptr && b->kind != TyKind::Class)
         return record(e, besideNull(other, b));
-      if (b->kind == TyKind::Nullptr)
+      if (b->kind == TyKind::Nullptr && a->kind != TyKind::Class)
         return record(e, besideNull(then, a));
       // Two arithmetic or unscoped enumeration operands of two types: the usual arithmetic
       // conversions ([expr.cond]/7.2): `c ? U200 : 0.1f` is a float, `c ? small : -7` an int.
@@ -21474,10 +21512,19 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         const Ty* value = object(a, b) ? other : then;
         const Ty* cls = types.unqualified(types.stripRef(objectType));
         const Ty* plain = types.decay(value);
-        if (impl.conversionRank(objectType, plain) < Impl::NotViable && !(impl.conversionRank(value, cls) < Impl::NotViable))
+        const bool toValue = impl.conversionRank(objectType, plain) < Impl::NotViable;
+        const bool toClass = impl.conversionRank(value, cls) < Impl::NotViable;
+        if (toValue && !toClass)
         {
           const Ty* bound = object(a, b) ? conditionalByConversion(c->then, then, c->else_, other) : conditionalByConversion(c->else_, other, c->then, then);
           return record(e, bound ? bound : plain);
+        }
+        if (!toValue && !toClass && conditionalDecidedFor(cls) && conditionalDecidedFor(plain))
+        {
+          if (const Ty* met = conditionalOfScalars(cls, plain))
+            return record(e, met);
+          if (probing || substituting)
+            return record(e, conditionalUnformed(c));
         }
         // (the value converts to the class: by one constructor, [expr.cond] 4, `flag ? number : 5`; by none, or only by an
         // explicit one, the error of a copy-initialization from it, as C++'s "incompatible operand types": until 2026-12-02
@@ -21503,14 +21550,28 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
           checkCopyAmbiguity(argumentType(converted, toB ? then : other, types), types.unqualified(toB ? b : a), converted->token, converted);
           return record(e, toB ? b : a);
         }
+        const bool decided = conditionalDecidedFor(a) && conditionalDecidedFor(b);
+        // Neither converting to the other: what the built-in candidates have for the scalars both convert to ([expr.cond] 6),
+        // else the error of a copy-initialization of the one class from the other's object, and in a requirement's probe or a
+        // substitution no valid expression.
+        if (!toB && !toA && decided)
+        {
+          if (const Ty* met = conditionalOfScalars(a, b))
+            return record(e, met);
+          if (probing || substituting)
+            return record(e, conditionalUnformed(c));
+          checkExplicitCopy(argumentType(c->else_, other, types), types.unqualified(a), c->else_->token, c->else_);
+        }
         // Each converting to the other: ambiguous, an error as C++'s ([expr.cond] 4.3: both sequences formed). A String and
         // a StringView are so (String's `implicit String(StringView)`, StringView's `implicit StringView(const String&)`),
         // where C++'s std::string_view converts to a std::string only explicitly: OpenTTD's `crashlog ? _personal_dir :
         // FiosGetScreenshotDir()`, a string_view in C++. Until 2026-12-05 the conditional had the then branch's type,
         // silently: there a String temporary, which the StringView it initialized outlived (the screenshot's path was freed
         // memory, and no file was made).
-        if (toB && toA && !types.isDependent(a) && !types.isDependent(b) && !Impl::mentionsUnknown(a) && !Impl::mentionsUnknown(b))
+        if (toB && toA && decided)
         {
+          if (substituting)
+            return record(e, conditionalUnformed(c));
           std::string first = types.toString(types.unqualified(a), &symbols);
           std::string second = types.toString(types.unqualified(b), &symbols);
           reportCheck(c->token, "the branches of ?: are a " + first + " and a " + second + ", each converting implicitly to the other: the "

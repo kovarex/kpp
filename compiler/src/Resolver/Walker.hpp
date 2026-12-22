@@ -1975,10 +1975,10 @@
     // both defined, or with a base not known, are not decided here: true), or to functions of one type but for noexcept.
     bool compositePointerFormed(const Ty* a, const Ty* b);
     // Why the conditional `c ? x : y`, of branches of the types a and b (ae and be), has no type in C++, in an error's words,
-    // or empty where it has one ([expr.cond] 2, 7): rules on scalars, void and enumerations (an enum class and an explicit
-    // type meet only their own type, design.md 33), empty for a class, a closure, a vector, a dependent or unknown type,
-    // two pointers to members, and in a C header. ae and be: a literal 0, and a C header's constant of one, is a null
-    // pointer constant.
+    // or empty where it has one ([expr.cond] 2, 7): rules on scalars, void (beside a class too) and enumerations (an enum
+    // class and an explicit type meet only their own type, design.md 33), empty for a class, a closure, a vector, a
+    // dependent or unknown type, two pointers to members, and in a C header. ae and be: a literal 0, and a C header's
+    // constant of one, is a null pointer constant.
     std::string conditionalRefused(const Ty* a, const Ty* b, Expr* ae, Expr* be);
     // The type of `c ? x : y` (x of xt, y of yt) of two operands of one type, or of a class and one derived from it, with the
     // conditional's value category ([expr.cond] 4-7): `T&` for two lvalues and `T&&` for two objects that end, one of which it
@@ -1991,6 +1991,15 @@
     // what a reference to beside binds, `first ? text : wrapper` with `implicit operator Text&()`: a reference to beside's
     // type, for the conditional is what one of them refers to ([expr.cond] 4.1, 4.2). Null where it converts by value or not.
     const Ty* conditionalByConversion(Expr* converted, const Ty* ct, Expr* beside, const Ty* bt);
+    // Whether what a conditional of an operand of the type t is can be decided here: a known type, not a dependent one.
+    bool conditionalDecidedFor(const Ty* t);
+    // The type of a conditional of operands of the types a and b, one a class's at least and neither converting to the
+    // other's, that the built-in candidates have for the scalars the classes' conversion functions give ([expr.cond] 6,
+    // [over.built] 26, 27): an i32 for two classes with an `operator i32()`. Null where they have none.
+    const Ty* conditionalOfScalars(const Ty* a, const Ty* b);
+    // The type of a conditional whose branches have no common type, in a requirement's probe, which it fails, or a
+    // substitution: an unknown one.
+    const Ty* conditionalUnformed(ConditionalExpr* c);
     // Whether e is a literal 0, a null pointer constant ([conv.ptr] 1), or a C header's constant whose value is a literal
     // 0, as the import makes a constant of such a macro, for C++ reads the macro's literal where it is written: X11's
     // `#define None 0L` (`context != None`), OpenXR's XR_NULL_HANDLE, which is `0` outside C++.
