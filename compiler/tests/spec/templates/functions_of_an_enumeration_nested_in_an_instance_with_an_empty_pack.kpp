@@ -1,0 +1,35 @@
+// spec: the functions of an enumeration (design.md 8.4) that is a member of a class template are each instance's own, also those of the instance whose pack is empty, `Holder<>`: a static one, a method, `fromStr`, one that names the enumerators
+// (they were "a method of an enumeration of a class template, called without its instance" there)
+template<typename... Ts> struct Holder
+{
+  enum class Side : i32
+  {
+    { North = i32(sizeof...(Ts)) + 4, South }
+    static i32 code() { return i32(sizeof...(Ts)) + 7; }
+    i32 plus() const { return i32(this) + i32(sizeof...(Ts)); }
+    void turn() { this = this == Side::North ? Side::South : Side::North; }
+  };
+  static void inside()
+  {
+    Side side = Side::North;
+    i32 before = side.plus();
+    side.turn();
+    std::Optional<Side> read = Side::fromStr("South");
+    std::println(Side::code(), " ", before, " ", side.plus(), " ", i32(Side::count), " ", read && *read == side);
+  }
+};
+template<typename... Ts> void outside()
+{
+  using H = Holder<Ts...>;
+  typename H::Side side = H::Side::South;
+  std::println(H::Side::code(), " ", side.plus(), " ", i32(H::Side::North));
+}
+i32 main()
+{
+  Holder<>::inside();
+  Holder<i8>::inside();
+  Holder<i8, i32>::inside();
+  outside<>();
+  outside<i8, i32>();
+  std::println(Holder<>::Side::code(), " ", Holder<>::Side::North.plus());
+}

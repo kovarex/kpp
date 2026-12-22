@@ -1,0 +1,44 @@
+// spec: a class nested in a class template is of each instance of the template, also of the one whose pack is empty, `Holder<>`: a static function of it, `In::plain()`, `Holder::In::plain()`, `&In::plain`, a function template, one of a class nested deeper, is that instance's
+// (such a class has no arguments, so the call named a function outside of every instance, which nothing defined: "use of undefined value '@Holder::In::plain()'")
+template<typename... Ts> struct Holder
+{
+  struct In
+  {
+    i32 n = i32(sizeof...(Ts)) + 5;
+    static constexpr i32 made() { return i32(sizeof...(Ts)); }
+    static i32 plain() { return i32(sizeof...(Ts)) + 1; }
+    static i32 counted() { return ++In::counter; }
+    i32 method() const { return i32(sizeof...(Ts)) + 30; }
+    static constexpr i32 value = i32(sizeof...(Ts)) + 2;
+    static inline i32 counter = i32(sizeof...(Ts)) + 20;
+    template<typename U> static i32 of(U u) { return i32(sizeof...(Ts)) + i32(sizeof(U)) + i32(u); }
+    struct Deep { static i32 deep() { return i32(sizeof...(Ts)) + 9; } };
+  };
+  template<typename U> struct Inner { static i32 plain() { return i32(sizeof...(Ts)) + 10 * i32(sizeof(U)); } };
+  static void inside()
+  {
+    i32 (*pointer)() = &In::plain;
+    std::println(In::made(), " ", In::plain(), " ", Holder::In::plain(), " ", pointer(), " ", In().method(), " ", In::value, " ", In::counted(), " ", In::of(i16(1)), " ", In::template of<i8>(1), " ", In::Deep::deep(), " ", Inner<i16>::plain());
+  }
+  i32 method() const
+  {
+    auto call = [] { return In::plain(); };
+    return call() + 10 * In().plain() + 100 * In::made();
+  }
+};
+template<typename... Ts> void outside()
+{
+  using H = Holder<Ts...>;
+  i32 (*pointer)() = &H::In::plain;
+  std::println(H::In::made(), " ", H::In::plain(), " ", pointer(), " ", typename H::In().method(), " ", H::In::counted(), " ", H::In::of(i16(1)), " ", H::In::Deep::deep(), " ", H::template Inner<i8>::plain(), " ", H().method());
+}
+i32 main()
+{
+  Holder<>::inside();
+  Holder<i8>::inside();
+  Holder<i8, i32>::inside();
+  outside<>();
+  outside<i8>();
+  outside<i8, i32>();
+  std::println(Holder<>::In::made(), " ", Holder<>::In::plain(), " ", Holder<>::In::of(i64(1)), " ", Holder<>::In::Deep::deep(), " ", Holder<>::Inner<i32>::plain(), " ", Holder<>().method());
+}
