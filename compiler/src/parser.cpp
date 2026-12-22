@@ -10367,11 +10367,27 @@ namespace
 
     Expr* parseRequiresClause()
     {
-      bool saved = inRequires;
+      Restore<bool> restoreRequires(inRequires, inRequires);
+      Restore<uint32_t> restoreStart(requiresStart, requiresStart);
       inRequires = true;
-      Expr* e = parseLogicalOr();
-      inRequires = saved;
-      return e;
+      requiresStart = pos;
+      return parseLogicalOr();
+    }
+
+    // Whether a cast or a braced value may stand here: not at a requires clause's own level, whose `(isConvertible<U*, T*>)` may be
+    // followed by the declaration's `implicit` or name, and `isSmall<T>` by the function's body, but in its parentheses and its
+    // template arguments, as in any expression (`requires ((i32)sizeof(T) == 4)`). Until 2026-12-22 a parse error there.
+    bool castsHere() const
+    {
+      if (!inRequires || noGreater)
+        return true;
+      int open = 0;
+      for (uint32_t i = requiresStart; i < pos && i < toks.size(); ++i)
+        if (toks[i].is(P::LParen) || toks[i].is(P::LBracket) || toks[i].is(P::LBrace))
+          ++open;
+        else if (toks[i].is(P::RParen) || toks[i].is(P::RBracket) || toks[i].is(P::RBrace))
+          --open;
+      return open > 0;
     }
 
     // The parameters of the requires-expressions in a requires clause (`requires requires (const
@@ -10759,9 +10775,8 @@ namespace
             break;
         }
       }
-      // C-style cast `(Type)expr`; never in a requires clause, whose `(isConvertible<U*, T*>)` may be
-      // followed by the declaration's `implicit` or name (C++ allows no cast there).
-      if (at(P::LParen) && !inRequires)
+      // C-style cast `(Type)expr`.
+      if (at(P::LParen) && castsHere())
       {
         uint32_t save = pos;
         size_t mark = scratch.size();
@@ -11427,10 +11442,10 @@ namespace
           return l;
         }
       }
-      // `Name{...}` is a braced functional cast / aggregate construction (not in a requires
-      // clause, where the brace after the constraint opens the function's body); in a template
+      // `Name{...}` is a braced functional cast / aggregate construction (not at a requires clause's own level,
+      // where the brace after the constraint opens the function's body: castsHere); in a template
       // argument too (`scaled<Fixed{3, 14}>()`, a class-type template argument).
-      if (at(P::LBrace) && !inRequires)
+      if (at(P::LBrace) && castsHere())
       {
         // Distinguish from a block starting after an expression statement: only at expression
         // positions where '{' cannot start a statement. The caller contexts (arguments,
@@ -12117,6 +12132,7 @@ namespace
     size_t classMembersMark = 0; // where the members of the class being parsed start in scratch
     bool conditionMode = false; // Declarations inside `if (...)` end at ')' instead of ';'.
     bool inRequires = false;    // Inside a requires-clause names are always template-ids.
+    uint32_t requiresStart = 0; // (the clause's first token: castsHere)
     bool nestedTemplateHeader = false; // the template header about to be parsed follows another: TemplateHeader::nested
     std::vector<std::pair<uint32_t, Token>> splits; // '>>' tokens split in place, for undo on backtrack.
     std::vector<NamePart> partScratch; // Reused by parseQualifiedName (which may recurse).
