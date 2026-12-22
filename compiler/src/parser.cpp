@@ -1139,8 +1139,8 @@ namespace
     }
 
     // ALL_CAPS macro used as a specifier before a declaration, e.g. `FORCE_INLINE int f()` or
-    // `KPP_API(dll) class X`. Returns true if something was skipped.
-    bool skipMacroSpecifier()
+    // `KPP_API(dll) class X`. Returns true if something was skipped. typeBefore: the declaration's type stands before it.
+    bool skipMacroSpecifier(bool typeBefore = false)
     {
       if (isC() || isKpp())
         return false; // preprocessed C and kpp: there are no macros to guess at (in kpp, `F(x) int y = 2;` is a call without its ';')
@@ -1179,7 +1179,11 @@ namespace
         uint32_t save = pos;
         advance();
         skipBalanced();
-        if (atIdent() || (at(TokenKind::Keyword) && isDeclStartKeyword(Kw(tok().id))) || at(P::Tilde) || at(P::ColonColon))
+        // (after a type, a member function named in capitals, whose `const`, `override` or `final` follows its parameters:
+        // Chaos' `const FSolverVec3& DP() const { return State.DP; }`, Unreal's `int32 DDX(int32 X) override {...}`. Until
+        // 2026-12-22 a macro there too, "the declaration declares nothing", and the parse lost the rest of the class)
+        bool function = typeBefore && (at(Kw::const_) || at(Kw::volatile_) || (atIdent() && (spelling() == "override" || spelling() == "final")));
+        if (!function && (atIdent() || (at(TokenKind::Keyword) && isDeclStartKeyword(Kw(tok().id))) || at(P::Tilde) || at(P::ColonColon)))
           return true;
         restore(save);
         return false;
@@ -4127,7 +4131,7 @@ namespace
         error("expected declaration");
         return;
       }
-      parseDeclSpecifiers(flags); // C++ lets them follow the type: `float static f()`, `void inline g()`, `const static int x[]`
+      parseDeclSpecifiers(flags, true); // C++ lets them follow the type: `float static f()`, `void inline g()`, `const static int x[]`
       if (pendingConst || pendingVolatile)
       {
         // (the base type's, under the pointer: `const static char* name` is a `const char*`)
@@ -4305,7 +4309,7 @@ namespace
                        at(Kw::thread_local_, k) || at(Kw::mutable_, k) || at(Kw::virtual_, k));
     }
 
-    void parseDeclSpecifiers(uint32_t& flags)
+    void parseDeclSpecifiers(uint32_t& flags, bool typeBefore = false)
     {
       bool sawImplicit = false, sawExplicit = false;
       for (;;)
@@ -4401,7 +4405,7 @@ namespace
             expect(P::RParen, "expected ')' after the explicit condition");
           }
         }
-        else if (skipMacroSpecifier())
+        else if (skipMacroSpecifier(typeBefore))
         {
         }
         else
