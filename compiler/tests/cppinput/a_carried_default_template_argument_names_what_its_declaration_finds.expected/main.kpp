@@ -1,0 +1,35 @@
+template <geo::Mode M = geo::Mode::Fast> i32 geo::mesh::speed(i32 n) { return n * i32(M); }
+template <typename T = geo::Tag> i32 geo::mesh::tagged() { return T::value; }
+
+template <typename T, typename U = geo::Twice<T>, typename V = geo::mesh::Own> i32 geo::mesh::sum()
+{
+	return T::value + U::value + V::value;
+}
+
+template <typename T = geo::Tag> struct geo::mesh::Holder
+{
+	i32 size() const { return T::value; }
+};
+
+// declared in this file
+namespace local
+{
+	struct Tag { static const i32 value = 7; };
+}
+
+template <typename T = local::Tag> i32 local::pick() { return T::value; }
+
+i32 main()
+{
+	if (geo::mesh::speed(2) != 40)
+		return 1;
+	if (geo::mesh::tagged() != 100)
+		return 2;
+	if (geo::mesh::sum<geo::Tag>() != 100 + 200 + 1000)
+		return 3;
+	if (geo::mesh::Holder<>().size() != 100)
+		return 4;
+	if (local::pick() != 7)
+		return 5;
+	return 0;
+}
