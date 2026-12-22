@@ -2436,12 +2436,14 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
     startBlock(bodyL);
     std::string element = newTemp();
     append(fn, "  ", element, " = getelementptr inbounds ", llType(t, n), ", ptr ", base, ", i64 ", index, "\n");
+    size_t temps = statementTemps.size();
     if (isClass(t))
       defaultConstruct(element, t, n);
     else if (global.enumWithConstructors(t))
       constructEnum(element, t, {}, n);
     else
       constructArray(element, t, n);
+    destroyTempsFrom(temps); // (its default arguments', before the next element is built: [class.temporary] 5)
     std::string next = newTemp();
     append(fn, "  ", next, " = add i64 ", index, ", 1\n");
     append(fn, "  store i64 ", next, ", ptr ", builtSlot, "\n");

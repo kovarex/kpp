@@ -382,12 +382,14 @@ auto codegen::Emitter::constructArray(const std::string& addr, const Ty* t, Node
     std::string element = newTemp();
     append(fn, "  ", element, " = getelementptr inbounds ", llType(t, at), ", ptr ", addr, ", i64 0, i64 ", index, "\n");
     partOf(element, addr);
+    size_t temps = statementTemps.size();
     if (isClass(t->inner))
       defaultConstruct(element, t->inner, at);
     else if (t->inner->kind == TyKind::Array)
       constructArray(element, t->inner, at);
     else
       storeZero(t->inner, element, at);
+    destroyPartTemps(temps); // (its default arguments', before the next element is built: [class.temporary] 5)
     return element;
   };
   // (an element whose members' initializers make InitializerLists has arrays of its own, which a loop's body has once)
