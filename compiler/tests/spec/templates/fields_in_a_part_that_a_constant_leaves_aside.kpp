@@ -1,0 +1,49 @@
+// spec: [expr.prim.id.general] 3.3, [temp.deduct] 8: a field named without an object is an unevaluated operand's alone: `T::count` of a T whose count is a field forms in a requirement, in sizeof, noexcept and decltype, and not in a constant, where it is left aside too (`std::EnableIf<(true || T::count)>`); `T::get()` of a member function that is not static forms in none of them
+// found 2026-12-22 by comparing small programs with clang: `std::EnableIf<(true || T::count)>` formed for a T whose count is a field, silently
+struct Field { i32 count = 4; i32 get() const { return 1; } i32 rows[3]; };
+struct Static { static constexpr i32 count = 4; static constexpr i32 get() { return 1; } static constexpr i32 rows[3] = {1, 2, 3}; };
+struct Holds : Field { };
+template<typename T> concept A = requires { T::count; };
+template<typename T> concept B = requires { T::count + 1; };
+template<typename T> concept C = requires { sizeof(T::count); };
+template<typename T> concept D = requires { sizeof(T::count + 1); };
+template<typename T> concept E = requires { true ? 4 : T::count; };
+template<typename T> concept F = requires { T::get(); };
+template<typename T> concept G = requires { i32(T::count); };
+template<typename T> concept H = requires { noexcept(T::count); };
+template<typename T> concept I = requires { T::rows[0]; };
+template<typename T> concept J = requires { T::count == 4; };
+template<typename T> concept K = requires { !T::count; };
+template<typename T> concept L = requires { &T::count; };
+template<typename T> concept M = requires { *&T::count; };
+template<typename T> concept N = requires { typename std::EnableIf<(true || T::count)>; };
+template<typename T> concept O = requires { typename std::EnableIf<(sizeof(T::count) > 0)>; };
+template<typename T> auto p(T) -> decltype(T::count) { return 1; }
+i8 p(...) { return 0; }
+template<typename T> auto q(T) -> decltype(T::count + 1) { return 1; }
+i8 q(...) { return 0; }
+template<typename T> auto r(T) -> decltype(true ? 1 : T::count) { return 1; }
+i8 r(...) { return 0; }
+template<typename T> auto s(T) -> std::EnableIf<(true || T::count), i32> { return 1; }
+i8 s(...) { return 0; }
+template<typename T> auto t(T) -> std::EnableIf<(sizeof(T::count) > 0), i32> { return 1; }
+i8 t(...) { return 0; }
+template<typename T> auto u(T) -> std::EnableIf<noexcept(T::count), i32> { return 1; }
+i8 u(...) { return 0; }
+template<typename T, bool B = (true || T::count)> i32 v(T) { return 1; }
+i32 v(...) { return 0; }
+template<typename T, i32 B = sizeof(T::count)> i32 w(T) { return 1; }
+i32 w(...) { return 0; }
+template<typename T> requires (true || T::count) i32 x(T) { return 1; }
+i32 x(...) { return 0; }
+template<typename T> void row(const char* name, T o)
+{
+  std::println(name, " ", i32(A<T>), i32(B<T>), i32(C<T>), i32(D<T>), i32(E<T>), i32(F<T>), i32(G<T>), i32(H<T>), i32(I<T>), i32(J<T>), i32(K<T>), i32(L<T>), i32(M<T>), i32(N<T>), i32(O<T>));
+  std::println(name, " ", sizeof(p(o)), sizeof(q(o)), sizeof(r(o)), sizeof(s(o)), sizeof(t(o)), sizeof(u(o)), v(o), w(o), x(o));
+}
+i32 main()
+{
+  row("Field", Field());
+  row("Static", Static());
+  row("Holds", Holds());
+}
