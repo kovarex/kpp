@@ -5980,6 +5980,9 @@
     std::set<std::string> headerSharedNames;
     // The casts `(T)(x)` whose postfix chain parenthesizeCastOperand wrote in parentheses (once, at its outermost node).
     std::set<Expr*> castOperandsParenthesized;
+    // The comparisons that are the left operand of another one of their kind, which the outermost of the chain writes in
+    // parentheses (parenthesizeComparedComparisons).
+    std::set<const BinaryExpr*> comparisonsInChains;
     // Where this file's own #define of a name holds: from the #define to its #undef (a header's,
     // seen through an include, holds everywhere).
     std::map<std::string, std::pair<uint32_t, uint32_t>> ownMacroRanges;
