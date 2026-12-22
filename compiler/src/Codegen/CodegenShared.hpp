@@ -375,8 +375,8 @@ namespace codegen
       };
       mutable Asked asked;
       // Folding (foldInstances, Codegen/FoldInstances.cpp): what its text is made of, taken by the first fold after it was
-      // emitted, and a candidate's part in the folds while it stays (FoldState holds it too: a definition emitted again has a
-      // new one).
+      // emitted, and a candidate's part in the folds while it stays (FoldState holds it too, by which the next fold finds the
+      // definitions that came and went: one emitted again has a new one).
       struct FoldShape;
       mutable std::shared_ptr<FoldShape> fold;
       bool outline = false; // text is its outline (outlineText), not its IR
@@ -699,8 +699,9 @@ namespace codegen
     NameKeySet folded;                               // the instances left out, by IR name
     NameKeyMap<std::vector<std::string>> foldedInto; // each instance kept, by IR name: those left out that are its aliases
     // What the last fold found, kept by a compile server's session for the next (Codegen/FoldInstances.cpp): each candidate's
-    // key, callees and callers, the sets of each key. A build after an edit keys again only the definitions made since and the
-    // candidates that call them, and folds again the sets they leave or join.
+    // key, callees and callers, the sets of each key, how many texts take each name's address. A build after an edit reads the
+    // texts made since alone, keys again only the definitions made since and the candidates that call them, and folds again
+    // the sets they leave or join.
     struct FoldState;
     std::shared_ptr<FoldState> foldState;
     // Streaming's barrier (docs/compile-speed.md, "Codegen"): a debug build's module is cut into a

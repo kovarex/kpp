@@ -3,10 +3,9 @@
 // What a fold finds is kept for the next (Shared::FoldState): a compile server's build after an edit keys again only the
 // definitions made since and the candidates that call them, and folds again the sets of instances they leave and join.
 #include "Emitter.hpp"
+#include "KeptThreads.hpp"
 
 #include <array>
-#include <condition_variable>
-#include <mutex>
 #include <thread>
 
 using codegen::append; // (functions outside namespace codegen)
@@ -20,10 +19,12 @@ constexpr unsigned ShardCount = 64; // (FoldState's tables are in shards, each f
 // What a definition's text is made of (takeShape, once), and a candidate's part in the folds while its definition stays.
 struct codegen::Shared::Definition::FoldShape
 {
-  FoldKey hash; // a candidate's: its text's, its own name, the names it uses and the types it names by their places
+  std::vector<uint64_t> takes; // the names whose addresses it takes, its own and the literals' aside, hashed (NameHash)
+  // A candidate's:
+  FoldKey hash; // its text's, its own name, the names it uses and the types it names by their places
   std::vector<std::pair<uint32_t, uint32_t>> names; // the `@names` it uses (offset, length), its own aside, in order of first use
   std::vector<uint8_t> uses;                         // per name: 1 called, 2 used otherwise (its address taken), 3 both
-  std::vector<std::pair<uint32_t, uint32_t>> types;  // a candidate's `%struct.` and `%closure.` names, in order of first use
+  std::vector<std::pair<uint32_t, uint32_t>> types;  // the `%struct.` and `%closure.` names in it, in order of first use
   bool candidate = false; // an instance's own definition, external, that folding could keep or leave out
   bool selfTaken = false; // a candidate whose text takes its own address (it is never left out)
   // A candidate's, from the first fold that saw it:
@@ -42,6 +43,7 @@ struct codegen::Shared::Definition::FoldShape
   bool callsHashed = false;
   bool typesHashed = false;
   // A fold's own:
+  uint32_t seen = 0;          // the last fold that found it in a module whose definitions had changed
   FoldKey next;               // its key again
   uint32_t cone = NoSlot;     // its place among the candidates keyed again
   bool dirty = false;         // its callees found again
@@ -52,6 +54,24 @@ struct codegen::Shared::Definition::FoldShape
 // What the last fold found (a compile server's session keeps it for the next): each candidate's node, by its slot.
 struct codegen::Shared::FoldState
 {
+  // Each module's definitions as the last fold had them: their shapes, held here, so that none of another definition is ever
+  // taken for one that went, and the first one's place. A module that has the same ones still is not gone through.
+  struct Module
+  {
+    const Definition* first = nullptr;
+    std::vector<std::shared_ptr<Definition::FoldShape>> shapes;
+  };
+  std::vector<Module> modules;
+  // A part of the declarations' texts (fold's textsOf): its hash, and the names whose addresses it takes, hashed (NameHash).
+  struct Declarations
+  {
+    uint64_t hash = 0;
+    std::vector<uint64_t> takes;
+  };
+  std::vector<Declarations> declarations;
+  // By a name's hash, how often those above and the definitions' shapes take its address; in the shard of the hash (slotShard).
+  std::array<FlatMap<uint64_t, uint32_t>, ShardCount> takers;
+  uint32_t folds = 0;
   struct KeyHash
   {
     size_t operator()(const FoldKey& k) const { return size_t(k.a); }
@@ -169,6 +189,34 @@ uint32_t placeOf(std::string_view text, std::string_view name, std::vector<std::
   return uint32_t(names.size() - 1);
 }
 
+// Whether a name could be a function's (a string literal's, half of those whose addresses the definitions take, is not).
+bool couldBeFunction(std::string_view name) { return !name.starts_with("@.str."); }
+
+// The names whose addresses a text takes, any it uses other than in a call, but for its own, added hashed (NameHash) to takes.
+void takenIn(std::string_view text, std::string_view own, std::vector<uint64_t>& takes)
+{
+  for (size_t at = text.find('@'); at != std::string_view::npos; at = text.find('@', at + 1))
+  {
+    size_t end = nameEnd(text, at);
+    if (end < text.size() && text[end] == '(')
+      continue; // (a call, or a declare or define line)
+    if (std::string_view name = text.substr(at, end - at); name != own && couldBeFunction(name))
+      takes.push_back(NameHash::hash(name.data(), name.size()));
+    at = end - 1;
+  }
+}
+
+void onceEach(std::vector<uint64_t>& hashes)
+{
+  std::sort(hashes.begin(), hashes.end());
+  hashes.erase(std::unique(hashes.begin(), hashes.end()), hashes.end());
+}
+
+// The one shape of the definitions that are no candidates and take no address, most of them. (Without a count of its holders,
+// which every thread would change.)
+FoldShape plainShape;
+const std::shared_ptr<FoldShape> Plain(std::shared_ptr<FoldShape>(), &plainShape);
+
 // Whether d could be kept or folded: an instance's own definition (not a function the program writes, nor its lambdas'),
 // defined with external linkage (a definition every module carries, linkonce_odr or weak_odr, is no candidate), with a name a
 // linker reads as it is (no escape).
@@ -204,19 +252,9 @@ void takeShape(const Shared& sh, const Definition& d)
   if (!s->candidate)
   {
     // (the names alone, those whose addresses it takes)
-    for (size_t at = t.find('@'); at != std::string_view::npos && at < bodyEnd; at = t.find('@', at + 1))
-    {
-      size_t end = nameEnd(t, at);
-      if (end < t.size() && t[end] == '(')
-        continue;
-      std::string_view name = t.substr(at, end - at);
-      if (name != d.name)
-        s->uses.resize(placeOf(t, name, s->names, nameIndex) + 1, 2);
-    }
-    // (most take no address: one shape for them all, as the session keeps a shape per definition and a non-candidate's is
-    // only read)
-    static const std::shared_ptr<FoldShape> none = std::make_shared<FoldShape>();
-    d.fold = s->names.empty() ? none : std::move(s);
+    takenIn(t.substr(0, bodyEnd), d.name, s->takes);
+    onceEach(s->takes);
+    d.fold = s->takes.empty() ? Plain : std::move(s);
     return;
   }
   s->name = d.name;
@@ -264,6 +302,9 @@ void takeShape(const Shared& sh, const Definition& d)
     }
   }
   flush(bodyEnd);
+  for (size_t u = 0; u < s->uses.size(); ++u)
+    if (std::string_view name = t.substr(s->names[u].first, s->names[u].second); (s->uses[u] & 2) && couldBeFunction(name))
+      s->takes.push_back(NameHash::hash(name.data(), name.size()));
   // Its metadata (Emitter::debugLines): the subprogram from its file on (its name, its class and its declaration are the
   // instance's), no list of types, each variable without its type.
   for (size_t at = bodyEnd; at < t.size();)
@@ -293,96 +334,41 @@ void takeShape(const Shared& sh, const Definition& d)
   d.fold = std::move(s);
 }
 
-// A fold's threads, started once for all its steps: a fold from scratch takes about 40 steps on every thread (one per level of
-// keys), and starting the threads for each was a part of the time the steps took.
+// A fold's threads: codegen's kept ones, as many as the build has.
 class Threads
 {
 public:
-  explicit Threads(unsigned count) : count(std::max(1u, count))
-  {
-    for (unsigned t = 1; t < this->count; ++t)
-      this->others.emplace_back([this, t] { this->serve(t); });
-  }
-
-  ~Threads()
-  {
-    {
-      std::lock_guard lock(this->mutex);
-      this->stopping = true;
-      ++this->generation;
-    }
-    this->wake.notify_all();
-    for (std::thread& t : this->others)
-      t.join();
-  }
-
+  explicit Threads(unsigned count) : count(std::max(1u, count)) {}
   unsigned size() const { return this->count; }
 
-  // Runs work(t) on every thread, t from 0 (this one's), and returns once each one has.
+  // Runs work(t) for each t in [0, size()), and returns once each has run: each on a thread of its own, or where there is little
+  // to do (so many items) one after another on this one, as waking the others takes longer.
   template<typename F>
-  void run(F&& work)
+  void run(size_t items, F&& work)
   {
-    if (this->count == 1)
-    {
-      work(0u);
-      return;
-    }
-    {
-      std::lock_guard lock(this->mutex);
-      this->job = [](void* context, unsigned t) { (*static_cast<std::remove_reference_t<F>*>(context))(t); };
-      this->context = &work;
-      this->pending = this->count - 1;
-      ++this->generation;
-    }
-    this->wake.notify_all();
-    work(0u);
-    std::unique_lock lock(this->mutex);
-    this->finished.wait(lock, [this] { return this->pending == 0; });
+    if (items >= 256)
+      codegen::onThreads(this->count, work);
+    else
+      for (unsigned t = 0; t < this->count; ++t)
+        work(t);
   }
 
 private:
-  void serve(unsigned t)
-  {
-    uint64_t seen = 0;
-    std::unique_lock lock(this->mutex);
-    for (;;)
-    {
-      this->wake.wait(lock, [&] { return this->generation != seen; });
-      seen = this->generation;
-      if (this->stopping)
-        return;
-      void (*work)(void*, unsigned) = this->job;
-      void* argument = this->context;
-      lock.unlock();
-      work(argument, t);
-      lock.lock();
-      if (--this->pending == 0)
-        this->finished.notify_one();
-    }
-  }
-
   const unsigned count;
-  std::vector<std::thread> others;
-  std::mutex mutex;
-  std::condition_variable wake, finished;
-  uint64_t generation = 0;
-  unsigned pending = 0;
-  bool stopping = false;
-  void (*job)(void*, unsigned) = nullptr;
-  void* context = nullptr;
 };
 
-// item(i) for each i in [0, count), on every thread, chunk by chunk.
+// item(i) for each i in [0, count), on as many threads as there are chunks of it, chunk by chunk.
 template<typename F>
 void forEach(Threads& threads, size_t count, size_t chunk, F&& item)
 {
   std::atomic<size_t> next{0};
-  threads.run([&](unsigned)
+  auto work = [&](unsigned)
   {
     for (size_t i; (i = next.fetch_add(chunk, std::memory_order_relaxed)) < count;)
       for (size_t j = i; j < std::min(count, i + chunk); ++j)
         item(j);
-  });
+  };
+  codegen::onThreads(unsigned(std::clamp<size_t>((count + chunk - 1) / chunk, 1, threads.size())), work);
 }
 
 // item(i, list) for each i in [0, count), on every thread, each chunk with a list of its own: the chunks' lists, in the order of
@@ -430,7 +416,7 @@ std::vector<std::vector<uint32_t>> byOwner(Threads& threads, size_t count, F&& o
         lists[c * n + t].push_back(uint32_t(i));
   });
   std::vector<std::vector<uint32_t>> owned(n);
-  threads.run([&](unsigned t)
+  threads.run(count, [&](unsigned t)
   {
     for (size_t c = 0; c < chunks; ++c)
       owned[t].insert(owned[t].end(), lists[c * n + t].begin(), lists[c * n + t].end());
@@ -510,14 +496,55 @@ uint64_t entryFinish(uint64_t h)
 uint64_t leftOutHash(uint64_t name) { return entryFinish(name ^ (1 * 0x9E3779B97F4A7C15ull)); }
 uint64_t aliasHash(uint64_t name, uint64_t kept) { return entryFinish(std::rotl(name ^ (2 * 0x9E3779B97F4A7C15ull), 23) ^ kept); }
 
-// The type lines' hash: a fold whose types are not those the last keys took keys every candidate again.
-uint64_t typesHash(const Shared& sh)
+uint64_t hashAfter(uint64_t h, uint64_t next) { return (std::rotl(h, 5) ^ next) * 0x9E3779B97F4A7C15ull; }
+
+// The type lines' hash: a fold whose types are not those the last keys took keys every candidate again. In parts of so many
+// lines, each hashed by itself: forParts(parts, part) runs part(p) for each.
+template<typename F>
+uint64_t typesHash(const Shared& sh, F&& forParts)
 {
+  constexpr size_t lines = 1024;
+  std::vector<uint64_t> parts((sh.typeLines.size() + lines - 1) / lines, 0);
+  forParts(parts.size(), [&](size_t p)
+  {
+    for (size_t i = p * lines; i < std::min(sh.typeLines.size(), (p + 1) * lines); ++i)
+      parts[p] = hashAfter(parts[p], NameHash::hash(sh.typeLines[i].line.data(), sh.typeLines[i].line.size()));
+  });
   uint64_t h = sh.typeLines.size();
-  for (const Shared::TypeLine& t : sh.typeLines)
-    h = (std::rotl(h, 5) ^ NameHash::hash(t.line.data(), t.line.size())) * 0x9E3779B97F4A7C15ull;
+  for (uint64_t part : parts)
+    h = hashAfter(h, part);
   return h;
 }
+
+// One more (or one less) for each of the names, hashed, among those whose addresses the texts take. A name none took before, or
+// none takes now, is added to crossed.
+void countTakes(Threads& threads, FoldState& st, const std::vector<uint64_t>& names, bool more, std::vector<uint64_t>& crossed)
+{
+  std::vector<std::vector<uint64_t>> crossedIn(threads.size());
+  threads.run(names.size(), [&](unsigned t)
+  {
+    for (uint64_t name : names)
+      if (unsigned shard = slotShard(name); shard % threads.size() == t)
+      {
+        FlatMap<uint64_t, uint32_t>& takers = st.takers[shard];
+        if (more)
+        {
+          if (takers[name]++ == 0)
+            crossedIn[t].push_back(name);
+        }
+        else if (auto it = takers.find(name); it != takers.end() && --it->second == 0)
+        {
+          takers.erase(name);
+          crossedIn[t].push_back(name);
+        }
+      }
+  });
+  for (const std::vector<uint64_t>& those : crossedIn)
+    crossed.insert(crossed.end(), those.begin(), those.end());
+}
+
+// Whether a text takes the address of the candidate (it is never left out then), as the names are counted now.
+bool addressTaken(const FoldState& st, const FoldShape& s) { return s.selfTaken || st.takers[slotShard(s.nameHash)].contains(s.nameHash); }
 
 bool keyBefore(const FoldKey& x, const FoldKey& y) { return x.a != y.a ? x.a < y.a : x.b < y.b; }
 
@@ -575,60 +602,95 @@ std::vector<char> fold(Shared& sh, Threads& pool, bool fromScratch, FoldDone& do
   const unsigned threads = pool.size();
   const unsigned modules = unsigned(sh.definitions.size());
   st.moduleSums.resize(modules, 0);
+  st.modules.resize(modules);
   const std::vector<uint64_t> sumsBefore = st.moduleSums;
-  // Every definition's shape (its own, taken once: a compile server's build takes those of the definitions it made).
-  std::vector<std::pair<const Definition*, unsigned>> all;
-  std::vector<const Definition*> unshaped;
-  for (unsigned k = 0; k < modules; ++k)
+  const uint32_t thisFold = ++st.folds;
+  // The modules whose definitions are not the ones the last fold had, and every definition's shape (its own, taken once: a
+  // compile server's build takes those of the definitions it made).
+  std::vector<char> anew(modules, 0);
+  std::vector<const Definition*> unshaped = gathered<const Definition*>(pool, modules, 1, [&](size_t k, std::vector<const Definition*>& list)
+  {
+    const std::vector<Definition>& definitions = sh.definitions[k];
+    const FoldState::Module& last = st.modules[k];
+    bool same = !fromScratch && definitions.data() == last.first && definitions.size() == last.shapes.size();
+    for (size_t i = 0; i < definitions.size(); ++i)
+    {
+      same = same && definitions[i].fold == last.shapes[i];
+      if (!definitions[i].fold)
+        list.push_back(&definitions[i]);
+    }
+    anew[k] = !same;
+  });
+  forEach(pool, unshaped.size(), 64, [&](size_t i) { takeShape(sh, *unshaped[i]); });
+  // Their candidates the last fold saw, each at its definition now, and those it did not (born); what came and what went; the
+  // dead: the candidates among those that went.
+  struct Change
+  {
+    std::vector<std::shared_ptr<FoldShape>> last, came, went;
+    std::vector<std::pair<const Definition*, unsigned>> born;
+  };
+  std::vector<Change> changes(modules);
+  std::atomic<bool> movedModule{false};
+  forEach(pool, modules, 1, [&](size_t k)
+  {
+    if (!anew[k])
+      return;
+    FoldState::Module& module = st.modules[k];
+    changes[k].last.swap(module.shapes);
+    module.first = sh.definitions[k].data();
+    module.shapes.reserve(sh.definitions[k].size());
     for (const Definition& d : sh.definitions[k])
     {
-      all.push_back({&d, k});
-      if (!d.fold)
-        unshaped.push_back(&d);
-    }
-  forEach(pool, unshaped.size(), 64, [&](size_t i) { takeShape(sh, *unshaped[i]); });
-  // The candidates the last fold saw, each at its definition now, and those it did not; the dead: those whose definitions went
-  // (the state holds their shapes alone).
-  struct Candidate
-  {
-    const Definition* definition;
-    unsigned module;
-    bool slotted;
-  };
-  std::atomic<bool> movedModule{false};
-  std::vector<Candidate> candidates = gathered<Candidate>(pool, all.size(), 1024, [&](size_t i, std::vector<Candidate>& list)
-  {
-    auto [d, k] = all[i];
-    FoldShape& s = *d->fold;
-    if (!s.candidate)
-      return;
-    list.push_back({d, k, s.slot != NoSlot});
-    if (s.slot != NoSlot)
-    {
-      s.definition = d;
-      if (s.module != k)
+      module.shapes.push_back(d.fold);
+      if (d.fold == Plain)
+        continue;
+      FoldShape& s = *d.fold;
+      if (s.seen == 0)
+        changes[k].came.push_back(d.fold);
+      s.seen = thisFold;
+      if (!s.candidate)
+        continue;
+      if (s.slot == NoSlot)
+        changes[k].born.push_back({&d, unsigned(k)});
+      else if (s.definition = &d; s.module != k)
         movedModule.store(true, std::memory_order_relaxed);
     }
   });
-  std::vector<std::pair<const Definition*, unsigned>> born;
-  for (const Candidate& c : candidates)
-    if (!c.slotted)
-      born.push_back({c.definition, c.module});
-  std::vector<uint32_t> dead = gathered<uint32_t>(pool, st.nodes.size(), 4096, [&](size_t slot, std::vector<uint32_t>& list)
+  forEach(pool, modules, 1, [&](size_t k) // (once each module has seen its own: one may have moved to another)
   {
-    if (st.nodes[slot] && st.nodes[slot].use_count() == 1)
-      list.push_back(uint32_t(slot));
+    for (std::shared_ptr<FoldShape>& s : changes[k].last)
+      if (s != Plain && s->seen != thisFold)
+        changes[k].went.push_back(std::move(s));
   });
+  std::vector<std::pair<const Definition*, unsigned>> born;
+  std::vector<uint32_t> dead;
+  for (const Change& change : changes)
+  {
+    born.insert(born.end(), change.born.begin(), change.born.end());
+    for (const std::shared_ptr<FoldShape>& s : change.went)
+      if (s->slot != NoSlot)
+        dead.push_back(s->slot);
+  }
+  std::sort(dead.begin(), dead.end());
   // (a slot is not used again: the slots are made anew once more than half of them are gone)
   const bool scratch = fromScratch || st.nodes.empty() || movedModule.load() || (dead.size() + born.size()) * 4 > st.living ||
                        st.nodes.size() > 2 * st.living + 4096;
   done.incremental = !scratch;
   if (scratch)
   {
+    if (!st.nodes.empty()) // (else each one is born)
+    {
+      using Born = std::pair<const Definition*, unsigned>;
+      born = gathered<Born>(pool, modules, 1, [&](size_t k, std::vector<Born>& list)
+      {
+        for (const Definition& d : sh.definitions[k])
+          if (d.fold->candidate)
+            list.push_back({&d, unsigned(k)});
+      });
+    }
     forEach(pool, st.nodes.size(), 1024, [&](size_t slot)
     {
-      const std::shared_ptr<FoldShape>& node = st.nodes[slot];
-      if (node && node.use_count() > 1) // (a living one: taken again as a new one, from the shape it has)
+      if (const std::shared_ptr<FoldShape>& node = st.nodes[slot]) // (a living one: taken again as a new one, from the shape it has)
       {
         FoldShape& s = *node;
         s.slot = NoSlot;
@@ -648,14 +710,13 @@ std::vector<char> fold(Shared& sh, Threads& pool, bool fromScratch, FoldDone& do
     sh.foldedInto.clear();
     std::fill(st.moduleSums.begin(), st.moduleSums.end(), 0);
     dead.clear();
-    born.clear();
-    born.reserve(candidates.size());
-    for (const Candidate& c : candidates)
-      born.push_back({c.definition, c.module});
     st.types = 0; // (the layouts taken below)
     st.layouts.clear();
     st.layoutOf.clear();
     st.nodes.reserve(born.size());
+    st.declarations.clear();
+    for (FlatMap<uint64_t, uint32_t>& takers : st.takers)
+      takers.clear();
   }
   // From scratch, the types' layouts are taken on a thread of their own while the candidates' callees and levels are found
   // (only the keys read them).
@@ -666,7 +727,11 @@ std::vector<char> fold(Shared& sh, Threads& pool, bool fromScratch, FoldDone& do
   if (scratch)
     beside = std::thread([&]
     {
-      besideTypes = typesHash(sh);
+      besideTypes = typesHash(sh, [](size_t parts, auto&& part)
+      {
+        for (size_t p = 0; p < parts; ++p)
+          part(p);
+      });
       takeLayouts(sh, besideLayouts, besideLayoutOf);
     });
   std::vector<uint32_t> dirty; // the candidates whose callees are found again: the new ones, those that called what changed
@@ -715,7 +780,7 @@ std::vector<char> fold(Shared& sh, Threads& pool, bool fromScratch, FoldDone& do
     std::array<size_t, ShardCount> counts{};
     for (uint64_t h : nameHashes)
       ++counts[slotShard(h)];
-    pool.run([&](unsigned t)
+    pool.run(born.size(), [&](unsigned t)
     {
       for (unsigned shard = t; shard < ShardCount; shard += threads)
         st.slotOf[shard].reserve(st.slotOf[shard].size() + counts[shard]);
@@ -742,7 +807,7 @@ std::vector<char> fold(Shared& sh, Threads& pool, bool fromScratch, FoldDone& do
       std::sort(wanted.begin(), wanted.end());
       std::vector<std::vector<uint32_t>> found(threads);
       std::atomic<size_t> next{0};
-      pool.run([&](unsigned t)
+      pool.run(st.nodes.size(), [&](unsigned t)
       {
         for (size_t i; (i = next.fetch_add(512)) < st.nodes.size();)
           for (size_t j = i; j < std::min(st.nodes.size(), i + 512); ++j)
@@ -779,7 +844,8 @@ std::vector<char> fold(Shared& sh, Threads& pool, bool fromScratch, FoldDone& do
   // The types, when their lines changed (a class's layout, a new lambda's closure): each one's layout by its name; a candidate
   // that names one whose layout changed, or that came or went, is keyed again.
   if (!scratch)
-    if (const uint64_t types = typesHash(sh); types != st.types || st.layouts.size() != sh.typeLines.size())
+    if (const uint64_t types = typesHash(sh, [&](size_t parts, auto&& part) { forEach(pool, parts, 4, part); });
+        types != st.types || st.layouts.size() != sh.typeLines.size())
     {
       std::vector<FoldKey> layouts;
       NameKeyMap<FoldKey> layoutOf;
@@ -803,7 +869,7 @@ std::vector<char> fold(Shared& sh, Threads& pool, bool fromScratch, FoldDone& do
         std::sort(wanted.begin(), wanted.end());
         std::vector<std::vector<uint32_t>> found(threads);
         std::atomic<size_t> next{0};
-        pool.run([&](unsigned t)
+        pool.run(st.nodes.size(), [&](unsigned t)
         {
           for (size_t i; (i = next.fetch_add(512)) < st.nodes.size();)
             for (size_t j = i; j < std::min(st.nodes.size(), i + 512); ++j)
@@ -879,7 +945,7 @@ std::vector<char> fold(Shared& sh, Threads& pool, bool fromScratch, FoldDone& do
             }
       }
     });
-    pool.run([&](unsigned t)
+    pool.run(dirty.size(), [&](unsigned t)
     {
       for (size_t c = 0; c < chunks; ++c)
         for (auto [callee, caller] : calls[c * threads + t])
@@ -1032,85 +1098,108 @@ std::vector<char> fold(Shared& sh, Threads& pool, bool fromScratch, FoldDone& do
     for (const std::vector<uint32_t>& those : levels)
       forEach(pool, those.size(), 256, [&](size_t j) { keyOf(*st.nodes[cone[those[j]]], inCycle[those[j]] != 0); });
   }
-  // The candidates whose addresses a text takes (every text, each fold): a definition's use other than a call, any use in the
-  // declarations (a vtable's, a global's constant data, the startup list), the shared definitions'. The longest texts first,
-  // beside the definitions.
-  std::vector<std::atomic<char>> takenNow(st.nodes.size());
-  for (std::atomic<char>& c : takenNow)
-    c.store(0, std::memory_order_relaxed);
+  // The candidates whose addresses a text takes: a definition's use other than a call (its shape's), any use in the
+  // declarations (a vtable's, a global's constant data, the startup list), the shared definitions'. The names are counted, those
+  // of what came more and of what went less, so that a build after an edit reads the texts it changed alone. The declarations in
+  // parts: each module's with what its functions own, the shared ones' in pieces of whole lines, the shared statics and startup
+  // functions.
+  std::vector<uint64_t> crossed; // the names, hashed, that a text takes now and none did, or the other way
   {
-    auto take = [&](std::string_view name)
-    {
-      if (uint32_t slot = slotNamed(st, name); slot != NoSlot)
-        takenNow[slot].store(1, std::memory_order_relaxed);
-    };
-    auto takenIn = [&](std::string_view text)
-    {
-      for (size_t at = text.find('@'); at != std::string_view::npos; at = text.find('@', at + 1))
+    std::vector<std::string_view> shared;
+    for (std::string_view text : {std::string_view(sh.decls.text), std::string_view(sh.shared.text)})
+      while (!text.empty())
       {
-        size_t end = nameEnd(text, at);
-        if (end < text.size() && text[end] == '(')
-          continue; // (a call, or a declare or define line)
-        take(text.substr(at, end - at));
-        at = end - 1;
+        const size_t end = text.size() > (size_t(256) << 10) ? text.find('\n', size_t(256) << 10) : std::string_view::npos;
+        shared.push_back(text.substr(0, end));
+        text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
       }
-    };
     // (a release build's placed declarations are lines of the modules' own, copied or moved there by the placement that
     // follows the fold: Emitter::placeShortDefinitions)
-    std::vector<std::string_view> texts{sh.decls.text, sh.shared.text};
-    for (unsigned k = 0; k < sh.moduleDecls.size(); ++k)
-      texts.push_back(sh.moduleDecls[k].text);
-    for (const std::vector<Shared::OwnedEntry>& entries : sh.ownedEntries)
-      for (const Shared::OwnedEntry& o : entries)
-        texts.push_back(o.text);
-    for (const auto& [name, text] : sh.sharedStatics)
-      texts.push_back(text);
-    std::stable_sort(texts.begin(), texts.end(), [](std::string_view x, std::string_view y) { return x.size() > y.size(); });
-    std::atomic<size_t> next{0}, nextText{0}, nextNode{0};
-    pool.run([&](unsigned)
+    auto textsOf = [&](size_t part, auto&& each)
     {
-      for (size_t i; (i = nextText++) < texts.size();)
-        takenIn(texts[i]);
-      for (size_t i; (i = next.fetch_add(256)) < all.size();)
-        for (size_t j = i; j < std::min(all.size(), i + 256); ++j)
-        {
-          const Definition& d = *all[j].first;
-          const FoldShape& s = *d.fold;
-          for (size_t u = 0; u < s.uses.size(); ++u)
-            if (s.uses[u] & 2)
-              take(std::string_view(d.text).substr(s.names[u].first, s.names[u].second));
-        }
-      for (size_t i; (i = nextNode.fetch_add(1024)) < st.nodes.size();)
-        for (size_t slot = i; slot < std::min(st.nodes.size(), i + 1024); ++slot)
-          if (st.nodes[slot] && !st.nodes[slot]->dead && st.nodes[slot]->selfTaken)
-            takenNow[slot].store(1, std::memory_order_relaxed);
+      if (part < modules)
+      {
+        if (part < sh.moduleDecls.size())
+          each(std::string_view(sh.moduleDecls[part].text));
+        if (part < sh.ownedEntries.size())
+          for (const Shared::OwnedEntry& o : sh.ownedEntries[part])
+            each(std::string_view(o.text));
+      }
+      else if (part == modules)
+      {
+        for (const auto& [name, text] : sh.sharedStatics)
+          each(std::string_view(text));
+        for (const Shared::Startup& startup : sh.startups)
+          each(std::string_view(startup.function));
+      }
+      else if (part - modules - 1 < shared.size())
+        each(shared[part - modules - 1]);
+    };
+    // (the parts of the last fold that are no more take nothing now)
+    const size_t parts = std::max(st.declarations.size(), modules + 1 + shared.size());
+    st.declarations.resize(parts);
+    std::vector<std::vector<uint64_t>> came(parts), went(parts);
+    forEach(pool, parts, 1, [&](size_t p)
+    {
+      uint64_t hash = 0;
+      textsOf(p, [&](std::string_view text) { hash = hashAfter(hash, NameHash::hash(text.data(), text.size())); });
+      FoldState::Declarations& part = st.declarations[p];
+      if (hash == part.hash)
+        return;
+      part.hash = hash;
+      went[p].swap(part.takes);
+      textsOf(p, [&](std::string_view text) { takenIn(text, {}, part.takes); });
+      onceEach(part.takes);
+      came[p] = part.takes;
     });
-    for (const Shared::Startup& startup : sh.startups)
-      take(startup.function);
+    auto shapesTake = [&](std::vector<uint64_t>& list, const std::vector<std::shared_ptr<FoldShape>>& shapes)
+    {
+      for (const std::shared_ptr<FoldShape>& s : shapes)
+        list.insert(list.end(), s->takes.begin(), s->takes.end());
+    };
+    std::vector<uint64_t> more = gathered<uint64_t>(pool, modules, 1, [&](size_t k, std::vector<uint64_t>& list)
+    {
+      shapesTake(list, scratch ? st.modules[k].shapes : changes[k].came);
+    });
+    std::vector<uint64_t> less;
+    if (!scratch)
+      for (const Change& change : changes)
+        shapesTake(less, change.went);
+    for (size_t p = 0; p < parts; ++p)
+    {
+      more.insert(more.end(), came[p].begin(), came[p].end());
+      less.insert(less.end(), went[p].begin(), went[p].end());
+    }
+    countTakes(pool, st, more, true, crossed); // (before those that went: most are taken again by what came)
+    countTakes(pool, st, less, false, crossed);
+  }
+  // The candidates of the last fold among those: their sets are folded again.
+  std::vector<uint32_t> retaken;
+  if (!scratch && !crossed.empty())
+  {
+    onceEach(crossed);
+    retaken = gathered<uint32_t>(pool, st.nodes.size(), 1024, [&](size_t slot, std::vector<uint32_t>& list)
+    {
+      const FoldShape* s = st.nodes[slot].get();
+      if (s && !s->dead && s->keyed && std::binary_search(crossed.begin(), crossed.end(), s->nameHash) && addressTaken(st, *s) != s->taken)
+        list.push_back(uint32_t(slot));
+    });
   }
   // The sets to fold again: those the dead leave, those the candidates keyed anew leave and join, those of a candidate whose
   // address is taken now and was not, or the other way.
-  std::vector<FoldKey> touched;
-  for (uint32_t slot : dead)
-    if (const FoldShape& s = *st.nodes[slot]; s.keyed)
-      touched.push_back(s.key);
+  std::vector<FoldKey> touched = gathered<FoldKey>(pool, cone.size(), 1024, [&](size_t i, std::vector<FoldKey>& list)
   {
-    std::vector<FoldKey> moved = gathered<FoldKey>(pool, st.nodes.size(), 1024, [&](size_t slot, std::vector<FoldKey>& list)
-    {
-      const FoldShape* s = st.nodes[slot].get();
-      if (!s || s->dead)
-        return;
-      bool rekeyed = s->cone != NoSlot && (!s->keyed || !(s->next == s->key));
-      bool retaken = s->keyed && (takenNow[slot].load(std::memory_order_relaxed) != 0) != s->taken;
-      if (!rekeyed && !retaken)
-        return;
-      if (s->keyed)
-        list.push_back(s->key);
-      if (s->cone != NoSlot)
-        list.push_back(s->next);
-    });
-    touched.insert(touched.end(), moved.begin(), moved.end());
-  }
+    const FoldShape& s = *st.nodes[cone[i]];
+    if (s.keyed && s.next == s.key)
+      return;
+    if (s.keyed)
+      list.push_back(s.key);
+    list.push_back(s.next);
+  });
+  for (const std::vector<uint32_t>* those : {&dead, &retaken})
+    for (uint32_t slot : *those)
+      if (const FoldShape& s = *st.nodes[slot]; s.keyed)
+        touched.push_back(s.key);
   sortKeys(pool, touched);
   touched.erase(std::unique(touched.begin(), touched.end()), touched.end());
   done.dirty = dirty.size();
@@ -1140,7 +1229,7 @@ std::vector<char> fold(Shared& sh, Threads& pool, bool fromScratch, FoldDone& do
       const FoldShape& s = *st.nodes[cone[i]];
       return !s.keyed || !(s.next == s.key) ? ownerOf(s.next) : NoSlot;
     });
-    pool.run([&](unsigned t)
+    pool.run(touched.size() + cone.size(), [&](unsigned t)
     {
       for (uint32_t i : touchedBy[t])
       {
@@ -1169,27 +1258,24 @@ std::vector<char> fold(Shared& sh, Threads& pool, bool fromScratch, FoldDone& do
         st.sets[setShard(s.next)][s.next].push_back(cone[i]);
       }
     });
-    forEach(pool, st.nodes.size(), 1024, [&](size_t slot)
+    forEach(pool, cone.size(), 1024, [&](size_t i)
     {
-      if (FoldShape* s = st.nodes[slot].get(); s && !s->dead)
-      {
-        if (s->cone != NoSlot)
-        {
-          s->key = s->next;
-          s->keyed = true;
-          s->cone = NoSlot;
-          s->dirty = false;
-        }
-        s->taken = takenNow[slot].load(std::memory_order_relaxed) != 0;
-      }
+      FoldShape& s = *st.nodes[cone[i]];
+      s.key = s.next;
+      s.keyed = true;
+      s.cone = NoSlot;
+      s.dirty = false;
+      s.taken = addressTaken(st, s);
     });
+    for (uint32_t slot : retaken)
+      st.nodes[slot]->taken = addressTaken(st, *st.nodes[slot]);
     auto before = [&](uint32_t x, uint32_t y)
     {
       const FoldShape& a = *st.nodes[x];
       const FoldShape& b = *st.nodes[y];
       return a.nameHash != b.nameHash ? a.nameHash < b.nameHash : a.name < b.name;
     };
-    pool.run([&](unsigned t)
+    pool.run(touched.size(), [&](unsigned t)
     {
       for (uint32_t i : touchedBy[t])
       {
@@ -1258,7 +1344,7 @@ std::vector<char> fold(Shared& sh, Threads& pool, bool fromScratch, FoldDone& do
       kept += !a.kept.empty();
     }
   std::atomic<unsigned> nextTable{0};
-  pool.run([&](unsigned)
+  pool.run(count, [&](unsigned)
   {
     for (unsigned table; (table = nextTable++) < 3;)
       if (table == 0)
@@ -1296,10 +1382,16 @@ std::vector<char> fold(Shared& sh, Threads& pool, bool fromScratch, FoldDone& do
   return changed;
 }
 
-// What a fold found, for KPP_CHECK_FOLD's comparison: the instances left out, and each kept one with its aliases, sorted.
+// What a fold found, for KPP_CHECK_FOLD's comparison: the instances left out, and each kept one with its aliases, sorted, and how
+// often each name's address is taken, summed.
 std::vector<std::string> foundBy(const Shared& sh)
 {
   std::vector<std::string> found;
+  uint64_t taken = 0;
+  for (const FlatMap<uint64_t, uint32_t>& takers : sh.foldState->takers)
+    for (const auto& [name, count] : takers)
+      taken += entryFinish(name) * count;
+  found.push_back("addresses taken " + std::to_string(taken));
   for (const std::string& name : sh.folded)
     found.push_back("left out " + name);
   for (const auto& [kept, aliases] : sh.foldedInto)
