@@ -4534,7 +4534,7 @@
     // Factorio's own format mismatches, made explicit as C++ prints them on x64: an argument the
     // declarations say is 64-bit, read by a 32-bit conversion (`%u` of a UnitNumber or a size_t
     // index, `#%ull`), is written uint32_t(...) (int32_t for %d and %i), the 32 bits printf reads
-    // of it; arguments after the last the format reads are dropped (C++ evaluates and ignores
+    // of it; arguments after the last ssprintf's format reads are dropped (C++ evaluates and ignores
     // them; the one the game has, a toUint32(), has no effect).
     void narrowFormatArguments(CallExpr* call)
     {
@@ -4597,10 +4597,12 @@
           remove(toks[last + 1].offset, toks[ranges.back().second].offset - toks[last + 1].offset);
           counts.add("printf arguments the format does not read dropped");
         }
-        // (Not in C: a C library's variadic function may read its own format, stb_image_write's
-        // `stbiw__writef(s, "111 221 2222 11", 0, 0, format, ...)`, whose arguments are its data;
-        // kpp's format check reports it instead: language/variadic_with_own_format.)
-        else if (following > conversions.size() && !in.c)
+        // (Only ssprintf's: another variadic function may read its own format, stb_image_write's `stbiw__writef(s, "111 221
+        // 2222 11", 0, 0, format, ...)`, or its last named parameter may be none, Blender's `GPU_link(mat,
+        // "node_output_material_surface", in[0].link, &outlink_surface)`, and the arguments are its data. Until 2026-12-22
+        // C++'s lost them, SILENTLY: the call was `GPU_link(mat, "node_output_material_surface")`, with those of BMesh's
+        // operators, whose format has conversions of its own, 140 of Blender's calls.)
+        else if (following > conversions.size() && calleeName == "ssprintf")
         {
           uint32_t from = conversions.empty() ? last + 1 : ranges[conversions.size() - 1].second;
           remove(toks[from].offset, toks[ranges.back().second].offset - toks[from].offset);
