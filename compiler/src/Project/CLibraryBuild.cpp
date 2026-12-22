@@ -490,11 +490,11 @@ namespace projects
         p.log = log;
         if (gnu)
           p.command = quoteArg(platformClangPath()) + " " + flags + (l ? cppFlags : "") + (l ? " -x c++-header" : " -x c-header") + " -MD -MF" + quoteArg(deps.string()) +
-                      " -o " + quoteArg(pchFile[l].string()) + " " + quoteArg(stub.string()) + " > " + quoteArg(log.string()) + " 2>&1";
+                      " -o " + quoteArg(pchFile[l].string()) + " " + quoteArg(stub.string());
         else
           p.command = quoteArg(platformClangPath()) + " --driver-mode=cl " + flags + (l ? cppFlags : "") + " /Yc" + quoteArg(c.precompiled) + " /Fp" +
                       quoteArg(pchFile[l].string()) + " /clang:-MD /clang:-MF" + quoteArg(deps.string()) + " /Fo" +
-                      quoteArg((job.directory / (name + ".obj")).string()) + " " + quoteArg(stub.string()) + " > " + quoteArg(log.string()) + " 2>&1";
+                      quoteArg((job.directory / (name + ".obj")).string()) + " " + quoteArg(stub.string());
       }
       for (size_t n = 0; n < sources.size(); ++n)
       {
@@ -519,11 +519,11 @@ namespace projects
         // clang-cl is clang in its cl mode (no clang-cl.exe to ship).
         if (gnu)
           job.commands.push_back(quoteArg(platformClangPath()) + " " + flags + (cpp ? cppFlags : "") + objc + pch + " -MD -MF" + quoteArg(dependencies.string()) +
-                                 " -o " + quoteArg(object.string()) + " " + quoteArg(source.string()) + " > " + quoteArg(job.logs.back().string()) + " 2>&1");
+                                 " -o " + quoteArg(object.string()) + " " + quoteArg(source.string()));
         else
           job.commands.push_back(quoteArg(platformClangPath()) + " --driver-mode=cl " + flags + (cpp ? cppFlags : "") + pch +
                                  " /clang:-MD /clang:-MF" + quoteArg(dependencies.string()) + " /Fo" + quoteArg(object.string()) +
-                                 " " + quoteArg(source.string()) + " > " + quoteArg(job.logs.back().string()) + " 2>&1");
+                                 " " + quoteArg(source.string()));
       }
       job.compiles = job.commands.size();
       job.lib = clibDirectory(root, cFlags, platform) / (c.name + (target.posix() ? ".a" : ".lib"));
@@ -580,6 +580,25 @@ namespace projects
         for (size_t k = 0; k < jobs[j].commands.size(); ++k)
           if ((usesPch(j, k) >= 0) == (pass == 1))
             work.push_back({j, k});
+    // A compile, its messages in log: clang started by this process and not by a shell, whose own start costs 1 to 2 ms of CPU
+    // for each file. Whether it succeeded.
+    auto compiles = [&](const std::string& command, const fs::path& log)
+    {
+      host::Run how;
+      how.appendTo = log;
+      how.emptied = true;
+      how.group = lowered;
+      std::string why;
+      int code = host::runCommandLine(command, how, why);
+      if (code == -1)
+      {
+        FILE* file = host::openFile(log, "wb");
+        fprintf(file ? file : stderr, "error: %s could not be started: %s\n", platformClangPath().c_str(), why.c_str());
+        if (file)
+          fclose(file);
+      }
+      return code == 0;
+    };
     std::atomic<size_t> next = 0;
     std::vector<std::thread> threads;
     unsigned count = std::max(1u, std::thread::hardware_concurrency());
@@ -593,7 +612,7 @@ namespace projects
           if (k >= job.commands.size())
           {
             LibraryJob::Precompiled& p = job.pchs[SIZE_MAX - k];
-            p.state->store(host::shell(p.command, fs::path(), lowered) == 0 ? 1 : 2);
+            p.state->store(compiles(p.command, p.log) ? 1 : 2);
             continue;
           }
           if (int p = usesPch(work[i].first, k); p >= 0)
@@ -606,7 +625,8 @@ namespace projects
               continue;
             }
           }
-          if (host::shell(job.commands[k], k >= job.compiles ? job.scripts[k - job.compiles].parent_path() : fs::path(), lowered) != 0)
+          if (k < job.compiles ? !compiles(job.commands[k], job.logs[k])
+                               : host::shell(job.commands[k], job.scripts[k - job.compiles].parent_path(), lowered) != 0)
             job.failed[k] = true;
         }
       });

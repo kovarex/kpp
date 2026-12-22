@@ -8,6 +8,7 @@ void build(Project& project)
   numbers.source("cpp");
   numbers.include("c");
   numbers.define("SCALE=3");
+  numbers.define("NAME=\\\"two words\\\""); // (numbers.c checks that the compiler gets it whole)
   numbers.define("PLATFORM_ID=1", Platform::Windows);
   numbers.define("PLATFORM_ID=2", Platform::Linux);
   numbers.define("PLATFORM_ID=3", Platform::FreeBSD);

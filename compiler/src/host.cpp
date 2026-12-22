@@ -1,6 +1,7 @@
 #include "host.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -99,7 +100,8 @@ namespace host
       if (!how.appendTo.empty())
       {
         SECURITY_ATTRIBUTES inherit{sizeof inherit, nullptr, TRUE};
-        log = CreateFileW(how.appendTo.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        log = CreateFileW(how.appendTo.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit,
+                          how.emptied ? CREATE_ALWAYS : OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (log == INVALID_HANDLE_VALUE)
         {
           why = "cannot open " + how.appendTo.string() + " (error " + std::to_string(GetLastError()) + ")";
@@ -578,7 +580,7 @@ namespace host
       if (!how.appendTo.empty())
       {
         posix_spawn_file_actions_addopen(&actions, 0, how.inputFrom.empty() ? "/dev/null" : how.inputFrom.c_str(), O_RDONLY, 0);
-        posix_spawn_file_actions_addopen(&actions, 1, how.appendTo.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
+        posix_spawn_file_actions_addopen(&actions, 1, how.appendTo.c_str(), O_WRONLY | O_CREAT | O_APPEND | (how.emptied ? O_TRUNC : 0), 0644);
         posix_spawn_file_actions_adddup2(&actions, 1, 2);
       }
       else if (how.seen)
@@ -853,7 +855,55 @@ namespace host
     return spawnAndWait(argv, how, why);
   }
 
-  int runCommandLine(const std::string& commandLine, const Run& how, std::string& why) { return spawnAndWait({"/bin/sh", "-c", commandLine}, how, why); }
+  // The words of a command line, where /bin/sh would only split it: into words of letters, digits and the signs options and
+  // paths have, parts of them in double quotes or after a backslash. False where the shell would do more with it (a
+  // redirection, a variable, a pattern, another command).
+  static bool plainWords(const std::string& line, std::vector<std::string>& words)
+  {
+    std::string word;
+    bool started = false, quoted = false;
+    for (size_t i = 0; i < line.size(); ++i)
+    {
+      const char c = line[i];
+      if (!quoted && (c == ' ' || c == '\t'))
+      {
+        if (started)
+          words.push_back(word);
+        word.clear();
+        started = false;
+        continue;
+      }
+      if (c == '"')
+        quoted = !quoted;
+      else if (c == '\\')
+      {
+        if (++i == line.size() || line[i] == '\n')
+          return false;
+        if (quoted && !strchr("\"\\$`", line[i])) // (a backslash in quotes before another character is one)
+          word += c;
+        word += line[i];
+      }
+      else if (isalnum((unsigned char)c) || strchr("_-+./:,@%^", c) || (c == '=' && !words.empty()) || (c == '~' && started) || (c & 0x80) ||
+               (quoted && !strchr("$`!", c)))
+        word += c;
+      else
+        return false;
+      started = true;
+    }
+    if (started)
+      words.push_back(word);
+    return !quoted && !words.empty();
+  }
+
+  int runCommandLine(const std::string& commandLine, const Run& how, std::string& why)
+  {
+    std::vector<std::string> words;
+    if (plainWords(commandLine, words))
+      if (int code = spawnAndWait(words, how, why); code != -1)
+        return code;
+    // (also where its first word is no program: one of the shell's own commands, or neither, which the shell says)
+    return spawnAndWait({"/bin/sh", "-c", commandLine}, how, why);
+  }
 
   static bool closedInChildren(int (&ends)[2]) // (a pipe, neither end of which a process started meanwhile keeps)
   {

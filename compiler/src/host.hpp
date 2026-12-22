@@ -134,20 +134,21 @@ namespace host
 
   // A process run to its end: program with its arguments (no shell between; Windows quotes them as
   // CommandLineToArgvW reads them back), in directory ("": this one's). Its stdout and stderr:
-  // appended to appendTo when given (and no stdin, or the file inputFrom as its stdin), else this process's
-  // (its stdin too), passed through seen too (each piece as it comes; k 0 stdout, 1 stderr) when given. The
-  // exit code; -1, with why set, when it could not be started.
+  // appended to appendTo when given (emptied first when emptied; and no stdin, or the file inputFrom as its
+  // stdin), else this process's (its stdin too), passed through seen too (each piece as it comes; k 0 stdout,
+  // 1 stderr) when given. The exit code; -1, with why set, when it could not be started.
   struct Run
   {
     std::filesystem::path directory;
     std::filesystem::path appendTo;
+    bool emptied = false;
     std::filesystem::path inputFrom;
     std::function<void(int k, const char* data, size_t size)> seen;
     PriorityGroup* group = nullptr; // (Windows: started in the group's job, which what it starts joins too)
   };
   int run(const std::string& program, const std::vector<std::string>& arguments, const Run& how, std::string& why);
   // A command line run as run runs a program: on Windows CreateProcess reads it (its first word the
-  // program, no cmd.exe between), on POSIX /bin/sh -c.
+  // program, no cmd.exe between), on POSIX /bin/sh does, or no shell where it would only split the line into words.
   int runCommandLine(const std::string& commandLine, const Run& how, std::string& why);
 
   // A build's own compile process (a project build's under --no-server): program with its arguments, waited for

@@ -907,11 +907,12 @@ void build(Project& project)
 ```
 
 - **Building one.** kpp compiles each source with the clang it already uses (clang-cl driver mode for Windows), in
-  parallel, with the library's includes and defines. It caches each object by the hash of its source, its flags and
-  the headers clang reports (-MD). It archives the objects into `build\<configuration>\<name>.lib` with llvm-lib,
-  again whenever an object was compiled or the objects are not the ones the archive was made of (`objects.rsp`
-  beside it), so that a source removed or excluded leaves no object in the archive. `prebuiltLibrary(PATH)` takes a
-  `.lib` as it is instead. A library's error is reported at its file and line in the same Error List.
+  parallel, with the library's includes and defines, and starts each clang itself, with no shell between. It caches
+  each object by the hash of its source, its flags and the headers clang reports (-MD). It archives the objects into
+  `build\<configuration>\<name>.lib` with llvm-lib, again whenever an object was compiled or the objects are not the
+  ones the archive was made of (`objects.rsp` beside it), so that a source removed or excluded leaves no object in the
+  archive. `prebuiltLibrary(PATH)` takes a `.lib` as it is instead. A library's error is reported at its file and line
+  in the same Error List.
 - **Its configuration.** C libraries are compiled /MT (one CRT is linked) and with NDEBUG; an optimized
   configuration's at /O2, an unoptimized one's (debug) at /Od (libraryFlags in Project/CLibraryBuild.cpp), each in a
   directory of its flags' own. A configuration's `cFlag(FLAG)` adds a flag to every C library of its cells (`-flto`,
