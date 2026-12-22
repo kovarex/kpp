@@ -83,8 +83,15 @@ that are also the text pieces `hex(x)`, `fixed(x, decimals)` and `scientific(x, 
   every target.
 - A pointer (`const void*`): its address in hexadecimal after `0x`, whatever the stream's base and case; a null one
   `0`. `nullptr` is `nullptr`.
+- A `Bitset<N>`: its bits as text, bit N - 1 first. An `ErrorCode`: its category's name, `:` and its value
+  (`generic:2`). A `filesystem::path`: quoted.
+- `quoted(text, delimiter = '"', escape = '\\')` of a String, a StringView or C text: the text between two delimiters,
+  the escape before each delimiter and each escape in it, all of it one text within the width.
 - `in.rdbuf()`: the rest of the stream `in`, copied byte by byte, which leaves `in`'s state as it was (as a stream
   buffer's reads do); nothing copied sets failbit. (`rdbuf()` is this one use: it gives no stream buffer.)
+
+A temporary stream may stand before the `<<` or the `>>`, `InStringStream(text) >> hex >> number`: the operator does to it
+what it does to a stream that has a name, and gives the temporary again.
 
 A number within the width takes the fill before it, after it with left, and after its sign or its `0x` with internal.
 The width applies to that one output and is then 0. `put(c)` and `write(data, count)` write bytes as they are;
@@ -104,6 +111,10 @@ place the sink has not, or a stream that failed, sets failbit).
 - A bool: an integer, 0 false and 1 true (another true and failbit); with boolalpha the words `true` and `false`.
 - A char (and `u8`, `i8`): the next byte; the end sets eofbit and failbit.
 - A String: the bytes up to the next whitespace, at most width() of them when it is set (then 0); none sets failbit.
+- `quoted(string)` and a `filesystem::path`: the text that `quoted` wrote, its whitespace too, or a word as a String's where
+  the first byte is not the delimiter. A text without its closing delimiter is read to the end, which sets failbit.
+- A pointer (`void*&`): hexadecimal digits, after a `0x` or without one, whatever the stream's base; a failed read gives a
+  null pointer.
 Meeting the end while reading a value sets eofbit, which is no failure when the value was read.
 
 Unformatted input (no whitespace skipped; `gcount()` is how many bytes the last one read): `get()` (the next byte, -1

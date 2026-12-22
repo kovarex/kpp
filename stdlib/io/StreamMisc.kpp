@@ -1,5 +1,6 @@
-// Miscellaneous stream types, rarely used: IstreambufIterator, IstreamIterator and OstreamIterator, and StreamSize
-// (std::istreambuf_iterator, std::istream_iterator, std::ostream_iterator and std::streamsize).
+// Miscellaneous stream types, rarely used: IstreambufIterator, IstreamIterator and OstreamIterator, StreamSize
+// (std::istreambuf_iterator, std::istream_iterator, std::ostream_iterator and std::streamsize) and quoted; what a stream
+// writes of a Bitset, an ErrorCode and a path; and a temporary stream before `<<` and `>>`.
 
 using StreamSize = i64;
 
@@ -114,3 +115,105 @@ private:
   OutStream* stream;
   const char* delimiter = nullptr;
 };
+
+// quoted(text) (std::quoted): `out << quoted(text)` writes the text between quotes, a backslash before each quote and
+// backslash in it, and `in >> quoted(string)` reads such text back; the quote and the backslash may be other characters.
+struct QuotedText
+{
+  StringView text;
+  char delimiter;
+  char escape;
+};
+
+// quoted of a String that is no constant, which `>>` reads into.
+struct QuotedString
+{
+  String& text;
+  char delimiter;
+  char escape;
+};
+
+QuotedText quoted(const char* text, char delimiter = '"', char escape = '\\') { return QuotedText{StringView(text), delimiter, escape}; }
+QuotedText quoted(StringView text, char delimiter = '"', char escape = '\\') { return QuotedText{text, delimiter, escape}; }
+QuotedText quoted(const String& text, char delimiter = '"', char escape = '\\') { return QuotedText{StringView(text), delimiter, escape}; }
+QuotedString quoted(String& text, char delimiter = '"', char escape = '\\') { return QuotedString{text, delimiter, escape}; }
+
+// (one text for the stream, so its width pads the whole)
+OutStream& operator<<(OutStream& s, const QuotedText& quoted)
+{
+  String written;
+  written.push_back(quoted.delimiter);
+  for (char c : quoted.text)
+  {
+    if (c == quoted.delimiter || c == quoted.escape)
+      written.push_back(quoted.escape);
+    written.push_back(c);
+  }
+  written.push_back(quoted.delimiter);
+  return s << written;
+}
+
+OutStream& operator<<(OutStream& s, const QuotedString& quoted) { return s << QuotedText{StringView(quoted.text), quoted.delimiter, quoted.escape}; }
+
+// Text that begins with no quote is read as a String's.
+InStream& operator>>(InStream& s, const QuotedString& quoted)
+{
+  char c = '\0';
+  s >> c;
+  if (!s.good())
+    return s;
+  if (c != quoted.delimiter)
+  {
+    s.unget();
+    return s >> quoted.text;
+  }
+  quoted.text.clear();
+  const FormatFlags flags = s.flags();
+  s.unsetf(Ios::skipws);
+  while (s >> c)
+  {
+    if (c == quoted.delimiter)
+      break;
+    if (c == quoted.escape && !(s >> c))
+      break;
+    quoted.text.push_back(c);
+  }
+  s.flags(flags);
+  return s;
+}
+
+// The bits as text, bit N - 1 first (std::bitset's inserter).
+template<ContainerSize N>
+OutStream& operator<<(OutStream& s, const Bitset<N>& bits) { return s << bits.to_string(); }
+
+// `generic:2`: the category's name and the value (std::error_code's inserter).
+OutStream& operator<<(OutStream& s, const ErrorCode& code) { return s << code.category().name() << ':' << code.value(); }
+
+// A path is quoted, so one with a space in it is read back whole (std::filesystem::path's inserter and extractor).
+OutStream& operator<<(OutStream& s, const filesystem::path& path) { return s << quoted(path.string()); }
+
+InStream& operator>>(InStream& s, filesystem::path& path)
+{
+  String text;
+  s >> quoted(text);
+  path = text;
+  return s;
+}
+
+// A temporary stream before `<<` or `>>`, `InStringStream(text) >> hex >> number`: what the operator does to a stream that
+// has a name, and the temporary again.
+template<typename S, typename T>
+requires (isBaseOf<OutStream, S> && requires(S& stream, const T& value) { stream << value; })
+S&& operator<<(S&& s, const T& value)
+{
+  s << value;
+  return std::move(s);
+}
+
+template<typename S, typename T>
+requires (isBaseOf<InStream, S> && requires(S& stream, T&& value) { stream >> std::forward<T>(value); })
+S&& operator>>(S&& s, T&& value)
+{
+  s >> std::forward<T>(value);
+  return std::move(s);
+}

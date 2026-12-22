@@ -669,6 +669,19 @@ InStream& operator>>(InStream& s, u8& value) { return s.extractChar((char&)value
 InStream& operator>>(InStream& s, i8& value) { return s.extractChar((char&)value); }
 InStream& operator>>(InStream& s, String& value) { return s.extractString(value); }
 
+// An address as `<<` of a pointer writes it, or in hexadecimal without the 0x, whatever the stream's base; a failed read
+// gives a null pointer.
+InStream& operator>>(InStream& s, void*& value)
+{
+  const FormatFlags flags = s.flags();
+  s.setf(Ios::hex, Ios::basefield);
+  u64 address = (uintptr_t)value; // (which a stream that is not good leaves)
+  s.extractInteger(address);
+  s.flags(flags);
+  value = (void*)(uintptr_t)address;
+  return s;
+}
+
 // getline(stream, line[, delimiter]) (std::getline): reads a line, the delimiter read and not stored. A file stream's
 // line drops a '\r' before the newline (files have no text mode, on any platform).
 InStream& getline(InStream& stream, String& line, char delimiter = '\n') { return stream.readLine(line, delimiter); }

@@ -8,4 +8,5 @@ Streams over files, strings and the console, and their formatting: docs/stdlib/s
 - Manipulators.kpp: `<ios>`'s and `<iomanip>`'s (hex, fixed and scientific are core/TextPieces.kpp's objects).
 - FileStreams.kpp, StringStreams.kpp, StandardStreams.kpp: the streams over C's stdio files, a String, and stdin,
   stdout and stderr.
-- StreamMisc.kpp: StreamSize and IstreambufIterator.
+- StreamMisc.kpp: StreamSize, the stream iterators, quoted, what a stream writes of a Bitset, an ErrorCode and a path, and
+  temporary streams before `<<` and `>>`.

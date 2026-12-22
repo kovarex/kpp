@@ -1,4 +1,4 @@
-// spec: what C++'s iostreams have and kpp's streams have not (docs/stdlib/streams.md: locales, stream buffers, wide streams, quoted, the stream iterators, exceptions()) stays a compile error naming it, as the converter writes C++ code that uses them: each name keeps its std::, and no use falls back to something else
+// spec: what C++'s iostreams have and kpp's streams have not (docs/stdlib/streams.md: locales, stream buffers, wide streams, exceptions()) stays a compile error naming it, as the converter writes C++ code that uses them: each name keeps its std::, and no use falls back to something else
 // factorio: the converter's mapping of iostream, fstream, sstream and iomanip names (stdNames, 2026-12-20): the names it maps are the library's, the ones it does not stay errors
 // error: 'std::locale' is not declared
 // error: std::StringStream has no member 'imbue'
@@ -6,8 +6,6 @@
 // error: std::StandardOutStream has no member 'rdbuf'
 // error: 'std::wcout' is not declared
 // error: 'std::wstringstream' is not declared
-// error: 'std::quoted' is not declared
-// error: 'std::ostream_iterator' is not declared
 // error: 'std::basic_ostream' is not declared
 // error: std::Ios has no member 'failure'
 // error: std::StringStream has no member 'exceptions'
@@ -19,8 +17,6 @@ i32 main()
   std::cout.rdbuf(buffer);
   std::wcout << L"x";
   std::wstringstream w;
-  s << std::quoted("a b");
-  std::ostream_iterator<i32> it(s, ",");
   std::basic_ostream<wchar_t>& wide = w;
   try
   {
