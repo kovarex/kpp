@@ -55,6 +55,11 @@
       {
         if (noted() && unexpected(name))
           undefined->insert(name);
+        // (And its arguments where C++ does not read the operand's value: a function-like macro of a header that the files
+        // including this one include first, `#if defined(EIGEN_VECTORIZE_AVX) && EIGEN_CLANG_STRICT_LESS_THAN(8, 0, 0)`
+        // without AVX. Until 2026-12-22 "the converter cannot evaluate".)
+        if (skipping && !c)
+          skipArguments();
         return Value{};
       }
       // (C: clang's __LINE__, __FILE__ and the like, defined, whose values are no #if value it computes)
@@ -71,6 +76,23 @@
         if (e->macro == name)
           return Value{};
       return nested(it->second, name);
+    }
+    // Past the parentheses at p, if there are any; not when they do not close.
+    void skipArguments()
+    {
+      size_t end = p;
+      while (end < s.size() && isspace((unsigned char)s[end]))
+        ++end;
+      if (end == s.size() || s[end] != '(')
+        return;
+      for (int nesting = 0; end < s.size(); ++end)
+        if (s[end] == '(')
+          ++nesting;
+        else if (s[end] == ')' && --nesting == 0)
+        {
+          p = end + 1;
+          return;
+        }
     }
     // A macro's body, or a function-like macro's with its arguments, evaluated on its own (`name` the
     // object-like macro it is the body of): unread when it is not read to its end, or when the macros go
