@@ -1104,7 +1104,8 @@
   {
     const void* owner;
     std::unique_ptr<ResolveStats> stats;
-    bool late; // added after the resolve (codegen's instances): not in the resolve's report
+    bool late;   // added after the resolve (codegen's instances): not in the resolve's report
+    bool places; // its statistics name places in the sources ("first at"), which an edit moves: hardly any one's do
   };
   std::vector<InstanceContribution> instanceContributions;
   bool rechecking = false; // an instance checked again counts as the resolve's (step 4)
@@ -1116,7 +1117,10 @@
     std::lock_guard lock(instanceStatsMutex);
     instanceStatsTotal.add(s);
     if (kept)
-      instanceContributions.push_back({owner, std::move(kept), afterResolve.load() && !rechecking && !rewalking.load()}); // (a rewalk is the resolve's)
+    {
+      const bool places = !kept->unresolvedFirst.empty() || !kept->missingMembersFirst.empty() || !kept->why.empty();
+      instanceContributions.push_back({owner, std::move(kept), afterResolve.load() && !rechecking && !rewalking.load(), places}); // (a rewalk is the resolve's)
+    }
   }
 
   // This program's number for its units (Dependencies::program), and the index of who asks for each instance (InstanceAskers),

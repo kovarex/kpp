@@ -3961,8 +3961,18 @@ namespace
   NameReaders nameReaders(const std::vector<GlobalScope::ChangedName>& changed, const std::vector<const Scope*>& relationScopes, bool byClassOnly = false)
   {
     NameReaders out;
-    std::unordered_map<const Scope*, std::vector<const Scope*>> derived; // a class scope -> the classes naming it as a base
+    std::vector<std::pair<const Scope*, const Scope*>> derived; // each base a class scope names, and the scope
     bool derivedKnown = false;
+    size_t asked = 0; // (a small edit asks of a few classes, the pairs gone through for each: sorted once it is many)
+    auto forEachDerived = [&](const Scope* base, auto&& f)
+    {
+      if (++asked == 64)
+        std::sort(derived.begin(), derived.end());
+      auto it = asked < 64 ? derived.begin() : std::lower_bound(derived.begin(), derived.end(), std::pair<const Scope*, const Scope*>{base, nullptr});
+      for (; it != derived.end() && (asked < 64 || it->first == base); ++it)
+        if (it->first == base)
+          f(it->second);
+    };
     for (const GlobalScope::ChangedName& c : changed)
     {
       if (!byClassOnly || !c.memberOnly)
@@ -3976,7 +3986,7 @@ namespace
           for (const Scope* s : relationScopes)
             if (s->baseState.load(std::memory_order_acquire) == 2)
               for (const Scope* b : s->baseScopes)
-                derived[b].push_back(s);
+                derived.push_back({b, s});
           derivedKnown = true;
         }
         std::vector<const Scope*> pending{static_cast<const Scope*>(c.classScope)};
@@ -3988,8 +3998,7 @@ namespace
           if (!seen.insert(s).second)
             continue;
           out.members.insert(memberName(s->id, c.symbol));
-          if (auto it = derived.find(s); it != derived.end())
-            pending.insert(pending.end(), it->second.begin(), it->second.end());
+          forEachDerived(s, [&](const Scope* d) { pending.push_back(d); });
         }
       }
     }
@@ -4075,6 +4084,8 @@ void GlobalScope::forEachInstanceStatsPlace(uint32_t fileIndex, const ParsedFile
   std::lock_guard lock(impl->instanceStatsMutex);
   for (Impl::InstanceContribution& c : impl->instanceContributions)
   {
+    if (!c.places)
+      continue;
     for (auto& [symbol, where] : c.stats->unresolvedFirst)
       if (where.file == fileIndex)
         visit(where.token);
@@ -4106,7 +4117,7 @@ bool GlobalScope::instanceStatsPlaceLost(const ResolveStats& total)
     return true;
   std::lock_guard lock(impl->instanceStatsMutex);
   for (const Impl::InstanceContribution& c : impl->instanceContributions)
-    if (lost(*c.stats))
+    if (c.places && lost(*c.stats))
       return true;
   return false;
 }
