@@ -4842,6 +4842,15 @@ auto GlobalScope::Impl::deduceAuto(const Ty* pattern, const Ty* init, const Expr
     return types.unknown();
   if (pattern == types.decltypeAutoType())
     return init; // `decltype(auto)`: the expression's decltype, references kept
+  if (init->kind == TyKind::Pack)
+  {
+    // `[...w = values]`, `[&...w = values]`: a variable for each element. (Until 2026-12-22 each of its element's type as it is:
+    // `[...w = values]() mutable { ((w.x = 1), ...); }` wrote a const object where a value was one, an error.)
+    std::vector<const Ty*> elements;
+    for (const Ty* element : init->args)
+      elements.push_back(deduceAuto(pattern, element));
+    return types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())});
+  }
   if (pattern->kind == TyKind::Auto)
     return pattern->isConst ? types.qualified(types.decay(init), true, false) : types.decay(init);
   // `const auto& marker = L"INVTEXT";`, `auto&& text = "abc";`: a string literal is an lvalue of its array (const

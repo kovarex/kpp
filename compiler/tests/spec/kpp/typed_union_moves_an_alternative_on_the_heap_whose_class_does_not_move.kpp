@@ -1,0 +1,53 @@
+// spec: an alternative of a `union enum class ... inline(N)` larger than N bytes is on the heap, and a move takes its allocation (design.md 8.5): so the union is moved where that alternative's class is neither copied nor moved, and copied only where it is copied
+// factorio: none; written with the change that has one place decide how an object is copied (2026-12-22)
+struct Machine
+{
+  Machine(i32 number) : number(number) {}
+  Machine(const Machine&) = delete;
+
+  i32 number = 0;
+  i64 state[20] = {};
+};
+
+struct Record
+{
+  Record(i32 number) : number(number) {}
+  Record(Record& other) : number(other.number + 10) {}
+  Record(const Record& other) : number(other.number + 100) {}
+
+  i32 number = 0;
+  i64 state[20] = {};
+};
+
+union enum class Thing : u8 inline(16)
+{
+  { {Number, i32}, {Machine, ::Machine} }
+};
+
+union enum class Entry : u8 inline(16)
+{
+  { {Number, i32}, {Record, ::Record} }
+};
+
+static_assert(!std::isCopyConstructible<Thing> && std::isMoveConstructible<Thing>);
+static_assert(std::isCopyConstructible<Entry> && std::isMoveConstructible<Entry>);
+
+Thing movedOf(Thing thing) { return thing; }
+
+i32 main()
+{
+  Thing thing = Thing::Machine(1);
+  const void* place = &thing[Thing::Tag::Machine];
+  Thing moved = std::move(thing);
+  Thing back = movedOf(std::move(moved));
+  std::println(back[Thing::Tag::Machine].number, " ", place == &back[Thing::Tag::Machine]);
+
+  Entry entry = Entry::Record(1);
+  const Entry fixed = Entry::Record(2);
+  Entry copy = entry;
+  Entry copyOfFixed = fixed;
+  Entry taken = std::move(entry);
+  std::println(copy[Entry::Tag::Record].number, " ", copyOfFixed[Entry::Tag::Record].number, " ",
+               taken[Entry::Tag::Record].number);
+  return 0;
+}

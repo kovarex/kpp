@@ -30,18 +30,15 @@ auto codegen::Emitter::captureList(LambdaExpr* l, const GlobalScope::LambdaNames
   bool thisCaptured = false;
   // A structured binding is captured on its own, as C++20 captures it: `[x, &y]` of `auto [x, y] =
   // p` holds x's value and y's place, never the object they are parts of in the first one's way
-  // (y was read from x's copy: 34 where C++ gives 39, until 2026-11-06, thread A's survey). Its
-  // type as the body names it, else as its declaration does (a capture the body does not use).
+  // (y was read from x's copy: 34 where C++ gives 39, until 2026-11-06, thread A's survey).
   auto bindingObject = [](Decl* d) { return d && d->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(d)->structuredBindings.empty(); };
   auto bindingTypeOf = [&](Decl* d, uint32_t name) -> const Ty*
   {
+    const Ty* use = nullptr;
     for (const BindingUse& b : names.bindingUses)
-      if (b.object == d && b.name == name && b.type && b.type->isKnown())
-        return b.type;
-    for (Expr* b : static_cast<VariableDecl*>(d)->structuredBindings)
-      if (b && b->kind == NodeKind::NameExpr && !static_cast<NameExpr*>(b)->name.empty() && static_cast<NameExpr*>(b)->name.last().symbol == name)
-        return b->ty;
-    return nullptr;
+      if (!use && b.object == d && b.name == name && b.type && b.type->isKnown())
+        use = b.type;
+    return global.capturedBindingType(static_cast<VariableDecl*>(d), name, use, closureTy);
   };
   auto captureBinding = [&](Decl* d, uint32_t name, bool byRef)
   {
@@ -327,37 +324,10 @@ auto codegen::Emitter::unusedCapture(LambdaExpr* l, uint32_t symbol) -> Decl*
   return only;
 }
 
-auto codegen::Emitter::mentionsAuto(const Ty* t, int depth) -> bool
+auto codegen::Emitter::captureType(Decl* d, Expr* init, const GlobalScope::LambdaNames& names, LambdaExpr* l, const Ty* t) -> const Ty*
 {
-  if (!t || depth > 16)
-    return false;
-  if (t->kind == TyKind::Auto || mentionsAuto(t->inner, depth + 1))
-    return true;
-  for (const Ty* a : t->args)
-    if (mentionsAuto(a, depth + 1))
-      return true;
-  return false;
-}
-
-auto codegen::Emitter::captureType(Decl* d, Expr* init, const GlobalScope::LambdaNames& names, LambdaExpr* l) -> const Ty*
-{
-  if (auto it = names.held.find(d); it != names.held.end())
-    return it->second; // (as the element the closure is of has it)
-  auto exact = [&](const Ty* t) { return t && t->isKnown() && !types.isDependent(t) && !mentionsAuto(t); };
-  if (const Ty* cached = d->cachedType.load(std::memory_order_acquire); exact(cached))
-    return types.stripRef(cached); // as the instantiation's walk typed its own copy of the local
-  const Ty* t = global.typeOfDecl(d);
-  if (exact(t))
-    return types.stripRef(t);
-  if (init && init->ty && init->ty->isKnown() && !types.isDependent(init->ty))
-    return types.decay(types.stripRef(init->ty)); // `[x = expr]`: as auto deduces it
-  if (auto it = names.useTypes.find(d); it != names.useTypes.end() && it->second && it->second->isKnown() && !types.isDependent(it->second))
-    return types.stripRef(it->second);
-  // A parameter of a template's instance that the body names only in an `if constexpr` branch the
-  // instance discards (`[&second]` with `if constexpr (!std::isSame<G, Skip>) return x + second;`):
-  // its declared type under the arguments of the copy that declares the closure.
-  if (const Ty* inInstance = l->closure ? global.typeInInstanceOf(d, l->closure) : nullptr; exact(inInstance))
-    return types.stripRef(inInstance);
+  if (const Ty* held = global.capturedType(d, init, names, l, t))
+    return held;
   unsupported(l, "a capture of " + (d->kind == NodeKind::VariableDecl ? sym(static_cast<VariableDecl*>(d)->name.last().symbol) : std::string("a parameter")) +
                      " whose type the code generator could not work out");
 }
@@ -455,7 +425,7 @@ auto codegen::Emitter::closureFields(LambdaExpr* l, const Ty* t, ClosureInfo& in
     }
     // `this`: a pointer field; the class it points to is the writer's (enclosingClass).
     // An element of a parameter pack: its own type (`Ts&... ts`: the object an element refers to).
-    info.fieldTypes.push_back(s.element >= 0 || s.packElement >= 0 ? s.elementType : s.decl ? captureType(s.decl, s.init, names, l) : types.pointer(types.voidType()));
+    info.fieldTypes.push_back(s.element >= 0 || s.packElement >= 0 ? s.elementType : s.decl ? captureType(s.decl, s.init, names, l, t) : types.pointer(types.voidType()));
   }
 }
 
@@ -596,35 +566,18 @@ auto codegen::Emitter::closureValueFields(const Ty* t, Node* at) -> std::vector<
   return fields;
 }
 
-auto codegen::Emitter::copyClosure(const std::string& dst, const std::string& src, const Ty* t, Node* at, bool move) -> void
+auto codegen::Emitter::copyClosure(const std::string& dst, const std::string& src, const Ty* t, Node* at, Given given) -> void
 {
+  given = requireObjectCopy(t, given, at).parts;
   ClosureInfo& info = closureFor(t, at);
+  InlineParts parts(*this, at); // (each capture copied is destroyed if a later one's copy throws)
   for (size_t i = 0; i < info.captured.size(); ++i)
   {
     std::string to = gep(info.structName, dst, uint32_t(i)), from = gep(info.structName, src, uint32_t(i));
-    const Ty* ft = info.fieldTypes[i];
-    bool byValue = info.captured[i] && !info.byRef[i];
-    if (byValue && isClass(ft))
+    if (info.captured[i] && !info.byRef[i])
     {
-      if (move)
-        moveConstruct(to, from, ft, at);
-      else
-        copyConstruct(to, from, ft, at);
-      continue;
-    }
-    if (byValue && isLambda(ft))
-    {
-      copyClosure(to, from, ft, at, move);
-      continue;
-    }
-    if (byValue && ft->kind == TyKind::Array)
-    {
-      transferArray(to, from, ft, at, move, false);
-      continue;
-    }
-    if (byValue)
-    {
-      copyBytes(to, from, ft, at); // a scalar
+      transferPart(to, from, info.fieldTypes[i], at, given);
+      parts.built(to, info.fieldTypes[i]);
       continue;
     }
     std::string v = newTemp(); // a pointer: by reference, `this`
@@ -688,8 +641,7 @@ auto codegen::Emitter::initializeClosure(const std::string& addr, const Ty* t, E
   {
     // A class derived from the closure type (the overload-set idiom given lambdas): its base
     // subobject, copied (moved from a temporary, which the statement still destroys whole).
-    bool move = v.isTemporary || movable(init);
-    copyClosure(addr, convert(v, types.unqualified(t), at).text, types.unqualified(t), at, move);
+    constructFromValue(addr, v, init, t, at);
     return;
   }
   if (!isLambda(v.ty))
@@ -704,7 +656,7 @@ auto codegen::Emitter::initializeClosure(const std::string& addr, const Ty* t, E
     copyBytes(addr, v.text, t, at);
     return;
   }
-  copyClosure(addr, v.text, t, at, v.isTemporary || movable(init));
+  copyClosure(addr, v.text, t, at, givenBy(init, v.isTemporary));
 }
 
 auto codegen::Emitter::constructClosure(const Ty* t, Span<Expr*> args, const std::string& into, Node* at) -> Value
@@ -821,6 +773,11 @@ auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Va
       });
       continue;
     }
+    // By copy: from the variable as the code here sees it, const where that is the copy of a lambda which is not mutable, though
+    // the closure holds it as the variable's own type.
+    auto seen = [&](const Ty* held) {
+      return global.capturedFromConst(d, t, slots[i].binding) ? types.qualified(held, true, held->isVolatile) : held;
+    };
     if (slots[i].init && slots[i].byRef)
     {
       // `[&entities = this->entities]`: the field points at what the initializer names.
@@ -851,17 +808,19 @@ auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Va
       }
       else if (bits)
         store(loadBitfield(place, *bits, ft, l), field, ft, l);
-      else if (isAggregate(ft))
+      else if (isClass(ft))
       {
-        if (isClass(ft))
-          copyConstruct(field, place, ft, l);
-        else
-          copyClosure(field, place, ft, l, false);
+        constructFromPlace(field, ft, place, seen(ft), l, false);
+        parts.built(field, ft);
+      }
+      else if (isLambda(ft))
+      {
+        copyClosure(field, place, ft, l, GlobalScope::givenAs(types.lref(seen(ft))));
         parts.built(field, ft);
       }
       else if (ft->kind == TyKind::Array)
       {
-        transferArray(field, place, ft, l, false, false);
+        transferArray(field, place, ft, l, GlobalScope::givenAs(types.lref(seen(ft))), false);
         parts.built(field, ft);
       }
       else
@@ -885,9 +844,20 @@ auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Va
     }
     else
     {
-      if (!locals.count(d))
+      auto own = locals.find(d);
+      if (own == locals.end())
+      {
+        // One that the lambda's body does not name (unusedCapture found it in the function as written), in a function
+        // emitted from a private copy: the copy's variable of that place and name.
+        const uint32_t name = d->kind == NodeKind::ParamDecl ? static_cast<ParamDecl*>(d)->name
+                              : d->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(d)->name.empty() ? static_cast<VariableDecl*>(d)->name.last().symbol
+                                                                                                                  : UINT32_MAX;
+        own = std::find_if(locals.begin(), locals.end(), [&](const auto& local)
+          { return local.first->token == d->token && local.first->file == d->file && name != UINT32_MAX && localNamed(local.first, name); });
+      }
+      if (own == locals.end())
         unsupported(l, "a capture of a variable the function being emitted does not have");
-      found = &locals[d];
+      found = &own->second;
     }
     Local& local = *found;
     std::string addr = local.addr;
@@ -900,25 +870,18 @@ auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Va
     }
     if (info.byRef[i])
       append(fn, "  store ptr ", addr, ", ptr ", field, "\n");
-    else if (const Ty* object = types.stripRef(local.ty);
-             isClass(info.fieldTypes[i]) && object && templateTakesObjectOf(info.fieldTypes[i], types.lref(object), l, false))
-    {
-      // `[a]` of a non-const object that a constructor template takes better than the copy constructor: the member is
-      // direct-initialized by it ([expr.prim.lambda.capture] 15), as `W c(a)` is.
-      constructFromPlace(field, info.fieldTypes[i], addr, object, l, false);
-      parts.built(field, info.fieldTypes[i]);
-    }
     else if (isAggregate(info.fieldTypes[i]))
     {
       if (isClass(info.fieldTypes[i]))
-        copyConstruct(field, addr, info.fieldTypes[i], l);
+        constructFromPlace(field, info.fieldTypes[i], addr, seen(info.fieldTypes[i]), l, false); // (direct-initialized, [expr.prim.lambda.capture] 15: as `W c(a)`)
       else
-        copyClosure(field, addr, info.fieldTypes[i], l, false); // `[f]` of a closure
+        copyClosure(field, addr, info.fieldTypes[i], l, GlobalScope::givenAs(types.lref(seen(info.fieldTypes[i])))); // `[f]` of a closure
       parts.built(field, info.fieldTypes[i]);
     }
     else if (info.fieldTypes[i]->kind == TyKind::Array)
     {
-      transferArray(field, addr, info.fieldTypes[i], l, false, false); // `[a]` of an array: a copy, element by element ([expr.prim.lambda.capture] 15)
+      // `[a]` of an array: a copy, element by element ([expr.prim.lambda.capture] 15)
+      transferArray(field, addr, info.fieldTypes[i], l, GlobalScope::givenAs(types.lref(seen(info.fieldTypes[i]))), false);
       parts.built(field, info.fieldTypes[i]);
     }
     else
@@ -1710,8 +1673,9 @@ auto codegen::Emitter::callClosure(Value closure, Span<Expr*> callArgs, const st
       unsupported(at, "a call to a lambda without an argument for its parameter " + (pd->name != UINT32_MAX ? sym(pd->name) : std::to_string(position + 1)));
     const Ty* pt = callTy->args[position];
     append(sig, ", ", parameterType(pt, at));
+    DefaultArgumentScope scope(*this, at, declared->closure && declared->closure->file ? declared->closure->file : currentFile);
     if (pd->defaultValue->kind == NodeKind::CallerExpr)
-      append(argText, ", ptr ", callerLocation(pt, at)); // `CallerLocation here = caller`: this call's location, as for a function
+      append(argText, ", ptr ", callerSiteLocation(pt)); // `CallerLocation here = caller`: this call's location, as for a function
     else
       argument(pt, pd->defaultValue, pd->defaultValue);
   }

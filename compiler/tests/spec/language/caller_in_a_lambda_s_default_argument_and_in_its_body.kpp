@@ -1,0 +1,38 @@
+// spec: `caller` in a lambda's default argument, `caller.line()` and the defaults of the calls in it, is the place of the lambda's call, as in a function's; where the lambda is called in a default argument itself, the place of the outermost call; a call in the body of such a lambda is at its own place, whoever called
+// factorio: none; until 2026-12-22 a lambda's `u32 line = lineOf()` gave the line of the default argument, one called in a default argument its own, and the call in its body the line of whichever outer call was compiled first, silently; `caller.line()` there was an error
+constexpr u32 lineOf(std::CallerLocation here = caller) { return here.line(); }
+constexpr u32 lineThrough(u32 line = lineOf()) { return line; }
+
+constexpr u32 called(u32 line = [](std::CallerLocation here = caller) { return here.line(); }()) { return line; }
+constexpr u32 calledThrough(u32 line = [](u32 line = lineThrough()) { return line; }()) { return line; }
+constexpr u32 given(u32 line = [](u32 line) { return line; }(lineOf())) { return line; }
+u32 inBody(u32 line = []() { return lineOf(); }()) { return line; }
+u32 inGenericBody(u32 line = [](auto add) { return lineOf() + add; }(0u)) { return line; }
+
+u32 first() { return inBody(); }
+u32 second() { return inBody(); }
+
+i32 main()
+{
+  auto plain = [](std::CallerLocation here = caller) { return here.line(); };
+  auto part = [](u32 line = caller.line()) { return line; };
+  auto through = [](u32 line = lineOf()) { return line; };
+  auto deeper = [](u32 line = lineThrough()) { return line; };
+  auto generic = [](auto add, u32 line = lineOf()) { return line + add; };
+  std::println("plain ", plain(), " ", part());
+  std::println("through ", through(), " ", deeper());
+  std::println("through ", through(), " ", deeper());
+  std::println("generic ", generic(0u));
+  std::println("generic ", generic(0u));
+  std::println("called ", called(), " ", calledThrough());
+  std::println("called ", called(), " ", calledThrough());
+  std::println("given ", given());
+  std::println("given ", given());
+  std::println("in the body ", first(), " ", second(), " ", inGenericBody());
+  constexpr u32 THROUGH = [](u32 line = lineOf()) { return line; }();
+  constexpr u32 CALLED = called();
+  constexpr u32 DEEPER = calledThrough();
+  constexpr u32 GIVEN = given();
+  std::println("constants ", THROUGH, " ", CALLED, " ", DEEPER, " ", GIVEN);
+  return 0;
+}

@@ -1,0 +1,107 @@
+// spec: the copies a lambda holds are members of its closure, and its call operator is const unless it is `mutable`, so a copy is named in its body as const ([expr.prim.lambda.closure] 13, [expr.prim.id.unqual] 3): in a generic lambda, for an init-capture, an array, a pack's elements and what a lambda inside holds too
+// factorio: none; until 2026-12-22 an init-capture of a generic lambda, a pack's elements and an array were seen as not const, silently
+struct Text
+{
+  constexpr i32 kind() { return 1; }
+  constexpr i32 kind() const { return 2; }
+
+  i32 length = 3;
+};
+
+constexpr i32 kindOf(Text&) { return 1; }
+constexpr i32 kindOf(const Text&) { return 2; }
+constexpr i32 kindOf(i32&) { return 3; }
+constexpr i32 kindOf(const i32&) { return 4; }
+constexpr i32 kindOf(i32 (&)[2]) { return 5; }
+constexpr i32 kindOf(const i32 (&)[2]) { return 6; }
+
+template<typename T>
+constexpr i32 seen(i32 way)
+{
+  T value{};
+  i32 numbers[2] = {1, 2};
+  switch (way)
+  {
+    case 0:
+      return [value] { return kindOf(value); }();
+    case 1:
+      return [value]() mutable { return kindOf(value); }();
+    case 2:
+      return [held = value] { return kindOf(held); }();
+    case 3:
+      return [held = value](auto) { return kindOf(held); }(0);
+    case 4:
+      return [held = value](auto) mutable { return kindOf(held); }(0);
+    case 5:
+      return [numbers] { return kindOf(numbers) * 10 + kindOf(numbers[1]); }();
+    case 6:
+      return [numbers]() mutable { return kindOf(numbers) * 10 + kindOf(numbers[1]); }();
+    case 7:
+      return [=] { return [value] { return kindOf(value); }(); }();
+    case 8:
+      return [value] { return [=]() mutable { return kindOf(value); }(); }();
+    case 9:
+      return [value] { return [&] { return kindOf(value); }(); }();
+    case 10:
+      return [value]() mutable { return [&value] { return kindOf(value); }(); }();
+    case 11:
+      return [&value] { return [&] { return kindOf(value); }(); }();
+    default:
+      return [&, held = value](auto) { return kindOf(held) * 10 + kindOf(value); }(0);
+  }
+}
+
+template<typename... Ts>
+constexpr i32 seenOf(i32 way, Ts... values)
+{
+  switch (way)
+  {
+    case 0:
+      return [values...] { return ((kindOf(values) * 10) + ...); }();
+    case 1:
+      return [values...]() mutable { return ((kindOf(values) * 10) + ...); }();
+    case 2:
+      return [... held = values] { return ((kindOf(held) * 10) + ...); }();
+    case 3:
+      return [... held = values](auto) mutable { return ((kindOf(held) * 10) + ...); }(0);
+    case 4:
+      return [=] { return ((kindOf(values) * 10) + ...); }();
+    default:
+      return [&] { return ((kindOf(values) * 10) + ...); }();
+  }
+}
+
+constexpr i32 TEXTS = 13;
+constexpr i32 PACKS = 6;
+
+template<typename T>
+constexpr std::Array<i32, TEXTS> allOf()
+{
+  std::Array<i32, TEXTS> all;
+  for (i32 way = 0; way < TEXTS; ++way)
+    all[usize(way)] = seen<T>(way);
+  return all;
+}
+
+constexpr std::Array<i32, PACKS> packs()
+{
+  std::Array<i32, PACKS> all;
+  for (i32 way = 0; way < PACKS; ++way)
+    all[usize(way)] = seenOf(way, Text(), 7);
+  return all;
+}
+
+constexpr std::Array<i32, TEXTS> OF_TEXT = allOf<Text>();
+constexpr std::Array<i32, TEXTS> OF_NUMBER = allOf<i32>();
+constexpr std::Array<i32, PACKS> OF_PACK = packs();
+
+i32 main()
+{
+  Text text;
+  std::println([text] { return text.kind(); }(), [text]() mutable { return text.kind(); }(), [&text] { return text.kind(); }());
+  for (i32 way = 0; way < TEXTS; ++way)
+    std::println(way, " ", seen<Text>(way), " ", OF_TEXT[usize(way)], " ", seen<i32>(way), " ", OF_NUMBER[usize(way)]);
+  for (i32 way = 0; way < PACKS; ++way)
+    std::println(way, " ", seenOf(way, Text(), 7), " ", OF_PACK[usize(way)]);
+  return 0;
+}

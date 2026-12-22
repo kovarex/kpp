@@ -1,0 +1,45 @@
+// spec: a copy-initialization of a class from an object of another takes a conversion function of that object, or a converting constructor ([over.match.copy]), and the class made is the variable itself: a deleted constructor that no overload resolution chose does not stand in its way
+// factorio: none; until 2026-12-22 refused: "codegen does not support constructing Made with a deleted constructor"
+struct Made
+{
+  constexpr Made(i32 number) : number(number) {}
+  constexpr Made(const Made& other) : number(other.number + 100) {}
+  Made(const Made&&) = delete;
+
+  i32 number = 0;
+};
+
+struct Source
+{
+  implicit constexpr operator Made() const { return Made(this.number); }
+
+  i32 number = 1;
+};
+
+struct Around
+{
+  Made held;
+};
+
+constexpr i32 numberOf(Made made) { return made.number; }
+constexpr Made madeOf(const Source& source) { return source; }
+
+constexpr i32 run()
+{
+  Source source;
+  Made a = source;
+  Made b = static_cast<Made>(source);
+  Around c{source};
+  Made* d = new Made(source);
+  const i32 made = d->number;
+  delete d;
+  return a.number + b.number * 10 + c.held.number * 100 + made * 1000 + numberOf(source) * 10000 + madeOf(source).number * 100000;
+}
+
+constexpr i32 NUMBER = run();
+
+i32 main()
+{
+  std::println(run(), " ", NUMBER);
+  return 0;
+}

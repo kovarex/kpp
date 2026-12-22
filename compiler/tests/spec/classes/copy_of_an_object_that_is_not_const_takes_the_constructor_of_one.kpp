@@ -1,0 +1,107 @@
+// spec: an object that is not const is copied by `T(T&)` where the class has one, beside `T(const T&)` or alone, and a const one by `T(const T&)`; the implicit copy constructor of a class around it takes a const object where each part's class has a constructor that does, and gives its parts as const ([class.copy.ctor] 7, 14)
+// factorio: none; until 2026-12-22 the constructor written last made every copy, silently
+struct Both
+{
+  constexpr Both(i32 number) : number(number) {}
+  constexpr Both(Both& other) : number(other.number + 10) { ++other.number; }
+  constexpr Both(const Both& other) : number(other.number + 20) {}
+
+  i32 number = 0;
+};
+
+struct Alone
+{
+  constexpr Alone(i32 number) : number(number) {}
+  constexpr Alone(Alone& other) : number(other.number + 10) { ++other.number; }
+
+  i32 number = 0;
+};
+
+template<typename T>
+struct Around
+{
+  T held;
+};
+
+template<typename T>
+struct Marked : T
+{
+  constexpr Marked(i32 number) : T(number) {}
+};
+
+constexpr i32 WAYS = 14;
+
+template<typename T>
+constexpr i32 numberOf(T object) { return object.number; }
+
+constexpr i32 run(i32 way)
+{
+  Both a(1);
+  const Both c(2);
+  Alone x(3);
+  Around<Both> aroundBoth{Both(4)};
+  Around<Alone> aroundAlone{Alone(5)};
+  Marked<Both> marked(6);
+  Marked<Alone> markedAlone(7);
+  switch (way)
+  {
+    case 0:
+      Both t = a;
+      return t.number * 100 + a.number;
+    case 1:
+      Both t = c;
+      return t.number;
+    case 2:
+      Alone t = x;
+      return t.number * 100 + x.number;
+    case 3:
+      return numberOf<Both>(a) * 100 + a.number;
+    case 4:
+      return numberOf<Alone>(x) * 100 + x.number;
+    case 5:
+      Around<Both> t = aroundBoth;
+      return t.held.number * 100 + aroundBoth.held.number;
+    case 6:
+      Around<Alone> t = aroundAlone;
+      return t.held.number * 100 + aroundAlone.held.number;
+    case 7:
+      Around<Both> t{a};
+      return t.held.number * 100 + a.number;
+    case 8:
+      Marked<Both> t = marked;
+      return t.number * 100 + marked.number;
+    case 9:
+      Marked<Alone> t = markedAlone;
+      return t.number * 100 + markedAlone.number;
+    case 10:
+      Both t = marked;
+      return t.number * 100 + marked.number;
+    case 11:
+      Both t[2] = {a, c};
+      return t[0].number * 100 + t[1].number;
+    case 12:
+      auto [held] = aroundAlone;
+      return held.number * 100 + aroundAlone.held.number;
+    default:
+      auto f = [a, x] { return a.number * 100 + 1; };
+      return f() * 10000 + a.number * 100 + x.number;
+  }
+}
+
+constexpr std::Array<i32, WAYS> all()
+{
+  std::Array<i32, WAYS> numbers = {};
+  for (i32 way = 0; way < WAYS; ++way)
+    numbers[way] = run(way);
+  return numbers;
+}
+
+constexpr std::Array<i32, WAYS> CONSTANTS = all();
+
+i32 main()
+{
+  const std::Array<i32, WAYS> numbers = all();
+  for (i32 way = 0; way < WAYS; ++way)
+    std::println(way, " ", numbers[way], " ", CONSTANTS[way]);
+  return 0;
+}

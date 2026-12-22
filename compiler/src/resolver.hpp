@@ -821,9 +821,61 @@ public:
   Decl* strongOrderingDecl();                    // The library's strong_ordering class (what `a <=> b` yields), or null.
   bool isExplicit(FunctionDecl* f, const TemplateArgs& args); // `explicit`, or `explicit(cond)` with cond true under args.
   bool isNoexcept(FunctionDecl* f, const TemplateArgs& args); // `noexcept`, or `noexcept(cond)` with cond true under args.
-  // Whether moving a t (else copying one) cannot throw, its constructor alone (isNothrowMoveConstructible<t>
-  // asks its destructor too, as the libraries do). False where it cannot be told.
-  bool constructsWithoutThrowing(const Ty* t, bool move);
+  // The constructors by which objects of class t are copied and moved, of those it declares ([class.copy.ctor] 1, 2: no
+  // templates; one may have further parameters, with default arguments), `= default` and `= delete` ones included: the one
+  // of each kind that overload resolution takes (of two alike the more constrained; tied where neither is, an ambiguity).
+  // Null where it declares none whose requires clause t's arguments satisfy; declared: whether it declares one at all, which
+  // leaves it no implicit one.
+  struct CopyConstructors
+  {
+    FunctionDecl* copy = nullptr;         // T(const T&)
+    FunctionDecl* copyNonConst = nullptr; // T(T&), which an object that is not const binds better
+    FunctionDecl* move = nullptr;         // T(T&&), or T(const T&&) where it is the only one
+    FunctionDecl* moveConst = nullptr;    // T(const T&&)
+    bool copyTied = false;
+    bool copyNonConstTied = false;
+    bool moveTied = false;
+    bool copyDeclared = false; // T(const T&) or T(T&)
+    bool moveDeclared = false;
+  };
+  CopyConstructors copyConstructorsOf(const Ty* t);
+  // How an object presents itself to what makes another one from it: as a T&, a const T&, a T&& (it ends, or is moved from)
+  // or a const T&&.
+  enum class Given : uint8_t { Lvalue, ConstLvalue, Ending, ConstEnding };
+  // By an argument's type: a reference for an lvalue and an xvalue, the object's own for a prvalue.
+  static Given givenAs(const Ty* argument);
+  // A part of an object that presents itself as whole does; constant: the part is declared const; isMutable: mutable, which
+  // is not const in a const object either.
+  static Given partGiven(Given whole, bool constant, bool isMutable = false);
+  // What makes an object of a class, or a closure, from another one of its type: of the copy and move constructors it
+  // declares (copyConstructorsOf) and its implicit ones the one that overload resolution chooses ([class.copy.ctor],
+  // [over.match.best]). A constructor template, none of them, may take the object better.
+  struct ObjectCopy
+  {
+    enum class By : uint8_t
+    {
+      Constructor, // a constructor written for it
+      Copy,        // the implicit copy constructor, or one `= default`: each part copied
+      Move,        // the implicit move constructor, or one `= default`: each part moved
+      Refused,     // none takes it, a deleted one does, or two equally well: an error
+      Unknown      // not known here (what a closure among its parts holds)
+    };
+    By by = By::Unknown;
+    FunctionDecl* constructor = nullptr; // the declared one chosen, one `= default` too
+    Given parts = Given::ConstLvalue;    // Copy, Move: what the parts are given to their own constructors as (partGiven)
+    // Refused: overload resolution finds none, no constructor or two equally well, not a deleted one. (`return x;` and
+    // `throw x;` then give the local x, taken for an object that ends first, as the lvalue it is, [class.copy.elision] 3.)
+    bool none = false;
+  };
+  // why: why it is Refused, worded to follow the type's name in a message; classes: the classes whose declarations the
+  // answer is made of are added.
+  ObjectCopy objectCopy(const Ty* t, Given given, std::string* why = nullptr, std::vector<const Ty*>* classes = nullptr);
+  // The destructor class t declares, `= default` and `= delete` ones included: of several the most constrained whose requires
+  // clause t's arguments satisfy ([class.dtor] 4); null where it declares none.
+  FunctionDecl* destructorOf(const Ty* t);
+  // Whether making a t from another one that presents itself as given cannot throw, its constructor alone
+  // (isNothrowMoveConstructible<t> asks its destructor too, as the libraries do). False where it cannot be told.
+  bool constructsWithoutThrowing(const Ty* t, Given given);
   // Whether t's destructor may throw ([except.spec] 8); unknown where what a closure among its parts
   // holds by value is not known here (closureValueParts).
   std::optional<bool> destructorMayThrow(const Ty* t);
@@ -870,6 +922,16 @@ public:
     const Ty* type;
     Expr* init;
   };
+  // The type lambdaTy's closure holds a variable captured by copy as ([expr.prim.lambda.capture] 10): the variable's own,
+  // const only where it is declared so, of a reference the object's it names; an init-capture's as its initializer
+  // deduces it. names: what the closure is made from (closureNames), whose useTypes are const where the lambda, l, is not
+  // mutable, whatever the variable is. lambdaTy null: of the closure being walked. Null: not known here.
+  const Ty* capturedType(Decl* d, Expr* init, const LambdaNames& names, const LambdaExpr* l, const Ty* lambdaTy);
+  // The same of a structured binding of object, by its name.
+  const Ty* capturedBindingType(const VariableDecl* object, uint32_t name, const Ty* use, const Ty* lambdaTy);
+  // Whether the closure of type lambdaTy copies the variable (binding: a structured binding's name, d its object) from a const
+  // object: from the copy that a lambda around it holds which is not mutable, though the variable itself is not const.
+  bool capturedFromConst(const Decl* d, const Ty* lambdaTy, uint32_t binding = UINT32_MAX);
   // What a closure of lambda type lambdaTy holds by value, as the code generator lays it out (a capture
   // by reference holds a pointer, `this` too): each capture by copy, a structured binding's own, a
   // pack's element by element. Null where one of them is not known here. The traits and the
@@ -1102,9 +1164,11 @@ public:
   // resolution; null if none is viable. nullConstants as for chooseOverload. inheritedFrom, when
   // given: the base class whose constructor won, else null.
   // implicitOnly: a copy-initialization (`T x = v;`, an argument, a return), which no explicit
-  // constructor (under explicit by default: none not marked implicit) makes.
+  // constructor (under explicit by default: none not marked implicit) makes. ambiguous, when given: whether another one
+  // takes the arguments as well.
   FunctionDecl* chooseConstructor(const Ty* classType, const std::vector<const Ty*>& argTypes,
-                                  const std::vector<bool>* nullConstants = nullptr, const Ty** inheritedFrom = nullptr, bool implicitOnly = false);
+                                  const std::vector<bool>* nullConstants = nullptr, const Ty** inheritedFrom = nullptr, bool implicitOnly = false,
+                                  bool* ambiguous = nullptr);
   // [over.match.list] 1.1: the InitializerList constructor of class classType that a list-initialization by brace list `list`
   // (braceListType's) runs, the one rule for codegen, the interpreter and the checker. The candidates are the class's
   // InitializerList constructors ([dcl.init.list] 2: the first parameter an InitializerList<E> or a reference to one, each

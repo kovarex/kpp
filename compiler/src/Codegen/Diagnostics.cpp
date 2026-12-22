@@ -127,6 +127,12 @@ auto codegen::Emitter::linesOf(const ParsedFile* file) -> const LineStarts&
 
 auto codegen::Emitter::fail(Node* at, const std::string& message, bool shown) -> void
 {
+  failAndGoOn(at, message, shown);
+  throw Unsupported{};
+}
+
+auto codegen::Emitter::failAndGoOn(Node* at, const std::string& message, bool shown) -> void
+{
   std::string where;
   if (!currentContext.empty())
     where = " (in " + currentContext + (currentRequestedByContext.empty() ? "" : ", requested by " + currentRequestedByContext) + ")";
@@ -145,7 +151,6 @@ auto codegen::Emitter::fail(Node* at, const std::string& message, bool shown) ->
   lastFailure = message;
   lastFailureShown = shown;
   error(at, message + where, shown);
-  throw Unsupported{};
 }
 
 auto codegen::Emitter::holdsCheckerError(Node* at, uint32_t tokensAfter) -> bool

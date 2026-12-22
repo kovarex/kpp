@@ -283,7 +283,8 @@ when (config::timeMeasuring) TimeMeasurer timer("buildPhase");
   condition, made only when it fails (`assert(n > 0, "n = ", n);`). A `conditional(constant)` function's calls compile
   to nothing when it is false, arguments unevaluated. `std::CallerLocation here = caller` as a parameter is filled at
   the call site, and `caller.line()` (`file_name()`, `column()`, `function_name()`) in a default argument is the call
-  site's, what clang's `__builtin_LINE()` defaults convert to.
+  site's, what clang's `__builtin_LINE()` defaults convert to. Of a part's constructor that an implicit constructor
+  calls it is the place that makes or copies the object around the part, where `std::source_location` gives the class's.
 - **Why:** these are the macros no function can replace.
 - **See:** [design 7][d7]; specs `kpp/asserts_and_config`, `kpp/assert_message_pieces`.
 
@@ -585,8 +586,8 @@ Container::value_type first(const Container& container) { return container[0]; }
 ### Returning a local is guaranteed to build it in place (built)
 
 - **C++:** the compiler may elide the copy (NRVO), and the class must stay copyable or movable.
-- **kpp:** when every `return` returns the same local of the result's class, it is built in the caller's
-  result: no copy or move, in debug and release alike, and the class needs neither. Otherwise a return
+- **kpp:** when every `return` returns the same local of the result's class (or closure), it is built in the
+  caller's result: no copy or move, in debug and release alike, and the class needs neither. Otherwise a return
   moves, as C++'s. `--return-copy-warnings` names the returns that copy or move.
 - **Why:** what a return costs must not depend on the optimizer.
 - **See:** [design 23][d23]; specs `language/named_return_elided`,
