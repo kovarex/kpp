@@ -1,0 +1,27 @@
+// spec: the free functions on an Atomic<T>* take their T from the Atomic alone (`atomicStore(&count, 5)` of an Atomic<u16>), a memory order last (C++'s atomic_load_explicit, atomic_fetch_add_explicit ...), and move a pointer by elements; atomicExchange returns the value before, and atomicCompareExchange (atomic_compare_exchange_strong and _weak, and their _explicit forms) stores desired where the value is *expected, else puts the value there. clang prints the same
+// found by the Lyra thread (2026-12-22): "'std::atomic_compare_exchange_strong' is not declared" and "'std::atomic_fetch_add_explicit' is not declared" (Unreal's GteAtomicMinMax.h and Mutable's RefCounted.h); `atomicStore(&count, 5)` of another integer deduced two types
+i32 main()
+{
+  std::Atomic<u16> count;
+  std::atomicStore(&count, 5);
+  u16 expected = 4;
+  bool first = std::atomicCompareExchange(&count, &expected, 9);
+  std::print(first, " ", expected, " ", count.load(), " ");
+  bool second = std::atomicCompareExchange(&count, &expected, 9, std::memory_order_acq_rel, std::memory_order_acquire);
+  std::println(second, " ", expected, " ", std::atomicLoad(&count, std::memory_order_acquire));
+
+  u16 old = std::atomicFetchAdd(&count, 1, std::memory_order_relaxed);
+  std::atomicFetchSub(&count, 3, std::memory_order_release);
+  std::print(old, " ", std::atomicLoad(&count), " ");
+  std::print(std::atomicFetchOr(&count, 8, std::memory_order_relaxed), " ", std::atomicFetchAnd(&count, 12, std::memory_order_relaxed), " ");
+  std::println(std::atomicFetchXor(&count, 1, std::memory_order_relaxed), " ", std::atomicExchange(&count, 2), " ", std::atomicExchange(&count, 3, std::memory_order_acquire), " ", count.load());
+
+  i32 cells[4] = {10, 20, 30, 40};
+  std::Atomic<i32*> at(cells);
+  i32* before = std::atomicFetchAdd(&at, 3);
+  std::print(*before, " ", *at.load(), " ");
+  std::atomicFetchSub(&at, 1, std::memory_order_relaxed);
+  std::atomicStore(&count, 77, std::memory_order_release);
+  std::println(*at.load(), " ", count.load());
+  return 0;
+}
