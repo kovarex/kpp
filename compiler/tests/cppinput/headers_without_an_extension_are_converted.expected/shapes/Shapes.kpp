@@ -1,0 +1,8 @@
+// macro written out at its uses: SHAPES_MODULE_H
+
+namespace shapes
+{
+constexpr i32 sides = 4;
+
+inline i32 area(const Box& box) { return box.width * box.height; }
+}

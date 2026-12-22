@@ -124,8 +124,8 @@ namespace
         continue;
       }
       const size_t dot = entry.rfind('.'); // (path::extension: a name's first character starts none)
-      if ((type != DT_REG && type != DT_LNK) || dot == std::string_view::npos || dot == 0 ||
-          std::find(extensions.begin(), extensions.end(), entry.substr(dot)) == extensions.end())
+      const std::string_view extension = dot == std::string_view::npos || dot == 0 ? std::string_view() : entry.substr(dot);
+      if ((type != DT_REG && type != DT_LNK) || std::find(extensions.begin(), extensions.end(), extension) == extensions.end())
         continue;
       if ((stamps || type == DT_LNK) && (fstatat(descriptor, e->d_name, &file, 0) != 0 || !S_ISREG(file.st_mode)))
         continue;

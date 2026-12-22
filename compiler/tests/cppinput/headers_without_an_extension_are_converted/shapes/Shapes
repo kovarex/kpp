@@ -1,0 +1,13 @@
+#ifndef SHAPES_MODULE_H
+#define SHAPES_MODULE_H
+
+#include "shapes/src/Box.h"
+
+namespace shapes
+{
+constexpr int sides = 4;
+
+inline int area(const Box& box) { return box.width * box.height; }
+}
+
+#endif

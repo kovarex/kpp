@@ -1,0 +1,2 @@
+# (a file whose declarations the conversion writes nowhere)
+sizes.tables: error: its declarations are written nowhere: the converter writes no file of the extension .tables, and no file includes it in place
