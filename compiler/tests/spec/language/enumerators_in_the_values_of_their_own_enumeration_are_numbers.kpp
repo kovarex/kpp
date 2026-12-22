@@ -1,0 +1,73 @@
+// spec: in the values of its own enumeration an enumerator is a number, of the fixed underlying type or of the type its value has ([dcl.enum] 5): `Both = First | 2` is the built-in `|` beside an operator| for the enumeration, `size(One)` in `enum class Kind : u8` takes the overload for u8, `sizeof(Wide)` after `Wide = i64(5)` is 8, and an enumerator without a value has the type of the one before it, a wider one where that cannot hold it. So in a class template's enumeration, a function's own, and through the enumeration's name (`Kind::One`). Outside its braces it has the enumeration's type
+// found 2026-12-22 by Unreal's BlankProgram, where `1 << Bits` in an enumeration asked every operator<< of the program: `Both` was the overloaded operator's 103, silently, `sizeof(Wide)` 4, and `size(One)` "no overload of size takes (Kind)"
+enum Bits { First = 1, Both = First | 2, Not = ~First, Shifted = 1 << First, Same = First == Both, Seven = (First | 2) + 4 };
+constexpr Bits operator|(Bits a, i32 b) { return Bits(100 + i32(a) + b); }
+constexpr Bits operator~(Bits a) { return Bits(200 + i32(a)); }
+constexpr Bits operator<<(i32 a, Bits b) { return Bits(300 + a + i32(b)); }
+constexpr bool operator==(Bits a, Bits b) { return i32(a) < 1000 && i32(b) < 1000; }
+
+constexpr i32 size(i8) { return 1; }
+constexpr i32 size(u8) { return 2; }
+constexpr i32 size(i32) { return 3; }
+constexpr i32 size(u32) { return 4; }
+constexpr i32 size(i64) { return 5; }
+constexpr i32 size(bool) { return 6; }
+constexpr i32 size(Bits) { return 7; }
+
+enum class Kind : u8 { One = 1, Two = One | 2, Three = One << 3, Four = size(One), Five = size(Kind::One) + 3, Six = sizeof(One) + 5, Seven };
+constexpr Kind operator|(Kind a, i32 b) { return Kind(100 + i32(a) + b); }
+constexpr Kind operator<<(Kind a, i32 b) { return Kind(120 + i32(a) + b); }
+constexpr i32 size(Kind) { return 8; }
+
+enum class Plain { One = 1, Size = size(One), Next, AfterNext = size(Next) };
+
+enum
+{
+  Zero,
+  OfZero = size(Zero),
+  Small = i8(1),
+  OfSmall = size(Small),
+  Unsigned = 1u,
+  OfUnsigned = size(Unsigned),
+  Wide = i64(5),
+  AfterWide,
+  OfWide = size(Wide) * 100 + size(AfterWide) * 10 + sizeof(Wide),
+  Flag = true,
+  OfFlag = size(Flag),
+  Other = First,
+  Greatest = 0x7fffffff,
+  Past,
+  OfPast = sizeof(Past) * 10 + sizeof(Greatest),
+  Full = 0xffffffff,
+  Wrapped = Full + 1,
+};
+
+template<typename T> struct Holder
+{
+  enum Inner { Own = T(1), Size = size(Own), Joined = Own | 2, Bytes = sizeof(T), Twice = Bytes * 2 };
+  enum class Scoped : T { Own = 1, Size = size(Own), Joined = Own | 2 };
+};
+template<typename T> constexpr typename Holder<T>::Inner operator|(typename Holder<T>::Inner, i32) { return typename Holder<T>::Inner(50); }
+
+template<typename T> i32 local(T value)
+{
+  enum Mine { Own = T(1), Size = size(Own), Bytes = sizeof(Own), Twice = Bytes * 2 };
+  return i32(value) * 1000 + Size * 100 + Bytes * 10 + Twice;
+}
+
+template<auto V> struct Of { static constexpr i32 size = sizeof(V); };
+enum Argued { Number = i64(3), Given = Of<Number>::size, Chosen = size(Number) };
+
+i32 main()
+{
+  std::println(i32(First), " ", i32(Both), " ", i32(Not), " ", i32(Shifted), " ", i32(Same), " ", i32(Bits::Seven));
+  std::println(i32(Kind::Two), " ", i32(Kind::Three), " ", i32(Kind::Four), " ", i32(Kind::Five), " ", i32(Kind::Six), " ", i32(Kind::Seven));
+  std::println(i32(Plain::Size), " ", i32(Plain::AfterNext));
+  std::println(i32(OfZero), " ", i32(OfSmall), " ", i32(OfUnsigned), " ", i32(OfWide), " ", i32(OfFlag), " ", i32(OfPast), " ", i32(Wrapped));
+  std::println(i32(Holder<i8>::Size), i32(Holder<i8>::Joined), i32(Holder<i8>::Twice), " ", i32(Holder<i64>::Size), i32(Holder<i64>::Joined), i32(Holder<i64>::Twice));
+  std::println(i32(Holder<u8>::Scoped::Size), i32(Holder<u8>::Scoped::Joined), " ", i32(Holder<u32>::Scoped::Size), i32(Holder<u32>::Scoped::Joined));
+  std::println(local(i8(1)), " ", local(i64(2)));
+  std::println(i32(Given), " ", i32(Chosen));
+  // outside its braces: the enumeration
+  std::println(i32(First | 2), " ", i32(~First), " ", i32(1 << First), " ", size(First), " ", i32(Kind::One | 2), " ", size(Kind::One));
+}
