@@ -2468,11 +2468,12 @@
     }
     // stdNames' entry of std's NAME: its own, or that of its NAME_t for a trait that the library has as its type alone,
     // `typename make_unsigned<T>::type` (std::MakeUnsigned<T>). Until 2026-12-22 such a trait's bare name after a header's
-    // `using std::make_unsigned;` stayed, "not declared" (Eigen's MathFunctions.h).
+    // `using std::make_unsigned;` stayed, "not declared" (Eigen's MathFunctions.h). Not `void`, the one keyword so named: a
+    // macro's text is asked by its words (qualifyDirectiveNames), and std has void_t.
     static std::map<std::string, std::string>::const_iterator libraryNameOf(const std::string& name)
     {
       auto mapped = stdNames.find(name);
-      return mapped != stdNames.end() ? mapped : stdNames.find(name + "_t");
+      return mapped != stdNames.end() || name == "void" ? mapped : stdNames.find(name + "_t");
     }
     // stdFoundBare's rules for a bare name at offset, before `::` or not: those of its place, and with token, the name's
     // token, those of the token too (a name declared there, a member reached through `.` or `->`, offsetof's member). A
