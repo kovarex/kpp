@@ -152,6 +152,9 @@
   // -1: paramA's conversion is the better, 1: paramB's, 0: neither. Calls (chooseAmong) and class template argument
   // deduction (betterCandidate) both rank by it.
   int relatedTargetsOrder(const Ty* argument, const Ty* paramA, const Ty* paramB);
+  // The same of a brace list and two parameters neither of which is a class or a reference to one: by the conversion of the
+  // worst of its elements ([over.ics.list] 6), then, of two arrays of one element type, the shorter ([over.ics.rank] 3.1).
+  int listTargetsOrder(const Ty* list, const Ty* paramA, const Ty* paramB);
   // Of two user-defined conversions of argument arg (conversionRank's 4 or 5, rankA to paramA and rankB to paramB): -1
   // paramA's is the better, 1 paramB's, 0 neither ([over.ics.rank] 3.3: two by one conversion function compare by their
   // second standard conversions; by two functions, or by one to a value beside a reference, they are alike), 2 where these

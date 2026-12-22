@@ -1,0 +1,36 @@
+// spec: of two overloads that take an array of another element type, `const u32 (&)[4]` and `const f32 (&)[4]`, a brace list takes the one to which the worst of its elements converts better ([over.ics.list] 6): the same type, a promotion before a conversion, a pointer to the class before one to its base; of one element type the shorter array that holds it, and one of its length before one of an unknown bound ([over.ics.rank] 3.1); such braces are the array's elements, so they name no type
+struct Base { i32 id = 1; };
+struct Derived : Base { };
+i32 clear(const u32 (&)[4]) { return 1; }
+i32 clear(const f32 (&)[4]) { return 2; }
+i32 clear(u32 v) { return clear({v, v, v, v}) * 10 + 1; }
+i32 clear(f32 v) { return clear({v, v, v, v}) * 10 + 2; }
+i32 length(const i32 (&)[2]) { return 2; }
+i32 length(const i32 (&)[3]) { return 3; }
+i32 length(const i32 (&)[5]) { return 5; }
+i32 bound(const i32 (&)[]) { return 1; }
+i32 bound(const i32 (&)[3]) { return 2; }
+i32 open(const i32 (&)[]) { return 1; }
+i32 open(const i32 (&)[4]) { return 2; }
+i32 moved(i32 (&&)[2]) { return 1; }
+i32 moved(const i32 (&)[2]) { return 2; }
+i32 wide(const i64 (&)[2]) { return 1; }
+i32 wide(const i32 (&)[2]) { return 2; }
+i32 promoted(const i32 (&)[2]) { return 1; }
+i32 promoted(const i64 (&)[2]) { return 2; }
+i32 pointers(Derived* const (&)[2]) { return 1; }
+i32 pointers(Base* const (&)[2]) { return 2; }
+
+i32 main()
+{
+  u32 u = 1;
+  f32 f = 2;
+  i16 s = 3;
+  i32 n = 4;
+  Derived d;
+  std::println(clear(u), " ", clear(f), " ", clear({1u, 2u, 3u, 4u}), " ", clear({1.f, 2.f, 3.f, 4.f}));
+  std::println(length({1}), " ", length({1, 2}), " ", length({1, 2, 3}), " ", length({1, 2, 3, 4}));
+  std::println(bound({1, 2, 3}), " ", open({1, 2, 3, 4}));
+  std::println(moved({1, 2}), " ", wide({n, n}), " ", promoted({s, s}), " ", pointers({&d, &d}));
+  return 0;
+}
