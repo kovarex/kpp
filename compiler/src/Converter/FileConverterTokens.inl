@@ -5949,17 +5949,17 @@
         }
         if (t.is(Kw::using_) && toks[i + 1].is(Kw::namespace_) && spelling(i + 2) == "std")
         {
-          // `using namespace std;` (kpp has none: UnitTest++'s AssertException, whose names are C's), or
-          // std::chrono_literals, std::chrono, std::literals, whose literals are rewritten where they are written.
+          // `using namespace std;` (kpp has none: UnitTest++'s AssertException, whose names are C's), or std::chrono,
+          // std::literals, std::chrono_literals, std::literals::string_literals ..., whose literals are rewritten where they
+          // are written (`10ms`) or kpp's own (`"text"sv`, design.md 4).
           uint32_t j = i + 2;
           std::string path;
           for (; j < toks.size() && !toks[j].is(P::Semi); ++j)
             path += std::string(spelling(j));
-          if (j < toks.size() && (path == "std" || path == "std::chrono_literals" || path == "std::chrono" || path == "std::literals" ||
-                                  path == "std::literals::chrono_literals" || path == "std::chrono::literals"))
+          if (j < toks.size() && (path == "std" || path == "std::chrono" || (path.starts_with("std::") && path.ends_with("literals"))))
           {
             removeWholeLine(t.offset, endOffset(j));
-            counts.add("using namespace for chrono removed");
+            counts.add("using namespace std or of a part of it removed");
             if (path == "std::chrono")
             {
               // Its names are found bare to the end of the block it is in (OpenTTD's framerate_gui.cpp:
