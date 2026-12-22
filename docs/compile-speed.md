@@ -528,6 +528,13 @@ after a data member is added, the code that reaches only fields that kept their 
 a module that holds no other (the game's Inserter given a data member in the middle of its others: 16 of its 33 debug
 modules compiled again).
 
+To find what an edit reaches, codegen asks every definition of the program, on all its threads. Each keeps the answers
+that do not change while it stays: whose instance it is, its text's hash, the names whose addresses the text takes, and
+64 bits for each list of its record (a bit for each body it holds, a bit for each layout it used), so that a list is read
+only where its bits meet those of what changed. Folding (design.md 37) reads the texts made since the last build and keeps
+count of the texts that take each name's address. What the assembly of a module asks of a name (its home, its declare
+line) is asked for every name beforehand where most modules are assembled, and name by name where few are.
+
 Within a changed module, a debug build in pieces assembles again only the pieces whose inputs changed: each piece has
 a hash of what it is assembled from (its definitions, by name alone the instances folding left out of it, its owned
 entries, the declarations but their type lines and the shared texts it takes; `pieceInputsOf`), and a trace of what it

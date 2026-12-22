@@ -3150,7 +3150,11 @@ namespace
     {
       auto inserted = names.insert(name);
       if (inserted.second)
-        hashes.insert(std::hash<std::string>()(name));
+      {
+        const size_t hash = std::hash<std::string>()(name);
+        hashes.insert(hash);
+        bits |= uint64_t(1) << (hash & 63);
+      }
       return inserted;
     }
     size_t count(const std::string& name) const { return names.count(name); }
@@ -3164,13 +3168,14 @@ namespace
         hash = std::hash<std::string>()(name);
         hashed = !name.empty();
       }
-      return hashes.count(hash) != 0 && names.count(name) != 0;
+      return (bits >> (hash & 63) & 1) != 0 && hashes.count(hash) != 0 && names.count(name) != 0;
     }
     bool holdsOwnerOf(const Shared::Definition& d) const { return holds(d.owner, d.asked.ownerHash, d.asked.ownerHashed); }
     bool holdsOwnerOf(const Shared::OwnedEntry& o) const { return holds(o.owner, o.ownerHash, o.ownerHashed); }
 
     NameKeySet names;
     std::unordered_set<size_t> hashes;
+    uint64_t bits = 0; // (a bit for each hash: after a small edit most definitions' owners have none of them)
   };
 }
 
@@ -3527,6 +3532,15 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       d.asked.ownsItself = d.name == d.owner;
     return d.asked.ownsItself != 0;
   };
+  auto isInstance = [](const Shared::Definition& d)
+  {
+    if (d.asked.isInstance < 0)
+    {
+      d.asked.isInstance = !d.emitted->args.empty() || d.emitted->classTy;
+      d.asked.function = d.emitted->f;
+    }
+    return d.asked.isInstance != 0;
+  };
   const uint64_t indexNow = e.global.indexVersion() + 1;
   auto writtenOf = [&](const Shared::Definition& d)
   {
@@ -3546,9 +3560,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   };
   auto instanceOfEdited = [&](const Shared::Definition& d)
   {
-    if ((d.emitted->args.empty() && !d.emitted->classTy) || !ownsItself(d))
+    if (!isInstance(d) || !ownsItself(d))
       return false;
-    if (!editedOrRechecked.empty() && (editedOrRechecked.count(writtenOf(d)) != 0 || editedOrRechecked.count(d.emitted->f) != 0))
+    if (!editedOrRechecked.empty() && (editedOrRechecked.count(writtenOf(d)) != 0 || editedOrRechecked.count(d.asked.function) != 0))
       return true;
     // A member function of a class declared in a function: its walk is that function's (the server names the function when the
     // member read an edited name: one that became trivial is inlined now), and its lines are in that function's. In a function
@@ -4205,10 +4219,16 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
          return !writer.writtenIn.empty();
        }))
     writerHashes.push_back(entry->second.writtenInHash);
-  std::sort(writerHashes.begin(), writerHashes.end());
+  size_t writersAsked = 0; // (sorted once an edit asks often: a small one asks of a few)
   auto writesLambdas = [&](const std::string& name)
   {
-    return !sameClosures.count(name) && std::binary_search(writerHashes.begin(), writerHashes.end(), std::hash<std::string>()(name));
+    if (sameClosures.count(name))
+      return false;
+    const size_t hash = std::hash<std::string>()(name);
+    if (++writersAsked == 64)
+      std::sort(writerHashes.begin(), writerHashes.end());
+    return writersAsked >= 64 ? std::binary_search(writerHashes.begin(), writerHashes.end(), hash)
+                              : std::find(writerHashes.begin(), writerHashes.end(), hash) != writerHashes.end();
   };
   bool oldWriters = std::any_of(owners.names.begin(), owners.names.end(), writesLambdas);
   // The classes of the members dropped for an old closure whose layouts are polymorphic: a vtable, in the modules that used it,
@@ -4224,9 +4244,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // (madeTrivial).
   std::vector<const Shared::Definition*> editedInstances;
   bool aged = false; // (a writer whose lambdas' closures are new ones added to the owners: see below)
+  const uint64_t editedBits = Shared::listBits(edited) | Shared::listBits(rechecked);
   auto holdsEdited = [&](const Shared::Definition& d)
   {
-    return std::any_of(d.inlined.begin(), d.inlined.end(), [&](const Decl* body) { return edited.count(body) != 0 || rechecked.count(body) != 0; });
+    return (d.inlinedBits & editedBits) != 0 && std::any_of(d.inlined.begin(), d.inlined.end(), [&](const Decl* body) { return edited.count(body) != 0 || rechecked.count(body) != 0; });
   };
   // The places by module of the definitions, none of an owner's, that the pass may emit again or drop whatever owners it adds
   // (asked), and of those made of a lambda's closure (ofLambdas), which it asks about from where a writer of lambdas is among the
@@ -6209,12 +6230,14 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     if (!unusedLayouts.empty())
     {
       std::vector<std::vector<const Ty*>> used(sh.moduleCount); // (a spelling of one of them, or one whose key layoutKey finds here)
+      const uint64_t unusedBits = Shared::listBits(unusedLayouts);
       onParts(sh.moduleCount, [&](size_t k)
       {
         for (size_t i = 0; i < std::min(dropped[k].keptDefinitions, sh.definitions[k].size()); ++i)
-          for (const Ty* t : sh.definitions[k][i].layouts)
-            if (const Ty* u = e.types.unqualified(t); unusedLayouts.count(u) || (u != t && (unusedLayouts.count(t) || !sh.structs.count(u))))
-              used[k].push_back(t);
+          if (const Shared::Definition& d = sh.definitions[k][i]; d.layoutBits & unusedBits)
+            for (const Ty* t : d.layouts)
+              if (const Ty* u = e.types.unqualified(t); unusedLayouts.count(u) || (u != t && (unusedLayouts.count(t) || !sh.structs.count(u))))
+                used[k].push_back(t);
       });
       for (const std::vector<const Ty*>& spelled : used)
         for (const Ty* t : spelled)
@@ -6712,20 +6735,15 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (t && sh.homedGlobals.count(name) && sh.debugGlobals.count(debugGlobalKey(name)))
         e.debugGlobal(name, def, t); // (one whose line changed is noted: Shared::debugGlobalsRemade, below)
     };
-    for (auto& [decl, name] : sh.globals)
-    {
-      if (decl->kind != NodeKind::VariableDecl)
-        continue;
-      VariableDecl* def = e.variableDefinition(static_cast<VariableDecl*>(decl));
-      if (def && movedFiles.count(def->file))
-        lineAgain(name, def, e.global.typeOfDecl(decl));
-    }
+    auto moved = [&](const VariableDecl* def) { return def && movedFiles.count(def->file) != 0; };
+    for (auto* entry : entriesWhere(sh.globals, [&](auto& global)
+         {
+           return global.first->kind == NodeKind::VariableDecl && moved(e.variableDefinition(static_cast<VariableDecl*>(global.first)));
+         }))
+      lineAgain(entry->second, e.variableDefinition(static_cast<VariableDecl*>(entry->first)), e.global.typeOfDecl(entry->first));
     for (auto& [name, member] : sh.instanceGlobalMembers)
-    {
-      VariableDecl* def = e.variableDefinition(member.first, member.second);
-      if (def && movedFiles.count(def->file))
+      if (VariableDecl* def = e.variableDefinition(member.first, member.second); moved(def))
         lineAgain(name, def, e.global.typeOfDeclIn(member.first, e.global.definitionArgs(def, e.global.classArgsOf(member.second))));
-    }
   }
   // --debug-info: a global whose metadata this build made otherwise than it was (Emitter::debugGlobal: its line made again above,
   // or the global emitted again) has its home module assembled again, whose text names that metadata by its key alone
@@ -6760,8 +6778,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     for (auto& [helper, t] : sh.describedDestructors)
     {
       Decl* def = t->decl ? e.global.definitionOf(t->decl) : nullptr;
+      if (!def || !movedFiles.count(def->file))
+        continue;
       auto home = sh.definedIn.find(helper);
-      if (!def || !movedFiles.count(def->file) || home == sh.definedIn.end())
+      if (home == sh.definedIn.end())
         continue;
       size_t line = e.generatedDestructorLine(t);
       if (!line)

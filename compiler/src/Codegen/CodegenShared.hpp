@@ -353,6 +353,9 @@ namespace codegen
       // copy) its emission and its lambdas' used (Emitter::noteLayout), sorted: a changed layout
       // emits it again (rebuildLLVM's changedLayouts).
       std::vector<const Ty*> layouts;
+      // The two lists' bits (listBits): a pass over every definition looks at a list where its bits meet those of what it looks
+      // for. (A layout spelled otherwise than its class, const or a reference to it: all of them.)
+      uint64_t inlinedBits = 0, layoutBits = 0;
       // A lambda's call operator its first caller emitted (Emitter::emitCallOperatorOnDemand): its
       // closure and call types, to emit it again on its own once its writer's edit dropped it.
       const Ty* closure = nullptr;
@@ -368,10 +371,12 @@ namespace codegen
         size_t ownerHash = 0;
         const FunctionDecl* written = nullptr;
         uint64_t writtenAt = 0; // GlobalScope::indexVersion() + 1 when written was taken, 0 before
+        const FunctionDecl* function = nullptr; // (emitted's, taken with isInstance)
         std::vector<const Decl*> localScopes; // the functions whose bodies declare what its instance is made of, sorted
         bool ownerHashed = false;
         bool hasLambda = false; // its instance is made of a lambda's closure
         int8_t ownsItself = -1, inFunction = -1, madeOfLocals = -1; // -1: not taken yet
+        int8_t isInstance = -1; // emitted for arguments or a class
       };
       mutable Asked asked;
       // Folding (foldInstances, Codegen/FoldInstances.cpp): what its text is made of, taken by the first fold after it was
@@ -382,6 +387,16 @@ namespace codegen
       bool outline = false; // text is its outline (outlineText), not its IR
     };
     static Definition definitionOf(std::string text);
+    // The bits of a list of declarations or types, one of the 64 for each: two lists that have one in common have its bit.
+    static uint64_t listBit(const void* entry) { return uint64_t(1) << (uint64_t(uintptr_t(entry)) * 0x9E3779B97F4A7C15ull >> 58); }
+    template<typename List>
+    static uint64_t listBits(const List& list)
+    {
+      uint64_t bits = 0;
+      for (const auto* entry : list)
+        bits |= listBit(entry);
+      return bits;
+    }
     // A kept session that assembles nothing (Shared::definitionTexts false) keeps of a definition's text only what its later
     // builds read: its define line, which finds a destructor helper's definition and main's; a hash of the whole text, so that
     // two outlines are equal only where the texts are; with --debug-info the lines naming a member function's declaration, by

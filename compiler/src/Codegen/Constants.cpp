@@ -1069,6 +1069,8 @@ auto codegen::Emitter::addDefinition(const std::string& name, const std::string&
     // (copied at its size: the session keeps every definition, and the buffer, grown by every use, is reused)
     std::sort(layoutsNow.begin(), layoutsNow.end());
     definition.layouts.assign(layoutsNow.begin(), std::unique(layoutsNow.begin(), layoutsNow.end()));
+    for (const Ty* t : definition.layouts)
+      definition.layoutBits |= types.unqualified(t) == t ? Shared::listBit(t) : ~uint64_t(0);
     layoutsNow.clear();
   }
   if ((name == owner || onDemand) && !positionsNow.empty())
@@ -1085,6 +1087,7 @@ auto codegen::Emitter::addDefinition(const std::string& name, const std::string&
     // an operator emitted on demand inlined emits its writer again, and the operator with it.)
     std::sort(inlinedNow.begin(), inlinedNow.end());
     definition.inlined.assign(inlinedNow.begin(), std::unique(inlinedNow.begin(), inlinedNow.end()));
+    definition.inlinedBits = Shared::listBits(definition.inlined);
     inlinedNow.clear();
     if (!ownOperator && !globalInit)
       definition.emitted = std::make_unique<Instantiation>(
