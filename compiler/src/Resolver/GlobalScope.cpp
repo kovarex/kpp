@@ -1823,45 +1823,6 @@ std::vector<std::string> GlobalScope::topLevelClashes()
     return ta && tb && ta->isKnown() && tb->isKnown() && !Impl::mentionsUnknown(ta) && !Impl::mentionsUnknown(tb) &&
            impl->substitute(tb, s) == ta;
   };
-  // A constant's declaration spelled token by token, when it reads no name but its own (literals,
-  // keywords, punctuation: nothing in it means something else in another file), or nothing.
-  auto constantSpelling = [&](const Decl* d)
-  {
-    std::vector<std::string> out;
-    if (d->kind != NodeKind::VariableDecl || (d->flags & DF_Typedef) || !d->file->tokens || static_cast<const VariableDecl*>(d)->name.parts.size() != 1)
-      return std::vector<std::string>{};
-    const std::vector<Token>& tokens = *d->file->tokens;
-    uint32_t own = static_cast<const VariableDecl*>(d)->name.last().symbol;
-    bool constant = false;
-    int depth = 0;
-    std::string buffer;
-    for (uint32_t t = d->token; t < tokens.size(); ++t)
-    {
-      const Token& token = tokens[t];
-      if (token.getKind() == TokenKind::End || (token.getKind() == TokenKind::Identifier && token.id != own) || (depth == 0 && token.is(P::Comma)))
-        return std::vector<std::string>{};
-      constant = constant || token.is(Kw::const_) || token.is(Kw::constexpr_);
-      depth += token.is(P::LParen) || token.is(P::LBracket) || token.is(P::LBrace);
-      depth -= token.is(P::RParen) || token.is(P::RBracket) || token.is(P::RBrace);
-      if (depth == 0 && token.is(P::Semi))
-      {
-        // (an imported header's macro constant of an int's value, `const int TRUE = 1;` from windef.h, is spelled as
-        // a program's `const auto TRUE = 1;` would be, which is its type: the converted AllowWindowsPlatformTypes.h's)
-        if (constant && d->file->isImported && out.size() >= 5 && out[0] == "const" && out[1] == "int" && out[3] == "=")
-        {
-          bool intLiteral = true;
-          for (size_t k = 4; k < out.size(); ++k)
-            intLiteral = intLiteral && (out[k] == "(" || out[k] == ")" || out[k] == "-" ||
-                                        (!out[k].empty() && isdigit((unsigned char)out[k][0]) && out[k].find_first_not_of("0123456789") == std::string::npos));
-          if (intLiteral)
-            out[1] = "auto";
-        }
-        return constant ? out : std::vector<std::string>{};
-      }
-      out.push_back(std::string(tokenSpelling(d->file->text, token, buffer)));
-    }
-    return std::vector<std::string>{};
-  };
   // Two declarations of one name that are one entity, or one overload set: functions, two names of
   // one type, one alias template, or one constant written alike in two files (`const auto M_1_2_PI = 0.159154943091895335769;`
   // from a macro of the game's and one of Lua's; in C++ each file had its own, of the same value). A
@@ -1879,8 +1840,8 @@ std::vector<std::string> GlobalScope::topLevelClashes()
       return true;
     if (sameAliasTemplate(a, b))
       return true;
-    std::vector<std::string> sa = constantSpelling(a);
-    return !sa.empty() && sa == constantSpelling(b);
+    std::vector<std::string> sa = Impl::constantSpelling(a);
+    return !sa.empty() && sa == Impl::constantSpelling(b);
   };
   // A name local to its file in C++ (`static`, or in an unnamed namespace) is the program's in kpp, which writes a
   // file's own names private (design.md 15; a top-level `static` is the parser's error since 2026-12-06), so one that

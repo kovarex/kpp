@@ -6182,7 +6182,7 @@
               }
               continue;
             }
-            if (used->second.kppName == "std::" + std::string(spelling(i)) && leftToArguments(std::string(spelling(i)), i, "std::"))
+            if (const std::string scope = scopeBefore(used->second.kppName, spelling(i)); !scope.empty() && leftToArguments(std::string(spelling(i)), i, scope))
               continue;
             replace(t.offset, t.length, used->second.kppName);
             counts.add("std names of using-declarations renamed");
@@ -6588,8 +6588,9 @@
           const uint32_t n = qualifiedStd ? i + 2 : qualifiedOther != UINT32_MAX ? qualifiedOther : i;
           std::string name(spelling(n));
           // (a call that may find a function of the program by an argument beside the library's: leftToArguments)
-          if (auto known = n == i ? stdNames.find(name) : stdNames.end(); known != stdNames.end() && known->second == "std::" + name && leftToArguments(name, i, "std::"))
-            continue;
+          if (auto known = n == i ? stdNames.find(name) : stdNames.end(); known != stdNames.end())
+            if (const std::string scope = scopeBefore(known->second, name); !scope.empty() && leftToArguments(name, i, scope))
+              continue;
           if (qualifiedOther != UINT32_MAX)
             counts.add("std names qualified with a namespace whose header's using-declaration or directive finds them converted as the library's");
           else if (!qualifiedStd && streamBaseNameAt(i))

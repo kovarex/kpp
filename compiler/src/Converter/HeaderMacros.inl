@@ -1173,7 +1173,7 @@ SourceConfiguration::macroPlaces(const std::map<std::string, std::vector<MacroDe
         return true;
       // (in the headers that its #include lines read where it holds)
       for (const auto& [header, lines] : impl->reaches[of.text])
-        if (readBy(header) && (lines.empty() || std::any_of(lines.begin(), lines.end(), [&](uint32_t line) { return of.holdsAt(line); })))
+        if (readBy(header) && std::any_of(lines.begin(), lines.end(), [&](uint32_t line) { return of.holdsAt(line); }))
           return true;
       // (and one that a header leaves defined, in what a file that includes the header reads after it: not in a header that
       // it includes itself before, which C++ has read then)

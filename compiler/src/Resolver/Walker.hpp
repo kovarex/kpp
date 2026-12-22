@@ -2155,10 +2155,14 @@
     // parentheses or not) or a C header's constant of one (`Z_NULL`), made a pointer or member pointer of type target without
     // a cast, is an error at its place.
     void noteZeroNull(Expr* e, const Ty* target);
-    // Which of a construction's args are the literal 0 or a C header's constant of one, for chooseConstructor's nullConstants;
-    // empty where none is, or where
-    // args are not count types' (a pack's expansion among them).
-    std::vector<bool> nullConstantsOf(Span<Expr*> args, size_t count);
+    // Which of a call's or a construction's args are the literal 0, for chooseAmong's and chooseConstructor's nullConstants;
+    // with `named` those that are a C header's constant of one too. Empty where none is, or where args are not count types' (a
+    // pack's expansion among them).
+    std::vector<bool> nullConstantsOf(Span<Expr*> args, size_t count, bool named);
+    // The constructor of c that args, of argTypes, choose, and which of them are null pointers there (nulls): a literal 0, and
+    // a C header's constant of one where no constructor takes it as the integer it is.
+    FunctionDecl* constructorTaking(const Ty* c, Span<Expr*> args, const std::vector<const Ty*>& argTypes, std::vector<bool>& nulls, const Ty** inheritedFrom,
+                                    bool* ambiguous);
     // noteZeroNull for each of those that the constructor chosen for class c (inheritedFrom: its base's, or null) takes for
     // a pointer.
     void noteConstructorZeroNulls(const Ty* c, FunctionDecl* chosen, const Ty* inheritedFrom, Span<Expr*> args, const std::vector<bool>& nulls);

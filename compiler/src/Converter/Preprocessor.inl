@@ -1434,12 +1434,12 @@
   // `braceMacros`: C++'s macros that open or close braces (SourceConfiguration's), whose uses in the code it keeps, as C
   // has them there (Preprocessed::braceUses).
   // (each with the #include's header as written and whether it is written <header>, which C looks for in the include
-  // directories only, never beside the file that includes it; `included` with the `once` files included before
-  // there too, and the #include line's offset)
+  // directories only, never beside the file that includes it; with the `once` files included before there too, and the
+  // #include line's offset)
   using IncludedHeader = std::function<const Preprocessed*(const std::string&, bool, const MacroTable&, const std::set<std::string>&,
                                                            const FileSet&, uint32_t)>;
   using HeaderInContext = std::function<std::unique_ptr<Preprocessed>(const std::string&, bool, const MacroTable&, const std::set<std::string>&,
-                                                                      const FileSet&, const std::set<std::string>&)>;
+                                                                      const FileSet&, const std::set<std::string>&, uint32_t)>;
   // `includedHere`: told of each #include of a converted header that C reads, not skipping it: the header as `included`
   // gives it, and C's preprocessing of it there where that reads otherwise (inContext's), null where C reads it as the
   // converter did, and the macros there (SourceConfiguration's sites; not an include cycle's run, Preprocessed::atInclude,
@@ -2323,7 +2323,9 @@
             // are then the converter's, which it converts, it reads a value otherwise and makes the same of it, and
             // this file goes on with what C has here. Otherwise the converter would convert the header otherwise than
             // C reads it here: an error.
-            std::unique_ptr<Preprocessed> here = !otherwise.empty() && inContext ? inContext(name, angled, table, systemDefined, out.once, perturbed) : nullptr;
+            std::unique_ptr<Preprocessed> here;
+            if (!otherwise.empty() && inContext)
+              here = inContext(name, angled, table, systemDefined, out.once, perturbed, uint32_t(start));
             std::map<std::string, std::pair<std::optional<std::string>, std::optional<std::string>>> afterward;
             if (!otherwise.empty() && !here)
               out.includerErrors.push_back({uint32_t(start), name, "an #include of " + spelled + ", which " + (c ? "C" : "C++") + " preprocesses otherwise here than the converter, "
