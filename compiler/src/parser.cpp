@@ -4107,7 +4107,14 @@ namespace
         size_t mark = scratch.size();
         if (parseQualifiedName(name, true) && at(P::LParen))
         {
-          if (isConstructorLikeName(name, scope) || (scope == Scope::Namespace && name.parts.size() >= 2 && constructorByAliasAhead(templ)))
+          // A member of the class's own type whose declarator is in parentheses, `State (*next)(State, int);`, `State
+          // (State::*step)(int);`, is no constructor, whose parameters never begin with a `*` or `&` (abseil's hash.h,
+          // `HashState (*run_combine_unordered_)(HashState state, ...);`: "expected parameter type (at '*')" until
+          // 2026-12-22).
+          bool memberInParentheses = scope == Scope::Class && name.parts.size() == 1 && name.last().special == 0 &&
+                                     (at(P::Star, 1) || at(P::Amp, 1) || at(P::AndAnd, 1) || memberPointerAhead(1) > 0);
+          if (!memberInParentheses && (isConstructorLikeName(name, scope) ||
+                                       (scope == Scope::Namespace && name.parts.size() >= 2 && constructorByAliasAhead(templ))))
           {
             Declarator d;
             d.name = name;
