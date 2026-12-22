@@ -4893,6 +4893,11 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
       usingNames = named;
     }
   }
+  // `&Derived::get` with `using Plain::get;` in Derived: the functions it names, beside the class's own, as a call has them
+  // ([namespace.udecl] 14). Until 2026-12-22 the using-declaration itself, which has no address: codegen's "taking the address
+  // of get", and a requirement that writes it was not satisfied, silently.
+  std::shared_ptr<std::vector<Entry>> joined;
+  l = withClassUsings(l, e->name, e->token, joined);
   // A name of several functions without template arguments is typed as its first plain function, not as a template declared
   // before it, whose type no argument deduces here: an operator's candidates are chosen by its operands' types, so `out << hex`
   // beside a `template<typename T> DigitsText hex(T, i32)` found no operator<< taking a pointer to hex(Ios&), and the name was
@@ -4923,6 +4928,8 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
       l.decl = f;
       l.overloads = nullptr;
     }
+  if (joined && l.decl->parent && l.decl->parent->ownScope)
+    l.foundIn = l.decl->parent->ownScope; // (the class that declares it, whose arguments its type takes)
   // A variable template's specialization declared before the template, in a file read earlier (Blender's
   // is_trivial_extended_v<GVArrayImpl_For_GSpan_final> of BLI_generic_virtual_array.kpp, its template in
   // BLI_memory_utils.kpp): the name is the template's (until 2026-12-22 "is a variable, not a template").
@@ -6463,6 +6470,48 @@ auto GlobalScope::Impl::Walker::instanceQualifierOf(const UsingNameDecl* u) -> c
   if (!q || !q->isKnown() || types.isDependent(q) || q->kind != TyKind::Class || q->args.empty())
     return nullptr;
   return q;
+}
+
+auto GlobalScope::Impl::Walker::withClassUsings(Lookup l, const QualifiedName& name, uint32_t token, std::shared_ptr<std::vector<Entry>>& joined) -> Lookup
+{
+  auto isUsing = [](const Decl* d) { return d && d->kind == NodeKind::UsingNameDecl && !static_cast<const UsingNameDecl*>(d)->isEnum; };
+  if (l.found != Found::Member || l.ambiguousWith || !l.foundIn || l.foundIn->kind != ScopeKind::Class ||
+      (!isUsing(l.decl) && (!l.overloads || std::none_of(l.overloads->begin(), l.overloads->end(), [&](const Entry& e) { return isUsing(e.decl); }))))
+    return l;
+  NamedType written{};
+  const Ty* t = name.qualified() ? typeOf(writtenQualifier(name, token, written)) : nullptr;
+  t = t && t->isKnown() && !types.isDependent(t) ? types.unqualified(types.stripRef(t)) : nullptr;
+  Scope* cls = t && t->kind == TyKind::Class ? impl.classScopeOf(t) : nullptr;
+  Subst baseArgs;
+  std::shared_ptr<std::vector<Entry>> set = withUsingOverloads(l, cls ? t : nullptr, cls, baseArgs);
+  if (!set || set->empty())
+    return l; // (it names no functions)
+  joined = std::move(set);
+  l.decl = joined->front().decl;
+  l.overloads = joined.get();
+  return l;
+}
+
+auto GlobalScope::Impl::Walker::declaringInstance(const NameExpr* n, const Decl* d) -> const Ty*
+{
+  // A member of a class template's instance is a member of that instance: `&Box<i32>::get` is `i32 (Box<i32>::*)() const`,
+  // the declaring class's instance the qualifier names (a base's for a base's member), as `&Plain::get` is Plain's.
+  // Until 2026-11-30 it was the template's own Box<T>, dependent, so a substitution that failed in it went unseen:
+  // `decltype(&Concept::Requires<Ts...>)` of a concept struct nested in a class template formed for every type, and
+  // Unreal's TModels_V held where clang's is false, silently.
+  const Ty* owner = impl.selfType(d->parent);
+  if (!types.isDependent(owner))
+    return owner;
+  NamedType written{};
+  const Ty* q = typeOf(writtenQualifier(n->name, n->token, written));
+  q = q ? types.unqualified(types.stripRef(q)) : nullptr;
+  if (q && q->kind == TyKind::Class && q->isKnown() && !types.isDependent(q))
+  {
+    const Ty* declaring = impl.instantiationOfBase(q, impl.classScopeOf(q), d->parent->ownScope, 0);
+    if (declaring && !types.isDependent(declaring))
+      owner = declaring;
+  }
+  return owner;
 }
 
 auto GlobalScope::Impl::Walker::withUsingOverloads(const Lookup& l, const Ty* t, Scope* cls, Subst& baseArgs, InstanceArgs* instances) -> std::shared_ptr<std::vector<Entry>>
@@ -8952,6 +9001,8 @@ auto GlobalScope::Impl::Walker::namesFunctionsWithoutTarget(Expr* e) -> bool
     l = memberOfQualifierInstance(n);
   if (l.found == Found::Global)
     l = impl.withNamespaceUsings(l, 0);
+  std::shared_ptr<std::vector<Entry>> joined;
+  l = withClassUsings(l, n->name, n->token, joined);
   return l.decl && l.decl->kind == NodeKind::FunctionDecl && !onlyPlainCandidate(l.decl, l.overloads);
 }
 
@@ -8992,7 +9043,8 @@ auto GlobalScope::Impl::Walker::checkFunctionNamesBound(size_t from) -> void
     std::string written;
     for (const NamePart& part : use.name->name.parts)
       written += (written.empty() ? "" : "::") + std::string(symbols.name(part.symbol));
-    Lookup l = lookupHere(use.name->name);
+    std::shared_ptr<std::vector<Entry>> joined;
+    Lookup l = withClassUsings(lookupHere(use.name->name), use.name->name, use.name->token, joined);
     if (l.found == Found::Global)
       l = impl.withNamespaceUsings(l, 0);
     bool oneTemplate = !use.name->resolved->templateParams.empty() && (!l.overloads || l.overloads->size() <= 1);
@@ -9187,7 +9239,8 @@ auto GlobalScope::Impl::Walker::overloadSetArgument(Expr* a, size_t index, Overl
   auto* n = static_cast<NameExpr*>(a);
   if (!n->resolved || n->resolved->kind != NodeKind::FunctionDecl || n->name.empty())
     return false;
-  Lookup l = lookupHere(n->name);
+  std::shared_ptr<std::vector<Entry>> joined;
+  Lookup l = withClassUsings(lookupHere(n->name), n->name, n->token, joined);
   if (l.found == Found::Global)
     l = impl.withNamespaceUsings(l, 0);
   size_t functions = 0, templates = 0;
@@ -9199,14 +9252,14 @@ auto GlobalScope::Impl::Walker::overloadSetArgument(Expr* a, size_t index, Overl
   {
     // `add(name, &EditorAction::SetCloneTiles)` of a union enum class's creator, a template of a pack: the instance
     // the chosen callee's parameter deduces, as a variable's type does (bindTemplateAddress through bindOverloadSet).
-    out = OverloadSetArgument{index, n, address, l, true};
+    out = OverloadSetArgument{index, n, address, l, true, false, joined};
     return true;
   }
   // (a plain function beside templates too: `apply(trunc)` with Eigen's trunc of an array beside C's, until 2026-12-13
   // typed as the first of them; a name with template arguments names the templates' instances alone)
   if (functions == 0 || functions + templates < 2 || n->name.last().hasTemplateArgs)
     return false;
-  out = OverloadSetArgument{index, n, address, l, false, templates > 0};
+  out = OverloadSetArgument{index, n, address, l, false, templates > 0, joined};
   return true;
 }
 
@@ -9279,7 +9332,8 @@ auto GlobalScope::Impl::Walker::bindTemplateAddress(Expr* a, const Ty* target) -
   {
     // `constructExpression<BitwiseNot>` beside a constructExpression(double) that is no
     // template: the written arguments name the template (the only one of the name).
-    Lookup l = lookupHere(n->name);
+    std::shared_ptr<std::vector<Entry>> joined;
+    Lookup l = withClassUsings(lookupHere(n->name), n->name, n->token, joined);
     FunctionDecl* only = nullptr;
     int templates = 0;
     if (l.overloads)
@@ -9302,7 +9356,8 @@ auto GlobalScope::Impl::Walker::bindTemplateAddress(Expr* a, const Ty* target) -
     // template first was taken for its instance where a plain function of the target's type follows it (`i32 (*p)(i32)
     // = thrice;` called the template's thrice<i32>, silently, until 2026-12-01), and a plain function first, of another
     // type, stayed where the template's instance has the type (codegen's "does not convert ... without a cast").
-    Lookup l = lookupHere(n->name);
+    std::shared_ptr<std::vector<Entry>> joined;
+    Lookup l = withClassUsings(lookupHere(n->name), n->name, n->token, joined);
     if (l.found == Found::Global)
       l = impl.withNamespaceUsings(l, 0);
     size_t plains = 0;
@@ -9318,7 +9373,7 @@ auto GlobalScope::Impl::Walker::bindTemplateAddress(Expr* a, const Ty* target) -
     const Ty* pt = types.unqualified(types.stripRef(target));
     const Ty* want = pt && (pt->kind == TyKind::Pointer || pt->kind == TyKind::MemberPointer) ? pt->inner : pt;
     // (its plain functions alone: `AreaFn f = Shape::area;` beside an area(int), the one of the pointer's type)
-    OverloadSetArgument set{0, n, address, l};
+    OverloadSetArgument set{0, n, address, l, false, false, joined};
     if (plains && (templates.empty() || (want && want->kind == TyKind::Function && want->isKnown() && !types.isDependent(want) &&
                                          setHasFunctionOf(set, want))))
     {
@@ -9485,11 +9540,14 @@ auto GlobalScope::Impl::Walker::bindOverloadSet(const OverloadSetArgument& s, co
   record(s.name, chosenTy);
   if (s.address && s.address->ty)
   {
+    // (the first function typed it so far: of a set that using-declarations bring from bases the chosen one may be another
+    // class's member, `i32 (Plain::*)() const` of Derived's set, and of static and other member functions the other kind)
     const Ty* was = s.address->ty;
-    if (was->kind == TyKind::MemberPointer && !was->args.empty())
-      record(s.address, types.memberPointer(chosenTy, was->args[0]));
-    else if (was->kind == TyKind::Pointer)
-      record(s.address, types.pointer(chosenTy));
+    if (was->kind == TyKind::MemberPointer || was->kind == TyKind::Pointer)
+    {
+      const bool member = !(chosen->flags & DF_Static) && chosen->parent && chosen->parent->kind == NodeKind::ClassDecl && s.name->name.qualified();
+      record(s.address, member ? types.memberPointer(chosenTy, declaringInstance(s.name, chosen)) : types.pointer(chosenTy));
+    }
   }
 }
 
@@ -17232,29 +17290,7 @@ auto GlobalScope::Impl::Walker::typeOfUnaryOperator(UnaryExpr* u, OperatorCall& 
       // (`&L::operator()` of a lambda's closure type: a pointer to a member of the lambda's type, the one an object of it has)
       if (ClosureCall* call = d->kind == NodeKind::FunctionDecl ? impl.closureCallOf(static_cast<FunctionDecl*>(d)) : nullptr)
         return types.memberPointer(s, call->closure);
-      // A member of a class template's instance is a member of that instance: `&Box<i32>::get` is `i32 (Box<i32>::*)() const`,
-      // the declaring class's instance the qualifier names (a base's for a base's member), as `&Plain::get` is Plain's.
-      // Until 2026-11-30 it was the template's own Box<T>, dependent, so a substitution that failed in it went unseen:
-      // `decltype(&Concept::Requires<Ts...>)` of a concept struct nested in a class template formed for every type, and
-      // Unreal's TModels_V held where clang's is false, silently.
-      const Ty* owner = impl.selfType(d->parent);
-      if (types.isDependent(owner))
-      {
-        QualifiedName qualifier = n->name;
-        qualifier.parts.count -= 1;
-        NamedType written{};
-        written.kind = NodeKind::NamedType;
-        written.token = n->token;
-        written.name = qualifier;
-        const Ty* q = qualifier.parts.empty() ? typeOf(n->name.typeQualifier) : typeOf(&written);
-        q = q ? types.unqualified(types.stripRef(q)) : nullptr;
-        if (q && q->kind == TyKind::Class && q->isKnown() && !types.isDependent(q))
-        {
-          const Ty* declaring = impl.instantiationOfBase(q, impl.classScopeOf(q), d->parent->ownScope, 0);
-          if (declaring && !types.isDependent(declaring))
-            owner = declaring;
-        }
-      }
+      const Ty* owner = declaringInstance(n, d);
       // A member function whose body deduces its return type (`auto s71(const char*)`) of a class template's instance: the
       // type that instance's body deduces, as its call's is (returnTypeOfCall). The name kept `auto` there (a member of a
       // template: settledCalleeType leaves it to the instance), so a pointer to it matched no parameter: VerseCompiler's

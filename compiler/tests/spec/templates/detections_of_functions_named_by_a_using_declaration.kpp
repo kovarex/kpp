@@ -1,0 +1,29 @@
+// spec: [namespace.udecl] 14, [over.over] 1, [temp.deduct] 8: `&T::get`, a cast of it and `&T::get<i64>` form for a T whose `using Plain::get;` names the functions, as for the class that declares them: alone, beside its own, beside a template of its own, made public or not; a digit for each form
+// found 2026-12-22 by comparing small programs with clang: none of them formed for such a class, so a detection of its member said no, silently
+struct Plain { i32 get() const { return 100; } static i32 make() { return 200; } };
+struct One : Plain { using Plain::get; using Plain::make; };
+struct Own : Plain { using Plain::get; i32 get(i32 x) const { return 300 + x; } using Plain::make; static i32 make(i32 x) { return 310 + x; } };
+struct Templ : Plain { using Plain::get; template<typename U> i32 get() const { return 600 + sizeof(U); } using Plain::make; template<typename U> static i32 make() { return 610 + sizeof(U); } };
+struct Hides : Plain { i32 get(i32 x) const { return x; } static i32 make(i32 x) { return x; } };
+class Closed { protected: i32 get() const { return 400; } static i32 make() { return 410; } };
+class Opened : public Closed { public: using Closed::get; using Closed::make; };
+class Shut : public Closed { using Closed::get; using Closed::make; };
+struct None { };
+template<typename T> i32 a() { return requires { &T::get; } ? 1 : 0; }
+template<typename T> i32 b() { return requires { &T::make; } ? 1 : 0; }
+template<typename T> i32 c() { return requires { static_cast<i32 (T::*)() const>(&T::get); } ? 1 : 0; }
+template<typename T> i32 d() { return requires { static_cast<i32 (*)()>(&T::make); } ? 1 : 0; }
+template<typename T> i32 e() { return requires { static_cast<i32 (T::*)(i32) const>(&T::get); } ? 1 : 0; }
+template<typename T> i32 f() { return requires { &T::template get<i64>; } ? 1 : 0; }
+template<typename T> i32 g() { return requires { T::template make<i64>(); } ? 1 : 0; }
+template<typename T> i32 h() { return requires { &T::template make<i64>; } ? 1 : 0; }
+template<typename T> auto i(i32) -> decltype(&T::get, 1) { return 1; }
+template<typename T> i32 i(...) { return 0; }
+template<typename T> auto j(i32) -> decltype(static_cast<i32 (T::*)() const>(&T::get), 1) { return 1; }
+template<typename T> i32 j(...) { return 0; }
+template<typename T, i32 (*F)()> struct Holds { };
+template<typename T> i32 k(Holds<T, &T::make>*) { return 1; }
+template<typename T> i32 k(...) { return 0; }
+template<typename T> i32 l() { return requires(const T& t) { (t.*static_cast<i32 (T::*)() const>(&T::get))(); } ? 1 : 0; }
+template<typename T> void row(const char* name) { std::println(name, " ", a<T>(), b<T>(), c<T>(), d<T>(), e<T>(), f<T>(), g<T>(), h<T>(), " ", i<T>(0), j<T>(0), k<T>(nullptr), l<T>()); }
+i32 main() { row<Plain>("Plain"); row<One>("One"); row<Own>("Own"); row<Templ>("Templ"); row<Hides>("Hides"); row<Opened>("Opened"); row<Shut>("Shut"); row<None>("None"); }

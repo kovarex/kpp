@@ -1,0 +1,72 @@
+// spec: [namespace.udecl] 14, [expr.unary.op] 3, [over.over] 1: `&Derived::get` with `using Plain::get;` in Derived names the functions of Plain beside Derived's own, but those that its own hide: one of them alone, or the one that the target's type chooses; member functions of a first and of a second base, of a class template's instance, static and virtual ones, operators, function templates, protected ones made public
+// found 2026-12-22 by comparing small programs with clang: each was "codegen does not support taking the address of get yet", or "a local of unknown type"
+struct Plain { i32 v = 1; i32 get() const { return 100 + this.v; } i32 put(i32 x) { return 110 + x; } static i32 make() { return 200; } static i32 many(i32 x) { return 210 + x; } };
+struct One : Plain { using Plain::get; using Plain::make; };
+struct Own : Plain { using Plain::get; i32 get(i32 x) const { return 300 + x; } using Plain::make; static i32 make(i32 x) { return 310 + x; } };
+struct After : Plain { i32 get(i32 x) const { return 400 + x; } using Plain::get; static i32 make(i32 x) { return 410 + x; } using Plain::make; };
+struct Hides : Plain { using Plain::get; i32 get() const { return 500; } using Plain::make; static i32 make() { return 510; } };
+struct Templ : Plain { using Plain::get; template<typename U> i32 get() const { return 600 + sizeof(U); } using Plain::make; template<typename U> static i32 make() { return 610 + sizeof(U); } };
+struct Late : Plain { template<typename U> i32 get() const { return 700 + sizeof(U); } using Plain::get; template<typename U> static i32 make() { return 710 + sizeof(U); } using Plain::make; };
+struct Two : One { using One::get; using One::make; };
+struct Renamed : Two { };
+template<typename T> struct Gen { T v = 2; T get() const { return this.v; } T get(T x) const { return x + this.v; } static T make() { return 3; } template<typename U> static i32 size() { return sizeof(T) * 10 + sizeof(U); } };
+struct FromGen : Gen<i64> { using Gen<i64>::get; using Gen<i64>::make; using Gen<i64>::size; };
+template<typename T> struct GenGen : Gen<T> { using Gen<T>::get; using Gen<T>::make; using Gen<T>::size; };
+struct First { i64 first = 9; i32 a() const { return 1; } };
+struct Second { i32 v = 5; i32 get() const { return 100 + this.v; } i32 get(i32 x) const { return 110 + x + this.v; } };
+struct Sum : First, Second { using Second::get; i32 get(i64 x) const { return 200 + i32(x) + this.v; } using First::a; };
+struct Mixed { static i32 f(i32 x) { return 300 + x; } i32 f() const { return 310; } };
+struct MixedOwn { i32 f() const { return 320; } static i32 f(i32 x) { return 330 + x; } };
+struct Third { static i32 g(i32 x) { return 340 + x; } };
+struct Joined : Mixed, Third { using Mixed::f; using Third::g; i32 g() const { return 350; } };
+class Closed { i32 none() const { return 1; } protected: i32 get() const { return 400; } i32 get(i32 x) const { return 410 + x; } static i32 make() { return 420; } };
+class Opened : public Closed { public: using Closed::get; using Closed::make; };
+class Base { public: virtual ~Base() { } virtual i32 run() const { return 500; } i32 run(i32 x) const { return 510 + x; } };
+class Child : public Base { public: using Base::run; i32 run() const override { return 520; } };
+struct Ops { i32 operator+(i32 x) const { return 600 + x; } i32 operator()(i32 x) const { return 610 + x; } };
+struct MoreOps : Ops { using Ops::operator+; using Ops::operator(); i32 operator()(i32 x, i32 y) const { return 620 + x + y; } };
+template<typename T> i32 call(const T& t, i32 (T::*p)() const) { return (t.*p)(); }
+template<typename T> i32 call1(const T& t, i32 (T::*p)(i32) const) { return (t.*p)(1); }
+i32 through(i32 (*p)()) { return p(); }
+i32 through(i32 (*p)(i32)) { return p(1); }
+template<i32 (*P)()> i32 constantCall() { return P(); }
+i32 main()
+{
+  std::println("a ", (One().*&One::get)(), " ", (&One::make)(), " ", One::make());
+  { auto p = &One::get; std::println("b ", (One().*p)(), " ", (Plain().*p)()); }
+  { i32 (One::*p)() const = &One::get; std::println("c ", (One().*p)()); }
+  { i32 (Plain::*p)() const = &One::get; std::println("d ", (One().*p)()); }
+  { i32 (*p)() = &One::make; i32 (*q)() = One::make; std::println("e ", p(), " ", q()); }
+  { i32 (Own::*p)() const = &Own::get; i32 (Own::*q)(i32) const = &Own::get; std::println("f ", (Own().*p)(), " ", (Own().*q)(1)); }
+  { i32 (*p)() = &Own::make; i32 (*q)(i32) = Own::make; std::println("g ", p(), " ", q(1)); }
+  { i32 (After::*p)() const = &After::get; i32 (After::*q)(i32) const = &After::get; std::println("h ", (After().*p)(), " ", (After().*q)(1)); }
+  { i32 (*p)() = &After::make; i32 (*q)(i32) = After::make; std::println("i ", p(), " ", q(1)); }
+  { auto p = &Hides::get; auto q = &Hides::make; std::println("j ", (Hides().*p)(), " ", q()); }
+  { auto p = &Templ::get<i64>; auto q = &Templ::make<i64>; std::println("k ", (Templ().*p)(), " ", q()); }
+  { i32 (Templ::*p)() const = &Templ::get; i32 (*q)() = Templ::make; std::println("l ", (Templ().*p)(), " ", q()); }
+  { auto p = &Late::get<i64>; auto q = &Late::make<i64>; std::println("m ", (Late().*p)(), " ", q()); }
+  { i32 (Late::*p)() const = &Late::get; i32 (*q)() = Late::make; std::println("n ", (Late().*p)(), " ", q()); }
+  { auto p = &Two::get; auto q = &Two::make; std::println("o ", (Two().*p)(), " ", q()); }
+  { auto p = &Renamed::get; auto q = &Renamed::make; std::println("p ", (Renamed().*p)(), " ", q()); }
+  { i64 (FromGen::*p)() const = &FromGen::get; i64 (FromGen::*q)(i64) const = &FromGen::get; std::println("q ", (FromGen().*p)(), " ", (FromGen().*q)(5)); }
+  { auto p = &FromGen::make; auto q = &FromGen::size<i8>; std::println("r ", p(), " ", q()); }
+  { i64 (GenGen<i64>::*p)() const = &GenGen<i64>::get; i64 (GenGen<i64>::*q)(i64) const = &GenGen<i64>::get; std::println("s ", (GenGen<i64>().*p)(), " ", (GenGen<i64>().*q)(5)); }
+  { auto p = &GenGen<i64>::make; auto q = &GenGen<i64>::size<i8>; std::println("t ", p(), " ", q()); }
+  { i32 (Sum::*p)() const = &Sum::get; i32 (Sum::*q)(i32) const = &Sum::get; i32 (Sum::*r)(i64) const = &Sum::get; Sum b; std::println("a ", (b.*p)(), " ", (b.*q)(1), " ", (b.*r)(2)); }
+  { auto p = &Sum::a; Sum b; std::println("b ", (b.*p)()); }
+  { i32 (*p)(i32) = &Mixed::f; i32 (Mixed::*q)() const = &Mixed::f; std::println("c ", p(1), " ", (Mixed().*q)()); }
+  { i32 (*p)(i32) = &MixedOwn::f; i32 (MixedOwn::*q)() const = &MixedOwn::f; std::println("d ", p(1), " ", (MixedOwn().*q)()); }
+  { i32 (*p)(i32) = &Joined::f; i32 (Joined::*q)() const = &Joined::f; std::println("e ", p(1), " ", (Joined().*q)()); }
+  { i32 (*p)(i32) = &Joined::g; i32 (Joined::*q)() const = &Joined::g; std::println("f ", p(1), " ", (Joined().*q)()); }
+  { i32 (Opened::*p)() const = &Opened::get; i32 (Opened::*q)(i32) const = &Opened::get; std::println("g ", (Opened().*p)(), " ", (Opened().*q)(1)); }
+  { i32 (*p)() = &Opened::make; std::println("h ", p()); }
+  { i32 (Child::*p)() const = &Child::run; i32 (Child::*q)(i32) const = &Child::run; std::println("i ", (Child().*p)(), " ", (Child().*q)(1)); }
+  { auto p = &MoreOps::operator+; i32 (MoreOps::*q)(i32) const = &MoreOps::operator(); i32 (MoreOps::*r)(i32, i32) const = &MoreOps::operator(); std::println("j ", (MoreOps().*p)(1), " ", (MoreOps().*q)(1), " ", (MoreOps().*r)(1, 2)); }
+  { std::println("k ", call<Sum>(Sum(), &Sum::get), " ", call1<Sum>(Sum(), &Sum::get)); }
+  { std::println("l ", through(&Opened::make), " ", through(Opened::make)); }
+  { std::println("n ", constantCall<&Opened::make>(), " ", constantCall<Opened::make>()); }
+  { constexpr i32 (Sum::*p)() const = &Sum::get; std::println("o ", (Sum().*p)()); }
+  { static constexpr i32 (*p)() = Opened::make; std::println("p ", p()); }
+  { std::println("q ", (&Opened::make)(), " ", (Opened::make)(), " ", (*Opened::make)()); }
+  { std::println("r ", &Opened::make == &Opened::make, " ", static_cast<i32 (*)()>(Opened::make)()); }
+}
