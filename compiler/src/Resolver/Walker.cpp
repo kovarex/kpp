@@ -19132,6 +19132,19 @@ auto GlobalScope::Impl::Walker::walkType(Type* t) -> void
   }
 }
 
+// The parameter packs that the requirements of r, which are walked as copies, name: what an expansion of the expression expands
+// (`(count(requires { args.size(); }) + ...)`). locals: r's parameters and what is around it.
+static void bindParameterPacks(RequiresExpr* r, const LocalStack& locals)
+{
+  forEachNode(r, [&](Node* n)
+  {
+    auto* name = n->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(n) : nullptr;
+    Decl* d = name && name->name.alone() ? locals.find(name->name.parts[0].symbol) : nullptr;
+    if (d && d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->isPack)
+      name->resolved = d;
+  });
+}
+
 // In an instance the pattern once for each element, as C++ instantiates it ([temp.variadic] 7), with what is checked of the
 // names in it: `std::Tuple<typename Temp<Tags::large, Tags::type>::type...>` picks Temp's specialization by each type's own
 // constant, and `std::Tuple<View<Ts>...>` names a View<A> and a View<B>. Until 2026-12-22 it was walked with its packs whole:
@@ -19141,6 +19154,7 @@ auto GlobalScope::Impl::Walker::walkType(Type* t) -> void
 // (`Tup<decltype(*ps)...>`: the operand's type, else the last element's), and an empty pack's pattern has its names from it.
 auto GlobalScope::Impl::Walker::walkExpansionPattern(Node* pattern) -> void
 {
+  const bool owned = ownsNodes();
   // (inside another expansion's pattern, walked for one of its elements: this one's packs whole, as typeOfExpansion has it)
   const Subst* whole = expansionWhole ? expansionWhole : activeSubst;
   std::vector<Decl*> packs;
@@ -19160,6 +19174,17 @@ auto GlobalScope::Impl::Walker::walkExpansionPattern(Node* pattern) -> void
   Restore errors(probeErrors);
   probing = true;
   walkNode(pattern);
+  if (count == 0 && owned) // (which the quiet walk leaves to this)
+    forEachNode(pattern, [&](Node* n)
+    {
+      if (n->kind != NodeKind::RequiresExpr)
+        return;
+      auto* r = static_cast<RequiresExpr*>(n);
+      LocalStack inner = locals;
+      for (Decl* p : r->params)
+        inner.push(static_cast<ParamDecl*>(p)->name, p);
+      bindParameterPacks(r, inner);
+    });
 }
 
 auto GlobalScope::Impl::Walker::walkTypeOf(Type* made, Type* of) -> void
@@ -20076,7 +20101,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         if (activeSubst)
           if (Decl* cls = impl.owningClassOf(f); cls && cls->kind == NodeKind::ClassDecl)
             self = impl.substitute(impl.selfType(cls), *activeSubst);
-        impl.checkAccessIn(f, namingClasses, self);
+        impl.checkAccessIn(f, namingClasses, activeSubst != nullptr, self);
       }
       if (autoReturn)
       {
@@ -20192,7 +20217,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       if (member && v->init && !bodyOf)
         recordFieldNames(v, v->init); // (a default initializer naming another field: `int b = this.a + 1;`)
       if ((impl.accessWarnings || impl.accessErrors) && !probing && !retypingElements && !bodyOf && returnFrames.empty())
-        impl.checkAccessIn(v, namingClasses); // (a local, also a lambda's in a member initializer: with the function it is in)
+        impl.checkAccessIn(v, namingClasses, activeSubst != nullptr); // (a local, also a lambda's in a member initializer: with the function it is in)
       // Deduce `auto` now that the initializer is typed, and cache it on the declaration.
       // A type past a bound of nesting (`S<5000>::T` with S's member alias naming S<N - 1>'s, 4096
       // levels) is an error saying so, where codegen said only that a type could not be resolved.
@@ -21824,6 +21849,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         bool throws = canThrow(n->operand, unsupported);
         if (unsupported.empty())
           n->value = throws ? 0 : 1;
+        else if (substituting)
+          constWhy() = "the noexcept operator does not decide " + unsupported + " yet"; // (for the constant it is a part of)
         else if (file && !probing)
           impl.reportCheckerError(file, e->token, "the noexcept operator does not decide " + unsupported + " yet");
       }
@@ -23131,7 +23158,21 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       ResolveStats scratch;
       Walker probe(impl, scratch, locals, tokens, text);
       probe.scope = scope;
-      probe.activeSubst = activeSubst;
+      // In a pattern that the code generator types for one element: its packs bound to that element, as forEachElement binds them,
+      // an expansion in it taking them whole.
+      Subst element;
+      const bool ofElement = activeSubst && elementPacks && !elementPacks->empty() && inElementPattern;
+      if (ofElement)
+      {
+        element = *activeSubst;
+        for (Subst::Pair& p : element.pairs)
+          if (p.type && p.type->kind == TyKind::Pack && elementIndex < p.type->args.size() && std::find(elementPacks->begin(), elementPacks->end(), p.param) != elementPacks->end())
+            p.type = p.type->args[elementIndex];
+      }
+      const Subst* const bound = ofElement ? &element : activeSubst;
+      probe.activeSubst = bound;
+      probe.expansionWhole = expansionWhole || !ofElement ? expansionWhole : activeSubst;
+      probe.expandedPacks = expandedPacks;
       probe.thisType = thisType;
       probe.probing = true;
       probe.probedBody = bodyOf ? bodyOf : probedBody;
@@ -23170,46 +23211,20 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       const Ty* self = nullptr;
       if (activeSubst && bodyOf)
         if (Decl* cls = impl.owningClassOf(bodyOf); cls && cls->kind == NodeKind::ClassDecl)
-          self = impl.substitute(impl.selfType(cls), *activeSubst);
-      InstanceCopier copier(impl.instanceArena());
-      bool satisfied = true;
-      for (Type* t : r->typeRequirements)
-      {
-        Type* copy = copier.typeAlone(t);
-        uint32_t errorsBefore = probe.probeErrors;
-        probe.walkType(copy); // (its names resolved, for their access)
-        // (`typename W<int>::Short` with W<int> no such member: a dependent member of a class that is not, namesMissingMember)
-        if (const Ty* ty = probe.typeOf(copy); !ty || !ty->isKnown() || probe.probeErrors != errorsBefore || impl.namesMissingMember(ty, 0) ||
-            (!impl.types.isDependent(ty) && !impl.namesOnlyAccessible(copy, bodyOf, context, self, probe.namingClasses, &operatorCalls)))
-          satisfied = false;
-      }
-      std::vector<const Ty*> resultTypes;
-      bool dependent = false;
-      for (size_t i = 0; i < r->requirements.size(); ++i)
-      {
-        Expr* copy = copier.expression(r->requirements[i]);
-        uint32_t errorsBefore = probe.probeErrors;
-        const Ty* ty = probe.walkRequirement(r, i, copy);
-        if (!ty || !ty->isKnown() || probe.probeErrors != errorsBefore || probe.namesFunctionsWithoutTarget(copy) ||
-            (!impl.types.isDependent(ty) && !impl.namesOnlyAccessible(copy, bodyOf, context, self, probe.namingClasses, &operatorCalls)))
-          satisfied = false;
-        else if (i < r->noexceptRequired.size() && r->noexceptRequired[i] && !impl.types.isDependent(ty) && !probe.inGenericTemplate())
-        {
-          // `{ t.size() } noexcept`: not satisfied when the expression is potentially-throwing ([expr.prim.req.compound]
-          // 1.2); what canThrow does not decide yet is an error, never a guess.
-          std::string unsupported;
-          bool throws = probe.canThrow(copy, unsupported);
-          if (!unsupported.empty() && file && !probing)
-            impl.reportCheckerError(file, r->requirements[i]->token, "a compound requirement's noexcept does not decide " + unsupported + " yet");
-          if (throws || !unsupported.empty())
-            satisfied = false;
-        }
-        dependent = dependent || (ty && impl.types.isDependent(ty));
-        resultTypes.push_back(ty ? argumentType(copy, ty, impl.types) : nullptr);
-      }
-      // The compound requirements' result constraints name concepts (reportConstraintNotConcept), in the walk that reports
-      // what the requirements name: an undeclared name is the replay's below.
+          self = impl.substitute(impl.selfType(cls), *bound);
+      if (bodyOf)
+        probe.locals.code = bodyOf;
+      // What a compound requirement's `noexcept` does not decide yet is an error, never a guess.
+      std::vector<std::pair<uint32_t, std::string>> undecidedThrows;
+      const std::optional<bool> met = probe.requirementsMet(r, bodyOf, context, self, &undecidedThrows);
+      if (file && !probing && !substituting)
+        for (const auto& [token, what] : undecidedThrows)
+          impl.reportCheckerError(file, token, "a compound requirement's noexcept does not decide " + what + " yet");
       if (probe.undeclaredSink)
+      {
+        // The compound requirements' result constraints name concepts (reportConstraintNotConcept), in the walk that reports
+        // what the requirements name: an undeclared name is the replay's below. So are the names of a nested requirement.
+        InstanceCopier copier(impl.instanceArena());
         for (Type* t : r->resultConstraints)
           if (t && t->kind == NodeKind::NamedType)
           {
@@ -23217,24 +23232,16 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
             probe.walkType(copy);
             reportConstraintNotConcept(file ? file : probedFile, copy, false);
           }
-      // The compound requirements' result constraints and the nested requirements (requirementsExtraHold).
-      if (satisfied && !dependent && (!r->nested.empty() || std::any_of(r->resultConstraints.begin(), r->resultConstraints.end(), [](Type* t) { return t != nullptr; })))
-      {
-        Decl* owner = bodyOf ? static_cast<Decl*>(bodyOf) : nullptr;
-        Subst none;
-        if (owner)
-          if (std::optional<bool> extra = impl.requirementsExtraHold(r, resultTypes, owner, activeSubst ? *activeSubst : none); extra && !*extra)
-            satisfied = false;
-      }
-      // A nested requirement (`requires flag<T>;`), which requirementsExtraHold evaluates: its names, for the same errors.
-      if (probe.undeclaredSink)
         for (Expr* n : r->nested)
           probe.walkExpr(copier.expression(n));
+      }
       replayingRequirements = true;
       for (const UndeclaredSeen& u : undeclared)
         reportUndeclared(u.name, u.token, nullptr, u.dependentCall);
       replayingRequirements = false;
-      r->satisfied = satisfied;
+      r->satisfied = inGenericTemplate() || !met ? -1 : *met;
+      if (ownsNodes())
+        bindParameterPacks(r, probe.locals);
       return record(e, types.boolType());
     }
     case NodeKind::ParenExpr:

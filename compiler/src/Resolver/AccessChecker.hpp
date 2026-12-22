@@ -180,8 +180,8 @@
   // function also its signature, member initializers and the lambdas and local classes of its
   // body) checked against the access of what it names, through the walk's own naming classes. root: the walked copy of a
   // part of d to check in its place, as d's code (a class template instance's copy of a static member's initializer,
-  // GlobalScope::instanceInitializer).
-  void checkAccessIn(Decl* d, const NamingClasses& through, const Ty* self = nullptr, Node* root = nullptr);
+  // GlobalScope::instanceInitializer). instance: the walk is of an instance.
+  void checkAccessIn(Decl* d, const NamingClasses& through, bool instance, const Ty* self = nullptr, Node* root = nullptr);
 
   // The struct rule, counted over the program's class definitions: a struct is a public value type,
   // so a private or protected member, a base that is not public or a virtual function makes it one

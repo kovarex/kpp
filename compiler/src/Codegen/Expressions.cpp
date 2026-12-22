@@ -1238,7 +1238,9 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       unsupported(e, "this functional cast");
     }
     case NodeKind::RequiresExpr:
-      return {static_cast<RequiresExpr*>(e)->satisfied ? "true" : "false", types.boolType()};
+      if (static_cast<RequiresExpr*>(e)->satisfied < 0)
+        unsupported(e, "a requires-expression the checker did not decide");
+      return {static_cast<RequiresExpr*>(e)->satisfied > 0 ? "true" : "false", types.boolType()};
     case NodeKind::SizeofExpr:
     {
       auto* s = static_cast<SizeofExpr*>(e);

@@ -1,0 +1,43 @@
+// spec: [temp.param] 14, [expr.prim.req] 5: a requires-expression and a noexcept in a default template argument are asked for each instance's arguments, of a class's member templates too: functions, classes, aliases and variables; in a base's argument, an alignment and a static assertion as well
+// found 2026-12-22 by comparing small programs with clang: `template<typename U = Num<noexcept(T()) ? 15 : 16>>` of a class's member had no argument at all: "codegen does not support emitting the function template S::n without its argument U"
+struct A { i32 v = 1; i8 w = 5; };
+struct C { };
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<typename T> struct S
+{
+  template<typename U = Num<requires(T t) { t.w; } ? 13 : 14>> static i32 u() { return U::value; }
+  template<typename U = Num<noexcept(T()) ? 15 : 16>> static i32 n() { return U::value; }
+  template<i32 N = requires(T t) { t.w; } ? 17 : 18> static i32 c() { return N; }
+  template<i32 N = requires(T t) { t.w; } ? 17 : 18, typename U = Num<N + (requires(T t) { t.w; } ? 100 : 200)>> static i32 both(U* = nullptr) { return N * 1000 + U::value; }
+  template<typename U = Num<requires(T t) { t.w; } ? 21 : 22>> struct In { static constexpr i32 value = U::value; };
+  template<typename U = Num<requires(T t) { t.w; } ? 23 : 24>> using Al = U;
+  template<typename U = Num<requires(T t) { t.w; } ? 25 : 26>> static constexpr i32 var = U::value;
+};
+template<typename T, typename U = Num<requires(T t) { t.w; } ? 31 : 32>> struct Cls { static constexpr i32 value = U::value; };
+template<typename T, i32 N = requires(T t) { t.w; } ? 33 : 34, typename U = Num<N>> struct Cls2 { static constexpr i32 value = U::value; };
+template<typename T, typename U = Num<requires(T t) { t.w; } ? 35 : 36>> using Al = U;
+template<typename T, typename U = Num<requires(T t) { t.w; } ? 37 : 38>> constexpr i32 var = U::value;
+template<typename T, typename U = Num<requires(T t) { t.w; } ? 39 : 40>> i32 fun(T) { return U::value; }
+template<typename T, typename U = Num<requires(T t) { t.w; } ? 41 : 42>, typename V> i32 fun2(T, V) { return U::value; }
+template<typename T, bool B = requires(T t) { t.w; }> struct Pick { static constexpr i32 value = 43; };
+template<typename T> struct Pick<T, true> { static constexpr i32 value = 44; };
+template<typename T, typename = void> struct Has { static constexpr i32 value = 0; };
+template<typename T> struct Has<T, std::EnableIf<requires(T t) { t.w; }>> { static constexpr i32 value = 1; };
+template<typename T, typename = std::EnableIf<requires(T t) { t.w; }>> i32 only(T, i32) { return 1; }
+template<typename T> i32 only(T, i64) { return 0; }
+template<typename T> std::EnableIf<requires(T t) { t.w; }, i32> only2(T, i32) { return 1; }
+template<typename T> i32 only2(T, i64) { return 0; }
+template<typename T> i32 only3(T, i32, char (*)[requires(T t) { t.w; } ? 1 : 2] = nullptr) { return requires(T t) { t.w; } ? 1 : 2; }
+template<typename T> struct Base : Num<requires(T t) { t.w; } ? 45 : 46> { alignas(requires(T t) { t.w; } ? 16 : 8) i8 x; };
+template<typename T> struct Cond { static_assert(requires(T t) { t.w; } || sizeof(T) == 1); static i32 get() requires (requires(T t) { t.w; }) { return 1; } static i32 get() { return 0; } };
+template<typename T> void row(const char* name)
+{
+  std::println(name, " ", S<T>::u(), " ", S<T>::n(), " ", S<T>::c(), " ", S<T>::both(), " ", S<T>::template In<>::value, " ", S<T>::template Al<>::value, " ", S<T>::template var<>);
+  std::println(" ", Cls<T>::value, " ", Cls2<T>::value, " ", Al<T>::value, " ", var<T>, " ", fun(T()), " ", fun2(T(), 1), " ", Pick<T>::value, " ", Has<T>::value, " ", only(T(), 1), only2(T(), 1), only3(T(), 1));
+  std::println(" ", Base<T>::value, " ", alignof(Base<T>), " ", Cond<T>::get());
+}
+i32 main()
+{
+  row<A>("A");
+  row<C>("C");
+}

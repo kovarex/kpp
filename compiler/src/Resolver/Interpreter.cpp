@@ -1423,13 +1423,23 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       return arg ? constCastOf(arg, t, ctx, depth) : std::nullopt;
     }
     case NodeKind::RequiresExpr:
+    {
       if (ctx.variableTemplate && ctx.subst)
       {
         // In `hasBegin<Vector<int>>`'s initializer: the requirements for these arguments.
         std::optional<bool> b = requirementsHold(static_cast<RequiresExpr*>(e), ctx.variableTemplate, *ctx.subst);
         return b ? std::optional<ConstValue>(ConstValue::integer(*b, types.boolType())) : std::nullopt;
       }
-      return ConstValue::integer(static_cast<RequiresExpr*>(e)->satisfied, types.boolType()); // set where the expression was typed
+      // The walk's answer. A template's own walk left it to the arguments at hand, one of a pattern is for one element of its
+      // packs, and none came by yet in a declaration: a copy typed here says. Until 2026-12-22 the template's own walk said
+      // yes for every argument: `i32 cells[requires(T t) { t.w; } ? 2 : 3];`, a default argument, a result type, silently.
+      int8_t satisfied = static_cast<RequiresExpr*>(e)->satisfied;
+      if (satisfied < 0 || (ctx.subst && (ctx.elementPacks || ctx.wholePacks)))
+        satisfied = decidedFor(e, ctx);
+      if (satisfied < 0)
+        return std::nullopt;
+      return ConstValue::integer(satisfied, types.boolType());
+    }
     case NodeKind::HeldExpr:
       if (auto it = heldConstants.find(static_cast<HeldExpr*>(e)->holder); it != heldConstants.end())
         return it->second;
@@ -1607,12 +1617,8 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       // The walk's answer (canThrow); its operand is not evaluated. A template's own walk left it to the
       // arguments at hand (`noexcept(noexcept(a = b))`): a copy typed under them says.
       int8_t value = static_cast<NoexceptExpr*>(e)->value;
-      if (value < 0 && ctx.subst)
-      {
-        Expr* typed = nullptr;
-        typeOfSignatureExpression(e, ctx, &typed);
-        value = typed ? static_cast<NoexceptExpr*>(typed)->value : int8_t(-1);
-      }
+      if (ctx.subst && (value < 0 || ctx.elementPacks || ctx.wholePacks)) // (one of a pattern: for this element of its packs)
+        value = decidedFor(e, ctx);
       if (value < 0)
         return std::nullopt;
       return ConstValue::integer(value, types.boolType());
@@ -2249,9 +2255,9 @@ auto GlobalScope::Impl::constName(NameExpr* n, const TypeContext& ctx) -> std::o
   }
   // `if constexpr (has_get_entity<OwnerType>)`: a concept for these arguments, not the value its
   // requires-expression was last typed to.
-  if (n->name.parts.size() == 1 && n->name.parts[0].hasTemplateArgs)
+  if (n->name.last().hasTemplateArgs)
     if (VariableDecl* concept_ = conceptOf(l.decl))
-      return boolean(conceptValue(concept_, n->name.parts[0], ctx, 1));
+      return boolean(conceptValue(concept_, n->name.last(), ctx, 1));
   // `hasBegin<Vector<int>>`, `bytes<T>` under an instantiation: a variable template for these
   // arguments, not its initializer as written.
   if (n->name.last().hasTemplateArgs)

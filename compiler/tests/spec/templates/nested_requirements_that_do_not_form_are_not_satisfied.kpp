@@ -1,0 +1,200 @@
+// spec: [expr.prim.req.nested] 1, [expr.prim.req.compound] 1.4, [temp.constr.atomic] 3, [temp.constr.normal] 1.4: a nested requirement whose constraint does not form for the arguments, or is false, fails its requires-expression, in a function's body, a class's member, a requires clause and a concept alike (a digit for each); an argument of a concept that does not form fails only what of the concept names its parameter: Any<typename T::type> holds for a T without type, !Any<typename T::type> does not
+// found 2026-12-22 by comparing constraints of 7 types with g++ and clang: `requires { requires Big<typename T::type>; }` was met by a T without type, in a class's member (`i32 cells[requires { requires T::yes; } ? 2 : 1]`) every nested requirement and result constraint by every T, silently; in a requires clause and a concept they were errors
+struct A { using type = i8; static constexpr i32 count = 3; static constexpr bool yes = true; i32 get() const noexcept { return 1; } };
+struct B { using type = i16; static constexpr i32 count = 0; static constexpr bool yes = false; i64 get() const { return 1; } };
+struct C { };
+struct D { using type = i32; static constexpr const char* count = "x"; void get() const { } };
+class Private { using type = i16; static constexpr i32 count = 3; static constexpr bool yes = true; i32 get() const { return 1; } };
+struct Others { static i32 type() { return 1; } using count = i32; };
+template<typename T> concept Big = sizeof(T) >= 2;
+template<typename T> concept Any = true;
+template<i32 N> concept Sized = N > 2;
+template<i32 N> concept AnySized = true;
+template<typename T, typename U> concept Same = std::isSame<T, U>;
+template<typename T, typename U = typename T::type> concept WithDefault = sizeof(U) >= 2;
+template<typename T, typename U = typename T::type> concept UnusedDefault = sizeof(T) >= 1;
+template<typename T> concept Through = Big<typename T::type>;
+template<typename T> constexpr bool large = sizeof(T) >= 2;
+template<typename T> struct Large { static constexpr bool value = sizeof(T) >= 2; };
+template<typename T> i32 body0() { return requires { requires Big<typename T::type>; } ? 1 : 0; }
+template<typename T> struct Member0 { i32 cells[requires { requires Big<typename T::type>; } ? 2 : 1]; };
+template<typename T> requires (requires { requires Big<typename T::type>; }) i32 clause0(i32) { return 1; }
+template<typename T> i32 clause0(...) { return 0; }
+template<typename T> concept Is0 = requires { requires Big<typename T::type>; };
+template<typename T> i32 body1() { return requires { requires Any<typename T::type>; } ? 1 : 0; }
+template<typename T> struct Member1 { i32 cells[requires { requires Any<typename T::type>; } ? 2 : 1]; };
+template<typename T> requires (requires { requires Any<typename T::type>; }) i32 clause1(i32) { return 1; }
+template<typename T> i32 clause1(...) { return 0; }
+template<typename T> concept Is1 = requires { requires Any<typename T::type>; };
+template<typename T> i32 body2() { return requires { requires !Big<typename T::type>; } ? 1 : 0; }
+template<typename T> struct Member2 { i32 cells[requires { requires !Big<typename T::type>; } ? 2 : 1]; };
+template<typename T> requires (requires { requires !Big<typename T::type>; }) i32 clause2(i32) { return 1; }
+template<typename T> i32 clause2(...) { return 0; }
+template<typename T> concept Is2 = requires { requires !Big<typename T::type>; };
+template<typename T> i32 body3() { return requires { requires !Any<typename T::type>; } ? 1 : 0; }
+template<typename T> struct Member3 { i32 cells[requires { requires !Any<typename T::type>; } ? 2 : 1]; };
+template<typename T> requires (requires { requires !Any<typename T::type>; }) i32 clause3(i32) { return 1; }
+template<typename T> i32 clause3(...) { return 0; }
+template<typename T> concept Is3 = requires { requires !Any<typename T::type>; };
+template<typename T> i32 body4() { return requires { requires Through<T>; } ? 1 : 0; }
+template<typename T> struct Member4 { i32 cells[requires { requires Through<T>; } ? 2 : 1]; };
+template<typename T> requires (requires { requires Through<T>; }) i32 clause4(i32) { return 1; }
+template<typename T> i32 clause4(...) { return 0; }
+template<typename T> concept Is4 = requires { requires Through<T>; };
+template<typename T> i32 body5() { return requires { requires !Through<T>; } ? 1 : 0; }
+template<typename T> struct Member5 { i32 cells[requires { requires !Through<T>; } ? 2 : 1]; };
+template<typename T> requires (requires { requires !Through<T>; }) i32 clause5(i32) { return 1; }
+template<typename T> i32 clause5(...) { return 0; }
+template<typename T> concept Is5 = requires { requires !Through<T>; };
+template<typename T> i32 body6() { return requires { requires large<typename T::type>; } ? 1 : 0; }
+template<typename T> struct Member6 { i32 cells[requires { requires large<typename T::type>; } ? 2 : 1]; };
+template<typename T> requires (requires { requires large<typename T::type>; }) i32 clause6(i32) { return 1; }
+template<typename T> i32 clause6(...) { return 0; }
+template<typename T> concept Is6 = requires { requires large<typename T::type>; };
+template<typename T> i32 body7() { return requires { requires Large<typename T::type>::value; } ? 1 : 0; }
+template<typename T> struct Member7 { i32 cells[requires { requires Large<typename T::type>::value; } ? 2 : 1]; };
+template<typename T> requires (requires { requires Large<typename T::type>::value; }) i32 clause7(i32) { return 1; }
+template<typename T> i32 clause7(...) { return 0; }
+template<typename T> concept Is7 = requires { requires Large<typename T::type>::value; };
+template<typename T> i32 body8() { return requires { requires T::yes; } ? 1 : 0; }
+template<typename T> struct Member8 { i32 cells[requires { requires T::yes; } ? 2 : 1]; };
+template<typename T> requires (requires { requires T::yes; }) i32 clause8(i32) { return 1; }
+template<typename T> i32 clause8(...) { return 0; }
+template<typename T> concept Is8 = requires { requires T::yes; };
+template<typename T> i32 body9() { return requires { requires !T::yes; } ? 1 : 0; }
+template<typename T> struct Member9 { i32 cells[requires { requires !T::yes; } ? 2 : 1]; };
+template<typename T> requires (requires { requires !T::yes; }) i32 clause9(i32) { return 1; }
+template<typename T> i32 clause9(...) { return 0; }
+template<typename T> concept Is9 = requires { requires !T::yes; };
+template<typename T> i32 body10() { return requires { requires T::count > 2; } ? 1 : 0; }
+template<typename T> struct Member10 { i32 cells[requires { requires T::count > 2; } ? 2 : 1]; };
+template<typename T> requires (requires { requires T::count > 2; }) i32 clause10(i32) { return 1; }
+template<typename T> i32 clause10(...) { return 0; }
+template<typename T> concept Is10 = requires { requires T::count > 2; };
+template<typename T> i32 body11() { return requires { requires Sized<T::count>; } ? 1 : 0; }
+template<typename T> struct Member11 { i32 cells[requires { requires Sized<T::count>; } ? 2 : 1]; };
+template<typename T> requires (requires { requires Sized<T::count>; }) i32 clause11(i32) { return 1; }
+template<typename T> i32 clause11(...) { return 0; }
+template<typename T> concept Is11 = requires { requires Sized<T::count>; };
+template<typename T> i32 body12() { return requires { requires AnySized<T::count>; } ? 1 : 0; }
+template<typename T> struct Member12 { i32 cells[requires { requires AnySized<T::count>; } ? 2 : 1]; };
+template<typename T> requires (requires { requires AnySized<T::count>; }) i32 clause12(i32) { return 1; }
+template<typename T> i32 clause12(...) { return 0; }
+template<typename T> concept Is12 = requires { requires AnySized<T::count>; };
+template<typename T> i32 body13() { return requires { requires sizeof(typename T::type) == 2; } ? 1 : 0; }
+template<typename T> struct Member13 { i32 cells[requires { requires sizeof(typename T::type) == 2; } ? 2 : 1]; };
+template<typename T> requires (requires { requires sizeof(typename T::type) == 2; }) i32 clause13(i32) { return 1; }
+template<typename T> i32 clause13(...) { return 0; }
+template<typename T> concept Is13 = requires { requires sizeof(typename T::type) == 2; };
+template<typename T> i32 body14() { return requires { requires std::isSame<typename T::type, i8>; } ? 1 : 0; }
+template<typename T> struct Member14 { i32 cells[requires { requires std::isSame<typename T::type, i8>; } ? 2 : 1]; };
+template<typename T> requires (requires { requires std::isSame<typename T::type, i8>; }) i32 clause14(i32) { return 1; }
+template<typename T> i32 clause14(...) { return 0; }
+template<typename T> concept Is14 = requires { requires std::isSame<typename T::type, i8>; };
+template<typename T> i32 body15() { return requires { requires Big<typename T::type> || Big<T>; } ? 1 : 0; }
+template<typename T> struct Member15 { i32 cells[requires { requires Big<typename T::type> || Big<T>; } ? 2 : 1]; };
+template<typename T> requires (requires { requires Big<typename T::type> || Big<T>; }) i32 clause15(i32) { return 1; }
+template<typename T> i32 clause15(...) { return 0; }
+template<typename T> concept Is15 = requires { requires Big<typename T::type> || Big<T>; };
+template<typename T> i32 body16() { return requires { requires Big<T> || T::yes; } ? 1 : 0; }
+template<typename T> struct Member16 { i32 cells[requires { requires Big<T> || T::yes; } ? 2 : 1]; };
+template<typename T> requires (requires { requires Big<T> || T::yes; }) i32 clause16(i32) { return 1; }
+template<typename T> i32 clause16(...) { return 0; }
+template<typename T> concept Is16 = requires { requires Big<T> || T::yes; };
+template<typename T> i32 body17() { return requires { requires T::yes && Any<T>; } ? 1 : 0; }
+template<typename T> struct Member17 { i32 cells[requires { requires T::yes && Any<T>; } ? 2 : 1]; };
+template<typename T> requires (requires { requires T::yes && Any<T>; }) i32 clause17(i32) { return 1; }
+template<typename T> i32 clause17(...) { return 0; }
+template<typename T> concept Is17 = requires { requires T::yes && Any<T>; };
+template<typename T> i32 body18() { return requires { requires WithDefault<T>; } ? 1 : 0; }
+template<typename T> struct Member18 { i32 cells[requires { requires WithDefault<T>; } ? 2 : 1]; };
+template<typename T> requires (requires { requires WithDefault<T>; }) i32 clause18(i32) { return 1; }
+template<typename T> i32 clause18(...) { return 0; }
+template<typename T> concept Is18 = requires { requires WithDefault<T>; };
+template<typename T> i32 body19() { return requires { requires UnusedDefault<T>; } ? 1 : 0; }
+template<typename T> struct Member19 { i32 cells[requires { requires UnusedDefault<T>; } ? 2 : 1]; };
+template<typename T> requires (requires { requires UnusedDefault<T>; }) i32 clause19(i32) { return 1; }
+template<typename T> i32 clause19(...) { return 0; }
+template<typename T> concept Is19 = requires { requires UnusedDefault<T>; };
+template<typename T> i32 body20() { return requires { requires requires { typename T::type; }; } ? 1 : 0; }
+template<typename T> struct Member20 { i32 cells[requires { requires requires { typename T::type; }; } ? 2 : 1]; };
+template<typename T> requires (requires { requires requires { typename T::type; }; }) i32 clause20(i32) { return 1; }
+template<typename T> i32 clause20(...) { return 0; }
+template<typename T> concept Is20 = requires { requires requires { typename T::type; }; };
+template<typename T> i32 body21() { return requires { requires noexcept(std::declval<const T&>().get()); } ? 1 : 0; }
+template<typename T> struct Member21 { i32 cells[requires { requires noexcept(std::declval<const T&>().get()); } ? 2 : 1]; };
+template<typename T> requires (requires { requires noexcept(std::declval<const T&>().get()); }) i32 clause21(i32) { return 1; }
+template<typename T> i32 clause21(...) { return 0; }
+template<typename T> concept Is21 = requires { requires noexcept(std::declval<const T&>().get()); };
+template<typename T> i32 body22() { return requires(const T& t) { requires sizeof(t.get()) == 4; } ? 1 : 0; }
+template<typename T> struct Member22 { i32 cells[requires(const T& t) { requires sizeof(t.get()) == 4; } ? 2 : 1]; };
+template<typename T> requires (requires(const T& t) { requires sizeof(t.get()) == 4; }) i32 clause22(i32) { return 1; }
+template<typename T> i32 clause22(...) { return 0; }
+template<typename T> concept Is22 = requires(const T& t) { requires sizeof(t.get()) == 4; };
+template<typename T> i32 body23() { return requires(const T& t) { requires sizeof(decltype(t.get())) == 4; } ? 1 : 0; }
+template<typename T> struct Member23 { i32 cells[requires(const T& t) { requires sizeof(decltype(t.get())) == 4; } ? 2 : 1]; };
+template<typename T> requires (requires(const T& t) { requires sizeof(decltype(t.get())) == 4; }) i32 clause23(i32) { return 1; }
+template<typename T> i32 clause23(...) { return 0; }
+template<typename T> concept Is23 = requires(const T& t) { requires sizeof(decltype(t.get())) == 4; };
+template<typename T> i32 body24() { return requires(const T& t) { requires requires { t.get(); }; } ? 1 : 0; }
+template<typename T> struct Member24 { i32 cells[requires(const T& t) { requires requires { t.get(); }; } ? 2 : 1]; };
+template<typename T> requires (requires(const T& t) { requires requires { t.get(); }; }) i32 clause24(i32) { return 1; }
+template<typename T> i32 clause24(...) { return 0; }
+template<typename T> concept Is24 = requires(const T& t) { requires requires { t.get(); }; };
+template<typename T> i32 body25() { return requires(const T& t) { { t.get() } -> Same<i32>; } ? 1 : 0; }
+template<typename T> struct Member25 { i32 cells[requires(const T& t) { { t.get() } -> Same<i32>; } ? 2 : 1]; };
+template<typename T> requires (requires(const T& t) { { t.get() } -> Same<i32>; }) i32 clause25(i32) { return 1; }
+template<typename T> i32 clause25(...) { return 0; }
+template<typename T> concept Is25 = requires(const T& t) { { t.get() } -> Same<i32>; };
+template<typename T> i32 body26() { return requires(const T& t) { { t.get() } -> Same<typename T::type>; } ? 1 : 0; }
+template<typename T> struct Member26 { i32 cells[requires(const T& t) { { t.get() } -> Same<typename T::type>; } ? 2 : 1]; };
+template<typename T> requires (requires(const T& t) { { t.get() } -> Same<typename T::type>; }) i32 clause26(i32) { return 1; }
+template<typename T> i32 clause26(...) { return 0; }
+template<typename T> concept Is26 = requires(const T& t) { { t.get() } -> Same<typename T::type>; };
+template<typename T> i32 body27() { return requires(const T& t) { { sizeof(t) } -> Same<typename T::type>; } ? 1 : 0; }
+template<typename T> struct Member27 { i32 cells[requires(const T& t) { { sizeof(t) } -> Same<typename T::type>; } ? 2 : 1]; };
+template<typename T> requires (requires(const T& t) { { sizeof(t) } -> Same<typename T::type>; }) i32 clause27(i32) { return 1; }
+template<typename T> i32 clause27(...) { return 0; }
+template<typename T> concept Is27 = requires(const T& t) { { sizeof(t) } -> Same<typename T::type>; };
+template<typename T> void row(const char* name)
+{
+  std::println(name);
+  std::println("  ", body0<T>(), sizeof(Member0<T>) / 4 - 1, clause0<T>(0), i32(Is0<T>), " requires Big<typename T::type>;");
+  std::println("  ", body1<T>(), sizeof(Member1<T>) / 4 - 1, clause1<T>(0), i32(Is1<T>), " requires Any<typename T::type>;");
+  std::println("  ", body2<T>(), sizeof(Member2<T>) / 4 - 1, clause2<T>(0), i32(Is2<T>), " requires !Big<typename T::type>;");
+  std::println("  ", body3<T>(), sizeof(Member3<T>) / 4 - 1, clause3<T>(0), i32(Is3<T>), " requires !Any<typename T::type>;");
+  std::println("  ", body4<T>(), sizeof(Member4<T>) / 4 - 1, clause4<T>(0), i32(Is4<T>), " requires Through<T>;");
+  std::println("  ", body5<T>(), sizeof(Member5<T>) / 4 - 1, clause5<T>(0), i32(Is5<T>), " requires !Through<T>;");
+  std::println("  ", body6<T>(), sizeof(Member6<T>) / 4 - 1, clause6<T>(0), i32(Is6<T>), " requires large<typename T::type>;");
+  std::println("  ", body7<T>(), sizeof(Member7<T>) / 4 - 1, clause7<T>(0), i32(Is7<T>), " requires Large<typename T::type>::value;");
+  std::println("  ", body8<T>(), sizeof(Member8<T>) / 4 - 1, clause8<T>(0), i32(Is8<T>), " requires T::yes;");
+  std::println("  ", body9<T>(), sizeof(Member9<T>) / 4 - 1, clause9<T>(0), i32(Is9<T>), " requires !T::yes;");
+  std::println("  ", body10<T>(), sizeof(Member10<T>) / 4 - 1, clause10<T>(0), i32(Is10<T>), " requires T::count > 2;");
+  std::println("  ", body11<T>(), sizeof(Member11<T>) / 4 - 1, clause11<T>(0), i32(Is11<T>), " requires Sized<T::count>;");
+  std::println("  ", body12<T>(), sizeof(Member12<T>) / 4 - 1, clause12<T>(0), i32(Is12<T>), " requires AnySized<T::count>;");
+  std::println("  ", body13<T>(), sizeof(Member13<T>) / 4 - 1, clause13<T>(0), i32(Is13<T>), " requires sizeof(typename T::type) == 2;");
+  std::println("  ", body14<T>(), sizeof(Member14<T>) / 4 - 1, clause14<T>(0), i32(Is14<T>), " requires std::isSame<typename T::type, i8>;");
+  std::println("  ", body15<T>(), sizeof(Member15<T>) / 4 - 1, clause15<T>(0), i32(Is15<T>), " requires Big<typename T::type> || Big<T>;");
+  std::println("  ", body16<T>(), sizeof(Member16<T>) / 4 - 1, clause16<T>(0), i32(Is16<T>), " requires Big<T> || T::yes;");
+  std::println("  ", body17<T>(), sizeof(Member17<T>) / 4 - 1, clause17<T>(0), i32(Is17<T>), " requires T::yes && Any<T>;");
+  std::println("  ", body18<T>(), sizeof(Member18<T>) / 4 - 1, clause18<T>(0), i32(Is18<T>), " requires WithDefault<T>;");
+  std::println("  ", body19<T>(), sizeof(Member19<T>) / 4 - 1, clause19<T>(0), i32(Is19<T>), " requires UnusedDefault<T>;");
+  std::println("  ", body20<T>(), sizeof(Member20<T>) / 4 - 1, clause20<T>(0), i32(Is20<T>), " requires requires { typename T::type; };");
+  std::println("  ", body21<T>(), sizeof(Member21<T>) / 4 - 1, clause21<T>(0), i32(Is21<T>), " requires noexcept(std::declval<const T&>().get());");
+  std::println("  ", body22<T>(), sizeof(Member22<T>) / 4 - 1, clause22<T>(0), i32(Is22<T>), " requires sizeof(t.get()) == 4;");
+  std::println("  ", body23<T>(), sizeof(Member23<T>) / 4 - 1, clause23<T>(0), i32(Is23<T>), " requires sizeof(decltype(t.get())) == 4;");
+  std::println("  ", body24<T>(), sizeof(Member24<T>) / 4 - 1, clause24<T>(0), i32(Is24<T>), " requires requires { t.get(); };");
+  std::println("  ", body25<T>(), sizeof(Member25<T>) / 4 - 1, clause25<T>(0), i32(Is25<T>), " { t.get() } -> Same<i32>;");
+  std::println("  ", body26<T>(), sizeof(Member26<T>) / 4 - 1, clause26<T>(0), i32(Is26<T>), " { t.get() } -> Same<typename T::type>;");
+  std::println("  ", body27<T>(), sizeof(Member27<T>) / 4 - 1, clause27<T>(0), i32(Is27<T>), " { sizeof(t) } -> Same<typename T::type>;");
+}
+i32 main()
+{
+  row<A>("A");
+  row<B>("B");
+  row<C>("C");
+  row<D>("D");
+  row<Private>("Private");
+  row<Others>("Others");
+  row<i32>("i32");
+}

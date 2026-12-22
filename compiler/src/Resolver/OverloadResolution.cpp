@@ -2716,10 +2716,49 @@ auto GlobalScope::Impl::pushFunctionParams(Decl* d, LocalStack& own) -> void
         own.push(static_cast<ParamDecl*>(p)->name, p);
 }
 
-auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int depth, Span<Decl*> local, bool* failed) -> std::optional<bool>
+auto GlobalScope::Impl::argumentsKnown(const Decl* d, const Subst& s) -> bool
+{
+  for (; d; d = d->parent)
+    for (Decl* p : d->templateParams)
+      if (const Ty* t = s.find(p); !t || (t != types.unformed() && (!t->isKnown() || types.isDependent(t) || mentionsUnknown(t))))
+        return false;
+  return true;
+}
+
+auto GlobalScope::Impl::namesUnformed(Node* n, const Subst& s) -> bool
+{
+  const Ty* unformed = types.unformed();
+  if (std::none_of(s.pairs.begin(), s.pairs.end(), [&](const Subst::Pair& p) { return p.type == unformed; }))
+    return false;
+  auto names = [&](const QualifiedName& name) {
+    return name.parts.size() > 0 && std::any_of(s.pairs.begin(), s.pairs.end(), [&](const Subst::Pair& p) {
+      return p.type == unformed && static_cast<TemplateParamDecl*>(p.param)->name == name.parts[0].symbol;
+    });
+  };
+  bool found = false;
+  forEachNode(n, [&](Node* x) {
+    found = found || (x->kind == NodeKind::NameExpr ? names(static_cast<NameExpr*>(x)->name) : x->kind == NodeKind::NamedType && names(static_cast<NamedType*>(x)->name));
+  });
+  return found;
+}
+
+auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int depth) -> std::optional<bool>
+{
+  if (!e || !f)
+    return std::nullopt;
+  LocalStack own(f);
+  pushEnclosingTemplateParams(f, own);
+  pushFunctionParams(f, own);
+  return constraintIn(e, contextOf(f, own, &s), argumentsKnown(f, s), depth);
+}
+
+auto GlobalScope::Impl::constraintIn(Expr* e, const TypeContext& ctx, bool known, int depth, bool* failed) -> std::optional<bool>
 {
   if (!e || depth > 16)
     return std::nullopt;
+  static const Subst none{};
+  const Subst& s = ctx.subst ? *ctx.subst : none;
+  auto* f = const_cast<Decl*>(ctx.locals->code);
   auto doesNotForm = [failed] {
     if (failed)
       *failed = true;
@@ -2727,7 +2766,7 @@ auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int de
   };
   switch (e->kind)
   {
-    case NodeKind::ParenExpr: return constraintValue(static_cast<ParenExpr*>(e)->inner, f, s, depth + 1, local, failed);
+    case NodeKind::ParenExpr: return constraintIn(static_cast<ParenExpr*>(e)->inner, ctx, known, depth + 1, failed);
     case NodeKind::UnaryExpr:
     {
       auto* u = static_cast<UnaryExpr*>(e);
@@ -2738,10 +2777,12 @@ auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int de
         // false of such a part for a value, and `requires (!isSame<decltype(Holder<F>::Value), i32>)` held for an F whose
         // Holder declares no Value: a call took that overload where C++ has no candidate, silently.
         bool operandFailed = false;
-        std::optional<bool> v = constraintValue(u->operand, f, s, depth + 1, local, &operandFailed);
+        std::optional<bool> v = constraintIn(u->operand, ctx, known, depth + 1, &operandFailed);
         if (operandFailed)
           return doesNotForm();
-        return v ? std::optional<bool>(!*v) : std::nullopt;
+        if (v)
+          return !*v;
+        // (`!T::yes` of a class object: which operator or conversion it takes, the whole expression tells)
       }
       break;
     }
@@ -2752,14 +2793,14 @@ auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int de
       bool orOp = b->isKeyword ? Kw(b->op) == Kw::or_ : P(b->op) == P::OrOr;
       if (!andOp && !orOp)
         break;
-      std::optional<bool> l = constraintValue(b->lhs, f, s, depth + 1, local, failed), r = constraintValue(b->rhs, f, s, depth + 1, local, failed);
+      std::optional<bool> l = constraintIn(b->lhs, ctx, known, depth + 1, failed), r = constraintIn(b->rhs, ctx, known, depth + 1, failed);
       if (andOp)
         return (l && !*l) || (r && !*r) ? std::optional<bool>(false) : (l && r ? std::optional<bool>(true) : std::nullopt);
       return (l && *l) || (r && *r) ? std::optional<bool>(true) : (l && r ? std::optional<bool>(false) : std::nullopt);
     }
     case NodeKind::RequiresExpr:
       // `requires requires (const T& value, PropertyTree& ptree) { value.save(ptree); }`
-      return requirementsHold(static_cast<RequiresExpr*>(e), f, s);
+      return requirementsHold(static_cast<RequiresExpr*>(e), ctx);
     case NodeKind::FoldExpr:
     {
       // A fold whose packs the arguments bind to different numbers of elements (`(isConstructible<Types, ArgTypes&&> &&
@@ -2789,18 +2830,12 @@ auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int de
     default:
       break;
   }
-  LocalStack own(f);
-  pushEnclosingTemplateParams(f, own);
-  pushFunctionParams(f, own);
-  for (Decl* p : local) // (the requires-expression's own parameters: `sizeof(t)` of `requires(T t)`)
-    if (p && p->kind == NodeKind::ParamDecl)
-      own.push(static_cast<ParamDecl*>(p)->name, p);
-  TypeContext ctx = contextOf(f, own, &s);
-  bool known = true; // (each argument)
-  for (Decl* p = f; p; p = p->parent)
-    for (Decl* tp : p->templateParams)
-      if (const Ty* t = s.find(tp); !t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
-        known = false;
+  // `Small<T>`: a concept, which is no atomic constraint but those its definition is made of.
+  if (e->kind == NodeKind::NameExpr && !failed && static_cast<NameExpr*>(e)->name.last().hasTemplateArgs)
+    if (const QualifiedName& name = static_cast<NameExpr*>(e)->name; VariableDecl* concept_ = conceptOf(throughNamespaceUsing(lookupQualified(name, ctx.scope, ctx.locals, depth + 1), depth).decl))
+      return conceptValue(concept_, name.last(), ctx, depth + 1, known);
+  if (namesUnformed(e, s))
+    return doesNotForm();
   // Its types must form (`sizeof(InfoOf<T>)`, `isSame<InfoOf<T>, i32>`) and its names must be ones that f may use
   // (`T::count` of a private member), or it is not satisfied ([temp.constr.atomic] 3): writtenForms. Until 2026-12-22
   // neither was asked, and it held, silently.
@@ -2818,9 +2853,9 @@ auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int de
         return known ? doesNotForm() : std::nullopt;
       return traitValue(symbols.name(trait->symbol), args);
     }
-    // `has_str<T>` with `template<class T> concept has_str = requires(const T& value) { value.str(); };`.
+    // `!has_str<T>` with `template<class T> concept has_str = requires(const T& value) { value.str(); };`.
     if (n->name.last().hasTemplateArgs)
-      if (VariableDecl* concept_ = conceptOf(throughNamespaceUsing(lookupQualified(n->name, ctx.scope, &own, depth + 1), depth).decl))
+      if (VariableDecl* concept_ = conceptOf(throughNamespaceUsing(lookupQualified(n->name, ctx.scope, ctx.locals, depth + 1), depth).decl))
         return conceptValue(concept_, n->name.last(), ctx, depth + 1);
   }
   // `sizeof(T) > 0` of a T that has no size, void, a function, an array of unknown bound or a class only declared, which no
@@ -2848,12 +2883,14 @@ auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int de
         auto* z = static_cast<SizeofExpr*>(x);
         if (z->isPack || !z->type || z->operand)
           return false;
+        Decl* variable = nullptr; // (`sizeof(t)`: its type)
         if (z->type->kind == NodeKind::NamedType)
           if (Decl* named = sizeofOperandDecl(static_cast<NamedType*>(z->type), ctx, depth + 1);
               named && (((named->kind == NodeKind::VariableDecl || named->kind == NodeKind::ParamDecl) && !(named->flags & DF_Typedef)) ||
                         named->kind == NodeKind::EnumeratorDecl))
-            return false;
-        const Ty* q = convertType(z->type, ctx, depth + 1);
+            variable = named;
+        const Ty* q = variable ? declaredTypeOf(variable, ctx.subst, depth + 1) : convertType(z->type, ctx, depth + 1);
+        q = q && variable && variable->kind == NodeKind::ParamDecl && !q->isReference() ? types.decay(q) : q;
         q = q ? types.unqualified(types.stripRef(q)) : nullptr;
         if (!q || !q->isKnown() || types.isDependent(q) || mentionsUnknown(q))
           return false;
@@ -2867,59 +2904,32 @@ auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int de
   };
   if (sizeless(e, 0))
     return doesNotForm();
-  if (std::optional<bool> v = constCondition(e, ctx, depth + 1))
-    return v;
+  // The value alone says nothing of the parts that it leaves aside (`(sizeof(T) > 0 || T::count > 2) == true`), which must
+  // form too: the expression's type tells, before it is evaluated. Until 2026-12-22 it was satisfied, silently.
+  const bool aside = known && leavesPartsAside(e);
+  if (!aside)
+    if (std::optional<bool> v = constCondition(e, ctx, depth + 1))
+      return v;
   // An atomic constraint whose expression does not form for known arguments (`T::value` of a T that has none): a
   // substitution failure, so not satisfied ([temp.constr.atomic] 3), as a trait's arguments above. One that forms and
   // is no constant the compiler evaluates stays unknown, its callers' error, never a guess; so does one naming what
   // nothing declares (`requires (noSuchTrait<T>)`: no substitution fails there, the callers name it).
   if (!known)
     return std::nullopt;
-  const Ty* t = typeOfSignatureExpression(e, ctx);
-  // An operator has a type whatever its operands are (`Holder<F>::Value == 7` is a bool): an operand that names a member the
-  // class its qualifier is for these arguments does not declare (an F whose Holder is a partial specialization without Value)
-  // does not form, and with it the whole expression ([temp.constr.atomic] 3: not satisfied). Only such a name, in a class
-  // that is known and defined: another operand the compiler cannot type stays unknown, its callers' error, never a guess.
-  // Until 2026-12-14 the expression's bool was taken for one that forms, and the call was an error ("the requires clause of
-  // kind cannot be evaluated"), where C++ takes the overload for not satisfied and calls another.
-  std::function<bool(Expr*, int)> memberMissing = [&](Expr* x, int at) -> bool
-  {
-    if (!x || at > 16)
-      return false;
-    switch (x->kind)
-    {
-      case NodeKind::ParenExpr: return memberMissing(static_cast<ParenExpr*>(x)->inner, at + 1);
-      case NodeKind::UnaryExpr: return memberMissing(static_cast<UnaryExpr*>(x)->operand, at + 1);
-      case NodeKind::BinaryExpr:
-        return memberMissing(static_cast<BinaryExpr*>(x)->lhs, at + 1) || memberMissing(static_cast<BinaryExpr*>(x)->rhs, at + 1);
-      case NodeKind::ConditionalExpr:
-      {
-        auto* c = static_cast<ConditionalExpr*>(x);
-        return memberMissing(c->cond, at + 1) || memberMissing(c->then, at + 1) || memberMissing(c->else_, at + 1);
-      }
-      case NodeKind::NameExpr:
-      {
-        auto* n = static_cast<NameExpr*>(x);
-        if (n->name.parts.size() < 2 || n->name.typeQualifier)
-          return false;
-        if (Lookup l = lookupQualified(n->name, ctx.scope, ctx.locals, depth + 1, ctx.subst); l.found != Found::No || l.decl)
-          return false;
-        NamedType qualifier{};
-        qualifier.kind = NodeKind::NamedType;
-        qualifier.token = n->token;
-        qualifier.name = n->name;
-        qualifier.name.parts.count -= 1;
-        const Ty* q = convertType(&qualifier, ctx, depth + 1);
-        q = q ? types.unqualified(types.stripRef(q)) : nullptr;
-        return q && q->kind == TyKind::Class && q->isKnown() && !types.isDependent(q) && !mentionsUnknown(q) && classDefinition(q);
-      }
-      default:
-        return false;
-    }
-  };
-  if (t && t->isKnown() && !memberMissing(e, 0))
+  Expr* typed = nullptr;
+  const Ty* t = typeOfSignatureExpression(e, ctx, &typed, nullptr, true);
+  if (aside && (!t || t->isKnown()))
+    if (std::optional<bool> v = constCondition(e, ctx, depth + 1))
+      return v;
+  if (t && t->isKnown())
+    if (std::optional<bool> v = constCondition(typed, ctx, depth + 1)) // (`sizeof(t.get()) == 4`, which needs its operand's type)
+      return v;
+  // An operator has none where an operand has none (formedOnly): `Holder<F>::Value == 7` of an F whose Holder is a partial
+  // specialization without Value. (Until 2026-12-14 the expression's bool was taken for one that forms, and the call was an error,
+  // "the requires clause of kind cannot be evaluated", where C++ takes the overload for not satisfied and calls another.)
+  if (t && t->isKnown())
     return std::nullopt;
-  return undeclaredNameIn(e, f, own, depth + 1).empty() ? doesNotForm() : std::nullopt;
+  return undeclaredNameIn(e, ctx.scope, *ctx.locals, depth + 1).empty() ? doesNotForm() : std::nullopt;
 }
 
 auto GlobalScope::Impl::primaryVariableTemplate(const Lookup& l) -> VariableDecl*
@@ -3231,31 +3241,12 @@ auto GlobalScope::Impl::conceptOf(Decl* d) -> VariableDecl*
   return v && !v->type && v->init && !v->templateParams.empty() ? v : nullptr;
 }
 
-auto GlobalScope::Impl::conceptValue(VariableDecl* concept_, const NamePart& part, const TypeContext& ctx, int depth) -> std::optional<bool>
+auto GlobalScope::Impl::conceptValue(VariableDecl* concept_, const NamePart& part, const TypeContext& ctx, int depth, bool constraint) -> std::optional<bool>
 {
-  if (!concept_ || depth > 16 || concept_->templateParams.empty())
-    return std::nullopt;
-  // The written arguments, an expansion (`Args&&...`) giving its elements; a trailing pack
-  // parameter takes the rest (`has_load<T, Input, Args&&...>` with Args empty: none).
-  size_t n = concept_->templateParams.size();
   std::vector<const Ty*> given;
-  for (size_t i = 0; i < part.templateArgs.size(); ++i)
-  {
-    Node* written = part.templateArgs[i];
-    Decl* param = concept_->templateParams[std::min(given.size(), n - 1)];
-    const Ty* a = templateArgument(written, param, ctx, depth + 1);
-    if (!a || !a->isKnown() || types.isDependent(a))
-      return std::nullopt;
-    if (written && written->kind == NodeKind::PackType)
-    {
-      if (a->kind != TyKind::Pack)
-        return std::nullopt;
-      given.insert(given.end(), a->args.begin(), a->args.end());
-    }
-    else
-      given.push_back(a);
-  }
-  return conceptHolds(concept_, given, depth);
+  if (!concept_ || depth > 16 || concept_->templateParams.empty() || !conceptArguments(concept_, part, ctx, depth, constraint, given))
+    return std::nullopt;
+  return conceptHolds(concept_, given, depth, constraint);
 }
 
 auto GlobalScope::Impl::conceptInstanceValue(VariableDecl* concept_, const Subst& s) -> std::optional<ConstValue>
@@ -3271,11 +3262,44 @@ auto GlobalScope::Impl::conceptInstanceValue(VariableDecl* concept_, const Subst
     else
       given.push_back(a);
   }
-  std::optional<bool> holds = conceptHolds(concept_, given, 1);
+  std::optional<bool> holds = conceptHolds(concept_, given, 1, false);
   return holds ? std::optional<ConstValue>(ConstValue::integer(*holds, types.boolType())) : std::nullopt;
 }
 
-auto GlobalScope::Impl::conceptHolds(VariableDecl* concept_, const std::vector<const Ty*>& given, int depth) -> std::optional<bool>
+auto GlobalScope::Impl::conceptArguments(VariableDecl* concept_, const NamePart& part, const TypeContext& ctx, int depth, bool constraint,
+                                         std::vector<const Ty*>& given) -> bool
+{
+  // An expansion (`Args&&...`) gives its elements; a trailing pack parameter takes the rest (`has_load<T, Input, Args&&...>`
+  // with Args empty: none).
+  for (Node* written : part.templateArgs)
+  {
+    const size_t at = std::min(given.size(), concept_->templateParams.size() - 1);
+    auto* param = static_cast<TemplateParamDecl*>(concept_->templateParams[at]);
+    const Ty* a = templateArgument(written, param, ctx, depth + 1);
+    if (constraint)
+    {
+      Subst earlier;
+      for (size_t i = 0; i < at; ++i)
+        earlier.pairs.push_back({concept_->templateParams[i], given[i]});
+      if ((ctx.subst && namesUnformed(written, *ctx.subst)) || givenArgumentForms(written, a, param, &earlier, ctx, depth + 1) == Formed::No)
+      {
+        given.push_back(types.unformed());
+        continue;
+      }
+    }
+    if (!a || !a->isKnown() || types.isDependent(a))
+      return false;
+    if (!written || written->kind != NodeKind::PackType)
+      given.push_back(a);
+    else if (a->kind == TyKind::Pack)
+      given.insert(given.end(), a->args.begin(), a->args.end());
+    else
+      return false;
+  }
+  return true;
+}
+
+auto GlobalScope::Impl::conceptHolds(VariableDecl* concept_, const std::vector<const Ty*>& given, int depth, bool constraint) -> std::optional<bool>
 {
   if (!concept_ || !concept_->init || depth > 16 || concept_->templateParams.empty())
     return std::nullopt;
@@ -3301,8 +3325,10 @@ auto GlobalScope::Impl::conceptHolds(VariableDecl* concept_, const std::vector<c
       for (Decl* p : concept_->templateParams)
         own.push(static_cast<TemplateParamDecl*>(p)->name, p);
       TypeContext dctx = contextOf(concept_, own, &cs);
-      const Ty* t = templateArgument(param->defaultArg, param, dctx, depth + 1);
-      if (!t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
+      const Ty* t = namesUnformed(param->defaultArg, cs) ? types.unformed() : templateArgument(param->defaultArg, param, dctx, depth + 1);
+      if (constraint && t != types.unformed() && givenArgumentForms(param->defaultArg, t, param, &cs, dctx, depth + 1) == Formed::No)
+        t = types.unformed(); // (`typename U = typename T::type` of a T without one: as an argument written)
+      if (!t || (t != types.unformed() && (!t->isKnown() || types.isDependent(t) || mentionsUnknown(t))))
         return std::nullopt;
       cs.pairs.push_back({param, t});
       continue;
@@ -3318,11 +3344,27 @@ auto GlobalScope::Impl::conceptHolds(VariableDecl* concept_, const std::vector<c
 
 auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Subst& s) -> std::optional<bool>
 {
+  // A function's own parameters too, which its requires clause names (`requires requires { range.size(); }` of `f(R&& range)`:
+  // a trailing requires clause is in their scope, [dcl.decl] 4). Until 2026-12-15 the probe did not know them, and such a
+  // requirement did not hold: a call took another overload of the function, silently, or none (Blender's
+  // threading::parallel_for_each: "its constraints are not satisfied").
+  LocalStack own(owner);
+  pushEnclosingTemplateParams(owner, own);
+  pushFunctionParams(owner, own);
+  return requirementsHold(r, contextOf(owner, own, &s));
+}
+
+auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, const TypeContext& ctx) -> std::optional<bool>
+{
+  static const Subst none{};
+  const Subst& s = ctx.subst ? *ctx.subst : none;
   // Not for arguments that are not known: the requirements would be probed on unknown types,
   // and `requires (const T::value_type& v) { toPtree(v); }` would ask the same of toPtree again.
   for (const Subst::Pair& q : s.pairs)
-    if (mentionsUnknown(q.type))
+    if (q.type != types.unformed() && mentionsUnknown(q.type))
       return std::nullopt;
+  if (namesUnformed(r, s))
+    return false;
   // A constraint whose satisfaction depends on itself (ill-formed in C++), or a chain of
   // probes too deep to follow: not satisfied. Either answer is the way in this asker came: a cached computation inside the
   // one cut through (the chain's first, for its depth) keeps nothing it computed (cycleCutAt).
@@ -3342,140 +3384,144 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
   }
   inProgress.push_back({r, std::vector<Subst::Pair>(s.pairs.begin(), s.pairs.end()), cachedLevels});
   struct Pop { ~Pop() { inProgress.pop_back(); } } pop;
-  ParsedFile* file = owner->file;
-  if (!file || !file->tokens)
+  auto* owner = const_cast<Decl*>(ctx.locals->code);
+  if (!owner || !owner->file || !ctx.tokens)
     return std::nullopt;
   OrdinaryLayout ordinary;
   ResolveStats scratch;
-  Walker probe(*this, scratch, LocalStack(owner), *file->tokens, file->text);
-  probe.file = file;
-  probe.scope = lexicalScopeOf(owner);
-  probe.activeSubst = &s;
+  Walker probe(*this, scratch, *ctx.locals, *ctx.tokens, ctx.text);
+  probe.file = owner->file;
+  probe.scope = ctx.scope;
+  probe.activeSubst = ctx.subst;
   probe.probing = true;
-  probe.probedBody = owner->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(owner) : nullptr;
+  auto* fn = owner->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(owner) : nullptr;
+  probe.probedBody = fn;
+  // (its object, which a member function's trailing requires clause names: `requires (requires { this.held.get(); })`. Until
+  // 2026-12-22 it had none, so that such a requirement was never met: another overload was called, silently)
+  probe.thisType = thisTypeIn(ctx);
   ProbedOperatorCalls operatorCalls; // (the operator functions it chooses, for their access)
   probe.probedOperatorCalls = &operatorCalls;
-  pushEnclosingTemplateParams(owner, probe.locals);
-  // A function's own parameters, which its requires clause names (`requires requires { range.size(); }` of `f(R&& range)`:
-  // a trailing requires clause is in their scope, [dcl.decl] 4), as constraintValue has them for its other atomic
-  // constraints. Until 2026-12-15 the probe did not know them, and such a requirement did not hold: a call took another
-  // overload of the function, silently, or none (Blender's threading::parallel_for_each: "its constraints are not
-  // satisfied").
-  pushFunctionParams(owner, probe.locals);
   for (Decl* p : r->params)
     probe.locals.push(static_cast<ParamDecl*>(p)->name, p);
-  // Each requirement probed on a copy of its own (the template's nodes, which other probes share,
-  // keep nothing of these arguments), its names' access checked where owner is: a concept's
-  // requirements name no private member, a constrained member's those its class may.
-  FunctionDecl* fn = owner->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(owner) : nullptr;
+  // (its names' access checked where owner is: a concept's requirements name no private member, a constrained member's those
+  // its class may)
   std::vector<Scope*> context;
   accessContext(owner, context);
-  InstanceCopier copier(instanceArena());
-  bool dependent = false;
+  return probe.requirementsMet(r, fn, context, nullptr);
+}
+
+auto GlobalScope::Impl::Walker::requirementsMet(RequiresExpr* r, FunctionDecl* fn, const std::vector<Scope*>& context, const Ty* self,
+                                                std::vector<std::pair<uint32_t, std::string>>* undecidedThrows) -> std::optional<bool>
+{
+  // Each requirement on a copy of its own: the template's nodes, which other probes share, keep nothing of these arguments.
+  InstanceCopier copier(impl.instanceArena());
+  const bool generic = inGenericTemplate();
+  const TypeContext written = ctx();
+  bool met = true, dependent = false;
   bool undecided = false; // (a `{ e } noexcept` whose e canThrow does not decide yet, a constant the compiler cannot evaluate)
   // What a type gives a template or an array (`typename Helper<Data (*)(), &T::info>`, `typename Size<sizeof(T::field)>`),
   // or an alias template's type there: until 2026-12-22 one that does not form left the class an unknown argument, and the
   // requirement held, silently. (The access of the names written here is checked below.)
-  const TypeContext written{probe.scope, &probe.locals, &s, file->tokens, file->text};
   auto forms = [&](Type* t) {
-    if (!(typeWrites(t, {}, probe.scope, &probe.locals, 0) & WRITES_Forming))
+    if (generic || !activeSubst || !Impl::mayNotForm(impl.typeWrites(t, {}, scope, &locals, 0), *activeSubst))
       return true;
-    Formed formed = writtenForms(t, nullptr, nullptr, written, 1);
+    Formed formed = impl.writtenForms(t, nullptr, nullptr, written, 1);
     undecided = undecided || formed == Formed::Undecided;
     return formed != Formed::No;
   };
   for (Decl* p : r->params) // (`requires(InfoOf<T>* p) { p; }`)
     if (!static_cast<ParamDecl*>(p)->isPack && !forms(static_cast<ParamDecl*>(p)->type))
-      return false;
+      met = false;
+  // (a walk that tells the names nothing declares looks at each requirement)
+  auto done = [&] { return !met && !undeclaredSink; };
   for (Type* t : r->typeRequirements)
   {
+    if (done())
+      return false;
     Type* copy = copier.typeAlone(t);
-    uint32_t errorsBefore = probe.probeErrors;
-    probe.walkType(copy); // (its names resolved, for their access)
-    const Ty* ty = probe.typeOf(copy);
-    if (!ty || !ty->isKnown() || probe.probeErrors != errorsBefore || namesMissingMember(ty, 0)) // (`typename W<int>::Short`: W<int> has none)
-      return false;
-    if (types.isDependent(ty))
+    uint32_t errorsBefore = probeErrors;
+    walkType(copy); // (its names resolved, for their access)
+    const Ty* ty = typeOf(copy);
+    if (!ty || !ty->isKnown() || probeErrors != errorsBefore || impl.namesMissingMember(ty, 0)) // (`typename W<int>::Short`: W<int> has none)
+      met = false;
+    else if (types.isDependent(ty))
       dependent = true;
-    else if (!namesOnlyAccessible(copy, fn, context, nullptr, probe.namingClasses, &operatorCalls))
-      return false;
-    else if (!forms(t))
-      return false;
+    else if (!impl.namesOnlyAccessible(copy, fn, context, self, namingClasses, probedOperatorCalls) || !forms(t))
+      met = false;
   }
   std::vector<const Ty*> resultTypes;
   for (size_t i = 0; i < r->requirements.size(); ++i)
   {
+    if (done())
+      return false;
     Expr* copy = copier.expression(r->requirements[i]);
-    uint32_t errorsBefore = probe.probeErrors; // (an error C++ makes ill-formed: the requirement not met)
-    const Ty* ty = probe.walkRequirement(r, i, copy);
-    if (!ty || !ty->isKnown() || probe.probeErrors != errorsBefore || probe.namesFunctionsWithoutTarget(copy))
-      return false;
-    if (types.isDependent(ty))
+    uint32_t errorsBefore = probeErrors; // (an error C++ makes ill-formed: the requirement not met)
+    const Ty* ty = walkRequirement(r, i, copy);
+    resultTypes.push_back(ty ? argumentType(copy, ty, types) : nullptr);
+    if (!ty || !ty->isKnown() || probeErrors != errorsBefore || namesFunctionsWithoutTarget(copy))
+      met = false;
+    else if (types.isDependent(ty))
       dependent = true;
-    else if (!namesOnlyAccessible(copy, fn, context, nullptr, probe.namingClasses, &operatorCalls))
-      return false;
-    else if (Formed formed = expressionTypesForm(r->requirements[i], nullptr, nullptr, written, 1, nullptr); formed != Formed::Yes)
+    else if (!impl.namesOnlyAccessible(copy, fn, context, self, namingClasses, probedOperatorCalls))
+      met = false;
+    else if (Formed formed = generic || !activeSubst ? Formed::Yes : impl.expressionTypesForm(r->requirements[i], nullptr, nullptr, written, 1, nullptr);
+             formed != Formed::Yes)
     {
-      if (formed == Formed::No)
-        return false;
+      met = met && formed != Formed::No;
       undecided = true;
     }
-    else if (i < r->noexceptRequired.size() && r->noexceptRequired[i] && !probe.inGenericTemplate())
+    else if (i < r->noexceptRequired.size() && r->noexceptRequired[i] && !generic)
     {
       // `{ t.size() } noexcept`: not satisfied when the expression is potentially-throwing ([expr.prim.req.compound] 1.2).
       std::string unsupported;
-      bool throws = probe.canThrow(copy, unsupported);
+      const bool throws = canThrow(copy, unsupported);
+      met = met && !throws;
       if (!unsupported.empty())
+      {
         undecided = true;
-      else if (throws)
-        return false;
+        if (undecidedThrows)
+          undecidedThrows->push_back({r->requirements[i]->token, unsupported});
+      }
     }
-    resultTypes.push_back(argumentType(copy, ty, types));
   }
-  if (dependent)
-    return std::nullopt;
-  std::optional<bool> extra = requirementsExtraHold(r, resultTypes, owner, s);
-  return undecided && (!extra || *extra) ? std::nullopt : extra;
+  if (met && !dependent && !generic)
+  {
+    const std::optional<bool> extra = impl.requirementsExtraHold(r, resultTypes, written, true);
+    met = extra != std::optional<bool>(false);
+    undecided = undecided || !extra;
+  }
+  return !met ? std::optional<bool>(false) : dependent || undecided || generic ? std::nullopt : std::optional<bool>(true);
 }
 
-auto GlobalScope::Impl::resultConstraintHolds(Type* constraint, const Ty* type, Decl* owner, const Subst& s) -> std::optional<bool>
+auto GlobalScope::Impl::resultConstraintHolds(Type* constraint, const Ty* type, const TypeContext& ctx, bool known) -> std::optional<bool>
 {
   if (!constraint || constraint->kind != NodeKind::NamedType || !type || !type->isKnown() || types.isDependent(type))
     return std::nullopt;
-  LocalStack own(owner);
-  pushEnclosingTemplateParams(owner, own);
-  TypeContext ctx = contextOf(owner, own, &s);
   const QualifiedName& name = static_cast<NamedType*>(constraint)->name;
-  VariableDecl* concept_ = conceptOf(throughNamespaceUsing(lookupQualified(name, ctx.scope, &own, 1, &s), 1).decl);
+  VariableDecl* concept_ = conceptOf(throughNamespaceUsing(lookupQualified(name, ctx.scope, ctx.locals, 1, ctx.subst), 1).decl);
   if (!concept_ || concept_->templateParams.empty())
     return false;
   std::vector<const Ty*> given{type};
-  size_t n = concept_->templateParams.size();
-  for (Node* written : name.last().templateArgs)
-  {
-    const Ty* a = templateArgument(written, concept_->templateParams[std::min(given.size(), n - 1)], ctx, 1);
-    if (!a || !a->isKnown() || types.isDependent(a) || mentionsUnknown(a))
-      return std::nullopt;
-    given.push_back(a);
-  }
-  return conceptHolds(concept_, given, 1);
+  if (!conceptArguments(concept_, name.last(), ctx, 1, known, given))
+    return std::nullopt;
+  return conceptHolds(concept_, given, 1, known);
 }
 
-auto GlobalScope::Impl::requirementsExtraHold(RequiresExpr* r, const std::vector<const Ty*>& resultTypes, Decl* owner, const Subst& s) -> std::optional<bool>
+auto GlobalScope::Impl::requirementsExtraHold(RequiresExpr* r, const std::vector<const Ty*>& resultTypes, const TypeContext& ctx, bool known) -> std::optional<bool>
 {
   bool unknownYet = false;
   for (size_t i = 0; i < r->resultConstraints.size(); ++i)
   {
     if (!r->resultConstraints[i])
       continue;
-    std::optional<bool> v = resultConstraintHolds(r->resultConstraints[i], i < resultTypes.size() ? resultTypes[i] : nullptr, owner, s);
+    std::optional<bool> v = resultConstraintHolds(r->resultConstraints[i], i < resultTypes.size() ? resultTypes[i] : nullptr, ctx, known);
     if (v && !*v)
       return false;
     unknownYet = unknownYet || !v;
   }
   for (Expr* e : r->nested)
   {
-    std::optional<bool> v = constraintValue(e, owner, s, 1, r->params);
+    std::optional<bool> v = constraintIn(e, ctx, known, 1);
     if (v && !*v)
       return false;
     unknownYet = unknownYet || !v;
@@ -3585,26 +3631,58 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
   return t;
 }
 
-auto GlobalScope::Impl::undeclaredNameIn(Expr* e, Decl* f, const LocalStack& own, int depth) -> std::string
+auto GlobalScope::Impl::decidedFor(Expr* e, const TypeContext& ctx) -> int8_t
+{
+  // A template parameter in scope that has no argument makes a walk a template's own, which decides nothing: not one that e
+  // does not name, such as the one whose default argument e is in and those after it.
+  LocalStack locals = localsOf(ctx);
+  std::unordered_set<uint32_t> named;
+  bool variable = false; // (whose type may name what e does not)
+  forEachNode(e, [&](Node* n) {
+    if (n->kind != NodeKind::NameExpr && n->kind != NodeKind::NamedType)
+      return;
+    const QualifiedName& name = n->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(n)->name : static_cast<NamedType*>(n)->name;
+    if (name.parts.empty())
+      return;
+    named.insert(name.parts[0].symbol);
+    Decl* d = locals.find(name.parts[0].symbol);
+    variable = variable || (d && d->kind != NodeKind::TemplateParamDecl);
+  });
+  if (!variable && locals.classFrames.empty())
+    std::erase_if(locals.items, [&](const LocalStack::Item& i) {
+      return i.decl && i.decl->kind == NodeKind::TemplateParamDecl && !named.count(i.symbol) && (!ctx.subst || !ctx.subst->find(i.decl));
+    });
+  TypeContext here = ctx;
+  here.locals = &locals;
+  // (what does not form leaves it not decided, which the constant that it is a part of reports: `Flag<noexcept(T().get())>*`
+  // in the signature of a template is no error but no candidate)
+  Expr* typed = nullptr;
+  typeOfSignatureExpression(e, here, &typed, nullptr, true);
+  if (!typed) // (nested too deep to follow)
+    return -1;
+  return e->kind == NodeKind::RequiresExpr ? static_cast<RequiresExpr*>(typed)->satisfied : static_cast<NoexceptExpr*>(typed)->value;
+}
+
+auto GlobalScope::Impl::undeclaredNameIn(Expr* e, Scope* scope, const LocalStack& own, int depth) -> std::string
 {
   if (!e || depth > 16)
     return {};
   switch (e->kind)
   {
-    case NodeKind::ParenExpr: return undeclaredNameIn(static_cast<ParenExpr*>(e)->inner, f, own, depth + 1);
-    case NodeKind::UnaryExpr: return undeclaredNameIn(static_cast<UnaryExpr*>(e)->operand, f, own, depth + 1);
+    case NodeKind::ParenExpr: return undeclaredNameIn(static_cast<ParenExpr*>(e)->inner, scope, own, depth + 1);
+    case NodeKind::UnaryExpr: return undeclaredNameIn(static_cast<UnaryExpr*>(e)->operand, scope, own, depth + 1);
     case NodeKind::BinaryExpr:
     {
-      std::string l = undeclaredNameIn(static_cast<BinaryExpr*>(e)->lhs, f, own, depth + 1);
-      return l.empty() ? undeclaredNameIn(static_cast<BinaryExpr*>(e)->rhs, f, own, depth + 1) : l;
+      std::string l = undeclaredNameIn(static_cast<BinaryExpr*>(e)->lhs, scope, own, depth + 1);
+      return l.empty() ? undeclaredNameIn(static_cast<BinaryExpr*>(e)->rhs, scope, own, depth + 1) : l;
     }
     case NodeKind::NameExpr:
     {
       auto* n = static_cast<NameExpr*>(e);
       if (n->name.empty() || (n->name.parts.size() == 1 && (isBoolTraitName(n->name.parts[0].symbol) || builtinByName(n->name.parts[0].symbol))) ||
-          boolTraitPart(n->name, lexicalScopeOf(f), &own, depth + 1))
+          boolTraitPart(n->name, scope, &own, depth + 1))
         return {};
-      Lookup l = lookupQualified(n->name, lexicalScopeOf(f), &own, depth + 1);
+      Lookup l = lookupQualified(n->name, scope, &own, depth + 1);
       if (l.found != Found::No || l.decl)
         return {};
       // A member of a class template's instance that a specialization of it declares (`Holder<F>::Extra` of a partial
@@ -3613,7 +3691,7 @@ auto GlobalScope::Impl::undeclaredNameIn(Expr* e, Decl* f, const LocalStack& own
       {
         QualifiedName prefix = n->name;
         prefix.parts.count -= 1;
-        Lookup q = lookupQualified(prefix, lexicalScopeOf(f), &own, depth + 1);
+        Lookup q = lookupQualified(prefix, scope, &own, depth + 1);
         if (q.overloads)
           for (const Entry& c : *q.overloads)
             if (Lookup m; c.decl && c.decl->kind == NodeKind::ClassDecl && c.scope &&
@@ -3639,12 +3717,12 @@ auto GlobalScope::Impl::undeclaredNameIn(Expr* e, Decl* f, const LocalStack& own
           a = static_cast<ParenExpr*>(a)->inner;
         if (!a || a->kind != NodeKind::NameExpr || static_cast<NameExpr*>(a)->name.empty())
           return false;
-        Decl* d = lookupQualified(static_cast<NameExpr*>(a)->name, lexicalScopeOf(f), &own, depth + 1).decl;
+        Decl* d = lookupQualified(static_cast<NameExpr*>(a)->name, scope, &own, depth + 1).decl;
         return d && ((d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType) || d->kind == NodeKind::ClassDecl ||
                      d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl || (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)));
       };
       if (c->callee && c->callee->kind == NodeKind::NameExpr && std::any_of(c->args.begin(), c->args.end(), namesType))
-        return undeclaredNameIn(c->callee, f, own, depth + 1);
+        return undeclaredNameIn(c->callee, scope, own, depth + 1);
       return {};
     }
     default:
@@ -3694,20 +3772,8 @@ auto GlobalScope::Impl::typeConstraintHolds(TemplateParamDecl* p, Decl* owner, c
   LocalStack own(owner);
   pushEnclosingTemplateParams(owner, own);
   TypeContext ctx = contextOf(owner, own, &s);
-  std::vector<const Ty*> rest;
   const NamePart& part = constraintWritten(p)->name.last();
-  size_t n = concept_->templateParams.size();
-  for (Node* written : part.templateArgs)
-  {
-    Decl* param = concept_->templateParams[std::min(rest.size() + 1, n - 1)];
-    const Ty* a = templateArgument(written, param, ctx, depth + 1);
-    if (!a || !a->isKnown() || types.isDependent(a) || mentionsUnknown(a))
-      return std::nullopt;
-    if (written && written->kind == NodeKind::PackType && a->kind == TyKind::Pack)
-      rest.insert(rest.end(), a->args.begin(), a->args.end());
-    else
-      rest.push_back(a);
-  }
+  const bool known = argumentsKnown(owner, s);
   // A constrained pack (`template<Small... Ts>`): each element.
   std::vector<const Ty*> elements;
   if (p->isPack && t->kind == TyKind::Pack)
@@ -3723,8 +3789,9 @@ auto GlobalScope::Impl::typeConstraintHolds(TemplateParamDecl* p, Decl* owner, c
       e = e->inner; // (`template<C auto... Vs>`: each value's type)
     }
     std::vector<const Ty*> given{e};
-    given.insert(given.end(), rest.begin(), rest.end());
-    std::optional<bool> v = conceptHolds(concept_, given, depth + 1);
+    if (!conceptArguments(concept_, part, ctx, depth + 1, known, given))
+      return std::nullopt;
+    std::optional<bool> v = conceptHolds(concept_, given, depth + 1, known);
     if (!v || !*v)
       return v;
   }
@@ -4167,7 +4234,7 @@ auto GlobalScope::Impl::requiresHolds(FunctionDecl* f, const Subst& deduced) -> 
   LocalStack own(f);
   pushEnclosingTemplateParams(f, own);
   pushFunctionParams(f, own);
-  std::string undeclared = undeclaredNameIn(f->requiresClause, f, own);
+  std::string undeclared = undeclaredNameIn(f->requiresClause, lexicalScopeOf(f), own);
   std::string name = f->name.empty() ? std::string("?") : debugName(f->name.last().symbol);
   if (undeclared.empty())
   {

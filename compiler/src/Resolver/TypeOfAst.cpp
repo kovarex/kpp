@@ -232,6 +232,16 @@ auto GlobalScope::Impl::readsNoConstant(Expr* e) -> bool
   }
 }
 
+auto GlobalScope::Impl::thisTypeIn(const TypeContext& ctx) -> const Ty*
+{
+  Decl* cls = ctx.scope ? enclosingClassDecl(ctx.scope) : nullptr;
+  if (!cls)
+    return nullptr;
+  const Ty* self = ctx.subst ? substitute(selfType(cls), *ctx.subst) : selfType(cls);
+  if (const Decl* code = ctx.locals ? ctx.locals->code : nullptr; code && code->kind == NodeKind::FunctionDecl)
+    self = types.qualified(self, (code->flags & DF_Const) != 0, (code->flags & DF_Volatile) != 0);
+  return cls->kind == NodeKind::EnumDecl ? types.lref(self) : types.pointer(self);
+}
 auto GlobalScope::Impl::mayNotForm(uint8_t written, const Subst& s) -> bool
 {
   if (written & WRITES_Forming)

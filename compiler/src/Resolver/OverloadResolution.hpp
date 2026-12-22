@@ -326,12 +326,19 @@
   // expression: a boolean variable template (`hasBegin<C>`), a comparison of deduced constants
   // (`N1 * D2 <= N2 * D1`). nullopt when it cannot be told (an argument still dependent, an
   // expression the constant evaluation does not know). f is the function (or the concept) whose
-  // template parameters s binds. local: the parameters of the requires-expression a nested requirement is
-  // in (`requires(T t) { requires sizeof(t) > 1; }`), in scope for it, unevaluated operands as C++ allows. failed, when
-  // given, is set where a part does not form for the arguments (`isSame<decltype(T::value), int>` of a T without value),
-  // which is false, not satisfied ([temp.constr.atomic] 3): so is a `!` over such a part, which is one atomic constraint
-  // with it, not the negation of its value.
-  std::optional<bool> constraintValue(Expr* e, Decl* f, const Subst& s, int depth = 0, Span<Decl*> local = {}, bool* failed = nullptr);
+  // template parameters s binds.
+  std::optional<bool> constraintValue(Expr* e, Decl* f, const Subst& s, int depth = 0);
+  // The same of a constraint in ctx's code, such as a nested requirement, with the parameters of its requires-expression among
+  // ctx's locals (`requires(T t) { requires sizeof(t) > 1; }`). known: each parameter in scope has its argument. failed: given
+  // where e is a part of an atomic constraint (`!E`, which is one, E with it), and set where e does not form for the arguments
+  // (`isSame<decltype(T::value), int>` of a T without value), which is false, not satisfied ([temp.constr.atomic] 3), and the
+  // atomic constraint with it.
+  std::optional<bool> constraintIn(Expr* e, const TypeContext& ctx, bool known, int depth, bool* failed = nullptr);
+  // Whether s binds each template parameter of d and of the templates around it to a type that is known, or that is known not to
+  // form (TypeTable::unformed).
+  bool argumentsKnown(const Decl* d, const Subst& s);
+  // Whether n names a parameter that s binds to an argument that does not form (TypeTable::unformed).
+  bool namesUnformed(Node* n, const Subst& s);
 
   // The primary of the variable template a lookup found (its declaration without written
   // arguments), or null when the name is no variable template.
@@ -374,8 +381,12 @@
 
   // Whether the concept holds for the arguments part writes (`has_str<T>` under ctx): its
   // definition evaluated for them; nullopt when that cannot be told (an argument still
-  // dependent, a pack).
-  std::optional<bool> conceptValue(VariableDecl* concept_, const NamePart& part, const TypeContext& ctx, int depth);
+  // dependent, a pack). constraint: conceptArguments'.
+  std::optional<bool> conceptValue(VariableDecl* concept_, const NamePart& part, const TypeContext& ctx, int depth, bool constraint = false);
+  // The arguments part writes for a concept, added to given (which holds the type that a type-constraint asks of): false when
+  // one is not known. constraint: the concept is asked as a constraint, under known arguments: one written that does not form
+  // for them fails only what of the concept names its parameter ([temp.constr.normal] 1.4), which is given TypeTable::unformed.
+  bool conceptArguments(VariableDecl* concept_, const NamePart& part, const TypeContext& ctx, int depth, bool constraint, std::vector<const Ty*>& given);
   // The value of a concept as of a variable template's instance, its parameters bound in s (variableInstanceValue): whether
   // it holds for them, false too where an atomic constraint does not form ([temp.constr.atomic] 3). Until 2026-12-22 its
   // expression was evaluated as an initializer's, so that `lib::HasValue<i16>` of `concept HasValue = T::value;` was no
@@ -384,7 +395,7 @@
 
   // The concept's definition evaluated for the arguments given (a trailing pack parameter takes
   // the rest); nullopt when that cannot be told.
-  std::optional<bool> conceptHolds(VariableDecl* concept_, const std::vector<const Ty*>& given, int depth);
+  std::optional<bool> conceptHolds(VariableDecl* concept_, const std::vector<const Ty*>& given, int depth, bool constraint);
 
   // The concept a constrained template parameter of owner names (`template<SmallInt T>`,
   // `template<SameAs<U> T>`, a constant one's placeholder `template<SmallInt auto V>`), or null (an
@@ -405,14 +416,17 @@
   // template, a constrained function) is well-typed under s, probed on a scratch walker; nullopt
   // while one still depends on a parameter.
   std::optional<bool> requirementsHold(RequiresExpr* r, Decl* owner, const Subst& s);
+  // The same of one in ctx's code.
+  std::optional<bool> requirementsHold(RequiresExpr* r, const TypeContext& ctx);
   // A compound requirement's type-constraint (`{ e } -> C<X>`) for the expression's type: C<type, X>
-  // ([expr.prim.req.compound] 1.3.2), the written arguments read where owner is, under s. nullopt
+  // ([expr.prim.req.compound] 1.3.2), the written arguments read under ctx. nullopt
   // when it cannot be told yet (an argument not known); false for a constraint naming no concept.
-  std::optional<bool> resultConstraintHolds(Type* constraint, const Ty* type, Decl* owner, const Subst& s);
+  // known: constraintIn's.
+  std::optional<bool> resultConstraintHolds(Type* constraint, const Ty* type, const TypeContext& ctx, bool known);
   // r's nested requirements and compound requirements' result constraints (requirementsHold and the
   // walk's typing of a requires-expression check the rest): resultTypes the type of each requirement
-  // (decltype((e)); null where not known).
-  std::optional<bool> requirementsExtraHold(RequiresExpr* r, const std::vector<const Ty*>& resultTypes, Decl* owner, const Subst& s);
+  // (decltype((e)); null where not known). ctx: r's code, with r's parameters; known: constraintIn's.
+  std::optional<bool> requirementsExtraHold(RequiresExpr* r, const std::vector<const Ty*>& resultTypes, const TypeContext& ctx, bool known);
 
   // An expression in a function's signature (`decltype(callable())` in its trailing return type)
   // typed under ctx's substitution, with the function's parameters in scope: a copy of it is
@@ -424,6 +438,9 @@
   // ofDecltype: e is decltype's operand, which gives functions named by one name no type to choose by.
   const Ty* typeOfSignatureExpression(Expr* e, const TypeContext& ctx, Expr** typed = nullptr, const Ty* objectType = nullptr, bool substituting = false,
                                       NamingClasses* through = nullptr, bool ofDecltype = false);
+  // The answer of e, a requires-expression or a noexcept operator, for ctx's arguments: 1 true, 0 false, -1 where it depends on a
+  // parameter that has none.
+  int8_t decidedFor(Expr* e, const TypeContext& ctx);
   // How many typeOfSignatureExpression calls this thread is inside of (more than 8: no type), and the level (cachedLevels)
   // the outermost of them was entered at: that bound reached, a cached computation inside the outermost keeps nothing it
   // computed (cycleCutAt). A variable template's value and which specialization a class's arguments pick count their own from
@@ -446,7 +463,7 @@
   };
 
   // The first name in a requires clause that names nothing (`requires (noSuchTrait<T>)`), or "".
-  std::string undeclaredNameIn(Expr* e, Decl* f, const LocalStack& own, int depth = 0);
+  std::string undeclaredNameIn(Expr* e, Scope* scope, const LocalStack& own, int depth = 0);
 
   // Whether f's requires clause holds for the deduced arguments (no clause holds). One that
   // names something not declared (`requires (noSuchTrait<T>)`) is a compile error, and does not
