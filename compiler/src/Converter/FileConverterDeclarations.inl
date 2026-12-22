@@ -697,7 +697,9 @@
             // (one in an `extern "C" {` block too where it is static in a C++ source file: its C linkage changes
             // nothing, as it has none outside the file. stb_truetype's prototypes in imgui_draw.cpp, STBTT_DEF
             // under STBTT_STATIC: kept, they were C functions of fontstash's names, the game's stb_truetype)
-            if (!isDefinition(f) && namespaceScope &&
+            // (not two macros' uses that the parse reads as one, `TABLES` and then `IMPLEMENT_SHAPE(square, 4)`: a
+            // function IMPLEMENT_SHAPE of type TABLES, which went with all that the two write)
+            if (!isDefinition(f) && namespaceScope && !namedByMacroUse(f) &&
                 (!(f->flags & DF_ExternC) || (!in.c && !isHeader() && ((f->flags & DF_Static) || staticByMacro(f)))))
             {
               Decl* def = global.definitionOf(f);
@@ -3295,9 +3297,8 @@
       uint32_t first = d->token;
       while (first + 1 < d->endToken && first < toks.size())
       {
-        auto use = std::lower_bound(localMacroUses.begin(), localMacroUses.end(), toks[first].offset,
-                                    [](const LocalMacroUse& u, uint32_t offset) { return u.begin < offset; });
-        if (use == localMacroUses.end() || use->begin != toks[first].offset || !declarationMacro(*use->macro, use->begin))
+        const LocalMacroUse* use = macroUseAt(toks[first].offset);
+        if (!use || !declarationMacro(*use->macro, use->begin))
           break;
         uint32_t next = first;
         while (next < d->endToken && toks[next].offset < use->end)
@@ -3307,6 +3308,15 @@
         first = next;
       }
       return first;
+    }
+
+    // Whether what the parse took for a function's name is the use of one of the file's function-like macros.
+    bool namedByMacroUse(FunctionDecl* f) const
+    {
+      if (f->name.empty() || f->name.last().symbol == UINT32_MAX)
+        return false;
+      const uint32_t name = declaratorOwnName(toks, f, f->name);
+      return name != UINT32_MAX && macroUseAt(toks[name].offset);
     }
 
     // Where the line starts of a `template<...>` header whose closing `>` is the last token before offset, with only white

@@ -3971,15 +3971,22 @@
       }
     }
 
+    // The use of one of the file's function-like macros that starts at offset at, if one does.
+    const LocalMacroUse* macroUseAt(uint32_t at) const
+    {
+      auto use = std::lower_bound(localMacroUses.begin(), localMacroUses.end(), at,
+                                  [](const LocalMacroUse& u, uint32_t offset) { return u.begin < offset; });
+      return use != localMacroUses.end() && use->begin == at ? &*use : nullptr;
+    }
+
     // Whether the use of the file's function-like macro at offset at, among a class's members, writes a `private:` or
     // `protected:` label: its text does, or that of a macro it names (ThorVG's `_TVG_DECLARE_PRIVATE_BASE(Saver);`, whose
     // text calls _TVG_DECLARE_PRIVATE, `protected: A(const A&) = delete; ...`). The parse keeps the use whole, so the
     // members after the label are not known to be protected.
     bool macroUseWritesAccessLabel(uint32_t at) const
     {
-      auto use = std::lower_bound(localMacroUses.begin(), localMacroUses.end(), at,
-                                  [](const LocalMacroUse& u, uint32_t offset) { return u.begin < offset; });
-      if (use == localMacroUses.end() || use->begin != at)
+      const LocalMacroUse* use = macroUseAt(at);
+      if (!use)
         return false;
       std::set<std::string> seen;
       std::function<bool(const std::string&)> writes = [&](const std::string& body)

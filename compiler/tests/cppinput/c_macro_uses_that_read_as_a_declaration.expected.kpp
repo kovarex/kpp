@@ -1,0 +1,20 @@
+/* cppinput: a macro's use that writes whole definitions and has no `;`, and the uses of function-like macros after it,
+   are no declaration. The parse reads `FIRST`, `LETTERS(apple)` and `STARTS(apple)` as one, of a function STARTS, which no
+   file defines and nothing names after it: the conversion removed it as a declaration without use, with all that the
+   three uses write, and only its report's counts said so. */
+// macro written out at its uses: FIRST
+
+const int first = 1; int first_value(void) { return first; }
+private const int apple_letters = sizeof "apple" - 1; int apple(void) { return apple_letters; }
+private const char apple_start = "apple"[0]; int apple_starts(int c) { return apple_start == c; }
+
+private struct basket
+{
+  int size;
+};
+
+int main(void)
+{
+  struct basket basket = {12};
+  return first_value() + apple() + apple_starts('a') + basket.size == 19 ? 0 : 1;
+}
