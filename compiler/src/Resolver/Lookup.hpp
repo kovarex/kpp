@@ -630,6 +630,11 @@
   Lookup lookupQualified(const QualifiedName& name, Scope* context, const LocalStack* locals, int depth, const Subst* subst = nullptr,
                          const std::vector<Decl*>* elementPacks = nullptr, uint32_t elementIndex = 0);
 
+  // What a name finds whose qualifier is a type trait that the compiler computes, no declaration (typeTraitPart): its rest in
+  // the class or the enumeration that the trait gives (`std::RemovePointer<T>::Row`, `std::Conditional<C, A, B>::make`).
+  Lookup lookupThroughTrait(const QualifiedName& name, Scope* context, const LocalStack* locals, int depth, const Subst* subst,
+                            const std::vector<Decl*>* elementPacks, uint32_t elementIndex);
+
   // A lookup in s, and in the global scope (`::helper`) or a namespace (`N::helper`) first in the private names the file
   // the lookup from context is made for declares there (design.md 15), which hide the others there.
   bool lookupInScopeOrPrivate(Scope* s, Scope* context, uint32_t symbol, Lookup& out, int depth, const LocalStack* locals = nullptr);
