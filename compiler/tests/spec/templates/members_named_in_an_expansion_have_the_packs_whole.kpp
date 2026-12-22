@@ -1,0 +1,52 @@
+// spec: a class template's members named in an expansion of the class's parameter pack are those of the class with its pack whole ([temp.variadic] 5): in `Nums<(i32(sizeof(Ts)) * Count)...>` of Holder<i8, i32>, whose enumerator Count is its number of types, the numbers are 2 and 8. So are an enumerator of an enum class and the enumeration's type, a function chosen by its requires clause or named for its result type or its noexcept, a member of a static object, a nested class and an alias; in a static member, an enumerator, an alias, an array bound, a base class, a default template argument, a requires clause and a function's body, for no type too
+// found 2026-12-22 by a table of members, patterns and places against clang: an enumerator named alone, a function's result type and its constraints were those of the class with one element's type for the pack, 1 and 4 for 2 and 8: silently, or "no constant"
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<i32... Vs> struct Nums { static constexpr i32 total = (Vs + ... + 0); };
+template<typename... Ts> struct Types { static constexpr i32 size = sizeof...(Ts); };
+template<typename... Ts> constexpr i32 kindsOf() { return sizeof...(Ts); }
+template<bool Wide> struct Width { using Type = i64; };
+template<> struct Width<false> { using Type = i8; };
+
+template<typename... Ts> struct Holder
+{
+  enum Known : i32 { Count = Types<Ts...>::size, Bytes = (i32(sizeof(Ts)) + ... + 0) };
+  enum class Scoped : typename Width<(sizeof...(Ts) > 1)>::Type { Kinds = kindsOf<Ts...>() };
+  static constexpr i32 several() requires (sizeof...(Ts) > 1) { return 3; }
+  static constexpr i32 several() requires (sizeof...(Ts) <= 1) { return 7; }
+  static Num<sizeof...(Ts)> counted();
+  static void quiet() noexcept(sizeof...(Ts) > 1);
+  static constexpr Num<i32(sizeof...(Ts))> object{};
+  struct Inner { static constexpr i32 value = sizeof...(Ts); i8 cells[sizeof...(Ts) + 1]; };
+  using Alias = Num<i32(sizeof...(Ts))>;
+
+  // (each by a place of its own)
+  static constexpr i32 member = Nums<(i32(sizeof(Ts)) * Count)...>::total;
+  enum Result : i32 { Enumerator = Nums<(i32(sizeof(Ts)) * Bytes)...>::total };
+  using Aliased = Nums<(i32(sizeof(Ts)) * i32(Scoped::Kinds))...>;
+  struct Bound { i8 cells[Nums<(i32(sizeof(Ts)) * Holder::several())...>::total + 1]; };
+  struct Based : Nums<(i32(sizeof(Ts)) * decltype(Holder::counted())::value)...> { };
+  template<i32 N = Nums<(i32(sizeof(Ts)) * Count)...>::total> static i32 defaulted() { return N; }
+  static i32 clause() requires (Nums<(i32(sizeof(Ts)) * Holder::object.value)...>::total > 9) { return 1; }
+  static i32 clause() requires (Nums<(i32(sizeof(Ts)) * Holder::object.value)...>::total <= 9) { return 2; }
+  static i32 body() { return Nums<(i32(sizeof(Ts)) * Inner::value)...>::total + 1000 * Nums<(i32(sizeof(Ts)) * Alias::value)...>::total; }
+  static i32 folded() { return ((i32(sizeof(Ts)) * Count) + ... + 0) + 1000 * ((i32(sizeof(Ts)) * Holder::several()) + ... + 0); }
+  static i32 sizes() { return Nums<(i32(sizeof(Ts)) * i32(sizeof(Scoped)))...>::total + 1000 * Nums<(i32(sizeof(Ts)) * i32(sizeof(Inner)))...>::total; }
+  static i32 quietly() { return Nums<(i32(sizeof(Ts)) * (noexcept(Holder::quiet()) ? 3 : 7))...>::total; }
+  template<typename T, typename Of> static i32 same(Of) { return i32(sizeof(T)) * (std::isSame<Of, typename Holder<Ts...>::Known> ? 1 : 100); }
+  static i32 enumerations() { return (Holder::template same<Ts>(Count) + ... + 0) + 1000 * ((i32(sizeof(Ts)) * (std::isSame<Scoped, typename Holder<Ts...>::Scoped> ? 1 : 100)) + ... + 0); }
+};
+
+template<typename... Ts> void show()
+{
+  using H = Holder<Ts...>;
+  std::println(H::member, " ", i32(H::Enumerator), " ", H::Aliased::total, " ", i32(sizeof(typename H::Bound)) - 1, " ", H::Based::total);
+  std::println("  ", H::defaulted(), " ", H::clause(), " ", H::body(), " ", H::folded(), " ", H::sizes(), " ", H::quietly(), " ", H::enumerations());
+}
+
+i32 main()
+{
+  show<>();
+  show<i8>();
+  show<i8, i32>();
+  show<i64, i8, i16>();
+}

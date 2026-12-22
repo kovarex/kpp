@@ -655,6 +655,7 @@
     bool reportTwiceReached(const Lookup& l, const QualifiedName& name, uint32_t token);
     const Ty* twiceInType(const Lookup& l, const QualifiedName* name, uint32_t token);
     const Ty* classAroundCode();
+    const Ty* ofThisInstance(const Ty* self);
 
     void resolveTypeName(NamedType* t);
 

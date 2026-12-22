@@ -3509,15 +3509,21 @@ auto GlobalScope::Impl::Walker::reportTwiceReached(const Lookup& l, const Qualif
   return reportTwoInstances(l, &name, symbol, token, nullptr);
 }
 
+// A class's own type as this walk's instance has it: in a pattern typed for one element of a pack too, its packs whole.
+auto GlobalScope::Impl::Walker::ofThisInstance(const Ty* self) -> const Ty*
+{
+  Subst whole;
+  const Subst* args = self ? impl.withPacksWhole(ctx(), whole) : nullptr;
+  return args ? impl.substitute(self, *args) : self;
+}
+
 // The class around the code, as this walk's instance has it: none in a generic template's walk.
 auto GlobalScope::Impl::Walker::classAroundCode() -> const Ty*
 {
   for (Scope* s = scope; s; s = s->parent)
     if (s->kind == ScopeKind::Class && s->owner && s->owner->kind == NodeKind::ClassDecl)
     {
-      const Ty* self = impl.selfType(s->owner);
-      if (self && activeSubst)
-        self = impl.substitute(self, *activeSubst);
+      const Ty* self = ofThisInstance(impl.selfType(s->owner));
       return self && self->kind == TyKind::Class && !types.isDependent(self) ? self : nullptr;
     }
   return nullptr;
@@ -3547,9 +3553,7 @@ auto GlobalScope::Impl::Walker::twiceInType(const Lookup& l, const QualifiedName
   {
     if (s->kind != ScopeKind::Class || !s->owner || s->owner->kind != NodeKind::ClassDecl)
       continue;
-    const Ty* self = impl.selfType(s->owner);
-    if (self && activeSubst)
-      self = impl.substitute(self, *activeSubst);
+    const Ty* self = ofThisInstance(impl.selfType(s->owner));
     if (!self || self->kind != TyKind::Class || types.isDependent(self))
       return nullptr;
     if (s == cls)
@@ -4369,6 +4373,10 @@ auto GlobalScope::Impl::Walker::typeOfResolvedName(const Lookup& l, const NamePa
   Decl* d = l.decl;
   if (!d)
     return unknown(Why::Name);
+  // (a class's member named alone, in a pattern typed for one element of a pack too: with the class's packs whole)
+  Subst whole;
+  const Span<Decl*> own = l.found == Found::Member ? Impl::classParamsOf(d->kind == NodeKind::EnumeratorDecl ? d->parent : d) : Span<Decl*>{};
+  const Subst* const args = impl.withPacksWhole(ctx(), whole, &own);
   switch (d->kind)
   {
     case NodeKind::VariableDecl:
@@ -4399,7 +4407,7 @@ auto GlobalScope::Impl::Walker::typeOfResolvedName(const Lookup& l, const NamePa
       if (l.found == Found::Local)
         if (const Ty* walked = locals.deducedTypeOf(d); walked && !impl.containsAuto(walked))
           return walked; // the type this walk gave the local (a class of the function's own, under an instance's arguments)
-      const Ty* t = impl.declaredTypeOf(d, activeSubst, 0);
+      const Ty* t = impl.declaredTypeOf(d, args, 0);
       if (impl.containsAuto(t))
       {
         // A local whose initializer was typed already has its deduced type cached by the
@@ -4435,7 +4443,7 @@ auto GlobalScope::Impl::Walker::typeOfResolvedName(const Lookup& l, const NamePa
       return impl.containsAuto(t) ? unknown(Why::Auto) : t;
     }
     case NodeKind::EnumeratorDecl:
-      return impl.declaredTypeOf(d, activeSubst, 0); // (of this instance's enum in a class template)
+      return impl.declaredTypeOf(d, args, 0); // (of this instance's enum in a class template)
     case NodeKind::FunctionDecl:
     {
       // `getOrCreate<Expression, const NoiseExpression&>` as a value: the function template
@@ -4454,14 +4462,14 @@ auto GlobalScope::Impl::Walker::typeOfResolvedName(const Lookup& l, const NamePa
             impl.fillDefaultTemplateArgs(f, s);
         if (bound())
         {
-          if (activeSubst)
-            for (const Subst::Pair& p : activeSubst->pairs)
+          if (args)
+            for (const Subst::Pair& p : args->pairs)
               if (!s.find(p.param))
                 s.pairs.push_back(p); // the enclosing instance's (a member of a class template)
           return impl.namedFunctionType(f, impl.declaredTypeOf(f, &s, 0), &s);
         }
       }
-      return impl.namedFunctionType(f, impl.declaredTypeOf(d, activeSubst, 0), activeSubst);
+      return impl.namedFunctionType(f, impl.declaredTypeOf(d, args, 0), args);
     }
     case NodeKind::ClassDecl:
     case NodeKind::EnumDecl:
@@ -7158,7 +7166,7 @@ auto GlobalScope::Impl::Walker::thisReachesClassScope(Scope* target) -> bool
   // with `template<typename W> class Pane : public W`): the bases as the instance's arguments make them (until
   // 2026-11-29 `Super::get()` in a const member function had no object, and a const and a non-const overload were
   // "ambiguous").
-  const Ty* instance = activeSubst ? impl.substitute(self, *activeSubst) : self;
+  const Ty* instance = ofThisInstance(self);
   return instance && instance->isKnown() && !types.isDependent(instance) && impl.instantiationOfBase(instance, cls, target, 0);
 }
 
@@ -13868,7 +13876,10 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
               return true;
           return false;
         };
-        for (const Subst::Pair& p : activeSubst->pairs)
+        // (In an expansion's pattern, `Nums<(size<Ts> * count())...>`, the class's own with its packs whole.)
+        Subst whole;
+        const Span<Decl*> own = Impl::classParamsOf(d);
+        for (const Subst::Pair& p : impl.withPacksWhole(ctx(), whole, &own)->pairs)
           if (!qualifier.find(p.param) && !ownOfCandidate(p.param))
             qualifier.pairs.push_back(p);
       }
@@ -18565,7 +18576,14 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
             withCall = impl.memberSubst(object, fd->parent->ownScope, 0);
         }
         else if (auto* named = static_cast<NameExpr*>(c->callee); named->name.qualified())
-          withCall = impl.qualifierSubst(named->name, TypeContext{scope, &locals, activeSubst}, 0, impl.lexicalScopeOf(fd));
+          withCall = impl.qualifierSubst(named->name, ctx(), 0, impl.lexicalScopeOf(fd));
+        else // (in a pattern typed for one element of a pack: the class's own, with its packs whole)
+        {
+          const Span<Decl*> own = Impl::classParamsOf(fd);
+          Subst whole;
+          if (const Subst* around = impl.withPacksWhole(ctx(), whole, &own); around == &whole)
+            withCall = whole;
+        }
       }
       if (activeSubst)
         for (const Subst::Pair& p : activeSubst->pairs)
