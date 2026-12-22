@@ -1640,7 +1640,10 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
           pack = (ctx.wholePacks ? ctx.wholePacks : ctx.subst)->find(d); // (in a type's expansion, the pack whole)
         else if (d && d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->isPack)
           pack = declaredTypeOf(d, ctx.subst, depth + 1);
-        if (!pack || pack->kind != TyKind::Pack)
+        // (in the class template's own code its pack holds the parameter itself, no number of elements: until 2026-12-22 one, so
+        // that `Num<sizeof...(Ts)>`, the result of a function which `using Alias = decltype(Holder::counted());` calls there, was
+        // Num<1> in every instance, silently)
+        if (!countedPack(pack))
           return std::nullopt;
         return ConstValue::integer(int64_t(pack->args.size()), types.sizeType());
       }
@@ -2401,7 +2404,7 @@ auto GlobalScope::Impl::constPacksIn(Expr* pattern, const TypeContext& ctx) -> s
       const Ty* bound = pack ? probe.find(pack) : nullptr;
       if (!bound || bound->kind != TyKind::Pack)
         break;
-      if (count && *count != bound->args.size())
+      if ((count && *count != bound->args.size()) || !countedPack(bound))
         return std::nullopt;
       count = bound->args.size();
       packs.types.push_back({pack, bound});
@@ -7029,7 +7032,7 @@ auto GlobalScope::Impl::elementsFromValues(const Ty* et, Span<Expr*> values, con
       Expr* pattern = static_cast<UnaryExpr*>(values[next])->operand;
       Decl* pack = subst ? packNamedIn(pattern, *subst) : nullptr;
       const Ty* bound = pack ? subst->find(pack) : nullptr;
-      if (!bound || bound->kind != TyKind::Pack)
+      if (!countedPack(bound))
         return 0; // (the template's own walk: the bound is the instance's)
       count += bound->args.size();
       ++next;
