@@ -1,0 +1,20 @@
+// spec: [conv.func], [expr.unary.op] 1: `*f` of a function is the function its pointer points to, called `(*twice)(4)`, bound to a reference, dereferenced again (`(***p)(4)`) or taken a pointer to; a static member function's name too, and a requirement and a decltype over it form
+// found 2026-12-22 by a table of detections compared with clang: `(*twice)(4)` was "codegen does not support passing int32 where a pointer is expected yet", and `requires { (*T::make)(1); }` was not met by a T with one make, silently
+i32 twice(i32 x) { return x * 2; }
+struct Maker { static i32 make(i32 x) { return x + 100; } };
+struct None { };
+template<typename T> concept Makes = requires { (*T::make)(1); };
+template<typename T> i32 made(i32) { return 0; }
+template<typename T> auto made(i32 x) -> decltype((**T::make)(x)) requires (sizeof(T) > 0) { return (**T::make)(x); }
+constexpr i32 thrice(i32 x) { return x * 3; }
+constexpr i32 known = (*thrice)(5);
+i32 call(i32 (*f)(i32)) { return f(1000); }
+i32 main()
+{
+  i32 (*p)(i32) = twice;
+  i32 (*const* pp)(i32) = &p;
+  i32 (&r)(i32) = *twice;
+  i32 (*again)(i32) = &*twice;
+  std::println((*twice)(4), " ", (**p)(4), " ", (***pp)(5), " ", (*r)(6), " ", again(7), " ", call(*twice), " ", (*Maker::make)(1), " ", known);
+  std::println(Makes<Maker>, " ", Makes<None>, " ", made<Maker>(1), " ", std::isSame<decltype(*twice), i32 (&)(i32)>, " ", *twice == p);
+}
