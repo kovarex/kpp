@@ -3748,8 +3748,9 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       // for each element, `Wrap<A, B>` twice of an A and a B, silently.)
       bool dependentExpr = d->expr && own.subst && !own.subst->empty() &&
                            (mentionsBound(d->expr, *own.subst) || (genericParts && dependentPart(genericParts)) || namesElement(d->expr, own));
+      // (and one whose generic type holds a value that no walk without the arguments knows, `Num<sizeof...(Ts)>`)
       if ((own.function || own.tokens) && own.subst && !own.subst->empty() && d->expr &&
-          (!generic->isKnown() || types.isDependent(generic) || dependentExpr))
+          (!generic->isKnown() || types.isDependent(generic) || mentionsUnknown(generic) || dependentExpr))
       {
         bool concrete = std::all_of(own.subst->pairs.begin(), own.subst->pairs.end(), [&](const Subst::Pair& p) {
           return p.type && p.type->isKnown() && !types.isDependent(p.type) && !mentionsUnknown(p.type);
@@ -5926,6 +5927,15 @@ auto GlobalScope::Impl::packParamsIn(const Ty* t, std::vector<Decl*>& out, int d
   packParamsIn(t->inner, out, depth + 1);
   for (const Ty* a : t->args)
     packParamsIn(a, out, depth + 1);
+}
+
+auto GlobalScope::Impl::countedPack(const Ty* pack) -> bool
+{
+  if (!pack || pack->kind != TyKind::Pack || !types.isDependent(pack))
+    return pack && pack->kind == TyKind::Pack;
+  std::vector<Decl*> packs;
+  packParamsIn(pack, packs);
+  return packs.empty();
 }
 
 auto GlobalScope::Impl::packDeducible(FunctionDecl* f, Decl* pack) -> bool
