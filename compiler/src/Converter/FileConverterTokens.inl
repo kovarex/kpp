@@ -4302,8 +4302,22 @@
           invoked += ", std::forward<decltype(arg" + std::to_string(number[i]) + ")>(arg" + std::to_string(number[i]) + ")";
           continue;
         }
-        replace(toks[at - 1].offset, toks[at].offset - toks[at - 1].offset, ", bound" + std::to_string(i) + " = "); // (and the space after the comma)
-        invoked += ", bound" + std::to_string(i);
+        // (an expansion's values each a capture of its own, `std::bind(std::forward<T>(t), std::forward<Args>(args)...)` of
+        // audaspace's ThreadPool: `...bound1 = std::forward<Args>(args)`; until 2026-12-22 `bound1 = ...(args)...`, no kpp)
+        bool expansion = call->args[i]->kind == NodeKind::UnaryExpr && static_cast<UnaryExpr*>(call->args[i])->op == uint32_t(P::Ellipsis);
+        if (expansion)
+        {
+          uint32_t end = at;
+          for (int depth = 0; end < close && !(depth == 0 && toks[end].is(P::Comma)); ++end)
+            depth += toks[end].is(P::LParen) || toks[end].is(P::LBracket) || toks[end].is(P::LBrace)   ? 1
+                   : toks[end].is(P::RParen) || toks[end].is(P::RBracket) || toks[end].is(P::RBrace) ? -1
+                                                                                                    : 0;
+          while (end > at && !toks[end].is(P::Ellipsis)) // (its `...`, the last token of the argument)
+            --end;
+          remove(endOffset(end - 1), endOffset(end) - endOffset(end - 1));
+        }
+        replace(toks[at - 1].offset, toks[at].offset - toks[at - 1].offset, std::string(expansion ? ", ...bound" : ", bound") + std::to_string(i) + " = "); // (and the space after the comma)
+        invoked += ", bound" + std::to_string(i) + (expansion ? "..." : "");
       }
       // (a placeholder's parameter is named where the bind uses it, `auto&&` alone where only a later one is: a call's
       // argument the callable is not given)

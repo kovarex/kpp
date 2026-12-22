@@ -2,7 +2,8 @@
 // copied where the bind is, each a capture of its own, and given to the callable as lvalues by std::invoke, a call's
 // arguments in place of std::placeholders::_1, _2, ..., and a call's arguments no placeholder names are not used, as
 // bind does (OpenTTD's gfxinit.cpp: `QueueOnMainThread(std::bind(&RealChangeBlitter, replacement_blitter.name))`; it
-// was "'std::bind' is not declared"). A bind of another bind, of std::ref or std::cref stays as written.
+// was "'std::bind' is not declared"). A bind of another bind, of std::ref or std::cref stays as written. The arguments
+// that a pack expansion gives are a pack of captures (audaspace's ThreadPool::enqueue).
 
 private std::String _changed;
 
@@ -13,6 +14,11 @@ struct Counter {
 	i32 total = 0;
 	i32 Add(i32 x) { this->total += x; return this->total; }
 };
+
+private template <class T, class... Args> auto Later(T &&t, Args &&...args)
+{
+	return [bound0 = std::forward<T>(t), ...bound1 = std::forward<Args>(args)](auto&& arg1, auto&&...) mutable -> decltype(auto) { return std::invoke(bound0, bound1..., std::forward<decltype(arg1)>(arg1)); };
+}
 
 i32 main()
 {
@@ -25,5 +31,6 @@ i32 main()
 	add(5);
 	add(7, 99);
 	auto second = [bound0 = Digits, bound1 = 4, bound2 = 5](auto&&, auto&& arg2, auto&&...) mutable -> decltype(auto) { return std::invoke(bound0, bound1, bound2, std::forward<decltype(arg2)>(arg2)); };
+	if (Later(Digits, 7, 8)(9) != 789 || Later(&Counter::Add, &counter)(0) != 12) return 2;
 	return _changed == "32bpp-anim" && digits(3, 2) == 123 && counter.total == 12 && second(8, 6) == 456 ? 0 : 1;
 }
