@@ -322,33 +322,41 @@
   // Whether a function's parameters can take this many arguments (defaults and a pack counted).
   static bool takesArgumentCount(const FunctionDecl* f, size_t count);
 
-  // A candidate of class template argument deduction that takes the arguments: a guide, or a constructor as the guide that
-  // it stands for ([over.match.class.deduct] 1), with its type under the arguments deduced and each argument's conversion.
+  // A candidate of class template argument deduction that takes the arguments: a guide, a constructor as the guide that
+  // it stands for ([over.match.class.deduct] 1), or, f null, the copy of an object of a class that derives from an instance of
+  // the template, with its type under the arguments deduced, the class it gives and each argument's conversion.
   struct DeductionCandidate
   {
     FunctionDecl* f = nullptr;
     const Ty* type = nullptr;
+    const Ty* result = nullptr;
     std::vector<int> ranks;
+    bool guide = false;
   };
   // Whether a is a better candidate for these arguments than b ([over.match.best] 2): by their conversions, then the more
-  // specialized template, then the one whose constraints subsume the other's.
+  // specialized template, then the one whose constraints subsume the other's, then a guide before the copy and that before a
+  // constructor, and a constructor that is no template before one that is.
   bool betterCandidate(const DeductionCandidate& a, const DeductionCandidate& b, const std::vector<const Ty*>& argTypes);
-  // The class's arguments a deduction guide gives for these argument types (finishIndex made each
-  // guide a function returning the class): `Overload{f, g}` with `template<typename... Ts>
-  // Overload(Ts...) -> Overload<Ts...>;` is Overload<F, G>. best: the chosen guide. Null when no guide takes them; of
-  // several, the better (betterCandidate), the first where neither is. An explicit guide is none for
-  // copy-initialisation (`Overload o = {f, g};`).
+  // The class of the candidate that is better than each other one; null for two that are alike and give different classes, as
+  // C++ has it (tied, where given, then says which).
+  const Ty* bestCandidate(const std::vector<DeductionCandidate>& candidates, const std::vector<const Ty*>& argTypes, std::string* tied);
+  // Fills c's ranks; false where an argument does not convert.
+  bool candidateTakes(DeductionCandidate& c, const std::vector<const Ty*>& argTypes);
+  // Adds the candidates among the class's deduction guides (finishIndex made each guide a function returning the class):
+  // `Overload{f, g}` with `template<typename... Ts> Overload(Ts...) -> Overload<Ts...>;` is Overload<F, G>. An explicit guide
+  // is none for copy-initialisation (`Overload o = {f, g};`). lists: only those that take an InitializerList.
   // outer: a member class template's enclosing instance's arguments (a member guide of Parser<Gen>'s When), or null.
-  const Ty* deduceFromGuides(ClassDecl* cls, const std::vector<const Ty*>& argTypes, bool copyInit, DeductionCandidate& best,
-                             const Subst* outer = nullptr);
+  void deduceFromGuides(ClassDecl* cls, const std::vector<const Ty*>& argTypes, bool copyInit, bool lists, const Subst* outer,
+                        std::vector<DeductionCandidate>& out);
   // Whether the constraints of class template cls (its parameters' and its requires clause) hold for
   // the arguments d gives; true where they cannot be told (dependent arguments).
   bool classConstraintsHold(ClassDecl* cls, const Subst& d);
 
-  // The class's arguments deduced from a constructor or a deduction guide taking these argument
-  // types, or null. All of them are C++'s candidates: the better one decides (betterCandidate), and where neither is, a
-  // guide before a constructor, a constructor that is no template before one that is, and the first declared.
-  const Ty* deduceClassArgs(const Ty* primary, const std::vector<const Ty*>& argTypes, bool copyInit = false);
+  // The class's arguments deduced from a constructor or a deduction guide taking these argument types, the best of them
+  // (bestCandidate), or null. list: the type of the braces that the arguments are the elements of, which a constructor or guide
+  // that takes an InitializerList is given whole, before the others.
+  const Ty* deduceClassArgs(const Ty* primary, const std::vector<const Ty*>& argTypes, bool copyInit = false, const Ty* list = nullptr,
+                            std::string* tied = nullptr);
 
   // The arguments of a class template without constructors deduced from a brace list, as C++20
   // does for an aggregate: its bases, then its data members take the elements in order, a base

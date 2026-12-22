@@ -2132,22 +2132,56 @@ auto GlobalScope::Impl::betterCandidate(const DeductionCandidate& a, const Deduc
   // Of two that match alike, the more specialized ([over.match.best] 2.5): `ScopedLock(AdoptLock, M&...)` over
   // `ScopedLock(M&...)` given adoptLock and two mutexes (the first declared won, which the second took only while `M&...`
   // decayed the const AdoptLock and could not bind it). Of two alike either way, the one whose constraints subsume the
-  // other's (2.6): `template<Small U> G(U)` over `template<class U> G(U)` given a short.
-  if (moreSpecialized(a.f, b.f, argTypes.size(), nullptr))
-    return true;
-  return !moreSpecialized(b.f, a.f, argTypes.size(), nullptr) && constraintsSubsume(a.f, b.f) && !constraintsSubsume(b.f, a.f);
+  // other's (2.6): `template<Small U> G(U)` over `template<class U> G(U)` given a short. Then a guide before a constructor
+  // (2.10), the copy before a constructor (2.11), and a constructor that is no template before one that is (2.12).
+  if (a.f && b.f)
+  {
+    const bool aMore = moreSpecialized(a.f, b.f, argTypes.size(), nullptr), bMore = moreSpecialized(b.f, a.f, argTypes.size(), nullptr);
+    if (aMore != bMore)
+      return aMore;
+    const bool aNarrower = constraintsSubsume(a.f, b.f), bNarrower = constraintsSubsume(b.f, a.f);
+    if (aNarrower != bNarrower)
+      return aNarrower;
+  }
+  if (a.guide != b.guide)
+    return a.guide;
+  if (!a.f || !b.f)
+    return !a.f && b.f;
+  return a.f->templateParams.empty() && !b.f->templateParams.empty();
 }
 
-auto GlobalScope::Impl::deduceFromGuides(ClassDecl* cls, const std::vector<const Ty*>& argTypes, bool copyInit, DeductionCandidate& best,
-                                         const Subst* outer) -> const Ty*
+auto GlobalScope::Impl::bestCandidate(const std::vector<DeductionCandidate>& candidates, const std::vector<const Ty*>& argTypes, std::string* tied) -> const Ty*
+{
+  const DeductionCandidate* best = nullptr;
+  for (const DeductionCandidate& c : candidates)
+    if (!best || betterCandidate(c, *best, argTypes))
+      best = &c;
+  auto text = [&](const DeductionCandidate& c)
+  {
+    std::string params;
+    for (const Ty* p : c.type->args)
+      params += (params.empty() ? "" : ", ") + types.toString(p, &symbols);
+    return types.toString(c.result, &symbols) + " by " + (!c.f ? "its copy" : (c.guide ? "the deduction guide (" : "the constructor (") + params + ")");
+  };
+  for (const DeductionCandidate& c : candidates)
+    if (&c != best && c.result != best->result && !betterCandidate(*best, c, argTypes))
+    {
+      if (tied)
+        *tied = text(*best) + " and " + text(c);
+      return nullptr;
+    }
+  return best ? best->result : nullptr;
+}
+
+auto GlobalScope::Impl::deduceFromGuides(ClassDecl* cls, const std::vector<const Ty*>& argTypes, bool copyInit, bool lists, const Subst* outer,
+                                         std::vector<DeductionCandidate>& out) -> void
 {
   auto it = guidesOf.find(cls);
   if (it == guidesOf.end())
-    return nullptr;
-  const Ty* chosen = nullptr;
+    return;
   for (FunctionDecl* g : it->second)
   {
-    if ((copyInit && (g->flags & DF_Explicit)) || !takesArgumentCount(g, argTypes.size()))
+    if ((copyInit && (g->flags & DF_Explicit)) || !takesArgumentCount(g, argTypes.size()) || (lists && !isListConstructor(g, outer ? *outer : Subst{})))
       continue;
     const Ty* ft = declaredTypeOf(g, outer, 0);
     if (!ft || ft->kind != TyKind::Function)
@@ -2181,16 +2215,21 @@ auto GlobalScope::Impl::deduceFromGuides(ClassDecl* cls, const std::vector<const
     if (!result || result->kind != TyKind::Class || !result->isKnown() || types.isDependent(result) || mentionsUnknown(result) ||
         (result->decl != cls && !primaryArgumentsOf(result, cls, 0)))
       continue;
-    DeductionCandidate candidate{g, inst, {}};
-    for (size_t i = 0; i < argTypes.size() && i < inst->args.size(); ++i)
-      candidate.ranks.push_back(conversionRank(argTypes[i], inst->args[i]));
-    if (std::any_of(candidate.ranks.begin(), candidate.ranks.end(), [](int x) { return x >= NotViable; }) ||
-        (chosen && !betterCandidate(candidate, best, argTypes)))
-      continue;
-    chosen = result;
-    best = std::move(candidate);
+    DeductionCandidate candidate{g, inst, result, {}, true};
+    if (candidateTakes(candidate, argTypes))
+      out.push_back(std::move(candidate));
   }
-  return chosen;
+}
+
+auto GlobalScope::Impl::candidateTakes(DeductionCandidate& c, const std::vector<const Ty*>& argTypes) -> bool
+{
+  for (size_t i = 0; i < argTypes.size() && i < c.type->args.size(); ++i)
+  {
+    c.ranks.push_back(conversionRank(argTypes[i], c.type->args[i]));
+    if (c.ranks.back() >= NotViable)
+      return false;
+  }
+  return true;
 }
 
 auto GlobalScope::Impl::classConstraintsHold(ClassDecl* cls, const Subst& d) -> bool
@@ -2205,7 +2244,8 @@ auto GlobalScope::Impl::classConstraintsHold(ClassDecl* cls, const Subst& d) -> 
   return !holds || *holds;
 }
 
-auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<const Ty*>& argTypes, bool copyInit) -> const Ty*
+auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<const Ty*>& argTypes, bool copyInit, const Ty* list, std::string* tied)
+  -> const Ty*
 {
   // (A class template only declared has no scope, and is deduced by its guides all the same: the library's Function, a
   // name for FunctionImpl, `Function f = [](int x) { return x; };`, and Tuple, whose specializations are the definitions.)
@@ -2235,20 +2275,6 @@ auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<con
   if (argTypes.size() == 1 && argTypes[0])
     if (const Ty* a = types.unqualified(types.stripRef(argTypes[0])); a && a->kind == TyKind::Class && ((a->decl == cls && !a->args.empty()) || primaryArgumentsOf(a, cls, 0)))
       return a;
-  // An object of a class derived from an instance (Blender's `const Span indices = mr.indices;` of a VArraySpan<int>, which
-  // derives from Span<int>): that candidate deduces the base, where there is one ([temp.deduct.call] 4.3), by a
-  // derived-to-base conversion, so a constructor or a guide that takes the object better comes before it, below. Until
-  // 2026-12-22 there was none ("no constructor or deduction guide of Span deduces its arguments").
-  const Ty* derivedFrom = nullptr;
-  if (argTypes.size() == 1 && argTypes[0])
-    if (const Ty* a = types.unqualified(types.stripRef(argTypes[0])); a && a->kind == TyKind::Class && a->decl && !types.isDependent(a))
-    {
-      std::vector<const Ty*> bases;
-      instantiationsOfBase(a, classScopeOf(a), cls, 1, bases);
-      bases.erase(std::remove(bases.begin(), bases.end(), a), bases.end());
-      if (bases.size() == 1 && !bases[0]->args.empty())
-        derivedFrom = bases[0];
-    }
   // The library's Function from one callable, as C++'s deduction guides for std::function deduce it: a function (or a
   // pointer to one), a lambda, or a class whose one operator() is no template (`Function f = [base](int x) { return x +
   // base; };`, `Function g = &twice;`, `Function d = Doubler();`): Function<R(A...)>, which is FunctionImpl<R, A...>. A
@@ -2285,10 +2311,6 @@ auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<con
       }
     }
   }
-  DeductionCandidate best; // (a guide's, until a constructor is better)
-  const Ty* fromGuide = deduceFromGuides(cls, argTypes, copyInit, best, outer.empty() ? nullptr : &outer);
-  std::vector<const Ty*> fromConstructor;
-  FunctionDecl* bestConstructor = nullptr;
   // The class's arguments from what d deduced: what it does not say takes its default, a pack is empty.
   auto argumentsFrom = [&](Subst& d, std::vector<const Ty*>& args)
   {
@@ -2323,106 +2345,114 @@ auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<con
     return all;
   };
   bool hasConstructor = false;
-  for (Decl* m : membersRead(cls))
+  std::vector<DeductionCandidate> candidates;
+  auto fromConstructors = [&](const std::vector<const Ty*>& given, bool lists)
   {
-    if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Constructor))
-      continue;
-    hasConstructor = true;
-    auto* ctor = static_cast<FunctionDecl*>(m);
-    size_t required = 0;
-    bool pack = false;
-    for (Decl* p : ctor->params)
+    for (Decl* m : membersRead(cls))
     {
-      auto* pd = static_cast<ParamDecl*>(p);
-      if (pd->isPack)
-        pack = true;
-      else if (!pd->defaultValue)
-        ++required;
+      if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Constructor))
+        continue;
+      hasConstructor = true;
+      auto* ctor = static_cast<FunctionDecl*>(m);
+      if (!takesArgumentCount(ctor, given.size()) || (lists && !isListConstructor(ctor, outer)))
+        continue;
+      const Ty* ft = declaredTypeOf(ctor, outer.empty() ? nullptr : &outer, 0);
+      if (!ft || ft->kind != TyKind::Function)
+        continue;
+      // `T&&` of the class's own T is no forwarding reference here ([temp.deduct.call] 3), so it takes no lvalue but a
+      // function: `Optional o(position)` is by `Optional(const T&)`, never an Optional<Position&> by `Optional(T&&)`.
+      bool lvalueRefused = false;
+      for (size_t i = 0; i < given.size() && !ctor->params.empty(); ++i)
+      {
+        const size_t p = std::min(i, size_t(ctor->params.size() - 1)); // (a pack's pattern for each of its elements)
+        const Ty* pattern = p < ft->args.size() ? ft->args[p] : nullptr;
+        lvalueRefused = lvalueRefused || (pattern && pattern->kind == TyKind::RRef && pattern->inner->kind == TyKind::Param &&
+                                          std::find(cls->templateParams.begin(), cls->templateParams.end(), pattern->inner->decl) != cls->templateParams.end() &&
+                                          given[i] && given[i]->kind == TyKind::LRef && given[i]->inner->kind != TyKind::Function);
+      }
+      if (lvalueRefused)
+        continue;
+      Subst d = outer;
+      if (!argumentFormsFit(cls->templateParams, ctor, ft, given, d, d.pairs.size()) || !argumentFormsFit(ctor->templateParams, ctor, ft, given, d, d.pairs.size()))
+        continue;
+      deduceCall(ctor, ft, given, d);
+      // A constructor template whose own parameters the arguments leave undeduced (and without
+      // a default) failed deduction: no candidate. `template<class PrototypeType> Set(StringView,
+      // ValueT PrototypeType::*, ValueT)` given a Cast would read ValueT off the last argument.
+      bool undeduced = false;
+      for (Decl* tp : ctor->templateParams)
+      {
+        auto* param = static_cast<TemplateParamDecl*>(tp);
+        undeduced = undeduced || (!d.find(tp) && !param->defaultArg && !param->isPack);
+      }
+      if (undeduced)
+        continue;
+      std::vector<const Ty*> args = outerArgs;
+      if (!argumentsFrom(d, args))
+        continue;
+      // The constructor's own parameters deduction leaves take their defaults, which its constraint may name (until
+      // 2026-11-29 it was checked without them and held: `Wrap w(2.5, 7)` took a constructor that takes no double).
+      if (!fillDefaultTemplateArgs(ctor, d))
+        continue;
+      bindUndeducedPacksEmpty(ctor, d); // (`template<typename... Others> Tup(Tup<Others...>&&)` given a `const char*`: Tup<>&&)
+      // `Box b = 5;`: an explicit constructor's guide is no candidate of a copy-initialization ([over.match.class.deduct]
+      // 3; an unmarked one's too, design.md "Explicit by default", rule 5). (After the
+      // class's defaults are in d: an explicit(cond) may read them.)
+      if (copyInit && isExplicit(ctor, &d))
+        continue;
+      // The guide's constraints, the class template's and the constructor's ([over.match.class.deduct]
+      // 1.1: `template<class T> requires Small<T> struct W { W(T); };` deduces nothing from a double);
+      // until 2026-11-08 neither was checked.
+      if (!classConstraintsHold(cls, d) || !constraintsHold(ctor, d))
+        continue;
+      // The better of all that take the arguments, as a call's functions ([over.match.class.deduct] 1). Until 2026-12-22 the
+      // first constructor decided: `GArray(type, size, noInitialization)` was a GArray whose allocator is a NoInitialization,
+      // by `GArray(const CPPType&, i64, Allocator = {})`, not by the constructor that names the class (Blender).
+      DeductionCandidate candidate{ctor, substitute(ft, d), nullptr, {}, false}; // (as a whole: `M&... values` becomes one parameter for each element)
+      if (!candidateTakes(candidate, given))
+        continue;
+      // (The arguments may pick a specialization: `W w(&a)` is W<int*>, an instance of W<T*> if there is one.)
+      candidate.result = resolveSpecialization(types.classType(cls, Span<const Ty*>{args.data(), uint32_t(args.size())}), 0, true);
+      candidates.push_back(std::move(candidate));
     }
-    if (argTypes.size() < required || (!pack && argTypes.size() > ctor->params.size()))
-      continue;
-    const Ty* ft = declaredTypeOf(ctor, outer.empty() ? nullptr : &outer, 0);
-    if (!ft || ft->kind != TyKind::Function)
-      continue;
-    // `T&&` of the class's own T is no forwarding reference here ([temp.deduct.call] 3), so it takes no lvalue but a
-    // function: `Optional o(position)` is by `Optional(const T&)`, never an Optional<Position&> by `Optional(T&&)`.
-    bool lvalueRefused = false;
-    for (size_t i = 0; i < argTypes.size() && !ctor->params.empty(); ++i)
-    {
-      const size_t p = std::min(i, size_t(ctor->params.size() - 1)); // (a pack's pattern for each of its elements)
-      const Ty* pattern = p < ft->args.size() ? ft->args[p] : nullptr;
-      lvalueRefused = lvalueRefused || (pattern && pattern->kind == TyKind::RRef && pattern->inner->kind == TyKind::Param &&
-                                        std::find(cls->templateParams.begin(), cls->templateParams.end(), pattern->inner->decl) != cls->templateParams.end() &&
-                                        argTypes[i] && argTypes[i]->kind == TyKind::LRef && argTypes[i]->inner->kind != TyKind::Function);
-    }
-    if (lvalueRefused)
-      continue;
-    Subst d = outer;
-    if (!argumentFormsFit(cls->templateParams, ctor, ft, argTypes, d, d.pairs.size()) || !argumentFormsFit(ctor->templateParams, ctor, ft, argTypes, d, d.pairs.size()))
-      continue;
-    deduceCall(ctor, ft, argTypes, d);
-    // A constructor template whose own parameters the arguments leave undeduced (and without
-    // a default) failed deduction: no candidate. `template<class PrototypeType> Set(StringView,
-    // ValueT PrototypeType::*, ValueT)` given a Cast would read ValueT off the last argument.
-    bool undeduced = false;
-    for (Decl* tp : ctor->templateParams)
-    {
-      auto* param = static_cast<TemplateParamDecl*>(tp);
-      undeduced = undeduced || (!d.find(tp) && !param->defaultArg && !param->isPack);
-    }
-    if (undeduced)
-      continue;
-    std::vector<const Ty*> args = outerArgs;
-    if (!argumentsFrom(d, args))
-      continue;
-    // The constructor's own parameters deduction leaves take their defaults, which its constraint may name (until
-    // 2026-11-29 it was checked without them and held: `Wrap w(2.5, 7)` took a constructor that takes no double).
-    if (!fillDefaultTemplateArgs(ctor, d))
-      continue;
-    bindUndeducedPacksEmpty(ctor, d); // (`template<typename... Others> Tup(Tup<Others...>&&)` given a `const char*`: Tup<>&&)
-    // `Box b = 5;`: an explicit constructor's guide is no candidate of a copy-initialization ([over.match.class.deduct]
-    // 3; an unmarked one's too, design.md "Explicit by default", rule 5). (After the
-    // class's defaults are in d: an explicit(cond) may read them.)
-    if (copyInit && isExplicit(ctor, &d))
-      continue;
-    // The guide's constraints, the class template's and the constructor's ([over.match.class.deduct]
-    // 1.1: `template<class T> requires Small<T> struct W { W(T); };` deduces nothing from a double);
-    // until 2026-11-08 neither was checked.
-    if (!classConstraintsHold(cls, d) || !constraintsHold(ctor, d))
-      continue;
-    bool ok = true;
-    DeductionCandidate candidate{ctor, substitute(ft, d), {}}; // (as a whole: `M&... values` becomes one parameter for each element)
-    for (size_t i = 0; i < argTypes.size() && i < candidate.type->args.size() && ok; ++i)
-    {
-      candidate.ranks.push_back(conversionRank(argTypes[i], candidate.type->args[i]));
-      ok = candidate.ranks.back() < NotViable;
-    }
-    // The better of all that take the arguments, as a call's functions ([over.match.class.deduct] 1). Until 2026-12-22 the
-    // first constructor decided: `GArray(type, size, noInitialization)` was a GArray whose allocator is a NoInitialization,
-    // by `GArray(const CPPType&, i64, Allocator = {})`, not by the constructor that names the class (Blender).
-    if (!ok || (best.f && !betterCandidate(candidate, best, argTypes) &&
-                !(bestConstructor && ctor->templateParams.empty() && !bestConstructor->templateParams.empty() && !betterCandidate(best, candidate, argTypes))))
-      continue;
-    best = std::move(candidate);
-    bestConstructor = ctor;
-    fromConstructor = std::move(args);
+  };
+  const Subst* around = outer.empty() ? nullptr : &outer;
+  // `L l = {1, 2, 3};`: the constructors and guides that take an InitializerList come first, given the list as their one
+  // argument, and the elements are the others' arguments only where none of them takes it ([over.match.list] 1).
+  if (list && list->isBraceList())
+  {
+    deduceFromGuides(cls, {list}, copyInit, true, around, candidates);
+    fromConstructors({list}, true);
+    if (!candidates.empty())
+      return bestCandidate(candidates, {list}, tied);
   }
-  // (the ranks: 3 is a derived-to-base conversion's; as good a guide comes before the copy deduction candidate, a
-  // constructor after it, [over.match.best] 2.10 and 2.11)
-  if (derivedFrom && (!best.f || best.ranks.empty() || best.ranks[0] > 3 || (best.ranks[0] == 3 && bestConstructor)))
-    return derivedFrom;
-  if (bestConstructor)
-    // (The arguments may pick a specialization: `W w(&a)` is W<int*>, an instance of W<T*> if there is one.)
-    return resolveSpecialization(types.classType(cls, Span<const Ty*>{fromConstructor.data(), uint32_t(fromConstructor.size())}), 0, true);
+  deduceFromGuides(cls, argTypes, copyInit, false, around, candidates);
+  fromConstructors(argTypes, false);
+  // `Fixed f(derived);`, an object of a class that derives from Fixed<8>: the copy of that base ([over.match.class.deduct] 1.3).
+  if (argTypes.size() == 1 && argTypes[0])
+    if (const Ty* a = types.unqualified(types.stripRef(argTypes[0])); a && a->kind == TyKind::Class && !a->isBraceList() && a->decl != cls && !types.isDependent(a))
+      if (Scope* scope = classScopeOf(a))
+      {
+        std::vector<const Ty*> bases;
+        instantiationsOfBase(a, scope, cls, 0, bases);
+        if (bases.size() == 1 && bases[0]->isKnown() && !types.isDependent(bases[0]))
+        {
+          DeductionCandidate copy{nullptr, types.function(bases[0], Span<const Ty*>{bases.data(), 1}, false), bases[0], {}, false};
+          if (candidateTakes(copy, argTypes))
+            candidates.push_back(std::move(copy));
+        }
+      }
+  if (!candidates.empty())
+    return bestCandidate(candidates, argTypes, tied);
   // A class of no constructor has the guide of `C()` ([over.match.class.deduct] 1.2).
-  if (!fromGuide && !hasConstructor && argTypes.empty())
+  if (!hasConstructor && argTypes.empty())
   {
     Subst d = outer;
     std::vector<const Ty*> args = outerArgs;
     if (argumentsFrom(d, args))
       return resolveSpecialization(types.classType(cls, Span<const Ty*>{args.data(), uint32_t(args.size())}), 0, true);
   }
-  return fromGuide;
+  return nullptr;
 }
 
 auto GlobalScope::Impl::deduceAggregateArgs(const Ty* primary, const std::vector<const Ty*>& argTypes) -> const Ty*
@@ -4194,7 +4224,15 @@ auto GlobalScope::Impl::deducedFromInitializer(const Ty* t, VariableDecl* v, con
       return nullptr;
     argTypes.push_back(argumentType(a, at, types));
   }
-  const Ty* deduced = deduceClassArgs(t, argTypes, !direct);
+  const Ty* list = nullptr;
+  if (v->init->kind == NodeKind::BraceInitExpr && !argTypes.empty() && static_cast<BraceInitExpr*>(v->init)->designators.empty())
+  {
+    // (as braceListType makes it of a list that the walk has typed)
+    const bool lvalues = types.stripRef(argTypes[0])->kind != TyKind::Array &&
+                         std::all_of(argTypes.begin(), argTypes.end(), [](const Ty* a) { return a->kind == TyKind::LRef; });
+    list = types.braceList(braceListDecl(), lvalues ? argTypes[0] : types.decay(argTypes[0]), Span<const Ty*>{argTypes.data(), uint32_t(argTypes.size())}, {});
+  }
+  const Ty* deduced = deduceClassArgs(t, argTypes, !direct, list);
   if (!deduced && v->init->kind == NodeKind::BraceInitExpr)
     deduced = deduceAggregateArgs(t, argTypes);
   return deduced;
