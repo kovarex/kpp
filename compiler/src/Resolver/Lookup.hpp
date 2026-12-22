@@ -286,8 +286,12 @@
   // A name in an alias's own definition, `using Option = Option<DataType>;` in a class deriving the
   // template, `typedef struct Pool<Titem> Pool;` in a class nested in Pool: not yet the alias (C++
   // declares it after its type), but what the class's bases or the enclosing scopes declare, or, of a block's alias, the
-  // block before it (locals: the locals where the name was found, the alias among them). A `using` alias or a typedef.
-  Lookup lookupPastAlias(Decl* alias, uint32_t symbol, const LocalStack* locals, int depth);
+  // block before it (locals: the locals where the name was found, the alias among them); and one that the alias's class
+  // qualifies, `using Context = typename Decoder<T>::Context;` in Decoder, what the bases declare. A `using` alias or a
+  // typedef.
+  Lookup lookupPastAlias(Decl* alias, const QualifiedName& name, const LocalStack* locals, int depth);
+  // Whether a lookup of the name that is the type written found the alias whose type it is.
+  static bool isOwnAlias(const Decl* found, const Type* written);
 
   // The namespaces argument-dependent lookup searches for an argument of type t: a class's or an
   // enumeration's innermost enclosing namespace, the global one too, and those of a class

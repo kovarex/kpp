@@ -729,10 +729,8 @@ auto GlobalScope::Impl::scopeOfType(Type* type, Scope* context, const LocalStack
       // An alias's own name in its type, as convertType has it: what is around the alias (`typedef struct Pool<Titem,
       // Tindex> Pool;` in a class nested in Pool, then `Pool::IterateWrapper<Titem>`: Pool's scope; until 2026-12-01 the
       // typedef itself, whose scope it was being asked for, so none).
-      if (l.decl && name.parts.size() == 1 &&
-          ((l.decl->kind == NodeKind::UsingAliasDecl && static_cast<UsingAliasDecl*>(l.decl)->type == type) ||
-           (l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef) && static_cast<VariableDecl*>(l.decl)->type == type)))
-        l = lookupPastAlias(l.decl, name.parts[0].symbol, locals, depth + 1);
+      if (isOwnAlias(l.decl, type))
+        l = lookupPastAlias(l.decl, name, locals, depth + 1);
       // `struct S : IntegralConstant<bool, true>`: arguments that pick a specialisation name
       // its scope, not the primary template's.
       if (l.decl && l.decl->kind == NodeKind::ClassDecl && !name.empty() && name.last().hasTemplateArgs && l.overloads)
@@ -2054,12 +2052,19 @@ auto GlobalScope::Impl::sameNameTogether(const Lookup& a0, const Lookup& b0, int
   return out;
 }
 
-auto GlobalScope::Impl::lookupPastAlias(Decl* alias, uint32_t symbol, const LocalStack* locals, int depth) -> Lookup
+auto GlobalScope::Impl::isOwnAlias(const Decl* found, const Type* written) -> bool
+{
+  return found && ((found->kind == NodeKind::UsingAliasDecl && static_cast<const UsingAliasDecl*>(found)->type == written) ||
+                   (found->kind == NodeKind::VariableDecl && (found->flags & DF_Typedef) && static_cast<const VariableDecl*>(found)->type == written));
+}
+
+auto GlobalScope::Impl::lookupPastAlias(Decl* alias, const QualifiedName& name, const LocalStack* locals, int depth) -> Lookup
 {
   Lookup out;
   Scope* s = lexicalScopeOf(alias);
-  if (!s || depth > 24)
+  if (!s || depth > 24 || name.empty())
     return out;
+  const uint32_t symbol = name.last().symbol;
   if (alias->parent && alias->parent->kind == NodeKind::FunctionDecl)
   {
     // An alias of a block: what the block and those around it declare before it, then what the function sees, whose scope s
@@ -2086,6 +2091,10 @@ auto GlobalScope::Impl::lookupPastAlias(Decl* alias, uint32_t symbol, const Loca
       if (lookupMember(b, symbol, out, depth + 1))
         return out;
   }
+  // (`using Context = typename Decoder<T>::Context;` in Decoder: the class's qualifier, which finds no more than its bases'
+  // member; until 2026-12-22 the alias itself, "nested more than 4096 deep")
+  if (name.parts.size() > 1 || name.typeQualifier)
+    return out;
   if (Scope* ns = s->privateTo ? s->parent : nullptr)
   {
     // (a namespace's, which its file sees through its view of it: around a private alias are the names of the namespace that

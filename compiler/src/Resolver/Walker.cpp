@@ -4111,9 +4111,8 @@ auto GlobalScope::Impl::Walker::argumentsTemplate(NamedType* t, const Lookup& fo
   // `using Option = Option<DataType>;` names the base's member template Option (the game's LuaEventFiltersInstance).
   Lookup l = found;
   bool alias = l.decl->kind == NodeKind::UsingAliasDecl || (l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef));
-  if (alias && t->name.parts.size() == 1 &&
-      (t->elaborated || (l.decl->kind == NodeKind::UsingAliasDecl ? static_cast<UsingAliasDecl*>(l.decl)->type : static_cast<VariableDecl*>(l.decl)->type) == t))
-    l = impl.lookupPastAlias(l.decl, t->name.parts[0].symbol, &locals, 0);
+  if (alias && ((t->elaborated && t->name.parts.size() == 1) || Impl::isOwnAlias(l.decl, t)))
+    l = impl.lookupPastAlias(l.decl, t->name, &locals, 0);
   if (!l.decl)
     return nullptr;
   Decl* def = l.decl->kind == NodeKind::ClassDecl && l.scope && l.scope->owner && l.scope->kind == ScopeKind::Class ? l.scope->owner : l.decl;

@@ -3218,10 +3218,8 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       // type, and each call through it was codegen's "a call that did not resolve"). And an elaborated name with template
       // arguments names a class template's instance, never an alias found first (C++ finds none such, [dcl.type.elab] 4):
       // `template <struct Pool<Titem, Tindex> *Tpool>` of that class.
-      if (aliasFound() && n->name.parts.size() == 1 &&
-          ((n->elaborated && n->name.parts[0].hasTemplateArgs) ||
-           (l.decl->kind == NodeKind::UsingAliasDecl ? static_cast<UsingAliasDecl*>(l.decl)->type : static_cast<VariableDecl*>(l.decl)->type) == t))
-        l = lookupPastAlias(l.decl, n->name.parts[0].symbol, ctx.locals, depth + 1);
+      if (aliasFound() && ((n->elaborated && n->name.parts.size() == 1 && n->name.parts[0].hasTemplateArgs) || isOwnAlias(l.decl, t)))
+        l = lookupPastAlias(l.decl, n->name, ctx.locals, depth + 1);
       if (n->name.parts.size() >= 2 && !n->name.last().hasTemplateArgs && n->name.parts[n->name.parts.size() - 2].hasTemplateArgs)
       {
         // `Num<I>::Type` with I still a parameter: the member of whichever specialisation the
