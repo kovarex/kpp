@@ -156,6 +156,12 @@
   // operators are the file's beside the global ones otherwise, as C++ overloads a source file's static
   // operator with those its headers declare.
   void hideGlobalsRedeclared(std::vector<Entry>& all, Scope* own);
+  // Whether narrower, a function of one audience, hides wider, one of its name and a wider audience (design.md 15): it has
+  // wider's parameters, a template wider's own template parameters and constraints too.
+  bool hidesOfItsParameters(FunctionDecl* narrower, FunctionDecl* wider);
+  // Whether g, declared beside d (forEachDeclarationOf), may be of the entity d declares, its definition or a specialization of
+  // it: what a file's private function is, is in that file, and a package's or a library's in its files. (A list's: as before.)
+  bool withinAudienceOf(const Decl* d, const Decl* g);
 
   // The candidates of a call whose ordinary lookup found the private functions of the file it is written in (l, found
   // in that file's private scope, design.md 15): those and the functions of the name in the scope the private scope

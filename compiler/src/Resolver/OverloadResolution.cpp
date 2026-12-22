@@ -4664,7 +4664,10 @@ auto GlobalScope::Impl::writtenDifference(const FunctionDecl* f, Decl* cls, cons
 
 auto GlobalScope::Impl::definesDeclaration(FunctionDecl* def, FunctionDecl* declaration, Decl* cls) -> bool
 {
-  if (def == declaration || def->templateParams.empty())
+  // (A plain function's type tells it from its overloads, but for the library's types in the C++ that the converter reads,
+  // which has none of the library: `void put(const std::vector<int>&)` beside `void put(const std::vector<std::string>&)`.
+  // Until 2026-12-22 the first definition of the two was both declarations', which took the default arguments of both.)
+  if (def == declaration || (def->templateParams.empty() && !mentionsUnknown(matchedType(declaration))))
     return true;
   const uint32_t special = DF_Constructor | DF_Destructor | DF_Conversion;
   std::vector<FunctionDecl*> others;
@@ -4708,7 +4711,7 @@ auto GlobalScope::Impl::definesAgain(FunctionDecl* a, FunctionDecl* b, Decl* cls
   const uint32_t compared = DF_Const | DF_Volatile | DF_Constructor | DF_Destructor | DF_Conversion;
   if (a->params.size() != b->params.size() || (a->flags & compared) != (b->flags & compared) || a->refQualifier != b->refQualifier)
     return false;
-  if (a->parent == cls || b->parent == cls)
+  if (cls && (a->parent == cls || b->parent == cls))
   {
     // (defined in its class and again outside it; a specialization for one instance is none of the template's member)
     FunctionDecl* outside = a->parent == cls ? b : a;

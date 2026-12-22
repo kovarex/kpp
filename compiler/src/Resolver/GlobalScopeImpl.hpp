@@ -646,10 +646,13 @@ namespace resolver_detail
 
     const Subst* get() const { return aligned ? &before : nullptr; }
 
-    // Those of params given args so far, one each in order (`args[k]` for `params[k]`).
-    static EarlierArguments of(Span<Decl*> params, Span<const Ty* const> args)
+    // Those of params given args so far, one each in order (`args[k]` for `params[k]`), after those of the class around a
+    // member template, whose parameters a constant parameter's type may name as well.
+    static EarlierArguments of(Span<Decl*> params, Span<const Ty* const> args, const Subst* around = nullptr)
     {
       EarlierArguments e;
+      if (around)
+        e.before = *around;
       for (size_t k = 0; k < args.size() && k < params.size(); ++k)
         e.add(params[k], args[k]);
       return e;

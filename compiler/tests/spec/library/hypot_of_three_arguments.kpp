@@ -1,0 +1,16 @@
+// spec: std::hypot of three arguments (C++17) is a vector's length: a float for floats, else a double, with no overflow or underflow of the squares on the way, infinite where a part is
+// found by converting Blender: ceres' `hypot(x.a, y.a, z.a)` of its jets and mantaflow's norm of a Vector3D ("no hypot takes (const float, const float, const float)")
+i32 main()
+{
+  auto whole = std::hypot(2.0, 3.0, 6.0);
+  auto single = std::hypot(2.0f, -3.0f, 6.0f);
+  auto ofIntegers = std::hypot(1, 4, 8);
+  auto mixed = std::hypot(2.0f, 3, 6.0);
+  std::println(whole, " ", single, " ", ofIntegers, " ", mixed);
+  std::println(std::isSame<decltype(whole), f64>, " ", std::isSame<decltype(single), f32>, " ", std::isSame<decltype(ofIntegers), f64>, " ",
+               std::isSame<decltype(mixed), f64>, " ", std::isSame<decltype(std::hypot(2.0f, 3.0f, 6)), f64>);
+  const f64 large = std::hypot(2e300, 3e300, 6e300) / 1e300, small = std::hypot(2e-300, 3e-300, 6e-300) / 1e-300;
+  std::println(std::abs(large - 7) < 1e-9, " ", std::abs(small - 7) < 1e-9, " ", std::hypot(0.0, -0.0, 0.0), " ", std::hypot(0.0, 0.0, -5.0));
+  std::println(std::isinf(std::hypot(1.0, -std::Limits<f64>::infinity(), 2.0)), " ", std::isnan(std::hypot(1.0f, std::Limits<f32>::quiet_NaN(), 2.0f)));
+  return 0;
+}

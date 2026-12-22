@@ -2430,13 +2430,16 @@ Decl* GlobalScope::definitionOf(Decl* d)
     }
     else if (!cls && f->name.parts.size() == 1)
     {
-      // A free function declared and defined separately: find the entry with a body.
+      // A free function declared and defined separately: find the entry with a body. (Of its audience: until 2026-12-22 a
+      // file's private function without a definition ran the program's of its parameters, silently.)
       uint32_t symbol = impl->functionSymbol(f->name);
       const Ty* ft = impl->matchedType(f);
+      // (one of a plain function's type is its definition, but where a part of the type is not known: definesDeclaration)
+      const bool several = !f->templateParams.empty() || Impl::mentionsUnknown(ft);
       std::vector<FunctionDecl*> bodies;
       impl->forEachDeclarationOf(f, symbol, [&](Decl* d)
       {
-        if ((bodies.empty() || !f->templateParams.empty()) && d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->body &&
+        if ((bodies.empty() || several) && d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->body && impl->withinAudienceOf(f, d) &&
             Impl::isFunctionSpecialization(static_cast<FunctionDecl*>(d)) == specialization && impl->typeAs(static_cast<FunctionDecl*>(d), f) == ft)
           bodies.push_back(static_cast<FunctionDecl*>(d));
       });

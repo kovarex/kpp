@@ -2289,6 +2289,17 @@
       return UINT32_MAX;
     }
 
+    // Whether the `)` at token i ends a `decltype(...)`, a type.
+    bool endsDecltype(uint32_t i) const
+    {
+      for (uint32_t k = i + 1, depth = 0; k-- > 0;)
+        if (toks[k].is(P::RParen))
+          ++depth;
+        else if (toks[k].is(P::LParen) && --depth == 0)
+          return k > 0 && toks[k - 1].is(Kw::decltype_);
+      return false;
+    }
+
     bool declaredNameAt(uint32_t i) const
     {
       if (i == 0 || nameExprTokens.count(i) || directiveNameAt(i) || (toks[i - 1].is(Kw::using_) && i + 1 < toks.size() && toks[i + 1].is(P::ColonColon)))
@@ -2303,9 +2314,26 @@
                         (before.is(Kw::void_) || before.is(Kw::bool_) || before.is(Kw::char_) || before.is(Kw::char8_t_) || before.is(Kw::char16_t_) ||
                          before.is(Kw::char32_t_) || before.is(Kw::wchar_t_) || before.is(Kw::short_) || before.is(Kw::int_) || before.is(Kw::long_) ||
                          before.is(Kw::float_) || before.is(Kw::double_) || before.is(Kw::signed_) || before.is(Kw::unsigned_) || before.is(Kw::auto_)));
-      return afterType && i + 1 < toks.size() &&
+      return (afterType || before.is(P::RParen)) && i + 1 < toks.size() &&
              (toks[i + 1].is(P::LParen) || toks[i + 1].is(P::Semi) || toks[i + 1].is(P::Assign) || toks[i + 1].is(P::LBrace) ||
-              toks[i + 1].is(P::LBracket) || toks[i + 1].is(P::Comma) || toks[i + 1].is(P::Colon) || toks[i + 1].is(P::RParen));
+              toks[i + 1].is(P::LBracket) || toks[i + 1].is(P::Comma) || toks[i + 1].is(P::Colon) || toks[i + 1].is(P::RParen)) &&
+             (afterType || endsDecltype(i - 1)); // (`decltype(auto) fmax(...)`, until 2026-12-22 written `::fmax`, as a call of C's)
+    }
+    // Whether the name at token n is `remove` called with one argument, `remove(path)`: C's of <cstdio>, where <algorithm>'s
+    // takes three, which kpp's `std::remove` is alone.
+    bool cRemoveAt(uint32_t n) const
+    {
+      if (n + 2 >= toks.size() || spelling(n) != "remove" || !toks[n + 1].is(P::LParen))
+        return false;
+      uint32_t j = n + 2;
+      for (int depth = 0; j < toks.size(); ++j)
+        if (toks[j].is(P::LParen) || toks[j].is(P::LBrace) || toks[j].is(P::LBracket))
+          ++depth;
+        else if ((toks[j].is(P::RParen) || toks[j].is(P::RBrace) || toks[j].is(P::RBracket)) && depth-- == 0)
+          break;
+        else if (depth == 0 && toks[j].is(P::Comma))
+          return false;
+      return j > n + 2;
     }
     // The name at token i is a member reached through `.`, or a method called through `->`
     // (`immediateContext->Map(...)`, a COM method): not the game's class of that name, so none of the
@@ -6105,9 +6133,14 @@
         if (uint32_t stdName = stdNameOfUsing(i); stdName != UINT32_MAX)
         {
           // `using std::ostream;`: the declaration goes and the name's later uses, to the end of the block it is in
-          // (the file's end at file scope), are written as the library's (std::OutStream).
+          // (the file's end at file scope), are written as the library's (std::OutStream). A name that stdNames has not, and
+          // that is not C's (below), is written as `std::NAME` itself is, as it stands: kpp's library may have it (midpoint,
+          // until 2026-12-22 written bare or `::midpoint`, which nothing declares), else the error names it.
           std::string name(spelling(stdName));
-          if (auto known = stdNames.find(name); known != stdNames.end())
+          auto known = stdNames.find(name);
+          if (known == stdNames.end())
+            todo(t.offset, "using std::" + name + ": a std name the converter has no kpp name for; the declaration is removed");
+          if (const std::string library = known != stdNames.end() ? known->second : cStandardLibraryName(name) ? std::string() : "std::" + name; !library.empty())
           {
             uint32_t end = stdName + 2;
             for (int depth = 0; end < toks.size(); ++end)
@@ -6116,7 +6149,7 @@
               else if (toks[end].is(P::RBrace) && depth-- == 0)
                 break;
             StdUsingName& used = stdUsingNames[name];
-            used.kppName = known->second;
+            used.kppName = library;
             used.begin = std::min(used.begin, t.offset);
             used.last = t.offset;
             used.lastEnd = end < toks.size() ? toks[end].offset : UINT32_MAX;
@@ -6124,10 +6157,11 @@
             // (Kept in a function's block where a call below it may find a function of the program by an argument, as C++
             // looks for one: leftToArguments.)
             bool kept = false;
-            if (spelling(i + 1) == "std" && known->second == "std::" + name &&
+            if (spelling(i + 1) == "std" && library == "std::" + name &&
                 std::any_of(bodyBlocks.begin(), bodyBlocks.end(), [&](const BodyBlock& b) { return b.begin < t.offset && t.offset < b.end; }))
               for (uint32_t k = stdName + 2; k < end && !kept; ++k)
-                kept = toks[k].getKind() == TokenKind::Identifier && spelling(k) == name && (mayFindByArgument(name, k) || foundBesideMember(name, k));
+                kept = toks[k].getKind() == TokenKind::Identifier && spelling(k) == name && !cRemoveAt(k) &&
+                       (mayFindByArgument(name, k) || foundBesideMember(name, k));
             if (kept)
               keptStdUsings.push_back({name, t.offset, used.lastEnd});
             else
@@ -6137,14 +6171,11 @@
             i = stdName + 1;
             continue;
           }
-          // One the converter has no kpp name for goes too, with its TODO, and its uses are written as `std::NAME` is: NAME,
-          // or `::NAME` where a closer declaration of the name would find another (shadowedAt), so that they find the
-          // global of the name, kpp's std having <cmath>'s as C's (`using std::ldexp; return ldexp(x, e);` in Eigen's
-          // numext, beside its own template ldexp, which a bare call would be, calling itself), or are not declared
-          // (setw). (Until 2026-12-19 it was kept, and the token pass wrote glog's `using std::setw;` as `using setw;`, a
-          // using-declaration of nothing, which made setw count as declared in every file of the program and hid Imath's
-          // 20 uses of it from the check, to fail at code generation.)
-          todo(t.offset, "using std::" + name + ": a std name the converter has no kpp name for; the declaration is removed");
+          // One of C's goes too, and its uses are written as `std::NAME` is: NAME, or `::NAME` where a closer declaration of
+          // the name would find another (shadowedAt), so that they find the global of the name, kpp's std having <cmath>'s
+          // as C's (`using std::ldexp; return ldexp(x, e);` in Eigen's numext, beside its own template ldexp, which a bare
+          // call would be, calling itself). (Until 2026-12-19 it was kept, and the token pass wrote `using std::NAME;` as
+          // `using NAME;`, a using-declaration of nothing, which made NAME count as declared in every file of the program.)
           uint32_t end = stdName + 2;
           for (int depth = 0; end < toks.size(); ++end)
             if (toks[end].is(P::LBrace))
@@ -6205,13 +6236,15 @@
               counts.add("calls of the program's function found by an argument beside a std using-declaration left bare");
               continue;
             }
-            if (used->second.global)
+            const bool cRemove = cRemoveAt(i); // (`using std::remove; remove(path);`: C's)
+            if (used->second.global || cRemove)
             {
-              if (shadowedAt(used->second.kppName, t.offset))
+              const std::string global(spelling(i));
+              if (shadowedAt(global, t.offset) || (cRemove && stdUsingHoldsAt(global, t.offset)))
               {
-                if (leftToArguments(std::string(spelling(i)), i, "::"))
+                if (!cRemove && leftToArguments(global, i, "::"))
                   continue;
-                replace(t.offset, t.length, "::" + used->second.kppName);
+                replace(t.offset, t.length, "::" + global);
                 counts.add("std names of using-declarations with no kpp name qualified as global");
               }
               continue;
@@ -6622,7 +6655,7 @@
           const uint32_t n = qualifiedStd ? i + 2 : qualifiedOther != UINT32_MAX ? qualifiedOther : i;
           std::string name(spelling(n));
           // (a call that may find a function of the program by an argument beside the library's: leftToArguments)
-          if (auto known = n == i ? stdNames.find(name) : stdNames.end(); known != stdNames.end())
+          if (auto known = n == i && !cRemoveAt(n) ? stdNames.find(name) : stdNames.end(); known != stdNames.end())
             if (const std::string scope = scopeBefore(known->second, name); !scope.empty() && leftToArguments(name, i, scope))
               continue;
           if (qualifiedOther != UINT32_MAX)
@@ -6975,26 +7008,16 @@
             }
             counts.add("std::chrono::" + std::string(spelling(n + 2)) + " (no mapping)");
           }
-          if (name == "remove" && n + 2 < toks.size() && toks[n + 1].is(P::LParen))
+          if (cRemoveAt(n))
           {
-            // `std::remove(path)` of <cstdio>, of one argument (<algorithm>'s takes three): C's remove, which kpp's
-            // library declares as C's (clib/CStdio.kpp).
-            uint32_t j = n + 2;
-            bool comma = false;
-            for (int depth = 0; j < toks.size(); ++j)
-              if (toks[j].is(P::LParen) || toks[j].is(P::LBrace) || toks[j].is(P::LBracket))
-                ++depth;
-              else if ((toks[j].is(P::RParen) || toks[j].is(P::RBrace) || toks[j].is(P::RBracket)) && depth-- == 0)
-                break;
-              else if (depth == 0 && toks[j].is(P::Comma))
-                comma = true;
-            if (!comma && j > n + 2)
-            {
-              replace(t.offset, endOffset(n) - t.offset, "remove");
-              counts.add("std::remove of one argument written as C's remove");
-              i = n;
-              continue;
-            }
+            // `std::remove(path)`: C's remove, which kpp's library declares as C's (clib/CStdio.kpp), `::remove` where a
+            // nearer declaration of the name would be found (until 2026-12-22 bare there too: `bool remove(const std::string&
+            // path) { return std::remove(path.c_str()) == 0; }` in a namespace called itself without an end, silently).
+            const std::string to = shadowedAt(name, t.offset) || stdUsingHoldsAt(name, t.offset) ? "::remove" : "remove";
+            replace(t.offset, endOffset(n) - t.offset, to);
+            counts.add("std::remove of one argument written as C's remove");
+            i = n;
+            continue;
           }
           auto it = stdNames.find(name);
           // (A name stdNames has not keeps its `std::`, unless it is C's (cStandardLibraryName): written bare, it took a

@@ -1,0 +1,37 @@
+// spec: a member of the class or enumeration that a type trait gives is named through the trait, `std::Decay<T>::value_type`, as through an alias of it: a type, a static member, a member function and an enumerator, of a template's instance and of known arguments, the library's own traits (`std::Conditional`) as the built-in ones
+// found by converting Blender: BKE_list's `using T = typename std::decay_t<ContainerT>::value_type;` ("'std::Decay' is not declared")
+template<typename T> struct Items
+{
+  using value_type = T;
+  static constexpr i32 count = 4;
+  static i32 make() { return 6; }
+  enum class Kind { A, B };
+};
+struct Others
+{
+  using value_type = i64;
+  static constexpr i32 count = 5;
+  static i32 make() { return 7; }
+};
+enum class Level { Low, High };
+template<typename C> usize first(C &&c)
+{
+  (void)c;
+  using T = std::Decay<C>::value_type;
+  T made = 5;
+  return sizeof(T) * 10 + usize(made);
+}
+template<typename C> std::RemoveCvRef<C>::value_type last(C &&) { return 3; }
+template<typename T> i32 named() { return std::Decay<T>::count * 100 + std::RemoveReference<T>::make() * 10 + i32(std::Decay<T>::Kind::B); }
+template<typename T> bool high(T v) { return v == std::Decay<T>::High; }
+template<bool B> i32 picked() { return i32(sizeof(std::Conditional<B, Items<i32>, Others>::value_type)) * 10 + std::Conditional<B, Items<i32>, Others>::make(); }
+i32 main()
+{
+  Items<i16> items;
+  const Items<f64> others;
+  std::println(first(items), " ", first(others), " ", first(Others()), " ", last(items), " ", sizeof(last(others)));
+  std::println(named<Items<u8> &>(), " ", high(Level::High), " ", high(Level::Low), " ", picked<true>(), " ", picked<false>());
+  using Known = std::Decay<const Others &>::value_type;
+  std::println(sizeof(Known), " ", std::Decay<const Others &>::count, " ", std::isSame<std::RemoveCvRef<Items<u8> &>::value_type, u8>);
+  return 0;
+}

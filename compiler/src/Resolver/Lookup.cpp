@@ -597,9 +597,24 @@ auto GlobalScope::Impl::hideGlobalsRedeclared(std::vector<Entry>& all, Scope* ow
                 return false;
               auto* f = static_cast<FunctionDecl*>(e.decl);
               return homeScope(f) == own->parent &&
-                     std::any_of(privates.begin(), privates.end(), [&](FunctionDecl* p) { return sameFunction(p, f, true); });
+                     std::any_of(privates.begin(), privates.end(), [&](FunctionDecl* p) { return hidesOfItsParameters(p, f); });
             }),
             all.end());
+}
+
+auto GlobalScope::Impl::hidesOfItsParameters(FunctionDecl* narrower, FunctionDecl* wider) -> bool
+{
+  // (sameFunction takes two definitions of a template for two functions. Until 2026-12-22 nothing hid the wider template, so
+  // that each call in the narrower one's file was "ambiguous".)
+  return sameFunction(narrower, wider, true) || (!narrower->templateParams.empty() && definesAgain(narrower, wider, nullptr));
+}
+
+auto GlobalScope::Impl::withinAudienceOf(const Decl* d, const Decl* g) -> bool
+{
+  if (d->filePrivate)
+    return g->file == d->file;
+  const Audience* a = audienceOfDecl(d);
+  return !a || a->listIn || (g->file && a->holds(g->file->audience));
 }
 
 auto GlobalScope::Impl::privateBesideGlobals(const Lookup& l, uint32_t symbol, int depth) -> Lookup
@@ -674,7 +689,7 @@ auto GlobalScope::Impl::privateBesideGlobals(const Lookup& l, uint32_t symbol, i
       if (!hidden && e.decl && e.decl->kind == NodeKind::FunctionDecl && homeScope(static_cast<FunctionDecl*>(e.decl)) == setLevels[i])
         for (const Entry& n : all)
           if (n.decl && n.decl->kind == NodeKind::FunctionDecl && (n.decl->filePrivate || (n.decl->audience && n.decl->audience != AUDIENCE_List)) &&
-              sameFunction(static_cast<FunctionDecl*>(n.decl), static_cast<FunctionDecl*>(e.decl), true))
+              hidesOfItsParameters(static_cast<FunctionDecl*>(n.decl), static_cast<FunctionDecl*>(e.decl)))
           {
             hidden = true;
             break;
@@ -3884,11 +3899,27 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       lookupInScopeOrPrivate(current, context, part.symbol, step, depth, locals);
       if (currentTy)
         lookupThroughBaseInstances(currentTy, part.symbol, step, depth); // `G<0>::type` with G<N> : E<N> and E<0> a specialisation
-      if (step.found == Found::No)
-        return {};
     }
     else
       step = lookupUnqualified(part.symbol, context, locals, depth, !last);
+    // `std::Decay<C>::value_type`: a type trait that the library does not declare, the checker's own, is the type it gives: the
+    // rest of the name inside that. (Until 2026-12-22 "'std::Decay' is not declared", where `using D = std::Decay<C>;` and then
+    // `D::value_type` was right, and so was a constant named so.)
+    if (step.found == Found::No && !last && part.hasTemplateArgs && isTypeTraitName(part.symbol))
+    {
+      NamedType written{};
+      written.kind = NodeKind::NamedType;
+      written.name = name;
+      written.name.parts.count = uint32_t(i + 1);
+      const Ty* made = typeTraitPart(written.name, context, locals, depth + 1) ? convertType(&written, own, depth + 1) : nullptr;
+      made = made && made->isKnown() && !types.isDependent(made) && !mentionsUnknown(made) ? types.unqualified(made) : nullptr;
+      Scope* inside = !made ? nullptr : made->kind == TyKind::Class ? classScopeOf(made) : made->kind == TyKind::Enum && made->decl ? made->decl->ownScope : nullptr;
+      if (!inside)
+        return {};
+      current = inside;
+      currentTy = made->kind == TyKind::Class ? made : nullptr;
+      continue;
+    }
     if (step.found == Found::No)
       return {};
     if (step.found == Found::Dependent)

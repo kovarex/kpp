@@ -1555,6 +1555,9 @@
     // empty where it cannot (a partial specialization's own arguments, a function type); and the namespaces and
     // classes before a name declared in d (`CircuitNetworkHelper::`), none where they cannot be written.
     std::string kppSpelling(const Ty* t, int depth = 0);
+    // An enumeration's value as a template argument is written: its first enumerator of that value, `eAlpha::Premultiplied`
+    // (until 2026-12-22 the number, `ColorSceneLinear4f<1>`, which no enumeration's parameter takes).
+    std::string kppEnumeratorSpelling(const Ty* type, int64_t value, int depth);
     // Class or enumeration d of an instance with these arguments (as a Ty's, effectiveParams'), as kpp code writes it:
     // a member of a class template's instance after that instance (`game::Timer<i32>::Box<f64>`, the enclosing
     // instance's arguments first), a full specialization by its template and the arguments it writes (`Order<void>`).
