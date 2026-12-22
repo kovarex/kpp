@@ -676,10 +676,12 @@
 
   const Ty* typeAs(FunctionDecl* candidate, FunctionDecl* f);
 
-  // f's declared type as typeAs gives a definition's, for comparing the two: through the same
-  // substitution (its parameters as themselves), so that a member of a dependent instance
-  // (`Vector<VertexT*>::iterator`) is resolved alike on both sides.
+  // f's declared type as typeAs gives a definition's, for comparing the two: settled too, so that a member of a
+  // dependent instance (`Vector<VertexT*>::iterator`) is resolved alike on both sides.
   const Ty* matchedType(FunctionDecl* f);
+  // A template's type t with each name of a member type that it writes entered where the parameters do not decide it
+  // (`typename PlainDiagonal<M>::type`), and those that what it names writes: the one form of two that are compared.
+  const Ty* settledType(const Ty* t);
 
   void deduceCall(FunctionDecl* f, const Ty* fnTy, const std::vector<const Ty*>& argTypes, Subst& out);
 

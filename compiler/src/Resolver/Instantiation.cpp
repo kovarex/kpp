@@ -5985,19 +5985,32 @@ auto GlobalScope::Impl::typeAs(FunctionDecl* candidate, FunctionDecl* f) -> cons
     s.pairs.push_back({candidate->templateParams[i], types.param(classParams[i])});
   for (size_t i = 0; i < f->templateParams.size(); ++i)
     s.pairs.push_back({candidate->templateParams[classParams.size() + i], types.param(f->templateParams[i])});
-  return s.pairs.empty() ? t : substitute(t, s);
+  return s.pairs.empty() ? t : settledType(substitute(t, s));
+}
+
+auto GlobalScope::Impl::settledType(const Ty* t) -> const Ty*
+{
+  Subst entering; // (of no parameter: what substitute does with the names of member types)
+  entering.pairs.push_back({nullptr, nullptr});
+  // A step enters the names that t writes, `QR<M>::Sequence` or `PlainDiagonal<M>::type`, and gives what they name as that is
+  // written, whose arguments may name such types in turn: until nothing changes. (Until 2026-12-22 one step, on each side:
+  // `typename QR<M>::Sequence QR<M>::q() const`, a typedef of `Seq<M, typename PlainDiagonal<M>::type>`, had that one's
+  // argument unentered where the declaration's was entered, and matched no declaration in QR.)
+  for (int step = 0; step < 8; ++step)
+  {
+    const Ty* next = substitute(t, entering);
+    if (next == t)
+      break;
+    t = next;
+  }
+  return t;
 }
 
 auto GlobalScope::Impl::matchedType(FunctionDecl* f) -> const Ty*
 {
   const Ty* t = declaredTypeOf(f, nullptr, 0);
-  Subst s;
-  if (f->parent && (f->parent->kind == NodeKind::ClassDecl || f->parent->kind == NodeKind::EnumDecl))
-    for (Decl* p : effectiveParams(f->parent))
-      s.pairs.push_back({p, types.param(p)});
-  for (Decl* p : f->templateParams)
-    s.pairs.push_back({p, types.param(p)});
-  return s.pairs.empty() ? t : substitute(t, s);
+  const bool ofClass = f->parent && (f->parent->kind == NodeKind::ClassDecl || f->parent->kind == NodeKind::EnumDecl);
+  return f->templateParams.empty() && !(ofClass && !effectiveParams(f->parent).empty()) ? t : settledType(t);
 }
 
 auto GlobalScope::Impl::deduceCall(FunctionDecl* f, const Ty* fnTy, const std::vector<const Ty*>& argTypes, Subst& out) -> void

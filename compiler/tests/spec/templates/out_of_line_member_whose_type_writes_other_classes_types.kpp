@@ -1,0 +1,65 @@
+// spec: an out-of-line definition of a class template's member finds its declaration where the type it names is the class's typedef of an instance whose arguments are member types themselves (`typedef Seq<M, typename PlainDiagonal<M>::type> SeqType;`, `typename QR<M>::SeqType QR<M>::q() const`): each of those types is entered, however deep, in a result, a parameter, a reference, a constant's type and a nested class's member, with the parameters named as the class names them and otherwise; two overloads whose types differ only in such an argument stay two
+// found by Blender's conversion (2026-12-22, Eigen's ColPivHouseholderQR::householderQ, CompleteOrthogonalDecomposition::householderQ and MatrixBase::hnormalized: "matches no declaration")
+template<typename M> struct PlainDiagonal { using type = M::Diagonal; };
+template<typename M> struct PlainRow { using type = PlainDiagonal<M>::type::Row; };
+template<typename T> struct RemoveAll { using type = T; };
+template<typename T> using RemoveAllType = RemoveAll<T>::type;
+template<typename M, typename H> struct Seq { M m; H h; };
+
+struct Row { i32 r = 9; };
+struct Conjugate { i32 c = 5; };
+struct Diagonal { using Conjugated = Conjugate; using Row = ::Row; i32 d = 3; };
+struct Matrix { using Diagonal = ::Diagonal; i32 a = 7; };
+
+template<typename M_, typename Index_ = i32> class QR
+{
+public:
+  typedef M_ M;
+  typedef Index_ Index;
+  typedef PlainDiagonal<M>::type Coefficients;
+  typedef Seq<M, RemoveAllType<Coefficients::Conjugated>> SeqType;
+  typedef Seq<M, Coefficients> PlainType;
+  typedef Seq<Seq<M, PlainRow<M>::type>, Index> DeepType;
+  SeqType q() const;
+  const PlainType& plain(const PlainType& from) const;
+  DeepType deep(DeepType* out);
+  static i32 which(const Seq<M, typename PlainDiagonal<M>::type>& x);
+  static i32 which(const Seq<M, typename PlainRow<M>::type>& x);
+  static const Seq<M, typename PlainRow<M>::type> constant;
+
+  struct Inner
+  {
+    PlainType held;
+    PlainType get() const;
+  };
+};
+
+template<typename M, typename Index>
+typename QR<M, Index>::SeqType QR<M, Index>::q() const { return SeqType(); }
+template<typename X, typename I>
+const typename QR<X, I>::PlainType& QR<X, I>::plain(const PlainType& from) const { return from; }
+template<typename X, typename I>
+typename QR<X, I>::DeepType QR<X, I>::deep(typename QR<X, I>::DeepType* out)
+{
+  out->h = 4;
+  return *out;
+}
+template<typename X, typename I> i32 QR<X, I>::which(const Seq<X, typename PlainDiagonal<X>::type>& x) { return x.h.d; }
+template<typename X, typename I> i32 QR<X, I>::which(const Seq<X, typename PlainRow<X>::type>& x) { return x.h.r; }
+template<typename X, typename I> const Seq<X, typename PlainRow<X>::type> QR<X, I>::constant = {};
+template<typename X, typename I> typename QR<X, I>::PlainType QR<X, I>::Inner::get() const { return this.held; }
+
+i32 main()
+{
+  QR<Matrix> qr;
+  std::println(qr.q().m.a, " ", qr.q().h.c);
+  QR<Matrix>::PlainType plain;
+  plain.h.d = 11;
+  std::println(qr.plain(plain).h.d, " ", QR<Matrix>::which(plain), " ", QR<Matrix>::which(Seq<Matrix, Row>()));
+  QR<Matrix>::DeepType deep;
+  std::println(qr.deep(&deep).h, " ", deep.h, " ", deep.m.h.r, " ", QR<Matrix>::constant.h.r);
+  QR<Matrix>::Inner inner;
+  inner.held.h.d = 12;
+  std::println(inner.get().h.d);
+  return 0;
+}
