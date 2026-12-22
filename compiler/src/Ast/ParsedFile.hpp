@@ -84,6 +84,32 @@ struct ParsedFile
   // The audiences it is in (design.md 15): its package's, whose wider ones are the packages around it and then its
   // library's (set by the resolver's index; a file in no package: its library's).
   const struct Audience* audience = nullptr;
+  // A list of functions and classes written as an audience (design.md 15): `private(Inserter::update, Belt)` before a
+  // namespace's declaration, `private(Belt::drop):` on a class's label.
+  struct AudienceList
+  {
+    struct Name
+    {
+      QualifiedName name;
+      uint32_t token;
+      std::string text; // as written
+    };
+    std::vector<Name> names; // in the order written
+    Decl* in = nullptr;      // the class or the namespace's block it is written in; null at the top level
+    std::string shown;       // as a message names it: `Inserter::update and Belt`
+    std::string key;         // its names in one order, each once: lists of one key written in one namespace are one audience
+    const Audience* audience = nullptr; // what its names name (the resolver's index)
+
+    // `Inserter::update, Belt`
+    std::string written() const
+    {
+      std::string out;
+      for (const Name& n : names)
+        out += (out.empty() ? "" : ", ") + n.text;
+      return out;
+    }
+  };
+  std::vector<AudienceList> audienceLists; // Decl::audienceList is a list's number here, from 1
   // Each namespace it has a block of as it sees it, by the namespace's scope: likewise a scope of its `private` names there,
   // whose parent is the namespace's. And those of them that have a name, which a lookup consults at the namespace.
   std::vector<std::pair<Scope*, Scope*>> namespaceViews;

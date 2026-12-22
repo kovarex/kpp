@@ -1,0 +1,123 @@
+// spec: a compile server's builds after edits of the code that lists of functions and classes are, `private(Belt, crane) i32 limit()`, are incremental builds whose programs are a build from scratch's (`13 21 5`, then `14 21 5`, `24 41 5`, `24 41 45`, `24 61 45`, `24 61 45`, design.md 15): the body of a listed function, that of a function private to a list, a member function added to a listed class and an overload of a listed function that both name what is private to the list, and lines added above the lists
+// steps: incremental
+//--- step: the first build
+i32 main()
+{
+  Belt belt;
+  std::println(belt.drop(), " ", crane(2), " ", belt.idle());
+  return 0;
+}
+// expect: 13 21 5
+//--- file: limits.kpp
+private(Belt, crane) i32 limit() { return 10; }
+private(Belt, crane) const i32 STEP = 3;
+//--- file: machines.kpp
+struct Belt
+{
+  i32 drop() { return limit() + STEP; }
+  i32 idle() { return 5; }
+};
+
+i32 crane(i32 x) { return x * limit() + 1; }
+//--- step: a listed class's function's body edited
+i32 main()
+{
+  Belt belt;
+  std::println(belt.drop(), " ", crane(2), " ", belt.idle());
+  return 0;
+}
+// expect: 14 21 5
+//--- file: limits.kpp
+private(Belt, crane) i32 limit() { return 10; }
+private(Belt, crane) const i32 STEP = 3;
+//--- file: machines.kpp
+struct Belt
+{
+  i32 drop() { return limit() + STEP + 1; }
+  i32 idle() { return 5; }
+};
+
+i32 crane(i32 x) { return x * limit() + 1; }
+//--- step: the private function's body edited
+i32 main()
+{
+  Belt belt;
+  std::println(belt.drop(), " ", crane(2), " ", belt.idle());
+  return 0;
+}
+// expect: 24 41 5
+//--- file: limits.kpp
+private(Belt, crane) i32 limit() { return 20; }
+private(Belt, crane) const i32 STEP = 3;
+//--- file: machines.kpp
+struct Belt
+{
+  i32 drop() { return limit() + STEP + 1; }
+  i32 idle() { return 5; }
+};
+
+i32 crane(i32 x) { return x * limit() + 1; }
+//--- step: a member function added to the listed class, which names the private function
+i32 main()
+{
+  Belt belt;
+  std::println(belt.drop(), " ", crane(2), " ", belt.lift());
+  return 0;
+}
+// expect: 24 41 45
+//--- file: limits.kpp
+private(Belt, crane) i32 limit() { return 20; }
+private(Belt, crane) const i32 STEP = 3;
+//--- file: machines.kpp
+struct Belt
+{
+  i32 drop() { return limit() + STEP + 1; }
+  i32 idle() { return 5; }
+  i32 lift() { return 2 * limit() + this.idle(); }
+};
+
+i32 crane(i32 x) { return x * limit() + 1; }
+//--- step: an overload of the listed function added, which names it too
+i32 main()
+{
+  Belt belt;
+  std::println(belt.drop(), " ", crane(2.5), " ", belt.lift());
+  return 0;
+}
+// expect: 24 61 45
+//--- file: limits.kpp
+private(Belt, crane) i32 limit() { return 20; }
+private(Belt, crane) const i32 STEP = 3;
+//--- file: machines.kpp
+struct Belt
+{
+  i32 drop() { return limit() + STEP + 1; }
+  i32 idle() { return 5; }
+  i32 lift() { return 2 * limit() + this.idle(); }
+};
+
+i32 crane(i32 x) { return x * limit() + 1; }
+i32 crane(f64 x) { return i32(x + 0.5) * limit() + 1; }
+//--- step: lines added above the lists
+i32 main()
+{
+  Belt belt;
+  std::println(belt.drop(), " ", crane(2.5), " ", belt.lift());
+  return 0;
+}
+// expect: 24 61 45
+//--- file: limits.kpp
+// what the belts and the cranes may lift
+
+private(Belt, crane) i32 limit() { return 20; }
+private(Belt, crane) const i32 STEP = 3;
+//--- file: machines.kpp
+struct Belt
+{
+  i32 drop() { return limit() + STEP + 1; }
+  i32 idle() { return 5; }
+  i32 lift() { return 2 * limit() + this.idle(); }
+};
+
+i32 crane(i32 x) { return x * limit() + 1; }
+i32 crane(f64 x) { return i32(x + 0.5) * limit() + 1; }

@@ -1,0 +1,2 @@
+private i32 helper() { return 7; }
+i32 otherHelper() { return helper(); }

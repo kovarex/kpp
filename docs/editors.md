@@ -147,7 +147,7 @@ token (`occurrencesIn`, one walk of the file, cached until the next check), also
 | Request | Answer |
 |---|---|
 | `textDocument/hover` | the declaration as written (to its body or initializer; a type alias's type; a later declarator's own text, `i32 height` in `i32 width = 1, height = 2;`), its kind and qualified name, an expression's type, and the declaration's comments: the `//` lines and `/* */` or `/** */` blocks right above it (above its template header, attributes, `extern "C"`; no empty line between, none on the line of the code before them), and the comment after it on the line where it ends when it is written on that one line or the comment is marked as its (`/**<`, `///<`, `//!<`), without their marks; a definition with none has its declaration's (tests/lsp/comments). On `sizeof(T)` or `alignof(T)`'s keyword, its value (`sizeof(Big) == 144`), from the layouts the check's code generation gave the classes (none while errors stop code generation, or in a template where T has no value); on `static_assert`, whether it holds or fails, with a comparison's operand values (`fails: sizeof(Big) <= 256 (320 <= 256)`) (tests/lsp/constants). On `config::` names and library options, see "Cells". Markdown to a client that names it, plain text to the others |
-| `textDocument/definition` | a class's definition, a member function's or a static data member's out-of-line definition, else the declaration; on `This` (alone or as `This::`), the class or enum it names; on a class's name in a construction (`RidingState(direction)`, `T{a}`, `new T(a)`), the constructor overload resolution gives it, when the class declares one. In a file with parse errors (a line being typed), a name the check resolved nowhere is looked up by its spelling as completion looks it up (`A::B::name` among the scopes so named), each overload of a function so named (tests/lsp/scopes, tests/lsp/incomplete) |
+| `textDocument/definition` | a class's definition, a member function's or a static data member's out-of-line definition, else the declaration; on `This` (alone or as `This::`), the class or enum it names; on a class's name in a construction (`RidingState(direction)`, `T{a}`, `new T(a)`), the constructor overload resolution gives it, when the class declares one. In a file with parse errors (a line being typed), a name the check resolved nowhere is looked up by its spelling as completion looks it up (`A::B::name` among the scopes so named), each overload of a function so named (tests/lsp/scopes, tests/lsp/incomplete). On a name in an audience's list (`private(Belt::drop, Crane)`, design.md 15), the functions or the class it names; hover, references and rename take it as any name of theirs (tests/lsp/lists) |
 | `textDocument/declaration` | a definition's in-class declaration |
 | `textDocument/implementation` | on a class, its derived classes through every level; on a member function, its overrides in them (a function of its name and number of parameters, at its definition); on anything else, its definition |
 | `textDocument/typeDefinition` | the class or enum of a name's type, pointers, references and a `T^`'s UniquePtr taken off |
@@ -193,15 +193,16 @@ declares itself keeps its name (tests/lsp/unions). `This` is a keyword, not the 
 each `This` as written, and a rename started on it is refused ("rename Shape at its name"); through `This::count` the
 member renames as through `Shape::count`.
 
-A name the compiler did not resolve (a template's dependent name with no instance), a token that means the
-declaration in one instance and something else in another, or a use in the standard library makes the rename an
-error that names the place. It is refused too for an imported C or a standard library declaration, a constructor,
-destructor or operator, a virtual function (its overrides would keep the old name), C linkage, a new name that is no
-identifier or is a keyword, and a new name that would change what another name means: a member the class or a base
+A name the compiler did not resolve (a template's dependent name with no instance), a token that means the declaration
+in one instance and something else in another, or a use in the standard library makes the rename an error that names
+the place. It is refused too for an imported C or a standard library declaration, a constructor, destructor or
+operator, a virtual function (its overrides would keep the old name), C linkage, a new name that is no identifier or is
+a keyword, one of several functions that an audience's list names in one name (`private(Belt::drop)`, which would keep
+the old name for the others), and a new name that would change what another name means: a member the class or a base
 already has, a name used anywhere in a local's function, and, for everything else, any declaration outside function
-bodies so named (one global scope). The edits are returned, not applied: the editor applies them, and the next check
-is the build that confirms them. The rename covers the checked cell's program only: a target the cell does not build
-(a program's tests beside it) keeps the old name, so rename in a cell that builds every user.
+bodies so named (one global scope). The edits are returned, not applied: the editor applies them, and the next check is
+the build that confirms them. The rename covers the checked cell's program only: a target the cell does not build (a
+program's tests beside it) keeps the old name, so rename in a cell that builds every user.
 
 **Onto an existing member, a rename merges.** When the new name is the one member so named in the class and its
 bases, a function of the same type (parameters and return), constness, volatility, reference qualifier and

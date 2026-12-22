@@ -30,6 +30,14 @@ callers tilesOf
 body src/geometry@package::tilesOf
 # A class's members under `private(package):` show the label's audience.
 members TileGrid
+# What is private to a list of functions and classes (Ferry.kpp): a declaration and a member say the list; a name in a list is
+# a use of what it names, of each overload of a function, and no call of it (callers, tests).
+declaration roomOn Ferry::loaded
+members Ferry
+references Ferry::load Harbour
+callers Harbour::inspect Ferry::load
+callees Harbour::inspect
+tests Harbour::inspect
 # A member a base declares: Shape's grow, through Circle (which has none).
 declaration geometry::Circle::grow
 members Box
@@ -326,7 +334,8 @@ outline --file src/Color.kpp --depth 0
 # Rename, which writes the files (the next queries see them): what it refuses (a name that is overloaded, one the
 # compiler did not resolve where it is written, a name taken, a virtual function, the standard library's, no name); a
 # fixture's base class, whose name the parser copies into the fixture; a member used in three files; a class whose file
-# is named after it (the file keeps its name: a note says so); a name long enough to push two lines past 130 characters
+# is named after it (the file keeps its name: a note says so); one of two overloads that a list of an audience names in
+# one; a function and a class named in lists, which name them anew; a name long enough to push two lines past 130 characters
 # (a note names them; a third ends at 129).
 rename Box::grow --to enlarge
 rename Box::grow --line 15 --to enlarge
@@ -338,6 +347,9 @@ rename Box::stacked
 rename Shelf --to Rack
 rename Box::volume --to size
 rename Stock --to Store
+rename Ferry::load --line 11 --to put
+rename Harbour::inspect --to survey
+rename Ferry --to Barge
 rename Store::history --to countsAddedInTheirOrderUnderANameThatPushesTwoOfTheLinesNamingItPastTheStyleLimit
 check
 body Rack

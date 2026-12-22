@@ -1,0 +1,71 @@
+// spec: a name private to a list of functions and classes is not found by other code (design.md 15): in its own file and in another, bare and qualified, by another function of a listed one's class, a class derived from a listed one, a function that a listed one calls, a variable's initializer, a template's body and a deduction guide; every kind of name, each "is private to" the list
+// factorio: none
+// error: other.kpp:1: error: 'game::same' is private to Belt
+// error: other.kpp:2: error: '::game::limit' is private to Inserter::update and Belt
+// error: other.kpp:3: error: 'game::limit' is private to Inserter::update and Belt
+// error: other.kpp:4: error: 'game::SIZE' is private to Belt
+// error: other.kpp:8: error: 'game::Slot' is private to Belt
+// error: private_list_name_named_by_other_code_is_error.kpp:34: error: 'limit' is private to Inserter::update and Belt
+// error: private_list_name_named_by_other_code_is_error.kpp:46: error: 'Slot' is private to Belt
+// error: private_list_name_named_by_other_code_is_error.kpp:49: error: 'SIZE' is private to Belt
+// error: private_list_name_named_by_other_code_is_error.kpp:54: error: 'limit' is private to Inserter::update and Belt
+// error: private_list_name_named_by_other_code_is_error.kpp:57: error: 'game::Side' is private to Belt
+// error: private_list_name_named_by_other_code_is_error.kpp:58: error: 'Slow' is private to Belt
+// error: private_list_name_named_by_other_code_is_error.kpp:59: error: 'Alias' is private to Belt
+// error: private_list_name_named_by_other_code_is_error.kpp:60: error: 'same' is private to Belt
+// error: private_list_name_named_by_other_code_is_error.kpp:61: error: 'limit' is private to Inserter::update and Belt
+// error: private_list_name_named_by_other_code_is_error.kpp:64: error: 'zero' is private to Belt
+// error: private_list_name_named_by_other_code_is_error.kpp:68: error: 'Slot' is private to Belt
+namespace game
+{
+  private(Inserter::update, Belt) i32 limit() { return 1; }
+  private(Belt) struct Slot { i32 v = 1; };
+  private(Belt) enum class Side : u8 { Left };
+  private(Belt) enum Speed { Slow };
+  private(Belt) using Alias = i32;
+  private(Belt) const i32 SIZE = 3;
+  private(Belt) template <typename T> T same(T x) { return x; }
+  private(Belt) template <typename T> const T zero = T(0);
+
+  class Inserter
+  {
+  public:
+    i32 update() { return limit() + helper(); }
+    i32 other() { return limit(); } // error
+  };
+
+  class Belt
+  {
+  public:
+    Slot make() { return Slot(); }
+  };
+
+  class Fast : public Belt
+  {
+  public:
+    i32 faster() { Slot slot = this.make(); return slot.v; } // error
+  };
+
+  i32 helper() { return SIZE; } // error
+
+  class Crane
+  {
+  public:
+    i32 lift(i32 n = limit()) { return n; } // error
+  };
+
+  i32 side() { return i32(game::Side::Left); } // error
+  i32 slow() { return Slow; }                  // error
+  Alias alias() { return 1; }                  // error
+  i32 kept() { return same(1); }               // error
+  i32 total = limit();                         // error
+
+  template <typename T>
+  T none() { return zero<T>; } // error
+
+  template <typename T>
+  struct Box { T value; };
+  Box(Slot) -> Box<i32>; // error
+}
+
+int main() { return game::none<i32>(); }

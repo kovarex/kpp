@@ -1,0 +1,9 @@
+i32 called() { return game::same(2); } // error
+i32 qualified() { return ::game::limit(); } // error
+i32 address() { i32 (*f)() = &game::limit; return f(); } // error
+i32 argument(i32 x = game::SIZE) { return x; } // error
+
+struct Holder
+{
+  game::Slot slot; // error
+};

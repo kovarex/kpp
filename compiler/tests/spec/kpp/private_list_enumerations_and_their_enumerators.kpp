@@ -1,0 +1,43 @@
+// spec: an enumeration private to a list of functions and classes (design.md 15) is the list's with its enumerators, also through `using enum` in a listed class or function, and in a switch; an enumerator that a list's `using enum` brings in beside a wider name of its spelling is ambiguous for the list's code alone; `5 6 2 | 8 false`
+// factorio: none
+namespace game
+{
+  private(Belt, move) enum class Side : u8 { Left, Right };
+  private(Belt, move) enum Speed { Slow, Fast = 5 };
+
+  class Belt
+  {
+  public:
+    using enum Side;
+
+    i32 get() const { return this.side == Right ? Fast : Slow; }
+
+  private:
+    Side side = Side::Right;
+  };
+
+  i32 move(i32 x)
+  {
+    using enum Side;
+    Side side = x > 0 ? Left : Right;
+    switch (side)
+    {
+      case Left:
+        return 1 + Fast;
+      case Right:
+        return 2 + Slow;
+    }
+  }
+}
+
+enum class Kind : u8 { Round, Flat };
+private(isRound) using enum Kind;
+const i32 Flat = 8;
+bool isRound(Kind kind) { return kind == Round; }
+i32 wider() { return Flat; }
+
+int main()
+{
+  std::println(game::Belt().get(), " ", game::move(1), " ", game::move(-1), " | ", wider(), " ", isRound(Kind::Flat));
+  return 0;
+}

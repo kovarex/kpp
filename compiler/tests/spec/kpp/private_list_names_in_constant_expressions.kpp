@@ -1,0 +1,37 @@
+// spec: a constant expression that a listed function's or class's code holds names what is private to its list (design.md 15), and any code may run it: an array's bound in a class template, its static members, a static_assert, a constexpr function's body and local constant, and the constants and bounds made from them elsewhere; `9 25 16 48 34`
+// factorio: none
+private(Table, Sizes, fill) constexpr i32 square(i32 x) { return x * x; }
+private(Table, fill) constexpr i32 BASE = 9;
+
+struct Sizes
+{
+  static constexpr i32 value = square(4);
+};
+const i32 SIZE = Sizes::value;
+
+template <i32 N>
+struct Table
+{
+  static constexpr i32 count = square(N) + BASE;
+  static_assert(square(2) == 4);
+  std::Array<i32, square(N)> cells;
+};
+
+constexpr i32 fill(i32 n)
+{
+  constexpr i32 local = square(5);
+  i32 sum = 0;
+  for (i32 i = 0; i < n; ++i)
+    sum += square(i);
+  return sum + local + BASE;
+}
+
+constexpr i32 FILLED = fill(4);
+
+int main()
+{
+  Table<3> table;
+  std::Array<i32, fill(1)> filled;
+  std::println(table.cells.size(), " ", Table<4>::count, " ", SIZE, " ", FILLED, " ", filled.size());
+  return 0;
+}

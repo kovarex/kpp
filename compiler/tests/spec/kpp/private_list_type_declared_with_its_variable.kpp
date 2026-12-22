@@ -1,0 +1,36 @@
+// spec: a type that a variable's declaration defines, private to a list of functions and classes with the variable (design.md 15), is the variable's to name, and the list's: `private(Belt) struct State {...} state;`, an enumeration, an unnamed class; a type written `struct Hidden*` and a cast `(Wide)-1` in a static member's definition out of its class find the class's names; `19 6 -1`
+// factorio: none
+private(Belt) enum class Mode : u8 { Slow, Fast } mode = Mode::Fast;
+private(Belt) struct State { i32 x = 4; } state;
+private(Belt) struct { i32 y = 5; } unnamed;
+private(Belt) enum { LIMIT = 9 };
+private(Belt) struct Hidden { i32 x = 6; };
+private(Belt) using Wide = i64;
+
+class Belt
+{
+public:
+  i32 run() const { return state.x + i32(mode == Mode::Fast) + unnamed.y + LIMIT; }
+  static i32 first();
+
+  static struct Hidden* hidden;
+  static i64 marker;
+};
+
+struct Hidden* Belt::hidden = nullptr;
+i64 Belt::marker = (Wide)-1;
+
+i32 Belt::first()
+{
+  Hidden local;
+  Belt::hidden = &local;
+  const i32 x = Belt::hidden->x;
+  Belt::hidden = nullptr;
+  return x;
+}
+
+int main()
+{
+  std::println(Belt().run(), " ", Belt::first(), " ", Belt::marker);
+  return 0;
+}

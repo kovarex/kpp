@@ -187,6 +187,27 @@ bool errorsInBodies(const ParsedFile& parsed, const std::vector<Body>& bodies)
   return true;
 }
 
+// Whether the lists of functions and classes that audiences are in a file's two versions (ParsedFile::audienceLists, design.md
+// 15) are the same, in order: its declarations, those kept and those the new parse adds, name them by their numbers. One on a
+// label of a class in a function's body goes with that body, which only a build from scratch follows.
+bool sameAudienceLists(const ParsedFile& old, const ParsedFile& now)
+{
+  auto inBody = [](const ParsedFile::AudienceList& list)
+  {
+    for (const Decl* d = list.in; d; d = d->parent)
+      if (d->kind == NodeKind::FunctionDecl)
+        return true;
+    return false;
+  };
+  auto same = [&](const ParsedFile::AudienceList& a, const ParsedFile::AudienceList& b)
+  {
+    return a.written() == b.written() && !inBody(a) && !inBody(b);
+  };
+  return std::equal(old.audienceLists.begin(), old.audienceLists.end(), now.audienceLists.begin(), now.audienceLists.end(), same);
+}
+
+const char* const listsChanged = "the lists of functions and classes that audiences are changed (private(Inserter::update, Belt), design.md 15)";
+
 bool bodiesOnly(Build& kept, size_t i, std::string text, ChangedFile& out, std::string& why)
 {
   const ParsedFile& old = *kept.parsed[i];
@@ -212,6 +233,8 @@ bool bodiesOnly(Build& kept, size_t i, std::string text, ChangedFile& out, std::
   parseFile(out.tokens, out.text, *kept.symbols, *out.parsed, dialectOfPath(out.parsed->path), &kept.options.configValues);
   if (out.lexed.errorCount)
     return why = "the new text has lexical errors", false;
+  if (!sameAudienceLists(old, *out.parsed))
+    return why = listsChanged, false;
   if ((old.droppedWhen || out.parsed->droppedWhen) && !sameDropped(old, oldTokens, oldText, *out.parsed, out.tokens, out.text))
     return why = "a false when's dropped declarations changed (their names are kept in the index)", false;
   if (!collectBodies(old.decls, oldTokens, false, out.oldBodies))
@@ -712,6 +735,10 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
       return moved != 0;
     });
   }
+  for (ParsedFile::AudienceList& list : file.audienceLists)
+    for (ParsedFile::AudienceList::Name& n : list.names)
+      if (n.token < map.size() && map[n.token] != UINT32_MAX)
+        n.token = map[n.token];
   // A class an elaborated type specifier of the file declared (`class Cache* getCache();`, declareElaborated) is no node of its
   // declarations: it is at its specifier's place, which moved with them.
   for (ParsedFile::ElaboratedName& e : file.elaboratedNames)
@@ -969,10 +996,21 @@ uint32_t withAttributes(const std::vector<Token>& tokens, uint32_t start)
       more = true;
       continue;
     }
-    // (`private(package)`, `private(library)`: design.md 15)
-    if (start >= 4 && tokens[start - 1].is(P::RParen) && tokens[start - 3].is(P::LParen) && tokens[start - 4].is(Kw::private_))
+    // (`private(package)`, `private(Inserter::update, Belt::operator())`: design.md 15)
+    if (start >= 4 && tokens[start - 1].is(P::RParen))
     {
-      start -= 4;
+      uint32_t open = start - 1, depth = 1;
+      while (open > 0 && depth > 0)
+      {
+        --open;
+        if (tokens[open].is(P::RParen))
+          ++depth;
+        else if (tokens[open].is(P::LParen))
+          --depth;
+      }
+      if (open == 0 || !tokens[open - 1].is(Kw::private_))
+        break;
+      start = open - 1;
       more = true;
       continue;
     }
@@ -1368,6 +1406,8 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
   parseFile(out.tokens, out.text, *kept.symbols, *out.parsed, dialectOfPath(out.parsed->path), &kept.options.configValues);
   if (!out.parsed->diagnostics.empty() || out.lexed.errorCount)
     return why = "the new text has errors", false;
+  if (!sameAudienceLists(old, *out.parsed))
+    return why = listsChanged, false;
   if ((old.droppedWhen || out.parsed->droppedWhen) && !sameDropped(old, oldTokens, oldText, *out.parsed, out.tokens, out.text))
     return why = "a false when's dropped declarations changed (their names are kept in the index)", false;
   std::vector<DeclaredFunction> oldFunctions, newFunctions;
@@ -1592,7 +1632,8 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
   // is not the same: its name moves between the program's index and its file's private scope, so it is taken out and added.
   auto sameDeclaration = [](const FunctionDecl* a, const FunctionDecl* b)
   {
-    if (a->builtin != b->builtin || a->filePrivate != b->filePrivate || a->audience != b->audience || a->name.parts.size() != b->name.parts.size())
+    if (a->builtin != b->builtin || a->filePrivate != b->filePrivate || a->audience != b->audience || a->audienceList != b->audienceList ||
+        a->name.parts.size() != b->name.parts.size())
       return false;
     if (a->name.empty())
       return true;
@@ -1761,6 +1802,11 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
           (was.close != UINT32_MAX && (was.close >= out.map.size() || out.map[was.close] != now.close)))
         return why = "a kept class's head and its end are two new classes' places", false;
     }
+  // (a list on a label of a class added or taken out, its names looked up from that class)
+  for (size_t k = 0; k < old.audienceLists.size(); ++k)
+    if (const Decl *was = old.audienceLists[k].in, *now = out.parsed->audienceLists[k].in; was || now)
+      if (auto it = now ? keptContainerAt.find(now->token) : keptContainerAt.end(); it == keptContainerAt.end() || it->second != was)
+        return why = listsChanged, false;
   for (const DeclaredFunction* d : added)
   {
     Decl* keptContainer = nullptr;
@@ -1804,13 +1850,16 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
       for (const DeclaredFunction* d : *list)
         if (!d->container)
           return why = "an added or removed function is a top-level one of a scoped library", false;
-  // A package's or a library's function (design.md 15) is in the scope of its audience's names, which other files' code
-  // looks through too: a whole index takes it, as any audience added, taken out or changed.
+  // A package's or a library's function (design.md 15), or one of a list of functions and classes, is in the scope of its
+  // audience's names, which other files' code looks through too: a whole index takes it, as any audience added, taken out or
+  // changed.
   for (const auto* list : {&added, &removed})
     for (const DeclaredFunction* d : *list)
       for (const Decl* p = d->f; p; p = p->parent)
         if (p->audience)
-          return why = "an added or removed function is a package's or a library's (private(package), private(library))", false;
+          return why = "an added or removed function is a package's, a library's or a list's of functions and classes (private(package), "
+                       "private(library), private(Inserter::update))",
+                 false;
   for (const DeclaredFunction* d : removed)
     out.removed.push_back({d->f, d->container});
   for (const DeclaredMember* d : addedMembers)
@@ -2697,6 +2746,12 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   std::vector<std::pair<FunctionDecl*, std::vector<std::vector<const void*>>>> checkedAfterWalks;
   if (!names.empty() || !constantBodies.empty())
   {
+    if (!global.audienceListsStand())
+    {
+      logBuildNote("not incremental: a function or a class that a list of an audience names was added or taken out (private(Inserter::update, "
+                   "Belt), design.md 15)");
+      return false;
+    }
     std::vector<const ParsedFile*> readers;
     std::vector<const Decl*> readingWalks;
     if (!global.invalidateReaders(names, gone, readers, &readingWalks, constantBodies, &why, &readingInstances, &typedByWalk, memberLists,

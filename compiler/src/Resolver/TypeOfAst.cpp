@@ -164,11 +164,10 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
     size_t fixed = restPack ? written.size() - 1 : written.size();
     if (restPack ? args.size() < fixed : args.size() != written.size())
       continue;
-    LocalStack own;
+    LocalStack own(v);
     for (Decl* p : v->templateParams)
       own.push(static_cast<TemplateParamDecl*>(p)->name, p);
-    TypeContext sctx{lexicalScopeOf(v), v->templateParams.empty() ? nullptr : &own, nullptr,
-                     v->file ? v->file->tokens : nullptr, v->file ? v->file->text : std::string_view()};
+    TypeContext sctx = contextOf(v, own, nullptr);
     Match m{v, {}, {}};
     bool ok = true;
     std::vector<size_t> deferred; // (patterns compared once every parameter is deduced)
@@ -826,7 +825,8 @@ auto GlobalScope::Impl::traitValueUncached(std::string_view name, const std::vec
         continue;
       QualifiedName baseName = q;
       baseName.parts.count -= 1;
-      Lookup bl = lookupQualified(baseName, def->ownScope, nullptr, 0);
+      const LocalStack ofDeclaration(m);
+      Lookup bl = lookupQualified(baseName, def->ownScope, &ofDeclaration, 0);
       if (!bl.scope || bl.scope == def->ownScope || !bl.scope->owner || bl.scope->owner->kind != NodeKind::ClassDecl)
         continue;
       auto* base = static_cast<ClassDecl*>(bl.scope->owner);
@@ -1634,7 +1634,8 @@ auto GlobalScope::Impl::selfParameter(Decl* p, ClassDecl* def) -> int
   if (const QualifiedName& n = static_cast<NamedType*>(t)->name; (n.parts.size() > 1 || n.global) && def->ownScope)
   {
     // `Color(const agui::Color&)`: a class of the same name elsewhere, a converting constructor.
-    Lookup l = lookupQualified(n, def->ownScope, nullptr, 0);
+    const LocalStack ofConstructor(p);
+    Lookup l = lookupQualified(n, def->ownScope, &ofConstructor, 0);
     if (l.scope != def->ownScope)
       return 0;
   }
@@ -1877,12 +1878,12 @@ auto GlobalScope::Impl::constructibleFromSelf(const Ty* t, bool move, TraitForm 
       for (Scope* s : *context)
         if (s == def->ownScope)
           return true;
-      return grantingFriend(def, fn, *context) != nullptr || (fn && labelAudienceHolds(chosen, fn->file));
+      return grantingFriend(def, fn, *context) != nullptr || (fn && labelAudienceHolds(chosen, fn));
     };
     // (the class whose implicit one builds it: its friend, or a class of the audience of the constructor's label)
     if (chosen->access == Access::Private || (depth == 0 && chosen->access == Access::Protected))
       if (!callerReaches() && (!from || !from->ownScope || !grantingFriend(def, nullptr, {from->ownScope})) &&
-          !(from && labelAudienceHolds(chosen, from->file)))
+          !(from && labelAudienceHolds(chosen, from)))
         return false;
     if (std::optional<bool> d = declaredSpecial(chosen, form, u))
       return d;
@@ -2211,7 +2212,7 @@ auto GlobalScope::Impl::assignableFromSelf(const Ty* t, bool move, TraitForm for
     // is then deleted ([class.copy.assign] 7), unless its class declares that class its friend; until 2026-12-01 its
     // access was never asked, and std::isCopyAssignable of a class holding a member assigned privately true.)
     if (depth > 0 && chosen->access == Access::Private && (!from || !from->ownScope || !grantingFriend(def, nullptr, {from->ownScope})) &&
-        !(from && labelAudienceHolds(chosen, from->file)))
+        !(from && labelAudienceHolds(chosen, from)))
       return false;
     if (std::optional<bool> d = declaredSpecial(chosen, form, u))
       return d;
@@ -2609,7 +2610,7 @@ auto GlobalScope::Impl::defaultConstructible(const Ty* t, int depth, ClassDecl* 
     // class its friend: until 2026-11-22 none for a friend too, "FTask has no default constructor")
     if (f->access == Access::Private || (depth == 0 && f->access == Access::Protected))
       if ((!constructing || !constructing->ownScope || !grantingFriend(def, nullptr, {constructing->ownScope})) &&
-          !(constructing && labelAudienceHolds(f, constructing->file)))
+          !(constructing && labelAudienceHolds(f, constructing)))
         return false;
     if (!defaultedWhereDeclared(f))
       return true; // a user-provided default constructor (one defaulted after its declaration too: never deleted, C++ rejects it)
@@ -3600,7 +3601,7 @@ auto GlobalScope::Impl::traitObjectValue(const Ty* cls, int depth) -> std::optio
   VariableDecl* def = v->init ? v : variableDefinitionFor(v, &sub);
   if (!def->init)
     return std::nullopt;
-  LocalStack own, ofDefinition;
+  LocalStack own(v), ofDefinition(v);
   pushEnclosingTemplateParams(v, own);
   pushEnclosingTemplateParams(v, ofDefinition);
   const Subst* bound = sub.pairs.empty() ? nullptr : &sub;

@@ -659,6 +659,7 @@ struct GlobalScope::Impl
 #include "GlobalScopeImpl.inl"
 #include "Indexer.hpp"
 #include "Lookup.hpp"
+#include "AudienceLists.hpp"
 #include "TypeOfAst.hpp"
 #include "AccessChecker.hpp"
 #include "Interpreter.hpp"

@@ -160,6 +160,12 @@ namespace
                 }
             }
           }
+      // (and where a list of functions and classes names it, `private(main) i32 helper();`)
+      if (testsEnabled() && out.path != testRunnerPath)
+        for (ParsedFile::AudienceList& list : out.audienceLists)
+          for (ParsedFile::AudienceList::Name& n : list.names)
+            if (n.name.parts.size() == 1 && n.name.parts[0].symbol == kwMain)
+              n.name.parts[0].symbol = symbols.intern("__kpp_program_main");
       out.decls = makeSpan<Decl*>(mark);
       privateTemplatesOwnTheirSpecializations();
     }
@@ -214,13 +220,29 @@ namespace
             all.push_back({path, d});
       };
       walk(walk, out.decls);
-      // (a package's or a library's template too, design.md 15: its specializations in its file have its audience; those of
-      // another file the resolver's index moves to it, specializationsToTheirAudience)
-      std::map<std::pair<std::vector<uint32_t>, uint32_t>, uint8_t> privateTemplates; // -> the template's AUDIENCE_*, or 255: its file's
+      // (a package's, a library's or a list's template too, design.md 15: its specializations in its file have its audience;
+      // those of a package's or a library's in another file the resolver's index moves to it, specializationsToTheirAudience)
+      struct TemplateAudience
+      {
+        bool filePrivate;
+        uint8_t audience;
+        uint16_t list;
+      };
+      auto same = [&](const TemplateAudience& a, const TemplateAudience& b)
+      {
+        return a.filePrivate == b.filePrivate && a.audience == b.audience &&
+               (!a.list || out.audienceLists[a.list - 1].key == out.audienceLists[b.list - 1].key);
+      };
+      std::map<std::pair<std::vector<uint32_t>, uint32_t>, std::vector<TemplateAudience>> privateTemplates;
       for (const auto& [where, d] : all)
         if ((d->filePrivate || d->audience) && !d->templateParams.empty() && !belongs(d))
           if (uint32_t name = templateName(d); name != UINT32_MAX)
-            privateTemplates.insert({{where, name}, d->filePrivate ? uint8_t(255) : d->audience});
+          {
+            std::vector<TemplateAudience>& theirs = privateTemplates[{where, name}];
+            TemplateAudience own{d->filePrivate, d->audience, d->audienceList};
+            if (std::none_of(theirs.begin(), theirs.end(), [&](const TemplateAudience& t) { return same(t, own); }))
+              theirs.push_back(own);
+          }
       if (privateTemplates.empty())
         return;
       for (const auto& [where, d] : all)
@@ -228,10 +250,14 @@ namespace
           if (uint32_t name = templateName(d); name != UINT32_MAX)
             if (auto it = privateTemplates.find({where, name}); it != privateTemplates.end())
             {
-              if (it->second == 255)
-                d->filePrivate = true;
-              else
-                d->audience = it->second;
+              // (two of the name that see nothing of each other, `private(Belt) template <typename T> struct Traits` beside
+              // `private(Crane) ...`: nothing here says whose it is)
+              if (it->second.size() > 1)
+                out.diagnostics.push_back({d->token, "a specialization or a deduction guide of a template that this file declares private to "
+                                                     "several audiences, which it could be of: rename one of the templates (design.md 15)"});
+              d->filePrivate = it->second[0].filePrivate;
+              d->audience = it->second[0].audience;
+              d->audienceList = it->second[0].list;
             }
     }
   public:
@@ -753,7 +779,11 @@ namespace
       T* d = node<T>(token);
       d->parent = currentParent;
       d->access = currentAccess;
-      d->labelAudience = currentAccess == Access::Private ? currentAudience : uint8_t(0);
+      if (currentAccess == Access::Private)
+      {
+        d->labelAudience = currentAudience.audience;
+        d->audienceList = currentAudience.list;
+      }
       d->file = &out;
       if (externC)
         d->flags |= DF_ExternC;
@@ -3053,9 +3083,93 @@ namespace
       }
     }
 
-    // `private(AUDIENCE)`, at its `(`: the audience read, through its `)`. What names no audience is said here, and read as
-    // Bad.
-    Audience readAudience()
+    // The names of an audience's list of functions and classes, `private(Inserter::update, Belt)`, at its `(`, whose `)` is
+    // end - 1 tokens ahead: read through it into the file's lists (ParsedFile::audienceLists), and the list's number there. 0
+    // where one is no function's or class's name, which is said here.
+    uint16_t readAudienceList(int end)
+    {
+      const uint32_t close = pos + uint32_t(end) - 1;
+      ParsedFile::AudienceList list;
+      list.in = currentParent;
+      std::set<std::string> keys;
+      std::vector<std::string> shown;
+      const char* wrong = nullptr;
+      uint32_t wrongAt = pos;
+      while (pos < close && !wrong)
+      {
+        advance(); // (the `(` or a `,`)
+        const uint32_t from = wrongAt = pos;
+        ParsedFile::AudienceList::Name n;
+        n.token = pos;
+        if (!parseQualifiedName(n.name, false) || pos > close)
+        {
+          wrong = "private's audience is a list of functions and classes, `private(Inserter::update, Belt)`: expected the name of one "
+                  "(design.md 15)";
+          break;
+        }
+        std::string text;
+        for (uint32_t k = from; k < pos; ++k)
+        {
+          std::string_view word = spelling(toks[k]);
+          bool wordy = toks[k].getKind() == TokenKind::Identifier || toks[k].getKind() == TokenKind::Keyword;
+          if (wordy && k > from && (toks[k - 1].getKind() == TokenKind::Identifier || toks[k - 1].getKind() == TokenKind::Keyword))
+            text += ' '; // (`operator new`)
+          text += word;
+        }
+        bool arguments = false, conversion = false;
+        for (const NamePart& part : n.name.parts)
+        {
+          arguments = arguments || part.hasTemplateArgs;
+          conversion = conversion || part.special == 3;
+        }
+        if (arguments)
+          wrong = "a list of functions and classes as private's audience names a template without arguments: every instance of it is "
+                  "the audience (design.md 15)";
+        else if (conversion)
+          wrong = "a list of functions and classes as private's audience names no conversion function: name its class (design.md 15)";
+        else if (!at(P::Comma) && pos != close)
+        {
+          wrongAt = pos;
+          wrong = "expected ',' or ')' after a name in private's list of functions and classes (design.md 15)";
+        }
+        if (keys.insert(text).second)
+          shown.push_back(text);
+        n.text = std::move(text);
+        list.names.push_back(std::move(n));
+      }
+      if (!wrong && list.names.empty())
+        wrong = "private's audience is a list of functions and classes, `private(Inserter::update, Belt)`: expected the name of one "
+                "(design.md 15)";
+      while (pos <= close)
+        advance();
+      if (wrong)
+      {
+        out.diagnostics.push_back({wrongAt, wrong});
+        return 0;
+      }
+      for (size_t i = 0; i < shown.size(); ++i)
+        list.shown += (i == 0 ? "" : i + 1 == shown.size() ? " and " : ", ") + shown[i];
+      for (const std::string& key : keys)
+        list.key += (list.key.empty() ? "" : ", ") + key;
+      // (read again, after the parser went back to before it)
+      for (size_t i = out.audienceLists.size(); i-- > 0 && out.audienceLists[i].names[0].token >= list.names[0].token;)
+        if (out.audienceLists[i].names[0].token == list.names[0].token)
+        {
+          out.audienceLists[i] = std::move(list);
+          return uint16_t(i + 1);
+        }
+      if (out.audienceLists.size() >= UINT16_MAX)
+      {
+        out.diagnostics.push_back({close, "a file has at most 65535 lists of functions and classes as audiences (design.md 15)"});
+        return 0;
+      }
+      out.audienceLists.push_back(std::move(list));
+      return uint16_t(out.audienceLists.size());
+    }
+
+    // `private(AUDIENCE)`, at its `(`: the audience read, through its `)`, a list's number in list (readAudienceList). What
+    // names no audience is said here, and read as Bad.
+    Audience readAudience(uint16_t& list)
     {
       uint32_t open = pos;
       int end = audienceEnd(0);
@@ -3097,6 +3211,11 @@ namespace
       else
         out.diagnostics.push_back({open + 1, "private's audience is file, package, library, namespace, class (on a class's label) or "
                                              "a list of functions and classes (design.md 15)"});
+      if (audience == Audience::List)
+      {
+        list = readAudienceList(end);
+        return list ? Audience::List : Audience::Bad;
+      }
       for (int i = 0; i < end; ++i)
         advance();
       return audience;
@@ -3150,8 +3269,10 @@ namespace
       pendingGnuReturnsTwice = false;
       // `private int helper();` at file scope: the declaration's names are its file's own (design.md 15).
       bool filePrivate = false;
-      // `private(package) i32 helper();`, `private(library) ...`: its package's, its library's (design.md 15), AUDIENCE_*.
+      // `private(package) i32 helper();`, `private(library) ...`, `private(Inserter::update, Belt) ...`: its package's, its
+      // library's, a list's of functions and classes, with its number (design.md 15), AUDIENCE_*.
       uint8_t audience = AUDIENCE_Program;
+      uint16_t audienceList = 0;
       uint32_t privateToken = pos;
       // (after attributes too, in C++'s order of them and `static`, `[[noreturn]] private void fail()`: they are the
       // declaration's, carried to it as a template header carries those after it; SDL3's converted `#ifdef __clang__
@@ -3176,11 +3297,11 @@ namespace
         filePrivate = (!currentParent || namedNamespace) && !isC();
         privateToken = pos;
         advance();
-        // `private(file)` is bare `private`; the other audiences are planned (design.md 15): said, and read as the file's
+        // `private(file)` is bare `private`; the namespace's audience is planned (design.md 15): said, and read as the file's
         if (isKpp() && at(P::LParen))
         {
           const char* planned = nullptr;
-          switch (readAudience())
+          switch (readAudience(audienceList))
           {
             case Audience::File:
             case Audience::Bad:
@@ -3202,8 +3323,7 @@ namespace
                                          "program's (design.md 15)";
               break;
             case Audience::List:
-              planned = "a list of functions and classes as private's audience is not built yet: write private for a name of its "
-                        "file, or nothing for the program's (design.md 15)";
+              audience = filePrivate ? AUDIENCE_List : AUDIENCE_Program;
               break;
           }
           if (planned)
@@ -3247,29 +3367,37 @@ namespace
           if (d->kind == NodeKind::NamespaceDecl || d->kind == NodeKind::ImportDecl || (d->flags & DF_ExternC))
             out.diagnostics.push_back({d->token, audience == AUDIENCE_Package   ? "a private(package) declaration declares a name of its package: no namespace, import or extern \"C\""
                                                  : audience == AUDIENCE_Library ? "a private(library) declaration declares a name of its library: no namespace, import or extern \"C\""
+                                                 : audience == AUDIENCE_List    ? "a declaration private to a list of functions and classes declares a name for them: no namespace, import or extern \"C\""
                                                                                 : "a private declaration declares a name of its file: no namespace, import or extern \"C\""});
           else if (const char* none = privateDeclaresNoName(d))
           {
             out.diagnostics.push_back({privateToken, none});
             continue; // (read as written without it: no other error follows from it)
           }
-          // (a package's or a library's operator would need the rules a file's private operator has, at every audience: not
-          // built yet, design.md 15; nor a using-directive's audience wider than its file)
+          // (a package's, a library's or a list's operator would need the rules a file's private operator has, at every
+          // audience: not built yet, design.md 15; nor a using-directive with an audience beside its file's)
           else if (audience && isOperator)
           {
-            out.diagnostics.push_back({privateToken, "an operator of a package or a library is not built yet: write private for an operator "
-                                                     "of its file, or nothing for the program's (design.md 15)"});
+            out.diagnostics.push_back({privateToken, audience == AUDIENCE_List
+                                                       ? "an operator of a list of functions and classes is not built yet: write private for an "
+                                                         "operator of its file, or nothing for the program's (design.md 15)"
+                                                       : "an operator of a package or a library is not built yet: write private for an operator "
+                                                         "of its file, or nothing for the program's (design.md 15)"});
             continue;
           }
           else if (audience && d->kind == NodeKind::UsingDirectiveDecl)
           {
-            out.diagnostics.push_back({privateToken, "a using-directive of a package or a library is not built yet: write private for one "
-                                                     "of its file, or nothing for the program's (design.md 15)"});
+            out.diagnostics.push_back({privateToken, audience == AUDIENCE_List
+                                                       ? "a using-directive of a list of functions and classes is not built yet: write private "
+                                                         "for one of its file, or nothing for the program's (design.md 15)"
+                                                       : "a using-directive of a package or a library is not built yet: write private for one "
+                                                         "of its file, or nothing for the program's (design.md 15)"});
             continue;
           }
           if (audience)
           {
             d->audience = audience;
+            d->audienceList = audienceList;
             continue;
           }
           // (an operator's candidates are the operands' namespaces' and the file's top-level private ones: one private in a
@@ -3652,13 +3780,14 @@ namespace
           if (!at(Kw::public_) && inStruct())
             out.structRule.push_back({pos, "a struct's members are all public (a struct is a public value type, design.md \"struct and class\"): make it a class"});
           currentAccess = at(Kw::public_) ? Access::Public : at(Kw::private_) ? Access::Private : Access::Protected;
-          currentAudience = 0;
+          currentAudience = LabelAudience();
           advance();
           advance();
           return;
         }
-        // `private(class):` is `private:`; `private(file):`, `private(package):` and `private(library):` make the members
-        // below private to their class and to that audience (design.md 15); a list is planned: said, and read as private
+        // `private(class):` is `private:`; `private(file):`, `private(package):`, `private(library):` and a list of functions
+        // and classes, `private(Belt::drop, Crane):`, make the members below private to their class and to that audience
+        // (design.md 15)
         if (int end = (isKpp() && scope == Scope::Class && at(Kw::private_) && at(P::LParen, 1)) ? audienceEnd(1) : 0;
             end && at(P::Colon, end))
         {
@@ -3666,33 +3795,30 @@ namespace
           if (inStruct())
             out.structRule.push_back({pos, "a struct's members are all public (a struct is a public value type, design.md \"struct and class\"): make it a class"});
           advance();
-          const char* planned = nullptr;
-          currentAudience = 0;
-          switch (readAudience())
+          currentAudience = LabelAudience();
+          uint16_t list = 0;
+          switch (readAudience(list))
           {
             case Audience::Class:
             case Audience::Bad:
               break;
             case Audience::File:
-              currentAudience = AUDIENCE_File;
+              currentAudience.audience = AUDIENCE_File;
               break;
             case Audience::Package:
-              currentAudience = AUDIENCE_Package;
+              currentAudience.audience = AUDIENCE_Package;
               break;
             case Audience::Library:
-              currentAudience = AUDIENCE_Library;
+              currentAudience.audience = AUDIENCE_Library;
               break;
             case Audience::List:
-              planned = "a list of functions and classes as private's audience is not built yet: write private:, or private(file):, "
-                        "private(package): or private(library): (design.md 15)";
+              currentAudience = LabelAudience{AUDIENCE_List, list};
               break;
             case Audience::Namespace:
-              planned = "private(namespace) is a namespace's declaration's audience, not a class's label's: write private: "
-                        "(design.md 15)";
+              out.diagnostics.push_back({label, "private(namespace) is a namespace's declaration's audience, not a class's label's: write "
+                                                "private: (design.md 15)"});
               break;
           }
-          if (planned)
-            out.diagnostics.push_back({label, planned});
           currentAccess = Access::Private;
           advance();
           return;
@@ -3709,7 +3835,7 @@ namespace
         expect(P::Assign, "expected '='");
         if (templ.requiresClause)
           errorAt(templ.requiresClause->token, "a concept has no requires clause: its definition is its constraint ([temp.concept] 4)");
-        v->templateParams = templ.params;
+        setTemplateParams(v, templ.params);
         v->isTemplate = templ.present;
         // The parameters of a requires-expression in it (`requires(const T& value)`) belong to the
         // concept: their types name its template parameters.
@@ -3846,7 +3972,7 @@ namespace
             c->bases = makeSpanOf(std::vector<ClassDecl::Base>{b});
             Decl* savedParent = currentParent;
             Access savedAccess = currentAccess;
-            uint8_t savedAudience = std::exchange(currentAudience, uint8_t(0)); // (a label's audience is its class's)
+            LabelAudience savedAudience = std::exchange(currentAudience, LabelAudience()); // (a label's audience is its class's)
             uint32_t savedClassName = currentClassName;
             currentParent = c;
             currentAccess = Access::Public;
@@ -3966,7 +4092,7 @@ namespace
             // which class template argument deduction tries beside the constructors.
             DeductionGuideDecl* g = decl<DeductionGuideDecl>(start);
             g->name = name;
-            g->templateParams = templ.params;
+            setTemplateParams(g, templ.params);
             g->isTemplate = templ.present;
             g->requiresClause = templ.requiresClause;
             adoptRequiresParams(g->requiresClause, g);
@@ -4066,7 +4192,7 @@ namespace
         }
         v->attributes |= pendingAttributes & ATTR_MaybeUnused; // (nothing need use it: Walker::checkUnusedNames)
         v->structuredBindings = d.structuredBindings;
-        v->templateParams = templ.params;
+        setTemplateParams(v, templ.params);
         v->isTemplate = templ.present;
         // (until 2026-11-10 dropped: a constrained partial specialization matched every argument, silently)
         v->requiresClause = templ.requiresClause;
@@ -5172,14 +5298,14 @@ namespace
       pendingAttributes = 0;
       f->target = std::exchange(pendingGnuTarget, UINT32_MAX);
       f->returnsTwice = std::exchange(pendingGnuReturnsTwice, false);
-      f->templateParams = templ.params;
+      setTemplateParams(f, templ.params);
       f->isTemplate = templ.present;
       // `void f(const auto& x)`, `int get(lua_State* L, auto PrototypeT::*... members)`: an
       // abbreviated function template, its `auto`s invented parameters after the written ones.
       std::vector<Decl*> invented(templ.params.begin(), templ.params.end());
       if (inventAutoParams(f->params, invented))
       {
-        f->templateParams = makeSpanOf(invented);
+        setTemplateParams(f, makeSpanOf(invented));
         f->isTemplate = true;
       }
       const NamePart& last = d.name.last();
@@ -5696,7 +5822,7 @@ namespace
         u->name = tok().id;
         if (templ.requiresClause)
           errorAt(templ.requiresClause->token, "a requires clause on an alias template is not supported yet (it was dropped until 2026-11-10)");
-        u->templateParams = templ.params;
+        setTemplateParams(u, templ.params);
         u->isTemplate = templ.present;
         advance();
         skipAttributes();
@@ -5879,14 +6005,14 @@ namespace
                            "(`template <typename T> template <typename U> void Box<T>::put(U value)`), one makes this "
                            "declaration a template");
           if (d->templateParams.empty())
-            d->templateParams = header.params;
+            setTemplateParams(d, header.params);
           else if (!header.params.empty())
           {
             // `template<class S> template<class F> S Frame<S>::merged(F)`: the class's parameters,
             // then the member's, as an out-of-line member of a class template lists them.
             std::vector<Decl*> all(header.params.begin(), header.params.end());
             all.insert(all.end(), d->templateParams.begin(), d->templateParams.end());
-            d->templateParams = makeSpanOf(all);
+            setTemplateParams(d, makeSpanOf(all));
           }
         }
         return;
@@ -6073,7 +6199,7 @@ namespace
       ClassDecl* c = decl<ClassDecl>(start);
       c->keyword = Kw::struct_;
       c->flags |= flags;
-      c->templateParams = templ.params;
+      setTemplateParams(c, templ.params);
       c->isTemplate = templ.present;
       c->isTypedUnion = true;
       // `union enum class alignas(4) U`: its alignment, as a class's (2026-11-25: it was skipped with the attributes,
@@ -6110,7 +6236,7 @@ namespace
       c->isDefinition = true;
       Decl* savedParent = currentParent;
       Access savedAccess = currentAccess;
-      uint8_t savedAudience = std::exchange(currentAudience, uint8_t(0)); // (a label's audience is its class's)
+      LabelAudience savedAudience = std::exchange(currentAudience, LabelAudience()); // (a label's audience is its class's)
       uint32_t savedClassName = currentClassName;
       currentParent = c;
       currentAccess = Access::Public;
@@ -7618,7 +7744,7 @@ namespace
       }
       pendingGnuAlignment = nullptr;
       noteDeprecation(c);
-      c->templateParams = templ.params;
+      setTemplateParams(c, templ.params);
       c->isTemplate = templ.present;
       c->requiresClause = templ.requiresClause;
       adoptRequiresParams(c->requiresClause, c);
@@ -7695,7 +7821,8 @@ namespace
               {
                 out.diagnostics.push_back({pos, "a base is public, protected or private: an audience, private(...), is a "
                                                 "declaration's (design.md 15)"});
-                readAudience();
+                uint16_t list = 0;
+                readAudience(list);
               }
             }
             else if (accept(Kw::protected_)) base.access = Access::Protected;
@@ -7729,7 +7856,7 @@ namespace
       c->isDefinition = true;
       Decl* savedParent = currentParent;
       Access savedAccess = currentAccess;
-      uint8_t savedAudience = std::exchange(currentAudience, uint8_t(0)); // (a label's audience is its class's)
+      LabelAudience savedAudience = std::exchange(currentAudience, LabelAudience()); // (a label's audience is its class's)
       uint32_t savedClassName = currentClassName;
       currentParent = c;
       currentAccess = keyword == Kw::class_ ? Access::Private : Access::Public;
@@ -7979,7 +8106,7 @@ namespace
       advance();
       EnumDecl* e = decl<EnumDecl>(start);
       e->flags |= flags;
-      e->templateParams = templ.params;
+      setTemplateParams(e, templ.params);
       if (accept(Kw::class_) || accept(Kw::struct_))
         e->isClass = true;
       pendingGnuAlignment = nullptr;
@@ -11080,6 +11207,23 @@ namespace
       }
     }
 
+    // d's template parameters, each of which knows its template (TemplateParamDecl::of), a template template parameter's own
+    // included.
+    static void setTemplateParams(Decl* d, Span<Decl*> params)
+    {
+      d->templateParams = params;
+      setTemplate(params, d);
+    }
+
+    static void setTemplate(Span<Decl*> params, Decl* d)
+    {
+      for (Decl* p : params)
+      {
+        static_cast<TemplateParamDecl*>(p)->of = d;
+        setTemplate(static_cast<TemplateParamDecl*>(p)->innerParams, d);
+      }
+    }
+
     // `auto` in a parameter's type (`const auto& x`, `auto C::*... members`): each such
     // parameter gets an invented type parameter, appended to templateParams, named in place of
     // the `auto` (a generic lambda's parameters, C++20's abbreviated function templates).
@@ -11286,7 +11430,7 @@ namespace
         {
           if (templateParams.size() != l->templateParams.size())
             l->templateParams = makeSpanOf(templateParams);
-          closure->templateParams = l->templateParams;
+          setTemplateParams(closure, l->templateParams);
           for (Decl* pd : l->params)
             pd->parent = closure;
         }
@@ -11616,8 +11760,14 @@ namespace
     uint32_t currentClassName = UINT32_MAX;
     Access currentAccess = Access::Default;
     // The audience of the class's label read last, `private(package):` (design.md 15): AUDIENCE_File, AUDIENCE_Package,
-    // AUDIENCE_Library, or 0 (none, a label without one): the members under it have it beside their class.
-    uint8_t currentAudience = 0;
+    // AUDIENCE_Library, AUDIENCE_List with its list's number, or 0 (none, a label without one): the members under it have it
+    // beside their class.
+    struct LabelAudience
+    {
+      uint8_t audience = 0;
+      uint16_t list = 0;
+    };
+    LabelAudience currentAudience;
     bool inRecovery = false;
     // Every error() as it was called, a recovery's own too (diagnostics keeps the first of each): a
     // C struct's body that had one is one the import could not read in full (the safety net in

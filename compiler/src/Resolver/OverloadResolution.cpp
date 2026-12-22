@@ -979,7 +979,7 @@ auto GlobalScope::Impl::inheritedConstructorBase(ClassDecl* def, const Ty* p, Us
   written.token = u->token;
   written.name = u->name;
   written.name.parts.count -= 1;
-  LocalStack params;
+  LocalStack params(u);
   for (Decl* tp : def->templateParams)
     params.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
   ParsedFile* file = def->file;
@@ -2323,7 +2323,7 @@ auto GlobalScope::Impl::whenMemberHolds(Decl* m, const Subst& subst, int depth) 
   Decl* c = m ? m->parent : nullptr;
   if (!m || !m->when || !c || c->kind != NodeKind::ClassDecl)
     return std::nullopt;
-  LocalStack params;
+  LocalStack params(m);
   for (Decl* p : effectiveParams(c))
     params.push(static_cast<TemplateParamDecl*>(p)->name, p);
   TypeContext wctx{c->ownScope ? c->ownScope : lexicalScopeOf(m), &params, &subst, m->file ? m->file->tokens : nullptr,
@@ -2551,7 +2551,7 @@ auto GlobalScope::Impl::pushEnclosingTemplateParams(Decl* d, LocalStack& own) ->
 
 auto GlobalScope::Impl::baseClauseLocals(const Scope* cls) -> LocalStack
 {
-  LocalStack locals(cls->owner->file);
+  LocalStack locals(cls->owner);
   for (Decl* p : cls->templateParams)
     locals.push(static_cast<TemplateParamDecl*>(p)->name, p);
   pushEnclosingTemplateParams(cls->owner->parent, locals); // (a class of a function template's body: `ElemProvider<ElemType>`)
@@ -2639,7 +2639,7 @@ auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int de
     default:
       break;
   }
-  LocalStack own;
+  LocalStack own(f);
   pushEnclosingTemplateParams(f, own);
   pushFunctionParams(f, own);
   for (Decl* p : local) // (the requires-expression's own parameters: `sizeof(t)` of `requires(T t)`)
@@ -2820,7 +2820,7 @@ auto GlobalScope::Impl::variableTemplateSource(VariableDecl* v, const NamePart& 
     bound.pairs.push_back({v->templateParams[i], given[i]});
   if (lastParam->isPack)
     bound.pairs.push_back({lastParam, types.pack(Span<const Ty*>{packElements.data(), uint32_t(packElements.size())})});
-  LocalStack own;
+  LocalStack own(v);
   pushEnclosingTemplateParams(v, own);
   for (size_t i = bound.pairs.size(); i < n; ++i)
   {
@@ -2984,7 +2984,7 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
 
     SignatureNesting outerSignatures;
   } inProgress(&key);
-  LocalStack sourceOwn;
+  LocalStack sourceOwn(source);
   pushEnclosingTemplateParams(source, sourceOwn);
   TypeContext vctx = contextOf(source, sourceOwn, &sourceSubst);
   vctx.variableTemplate = source;
@@ -3080,7 +3080,7 @@ auto GlobalScope::Impl::conceptHolds(VariableDecl* concept_, const std::vector<c
       // yet", a value "not a constant yet").
       if (!param->defaultArg)
         return std::nullopt;
-      LocalStack own;
+      LocalStack own(concept_);
       for (Decl* p : concept_->templateParams)
         own.push(static_cast<TemplateParamDecl*>(p)->name, p);
       TypeContext dctx = contextOf(concept_, own, &cs);
@@ -3130,7 +3130,7 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
     return std::nullopt;
   OrdinaryLayout ordinary;
   ResolveStats scratch;
-  Walker probe(*this, scratch, file, *file->tokens, file->text);
+  Walker probe(*this, scratch, LocalStack(owner), *file->tokens, file->text);
   probe.file = file;
   probe.scope = lexicalScopeOf(owner);
   probe.activeSubst = &s;
@@ -3203,7 +3203,7 @@ auto GlobalScope::Impl::resultConstraintHolds(Type* constraint, const Ty* type, 
 {
   if (!constraint || constraint->kind != NodeKind::NamedType || !type || !type->isKnown() || types.isDependent(type))
     return std::nullopt;
-  LocalStack own;
+  LocalStack own(owner);
   pushEnclosingTemplateParams(owner, own);
   TypeContext ctx = contextOf(owner, own, &s);
   const QualifiedName& name = static_cast<NamedType*>(constraint)->name;
@@ -3269,7 +3269,7 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
   InstanceCopier copier(instanceArena());
   Expr* copy = copier.expression(e);
   ResolveStats scratch;
-  Walker probe(*this, scratch, privateFileFor(ctx.scope, ctx.locals), *tokens, text);
+  Walker probe(*this, scratch, localsOf(ctx), *tokens, text);
   probe.file = f ? f->file : nullptr;
   probe.scope = ctx.scope;
   probe.activeSubst = ctx.subst;
@@ -3291,8 +3291,6 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
     probe.retypingElements = true;
     probe.expansionTrail.push_back(ctx.elementIndex); // (a lambda in it: that element's closure)
   }
-  if (ctx.locals)
-    probe.locals = *ctx.locals;
   if (f)
     for (Decl* p : f->params)
       probe.locals.push(static_cast<ParamDecl*>(p)->name, p);
@@ -3402,7 +3400,7 @@ auto GlobalScope::Impl::typeConstraintOf(const TemplateParamDecl* p, Decl* owner
   Decl* d = named->resolved;
   if (!d)
   {
-    LocalStack own;
+    LocalStack own(owner);
     pushEnclosingTemplateParams(owner, own);
     d = lookupQualified(named->name, lexicalScopeOf(owner), &own, 0).decl;
   }
@@ -3433,7 +3431,7 @@ auto GlobalScope::Impl::typeConstraintHolds(TemplateParamDecl* p, Decl* owner, c
   }
   // The arguments written after the concept's name (`SameAs<U> T`: U), under s; the parameter's
   // own argument comes first.
-  LocalStack own;
+  LocalStack own(owner);
   pushEnclosingTemplateParams(owner, own);
   TypeContext ctx = contextOf(owner, own, &s);
   std::vector<const Ty*> rest;
@@ -3562,7 +3560,7 @@ auto GlobalScope::Impl::normalizeConstraint(NormalConstraint& n, const Node* e, 
       auto* name = static_cast<const NameExpr*>(e);
       if (!name->name.last().hasTemplateArgs)
         break;
-      LocalStack own;
+      LocalStack own(owner);
       pushEnclosingTemplateParams(owner, own);
       VariableDecl* concept_ = conceptOf(lookupQualified(name->name, lexicalScopeOf(owner), &own, depth + 1).decl);
       if (!concept_)
@@ -3643,7 +3641,7 @@ auto GlobalScope::Impl::associatedConstraints(NormalConstraint& n, Decl* f, cons
       continue;
     }
     // `template<C<X> T>` is `C<T, X>`: the concept's definition with T and the written arguments.
-    LocalStack own;
+    LocalStack own(f);
     pushEnclosingTemplateParams(f, own);
     TypeContext ctx = contextOf(f, own, &s);
     const Ty* self = s.find(p);
@@ -3875,7 +3873,7 @@ auto GlobalScope::Impl::requiresHolds(FunctionDecl* f, const Subst& deduced) -> 
       if (!t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
         return true;
     }
-  LocalStack own;
+  LocalStack own(f);
   pushEnclosingTemplateParams(f, own);
   pushFunctionParams(f, own);
   std::string undeclared = undeclaredNameIn(f->requiresClause, f, own);
@@ -4049,7 +4047,8 @@ auto GlobalScope::Impl::homeScope(FunctionDecl* f) -> Scope*
   {
     QualifiedName qualifier = f->name;
     qualifier.parts.count -= 1;
-    if (Lookup l = lookupQualified(qualifier, lexicalScopeOf(f), nullptr, 0); l.scope)
+    const LocalStack ofDefinition(f);
+    if (Lookup l = lookupQualified(qualifier, lexicalScopeOf(f), &ofDefinition, 0); l.scope)
       return l.scope;
   }
   // A file with private names sees the global scope through its own (lexicalScopeOf), where a declaration not private
@@ -4273,7 +4272,7 @@ auto GlobalScope::Impl::writtenNameNotFormed(FunctionDecl* f, const Subst& s) ->
   std::erase_if(names, [&](const NamedType* n) { return !qualifierNamesParam(n, f->templateParams); });
   if (names.empty())
     return nullptr;
-  LocalStack own;
+  LocalStack own(f);
   for (Decl* p : f->templateParams)
     own.push(static_cast<TemplateParamDecl*>(p)->name, p);
   TypeContext ctx = contextOf(f, own, &s);
@@ -4292,7 +4291,7 @@ auto GlobalScope::Impl::aliasNamesTrait(Decl* alias, int depth) -> bool
     if (auto it = traitAliasAnswers.find(alias); it != traitAliasAnswers.end())
       return it->second;
   }
-  LocalStack own;
+  LocalStack own(alias);
   for (Decl* p : alias->templateParams)
     own.push(static_cast<TemplateParamDecl*>(p)->name, p);
   bool found = false;
@@ -4319,7 +4318,7 @@ auto GlobalScope::Impl::signatureNamesTraitAlias(FunctionDecl* f) -> bool
     if (auto it = traitAliasAnswers.find(f); it != traitAliasAnswers.end())
       return it->second;
   }
-  LocalStack own;
+  LocalStack own(f);
   for (Decl* p : f->templateParams)
     own.push(static_cast<TemplateParamDecl*>(p)->name, p);
   bool found = false;

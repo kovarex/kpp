@@ -333,15 +333,24 @@ struct Queries
   }
 
   // A private declaration's file tag (`Helper.kpp@ec3386b1`), the first part of its qualified name: no code writes it. A
-  // package's or a library's declaration's tag (`src/entity@package`, `zlib@library`: design.md 15) likewise.
+  // package's or a library's declaration's tag (`src/entity@package`, `zlib@library`: design.md 15) likewise, and that of one
+  // private to a list of functions and classes, its file's with the list's (`Helper.kpp@ec3386b1_5d0c2f71`).
   static bool isFileTag(std::string_view part)
   {
     if ((part.ends_with("@package") || part.ends_with("@library")) && part.size() > 8)
       return true;
     size_t at = part.find(".kpp@");
-    if (at == std::string_view::npos || part.size() != at + 5 + 8)
+    if (at == std::string_view::npos)
       return false;
-    return std::all_of(part.begin() + at + 5, part.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+    std::string_view tag = part.substr(at + 5);
+    if (tag.size() == 17 && tag[8] == '_')
+      return areHexDigits(tag.substr(0, 8)) && areHexDigits(tag.substr(9));
+    return tag.size() == 8 && areHexDigits(tag);
+  }
+
+  static bool areHexDigits(std::string_view text)
+  {
+    return std::all_of(text.begin(), text.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
   }
 
   // A qualified name the parser wrote (parseTest, parseGenerate, a suite's namespace; a --tests build's renamed main) as
@@ -1345,15 +1354,19 @@ struct Queries
     return defined ? defined : chosen;
   }
 
-  static const char* accessWord(const Decl* member, const Decl* owner)
+  static std::string accessWord(const Decl* member, const Decl* owner)
   {
     Access a = member->access;
     if (a == Access::Default)
       a = owner->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(owner)->keyword == Kw::class_ ? Access::Private : Access::Public;
     if (a == Access::Private && member->labelAudience) // (`private(package):`, design.md 15: the label's audience)
-      return member->labelAudience == AUDIENCE_File      ? "private(file)"
-             : member->labelAudience == AUDIENCE_Package ? "private(package)"
-                                                         : "private(library)";
+      switch (member->labelAudience)
+      {
+        case AUDIENCE_File: return "private(file)";
+        case AUDIENCE_Package: return "private(package)";
+        case AUDIENCE_List: return "private(" + member->file->audienceLists[member->audienceList - 1].written() + ")";
+        default: return "private(library)";
+      }
     return a == Access::Private ? "private" : a == Access::Protected ? "protected" : "public";
   }
 
@@ -1423,8 +1436,8 @@ struct Queries
           continue;
         if (!wantFilter.empty() && lower(own).find(wantFilter) == std::string::npos)
           continue;
-        const char* access = accessWord(m, owner);
-        if (base && strncmp(access, "private", 7) == 0)
+        const std::string access = accessWord(m, owner);
+        if (base && access.starts_with("private"))
           continue;
         if ((m->flags & DF_Constructor) && base)
           continue;
@@ -1437,7 +1450,7 @@ struct Queries
         }
         std::string row = "  " + (hasTokens(m) ? std::to_string(this->lineOf(m->file, placeToken(m))) + " " : std::string());
         if (isClass && !friendClass)
-          row += std::string(access) + " ";
+          row += access + " ";
         row += this->text(m, false);
         if (std::string c = this->comment(m); !c.empty())
           row += "  // " + firstLine(c);
@@ -1701,7 +1714,7 @@ struct Queries
       variables = variables && isVariable(d);
       for (const auto& [f, token] : this->server.usesOf(this->program, d, false))
       {
-        if (!f->tokens || f->path.empty() || f->path[0] == '<' || !seen.insert({f, token}).second)
+        if (!f->tokens || f->path.empty() || f->path[0] == '<' || this->server.isListed(f, token) || !seen.insert({f, token}).second)
           continue;
         bool writes = isVariable(d) && this->server.isWrite(f, token);
         if ((access == "write" && !writes) || (access == "read" && writes))
@@ -1970,8 +1983,8 @@ struct Queries
       for (Decl* member : this->server.overrideFamily(this->program, d, Family::Upward))
         for (const auto& [f, token] : this->server.usesOf(this->program, member, false, Family::Alone))
         {
-          if (!f->tokens || f->path.empty() || f->path[0] == '<' || isGeneratedSource(f->path))
-            continue; // (the test runner's code calls what every test may)
+          if (!f->tokens || f->path.empty() || f->path[0] == '<' || isGeneratedSource(f->path) || this->server.isListed(f, token))
+            continue; // (the test runner's code calls what every test may; a list of an audience runs nothing)
           Decl* virtualFunction = member == d ? nullptr : member;
           if (FunctionDecl* function = enclosingFunction(f->decls, token))
           {
@@ -2183,7 +2196,7 @@ struct Queries
     for (Decl* c : decls)
       for (const auto& [f, token] : this->server.usesOf(this->program, c, false, Family::Alone))
       {
-        if (!f->tokens || f->path.empty() || f->path[0] == '<' || isGeneratedSource(f->path))
+        if (!f->tokens || f->path.empty() || f->path[0] == '<' || isGeneratedSource(f->path) || this->server.isListed(f, token))
           continue;
         FunctionDecl* function = enclosingFunction(f->decls, token);
         if (!function)
@@ -3413,7 +3426,7 @@ struct Queries
             continue;
           std::string row = "  " + std::to_string(at.lineOf(m->file, placeToken(m))) + " ";
           if (r.decl->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(r.decl)->keyword == Kw::class_)
-            row += std::string(accessWord(m, r.decl)) + " ";
+            row += accessWord(m, r.decl) + " ";
           row += at.text(m, false);
           if (std::string c = at.server.docComment(at.program, m); !c.empty())
             row += "  // " + firstLine(c);
@@ -3838,7 +3851,7 @@ struct Queries
       const std::vector<Occurrence>& list = this->q.server.occurrencesOf(f);
       for (auto o = std::lower_bound(list.begin(), list.end(), from, [](const Occurrence& x, uint32_t t) { return x.token < t; }); o != list.end() && o->token < to; ++o)
       {
-        if (o->declaration || !o->decl)
+        if (o->declaration || o->listed || !o->decl)
           continue;
         Decl* used = this->canonical(o->decl);
         if (used->kind == NodeKind::FunctionDecl)

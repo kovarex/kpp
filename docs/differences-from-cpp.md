@@ -117,25 +117,31 @@ const int limit = 2;   // error: top-level names are global
 private int helper() { return 1; }   // another file may have its own helper
 ```
 
-### A name's audience: `private(AUDIENCE)` (file, package, library and class built, also on a class's label; namespace and lists later)
+### A name's audience: `private(AUDIENCE)` (file, package, library, class and lists built, also on a class's label; namespace later)
 
 - **C++:** a name is a translation unit's (`static`) or everyone's; a member is its class's, its derived classes' or
   everyone's, and `friend` lets a whole class or function in.
 - **kpp:** every name has one audience, written `private(AUDIENCE)`: `file` (bare `private` at namespace scope),
-  `package` (a directory and its subdirectories), `library`, `class` on a label (bare `private:`), and later
-  `namespace` and a list of functions and classes (`private(Inserter::update, Belt)`, what C++ uses `friend` for). On a
-  class's label, `private(file):`, `private(package):` and `private(library):` make the members below it visible to the
-  class and to that audience's code. Until an audience is built it is an error that says what to write instead.
+  `package` (a directory and its subdirectories), `library`, a list of functions and classes
+  (`private(Inserter::update, Belt)`), `class` on a label (bare `private:`), and later `namespace`. On a class's label,
+  `private(file):`, `private(package):`, `private(library):` and `private(Belt, Crane::lift):` make the members below it
+  visible to the class and to that audience's code: the last says member by member what C++'s `friend` says of the whole
+  class. A name private to a list hides no other name: one of its spelling that the listed code sees too is an error.
+  `private(namespace)` is an error that says what to write instead.
 - **Why:** a subsystem's helpers are visible to the subsystem alone, without a friend for each class, and one word
-  covers every level.
+  covers every level; a helper of one function or class says so where it is declared.
 - **See:** [design 15][d15]; specs `kpp/private_file_audience_is_bare_private`,
   `kpp/private_package_names_hide_wider_ones_within_their_package`,
-  `kpp/private_library_names_of_libraries_and_of_the_program`, `kpp/private_package_label_members_named_in_their_package`,
+  `kpp/private_library_names_of_libraries_and_of_the_program`,
+  `kpp/private_package_label_members_named_in_their_package`,
+  `kpp/private_list_names_named_by_the_listed_functions_and_classes`,
+  `kpp/private_list_label_members_named_by_the_listed_code`, `kpp/private_list_name_named_by_other_code_is_error`,
   `kpp/private_audience_not_built_yet_is_error`, `kpp/private_audience_misplaced_or_unknown_is_error`,
   `classes/struct_private_audience_label_is_error`.
 
 ```cpp
 private(file) i32 helper() { return 1; } // the same as private i32 helper()
+private(Inserter::update, Belt) const i32 REACH = 3; // Inserter::update's and Belt's
 ```
 
 ### A template's calls see every declaration (built)

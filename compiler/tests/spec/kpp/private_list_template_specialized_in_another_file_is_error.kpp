@@ -1,0 +1,19 @@
+// spec: a specialization, a partial one and a deduction guide, of a template private to a list of functions and classes, in another file than the template's (design.md 15): each is an error, as that file does not see the template, in a named namespace too
+// factorio: none
+// error: other.kpp:3: error: 'Traits' is private to area (a specialization names its template)
+// error: other.kpp:4: error: 'Traits' is private to area (a specialization names its template)
+// error: other.kpp:5: error: 'Holder' is private to area (a deduction guide names its class template)
+// error: other.kpp:8: error: 'Plain' is private to area (a specialization names its template)
+// error: other.kpp:9: error: 'Plain' is private to area (a deduction guide names its class template)
+namespace geometry
+{
+  private(area) template <typename T> struct Traits { static i32 sides() { return 4; } };
+  private(area) template <typename T> struct Holder { T value; };
+
+  i32 area() { return Traits<i32>::sides() + Holder<i32>{3}.value; }
+}
+
+private(area) template <typename T> struct Plain { static i32 sides() { return 3; } };
+i32 area() { return Plain<i32>::sides(); }
+
+int main() { return geometry::area() + area(); }

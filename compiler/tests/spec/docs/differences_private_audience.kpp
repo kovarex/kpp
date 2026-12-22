@@ -1,8 +1,21 @@
-// spec: docs/differences-from-cpp.md, "A name's audience": private(file) is bare private, a name of its file
+// spec: docs/differences-from-cpp.md, "A name's audience": private(file) is bare private, a name of its file, and private(Inserter::update, Belt) a name for a function and a class; `1 3 6`
 private(file) i32 helper() { return 1; } // the same as private i32 helper()
+private(Inserter::update, Belt) const i32 REACH = 3; // Inserter::update's and Belt's
+
+class Inserter
+{
+public:
+  i32 update() { return REACH; }
+};
+
+class Belt
+{
+public:
+  i32 length() const { return 2 * REACH; }
+};
 
 int main()
 {
-  std::println(helper());
+  std::println(helper(), " ", Inserter().update(), " ", Belt().length());
   return 0;
 }

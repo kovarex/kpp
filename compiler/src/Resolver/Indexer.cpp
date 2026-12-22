@@ -35,7 +35,7 @@ auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached) ->
   {
     QualifiedName qualifier = f->name;
     qualifier.parts.count -= 1;
-    LocalStack params(f->file);
+    LocalStack params(f);
     for (Decl* p : f->templateParams)
       params.push(static_cast<TemplateParamDecl*>(p)->name, p);
     Lookup l = lookupQualified(qualifier, context, &params, 0);
@@ -46,7 +46,7 @@ auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached) ->
         l.scope = special; // `int Flag<true>::value() {...}`: a member of the specialisation
         specializationMembers[f] = special;
       }
-      else if (Scope* partial = partialSpecializationScope(qualifier, l, context, f->templateParams, f->file))
+      else if (Scope* partial = partialSpecializationScope(qualifier, l, context, f))
       {
         l.scope = partial; // `template<typename T> int Holder<T, true>::load(int)`: of the partial specialisation
         specializationMembers[f] = partial;
@@ -131,7 +131,9 @@ auto GlobalScope::Impl::declareElaborated(ParsedFile& file, ParsedFile::Elaborat
   // A class, an enumeration, a namespace or a template parameter of the name is what it names. An alias is none (convertType:
   // `using ThrowOnError = NamedBool<class ThrowOnError>;` in a class names the namespace's class), unless it is the
   // namespace's own, where C++ has the class and the alias clash.
-  Lookup l = lookupTypeName(e.type, from, nullptr, 0, nullptr);
+  const Decl* in = declarationAt(file, e.where, e.type->token);
+  const LocalStack code = in ? LocalStack(in) : LocalStack(&file);
+  Lookup l = lookupTypeName(e.type, from, &code, 0, nullptr);
   bool alias = l.decl && (l.decl->kind == NodeKind::UsingAliasDecl || (l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef)));
   if (l.absent || l.ambiguousWith || (l.found != Found::No && (!alias || l.foundIn == target || aliasOfItsTag(l.decl, e.type))))
     return;
@@ -271,7 +273,7 @@ auto GlobalScope::Impl::indexDecl(Decl* d, Scope* scope) -> void
       // A package's or a library's names there (design.md 15) are the scope of that audience's names in the namespace, made
       // as a file's.
       for (Decl* m : ns->decls)
-        if (const Audience* a = target != scope ? audienceOfDecl(m) : nullptr)
+        if (const Audience* a = target != scope ? audienceMade(m, target) : nullptr)
         {
           Scope* own = audienceScopeMade(a, target);
           linkInlineAudience(a, own);
@@ -541,7 +543,8 @@ auto GlobalScope::Impl::usingEnumerator(Decl* d, int depth) -> Decl*
   if (std::find(targetsLookedUp.begin(), targetsLookedUp.end(), u) != targetsLookedUp.end())
     return ++lookupCuts, nullptr;
   targetsLookedUp.push_back(u);
-  Lookup l = lookupQualified(u->name, lexicalScopeOf(u), nullptr, depth + 1);
+  const LocalStack ofDeclaration(u);
+  Lookup l = lookupQualified(u->name, lexicalScopeOf(u), &ofDeclaration, depth + 1);
   targetsLookedUp.pop_back();
   return l.decl && l.decl->kind == NodeKind::EnumeratorDecl ? l.decl : nullptr;
 }

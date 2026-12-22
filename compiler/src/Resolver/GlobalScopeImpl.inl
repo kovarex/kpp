@@ -80,7 +80,8 @@
       second = static_cast<NameExpr*>(static_cast<CallExpr*>(*paren)->args[0]);
     if (!name)
       return;
-    LocalStack locals(&file);
+    const Decl* in = declarationAt(file, where, b->token);
+    LocalStack locals = in ? LocalStack(in) : LocalStack(&file);
     Scope* scope = lexicalScopeOf(where);
     // The initializer of a variable at a namespace's or a class's scope has the namespace or the class for its place (the
     // parser's currentParent): its names are visible, as C++ looks the name up from inside it. (Until 2026-12-14 from the
@@ -153,12 +154,12 @@
   // `T C::five(a, m);`, whose names are looked up in it first. The object, or null where the function stands.
   VariableDecl* objectFromFunctionDeclaration(FunctionDecl* f, Scope* scope, Scope* cls = nullptr)
   {
-    const LocalStack ofFile(f->file);
+    const LocalStack ofDeclaration(f);
     for (Expr* a : f->objectArgs)
     {
-      Decl* d = cls ? lookupQualified(static_cast<NameExpr*>(a)->name, cls, &ofFile, 0).decl : nullptr;
+      Decl* d = cls ? lookupQualified(static_cast<NameExpr*>(a)->name, cls, &ofDeclaration, 0).decl : nullptr;
       if (!d)
-        d = lookupQualified(static_cast<NameExpr*>(a)->name, scope, &ofFile, 0).decl;
+        d = lookupQualified(static_cast<NameExpr*>(a)->name, scope, &ofDeclaration, 0).decl;
       bool value = d && ((d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef)) || d->kind == NodeKind::EnumeratorDecl ||
                          d->kind == NodeKind::FunctionDecl);
       if (!value)
@@ -203,7 +204,7 @@
   // A class template's deduction guides, each as a function (template) returning the class it
   // deduces: built by finishIndex (single-threaded), only read after.
   std::unordered_map<Decl*, std::vector<FunctionDecl*>> guidesOf;
-  // Each guide that names a class template, with it (one that names none is an error of finishIndex's, and is not walked).
+  // Each guide that names a class template, and the function made of it, with that template, whose code it is.
   std::unordered_map<const Decl*, Decl*> guideClasses;
   std::vector<std::unique_ptr<FunctionDecl>> guideFunctions;
   std::unordered_map<FunctionDecl*, std::vector<Scope*>> localTypesOfOutOfLine; // Scopes of classes and enums declared in their bodies.
@@ -482,8 +483,8 @@
           return;
         }
       }
-    const LocalStack ofFile(p->file); // (its file's private names first, design.md 15: `template<Kind K>` with a private Kind)
-    Lookup l = lookupQualified(name, scope, &ofFile, 0);
+    const LocalStack ofParameter(p); // (its file's private names first, design.md 15: `template<Kind K>` with a private Kind)
+    Lookup l = lookupQualified(name, scope, &ofParameter, 0);
     Decl* d = l.decl;
     if (d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
               (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))))
@@ -965,7 +966,7 @@
           return it->second->owner; // `int Flag<true>::value() {...}`: the specialisation's member
         QualifiedName qualifier = f->name;
         qualifier.parts.count -= 1;
-        LocalStack params;
+        LocalStack params(f);
         for (Decl* p : f->templateParams)
           params.push(static_cast<TemplateParamDecl*>(p)->name, p);
         Lookup l = lookupQualified(qualifier, lexicalScopeOf(f), &params, 0);
@@ -1141,7 +1142,7 @@
   {
     Scope* scope;
     const Ty* thisType;
-    LocalStack locals;
+    LocalStack locals = LocalStack::unknown();
   };
   struct WalkContextShard
   {
@@ -1340,17 +1341,16 @@
   struct LambdaEnv
   {
     LambdaExpr* lambda = nullptr;
-    std::vector<LocalStack::Item> locals; // the enclosing locals, template parameters included
-    // and the frames of the classes a function's body declares around the lambda (a member function's of one): a name in
-    // the body finds the class's members before the function's locals below a frame, as the walk of the lambda has it
-    std::vector<LocalStack::ClassFrame> classFrames;
+    // The enclosing locals, template parameters included, and the frames of the classes a function's body declares around the
+    // lambda (a member function's of one): a name in the body finds the class's members before the function's locals below a
+    // frame, as the walk of the lambda has it. And whose code it is (LocalStack::writtenIn, code).
+    LocalStack locals = LocalStack::unknown();
     Scope* scope = nullptr;
     const Ty* thisType = nullptr;
     Subst subst;                          // the enclosing instantiation's arguments
     const std::vector<Token>* tokens = nullptr;
     std::string_view text;
     const ParsedFile* file = nullptr; // where its errors are reported
-    const ParsedFile* writtenIn = nullptr; // whose private names it sees (LocalStack::writtenIn)
     int depth = 0;
   };
   std::mutex lambdaEnvMutex;

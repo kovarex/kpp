@@ -66,15 +66,30 @@
     const Subst* wholePacks = nullptr;
   };
 
-  // The context of d's own code (its signature, its initializer, its body) under subst: where d is (lexicalScopeOf), and the
-  // file it is written in (locals.writtenIn). definition: d's, for the code of that one, which a member's defined out of its
-  // class has in d's scope and in a file of its own.
+  // The context of d's own code (its signature, its initializer, its body) under subst: where d is (lexicalScopeOf), d itself
+  // (locals.code) and the file it is written in (locals.writtenIn). definition: d's, for the code of that one, which a
+  // member's defined out of its class has in d's scope and in a file of its own.
   TypeContext contextOf(Decl* d, LocalStack& locals, const Subst* subst, const Decl* definition = nullptr)
   {
     const ParsedFile* file = (definition ? definition : d)->file;
     locals.writtenIn = file;
+    locals.code = d;
+    locals.codeKnown = true;
     return TypeContext{lexicalScopeOf(d), &locals, subst, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
   }
+
+  // The context the values of e's enumerators are evaluated in: e's own code, where its enumerators name one another.
+  TypeContext enumeratorsContext(EnumDecl* e, LocalStack& locals)
+  {
+    TypeContext ctx = contextOf(e, locals, nullptr);
+    if (e->ownScope)
+      ctx.scope = e->ownScope;
+    return ctx;
+  }
+
+  // What ctx's names are looked up with: its locals, or where it has none those of code that is not known, of the file its scope
+  // tells.
+  LocalStack localsOf(const TypeContext& ctx) { return ctx.locals ? *ctx.locals : LocalStack::unknown(privateFileFor(ctx.scope)); }
 
   // What a mention of template parameter d names, subst binding it to bound: under ctx's pack
   // element (an expansion's pattern), the element of a pack it expands; bound otherwise.

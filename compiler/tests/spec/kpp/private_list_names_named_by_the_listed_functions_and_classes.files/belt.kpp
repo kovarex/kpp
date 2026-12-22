@@ -1,0 +1,57 @@
+namespace game
+{
+  template <typename T>
+  struct Holder
+  {
+    T held;
+  };
+
+  class Belt : public Holder<Slot>
+  {
+  public:
+    Belt(i32 speed = start()) : speed(speed + LIMIT) {}
+    Belt(const Belt& other) = default;
+    ~Belt() { ++gone; }
+
+    i32 drop(i32 n = LIMIT);
+    static i32 drops() { return dropped; }
+
+    template <typename T>
+    T scaled(T x) const { return x * T(LIMIT); }
+
+    bool operator<(const Belt& other) const { return start() + this.speed < other.speed; }
+
+    struct Lane
+    {
+      i32 width = LIMIT;
+
+      i32 get() const { return start() + this.width; }
+    };
+
+    enum class Kind : u8 { First = LIMIT, Second };
+
+    static i32 count;
+    static const i32 SIZE = LIMIT * 2;
+    std::Array<Slot, LIMIT> slots;
+    i32 speed = 0;
+  };
+}
+
+i32 game::Inserter::update(i32 times) const { return times * LIMIT + ::game::start(); }
+i32 game::Belt::count = start() + 5;
+
+i32 game::Belt::drop(i32 n)
+{
+  struct Local
+  {
+    i32 get() const { return start() + LIMIT; }
+  };
+  auto twice = [&](i32 x)
+  {
+    auto inner = [](i32 y) { return y + game::start(); };
+    return inner(x) * LIMIT;
+  };
+  static i32 once = start();
+  dropped += n;
+  return Local().get() + twice(n) + once + 6;
+}

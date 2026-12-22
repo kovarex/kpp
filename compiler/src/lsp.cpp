@@ -313,8 +313,11 @@ namespace
     Decl* decl;
     Node* node;          // the name's node (NameExpr, MemberExpr, NamedType) or the declaration
     bool declaration;    // the declaration's own name
-    bool overloaded = false; // in a template's own body, where its instances call different overloads: decl is the first (overloadsAt)
+    bool overloaded = false; // decl is the first of several overloads it names (overloadsAt): in a template's own body, where
+                             //   its instances call different ones, and in an audience's list
     bool write = false;  // a variable's, data member's or parameter's use that can change it (WriteFinder)
+    bool listed = false; // in an audience's list of functions and classes (design.md 15, `private(Inserter::update, Belt)`): no
+                         //   code runs what it names there
   };
 
   bool sameIdentifier(const Token& t, uint32_t symbol) { return t.getKind() == TokenKind::Identifier && t.id == symbol; }
@@ -351,6 +354,18 @@ namespace
       if (sameIdentifier(tokens[k], symbol))
         return k;
     return UINT32_MAX;
+  }
+
+  // The token of the last part of a name in an audience's list, whose first token is `from`: an operator function's is its
+  // `operator` keyword, as in its declaration (declarationNameToken).
+  uint32_t listedNameToken(const std::vector<Token>& tokens, const QualifiedName& name, uint32_t from)
+  {
+    const uint32_t end = std::min<uint32_t>(from + 64, uint32_t(tokens.size()));
+    if (name.empty() || name.last().special < 2)
+      return nameToken(tokens, name, from, end);
+    while (from < end && !tokens[from].is(Kw::operator_))
+      ++from;
+    return from < end ? from : UINT32_MAX;
   }
 
   const QualifiedName* qualifiedNameOf(const Decl* d)
@@ -1047,6 +1062,54 @@ namespace
     }
   };
 
+  // One declaration for all of a function's, a class's or an enumeration's: a member's in-class declaration for its
+  // out-of-line definition, a class's definition for its forward declarations.
+  Decl* canonicalOf(GlobalScope& global, Decl* d)
+  {
+    if (d->kind == NodeKind::FunctionDecl)
+      if (FunctionDecl* declared = global.declarationOf(static_cast<FunctionDecl*>(d)))
+        return declared;
+    if (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl)
+      if (Decl* defined = global.definitionOf(d))
+        return defined;
+    return d;
+  }
+
+  // The names in a file's lists of functions and classes as audiences (design.md 15, `private(Inserter::update, Belt)`): each
+  // with its first token, that of its last part, and what it names, each function (every overload of the name) and class once
+  // (canonicalOf), in the source's order.
+  void forEachListed(const ParsedFile& file, GlobalScope& global,
+                     const std::function<void(const QualifiedName& name, uint32_t from, uint32_t token, const std::vector<Decl*>& named)>& visit)
+  {
+    if (!file.tokens)
+      return;
+    global.forEachListedName(file, [&](const QualifiedName& name, uint32_t from, const std::vector<Decl*>& found)
+    {
+      std::vector<Decl*> named;
+      for (Decl* d : found)
+        if (Decl* one = canonicalOf(global, d); std::find(named.begin(), named.end(), one) == named.end())
+          named.push_back(one);
+      std::sort(named.begin(), named.end(), [](const Decl* a, const Decl* b)
+                { return a->file != b->file ? a->file->path < b->file->path : a->token < b->token; });
+      if (uint32_t token = listedNameToken(*file.tokens, name, from); !named.empty() && token != UINT32_MAX)
+        visit(name, from, token, named);
+    });
+  }
+
+  // Those names as occurrences, `Belt` and `drop` of `private(Belt::drop)`: a function's is the first of its overloads'.
+  void listedUses(std::vector<Occurrence>& out, const ParsedFile& file, GlobalScope& global, const std::unordered_map<const Decl*, Decl*>* statics,
+                  const ScopesByName* scopes)
+  {
+    const size_t before = out.size();
+    forEachListed(file, global, [&](const QualifiedName& name, uint32_t from, uint32_t token, const std::vector<Decl*>& named)
+    {
+      addQualifiers(out, file, name, named[0], named[0], &global, from, token, statics, scopes);
+      out.push_back({token, named[0], named[0], false, named.size() > 1});
+    });
+    for (size_t i = before; i < out.size(); ++i)
+      out[i].listed = true;
+  }
+
   // Every name in a file the compiler resolved, and every declaration's own name, by token.
   // copies: the instances' copies of the file's nodes (GlobalScope::forEachInstanceCopy), for the names a
   // template's own body leaves unresolved.
@@ -1089,6 +1152,8 @@ namespace
     for (Occurrence& o : out)
       o.write = o.write || (!o.declaration && (o.decl->kind == NodeKind::VariableDecl || o.decl->kind == NodeKind::ParamDecl) &&
                             writes.written.count(o.node));
+    if (global)
+      listedUses(out, file, *global, statics, scopes);
     if (copies && !copies->empty())
     {
       std::vector<Occurrence> copied = copiedUses(file, global, scopes, *copies);
@@ -2083,20 +2148,14 @@ namespace
       return cache.scopes;
     }
 
-    // One declaration for all of its declarations: a member's in-class declaration for its
-    // out-of-line definition, a class's definition for its forward declarations.
+    // One declaration for all of its declarations (canonicalOf), a static data member's in-class one for its out-of-line
+    // definition too.
     Decl* canonical(GlobalScope& global, Decl* d)
     {
       if (d->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(d)->name.parts.size() > 1)
         if (auto found = knowStatics().find(d); found != knowStatics().end())
           return found->second;
-      if (d->kind == NodeKind::FunctionDecl)
-        if (FunctionDecl* declared = global.declarationOf(static_cast<FunctionDecl*>(d)))
-          return declared;
-      if (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl)
-        if (Decl* defined = global.definitionOf(d))
-          return defined;
-      return d;
+      return canonicalOf(global, d);
     }
 
     const char* kindWord(const Decl* d)
@@ -2826,7 +2885,7 @@ namespace
         value += where;
         if (o->overloaded)
           value += "\n\none of " + std::to_string(overloadsAt(program, file, o->token).size()) +
-                   " overloads the template's instances call (go to definition lists them)";
+                   (o->listed ? " overloads the list names" : " overloads the template's instances call") + " (go to definition lists them)";
         if (qualified.rfind("config::", 0) == 0 && !activeCell.empty())
           value += "\n\n" + configNote(qualified.substr(8));
         value += super;
@@ -2843,9 +2902,18 @@ namespace
       return result;
     }
 
-    // The overloads an overloaded occurrence's instances call (Occurrence::overloaded), in the source's order.
+    // The overloads an overloaded occurrence names (Occurrence::overloaded), those its instances call or its list names, in the
+    // source's order.
     std::vector<Decl*> overloadsAt(const KeptProgram& program, const ParsedFile* f, uint32_t token)
     {
+      std::vector<Decl*> listed;
+      forEachListed(*f, *program.global, [&](const QualifiedName&, uint32_t, uint32_t at, const std::vector<Decl*>& named)
+      {
+        if (at == token)
+          listed = named;
+      });
+      if (!listed.empty())
+        return listed;
       std::vector<Node*> copies;
       program.global->forEachInstanceCopy(*f, [&](Node* copy, const Decl*) { copies.push_back(copy); });
       std::vector<Occurrence> copied = copiedUses(*f, program.global, &knowScopes(), copies);
@@ -2994,6 +3062,13 @@ namespace
       for (const ParsedFile* f : program.files)
         for (const Occurrence& o : cache.occurrences[f])
         {
+          // (a function's name in an audience's list is every overload's)
+          if (o.listed && o.overloaded)
+          {
+            for (Decl* overload : overloadsAt(program, f, o.token))
+              cache.references[overload].push_back({f, o.token});
+            continue;
+          }
           auto [it, fresh] = canonicals.emplace(o.decl, nullptr);
           if (fresh)
             it->second = canonical(*program.global, o.decl);
@@ -3040,12 +3115,26 @@ namespace
       return out;
     }
 
-    // Whether the use at a token of f can change what it names (Occurrence::write).
-    bool isWrite(const ParsedFile* f, uint32_t token)
+    // The name at a token of f, or null.
+    const Occurrence* occurrenceOf(const ParsedFile* f, uint32_t token)
     {
       const std::vector<Occurrence>& list = occurrencesOf(f);
       auto it = std::lower_bound(list.begin(), list.end(), token, [](const Occurrence& x, uint32_t t) { return x.token < t; });
-      return it != list.end() && it->token == token && it->write;
+      return it != list.end() && it->token == token ? &*it : nullptr;
+    }
+
+    // Whether the use at a token of f can change what it names (Occurrence::write).
+    bool isWrite(const ParsedFile* f, uint32_t token)
+    {
+      const Occurrence* o = occurrenceOf(f, token);
+      return o && o->write;
+    }
+
+    // Whether the name at a token of f is in an audience's list (Occurrence::listed), where nothing runs it.
+    bool isListed(const ParsedFile* f, uint32_t token)
+    {
+      const Occurrence* o = occurrenceOf(f, token);
+      return o && o->listed;
     }
 
     // The places that name d (a canonical declaration), as references lists them: its own uses and, with
@@ -4455,7 +4544,12 @@ namespace
       for (const ParsedFile* f : program.files)
         for (const Occurrence& o : cache.occurrences[f])
           if (o.token < f->tokens->size() && sameIdentifier((*f->tokens)[o.token], symbol))
+          {
             meanings[f][o.token].push_back(meaning(o.decl));
+            if (o.listed && o.overloaded)
+              for (Decl* overload : overloadsAt(program, f, o.token))
+                meanings[f][o.token].push_back(meaning(overload));
+          }
       global.forEachInstanceCopy([&](Node* copy, const Decl*, const ParsedFile& f)
       {
         if (!f.tokens)
@@ -4506,6 +4600,8 @@ namespace
           if (found != known.end())
             for (Decl* d : found->second)
               (d == target ? isTarget : isOther) = true;
+          if (isTarget && isOther && isListed(f, k))
+            return "the list of an audience at " + where(f, k) + " names it and its overloads in one, which would keep the old name (design.md 15)";
           if (isTarget && isOther)
             return "the name at " + where(f, k) + " means it in one instance of a template and something else in another";
           if (isTarget && (f->isLibrary || f->isImported))

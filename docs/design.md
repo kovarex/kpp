@@ -2095,7 +2095,7 @@ means the same.
 | file | `private`, or `private(file)` | the declaring file's code | built (below) |
 | class | `private:`, or `private(class):` | the class's members and friends; with an audience on the label, `private(package):`, that audience's code too | built (C++), the label's audience (below) |
 | derived classes | `protected:` | the class and the classes deriving from it | built (C++) |
-| functions or classes | `private(Inserter::update, Belt)` | those functions' bodies (every overload of a name) and those classes' members; on a class's label, the class too | not built yet |
+| functions or classes | `private(Inserter::update, Belt)` | those functions' bodies (every overload of a name) and those classes' members; on a class's label, the class too | built (below) |
 
 - An audience stands on a declaration that declares names or brings them in (a using-declaration, a using-directive),
   and in a class on an access label (`private(package):`). A declaration has one audience, and every declaration of one
@@ -2117,17 +2117,15 @@ means the same.
 - `friend` stays as C++ has it, for converted code; kpp code says the same with a function-list audience on the members
   the friend needs (`private(Belt):`), member by member. Open: whether `friend` in kpp code becomes a warning.
 - In the IR a symbol narrower than the program carries its place: the file's tag (below), the package's path, the
-  library's name, the declaring file's tag for a function-list audience. The compile server rebuilds in full when an
-  audience is added, removed or changed.
+  library's name, the declaring file's tag with its list's for a list of functions and classes. The compile server
+  rebuilds in full when an audience is added, removed or changed.
 
 The whole syntax is read; an audience not built yet is an error that names what to write instead:
 - `private(file)` is `private`, and `private(class):` is `private:`.
-- `private(namespace)` and a list at namespace scope are "private(namespace) is not built yet: write private for a name
-  of its file, or nothing for the program's"; an operator or a using-directive of a package or a library is "an
-  operator of a package or a library is not built yet: write private for an operator of its file, or nothing for the
-  program's" ("a using-directive of a package or a library ..."); a list on a class's label is "a list of functions
-  and classes as private's audience is not built yet: write private:, or private(file):, private(package): or
-  private(library):".
+- `private(namespace)` is "private(namespace) is not built yet: write private for a name of its file, or nothing for
+  the program's"; an operator or a using-directive of a package, a library or a list is "an operator of a package or a
+  library is not built yet: write private for an operator of its file, or nothing for the program's" ("an operator of
+  a list of functions and classes ...", "a using-directive of a package or a library ...").
 - An unknown audience is an error ("private's audience is file, package, library, namespace, class (on a class's
   label) or a list of functions and classes"), and so are several ("a declaration has one audience"),
   `private(class)` before a namespace's declaration, `private(namespace)` in the global namespace ("the global
@@ -2135,25 +2133,25 @@ The whole syntax is read; an audience not built yet is an error that names what 
   private"), and an audience before a class's member or a local, as bare `private` there is (below).
 
 Not built yet, in this order, each a change of its own:
-1. Function and class lists, `private(Inserter::update, Belt)`, at namespace scope and on labels.
-2. The namespace audience.
-3. A package's and a library's operators and using-directives, as the file's are.
-4. The converter writes a C library's names outside its interface headers (interface.txt) `private(library)`, so the
+1. The namespace audience.
+2. A package's, a library's and a list's operators and using-directives, as the file's are.
+3. The converter writes a C library's names outside its interface headers (interface.txt) `private(library)`, so the
    language refuses a user's use of them, which only the converter knows of now.
 
-**Audiences on a class's label: `private(file):`, `private(package):`, `private(library):`.**
+**Audiences on a class's label: `private(file):`, `private(package):`, `private(library):`, `private(Belt, Crane::lift):`.**
 
 - The members below such a label are private, and the code of that audience may name them beside the class's own code
   and its friends': for `private(file):` the code of the file the class is written in, for `private(package):` that of
   the files of that file's package and of the packages under it, for `private(library):` that of its library's files
-  (the program's files, for a class of the program). Code is where it is written: a function's body, a member's, a
-  lambda's, a global's initializer, in any class or none; a template's body where the template is written, in each of
-  its instances, whichever file's code makes them. A derived class's members are no audience of their own: they name
-  such a member where their file is of the audience, as any code does.
+  (the program's files, for a class of the program), for a list that of the functions and classes it names (below).
+  Code is where it is written: a function's body, a member's, a lambda's, a global's initializer, in any class or none;
+  a template's body where the template is written, in each of its instances, whichever file's code makes them. A derived
+  class's members are no audience of their own: they name such a member where their file, or a list, is of the audience,
+  as any code does.
 - Naming one outside its class, its friends and its audience is an error that names the audience: "Inserter::lift is
   private to its class and to package src/entity, named in the function crate" ("to src/entity/Inserter.kpp", "to
-  library zlib", "to the program's files"). Lookup and overload resolution are C++'s: the member is found and chosen
-  first, and refused after.
+  library zlib", "to the program's files", "to Belt and Crane::lift"). Lookup and overload resolution are C++'s: the
+  member is found and chosen first, and refused after.
 - A class's implicit or defaulted copy, move and default constructor and assignment call a base's or a member's private
   one under such a label where the class is written in the audience, as they call one of a class that declares them its
   friend: a class of the file holds a member whose copy constructor is under `private(file):`, and is copied. A trait
@@ -2197,6 +2195,45 @@ Not built yet, in this order, each a change of its own:
   vtables and template instances of one name stay apart. `kpp query` shows the declaration with its audience.
 - The compile server rebuilds in full when a package's or a library's function is added or removed, or a declaration's
   audience changes; body edits stay incremental.
+
+**The audience of functions and classes: `private(Inserter::update, Belt)`, at namespace scope and on a class's label.**
+
+- The list names functions and classes: a function's name is all its overloads, `Vec::Vec` a class's constructors,
+  `Vec::~Vec` its destructor, `Vec::operator==` an operator, a template's name, without arguments, all its instances
+  and specializations. A name is looked up where the list is written (on a label, in the class), as the code of that
+  file finds it, whatever the order; a using-declaration's is what it names. One that is none is an error at the name:
+  "private's list of functions and classes names 'reach', which is not declared", "which is no function and no class",
+  "an alias: write the class it stands for", "which is private to PATH", "which Vec has from its base: write
+  'Base::name'", "and Vec declares no constructor". A label's are errors of its class: none in code that a
+  configuration leaves out. A name that a false `when` drops is nobody in that configuration (section 19).
+- The audience is the code written in a listed function or class, wherever it is written, as a C++ friend's: a
+  function's declaration and its definition, with its parameters' types, constraints and default arguments, a
+  constructor's initializers, its lambdas and local classes; a class's bases and members, its nested classes, its
+  members defined out of it and its static members' initializers, its specializations and deduction guides, the friend
+  functions defined in it; and every instance of a listed template. It goes no further: what a listed function calls,
+  a class derived from a listed one, and a listed class's friends are not of it.
+- A declaration private to a list sees its own name: a function that calls itself, a class in its members, a variable
+  whose declaration defines its class. Another declaration private to the same list sees it where the list names that
+  one too: `private(Belt, advance) struct State {...};` beside `private(Belt) void advance(State& state) {...}`. Open:
+  whether what is private to one list sees one another without being named in it.
+- A name private to a list hides no other name of its namespace, and none hides it: the list's code finds it beside
+  the others of its spelling, and functions so named are one overload set. So another declaration of the name that
+  some of that code sees is an error, but for a function of other parameters: "'limit' is declared private(Belt,
+  Crane) here and private(Belt) at PATH:LINE, and some code sees both, as a list of functions and classes hides no
+  name: rename one of them, or write the same private(...) on each declaration of one entity". Two lists with no code
+  in common may each have the name, in one file too. The declarations of one entity state the same names, in any
+  order.
+- To other code the name is "'limit' is private to Inserter::update and Belt" ("'game::limit' is private to ..."), and
+  a member under a label "Account::balance is private to its class and to Belt::drop and Crane, named in Belt::take".
+  Argument-dependent lookup finds a function private to a list for the list's code, and for any code where a class or
+  an enumeration of the arguments is private to the same list: a `std::HashMap<Key, i32>` that Belt declares hashes
+  `private(Belt, hashOf) struct Key` by `private(Belt, hashOf) usize hashOf(const Key& key)`.
+- An unmarked specialization or deduction guide of a list's template is the template's in the list's file. In another
+  file it is an error: "'Traits' is private to Belt (a specialization names its template)".
+- In the IR such a name carries its file's tag with the list's (`belt.kpp@<its file's tag>_<its list's tag>::limit`),
+  so two lists' functions of one name and parameters in one file stay apart.
+- The compile server rebuilds in full when a list changes, when a function or class that it names is added or taken
+  out, and when a function private to a list is; body edits stay incremental.
 
 **The file audience: `private` at namespace scope.**
 

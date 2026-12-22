@@ -116,6 +116,57 @@ fields:
 methods:
   13 public i32 area() const
 
+> declaration roomOn Ferry::loaded
+function roomOn  src/Ferry.kpp:2
+  private(Ferry::load, Harbour) i32 roomOn(i32 deck)
+  // The room on a ferry's deck, for its loading and the harbour alone.
+
+field Ferry::loaded  src/Ferry.kpp:15
+  i32 loaded = 0
+
+> members Ferry
+class Ferry  src/Ferry.kpp:8
+fields:
+  15 private(Harbour::inspect) i32 loaded = 0
+  18 private i32 deck = 1
+methods:
+  11 public i32 load(i32 boxes)
+  12 public i32 load(i32 boxes, i32 crates)
+
+> references Ferry::load Harbour
+2 uses of Ferry::load (i32 load(i32 boxes), src/Ferry.kpp:11) in 1 file
+src/Ferry.kpp
+  2 (file scope): private(Ferry::load, Harbour) i32 roomOn(i32 deck)
+  12 Ferry::load: i32 load(i32 boxes, i32 crates) { return this.load(boxes + 2 * crates); }
+2 uses of Ferry::load (i32 load(i32 boxes, i32 crates), src/Ferry.kpp:12) in 1 file
+src/Ferry.kpp
+  2 (file scope): private(Ferry::load, Harbour) i32 roomOn(i32 deck)
+  32 test HarbourInspects: ferry.load(1, 1);
+
+3 uses of Harbour in 1 file
+src/Ferry.kpp
+  2 (file scope): private(Ferry::load, Harbour) i32 roomOn(i32 deck)
+  14 Ferry: private(Harbour::inspect):
+  33 test HarbourInspects: check(Harbour().inspect(ferry) == 6);
+
+> callers Harbour::inspect Ferry::load
+1 function uses Harbour::inspect
+test HarbourInspects  src/Ferry.kpp:33
+
+2 functions use Ferry::load
+src/Ferry.kpp
+  12 Ferry::load
+  32 test HarbourInspects
+
+> callees Harbour::inspect
+Harbour::inspect calls 1 function in its own code (a virtual call: every override; the destructors it runs too)
+  roomOn  src/Ferry.kpp:2  (called at src/Ferry.kpp:24)
+
+> tests Harbour::inspect
+1 test reaches Harbour::inspect
+test HarbourInspects  src/Ferry.kpp:29
+the runner's arguments that run them: --filter "> HarbourInspects"
+
 > declaration geometry::Circle::grow
 function geometry::Shape::grow  src/geometry/Shape.kpp:9
   virtual void grow(i32 by)
@@ -1997,6 +2048,19 @@ src/main.kpp: 34
 renamed Stock to Store: 3 places in 1 file, at its lines:
 src/Stock.kpp: 4, 17, 19
 note: src/Stock.kpp is named after it and keeps its name: rename the file too
+
+> rename Ferry::load --line 11 --to put
+cannot rename load: the list of an audience at src/Ferry.kpp:2 names it and its overloads in one, which would keep the old name (design.md 15)
+[exit 1]
+
+> rename Harbour::inspect --to survey
+renamed Harbour::inspect to survey: 3 places in 1 file, at its lines:
+src/Ferry.kpp: 14, 24, 33
+
+> rename Ferry --to Barge
+renamed Ferry to Barge: 4 places in 1 file, at its lines:
+src/Ferry.kpp: 2, 8, 24, 31
+note: src/Ferry.kpp is named after it and keeps its name: rename the file too
 
 > rename Store::history --to countsAddedInTheirOrderUnderANameThatPushesTwoOfTheLinesNamingItPastTheStyleLimit
 renamed Store::history to countsAddedInTheirOrderUnderANameThatPushesTwoOfTheLinesNamingItPastTheStyleLimit: 9 places in 1 file, at its lines:

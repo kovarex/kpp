@@ -1,0 +1,56 @@
+// spec: aliases, alias templates and using-declarations private to a list of functions and classes (design.md 15): the list's code has what they name, a using-declaration's functions as one overload set, also an alias named like the type it names, which is looked up around it; `13 4 | 1 201`
+// factorio: none
+namespace deep
+{
+  namespace inner
+  {
+    struct Marker { i32 v = 4; };
+    i32 count(i32 x) { return x + 1; }
+    i32 count(f64 x) { return i32(x) + 2; }
+  }
+
+  private(use, Maker) using inner::Marker;
+  private(use) using inner::count;
+  private(use, Maker) using Many = std::Vector<inner::Marker>;
+  private(use) template <typename T> using List = std::Vector<T>;
+
+  i32 use()
+  {
+    Marker marker;
+    Many many;
+    many.push_back(marker);
+    List<i32> list = {1, 2};
+    return marker.v + count(1) + count(2.5) + i32(many.size()) + i32(list.size());
+  }
+}
+
+class Maker
+{
+public:
+  i32 get()
+  {
+    this.many.push_back(deep::Marker());
+    return this.many[0].v;
+  }
+
+private:
+  deep::Many many;
+};
+
+struct Count { i32 x = 100; };
+struct Size { i32 x = 200; };
+namespace game
+{
+  private struct Count { i32 x = 1; };
+  private(Belt) using Count = Count;
+  private(Belt) using Size = Size;
+
+  i32 own() { return Count().x; }
+}
+
+int main()
+{
+  Maker maker;
+  std::println(deep::use(), " ", maker.get(), " | ", game::own(), " ", game::Belt().run());
+  return 0;
+}

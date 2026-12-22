@@ -274,10 +274,33 @@
 
     TokenScope tokenScope; // this walker's file is where literals are read from, lookups included
     Walker* outerOnStack = nullptr; // the walk this one is nested in on its thread (walkOnStack)
-    // code: the file whose code it walks, whose private names it sees (LocalStack::writtenIn); its own `file` is where it
-    // reports, null for a walk whose errors are no one's.
-    Walker(Impl& impl, ResolveStats& stats, const ParsedFile* code, const std::vector<Token>& tokens, std::string_view text);
+    // code: whose code it walks, with the locals around it (LocalStack::writtenIn, code); its own `file` is where it reports,
+    // null for a walk whose errors are no one's.
+    Walker(Impl& impl, ResolveStats& stats, LocalStack code, const std::vector<Token>& tokens, std::string_view text);
     ~Walker() { walkOnStack = outerOnStack; }
+
+    // The code walked is d's from here to the end of the block, unless a function's body around d is: that function's.
+    struct CodeOf
+    {
+      CodeOf(Walker& w, const Decl* d) : locals(w.locals), outer(w.locals.code), known(w.locals.codeKnown)
+      {
+        if (w.bodyOf)
+          return;
+        this->locals.code = d;
+        this->locals.codeKnown = true;
+      }
+      ~CodeOf()
+      {
+        this->locals.code = this->outer;
+        this->locals.codeKnown = this->known;
+      }
+      CodeOf(const CodeOf&) = delete;
+      CodeOf& operator=(const CodeOf&) = delete;
+
+      LocalStack& locals;
+      const Decl* outer;
+      bool known;
+    };
 
     std::string_view spelling(uint32_t token) const;
     // A literal's spelling, from the file it was parsed from (the walk may be another file's).
@@ -536,7 +559,7 @@
       // that file's, not the requester's.
       local.fileIndex = file->index;
       local.collectWhy = stats.collectWhy;
-      Walker sub(impl, local, file, *file->tokens, file->text);
+      Walker sub(impl, local, LocalStack(templ), *file->tokens, file->text);
       sub.file = file;
       sub.scope = bodyScope;
       sub.thisType = bodyThis;
@@ -2133,15 +2156,13 @@
       local.fileIndex = env.file ? env.file->index : statsInto->fileIndex; // the lambda's file's tokens are what it records
       local.collectWhy = statsInto->collectWhy;
     }
-    Walker sub(*this, local, env.writtenIn, *env.tokens, env.text);
+    Walker sub(*this, local, env.locals, *env.tokens, env.text);
     sub.file = env.file;
     sub.scope = env.scope;
     sub.thisType = env.thisType;
     sub.activeSubst = &full;
     sub.lambdaCopy = l; // (its errors l's: until 2026-12-01 none was reported, `[](auto x) { Number n = x; }(1)` ran silently)
     sub.instantiationDepth = env.depth + 1;
-    sub.locals.items = env.locals;
-    sub.locals.classFrames = env.classFrames;
     for (const LambdaCapture& cap : l->captures)
       if (cap.decl)
         sub.walkLocalDecl(cap.decl);
@@ -2196,14 +2217,12 @@
   void typeLambdaCopy(LambdaExpr* l, const LambdaEnv& env, const Subst& full, const TemplateArgs* element, bool keepBranches)
   {
     ResolveStats scratch;
-    Walker sub(*this, scratch, env.writtenIn, *env.tokens, env.text);
+    Walker sub(*this, scratch, env.locals, *env.tokens, env.text);
     sub.file = env.file;
     sub.scope = env.scope;
     sub.thisType = env.thisType;
     sub.activeSubst = &full;
     sub.instantiationDepth = env.depth + 1;
-    sub.locals.items = env.locals;
-    sub.locals.classFrames = env.classFrames;
     if (element)
     {
       sub.retypingElements = true;
@@ -2246,7 +2265,7 @@
     if (!f->file || !f->file->tokens)
       return nullptr;
     ResolveStats scratch;
-    Walker w(*this, scratch, f->file, *f->file->tokens, f->file->text);
+    Walker w(*this, scratch, LocalStack(f), *f->file->tokens, f->file->text);
     for (Decl* p = f; p; p = p->parent)
       for (Decl* tp : p->templateParams)
         w.locals.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
@@ -2395,7 +2414,7 @@
       own.pairs.push_back({def->templateParams[i], t});
     }
     ResolveStats scratch;
-    Walker w(*this, scratch, def->file, *def->file->tokens, def->file->text);
+    Walker w(*this, scratch, LocalStack(def), *def->file->tokens, def->file->text);
     for (Decl* p = def; p; p = p->parent)
       for (Decl* tp : p->templateParams)
         w.locals.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
@@ -2428,7 +2447,7 @@
     {
       ResolveStats scratch;
       if (v->file && v->file->tokens)
-        scope = Walker(*this, scratch, v->file, *v->file->tokens, v->file->text).semanticScopeFor(v, v->name);
+        scope = Walker(*this, scratch, LocalStack(v), *v->file->tokens, v->file->text).semanticScopeFor(v, v->name);
     }
     return constWalkedCopy(v, v->init, v->file, scope, v, subst);
   }
@@ -2471,7 +2490,7 @@
     Expr* copy = copier.expression(e);
     record->init = copy;
     ResolveStats scratch;
-    Walker w(*this, scratch, file, *file->tokens, file->text);
+    Walker w(*this, scratch, LocalStack(key), *file->tokens, file->text);
     for (Decl* p = paramsOf; p; p = p->parent)
       for (Decl* tp : p->templateParams)
         w.locals.push(static_cast<TemplateParamDecl*>(tp)->name, tp);

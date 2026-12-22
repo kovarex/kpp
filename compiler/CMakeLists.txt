@@ -57,6 +57,7 @@ add_executable(kpp
   src/Resolver/ReturnedReferences.cpp
   src/Resolver/PrettyFunction.cpp
   src/Resolver/Lookup.cpp
+  src/Resolver/AudienceLists.cpp
   src/Resolver/InstanceTasks.cpp
   src/Resolver/AccessChecker.cpp
   src/Resolver/ByteLayout.cpp

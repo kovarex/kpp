@@ -1,0 +1,16 @@
+// A scripted editor session for tests\lsp.ps1 on tests\lsp\lists: the names in an audience's list of functions and
+// classes (`private(Belt::drop, Crane)` before a function, `private(Crane::lift):` in a class) are uses of what they name.
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":"$ROOT","capabilities":{}}}
+{"jsonrpc":"2.0","method":"initialized","params":{}}
+// Belt, drop (both overloads) and Crane in room's list: their definitions; drop's hover.
+{"jsonrpc":"2.0","id":2,"method":"textDocument/definition","params":{"textDocument":{"uri":"$ROOT/main.kpp"},"position":{"line":2,"character":9}}}
+{"jsonrpc":"2.0","id":3,"method":"textDocument/definition","params":{"textDocument":{"uri":"$ROOT/main.kpp"},"position":{"line":2,"character":15}}}
+{"jsonrpc":"2.0","id":4,"method":"textDocument/definition","params":{"textDocument":{"uri":"$ROOT/main.kpp"},"position":{"line":2,"character":21}}}
+{"jsonrpc":"2.0","id":5,"method":"textDocument/hover","params":{"textDocument":{"uri":"$ROOT/main.kpp"},"position":{"line":2,"character":15}}}
+// The references of drop's second overload and of lift, their places in the lists among them.
+{"jsonrpc":"2.0","id":6,"method":"textDocument/references","params":{"textDocument":{"uri":"$ROOT/main.kpp"},"position":{"line":8,"character":7},"context":{"includeDeclaration":true}}}
+{"jsonrpc":"2.0","id":7,"method":"textDocument/references","params":{"textDocument":{"uri":"$ROOT/main.kpp"},"position":{"line":17,"character":7},"context":{"includeDeclaration":true}}}
+// lift renamed at its name in the label's list.
+{"jsonrpc":"2.0","id":8,"method":"textDocument/rename","params":{"textDocument":{"uri":"$ROOT/main.kpp"},"position":{"line":10,"character":16},"newName":"raise"}}
+{"jsonrpc":"2.0","id":9,"method":"shutdown"}
+{"jsonrpc":"2.0","method":"exit"}

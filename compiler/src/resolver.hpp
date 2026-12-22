@@ -600,6 +600,10 @@ public:
   // Whether an elaborated type specifier outside a function body names the symbol (`class Cache* getCache();`), which may
   // declare the class (finishIndex): a class of the name taken out is a change a build from scratch decides.
   bool namedByElaborated(uint32_t symbol) const;
+  // Whether the names that lists of functions and classes write as audiences (`private(Inserter::update, Belt)`, design.md 15)
+  // name after an edit's functions and classes what they named before it, looked up again: false, a build from scratch gives
+  // the names private to them their new audience, or the list its error.
+  bool audienceListsStand();
   // What read a name (by symbol) or a declaration's declared type: the files of the walks that did
   // (to walk again), the declarations whose declared types did (forgotten here, with what they
   // cached, and followed: what read those types is found too); false when an instance, a class
@@ -1190,6 +1194,9 @@ public:
   void forEachInstanceCopy(const ParsedFile& file, const std::function<void(Node* copy, const Decl* source)>& visit);
   // The same for every file at once, with the file each copy's tokens index (`kpp --lsp`'s rename).
   void forEachInstanceCopy(const std::function<void(Node* copy, const Decl* source, const ParsedFile& file)>& visit);
+  // The names in a file's lists of functions and classes as audiences (design.md 15, `private(Inserter::update, Belt)`), each
+  // with its first token and the declarations it names, every overload's of a function: `kpp --lsp`'s references of them.
+  void forEachListedName(const ParsedFile& file, const std::function<void(const QualifiedName& name, uint32_t token, const std::vector<Decl*>& named)>& visit) const;
   // The function instances' bodies, each with where the program's own code asked for it in the end
   // (through the instances that asked for one another: InstanceRecord::rootFile; null rootFile for
   // none): `kpp --lsp`'s references of a constructor an instance runs.

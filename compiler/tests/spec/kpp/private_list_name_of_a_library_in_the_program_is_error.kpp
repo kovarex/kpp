@@ -1,0 +1,5 @@
+// spec: a name that a scoped library's file declares private to a list of functions and classes is no name of its users (design.md 15, 16): `zlib::window` in the program is "private to inflate", and so is one in the library's other code
+// factorio: none
+// error: private_list_name_of_a_library_in_the_program_is_error.kpp:5: error: 'zlib::window' is private to inflate
+// error: inflate.kpp:3: error: 'window' is private to inflate
+int main() { return zlib::inflate(1) + zlib::window(2); } // error

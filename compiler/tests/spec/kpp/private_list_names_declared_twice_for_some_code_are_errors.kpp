@@ -1,0 +1,62 @@
+// spec: a name private to a list of functions and classes hides no other name and none hides it (design.md 15), so a second declaration of the name that some code of the list sees too is an error: the program's, the file's, the package's, or another list's that names some of the same code (a class and one of its functions); a function of other parameters is another function, two lists with no code in common are apart, and one list's names may be written in any order
+// factorio: none
+// error: private_list_names_declared_twice_for_some_code_are_errors.kpp:24: error: 'one' is declared without private here and private(Belt) at
+// error: private_list_names_declared_twice_for_some_code_are_errors.kpp:27: error: 'two' is declared without private here and private(Belt) at
+// error: private_list_names_declared_twice_for_some_code_are_errors.kpp:30: error: 'three' is declared private here and private(Belt) at
+// error: private_list_names_declared_twice_for_some_code_are_errors.kpp:33: error: 'four' is declared private(Belt, Crane) here and private(Belt) at
+// error: private_list_names_declared_twice_for_some_code_are_errors.kpp:39: error: 'six' is declared private(Belt) here and private(Belt::run) at
+// error: private_list_names_declared_twice_for_some_code_are_errors.kpp:42: error: 'seven' is declared without private here and private(Belt) at
+// error: private_list_names_declared_twice_for_some_code_are_errors.kpp:51: error: 'Ten' is declared without private here and private(Belt) at
+// error: private_list_names_declared_twice_for_some_code_are_errors.kpp:54: error: 'eleven' is declared private(package) here and private(Belt) at
+// error: private_list_names_declared_twice_for_some_code_are_errors.kpp:60: error: 'Fast' is declared without private here and private(Belt) at
+// error: private_list_names_declared_twice_for_some_code_are_errors.kpp:57: error: the function twelve is defined twice
+// error: , and some code sees both, as a list of functions and classes hides no name: rename one of them, or write the same private(...) on each declaration of one entity (design.md 15)
+class Belt
+{
+public:
+  i32 run() const { return 1; }
+};
+class Crane
+{
+};
+
+private(Belt) i32 one() { return 1; }
+i32 one() { return 2; } // error
+
+private(Belt) i32 two() { return 1; }
+const i32 two = 3; // error
+
+private(Belt) i32 three() { return 1; }
+private i32 three() { return 2; } // error
+
+private(Belt) i32 four() { return 1; }
+private(Belt, Crane) i32 four() { return 2; } // error
+
+private(Belt) i32 five() { return 1; }
+private(Crane) i32 five() { return 2; }
+
+private(Belt::run) i32 six() { return 1; }
+private(Belt) i32 six() { return 2; } // error
+
+private(Belt) i32 seven();
+i32 seven() { return 2; } // error
+
+private(Belt) i32 eight();
+private(Belt) i32 eight() { return 2; }
+
+private(Belt) i32 nine(i32 x) { return x; }
+i32 nine(f64 x) { return i32(x); }
+
+private(Belt) struct Ten { i32 x = 0; };
+struct Ten { i32 y = 0; }; // error
+
+private(Belt) i32 eleven() { return 1; }
+private(package) i32 eleven() { return 1; } // error
+
+private(Belt, Crane) i32 twelve() { return 1; }
+private(Crane, Belt) i32 twelve() { return 2; } // error
+
+private(Belt) enum Mode { Fast, Slow };
+const i32 Fast = 3; // error
+
+int main() { return 0; }

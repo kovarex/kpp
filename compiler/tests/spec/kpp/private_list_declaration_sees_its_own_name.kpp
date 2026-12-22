@@ -1,0 +1,47 @@
+// spec: a declaration private to a list of functions and classes sees its own name, though the list does not name it (design.md 15): a function that calls itself, a class in its members, a template that names itself; `32 | 120 3`
+// factorio: none
+private(Belt) i32 factorial(i32 n) { return n < 2 ? 1 : n * factorial(n - 1); }
+
+private(Belt) class Node
+{
+public:
+  Node(i32 v, Node* next) : v(v), next(next) {}
+
+  i32 sum() const
+  {
+    i32 sum = 0;
+    for (const Node* n = &this; n; n = n->next)
+      sum += n->v;
+    return sum;
+  }
+
+  static Node* make(i32 v, Node* next) { return new Node(v, next); }
+
+private:
+  i32 v;
+  Node* next;
+};
+
+private(main) template <i32 N> i32 product() { return N < 2 ? 1 : N * product<(N < 2 ? 1 : N - 1)>(); }
+private(main) template <typename T> struct Depth { static i32 of() { return 0; } };
+template <typename T> struct Depth<T*> { static i32 of() { return 1 + Depth<T>::of(); } };
+
+class Belt
+{
+public:
+  i32 run() const
+  {
+    Node a(1, nullptr);
+    Node b(2, &a);
+    Node* c = Node::make(5, &b);
+    const i32 sum = c->sum() + factorial(4);
+    delete c;
+    return sum;
+  }
+};
+
+int main()
+{
+  std::println(Belt().run(), " | ", product<5>(), " ", Depth<i32***>::of());
+  return 0;
+}

@@ -22,6 +22,7 @@
 # merge: tests\lsp\merge, a rename onto a member the class already has: merged with the same signature, else refused.
 # templates: tests\lsp\templates, the names in a template's own body that only its instances resolve (a member
 # template's `Helper<Writer>::save(this, v)`): declaration, definition, hover, references, colors.
+# lists: tests\lsp\lists, the names in an audience's list (`private(Belt::drop, Crane)`): definition, hover, references, rename.
 # unions: tests\lsp\unions, a class's references through the creators of the union enum class alternatives holding it,
 # and an alternative's tag renamed with its creator's calls.
 # incomplete: tests\lsp\incomplete, a statement left half written above the old body it replaces (`return agui::iconButton`
@@ -58,6 +59,7 @@ foreach ($session in @(@{ Name = 'session'; Program = 'program'; Args = '--stdio
                       @{ Name = 'references'; Program = 'references'; Args = '--stdio' },
                       @{ Name = 'merge'; Program = 'merge'; Args = '--stdio' },
                       @{ Name = 'templates'; Program = 'templates'; Args = '--stdio' },
+                      @{ Name = 'lists'; Program = 'lists'; Args = '--stdio' },
                       @{ Name = 'unions'; Program = 'unions'; Args = '--stdio' },
                       @{ Name = 'scopes'; Program = 'scopes'; Args = '--stdio' },
                       @{ Name = 'incomplete'; Program = 'incomplete'; Args = '--stdio' },

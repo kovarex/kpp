@@ -1,0 +1,21 @@
+// The names in an audience's list of functions and classes (tests\lsp\lists.jsonl, design.md 15).
+
+private(Belt::drop, Crane) i32 room(i32 speed) { return speed * 2; }
+
+class Belt
+{
+public:
+  i32 drop(i32 count) const { return count + room(this.speed); }
+  i32 drop() const { return this.drop(1); }
+
+private(Crane::lift):
+  i32 speed = 3;
+};
+
+class Crane
+{
+public:
+  i32 lift(const Belt& belt) const { return belt.speed + room(1); }
+};
+
+i32 main() { return Belt().drop() + Crane().lift(Belt()) - 12; }

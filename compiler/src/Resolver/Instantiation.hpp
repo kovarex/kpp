@@ -116,17 +116,18 @@
   // `Constant<bool, isSigned<T>>` with a signed T are one class whichever way the constant was
   // computed (a literal is typed by the parameter's type unbound, a trait as bool). The arguments
   // from a pack's position on are its elements (`IntSeq<u8, 1, 2>` of `template<class T, T... I>`).
-  void normalizeValueArgs(Span<Decl*> params, std::vector<const Ty*>& args, Decl* def, int depth);
+  void normalizeValueArgs(Span<Decl*> params, std::vector<const Ty*>& args, int depth);
   // The same of a function template's or variable template's arguments bound in s, a pack's
   // elements each: `f<u8, 1>()` of `template<class T, T V>` has V a u8.
   void normalizeValueSubst(Span<Decl*> params, Subst& s, int depth);
   // Value a converted to type of, where of is known: a float's value by its bits in of's width, an
   // integer's as of's (a bool's 0 or 1); a function's address, or an argument of no value, as it is.
   const Ty* valueArgumentAs(const Ty* a, const Ty* of);
-  // The type of the constant parameter params[at] of def, read with args, the arguments before it, bound and by their
-  // names (normalizeValueArgs'); of a function template's or variable template's with the arguments s binds
-  // (normalizeValueSubst's). Either may be unknown or still name a parameter.
-  const Ty* valueParamType(Span<Decl*> params, size_t at, Span<const Ty* const> args, Decl* def, int depth);
+  // The type of the constant parameter params[at], as it is written there (the parameters of a class template around a member
+  // template come first), read with args, the arguments before it, bound and by their names (normalizeValueArgs'); of a
+  // function template's or variable template's with the arguments s binds (normalizeValueSubst's). Either may be unknown or
+  // still name a parameter.
+  const Ty* valueParamType(Span<Decl*> params, size_t at, Span<const Ty* const> args, int depth);
   const Ty* valueParamTypeIn(Span<Decl*> params, size_t at, const Subst& s, int depth);
   // A value argument is a converted constant expression of its parameter's type ([temp.arg.nontype] 2), which allows no
   // narrowing conversion ([expr.const] 10): what converting value a to of narrows ("300 to uint8": an integer of has no
@@ -345,7 +346,7 @@
   // parameters of the declaration and of its enclosing templates.
   struct DeclContext
   {
-    LocalStack params;
+    LocalStack params = LocalStack::unknown();
     Scope* scope;
   };
   void declContextFor(Decl* d, DeclContext& out);
@@ -587,7 +588,7 @@
   // specialisation the qualifier names, its arguments written as the specialisation's pattern
   // with the definition's own parameters in place of the specialisation's; null when it names
   // the primary template or no partial specialisation. l: the lookup of the qualifier.
-  Scope* partialSpecializationScope(const QualifiedName& qualifier, const Lookup& l, Scope* context, Span<Decl*> defParams, const ParsedFile* file);
+  Scope* partialSpecializationScope(const QualifiedName& qualifier, const Lookup& l, Scope* context, const Decl* definition);
 
   // Whether explicit member specialisation f is written for class instantiation classTy (the
   // same arguments for the class template's parameters).

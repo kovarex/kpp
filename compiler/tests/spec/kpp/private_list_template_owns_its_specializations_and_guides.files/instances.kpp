@@ -1,0 +1,23 @@
+template <typename T>
+struct Scaled
+{
+  T value = {};
+
+  T twice() const { return scale(this.value) + T(OFFSET); }
+};
+
+template <typename T>
+T triple(T x) { return scale(x) + x; }
+
+template <typename T>
+i32 make(T x)
+{
+  if constexpr (Word<T>)
+    return i32(Counted<T>(x, Exact()).v);
+  return i32(x) + (requires { typename Exact; } ? 100 : 0);
+}
+
+void printInstances()
+{
+  std::print(Scaled<i32>{3}.twice(), " ", Scaled<f64>{1.5}.twice(), " ", triple(2), " ", triple(1.25), " | ");
+}

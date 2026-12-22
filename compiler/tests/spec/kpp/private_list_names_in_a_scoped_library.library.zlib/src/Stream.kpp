@@ -1,0 +1,8 @@
+class Stream
+{
+public:
+  i32 level() const { return window(this.depth); }
+
+private(inflate):
+  i32 depth = 5;
+};

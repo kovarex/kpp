@@ -1,0 +1,61 @@
+// spec: a list of functions and classes as `private`'s audience names a class's constructors as `Vec::Vec`, its destructor as `Vec::~Vec`, its operators as `Vec::operator[]` and the program's as `operator==` (design.md 15); a class that inherits its base's constructors calls them where it is made; `9 true 5 | 3 20 1 72`
+// factorio: none
+class Vec
+{
+public:
+  Vec(i32 x) : x(x + bias()) {}
+  ~Vec() { bias(); }
+
+  i32 operator[](i32 i) const { return this.x * i + bias(); }
+
+private:
+  i32 x;
+};
+
+struct Mat
+{
+  i32 y = 2;
+};
+
+bool operator==(const Mat& a, const Mat& b) { return a.y == b.y + bias() - 1; }
+i32 operator+(const Mat& a, const Mat& b) { return a.y + b.y + bias(); }
+
+private(Vec::Vec, Vec::~Vec, Vec::operator[], operator==, operator+) i32 bias() { return 1; }
+
+private(Derived) struct Base
+{
+  Base(i32 v) : v(v) {}
+  Base(i32 a, i32 b) : v(a * b) {}
+
+  i32 v = 0;
+};
+struct Derived : Base
+{
+  using Base::Base;
+
+  i32 w = 1;
+};
+private(Second) template <class T> struct Box
+{
+  Box(T v) : v(v) {}
+
+  T v;
+};
+template <class T> struct Second : Box<T>
+{
+  using Box<T>::Box;
+
+  i32 k = 2;
+};
+
+int main()
+{
+  Vec vec(3);
+  Mat a;
+  Mat b;
+  Derived one(3);
+  Derived two(4, 5);
+  Second<i16> second(i16(7));
+  std::println(vec[2], " ", a == b, " ", a + b, " | ", one.v, " ", two.v, " ", one.w, " ", second.v, second.k);
+  return 0;
+}

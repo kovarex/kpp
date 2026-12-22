@@ -1,0 +1,15 @@
+// spec: a variable's initializer at namespace scope is no function's and no class's code (design.md 15): a name private to a list of functions and classes is not found there, in a lambda either
+// factorio: none
+// error: private_list_name_in_a_variables_initializer_is_error.kpp:11: error: 'twice' is private to Belt
+// error: private_list_name_in_a_variables_initializer_is_error.kpp:12: error: 'twice' is private to Belt
+// error: private_list_name_in_a_variables_initializer_is_error.kpp:13: error: 'twice' is private to Belt
+class Belt
+{
+};
+
+private(Belt) i32 twice(i32 x) { return x * 2; }
+i32 total = [] { return twice(4); }(); // error
+i32 (*f)(i32) = [](i32 v) { return twice(v); }; // error
+std::Array<i32, 2> both = {twice(1), 2}; // error
+
+int main() { return total + f(1) + both[0]; }

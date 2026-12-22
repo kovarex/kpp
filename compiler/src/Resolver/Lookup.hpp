@@ -55,9 +55,9 @@
   // The scope of a's names in the namespace s, made with the first of them (by the index).
   Scope* audienceScopeMade(const Audience* a, Scope* s);
   // own (a's names in a namespace) made an inline scope of a's names in the namespace around, where own's namespace is a
-  // named inline one of it (linkInlinePrivate's, for an audience; again by finishIndex).
+  // named inline one of it (linkInlinePrivate's, for an audience; again by finishIndex). A list's are listedNames'.
   void linkInlineAudience(const Audience* a, Scope* own);
-  // The audience of a declaration's names that is a package's or a library's (Decl::audience), else null.
+  // The audience of a declaration's names that is a package's, a library's or a list's (Decl::audience), else null.
   const Audience* audienceOfDecl(const Decl* d);
   // Whether any file declares a name of a package or a library: the lookups consult those scopes only then (set by the index).
   std::atomic<bool> anyAudience{false};
@@ -79,8 +79,8 @@
   // library's, at the top level), the first by its name, for the error of naming it (null: none).
   const Audience* audienceHiding(uint32_t symbol, const ParsedFile* from, Scope* s);
   // What symbol is private to where file's code does not see it, as an error names it: another file (its path), else a
-  // package or a library; in the namespace in, or (null) in those around scope, the innermost first. Empty: nothing that is
-  // declared there.
+  // package, a library or a list of functions and classes; in the namespace in, or (null) in those around scope, the
+  // innermost first. Empty: nothing that is declared there.
   std::string hiddenBy(uint32_t symbol, const ParsedFile* file, Scope* scope, Scope* in);
 
   Scope* lexicalScopeOf(Decl* d);
@@ -104,8 +104,8 @@
   // lookupInScope in lexical, and where it finds nothing beyond a file's private names (forEachDeclarationAt).
   bool lookupAt(Scope* lexical, uint32_t symbol, Lookup& out, int depth, bool withUsing = true);
 
-  // Where a package's or a library's declaration is (design.md 15): the scope of its audience's names in its namespace, else
-  // null (a declaration of the program or of its file: its lexical scope says where).
+  // Where a package's, a library's or a list's declaration is (design.md 15): the scope of its audience's names in its
+  // namespace, else null (a declaration of the program or of its file: its lexical scope says where).
   Scope* audienceHome(const Decl* d);
   // forEachDeclarationAt for the declarations of symbol where d has its others: d's audience's names first, where it is a
   // package's or a library's, then those beside its lexical scope.
@@ -153,10 +153,13 @@
   // that scope declares no other function of the name. A call the private function takes and a global one takes
   // better is the walk's error (Walker::reportPrivateTakenOver).
   // A package's or a library's functions likewise (design.md 15): those of the audiences wider than the one l found them
-  // in, narrowest first, then the namespace's, each set less what a narrower one declares again.
+  // in, narrowest first, then the namespace's, each set less what a narrower one declares again. Those private to a list
+  // among l's are beside them all: they hide none.
   std::mutex privateBesideGlobalsMutex;
   std::map<std::vector<const void*>, std::unique_ptr<std::vector<Entry>>> privateBesideGlobalsSets;
-  // Of each set made: each function's level, 0 the narrowest (l's), each wider audience one more.
+  // Of each set made: each function's level, 0 the narrowest (l's), each wider audience one more; noLevel, one private to a
+  // list of functions and classes, which is neither narrower nor wider than another.
+  static constexpr uint8_t noLevel = 255;
   std::unordered_map<const std::vector<Entry>*, std::vector<uint8_t>> privateBesideGlobalsLevels;
   Lookup privateBesideGlobals(const Lookup& l, uint32_t symbol, int depth);
   // The functions of a set privateBesideGlobals made (joined) of a narrower level than f's (one not in it: the widest's), whose

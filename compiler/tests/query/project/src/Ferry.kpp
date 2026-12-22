@@ -1,0 +1,34 @@
+// The room on a ferry's deck, for its loading and the harbour alone.
+private(Ferry::load, Harbour) i32 roomOn(i32 deck)
+{
+  return deck * 2;
+}
+
+// A ferry, whose load the harbour's inspection reads.
+class Ferry
+{
+public:
+  i32 load(i32 boxes) { return this.loaded = std::min(boxes, roomOn(this.deck)); }
+  i32 load(i32 boxes, i32 crates) { return this.load(boxes + 2 * crates); }
+
+private(Harbour::inspect):
+  i32 loaded = 0;
+
+private:
+  i32 deck = 1;
+};
+
+class Harbour
+{
+public:
+  i32 inspect(const Ferry& ferry) const { return ferry.loaded + roomOn(this.berths); }
+
+  i32 berths = 2;
+};
+
+test HarbourInspects
+{
+  Ferry ferry;
+  ferry.load(1, 1);
+  check(Harbour().inspect(ferry) == 6);
+}

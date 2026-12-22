@@ -40,10 +40,11 @@ constexpr uint16_t ATTR_MaybeUnused = 8192; // [[maybe_unused]] on a variable, p
 constexpr uint16_t ATTR_Startup = 32768;
 constexpr uint8_t ATTR_MemberSpecialization = 128; // `template<> R UpdateBuffer::f()` through an alias of a class template's instance (finishIndex)
 // Decl::audience (design.md 15): the program's (nothing written, or a file's: Decl::filePrivate), a code package's (its
-// directory and those under it) or a library's (its files; the program's files are one).
-constexpr uint8_t AUDIENCE_Program = 0, AUDIENCE_Package = 1, AUDIENCE_Library = 2;
-// Decl::labelAudience (design.md 15): a class's member under `private(file):`, `private(package):` or `private(library):`,
-// which the code of that audience may name beside its class's.
+// directory and those under it), a library's (its files; the program's files are one) or that of a list of functions and
+// classes (Decl::audienceList).
+constexpr uint8_t AUDIENCE_Program = 0, AUDIENCE_Package = 1, AUDIENCE_Library = 2, AUDIENCE_List = 4;
+// Decl::labelAudience (design.md 15): a class's member under `private(file):`, `private(package):`, `private(library):` or
+// `private(Belt::drop, Crane):`, which the code of that audience may name beside its class's.
 constexpr uint8_t AUDIENCE_File = 3;
 constexpr uint8_t BUILTIN_EnumCount = 1, BUILTIN_EnumValues = 2, BUILTIN_EnumStr = 3, BUILTIN_EnumFromStr = 4, BUILTIN_EnumEnumeratorName = 5, BUILTIN_EnumIsValid = 6; // Decl::builtin: generated enum members
 
@@ -52,8 +53,8 @@ struct Decl : Node
   std::atomic<struct Dependencies*> typeDependencies{nullptr}; // What computing cachedType read (the resolver's, owned by it).
 
   ParsedFile* file = nullptr; // The file this declaration was parsed from.
-  // The fields of four bytes and less together after the span, the pointers last: no padding but 2 bytes before parent,
-  // in every declaration node.
+  // The fields of four bytes and less together after the span, the pointers last: no padding before parent, in every
+  // declaration node.
   Span<Decl*> templateParams; // TemplateParamDecl*. Non-empty for templates.
   uint32_t flags = 0;
   // How much deeper computing cachedType nested (the resolver's Nesting, packed: packNesting), stored before cachedType.
@@ -67,11 +68,12 @@ struct Decl : Node
   bool isTemplate = false;    // `template<...>` was present (possibly empty for specializations).
   uint8_t builtin = 0;        // BUILTIN_*: a member the compiler generates (no body/initializer in the AST).
   bool filePrivate = false;   // `private` at file scope (design.md 15): a name its own file alone sees.
-  // `private(package)`, `private(library)` at namespace scope (design.md 15): AUDIENCE_*, the name's audience when it is wider
-  // than its file (filePrivate) and narrower than the program.
+  // `private(package)`, `private(library)`, `private(Inserter::update, Belt)` at namespace scope (design.md 15): AUDIENCE_*,
+  // the name's audience when it is neither its file (filePrivate) nor the program.
   uint8_t audience = 0;
   // A class's member under an access label with an audience (design.md 15), its access Private: AUDIENCE_File,
-  // AUDIENCE_Package or AUDIENCE_Library, the code that may name it beside its class's and its friends'; 0 for none.
+  // AUDIENCE_Package, AUDIENCE_Library or AUDIENCE_List, the code that may name it beside its class's and its friends'; 0
+  // for none.
   uint8_t labelAudience = 0;
   // `when (condition) declaration;` (design.md 19): the declaration exists only while the constant
   // condition holds. whenKnown is the walk's answer (as IfStmt::constexprKnown): -1 not evaluated,
@@ -80,6 +82,9 @@ struct Decl : Node
   // What the walk found the condition to be, over every element of the `for constexpr` loops around it (whenKnown is the
   // last element's): 1 true for some, 2 false for some, 0 not decided (the language server's inactive code).
   uint8_t whenSeen = 0;
+  // The list of functions and classes that audience or labelAudience is, AUDIENCE_List: its number from 1 in
+  // ParsedFile::audienceLists. 0: none.
+  uint16_t audienceList = 0;
   Decl* parent = nullptr;     // Lexically enclosing declaration, set by the parser.
   Scope* ownScope = nullptr;  // Set by the resolver for namespaces, classes and enums.
   std::atomic<const Ty*> cachedType{nullptr}; // Declared type, filled lazily by the type checker (non-dependent only).
@@ -97,7 +102,16 @@ struct NamespaceDecl : Decl
   // up from (lexicalScopeOf), set by the resolver's index.
   Scope* view = nullptr;
 };
-struct TemplateParamDecl : Decl { uint32_t name = UINT32_MAX; bool isType = true; bool isPack = false; Type* valueType = nullptr; Node* defaultArg = nullptr; Span<Decl*> innerParams; };
+struct TemplateParamDecl : Decl
+{
+  uint32_t name = UINT32_MAX;
+  bool isType = true;
+  bool isPack = false;
+  Type* valueType = nullptr;
+  Node* defaultArg = nullptr;
+  Span<Decl*> innerParams;
+  Decl* of = nullptr; // The template it is a parameter of (parent is what that one is declared in), set by the parser.
+};
 struct ClassDecl : Decl
 {
   struct Base { Type* type; Access access; bool isVirtual; bool isPack; };

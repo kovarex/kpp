@@ -427,9 +427,8 @@ auto GlobalScope::Impl::Walker::alternativeOf(const Ty* descriptor, size_t& inde
   return nullptr;
 }
 
-GlobalScope::Impl::Walker::Walker(Impl& impl, ResolveStats& stats, const ParsedFile* code, const std::vector<Token>& tokens, std::string_view text) : impl(impl), types(impl.types), stats(stats), symbols(impl.symbols), tokens(tokens), text(text), scope(&impl.root), tokenScope(&tokens, text)
+GlobalScope::Impl::Walker::Walker(Impl& impl, ResolveStats& stats, LocalStack code, const std::vector<Token>& tokens, std::string_view text) : impl(impl), types(impl.types), stats(stats), symbols(impl.symbols), tokens(tokens), text(text), locals(std::move(code)), scope(&impl.root), tokenScope(&tokens, text)
 {
-  locals.writtenIn = code;
   outerOnStack = walkOnStack;
   walkOnStack = this;
 }
@@ -737,7 +736,7 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
     for (size_t i = 0; i < name.parts.size(); ++i)
       spelledName += (i ? "::" : name.global ? "::" : "") + std::string(name.parts[i].symbol == UINT32_MAX ? "?" : symbols.name(name.parts[i].symbol));
     std::string message = "'" + spelledName + "' is not declared";
-    // (another file's private name in the namespace, or a package's or a library's, design.md 15)
+    // (another file's private name in the namespace, or a package's, a library's, a list's, design.md 15)
     if (std::string hidden = !enumeration && q.scope && name.parts[name.parts.size() - 1].symbol != UINT32_MAX
                                  ? impl.hiddenBy(name.parts[name.parts.size() - 1].symbol, file, nullptr, q.scope)
                                  : std::string();
@@ -771,7 +770,7 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
   // Another file's private name (design.md 15): in a namespace around the code, the innermost first, else at the top level.
   // (Not in a namespace for `::name`, which names the global namespace's: deg_builder_stack.cc's `stream << ::left;`, in
   // namespace blender::deg, was "'left' is private to mathutils_noise.kpp", whose `left` is blender's.)
-  // (or a name private to another package or library, design.md 15)
+  // (or a name private to another package or library, or to a list of functions and classes, design.md 15)
   std::string message = "'" + std::string(spelled) + "' is not declared";
   if (name.parts[0].symbol == impl.symThisType)
     message = "`This` names the class the code is in, and this code is in none";
@@ -2779,7 +2778,7 @@ auto GlobalScope::Impl::Walker::checkMemberBody(Walker& sub, FunctionDecl* f, co
   ResolveStats mine;
   mine.fileIndex = bodyFile != sub.file ? bodyFile->index : sub.stats.fileIndex;
   mine.collectWhy = sub.stats.collectWhy;
-  Walker member(impl, mine, bodyFile, bodyFile != sub.file ? *bodyFile->tokens : sub.tokens, bodyFile != sub.file ? bodyFile->text : sub.text);
+  Walker member(impl, mine, LocalStack(f), bodyFile != sub.file ? *bodyFile->tokens : sub.tokens, bodyFile != sub.file ? bodyFile->text : sub.text);
   member.file = bodyFile;
   member.scope = sub.scope;
   member.thisType = sub.thisType;
@@ -3217,7 +3216,7 @@ auto GlobalScope::Impl::Walker::instantiateFunction(FunctionDecl* f, const Subst
   if (def->name.parts.size() > 1)
   {
     Scope* asking = std::exchange(scope, bodyScope);
-    LocalStack askingLocals = std::exchange(locals, LocalStack(def->file));
+    LocalStack askingLocals = std::exchange(locals, LocalStack(def));
     for (Decl* p : def->templateParams)
       if (p->kind == NodeKind::TemplateParamDecl)
         locals.push(static_cast<TemplateParamDecl*>(p)->name, p);
@@ -3376,9 +3375,12 @@ auto GlobalScope::Impl::Walker::reportAmbiguity(const Lookup& l, const Qualified
   };
   bool inlineNamespaces = (inlineNamespace(l.decl->parent) || inlineNamespace(l.ambiguousWith->parent)) &&
                           namespaceOf(l.decl) == namespaceOf(l.ambiguousWith);
+  const uint32_t symbol = name.last().symbol;
+  bool listed = impl.isListedName(symbol, l.decl) || impl.isListedName(symbol, l.ambiguousWith);
   impl.reportCheckerError(file, token, "'" + spelled + "' is ambiguous: the one declared at " + impl.locationOf(l.decl->file, l.decl->token) + " and the one at " +
                                            impl.locationOf(l.ambiguousWith->file, l.ambiguousWith->token) +
-                                           (inlineNamespaces         ? " (an inline namespace's names are its enclosing namespace's too)"
+                                           (listed                   ? " (a name private to a list of functions and classes hides none: design.md 15)"
+                                            : inlineNamespaces       ? " (an inline namespace's names are its enclosing namespace's too)"
                                             : name.parts.size() == 1 ? " (a using-directive puts both at one level)"
                                                                      : " (the namespace's using-directives reach both)"));
 }
@@ -3710,10 +3712,10 @@ auto GlobalScope::Impl::Walker::checkVariableSpecializationDeducible(VariableDec
   });
   if (!primary)
     return;
-  LocalStack own;
+  LocalStack own(v);
   for (Decl* p : v->templateParams)
     own.push(static_cast<TemplateParamDecl*>(p)->name, p);
-  TypeContext sctx{impl.lexicalScopeOf(v), &own, nullptr, v->file ? v->file->tokens : nullptr, v->file ? v->file->text : std::string_view()};
+  TypeContext sctx = impl.contextOf(v, own, nullptr);
   Span<Node*> written = v->name.last().templateArgs;
   std::vector<const Ty*> patterns;
   std::vector<Decl*> deduced;
@@ -3971,7 +3973,7 @@ auto GlobalScope::Impl::Walker::checkValueArgumentsFit(NamedType* t, const Looku
       return; // (an expansion's elements before other parameters: which parameter each is for is told once they are known)
     const Ty* a = impl.templateArgument(written, p, ctx(), 0, earlier.pairs.empty() ? nullptr : &earlier);
     const Ty* of = !p->isType && p->valueType && a && (a->kind == TyKind::Value || a->kind == TyKind::Pack) && !a->decl
-                       ? impl.valueParamType(params, at, Span<const Ty* const>{args.data(), uint32_t(args.size())}, def, 0)
+                       ? impl.valueParamType(params, at, Span<const Ty* const>{args.data(), uint32_t(args.size())}, 0)
                        : nullptr;
     // (an expansion into the last parameter, a pack, in an instance: `Bytes<V...>` with V 1 and 300, each element)
     for (const Ty* e : a && a->kind == TyKind::Pack ? a->args : Span<const Ty*>{&a, 1})
@@ -4501,7 +4503,8 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
   if (l.decl && l.decl->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(l.decl)->isEnum && !l.ambiguousWith && l.foundIn &&
       (l.foundIn->kind == ScopeKind::Namespace || l.foundIn->kind == ScopeKind::Class)) // (`using A::x;` in a class: A's field)
   {
-    Lookup target = impl.lookupQualified(static_cast<UsingNameDecl*>(l.decl)->name, impl.lexicalScopeOf(l.decl), nullptr, 0);
+    const LocalStack ofDeclaration(l.decl);
+    Lookup target = impl.lookupQualified(static_cast<UsingNameDecl*>(l.decl)->name, impl.lexicalScopeOf(l.decl), &ofDeclaration, 0);
     bool noneInInstance = false;
     bool enumeratorInInstance = false;
     // Named through a class template's instance (`Holder<i32[4]>::counter`, `This::counter` in its code), a class's
@@ -4720,8 +4723,9 @@ auto GlobalScope::Impl::bareNameOutside(const QualifiedName& name, const Lookup&
       outside = s->parent;
   if (outside)
   {
-    const LocalStack ofFile(privateFileFor(scope, locals));
-    if (Lookup global = lookupUnqualified(symbol, outside, &ofFile, 0); global.found != Found::No && global.decl)
+    LocalStack code = locals ? locals->withoutLocals() : LocalStack::unknown();
+    code.writtenIn = privateFileFor(scope, locals);
+    if (Lookup global = lookupUnqualified(symbol, outside, &code, 0); global.found != Found::No && global.decl)
       return global; // (a member and a global of one spelling: the global, Q10)
   }
   if (onlyMember)
@@ -4853,7 +4857,10 @@ auto GlobalScope::Impl::Walker::noteImplicitMember(const Node* n, const Qualifie
     return;
   Decl* d = l.decl;
   if (d && d->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(d)->isEnum) // (`using Base::f;`, then `f()`)
-    d = impl.lookupQualified(static_cast<UsingNameDecl*>(d)->name, impl.lexicalScopeOf(d), nullptr, 0).decl;
+  {
+    const LocalStack ofDeclaration(d);
+    d = impl.lookupQualified(static_cast<UsingNameDecl*>(d)->name, impl.lexicalScopeOf(d), &ofDeclaration, 0).decl;
+  }
   if (!d || (d->kind != NodeKind::VariableDecl && d->kind != NodeKind::FunctionDecl) || (d->flags & (DF_Typedef | DF_Constructor | DF_Destructor)))
     return; // (types, enumerators and nested classes need no `this.`: design.md 23c)
   // (`operator=(other)`: the operator's symbol; a destructor's or a conversion's name has none to give)
@@ -4880,8 +4887,8 @@ auto GlobalScope::Impl::Walker::noteImplicitMember(const Node* n, const Qualifie
         // What the scopes around the class have of the name: what a bare name means once it is never a
         // member (Q10). (A dependent base's member is no bare name's: lookupUnqualified skips them.)
         (void)via;
-        const LocalStack ofFile(locals.writtenIn);
-        if (impl.lookupUnqualified(symbol, s->parent, &ofFile, 0).found != Found::No)
+        const LocalStack code = locals.withoutLocals();
+        if (impl.lookupUnqualified(symbol, s->parent, &code, 0).found != Found::No)
           message += " (a bare " + name + " will be the one around the class)";
         break;
       }
@@ -5921,10 +5928,11 @@ auto GlobalScope::Impl::Walker::usingQualifierIn(const UsingNameDecl* u, const T
   Scope* scope = impl.lexicalScopeOf(const_cast<UsingNameDecl*>(u));
   const std::vector<Token>* toks = u->file ? u->file->tokens : nullptr;
   std::string_view text = u->file ? u->file->text : std::string_view();
-  const Ty* generic = impl.convertType(&written, TypeContext{scope, nullptr, nullptr, toks, text}, 0);
+  const LocalStack ofDeclaration(u);
+  const Ty* generic = impl.convertType(&written, TypeContext{scope, &ofDeclaration, nullptr, toks, text}, 0);
   if (!generic || !generic->isKnown() || !types.isDependent(generic))
     return nullptr; // (the class a lookup without the arguments finds)
-  const Ty* q = impl.convertType(&written, TypeContext{scope, nullptr, &args, toks, text}, 0);
+  const Ty* q = impl.convertType(&written, TypeContext{scope, &ofDeclaration, &args, toks, text}, 0);
   q = q ? types.unqualified(types.stripRef(q)) : nullptr;
   if (!q || !q->isKnown() || types.isDependent(q) || (q->kind != TyKind::Class && q->kind != TyKind::Lambda))
     return nullptr;
@@ -5950,7 +5958,8 @@ auto GlobalScope::Impl::Walker::usingPackQualifiersIn(const UsingNameDecl* u, co
   Scope* scope = impl.lexicalScopeOf(const_cast<UsingNameDecl*>(u));
   const std::vector<Token>* toks = u->file ? u->file->tokens : nullptr;
   std::string_view text = u->file ? u->file->text : std::string_view();
-  const Ty* pack = impl.convertType(&expansion, TypeContext{scope, nullptr, &args, toks, text}, 0);
+  const LocalStack ofDeclaration(u);
+  const Ty* pack = impl.convertType(&expansion, TypeContext{scope, &ofDeclaration, &args, toks, text}, 0);
   if (!pack || pack->kind != TyKind::Pack)
     return false;
   std::vector<const Ty*> elements;
@@ -5977,7 +5986,8 @@ auto GlobalScope::Impl::Walker::instanceQualifierOf(const UsingNameDecl* u) -> c
   Scope* scope = impl.lexicalScopeOf(const_cast<UsingNameDecl*>(u));
   const std::vector<Token>* toks = u->file ? u->file->tokens : nullptr;
   std::string_view text = u->file ? u->file->text : std::string_view();
-  const Ty* q = impl.convertType(&written, TypeContext{scope, nullptr, nullptr, toks, text}, 0);
+  const LocalStack ofDeclaration(u);
+  const Ty* q = impl.convertType(&written, TypeContext{scope, &ofDeclaration, nullptr, toks, text}, 0);
   q = q ? types.unqualified(types.stripRef(q)) : nullptr;
   if (!q || !q->isKnown() || types.isDependent(q) || q->kind != TyKind::Class || q->args.empty())
     return nullptr;
@@ -6197,7 +6207,8 @@ auto GlobalScope::Impl::Walker::withUsingOverloads(const Lookup& l, const Ty* t,
       }
       continue;
     }
-    Lookup target = impl.lookupQualified(static_cast<UsingNameDecl*>(e.decl)->name, l.foundIn, nullptr, 0);
+    const LocalStack ofDeclaration(e.decl);
+    Lookup target = impl.lookupQualified(static_cast<UsingNameDecl*>(e.decl)->name, l.foundIn, &ofDeclaration, 0);
     // The instance's arguments of the base the using-declaration names (Targeter<T>'s, as the instance
     // makes T), for its functions' types.
     Subst targetArgs;
@@ -6358,8 +6369,8 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
       if (q && q->kind == TyKind::Class && (q == object || impl.derivesFrom(object, q)) && impl.classScopeOf(q))
         return memberOf(q, symbol, nullptr, token, countMissing);
     }
-    const LocalStack ofFile(locals.writtenIn);
-    l = impl.lookupQualified(*name, cls, &ofFile, 0);
+    const LocalStack code = locals.withoutLocals();
+    l = impl.lookupQualified(*name, cls, &code, 0);
     if (l.found == Found::No || !l.decl)
     {
       const Ty* q = typeOf(&written);
@@ -6559,7 +6570,8 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
     const Ty* owner = !l.foundIn || l.foundIn == cls ? t : instantiationOfBase(t, cls, l.foundIn, 0);
     if (const Ty* q = usingQualifierIn(static_cast<UsingNameDecl*>(l.decl), owner))
       return memberOf(q, symbol, nullptr, token, countMissing);
-    Lookup target = impl.lookupQualified(static_cast<UsingNameDecl*>(l.decl)->name, l.foundIn ? l.foundIn : cls, nullptr, 0);
+    const LocalStack ofDeclaration(l.decl);
+    Lookup target = impl.lookupQualified(static_cast<UsingNameDecl*>(l.decl)->name, l.foundIn ? l.foundIn : cls, &ofDeclaration, 0);
     if (target.found != Found::No && target.decl)
     {
       l.decl = target.decl;
@@ -7740,7 +7752,7 @@ auto GlobalScope::Impl::Walker::returnTypeOfCall(FunctionDecl* f, const Subst* c
     }
     const Ty* result = impl.substitute(fnTy->inner, subst);
     Type* written = f->trailingReturn ? f->trailingReturn : f->returnType;
-    LocalStack own;
+    LocalStack own(f);
     Impl::pushEnclosingTemplateParams(f, own);
     if ((f->trailingReturn && Impl::astMentionsDecltype(f->trailingReturn)) || impl.astNeedsArguments(written, impl.lexicalScopeOf(f), &own))
     {
@@ -7910,7 +7922,7 @@ auto GlobalScope::Impl::Walker::listInitializationRefused(const Ty* t, Span<Expr
       for (Scope* s = scope; s; s = s->parent)
         if (s->kind == ScopeKind::Class)
           context.push_back(s);
-      return !impl.accessOf(f, fn, context, impl.classScopeOf(k), nullptr, k, fn ? fn->file : probedFile ? probedFile : file).allowed;
+      return !impl.accessOf(f, fn, context, impl.classScopeOf(k), nullptr, k, fn ? fn : locals.code).allowed;
     };
     const Ty* list = nullptr;
     const Ty* listElement = nullptr;
@@ -8107,10 +8119,12 @@ auto GlobalScope::Impl::Walker::addArgumentDependentCandidates(Lookup& l, uint32
   std::vector<const NamespaceDecl*> unnamed;
   for (const Ty* a : argTypes)
     impl.associatedNamespaces(a, namespaces, 0, nullptr, &unnamed);
+  // (ordinary lookup got that far: a file's `private` names, a package's, a library's stand before the global ones)
+  const Scope* ordinary = l.foundIn && (l.foundIn->privateTo || l.foundIn->audience) ? l.foundIn->parent : l.foundIn;
   for (Scope* ns : namespaces)
   {
-    if (ns == l.foundIn || (l.foundIn && (l.foundIn->privateTo || l.foundIn->audience) && l.foundIn->parent == ns))
-      continue; // (ordinary lookup got that far: a file's `private` names, a package's, a library's stand before the global ones)
+    if (ns == ordinary)
+      continue;
     // In the global namespace, or a namespace the file declares private names in, as ordinary lookup has it: this file's
     // `private` functions first (design.md 15), beside the namespace's own of the name (privateBesideGlobals; until
     // 2026-12-13 those were none where the file had a private function of the name), and a call one of them takes and a
@@ -8135,6 +8149,11 @@ auto GlobalScope::Impl::Walker::addArgumentDependentCandidates(Lookup& l, uint32
       }
     l = l.found == Found::No ? found : impl.mergeOverloads(l, found);
   }
+  // (what the namespaces declare private to a list of functions and classes, for its code: beside the others' of the name)
+  for (Scope* ns : namespaces)
+    if (Lookup listed; ns != ordinary && !ns->privateTo && !ns->audience && impl.lookupListed(symbol, ns, scope, &locals, listed, 0) &&
+                       listed.decl->kind == NodeKind::FunctionDecl && impl.keepArgumentDependent(listed, unnamed))
+      l = l.found == Found::No ? listed : impl.mergeOverloads(l, listed);
   std::string conflict;
   InstanceArgs friendInstances;
   Lookup friends = impl.hiddenFriendLookup(symbol, argTypes, friendArgs, &conflict, instances ? &friendInstances : nullptr);
@@ -10615,8 +10634,8 @@ auto GlobalScope::Impl::Walker::kppDeclSpelling(Decl* d, const std::vector<const
     Decl* primary = impl.lookupAtDeclaration(c, n.last().symbol, l, 0, false) && l.overloads ? Impl::primaryOf(*l.overloads) : nullptr;
     if (!primary || primary == d || (primary->flags & DF_Specialization))
       return {};
-    LocalStack ofFile;
-    TypeContext sctx = impl.contextOf(c, ofFile, nullptr);
+    LocalStack ofSpecialization(c);
+    TypeContext sctx = impl.contextOf(c, ofSpecialization, nullptr);
     std::vector<const Ty*> written;
     for (size_t i = 0; i < n.last().templateArgs.size(); ++i)
       written.push_back(impl.templateArgument(n.last().templateArgs[i], Impl::parameterFor(primary, i), sctx, 0));
@@ -12010,7 +12029,7 @@ auto GlobalScope::Impl::Walker::checkPrivateOperatorBypassed(FunctionDecl* f) ->
     bool savedProbing = probing;
     uint32_t savedProbeErrors = probeErrors;
     Scope* savedScope = scope;
-    const ParsedFile* savedWrittenIn = locals.writtenIn;
+    const LocalStack savedCode = locals.withoutLocals();
     FunctionDecl* savedChosen = operatorChosen;
     bool savedIsMember = operatorIsMember;
     OperatorCall savedCall = operatorCall;
@@ -12019,7 +12038,7 @@ auto GlobalScope::Impl::Walker::checkPrivateOperatorBypassed(FunctionDecl* f) ->
     std::string savedMissing = missingComparison;
     probing = true;
     scope = own->parent;
-    locals.writtenIn = nullptr;
+    locals.setCode(LocalStack(static_cast<const ParsedFile*>(nullptr))); // (code that sees no private names)
     if (ls->kind == TyKind::Class || (rs && rs->kind == TyKind::Class))
     {
       const Ty* t = arity == 1 ? overloadedOperator(op, ls, nullptr, f->token, 1, false, l)
@@ -12085,7 +12104,7 @@ auto GlobalScope::Impl::Walker::checkPrivateOperatorBypassed(FunctionDecl* f) ->
     probing = savedProbing;
     probeErrors = savedProbeErrors;
     scope = savedScope;
-    locals.writtenIn = savedWrittenIn;
+    locals.setCode(savedCode);
     operatorChosen = savedChosen;
     operatorIsMember = savedIsMember;
     operatorCall = savedCall;
@@ -13057,7 +13076,8 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
     if (l.decl && l.decl->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(l.decl)->isEnum && !l.ambiguousWith && l.foundIn &&
         (l.foundIn->kind == ScopeKind::Namespace || l.foundIn->kind == ScopeKind::Class))
     {
-      Lookup target = impl.lookupQualified(static_cast<UsingNameDecl*>(l.decl)->name, impl.lexicalScopeOf(l.decl), nullptr, 0);
+      const LocalStack ofDeclaration(l.decl);
+      Lookup target = impl.lookupQualified(static_cast<UsingNameDecl*>(l.decl)->name, impl.lexicalScopeOf(l.decl), &ofDeclaration, 0);
       // A namespace's object (`using lib::twice;` then `twice(4)`): the object, called as its qualified name calls it (its
       // operator(), or the function its pointer holds); until 2026-12-20 codegen's "taking the address of twice".
       if (Decl* t = target.decl; t && (t->kind == NodeKind::ClassDecl || t->kind == NodeKind::EnumDecl || t->kind == NodeKind::UsingAliasDecl ||
@@ -15835,10 +15855,9 @@ auto GlobalScope::Impl::Walker::typeOfExpansion(UnaryExpr* u) -> const Ty*
     // still resolved, on a scratch walk, for the code generator, which finds the pack
     // through them.
     ResolveStats scratch;
-    Walker probe(impl, scratch, locals.writtenIn, tokens, text);
+    Walker probe(impl, scratch, locals, tokens, text);
     probe.file = file;
     probe.scope = scope;
-    probe.locals = locals;
     probe.activeSubst = activeSubst;
     probe.thisType = thisType;
     probe.walkExpr(u->operand);
@@ -17861,7 +17880,7 @@ auto GlobalScope::Impl::Walker::semanticScopeFor(const Decl* d, const QualifiedN
     // body, which reads its members; the qualifier's lookup gives the primary template's scope, whose members were read
     // until 2026-11-30, silently.
     if (d && !d->templateParams.empty())
-      if (Scope* partial = impl.partialSpecializationScope(qualifier, l, scope, d->templateParams, locals.writtenIn))
+      if (Scope* partial = impl.partialSpecializationScope(qualifier, l, scope, d))
         return partial;
   }
   return l.scope ? l.scope : scope;
@@ -17947,8 +17966,10 @@ auto GlobalScope::Impl::Walker::walkWhenCondition(Decl* d) -> void
   // for a local) is walked for its names alone, so that they resolve as any other expression's do
   // (the language server's hover, definition, references on `config::debug` there; item 13 of the
   // refactoring list): what it decided stays.
-  if (d && d->when && d->whenKnown >= 0 && !probing && !d->when->ty)
-    walkExpr(d->when);
+  if (!d || !d->when || d->whenKnown < 0 || probing || d->when->ty)
+    return;
+  CodeOf code(*this, d);
+  walkExpr(d->when);
 }
 
 // In a class template (or a class in one) the implicit `super` is named from the class's scope, where the template's
@@ -17962,7 +17983,8 @@ auto GlobalScope::Impl::Walker::checkSuperNamesItsBase(const UsingAliasDecl* sup
   auto* c = static_cast<ClassDecl*>(super->parent);
   if (!c->ownScope || !c->ownScope->parent)
     return;
-  LocalStack params(c->file); // (as baseClauseLocals)
+  LocalStack params(c); // (as baseClauseLocals)
+  const LocalStack ofClass(c);
   std::vector<const Decl*> chain;
   for (const Decl* p = c; p; p = p->parent)
     if (p->kind == NodeKind::FunctionDecl)
@@ -17980,7 +18002,7 @@ auto GlobalScope::Impl::Walker::checkSuperNamesItsBase(const UsingAliasDecl* sup
       return;
     uint32_t symbol = name.parts[0].symbol;
     bool qualifier = name.parts.size() > 1;
-    Lookup inClass = impl.lookupUnqualified(symbol, c->ownScope, nullptr, 0, qualifier);
+    Lookup inClass = impl.lookupUnqualified(symbol, c->ownScope, &ofClass, 0, qualifier);
     Lookup around = impl.lookupUnqualified(symbol, c->ownScope->parent, &params, 0, qualifier);
     // (one entity, however each found it: the base's injected class name and an alias of the class, `using
     // GenericTargetable = agui::GenericTargetable;` around a class deriving from it, or a using-declaration of it)
@@ -18039,7 +18061,7 @@ auto GlobalScope::Impl::Walker::checkSpecializationNames(Decl* d, const Qualifie
   if (probing || activeSubst || !file || file->isImported || name.empty() || !name.last().hasTemplateArgs ||
       !((d->flags & DF_Specialization) || d->kind == NodeKind::VariableDecl))
     return;
-  LocalStack own;
+  LocalStack own(d);
   impl.pushEnclosingTemplateParams(d, own);
   Scope* at = impl.lexicalScopeOf(d);
   auto check = [&](const QualifiedName& written, uint32_t token)
@@ -18088,6 +18110,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
 {
   if (!d)
     return;
+  CodeOf code(*this, d);
   walkWhenCondition(d);
   switch (d->kind) // (nothing in kpp code is named `This` or `super`, nor a number type but a member: design.md 23c, 23f, 13)
   {
@@ -18264,6 +18287,12 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
                                                       " derives from " + (base->name.empty() ? std::string("a") : impl.namePartText(base->name.last()) + ",") +
                                                       " a polymorphic class (a struct is a public value type, design.md \"struct and class\"): make it a class");
       checkDestructorNoexcept(c);
+      // The names of its labels' lists of functions and classes (design.md 15), which finishIndex looked up: what names none.
+      if (file && !probing)
+        for (const ParsedFile::AudienceList& list : file->audienceLists)
+          if (list.audience && list.in && list.in->kind == NodeKind::ClassDecl && list.in->token == c->token)
+            for (const auto& [number, why] : list.audience->wrong)
+              impl.reportCheckerError(file, list.names[number].token, Impl::refusedInList(list.names[number], why));
       // A typed union's copy and move constructors, destructor and assignments are the compiler's (design.md 8.5): its own
       // would never be called (until 2026-11-16 an operator= of its own was skipped by the union's assignment). Its other
       // constructors are its own, the first alternative built before their bodies (kpp/typed_union_own_constructor).
@@ -18979,7 +19008,8 @@ auto GlobalScope::Impl::Walker::declareLocal(Decl* d) -> void
         // `extern int x;` in a block: the namespace's x, whatever hides it here ([basic.link] 7),
         // no variable of its own (until 2026-11-06 it was one, a local reading 0).
         uint32_t symbol = v->name.parts[0].symbol;
-        Lookup l = impl.lookupUnqualified(symbol, scope, nullptr, 0);
+        const LocalStack code = locals.withoutLocals();
+        Lookup l = impl.lookupUnqualified(symbol, scope, &code, 0);
         if (l.found == Found::No || !l.decl || l.decl->kind != NodeKind::VariableDecl)
           reportCheck(v->token, "extern " + std::string(impl.symbols.name(symbol)) + " in a block: no namespace declares a variable of the name");
         else
@@ -19123,7 +19153,7 @@ auto GlobalScope::Impl::checkInstanceUsingDeclarations(const Ty* cls, ClassDecl*
     if (!p.type || mentionsUnknown(p.type))
       return; // (an instance whose arguments the checker does not know decides nothing)
   ResolveStats scratch;
-  Walker w(*this, scratch, c->file, *c->file->tokens, c->file->text);
+  Walker w(*this, scratch, LocalStack(c), *c->file->tokens, c->file->text);
   for (Decl* p : effectiveParams(c))
     if (p->kind == NodeKind::TemplateParamDecl)
       w.locals.push(static_cast<TemplateParamDecl*>(p)->name, p);
@@ -20893,13 +20923,9 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
     {
       auto* l = static_cast<LambdaExpr*>(e);
       bool generic = !l->templateParams.empty(); // a template: its call operator is typed per call
-      std::vector<LocalStack::Item> environment;
-      std::vector<LocalStack::ClassFrame> environmentFrames;
+      LocalStack environment = LocalStack::unknown();
       if (generic)
-      {
-        environment = locals.items; // what the body can see, kept for typing it for each call
-        environmentFrames = locals.classFrames;
-      }
+        environment = locals; // what the body can see, kept for typing it for each call
       size_t mark = locals.mark();
       NamesScope names(*this, "the lambda's parameters and captures");
       for (const LambdaCapture& cap : l->captures)
@@ -20952,7 +20978,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
             item.type = t;
             locals.items.push_back(item);
             if (generic)
-              environment.push_back(item);
+              environment.items.push_back(item);
             if (!l->isMutable)
               constCopyCaptures.push_back(item.decl);
           }
@@ -21125,7 +21151,6 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         Impl::LambdaEnv env;
         env.lambda = l;
         env.locals = std::move(environment);
-        env.classFrames = std::move(environmentFrames);
         env.scope = scope;
         env.thisType = thisType;
         if (activeSubst)
@@ -21141,7 +21166,6 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         env.tokens = &tokens;
         env.text = text;
         env.file = file ? file : lambdaFile;
-        env.writtenIn = locals.writtenIn;
         env.depth = instantiationDepth;
         std::lock_guard lock(impl.lambdaEnvMutex);
         impl.lambdaEnvs[lambdaTy] = std::move(env);
@@ -21371,9 +21395,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       // hand, probed on a scratch walker so that the misses count in no statistic.
       auto* r = static_cast<RequiresExpr*>(e);
       ResolveStats scratch;
-      Walker probe(impl, scratch, locals.writtenIn, tokens, text);
+      Walker probe(impl, scratch, locals, tokens, text);
       probe.scope = scope;
-      probe.locals = locals;
       probe.activeSubst = activeSubst;
       probe.thisType = thisType;
       probe.probing = true;

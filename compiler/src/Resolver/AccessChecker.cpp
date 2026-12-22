@@ -31,7 +31,8 @@ auto GlobalScope::Impl::accessContext(Decl* d, std::vector<Scope*>& out) -> void
         // class's; `struct Button::Helper {...}` is nested in Button where it is defined.
         QualifiedName qualifier = name;
         qualifier.parts.count -= 1;
-        Lookup l = lookupQualified(qualifier, lexicalScopeOf(d), nullptr, 0);
+        const LocalStack ofDefinition(d);
+        Lookup l = lookupQualified(qualifier, lexicalScopeOf(d), &ofDefinition, 0);
         if (l.scope && l.scope->kind == ScopeKind::Class)
           owner = l.scope->owner;
       }
@@ -87,7 +88,8 @@ auto GlobalScope::Impl::grantingFriend(Decl* owner, FunctionDecl* fn, const std:
         uint32_t named = n.last().symbol;
         // `friend Super;` with `using Super = TNotNullBase<T>;` (Unreal's TNotNull): the class the alias names, until
         // 2026-11-22 a class named Super, which no class is ("TNotNull::Val is private, named in TNotNullBase").
-        Lookup l = lookupQualified(n, owner->ownScope ? owner->ownScope : lexicalScopeOf(owner), nullptr, 0);
+        const LocalStack ofFriend(m);
+        Lookup l = lookupQualified(n, owner->ownScope ? owner->ownScope : lexicalScopeOf(owner), &ofFriend, 0);
         Decl* alias = nullptr; // (the friend declaration itself is an entry of the name too)
         auto isAlias = [&](Decl* d)
         {
@@ -178,10 +180,16 @@ auto GlobalScope::Impl::accessGroup(const ParsedFile* file) -> const char*
   return path.find("\\tests\\") != std::string::npos || path.find("\\unittest++\\") != std::string::npos ? "tests" : "game";
 }
 
-auto GlobalScope::Impl::labelAudienceHolds(const Decl* member, const ParsedFile* from) -> bool
+auto GlobalScope::Impl::labelAudienceHolds(const Decl* member, const Decl* code) -> bool
 {
+  const ParsedFile* from = code ? code->file : nullptr;
   if (!member->labelAudience || !from || !member->file)
     return false;
+  if (member->labelAudience == AUDIENCE_List)
+  {
+    const Audience* list = member->file->audienceLists[member->audienceList - 1].audience;
+    return list && listHolds(list, codePlaceOf(code));
+  }
   if (member->labelAudience == AUDIENCE_File)
     return from == member->file || from->path == member->file->path; // (a compile server's file parsed again is the same file)
   const Audience* a = member->file->audience;
@@ -195,6 +203,8 @@ auto GlobalScope::Impl::labelAudienceShown(const Decl* member) -> std::string
 {
   if (!member->file)
     return {};
+  if (member->labelAudience == AUDIENCE_List)
+    return member->file->audienceLists[member->audienceList - 1].shown;
   if (member->labelAudience == AUDIENCE_File)
     return member->file->path;
   const Audience* a = member->file->audience;
@@ -205,10 +215,10 @@ auto GlobalScope::Impl::labelAudienceShown(const Decl* member) -> std::string
 }
 
 auto GlobalScope::Impl::accessOf(Decl* used, FunctionDecl* fn, const std::vector<Scope*>& context, Scope* naming, const Ty* self,
-                                 const Ty* namingType, const ParsedFile* from) -> AccessDecision
+                                 const Ty* namingType, const Decl* from) -> AccessDecision
 {
-  if (!from && fn)
-    from = fn->file;
+  if (!from)
+    from = fn;
   AccessDecision a;
   Decl* member = used;
   if (member->kind == NodeKind::EnumeratorDecl && member->parent && member->parent->kind == NodeKind::EnumDecl)
@@ -352,7 +362,7 @@ auto GlobalScope::Impl::usingsOnPath(Scope* naming, Scope* owner, uint32_t symbo
 auto GlobalScope::Impl::checkAccessUse(Decl* used, Node* at, Decl* d, FunctionDecl* fn, const std::vector<Scope*>& context, Scope* naming, const Ty* self,
                                        const Ty* namingType) -> std::string
 {
-  AccessDecision a = accessOf(used, fn, context, naming, self, namingType, d->file);
+  AccessDecision a = accessOf(used, fn, context, naming, self, namingType, d);
   if (!a.member)
     return {}; // (allowed without a friend or an audience)
   Decl* member = a.member;
@@ -1083,7 +1093,7 @@ auto GlobalScope::Impl::checkInstanceEnumerators(EnumDecl* e, const Ty* cls, con
   if (!u || !(u->kind == TyKind::Int || u->kind == TyKind::Char || u->kind == TyKind::Bool))
     return;
   TokenScope tokenScope(e->file ? e->file->tokens : nullptr, e->file ? e->file->text : std::string_view());
-  LocalStack params;
+  LocalStack params(e);
   for (Decl* p : effectiveParams(e))
     if (p->kind == NodeKind::TemplateParamDecl)
       params.push(static_cast<TemplateParamDecl*>(p)->name, p);
@@ -1361,8 +1371,8 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
     VariableDecl* def = v->init ? v : variableDefinitionFor(v, member ? memberArgs : nullptr);
     if (!v->type)
       return std::nullopt;
-    TypeContext vctx{lexicalScopeOf(v), nullptr, nullptr, v->file ? v->file->tokens : nullptr, v->file ? v->file->text : std::string_view()};
-    const Ty* t = convertType(v->type, vctx, depth + 1);
+    LocalStack ofDeclaration(v);
+    const Ty* t = convertType(v->type, contextOf(v, ofDeclaration, nullptr), depth + 1);
     if (!(v->flags & DF_Constexpr) && !(t && t->isConst))
       return std::nullopt;
     if (!def->init)
@@ -1393,7 +1403,7 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
     // A namespace's or a class's constant: what is computed of it depends on its initializer, as on a body run (a compile
     // server's edit of the initializer finds who read it).
     readInitializer(def);
-    LocalStack params;
+    LocalStack params(v);
     for (Decl* p : classParams)
       params.push(static_cast<TemplateParamDecl*>(p)->name, p);
     LocalStack declaredParams = params;
@@ -1437,7 +1447,7 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
       enumType = types.enumType(e);
       instance = nullptr;
     }
-    LocalStack enumParams;
+    LocalStack enumParams(e);
     for (Decl* p : effectiveParams(e))
       if (p->kind == NodeKind::TemplateParamDecl)
         enumParams.push(static_cast<TemplateParamDecl*>(p)->name, p);

@@ -1,0 +1,50 @@
+// spec: each name in the list of functions and classes that is `private`'s audience is a function's or a class's that its file sees (design.md 15): one that is not declared, an alias, a variable, a namespace, a data member, a constructor or destructor the class has not, a member that is its base's, another file's private one and an ambiguous one are errors at the name, on a class's label too
+// factorio: none
+// error: private_list_naming_no_function_or_class_is_error.kpp:26: error: private's list of functions and classes names 'Widget::missing', which is not declared (design.md 15)
+// error: private_list_naming_no_function_or_class_is_error.kpp:37: error: private's list of functions and classes names 'nothing', which is not declared (design.md 15)
+// error: private_list_naming_no_function_or_class_is_error.kpp:38: error: private's list of functions and classes names 'Alias', an alias: write the class it stands for (design.md 15)
+// error: private_list_naming_no_function_or_class_is_error.kpp:39: error: private's list of functions and classes names 'COUNT', which is no function and no class (design.md 15)
+// error: private_list_naming_no_function_or_class_is_error.kpp:40: error: private's list of functions and classes names 'space', which is no function and no class (design.md 15)
+// error: private_list_naming_no_function_or_class_is_error.kpp:41: error: private's list of functions and classes names 'Widget::size', which is no function and no class (design.md 15)
+// error: private_list_naming_no_function_or_class_is_error.kpp:42: error: private's list of functions and classes names 'Widget::Widget', and Widget declares no constructor (design.md 15)
+// error: private_list_naming_no_function_or_class_is_error.kpp:43: error: private's list of functions and classes names 'Widget::~Widget', and Widget declares no destructor (design.md 15)
+// error: private_list_naming_no_function_or_class_is_error.kpp:44: error: private's list of functions and classes names 'Widget::fromBase', which Widget has from its base: write 'Base::fromBase' (design.md 15)
+// error: private_list_naming_no_function_or_class_is_error.kpp:45: error: private's list of functions and classes names 'hidden', which is private to
+// error: private_list_naming_no_function_or_class_is_error.kpp:46: error: private's list of functions and classes names 'twice', which is ambiguous
+// error: private_list_naming_no_function_or_class_is_error.kpp:47: error: private's list of functions and classes names '::space::none', which is not declared (design.md 15)
+// error: private_list_naming_no_function_or_class_is_error.kpp:48: error: private's list of functions and classes names 'missing::inside', which is not declared (design.md 15)
+class Base
+{
+public:
+  i32 fromBase() const { return 1; }
+};
+class Widget : public Base
+{
+public:
+  i32 size = 1;
+
+private(Widget::missing): // error
+  i32 inner = 2;
+};
+using Alias = Widget;
+const i32 COUNT = 3;
+namespace space { i32 inside() { return 1; } }
+namespace one { i32 twice() { return 1; } }
+namespace two { struct twice {}; }
+using namespace one;
+using namespace two;
+
+private(nothing) i32 e1() { return 1; }          // error
+private(Alias) i32 e2() { return 1; }            // error
+private(COUNT) i32 e3() { return 1; }            // error
+private(space) i32 e4() { return 1; }            // error
+private(Widget::size) i32 e5() { return 1; }     // error
+private(Widget::Widget) i32 e6() { return 1; }   // error
+private(Widget::~Widget) i32 e7() { return 1; }  // error
+private(Widget::fromBase) i32 e8() { return 1; } // error
+private(hidden) i32 e9() { return 1; }           // error
+private(twice) i32 e10() { return 1; }           // error
+private(space::inside, ::space::none) i32 e11() { return 1; } // error
+private(missing::inside) i32 e12() { return 1; } // error
+
+int main() { return COUNT; }
