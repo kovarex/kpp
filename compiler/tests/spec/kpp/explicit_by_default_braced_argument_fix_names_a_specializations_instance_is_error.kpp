@@ -1,0 +1,60 @@
+// spec: the fix of a function argument's braces names the instance of a partial specialization by the arguments that its template has, `Vec<i32>{1, 2, 3}` of a `Vec<T, 3>`, and a class nested in one, `Vec<i32>::Half{4}`; a template's arguments are written whatever they are: references, functions, arrays, pointers to functions and to member functions, none for a pack, `Tuple<>{}`, and an enumeration's value by its enumerator, `Paint<Color::Blue>{}`
+// error: explicit_by_default_braced_argument_fix_names_a_specializations_instance_is_error.kpp:35: error: the braces of a function argument name their type: write `Vec<i32>{1, 2, 3}`, not `{1, 2, 3}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_fix_names_a_specializations_instance_is_error.kpp:37: error: the braces of a function argument name their type: write `Vec<f32, 2>{1.5f, 2.5f}`, not `{1.5f, 2.5f}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_fix_names_a_specializations_instance_is_error.kpp:39: error: the braces of a function argument name their type: write `Vec<i32>::Half{4}`, not `{4}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_fix_names_a_specializations_instance_is_error.kpp:43: error: the braces of a function argument name their type: write `Tuple<Key, const i32&, const Key&>{key, n, key}`, not `{key, n, key}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_fix_names_a_specializations_instance_is_error.kpp:45: error: the braces of a function argument name their type: write `Tuple<>{}`, not `{}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_fix_names_a_specializations_instance_is_error.kpp:47: error: the braces of a function argument name their type: write `Function<void(const Key&, Key&&, i32*)>{}`, not `{}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_fix_names_a_specializations_instance_is_error.kpp:49: error: the braces of a function argument name their type: write `Function<i32*(f32) noexcept, 64>{}`, not `{}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_fix_names_a_specializations_instance_is_error.kpp:51: error: the braces of a function argument name their type: write `Tuple<i32 (*)(i32), i32 (Key::*)(i32) const>{}`, not `{}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_fix_names_a_specializations_instance_is_error.kpp:53: error: the braces of a function argument name their type: write `Tuple<i32[4], const i32 (&)[2]>{}`, not `{}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_fix_names_a_specializations_instance_is_error.kpp:55: error: the braces of a function argument name their type: write `Paint<Color::Blue>{}`, not `{}` (design.md "Explicit by default")
+// error: explicit_by_default_braced_argument_fix_names_a_specializations_instance_is_error.kpp:57: error: the braces of a function argument name their type: write `Paint<Color(7)>{}`, not `{}` (design.md "Explicit by default")
+struct Key { i32 k = 0; };
+enum class Color : u8 { Red, Blue };
+template<typename T, i32 N = 3> struct Vec { T cells[N]; };
+template<typename T> struct Vec<T, 3>
+{
+  T x, y, z;
+  struct Half { T value; };
+};
+template<typename T> struct Vec<T, 2> { T x, y; };
+template<typename F, i32 Size = 32> struct Function { i32 made = 1; };
+template<typename R, typename... Args, i32 Size> struct Function<R(Args...), Size> { i32 made = 2; };
+template<typename... Ts> struct Tuple { i32 made = 1; };
+template<typename A, typename B, typename C> struct Tuple<A, B, C> { A a; B b; C c; };
+template<Color C> struct Paint { i32 made = 1; };
+template<typename T> struct List
+{
+  i32 count = 0;
+  void add(const T&) { ++this.count; }
+};
+i32 main()
+{
+  List<Vec<i32>> vectors;
+  vectors.add({1, 2, 3});
+  List<Vec<f32, 2>> pairs;
+  pairs.add({1.5f, 2.5f});
+  List<Vec<i32>::Half> halves;
+  halves.add({4});
+  Key key;
+  const i32 n = 5;
+  List<Tuple<Key, const i32&, const Key&>> tuples;
+  tuples.add({key, n, key});
+  List<Tuple<>> empty;
+  empty.add({});
+  List<Function<void(const Key&, Key&&, i32*)>> functions;
+  functions.add({});
+  List<Function<i32*(f32) noexcept, 64>> makers;
+  makers.add({});
+  List<Tuple<i32 (*)(i32), i32 (Key::*)(i32) const>> pointers;
+  pointers.add({});
+  List<Tuple<i32[4], const i32 (&)[2]>> shapes;
+  shapes.add({});
+  List<Paint<Color::Blue>> paints;
+  paints.add({});
+  List<Paint<Color(7)>> others;
+  others.add({});
+  return vectors.count + pairs.count + halves.count + tuples.count + empty.count + functions.count + makers.count + pointers.count +
+         shapes.count + paints.count + others.count - 11;
+}

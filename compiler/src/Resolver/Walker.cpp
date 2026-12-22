@@ -11389,42 +11389,72 @@ auto GlobalScope::Impl::Walker::scopePath(Decl* d) -> std::optional<std::string>
   return path;
 }
 
-auto GlobalScope::Impl::Walker::kppSpelling(const Ty* t, int depth) -> std::string
+auto GlobalScope::Impl::Walker::kppSpelling(const Ty* t, int depth, const std::string& declarator) -> std::string
 {
   if (!t || depth > 8 || !t->isKnown() || types.isDependent(t) || Impl::mentionsUnknown(t))
     return {};
-  std::string cv = std::string(t->isConst ? "const " : "") + (t->isVolatile ? "volatile " : "");
+  const std::string cv = std::string(t->isConst ? "const " : "") + (t->isVolatile ? "volatile " : "");
+  // A pointer or a reference to a type, `mark` its `*`, `&` or ` Settings::*`: a function's and an array's stand in parentheses.
+  auto pointing = [&](const std::string& mark)
+  {
+    const std::string qualified = mark + (t->isConst ? " const" : "") + (t->isVolatile ? " volatile" : "");
+    const std::string all = qualified + (qualified == mark && declarator.starts_with(" (") ? declarator.substr(1) : declarator);
+    const bool parentheses = t->inner && (t->inner->kind == TyKind::Function || t->inner->kind == TyKind::Array);
+    return kppSpelling(t->inner, depth + 1, parentheses ? " (" + all.substr(all[0] == ' ') + ")" : all);
+  };
   switch (t->kind)
   {
-    case TyKind::Void: return cv + "void";
-    case TyKind::Bool: return cv + "bool";
-    case TyKind::Char: return cv + (t->isWchar() ? "wchar_t" : t->bits == 8 ? (t->isUnsigned ? "char8_t" : "char") : t->bits == 16 ? "char16_t" : "char32_t");
+    case TyKind::Void: return cv + "void" + declarator;
+    case TyKind::Bool: return cv + "bool" + declarator;
+    case TyKind::Char:
+      return cv + (t->isWchar() ? "wchar_t" : t->bits == 8 ? (t->isUnsigned ? "char8_t" : "char") : t->bits == 16 ? "char16_t" : "char32_t") + declarator;
     case TyKind::Int:
       if (t->isLong())
-        return cv + (t->isUnsigned ? "unsigned long" : "long");
-      return cv + (t->isUnsigned ? "u" : "i") + std::to_string(t->bits);
-    case TyKind::Float: return cv + (t->bits == 32 ? "f32" : "f64");
-    case TyKind::Pointer:
-    {
-      std::string inner = kppSpelling(t->inner, depth + 1);
-      return inner.empty() ? std::string() : inner + "*" + (t->isConst ? " const" : "");
-    }
+        return cv + (t->isUnsigned ? "unsigned long" : "long") + declarator;
+      return cv + (t->isUnsigned ? "u" : "i") + std::to_string(t->bits) + declarator;
+    case TyKind::Float: return cv + (t->bits == 32 ? "f32" : "f64") + declarator;
+    case TyKind::Nullptr: return cv + "nullptr_t" + declarator;
+    case TyKind::Pointer: return pointing("*");
     case TyKind::Class:
     case TyKind::Enum:
     {
       std::string s = kppDeclSpelling(t->decl, std::vector<const Ty*>(t->args.begin(), t->args.end()), depth);
-      return s.empty() ? std::string() : cv + s;
+      return s.empty() ? std::string() : cv + s + declarator;
     }
     case TyKind::MemberPointer:
     {
       // (a data member's pointer, `ControlInput ControlSettings::*`: the game's SmallVector of them, given braces)
-      if (!t->inner || t->inner->kind == TyKind::Function || t->args.empty())
-        return {};
-      std::string member = kppSpelling(t->inner, depth + 1), cls = kppSpelling(t->args[0], depth + 1);
-      return member.empty() || cls.empty() ? std::string() : member + " " + cls + "::*" + (t->isConst ? " const" : "");
+      std::string cls = t->args.empty() ? std::string() : kppSpelling(t->args[0], depth + 1);
+      return cls.empty() ? std::string() : pointing(" " + cls + "::*");
+    }
+    // A template's argument: `Tuple<Hit, const i32&>`, `Function<void(const Hit&)>`, `Holder<i32[4]>`. None is a name to
+    // write before braces itself. (Until 2026-12-22 the fix of a function argument's braces for such an instance was missing.)
+    case TyKind::LRef:
+    case TyKind::RRef: return depth == 0 ? std::string() : pointing(t->kind == TyKind::LRef ? "&" : "&&");
+    case TyKind::Array:
+      return depth == 0 || t->decl || t->isUndecidedArray() ? std::string()
+                                                            : kppSpelling(t->inner, depth + 1, declarator + "[" + (t->count || t->isZeroBound() ? std::to_string(t->count) : "") + "]");
+    case TyKind::Function:
+    {
+      if (depth == 0 || t->decl || t->isCConvention())
+        return {}; // (extern "C" is a declaration's word)
+      std::string parameters;
+      for (const Ty* a : t->args)
+      {
+        std::string one = kppSpelling(a, depth + 1);
+        if (one.empty())
+          return {};
+        parameters += (parameters.empty() ? "" : ", ") + one;
+      }
+      if (t->variadic)
+        parameters += parameters.empty() ? "..." : ", ...";
+      const uint8_t q = t->memberQualifiers();
+      return kppSpelling(t->inner, depth + 1,
+                         declarator + "(" + parameters + ")" + (q & TypeTable::MemberConst ? " const" : "") + (q & TypeTable::MemberVolatile ? " volatile" : "") +
+                             (q & TypeTable::MemberLValue ? " &" : "") + (q & TypeTable::MemberRValue ? " &&" : "") + (t->isNoexcept() ? " noexcept" : ""));
     }
     default:
-      return {}; // (a function, an array, a member function's pointer, a closure: no name to write before braces)
+      return {}; // (a closure has no name)
   }
 }
 
@@ -11439,14 +11469,20 @@ auto GlobalScope::Impl::Walker::kppDeclSpelling(Decl* d, const std::vector<const
   {
     // A full specialization (`template<> struct Order<void>`, std::Less<void>) by its template and the arguments it
     // writes, found as the checker matches it (matchSpecialization); a partial one's arguments are its own parameters',
-    // not the name's (`Describe<T*>`'s T).
+    // not the name's (`Describe<T*>`'s T), so that its instance is named by those that its template has there, `Describe<i32*>`.
     auto* c = static_cast<ClassDecl*>(d);
-    if (d->kind != NodeKind::ClassDecl || !d->templateParams.empty() || !args.empty() || c->name.parts.size() != 1)
+    if (d->kind != NodeKind::ClassDecl || (d->templateParams.empty() && !args.empty()) || c->name.parts.size() != 1)
       return {};
     Lookup l;
     Decl* primary = impl.lookupAtDeclaration(c, n.last().symbol, l, 0, false) && l.overloads ? Impl::primaryOf(*l.overloads) : nullptr;
     if (!primary || primary == d || (primary->flags & DF_Specialization))
       return {};
+    if (!d->templateParams.empty())
+    {
+      std::vector<const Ty*> own = args;
+      std::optional<std::vector<const Ty*>> given = impl.primaryArgumentsOf(types.classType(d, Span<const Ty*>{own.data(), uint32_t(own.size())}), primary, depth + 1);
+      return given ? kppDeclSpelling(primary, *given, depth + 1) : std::string();
+    }
     LocalStack ofSpecialization(c);
     TypeContext sctx = impl.contextOf(c, ofSpecialization, nullptr);
     std::vector<const Ty*> written;
@@ -11513,7 +11549,7 @@ auto GlobalScope::Impl::Walker::kppDeclSpelling(Decl* d, const std::vector<const
   // as a signed number, which the usize parameter refuses as narrowing since 7bfdbe33 (OpenTTD's 9 calls given `{}` for a
   // std::span). With every argument left so, the list stays, empty, as C++ wants it (`Order<>`, `std::Less<>`).
   if (count == 0)
-    return s;
+    return params ? s + "<>" : s; // (`List<>`, whose pack is empty)
   size_t end = args.size();
   if (!inTemplate && !pack && d->kind == NodeKind::ClassDecl)
     for (size_t k = own; k < end; ++k)
@@ -11535,7 +11571,20 @@ auto GlobalScope::Impl::Walker::kppDeclSpelling(Decl* d, const std::vector<const
     {
       if (a->inner && a->inner->kind == TyKind::Float)
         return {}; // (a float's value is its bits, which no number written says: `V<0.5>` was `V<4602678819172646912>`)
-      if (a->inner && a->inner->kind == TyKind::Bool)
+      if (a->inner && a->inner->kind == TyKind::Enum)
+      {
+        // (an enumeration's by the enumerator that has the value, `Paint<Color::Red>`, else as a cast of the number)
+        const std::string type = kppSpelling(types.unqualified(a->inner), depth + 1);
+        if (type.empty())
+          return {};
+        if (Decl* e = a->inner->decl; e && e->kind == NodeKind::EnumDecl && a->inner->args.empty())
+          for (Decl* m : enumeratorsRead(static_cast<EnumDecl*>(e)))
+            if (arg.empty() && m->kind == NodeKind::EnumeratorDecl && impl.constOfDecl(m, ctx(), depth + 1) == a->value)
+              arg = type + "::" + std::string(symbols.name(static_cast<EnumeratorDecl*>(m)->name));
+        if (arg.empty())
+          arg = type + "(" + std::to_string(int64_t(a->value)) + ")";
+      }
+      else if (a->inner && a->inner->kind == TyKind::Bool)
         arg = a->value ? "true" : "false";
       else if (a->inner && a->inner->kind == TyKind::Int && a->inner->isUnsigned)
       {

@@ -1624,12 +1624,14 @@
     // only. Else empty.
     std::string spelledInItsTemplate(Decl* d, const Ty* to);
     // A type as kpp code writes it (`Pair<BlueprintRecordID, f32>`, `geo::Point*`, `Timer<Calendar>::Trigger`), or
-    // empty where it cannot (a partial specialization's own arguments, a function type); and the namespaces and
-    // classes before a name declared in d (`CircuitNetworkHelper::`), none where they cannot be written.
-    std::string kppSpelling(const Ty* t, int depth = 0);
+    // empty where it cannot (a closure's, a class local to another function); and the namespaces and
+    // classes before a name declared in d (`CircuitNetworkHelper::`), none where they cannot be written. declarator is what
+    // stands behind the type's name so far, `*` of `i32*` or ` (*)(f32)` of `i32 (*)(f32)`.
+    std::string kppSpelling(const Ty* t, int depth = 0, const std::string& declarator = {});
     // Class or enumeration d of an instance with these arguments (as a Ty's, effectiveParams'), as kpp code writes it:
     // a member of a class template's instance after that instance (`game::Timer<i32>::Box<f64>`, the enclosing
-    // instance's arguments first), a full specialization by its template and the arguments it writes (`Order<void>`).
+    // instance's arguments first), a specialization by its template and the arguments that this has (`Order<void>`,
+    // `Vec<i32, 2>` of a partial `Vec<T, 2>`).
     std::string kppDeclSpelling(Decl* d, const std::vector<const Ty*>& args, int depth);
     std::optional<std::string> scopePath(Decl* d);
     // An explicit check's error: as reportHere while converting, otherwise in template code too, a
