@@ -1,0 +1,45 @@
+// spec: a program's own class template named Function, `Function<i32(i32)>` with a partial specialization for signatures, is the class it declares, at the top level, in a namespace, in a class and in another template's arguments; `std::Function` beside it is the library's. The signature that the compiler takes apart is the library's Function's alone. Every line is clang's and g++'s output of the C++ twin (whose library has std::function)
+template<typename Signature> struct Function;
+template<typename Result, typename... Arguments>
+struct Function<Result(Arguments...)>
+{
+  static constexpr usize count = sizeof...(Arguments);
+  implicit Function(Result (*target)(Arguments...)) : target(target) {}
+  Result operator()(Arguments... arguments)
+  {
+    ++this.calls;
+    return this.target(arguments...) + 1000;
+  }
+  Result (*target)(Arguments...);
+  i32 calls = 0;
+};
+i32 twice(i32 value) { return value * 2; }
+i32 add(i32 a, i32 b) { return a + b; }
+namespace own
+{
+  template<typename Signature> struct Function { static i32 size() { return 7; } i32 kept = 5; };
+  i32 sizeOfIt() { Function<i32(i32)> f; return Function<i32(i32)>::size() + f.kept; }
+}
+struct Registry
+{
+  template<typename Signature> struct Function { i32 slot = 3; };
+  Function<void()> first;
+};
+template<typename F> struct Traits { static constexpr bool own = false; };
+template<typename Signature> struct Traits<Function<Signature>> { static constexpr bool own = true; };
+template<typename... Ts, typename Call = Function<i32(Ts...)>> i32 through(Call call, Ts... values) { return call(values...); }
+i32 main()
+{
+  Function<i32(i32)> f = &twice;
+  i32 four = f(4), five = f(5);
+  std::println(four, " ", five, " ", f.calls);
+  Function<i32(i32, i32)> g = &add;
+  i32 sum = g(4, 5);
+  std::println(sum, " ", g.calls, " ", Function<i32(i32, i32)>::count);
+  std::println(own::sizeOfIt(), " ", Registry().first.slot);
+  std::Function<i32(i32)> library = &twice;
+  std::println(library(4));
+  std::println(Traits<Function<i32(i32)>>::own, " ", Traits<std::Function<i32(i32)>>::own);
+  std::println(through<i32, i32>(&add, 1, 2));
+  return 0;
+}

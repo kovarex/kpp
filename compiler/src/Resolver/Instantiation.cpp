@@ -2347,10 +2347,11 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
       size_t enclosing = noPrimary ? 0 : enclosingParamCount(def);
       for (size_t i = 0; i < enclosing; ++i)
         args.push_back(own && own->find(params[i]) ? own->find(params[i]) : types.param(params[i]));
-      if (lastPart.templateArgs.size() == 1 && lastPart.symbol == functionSymbolId())
+      if (lastPart.templateArgs.size() == 1 && isLibraryFunction(def, false))
       {
         // The library's `Function<R(Args...)>`: the compiler takes the signature apart, the
-        // class behind it is FunctionImpl<R, Args...> (stdlib/core/Function.kpp).
+        // class behind it is FunctionImpl<R, Args...> (stdlib/core/Function.kpp). (A program's own Function<R(Args...)> is
+        // the class it declares: until 2026-12-22 the library's as well, silently.)
         const Ty* signature = templateArgument(lastPart.templateArgs[0], nullptr, argsCtx, depth);
         if (signature && signature->kind == TyKind::Function)
         {
