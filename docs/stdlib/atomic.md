@@ -93,8 +93,10 @@ one for success and one for failure), which changes nothing: it takes the lock.
 
 The free functions on a plain SharedPtr (`atomicLoad`, `atomicStore`, `atomicExchange`) are in
 sharedptr.md. On an `Atomic<T>*` (C++'s `std::atomic_load`, `atomic_fetch_or` ...): `atomicLoad(a)`, `atomicStore(a,
-value)`, `atomicFetchAdd(a, delta)`, `atomicFetchSub`, `atomicFetchAnd(a, mask)`, `atomicFetchOr`, `atomicFetchXor`, each
-the member of that name, returning what it returns.
+value)`, `atomicExchange(a, value)`, `atomicFetchAdd(a, delta)`, `atomicFetchSub`, `atomicFetchAnd(a, mask)`,
+`atomicFetchOr`, `atomicFetchXor`, each the member of that name, returning what it returns; `atomicCompareExchange(a,
+&expected, desired)`, the member's too. T is the Atomic's alone: `atomicStore(&count, 1)` of an `Atomic<u32>`. Each takes
+a memory order last (atomicCompareExchange two, of success and of failure), as C++'s `_explicit` functions do.
 
 `atomicThreadFence(order)` / `atomic_thread_fence` and `atomicSignalFence(order)` /
 `atomic_signal_fence`: a fence in that order (none for relaxed); a signal fence orders accesses only

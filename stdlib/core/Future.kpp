@@ -489,26 +489,70 @@ auto async(F callable) -> Future<decltype(callable())>
   return async(Launch::async, move(callable));
 }
 
-// Free-standing atomic operations (what std::atomic_load/store convert to).
+// Free-standing atomic operations, each the member's of an Atomic (what std::atomic_load, atomic_fetch_or ... convert to,
+// and with an order last their _explicit forms). T is the Atomic's alone, as in C++: `atomicStore(&count, 1)` of an
+// Atomic<u32>.
 template<typename T>
 T atomicLoad(const Atomic<T>* a) { return a->load(); }
 
 template<typename T>
-void atomicStore(Atomic<T>* a, T value) { a->store(value); }
-
-// std::atomic_fetch_add ... atomic_fetch_xor: the member's, returning the value before (Unreal's FNameEntryAllocator
-// `std::atomic_fetch_or((std::atomic<WordType>*)DestDword, ValueMask)`).
-template<typename T>
-T atomicFetchAdd(Atomic<T>* a, T delta) { return a->fetchAdd(delta); }
+T atomicLoad(const Atomic<T>* a, MemoryOrder order) { return a->load(order); }
 
 template<typename T>
-T atomicFetchSub(Atomic<T>* a, T delta) { return a->fetchSub(delta); }
+void atomicStore(Atomic<T>* a, TypeIdentity<T> value) { a->store(value); }
 
 template<typename T>
-T atomicFetchAnd(Atomic<T>* a, T mask) { return a->fetchAnd(mask); }
+void atomicStore(Atomic<T>* a, TypeIdentity<T> value, MemoryOrder order) { a->store(value, order); }
 
 template<typename T>
-T atomicFetchOr(Atomic<T>* a, T mask) { return a->fetchOr(mask); }
+T atomicExchange(Atomic<T>* a, TypeIdentity<T> value) { return a->exchange(value); }
 
 template<typename T>
-T atomicFetchXor(Atomic<T>* a, T mask) { return a->fetchXor(mask); }
+T atomicExchange(Atomic<T>* a, TypeIdentity<T> value, MemoryOrder order) { return a->exchange(value, order); }
+
+// True when the value was *expected and is now desired; else false, and *expected is the value.
+template<typename T>
+bool atomicCompareExchange(Atomic<T>* a, TypeIdentity<T>* expected, TypeIdentity<T> desired) { return a->compareExchange(*expected, desired); }
+
+template<typename T>
+bool atomicCompareExchange(Atomic<T>* a, TypeIdentity<T>* expected, TypeIdentity<T> desired, MemoryOrder success, MemoryOrder failure)
+{
+  return a->compareExchange(*expected, desired, success, failure);
+}
+
+// Each returns the value before; a pointer moves by delta elements.
+template<typename T>
+T atomicFetchAdd(Atomic<T>* a, TypeIdentity<T> delta) { return a->fetchAdd(delta); }
+
+template<typename T>
+T atomicFetchAdd(Atomic<T>* a, TypeIdentity<T> delta, MemoryOrder order) { return a->fetchAdd(delta, order); }
+
+template<typename T>
+T* atomicFetchAdd(Atomic<T*>* a, i64 delta, MemoryOrder order = MemoryOrder::seq_cst) { return a->fetchAdd(delta, order); }
+
+template<typename T>
+T atomicFetchSub(Atomic<T>* a, TypeIdentity<T> delta) { return a->fetchSub(delta); }
+
+template<typename T>
+T atomicFetchSub(Atomic<T>* a, TypeIdentity<T> delta, MemoryOrder order) { return a->fetchSub(delta, order); }
+
+template<typename T>
+T* atomicFetchSub(Atomic<T*>* a, i64 delta, MemoryOrder order = MemoryOrder::seq_cst) { return a->fetchSub(delta, order); }
+
+template<typename T>
+T atomicFetchAnd(Atomic<T>* a, TypeIdentity<T> mask) { return a->fetchAnd(mask); }
+
+template<typename T>
+T atomicFetchAnd(Atomic<T>* a, TypeIdentity<T> mask, MemoryOrder order) { return a->fetchAnd(mask, order); }
+
+template<typename T>
+T atomicFetchOr(Atomic<T>* a, TypeIdentity<T> mask) { return a->fetchOr(mask); }
+
+template<typename T>
+T atomicFetchOr(Atomic<T>* a, TypeIdentity<T> mask, MemoryOrder order) { return a->fetchOr(mask, order); }
+
+template<typename T>
+T atomicFetchXor(Atomic<T>* a, TypeIdentity<T> mask) { return a->fetchXor(mask); }
+
+template<typename T>
+T atomicFetchXor(Atomic<T>* a, TypeIdentity<T> mask, MemoryOrder order) { return a->fetchXor(mask, order); }
