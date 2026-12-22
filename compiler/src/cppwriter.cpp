@@ -1183,11 +1183,27 @@ template<class T> static inline T kpp_load_bytes(const void* p, unsigned n) { T 
           {"sse.rcp.ps", "rcpps"}, {"sse.rsqrt.ps", "rsqrtps"}, {"sse.rcp.ss", "rcpss"}, {"sse.rsqrt.ss", "rsqrtss"},
           {"sse2.cvtsd2ss", "cvtsd2ss"}, {"sse.sfence", "sfence"}, {"sse2.lfence", "lfence"}, {"sse2.mfence", "mfence"},
           {"sse2.pause", "pause"}, {"mmx.emms", "emms"},
+          {"sse2.pavg.b", "pavgb128"}, {"sse2.pavg.w", "pavgw128"}, {"sse2.clflush", "clflush"},
+          {"sse.comieq.ss", "comieq"}, {"sse.comilt.ss", "comilt"}, {"sse.comile.ss", "comile"}, {"sse.comigt.ss", "comigt"},
+          {"sse.comige.ss", "comige"}, {"sse.comineq.ss", "comineq"}, {"sse.ucomieq.ss", "ucomieq"}, {"sse.ucomilt.ss", "ucomilt"},
+          {"sse.ucomile.ss", "ucomile"}, {"sse.ucomigt.ss", "ucomigt"}, {"sse.ucomige.ss", "ucomige"}, {"sse.ucomineq.ss", "ucomineq"},
+          {"sse2.comieq.sd", "comisdeq"}, {"sse2.comilt.sd", "comisdlt"}, {"sse2.comile.sd", "comisdle"}, {"sse2.comigt.sd", "comisdgt"},
+          {"sse2.comige.sd", "comisdge"}, {"sse2.comineq.sd", "comisdneq"}, {"sse2.ucomieq.sd", "ucomisdeq"}, {"sse2.ucomilt.sd", "ucomisdlt"},
+          {"sse2.ucomile.sd", "ucomisdle"}, {"sse2.ucomigt.sd", "ucomisdgt"}, {"sse2.ucomige.sd", "ucomisdge"}, {"sse2.ucomineq.sd", "ucomisdneq"},
           {"sse3.hadd.ps", "haddps"}, {"sse3.hadd.pd", "haddpd"}, {"sse3.hsub.ps", "hsubps"}, {"sse3.hsub.pd", "hsubpd"},
+          {"sse3.addsub.ps", "addsubps"}, {"sse3.addsub.pd", "addsubpd"},
+          {"ssse3.phadd.w.128", "phaddw128"}, {"ssse3.phadd.d.128", "phaddd128"}, {"ssse3.phadd.sw.128", "phaddsw128"},
+          {"ssse3.phsub.w.128", "phsubw128"}, {"ssse3.phsub.d.128", "phsubd128"}, {"ssse3.phsub.sw.128", "phsubsw128"},
+          {"ssse3.psign.b.128", "psignb128"}, {"ssse3.psign.w.128", "psignw128"}, {"ssse3.psign.d.128", "psignd128"},
+          {"ssse3.pmul.hr.sw.128", "pmulhrsw128"},
           {"ssse3.pshuf.b.128", "pshufb128"}, {"ssse3.pmadd.ub.sw.128", "pmaddubsw128"}, {"avx2.pshuf.b", "pshufb256"},
           {"avx2.pmulh.w", "pmulhw256"}, {"avx2.pmulhu.w", "pmulhuw256"}, {"avx2.pmadd.ub.sw", "pmaddubsw256"},
           {"avx2.packuswb", "packuswb256"}, {"avx2.packsswb", "packsswb256"},
-          {"sse41.round.ps", "roundps"}, {"sse41.round.pd", "roundpd"}, {"sse41.ptestz", "ptestz128"}, {"sse41.ptestc", "ptestc128"},
+          {"sse41.round.ps", "roundps"}, {"sse41.round.pd", "roundpd"}, {"sse41.round.ss", "roundss"}, {"sse41.round.sd", "roundsd"},
+          {"sse41.pblendvb", "pblendvb128"}, {"sse41.blendvps", "blendvps"}, {"sse41.blendvpd", "blendvpd"},
+          {"sse41.dpps", "dpps"}, {"sse41.dppd", "dppd"}, {"sse41.mpsadbw", "mpsadbw128"}, {"sse41.phminposuw", "phminposuw128"},
+          {"sse42.crc32.32.8", "crc32qi"}, {"sse42.crc32.32.16", "crc32hi"}, {"sse42.crc32.32.32", "crc32si"}, {"sse42.crc32.64.64", "crc32di"},
+          {"sse41.ptestz", "ptestz128"}, {"sse41.ptestc", "ptestc128"},
           {"sse41.ptestnzc", "ptestnzc128"}, {"aesni.aesenc", "aesenc128"},
           {"aesni.aesenclast", "aesenclast128"}, {"aesni.aesdec", "aesdec128"}, {"aesni.aesdeclast", "aesdeclast128"}, {"aesni.aesimc", "aesimc128"},
           {"aesni.aeskeygenassist", "aeskeygenassist128"}, {"sha1rnds4", "sha1rnds4"}, {"sha1nexte", "sha1nexte"}, {"sha1msg1", "sha1msg1"},
@@ -1207,6 +1223,14 @@ template<class T> static inline T kpp_load_bytes(const void* p, unsigned n) { T 
         if (instruction == "sse.ldmxcsr")
         {
           text = "__builtin_ia32_ldmxcsr(*(u32_a*)" + argument(0) + ");";
+          return true;
+        }
+        if (instruction == "sse3.ldu.dq" || instruction == "sse2.maskmov.dqu")
+        {
+          // (their addresses are a char's)
+          std::string bytes = "(" + vectorType(c.getArgOperand(0)->getType()->isVectorTy() ? c.getArgOperand(0)->getType() : type, true) + ")";
+          text = instruction == "sse3.ldu.dq" ? result + "(" + ty(type) + ")__builtin_ia32_lddqu((const char*)" + argument(0) + ");"
+                                              : "__builtin_ia32_maskmovdqu(" + bytes + argument(0) + ", " + bytes + argument(1) + ", (char*)" + argument(2) + ");";
           return true;
         }
         auto found = builtins.find(instruction);
@@ -1540,6 +1564,8 @@ template<class T> static inline T kpp_load_bytes(const void* p, unsigned n) { T 
           assign("(*" + segmentPointer(l.getType(), space, value(l.getPointerOperand()), l.isVolatile()) + ")");
         else if (l.isAtomic())
           assign("__atomic_load_n((" + ty(l.getType()) + "*)" + value(l.getPointerOperand()) + ", " + ordering(l.getOrdering()) + ")");
+        else if (l.getMetadata(LLVMContext::MD_nontemporal) && l.getType()->isVectorTy() && !l.isVolatile())
+          assign("__builtin_nontemporal_load((const " + ty(l.getType()) + "*)" + value(l.getPointerOperand()) + ")"); // (_mm_stream_load_si128)
         else
           assign(load(l.getType(), value(l.getPointerOperand()), l.getAlign(), l.isVolatile()));
         return;

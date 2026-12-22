@@ -777,8 +777,8 @@ auto codegen::Emitter::sseX86(NameExpr* n, CallExpr* c) -> std::optional<Value>
   if (name == "_mm_srl_epi32") return shiftVarOp("llvm.x86.sse2.psrl.d", v4i);
   if (name == "_mm_sra_epi32") return shiftVarOp("llvm.x86.sse2.psra.d", v4i);
 
-  // _mm_srli_si128: byte shift right (psrldq)
-  if (name == "_mm_srli_si128" && c->args.size() >= 2)
+  // _mm_srli_si128: byte shift right (psrldq); _mm_bsrli_si128 is its other name
+  if ((name == "_mm_srli_si128" || name == "_mm_bsrli_si128") && c->args.size() >= 2)
   {
     std::string a = sseArg(c->args[0], v16i8, c);
     auto imm = sseImmediate(c->args[1]);
@@ -923,6 +923,22 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     need(2);
     return asInt(call2("llvm.x86.sse2.psad.bw", v2i64, v16i8, arg(0, v16i8), arg(1, v16i8)), v2i64);
   }
+  if (name == "_mm_avg_epu8" || name == "_mm_avg_epu16")
+  {
+    // The unsigned lanes' averages rounded up, (a + b + 1) >> 1 without an overflow
+    need(2);
+    std::string a = arg(0, lanes), b = arg(1, lanes);
+    return asInt(call2(lanes == v16i8 ? "llvm.x86.sse2.pavg.b" : "llvm.x86.sse2.pavg.w", lanes, lanes, a, b), lanes);
+  }
+  if (name == "_mm_mul_epi32")
+  {
+    // SSE4.1's signed products of the even lanes, 64 bits each: those lanes widened by sign, then multiplied
+    need(2);
+    std::string wide[2] = {arg(0, v2i64), arg(1, v2i64)};
+    for (std::string& v : wide)
+      v = sseBinOp("ashr", ll(v2i64), sseBinOp("shl", ll(v2i64), v, "<i64 32, i64 32>"), "<i64 32, i64 32>");
+    return asInt(sseBinOp("mul", ll(v2i64), wide[0], wide[1]), v2i64);
+  }
 
   // --- packs ---
   if (name == "_mm_packs_epi32")
@@ -942,15 +958,32 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     return asInt(call2("llvm.x86.sse41.packusdw", v8i16, v4i, arg(0, v4i), arg(1, v4i)), v8i16);
   }
 
-  // --- SSE3's sums and differences of neighbouring lanes, the first operand's pairs then the second's; SSSE3's products
-  //     of unsigned and signed bytes, pairs summed with saturation: their instructions' ---
-  if (name == "_mm_hadd_ps" || name == "_mm_hsub_ps" || name == "_mm_hadd_pd" || name == "_mm_hsub_pd")
+  // --- SSE3's sums and differences of neighbouring lanes, the first operand's pairs then the second's, and its
+  //     difference in the even lanes beside the sum in the odd ones (addsub); SSSE3's sums and differences of
+  //     neighbouring integer lanes (hadds and hsubs saturate), a's lanes negated, kept or 0 by the sign of b's (sign),
+  //     the rounded high halves of products (mulhrs), and its products of unsigned and signed bytes, pairs summed with
+  //     saturation: their instructions' ---
+  if (name == "_mm_hadd_ps" || name == "_mm_hsub_ps" || name == "_mm_hadd_pd" || name == "_mm_hsub_pd" ||
+      name == "_mm_addsub_ps" || name == "_mm_addsub_pd")
   {
     need(2);
     sseExtension("sse3");
     const Ty* vt = suffix == "ps" ? v4f : v2d;
     std::string a = arg(0, vt), b = arg(1, vt);
-    return sseResult(call2("llvm.x86.sse3." + name.substr(4, 4) + "." + suffix, vt, vt, a, b), vt, c);
+    return sseResult(call2("llvm.x86.sse3." + name.substr(4, name.size() - 7) + "." + suffix, vt, vt, a, b), vt, c);
+  }
+  if (name == "_mm_hadd_epi16" || name == "_mm_hadd_epi32" || name == "_mm_hadds_epi16" || name == "_mm_hsub_epi16" ||
+      name == "_mm_hsub_epi32" || name == "_mm_hsubs_epi16" || name == "_mm_sign_epi8" || name == "_mm_sign_epi16" ||
+      name == "_mm_sign_epi32" || name == "_mm_mulhrs_epi16")
+  {
+    need(2);
+    sseExtension("ssse3");
+    std::string operation = name.substr(4, name.rfind('_') - 4), lane = lanes == v16i8 ? "b" : lanes == v8i16 ? "w" : "d";
+    std::string intrinsic = operation == "mulhrs" ? "pmul.hr.sw"
+                          : operation == "sign"   ? "psign." + lane
+                                                  : "ph" + operation.substr(1, 3) + (operation.back() == 's' ? ".s" : ".") + lane;
+    std::string a = arg(0, lanes), b = arg(1, lanes);
+    return asInt(call2("llvm.x86.ssse3." + intrinsic + ".128", lanes, lanes, a, b), lanes); // ("phadd.sw", _mm_hadds_epi16's)
   }
   if (name == "_mm_maddubs_epi16")
   {
@@ -980,6 +1013,13 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     std::string i = sseIntrinsic(intrinsic, ll(lanes), ll(lanes) + ", i32");
     return asInt(sseCall(i, ll(lanes), ll(lanes) + " " + arg(0, lanes) + ", i32 " + sseScalar(c->args[1], types.intType(32), c)), lanes);
   }
+  if (name == "_mm_sll_epi16" || name == "_mm_srl_epi16" || name == "_mm_sra_epi16" || name == "_mm_sll_epi64" || name == "_mm_srl_epi64")
+  {
+    // (by the low 64 bits of the second operand; the 32-bit lanes' are sseBuiltin's)
+    need(2);
+    std::string a = arg(0, lanes), b = arg(1, lanes);
+    return asInt(call2("llvm.x86.sse2.p" + name.substr(4, 3) + (lanes == v8i16 ? ".w" : ".q"), lanes, lanes, a, b), lanes);
+  }
   if (name == "_mm_slli_si128" || name == "_mm_bslli_si128")
   {
     need(2);
@@ -990,6 +1030,22 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     mask += ">";
     std::string r = newTemp();
     append(fn, "  ", r, " = shufflevector ", ll(v16i8), " zeroinitializer, ", ll(v16i8), " ", arg(0, v16i8), ", ", mask, "\n");
+    return asInt(r, v16i8);
+  }
+
+  if (name == "_mm_alignr_epi8")
+  {
+    // SSSE3's: the 32 bytes of the first operand above the second's moved down by the immediate, the lowest 16 of them
+    // (past 16 the first's alone with zeros above them, from 32 on zero)
+    need(3);
+    std::string a = arg(0, v16i8), b = arg(1, v16i8), r = newTemp();
+    int64_t bytes = constArg(2) & 0xFF;
+    bool both = bytes <= 16;
+    int64_t from = both ? bytes : std::min<int64_t>(bytes - 16, 16);
+    std::string mask = "<16 x i32> <";
+    for (int i = 0; i < 16; ++i)
+      append(mask, (i ? ", i32 " : "i32 "), decimal(from + i));
+    append(fn, "  ", r, " = shufflevector ", ll(v16i8), " ", both ? b : a, ", ", ll(v16i8), " ", both ? a : "zeroinitializer", ", ", mask, ">\n");
     return asInt(r, v16i8);
   }
 
@@ -1145,10 +1201,11 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     append(fn, "  ", r, " = load ", ll(vt), ", ptr ", rvalue(c->args[0]).text, ", align 16\n");
     return sseResult(r, vt, c);
   }
-  if (name == "_mm_load_ss" || name == "_mm_load_sd" || name == "_mm_loadl_epi64" || name == "_mm_loadu_si32" || name == "_mm_loadu_si64")
+  if (name == "_mm_load_ss" || name == "_mm_load_sd" || name == "_mm_loadl_epi64" || name == "_mm_loadu_si16" || name == "_mm_loadu_si32" ||
+      name == "_mm_loadu_si64")
   {
     need(1);
-    const Ty* vt = name == "_mm_load_ss" ? v4f : name == "_mm_load_sd" ? v2d : name == "_mm_loadu_si32" ? v4i : v2i64;
+    const Ty* vt = name == "_mm_load_ss" ? v4f : name == "_mm_load_sd" ? v2d : name == "_mm_loadu_si16" ? v8i16 : name == "_mm_loadu_si32" ? v4i : v2i64;
     std::string s = newTemp();
     append(fn, "  ", s, " = load ", ll(laneScalar(vt)), ", ptr ", rvalue(c->args[0]).text, ", align 1\n");
     std::string v = lowLane(vt, s);
@@ -1162,12 +1219,74 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     append(fn, "  store ", ll(vt), " ", v, ", ptr ", p, (name == "_mm_storeu_si128" ? ", align 1\n" : ", align 16\n"));
     return Value{"", types.voidType(), false};
   }
-  if (name == "_mm_store_ss" || name == "_mm_store_sd" || name == "_mm_storel_epi64" || name == "_mm_storeu_si32" || name == "_mm_storeu_si64")
+  if (name == "_mm_store_ss" || name == "_mm_store_sd" || name == "_mm_storel_pd" || name == "_mm_storeh_pd" || name == "_mm_storel_epi64" ||
+      name == "_mm_storeu_si16" || name == "_mm_storeu_si32" || name == "_mm_storeu_si64")
   {
     need(2);
-    const Ty* vt = name == "_mm_store_ss" ? v4f : name == "_mm_store_sd" ? v2d : name == "_mm_storeu_si32" ? v4i : v2i64;
-    std::string p = rvalue(c->args[0]).text, lane = extract(vt, arg(1, vt), 0);
+    const Ty* vt = name == "_mm_store_ss" ? v4f : suffix == "sd" || suffix == "pd" ? v2d : name == "_mm_storeu_si16" ? v8i16 : name == "_mm_storeu_si32" ? v4i : v2i64;
+    std::string p = rvalue(c->args[0]).text, lane = extract(vt, arg(1, vt), name == "_mm_storeh_pd" ? 1 : 0);
     append(fn, "  store ", ll(laneScalar(vt)), " ", lane, ", ptr ", p, ", align 1\n");
+    return Value{"", types.voidType(), false};
+  }
+  if (name == "_mm_loadl_pd" || name == "_mm_loadh_pd")
+  {
+    // The double at any address into the low or the high lane, the other lane the first operand's
+    need(2);
+    std::string a = arg(0, v2d), s = newTemp(), r = newTemp();
+    append(fn, "  ", s, " = load double, ptr ", rvalue(c->args[1]).text, ", align 1\n");
+    append(fn, "  ", r, " = insertelement ", ll(v2d), " ", a, ", double ", s, (name == "_mm_loadh_pd" ? ", i32 1\n" : ", i32 0\n"));
+    return sseResult(r, v2d, c);
+  }
+  if (name == "_mm_loadr_ps" || name == "_mm_loadr_pd" || name == "_mm_storer_ps" || name == "_mm_storer_pd" || name == "_mm_store1_ps" ||
+      name == "_mm_store_ps1" || name == "_mm_store1_pd" || name == "_mm_store_pd1")
+  {
+    // The lanes in reverse (loadr, storer), or the lowest in every one (store1, store_ps1), at an address aligned to 16
+    bool loads = name.starts_with("_mm_loadr"), reversed = loads || name.starts_with("_mm_storer");
+    need(loads ? 1 : 2);
+    const Ty* vt = suffix.starts_with("ps") ? v4f : v2d;
+    std::string p = rvalue(c->args[0]).text, v = loads ? newTemp() : arg(1, vt), r = newTemp();
+    if (loads)
+      append(fn, "  ", v, " = load ", ll(vt), ", ptr ", p, ", align 16\n");
+    std::string mask = "<" + std::to_string(vt->count) + " x i32> <";
+    for (uint32_t k = 0; k < vt->count; ++k)
+      append(mask, (k ? ", i32 " : "i32 "), decimal(reversed ? vt->count - 1 - k : 0));
+    append(fn, "  ", r, " = shufflevector ", ll(vt), " ", v, ", ", ll(vt), " undef, ", mask, ">\n");
+    if (loads)
+      return sseResult(r, vt, c);
+    append(fn, "  store ", ll(vt), " ", r, ", ptr ", p, ", align 16\n");
+    return Value{"", types.voidType(), false};
+  }
+  if (name == "_mm_lddqu_si128")
+  {
+    // SSE3's load at any address, by its own instruction (which may read the whole of the cache lines the bytes are in)
+    need(1);
+    sseExtension("sse3");
+    std::string p = rvalue(c->args[0]).text;
+    return asInt(sseCall(sseIntrinsic("llvm.x86.sse3.ldu.dq", ll(v16i8), "ptr"), ll(v16i8), "ptr " + p), v16i8);
+  }
+  if (name == "_mm_stream_load_si128")
+  {
+    // SSE4.1's load past the caches (movntdqa), nontemporal as clang's __builtin_nontemporal_load, at an address aligned to 16
+    need(1);
+    sseExtension("sse4.1");
+    std::string r = newTemp();
+    append(fn, "  ", r, " = load ", ll(v4i), ", ptr ", rvalue(c->args[0]).text, ", align 16, !nontemporal !{i32 1}\n");
+    return sseResult(r, v4i, c);
+  }
+  if (name == "_mm_maskmoveu_si128")
+  {
+    // The bytes whose byte in the second operand has its top bit set, stored at any address past the caches; the others not
+    need(3);
+    std::string v = arg(0, v16i8), mask = arg(1, v16i8), p = rvalue(c->args[2]).text;
+    append(fn, "  call void ", sseIntrinsic("llvm.x86.sse2.maskmov.dqu", "void", ll(v16i8) + ", " + ll(v16i8) + ", ptr"), "(", ll(v16i8), " ", v, ", ",
+          ll(v16i8), " ", mask, ", ptr ", p, ")\n");
+    return Value{"", types.voidType(), false};
+  }
+  if (name == "_mm_clflush")
+  {
+    need(1);
+    std::string p = rvalue(c->args[0]).text;
+    append(fn, "  call void ", sseIntrinsic("llvm.x86.sse2.clflush", "void", "ptr"), "(ptr ", p, ")\n");
     return Value{"", types.voidType(), false};
   }
   // Half a register at an __m64 pointer (MMX's type, here the place of two floats), unaligned as clang's packed struct
@@ -1223,17 +1342,30 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
 
   // --- compares of the lowest lane, the other lanes the first operand's, and the packed ones that negate a compare
   // or ask for order (the packed eq, lt, le, gt, ge and neq are sseBuiltin's): all ones where true, a NaN false to an
-  // ordered compare and true to a negated or unordered one (_mm_cmpngt_ss(a, b) is !(a > b), fcmp ule) ---
+  // ordered compare and true to a negated or unordered one (_mm_cmpngt_ss(a, b) is !(a > b), fcmp ule); _mm_cmp_ps and
+  // its like take the compare as an immediate, SSE's eight, or one of AVX's 32 (whose signaling forms compare the same) ---
   if (name.starts_with("_mm_cmp") && (suffix == "ss" || suffix == "sd" || suffix == "ps" || suffix == "pd"))
   {
     static const std::pair<std::string_view, const char*> predicates[] = {
       {"eq", "oeq"},  {"lt", "olt"},  {"le", "ole"},  {"gt", "ogt"},  {"ge", "oge"},  {"neq", "une"},
       {"nlt", "uge"}, {"nle", "ugt"}, {"ngt", "ule"}, {"nge", "ult"}, {"ord", "ord"}, {"unord", "uno"}};
+    static const char* const immediates[16] = {"oeq", "olt", "ole", "uno", "une", "uge", "ugt", "ord",   // _CMP_EQ_OQ, ...
+                                               "ueq", "ult", "ule", "false", "one", "oge", "ogt", "true"}; // _CMP_EQ_UQ, ...
     std::string_view kind = std::string_view(name).substr(7, name.size() - 10); // (_mm_cmp, _ss)
     const char* predicate = nullptr;
     for (auto [known, p] : predicates)
       if (kind == known)
         predicate = p;
+    if (name.size() == 10) // (_mm_cmp_ss)
+    {
+      need(3);
+      int64_t immediate = constArg(2);
+      if (immediate < 0 || immediate > 31)
+        fail(c, name + " with the compare " + std::to_string(immediate) + ", which is none of the instruction's 32");
+      if (immediate > 7)
+        requireX86(7, name + " with a compare past SSE's eight", c);
+      predicate = immediates[immediate & 15];
+    }
     if (predicate)
     {
       need(2);
@@ -1254,6 +1386,22 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
       append(fn, "  ", mask, " = sext <", decimal(vt->count), " x i1> ", cmp, " to ", ll(masks), "\n");
       append(fn, "  ", r, " = bitcast ", ll(masks), " ", mask, " to ", ll(vt), "\n");
       return sseResult(r, vt, c);
+    }
+  }
+
+  if ((name.starts_with("_mm_comi") || name.starts_with("_mm_ucomi")) && (suffix == "ss" || suffix == "sd"))
+  {
+    // The compare of the lowest lanes as an int, 1 where true: a NaN false to all but neq (comineq and ucomineq, true); comi
+    // raises the invalid exception for a quiet NaN too, ucomi for a signaling one alone
+    std::string operation = name.substr(4, name.size() - 7); // ("ucomieq")
+    std::string_view kind = std::string_view(operation).substr(operation[0] == 'u' ? 5 : 4);
+    if (kind == "eq" || kind == "lt" || kind == "le" || kind == "gt" || kind == "ge" || kind == "neq")
+    {
+      need(2);
+      const Ty* vt = suffix == "ss" ? v4f : v2d;
+      std::string a = arg(0, vt), b = arg(1, vt);
+      std::string i = sseIntrinsic((vt == v4f ? "llvm.x86.sse." : "llvm.x86.sse2.") + operation + "." + suffix, "i32", ll(vt) + ", " + ll(vt));
+      return Value{sseCall(i, "i32", ll(vt) + " " + a + ", " + ll(vt) + " " + b), types.intType(32)};
     }
   }
 
@@ -1354,6 +1502,12 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     append(fn, "  ", r, " = shufflevector ", ll(vt), " ", a, ", ", ll(vt), " ", b, ", ", mask, "\n");
     return sseResult(r, vt, c);
   }
+  if (name == "_mm_move_epi64")
+  {
+    // The low lane, the high one zero
+    need(1);
+    return asInt(lowLane(v2i64, extract(v2i64, arg(0, v2i64), 0)), v2i64);
+  }
   if (name == "_mm_movehdup_ps" || name == "_mm_moveldup_ps" || name == "_mm_movedup_pd")
   {
     // SSE3's: the odd lanes, the even ones, the low double, each twice
@@ -1441,18 +1595,66 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     std::string i = sseIntrinsic(vt == v4f ? "llvm.x86.sse41.round.ps" : "llvm.x86.sse41.round.pd", ll(vt), ll(vt) + ", i32");
     return sseResult(sseCall(i, ll(vt), ll(vt) + " " + a + ", i32 " + std::to_string(mode)), vt, c);
   }
-  if (name == "_mm_blend_ps" || name == "_mm_blend_pd")
+  if (name == "_mm_round_ss" || name == "_mm_round_sd" || name == "_mm_floor_ss" || name == "_mm_floor_sd" || name == "_mm_ceil_ss" ||
+      name == "_mm_ceil_sd")
+  {
+    // The second operand's lowest lane rounded by the same modes, the others the first's
+    const Ty* vt = suffix == "ss" ? v4f : v2d;
+    bool rounded = name.starts_with("_mm_round");
+    need(rounded ? 3 : 2);
+    sseExtension("sse4.1");
+    std::string a = arg(0, vt), b = arg(1, vt);
+    int64_t mode = rounded ? constArg(2) : name.starts_with("_mm_floor") ? 1 : 2;
+    std::string i = sseIntrinsic(vt == v4f ? "llvm.x86.sse41.round.ss" : "llvm.x86.sse41.round.sd", ll(vt), ll(vt) + ", " + ll(vt) + ", i32");
+    return sseResult(sseCall(i, ll(vt), ll(vt) + " " + a + ", " + ll(vt) + " " + b + ", i32 " + std::to_string(mode)), vt, c);
+  }
+  if (name == "_mm_blendv_epi8" || name == "_mm_blendv_ps" || name == "_mm_blendv_pd")
+  {
+    // A lane (a byte of blendv_epi8's) from b where the third operand's has its top bit set, else from a
+    need(3);
+    sseExtension("sse4.1");
+    const Ty* vt = suffix == "ps" ? v4f : suffix == "pd" ? v2d : v16i8;
+    std::string a = arg(0, vt), b = arg(1, vt), chosen = arg(2, vt), t = ll(vt);
+    std::string i = sseIntrinsic(vt == v4f ? "llvm.x86.sse41.blendvps" : vt == v2d ? "llvm.x86.sse41.blendvpd" : "llvm.x86.sse41.pblendvb", t,
+                                 t + ", " + t + ", " + t);
+    std::string r = sseCall(i, t, t + " " + a + ", " + t + " " + b + ", " + t + " " + chosen);
+    return vt == v16i8 ? asInt(r, vt) : sseResult(r, vt, c);
+  }
+  if (name == "_mm_dp_ps" || name == "_mm_dp_pd" || name == "_mm_mpsadbw_epu8")
+  {
+    // dp: the sum of the products of the lanes that the immediate's high four bits name, in those its low four name, the
+    // others 0. mpsadbw: the eight sums of the differences of four of b's bytes (from the immediate's low two bits'
+    // fourfold on) to four of a's, a's next byte each time (from its third bit's fourfold on)
+    need(3);
+    sseExtension("sse4.1");
+    const Ty* in = suffix == "ps" ? v4f : suffix == "pd" ? v2d : v16i8;
+    const Ty* out = in == v16i8 ? v8i16 : in;
+    std::string a = arg(0, in), b = arg(1, in);
+    std::string i = sseIntrinsic(in == v4f ? "llvm.x86.sse41.dpps" : in == v2d ? "llvm.x86.sse41.dppd" : "llvm.x86.sse41.mpsadbw", ll(out),
+                                 ll(in) + ", " + ll(in) + ", i8");
+    std::string r = sseCall(i, ll(out), ll(in) + " " + a + ", " + ll(in) + " " + b + ", i8 " + std::to_string(constArg(2) & 0xFF));
+    return in == v16i8 ? asInt(r, out) : sseResult(r, out, c);
+  }
+  if (name == "_mm_minpos_epu16")
+  {
+    // The lowest of the eight unsigned lanes, its index (the first's of equal ones) in the next lane, the others 0
+    need(1);
+    sseExtension("sse4.1");
+    std::string a = arg(0, v8i16);
+    return asInt(sseCall(sseIntrinsic("llvm.x86.sse41.phminposuw", ll(v8i16), ll(v8i16)), ll(v8i16), ll(v8i16) + " " + a), v8i16);
+  }
+  if (name == "_mm_blend_ps" || name == "_mm_blend_pd" || name == "_mm_blend_epi16")
   {
     // Lane k from b where the immediate's bit k is set, else from a
     need(3);
-    const Ty* vt = name == "_mm_blend_ps" ? v4f : v2d;
+    const Ty* vt = name == "_mm_blend_ps" ? v4f : name == "_mm_blend_pd" ? v2d : v8i16;
     std::string a = arg(0, vt), b = arg(1, vt);
     int64_t bits = constArg(2);
     std::string mask = "<" + std::to_string(vt->count) + " x i32> <", r = newTemp();
     for (uint32_t k = 0; k < vt->count; ++k)
       append(mask, (k ? ", i32 " : "i32 "), decimal((bits >> k) & 1 ? vt->count + k : k));
     append(fn, "  ", r, " = shufflevector ", ll(vt), " ", a, ", ", ll(vt), " ", b, ", ", mask, ">\n");
-    return sseResult(r, vt, c);
+    return vt == v8i16 ? asInt(r, vt) : sseResult(r, vt, c);
   }
   if (name == "_mm_insert_ps")
   {
@@ -1548,7 +1750,19 @@ auto codegen::Emitter::sseMore(const std::string& name, CallExpr* c) -> std::opt
     std::string i = sseIntrinsic("llvm.x86.sse41." + test, "i32", ll(v2i64) + ", " + ll(v2i64));
     return Value{sseCall(i, "i32", ll(v2i64) + " " + a + ", " + ll(v2i64) + " " + b), types.intType(32)};
   }
-  // --- SSE4.2's string comparisons ---
+  // --- SSE4.2's string comparisons, and its CRC ---
+  if (name == "_mm_crc32_u8" || name == "_mm_crc32_u16" || name == "_mm_crc32_u32" || name == "_mm_crc32_u64")
+  {
+    // The CRC-32C (Castagnoli's polynomial) in the first operand with the 1, 2, 4 or 8 bytes of the second added; an
+    // unsigned long long for eight, its high half 0. LLVM has the instruction as an extension of its own.
+    need(2);
+    sseExtension("crc32");
+    std::string bits = suffix.substr(1);
+    const Ty* crc = types.intType(bits == "64" ? 64 : 32, true);
+    std::string a = sseScalar(c->args[0], crc, c), b = sseScalar(c->args[1], types.intType(std::atoi(bits.c_str()), true), c);
+    std::string i = sseIntrinsic("llvm.x86.sse42.crc32." + (bits == "64" ? "64.64" : "32." + bits), ll(crc), ll(crc) + ", i" + bits);
+    return Value{sseCall(i, ll(crc), ll(crc) + " " + a + ", i" + bits + " " + b), crc};
+  }
   if (name.size() == 12 && (name.starts_with("_mm_cmpistr") || name.starts_with("_mm_cmpestr")) &&
       std::string_view("imacosz").find(name[11]) != std::string_view::npos)
   {

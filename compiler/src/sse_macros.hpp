@@ -5,7 +5,7 @@
 // gives, as C++ types it (`(__m128)__builtin_ia32_shufps(...)`), so that a call's other parts see it:
 // an overload chosen by it, a template argument deduced from it, a class made of it by its
 // constructor. These are the macros of clang 19's xmmintrin.h, emmintrin.h, pmmintrin.h (SSE3),
-// smmintrin.h (SSE4.1, and SSE4.2's string comparisons), __wmmintrin_aes.h and shaintrin.h that the code generator builds; the walker
+// tmmintrin.h (SSSE3), smmintrin.h (SSE4.1, and SSE4.2's string comparisons), __wmmintrin_aes.h and shaintrin.h that the code generator builds; the walker
 // leaves every `_mm_` and `_MM_` name undeclared without an error, and one the code generator does not
 // build is its error.
 #include <string_view>
@@ -19,13 +19,16 @@ inline const Ty* sseMacroResult(std::string_view name, TypeTable& types)
   const Ty* m128d = types.vectorType(types.floatType(64), 2); // __m128d
   const Ty* m128i = types.vectorType(types.intType(32), 4);   // __m128i
   if (name == "_mm_shuffle_ps" || name == "_mm_load_ps1" || name == "_mm_round_ps" || name == "_mm_floor_ps" ||
-      name == "_mm_ceil_ps" || name == "_mm_blend_ps" || name == "_mm_insert_ps")
+      name == "_mm_ceil_ps" || name == "_mm_blend_ps" || name == "_mm_insert_ps" || name == "_mm_round_ss" ||
+      name == "_mm_floor_ss" || name == "_mm_ceil_ss" || name == "_mm_dp_ps" || name == "_mm_cmp_ps" || name == "_mm_cmp_ss")
     return m128;
   if (name == "_mm_shuffle_pd" || name == "_mm_load_pd1" || name == "_mm_loaddup_pd" || name == "_mm_round_pd" ||
-      name == "_mm_floor_pd" || name == "_mm_ceil_pd" || name == "_mm_blend_pd")
+      name == "_mm_floor_pd" || name == "_mm_ceil_pd" || name == "_mm_blend_pd" || name == "_mm_round_sd" ||
+      name == "_mm_floor_sd" || name == "_mm_ceil_sd" || name == "_mm_dp_pd" || name == "_mm_cmp_pd" || name == "_mm_cmp_sd")
     return m128d;
   if (name == "_mm_shuffle_epi32" || name == "_mm_shufflelo_epi16" || name == "_mm_shufflehi_epi16" || name == "_mm_slli_si128" ||
-      name == "_mm_bslli_si128" || name == "_mm_srli_si128" || name == "_mm_insert_epi16" || name == "_mm_insert_epi8" ||
+      name == "_mm_bslli_si128" || name == "_mm_srli_si128" || name == "_mm_bsrli_si128" || name == "_mm_alignr_epi8" ||
+      name == "_mm_blend_epi16" || name == "_mm_mpsadbw_epu8" || name == "_mm_insert_epi16" || name == "_mm_insert_epi8" ||
       name == "_mm_insert_epi32" || name == "_mm_insert_epi64" || name == "_mm_aeskeygenassist_si128" ||
       name == "_mm_sha1rnds4_epu32" || name == "_mm_cmpistrm" || name == "_mm_cmpestrm")
     return m128i;
