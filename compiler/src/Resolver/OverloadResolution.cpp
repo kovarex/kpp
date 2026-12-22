@@ -2151,6 +2151,24 @@ auto GlobalScope::Impl::pointerComparisonCandidates(P op, const Ty* l, const Ty*
   return true;
 }
 
+// Whether the built-in operator that takes an operand as a SIMD vector is no candidate beside an operator function of the
+// program's. The candidates are those of two vectors, `+ - * /` and the comparisons (clang's; g++ has none): `v - 1` is
+// the operator- of v's class, which converts to __m128i and from int, though the built-in `-` takes a vector and a
+// scalar, and `m & v` of an __m128i and the class is its operator&.
+static bool noVectorCandidate(P op, const Ty* l, const Ty* r)
+{
+  bool left = l && l->kind == TyKind::Vector, right = r && r->kind == TyKind::Vector;
+  if (!r || (!left && !right))
+    return false;
+  switch (op)
+  {
+    case P::Percent: case P::Amp: case P::Pipe: case P::Caret: case P::Shl: case P::Shr:
+      return true;
+    default:
+      return !left || !right;
+  }
+}
+
 auto GlobalScope::Impl::freeOperatorAgainstBuiltin(FunctionDecl* f, const Subst* subst, P op, const std::vector<const Ty*>& operands) -> int
 {
   const Ty* ft = declaredTypeOf(f, subst, 0);
@@ -2175,7 +2193,8 @@ auto GlobalScope::Impl::freeOperatorAgainstBuiltin(FunctionDecl* f, const Subst*
     fBetter = fBetter || (!fUserDefined && isClass);
     builtinBetter = builtinBetter || (fUserDefined && !isClass);
   }
-  if (!anyClass || (fBetter && !builtinBetter) || !reached[0] || (operands.size() == 2 && !reached[1]) || !builtinOperatorTakes(op, reached[0], reached[1]))
+  if (!anyClass || (fBetter && !builtinBetter) || !reached[0] || (operands.size() == 2 && !reached[1]) || !builtinOperatorTakes(op, reached[0], reached[1]) ||
+      noVectorCandidate(op, reached[0], reached[1]))
     return 1;
   return builtinBetter && !fBetter ? 0 : -1;
 }
@@ -2207,7 +2226,7 @@ auto GlobalScope::Impl::memberOperatorAgainstBuiltin(FunctionDecl* f, const Subs
   };
   const Ty* lb = reached(l);
   const Ty* rb = reached(r);
-  if (!lb || !rb || !builtinOperatorTakes(op, lb, rb))
+  if (!lb || !rb || !builtinOperatorTakes(op, lb, rb) || noVectorCandidate(op, lb, rb))
     return 1; // no built-in operator takes the operands
   bool userDefined = conversionRank(rhs, ft->args[0]) >= 4;
   return userDefined && r->kind != TyKind::Class ? -1 : 1;
