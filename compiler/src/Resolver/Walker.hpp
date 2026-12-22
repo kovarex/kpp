@@ -840,6 +840,8 @@
     // "NAME is a helper of suite S, seen only by its tests: ..." when a suite in the scopes around declares the name
     // (design.md 8.7): the suite named, or with UINT32_MAX any; empty when none does. An error's message only.
     std::string suiteHelperNamed(uint32_t symbol, uint32_t suite);
+    // Why an unqualified name is none here, and what else it may be. An error's message only.
+    std::string undeclaredMessage(const QualifiedName& name);
     // The camel case spelling of a snake_case or lower case name that the scope declares (`to_string`: toString,
     // `string_view`: StringView), or empty. An error's message only.
     std::string camelCaseNamed(Scope* in, std::string_view spelled);

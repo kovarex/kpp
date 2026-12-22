@@ -624,6 +624,45 @@ auto GlobalScope::Impl::Walker::absentNamed(const QualifiedName& name) -> Decl*
   return impl.lookupUnqualified(symbol, scope, &locals, 0).absent;
 }
 
+auto GlobalScope::Impl::Walker::undeclaredMessage(const QualifiedName& name) -> std::string
+{
+  const uint32_t symbol = name.parts[0].symbol;
+  const std::string spelled(symbols.name(symbol));
+  std::string message = "'" + spelled + "' is not declared";
+  // (a conversion shows no error, and has one at each name of a C header, which it does not read: too many to look in all of
+  // every scope around each for what else it may be)
+  if (impl.converting)
+    return message;
+  if (symbol == impl.symThisType)
+    return "`This` names the class the code is in, and this code is in none";
+  if (Decl* absent = absentNamed(name))
+  {
+    // A false `when` declaration's name (design.md 19), which stopped the lookup.
+    const std::string condition = conditionText(absent);
+    return "'" + spelled + "' exists only when " + condition + " holds: use it inside `if constexpr (" + condition + ")` or a `when` on it";
+  }
+  // Another file's private name (design.md 15): in a namespace around the code, the innermost first, else at the top level.
+  // (Not in a namespace for `::name`, which names the global namespace's: deg_builder_stack.cc's `stream << ::left;`, in
+  // namespace blender::deg, was "'left' is private to mathutils_noise.kpp", whose `left` is blender's.)
+  // (or a name private to another package or library, or to a list of functions and classes, design.md 15)
+  if (std::string hidden = impl.hiddenBy(symbol, file, scope, name.global ? &impl.root : nullptr); !hidden.empty())
+    return "'" + spelled + "' is private to " + hidden;
+  if (std::string member = memberThroughBaseInstances(symbol); !member.empty())
+    return member;
+  if (std::string helper = suiteHelperNamed(symbol, UINT32_MAX); !helper.empty())
+    return helper;
+  // A library's name first (`String(input)` is std::String, whatever enum has an enumerator String), else a scoped enumerator.
+  for (Scope* library : impl.libraryScopes)
+    if (library->find(symbol))
+      return message + "; did you mean " + std::string(symbols.name(library->name)) + "::" + spelled + "?";
+  for (Scope* library : impl.libraryScopes)
+    if (std::string camel = camelCaseNamed(library, spelled); !camel.empty())
+      return message + "; did you mean " + std::string(symbols.name(library->name)) + "::" + camel + "?";
+  if (std::string scoped = scopedEnumeratorNamed(symbol); !scoped.empty())
+    message += " (an enumerator of a scoped enum is named through its enum, in a case label too): write `" + scoped + "::" + spelled + "`, not `" + spelled + "`";
+  return message;
+}
+
 auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint32_t token, const NameExpr* at, bool dependentCall) -> void
 {
   if (probing && undeclaredSink && !(at && at == undeclaredLater) && !name.parts.empty() && name.parts[0].symbol != UINT32_MAX)
@@ -838,47 +877,7 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
       spelled.starts_with("_MM_") || spelled.starts_with("__sync_") || spelled.starts_with("__atomic_") || gccOverflow(spelled) ||
       gccCpuid(spelled) || gccGeneric(spelled) != GccGeneric::None)
     return;
-  // Another file's private name (design.md 15): in a namespace around the code, the innermost first, else at the top level.
-  // (Not in a namespace for `::name`, which names the global namespace's: deg_builder_stack.cc's `stream << ::left;`, in
-  // namespace blender::deg, was "'left' is private to mathutils_noise.kpp", whose `left` is blender's.)
-  // (or a name private to another package or library, or to a list of functions and classes, design.md 15)
-  std::string message = "'" + std::string(spelled) + "' is not declared";
-  if (name.parts[0].symbol == impl.symThisType)
-    message = "`This` names the class the code is in, and this code is in none";
-  else if (Decl* absent = absentNamed(name))
-  {
-    // A false `when` declaration's name (design.md 19), which stopped the lookup.
-    std::string condition = conditionText(absent);
-    message = "'" + std::string(spelled) + "' exists only when " + condition + " holds: use it inside `if constexpr (" + condition + ")` or a `when` on it";
-  }
-  else if (std::string hidden = impl.hiddenBy(name.parts[0].symbol, file, scope, name.global ? &impl.root : nullptr); !hidden.empty())
-    message = "'" + std::string(spelled) + "' is private to " + hidden;
-  else if (std::string member = memberThroughBaseInstances(name.parts[0].symbol); !member.empty())
-    message = member;
-  else if (std::string helper = suiteHelperNamed(name.parts[0].symbol, UINT32_MAX); !helper.empty())
-    message = helper;
-  else
-  {
-    // A library's name first (`String(input)` is std::String, whatever enum has an enumerator String), else a scoped enumerator.
-    bool suggested = false;
-    for (Scope* library : impl.libraryScopes)
-      if (library->find(name.parts[0].symbol))
-      {
-        message += "; did you mean " + std::string(symbols.name(library->name)) + "::" + std::string(spelled) + "?";
-        suggested = true;
-        break;
-      }
-    for (size_t i = 0; i < impl.libraryScopes.size() && !suggested; ++i)
-      if (std::string camel = camelCaseNamed(impl.libraryScopes[i], spelled); !camel.empty())
-      {
-        message += "; did you mean " + std::string(symbols.name(impl.libraryScopes[i]->name)) + "::" + camel + "?";
-        suggested = true;
-      }
-    if (!suggested)
-      if (std::string scoped = scopedEnumeratorNamed(name.parts[0].symbol); !scoped.empty())
-        message += " (an enumerator of a scoped enum is named through its enum, in a case label too): write `" + scoped + "::" + std::string(spelled) +
-                   "`, not `" + std::string(spelled) + "`";
-  }
+  const std::string message = undeclaredMessage(name);
   if (activeSubst)
   {
     reportInInstance(token, message);
