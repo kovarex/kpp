@@ -1,0 +1,32 @@
+// spec: a variable template that is neither constexpr nor const is no constant expression, as a variable that is no template is none: not in a static assertion, an if constexpr, a template argument, an array's length or a constexpr variable's initializer
+// found by reading the evaluator for Blender's variable templates: until 2026-12-22 the value it starts with was one, silently, whatever the program wrote there
+// error: is_error.kpp:18: error: static assertion whose condition the compiler cannot evaluate
+// error: the condition of an if constexpr is not a constant expression (in chosen<int32>()
+// error: the constexpr variable first is no constant
+// error: the constexpr variable x is no constant
+template<typename T> inline i32 counter = 3;
+template<typename T> inline i32 starts[2] = {4, 5};
+struct Point { i32 x = 1; };
+template<typename T> inline Point point{6};
+template<typename T> const i32 fixed = 7;
+template<i32 N> struct Count { static constexpr i32 value = N; };
+
+static_assert(fixed<i32> == 7);
+constexpr i32 first = starts<i32>[0];
+constexpr i32 x = point<i32>.x;
+
+static_assert(counter<i32> == 3);
+
+template<typename T> i32 chosen()
+{
+  if constexpr (counter<T> == 3)
+    return 1;
+  else
+    return 2;
+}
+
+i32 main()
+{
+  counter<i32> = 4;
+  return chosen<i32>() + Count<fixed<i32>>::value;
+}

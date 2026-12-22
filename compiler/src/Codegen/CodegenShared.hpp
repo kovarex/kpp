@@ -575,19 +575,18 @@ namespace codegen
     std::unordered_map<const Ty*, NameWritten> namesWritten;
     // A variable template's object for some arguments (Emitter::variableTemplateObject: `@"isSmall<Holder>"`, defined in the
     // shared declarations by its first use), by its IR name: the variable template as it was named, the value's key in
-    // variableValues (empty: its fold took none), the type its definition gives it and the one its value is converted to,
-    // which of the definitions it is (a scalar constant's, a class object's, a global's), and the types its name holds (its
-    // arguments, the class it is a member of: made for a lambda's closure, it goes with that, globalsGone). A server's build
-    // makes its definition again with the value asked again, and puts it in the kept one's place where it changed
-    // (rebuildModules, constantLines).
+    // variableValues (empty: its fold took none), the type its definition gives it and the one its value is converted to, the
+    // types its name holds (its arguments, the class it is a member of: made for a lambda's closure, it goes with that,
+    // globalsGone), and its definition's text around the value. A server's build makes its definition again with the value
+    // asked again, and puts it in the kept one's place where it changed (rebuildModules, constantLines).
     struct VariableObject
     {
       VariableDecl* v = nullptr;
       std::vector<const void*> key;
       const Ty* type = nullptr;
       const Ty* valueType = nullptr;
-      enum class Kind : uint8_t { Scalar, Object, Global } kind = Kind::Scalar;
       std::vector<const Ty*> named;
+      std::string before, after;
     };
     std::map<std::string, VariableObject, std::less<>> variableObjects;
     std::mutex variableValuesMutex; // (the four: emitters take them on every thread)

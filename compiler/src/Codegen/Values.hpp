@@ -172,20 +172,34 @@
     // `operator[](const K&)` passed the rail pointer as the key's address.
     std::string resultAddress(const Value& v, Node* at);
 
-    // A variable template's object for the arguments of its use n (`&hasBegin<Vector<int>>`, a
-    // reference bound to it): a constant global per argument list, holding the value the use folds
-    // to (its rvalue). Never one global named by the template alone: that would be every
-    // instance's, its initializer evaluated without the arguments (`hasBegin<Vector<int>>` read
-    // false). Only a const one: a mutable instance would need its own storage, built at startup.
     bool isConstValue(VariableDecl* v);
+    // What n, a use of variable template v, names: the arguments of v's own parameters, the instance of the class template
+    // that v is a member of (or null), and what defines its object: v, or the specialization that the arguments pick
+    // (GlobalScope::variableTemplateFor, args its own and its classes'), const as that one is.
+    struct VariableInstance
+    {
+      TemplateArgs own;
+      const Ty* holder = nullptr;
+      VariableDecl* source = nullptr;
+      TemplateArgs args;
+      bool isConst = false;
+    };
+    VariableInstance variableInstance(VariableDecl* v, TemplateArgs own, const Ty* holder);
+    VariableInstance variableInstance(NameExpr* n, VariableDecl* v, Node* at);
+    // A variable template's object for the arguments of its use n (`&hasBegin<Vector<int>>`, a
+    // reference bound to it): a global per argument list, holding the value the evaluator computes for them. Never one global
+    // named by the template alone: that would be every instance's, its initializer evaluated without the arguments
+    // (`hasBegin<Vector<int>>` read false). One whose value is no constant is refused: none is built at startup.
     std::string variableTemplateObject(NameExpr* n, VariableDecl* v, Node* at);
+    // The same of the instance of, whose object is of type t.
+    std::string variableInstanceObject(VariableDecl* v, const VariableInstance& of, const Ty* t, Node* at);
     std::optional<Value> variableTemplateConstant(Expr* e, const Ty* t);
     // A variable template's value as the scalar constant of type vt it is (null: of the type the evaluator gave the value),
     // written at.
     std::optional<Value> scalarConstantOf(std::optional<ConstValue> c, const Ty* vt, Node* at);
     // The definition of a variable template's object (variableTemplateObject's line after its comdat's) holding value: empty
     // when the value is none it can hold.
-    std::string variableObjectLine(const std::string& name, const Shared::VariableObject& o, const std::optional<ConstValue>& value, Node* at);
+    std::string variableObjectLine(const Shared::VariableObject& o, const std::optional<ConstValue>& value, Node* at);
 
     std::string lvalue(Expr* e);
     std::string lvalueOf(Expr* e);

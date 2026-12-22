@@ -2893,7 +2893,7 @@ std::optional<ConstValue> GlobalScope::variableTemplateValueFor(VariableDecl* so
   ParsedFile* file = source->file;
   Impl::TokenScope tokenScope(file ? file->tokens : nullptr, file ? file->text : std::string_view());
   Lent lent(hooks);
-  return impl->variableInstanceValue(source, std::move(s));
+  return impl->variableInstanceValue(source, std::move(s), true);
 }
 
 std::optional<ConstValue> GlobalScope::keptVariableTemplateValue(VariableDecl* source, const std::vector<std::pair<Decl*, const Ty*>>& args)
@@ -3580,29 +3580,18 @@ std::optional<bool> GlobalScope::requirementsHold(RequiresExpr* r, Decl* owner, 
   return impl->requirementsHold(r, owner, s);
 }
 
-VariableDecl* GlobalScope::variableTemplateFor(VariableDecl* primary, const TemplateArgs& args, TemplateArgs& specArgs)
+VariableDecl* GlobalScope::variableTemplateFor(VariableDecl* primary, const TemplateArgs& args, const Ty* owner, TemplateArgs& sourceArgs)
 {
-  specArgs = args;
-  std::vector<const Ty*> given;
-  for (Decl* p : primary->templateParams)
-  {
-    if (static_cast<TemplateParamDecl*>(p)->isPack)
-      return primary; // specialisations over a pack are not matched (none in the library or the game)
-    const Ty* t = nullptr;
-    for (auto& [d, ty] : args.pairs)
-      if (d == p)
-        t = ty;
-    given.push_back(t);
-  }
+  ConstTarget target;
+  target.decl = primary;
+  target.owner = owner;
+  target.args = args.pairs;
   Subst s;
-  VariableDecl* v = impl->variableSpecialization(primary, given, s);
-  if (v && v != primary)
-  {
-    specArgs.pairs.clear();
-    for (const Subst::Pair& p : s.pairs)
-      specArgs.pairs.push_back({p.param, p.type});
-  }
-  return v;
+  VariableDecl* source = impl->constVariableInstance(target, s);
+  sourceArgs.pairs.clear();
+  for (const Subst::Pair& p : s.pairs)
+    sourceArgs.pairs.push_back({p.param, p.type});
+  return source;
 }
 
 const Ty* GlobalScope::lambdaInstance(const Ty* lambdaTy, const TemplateArgs& own, TemplateArgs* fullArgs, LambdaExpr** body)

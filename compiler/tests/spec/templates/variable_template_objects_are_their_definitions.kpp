@@ -1,0 +1,42 @@
+// spec: the object of a variable template's instance is its definition's: the specialization's that the arguments pick, const or not as that one is, with that one's alignment; a const class object is written through a mutable member and destroyed at the program's end, as another const object is
+// found by reading the code generator for Blender's variable templates: the primary template alone said whether an instance is const, so that a write to `level<char>` ended the program, and no destructor of a const one ever ran, silently
+class Guard
+{
+public:
+  constexpr Guard(i32 value) : value(value) {}
+  ~Guard() { std::println("end ", this.value); }
+
+  i32 value;
+};
+
+struct Counter
+{
+  i32 count() const { return ++this.calls; }
+
+  mutable i32 calls = 10;
+};
+
+template<typename T> const Guard guard{3};
+template<typename T> const Counter counter{};
+
+template<typename T> constexpr i32 level = 1;
+template<> alignas(64) inline i32 level<char> = 5;
+template<typename T> inline i32 rank = 2;
+template<> constexpr i32 rank<char> = 6;
+template<typename T> constexpr i32 rank<T*> = 7;
+template<typename T> alignas(32) inline i32 rank<const T*> = 8;
+
+i32 main()
+{
+  level<char> += 2;
+  i32 *place = &level<char>;
+  ++*place;
+  rank<i32> *= 10;
+  rank<const i32*>++;
+  static_assert(rank<char> == 6 && rank<i32*> == 7 && level<i32> == 1);
+  std::println(level<char>, " ", level<i32>, " ", rank<char>, " ", rank<i32>, " ", rank<i32*>, " ", rank<const i32*>, " ", rank<const i64*>);
+  std::println(usize(&level<char>) % 64 + usize(&rank<const i32*>) % 32);
+  counter<i32>.count();
+  std::println(counter<i32>.count(), " ", counter<i64>.count(), " ", guard<i32>.value);
+  return 0;
+}

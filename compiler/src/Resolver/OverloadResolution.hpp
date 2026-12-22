@@ -353,8 +353,9 @@
   // (enclosing: a member variable template's class instance, `Wrapper<1>::val<2>`, whose arguments its classes' parameters take)
   std::optional<ConstValue> variableTemplateValue(VariableDecl* v, const NamePart& part, const TypeContext& ctx, int depth, const Subst* enclosing = nullptr);
   // The value of an instance, source the declaration that gives it (variableTemplateSource's, variableInstanceSource's)
-  // and sourceSubst its arguments, a class instance's around it beside: computed once for them.
-  std::optional<ConstValue> variableInstanceValue(VariableDecl* source, Subst sourceSubst);
+  // and sourceSubst its arguments, a class instance's around it beside: computed once for them. nullopt for one that is
+  // neither constexpr nor const, but for its object's definition (initial): the value it starts with.
+  std::optional<ConstValue> variableInstanceValue(VariableDecl* source, Subst sourceSubst, bool initial = false);
 
   // The type of `two_v<int>`: the declared type of the specialisation the arguments pick, with them
   // bound (`T` is int); null when they pick none (unsatisfied: as variableTemplateSource's). enclosing: the arguments of the

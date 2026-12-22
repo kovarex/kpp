@@ -3084,8 +3084,19 @@ auto GlobalScope::Impl::variableTemplateValue(VariableDecl* v, const NamePart& p
   return variableInstanceValue(source, std::move(sourceSubst));
 }
 
-auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst sourceSubst) -> std::optional<ConstValue>
+auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst sourceSubst, bool initial) -> std::optional<ConstValue>
 {
+  // One that is neither constexpr nor const is no constant, as a variable that is no template is none (constValueOfDecl).
+  // Until 2026-12-22 the value it starts with was one, silently: `static_assert(counter<i32> == 3)` held, whatever the
+  // program wrote there.
+  if (!initial && !(source->flags & DF_Constexpr))
+  {
+    LocalStack own(source);
+    pushEnclosingTemplateParams(source, own);
+    const Ty* t = source->type ? convertType(source->type, contextOf(source, own, &sourceSubst), 1) : nullptr;
+    if (!t || !t->isConst)
+      return std::nullopt;
+  }
   // (one without an initializer: a class object default-initialized at namespace scope, below)
   if (!source->init && (!source->type || (source->parent && source->parent->kind == NodeKind::ClassDecl) || (source->flags & (DF_Extern | DF_ExternC))))
     return std::nullopt;
@@ -3163,16 +3174,17 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
   // Point diagonal{N, N * 2};`), and without an initializer zero- and default-initialized as a const object of static
   // storage is (Unreal's `template <uint32 Index> inline constexpr TGetElementByIndex<Index> GetElementByIndex;`). Until
   // 2026-12-01 neither was a constant: `diagonal<4>.x` in a static assertion was "a condition the compiler cannot evaluate
-  // yet", and code generation refused the object.
+  // yet", and code generation refused the object. An array's elements the same (`template<typename T> constexpr i32
+  // sizes[2] = {i32(sizeof(T)), 8};`), from braces or a string, until 2026-12-22 no constant.
   const Ty* object = declared && !declared->isReference() ? types.unqualified(declared) : nullptr;
-  if (object && object->kind != TyKind::Class)
+  if (object && object->kind != TyKind::Class && object->kind != TyKind::Array)
     object = nullptr;
   std::optional<ConstValue> value;
   if (VariableDecl* concept_ = conceptOf(source))
     value = conceptInstanceValue(concept_, sourceSubst);
   else if (object && !source->init)
     value = types.isDependent(object) ? std::nullopt : constEmpty(object, true, 1);
-  else if (object && source->init->kind == NodeKind::BraceInitExpr)
+  else if (object && (object->kind == TyKind::Array || source->init->kind == NodeKind::BraceInitExpr))
     value = constAsDeclared(constInitialize(declared, source->init, vctx, 1), declared);
   else if (source->init)
     value = constAsDeclared(constInitValue(source->init, vctx, 1, declared), declared);

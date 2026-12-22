@@ -594,10 +594,27 @@ auto codegen::Emitter::addressConstant(const ConstTarget& target, Node* at) -> s
   if (target.decl->kind != NodeKind::VariableDecl || (target.decl->parent && target.decl->parent->kind == NodeKind::FunctionDecl))
     return std::nullopt; // a static local is laid out where its function is emitted
   auto* var = static_cast<VariableDecl*>(target.decl);
-  std::string name = globalFor(var, at, target.owner);
+  std::string name;
+  const Ty* type;
+  if (!var->templateParams.empty())
+  {
+    // A variable template's object, by its arguments (`template<typename T> constexpr const i32 *atSecond = &sizes<T>[1];`):
+    // until 2026-12-22 "the constexpr variable sizes is no constant the compiler could evaluate".
+    if (target.args.empty())
+      return std::nullopt;
+    TemplateArgs own;
+    own.pairs = target.args;
+    const VariableInstance of = variableInstance(var, std::move(own), target.owner ? canonicalClass(target.owner, at) : nullptr);
+    type = global.typeOfDeclIn(of.source, of.args);
+    name = variableInstanceObject(var, of, types.unqualified(types.stripRef(type)), at);
+  }
+  else
+  {
+    name = globalFor(var, at, target.owner);
+    type = target.owner ? global.typeOfDeclIn(var, global.classArgsOf(target.owner)) : global.typeOfDecl(var);
+  }
   if (target.path.empty())
     return name;
-  const Ty* type = target.owner ? global.typeOfDeclIn(var, global.classArgsOf(target.owner)) : global.typeOfDecl(var);
   std::string gep = "getelementptr inbounds (" + llType(types.stripRef(type), at) + ", ptr " + name + ", i64 0";
   for (size_t step : target.path)
   {

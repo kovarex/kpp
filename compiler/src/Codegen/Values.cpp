@@ -1139,6 +1139,14 @@ auto codegen::Emitter::scalarConstantOf(std::optional<ConstValue> value, const T
 {
   auto usable = [this](const Ty* x) { return x && x->isKnown() && !types.isDependent(x) ? types.unqualified(types.stripRef(x)) : nullptr; };
   std::optional<ConstValue> c = foldAs(std::move(value), vt);
+  // The address of a function or an object (`template<typename T> constexpr i32 (*sizeFor)() = &sizeOf<T>;`), which until
+  // 2026-12-22 was "a variable template whose value is not a constant".
+  if (c && (c->isAddress() || c->isPointer()))
+  {
+    const Ty* pt = vt ? types.unqualified(vt) : usable(c->type);
+    std::optional<std::string> text = pt && pt->kind == TyKind::Pointer ? constantText(*c, pt, at) : std::nullopt;
+    return text ? std::optional<Value>(Value{*text, pt}) : std::nullopt;
+  }
   if (!c || !c->isScalar())
     return std::nullopt;
   const Ty* ct = vt ? vt : usable(c->type);
@@ -1154,12 +1162,39 @@ auto codegen::Emitter::scalarConstantOf(std::optional<ConstValue> value, const T
   return Value{ct && ct->kind == TyKind::Bool ? (c->i ? "true" : "false") : std::to_string(c->i), ct ? ct : types.intType()};
 }
 
-auto codegen::Emitter::variableTemplateObject(NameExpr* n, VariableDecl* v, Node* at) -> std::string
+auto codegen::Emitter::variableInstance(NameExpr* n, VariableDecl* v, Node* at) -> VariableInstance
 {
   const Ty* holder = staticMemberClass(v, n, at, nullptr);
+  return variableInstance(v, variableTemplateArgs(n, v, holder, at), holder);
+}
+
+auto codegen::Emitter::variableInstance(VariableDecl* v, TemplateArgs own, const Ty* holder) -> VariableInstance
+{
+  VariableInstance of;
+  of.own = std::move(own);
+  of.holder = holder;
+  of.source = global.variableTemplateFor(v, of.own, of.holder, of.args);
+  if (!of.source)
+  {
+    of.source = v;
+    of.args = of.own;
+  }
+  ArgsScope scope(*this, &of.args);
+  of.isConst = isConstValue(of.source);
+  return of;
+}
+
+auto codegen::Emitter::variableTemplateObject(NameExpr* n, VariableDecl* v, Node* at) -> std::string
+{
+  return variableInstanceObject(v, variableInstance(n, v, at), withCurrentArgs(types.unqualified(types.stripRef(n->ty))), at);
+}
+
+auto codegen::Emitter::variableInstanceObject(VariableDecl* v, const VariableInstance& of, const Ty* t, Node* at) -> std::string
+{
+  GlobalScope::clearConstantReason();
   std::string spelled;
   std::vector<const Ty*> named; // (the types its name holds: Shared::VariableObject)
-  for (const auto& pair : variableTemplateArgs(n, v, holder, at).pairs)
+  for (const auto& pair : of.own.pairs)
   {
     append(spelled, (spelled.empty() ? "" : ", "), irString(pair.second));
     named.push_back(pair.second);
@@ -1167,9 +1202,9 @@ auto codegen::Emitter::variableTemplateObject(NameExpr* n, VariableDecl* v, Node
   // A member variable template of a class template: an object for each instance of the class too, named by the instance
   // as a static member of one is (globalForOnce). Until 2026-12-01 `Wrapper<1>::val<2>` and `Wrapper<2>::val<2>` were one
   // object, "Wrapper::val<2>", holding the value of whichever module named it first: `*&Wrapper<2>::val<2>` read 3 for 4.
-  if (holder)
-    named.push_back(holder);
-  std::string name = "@\"" + (holder ? irString(holder) + "::" + sym(v->name.last().symbol) : withSpecialisationArgs(qualifiedName(v), v)) + "<" + spelled + ">\"";
+  if (of.holder)
+    named.push_back(of.holder);
+  std::string name = "@\"" + (of.holder ? irString(of.holder) + "::" + sym(v->name.last().symbol) : withSpecialisationArgs(qualifiedName(v), v)) + "<" + spelled + ">\"";
   // Its definition goes to the shared declarations once, with the value its first use folds, which an edit can change with no
   // walk of the code naming it reading what changed (`@"isSmall<Holder>"` of a data member added to Holder): a compile
   // server's build makes it again (rebuildModules), from this record, by the key of the value the fold took (the hooks'
@@ -1177,78 +1212,83 @@ auto codegen::Emitter::variableTemplateObject(NameExpr* n, VariableDecl* v, Node
   std::vector<const void*> key;
   Restore keyRestore(variableKeyTaken);
   variableKeyTaken = &key;
-  auto record = [&](Shared::VariableObject::Kind kind, const Ty* type, const Ty* valueType)
+  // Its literals too (`template<typename T> constexpr Named named{"name"};`): until 2026-12-22 they were the declarations' of
+  // the module that names it first, and LLVM's back end rejected the others that carry the object, "use of undefined value".
+  Restore sharedRestore(emittingShared);
+  emittingShared = true;
+  auto define = [&](const Ty* type, const std::string& text, const Ty* valueType)
   {
-    if (!GlobalScope::recordsDependencies())
+    // (as globalForOnce has a static member's: its `alignas`, which until 2026-12-22 a number's ignored, silently, and a const
+    // object that something may write, a destructor or a mutable member's user, no constant data)
+    uint64_t declared = 0;
+    {
+      ArgsScope scope(*this, &of.args);
+      declared = variableAlignment(of.source, of.source, at);
+    }
+    const bool destroyed = needsDestruction(type, at);
+    const bool constant = of.isConst && !destroyed && !hasMutableMember(type, at);
+    std::string before = name + " = linkonce_odr " + (constant ? "constant " : "global ") + llType(type, at) + " ";
+    std::string after = ", comdat" + alignSuffix(type, declared, at) + "\n";
+    if (!declaredNames.claim(name))
       return;
-    std::lock_guard lock(sh.variableValuesMutex);
-    sh.variableObjects[name] = Shared::VariableObject{v, key, type, valueType, kind, named};
-  };
-  if (!isConstValue(v))
-  {
-    // `template<class T> T value = T(3);`: one object for each arguments, whichever module names it
-    // first, from a constant initializer. One built at startup is refused, never left zero.
-    const Ty* t = withCurrentArgs(types.unqualified(types.stripRef(n->ty)));
-    if (!t || !t->isKnown() || types.isDependent(t))
-      unsupported(at, "a variable template whose type the checker could not tell (" + writtenName(v) + ")");
-    std::optional<Value> value = v->init ? variableTemplateConstant(n, t) : std::nullopt;
-    if ((v->init && !value) || (!v->init && isClass(t)))
-      unsupported(at, "a variable template built at startup (" + writtenName(v) + ")");
-    if (declaredNames.claim(name))
-    {
-      append(decls, "$", name.substr(1), " = comdat any\n");
-      decls += name + " = linkonce_odr global " + llType(t, at) + " " + (value ? value->text : zeroImage(t, at)) + ", comdat\n";
-      if (value)
-        record(Shared::VariableObject::Kind::Global, t, value->ty);
-    }
-    return name;
-  }
-  // A class object (`template<i32 N> constexpr Point diagonal{N, N * 2};`, Unreal's `template <uint32 Index> inline
-  // constexpr TGetElementByIndex<Index> GetElementByIndex;`): one constant object for each arguments, its value the
-  // evaluator's, whichever module names it first. Until 2026-12-01 "a variable template whose value is not a constant".
-  if (const Ty* t = withCurrentArgs(types.unqualified(types.stripRef(n->ty))); t && isClass(t))
-  {
-    GlobalScope::clearConstantReason();
-    std::optional<ConstValue> c = foldConst(n);
-    if (!c)
-      notConstant(at, "a variable template whose value is not a constant (" + writtenName(v) + ", an object of " + types.toString(t, &symbols) + ")");
-    std::optional<std::string> text = c->isObject() ? constantText(*c, t, at) : std::nullopt;
-    if (!text)
-      unsupported(at, "a variable template whose value is not a constant (" + writtenName(v) + ", an object of " + types.toString(t, &symbols) + ")");
-    if (declaredNames.claim(name))
-    {
-      append(decls, "$", name.substr(1), " = comdat any\n");
-      decls += name + " = linkonce_odr constant " + llType(t, at) + " " + *text + ", comdat" + alignSuffix(t, variableAlignment(v, v, at), at) + "\n";
-      record(Shared::VariableObject::Kind::Object, t, t);
-    }
-    return name;
-  }
-  Value value = rvalue(n);
-  if (declaredNames.claim(name))
-  {
     append(decls, "$", name.substr(1), " = comdat any\n");
-    append(decls, name, " = linkonce_odr constant ", llType(value.ty, at), " ", value.text, ", comdat\n");
-    record(Shared::VariableObject::Kind::Scalar, value.ty, value.ty);
+    append(decls, before, text, after);
+    if (valueType && GlobalScope::recordsDependencies())
+    {
+      std::lock_guard lock(sh.variableValuesMutex);
+      sh.variableObjects[name] = Shared::VariableObject{v, key, type, valueType, named, std::move(before), std::move(after)};
+    }
+    if (destroyed) // (until 2026-12-22 a const one's destructor never ran, silently)
+      emitGlobalConstructor(of.source, name, type, nullptr, at, false, of.source, Shared::GlobalBuild::ExitOnly);
+  };
+  if (!t || !t->isKnown() || types.isDependent(t))
+    unsupported(at, "a variable template whose type the checker could not tell (" + writtenName(v) + ")");
+  // `template<class T> T value = T(3);`: one object for each arguments, whichever module names it first, from a constant
+  // initializer, its value the evaluator's: a class object too (`template<i32 N> constexpr Point diagonal{N, N * 2};`, Unreal's
+  // `template <uint32 Index> inline constexpr TGetElementByIndex<Index> GetElementByIndex;`), until 2026-12-01 "a variable
+  // template whose value is not a constant", and an array or a class object of a template that is not const (blenlib's
+  // `template<typename T> inline AnyTypeInfo info_for_inline = {...};`, a table of functions for each T), until 2026-12-22. One
+  // built at startup is refused, never left zero.
+  const bool parts = isClass(t) || t->kind == TyKind::Array;
+  std::optional<ConstValue> c;
+  if (of.source->init || isClass(t))
+  {
+    bool layoutFailed = false;
+    c = global.variableTemplateValueFor(of.source, of.args.pairs, foldHooks(at, layoutFailed));
+    if (!c && layoutFailed)
+      throw Unsupported{}; // (the failed layout reported itself)
   }
+  std::optional<Value> scalar = parts ? std::nullopt : scalarConstantOf(c, t, at);
+  std::optional<std::string> text;
+  if (scalar)
+    text = scalar->text;
+  else if (parts && c && c->isObject())
+    text = constantText(*c, t, at);
+  else if (!of.source->init && !isClass(t))
+    text = zeroImage(t, at);
+  if (!text && of.isConst)
+  {
+    std::string what = "a variable template whose value is not a constant (" + writtenName(v) + (parts ? ", an object of " + types.toString(t, &symbols) : "") + ")";
+    if (c)
+      unsupported(at, what);
+    notConstant(at, what);
+  }
+  if (!text)
+    unsupported(at, "a variable template built at startup (" + writtenName(v) + ")");
+  define(t, *text, scalar ? scalar->ty : c ? t : nullptr);
   return name;
 }
 
-auto codegen::Emitter::variableObjectLine(const std::string& name, const Shared::VariableObject& o, const std::optional<ConstValue>& value, Node* at)
-  -> std::string
+auto codegen::Emitter::variableObjectLine(const Shared::VariableObject& o, const std::optional<ConstValue>& value, Node* at) -> std::string
 {
-  if (o.kind == Shared::VariableObject::Kind::Object)
-  {
-    std::optional<std::string> text = value && value->isObject() ? constantText(*value, o.type, at) : std::nullopt;
-    if (!text)
-      return {};
-    return name + " = linkonce_odr constant " + llType(o.type, at) + " " + *text + ", comdat" + alignSuffix(o.type, variableAlignment(o.v, o.v, at), at) + "\n";
-  }
-  std::optional<Value> c = scalarConstantOf(value, o.valueType, at);
-  if (!c)
-    return {};
-  if (o.kind == Shared::VariableObject::Kind::Global)
-    return name + " = linkonce_odr global " + llType(o.type, at) + " " + c->text + ", comdat\n";
-  return name + " = linkonce_odr constant " + llType(c->ty, at) + " " + c->text + ", comdat\n";
+  Restore sharedRestore(emittingShared); // (its literals' definitions, as the object's own)
+  emittingShared = true;
+  std::optional<std::string> text;
+  if (isClass(o.type) || o.type->kind == TyKind::Array)
+    text = value && value->isObject() ? constantText(*value, o.type, at) : std::nullopt;
+  else if (std::optional<Value> scalar = scalarConstantOf(value, o.valueType, at))
+    text = scalar->text;
+  return text ? o.before + *text + o.after : std::string();
 }
 
 auto codegen::Emitter::lvalue(Expr* e) -> std::string

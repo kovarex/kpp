@@ -726,15 +726,19 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       if (d && d->kind == NodeKind::VariableDecl && !locals.count(d))
       {
         const Ty* t = types.stripRef(declType(d));
-        if (!d->templateParams.empty() && isConstValue(static_cast<VariableDecl*>(d))) // (another is an object, read as one: variableTemplateObject)
+        std::string why;
+        if (!d->templateParams.empty())
         {
           GlobalScope::clearConstantReason();
           if (std::optional<Value> value = variableTemplateConstant(e, t))
             return *value;
-          const std::string why = GlobalScope::constantReason();
-          // (a class object: its constant object, whose address is its value as a class object's is)
-          if (const Ty* object = withCurrentArgs(types.unqualified(types.stripRef(e->ty))); object && isClass(object))
-            return {variableTemplateObject(n, static_cast<VariableDecl*>(d), e), object};
+          why = GlobalScope::constantReason();
+        }
+        if (!d->templateParams.empty() && variableInstance(n, static_cast<VariableDecl*>(d), e).isConst) // (another is an object, read as one: variableTemplateObject)
+        {
+          // (a class object or an array: its constant object, whose address is its value)
+          if (const Ty* object = withCurrentArgs(types.unqualified(types.stripRef(e->ty))); object && (isClass(object) || object->kind == TyKind::Array))
+            return load(variableTemplateObject(n, static_cast<VariableDecl*>(d), e), object, e);
           if (getenv("KPP_DEBUG_VT"))
             fprintf(stderr, "DEBUG vt file=%s ctx=%s args=%d constContext=%s\n", currentFile ? currentFile->path.c_str() : "null",
                     typingContext() ? nodeKindName(typingContext()->kind) : "null", currentArgs ? int(currentArgs->pairs.size()) : -1,

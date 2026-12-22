@@ -888,11 +888,12 @@ public:
   Expr* instanceInitializer(VariableDecl* v, const TemplateArgs& args, bool used = true);
   // The declaration a variable template takes its value from for these arguments (the
   // primary's parameters bound, defaults included): the most specialised matching partial or
-  // full specialisation, its own parameters bound in specArgs, or the primary (specArgs = args).
+  // full specialisation, or the primary, that one's own parameters bound in sourceArgs, and those of the classes around it by
+  // owner, the instance of a class template that it is a member of (or null).
   // A specialisation matches when its written arguments deduce to these and stay well-formed with
   // them (`force_memcpy_save<T, VoidT<T::force_memcpy_save>>` needs T to have the member). Null
   // when no match is more specialised than all the others (ambiguous, an error in C++).
-  VariableDecl* variableTemplateFor(VariableDecl* primary, const TemplateArgs& args, TemplateArgs& specArgs);
+  VariableDecl* variableTemplateFor(VariableDecl* primary, const TemplateArgs& args, const Ty* owner, TemplateArgs& sourceArgs);
   // Whether requires-expression r, written in owner (a variable template's initializer:
   // `hasBegin<T> = requires (T& t) { t.begin(); }`), holds for args: its requirements probed for
   // them, not the value its last typing left on the shared node. nullopt when it cannot be told.

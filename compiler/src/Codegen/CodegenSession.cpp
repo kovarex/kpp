@@ -6522,7 +6522,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         ConstHooks hooks = e.foldHooks(o.v, layoutFailed);
         std::optional<ConstValue> now = e.global.variableTemplateValueFor(source, args, hooks);
         if (!layoutFailed)
-          line = e.variableObjectLine(name, o, now, o.v);
+          line = e.variableObjectLine(o, now, o.v);
       }
       catch (Emitter::Unsupported&)
       {

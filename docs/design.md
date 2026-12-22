@@ -235,9 +235,9 @@ Clang's model, one file at a time with every name declared before its use, canno
   one as that copy-initialization makes it, by an implicit constructor the evaluator runs (`lengthOf<"hello">()`).
 - **Variable templates:** a use is the instance's value, the initializer evaluated for the use's arguments. Its
   object (`&hasBegin<C>`, a reference or a Text piece bound to it) is a constant global per argument list holding that
-  value; a builtin trait (`isSame<A, B>`) has none, and a reference binds a temporary. One that is not a const value
-  has its own object per argument list; one whose initializer is no constant, built at startup, is an error (an
-  explicit specialization's too where nothing names it): not built yet.
+  value; a builtin trait (`isSame<A, B>`) has none, and a reference binds a temporary. One that is neither constexpr nor
+  const is no constant: its object per argument list starts with that value. One whose initializer is no constant, built
+  at startup, is an error (an explicit specialization's too where nothing names it): not built yet.
 - **Instantiation depth:** a function instance asked for through a chain of more than 64 instances, each asked for by
   the previous one's body, is an error naming the last two, so that a template that instantiates itself with ever
   larger arguments stops. C++ allows 1,024 nested instantiations but counts fewer of them (a function body's calls
@@ -1544,8 +1544,8 @@ are plain accesses.
   C++ can call the two ambiguous (`t(4)` with `operator()(long)` and a conversion to `int (*)(int)`: kpp calls the
   operator).
 - An array captured by copy is copied element by element.
-- A variable template that is not const is one object for each arguments, linkonce, from a constant initializer; one
-  built at startup is a compile error.
+- A variable template that is not const is one object for each arguments, linkonce, from a constant initializer, a
+  number, a class object or an array; one built at startup is a compile error.
 - The built-in subscript takes the pointer on either side: `2[a]` is `a[2]`, its left operand evaluated first.
 - A character literal of two to four characters is an `int`.
 
