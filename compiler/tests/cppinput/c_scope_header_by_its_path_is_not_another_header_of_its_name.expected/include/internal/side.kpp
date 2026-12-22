@@ -1,0 +1,2 @@
+/* The library's own header: its macros are written out at their uses. */
+// macro written out at its uses: INTERNAL_SIDE_H

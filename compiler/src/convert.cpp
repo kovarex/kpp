@@ -88,6 +88,20 @@ namespace
     std::map<std::string, int> values;
   };
 
+  // The scoped library whose interface header `path` names, an input's path or an #include's as it is written: `headers`
+  // has each as the library's users include it (scopedNamesOf), which is the whole path or its end.
+  const std::string* scopedLibraryOfHeader(const std::map<std::string, std::string>& headers, const std::string& path)
+  {
+    for (size_t at = 0;; ++at)
+    {
+      if (auto header = headers.find(path.substr(at)); header != headers.end())
+        return &header->second;
+      at = path.find('/', at);
+      if (at == std::string::npos)
+        return nullptr;
+    }
+  }
+
   // A C integer constant that the conversion reads (cEnumeratorValues, cArrayDesignators): an integer literal (with u or
   // l after it), signed or parenthesized, or an enumerator whose value is known, by its name (C's enumerators are the
   // file's names, and the resolver does not see an array designator's index). Anything else has no value here.

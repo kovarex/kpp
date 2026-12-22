@@ -1635,7 +1635,6 @@
         return std::nullopt;
       return failure;
     }
-    bool isScopeHeader() const { return in.c && cScopeHeaders && cScopeHeaders->count(in.path.filename().string()); }
     bool redeclaresScopedName(Decl* d) const
     {
       return scopedLibraryNames && !scopedLibraryNames->empty() && redeclaresScoped(d, symbols, *scopedLibraryNames, in.c);
@@ -1645,7 +1644,7 @@
     // rescans: ZSTD_VERSION_STRING stringizes ZSTD_LIB_VERSION's numbers, "1.4.0".)
     bool cNamedConstant(const std::string& name)
     {
-      return cOwnConstant(name) || (cScopeConstants && cScopeConstants->count(name) && !isScopeHeader());
+      return cOwnConstant(name) || (cScopeConstants && cScopeConstants->count(name) && !isScopeHeader);
     }
     struct SuiteBlock
     {
@@ -3265,6 +3264,16 @@
       return true;
     }
 
+    // A macro's use at the offset, written out as `written`, between the marks that the merge finds it by (--convert-marks).
+    // A mark right after a division's `/` would make `//`, a line comment to all that reads the marked text: the rest of the
+    // line would be lost to the merge and to withTopLevelStaticsDropped, silently.
+    std::string marked(uint32_t offset, const std::string& written) const
+    {
+      auto space = [](std::string_view before) { return before.ends_with('/') && !before.ends_with("*/") ? " " : ""; };
+      const std::string id = in.path.filename().string() + ":@" + std::to_string(offset);
+      return space(text.substr(0, offset)) + ("/*kpp:if " + id) + "*/" + written + space(written) + "/*kpp:endif " + id + "*/";
+    }
+
     std::string run()
     {
       collectScopeRanges(in.parsed->decls, "", toks, symbols, scopeRanges);
@@ -3545,10 +3554,7 @@
               // (marked: the macro may be defined otherwise in the other configuration, Lua's api_check
               // an assert in one and a check that aborts in the other; the use's offset is its id)
               if (convertMarks)
-              {
-                std::string id = in.path.filename().string() + ":@" + std::to_string(use.begin);
-                expansion = "/*kpp:if " + id + "*/" + expansion + "/*kpp:endif " + id + "*/";
-              }
+                expansion = marked(use.begin, expansion);
               // (C: a cast of the argument the use starts, cMathArguments', goes before its expansion, which would cancel it)
               if (auto before = cBeforeMacroUse.find(use.begin); before != cBeforeMacroUse.end())
                 expansion = before->second + expansion;
@@ -4660,20 +4666,21 @@
     const std::map<std::string, std::string>* cConfiguredImports = nullptr; // and what an include of one imports instead
     const CMacros* cMacros = nullptr; // C: the macros the parse saw through, also inside macro expansions
     const std::set<std::string>* cWrittenOutMacros = nullptr; // C: macro constants written out at their uses, not made constants ("*": all)
-    // C: the library's interface headers converted into its scope (overrides/interface.txt, design.md
-    // 16: zstd's zstd.h), whose number macros are constants of the scope and whose function-like
-    // macros of values are functions; and the constants they made, by name, which every file's uses
-    // write by name.
-    const std::set<std::string>* cScopeHeaders = nullptr;
+    // C: whether the file is one of the library's interface headers, converted into its scope
+    // (overrides/interface.txt, design.md 16: zstd's zstd.h), whose number macros are constants of the
+    // scope and whose function-like macros of values are functions; and the constants they made, by
+    // name, which every file's uses write by name.
+    bool isScopeHeader = false;
     std::map<std::string, std::string>* cScopeConstants = nullptr;
     std::vector<std::string> scopeFunctions; // an interface header's functions, in its order
+    std::vector<std::string> cKppLinkage;    // C: the functions of an interface that keep kpp's linkage, as no C code can call them
     // --convert-library: the scoped libraries this program uses, their names by library (design.md
     // 16): a use of one is written qualified (zstd::ZSTD_compress), and an include of its headers
     // (zstd/zstd.h) imports nothing.
     const std::map<std::string, std::string>* scopedLibraryNames = nullptr; // name -> its library
     const std::set<std::string>* scopedLibraries = nullptr;
-    const std::set<std::string>* scopedHeaders = nullptr; // their interface headers' names (zlib.h), included as "zlib.h" too
-    const std::map<std::string, std::vector<std::string>>* scopedHeaderImports = nullptr; // what an include of one still imports
+    const std::map<std::string, std::string>* scopedHeaders = nullptr; // their interface headers, by scopedLibraryOfHeader
+    const std::map<std::string, std::vector<std::string>>* scopedHeaderImports = nullptr; // what their includes import, by library
     // The std names this file brought in with a using-declaration (XmlTestReporter.cpp's `using
     // std::ostream;`), by their kpp names, where the first is written (an offset) and the `}` that ends the block it is in
     // (the file's end at file scope; the farthest, when there are several): the name's unqualified uses between are the

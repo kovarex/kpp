@@ -744,9 +744,19 @@ static std::string withTopLevelStaticsDropped(const std::string& text, Counts& c
   parseOutputText(lexed, text, symbols, parsed);
   if (parsed.topLevelStatics.empty())
     return text;
+  // (After an error the parse may have left a function that goes on, and takes the function's own static for one at the
+  // namespace's scope: dropped, it would be a new variable in each call. One after an error stays: kpp refuses it where it
+  // is at that scope after all)
+  uint32_t error = UINT32_MAX;
+  for (const Diagnostic& d : parsed.diagnostics)
+    if (std::find(parsed.topLevelStatics.begin(), parsed.topLevelStatics.end(), d.token) == parsed.topLevelStatics.end())
+      error = std::min(error, d.token);
   std::vector<uint32_t> offsets;
   for (uint32_t t : parsed.topLevelStatics)
-    offsets.push_back(lexed.tokens[t].offset);
+    if (t < error)
+      offsets.push_back(lexed.tokens[t].offset);
+    else
+      counts.add("statics that may be at namespace scope left: their file's text has an error before them");
   std::sort(offsets.begin(), offsets.end());
   offsets.erase(std::unique(offsets.begin(), offsets.end()), offsets.end());
   std::string out;
@@ -773,6 +783,41 @@ static std::string withTopLevelStaticsDropped(const std::string& text, Counts& c
     out.append(text, from, offset - from);
     from = end;
     counts.add("statics at namespace scope the conversion left, dropped (their names global, as kpp took them)");
+  }
+  out.append(text, from, std::string::npos);
+  return out;
+}
+
+// C: the functions that a scoped library's interface declares (names) have C linkage, as C code that includes its headers
+// calls them by their C names. The conversion gives it to those whose definition it parses (convertC), but it parses no
+// macro's expansion, whose functions get it here, from an output file's text: OpenSSL's `BLOCK_CIPHER_generic_pack(NID_aes,
+// 128, 0)` writes `const EVP_CIPHER *EVP_aes_128_cbc(void) { return &aes_128_cbc; }` after the cipher's table. Not those
+// whose definition it parsed and left with kpp's linkage (kept).
+static std::string withInterfaceLinkage(const std::string& text, const std::set<std::string>& names, const std::set<std::string>& kept,
+                                        Counts& counts)
+{
+  SymbolTable symbols;
+  LexResult lexed = lex(text, symbols);
+  ParsedFile parsed;
+  parseOutputText(lexed, text, symbols, parsed);
+  std::string out;
+  size_t from = 0;
+  for (Decl* d : parsed.decls)
+  {
+    auto* f = static_cast<FunctionDecl*>(d);
+    if (d->kind != NodeKind::FunctionDecl || !f->body || d->isTemplate || d->filePrivate || d->audience || (d->flags & (DF_Static | DF_ExternC)) ||
+        f->name.parts.size() != 1 || f->name.last().symbol == UINT32_MAX)
+      continue;
+    const std::string name(symbols.name(f->name.last().symbol));
+    if (!names.count(name) || kept.count(name))
+      continue;
+    const Token& first = lexed.tokens[d->token];
+    const bool declaredExtern = first.is(Kw::extern_); // (`extern int f(...) {...}`)
+    const size_t at = first.offset + (declaredExtern ? first.length : 0);
+    out.append(text, from, at - from);
+    out += declaredExtern ? " \"C\"" : "extern \"C\" ";
+    from = at;
+    counts.add("C functions of the interface that a macro's expansion defines given C linkage");
   }
   out.append(text, from, std::string::npos);
   return out;
@@ -3332,7 +3377,7 @@ static const char* const scopeFunctionsLine = "// Its functions, defined in the 
 // declarations of its interface files under dir (scopeInterfaceLine: what C's users include, zstd.h,
 // not its internal mem.h's BYTE, which Windows' headers declare too) that are not private
 // (functions, classes, enumerations and their enumerators, aliases, variables and constants),
-// parsed as kpp parses them.
+// parsed as kpp parses them. And its C headers, each as the library's users include it (`headers`).
 static std::set<std::string> scopedNamesOf(const std::filesystem::path& dir, std::set<std::string>& headers)
 {
   std::set<std::string> names;
@@ -3345,9 +3390,23 @@ static std::set<std::string> scopedNamesOf(const std::filesystem::path& dir, std
     std::string text;
     if (!readFile(entry.path(), text) || text.find(scopeInterfaceLine) == std::string::npos)
       continue;
-    // (its C header's name: zlib.kpp is zlib.h's, stb_image.kpp stb_image.hpp's)
-    headers.insert(entry.path().stem().string() + ".h");
-    headers.insert(entry.path().stem().string() + ".hpp");
+    // (its C header's name: zlib.kpp is zlib.h's, stb_image.kpp stb_image.hpp's. Of a header in a directory of the library's
+    // include directory its path there, include/openssl/types.kpp openssl/types.h: the program has a types.h of its own,
+    // and C a sys/types.h)
+    std::filesystem::path header;
+    bool belowInclude = false;
+    for (const std::filesystem::path& part : entry.path().lexically_relative(dir))
+      if (part == "include")
+      {
+        header.clear();
+        belowInclude = true;
+      }
+      else
+        header /= part;
+    if (!belowInclude)
+      header = header.filename();
+    headers.insert(header.replace_extension(".h").generic_string());
+    headers.insert(header.replace_extension(".hpp").generic_string());
     if (size_t list = text.find(scopeFunctionsLine); list != std::string::npos)
     {
       size_t at = list + strlen(scopeFunctionsLine);

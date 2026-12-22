@@ -1,0 +1,2 @@
+# ruler is the library's own: a function of the interface that takes one keeps kpp's linkage.
+ruler

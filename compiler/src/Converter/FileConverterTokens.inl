@@ -3971,15 +3971,22 @@
       }
     }
 
+    // The use of one of the file's function-like macros that starts at offset at, if one does.
+    const LocalMacroUse* macroUseAt(uint32_t at) const
+    {
+      auto use = std::lower_bound(localMacroUses.begin(), localMacroUses.end(), at,
+                                  [](const LocalMacroUse& u, uint32_t offset) { return u.begin < offset; });
+      return use != localMacroUses.end() && use->begin == at ? &*use : nullptr;
+    }
+
     // Whether the use of the file's function-like macro at offset at, among a class's members, writes a `private:` or
     // `protected:` label: its text does, or that of a macro it names (ThorVG's `_TVG_DECLARE_PRIVATE_BASE(Saver);`, whose
     // text calls _TVG_DECLARE_PRIVATE, `protected: A(const A&) = delete; ...`). The parse keeps the use whole, so the
     // members after the label are not known to be protected.
     bool macroUseWritesAccessLabel(uint32_t at) const
     {
-      auto use = std::lower_bound(localMacroUses.begin(), localMacroUses.end(), at,
-                                  [](const LocalMacroUse& u, uint32_t offset) { return u.begin < offset; });
-      if (use == localMacroUses.end() || use->begin != at)
+      const LocalMacroUse* use = macroUseAt(at);
+      if (!use)
         return false;
       std::set<std::string> seen;
       std::function<bool(const std::string&)> writes = [&](const std::string& body)
@@ -5686,6 +5693,15 @@
             continue;
           }
         }
+        // C: a constant's name, its own file's or the library's interface's, is marked as a macro written out is
+        // (--convert-marks): another platform's build may define that macro as no number, and write it out here (OpenSSL's
+        // CRYPTO_ONCE_STATIC_INIT, 0 on Windows and pthread.h's PTHREAD_ONCE_INIT elsewhere).
+        if (convertMarks && in.c && t.getKind() == TokenKind::Identifier && !(i > 0 && toks[i - 1].is(P::ColonColon)) && !aliasedFunctionMacroAt(i))
+          if (const std::string name(spelling(i)); cNamedConstant(name) && (cOwnObjectAt(name, t.offset) || objectMacroUseAt(name, t.offset)))
+          {
+            replace(t.offset, t.length, marked(t.offset, name));
+            continue;
+          }
         // A string macro or a macro that is a qualified name is its text wherever it is used: macros
         // know no scopes (the constant the conversion makes of UTF8_BULLET is inside StringUtil's
         // namespace), and only literals concatenate (`"\n" UTF8_BULLET " "`).
@@ -5715,10 +5731,7 @@
               counts.add("label macros written out at their uses as labels");
             }
             if (convertMarks && !isStringLiterals(*own))
-            {
-              std::string id = in.path.filename().string() + ":@" + std::to_string(t.offset);
-              written = std::string(t.offset > 0 && text[t.offset - 1] == '/' ? " " : "") + "/*kpp:if " + id + "*/" + written + "/*kpp:endif " + id + "*/";
-            }
+              written = marked(t.offset, written);
             // (right after a literal or before one, `"member='"NAME"'"` (cLiteralSuffixesAsNames): a space between them, as
             // between the pieces of a concatenation)
             if (t.offset > 0 && (text[t.offset - 1] == '"' || text[t.offset - 1] == '\''))
@@ -5789,10 +5802,7 @@
             // Another name (FileOperations' ftello64, `_ftelli64` on Windows and `ftello` on Linux)
             // is marked alone: a use whose names differ is merged as the statement around it.
             if (convertMarks && !isStringLiterals(*body) && (in.c || isQualifiedName(*body) || isAliasMacro(name, *body)))
-            {
-              std::string id = in.path.filename().string() + ":@" + std::to_string(t.offset);
-              written = std::string(t.offset > 0 && text[t.offset - 1] == '/' ? " " : "") + "/*kpp:if " + id + "*/" + written + "/*kpp:endif " + id + "*/";
-            }
+              written = marked(t.offset, written);
             if (convertMarks && !in.c && isStringLiterals(*body))
             {
               auto stringMacro = [&](uint32_t k)
@@ -7175,10 +7185,7 @@
             auto mm = memberMacros.find(spelling(i));
             std::string written = mm != memberMacros.end() ? mm->second : std::string(spelling(i));
             if (convertMarks)
-            {
-              std::string id = in.path.filename().string() + ":@" + std::to_string(t.offset);
-              written = "/*kpp:if " + id + "*/" + written + "/*kpp:endif " + id + "*/";
-            }
+              written = marked(t.offset, written);
             replace(t.offset, t.length, written);
             counts.add("C member macros expanded");
             continue;

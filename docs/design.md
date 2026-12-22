@@ -2732,7 +2732,9 @@ going on where `close` does not. So libraries decide, and scoped is the standard
   declares itself and a local's name shadowing a library name; the program's own redeclarations of the library's
   names are removed and their uses qualified; casts the converter inserts write the type qualified. An include of an
   interface header imports nothing, but still gives its includer the C headers the library imports; another header of
-  the library's directory stays the C import it was.
+  the library's directory stays the C import it was. An interface header is the one its users' includes name: a header
+  in a directory of the library's `include/` by its path there (`openssl/types.h`; the program's own `types.h` and C's
+  `sys/types.h` are others), any other by its name (`zstd.h`).
 
 #### The standard library in `std`
 The standard library is the scoped library `std`: `std::String`, `std::Vector`, `std::println`, `std::move`.

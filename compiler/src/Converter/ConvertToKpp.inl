@@ -138,21 +138,20 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         }
       }
   }
-  // A scoped C library's interface (overrides/interface.txt, file names: zstd's zstd.h and
-  // zstd_errors.h, design.md 16): headers converted into the library's scope, their number macros
-  // its constants, which every file's uses write by name (cScopeConstants, filled as the headers are
-  // converted, before the other files).
+  // A scoped C library's interface (overrides/interface.txt, a header a line, by its name or the end of
+  // its path: zstd's zstd.h and zstd_errors.h, design.md 16): headers converted into the library's scope,
+  // their number macros its constants, which every file's uses write by name (cScopeConstants, filled as
+  // the headers are converted, before the other files).
   std::set<std::string> cScopeHeaders;
   std::map<std::string, std::string> cScopeConstants;
   // The scoped libraries the program uses (--convert-library): their names, by library.
   std::map<std::string, std::string> scopedLibraryNames;
   std::set<std::string> scopedLibraries;
-  std::set<std::string> scopedHeaders; // their interface headers' names
-  std::map<std::string, std::string> scopedHeaderLibrary; // an interface header's name -> its library
-  // What an include of a scoped library's header still imports, by the header's name and by the
-  // library's: its library's C imports (its c-imports.kpp's). A user took C's headers through the
-  // library's header (Lua's override_printf.h included trio.h, and with it limits.h's UCHAR_MAX), and
-  // keeps them when the header itself is the library's.
+  std::map<std::string, std::string> scopedHeaders; // their interface headers, as their users include them -> their library
+  // What an include of a scoped library's header still imports, by the library: its C imports (its
+  // c-imports.kpp's). A user took C's headers through the library's header (Lua's override_printf.h
+  // included trio.h, and with it limits.h's UCHAR_MAX), and keeps them when the header itself is the
+  // library's.
   std::map<std::string, std::vector<std::string>> scopedHeaderImports;
   for (const auto& [library, dir] : convertLibraries)
   {
@@ -160,9 +159,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     std::set<std::string> headers;
     for (const std::string& name : scopedNamesOf(dir, headers))
       scopedLibraryNames.emplace(name, library);
-    scopedHeaders.insert(headers.begin(), headers.end());
     for (const std::string& header : headers)
-      scopedHeaderLibrary.emplace(header, library);
+      scopedHeaders.emplace(header, library);
     std::vector<std::string> imports;
     if (std::string text; readFile(dir / "c-imports.kpp", text))
       for (size_t at = text.find("import \""); at != std::string::npos; at = text.find("import \"", at + 1))
@@ -172,8 +170,6 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           imports.push_back(text.substr(start, end - start));
       }
     scopedHeaderImports[library] = imports;
-    for (const std::string& header : headers)
-      scopedHeaderImports[header] = imports;
   }
   // (a name the program or its C imports declare is theirs, as a bare name resolves: Windows' BYTE,
   // which zstd's mem.h declares too; the library's is reached qualified only)
@@ -189,13 +185,13 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     std::set<std::string> libraries;
     if (auto placed = convertInPlaceHeaders.find(pathKeyOf(in.path)); placed != convertInPlaceHeaders.end())
       for (const std::string& header : placed->second)
-        if (auto library = scopedHeaderLibrary.find(header); library != scopedHeaderLibrary.end())
-          libraries.insert(library->second);
+        if (const std::string* library = scopedLibraryOfHeader(scopedHeaders, header))
+          libraries.insert(*library);
     return libraries;
   };
   if (!scopedLibraryNames.empty())
     for (const ConvertInput& in : inputs)
-      if (in.parsed && !scopedHeaders.count(in.path.filename().string()))
+      if (in.parsed && !scopedLibraryOfHeader(scopedHeaders, in.path.generic_string()))
       {
         std::set<std::string> own = ownCopiesOf(in);
         auto erase = [&](const std::string& name)
@@ -349,12 +345,19 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // drivers include, declares their function, beside its interface's include/SDL3/SDL_dialog.h, and was imported.
   std::set<size_t> cInterfaceInputs;
   std::vector<std::string> cInterfaceErrors;
+  auto endsWith = [](const std::string& path, const std::string& end)
   {
-    auto endsWith = [](const std::string& path, const std::string& end)
-    {
-      return path.size() >= end.size() && path.compare(path.size() - end.size(), end.size(), end) == 0 &&
-             (path.size() == end.size() || path[path.size() - end.size() - 1] == '/');
-    };
+    return path.size() >= end.size() && path.compare(path.size() - end.size(), end.size(), end) == 0 &&
+           (path.size() == end.size() || path[path.size() - end.size() - 1] == '/');
+  };
+  auto nameOfSeveral = [&](const std::string& list, const std::string& name, const std::vector<size_t>& files)
+  {
+    std::string error = list + "'s " + name + " is the name of " + std::to_string(files.size()) + " files of the conversion (";
+    for (size_t f = 0; f < files.size(); ++f)
+      error += (f ? ", " : "") + relativeTo(inputs[files[f]].path, rootKeys);
+    cInterfaceErrors.push_back(error + "): name the interface header by its path, or its path's end");
+  };
+  {
     std::map<std::string, std::vector<size_t>> byName;
     for (const auto& [key, k] : inputByPath)
       if (std::string name = inputs[k].path.filename().string(); cInterfaceHeaders.count(name))
@@ -367,11 +370,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           paths.push_back(path);
       if (paths.empty() && files.size() > 1)
       {
-        std::string error = "c-headers.txt's " + name + " is the name of " + std::to_string(files.size()) +
-                            " files of the conversion (";
-        for (size_t f = 0; f < files.size(); ++f)
-          error += (f ? ", " : "") + relativeTo(inputs[files[f]].path, rootKeys);
-        cInterfaceErrors.push_back(error + "): name the interface header by its path, or its path's end");
+        nameOfSeveral("c-headers.txt", name, files);
         continue;
       }
       for (size_t k : files)
@@ -381,6 +380,23 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           cInterfaceInputs.insert(k);
       }
     }
+  }
+  // C: the files that are the scoped library's interface, one for each line of interface.txt, by its path where another
+  // file has its name (OpenSSL's include/openssl/evp.h, beside its include/crypto/evp.h). A line that names no file, whose
+  // header's names the library's scope would lack, is an error, and so is one that names two.
+  std::set<size_t> cScopeInputs;
+  for (const std::string& line : cScopeHeaders)
+  {
+    std::vector<size_t> files;
+    for (const auto& [key, k] : inputByPath)
+      if (inputs[k].c && endsWith(inputs[k].path.generic_string(), line))
+        files.push_back(k);
+    if (files.empty())
+      cInterfaceErrors.push_back("interface.txt's " + line + " names no file of the conversion");
+    else if (files.size() > 1)
+      nameOfSeveral("interface.txt", line, files);
+    else
+      cScopeInputs.insert(files[0]);
   }
   const std::vector<std::filesystem::path> cIncludes = cIncludeDirectories(overridesDir, roots); // (C libraries)
   // C: the system headers the library's C build finds (system-macros-PLATFORM.txt's), as an #include names them
@@ -736,7 +752,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         // with its implementation there)
         for (const Preprocessed::IncluderError& error : p->includerErrors)
         {
-          if (scopedHeaders.count(std::filesystem::path(error.header).filename().string()))
+          if (scopedLibraryOfHeader(scopedHeaders, std::filesystem::path(error.header).generic_string()))
             continue;
           size_t offset = std::min<size_t>(error.at, inputs[k].text.size());
           long long lineNumber = 1 + std::count(inputs[k].text.begin(), inputs[k].text.begin() + offset, '\n');
@@ -2394,6 +2410,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // scope): C code that includes those headers calls them by their C names (sdl-mixer's decoder_vorbis.c
   // calls vorbisfile.h's ov_open_callbacks), so they have C linkage where they pass a struct by value too.
   std::set<std::string> cScopeInterfaceNames;
+  std::set<std::string> cKppLinkage; // (but these: FileConverter::cKppLinkage)
   auto scopeInterfaceFunctions = [&](auto& self, Span<Decl*> decls) -> void
   {
     for (Decl* d : decls)
@@ -2404,7 +2421,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         self(self, static_cast<NamespaceDecl*>(d)->decls);
   };
   for (const ConvertInput& in : inputs)
-    if (in.parsed && in.c && cScopeHeaders.count(in.path.filename().string()))
+    if (cScopeInputs.count(size_t(&in - inputs.data())))
       scopeInterfaceFunctions(scopeInterfaceFunctions, in.parsed->decls);
   std::map<size_t, MacroMap> ownMacros; // a header's macros it leaves defined, read once
   std::map<size_t, std::map<std::string, std::string>> ownObjects; // and its string and name macros
@@ -5185,10 +5202,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // (the interface headers first: the constants they make are written by name in the other files)
   std::vector<const ConvertInput*> converted;
   for (const ConvertInput& in : inputs)
-    if (in.c && cScopeHeaders.count(in.path.filename().string()))
+    if (cScopeInputs.count(size_t(&in - inputs.data())))
       converted.push_back(&in);
   for (const ConvertInput& in : inputs)
-    if (!(in.c && cScopeHeaders.count(in.path.filename().string())))
+    if (!cScopeInputs.count(size_t(&in - inputs.data())))
       converted.push_back(&in);
   for (const ConvertInput* convertedInput : converted)
   {
@@ -5228,7 +5245,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     // macros, which its includers see as they do in C++: imgui_draw.cpp's `#include "stb_rect_pack.h"` defines
     // STB_RECT_PACK_VERSION, so that the stb_truetype.h after it (in-place-includes.txt) packs with
     // stb_rect_pack (stb_rect_pack::stbrp_pack_rects), not its own fallback packer.
-    if (!in.c && scopedHeaders.count(in.path.filename().string()))
+    if (!in.c && scopedLibraryOfHeader(scopedHeaders, in.path.generic_string()))
     {
       total.add("a scoped library's interface headers left to the library");
       continue;
@@ -5297,7 +5314,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       fc.cSharedStatics = &shared->second;
     fc.cConfiguredImports = &cConfiguredImports;
     fc.cWrittenOutMacros = &cWrittenOutMacros;
-    fc.cScopeHeaders = &cScopeHeaders;
+    fc.isScopeHeader = cScopeInputs.count(size_t(&in - inputs.data())) > 0;
     fc.cScopeConstants = &cScopeConstants;
     // (the names of the libraries it has its own copy of are its own: ownCopiesOf)
     std::map<std::string, std::string> ownScopedNames;
@@ -5601,8 +5618,9 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     piece.cImports = fc.cImports;
     piece.source = in.path.string();
     piece.header = ext != ".cpp" && ext != ".cc" && ext != ".c";
-    piece.scopeInterface = in.c && cScopeHeaders.count(in.path.filename().string());
+    piece.scopeInterface = fc.isScopeHeader;
     piece.scopeFunctions = fc.scopeFunctions;
+    cKppLinkage.insert(fc.cKppLinkage.begin(), fc.cKppLinkage.end());
     piece.catchTests = fc.catchTests;
     piece.c = in.c;
     outputs[key].push_back(std::move(piece));
@@ -5766,6 +5784,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       text += '\n';
     }
     joinedTexts[key] = resolveInlineBodies(std::move(text), total);
+    if (!cScopeInterfaceNames.empty())
+      joinedTexts[key] = withInterfaceLinkage(joinedTexts[key], cScopeInterfaceNames, cKppLinkage, total);
   }
   ForwardDeclarations forwardDeclarations;
   for (const auto& [key, text] : joinedTexts)

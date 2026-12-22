@@ -1735,7 +1735,7 @@
     bool cTopLevelRangesRead = false;
     const std::string* cOwnConstant(const std::string& name, int depth = 0)
     {
-      bool scope = isScopeHeader();
+      bool scope = isScopeHeader;
       if (!in.c || (in.path.extension() != ".c" && !scope) || !cWrittenOutMacros || !cWrittenOutMacros->count("*") || depth > 16)
         return nullptr;
       if (scope && cStandardName(name))
@@ -5790,6 +5790,7 @@
               {
                 counts.add("C functions taking the library's private types kept kpp's linkage");
                 written = true;
+                cKppLinkage.push_back(cDeclName(d));
                 break;
               }
           }
@@ -5802,6 +5803,7 @@
             {
               counts.add("C++ overloads of the interface's functions kept kpp's linkage");
               written = true;
+              cKppLinkage.push_back(cDeclName(d));
             }
           // The program's main (a C program's, or a library's test driver): kpp's linkage, as the
           // program's entry calls it and kpp has no extern "C" main.
