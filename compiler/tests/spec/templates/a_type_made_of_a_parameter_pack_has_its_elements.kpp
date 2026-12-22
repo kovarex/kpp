@@ -1,0 +1,66 @@
+// spec: In the pattern of an expansion a function's parameter pack is its element (C++ [temp.variadic] 5): `List<Wrap<decltype(values)>...>` of `Ts&&... values`, or of a generic lambda's `auto&&... values`, has an element for each value, made of that value's type; wherever the type stands, and whatever expression of the pack it is made of.
+// found 2026-12-22 in Unreal's event scopes (a generic lambda's `Description<typename Wrap<decltype(values)>::Type...>`): the list had one element, however many values there are, or an element for each made of all of them, `Wrap<A, B>`: silently, or as a local of unknown type.
+template<typename T> struct Wrap { using Type = T*; static constexpr i32 value = 1; };
+template<typename T> struct Wrap<T&> { using Type = T; static constexpr i32 value = 20; };
+template<typename T> struct Wrap<T&&> { using Type = T**; static constexpr i32 value = 300; };
+template<typename... Ts> struct List { static constexpr i32 count = i32(sizeof...(Ts)); };
+template<i32... Ns> struct Numbers { static constexpr i32 total = (0 + ... + Ns); };
+template<typename... Ts> struct Description
+{
+  const char* name;
+  implicit Description(const char* name) : name(name) { }
+  i32 count() const { return i32(sizeof...(Ts)); }
+};
+
+// (as a value, a local, a member of the type, an alias and a constant; Ts beside it as before)
+template<typename... Ts> auto wraps(Ts&&... values)
+{
+  static_assert(std::isSame<List<Wrap<decltype(values)>...>, List<Wrap<Ts&&>...>>);
+  static_assert(std::isSame<List<List<Ts, decltype(values)>...>, List<List<Ts, Ts&&>...>>);
+  return List<Wrap<decltype(values)>...>();
+}
+template<typename... Ts> i32 count(Ts&&... values)
+{
+  List<typename Wrap<decltype(values)>::Type...> list;
+  (void)list;
+  using Same = List<typename Wrap<decltype(values)>::Type...>;
+  constexpr i32 total = Numbers<Wrap<decltype(values)>::value...>::total;
+  return list.count * 10000 + Same::count * 1000 + total;
+}
+template<typename... Ts> i32 sizes(Ts... values)
+{
+  using Sizes = Numbers<i32(sizeof(values))...>;
+  using Sums = Numbers<i32(sizeof(values + 1))...>;
+  static_assert(List<decltype(sizeof(values))...>::count == i32(sizeof...(values)));
+  return Sizes::total * 100 + Sums::total;
+}
+template<typename... Ts> struct Row
+{
+  static i32 widths(const Ts&... cells) { return Numbers<Wrap<decltype(cells)>::value..., i32(sizeof(List<Wrap<decltype(cells)>...>))>::total; }
+};
+
+i32 main()
+{
+  i32 n = 3;
+  auto none = wraps();
+  auto two = wraps(n, 2.5);
+  static_assert(std::isSame<decltype(none), List<>>);
+  static_assert(std::isSame<decltype(two), List<Wrap<i32&>, Wrap<f64&&>>>);
+  std::println("template ", none.count, " ", two.count, " ", count(), " ", count(n), " ", count(n, 2.5, n));
+  std::println("sizes ", sizes(), " ", sizes(i8(1), 2.5), " ", Row<>::widths(), " ", Row<i32, f64>::widths(1, 2.5));
+
+  auto lambda = [&](auto&&... values) { return List<Wrap<decltype(values)>...>(); };
+  static_assert(std::isSame<decltype(lambda()), List<>>);
+  static_assert(std::isSame<decltype(lambda(1, n)), List<Wrap<i32&&>, Wrap<i32&>>>);
+  // the values passed on to a lambda in the lambda, whose description lives as long as the program
+  auto describe = [&](auto&&... values) -> auto
+  {
+    return [&](auto&&... values)
+    {
+      static const Description<typename Wrap<decltype(values)>::Type...> description("described");
+      return &description;
+    }(std::forward<decltype(values)>(values)...);
+  };
+  static_assert(std::isSame<decltype(describe(n, 'c')), const Description<i32, char**>*>);
+  std::println("lambda ", lambda().count, " ", lambda(1, n).count, " ", describe()->count(), " ", describe(n, 'c')->count(), " ", describe(n, 'c')->name);
+}

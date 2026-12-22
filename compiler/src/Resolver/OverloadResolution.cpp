@@ -3512,6 +3512,7 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
   probe.scope = ctx.scope;
   probe.activeSubst = ctx.subst;
   probe.substituting = substituting;
+  probe.packPatterns = 1; // (whether the pack that e names stands in an expansion's pattern, the walk of what e is written in says)
   if (objectType)
     probe.thisType = types.pointer(objectType);
   // `noexcept(noexcept(this.v = x))` in a member, `using Container = decltype(this.tasks);` in a class: its object, the
@@ -3541,18 +3542,19 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
   // the same declaration or an instance's copy of it, stays the context's.) Until 2026-12-01 looked up past them, so
   // `decltype(proj(std::declval<const T&>()))` of a parameter proj was no type, or a global proj's, silently.
   forEachNode(e, [&](Node* n) {
-    if (n->kind != NodeKind::NameExpr)
+    const bool operand = n->kind == NodeKind::NamedType && static_cast<NamedType*>(n)->sizeofOperand; // (`sizeof(proj)`, read as a type)
+    if (n->kind != NodeKind::NameExpr && !operand)
       return;
-    auto* x = static_cast<NameExpr*>(n);
-    Decl* r = x->resolved;
-    if (!r || x->name.parts.size() != 1 || x->name.typeQualifier)
+    const QualifiedName& name = operand ? static_cast<NamedType*>(n)->name : static_cast<NameExpr*>(n)->name;
+    Decl* r = operand ? static_cast<NamedType*>(n)->resolved : static_cast<NameExpr*>(n)->resolved;
+    if (!r || name.parts.size() != 1 || name.typeQualifier)
       return;
     bool local = r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef) && r->parent && r->parent->kind == NodeKind::FunctionDecl;
     if (r->kind != NodeKind::ParamDecl && !local)
       return;
-    if (Decl* held = probe.locals.find(x->name.parts[0].symbol); held && (held == r || (held->token == r->token && held->file == r->file)))
+    if (Decl* held = probe.locals.find(name.parts[0].symbol); held && (held == r || (held->token == r->token && held->file == r->file)))
       return;
-    probe.locals.push(x->name.parts[0].symbol, r);
+    probe.locals.push(name.parts[0].symbol, r);
   });
   const Ty* t = probe.walkExpr(copy);
   --nesting.depth;

@@ -1,0 +1,29 @@
+// spec: [temp.variadic] 5, [dcl.fct] 8, [temp.constr.decl] 3: a signature's expansion whose pattern names a function parameter pack only in a `decltype` has an element for each value: in a trailing return type, in a trailing requires clause and in a noexcept condition, also of a member template beside the class's own pack, `List<List<Ts, Wrap<decltype(values)>>...>`
+// found 2026-12-22 by comparing small programs with clang: "the parameter pack values is not expanded" for the noexcept condition, "the requires clause of clause cannot be evaluated", and a return type that did not form
+template<typename T> struct Wrap { using Type = T*; static constexpr i32 value = 1; };
+template<typename T> struct Wrap<T&> { using Type = T; static constexpr i32 value = 20; };
+template<typename T> struct Wrap<T&&> { using Type = T**; static constexpr i32 value = 300; };
+template<typename... Ts> struct List { static constexpr i32 count = i32(sizeof...(Ts)); };
+template<i32... Ns> struct Numbers { static constexpr i32 total = (0 + ... + Ns); };
+
+template<typename... Ts> auto trailing(Ts&&... values) -> List<Wrap<decltype(values)>...> { return List<Wrap<decltype(values)>...>(); }
+template<typename... Ts> auto number(Ts&&... values) -> Numbers<Wrap<decltype(values)>::value...> { return {}; }
+template<typename... Ts> i32 clause(Ts&&... values) requires (Numbers<Wrap<decltype(values)>::value...>::total > 100) { return 1; }
+template<typename... Ts> i32 clause(Ts&&... values) requires (Numbers<Wrap<decltype(values)>::value...>::total <= 100) { return 2; }
+template<typename... Ts> i32 quiet(Ts&&... values) noexcept(Numbers<Wrap<decltype(values)>::value...>::total > 100) { return 1; }
+template<typename... Ts> struct Maker
+{
+  template<typename... Us> auto pairs(Us&&... values) const -> List<List<Ts, Wrap<decltype(values)>>...> { return {}; }
+};
+i32 main()
+{
+  i32 n = 3;
+  static_assert(std::isSame<decltype(trailing()), List<>>);
+  static_assert(std::isSame<decltype(trailing(n)), List<Wrap<i32&>>>);
+  static_assert(std::isSame<decltype(trailing(n, 2.5)), List<Wrap<i32&>, Wrap<f64&&>>>);
+  static_assert(std::isSame<decltype(number(n, 2.5, 'c')), Numbers<20, 300, 300>>);
+  static_assert(std::isSame<decltype(Maker<i8, i16>().pairs(n, 2.5)), List<List<i8, Wrap<i32&>>, List<i16, Wrap<f64&&>>>>);
+  std::println("trailing ", trailing(n, 2.5).count, " ", number(n, 2.5, 'c').total, " ", Maker<i8, i16>().pairs(n, 2.5).count);
+  std::println("clause ", clause(n), " ", clause(n, 1), " ", clause());
+  std::println("noexcept ", noexcept(quiet(n)), " ", noexcept(quiet(1)), " ", noexcept(quiet()));
+}
