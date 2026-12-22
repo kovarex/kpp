@@ -1,0 +1,37 @@
+// spec: an alias of a class that is no template for its member's type, `using Container = decltype(this.tasks);`, names that type where the class's code is not: as the qualifier of a member's return type defined outside the class, of a typedef's and an alias's type, of a parameter's and a local's (C++ writes `decltype(tasks)`)
+template<typename T> struct Array
+{
+  struct Iterator { i32 index; T last; };
+  using ConstIterator = Iterator;
+  using Value = T;
+  Iterator begin() const { return {3, this.at}; }
+  T at = T(7);
+};
+class Component
+{
+  Array<i16> tasks;
+public:
+  using Container = decltype(this.tasks);
+  using Direct = decltype(this.tasks)::Iterator;
+  Container::Iterator inside() const { return this.tasks.begin(); }
+  Container::Iterator later() const;
+  Container::ConstIterator through() const;
+  Direct direct() const;
+  i32 taken(const Container& other, Container::Value value) const;
+};
+typedef Component::Container::ConstIterator TaskIterator;
+using Container = Component::Container;
+Component::Container::Iterator Component::later() const { return this.tasks.begin(); }
+TaskIterator Component::through() const { return this.tasks.begin(); }
+Component::Direct Component::direct() const { return this.tasks.begin(); }
+i32 Component::taken(const Container& other, Container::Value value) const { return other.begin().index + value + this.tasks.at; }
+Component::Container::Value valueOf(const Component::Container& container) { return container.at; }
+i32 main()
+{
+  Component component;
+  std::println(component.inside().index, " ", component.later().last, " ", component.through().index, " ", component.direct().last);
+  Container container;
+  Component::Container::Value value = 5;
+  std::println(component.taken(container, value), " ", sizeof(value), " ", valueOf(container), " ", sizeof(Component::Direct));
+  return 0;
+}
