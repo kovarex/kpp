@@ -1,0 +1,41 @@
+// spec: [temp.names] 3, [over.over] 2: a name with template arguments names the function templates of that name, never a plain function beside them, declared before them or after: its address, its value and a cast of it, a member's, a static member's and a global one's, also of a class that a template's parameter is
+// found 2026-12-22 by a table of detections compared with clang: `&Both::get<i64>` beside a `get()` declared first was a pointer to that one, and `auto p = &plain<i64>;` too, so the wrong function was called, silently
+struct Both
+{
+  i32 get() const { return 500; }
+  template<typename U> i32 get() const { return 20 + sizeof(U); }
+  static i32 make() { return 600; }
+  template<typename U> static i32 make() { return 60 + sizeof(U); }
+};
+struct After
+{
+  template<typename U> i32 get() const { return 30 + sizeof(U); }
+  i32 get() const { return 501; }
+  template<typename U> static i32 make() { return 80 + sizeof(U); }
+  static i32 make() { return 601; }
+};
+i32 plain() { return 700; }
+template<typename U> i32 plain() { return 70 + sizeof(U); }
+i32 call(i32 (*f)()) { return f(); }
+template<typename F> i32 callAny(F f) { return f(); }
+template<typename T> i32 inTemplate()
+{
+  T t;
+  i32 (T::*g)() const = &T::template get<i64>;
+  i32 (*h)() = &T::template make<i64>;
+  auto a = &T::template get<i32>;
+  return (t.*g)() * 10000 + h() * 100 + (t.*a)();
+}
+i32 main()
+{
+  Both b;
+  i32 (Both::*g)() const = &Both::get<i64>;
+  i32 (Both::*own)() const = &Both::get;
+  i32 (*h)() = &Both::make<i64>;
+  i32 (*q)() = plain<i32>;
+  auto a = &Both::get<i64>;
+  auto c = &plain<i64>;
+  auto d = plain<i16>;
+  std::println((b.*g)(), " ", (b.*own)(), " ", h(), " ", q(), " ", (b.*a)(), " ", c(), " ", d(), " ", (b.*static_cast<i32 (Both::*)() const>(&Both::get<i64>))());
+  std::println(call(plain<i64>), " ", call(plain), " ", callAny(&plain<i32>), " ", callAny(Both::make<i16>), " ", inTemplate<Both>(), " ", inTemplate<After>());
+}
