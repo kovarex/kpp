@@ -4354,7 +4354,10 @@ struct Queries
     if (!this->revisionKnown(rev, error))
       return std::string();
     std::string diff, untracked;
-    if (this->git({"diff", "--no-color", "--no-ext-diff", "--no-renames", "-U0", "--relative", rev, "--", "*.kpp"}, diff) != 0)
+    // (each option that a git configuration may set otherwise is given: read below are `--- a/PATH`, `+++ b/PATH` and the changed
+    // lines alone, where diff.mnemonicPrefix writes `c/` and `w/`, diff.noprefix neither, and diff.interHunkContext joins changes)
+    if (this->git({"diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "-U0", "--inter-hunk-context=0",
+                   "--src-prefix=a/", "--dst-prefix=b/", "--relative", rev, "--", "*.kpp"}, diff) != 0)
     {
       error = "tests: git could not compare the files with " + rev + ": " + firstLine(diff);
       return std::string();

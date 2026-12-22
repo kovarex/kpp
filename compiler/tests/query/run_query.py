@@ -52,6 +52,9 @@ def commit(project, tag):
     if not os.path.isdir(os.path.join(project, ".git", "objects")):
         shutil.rmtree(os.path.join(project, ".git"))
         git("init", "-q", "-b", "query-tests")
+        # (settings of a user's own that change what git diff writes: the answers do not depend on them)
+        git("config", "diff.mnemonicPrefix", "true")
+        git("config", "diff.interHunkContext", "20")
     git("add", "-A")
     git("commit", "-q", "--allow-empty", "-m", tag)
     git("tag", tag)
