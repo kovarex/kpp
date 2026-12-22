@@ -1,0 +1,57 @@
+// spec: [temp.deduct] 8, [expr.const] 5: a variable template's name as a constant template argument, `Num<size<T>>`, `give<changes<T>>()`, forms where the variable is constexpr or const and its own arguments form: in a partial specialization, a parameter's type, a default template argument and a requirement; and a pack of constants given to a template that takes types, `count<P::number...>()`, forms for none
+// found 2026-12-22 by comparing small programs with clang: `Num<changes<T>>` with `template<typename T> i32 changes = 5;` formed for every T, and `decltype(count<P::number...>())` too, silently
+struct Yes { static constexpr i32 number = 3; struct type { }; };
+struct None { };
+template<typename T> constexpr i32 size = i32(sizeof(T));
+template<typename T> const i32 constant = 6;
+template<typename T> i32 changes = 5;
+template<typename T> const f64 floating = 6.5;
+struct S { template<typename T> static constexpr i32 fixed = 7; template<typename T> static inline i32 member = 7; };
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<typename T> struct Box { };
+template<i32 N> constexpr i32 give() { return N; }
+template<typename... Ts> constexpr i32 count() { return i32(sizeof...(Ts)); }
+template<i32... Ns> constexpr i32 total() { return (0 + ... + Ns); }
+template<typename... Ts> struct List { };
+template<typename V, typename T> struct C1 { static constexpr i32 value = 0; };
+template<typename T> struct C1<std::VoidT<Num<size<T>>>, T> { static constexpr i32 value = 1; };
+template<typename V, typename T> struct C2 { static constexpr i32 value = 0; };
+template<typename T> struct C2<std::VoidT<Num<changes<T>>>, T> { static constexpr i32 value = 1; };
+template<typename V, typename T> struct C3 { static constexpr i32 value = 0; };
+template<typename T> struct C3<std::VoidT<decltype(give<changes<T>>())>, T> { static constexpr i32 value = 1; };
+template<typename V, typename T> struct C4 { static constexpr i32 value = 0; };
+template<typename T> struct C4<std::VoidT<Box<Num<S::member<T>>>>, T> { static constexpr i32 value = 1; };
+template<typename V, typename T> struct C5 { static constexpr i32 value = 0; };
+template<typename T> struct C5<std::VoidT<Num<size<typename T::type>>>, T> { static constexpr i32 value = 1; };
+template<typename T> i32 byArgument(Num<constant<T>>*) { return 1; }
+template<typename T> i32 byArgument(...) { return 0; }
+template<typename T> i32 changing(Num<changes<T>>*) { return 1; }
+template<typename T> i32 changing(...) { return 0; }
+template<typename T> i32 ofMember(Num<S::fixed<T>>*) { return 1; }
+template<typename T> i32 ofMember(...) { return 0; }
+template<typename T, typename = Num<changes<T>>> i32 byDefault(i32) { return 1; }
+template<typename T> i32 byDefault(...) { return 0; }
+template<typename T> constexpr bool asked = requires { typename Num<changes<T>>; };
+template<typename T> constexpr bool askedCall = requires { give<changes<T>>(); };
+template<typename T> constexpr bool askedConstant = requires { give<constant<T>>(); };
+template<typename T> constexpr bool askedSize = requires { sizeof(changes<T>); };
+template<typename... P> i32 typesGivenNumbers(decltype(count<P::number...>())) { return 1; }
+template<typename... P> i32 typesGivenNumbers(...) { return 0; }
+template<typename... P> i32 numbersGivenNumbers(decltype(total<P::number...>())) { return 1; }
+template<typename... P> i32 numbersGivenNumbers(...) { return 0; }
+template<typename... P> i32 numbersGivenTypes(decltype(total<P...>())) { return 1; }
+template<typename... P> i32 numbersGivenTypes(...) { return 0; }
+template<typename... P> i32 givenChanging(decltype(total<changes<P>...>())) { return 1; }
+template<typename... P> i32 givenChanging(...) { return 0; }
+template<typename T> void row(const char* name)
+{
+  std::println(name, " ", C1<void, T>::value, C2<void, T>::value, C3<void, T>::value, C4<void, T>::value, C5<void, T>::value, " ", byArgument<T>(nullptr), changing<T>(nullptr), ofMember<T>(nullptr), byDefault<T>(1),
+               " ", i32(asked<T>), i32(askedCall<T>), i32(askedConstant<T>), i32(askedSize<T>));
+}
+i32 main()
+{
+  row<Yes>("Yes");
+  row<None>("None");
+  std::println(typesGivenNumbers<Yes, Yes>(1), typesGivenNumbers<Yes>(1), numbersGivenNumbers<Yes, Yes>(1), numbersGivenNumbers<Yes, None>(1), numbersGivenTypes<Yes>(1), givenChanging<Yes, None>(1));
+  std::println(changes<Yes>, " ", floating<None>, " ", S::member<i32>);
+}
