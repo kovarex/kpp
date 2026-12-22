@@ -8338,7 +8338,12 @@ auto GlobalScope::Impl::Walker::addArgumentDependentCandidates(Lookup& l, uint32
     if (in == ns)
       impl.eachAudienceScopeIn(impl.privateFileFor(scope, &locals), ns, [&](Scope* theirs) { return theirs->find(symbol) && (in = theirs); });
     Lookup found;
-    if (!impl.lookupInScope(in, symbol, found, 0, false) || !found.decl || found.decl->kind != NodeKind::FunctionDecl || found.foundIn != in ||
+    if (!impl.lookupInScope(in, symbol, found, 0, false))
+      continue;
+    // (the namespace's `using ::count;`: the functions it names. Until 2026-12-22 they were no candidates, so that another
+    // namespace's function was called, silently: language/call_finds_functions_of_an_associated_namespaces_using_declaration)
+    found = impl.withNamespaceUsings(found, 0);
+    if (!found.decl || found.decl->kind != NodeKind::FunctionDecl || found.foundIn != in ||
         !impl.keepArgumentDependent(found, unnamed)) // (not an unnamed namespace's function, unless an argument's class is of it)
       continue;
     if (in != ns)
@@ -8352,9 +8357,9 @@ auto GlobalScope::Impl::Walker::addArgumentDependentCandidates(Lookup& l, uint32
   }
   // (what the namespaces declare private to a list of functions and classes, for its code: beside the others' of the name)
   for (Scope* ns : namespaces)
-    if (Lookup listed; ns != ordinary && !ns->privateTo && !ns->audience && impl.lookupListed(symbol, ns, scope, &locals, listed, 0) &&
-                       listed.decl->kind == NodeKind::FunctionDecl && impl.keepArgumentDependent(listed, unnamed))
-      l = l.found == Found::No ? listed : impl.mergeOverloads(l, listed);
+    if (Lookup listed; ns != ordinary && !ns->privateTo && !ns->audience && impl.lookupListed(symbol, ns, scope, &locals, listed, 0))
+      if (listed = impl.withNamespaceUsings(listed, 0); listed.decl->kind == NodeKind::FunctionDecl && impl.keepArgumentDependent(listed, unnamed))
+        l = l.found == Found::No ? listed : impl.mergeOverloads(l, listed);
   std::string conflict;
   InstanceArgs friendInstances;
   Lookup friends = impl.hiddenFriendLookup(symbol, argTypes, friendArgs, &conflict, instances ? &friendInstances : nullptr);
