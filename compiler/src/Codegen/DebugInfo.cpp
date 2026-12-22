@@ -124,7 +124,8 @@ auto codegen::Emitter::debugType(const Ty* t) -> std::string
   std::lock_guard lock(shard.mutex);
   Shared::DebugTypeText& made = shard.types[key];
   made.text = std::move(text);
-  made.type = isClass ? t : nullptr;
+  if (const Ty* before = std::exchange(made.type, isClass ? t : nullptr); before && before != made.type)
+    sh.debugClassRetyped = true;
   return debugTypesAsked[t] = placeholder;
 }
 
@@ -913,12 +914,11 @@ auto codegen::Emitter::homeDebugClasses() -> void
         sh.unassembled[key % sh.moduleCount] = true;
       }
       entry->definition = std::move(made[i].definition);
-      if (entry->definition.empty())
-        sh.debugClassesDefined.erase(key);
-      else
-        sh.debugClassesDefined.insert(key);
+      sh.defineDebugClass(key, !entry->definition.empty());
     }
   }
+  if (sh.debugClasses && sh.debugHomesChanged.empty() && !sh.debugClassRetyped)
+    return; // (each has the home and the name it had)
   // Every class defined (this generation or kept from an earlier one), in key order.
   std::vector<std::pair<uint64_t, const Shared::DebugTypeText*>> defined;
   defined.reserve(sh.debugClassesDefined.size());
@@ -938,6 +938,8 @@ auto codegen::Emitter::homeDebugClasses() -> void
   onEmittersInChunks(classes->size(), [&](Emitter& em, size_t i) { (*classes)[i].name = em.debuggerClassName((*classes)[i].type); });
   std::sort(classes->begin(), classes->end(), [](const DebugClass& a, const DebugClass& b) { return a.name < b.name; });
   sh.debugClasses = classes;
+  sh.debugHomesChanged.clear();
+  sh.debugClassRetyped = false;
   sh.result.debugClasses = std::move(classes); // (a build from scratch's result; a compile server's rebuild takes them in rebuildLLVM)
 }
 

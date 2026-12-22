@@ -56,6 +56,36 @@ void CodegenSessionDeleter::operator()(CodegenSession* session) const
 static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, GlobalScope& global, const SymbolTable& symbols,
                               const CodegenOptions& options, CodegenSessionPtr* keep, PieceStream* stream);
 
+// The sorted elements of list from added on merged in among the sorted ones before them, as std::inplace_merge merges them, for
+// a few among many whose comparison is dear: the place of each is found by a binary search.
+template<typename T, typename Less>
+static void mergeIn(std::vector<T>& list, size_t added, const Less& less)
+{
+  std::vector<T> few(std::make_move_iterator(list.begin() + added), std::make_move_iterator(list.end()));
+  for (size_t n = few.size(), end = added; n; --n)
+  {
+    const size_t at = std::upper_bound(list.begin(), list.begin() + end, few[n - 1], less) - list.begin();
+    std::move_backward(list.begin() + at, list.begin() + end, list.begin() + end + n);
+    list[at + n - 1] = std::move(few[n - 1]);
+    end = at;
+  }
+}
+
+// The elements of list at places, in order, go: the others keep their order.
+template<typename T>
+static void takeOutAt(std::vector<T>& list, const std::vector<uint32_t>& places)
+{
+  if (places.empty())
+    return;
+  size_t kept = places.front();
+  for (size_t i = kept, next = 0; i < list.size(); ++i)
+    if (next < places.size() && places[next] == i)
+      ++next;
+    else
+      list[kept++] = std::move(list[i]);
+  list.erase(list.begin() + kept, list.end());
+}
+
 // SharedText::finish on `threads` threads, the same text: the entries sorted in parts at once and the parts merged pairwise,
 // level by level (equal entries are the same text, so the order of the merges does not show), then each part copied to its
 // place in the text and freed at once. (On one thread the shared declarations' finish was 12 ms of the game's debug build,
@@ -3237,17 +3267,27 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   };
   // What a pass over everything the program has looks at first: work(part) for each part in [0, parts), on threads (a module's
   // definitions, a range of a table's buckets), reading what the pass goes by and changing nothing but each entry's own kept
-  // answers. The pass itself then goes over what they found, in order, on this thread. (Each pass looked on this thread: half
-  // of the 0.1 s codegen took of a small edit of the game.)
+  // answers, or the part's module alone. The pass itself then goes over what they found, in order, on this thread. (Each pass
+  // looked on this thread: half of the 0.1 s codegen took of a small edit of the game.)
   auto onParts = [&](size_t parts, const auto& work)
   {
     std::atomic<size_t> next{0};
+    std::atomic<bool> outOfMemory{false};
     auto take = [&](unsigned)
     {
-      for (size_t part; (part = next++) < parts;)
-        work(part);
+      try
+      {
+        for (size_t part; (part = next++) < parts;)
+          work(part);
+      }
+      catch (const std::bad_alloc&)
+      {
+        outOfMemory = true; // (thrown again below, on this thread, as a loop on one thread threw it)
+      }
     };
     onThreads(unsigned(std::max<size_t>(1, std::min<size_t>({session.threads, 16, parts}))), take);
+    if (outOfMemory)
+      throw std::bad_alloc();
   };
   // The places of the definitions that wanted holds of, by module.
   auto definitionsWhere = [&](const auto& wanted)
@@ -3278,6 +3318,15 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     for (const std::vector<Entry*>& entries : found)
       all.insert(all.end(), entries.begin(), entries.end());
     return all;
+  };
+  // The layouts in gone go from the types that lead to them (their classes' spellings).
+  auto forgetSpellings = [&](const std::unordered_set<const StructInfo*>& gone)
+  {
+    std::vector<const Ty*> spellings;
+    for (auto* entry : entriesWhere(sh.structsByType, [&](auto& entry) { return gone.count(entry.second) != 0; }))
+      spellings.push_back(entry->first);
+    for (const Ty* t : spellings)
+      sh.structsByType.erase(t);
   };
   // What the changed and removed functions' emissions added goes (their definitions, their
   // lambdas' operators, their static locals); the changed and the added ones are emitted again,
@@ -3711,12 +3760,17 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // where a build from scratch homes it (by its name). One that kept code names and nothing wrote again: codegen in full.
   std::vector<std::string> droppedHelpers;
   std::unordered_map<const Ty*, const StructInfo*> layoutOf; // a noted type -> its layout (memo)
-  auto layoutFor = [&](const Ty* t) -> const StructInfo*
+  auto laidOutType = [&](const Ty* t) // (what a reference is to, what an array has elements of)
   {
     t = e.types.stripRef(t);
     while (t && t->kind == TyKind::Array)
       t = t->inner;
-    if (!t || !e.isClass(t))
+    return t;
+  };
+  auto layoutFor = [&](const Ty* t) -> const StructInfo*
+  {
+    t = laidOutType(t);
+    if (!e.isClass(t))
       return nullptr;
     auto [it, isNew] = layoutOf.emplace(t, nullptr);
     if (!isNew)
@@ -3732,6 +3786,16 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     {
     }
     return it->second;
+  };
+  // Whether t's layout is a dropped one, or perhaps is (a class that sh.structsByType does not list: layoutFor tells), on any
+  // thread: layoutFor and its memo are this one's.
+  auto mayBeDropped = [&](const Ty* t)
+  {
+    t = laidOutType(t);
+    if (!e.isClass(t))
+      return false;
+    auto known = sh.structsByType.find(t);
+    return known == sh.structsByType.end() || droppedLayouts.count(known->second) != 0;
   };
   // The class a noted type's layout is kept under (sh.structs' key, its canonical class): a definition notes a class as its
   // code spells it (Shared::Definition::layouts), `const Entry` where it reads an element of a constant array, and the layouts
@@ -3758,9 +3822,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   if (!changedLayouts.empty())
   {
     std::unordered_set<const Decl*> changedClasses(changedLayouts.begin(), changedLayouts.end());
-    for (auto& [key, info] : sh.structs)
-      if (key->decl && changedClasses.count(key->decl))
-        droppedLayouts.insert(&info);
+    for (auto* layout : entriesWhere(sh.structs, [&](auto& layout) { return layout.first->decl && changedClasses.count(layout.first->decl) != 0; }))
+      droppedLayouts.insert(&layout->second);
     // (and the layouts that hold one: a class with such a field, a union with such a member, whose storage is its largest
     // member's size: until 2026-12-12 a union kept its old storage, 8 bytes where its member's class grew to 24 and a build
     // from scratch gives 24, and its objects were written past)
@@ -3793,19 +3856,28 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       }
       return false;
     };
+    // (those that may, found on the threads, are asked here: holdsDropped and measuredDropped have memos)
+    auto mayHoldDropped = [&](auto& layout)
+    {
+      const StructInfo& info = layout.second;
+      auto held = [&](const Ty* t) { return t && !t->isReference() && mayBeDropped(t); };
+      auto measured = [&](const Ty* t) { return !e.isClass(laidOutType(t)) || mayBeDropped(t); };
+      return !droppedLayouts.count(&info) && (std::any_of(info.fieldTypes.begin(), info.fieldTypes.end(), held) ||
+                                              std::any_of(info.memberTypes.begin(), info.memberTypes.end(), held) ||
+                                              std::any_of(info.measured.begin(), info.measured.end(), measured));
+    };
     for (bool grew = true; grew;)
     {
       grew = false;
-      for (auto& [key, info] : sh.structs)
-        if (!droppedLayouts.count(&info) && (holdsDropped(info.fieldTypes) || holdsDropped(info.memberTypes) || measuredDropped(info.measured)))
+      for (auto* layout : entriesWhere(sh.structs, mayHoldDropped))
+        if (const StructInfo& info = layout->second; holdsDropped(info.fieldTypes) || holdsDropped(info.memberTypes) || measuredDropped(info.measured))
         {
           droppedLayouts.insert(&info);
           grew = true;
         }
     }
-    for (auto& [key, info] : sh.structs)
-      if (droppedLayouts.count(&info))
-        droppedKeys.push_back(key);
+    for (auto* layout : entriesWhere(sh.structs, [&](auto& layout) { return droppedLayouts.count(&layout.second) != 0; }))
+      droppedKeys.push_back(layout->first);
     auto decline = [&](const std::string& why)
     {
       out.declined = why;
@@ -3872,14 +3944,25 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
               text.erase(at, table->size());
       return text;
     };
+    std::vector<std::string> namedIn(sh.moduleCount);
+    onParts(sh.moduleCount, [&](size_t k)
+    {
+      namedIn[k] = namesOne(keptTables.empty() ? sh.moduleDecls[k].text : withoutTables(sh.moduleDecls[k].text), true);
+    });
     for (unsigned k = 0; k < sh.moduleCount; ++k)
-      if (std::string named = namesOne(keptTables.empty() ? sh.moduleDecls[k].text : withoutTables(sh.moduleDecls[k].text), true); !named.empty())
-        return decline("a changed layout that module " + std::to_string(k) + "'s declarations name: " + named);
-    for (auto& [t, closure] : sh.closures)
-      if (closure.laidOut)
-        for (size_t i = 0; i < closure.fieldTypes.size(); ++i)
-          if (!closure.byRef[i] && closure.captured[i] && droppedLayouts.count(layoutFor(closure.fieldTypes[i])))
-            return decline("a changed layout that a lambda holds by value");
+      if (!namedIn[k].empty())
+        return decline("a changed layout that module " + std::to_string(k) + "'s declarations name: " + namedIn[k]);
+    auto capturesOne = [&](auto& entry, const auto& dropped)
+    {
+      const auto& closure = entry.second;
+      for (size_t i = 0; closure.laidOut && i < closure.fieldTypes.size(); ++i)
+        if (!closure.byRef[i] && closure.captured[i] && dropped(closure.fieldTypes[i]))
+          return true;
+      return false;
+    };
+    for (auto* closure : entriesWhere(sh.closures, [&](auto& entry) { return capturesOne(entry, mayBeDropped); }))
+      if (capturesOne(*closure, [&](const Ty* t) { return droppedLayouts.count(layoutFor(t)) != 0; }))
+        return decline("a changed layout that a lambda holds by value");
   }
   std::map<unsigned, std::vector<Instantiation>> holding; // by depth
   auto usesDropped = [&](const Shared::Definition& d)
@@ -4256,7 +4339,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // The places by module of the definitions, none of an owner's, that the pass may emit again or drop whatever owners it adds
   // (asked), and of those made of a lambda's closure (ofLambdas), which it asks about from where a writer of lambdas is among the
   // owners (oldWriters).
-  std::vector<std::vector<uint32_t>> asked(sh.moduleCount), ofLambdas(sh.moduleCount);
+  // And those with no record of their emission that may use a dropped layout (unrecorded: asked once the pass is through).
+  std::vector<std::vector<uint32_t>> asked(sh.moduleCount), ofLambdas(sh.moduleCount), unrecorded(sh.moduleCount);
   onParts(sh.moduleCount, [&](size_t k)
   {
     for (uint32_t i = 0; i < sh.definitions[k].size(); ++i)
@@ -4265,7 +4349,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (owners.holdsOwnerOf(d))
         continue;
       const bool local = d.emitted && madeOfLocals(d);
-      const bool laidOut = !droppedLayouts.empty() && !d.layouts.empty(); // (usesDropped's memo is the pass's)
+      const bool laidOut = !droppedLayouts.empty() && std::any_of(d.layouts.begin(), d.layouts.end(), mayBeDropped); // (usesDropped, or perhaps)
+      if (!d.emitted && laidOut)
+        unrecorded[k].push_back(i);
       if (!d.emitted ? (d.closure || d.owner == d.name) && (laidOut || holdsEdited(d))
                      : laidOut || holdsEdited(d) || instanceOfEdited(d) || !goneClasses.empty() || ofRemovedTemplate(*d.emitted) || (local && goneIn(d)) ||
                          (local && d.asked.hasLambda && !movedBodies.empty()) || positionsMovedIn.holdsOwnerOf(d))
@@ -4376,8 +4462,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     // A function that used a dropped layout without a record of how it was emitted cannot be emitted
     // again: declined.
     for (unsigned k = 0; k < sh.moduleCount; ++k)
-      for (const Shared::Definition& d : sh.definitions[k])
-        if (!d.emitted && !owners.holdsOwnerOf(d) && usesDropped(d))
+      for (uint32_t i : unrecorded[k])
+        if (const Shared::Definition& d = sh.definitions[k][i]; !owners.holdsOwnerOf(d) && usesDropped(d))
         {
           out.declined = "a changed layout that " + d.name + " used, with no record of its emission";
           return out;
@@ -4395,8 +4481,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
             measuredDropped[name].push_back(it->second);
     }
     // The layouts go, with every answer computed from them (each emitter's and the published ones).
-    for (auto it = sh.structsByType.begin(); it != sh.structsByType.end();)
-      it = droppedLayouts.count(it->second) ? sh.structsByType.erase(it) : std::next(it);
+    forgetSpellings(droppedLayouts);
     for (const Ty* key : droppedKeys)
     {
       const StructInfo& info = sh.structs[key];
@@ -4639,82 +4724,58 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         sh.thunkClosures.erase(name);
       }
   }
-  std::vector<char> holdsDropped(sh.moduleCount, 0); // (whether an owner has a text in the module)
+  // The owners' texts, found on the threads, by module.
+  const std::vector<std::vector<uint32_t>> goneDefinitions = definitionsWhere([&](const Shared::Definition& d) { return owners.holdsOwnerOf(d); });
+  std::vector<std::vector<uint32_t>> goneOwned(sh.moduleCount);
   onParts(sh.moduleCount, [&](size_t k)
   {
-    auto ofOwner = [&](const auto& text) { return owners.holdsOwnerOf(text); };
-    holdsDropped[k] = std::any_of(sh.definitions[k].begin(), sh.definitions[k].end(), ofOwner) ||
-                      std::any_of(sh.ownedEntries[k].begin(), sh.ownedEntries[k].end(), ofOwner);
+    for (uint32_t i = 0; i < sh.ownedEntries[k].size(); ++i)
+      if (owners.holdsOwnerOf(sh.ownedEntries[k][i]))
+        goneOwned[k].push_back(i);
   });
   for (unsigned k = 0; k < sh.moduleCount; ++k)
   {
     Dropped& was = dropped[k];
-    std::vector<Shared::Definition>& defs = sh.definitions[k];
-    if (!holdsDropped[k])
-    {
-      was.keptDefinitions = defs.size();
-      was.keptOwned = sh.ownedEntries[k].size();
-      continue;
-    }
     std::vector<uint64_t> droppedOwners; // the owners of the module's dropped texts, by their names' hashes (Shared::tableUsers)
-    size_t kept = 0;
-    for (size_t i = 0; i < defs.size(); ++i)
+    for (uint32_t i : goneDefinitions[k])
     {
-      if (owners.holdsOwnerOf(defs[i]))
+      Shared::Definition& d = sh.definitions[k][i];
+      droppedOwners.push_back(NameHash::hash(d.owner.data(), d.owner.size()));
+      for (auto [at, length] : d.names)
+        noteLost(std::string_view(d.text).substr(at, length), d.name);
+      droppedBeyond = droppedBeyond || !unreachedNames.count(d.owner);
+      droppedNames.insert(d.name);
+      droppedUses.insert(droppedUses.end(), d.layouts.begin(), d.layouts.end());
+      droppedFunctions += d.counted;
+      if (d.emitted && (forOldClosure(*d.emitted) || forGoneClass(*d.emitted) || ofRemovedTemplate(*d.emitted)))
+        releaseName(d.name); // (an instance for the old lambda's closure, of a class taken out, or of a template taken out)
+      if (d.closure && !removedNames.count(d.owner))
       {
-        droppedOwners.push_back(NameHash::hash(defs[i].owner.data(), defs[i].owner.size()));
-        for (auto [at, length] : defs[i].names)
-          noteLost(std::string_view(defs[i].text).substr(at, length), defs[i].name);
-        droppedBeyond = droppedBeyond || !unreachedNames.count(defs[i].owner);
-        droppedNames.insert(defs[i].name);
-        droppedUses.insert(droppedUses.end(), defs[i].layouts.begin(), defs[i].layouts.end());
-        droppedFunctions += defs[i].counted;
-        if (defs[i].emitted && (forOldClosure(*defs[i].emitted) || forGoneClass(*defs[i].emitted) || ofRemovedTemplate(*defs[i].emitted)))
-          releaseName(defs[i].name); // (an instance for the old lambda's closure, of a class taken out, or of a template taken out)
-        if (defs[i].closure && !removedNames.count(defs[i].owner))
+        // (not the old lambda's of a writer emitted again: the new lambda's operator is emitted by its first use)
+        auto writer = sh.closureWriters.find(d.closure);
+        if (sh.ownCallOperators.count(d.closure))
         {
-          // (not the old lambda's of a writer emitted again: the new lambda's operator is emitted by its first use)
-          auto writer = sh.closureWriters.find(defs[i].closure);
-          if (sh.ownCallOperators.count(defs[i].closure))
-          {
-            if (ownOperatorClosures.insert(defs[i].closure).second)
-              ownOperators.push_back(defs[i].closure);
-          }
-          // Nor one whose lambda an edit replaced, which no code made (oldClosure: written in a body replaced): a static local's
-          // lambda as a pointer to function, whose operator the constant's data asked for (the writer's emission asks for the new
-          // lambda's, under the same name). Until 2026-12-15 the old one was emitted again beside it, and clang refused the
-          // module ("invalid redefinition of function 'local::__lambda_8d40fd33_0::operator()()'") where a build from scratch
-          // builds (found by the edit fuzzer, seed 159; kpp/server_lambda_of_a_static_local_as_a_pointer_to_function_edited_is_
-          // defined_once).
-          else if ((writer == sh.closureWriters.end() || !owners.count(writer->second.writtenIn)) && !oldClosure(defs[i].closure))
-            operators.push_back({defs[i].name, defs[i].closure, defs[i].callType});
+          if (ownOperatorClosures.insert(d.closure).second)
+            ownOperators.push_back(d.closure);
         }
-        was.definitions.push_back(std::move(defs[i].text));
-        continue;
+        // Nor one whose lambda an edit replaced, which no code made (oldClosure: written in a body replaced): a static local's
+        // lambda as a pointer to function, whose operator the constant's data asked for (the writer's emission asks for the new
+        // lambda's, under the same name). Until 2026-12-15 the old one was emitted again beside it, and clang refused the
+        // module ("invalid redefinition of function 'local::__lambda_8d40fd33_0::operator()()'") where a build from scratch
+        // builds (found by the edit fuzzer, seed 159; kpp/server_lambda_of_a_static_local_as_a_pointer_to_function_edited_is_
+        // defined_once).
+        else if ((writer == sh.closureWriters.end() || !owners.count(writer->second.writtenIn)) && !oldClosure(d.closure))
+          operators.push_back({d.name, d.closure, d.callType});
       }
-      if (kept != i)
-        defs[kept] = std::move(defs[i]);
-      ++kept;
+      was.definitions.push_back(std::move(d.text));
     }
-    defs.erase(defs.begin() + kept, defs.end()); // the kept ones still in order
-    was.keptDefinitions = kept;
-    std::vector<Shared::OwnedEntry>& owned = sh.ownedEntries[k];
-    kept = 0;
-    for (size_t i = 0; i < owned.size(); ++i)
+    for (uint32_t i : goneOwned[k])
     {
-      if (owners.holdsOwnerOf(owned[i]))
-      {
-        droppedOwners.push_back(NameHash::hash(owned[i].owner.data(), owned[i].owner.size()));
-        irNamesIn(owned[i].text, [&](size_t at, size_t length) { noteLost(std::string_view(owned[i].text).substr(at, length), owned[i].owner); });
-        was.owned.push_back(std::move(owned[i].text));
-        continue;
-      }
-      if (kept != i)
-        owned[kept] = std::move(owned[i]);
-      ++kept;
+      Shared::OwnedEntry& entry = sh.ownedEntries[k][i];
+      droppedOwners.push_back(NameHash::hash(entry.owner.data(), entry.owner.size()));
+      irNamesIn(entry.text, [&](size_t at, size_t length) { noteLost(std::string_view(entry.text).substr(at, length), entry.owner); });
+      was.owned.push_back(std::move(entry.text));
     }
-    owned.erase(owned.begin() + kept, owned.end());
-    was.keptOwned = kept;
     // What a dropped text asked the module for, a vtable its constructor's code stores, a descriptor a cast names, it asks for
     // no more (one emitted again asks again: Emitter::noteTableUser); a table left with no asker goes when the module is
     // assembled (dropUnusedTables).
@@ -4724,9 +4785,17 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       for (auto& [table, users] : sh.tableUsers[k])
         std::erase_if(users, [&](uint64_t user) { return std::binary_search(droppedOwners.begin(), droppedOwners.end(), user); });
     }
+  }
+  onParts(sh.moduleCount, [&](size_t k)
+  {
+    Dropped& was = dropped[k];
+    takeOutAt(sh.definitions[k], goneDefinitions[k]); // (the kept ones still in order)
+    takeOutAt(sh.ownedEntries[k], goneOwned[k]);
+    was.keptDefinitions = sh.definitions[k].size();
+    was.keptOwned = sh.ownedEntries[k].size();
     std::sort(was.definitions.begin(), was.definitions.end());
     std::sort(was.owned.begin(), was.owned.end());
-  }
+  });
   if (!releasedNames.empty())
     onEachEmitter([&](Emitter& em)
     {
@@ -4757,7 +4826,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     uint64_t key = 14695981039346656037ull;
     for (unsigned char c : e.irString(e.types.unqualified(t)))
       key = (key ^ c) * 1099511628211ull;
-    if (sh.debugClassesDefined.erase(key))
+    if (sh.defineDebugClass(key, false))
       debugClassesDropped.push_back(key);
   };
   // A closure of a function emitted again: its name goes to the closure the function's new walk makes
@@ -5101,8 +5170,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         takeTableOut(sh.structs[key].vtableName, sh.structs[key].vtableText);
         takeTableOut(sh.structs[key].typeInfoName, sh.structs[key].descriptorText);
       }
-      for (auto it = sh.structsByType.begin(); it != sh.structsByType.end();)
-        it = goneLayouts.count(it->second) ? sh.structsByType.erase(it) : std::next(it);
+      forgetSpellings(goneLayouts);
       for (const Ty* key : goneKeys)
       {
         std::string helper = "@kpp.dtor." + sh.structs[key].name.substr(std::min<size_t>(8, sh.structs[key].name.size()));
@@ -5532,26 +5600,28 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (e.isProgramFunction(f))
         if (std::string name = e.functionName(f, {}, nullptr); !sh.definedIn.count(name) && takenOut.insert(name).second)
           lengths.push_back(name.size());
-    std::string named;
-    auto look = [&](std::string_view text, size_t at, size_t length)
+    std::vector<std::string> namedIn(takenOut.empty() ? 0 : sh.moduleCount); // (by module, the first its texts name)
+    onParts(namedIn.size(), [&](size_t k)
     {
-      if (named.empty() && std::find(lengths.begin(), lengths.end(), length) != lengths.end() &&
-          takenOut.count(text.substr(at, length)))
-        named = std::string(text.substr(at, length));
-    };
-    for (unsigned k = 0; k < sh.moduleCount && !takenOut.empty() && named.empty(); ++k)
-    {
+      std::string& named = namedIn[k];
+      auto look = [&](std::string_view text, size_t at, size_t length)
+      {
+        if (named.empty() && std::find(lengths.begin(), lengths.end(), length) != lengths.end() &&
+            takenOut.count(text.substr(at, length)))
+          named = std::string(text.substr(at, length));
+      };
       for (const Shared::Definition& d : sh.definitions[k])
         for (auto [at, length] : d.names)
           look(d.text, at, length);
       for (const Shared::OwnedEntry& o : sh.ownedEntries[k])
         irNamesIn(o.text, [&](size_t at, size_t length) { look(o.text, at, length); });
-    }
-    if (!named.empty())
-    {
-      out.declined = "the function " + named + ", taken out, is named by a text that stays or is emitted now";
-      return out;
-    }
+    });
+    for (const std::string& named : namedIn)
+      if (!named.empty())
+      {
+        out.declined = "the function " + named + ", taken out, is named by a text that stays or is emitted now";
+        return out;
+      }
   }
   // A program function used where no definition of it is found now (Shared::undefinedUses: noted by the emission that declared
   // it, this build's or one before, whose function failed on another error): a build from scratch says it "is used, but no
@@ -6301,8 +6371,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       std::unordered_set<const StructInfo*> gone;
       for (const Ty* t : unusedLayouts)
         gone.insert(&sh.structs[t]);
-      for (auto it = sh.structsByType.begin(); it != sh.structsByType.end();)
-        it = gone.count(it->second) ? sh.structsByType.erase(it) : std::next(it);
+      forgetSpellings(gone);
       for (const Ty* t : unusedLayouts)
       {
         // (and its destructor helper: a base's of a fixture class taken out, which only the fixture class's helper called)
@@ -6582,14 +6651,14 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     }
   std::vector<unsigned> which;
   std::vector<bool> linesOnly(sh.moduleCount, false); // (texts changed in their lines alone, debug or assert lines: linesOnlyModules)
-  // (before the merge below, which sorts by text: those not written by addDefinition, a shared function homed now, main's.
-  // The kept ones, hundreds of thousands, are outlines since the build that made them.)
-  if (!sh.definitionTexts)
-    for (unsigned k = 0; k < sh.moduleCount; ++k)
+  std::vector<char> textChanged(sh.moduleCount, 0), linesChanged(sh.moduleCount, 0); // (which, and linesOnly: set by the threads)
+  onParts(sh.moduleCount, [&](size_t k)
+  {
+    // (before the merge below, which sorts by text: those not written by addDefinition, a shared function homed now, main's.
+    // The kept ones, hundreds of thousands, are outlines since the build that made them.)
+    if (!sh.definitionTexts)
       for (size_t i = dropped[k].keptDefinitions; i < sh.definitions[k].size(); ++i)
         Shared::outlineText(sh.definitions[k][i], sh.fullDebugInfo);
-  for (unsigned k = 0; k < sh.moduleCount; ++k)
-  {
     Dropped& was = dropped[k];
     std::vector<Shared::Definition>& defs = sh.definitions[k];
     std::vector<Shared::OwnedEntry>& owned = sh.ownedEntries[k];
@@ -6597,7 +6666,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     bool declared = !sh.moduleDecls[k].entries.empty() || !tablesTakenOut[k].empty();
     if (was.definitions.empty() && was.owned.empty() && defs.size() == was.keptDefinitions && owned.size() == was.keptOwned && !declared &&
         !layoutsReplaced)
-      continue;
+      return;
     // The new definitions sorted and merged in among the kept ones (as from scratch, all in order).
     auto byText = [](const Shared::Definition& a, const Shared::Definition& b) { return a.text < b.text; };
     std::sort(defs.begin() + was.keptDefinitions, defs.end(), byText);
@@ -6618,13 +6687,17 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       // (its definitions the same but for their debug lines, its owned entries but for their lines; without --debug-info its
       // definitions are the same, and its assert lines' constants changed alone)
       if (!same && !layoutsReplaced && sh.patchableLines)
-        linesOnly[k] = sameButLines(was.definitions, defs.begin() + was.keptDefinitions, defs.end()) && sameButLines(was.owned, ownedNow);
+        linesChanged[k] = sameButLines(was.definitions, defs.begin() + was.keptDefinitions, defs.end()) && sameButLines(was.owned, ownedNow);
     }
-    std::inplace_merge(defs.begin(), defs.begin() + was.keptDefinitions, defs.end(), byText);
-    if (same && !layoutsReplaced)
-      continue; // its text would be the one it has
-    which.push_back(k);
-  }
+    mergeIn(defs, was.keptDefinitions, byText);
+    textChanged[k] = !same || layoutsReplaced; // (else its text would be the one it has)
+  });
+  for (unsigned k = 0; k < sh.moduleCount; ++k)
+    if (textChanged[k])
+    {
+      which.push_back(k);
+      linesOnly[k] = linesChanged[k];
+    }
   // (the modules an edited enumeration's strings or debug type change, whatever their definitions: above)
   for (const std::vector<unsigned>* more : {&literalModules, &enumDebugModules})
     for (unsigned k : *more)

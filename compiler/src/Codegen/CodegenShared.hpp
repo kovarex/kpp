@@ -1012,6 +1012,17 @@ namespace codegen
     // The classes that have a definition (homeDebugClasses alone changes one), kept with the entries
     // across a compile server's builds.
     std::unordered_set<uint64_t> debugClassesDefined;
+    // Those of them that debugHomes lacks, and those it has that have none now.
+    std::unordered_set<uint64_t> debugHomesChanged;
+    // Whether the class of key has a definition from now on. False: nothing changed.
+    bool defineDebugClass(uint64_t key, bool defined)
+    {
+      if (defined ? !debugClassesDefined.insert(key).second : !debugClassesDefined.erase(key))
+        return false;
+      if (!debugHomesChanged.insert(key).second)
+        debugHomesChanged.erase(key);
+      return true;
+    }
     // The classes whose definitions hold a static constant's value read from another constant
     // (Emitter::staticConstant), by that constant: an edit of it defines them again (rebuildModules).
     std::mutex debugConstantReadersMutex;
@@ -1025,6 +1036,7 @@ namespace codegen
     uint32_t debugGeneration = 0;
     std::vector<std::vector<uint64_t>> debugHomes; // per module, the classes it defines (their keys, in order)
     std::shared_ptr<const std::vector<DebugClass>> debugClasses; // those classes with their names (CodegenResult's), made with debugHomes
+    std::atomic<bool> debugClassRetyped{false}; // a class's name leads to another type than when debugClasses was made
     std::vector<DebugClass> debugValueClasses;     // CodegenResult::debugValueClasses (Emitter::findDebugValueClasses)
     // Work after the emission on every emitter of the build at once, each on a thread of its own
     // (the caller's thread runs the first): homeDebugClasses' levels. Set by the session that made
