@@ -15207,7 +15207,8 @@ auto GlobalScope::Impl::Walker::isAssignmentOp(P op) -> bool
   }
 }
 
-auto GlobalScope::Impl::Walker::builtinOperandsOf(P op, Expr* le, const Ty* l, Expr* re, const Ty* r, uint32_t token) -> std::pair<const Ty*, const Ty*>
+auto GlobalScope::Impl::Walker::builtinOperandsOf(P op, Expr* le, const Ty* l, Expr* re, const Ty* r, uint32_t token, bool* said)
+    -> std::pair<const Ty*, const Ty*>
 {
   if (!l || (re && !r))
     return {nullptr, nullptr};
@@ -15221,6 +15222,8 @@ auto GlobalScope::Impl::Walker::builtinOperandsOf(P op, Expr* le, const Ty* l, E
   // "A has no operator+").
   if (ambiguous && !probing && !activeSubst && file)
   {
+    if (said)
+      *said = true;
     std::string text = file->tokens && token < file->tokens->size() ? Impl::spelledTokens(file, token, token) : std::string("operator");
     std::string operands = types.toString(types.unqualified(types.stripRef(l)), &impl.symbols) +
                            (re ? " and " + types.toString(types.unqualified(types.stripRef(r)), &impl.symbols) : std::string());
@@ -15317,6 +15320,61 @@ auto GlobalScope::Impl::Walker::reportMissingComparison(BinaryExpr* b, const Ty*
     message += ": the built-in " + op + " would compare " + types.toString(types.decay(types.unqualified(types.stripRef(lc))), &symbols) + " with " +
                types.toString(types.decay(types.unqualified(types.stripRef(rc))), &symbols) + ", and C++ compares no pointer with a number";
   reportComparisonError(b->token, message);
+}
+
+auto GlobalScope::Impl::Walker::reportMissingOperator(BinaryExpr* b, const Ty* l, const Ty* r) -> void
+{
+  if (probing || !file)
+    return reportCheck(b->token, {}); // (a question, which only counts it: no text is written, nor the file's there to read)
+  const P op = P(b->op);
+  auto shown = [&](Expr* e, const Ty* t) { return types.toString(types.stripRef(argumentType(e, t, types)), &symbols); };
+  const Ty* left = types.unqualified(types.stripRef(l));
+  if (op != P::PlusAssign || left->kind != TyKind::Class || !left->decl ||
+      (left->decl != impl.libraryDecl("String", NodeKind::ClassDecl) && left->decl != impl.libraryDecl("WString", NodeKind::ClassDecl)))
+  {
+    reportCheck(b->token, "no operator" + std::string(punctuatorSpelling(op)) + " between " + shown(b->lhs, l) + " and " + shown(b->rhs, r));
+    return;
+  }
+  // A String's or a WString's `+=`: the fix is the `<<` that appends the same (design.md 14), a number as the character of
+  // its value, where `<<` writes its digits, a C string as a StringView, an operand that binds no tighter than `<<` in
+  // parentheses; the token alone for the rest (programs/factorio/apply-fixes.py applies it to a conversion).
+  auto looser = [](const Expr* e)
+  {
+    if (e->kind != NodeKind::BinaryExpr)
+      return e->kind == NodeKind::ConditionalExpr;
+    switch (static_cast<const BinaryExpr*>(e)->isKeyword ? P::Comma : P(static_cast<const BinaryExpr*>(e)->op))
+    {
+      case P::Plus: case P::Minus: case P::Star: case P::Slash: case P::Percent: case P::DotStar: case P::ArrowStar: return false;
+      default: return true;
+    }
+  };
+  const Ty* right = types.unqualified(types.stripRef(argumentType(b->rhs, r, types)));
+  const bool number = right->kind == TyKind::Enum || (right->isArithmetic() && right->kind != TyKind::Char);
+  const char* around = number ? "char(" : right->kind == TyKind::Pointer ? "std::StringView(" : looser(b->rhs) ? "(" : nullptr;
+  const std::string name = types.toString(left, &symbols);
+  std::string message = name + " has no operator+=, `<<` appends to a " + name + ": write `<<";
+  if (!around)
+    message += "`, not `+=`";
+  else
+  {
+    // The right operand's text, when it is on the operator's line: to the bracket, the comma or the semicolon after it.
+    const std::vector<Token>& tokens = *file->tokens;
+    uint32_t end = b->token + 1;
+    for (int depth = 0; end < tokens.size(); ++end)
+      if (tokens[end].is(P::LParen) || tokens[end].is(P::LBracket) || tokens[end].is(P::LBrace))
+        ++depth;
+      else if (tokens[end].is(P::RParen) || tokens[end].is(P::RBracket) || tokens[end].is(P::RBrace) ? depth-- == 0
+                                                                                              : !depth && (tokens[end].is(P::Semi) || tokens[end].is(P::Comma)))
+        break;
+    std::string old = Impl::spelledTokens(file, b->token, end - 1), operand = Impl::spelledTokens(file, b->token + 1, end - 1);
+    if (b->rhs->kind == NodeKind::ParenExpr && operand.size() > 2) // (`(a ? "x" : "y")`: its own parentheses are around's)
+      operand = operand.substr(1, operand.size() - 2);
+    if (operand.empty() || old.find_first_of("\n`") != std::string::npos)
+      message += std::string(" ") + around + "...)`";
+    else
+      message += std::string(" ") + around + operand + ")`, not `" + old + "`";
+  }
+  reportCheck(b->token, message + " (design.md 14)");
 }
 
 auto GlobalScope::Impl::Walker::reportComparisonError(uint32_t token, const std::string& message) -> void
@@ -15987,8 +16045,9 @@ auto GlobalScope::Impl::Walker::typeOfBinaryOperator(BinaryExpr* b, OperatorCall
     // assignment's left operand is the object itself and converts to nothing).
     const Ty* lc = isAssignmentOp(op) ? (ls->kind == TyKind::Class ? nullptr : l) : builtinOperand(l);
     const Ty* rc = builtinOperand(r);
+    bool saidAmbiguous = false;
     if ((!lc || !rc) && !isAssignmentOp(op))
-      std::tie(lc, rc) = builtinOperandsOf(op, b->lhs, l, b->rhs, r, b->token); // (a class converting to several scalar types)
+      std::tie(lc, rc) = builtinOperandsOf(op, b->lhs, l, b->rhs, r, b->token, &saidAmbiguous); // (a class converting to several scalar types)
     bool comparison = op == P::EqEq || op == P::NotEq || op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq || op == P::Spaceship;
     if (!lc || !rc)
     {
@@ -16001,6 +16060,10 @@ auto GlobalScope::Impl::Walker::typeOfBinaryOperator(BinaryExpr* b, OperatorCall
       // (codegen said "S has no operator== yet", in the test runner's text for a check's comparison)
       if (comparison && !unmarked && !Impl::mentionsUnknown(ls) && !Impl::mentionsUnknown(rs))
         reportMissingComparison(b, l, r, nullptr, nullptr);
+      // (and until 2026-12-22 "S has no operator+", its --check silent)
+      else if (op != P::Assign && op != P::DotStar && op != P::ArrowStar && !comparison && !unmarked && !saidAmbiguous && !Impl::mentionsUnknown(ls) &&
+               !Impl::mentionsUnknown(rs))
+        reportMissingOperator(b, l, r);
       return unknown(Why::Operator);
     }
     // `info == "text"` of a class converting to an enumeration or a number: no built-in == compares it with a pointer
@@ -16712,14 +16775,22 @@ auto GlobalScope::Impl::Walker::typeOfUnaryOperator(UnaryExpr* u, OperatorCall& 
     // No operator function: the built-in one on the operand's scalar conversion (`-speed`
     // with a Const<double>); ++ and -- change the object itself.
     const Ty* c = op == P::PlusPlus || op == P::MinusMinus ? nullptr : builtinOperand(t);
+    bool said = false;
     if (!c && (op == P::Minus || op == P::Plus || op == P::Tilde))
-      c = builtinOperandsOf(op, u->operand, t, nullptr, nullptr, u->token).first; // (a class converting to several scalar types)
+      c = builtinOperandsOf(op, u->operand, t, nullptr, nullptr, u->token, &said).first; // (a class converting to several scalar types)
     // `*buffer` of a class converting to several pointers: the candidates `T& operator*(T*)`, those of its subscript
     // ([over.built] 6; until 2026-12-22 of an unknown type)
     if (!c && op == P::Star)
       c = impl.subscriptPointerOf(impl.conversionObject(argumentType(u->operand, t, types)), nullptr);
     if (!c)
+    {
+      // (the code generator's error alone until 2026-12-22; `*this` has its own, design.md 23d)
+      Expr* operand = unparenthesized(u->operand);
+      std::string spelled(punctuatorSpelling(op));
+      if (!said && !Impl::mentionsUnknown(s) && operand && operand->kind != NodeKind::ThisExpr && !reportUnmarkedOperand(t, spelled, u->token))
+        reportCheck(u->token, "no operator" + spelled + " takes " + types.toString(types.stripRef(argumentType(u->operand, t, types)), &symbols));
       return unknown(Why::Operator);
+    }
     t = c;
     s = types.stripRef(c);
   }

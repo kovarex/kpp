@@ -1,12 +1,34 @@
-// spec: String has no `+=` on purpose (docs/stdlib/text.md, design.md 14): `s += t` is an error that says so and what to write, `<<`, which appends; WString alike
-// found by thread E's battery (2026-11-06): the error said "codegen does not support String has no operator+= yet", as if it were a gap
-// error: string_plus_assign_is_error.kpp:9: error: std::String has no operator+=: `<<` appends to a std::String
-int main()
+// spec: String has no `+=` on purpose (docs/stdlib/text.md, design.md 14): `s += t` is an error that says so and what to write, `<<`, which appends, for a number the character of its value, which C++ appends, for a C string a StringView, a loose operand in parentheses; WString alike
+// found by thread E's battery (2026-11-06): the error said "codegen does not support String has no operator+= yet", as if it were a gap; and converting Blender, where only the code generator said it, which --check does not reach in a program with other errors: 713 places
+// error: string_plus_assign_is_error.kpp:21: error: std::String has no operator+=, `<<` appends to a std::String: write `<<`, not `+=` (design.md 14)
+// error: string_plus_assign_is_error.kpp:22: error: std::String has no operator+=, `<<` appends to a std::String: write `<<`, not `+=` (design.md 14)
+// error: string_plus_assign_is_error.kpp:23: error: std::String has no operator+=, `<<` appends to a std::String: write `<<`, not `+=` (design.md 14)
+// error: string_plus_assign_is_error.kpp:24: error: std::String has no operator+=, `<<` appends to a std::String: write `<<`, not `+=` (design.md 14)
+// error: string_plus_assign_is_error.kpp:25: error: std::String has no operator+=, `<<` appends to a std::String: write `<< char(code)`, not `+= code` (design.md 14)
+// error: string_plus_assign_is_error.kpp:26: error: std::String has no operator+=, `<<` appends to a std::String: write `<< std::StringView(code > 5 ? "x" : "y")`, not `+= (code > 5 ? "x" : "y")` (design.md 14)
+// error: string_plus_assign_is_error.kpp:27: error: std::String has no operator+=, `<<` appends to a std::String: write `<< (code > 5 ? t : u)`, not `+= code > 5 ? t : u` (design.md 14)
+// error: string_plus_assign_is_error.kpp:28: error: std::String has no operator+=, `<<` appends to a std::String: write `<< std::StringView(text)`, not `+= text` (design.md 14)
+// error: string_plus_assign_is_error.kpp:29: error: std::String has no operator+=, `<<` appends to a std::String: write `<< char(...)` (design.md 14)
+// error: string_plus_assign_is_error.kpp:31: error: std::WString has no operator+=, `<<` appends to a std::WString: write `<<`, not `+=` (design.md 14)
+i32 main()
 {
   std::String s("a");
-  std::String t("b");
+  std::String t("b"), u("c");
+  std::WString w(L"w");
+  const char* text = t.c_str();
+  u8 code = 65;
   s << t;
   s += t;
+  s += 'c';
+  s += "literal";
+  s += t + ".";
+  s += code;
+  s += (code > 5 ? "x" : "y");
+  s += code > 5 ? t : u;
+  s += text;
+  s += code +
+       1;
+  w += w;
   std::println(s);
   return 0;
 }

@@ -1841,8 +1841,8 @@
     // Where a class operand converts to several scalar types (builtinOperand none): the types the
     // best built-in candidate takes the operands as (GlobalScope::builtinOperands; re null for a unary
     // operator), the operands' value categories from their expressions; nulls when no candidate is
-    // best, an error where C++'s operator is ambiguous.
-    std::pair<const Ty*, const Ty*> builtinOperandsOf(P op, Expr* le, const Ty* l, Expr* re, const Ty* r, uint32_t token);
+    // best, an error where C++'s operator is ambiguous (said: whether it was reported).
+    std::pair<const Ty*, const Ty*> builtinOperandsOf(P op, Expr* le, const Ty* l, Expr* re, const Ty* r, uint32_t token, bool* said = nullptr);
     // Explicit by default: a conversion operator of class t (or of a base) to a scalar that has no mark, which a built-in
     // operator does not take (toFunction: to a pointer or reference to a function, which a call of a t does not take);
     // scalar: what it gives, as declared. Null when there is none, or while converting.
@@ -1854,6 +1854,9 @@
     // when there are none): the error `no operator== between A and B`, reported (an instance of the test runner's
     // comparisons leaves it to its check, checkTestComparison) and kept in missingComparison.
     void reportMissingComparison(BinaryExpr* b, const Ty* l, const Ty* r, const Ty* lc, const Ty* rc);
+    // Another operator of a class operand that no operator function takes, nor the built-in one by a conversion, `a + b`,
+    // `a += b`: the error `no operator+ between A and B`; for a String's or a WString's `+=` the `<<` that appends the same.
+    void reportMissingOperator(BinaryExpr* b, const Ty* l, const Ty* r);
     // A comparison's error, message, at token: reported, but in the test runner's text kept for its check alone
     // (missingComparison, checkTestComparison), whose line the error is to name.
     void reportComparisonError(uint32_t token, const std::string& message);

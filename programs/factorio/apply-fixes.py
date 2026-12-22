@@ -10,8 +10,9 @@ the converter, reading C++, cannot spell itself: so convert.cmd checks the conve
     python apply-fixes.py ERRORS.txt [ERRORS.txt ...]
     python apply-fixes.py --this WARNINGS.txt ...   required `this.`'s fixes, from --this-warnings
 
-Only the explicit-by-default errors' fixes are applied, each only where OLD is exactly at its line and
-column; one whose text is not there is an error (exit 1), never a guess. Prints how many it applied.
+Only the explicit-by-default errors' fixes are applied, and those of a String's `+=`, whose type the converter
+did not know (design.md 14: `<<` appends), each only where OLD is exactly at its line and column; one whose text
+is not there is an error (exit 1), never a guess. Prints how many it applied.
 Only the conversion is written: a file of this repository outside programs/factorio/kpp (the stdlib,
 whose `explicit` words the flag reports) is left as it is, and its errors are listed as not applied.
 """
@@ -36,6 +37,9 @@ LOCATION = re.compile(r'^(?P<path>.+?):(?P<line>\d+):(?P<column>\d+): error: (?P
 THIS_LOCATION = re.compile(r'^(?P<path>.+?):(?P<line>\d+):(?P<column>\d+): warning: (?P<message>.* is a (data member|member function|static member|member type|member enumerator).*)$')
 THIS_MODE = False
 TAIL = ' (design.md "Explicit by default")'
+# (and String's `+=`, which its `<<` replaces: the converter writes those whose left side it knows for a std::string)
+APPEND_TAIL = ' (design.md 14)'
+APPEND = re.compile(r' has no operator\+=, `<<` appends to a .*: write `<<')
 WRITE = re.compile(r'write `(?P<new>.*)`, not `(?P<old>.*)`$')
 REMOVE = re.compile(r'remove `(?P<old>.*)`$')
 
@@ -163,10 +167,11 @@ def fixes_of(paths):
             m = (THIS_LOCATION if THIS_MODE else LOCATION).match(line)
             # (a template's instance adds which one it is: ` (in T = ScriptPosition)`)
             message = re.sub(r' \(in [^()]*(\([^()]*\)[^()]*)*\)$', '', m.group('message')) if m else ''
-            if not m or not (THIS_MODE or message.endswith(TAIL)):
+            tail = APPEND_TAIL if APPEND.search(message) else TAIL
+            if not m or not (THIS_MODE or message.endswith(tail)):
                 continue
             if not THIS_MODE:
-                message = message[:-len(TAIL)]
+                message = message[:-len(tail)]
             w = WRITE.search(message)
             r = REMOVE.search(message) if not w else None
             if not w and not r:
