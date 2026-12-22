@@ -1,0 +1,4 @@
+template<typename T> using Pointer = const T*;
+template<typename... T> using PackOf = Pack<T..., i32>;
+template<i32 N> using Runs = Run<N + 2>;
+template<typename T = i64> using Defaulted = T*;

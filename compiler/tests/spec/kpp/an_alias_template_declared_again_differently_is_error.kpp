@@ -1,0 +1,28 @@
+// spec: two alias templates of one name whose types or parameters differ are two declarations of the name, an error (C++ refuses them in one file, "type alias template redefinition with different types", and takes each file's own silently)
+// found beside an_alias_template_declared_again_is_one
+// error: 'Pointer' is declared here and at
+// error: 'PackOf' is declared here and at
+// error: 'Runs' is declared here and at
+// error: 'Defaulted' is declared here and at
+template<typename... T>
+struct Pack
+{
+  static constexpr i32 count = i32(sizeof...(T));
+};
+template<i32 N>
+struct Run
+{
+  static constexpr i32 value = N;
+};
+template<typename T> using Pointer = T*;
+template<typename... T> using PackOf = Pack<i32, T...>;
+template<i32 N> using Runs = Run<N + 1>;
+template<typename T = i32> using Defaulted = T*;
+int main()
+{
+  i32 value = 4;
+  const Pointer<i32> pointer = &value;
+  const Defaulted<> other = &value;
+  std::println(*pointer, " ", *other, " ", PackOf<i8, i16>::count, " ", Runs<2>::value);
+  return 0;
+}
