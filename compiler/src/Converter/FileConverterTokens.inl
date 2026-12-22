@@ -7180,16 +7180,31 @@
           i = n;
           continue;
         }
-        // (kept where it starts a requires-expression's type requirement, `{ typename T::x; }`: without it
-        // the requirement is of an expression, false for a member type)
+        // (kept where it starts a requires-expression's type requirement, `{ typename T::x; }`, `{ typename Decay<T>::x; }`:
+        // without it a member that is a value meets the requirement too)
         auto typeRequirement = [&]
         {
           if (i == 0 || !(toks[i - 1].is(P::LBrace) || toks[i - 1].is(P::Semi)))
             return false;
           size_t j = i + 1;
-          while (j + 1 < toks.size() && toks[j].getKind() == TokenKind::Identifier && toks[j + 1].is(P::ColonColon))
-            j += 2;
-          return j + 1 < toks.size() && toks[j].getKind() == TokenKind::Identifier && toks[j + 1].is(P::Semi);
+          while (j + 1 < toks.size())
+          {
+            if (toks[j].is(Kw::template_)) // `typename T::template Rebind<U>;`
+              ++j;
+            if (toks[j].getKind() != TokenKind::Identifier)
+              return false;
+            if (toks[++j].is(P::Less))
+            {
+              const uint32_t close = ::closingAngle(toks, uint32_t(j));
+              if (close == UINT32_MAX)
+                return false;
+              j = close + 1;
+            }
+            if (j >= toks.size() || !toks[j].is(P::ColonColon))
+              break;
+            ++j;
+          }
+          return j < toks.size() && toks[j].is(P::Semi);
         };
         if (t.is(Kw::typename_) && toks[i + 1].getKind() == TokenKind::Identifier && toks[i + 2].is(P::ColonColon) && !typeRequirement())
         {
