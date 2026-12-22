@@ -548,6 +548,12 @@
   // Whether a pack expansion's pattern is the pack alone (`Args...`).
   static bool isBarePack(const Type* pattern);
 
+  // The function's parameter pack that the name n is (`values`), as the walk bound it or else among locals; and whether an
+  // expression names one of which ctx binds one element (`f(values)`, `sizeof(values)`; not one that an expansion inside the
+  // expression expands, `f(values...)`, `sizeof...(values)`).
+  static Decl* parameterPackNamed(const Node* n, const LocalStack* locals);
+  bool namesElement(Expr* e, const TypeContext& ctx);
+
   // A function parameter pack's pattern (`const Box<Ts>&... boxes`) under ctx's substitution: a Pack of it typed once per
   // element of the packs it names; null when they are not bound to packs, its pattern is a bare pack, or an element is
   // not known.
